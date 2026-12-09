@@ -37,7 +37,7 @@ export const APP_TEMPLATE = `
     <nav class="ws" id="wsNav">
       <button data-ws="term"><svg class="ic sm"><use href="#i-ssh"/></svg>终端<span class="n">3</span></button>
       <button data-ws="data" class="is-on"><svg class="ic sm"><use href="#i-db"/></svg>数据<span class="n">5</span></button>
-      <button data-ws="api"><svg class="ic sm"><use href="#i-api"/></svg>接口<span class="n">14</span></button>
+      <button data-ws="api"><svg class="ic sm"><use href="#i-api"/></svg>接口<span class="n" id="apiEndpointBadge">0</span></button>
     </nav>
     <div class="spacer"></div>
     <button class="env" id="envBtn"><span class="dot ok"></span>环境 <b>prod</b><svg class="ic sm"><use href="#i-chevd"/></svg></button>
@@ -241,70 +241,9 @@ log-collector       Up 2 hours
       </div>
     </section>
 
-    <!-- ================= 接口工作台（独立界面） ================= -->
+    <!-- ================= 接口工作台（独立 React 工作区） ================= -->
     <section class="view api-ws" data-ws="api">
-      <aside class="side">
-        <div class="side-h">集合<span class="spacer"></span><button class="btn sm"><svg class="ic sm"><use href="#i-plus"/></svg>请求</button></div>
-        <div class="side-b" id="apiSidebarList">
-          <div class="grp">订单服务 API<span class="mono muted" style="font-weight:400">14</span></div>
-          <div class="sitem is-on"><span class="m GET">GET</span>订单列表</div>
-          <div class="sitem"><span class="m GET">GET</span>订单详情</div>
-          <div class="sitem"><span class="m POST">POST</span>创建订单</div>
-          <div class="sitem"><span class="m PUT">PUT</span>更新订单</div>
-          <div class="sitem"><span class="m DELETE">DEL</span>取消订单</div>
-          <div class="grp">用户服务<span class="mono muted" style="font-weight:400">6</span></div>
-          <div class="sitem"><span class="m GET">GET</span>用户资料</div>
-          <div class="sitem"><span class="m POST">POST</span>登录</div>
-          <div class="grp">环境变量</div>
-          <div class="sitem"><svg class="ic sm"><use href="#i-key"/></svg>prod<span class="c">8</span></div>
-          <div class="sitem"><svg class="ic sm"><use href="#i-key"/></svg>staging<span class="c">8</span></div>
-          <div class="grp">历史</div>
-          <div class="sitem">今天 15:42<span class="c">200</span></div>
-          <div class="sitem">今天 14:10<span class="c">502</span></div>
-        </div>
-        <div class="side-f">
-          <div class="note" style="padding:2px 4px">接口工作台自成一套：集合树 + 请求构建 + 响应，不复用数据工作台的布局</div>
-        </div>
-      </aside>
-
-      <div class="api-main">
-        <div class="req">
-          <button class="method GET">GET<svg class="ic sm"><use href="#i-chevd"/></svg></button>
-          <div class="url"><span class="v">{{baseUrl}}</span>/orders?page=1&amp;size=20&amp;status=<span class="v">{{status}}</span></div>
-          <button class="btn primary" id="apiSendBtn"><svg class="ic sm"><use href="#i-send"/></svg>发送<span class="kbd" style="background:rgba(255,255,255,.18);border-color:transparent;color:#fff">⌘⏎</span></button>
-          <button class="btn ghost"><svg class="ic sm"><use href="#i-more"/></svg></button>
-        </div>
-        <div class="subtabs" id="apiTabs">
-          <button class="is-on">Params</button><button>Auth</button><button>Headers</button><button>Body</button><button>Tests</button><button>文档</button>
-        </div>
-        <div class="pane pane-top">
-          <div class="form">
-            <div class="frow"><div class="f chk on"><svg class="ic sm"><use href="#i-check"/></svg></div><div class="f">page</div><div class="f">1</div><div class="note">query</div></div>
-            <div class="frow"><div class="f chk on"><svg class="ic sm"><use href="#i-check"/></svg></div><div class="f">size</div><div class="f">20</div><div class="note">query</div></div>
-            <div class="frow"><div class="f chk on"><svg class="ic sm"><use href="#i-check"/></svg></div><div class="f">status</div><div class="f"><span class="v" style="color:var(--accent);background:var(--accent-soft);border-radius:4px;padding:0 4px">{{status}}</span></div><div class="note">query</div></div>
-            <div class="frow"><div class="f chk"></div><div class="f ph">键</div><div class="f ph">值</div><div class="note"></div></div>
-          </div>
-        </div>
-        <div class="gutter" id="gutterApi" tabindex="0" role="separator" aria-orientation="horizontal" aria-label="调整请求与响应区的高度比例" title="拖拽调整比例 · 双击重置 · 聚焦后用方向键微调"><i></i><span class="tip"></span></div>
-        <div class="pane pane-bottom">
-          <div class="resp-h">
-            <span class="st">200 OK</span><span>86 ms</span><span>4.2 KB</span>
-            <span class="spacer"></span>
-            <span class="seg" id="apiRespSeg"><button class="is-on">Body</button><button>Headers</button><button>Cookie</button><button>时间线</button></span>
-          </div>
-          <div class="rbody">
-            <div class="json">{
-  <span class="k">"total"</span>: <span class="n">128</span>,
-  <span class="k">"page"</span>: <span class="n">1</span>,
-  <span class="k">"items"</span>: [
-    { <span class="k">"id"</span>: <span class="n">8812034</span>, <span class="k">"status"</span>: <span class="s">"paid"</span>, <span class="k">"amount"</span>: <span class="n">299.00</span> },
-    { <span class="k">"id"</span>: <span class="n">8812102</span>, <span class="k">"status"</span>: <span class="s">"shipped"</span>, <span class="k">"amount"</span>: <span class="n">1290.50</span> },
-    { <span class="k">"id"</span>: <span class="n">8812188</span>, <span class="k">"status"</span>: <span class="s">"pending"</span>, <span class="k">"amount"</span>: <span class="n">88.00</span> }
-  ]
-}</div>
-          </div>
-        </div>
-      </div>
+      <div id="apiWorkspaceRoot" class="api-workspace-mount"></div>
     </section>
 
     <!-- ============ 数据工作台内搜索（不跨工作台） ============ -->

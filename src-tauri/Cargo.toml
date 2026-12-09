@@ -16,3 +16,20 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+reqwest = { version = "0.12", features = ["rustls-tls", "gzip", "brotli", "deflate"] }
+base64 = "0.22"
+tauri-plugin-opener = "2.7.3"
+tauri-plugin-http = "2.10.0"
+tauri-plugin-upload = "2.5.0"
+tauri-plugin-websocket = "2.5.1"
+tauri-plugin-sql = { version = "2.7.0", features = ["sqlite"] }
+tauri-plugin-dialog = "2.9.0"
+tauri-plugin-fs = "2.8.0"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-window-state = "2.5.1"
+
+# 避免 Rust 剥离过程宏的调试信息后生成 macOS 27 无法加载的 LINKEDIT 布局。
+# https://github.com/rust-lang/rust/issues/157750
+[profile.release.build-override]
+strip = "none"

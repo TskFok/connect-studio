@@ -1,36 +1,61 @@
-import { $$, $req, toast } from "../utils/dom";
+import { createElement, createRef } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { $req } from "../utils/dom";
+import {
+  ApiWorkspace,
+  type ApiWorkspaceEnvironmentSummary,
+  type ApiWorkspaceHandle,
+} from "../workspaces/api/ApiWorkspace";
 
-export function initApiWorkspace(): void {
-  // Sidebar collection item selection
-  $$<HTMLElement>("#apiSidebarList .sitem").forEach((item) => {
-    item.addEventListener("click", () => {
-      $$<HTMLElement>("#apiSidebarList .sitem").forEach((x) =>
-        x.classList.remove("is-on"),
-      );
-      item.classList.add("is-on");
-    });
-  });
+export interface ApiWorkspaceController {
+  setActive: (active: boolean) => void;
+  toggleSidebar: () => void;
+  openEnvironmentQuickEdit: () => boolean;
+  closeModals: () => void;
+  destroy: () => void;
+}
 
-  // Request subtabs (Params / Auth / Headers / Body / Tests / 文档)
-  $$<HTMLElement>("#apiTabs button").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      $$<HTMLElement>("#apiTabs button").forEach((x) => x.classList.remove("is-on"));
-      btn.classList.add("is-on");
-    });
-  });
+export interface ApiWorkspaceCallbacks {
+  onEndpointCountChange?: (count: number) => void;
+  onEnvironmentSummaryChange?: (summary: ApiWorkspaceEnvironmentSummary) => void;
+}
 
-  // Response view tabs (Body / Headers / Cookie / 时间线)
-  $$<HTMLElement>("#apiRespSeg button").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      $$<HTMLElement>("#apiRespSeg button").forEach((x) =>
-        x.classList.remove("is-on"),
-      );
-      btn.classList.add("is-on");
-    });
-  });
+export function initApiWorkspace(callbacks: ApiWorkspaceCallbacks = {}): ApiWorkspaceController {
+  const container = $req("#apiWorkspaceRoot");
+  const root: Root = createRoot(container);
+  const workspaceRef = createRef<ApiWorkspaceHandle>();
+  let isActive = false;
 
-  // Placeholder send button feedback
-  $req("#apiSendBtn").addEventListener("click", () => {
-    toast("接口发送功能将在后续接入");
-  });
+  const render = () => {
+    root.render(
+      createElement(ApiWorkspace, {
+        ref: workspaceRef,
+        active: isActive,
+        onEndpointCountChange: callbacks.onEndpointCountChange,
+        onEnvironmentSummaryChange: callbacks.onEnvironmentSummaryChange,
+      }),
+    );
+  };
+
+  render();
+
+  return {
+    setActive(active: boolean) {
+      if (isActive === active) return;
+      isActive = active;
+      render();
+    },
+    toggleSidebar() {
+      workspaceRef.current?.toggleSidebar();
+    },
+    openEnvironmentQuickEdit() {
+      return workspaceRef.current?.openEnvironmentQuickEdit() ?? false;
+    },
+    closeModals() {
+      workspaceRef.current?.closeModals();
+    },
+    destroy() {
+      root.unmount();
+    },
+  };
 }

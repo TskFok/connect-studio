@@ -15,8 +15,13 @@
   - 支持列表 / 卡片双视图切换，按环境、协议、状态（在线 / 隧道 / 本地 / 异常）筛选及排序
   - 支持直连与 SSH 隧道连接配置、SQL / 命令聚焦编辑、结果集详情检查器（Inspector）以及快捷命令面板
 - **接口工作台（API）**
-  - 左侧接口集合导航与右侧请求 / 响应可拖拽上下分屏
-  - 支持 Params / Auth / Headers / Body / Tests / 文档 请求配置页签，以及 Body / Headers / Cookie / 时间线响应视图
+  - 支持 **HTTP**（GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS）、**WebSocket**、**SSE** 三协议真实请求与流式调试
+  - 支持 URL ↔ Query Params 双向同步、Headers / Params / Body（`form-data` 多文件、`x-www-form-urlencoded`、`raw` JSON/Text/XML、`binary`）编辑与启停
+  - 支持 cURL 一键复制与 **cURL 导入解析**、HTTP 同源安全重定向策略及可选「忽略 TLS 证书校验」开关
+  - 支持响应体 JSON 结构化树、HTML 沙箱预览/源码切换、文本搜索与复制、脱敏报错收集与错误日志视图
+  - 支持本地 SQLite（`connect-studio.db`）持久化：项目 → 模块 → 接口树管理（搜索、展开记忆、复制/移动、拖拽排序）、多环境 Base URL / Headers / `{{变量}}` 合并、历史记录（最近 100 条）与收藏
+  - 支持 `.apix-project.json` 导入导出、OpenAPI 3.x / Swagger 2.0（JSON/YAML）导入与脱敏离线 HTML 接口文档导出
+  - 支持请求区与响应区「上下堆叠 / 左右并列」一键切换、侧栏与分隔条拖拽持久化
 - **交互与效率**
   - 浅色 / 深色主题一键切换
   - 数据工作台与接口工作台分屏比例支持鼠标拖拽并自动持久化
@@ -108,5 +113,5 @@ npm run tauri build
 
 - [ ] 接入真实 SSH 终端会话与端口转发隧道（Rust 后端）
 - [ ] 接入 MySQL / PostgreSQL / Redis / Elasticsearch 真实连接与查询执行
-- [ ] 接入 HTTP/REST 接口请求发送、环境变量与响应时间线统计
-- [ ] 本地配置加密持久化与连接导入导出
+- [x] 接入 HTTP / WebSocket / SSE 接口请求发送、项目管理、多环境变量、导入导出与 SQLite 持久化
+- [ ] 终端与数据连接本地加密持久化与导入导出
