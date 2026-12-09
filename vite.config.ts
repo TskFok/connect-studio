@@ -1,3 +1,4 @@
+import path from "node:path";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
@@ -7,6 +8,11 @@ const host = process.env.TAURI_DEV_HOST;
 
 export default defineConfig({
   plugins: [react()],
+  resolve: {
+    alias: {
+      "@terminal": path.resolve(import.meta.dirname, "./src/workspaces/terminal"),
+    },
+  },
   test: {
     environment: "jsdom",
     globals: true,

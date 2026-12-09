@@ -13,7 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["protocol-asset"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 reqwest = { version = "0.12", features = ["rustls-tls", "gzip", "brotli", "deflate"] }
@@ -25,9 +25,31 @@ tauri-plugin-websocket = "2.5.1"
 tauri-plugin-sql = { version = "2.7.0", features = ["sqlite"] }
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-fs = "2.8.0"
+tokio = { version = "1.53.3", features = ["full"] }
+rusqlite = { version = "0.43", features = ["bundled", "functions"] }
+keyring = { version = "4.1.2", default-features = false, features = ["v1"] }
+aes-gcm = "0.10"
+argon2 = "0.5"
+uuid = { version = "1", features = ["v4"] }
+log = { version = "0.4", features = ["std"] }
+thiserror = "2"
+encoding_rs = "0.8"
+hmac = "0.12"
+sha1 = "0.10"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+portable-pty = "0.8"
+nix = { version = "0.25", default-features = false, features = ["fs", "poll"] }
+
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+russh = "0.65"
+russh-sftp = "2"
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-window-state = "2.5.1"
+
+[dev-dependencies]
+rusqlite = { version = "0.43", features = ["trace"] }
 
 # 避免 Rust 剥离过程宏的调试信息后生成 macOS 27 无法加载的 LINKEDIT 布局。
 # https://github.com/rust-lang/rust/issues/157750

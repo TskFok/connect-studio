@@ -3,11 +3,11 @@ import tauriConf from '../../../../src-tauri/tauri.conf.json';
 import { normalizeCspSources } from './cspPolicy';
 
 const PRODUCTION_CSP: Record<string, string> = {
-  'default-src': "'self'",
+  'default-src': "'self' customprotocol: asset:",
   'script-src': "'self'",
   'style-src': "'self' 'unsafe-inline'",
-  'img-src': "'self' data: blob:",
-  'font-src': "'self'",
+  'img-src': "'self' asset: http://asset.localhost https://asset.localhost data: blob:",
+  'font-src': "'self' data:",
   'connect-src': 'ipc: http://ipc.localhost https://ipc.localhost',
   'frame-src': "'self'",
   'object-src': "'none'",
@@ -18,7 +18,11 @@ const PRODUCTION_CSP: Record<string, string> = {
 
 const DEV_CSP: Record<string, string> = {
   ...PRODUCTION_CSP,
-  'script-src': "'self' 'unsafe-inline' 'unsafe-eval'",
+  'default-src': "'self' customprotocol: asset: http://localhost:1420",
+  'script-src': "'self' 'unsafe-inline' 'unsafe-eval' http://localhost:1420",
+  'style-src': "'self' 'unsafe-inline' http://localhost:1420",
+  'img-src': "'self' asset: http://asset.localhost https://asset.localhost data: blob: http://localhost:1420",
+  'font-src': "'self' data: http://localhost:1420",
   'connect-src':
     'ipc: http://ipc.localhost https://ipc.localhost http://localhost:1420 ws://localhost:1420 ws://localhost:1421 http://127.0.0.1:1420 ws://127.0.0.1:1420 ws://127.0.0.1:1421',
 };

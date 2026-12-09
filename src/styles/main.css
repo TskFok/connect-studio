@@ -45,27 +45,98 @@ input, select { font: inherit; color: inherit; }
 .window {
   width: 100%; height: 100%;
   background: var(--surface);
-  display: flex; flex-direction: column; overflow: hidden; position: relative;
+  display: flex; flex-direction: row; overflow: hidden; position: relative;
 }
 
-/* ===== 顶栏：工作台切换是唯一主导航 ===== */
-.topbar { height: 56px; flex: none; display: flex; align-items: center; gap: 16px; padding: 0 16px 0 20px; border-bottom: 1px solid var(--border); }
-.logo { display: flex; align-items: center; gap: 10px; font-weight: 600; font-size: 15px; letter-spacing: -.01em; user-select: none; }
-.logo .mark { width: 26px; height: 26px; border-radius: 8px; background: var(--accent); display: grid; place-items: center; color: #fff; }
-.ws { display: flex; gap: 4px; padding: 4px; border-radius: 12px; background: var(--surface-3); margin-left: 8px; }
-.ws button { height: 34px; padding: 0 14px; border-radius: 9px; display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--text-2); }
-.ws button:hover { color: var(--text-1); }
-.ws button.is-on { background: var(--surface); color: var(--text-1); font-weight: 500; box-shadow: var(--shadow-sm); }
-.ws button .n { font-family: var(--mono); font-size: 11.5px; color: var(--text-3); }
-.icon-btn { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; color: var(--text-2); }
+/* ===== 主侧边栏：工作台切换是唯一主导航 ===== */
+.app-rail {
+  width: 76px; flex: none;
+  display: flex; flex-direction: column; align-items: center;
+  padding: 12px 8px; gap: 12px;
+  background: var(--bg-app);
+  border-right: 1px solid var(--border);
+  user-select: none;
+}
+.app-rail .logo {
+  width: 100%; padding-bottom: 10px;
+  display: flex; align-items: center; justify-content: center;
+  border-bottom: 1px solid var(--border);
+}
+.app-rail .logo .mark {
+  width: 34px; height: 34px; border-radius: 10px;
+  background: var(--accent); display: grid; place-items: center; color: #fff;
+  box-shadow: var(--shadow-sm);
+}
+.app-rail .ws {
+  width: 100%; display: flex; flex-direction: column; gap: 6px;
+}
+.app-rail .ws button {
+  position: relative;
+  width: 100%; min-height: 56px; padding: 10px 4px 7px;
+  border-radius: 10px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  font-size: 11.5px; line-height: 1.2; color: var(--text-2);
+  transition: background-color .14s ease, color .14s ease, box-shadow .14s ease;
+}
+.app-rail .ws button:hover {
+  background: var(--surface-2); color: var(--text-1);
+}
+.app-rail .ws button.is-on {
+  background: var(--surface); color: var(--accent); font-weight: 600;
+  box-shadow: var(--shadow-sm);
+}
+.app-rail .ws button.is-on::before {
+  content: "";
+  position: absolute; left: -8px; top: 12px; bottom: 12px; width: 3px;
+  border-radius: 0 3px 3px 0;
+  background: var(--accent);
+}
+.app-rail .ws button .ws-lbl { white-space: nowrap; }
+.app-rail .ws button .n {
+  position: absolute; top: 3px; right: 3px;
+  min-width: 16px; max-width: 34px; height: 16px; padding: 0 4px;
+  border-radius: 999px;
+  border: 1.5px solid var(--bg-app);
+  background: var(--surface-3); color: var(--text-3);
+  font-family: var(--mono); font-size: 9.5px; line-height: 13px; text-align: center;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.app-rail .ws button:hover .n {
+  border-color: var(--surface-2);
+}
+.app-rail .ws button.is-on .n {
+  border-color: var(--surface);
+  background: var(--accent-soft); color: var(--accent);
+}
+.rail-foot {
+  width: 100%; padding-top: 10px;
+  border-top: 1px solid var(--border);
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+}
+.icon-btn { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; color: var(--text-2); transition: background-color .14s ease, color .14s ease; }
 .icon-btn:hover { background: var(--surface-3); color: var(--text-1); }
-.env { height: 34px; padding: 0 12px; border-radius: 9px; border: 1px solid var(--border); display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; color: var(--text-2); }
-.env b { color: var(--text-1); font-weight: 600; }
+.app-rail .icon-btn { width: 100%; height: 36px; border-radius: 10px; }
+.app-rail .icon-btn:hover { background: var(--surface); color: var(--text-1); box-shadow: var(--shadow-sm); }
+.env {
+  width: 100%; padding: 6px 5px; border-radius: 10px;
+  border: 1px solid var(--border); background: var(--surface);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  color: var(--text-2);
+  transition: border-color .14s ease, background-color .14s ease, color .14s ease;
+}
+.env:hover { border-color: var(--border-strong); background: var(--surface-2); color: var(--text-1); }
+.env-head { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; line-height: 1.2; color: var(--text-3); }
+.env-head .dot { width: 6px; height: 6px; }
+.env b {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  font-size: 11.5px; line-height: 1.25; color: var(--text-1); font-weight: 600;
+}
 
-.stage { flex: 1; min-height: 0; position: relative; display: flex; }
+.stage { flex: 1; min-width: 0; min-height: 0; position: relative; display: flex; }
 .view { flex: 1; min-width: 0; display: none; }
 .view.is-on { display: flex; }
 .api-workspace-mount { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.terminal-workspace-mount { flex: 1; min-width: 0; min-height: 0; display: flex; }
 
 .btn { height: 34px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font-size: 13.5px; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .btn:hover { border-color: var(--border-strong); color: var(--text-1); }

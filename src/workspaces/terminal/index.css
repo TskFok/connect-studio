@@ -1,0 +1,156 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    /* 映射至 Connect Studio 浅色主题色板（HSL 裸三元组，避免与宿主 --border / --accent 冲突） */
+    --term-background: 0 0% 100%;
+    --term-foreground: 220 27% 9%;
+    --term-card: 0 0% 100%;
+    --term-card-foreground: 220 27% 9%;
+    --term-popover: 0 0% 100%;
+    --term-popover-foreground: 220 27% 9%;
+    --term-primary: 234 89% 63%;
+    --term-primary-foreground: 0 0% 100%;
+    --term-secondary: 220 20% 95%;
+    --term-secondary-foreground: 220 27% 9%;
+    --term-muted: 220 20% 95%;
+    --term-muted-foreground: 220 14% 46%;
+    --term-accent: 234 100% 97%;
+    --term-accent-foreground: 234 89% 56%;
+    --term-destructive: 0 68% 54%;
+    --term-destructive-foreground: 0 0% 100%;
+    --term-border: 218 20% 92%;
+    --term-input: 218 20% 90%;
+    --term-ring: 234 89% 63%;
+    --term-radius: 0.5rem;
+    --term-sidebar-background: 220 27% 98%;
+    --term-sidebar-foreground: 220 15% 34%;
+    --term-sidebar-primary: 234 89% 63%;
+    --term-sidebar-accent: 234 100% 97%;
+    --term-sidebar-border: 218 20% 92%;
+  }
+
+  [data-theme="dark"],
+  .dark {
+    /* 映射至 Connect Studio 深色主题色板 */
+    --term-background: 222 24% 10%;
+    --term-foreground: 220 33% 95%;
+    --term-card: 220 24% 12%;
+    --term-card-foreground: 220 33% 95%;
+    --term-popover: 220 24% 12%;
+    --term-popover-foreground: 220 33% 95%;
+    --term-primary: 234 100% 74%;
+    --term-primary-foreground: 222 24% 10%;
+    --term-secondary: 221 24% 15%;
+    --term-secondary-foreground: 220 33% 95%;
+    --term-muted: 221 24% 15%;
+    --term-muted-foreground: 219 13% 56%;
+    --term-accent: 232 40% 19%;
+    --term-accent-foreground: 234 100% 78%;
+    --term-destructive: 0 66% 45%;
+    --term-destructive-foreground: 220 33% 95%;
+    --term-border: 221 20% 18%;
+    --term-input: 221 20% 22%;
+    --term-ring: 234 100% 74%;
+    --term-sidebar-background: 220 24% 12%;
+    --term-sidebar-foreground: 221 19% 71%;
+    --term-sidebar-primary: 234 100% 74%;
+    --term-sidebar-accent: 232 40% 19%;
+    --term-sidebar-border: 221 20% 18%;
+  }
+
+  /* 关闭全局 Tailwind Preflight 后，仅在终端工作台与 Portal 内部提供基础边框与排版兜底 */
+  .terminal-workspace-root,
+  .terminal-workspace-root *,
+  .terminal-workspace-root ::before,
+  .terminal-workspace-root ::after,
+  .terminal-portal,
+  .terminal-portal *,
+  .terminal-portal ::before,
+  .terminal-portal ::after {
+    border-width: 0;
+    border-style: solid;
+    border-color: hsl(var(--term-border));
+  }
+
+  .terminal-workspace-root,
+  .terminal-portal {
+    font-family: var(--sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
+    color: hsl(var(--term-foreground));
+  }
+
+  .terminal-workspace-root {
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    display: flex;
+    overflow: hidden;
+    background-color: hsl(var(--term-background));
+    overscroll-behavior: none;
+  }
+
+  .terminal-workspace-root a {
+    color: inherit;
+    text-decoration: none;
+  }
+
+  [data-radix-scroll-area-viewport] {
+    overscroll-behavior: none;
+  }
+
+  /** xterm.js 缓冲区滚动容器：避免触控板到头时的边界回弹 */
+  .xterm .xterm-viewport {
+    overscroll-behavior: none;
+  }
+
+  @supports not selector(::-webkit-scrollbar) {
+    .xterm .xterm-viewport {
+      scrollbar-color: transparent transparent;
+      scrollbar-width: thin;
+    }
+
+    .xterm .xterm-viewport:hover {
+      scrollbar-color: rgb(148 163 184 / 55%) transparent;
+    }
+  }
+
+  /** Safari 需要无害样式变化来重绘 WebKit 滚动条伪元素 */
+  .xterm .xterm-viewport:hover {
+    --sshx-scrollbar-hover-repaint: ;
+  }
+
+  .xterm .xterm-viewport::-webkit-scrollbar {
+    width: 8px;
+  }
+
+  .xterm .xterm-viewport::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .xterm .xterm-viewport::-webkit-scrollbar-thumb {
+    background-clip: content-box;
+    background-color: transparent;
+    border: 2px solid transparent;
+    border-radius: 9999px;
+  }
+
+  .xterm .xterm-viewport:hover::-webkit-scrollbar-thumb {
+    background-color: rgb(148 163 184 / 55%);
+  }
+
+  .xterm .xterm-viewport::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(148 163 184 / 80%);
+  }
+}
+
+/*
+ * 动态壁纸模式：xterm 会把半透明的 theme.background 同步到 .xterm-viewport。
+ * 底层已有不透明主题色 + 壁纸层，viewport 再叠一层半透明会在 buffer 滚动时整体发暗。
+ */
+.sshx-terminal-mount--wallpaper .xterm .xterm-viewport {
+  background-color: transparent !important;
+}

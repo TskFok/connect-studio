@@ -7,6 +7,7 @@ export const APP_TEMPLATE = `
 <symbol id="i-api" viewBox="0 0 16 16"><path d="M14 2L7 9"/><path d="M14 2l-4 12-3-5-5-3z"/></symbol>
 <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4"/><path d="M10.2 10.2L14 14"/></symbol>
 <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></symbol>
+<symbol id="i-moon" viewBox="0 0 16 16"><path d="M13.2 10.1A5.6 5.6 0 0 1 5.9 2.8a5.6 5.6 0 1 0 7.3 7.3z"/></symbol>
 <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"/></symbol>
 <symbol id="i-play" viewBox="0 0 16 16"><path d="M4.5 3.2l8 4.8-8 4.8z"/></symbol>
 <symbol id="i-more" viewBox="0 0 16 16"><circle cx="3.5" cy="8" r="1"/><circle cx="8" cy="8" r="1"/><circle cx="12.5" cy="8" r="1"/></symbol>
@@ -31,70 +32,45 @@ export const APP_TEMPLATE = `
 
 <div class="window">
 
-  <!-- ============ 顶栏：三个工作台平级 ============ -->
-  <header class="topbar">
-    <div class="logo"><span class="mark"><svg class="ic sm"><use href="#i-db"/></svg></span>Connect Studio</div>
-    <nav class="ws" id="wsNav">
-      <button data-ws="term"><svg class="ic sm"><use href="#i-ssh"/></svg>终端<span class="n">3</span></button>
-      <button data-ws="data" class="is-on"><svg class="ic sm"><use href="#i-db"/></svg>数据<span class="n">5</span></button>
-      <button data-ws="api"><svg class="ic sm"><use href="#i-api"/></svg>接口<span class="n" id="apiEndpointBadge">0</span></button>
+  <!-- ============ 主侧边栏：三个工作台平级 ============ -->
+  <aside class="app-rail" aria-label="主导航">
+    <div class="logo" title="Connect Studio">
+      <span class="mark"><svg class="ic"><use href="#i-db"/></svg></span>
+    </div>
+    <nav class="ws" id="wsNav" aria-label="工作台切换">
+      <button type="button" data-ws="term" title="终端工作台 (1)">
+        <svg class="ic"><use href="#i-ssh"/></svg>
+        <span class="ws-lbl">终端</span>
+        <span class="n" id="termBadge">0</span>
+      </button>
+      <button type="button" data-ws="data" class="is-on" aria-current="page" title="数据工作台 (2)">
+        <svg class="ic"><use href="#i-db"/></svg>
+        <span class="ws-lbl">数据</span>
+        <span class="n">5</span>
+      </button>
+      <button type="button" data-ws="api" title="接口工作台 (3)">
+        <svg class="ic"><use href="#i-api"/></svg>
+        <span class="ws-lbl">接口</span>
+        <span class="n" id="apiEndpointBadge">0</span>
+      </button>
     </nav>
     <div class="spacer"></div>
-    <button class="env" id="envBtn"><span class="dot ok"></span>环境 <b>prod</b><svg class="ic sm"><use href="#i-chevd"/></svg></button>
-    <button class="icon-btn" id="themeBtn" title="切换主题"><svg class="ic"><use href="#i-sun"/></svg></button>
-  </header>
+    <div class="rail-foot">
+      <button type="button" class="env" id="envBtn" title="当前环境：prod">
+        <span class="env-head"><span class="dot ok"></span><span class="env-k">环境</span></span>
+        <b>prod</b>
+      </button>
+      <button type="button" class="icon-btn" id="themeBtn" title="切换主题" aria-label="切换主题">
+        <svg class="ic"><use href="#i-sun"/></svg>
+      </button>
+    </div>
+  </aside>
 
   <div class="stage">
 
-    <!-- ================= 终端工作台（独立界面） ================= -->
+    <!-- ================= 终端工作台（独立 React 工作区） ================= -->
     <section class="view term-ws" data-ws="term">
-      <aside class="side" id="termSide">
-        <div class="side-h">SSH 主机<span class="spacer"></span><button class="btn sm" id="addHost"><svg class="ic sm"><use href="#i-plus"/></svg>主机</button></div>
-        <div class="side-tools">
-          <div class="tsearch sm"><svg class="ic sm"><use href="#i-search"/></svg><input id="hq" placeholder="搜索主机" /></div>
-          <div class="tgl" id="onlineOnly"><i class="sw"></i>仅显示在线</div>
-        </div>
-        <div class="side-b" id="hostList"></div>
-        <div class="side-f">
-          <div class="derive">
-            <div class="derive-t">bastion 派生的数据连接</div>
-            <div class="derive-row"><span class="tile sm" style="background:var(--p-db)"><svg class="ic"><use href="#i-db"/></svg></span>orders-db<span class="mono muted" style="margin-left:auto">3306</span></div>
-            <div class="derive-row"><span class="tile sm" style="background:var(--p-es)"><svg class="ic"><use href="#i-es"/></svg></span>logs<span class="mono muted" style="margin-left:auto">9200</span></div>
-            <div class="derive-row"><span class="tile sm" style="background:var(--p-redis)"><svg class="ic"><use href="#i-redis"/></svg></span>cache<span class="mono muted" style="margin-left:auto">6379</span></div>
-            <button class="btn sm" id="deriveBtn" style="justify-content:center"><svg class="ic sm"><use href="#i-plus"/></svg>基于 bastion 新建连接</button>
-          </div>
-        </div>
-      </aside>
-
-      <div class="term-main">
-        <div class="tabsbar">
-          <div class="tab is-on"><span class="bar" style="background:var(--p-ssh)"></span>bastion · shell<span class="x"><svg class="ic sm"><use href="#i-x"/></svg></span></div>
-          <div class="tab"><span class="bar" style="background:var(--p-ssh)"></span>bastion · tail -f app.log<span class="x"><svg class="ic sm"><use href="#i-x"/></svg></span></div>
-          <div class="tab"><span class="bar" style="background:var(--p-ssh)"></span>web-01 · shell<span class="x"><svg class="ic sm"><use href="#i-x"/></svg></span></div>
-          <button class="tab-add" title="新建会话"><svg class="ic sm"><use href="#i-plus"/></svg></button>
-          <span class="spacer"></span>
-          <button class="btn ghost sm"><svg class="ic sm"><use href="#i-split"/></svg>分屏</button>
-          <button class="btn ghost sm"><svg class="ic sm"><use href="#i-upload"/></svg>SFTP</button>
-        </div>
-        <div class="term"><span class="dim">Connected to bastion (10.0.0.5) · ed25519 · 9 ms</span>
-<span class="pr">ushopal@bastion</span>:<span class="pth">~</span>$ docker ps --format <span class="wrn">"table {{.Names}}\\t{{.Status}}"</span>
-<span class="okk">NAMES              STATUS</span>
-order-service       Up 6 days
-payment-service     Up 6 days
-log-collector       Up 2 hours
-<span class="pr">ushopal@bastion</span>:<span class="pth">~</span>$ tail -f /var/log/app/order.log | grep -i <span class="wrn">"error"</span>
-<span class="dim">2026-12-09 15:58:12</span> <span class="wrn">ERROR</span> order-service: upstream timeout after 3000ms (order_id=8812034)
-<span class="dim">2026-12-09 15:58:47</span> <span class="wrn">ERROR</span> order-service: upstream timeout after 3000ms (order_id=8812102)
-<span class="pr">ushopal@bastion</span>:<span class="pth">~</span>$ <span class="cur"></span></div>
-        <div class="term-foot">
-          <span><span class="dot ok" style="display:inline-block;margin-right:6px"></span>已连接 · 9 ms</span>
-          <span>SSH-2.0 · ed25519</span>
-          <span>终端工作台不显示结果区，整窗即终端</span>
-          <span class="spacer"></span>
-          <span class="kbd">⌘B</span><span>侧栏</span>
-          <span class="kbd">⌘D</span><span>分屏</span>
-        </div>
-      </div>
+      <div id="terminalWorkspaceRoot" class="terminal-workspace-mount"></div>
     </section>
 
     <!-- ================= 数据工作台 ================= -->
@@ -252,50 +228,6 @@ log-collector       Up 2 hours
         <div class="pal-in"><svg class="ic"><use href="#i-search"/></svg><input id="palInput" placeholder="搜索数据连接、表、key、索引" /></div>
         <div id="palList"></div>
         <div class="pal-foot"><span>仅搜索数据工作台</span><span>终端与接口请在各自工作台内查找</span><span class="spacer"></span><span class="kbd">Esc</span></div>
-      </div>
-    </div>
-
-    <!-- ============ 添加 SSH 主机对话框 ============ -->
-    <div class="mask" id="hostMask">
-      <div class="dlg" style="width:560px">
-        <div class="dlg-h">
-          <h2>添加 SSH 主机</h2>
-          <p>主机是基础设施：终端工作台连它，数据连接可以基于它派生隧道</p>
-        </div>
-        <div class="dlg-b">
-          <div>
-            <div class="lbl">连接信息</div>
-            <div class="fields" style="grid-template-columns:1fr 1fr">
-              <div class="field"><div class="fl">名称</div><div class="inp filled">jump-02</div></div>
-              <div class="field"><div class="fl">主机</div><div class="inp filled">10.0.0.9</div></div>
-              <div class="field"><div class="fl">端口</div><div class="inp filled">22</div></div>
-              <div class="field"><div class="fl">用户名</div><div class="inp filled">ushopal</div></div>
-            </div>
-          </div>
-          <div>
-            <div class="lbl">认证方式</div>
-            <div class="srcs">
-              <button class="src is-on" data-auth="key">
-                <div class="src-t"><svg class="ic sm"><use href="#i-key"/></svg>密钥</div>
-                <div class="src-d">ed25519 · ~/.ssh/id_ed25519</div>
-              </button>
-              <button class="src" data-auth="pwd">
-                <div class="src-t"><svg class="ic sm"><use href="#i-ssh"/></svg>密码</div>
-                <div class="src-d">存入凭证保险箱</div>
-              </button>
-            </div>
-          </div>
-          <div class="tunnel-note">
-            <svg class="ic sm"><use href="#i-tunnel"/></svg>
-            <span>保存后即可在「新建数据连接」里选它做隧道</span>
-          </div>
-        </div>
-        <div class="dlg-f">
-          <div class="verify" id="hostVerify"><span class="msg">测试通过后才会出现在主机列表</span></div>
-          <button class="btn" id="hostClose">取消</button>
-          <button class="btn" id="hostTest">测试连接</button>
-          <button class="btn primary" id="hostSave">测试并保存</button>
-        </div>
       </div>
     </div>
 
