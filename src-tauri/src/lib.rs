@@ -376,6 +376,7 @@ pub fn run() {
         .setup(|app| -> Result<(), Box<dyn std::error::Error>> {
             let app_handle = app.handle().clone();
             let master_key = Arc::new(master_key::MasterKeyProvider::system());
+            redis_ws::require_existing_master_key(&app_handle.path().app_data_dir()?, &master_key)?;
             terminal::db::init_database(&app_handle, &master_key)?;
             db_ws::init_db_state(&app_handle, &master_key)?;
             redis_ws::init_redis_state(&app_handle, &master_key)?;

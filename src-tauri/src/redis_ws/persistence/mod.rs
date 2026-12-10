@@ -10,6 +10,8 @@ mod ssh_host_keys;
 #[cfg(windows)]
 mod windows_permissions;
 
+#[cfg(test)]
+pub(crate) use credential_vault::test_support::MemoryKeys;
 pub use credential_vault::{
     CredentialVault, NoopSecretStore, SharedMasterVaultKeyStore, SystemVaultKeyStore, VaultKeyStore,
 };

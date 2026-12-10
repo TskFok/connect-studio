@@ -1,6 +1,11 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use tauri::Manager;
+
+use crate::master_key::MasterKeyProvider;
 
 pub mod commands;
 pub mod domain;
@@ -13,6 +18,8 @@ use persistence::{
     CredentialVault, JsonProfileRepository, NoopSecretStore, ProfileRepository, SecretStore,
     SharedMasterVaultKeyStore, SystemVaultKeyStore,
 };
+
+const VAULT_FILE_NAME: &str = "connection-secrets.json";
 
 pub struct RedisAppState {
     pub(crate) analysis_tasks: redis::analysis_tasks::AnalysisTaskManager,
@@ -79,9 +86,23 @@ impl RedisAppState {
     }
 }
 
+pub(crate) fn require_existing_master_key(
+    app_data_dir: &Path,
+    master_key: &MasterKeyProvider,
+) -> Result<(), Box<dyn std::error::Error>> {
+    // Terminal 数据库首次初始化时可以创建主密钥，已有 v2 金库时先确认原密钥存在。
+    let vault_path = app_data_dir.join("redis").join(VAULT_FILE_NAME);
+    if CredentialVault::requires_existing_key(&vault_path)
+        .map_err(|e| format!("读取 Redis 凭据金库失败: {e}"))?
+    {
+        master_key.load_master_key(false)?;
+    }
+    Ok(())
+}
+
 pub fn init_redis_state(
     app_handle: &tauri::AppHandle,
-    master_key: &Arc<crate::master_key::MasterKeyProvider>,
+    master_key: &Arc<MasterKeyProvider>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let app_data_dir = app_handle
         .path()
@@ -93,17 +114,19 @@ pub fn init_redis_state(
     let profiles: Arc<dyn ProfileRepository> = Arc::new(JsonProfileRepository::new(
         redis_data_dir.join("connections.json"),
     ));
-    let secrets: Arc<dyn SecretStore> = Arc::new(CredentialVault::with_legacy_keys(
-        redis_data_dir.join("connection-secrets.json"),
+    let vault = CredentialVault::new(
+        redis_data_dir.join(VAULT_FILE_NAME),
         Arc::new(SharedMasterVaultKeyStore::new(Arc::clone(master_key))),
-        Arc::new(SystemVaultKeyStore),
         Arc::new(NoopSecretStore),
-    ));
+    );
+    vault
+        .initialize(&SystemVaultKeyStore)
+        .map_err(|_| "初始化 Redis 凭据金库失败，请检查系统钥匙串及金库文件后重新启动")?;
     let shared_known_hosts = app_data_dir.join("known_hosts");
     let resolver = terminal_ssh::app_handle_resolver(app_handle.clone());
     app_handle.manage(RedisAppState::with_data_dir_and_integrations(
         profiles,
-        secrets,
+        Arc::new(vault),
         redis_data_dir,
         Some(shared_known_hosts),
         Some(resolver),

@@ -1465,6 +1465,97 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn connection_commands_use_initialized_vault_without_keychain_access() {
+        use crate::master_key::{test_support::MemoryMasterKeyStore, KeyDomain, MasterKeyProvider};
+        use crate::redis_ws::persistence::{
+            CredentialVault, MemoryKeys, NoopSecretStore, SharedMasterVaultKeyStore,
+        };
+        use tauri::Manager;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("connection-secrets.json");
+        let master_store = Arc::new(MemoryMasterKeyStore::with_key(vec![3; 32]));
+        let open_vault = || {
+            let provider = Arc::new(MasterKeyProvider::new(master_store.clone()));
+            provider
+                .derive_key(KeyDomain::TerminalDatabase, false)
+                .unwrap();
+            CredentialVault::new(
+                path.clone(),
+                Arc::new(SharedMasterVaultKeyStore::new(provider)),
+                Arc::new(NoopSecretStore),
+            )
+        };
+        open_vault()
+            .write(
+                "local",
+                &ConnectionSecrets {
+                    password: Some("saved-password".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        master_store.get_calls.store(0, Ordering::SeqCst);
+        let mut saved_profile = profile("local", "Local", true);
+        saved_profile.ssh = Some(
+            serde_json::from_value(serde_json::json!({
+                "terminal_ssh_connection_id": "unavailable-host",
+                "host": "ssh.example",
+                "port": 22,
+                "username": "ops",
+            }))
+            .unwrap(),
+        );
+        let profiles = Arc::new(RecordingProfileRepository::new(vec![saved_profile.clone()]));
+        let legacy_keys = MemoryKeys::new(77);
+        let vault = Arc::new(open_vault());
+        vault.initialize(&legacy_keys).unwrap();
+        assert_eq!(master_store.get_calls.load(Ordering::SeqCst), 1);
+        let state = AppState::with_data_dir(profiles, vault.clone(), dir.path().to_owned());
+        let app = tauri::test::mock_builder()
+            .manage(state)
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+
+        // 此状态没有 Terminal SSH 解析器。两条命令读取凭据后会在建立隧道前返回错误。
+        assert_eq!(
+            redis_test_connection(app.state(), save_input(saved_profile.clone(), None))
+                .await
+                .unwrap_err(),
+            AppError::SshTunnelFailed
+        );
+        let state = app.state::<AppState>();
+        assert_eq!(
+            open_connection_inner(state.inner(), "local")
+                .await
+                .unwrap_err(),
+            AppError::SshTunnelFailed
+        );
+        save_connection_inner(
+            state.inner(),
+            save_input(saved_profile, Some("updated-password")),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            vault.read("local").unwrap().unwrap().password.as_deref(),
+            Some("updated-password")
+        );
+        assert_eq!(
+            open_connection_inner(state.inner(), "local")
+                .await
+                .unwrap_err(),
+            AppError::SshTunnelFailed
+        );
+        delete_connection_inner(state.inner(), "local").await.unwrap();
+        assert_eq!(vault.read("local").unwrap(), None);
+        assert_eq!(master_store.get_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(master_store.set_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(legacy_keys.reads.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
     async fn conditional_close_ipc_preserves_newer_cli_and_closes_the_matching_connection() {
         use tauri::Manager;
         let (port, _) = spawn_cli_redis("current").await;

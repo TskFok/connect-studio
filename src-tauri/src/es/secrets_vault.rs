@@ -379,7 +379,7 @@ mod tests {
         es::ConnectionPasswordHint,
         master_key::test_support::MemoryMasterKeyStore,
         redis_ws::persistence::{
-            ConnectionSecrets, CredentialVault, NoopSecretStore, SecretStore,
+            ConnectionSecrets, CredentialVault, MemoryKeys, NoopSecretStore, SecretStore,
             SharedMasterVaultKeyStore,
         },
         terminal::db::{connection, migration},
@@ -558,7 +558,9 @@ mod tests {
     #[test]
     fn terminal_redis_and_es_share_one_master_key_read_per_launch() {
         let dir = tempfile::tempdir().unwrap();
+        let redis_path = dir.path().join("redis").join("connection-secrets.json");
         let master_store = Arc::new(MemoryMasterKeyStore::with_key(vec![61u8; 32]));
+        let legacy_redis_keys = MemoryKeys::new(91);
 
         // First launch: initialize Terminal DB, ES vault, and Redis vault.
         {
@@ -602,10 +604,11 @@ mod tests {
                 .unwrap();
 
             let redis_vault = CredentialVault::new(
-                dir.path().join("redis-secrets.json"),
+                redis_path.clone(),
                 Arc::new(SharedMasterVaultKeyStore::new(provider.clone())),
                 Arc::new(NoopSecretStore),
             );
+            redis_vault.initialize(&legacy_redis_keys).unwrap();
             redis_vault
                 .write(
                     "redis-1",
@@ -624,11 +627,20 @@ mod tests {
         master_store.get_calls.store(0, Ordering::SeqCst);
         {
             let provider = Arc::new(MasterKeyProvider::new(master_store.clone()));
+            crate::redis_ws::require_existing_master_key(dir.path(), &provider).unwrap();
 
             let conn = rusqlite::Connection::open(dir.path().join("terminal.db")).unwrap();
             crate::terminal::db::credentials::initialize(&conn, &provider).unwrap();
             let hosts = connection::list_all(&conn).unwrap();
             assert_eq!(hosts[0].password.as_deref(), Some("term-pass"));
+
+            let redis_vault = CredentialVault::new(
+                redis_path,
+                Arc::new(SharedMasterVaultKeyStore::new(provider.clone())),
+                Arc::new(NoopSecretStore),
+            );
+            redis_vault.initialize(&legacy_redis_keys).unwrap();
+            assert_eq!(master_store.get_calls.load(Ordering::SeqCst), 1);
 
             let es_vault = EsSecretsVault::with_legacy(
                 dir.path().join("es-secrets.json"),
@@ -644,26 +656,33 @@ mod tests {
                 Some("es-pass")
             );
 
-            let redis_vault = CredentialVault::new(
-                dir.path().join("redis-secrets.json"),
-                Arc::new(SharedMasterVaultKeyStore::new(provider.clone())),
-                Arc::new(NoopSecretStore),
-            );
-            assert_eq!(
-                redis_vault
-                    .read("redis-1")
-                    .unwrap()
-                    .unwrap()
-                    .password
-                    .as_deref(),
-                Some("redis-pass")
-            );
+            for id in ["redis-2", "redis-3"] {
+                assert_eq!(
+                    redis_vault
+                        .read("redis-1")
+                        .unwrap()
+                        .unwrap()
+                        .password
+                        .as_deref(),
+                    Some("redis-pass")
+                );
+                let secrets = ConnectionSecrets {
+                    password: Some(id.into()),
+                    ..Default::default()
+                };
+                redis_vault.write(id, &secrets).unwrap();
+                assert_eq!(redis_vault.read(id).unwrap(), Some(secrets));
+                redis_vault.delete(id).unwrap();
+                assert_eq!(redis_vault.read(id).unwrap(), None);
+            }
 
             assert_eq!(
                 master_store.get_calls.load(Ordering::SeqCst),
                 1,
                 "重启后终端、ES、Redis 三个工作台合计只能访问系统钥匙串一次"
             );
+            assert_eq!(master_store.set_calls.load(Ordering::SeqCst), 0);
+            assert_eq!(legacy_redis_keys.reads.load(Ordering::SeqCst), 0);
         }
     }
 }
