@@ -1,6 +1,7 @@
 /**
  * @vitest-environment jsdom
  */
+import { readFileSync } from "node:fs";
 import { act, render } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -108,6 +109,7 @@ vi.mock("monaco-editor", () => ({
 }));
 
 import { ConsoleEditor } from "../console-editor";
+import { EsHostProvider } from "../../../providers/workspace-context";
 
 describe("ConsoleEditor", () => {
   beforeEach(() => {
@@ -140,7 +142,27 @@ describe("ConsoleEditor", () => {
   });
 
   it("模型销毁并再次挂载后只注册一次语言和补全", () => {
-    const first = render(<ConsoleEditor value={currentModel.getValue()} onChange={vi.fn()} />);
+    const tokenStyle = document.createElement("style");
+    tokenStyle.textContent = readFileSync("src/styles/tokens.css", "utf8");
+    document.head.appendChild(tokenStyle);
+    const readSurface = (theme: "light" | "dark") => {
+      const probe = document.createElement("div");
+      probe.dataset.theme = theme;
+      document.body.appendChild(probe);
+      const surface = getComputedStyle(probe).getPropertyValue("--surface").trim();
+      probe.remove();
+      expect(surface).toMatch(/^#[\da-f]{6}$/i);
+      return surface;
+    };
+    const lightSurface = readSurface("light");
+    const darkSurface = readSurface("dark");
+    const renderEditor = (theme: "light" | "dark") => (
+      <EsHostProvider value={{ active: true, theme }}>
+        <ConsoleEditor value={currentModel.getValue()} onChange={vi.fn()} />
+      </EsHostProvider>
+    );
+
+    const first = render(renderEditor("light"));
     const beforeMount = (editorMock.mock.lastCall?.[0] as { beforeMount: (instance: unknown) => void }).beforeMount;
     const monacoInstance = {
       editor: { defineTheme },
@@ -153,7 +175,16 @@ describe("ConsoleEditor", () => {
         IndentAction: { Indent: 1, IndentOutdent: 2 },
       },
     };
-    beforeMount(monacoInstance);
+    try {
+      beforeMount(monacoInstance);
+      expect(editorMock).toHaveBeenLastCalledWith(expect.objectContaining({ theme: "es-console-theme" }));
+      first.rerender(renderEditor("dark"));
+      expect(editorMock).toHaveBeenLastCalledWith(expect.objectContaining({ theme: "es-console-theme-dark" }));
+      first.rerender(renderEditor("light"));
+      expect(editorMock).toHaveBeenLastCalledWith(expect.objectContaining({ theme: "es-console-theme" }));
+    } finally {
+      tokenStyle.remove();
+    }
     currentModel.dispose();
     first.unmount();
     currentModel = createModel();
@@ -164,6 +195,14 @@ describe("ConsoleEditor", () => {
     expect(setMonarchTokensProvider).toHaveBeenCalledTimes(1);
     expect(setLanguageConfiguration).toHaveBeenCalledTimes(1);
     expect(defineTheme).toHaveBeenCalledTimes(2);
+    expect(defineTheme).toHaveBeenCalledWith("es-console-theme", expect.objectContaining({
+      base: "vs",
+      colors: expect.objectContaining({ "editor.background": lightSurface, "editorGutter.background": lightSurface }),
+    }));
+    expect(defineTheme).toHaveBeenCalledWith("es-console-theme-dark", expect.objectContaining({
+      base: "vs-dark",
+      colors: expect.objectContaining({ "editor.background": darkSurface, "editorGutter.background": darkSurface }),
+    }));
     expect(registerCompletionItemProvider).toHaveBeenCalledTimes(1);
   });
 

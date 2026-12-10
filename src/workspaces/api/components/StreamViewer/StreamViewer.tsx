@@ -1,6 +1,6 @@
 import { useRef, useEffect, useState } from 'react';
-import { JsonView, darkStyles } from 'react-json-view-lite';
-import 'react-json-view-lite/dist/index.css';
+import { JsonView } from 'react-json-view-lite';
+import { jsonSyntaxStyles } from '../ResponseViewer/jsonSyntaxStyles';
 import { useResponseStore } from '../../stores/responseStore';
 import { useErrorLogStore } from '../../stores/errorLogStore';
 import { useSettingsStore } from '../../stores/settingsStore';
@@ -112,7 +112,7 @@ export function StreamViewer({
                     {(() => {
                       const parsed = tryParse(m.content);
                       return parsed ? (
-                        <JsonView data={parsed} style={darkStyles} />
+                        <JsonView data={parsed} style={jsonSyntaxStyles} />
                       ) : (
                         <pre>{m.content}</pre>
                       );

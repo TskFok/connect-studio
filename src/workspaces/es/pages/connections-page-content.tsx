@@ -729,7 +729,7 @@ export function ConnectionsPage() {
     <div className="app-shell h-full min-h-0 overflow-hidden bg-background">
       <div className="flex h-full min-h-0 lg:flex-row">
         <aside
-          className="app-sidebar hidden min-h-0 shrink-0 flex-col overflow-hidden border-r border-[#27304f] bg-[#0f1633] px-3 py-5 text-[#dfe5ef] lg:flex"
+          className="app-sidebar hidden lg:flex"
           style={{ width: CONSOLE_SIDEBAR_WIDTH_DEFAULT }}
         >
           {sidebarPanel}
@@ -743,7 +743,7 @@ export function ConnectionsPage() {
         </ConsoleMobileDrawer>
         <main className="workspace-main flex min-h-0 min-w-0 flex-1 flex-col bg-background p-3 sm:p-5">
           {!isLgSplit ? (
-            <Button variant="outline" className="mb-3 h-10 shrink-0 self-start rounded-md border-border bg-white px-3 text-xs text-slate-900 shadow-none" onClick={() => setMobileDrawerOpen(true)}>
+            <Button variant="outline" className="mb-3 self-start" onClick={() => setMobileDrawerOpen(true)}>
               <PanelLeftOpen className="mr-2 h-4 w-4" />
               连接列表
             </Button>
@@ -839,7 +839,7 @@ export function ConnectionsPage() {
           </>
         }
       >
-        <div className="text-sm leading-7 text-slate-600">确认放弃后，会执行刚才的操作。</div>
+        <div className="text-sm leading-7 text-muted-foreground">确认放弃后，会执行刚才的操作。</div>
       </Dialog>
 
       <Dialog
@@ -867,7 +867,7 @@ export function ConnectionsPage() {
           </>
         }
       >
-        <div className="text-sm leading-7 text-slate-600">删除后不可恢复。</div>
+        <div className="text-sm leading-7 text-muted-foreground">删除后不可恢复。</div>
       </Dialog>
 
       <Dialog
@@ -900,7 +900,7 @@ export function ConnectionsPage() {
           </>
         }
       >
-        <div className="text-sm leading-7 text-slate-600">删除后不可恢复。</div>
+        <div className="text-sm leading-7 text-muted-foreground">删除后不可恢复。</div>
       </Dialog>
 
       <Dialog
@@ -946,13 +946,13 @@ export function ConnectionsPage() {
         }
       >
         {pendingHostKeyTrust ? (
-          <div className="space-y-3 text-xs leading-6 text-slate-700">
-            <div className="rounded-md border border-border bg-slate-50 p-3 font-mono">
+          <div className="space-y-3 text-xs leading-6 text-foreground">
+            <div className="rounded-md border border-border bg-surface-subtle p-3 font-mono">
               <div>主机：{pendingHostKeyTrust.host}:{pendingHostKeyTrust.port}</div>
               <div>算法：{pendingHostKeyTrust.algorithm}</div>
               <div className="break-all">指纹：{pendingHostKeyTrust.fingerprint}</div>
             </div>
-            <label className="flex cursor-pointer items-start gap-2 text-xs text-slate-700">
+            <label className="flex cursor-pointer items-start gap-2 text-xs text-foreground">
               <input
                 type="checkbox"
                 className="mt-1"

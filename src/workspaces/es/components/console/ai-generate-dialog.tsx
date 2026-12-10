@@ -87,17 +87,17 @@ export function AiGenerateDialog({
     >
       <div className="space-y-4">
         {!aiEnabled ? (
-          <div className="rounded-lg border border-amber-100 bg-amber-50/70 px-4 py-3 text-sm leading-7 text-amber-900">
+          <div className="rounded-lg border border-warning-border bg-warning-soft px-4 py-3 text-sm leading-7 text-warning">
             AI 功能未启用，请先在 AI 设置中开启。
           </div>
         ) : !aiConfigured ? (
-          <div className="rounded-lg border border-amber-100 bg-amber-50/70 px-4 py-3 text-sm leading-7 text-amber-900">
+          <div className="rounded-lg border border-warning-border bg-warning-soft px-4 py-3 text-sm leading-7 text-warning">
             AI 服务尚未配置完成，请填写服务地址与模型。
           </div>
         ) : null}
 
         <div>
-          <label className="text-sm font-semibold text-slate-700" htmlFor="ai-generate-description">
+          <label className="text-sm font-semibold text-foreground" htmlFor="ai-generate-description">
             请求描述
           </label>
           <Textarea
@@ -111,7 +111,7 @@ export function AiGenerateDialog({
         </div>
 
         {generateError ? (
-          <div className="rounded-lg border border-rose-100 bg-rose-50/70 px-4 py-3 text-sm leading-7 text-rose-800">
+          <div className="rounded-lg border border-destructive-border bg-destructive-soft px-4 py-3 text-sm leading-7 text-destructive">
             {generateError}
           </div>
         ) : null}
@@ -120,17 +120,17 @@ export function AiGenerateDialog({
           <div className="space-y-3">
             {hasStreamingReasoning ? (
               <div>
-                <p className="text-sm font-semibold text-slate-700">AI 思考过程</p>
-                <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-slate-100 px-4 py-3 text-xs leading-6 text-slate-700">
+                <p className="text-sm font-semibold text-foreground">AI 思考过程</p>
+                <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-surface-muted px-4 py-3 text-xs leading-6 text-foreground">
                   {streamingReasoningText}
                 </pre>
               </div>
             ) : null}
             <div>
-              <p className="text-sm font-semibold text-slate-700">
+              <p className="text-sm font-semibold text-foreground">
                 {hasStreamingReasoning ? "生成结果" : "AI 流式输出"}
               </p>
-              <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-slate-950 px-4 py-3 text-xs leading-6 text-slate-100">
+              <pre className="mt-2 max-h-64 overflow-auto rounded-lg bg-surface-muted px-4 py-3 text-xs leading-6 text-foreground">
                 {streamingContentText || (hasStreamingReasoning ? "思考完成，正在生成请求内容..." : "等待 AI 响应...")}
               </pre>
             </div>
@@ -139,8 +139,8 @@ export function AiGenerateDialog({
 
         {generatedContent && !showStreaming ? (
           <div>
-            <p className="text-sm font-semibold text-slate-700">生成的请求内容</p>
-            <pre className="mt-2 max-h-80 overflow-auto rounded-lg bg-slate-950 px-4 py-3 text-xs leading-6 text-slate-100">
+            <p className="text-sm font-semibold text-foreground">生成的请求内容</p>
+            <pre className="mt-2 max-h-80 overflow-auto rounded-lg bg-surface-muted px-4 py-3 text-xs leading-6 text-foreground">
               {generatedContent}
             </pre>
           </div>

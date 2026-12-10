@@ -21,15 +21,15 @@ describe("terminalConnectionPicker", () => {
     );
   });
 
-  it("重点连接在终端连接选择器中使用琥珀色重点样式", () => {
+  it("重点连接在终端连接选择器中使用主题警示色", () => {
     const important = getTerminalConnectionPickerCardState(true);
-    expect(important.cardClassName).toContain("border-amber-500");
-    expect(important.cardClassName).toContain("shadow-[0_0_0_3px");
-    expect(important.iconClassName).toContain("text-amber-700");
+    expect(important.cardClassName).toContain("border-warning");
+    expect(important.iconWrapClassName).toContain("bg-warning-soft");
+    expect(important.iconClassName).toContain("text-warning");
     expect(important.badgeLabel).toBe("重点");
 
     const normal = getTerminalConnectionPickerCardState(false);
-    expect(normal.cardClassName).not.toContain("border-amber-500");
+    expect(normal.cardClassName).not.toContain("border-warning");
     expect(normal.iconClassName).toContain("text-muted-foreground");
     expect(normal.badgeLabel).toBeNull();
   });

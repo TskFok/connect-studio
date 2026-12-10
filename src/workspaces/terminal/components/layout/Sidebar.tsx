@@ -56,10 +56,10 @@ export function Sidebar() {
         collapsed ? "w-[68px]" : "w-[220px]"
       )}
     >
-      <ScrollArea className="flex-1 py-4">
-        <nav className="flex flex-col gap-1 px-3">
+      <ScrollArea className="flex-1 py-3">
+        <nav className="flex flex-col gap-1 px-2">
           {!collapsed && (
-            <span className="mb-2 px-3 text-xs font-semibold uppercase tracking-wider text-sidebar-foreground/50">
+            <span className="mb-1 px-3 text-[length:var(--cs-font-size-xs)] font-semibold text-sidebar-foreground">
               菜单
             </span>
           )}
@@ -68,17 +68,18 @@ export function Sidebar() {
               <NavLink
                 key={item.path}
                 to={item.path}
+                aria-label={collapsed ? item.label : undefined}
                 className={({ isActive }) =>
                   cn(
-                    "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
+                    "group terminal-focus flex min-h-[var(--cs-control-md)] items-center gap-2 rounded-md px-3 font-medium transition-colors",
                     isActive
-                      ? "bg-sidebar-accent text-sidebar-primary"
-                      : "text-sidebar-foreground/70 hover:bg-sidebar-accent/50 hover:text-sidebar-foreground",
+                      ? "bg-sidebar-accent font-semibold text-foreground"
+                      : "text-sidebar-foreground hover:bg-surface-muted hover:text-foreground",
                     collapsed && "justify-center px-0"
                   )
                 }
               >
-                <item.icon className="h-5 w-5 shrink-0" />
+                <item.icon className="h-4 w-4 shrink-0 group-aria-[current=page]:text-sidebar-primary" />
                 {!collapsed && <span>{item.label}</span>}
               </NavLink>
             );
@@ -99,16 +100,18 @@ export function Sidebar() {
         </nav>
       </ScrollArea>
 
-      <div className="border-t border-sidebar-border p-3">
+      <div className="border-t border-sidebar-border p-2">
         <button
+          type="button"
+          aria-label={collapsed ? "展开侧栏" : "收起侧栏"}
           onClick={toggleSidebar}
-          className="flex w-full items-center justify-center rounded-lg px-3 py-2 text-sm text-sidebar-foreground/70 transition-colors hover:bg-sidebar-accent/50 hover:text-sidebar-foreground"
+          className="terminal-focus flex min-h-[var(--cs-control-md)] w-full items-center justify-center gap-2 rounded-md px-3 text-sidebar-foreground transition-colors hover:bg-surface-muted hover:text-foreground"
         >
           {collapsed ? (
-            <ChevronsRight className="h-5 w-5" />
+            <ChevronsRight className="h-4 w-4" />
           ) : (
             <>
-              <ChevronsLeft className="h-5 w-5 mr-2" />
+              <ChevronsLeft className="h-4 w-4" />
               <span>收起侧栏</span>
             </>
           )}

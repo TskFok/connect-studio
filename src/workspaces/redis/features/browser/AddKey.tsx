@@ -4,6 +4,7 @@ import Toast from "../../components/Toast";
 import { useFeedbackState } from "../../components/useFeedbackState";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useRedisWorkspaceContext } from "../../workspaceContext";
 
 import { createArray, createKey, createVectorSet } from "../../lib/tauri";
 import type {
@@ -228,6 +229,7 @@ export function AddKey({
   onCreated,
   onCancel,
 }: AddKeyProps) {
+  const { theme } = useRedisWorkspaceContext();
   const titleId = useId();
   const dialogRef = useRef<HTMLFormElement>(null);
   const keyInputRef = useRef<HTMLInputElement>(null);
@@ -458,7 +460,7 @@ export function AddKey({
   };
 
   return createPortal(
-    <div className="browser-add-key-backdrop redis-portal" onClick={(event) => {
+    <div className="browser-add-key-backdrop redis-portal" data-theme={theme} onClick={(event) => {
       if (event.target === event.currentTarget && !isBusy) onCancel();
     }}>
       <form ref={dialogRef} className="browser-add-key" role="dialog" aria-modal="true" aria-labelledby={titleId}

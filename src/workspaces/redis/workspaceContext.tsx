@@ -4,8 +4,8 @@ import type { TerminalSshHostSummary } from "./lib/types";
 export interface RedisWorkspaceContextValue {
   /** Whether the Redis workspace is currently active in Connect Studio. Defaults to true for standalone component tests. */
   active: boolean;
-  /** Current Connect Studio theme. */
-  theme: "light" | "dark";
+  /** Workspace theme. Standalone components inherit the host theme. */
+  theme?: "light" | "dark";
   /** Whether running inside Connect Studio with Terminal SSH host reuse enabled. */
   terminalSshEnabled: boolean;
   /** Maintained SSH hosts from Connect Studio Terminal workspace. */
@@ -20,7 +20,6 @@ export interface RedisWorkspaceContextValue {
 
 const defaultContext: RedisWorkspaceContextValue = {
   active: true,
-  theme: "light",
   terminalSshEnabled: false,
   terminalSshHosts: [],
   terminalSshLoading: false,

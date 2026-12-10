@@ -250,7 +250,7 @@ export function Settings() {
       {/* 抵消主容器的 p-6，让吸顶栏完整覆盖顶部和两侧留白。 */}
       <div className="sticky -top-6 z-10 -mx-6 flex flex-wrap items-center justify-between gap-3 bg-background p-6">
         <div>
-          <h2 className="text-xl font-semibold tracking-tight">设置</h2>
+          <h2 className="text-[length:var(--cs-font-size-xl)] font-semibold tracking-tight">设置</h2>
           <p className="mt-1 text-sm text-muted-foreground">调整外观与终端，让工作环境更顺手。</p>
         </div>
         <Button onClick={handleSave} className="shrink-0" aria-live="polite">
@@ -268,7 +268,7 @@ export function Settings() {
               <p className="mt-1 text-xs text-muted-foreground">选择主题，即时预览界面效果</p>
             </div>
           </div>
-          <div role="group" aria-labelledby="appearance-heading" className="grid w-full max-w-sm grid-cols-3 gap-1 rounded-lg bg-muted p-1">
+          <div role="group" aria-labelledby="appearance-heading" className="grid w-full max-w-sm grid-cols-3 gap-1 rounded-lg bg-surface-muted p-1">
             {[
               { value: "system", label: "跟随系统", icon: Monitor },
               { value: "light", label: "浅色", icon: Sun },
@@ -279,7 +279,7 @@ export function Settings() {
                 type="button"
                 aria-pressed={form.theme === value}
                 className={cn(
-                  "flex min-h-10 min-w-0 items-center justify-center gap-2 rounded-md px-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                  "flex min-h-[var(--cs-control-md)] min-w-0 items-center justify-center gap-2 rounded-md px-2 text-sm font-medium transition-colors terminal-focus",
                   form.theme === value
                     ? "bg-background text-foreground shadow-sm"
                     : "text-muted-foreground hover:bg-background/60 hover:text-foreground"
@@ -313,7 +313,7 @@ export function Settings() {
               <Label htmlFor="terminal-font-family">字体</Label>
               <Input
                 id="terminal-font-family"
-                className="h-9 font-mono text-xs"
+                className="font-mono text-xs"
                 value={form.fontFamily}
                 onChange={(e) => setForm({ ...form, fontFamily: e.target.value })}
                 aria-describedby="terminal-font-hint"
@@ -326,7 +326,7 @@ export function Settings() {
                 <div className="relative">
                   <Input
                     id="terminal-font-size"
-                    className="h-9 pr-10"
+                    className="pr-10"
                     type="number"
                     min={10}
                     max={24}
@@ -342,7 +342,7 @@ export function Settings() {
                   value={form.terminalCursorStyle}
                   onValueChange={(v) => setForm({ ...form, terminalCursorStyle: v })}
                 >
-                  <SelectTrigger id="terminal-cursor-style" className="h-9"><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="terminal-cursor-style"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value="block">方块</SelectItem>
                     <SelectItem value="underline">下划线</SelectItem>
@@ -357,7 +357,7 @@ export function Settings() {
                 value={form.terminalCharset}
                 onValueChange={(v) => setForm({ ...form, terminalCharset: v })}
               >
-                <SelectTrigger id="terminal-charset" className="h-9" aria-describedby="terminal-charset-hint"><SelectValue /></SelectTrigger>
+                <SelectTrigger id="terminal-charset" aria-describedby="terminal-charset-hint"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {TERMINAL_CHARSETS.map((charset) => (
                     <SelectItem key={charset.id} value={charset.id}>{charset.label}</SelectItem>
@@ -374,7 +374,7 @@ export function Settings() {
                 <div className="relative w-36">
                   <Input
                     id="terminal-scrollback"
-                    className="h-9 pr-9 tabular-nums"
+                    className="pr-9 tabular-nums"
                     type="number"
                     min={MIN_TERMINAL_SCROLLBACK_LINES}
                     max={MAX_TERMINAL_SCROLLBACK_LINES}
@@ -410,7 +410,7 @@ export function Settings() {
                 value={form.terminalColorScheme}
                 onValueChange={(v) => setForm({ ...form, terminalColorScheme: v })}
               >
-                <SelectTrigger id="terminal-color-scheme" className="h-9 min-w-0 [&>span]:truncate [&>svg]:shrink-0"><SelectValue /></SelectTrigger>
+                <SelectTrigger id="terminal-color-scheme" className="min-w-0 [&>span]:truncate [&>svg]:shrink-0"><SelectValue /></SelectTrigger>
                 <SelectContent className="max-h-[280px] max-w-[calc(100vw-2rem)]">
                   <SelectItem value={LEGACY_TERMINAL_COLOR_SCHEME_ID}>{terminalColorSchemeLabel(LEGACY_TERMINAL_COLOR_SCHEME_ID)}</SelectItem>
                   <SelectItem value={DYNAMIC_TERMINAL_COLOR_SCHEME_ID}>{terminalColorSchemeLabel(DYNAMIC_TERMINAL_COLOR_SCHEME_ID)}</SelectItem>
@@ -473,7 +473,7 @@ export function Settings() {
                 max={MAX_TERMINAL_WALLPAPER_OPACITY}
                 value={form.terminalDynamicWallpaperOpacity}
                 aria-describedby="terminal-wallpaper-hint"
-                className="h-5 w-full cursor-pointer accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                className="h-5 w-full cursor-pointer accent-primary terminal-focus"
                 onChange={(e) => setForm((f) => ({
                   ...f,
                   terminalDynamicWallpaperOpacity: clampTerminalWallpaperOpacity(parseInt(e.target.value, 10)),

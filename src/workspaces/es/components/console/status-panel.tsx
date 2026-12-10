@@ -152,14 +152,14 @@ export function StatusPanel({
 
   return (
     <div className={className}>
-      <div className="flex items-start justify-between gap-3 border-b border-slate-200 pb-3">
+      <div className="flex items-start justify-between gap-3 border-b border-border pb-3">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h1 className="section-title">服务器状态</h1>
             {overviewQuery.data ? (
               <span
                 className={cn(
-                  "rounded-full border px-2 py-0.5 text-[10px] font-bold",
+                  "es-status-badge rounded-full border px-2 py-0.5 text-[10px] font-bold",
                   healthBadgeClasses[overviewQuery.data.cluster.health],
                 )}
               >
@@ -167,7 +167,7 @@ export function StatusPanel({
               </span>
             ) : null}
           </div>
-          <p className="mt-1 text-xs leading-5 text-slate-500">
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">
             {connection.name} · {connection.baseUrl}
             {currentFetchedAt ? ` · 最近刷新 ${formatShanghaiDateTime(currentFetchedAt)}` : " · 打开标签后自动刷新一次"}
           </p>
@@ -194,14 +194,14 @@ export function StatusPanel({
         </div>
       </div>
 
-      <div className="mt-3 flex items-center gap-1 border-b border-slate-200 pb-2">
+      <div className="mt-3 flex items-center gap-1 border-b border-border pb-2">
         {(Object.keys(tabLabels) as StatusTab[]).map((tab) => (
           <button
             key={tab}
             type="button"
             className={cn(
               "inline-flex h-8 items-center rounded-md px-3 text-xs font-semibold",
-              activeTab === tab ? "bg-secondary text-primary" : "text-slate-500 hover:bg-slate-100 hover:text-slate-900",
+              activeTab === tab ? "bg-secondary text-primary" : "text-muted-foreground hover:bg-surface-muted hover:text-foreground",
             )}
             onClick={() => activateTab(tab)}
           >
@@ -211,7 +211,7 @@ export function StatusPanel({
       </div>
 
       {currentError ? (
-        <div className="mt-3 flex items-start gap-2 rounded-lg border border-rose-100 bg-rose-50 p-2.5 text-xs leading-5 text-rose-700 sm:text-sm">
+        <div className="mt-3 flex items-start gap-2 rounded-lg border border-destructive-border bg-destructive-soft p-2.5 text-xs leading-5 text-destructive sm:text-sm">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <p>{currentError}</p>
         </div>
@@ -222,7 +222,7 @@ export function StatusPanel({
           <Card className="flex min-h-[240px] items-center justify-center p-5">
             <div className="text-center">
               <Loader2 className="mx-auto h-5 w-5 animate-spin text-primary" />
-              <p className="mt-2 text-xs font-semibold text-slate-700">{tabLoadingLabels[activeTab]}</p>
+              <p className="mt-2 text-xs font-semibold text-foreground">{tabLoadingLabels[activeTab]}</p>
             </div>
           </Card>
         ) : activeTab === "overview" ? (
@@ -250,8 +250,8 @@ export function StatusPanel({
 function EmptyStatusCard() {
   return (
     <Card className="border-dashed p-6 text-center">
-      <p className="text-sm font-semibold text-slate-900">还没有服务器状态数据</p>
-      <p className="mt-1 text-xs leading-5 text-slate-500">点击刷新状态重新读取当前连接。</p>
+      <p className="text-sm font-semibold text-foreground">还没有服务器状态数据</p>
+      <p className="mt-1 text-xs leading-5 text-muted-foreground">点击刷新状态重新读取当前连接。</p>
     </Card>
   );
 }

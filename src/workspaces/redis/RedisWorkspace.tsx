@@ -474,6 +474,7 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
       <RedisWorkspaceContext.Provider value={contextValue}>
         <div
           className={`redis-workspace-root ${theme === "dark" ? "theme-dark" : "theme-light"}`}
+          data-theme={theme}
           onContextMenu={handleContextMenu}
         >
           <main

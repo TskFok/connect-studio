@@ -180,8 +180,8 @@ describe("ConnectionsSidebarPanel", () => {
     const currentRow = screen.getByRole("button", { name: "开发集群，打开 Console" });
     const otherRow = screen.getByRole("button", { name: "生产集群，打开 Console" });
 
-    expect(currentRow).toHaveClass("border-[#8ba2ff]/60", "bg-[#465282]/60", "text-white");
-    expect(otherRow).toHaveClass("border-[#27304f]", "bg-white/[0.03]", "text-[#dfe5ef]");
+    expect(currentRow).toHaveClass("border-[var(--accent-border)]", "bg-sidebar-accent", "text-sidebar-primary");
+    expect(otherRow).toHaveClass("border-border", "bg-surface", "text-sidebar-foreground");
     expect(currentRow).toHaveAttribute("tabindex", "0");
     expect(otherRow).toHaveAttribute("tabindex", "0");
   });

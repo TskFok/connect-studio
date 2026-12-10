@@ -52,7 +52,9 @@ function HostKeyCacheTargetControl({ host, port }: Pick<HostKeyCacheControlProps
       {result && (
         <p
           role={result.ok ? "status" : "alert"}
-          className={`break-all text-sm ${result.ok ? "text-green-600 dark:text-green-400" : "text-destructive"}`}
+          className={`break-all rounded-md border px-3 py-2 text-sm text-foreground ${result.ok
+            ? "border-success-border bg-success-soft"
+            : "border-destructive-border bg-destructive-soft"}`}
         >
           {result.message}
         </p>

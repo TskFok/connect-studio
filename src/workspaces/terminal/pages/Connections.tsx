@@ -772,14 +772,14 @@ export function Connections() {
         <div
           className={`mb-6 flex items-center gap-2 rounded-md px-3 py-2 text-sm ${
             transferMessage.ok
-              ? "bg-green-500/10 text-green-600 dark:text-green-400"
-              : "bg-destructive/10 text-destructive"
+              ? "border border-success-border bg-success-soft text-foreground"
+              : "border border-destructive-border bg-destructive-soft text-foreground"
           }`}
         >
           {transferMessage.ok ? (
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
           ) : (
-            <XCircle className="h-4 w-4 shrink-0" />
+            <XCircle className="h-4 w-4 shrink-0 text-destructive" />
           )}
           <span className="break-all">{transferMessage.text}</span>
         </div>
@@ -879,10 +879,8 @@ export function Connections() {
                       data-connection-drop-id={conn.id}
                       data-connection-drop-group-id={sectionGroupId ?? ""}
                       className={cn(
-                        "cursor-pointer transition-shadow",
-                        conn.isImportant
-                          ? "border-2 border-amber-500 shadow-[0_0_0_3px_rgba(245,158,11,0.12)] hover:shadow-[0_0_0_3px_rgba(245,158,11,0.16),0_4px_12px_rgba(15,23,42,0.12)]"
-                          : "hover:shadow-md",
+                        "cursor-pointer transition-shadow hover:shadow-md",
+                        conn.isImportant && "border-2 border-warning",
                         dragOverConnectionId === conn.id && "ring-2 ring-ring"
                       )}
                       onClick={() => handleOpenConnection(conn)}
@@ -912,13 +910,13 @@ export function Connections() {
                           <div
                             className={cn(
                               "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg",
-                              conn.isImportant ? "bg-amber-100" : "bg-primary/10"
+                              conn.isImportant ? "bg-warning-soft" : "bg-accent"
                             )}
                           >
                             <Server
                               className={cn(
                                 "h-5 w-5",
-                                conn.isImportant ? "text-amber-700" : "text-primary"
+                                conn.isImportant ? "text-warning" : "text-primary"
                               )}
                             />
                           </div>
@@ -941,12 +939,9 @@ export function Connections() {
                                 ? `取消重点标记 ${conn.name}`
                                 : `添加重点标记 ${conn.name}`
                             }
-                            className={cn(
-                              "h-8 w-8",
-                              conn.isImportant
-                                ? "bg-amber-500 text-white hover:bg-amber-600 hover:text-white"
-                                : "text-muted-foreground hover:text-amber-600"
-                            )}
+                            className={conn.isImportant
+                              ? "bg-warning-soft text-warning hover:bg-warning-border hover:text-foreground"
+                              : "text-muted-foreground hover:bg-warning-soft hover:text-warning"}
                             onClick={(e) => {
                               e.stopPropagation();
                               handleToggleImportant(conn);
@@ -967,7 +962,6 @@ export function Connections() {
                               <Button
                                 variant="ghost"
                                 size="icon"
-                                className="h-8 w-8"
                               >
                                 <MoreVertical className="h-4 w-4" />
                               </Button>
@@ -1026,8 +1020,8 @@ export function Connections() {
                       <CardContent className="pt-0">
                         <div className="flex items-center gap-2">
                           {conn.isImportant && (
-                            <Badge className="bg-amber-500 text-xs text-white hover:bg-amber-500">
-                              <Star className="mr-1 h-3 w-3 fill-current" />
+                            <Badge variant="warning">
+                              <Star className="mr-1 h-3 w-3 fill-current text-warning" />
                               重点
                             </Badge>
                           )}
@@ -1127,7 +1121,7 @@ export function Connections() {
             <div className="rounded-md border border-border p-3">
               <button
                 type="button"
-                className="flex w-full items-center justify-between gap-3 text-left"
+                className="terminal-focus flex w-full items-center justify-between gap-3 rounded-md text-left"
                 onClick={() =>
                   setForm({ ...form, isImportant: !form.isImportant })
                 }
@@ -1137,7 +1131,7 @@ export function Connections() {
                     className={cn(
                       "flex h-9 w-9 shrink-0 items-center justify-center rounded-md",
                       form.isImportant
-                        ? "bg-amber-500 text-white"
+                        ? "bg-warning-soft text-warning"
                         : "bg-muted text-muted-foreground"
                     )}
                   >
@@ -1155,12 +1149,12 @@ export function Connections() {
                 <span
                   className={cn(
                     "h-5 w-9 shrink-0 rounded-full p-0.5 transition-colors",
-                    form.isImportant ? "bg-amber-500" : "bg-muted"
+                    form.isImportant ? "bg-warning" : "bg-surface-muted"
                   )}
                 >
                   <span
                     className={cn(
-                      "block h-4 w-4 rounded-full bg-white shadow-sm transition-transform",
+                      "block h-4 w-4 rounded-full bg-inverse-foreground shadow-sm transition-transform",
                       form.isImportant && "translate-x-4"
                     )}
                   />
@@ -1339,14 +1333,14 @@ export function Connections() {
               <div
                 className={`mb-2 flex items-center gap-2 rounded-md px-3 py-2 text-sm ${
                   testResult.ok
-                    ? "bg-green-500/10 text-green-600 dark:text-green-400"
-                    : "bg-destructive/10 text-destructive"
+                    ? "border border-success-border bg-success-soft text-foreground"
+                    : "border border-destructive-border bg-destructive-soft text-foreground"
                 }`}
               >
                 {testResult.ok ? (
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
                 ) : (
-                  <XCircle className="h-4 w-4 shrink-0" />
+                  <XCircle className="h-4 w-4 shrink-0 text-destructive" />
                 )}
                 <span className="break-all">{testResult.message}</span>
               </div>

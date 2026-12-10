@@ -738,7 +738,7 @@ export function ProjectTreePanel({
 
       {importPayload && (
         <div
-          className="modal-overlay"
+          className="modal-overlay api-modal-overlay"
           role="presentation"
           onClick={() => setImportPayload(null)}
         >
@@ -810,7 +810,7 @@ export function ProjectTreePanel({
 
       {exportPicker && (
         <div
-          className="modal-overlay"
+          className="modal-overlay api-modal-overlay"
           role="presentation"
           onClick={() => setExportPicker(null)}
         >
@@ -887,7 +887,7 @@ export function ProjectTreePanel({
       )}
 
       {moveEndpointCtx && (
-        <div className="modal-overlay" role="presentation" onClick={closeMoveEndpoint}>
+        <div className="modal-overlay api-modal-overlay" role="presentation" onClick={closeMoveEndpoint}>
           <div
             {...moveDialogKeyboard}
             className="modal-dialog project-move-dialog"
@@ -970,7 +970,7 @@ export function ProjectTreePanel({
       )}
 
       {deleteConfirmCopy && (
-        <div className="modal-overlay" role="presentation" onClick={() => setDeleteConfirm(null)}>
+        <div className="modal-overlay api-modal-overlay" role="presentation" onClick={() => setDeleteConfirm(null)}>
           <div
             {...deleteDialogKeyboard}
             className="modal-dialog project-delete-dialog"

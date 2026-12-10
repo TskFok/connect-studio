@@ -48,7 +48,7 @@ export function Modal({
   if (!open) return null;
 
   return (
-    <div className="modal-overlay" onClick={onClose}>
+    <div className="modal-overlay api-modal-overlay" onClick={onClose}>
       <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
         <form onSubmit={handleSubmit}>
           <h3 className="modal-title">{title}</h3>

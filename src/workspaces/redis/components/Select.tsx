@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type SelectHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
+import { useRedisWorkspaceContext } from "../workspaceContext";
 
 interface SelectOption {
   value: string;
@@ -31,6 +32,7 @@ function nextIndex(options: SelectOption[], current: number, direction: number) 
 
 /** Keep native form/label/change semantics while drawing the popup in the app theme. */
 export default function Select({ children, className, disabled, value, onChange, onKeyDown, onMouseDown, onPointerDown, onClick, onBlur, ...props }: SelectHTMLAttributes<HTMLSelectElement>) {
+  const { theme } = useRedisWorkspaceContext();
   const generatedId = useId();
   const selectId = props.id ?? `select-${generatedId}`;
   const menuId = `${selectId}-menu`;
@@ -247,6 +249,7 @@ export default function Select({ children, className, disabled, value, onChange,
       ref={menuRef}
       id={menuId}
       className="app-select-menu redis-portal"
+      data-theme={theme}
       style={position}
       role="listbox"
       aria-label={props["aria-label"]}

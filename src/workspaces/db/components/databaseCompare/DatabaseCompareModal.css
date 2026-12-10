@@ -69,9 +69,9 @@
   gap: 8px 16px;
   min-width: 0;
   padding: 8px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--cs-radius-sm);
+  background: var(--surface-2);
 }
 
 .database-sync-selection-summary,
@@ -90,16 +90,16 @@
 
 .database-sync-selection-count {
   min-width: 112px;
-  color: var(--text-secondary);
-  font-size: 12px;
+  color: var(--text-2);
+  font-size: var(--cs-font-size-sm);
   font-variant-numeric: tabular-nums;
 }
 
 .database-sync-drop-hint {
   min-height: 22px;
   padding-inline: 12px;
-  color: var(--text-secondary);
-  font-size: 12px;
+  color: var(--text-2);
+  font-size: var(--cs-font-size-sm);
   line-height: 22px;
 }
 
@@ -124,14 +124,14 @@
   display: grid;
   gap: 6px;
   padding: 10px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--cs-radius-sm);
+  background: var(--surface-2);
 }
 
 .database-sync-progress > span {
-  color: var(--text-secondary);
-  font-size: 12px;
+  color: var(--text-2);
+  font-size: var(--cs-font-size-sm);
 }
 
 .database-sync-progress--indeterminate .ant-progress-bg {
@@ -185,9 +185,9 @@
   gap: 8px 16px;
   min-height: 44px;
   padding: 8px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--cs-radius-sm);
+  background: var(--surface-2);
 }
 
 .database-sync-direction strong {
@@ -195,8 +195,8 @@
 }
 
 .database-sync-direction span {
-  color: var(--text-secondary);
-  font-size: 12px;
+  color: var(--text-2);
+  font-size: var(--cs-font-size-sm);
 }
 
 .database-sync-plan-meta {
@@ -224,9 +224,7 @@
 
 .database-sync-fingerprint {
   margin: 0;
-  font-family:
-    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
-    "Courier New", monospace;
+  font-family: var(--mono);
   font-variant-numeric: tabular-nums;
 }
 
@@ -253,8 +251,8 @@
 }
 
 .database-sync-section-heading span {
-  color: var(--text-secondary);
-  font-size: 12px;
+  color: var(--text-2);
+  font-size: var(--cs-font-size-sm);
 }
 
 .database-sync-operation-list {
@@ -266,9 +264,9 @@
 .database-sync-operation {
   min-width: 0;
   padding: 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 6px;
-  background: var(--bg-secondary);
+  border: 1px solid var(--border);
+  border-radius: var(--cs-radius-sm);
+  background: var(--surface-2);
 }
 
 .database-sync-operation-heading strong {
@@ -287,7 +285,7 @@
 
 .database-sync-operation-summary {
   margin: 8px 0;
-  color: var(--text-secondary);
+  color: var(--text-2);
 }
 
 .database-sync-sql-list {
@@ -301,28 +299,27 @@
   margin: 0;
   overflow-x: auto;
   padding: 10px 12px;
-  border: 1px solid var(--border-color);
-  border-radius: 4px;
-  background: var(--bg-primary);
-  color: var(--text-primary);
-  font-family:
-    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
-    "Courier New", monospace;
-  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--cs-radius-sm);
+  background: var(--surface);
+  color: var(--text-1);
+  font-family: var(--mono);
+  font-size: var(--cs-font-size-sm);
   line-height: 1.6;
   scrollbar-gutter: stable;
   white-space: pre;
 }
 
 .database-sync-sql-list pre:focus-visible {
-  outline: 2px solid var(--color-primary);
+  outline: 2px solid var(--accent);
   outline-offset: 2px;
+  box-shadow: var(--focus-ring);
 }
 
 .database-sync-item-reason,
 .database-sync-recovery-path {
-  color: var(--text-secondary);
-  font-size: 12px;
+  color: var(--text-2);
+  font-size: var(--cs-font-size-sm);
 }
 
 .database-sync-recovery-path {
@@ -373,16 +370,16 @@
 }
 
 .database-sync-failure-detail span {
-  color: var(--text-secondary);
-  font-size: 12px;
+  color: var(--text-2);
+  font-size: var(--cs-font-size-sm);
 }
 
 .database-sync-failure-detail code {
   max-height: 160px;
   overflow: auto;
   padding: 8px;
-  border-radius: 4px;
-  background: var(--bg-primary);
+  border-radius: var(--cs-radius-sm);
+  background: var(--surface);
   white-space: pre-wrap;
 }
 

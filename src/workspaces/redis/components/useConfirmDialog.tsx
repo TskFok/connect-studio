@@ -1,5 +1,6 @@
 import { useCallback, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { useRedisWorkspaceContext } from "../workspaceContext";
 
 import "./confirmDialog.css";
 
@@ -21,6 +22,7 @@ export function useConfirmDialog(scope: string): {
   confirm: (message: string, options?: ConfirmationOptions) => Promise<boolean>;
   confirmationDialog: ReactNode;
 } {
+  const { theme } = useRedisWorkspaceContext();
   const id = useId();
   // A fresh token also invalidates callbacks when returning to an earlier scope.
   const scopeToken = useMemo(() => ({ scope }), [scope]);
@@ -90,7 +92,7 @@ export function useConfirmDialog(scope: string): {
   }, [pending, scopeToken, finish]);
 
   const confirmationDialog = pending && pending.scope === scopeToken ? createPortal(
-    <div className="confirm-dialog-backdrop redis-portal" onClick={(event) => {
+    <div className="confirm-dialog-backdrop redis-portal" data-theme={theme} onClick={(event) => {
       event.stopPropagation();
       if (event.target === event.currentTarget) finish(pending, false);
     }}>

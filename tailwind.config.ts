@@ -2,7 +2,7 @@ import type { Config } from "tailwindcss";
 import tailwindcssAnimate from "tailwindcss-animate";
 
 const config = {
-  darkMode: ["selector", '[data-theme="dark"]'],
+  darkMode: ["selector", ':is([data-theme="dark"], .dark)'],
   content: [
     "./src/workspaces/terminal/**/*.{ts,tsx}",
     "./src/workspaces/es/**/*.{ts,tsx}",
@@ -28,6 +28,7 @@ const config = {
         primary: {
           DEFAULT: "hsl(var(--term-primary))",
           foreground: "hsl(var(--term-primary-foreground))",
+          hover: "var(--accent-hover)",
         },
         secondary: {
           DEFAULT: "hsl(var(--term-secondary))",
@@ -36,6 +37,9 @@ const config = {
         destructive: {
           DEFAULT: "hsl(var(--term-destructive))",
           foreground: "hsl(var(--term-destructive-foreground))",
+          hover: "var(--danger-hover)",
+          soft: "var(--danger-soft)",
+          border: "var(--danger-border)",
         },
         muted: {
           DEFAULT: "hsl(var(--term-muted))",
@@ -60,14 +64,46 @@ const config = {
           accent: "hsl(var(--term-sidebar-accent))",
           border: "hsl(var(--term-sidebar-border))",
         },
+        surface: {
+          DEFAULT: "var(--surface)",
+          subtle: "var(--surface-2)",
+          muted: "var(--surface-3)",
+        },
+        success: {
+          DEFAULT: "var(--ok)",
+          soft: "var(--ok-soft)",
+          border: "var(--ok-border)",
+        },
+        warning: {
+          DEFAULT: "var(--warn)",
+          soft: "var(--warn-soft)",
+          border: "var(--warn-border)",
+        },
+        info: {
+          DEFAULT: "var(--info)",
+          soft: "var(--info-soft)",
+          border: "var(--info-border)",
+        },
+        overlay: "var(--overlay)",
+        "inverse-foreground": "var(--text-inv)",
+        "solid-foreground": "var(--solid-fg)",
       },
       borderRadius: {
-        lg: "var(--term-radius)",
-        md: "calc(var(--term-radius) - 2px)",
-        sm: "calc(var(--term-radius) - 4px)",
+        sm: "var(--cs-radius-sm)",
+        md: "var(--cs-radius-md)",
+        lg: "var(--cs-radius-lg)",
+        xl: "var(--cs-radius-xl)",
+        full: "var(--cs-radius-pill)",
+      },
+      fontFamily: {
+        sans: ["var(--sans)"],
+        mono: ["var(--mono)"],
       },
       boxShadow: {
-        panel: "0 8px 22px rgba(23, 51, 105, 0.08)",
+        sm: "var(--shadow-sm)",
+        md: "var(--shadow-md)",
+        lg: "var(--shadow-lg)",
+        panel: "var(--shadow-md)",
       },
       keyframes: {
         "accordion-down": {

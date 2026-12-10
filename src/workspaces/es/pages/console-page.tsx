@@ -137,7 +137,7 @@ function useHasOpened(open: boolean) {
 function LazyDialogFallback({ open, title, onClose }: { open: boolean; title: string; onClose: () => void }) {
   return (
     <Dialog open={open} title={title} onClose={onClose}>
-      <p role="status" aria-label={title} className="text-sm text-slate-500">请稍候…</p>
+      <p role="status" aria-label={title} className="text-sm text-muted-foreground">请稍候…</p>
       <Button variant="outline" className="mt-4" onClick={onClose}>取消加载</Button>
     </Dialog>
   );
@@ -1760,15 +1760,15 @@ export function ConsolePage() {
               style={splitDragging ? { cursor: "col-resize" } : undefined}
             >
               <Card
-                className={`flex min-h-[360px] min-w-0 flex-col overflow-hidden border border-slate-200 bg-white lg:min-h-0 ${
+                className={`flex min-h-[360px] min-w-0 flex-col overflow-hidden border border-border bg-card lg:min-h-0 ${
                   isLgSplit ? "lg:shrink-0" : ""
                 } ${splitDragging ? "pointer-events-none" : ""}`}
                 style={isLgSplit ? { width: `${editorFraction * 100}%` } : undefined}
               >
                 <div className="editor-panel-heading">
                     <div className="min-w-0">
-                      <p className="text-sm font-semibold text-slate-900">请求内容</p>
-                      <p className="mt-1 truncate text-[11px] leading-4 text-slate-500" title={metadataStatus}>{metadataStatus}</p>
+                      <p className="text-sm font-semibold text-foreground">请求内容</p>
+                      <p className="mt-1 truncate text-[11px] leading-4 text-muted-foreground" title={metadataStatus}>{metadataStatus}</p>
                     </div>
                     <Button
                       variant="ghost"
@@ -1813,23 +1813,23 @@ export function ConsolePage() {
               </div>
 
               <Card
-                className={`flex min-w-0 flex-col overflow-hidden border border-slate-200 bg-white lg:min-h-0 lg:min-w-0 lg:flex-1 ${
+                className={`flex min-w-0 flex-col overflow-hidden border border-border bg-card lg:min-h-0 lg:min-w-0 lg:flex-1 ${
                   responseExpanded ? "min-h-[360px]" : "self-start"
                 } ${splitDragging ? "pointer-events-none" : ""}`}
               >
                 <div className={`editor-panel-heading ${responseExpanded ? "" : "border-b-0"}`}>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <p className="text-sm font-semibold text-slate-900">返回内容</p>
+                        <p className="text-sm font-semibold text-foreground">返回内容</p>
                         {runMutation.isPending ? <Loader2 className="h-4 w-4 animate-spin text-primary" /> : null}
                       </div>
-                      <p className="mt-1 truncate text-[11px] leading-4 text-slate-600" title={responseSummary}>{responseSummary}</p>
+                      <p className="mt-1 truncate text-[11px] leading-4 text-muted-foreground" title={responseSummary}>{responseSummary}</p>
                     </div>
                     <div className="flex flex-wrap items-center justify-end gap-1.5">
-                      <label className="flex items-center gap-1.5 text-[11px] text-slate-600">
+                      <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                         预览 KB
                         <Input
-                          className="h-8 w-20 px-2 py-1 text-xs"
+                          className="w-20 px-2"
                           inputMode="numeric"
                           min={minResponsePreviewKb}
                           step={64}
@@ -1965,11 +1965,11 @@ export function ConsolePage() {
       >
         <div className="grid gap-5">
           <label className="block">
-            <span className="mb-2 block text-sm font-semibold text-slate-700">请求名称</span>
+            <span className="mb-2 block text-sm font-semibold text-foreground">请求名称</span>
             <Input value={requestName} onChange={(event) => setRequestName(event.target.value)} />
           </label>
           <label className="block">
-            <span className="mb-2 block text-sm font-semibold text-slate-700">标签</span>
+            <span className="mb-2 block text-sm font-semibold text-foreground">标签</span>
             <Input
               placeholder="例如 巡检，排障（多个标签用逗号分隔）"
               value={requestTagsInput}
@@ -1996,7 +1996,7 @@ export function ConsolePage() {
           </>
         }
       >
-        <div className="text-sm leading-7 text-slate-600">删除后不可恢复。</div>
+        <div className="text-sm leading-7 text-muted-foreground">删除后不可恢复。</div>
       </Dialog>
 
       <ConsoleExportDialog

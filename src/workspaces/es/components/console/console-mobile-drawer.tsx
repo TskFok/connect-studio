@@ -41,15 +41,15 @@ export function ConsoleMobileDrawer({
     <div className="fixed inset-0 z-40 lg:hidden">
       <button
         type="button"
-        className="absolute inset-0 bg-slate-950/45"
+        className="absolute inset-0 bg-overlay"
         aria-label={closeLabel}
         onClick={onClose}
       />
       <aside
         className={
           side === "right"
-            ? "absolute inset-y-0 right-0 flex w-[min(calc(100vw-2rem),400px)] max-w-full flex-col overflow-hidden border-l border-border bg-white px-3 py-5 text-slate-900 shadow-panel"
-            : "absolute inset-y-0 left-0 flex w-[min(calc(100vw-3rem),320px)] max-w-full flex-col overflow-hidden border-r border-white/10 bg-slate-950 px-3 py-5 text-slate-50 shadow-panel"
+            ? "absolute inset-y-0 right-0 flex w-[min(calc(100vw-2rem),400px)] max-w-full flex-col overflow-hidden border-l border-border bg-card px-3 py-5 text-foreground shadow-panel"
+            : "absolute inset-y-0 left-0 flex w-[min(calc(100vw-3rem),320px)] max-w-full flex-col overflow-hidden border-r border-border bg-surface-subtle px-3 py-5 text-foreground shadow-panel"
         }
       >
         {children}

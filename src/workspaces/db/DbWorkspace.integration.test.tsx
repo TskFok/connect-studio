@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { createRef } from "react";
+import { readFileSync } from "node:fs";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DbWorkspace, type DbWorkspaceHandle } from "./DbWorkspace";
 import { useConnectionStore } from "./stores/connectionStore";
 import { useDatabaseStore } from "./stores/databaseStore";
@@ -29,7 +30,26 @@ vi.mock("./services/tauriCommands", async (importOriginal) => {
 });
 
 describe("DbWorkspace Connect Studio 宿主集成", () => {
+  const host = document.documentElement;
+  const previousTheme = host.getAttribute("data-theme");
+  const hostStyle = document.createElement("style");
+
+  beforeAll(() => {
+    hostStyle.textContent = readFileSync("src/styles/tokens.css", "utf8");
+    document.head.append(hostStyle);
+  });
+
+  afterAll(() => {
+    hostStyle.remove();
+    if (previousTheme === null) {
+      host.removeAttribute("data-theme");
+    } else {
+      host.setAttribute("data-theme", previousTheme);
+    }
+  });
+
   beforeEach(() => {
+    host.dataset.theme = "dark";
     useConnectionStore.setState({
       activeConnection: null,
       activeConnections: {},
@@ -86,6 +106,7 @@ describe("DbWorkspace Connect Studio 宿主集成", () => {
     expect(onThemeChange).not.toHaveBeenCalled();
 
     // 宿主切到浅色主题时同步更新内部 store
+    host.dataset.theme = "light";
     rerender(
       <DbWorkspace
         active={true}
@@ -103,6 +124,7 @@ describe("DbWorkspace Connect Studio 宿主集成", () => {
   });
 
   it("通过 imperative handle 响应宿主新建连接与折叠侧边栏指令", async () => {
+    host.dataset.theme = "light";
     const ref = createRef<DbWorkspaceHandle>();
     render(<DbWorkspace ref={ref} active={true} theme="light" />);
 

@@ -62,7 +62,7 @@ class PageLoadBoundary extends Component<{ children: ReactNode }, { failed: bool
   render() {
     if (this.state.failed) {
       return (
-        <div role="alert" className="flex h-full min-h-full flex-col items-center justify-center gap-4 text-slate-700">
+        <div role="alert" className="flex h-full min-h-full flex-col items-center justify-center gap-4 text-foreground">
           <p>页面加载失败，请重新打开页面。</p>
           <div className="flex gap-4">
             <Link to="/connections">返回连接页</Link>
@@ -117,7 +117,7 @@ function EsWorkspaceInner({ theme, registerHandle }: InnerBridgeProps) {
         <PageLoadBoundary key={location.pathname}>
           <Suspense
             fallback={
-              <div role="status" className="flex h-full min-h-full items-center justify-center text-slate-700">
+              <div role="status" className="flex h-full min-h-full items-center justify-center text-foreground">
                 正在加载 Elasticsearch 工作台...
               </div>
             }
@@ -135,7 +135,7 @@ function EsWorkspaceInner({ theme, registerHandle }: InnerBridgeProps) {
         </PageLoadBoundary>
       ) : (
         <div className="flex h-full min-h-full items-center justify-center">
-          <div className="glass-panel flex items-center gap-3 px-6 py-5 text-sm font-semibold text-slate-700">
+          <div className="glass-panel flex items-center gap-3 px-6 py-5 text-sm font-semibold text-foreground">
             <Loader2 className="h-5 w-5 animate-spin text-primary" />
             正在加载本地连接与请求...
           </div>

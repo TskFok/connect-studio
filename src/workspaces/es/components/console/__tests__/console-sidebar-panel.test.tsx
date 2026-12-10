@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConsoleSidebarPanel, type ConsoleSidebarPanelProps } from "../console-sidebar-panel";
 import type { SavedRequest } from "../../../types/requests";
 
-const SIDEBAR_NAV_GHOST_CLASSES = ["text-[#b8c5e8]", "hover:bg-[#465282]/50", "hover:text-white"];
+const SIDEBAR_NAV_GHOST_CLASSES = ["text-sidebar-foreground", "hover:bg-surface-muted", "hover:text-foreground"];
 
 beforeEach(() => {
   const heightImpl = function (this: HTMLElement) {
@@ -76,9 +76,10 @@ describe("ConsoleSidebarPanel navigation", () => {
     expect(consoleButton.compareDocumentPosition(statusButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "工作区导航" })).toHaveClass("grid");
     expect(connectionsButton).not.toHaveClass("bg-secondary");
-    expect(connectionsButton).toHaveClass("text-[#b8c5e8]", "hover:text-white");
-    expect(consoleButton).toHaveClass("bg-[#465282]/60", "hover:text-white");
+    expect(connectionsButton).toHaveClass("border-border", ...SIDEBAR_NAV_GHOST_CLASSES);
+    expect(consoleButton).toHaveClass("bg-sidebar-accent", "text-sidebar-primary");
     expect(statusButton).toHaveClass(...SIDEBAR_NAV_GHOST_CLASSES);
+    expect(screen.getByRole("button", { name: "新建" })).toHaveClass("bg-primary", "text-solid-foreground", "hover:bg-primary-hover");
   });
 
   it("默认展示控制台按下态", () => {

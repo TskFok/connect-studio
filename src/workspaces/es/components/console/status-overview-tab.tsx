@@ -13,24 +13,24 @@ export const healthLabels: Record<ServerHealth, string> = {
 };
 
 export const healthTextClasses: Record<ServerHealth, string> = {
-  green: "text-emerald-700",
-  yellow: "text-amber-700",
-  red: "text-rose-700",
-  unknown: "text-slate-600",
+  green: "text-success",
+  yellow: "text-warning",
+  red: "text-destructive",
+  unknown: "text-muted-foreground",
 };
 
 export const healthBadgeClasses: Record<ServerHealth, string> = {
-  green: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  yellow: "border-amber-200 bg-amber-50 text-amber-700",
-  red: "border-rose-200 bg-rose-50 text-rose-700",
-  unknown: "border-slate-200 bg-slate-50 text-slate-600",
+  green: "border-success-border bg-success-soft text-success",
+  yellow: "border-warning-border bg-warning-soft text-warning",
+  red: "border-destructive-border bg-destructive-soft text-destructive",
+  unknown: "border-border bg-surface-subtle text-muted-foreground",
 };
 
 const healthDotClasses: Record<ServerHealth, string> = {
-  green: "bg-emerald-500",
-  yellow: "bg-amber-500",
-  red: "bg-rose-500",
-  unknown: "bg-slate-400",
+  green: "bg-success",
+  yellow: "bg-warning",
+  red: "bg-destructive",
+  unknown: "bg-[var(--text-3)]",
 };
 
 const riskSeverityLabels: Record<ServerRiskFinding["severity"], string> = {
@@ -40,9 +40,9 @@ const riskSeverityLabels: Record<ServerRiskFinding["severity"], string> = {
 };
 
 const riskSeverityClasses: Record<ServerRiskFinding["severity"], string> = {
-  critical: "border-rose-200 bg-rose-50 text-rose-700",
-  warning: "border-amber-200 bg-amber-50 text-amber-700",
-  info: "border-cyan-200 bg-cyan-50 text-cyan-700",
+  critical: "border-destructive-border bg-destructive-soft text-destructive",
+  warning: "border-warning-border bg-warning-soft text-warning",
+  info: "border-info-border bg-info-soft text-info",
 };
 
 export function formatDataBytes(value: number | null) {
@@ -101,13 +101,13 @@ function MetricBlock({
   detail: string;
 }) {
   return (
-    <div className="rounded-md border border-slate-200 bg-white p-3">
+    <div className="rounded-md border border-border bg-card p-3">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs font-medium text-slate-500">{label}</p>
-        <div className="rounded bg-secondary p-1.5 text-primary">{icon}</div>
+        <p className="text-xs font-medium text-muted-foreground">{label}</p>
+        <div className="rounded-sm bg-secondary p-1.5 text-primary">{icon}</div>
       </div>
-      <p className="mt-2 text-lg font-semibold leading-tight text-slate-950">{value}</p>
-      <p className="mt-1 text-xs leading-5 text-slate-500">{detail}</p>
+      <p className="mt-2 text-lg font-semibold leading-tight text-foreground">{value}</p>
+      <p className="mt-1 text-xs leading-5 text-muted-foreground">{detail}</p>
     </div>
   );
 }
@@ -122,10 +122,10 @@ export function CompactMetric({
   detail: string;
 }) {
   return (
-    <div className="rounded bg-background px-2.5 py-2">
-      <p className="text-xs font-medium text-slate-500">{label}</p>
-      <p className="mt-1 text-sm font-semibold leading-tight text-slate-950">{value}</p>
-      <p className="mt-0.5 text-[11px] leading-4 text-slate-500">{detail}</p>
+    <div className="rounded-sm bg-background px-2.5 py-2">
+      <p className="text-xs font-medium text-muted-foreground">{label}</p>
+      <p className="mt-1 text-sm font-semibold leading-tight text-foreground">{value}</p>
+      <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">{detail}</p>
     </div>
   );
 }
@@ -134,22 +134,22 @@ export function HealthDistribution({ status }: { status: ClusterOverviewSnapshot
   const segments = getHealthSegments(status);
 
   return (
-    <div className="rounded-md border border-slate-200 bg-white p-3">
+    <div className="rounded-md border border-border bg-card p-3">
       <div className="flex items-center justify-between gap-2">
         <div>
-          <p className="text-sm font-semibold text-slate-900">健康分布</p>
-          <p className="mt-0.5 text-xs leading-5 text-slate-500">按 index 健康状态统计</p>
+          <p className="text-sm font-semibold text-foreground">健康分布</p>
+          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">按 index 健康状态统计</p>
         </div>
         <span
           className={cn(
-            "shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold",
+            "es-status-badge shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-bold",
             healthBadgeClasses[status.cluster.health],
           )}
         >
           {healthLabels[status.cluster.health]}
         </span>
       </div>
-      <div className="mt-3 flex h-3 overflow-hidden rounded-full bg-slate-100">
+      <div className="mt-3 flex h-3 overflow-hidden rounded-full bg-surface-muted">
         {segments.map((segment) =>
           segment.count > 0 ? (
             <div
@@ -163,10 +163,10 @@ export function HealthDistribution({ status }: { status: ClusterOverviewSnapshot
       </div>
       <div className="mt-2 grid grid-cols-2 gap-1.5 text-xs sm:grid-cols-4">
         {segments.map((segment) => (
-          <div key={segment.health} className="flex items-center gap-1.5 rounded bg-background px-2 py-1">
+          <div key={segment.health} className="flex items-center gap-1.5 rounded-sm bg-background px-2 py-1">
             <span className={cn("h-2 w-2 rounded-full", healthDotClasses[segment.health])} />
-            <span className="text-slate-500">{healthLabels[segment.health]}</span>
-            <span className="ml-auto font-bold text-slate-900">{segment.count}</span>
+            <span className="text-muted-foreground">{healthLabels[segment.health]}</span>
+            <span className="ml-auto font-bold text-foreground">{segment.count}</span>
           </div>
         ))}
       </div>
@@ -184,15 +184,15 @@ export function ShardOverview({ status }: { status: ClusterOverviewSnapshot }) {
     shardCounts.other;
 
   return (
-    <div className="rounded-md border border-slate-200 bg-white p-3">
-      <p className="text-sm font-semibold text-slate-900">分片状态</p>
+    <div className="rounded-md border border-border bg-card p-3">
+      <p className="text-sm font-semibold text-foreground">分片状态</p>
       <div className="mt-2 grid grid-cols-2 gap-1.5 text-xs">
-        <p className="rounded bg-emerald-50 px-2 py-1 text-emerald-700">Started {shardCounts.started}</p>
-        <p className="rounded bg-cyan-50 px-2 py-1 text-cyan-700">Relocating {shardCounts.relocating}</p>
-        <p className="rounded bg-amber-50 px-2 py-1 text-amber-700">Initializing {shardCounts.initializing}</p>
-        <p className="rounded bg-rose-50 px-2 py-1 text-rose-700">Unassigned {shardCounts.unassigned}</p>
+        <p className="es-status-badge rounded-sm bg-success-soft px-2 py-1 text-success">Started {shardCounts.started}</p>
+        <p className="es-status-badge rounded-sm bg-info-soft px-2 py-1 text-info">Relocating {shardCounts.relocating}</p>
+        <p className="es-status-badge rounded-sm bg-warning-soft px-2 py-1 text-warning">Initializing {shardCounts.initializing}</p>
+        <p className="es-status-badge rounded-sm bg-destructive-soft px-2 py-1 text-destructive">Unassigned {shardCounts.unassigned}</p>
       </div>
-      <p className="mt-2 text-xs leading-5 text-slate-500">
+      <p className="mt-2 text-xs leading-5 text-muted-foreground">
         {total > 0 ? `已读取 ${formatNumber(total)} 个分片。` : "分片接口未返回可汇总数据。"}
       </p>
     </div>
@@ -202,12 +202,12 @@ export function ShardOverview({ status }: { status: ClusterOverviewSnapshot }) {
 export function RiskFindingsPanel({ risks }: { risks: ServerRiskFinding[] }) {
   if (risks.length === 0) {
     return (
-      <Card className="border-emerald-100 bg-emerald-50/70 p-3 sm:p-4">
+      <Card className="border-success-border bg-success-soft p-3 sm:p-4">
         <div className="flex items-start gap-2">
-          <Activity className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
+          <Activity className="mt-0.5 h-4 w-4 shrink-0 text-success" />
           <div>
-            <p className="text-sm font-semibold text-emerald-950">暂无明显运维风险</p>
-            <p className="mt-0.5 text-xs leading-5 text-emerald-800">
+            <p className="text-sm font-semibold text-success">暂无明显运维风险</p>
+            <p className="mt-0.5 text-xs leading-5 text-success">
               当前快照未触发集群健康、磁盘、Heap、CPU、Thread Pool、Breaker 或索引膨胀风险规则。
             </p>
           </div>
@@ -223,14 +223,14 @@ export function RiskFindingsPanel({ risks }: { risks: ServerRiskFinding[] }) {
     <Card className="p-3 sm:p-4">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h2 className="text-sm font-semibold text-slate-900">风险结论</h2>
-          <p className="mt-1 text-xs leading-5 text-slate-500">
+          <h2 className="text-sm font-semibold text-foreground">风险结论</h2>
+          <p className="mt-1 text-xs leading-5 text-muted-foreground">
             命中 {risks.length} 条规则，严重 {criticalCount} 条，警告 {warningCount} 条。
           </p>
         </div>
         <span
           className={cn(
-            "w-fit rounded-full border px-2 py-0.5 text-[10px] font-bold",
+            "es-status-badge w-fit rounded-full border px-2 py-0.5 text-[10px] font-bold",
             criticalCount > 0 ? riskSeverityClasses.critical : warningCount > 0 ? riskSeverityClasses.warning : riskSeverityClasses.info,
           )}
         >
@@ -240,15 +240,15 @@ export function RiskFindingsPanel({ risks }: { risks: ServerRiskFinding[] }) {
 
       <div className="mt-3 grid gap-2 lg:grid-cols-2">
         {risks.map((risk) => (
-          <div key={risk.id} className="rounded-md border border-slate-200 bg-white p-3">
+          <div key={risk.id} className="rounded-md border border-border bg-card p-3">
             <div className="flex flex-wrap items-center gap-1.5">
-              <span className={cn("rounded-full border px-1.5 py-px text-[10px] font-bold", riskSeverityClasses[risk.severity])}>
+              <span className={cn("es-status-badge rounded-full border px-1.5 py-px text-[10px] font-bold", riskSeverityClasses[risk.severity])}>
                 {riskSeverityLabels[risk.severity]}
               </span>
-              <p className="text-sm font-semibold text-slate-950">{risk.title}</p>
+              <p className="text-sm font-semibold text-foreground">{risk.title}</p>
             </div>
-            <p className="mt-1.5 text-xs leading-5 text-slate-600">{risk.detail}</p>
-            <p className="mt-1 text-xs leading-5 text-slate-500">{risk.recommendation}</p>
+            <p className="mt-1.5 text-xs leading-5 text-muted-foreground">{risk.detail}</p>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">{risk.recommendation}</p>
           </div>
         ))}
       </div>
@@ -264,17 +264,17 @@ export function DiagnosticsPanel({ actions }: { actions: DiagnosticAction[] }) {
   return (
     <Card className="p-3 sm:p-4">
       <div>
-        <h2 className="text-sm font-semibold text-slate-900">建议诊断请求</h2>
-        <p className="mt-1 text-xs leading-5 text-slate-500">
+        <h2 className="text-sm font-semibold text-foreground">建议诊断请求</h2>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">
           根据当前状态快照推荐下一步排障入口，可复制到 Console 执行。
         </p>
       </div>
       <div className="mt-3 grid gap-2 lg:grid-cols-2">
         {actions.map((action) => (
-          <div key={action.id} className="rounded-md border border-slate-200 bg-white p-3">
-            <p className="text-sm font-semibold text-slate-950">{action.title}</p>
-            <p className="mt-1 text-xs leading-5 text-slate-500">{action.reason}</p>
-            <pre className="mt-2 overflow-x-auto rounded bg-slate-950 p-2 text-[11px] leading-5 text-slate-100">
+          <div key={action.id} className="rounded-md border border-border bg-card p-3">
+            <p className="text-sm font-semibold text-foreground">{action.title}</p>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">{action.reason}</p>
+            <pre className="mt-2 overflow-x-auto rounded-sm bg-surface-muted p-2 text-[11px] leading-5 text-foreground">
               GET {action.path}
             </pre>
           </div>

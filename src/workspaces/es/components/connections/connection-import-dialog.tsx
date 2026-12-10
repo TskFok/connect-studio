@@ -63,9 +63,9 @@ export function ConnectionImportDialog({
         </>
       }
     >
-      <div className="grid gap-5 text-xs leading-5 text-slate-600">
+      <div className="grid gap-5 text-xs leading-5 text-muted-foreground">
         <label className="block">
-          <span className="mb-1.5 block font-medium text-slate-900">导出密码</span>
+          <span className="mb-1.5 block font-medium text-foreground">导出密码</span>
           <Input
             type="password"
             autoFocus
@@ -77,7 +77,7 @@ export function ConnectionImportDialog({
         </label>
 
         {payload ? (
-          <div className="rounded-md border border-border bg-muted px-4 py-3 text-slate-900">
+          <div className="rounded-md border border-border bg-muted px-4 py-3 text-foreground">
             <p>
               连接数量：<span className="font-semibold">{payload.connections.length}</span>
             </p>
@@ -89,12 +89,12 @@ export function ConnectionImportDialog({
             </p>
           </div>
         ) : (
-          <p className="rounded-md border border-border bg-muted px-4 py-3 text-slate-600">
+          <p className="rounded-md border border-border bg-muted px-4 py-3 text-muted-foreground">
             输入密码后先解析文件，预览数量无误后再写入本机连接。
           </p>
         )}
 
-        {errorMessage ? <p className="text-sm text-rose-600">{errorMessage}</p> : null}
+        {errorMessage ? <p className="text-sm text-destructive">{errorMessage}</p> : null}
       </div>
     </Dialog>
   );

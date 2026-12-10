@@ -5,7 +5,7 @@
   display: grid;
   place-items: center;
   padding: 24px;
-  background: color-mix(in srgb, var(--color-background) 65%, transparent);
+  background: var(--overlay);
 }
 
 :where(.redis-workspace-root, .redis-portal) .confirm-dialog {
@@ -17,7 +17,7 @@
   border-radius: var(--radius-md);
   color: var(--color-text);
   background: var(--color-surface);
-  box-shadow: 0 16px 48px color-mix(in srgb, var(--color-background) 65%, transparent);
+  box-shadow: var(--shadow-lg);
 }
 
 :where(.redis-workspace-root, .redis-portal) .confirm-dialog h2 {

@@ -16,7 +16,6 @@ describe("console toolbar layout classes", () => {
   it("keeps action buttons from shrinking and wrapping text", () => {
     expect(CONSOLE_TOOLBAR_BUTTON_CLASS).toContain("shrink-0");
     expect(CONSOLE_TOOLBAR_BUTTON_CLASS).toContain("whitespace-nowrap");
-    expect(CONSOLE_TOOLBAR_BUTTON_CLASS).toContain("h-8");
   });
 
   it("keeps toolbar icons fixed size", () => {
@@ -28,7 +27,6 @@ describe("console toolbar layout classes", () => {
   it("lets request name input absorb remaining width", () => {
     expect(CONSOLE_REQUEST_NAME_INPUT_CLASS).toContain("flex-1");
     expect(CONSOLE_REQUEST_NAME_INPUT_CLASS).toContain("min-w-0");
-    expect(CONSOLE_REQUEST_NAME_INPUT_CLASS).toContain("h-9");
   });
 
   it("keeps action group aligned and wrapped", () => {

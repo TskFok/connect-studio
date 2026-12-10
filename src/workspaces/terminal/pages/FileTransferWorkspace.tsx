@@ -29,7 +29,7 @@ export function FileTransferTabBar({
   onReturnToList: (() => void) | null;
 }) {
   return (
-    <div className="flex items-center border-b bg-background px-2">
+    <div className="flex min-h-[var(--cs-header-h)] items-center border-b bg-surface-subtle px-2">
       <div
         className="flex flex-1 items-center gap-1 overflow-x-auto overscroll-none py-1"
         role="tablist"
@@ -48,10 +48,10 @@ export function FileTransferTabBar({
               tabIndex={0}
               title="单击切换标签 · Shift+单击关闭"
               className={cn(
-                "group flex select-none items-center gap-2 rounded-md px-3 py-1.5 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                "group terminal-focus flex h-[var(--cs-control-sm)] select-none items-center gap-2 rounded-md px-3 transition-colors",
                 isActive
-                  ? "bg-muted text-foreground"
-                  : "cursor-pointer text-muted-foreground hover:bg-muted/50"
+                  ? "bg-accent font-medium text-foreground"
+                  : "cursor-pointer text-muted-foreground hover:bg-surface-muted hover:text-foreground"
               )}
               onClick={(event) => {
                 if (
@@ -79,7 +79,7 @@ export function FileTransferTabBar({
               </span>
               <button
                 type="button"
-                className="ml-1 rounded p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-muted-foreground/20"
+                className="terminal-focus ml-1 rounded-sm p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-surface-muted"
                 aria-label={`关闭文件传输 ${connectionId}`}
                 onClick={(event) => {
                   event.stopPropagation();

@@ -1,4 +1,4 @@
-.file-select-overlay {
+:where(.file-select-overlay) .file-select-overlay {
   position: fixed;
   inset: 0;
   background: var(--color-overlay);
@@ -8,7 +8,7 @@
   z-index: 1000;
 }
 
-.file-select-modal {
+:where(.file-select-overlay) .file-select-modal {
   background: var(--color-surface);
   color: var(--color-text);
   border: 1px solid var(--color-border);
@@ -22,7 +22,7 @@
   flex-direction: column;
 }
 
-.file-select-header {
+:where(.file-select-overlay) .file-select-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -30,15 +30,15 @@
   border-bottom: 1px solid var(--color-border);
 }
 
-.file-select-title {
+:where(.file-select-overlay) .file-select-title {
   font-size: 14px;
   font-weight: 600;
   color: var(--color-text-strong);
 }
 
-.file-select-close {
-  width: 28px;
-  height: 28px;
+:where(.file-select-overlay) .file-select-close {
+  width: var(--control-h-sm);
+  height: var(--control-h-sm);
   padding: 0;
   border: none;
   background: transparent;
@@ -49,31 +49,30 @@
   border-radius: var(--radius-sm);
 }
 
-.file-select-close:hover {
+:where(.file-select-overlay) .file-select-close:hover {
   background: var(--color-surface-hover);
   color: var(--color-text-strong);
 }
 
-.file-select-body {
+:where(.file-select-overlay) .file-select-body {
   padding: 16px;
   display: flex;
   flex-direction: column;
   gap: 12px;
 }
 
-.file-select-input-wrap {
+:where(.file-select-overlay) .file-select-input-wrap {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 40px;
+  min-height: var(--control-h-lg);
   padding: 8px 12px;
   border: 1px solid var(--color-primary-border);
   border-radius: var(--radius-md);
   background: var(--color-surface);
-  box-shadow: var(--shadow-active);
 }
 
-.file-select-chips {
+:where(.file-select-overlay) .file-select-chips {
   flex: 1;
   display: flex;
   flex-wrap: wrap;
@@ -81,26 +80,26 @@
   min-height: 24px;
 }
 
-.file-select-chip {
+:where(.file-select-overlay) .file-select-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   padding: 2px 8px;
   background: var(--color-primary-soft);
   border: 1px solid var(--color-primary-border);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   font-size: 12px;
   color: var(--color-primary-text);
 }
 
-.file-select-chip-name {
+:where(.file-select-overlay) .file-select-chip-name {
   max-width: 160px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.file-select-chip-remove {
+:where(.file-select-overlay) .file-select-chip-remove {
   padding: 0;
   width: 16px;
   height: 16px;
@@ -114,18 +113,18 @@
   flex-shrink: 0;
 }
 
-.file-select-chip-remove:hover {
+:where(.file-select-overlay) .file-select-chip-remove:hover {
   background: var(--color-danger-soft);
-  color: var(--color-danger);
+  color: var(--color-danger-hover);
 }
 
-.file-select-placeholder {
+:where(.file-select-overlay) .file-select-placeholder {
   flex: 1;
   color: var(--color-muted);
   font-size: 13px;
 }
 
-.file-select-clear {
+:where(.file-select-overlay) .file-select-clear {
   flex-shrink: 0;
   width: 24px;
   height: 24px;
@@ -139,12 +138,12 @@
   border-radius: var(--radius-sm);
 }
 
-.file-select-clear:hover {
+:where(.file-select-overlay) .file-select-clear:hover {
   background: var(--color-danger-soft);
-  color: var(--color-danger);
+  color: var(--color-danger-hover);
 }
 
-.file-select-local-btn {
+:where(.file-select-overlay) .file-select-local-btn {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -161,19 +160,18 @@
     color var(--transition-fast);
 }
 
-.file-select-local-btn:hover {
+:where(.file-select-overlay) .file-select-local-btn:hover {
   background: var(--color-surface-hover);
   border-color: var(--color-border-strong);
 }
 
-.file-select-plus {
+:where(.file-select-overlay) .file-select-plus {
   font-size: 16px;
   font-weight: 500;
   color: var(--color-primary-text);
 }
 
 /* 无文件时 input 区域样式 */
-.file-select-input-wrap:has(.file-select-placeholder) {
+:where(.file-select-overlay) .file-select-input-wrap:has(.file-select-placeholder) {
   border-color: var(--color-border);
-  box-shadow: none;
 }

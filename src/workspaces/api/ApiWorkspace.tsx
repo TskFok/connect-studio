@@ -463,7 +463,7 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
         </div>
 
         {projectGlobalsQuickEditOpen && showProjectEnvironmentShortcut && (
-          <div className="modal-overlay" role="presentation" onClick={closeProjectGlobalsQuickEdit}>
+          <div className="modal-overlay api-modal-overlay" role="presentation" onClick={closeProjectGlobalsQuickEdit}>
             <div
               className="modal-dialog project-globals-quick-dialog"
               role="dialog"

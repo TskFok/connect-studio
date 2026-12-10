@@ -2,6 +2,7 @@ import { useId, useLayoutEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 
 import Select from "../../components/Select";
+import { useRedisWorkspaceContext } from "../../workspaceContext";
 import "./scanFilterDialog.css";
 
 interface ScanFilterDialogProps {
@@ -23,6 +24,7 @@ export default function ScanFilterDialog({
   pattern, keyType, separator, showSeparator, arraySupported, vectorSetSupported,
   loading, onPatternChange, onPatternKeyDown, onKeyTypeChange, onSeparatorChange, onClose,
 }: ScanFilterDialogProps) {
+  const { theme } = useRedisWorkspaceContext();
   const titleId = useId();
   const dialog = useRef<HTMLElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -60,7 +62,7 @@ export default function ScanFilterDialog({
   }, [onClose]);
 
   return createPortal(
-    <div className="scan-filter-backdrop redis-portal" onClick={(event) => {
+    <div className="scan-filter-backdrop redis-portal" data-theme={theme} onClick={(event) => {
       if (event.target === event.currentTarget) onClose();
     }}>
       <section ref={dialog} className="scan-filter-dialog" role="dialog" aria-modal="true" aria-labelledby={titleId}>

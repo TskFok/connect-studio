@@ -1,7 +1,6 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { defaultStyles } from 'react-json-view-lite';
 import { ResponseJsonView } from './ResponseJsonView';
-import 'react-json-view-lite/dist/index.css';
+import { jsonSyntaxStyles } from './jsonSyntaxStyles';
 import { useResponseStore } from '../../stores/responseStore';
 import { useErrorLogStore } from '../../stores/errorLogStore';
 import { useSettingsStore } from '../../stores/settingsStore';
@@ -112,24 +111,7 @@ function HighlightedText({
   );
 }
 
-/** JSON 语法高亮：key 深蓝、数字 绿、字符串 深红、标点 黑、白底 */
-const jsonSyntaxStyles = {
-  ...defaultStyles,
-  container: 'apix-json-container',
-  label: 'apix-json-label',
-  clickableLabel: 'apix-json-label apix-json-clickable',
-  stringValue: 'apix-json-string',
-  numberValue: 'apix-json-number',
-  booleanValue: 'apix-json-boolean',
-  nullValue: 'apix-json-null',
-  undefinedValue: 'apix-json-undefined',
-  otherValue: 'apix-json-other',
-  punctuation: 'apix-json-punctuation',
-  collapseIcon: 'apix-json-expander apix-json-collapse',
-  expandIcon: 'apix-json-expander apix-json-expand',
-  collapsedContent: 'apix-json-collapsed',
-  quotesForFieldNames: true,
-};
+const responseJsonStyles = { ...jsonSyntaxStyles, quotesForFieldNames: true };
 
 function getStatusClass(status: number): string {
   if (status >= 200 && status < 300) return 'ok';
@@ -610,7 +592,7 @@ export function ResponseViewer({
               </div>
             ) : parsedBody && !parseError ? (
               <div className="response-body-json">
-                <ResponseJsonView data={parsedBody} style={jsonSyntaxStyles} />
+                <ResponseJsonView data={parsedBody} style={responseJsonStyles} />
               </div>
             ) : (
               <pre className="response-body-raw">{body}</pre>

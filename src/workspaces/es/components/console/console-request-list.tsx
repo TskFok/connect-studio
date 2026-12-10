@@ -1,7 +1,9 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { CopyPlus, GripVertical, Pencil, Trash2 } from "lucide-react";
+import { cn } from "../../lib/utils";
 import type { SavedRequest } from "../../types/requests";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import type { ConsoleSidebarPanelProps } from "./console-sidebar-panel";
 
@@ -18,6 +20,16 @@ export type ConsoleRequestListProps = Pick<
   | "onDeleteRequest"
   | "onReorderRequests"
 > & { canReorder: boolean };
+
+const methodBadgeClasses: Partial<Record<string, string>> = {
+  GET: "border-success-border bg-success-soft text-success",
+  POST: "border-[var(--accent-border)] bg-accent text-accent-foreground",
+  PUT: "border-info-border bg-info-soft text-info",
+  PATCH: "border-warning-border bg-warning-soft text-warning",
+  DELETE: "border-destructive-border bg-destructive-soft text-destructive",
+  HEAD: "border-info-border bg-info-soft text-info",
+  OPTIONS: "border-border bg-surface-muted text-muted-foreground",
+};
 
 function ConsoleRequestListInner(props: ConsoleRequestListProps): ReactElement {
   const {
@@ -130,6 +142,7 @@ function ConsoleRequestListInner(props: ConsoleRequestListProps): ReactElement {
     const isActive = !selectionMode && activeSavedRequestId === request.id;
     const isSelected = selectedIds.has(request.id);
     const highlighted = isActive || (selectionMode && isSelected);
+    const method = request.method?.trim().toUpperCase();
     return (
       <div
         key={request.id}
@@ -147,8 +160,8 @@ function ConsoleRequestListInner(props: ConsoleRequestListProps): ReactElement {
         aria-label={request.name}
         aria-pressed={selectionMode ? isSelected : isActive}
         className={`cursor-pointer rounded-md border p-2 text-xs transition ${highlighted
-          ? "border-[#8ba2ff]/40 bg-[#465282]/60 text-white shadow-[inset_3px_0_0_#8ba2ff]"
-          : "border-white/10 bg-white/5 text-[#dfe5ef] hover:border-[#8ba2ff]/20 hover:bg-[#465282]/30"
+          ? "border-[var(--accent-border)] bg-sidebar-accent text-sidebar-primary"
+          : "border-border bg-surface text-sidebar-foreground hover:bg-surface-muted hover:text-foreground"
         } ${draggedId === request.id ? "opacity-50" : ""}`}
         onClick={() => handleClick(request.id)}
         onKeyDown={(event) => {
@@ -165,21 +178,33 @@ function ConsoleRequestListInner(props: ConsoleRequestListProps): ReactElement {
               onChange={() => onToggleRequestSelection(request.id)} />
           ) : null}
           {canReorder ? (
-            <span className="mt-0.5 cursor-grab text-[#9ca8c7] active:cursor-grabbing" title="拖拽排序" onClick={(event) => event.stopPropagation()}>
+            <span className="mt-0.5 cursor-grab text-muted-foreground active:cursor-grabbing" title="拖拽排序" onClick={(event) => event.stopPropagation()}>
               <GripVertical className="h-3.5 w-3.5" />
             </span>
           ) : null}
           <div className="min-w-0 flex-1">
             <div className="flex items-center justify-between gap-2">
               <p className="truncate font-bold leading-snug">{request.name}</p>
-              {request.lastStatus ? (
-                <span className="shrink-0 rounded-md bg-white/10 px-1.5 py-px text-[11px] font-semibold uppercase text-[#dfe5ef]">{request.lastStatus}</span>
-              ) : null}
+              <div className="flex shrink-0 items-center gap-1">
+                {method ? (
+                  <Badge className={cn(
+                    "es-status-badge inline-block max-w-20 truncate px-1.5 py-px text-[10px] font-semibold",
+                    methodBadgeClasses[method] ?? methodBadgeClasses.OPTIONS,
+                  )}>
+                    {method}
+                  </Badge>
+                ) : null}
+                {request.lastStatus ? (
+                  <span className="rounded-sm bg-surface-muted px-1.5 py-px text-[11px] font-semibold text-muted-foreground">
+                    {request.lastStatus}
+                  </span>
+                ) : null}
+              </div>
             </div>
             {request.tags.length > 0 ? (
               <div className="mt-1 flex flex-wrap gap-1">
                 {request.tags.map((tag) => (
-                  <span key={tag} className={`rounded-md px-1.5 py-px text-[11px] font-medium ${highlighted ? "bg-[#8ba2ff]/20 text-white" : "bg-white/10 text-[#b8c5e8]"}`}>{tag}</span>
+                  <span key={tag} className="rounded-md bg-surface-muted px-1.5 py-px text-[11px] font-medium text-muted-foreground">{tag}</span>
                 ))}
               </div>
             ) : null}
@@ -187,11 +212,11 @@ function ConsoleRequestListInner(props: ConsoleRequestListProps): ReactElement {
         </div>
         {!selectionMode ? (
           <div className="mt-1.5 flex justify-end gap-0.5">
-            <Button variant="ghost" size="sm" className="h-7 w-7 rounded-md px-0 text-[#b8c5e8] hover:bg-white/10 hover:text-white" title="编辑请求" aria-label="编辑请求"
+            <Button variant="ghost" size="sm" className="w-7 px-0 text-sidebar-foreground" title="编辑请求" aria-label="编辑请求"
               onClick={(event) => { event.stopPropagation(); onEditRequest(request); }}><Pencil className="h-3.5 w-3.5" /></Button>
-            <Button variant="ghost" size="sm" className="h-7 w-7 rounded-md px-0 text-[#b8c5e8] hover:bg-white/10 hover:text-white" title="复制请求" aria-label="复制请求"
+            <Button variant="ghost" size="sm" className="w-7 px-0 text-sidebar-foreground" title="复制请求" aria-label="复制请求"
               onClick={(event) => { event.stopPropagation(); onDuplicateRequest(request.id, request.name); }}><CopyPlus className="h-3.5 w-3.5" /></Button>
-            <Button variant="ghost" size="sm" className="h-7 w-7 rounded-md px-0 text-rose-300 hover:bg-rose-400/15 hover:text-rose-200" title="删除请求" aria-label="删除请求"
+            <Button variant="ghost" size="sm" className="w-7 px-0 text-destructive hover:bg-destructive-soft hover:text-destructive" title="删除请求" aria-label="删除请求"
               onClick={(event) => { event.stopPropagation(); onDeleteRequest(request); }}><Trash2 className="h-3.5 w-3.5" /></Button>
           </div>
         ) : null}

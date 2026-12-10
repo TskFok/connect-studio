@@ -2,7 +2,7 @@
 
 exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
 <div
-  class="flex flex-wrap items-center gap-2 border-b border-slate-200 pb-3"
+  class="flex flex-wrap items-center gap-2 border-b border-border pb-3"
   data-testid="console-request-toolbar"
 >
   <div
@@ -10,7 +10,7 @@ exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
     data-testid="console-toolbar-actions"
   >
     <button
-      class="inline-flex items-center justify-center font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 border border-border bg-white text-foreground hover:bg-slate-50 py-2 h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs"
+      class="inline-flex items-center justify-center rounded-md border text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50 border-border bg-surface text-foreground hover:bg-surface-muted h-[var(--cs-control-md)] shrink-0 whitespace-nowrap px-2.5"
       type="button"
     >
       <svg
@@ -32,7 +32,7 @@ exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
       格式化 JSON
     </button>
     <button
-      class="inline-flex items-center justify-center font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 border border-border bg-white text-foreground hover:bg-slate-50 py-2 h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs"
+      class="inline-flex items-center justify-center rounded-md border text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50 border-border bg-surface text-foreground hover:bg-surface-muted h-[var(--cs-control-md)] shrink-0 whitespace-nowrap px-2.5"
       title="AI 分析 (⌘⇧A)"
       type="button"
     >
@@ -67,7 +67,7 @@ exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
       AI 分析
     </button>
     <button
-      class="inline-flex items-center justify-center font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 border border-border bg-white text-foreground hover:bg-slate-50 py-2 h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs"
+      class="inline-flex items-center justify-center rounded-md border text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50 border-border bg-surface text-foreground hover:bg-surface-muted h-[var(--cs-control-md)] shrink-0 whitespace-nowrap px-2.5"
       title="AI 生成请求"
       type="button"
     >
@@ -111,7 +111,7 @@ exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
       AI 生成
     </button>
     <button
-      class="inline-flex items-center justify-center font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 border border-border bg-white text-foreground hover:bg-slate-50 py-2 h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs"
+      class="inline-flex items-center justify-center rounded-md border text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50 border-border bg-surface text-foreground hover:bg-surface-muted h-[var(--cs-control-md)] shrink-0 whitespace-nowrap px-2.5"
       title="请求模板"
       type="button"
     >
@@ -153,7 +153,7 @@ exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
     </button>
     <button
       aria-label="AI 分析设置"
-      class="inline-flex items-center justify-center font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 border border-border bg-white text-foreground hover:bg-slate-50 py-2 h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs"
+      class="inline-flex items-center justify-center rounded-md border text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50 border-border bg-surface text-foreground hover:bg-surface-muted h-[var(--cs-control-md)] shrink-0 whitespace-nowrap px-2.5"
       title="AI 分析设置"
       type="button"
     >
@@ -190,7 +190,7 @@ exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
     </button>
     <button
       aria-label="快捷键帮助"
-      class="inline-flex items-center justify-center font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 border border-border bg-white text-foreground hover:bg-slate-50 py-2 h-8 shrink-0 whitespace-nowrap rounded-md px-2.5 text-xs"
+      class="inline-flex items-center justify-center rounded-md border text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50 border-border bg-surface text-foreground hover:bg-surface-muted h-[var(--cs-control-md)] shrink-0 whitespace-nowrap px-2.5"
       title="快捷键帮助 (? 或 ⌘/)"
       type="button"
     >
@@ -225,7 +225,7 @@ exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
     class="flex min-w-[12rem] flex-1 items-center gap-2"
   >
     <label
-      class="shrink-0 text-xs font-medium text-slate-600"
+      class="shrink-0 text-xs font-medium text-muted-foreground"
       for="console-request-name"
     >
       请求名称
@@ -234,7 +234,7 @@ exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
       autocapitalize="off"
       autocomplete="off"
       autocorrect="off"
-      class="flex w-full border border-input bg-white px-3 py-2 text-foreground outline-none transition-colors placeholder:text-slate-500 focus:border-primary focus:ring-2 focus:ring-primary/15 focus-visible:ring-offset-0 disabled:cursor-not-allowed disabled:opacity-50 h-9 min-w-0 flex-1 rounded-md text-sm"
+      class="flex h-[var(--cs-control-md)] w-full rounded-md border border-input bg-surface px-3 text-foreground transition-colors placeholder:text-muted-foreground focus:border-primary disabled:cursor-not-allowed disabled:opacity-50 min-w-0 flex-1 text-sm"
       id="console-request-name"
       placeholder="请求名称（为空时默认使用 METHOD /path，Command + Enter 运行并保存）"
       spellcheck="false"

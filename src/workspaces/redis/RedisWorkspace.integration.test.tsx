@@ -82,6 +82,8 @@ describe("RedisWorkspace Connect Studio integration", () => {
       />,
     );
     expect(container.querySelector(".redis-workspace-root")?.classList.contains("theme-dark")).toBe(true);
+    expect(container.querySelector(".redis-workspace-root")).toHaveAttribute("data-theme", "dark");
+    expect(document.documentElement).toHaveAttribute("data-theme", "light");
 
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     expect(await screen.findByRole("dialog", { name: "快捷键与操作" })).toBeInTheDocument();
@@ -126,7 +128,7 @@ describe("RedisWorkspace Connect Studio integration", () => {
     render(
       <RedisWorkspace
         active={true}
-        theme="light"
+        theme="dark"
         onOpenTerminalSsh={onOpenTerminalSsh}
       />,
     );
@@ -138,6 +140,9 @@ describe("RedisWorkspace Connect Studio integration", () => {
     fireEvent.click(screen.getByLabelText("启用 SSH 隧道"));
 
     const select = await screen.findByLabelText("终端 SSH 主机");
+    fireEvent.click(select);
+    expect(screen.getByRole("listbox")).toHaveAttribute("data-theme", "dark");
+    fireEvent.keyDown(select, { key: "Escape" });
     fireEvent.change(select, { target: { value: "term-bastion-1" } });
 
     expect(screen.getByText(/已绑定主机：prod-bastion/)).toBeInTheDocument();

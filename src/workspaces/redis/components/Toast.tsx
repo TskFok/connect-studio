@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { useRedisWorkspaceContext } from "../workspaceContext";
 import "./toast.css";
 
 interface ToastProps {
@@ -36,6 +37,7 @@ function releaseRegion(target: HTMLDivElement) {
 }
 
 export default function Toast({ kind, message, details, onClose, resetKey, durationMs = 3000 }: ToastProps) {
+  const { theme } = useRedisWorkspaceContext();
   const notification = useMemo(() => ({}), [kind, message, resetKey]);
   const [dismissed, setDismissed] = useState<object | null>(null);
   const [target, setTarget] = useState<HTMLDivElement | null>(null);
@@ -69,7 +71,7 @@ export default function Toast({ kind, message, details, onClose, resetKey, durat
   if (!visible || !target) return null;
 
   return createPortal(
-    <div className={`toast toast-${kind}`} role={kind === "success" ? "status" : "alert"} aria-atomic="true">
+    <div className={`toast toast-${kind} redis-portal`} data-theme={theme} role={kind === "success" ? "status" : "alert"} aria-atomic="true">
       <svg className="toast-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
         <circle cx="12" cy="12" r="9" />
         {kind === "success" ? <path d="m8 12 2.5 2.5L16 9" /> : <path d="m9 9 6 6m0-6-6 6" />}

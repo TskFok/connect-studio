@@ -1160,7 +1160,7 @@ export function FileTransferConnectionPicker({
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-2">
-        <h2 className="text-2xl font-bold tracking-tight">
+        <h2 className="text-[length:var(--cs-font-size-xl)] font-semibold tracking-tight">
           选择连接进行文件传输
         </h2>
         <p className="text-sm text-muted-foreground">
@@ -1213,27 +1213,27 @@ export function FileTransferConnectionPicker({
                   <Link
                     key={conn.id}
                     to={getConnectionFileTransferPath(conn.id)}
-                    className="block rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                    className="block rounded-lg terminal-focus"
                     aria-label={`选择 ${conn.name} 进行文件传输`}
                   >
                     <Card
                       className={cn(
                         "h-full transition-shadow hover:shadow-md",
                         conn.isImportant &&
-                          "border-2 border-amber-500 shadow-[0_0_0_3px_rgba(245,158,11,0.12)]"
+                          "border-2 border-warning"
                       )}
                     >
                       <CardHeader className="flex flex-row items-start gap-3 space-y-0">
                         <div
                           className={cn(
                             "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg",
-                            conn.isImportant ? "bg-amber-100" : "bg-primary/10"
+                            conn.isImportant ? "bg-warning-soft" : "bg-accent"
                           )}
                         >
                           <FolderOpen
                             className={cn(
                               "h-5 w-5",
-                              conn.isImportant ? "text-amber-700" : "text-primary"
+                              conn.isImportant ? "text-warning" : "text-primary"
                             )}
                           />
                         </div>
@@ -1390,7 +1390,6 @@ export function FilePanel({
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8"
               aria-label={`${title} 返回上级目录`}
               title="返回上级目录"
               disabled={interactionDisabled || parentDisabled || loading}
@@ -1401,7 +1400,6 @@ export function FilePanel({
             <Button
               variant="ghost"
               size="icon"
-              className="h-8 w-8"
               aria-label={`${title} 刷新`}
               title="刷新"
               disabled={interactionDisabled || loading || !snapshot}
@@ -1423,7 +1421,7 @@ export function FilePanel({
           <Input
             className={cn(
               layoutClasses.infoBar,
-              "h-8 min-w-0 flex-1 border-0 py-1 text-foreground shadow-none focus-visible:ring-1 focus-visible:ring-ring focus-visible:ring-offset-0"
+              "h-[var(--cs-control-sm)] min-w-0 flex-1 border-0 text-foreground shadow-none"
             )}
             value={pathValue}
             onChange={(event) => onPathChange(event.target.value)}
@@ -1445,7 +1443,7 @@ export function FilePanel({
         <div className="relative">
           <Search className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
-            className="h-9 pl-8"
+            className="pl-8"
             value={searchValue}
             onChange={(event) => onSearchChange(event.target.value)}
             placeholder={`搜索${title}当前目录`}
@@ -1496,8 +1494,8 @@ export function FilePanel({
                   data-file-index={window.start + offset}
                   aria-pressed={entry.isDirectory ? undefined : selectedPathSet.has(entry.path)}
                   className={cn(
-                    "flex h-11 w-full min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
-                    selectedPathSet.has(entry.path) && "bg-primary/10 text-primary"
+                    "terminal-focus focus-visible:outline-offset-[-1px] focus-visible:ring-inset flex h-11 w-full min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
+                    selectedPathSet.has(entry.path) && "bg-accent font-medium text-foreground hover:bg-accent"
                   )}
                   aria-label={`${
                     entry.isDirectory ? "打开目录" : "选择文件"
@@ -1507,7 +1505,7 @@ export function FilePanel({
                   onKeyDown={(event) => navigateRows(event, window.start + offset)}
                 >
                   {entry.isDirectory ? (
-                    <Folder className="h-4 w-4 shrink-0 text-blue-600" />
+                    <Folder className="h-4 w-4 shrink-0 text-info" />
                   ) : (
                     <File className="h-4 w-4 shrink-0 text-muted-foreground" />
                   )}

@@ -650,7 +650,7 @@ export function DatabaseOverview() {
                     icon={
                       fav ? (
                         <StarFilled
-                          style={{ color: "#faad14", fontSize: 14 }}
+                          style={{ color: "var(--warn)", fontSize: 14 }}
                         />
                       ) : (
                         <StarOutlined

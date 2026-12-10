@@ -71,10 +71,10 @@ export function ConsoleImportDialog({
         </>
       }
     >
-      <div className="grid gap-5 text-sm leading-6 text-slate-600">
+      <div className="grid gap-5 text-sm leading-6 text-muted-foreground">
         {encrypted ? (
           <label className="block">
-            <span className="mb-2 block font-semibold text-slate-700">导出密码</span>
+            <span className="mb-2 block font-semibold text-foreground">导出密码</span>
             <Input
               type="password"
               autoFocus
@@ -86,24 +86,24 @@ export function ConsoleImportDialog({
         ) : null}
 
         {payload ? (
-          <div className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3">
+          <div className="rounded-md border border-border bg-surface-subtle px-4 py-3">
             <p>
-              来源连接：<span className="font-semibold text-slate-800">{payload.connectionName}</span>
+              来源连接：<span className="font-semibold text-foreground">{payload.connectionName}</span>
             </p>
             <p className="mt-1">
-              请求数量：<span className="font-semibold text-slate-800">{payload.requests.length}</span>
+              请求数量：<span className="font-semibold text-foreground">{payload.requests.length}</span>
             </p>
           </div>
         ) : encrypted ? (
-          <p className="rounded-md border border-slate-200 bg-slate-50 px-4 py-3 text-slate-500">
+          <p className="rounded-md border border-border bg-surface-subtle px-4 py-3 text-muted-foreground">
             输入密码后将预览导入内容。
           </p>
         ) : null}
 
         <label className="block">
-          <span className="mb-2 block font-semibold text-slate-700">导入到连接</span>
+          <span className="mb-2 block font-semibold text-foreground">导入到连接</span>
           <select
-            className="h-10 w-full rounded-md border border-slate-200 bg-white px-3 text-sm text-slate-800"
+            className="w-full text-sm"
             value={connectionId}
             onChange={(event) => setConnectionId(event.target.value)}
           >
@@ -116,8 +116,8 @@ export function ConsoleImportDialog({
         </label>
 
         <fieldset className="space-y-2">
-          <legend className="mb-2 font-semibold text-slate-700">导入方式</legend>
-          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-slate-200 px-4 py-3">
+          <legend className="mb-2 font-semibold text-foreground">导入方式</legend>
+          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-border px-4 py-3">
             <input
               type="radio"
               name="import-mode"
@@ -126,11 +126,11 @@ export function ConsoleImportDialog({
               className="mt-1"
             />
             <span>
-              <span className="block font-semibold text-slate-800">合并导入</span>
-              <span className="text-slate-500">保留目标连接现有请求，在末尾追加导入内容。</span>
+              <span className="block font-semibold text-foreground">合并导入</span>
+              <span className="text-muted-foreground">保留目标连接现有请求，在末尾追加导入内容。</span>
             </span>
           </label>
-          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-rose-200 bg-rose-50/40 px-4 py-3">
+          <label className="flex cursor-pointer items-start gap-2 rounded-md border border-destructive-border bg-destructive-soft px-4 py-3">
             <input
               type="radio"
               name="import-mode"
@@ -139,13 +139,13 @@ export function ConsoleImportDialog({
               className="mt-1"
             />
             <span>
-              <span className="block font-semibold text-slate-800">替换导入</span>
-              <span className="text-slate-500">删除目标连接下的全部请求，再写入导入内容。此操作不可恢复。</span>
+              <span className="block font-semibold text-foreground">替换导入</span>
+              <span className="text-muted-foreground">删除目标连接下的全部请求，再写入导入内容。此操作不可恢复。</span>
             </span>
           </label>
         </fieldset>
 
-        {errorMessage ? <p className="text-sm text-rose-600">{errorMessage}</p> : null}
+        {errorMessage ? <p className="text-sm text-destructive">{errorMessage}</p> : null}
       </div>
     </Dialog>
   );

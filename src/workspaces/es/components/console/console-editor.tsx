@@ -77,6 +77,43 @@ function runConsoleValidation(model: MonacoTypes.editor.ITextModel) {
   publishConsoleDiagnostics(model, validateConsoleContent(model.getValue()));
 }
 
+function defineConsoleTheme(monacoInstance: Monaco, probe: HTMLElement, theme: "light" | "dark") {
+  // Monaco 的主题 API 接收十六进制色值，因此先读取对应主题下的 CSS 变量。
+  probe.dataset.theme = theme;
+  const style = getComputedStyle(probe);
+  const readColor = (token: string) => style.getPropertyValue(token).trim();
+  const surface = readColor("--surface");
+  const foreground = readColor("--text-1");
+  const accent = readColor("--accent");
+  const colors = {
+    "editor.background": surface,
+    "editor.foreground": foreground,
+    "editorGutter.background": surface,
+    "editorLineNumber.foreground": readColor("--text-2"),
+    "editorLineNumber.activeForeground": foreground,
+    "editorLineNumber.dimmedForeground": readColor("--text-3"),
+    "editorCursor.foreground": accent,
+    "editor.selectionBackground": readColor("--accent-border"),
+    "editor.lineHighlightBackground": readColor("--surface-2"),
+    "editorWidget.background": readColor("--surface-2"),
+    "editorWidget.foreground": foreground,
+    "editorWidget.border": readColor("--border"),
+  };
+
+  monacoInstance.editor.defineTheme(theme === "dark" ? "es-console-theme-dark" : "es-console-theme", {
+    base: theme === "dark" ? "vs-dark" : "vs",
+    inherit: true,
+    rules: surface ? [
+      { token: "keyword", foreground: accent.slice(1), fontStyle: "bold" },
+      { token: "string.escape", foreground: readColor("--info").slice(1) },
+      { token: "string", foreground: readColor("--warn").slice(1) },
+      { token: "number", foreground: readColor("--text-2").slice(1) },
+      { token: "delimiter", foreground: foreground.slice(1) },
+    ] : [],
+    colors: Object.fromEntries(Object.entries(colors).filter(([, color]) => color)),
+  });
+}
+
 function registerLanguage(monacoInstance: Monaco) {
   if (languageConfigured) return;
   if (!monacoInstance.languages.getLanguages().some((item) => item.id === "es-console")) {
@@ -134,49 +171,15 @@ function registerLanguage(monacoInstance: Monaco) {
     ],
   });
 
-  monacoInstance.editor.defineTheme("es-console-theme", {
-    base: "vs",
-    inherit: true,
-    rules: [
-      { token: "keyword", foreground: "3953c3", fontStyle: "bold" },
-      { token: "string.escape", foreground: "2563eb" },
-      { token: "string", foreground: "b45309" },
-      { token: "number", foreground: "7c3aed" },
-      { token: "delimiter", foreground: "0f172a" },
-    ],
-    colors: {
-      "editor.background": "#ffffff",
-      "editorLineNumber.foreground": "#7c8ca8",
-      "editorLineNumber.activeForeground": "#173369",
-      "editorLineNumber.dimmedForeground": "#cbd5e1",
-      "editorGutter.background": "#ffffff",
-      "editorCursor.foreground": "#3953c3",
-      "editor.selectionBackground": "#d7e3fa",
-      "editor.lineHighlightBackground": "#f8faff",
-    },
-  });
-
-  monacoInstance.editor.defineTheme("es-console-theme-dark", {
-    base: "vs-dark",
-    inherit: true,
-    rules: [
-      { token: "keyword", foreground: "8ba2ff", fontStyle: "bold" },
-      { token: "string.escape", foreground: "60a5fa" },
-      { token: "string", foreground: "fbbf24" },
-      { token: "number", foreground: "c084fc" },
-      { token: "delimiter", foreground: "e2e8f0" },
-    ],
-    colors: {
-      "editor.background": "#161a23",
-      "editorLineNumber.foreground": "#64748b",
-      "editorLineNumber.activeForeground": "#e2e8f0",
-      "editorLineNumber.dimmedForeground": "#475569",
-      "editorGutter.background": "#161a23",
-      "editorCursor.foreground": "#7c89ff",
-      "editor.selectionBackground": "#2a3554",
-      "editor.lineHighlightBackground": "#1c2230",
-    },
-  });
+  const themeProbe = document.createElement("div");
+  themeProbe.hidden = true;
+  document.body.appendChild(themeProbe);
+  try {
+    defineConsoleTheme(monacoInstance, themeProbe, "light");
+    defineConsoleTheme(monacoInstance, themeProbe, "dark");
+  } finally {
+    themeProbe.remove();
+  }
 
   monacoInstance.languages.registerCompletionItemProvider("es-console", {
     triggerCharacters: ["/", "\"", "_", ".", ":"],

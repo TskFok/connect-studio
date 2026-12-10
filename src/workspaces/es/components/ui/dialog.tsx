@@ -67,7 +67,7 @@ export function Dialog({
 
   return (
     <div
-      className="fixed inset-0 z-50 overflow-y-auto bg-slate-950/45 p-4 sm:flex sm:items-center sm:justify-center"
+      className="fixed inset-0 z-50 overflow-y-auto bg-overlay p-4 sm:flex sm:items-center sm:justify-center"
       onClick={onClose}
     >
       <div
@@ -75,13 +75,13 @@ export function Dialog({
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
-        className={`mx-auto flex max-h-[calc(100dvh-2rem)] w-full flex-col overflow-hidden rounded-lg border border-border bg-white p-5 shadow-panel sm:p-6 ${panelClassName ?? "max-w-2xl"}`}
+        className={`mx-auto flex max-h-[calc(100dvh-2rem)] w-full flex-col overflow-hidden rounded-xl border border-border bg-card p-5 text-foreground shadow-lg sm:p-6 ${panelClassName ?? "max-w-2xl"}`}
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex shrink-0 items-start justify-between gap-4">
           <div>
-            <h3 id={titleId} className="text-lg font-semibold text-slate-900">{title}</h3>
-            {description ? <p id={descriptionId} className="mt-1 text-xs leading-5 text-slate-600">{description}</p> : null}
+            <h3 id={titleId} className="text-lg font-semibold text-foreground">{title}</h3>
+            {description ? <p id={descriptionId} className="mt-1 text-xs leading-5 text-muted-foreground">{description}</p> : null}
           </div>
           <Button variant="ghost" size="icon" aria-label="关闭弹窗" onClick={onClose}>
             <X className="h-4 w-4" />

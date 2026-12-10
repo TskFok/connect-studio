@@ -33,12 +33,12 @@ function formatTime(ms: number): string {
   }
 }
 
-function levelClass(level: string): string {
+function levelBadgeClass(level: string): string {
   switch (level.toUpperCase()) {
     case "ERROR":
-      return "text-red-600 dark:text-red-400";
+      return "border-destructive-border bg-destructive-soft text-foreground";
     case "WARN":
-      return "text-amber-600 dark:text-amber-400";
+      return "border-warning-border bg-warning-soft text-foreground";
     case "DEBUG":
       return "text-muted-foreground";
     default:
@@ -150,24 +150,24 @@ export function Diagnostics() {
     <section className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden" aria-labelledby="diagnostics-title">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-3 border-b px-4 py-4 sm:px-5">
         <div className="flex min-w-0 items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
+          <div className="flex h-[var(--cs-control-md)] w-[var(--cs-control-md)] shrink-0 items-center justify-center rounded-lg bg-accent text-primary">
             <ScrollText className="h-5 w-5" aria-hidden="true" />
           </div>
           <div className="min-w-0">
-            <h1 id="diagnostics-title" className="text-lg font-semibold tracking-tight">诊断日志</h1>
+            <h1 id="diagnostics-title" className="text-[length:var(--cs-font-size-xl)] font-semibold tracking-tight">诊断日志</h1>
             <p className="mt-0.5 text-xs text-muted-foreground">实时查看 SSH 连接、认证与应用运行日志</p>
           </div>
         </div>
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
-            <span className={cn("h-1.5 w-1.5 rounded-full", captureEnabled ? "bg-emerald-500" : "bg-muted-foreground/50")} />
+            <span className={cn("h-1.5 w-1.5 rounded-full", captureEnabled ? "bg-success" : "bg-muted-foreground/50")} />
             {saving ? "正在保存…" : loading ? "正在加载…" : captureEnabled ? "收集中" : "未开启"}
           </span>
           <Label htmlFor="diagnostic-logging" className="flex cursor-pointer items-center gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs font-medium">
             <input
               id="diagnostic-logging"
               type="checkbox"
-              className="h-4 w-4 rounded border-input accent-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed disabled:opacity-50"
+              className="h-4 w-4 rounded-sm border-input accent-primary terminal-focus disabled:cursor-not-allowed disabled:opacity-50"
               checked={captureEnabled}
               disabled={loading || saving}
               onChange={(e) => void toggleCapture(e.target.checked)}
@@ -181,11 +181,10 @@ export function Diagnostics() {
         </p>
       </header>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-muted/20 px-4 py-2 sm:px-5">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b bg-surface-subtle px-4 py-2 sm:px-5">
         <Button
           variant={autoScroll ? "secondary" : "ghost"}
           size="sm"
-          className="h-8 px-2.5 text-xs"
           aria-pressed={autoScroll}
           onClick={() => setAutoScroll((value) => !value)}
           title={autoScroll ? "暂停跟随，保留当前阅读位置" : "跟随最新日志"}
@@ -194,24 +193,24 @@ export function Diagnostics() {
           自动跟随
         </Button>
         <div className="flex flex-wrap items-center gap-1">
-          <Button variant="ghost" size="sm" className="h-8 px-2.5 text-xs" onClick={() => void loadLogs()} disabled={loading || saving}>
+          <Button variant="ghost" size="sm" onClick={() => void loadLogs()} disabled={loading || saving}>
             <RefreshCw className={cn(loading && "animate-spin motion-reduce:animate-none")} aria-hidden="true" />
             刷新
           </Button>
-          <Button variant="ghost" size="sm" className="h-8 px-2.5 text-xs" onClick={copyAll} disabled={loading || entries.length === 0}>
+          <Button variant="ghost" size="sm" onClick={copyAll} disabled={loading || entries.length === 0}>
             <ClipboardCopy aria-hidden="true" />
             复制全部
           </Button>
           <span className="mx-1 h-4 w-px bg-border" aria-hidden="true" />
-          <Button variant="ghost" size="sm" className="h-8 px-2.5 text-xs text-red-600 hover:bg-red-500/10 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300" onClick={clearLogs} disabled={loading || saving || entries.length === 0}>
-            <Trash2 aria-hidden="true" />
+          <Button variant="ghost" size="sm" className="hover:bg-destructive-soft hover:text-foreground" onClick={clearLogs} disabled={loading || saving || entries.length === 0}>
+            <Trash2 className="text-destructive" aria-hidden="true" />
             清空
           </Button>
         </div>
       </div>
 
       {error && (
-        <p role="alert" className="shrink-0 break-all border-b border-destructive/20 bg-destructive/5 px-5 py-2 text-xs text-destructive">{error}</p>
+        <p role="alert" className="shrink-0 break-all border-b border-destructive-border bg-destructive-soft px-5 py-2 text-xs text-foreground">{error}</p>
       )}
 
       <div className="hidden shrink-0 grid-cols-[10rem_4rem_minmax(7rem,0.65fr)_minmax(0,2fr)] gap-x-4 border-b bg-muted/30 px-5 py-2 text-xs font-medium text-muted-foreground lg:grid" aria-hidden="true">
@@ -227,7 +226,7 @@ export function Diagnostics() {
         aria-label="诊断日志内容"
         aria-busy={loading}
         tabIndex={0}
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring [scrollbar-gutter:stable]"
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain terminal-focus focus-visible:outline-offset-[-1px] focus-visible:ring-inset [scrollbar-gutter:stable]"
       >
         {loading && entries.length === 0 ? (
           <div className="flex h-full min-h-32 items-center justify-center gap-2 text-sm text-muted-foreground">
@@ -254,11 +253,11 @@ export function Diagnostics() {
                 className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-4 gap-y-1 border-b border-border/50 px-4 py-2 hover:bg-muted/30 sm:px-5 lg:grid-cols-[10rem_4rem_minmax(7rem,0.65fr)_minmax(0,2fr)] lg:gap-y-0"
               >
                 <span className="break-words tabular-nums text-muted-foreground">{formatTime(entry.timestampMs)}</span>
-                <span className={cn("w-fit rounded border border-current/15 px-1.5 text-[11px] font-semibold", levelClass(entry.level))}>
+                <span className={cn("w-fit rounded-sm border px-1.5 text-[length:var(--cs-font-size-xs)] font-semibold", levelBadgeClass(entry.level))}>
                   {entry.level}
                 </span>
                 <span className="col-span-2 min-w-0 break-all text-muted-foreground lg:col-span-1">{entry.target}</span>
-                <div className={cn("col-span-2 min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] lg:col-span-1", levelClass(entry.level))}>
+                <div className={cn("col-span-2 min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere] lg:col-span-1", entry.level.toUpperCase() === "DEBUG" && "text-muted-foreground")}>
                   {entry.message}
                 </div>
               </div>
@@ -267,7 +266,7 @@ export function Diagnostics() {
         )}
       </div>
 
-      <footer className="flex shrink-0 items-center justify-between gap-4 border-t bg-muted/20 px-4 py-2 text-[11px] text-muted-foreground sm:px-5">
+      <footer className="flex shrink-0 items-center justify-between gap-4 border-t bg-surface-subtle px-4 py-2 text-[11px] text-muted-foreground sm:px-5">
         <div className="flex shrink-0 items-center gap-3">
           <span><span className="font-mono tabular-nums text-foreground">{entries.length.toLocaleString()}</span> 条日志</span>
           <span className="h-3 w-px bg-border" aria-hidden="true" />

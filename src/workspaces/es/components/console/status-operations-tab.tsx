@@ -22,22 +22,22 @@ const diskWatermarkLabels: Record<DiskWatermark, string> = {
 };
 
 const diskWatermarkClasses: Record<DiskWatermark, string> = {
-  normal: "border-emerald-200 bg-emerald-50 text-emerald-700",
-  low: "border-amber-200 bg-amber-50 text-amber-700",
-  high: "border-orange-200 bg-orange-50 text-orange-700",
-  flood_stage: "border-rose-200 bg-rose-50 text-rose-700",
-  unknown: "border-slate-200 bg-slate-50 text-slate-600",
+  normal: "border-success-border bg-success-soft text-success",
+  low: "border-info-border bg-info-soft text-info",
+  high: "border-warning-border bg-warning-soft text-warning",
+  flood_stage: "border-destructive-border bg-destructive-soft text-destructive",
+  unknown: "border-border bg-surface-subtle text-muted-foreground",
 };
 
 function OperationsPanel({ operations }: { operations: ServerOperationStatus }) {
   if (operations.nodeCount === 0) {
     return (
       <Card className="p-4">
-        <div className="flex items-start gap-2 text-xs text-slate-600">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+        <div className="flex items-start gap-2 text-xs text-muted-foreground">
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
           <div>
-            <p className="font-bold text-slate-900">节点运维指标未返回</p>
-            <p className="mt-0.5 text-xs leading-5 text-slate-500">基础集群、索引和分片状态仍可用；请检查 `_nodes/stats` 权限。</p>
+            <p className="font-bold text-foreground">节点运维指标未返回</p>
+            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">基础集群、索引和分片状态仍可用；请检查 `_nodes/stats` 权限。</p>
           </div>
         </div>
       </Card>
@@ -49,12 +49,12 @@ function OperationsPanel({ operations }: { operations: ServerOperationStatus }) 
       <Card className="p-3 sm:p-4">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900">核心运维指标</h2>
-            <p className="mt-1 text-xs leading-5 text-slate-500">
+            <h2 className="text-sm font-semibold text-foreground">核心运维指标</h2>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">
               来自 `_nodes/stats`，吞吐为节点启动以来累计数据。
             </p>
           </div>
-          <span className={cn("w-fit rounded-full border px-2 py-0.5 text-[10px] font-bold", diskWatermarkClasses[operations.diskWatermark])}>
+          <span className={cn("es-status-badge w-fit rounded-full border px-2 py-0.5 text-[10px] font-bold", diskWatermarkClasses[operations.diskWatermark])}>
             磁盘水位 {diskWatermarkLabels[operations.diskWatermark]}
           </span>
         </div>
@@ -103,30 +103,30 @@ function OperationsPanel({ operations }: { operations: ServerOperationStatus }) 
         </div>
 
         <div className="mt-3 grid gap-2 lg:grid-cols-3">
-          <div className="rounded-md border border-slate-200 p-3">
+          <div className="rounded-md border border-border p-3">
             <div className="flex items-center gap-2">
-              <Search className="h-4 w-4 text-cyan-600" />
-              <p className="text-xs font-bold text-slate-950">Search 吞吐</p>
+              <Search className="h-4 w-4 text-info" />
+              <p className="text-xs font-bold text-foreground">Search 吞吐</p>
             </div>
             <div className="mt-2 grid grid-cols-2 gap-1.5">
               <CompactMetric label="Query" value={formatNumber(operations.search.queryTotal)} detail={`平均 ${formatMillis(operations.search.queryAvgMs)}`} />
               <CompactMetric label="Fetch" value={formatNumber(operations.search.fetchTotal)} detail={`平均 ${formatMillis(operations.search.fetchAvgMs)}`} />
             </div>
           </div>
-          <div className="rounded-md border border-slate-200 p-3">
+          <div className="rounded-md border border-border p-3">
             <div className="flex items-center gap-2">
-              <Database className="h-4 w-4 text-emerald-600" />
-              <p className="text-xs font-bold text-slate-950">Indexing 吞吐</p>
+              <Database className="h-4 w-4 text-success" />
+              <p className="text-xs font-bold text-foreground">Indexing 吞吐</p>
             </div>
             <div className="mt-2 grid grid-cols-2 gap-1.5">
               <CompactMetric label="Index" value={formatNumber(operations.indexing.indexTotal)} detail={`平均 ${formatMillis(operations.indexing.indexAvgMs)}`} />
               <CompactMetric label="Delete" value={formatNumber(operations.indexing.deleteTotal)} detail={`平均 ${formatMillis(operations.indexing.deleteAvgMs)}`} />
             </div>
           </div>
-          <div className="rounded-md border border-slate-200 p-3">
+          <div className="rounded-md border border-border p-3">
             <div className="flex items-center gap-2">
-              <RefreshCcw className="h-4 w-4 text-amber-600" />
-              <p className="text-xs font-bold text-slate-950">Refresh</p>
+              <RefreshCcw className="h-4 w-4 text-warning" />
+              <p className="text-xs font-bold text-foreground">Refresh</p>
             </div>
             <div className="mt-2 grid grid-cols-2 gap-1.5">
               <CompactMetric label="Total" value={formatNumber(operations.refresh.total)} detail={`平均 ${formatMillis(operations.refresh.avgMs)}`} />
@@ -139,43 +139,43 @@ function OperationsPanel({ operations }: { operations: ServerOperationStatus }) 
       <Card className="p-3 sm:p-4">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-sm font-semibold text-slate-900">节点压力</h2>
+            <h2 className="text-sm font-semibold text-foreground">节点压力</h2>
           </div>
-          <Gauge className="h-4 w-4 text-slate-500" />
+          <Gauge className="h-4 w-4 text-muted-foreground" />
         </div>
         <div className="mt-3 space-y-2">
           {operations.nodes.slice(0, 6).map((node) => (
-            <div key={node.id} className="rounded-md border border-slate-200 p-3">
+            <div key={node.id} className="rounded-md border border-border p-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <p className="truncate text-xs font-semibold text-slate-950">{node.name}</p>
-                  <p className="mt-0.5 text-[11px] text-slate-500">{node.id}</p>
+                  <p className="truncate text-xs font-semibold text-foreground">{node.name}</p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">{node.id}</p>
                 </div>
-                <span className={cn("shrink-0 rounded-full border px-1.5 py-px text-[10px] font-bold", diskWatermarkClasses[node.diskWatermark])}>
+                <span className={cn("es-status-badge shrink-0 rounded-full border px-1.5 py-px text-[10px] font-bold", diskWatermarkClasses[node.diskWatermark])}>
                   {diskWatermarkLabels[node.diskWatermark]}
                 </span>
               </div>
               <div className="mt-2 grid grid-cols-3 gap-1.5 text-[11px]">
-                <p className="rounded bg-background px-2 py-1">
-                  CPU <span className="font-bold text-slate-900">{formatPercent(node.cpuPercent)}</span>
+                <p className="rounded-sm bg-background px-2 py-1">
+                  CPU <span className="font-bold text-foreground">{formatPercent(node.cpuPercent)}</span>
                 </p>
-                <p className="rounded bg-background px-2 py-1">
-                  Heap <span className="font-bold text-slate-900">{formatPercent(node.heapPercent)}</span>
+                <p className="rounded-sm bg-background px-2 py-1">
+                  Heap <span className="font-bold text-foreground">{formatPercent(node.heapPercent)}</span>
                 </p>
-                <p className="rounded bg-background px-2 py-1">
-                  Disk <span className="font-bold text-slate-900">{formatPercent(node.diskUsedPercent)}</span>
+                <p className="rounded-sm bg-background px-2 py-1">
+                  Disk <span className="font-bold text-foreground">{formatPercent(node.diskUsedPercent)}</span>
                 </p>
               </div>
             </div>
           ))}
         </div>
         {operations.topThreadPools.length ? (
-          <div className="mt-3 border-t border-slate-100 pt-3">
-            <p className="text-xs font-bold text-slate-950">Thread Pool 热点</p>
+          <div className="mt-3 border-t border-border pt-3">
+            <p className="text-xs font-bold text-foreground">Thread Pool 热点</p>
             <div className="mt-2 space-y-1.5">
               {operations.topThreadPools.slice(0, 4).map((pool) => (
-                <p key={pool.name} className="flex items-center gap-2 rounded bg-background px-2 py-1 text-[11px] text-slate-600">
-                  <span className="min-w-0 flex-1 truncate font-bold text-slate-900">{pool.name}</span>
+                <p key={pool.name} className="flex items-center gap-2 rounded-sm bg-background px-2 py-1 text-[11px] text-muted-foreground">
+                  <span className="min-w-0 flex-1 truncate font-bold text-foreground">{pool.name}</span>
                   <span>Q {formatNumber(pool.queue)}</span>
                   <span>R {formatNumber(pool.rejected)}</span>
                 </p>
@@ -197,8 +197,8 @@ function TrendPanel({ history }: { history: OperationsStatusSnapshot[] }) {
   return (
     <Card className="p-3 sm:p-4">
       <div>
-        <h2 className="text-sm font-semibold text-slate-900">最近快照增量</h2>
-        <p className="mt-1 text-xs leading-5 text-slate-500">
+        <h2 className="text-sm font-semibold text-foreground">最近快照增量</h2>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">
           基于最近两次手动/页面刷新计算，间隔 {formatNumber(trend.intervalSeconds)} 秒。
         </p>
       </div>
@@ -224,7 +224,7 @@ export function StatusOperationsTab({
   return (
     <div className="space-y-3">
       {snapshot.partialFailures.length ? (
-        <div className="flex items-start gap-2 rounded-lg border border-amber-100 bg-amber-50 p-2.5 text-xs leading-5 text-amber-800 sm:text-sm">
+        <div className="flex items-start gap-2 rounded-lg border border-warning-border bg-warning-soft p-2.5 text-xs leading-5 text-warning sm:text-sm">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <div>
             <p className="font-bold">状态指标不完整</p>

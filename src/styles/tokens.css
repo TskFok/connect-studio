@@ -1,0 +1,179 @@
+:root,
+[data-theme="light"] {
+  --bg-app: #EEF0F4;
+  --surface: #FFFFFF;
+  --surface-2: #F8F9FB;
+  --surface-3: #F1F3F6;
+  --border: #E6E9EE;
+  --border-strong: #D5DAE2;
+
+  --text-1: #10141C;
+  --text-2: #4A5263;
+  --text-3: #8A93A5;
+  --text-inv: #FFFFFF;
+  --solid-fg: var(--text-inv);
+
+  --accent: #4B5BF5;
+  --accent-hover: #3D4DE0;
+  --accent-soft: #EEF0FF;
+  --accent-border: #C9CEFF;
+  --accent-fg: #FFFFFF;
+  --ok: #12A150;
+  --ok-soft: #E7F7EE;
+  --ok-border: #B4E8CB;
+  --warn: #C2751A;
+  --warn-soft: #FDF3E4;
+  --warn-border: #F3D5A5;
+  --danger: #D93A3A;
+  --danger-hover: #B92C2C;
+  --danger-soft: #FDECEC;
+  --danger-border: #F3C7C7;
+  --info: #0E7490;
+  --info-soft: #E6F6FA;
+  --info-border: #B8E6F0;
+
+  --p-db: #4B5BF5;
+  --p-ssh: #12A150;
+  --p-redis: #D93A3A;
+  --p-es: #0E9AA7;
+  --p-api: #C2751A;
+  --term-bg: #0F1320;
+  --term-fg: #D8DEEB;
+
+  --overlay: rgba(16, 20, 28, 0.36);
+  --focus-ring: 0 0 0 3px rgba(75, 91, 245, 0.22);
+  --focus-ring-opacity: 0.22;
+  --shadow-sm: 0 1px 2px rgba(16, 20, 28, 0.05);
+  --shadow-md: 0 8px 24px rgba(16, 20, 28, 0.10);
+  --shadow-lg: 0 24px 60px rgba(16, 20, 28, 0.20);
+  --scrollbar-thumb: rgba(74, 82, 99, 0.24);
+  --scrollbar-thumb-hover: rgba(74, 82, 99, 0.42);
+
+  /* Terminal 和 Elasticsearch 共用的 Tailwind HSL 色值。 */
+  --term-background: 0 0% 100%;
+  --term-foreground: 220 27% 9%;
+  --term-card: 0 0% 100%;
+  --term-card-foreground: 220 27% 9%;
+  --term-popover: 0 0% 100%;
+  --term-popover-foreground: 220 27% 9%;
+  --term-primary: 234 89% 63%;
+  --term-primary-foreground: 0 0% 100%;
+  --term-secondary: 216 20% 95%;
+  --term-secondary-foreground: 220 27% 9%;
+  --term-muted: 220 27% 98%;
+  --term-muted-foreground: 220 15% 34%;
+  --term-accent: 233 100% 97%;
+  --term-accent-foreground: 234 89% 63%;
+  --term-destructive: 0 68% 54%;
+  --term-destructive-foreground: 0 0% 100%;
+  --term-border: 218 20% 92%;
+  --term-input: 217 18% 86%;
+  --term-ring: 234 89% 63%;
+  --term-radius: 0.5rem;
+  --term-sidebar-background: 220 27% 98%;
+  --term-sidebar-foreground: 220 15% 34%;
+  --term-sidebar-primary: 234 89% 63%;
+  --term-sidebar-accent: 233 100% 97%;
+  --term-sidebar-border: 218 20% 92%;
+}
+
+[data-theme="dark"],
+.dark {
+  --bg-app: #0B0E14;
+  --surface: #141821;
+  --surface-2: #171C26;
+  --surface-3: #1E2431;
+  --border: #252B38;
+  --border-strong: #333A4A;
+
+  --text-1: #ECEFF5;
+  --text-2: #A9B1C2;
+  --text-3: #7A8496;
+  --text-inv: #FFFFFF;
+  --solid-fg: var(--bg-app);
+
+  --accent: #7C89FF;
+  --accent-hover: #929DFF;
+  --accent-soft: #1D2243;
+  --accent-border: #343C73;
+  --accent-fg: #FFFFFF;
+  --ok: #3DD68C;
+  --ok-soft: #12291D;
+  --ok-border: #1E5739;
+  --warn: #E9A84C;
+  --warn-soft: #2C2213;
+  --warn-border: #5C431B;
+  --danger: #F06A6A;
+  --danger-hover: #F58888;
+  --danger-soft: #2E1818;
+  --danger-border: #4A2A2A;
+  --info: #4CC3E0;
+  --info-soft: #10262C;
+  --info-border: #1D4B57;
+
+  --p-db: #7C89FF;
+  --p-ssh: #3DD68C;
+  --p-redis: #F06A6A;
+  --p-es: #3FC6D4;
+  --p-api: #E9A84C;
+  --term-bg: #0A0D14;
+  --term-fg: #D8DEEB;
+
+  --overlay: rgba(0, 0, 0, 0.56);
+  --focus-ring: 0 0 0 3px rgba(124, 137, 255, 0.28);
+  --focus-ring-opacity: 0.28;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.6);
+  --scrollbar-thumb: rgba(169, 177, 194, 0.24);
+  --scrollbar-thumb-hover: rgba(169, 177, 194, 0.42);
+
+  --term-background: 222 24% 11%;
+  --term-foreground: 220 33% 95%;
+  --term-card: 222 24% 11%;
+  --term-card-foreground: 220 33% 95%;
+  --term-popover: 220 24% 12%;
+  --term-popover-foreground: 220 33% 95%;
+  --term-primary: 234 100% 74%;
+  --term-primary-foreground: 0 0% 100%;
+  --term-secondary: 221 24% 15%;
+  --term-secondary-foreground: 220 33% 95%;
+  --term-muted: 220 24% 12%;
+  --term-muted-foreground: 221 19% 71%;
+  --term-accent: 232 40% 19%;
+  --term-accent-foreground: 234 100% 74%;
+  --term-destructive: 0 82% 68%;
+  --term-destructive-foreground: 0 0% 100%;
+  --term-border: 221 20% 18%;
+  --term-input: 221 18% 25%;
+  --term-ring: 234 100% 74%;
+  --term-sidebar-background: 220 24% 12%;
+  --term-sidebar-foreground: 221 19% 71%;
+  --term-sidebar-primary: 234 100% 74%;
+  --term-sidebar-accent: 232 40% 19%;
+  --term-sidebar-border: 221 20% 18%;
+}
+
+:root {
+  --sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --mono: "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+
+  --cs-font-size-xs: 11.5px;
+  --cs-font-size-sm: 12px;
+  --cs-font-size-base: 13px;
+  --cs-font-size-md: 13.5px;
+  --cs-font-size-lg: 15px;
+  --cs-font-size-xl: 18px;
+
+  --cs-radius-sm: 6px;
+  --cs-radius-md: 8px;
+  --cs-radius-lg: 10px;
+  --cs-radius-xl: 14px;
+  --cs-radius-pill: 999px;
+
+  --cs-control-sm: 28px;
+  --cs-control-md: 34px;
+  --cs-control-lg: 38px;
+  --cs-header-h: 44px;
+  --cs-scrollbar-size: 8px;
+}

@@ -1,11 +1,11 @@
 :where(.redis-workspace-root, .redis-portal) .cli-page { display: grid; gap: 12px; min-width: 0; }
 :where(.redis-workspace-root, .redis-portal) .cli-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 :where(.redis-workspace-root, .redis-portal) .cli-note { margin: 0; text-align: left; line-height: 1.6; }
-:where(.redis-workspace-root, .redis-portal) .cli-terminal { height: min(60vh, 620px); min-height: 260px; overflow: auto; padding: 18px; border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); font: 12px/1.7 "JetBrains Mono", monospace; }
+:where(.redis-workspace-root, .redis-portal) .cli-terminal { height: min(60vh, 620px); min-height: 260px; overflow: auto; padding: 18px; border: 1px solid var(--color-border); border-radius: var(--radius-md); color: var(--color-text-code); background: var(--color-surface); font: var(--cs-font-size-sm)/1.7 var(--mono); }
 :where(.redis-workspace-root, .redis-portal) .cli-entry { margin-bottom: 14px; }
 :where(.redis-workspace-root, .redis-portal) .cli-command { color: var(--color-primary); overflow-wrap: anywhere; }
 :where(.redis-workspace-root, .redis-portal) .cli-entry pre { margin: 4px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
-:where(.redis-workspace-root, .redis-portal) .cli-entry-error pre { color: var(--color-danger, #bd4141); }
+:where(.redis-workspace-root, .redis-portal) .cli-entry-error pre { color: var(--status-danger-text); }
 :where(.redis-workspace-root, .redis-portal) .cli-input { display: flex; align-items: end; gap: 12px; }
 :where(.redis-workspace-root, .redis-portal) .cli-input .field { flex: 1; min-width: 0; }
-:where(.redis-workspace-root, .redis-portal) .cli-input input { font-family: "JetBrains Mono", monospace; }
+:where(.redis-workspace-root, .redis-portal) .cli-input input { font-family: var(--mono); }

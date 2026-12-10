@@ -57,11 +57,11 @@ export function ConsoleExportDialog({
         </>
       }
     >
-      <div className="grid gap-5 text-sm leading-6 text-slate-600">
-        <div className="flex items-center justify-between rounded-md border border-slate-200 px-4 py-3">
+      <div className="grid gap-5 text-sm leading-6 text-muted-foreground">
+        <div className="flex items-center justify-between rounded-md border border-border px-4 py-3">
           <div>
-            <p className="font-semibold text-slate-800">加密导出</p>
-            <p className="mt-1 text-slate-500">使用 AES-GCM 加密文件内容，适合包含敏感请求体的环境。</p>
+            <p className="font-semibold text-foreground">加密导出</p>
+            <p className="mt-1 text-muted-foreground">使用 AES-GCM 加密文件内容，适合包含敏感请求体的环境。</p>
           </div>
           <Switch checked={encrypt} onChange={(event) => setEncrypt(event.target.checked)} />
         </div>
@@ -69,7 +69,7 @@ export function ConsoleExportDialog({
         {encrypt ? (
           <>
             <label className="block">
-              <span className="mb-2 block font-semibold text-slate-700">导出密码</span>
+              <span className="mb-2 block font-semibold text-foreground">导出密码</span>
               <Input
                 type="password"
                 autoFocus
@@ -78,7 +78,7 @@ export function ConsoleExportDialog({
               />
             </label>
             <label className="block">
-              <span className="mb-2 block font-semibold text-slate-700">确认密码</span>
+              <span className="mb-2 block font-semibold text-foreground">确认密码</span>
               <Input
                 type="password"
                 value={confirmPassword}
@@ -86,7 +86,7 @@ export function ConsoleExportDialog({
               />
             </label>
             {password && confirmPassword && password !== confirmPassword ? (
-              <p className="text-sm text-rose-600">两次输入的密码不一致。</p>
+              <p className="text-sm text-destructive">两次输入的密码不一致。</p>
             ) : null}
           </>
         ) : null}

@@ -1,7 +1,6 @@
 import { ChevronDown, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
 import { Dialog } from "../ui/dialog";
 import { Input } from "../ui/input";
@@ -183,8 +182,6 @@ export function AiSettingsDialog({
   const canTest = canConnect && formValues.model.trim().length > 0;
   const showModelSelect = availableModels.length > 0 && !manualModelInput;
   const showThinkingModeSwitch = supportsKimiThinkingMode(formValues.model);
-  const modelFieldClassName =
-    "flex h-10 w-full rounded-md border border-input bg-white px-3 py-2 text-xs text-slate-900 outline-none transition-colors focus:border-primary focus:ring-2 focus:ring-primary/15 disabled:cursor-not-allowed disabled:opacity-50";
 
   return (
     <Dialog
@@ -221,7 +218,7 @@ export function AiSettingsDialog({
     >
       <div className="grid gap-5">
         <div>
-          <p className="mb-2 text-sm font-semibold text-slate-700">Provider 预设</p>
+          <p className="mb-2 text-sm font-semibold text-foreground">Provider 预设</p>
           <div className="grid gap-2 sm:grid-cols-2">
             {AI_PROVIDER_PRESETS.map((preset) => {
               const active = formValues.providerId === preset.id;
@@ -232,22 +229,22 @@ export function AiSettingsDialog({
                   className={`rounded-lg border px-4 py-3 text-left transition ${
                     active
                       ? "border-primary/40 bg-secondary"
-                      : "border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50"
+                      : "border-border bg-card hover:border-border hover:bg-surface-subtle"
                   }`}
                   onClick={() => handleSelectPreset(preset)}
                 >
-                  <p className="text-sm font-semibold text-slate-900">{preset.label}</p>
-                  <p className="mt-1 text-xs leading-5 text-slate-500">{preset.description}</p>
+                  <p className="text-sm font-semibold text-foreground">{preset.label}</p>
+                  <p className="mt-1 text-xs leading-5 text-muted-foreground">{preset.description}</p>
                 </button>
               );
             })}
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-4 rounded-lg border border-slate-200 bg-slate-50/80 px-4 py-3">
+        <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-surface-subtle px-4 py-3">
           <div>
-            <p className="text-sm font-semibold text-slate-900">启用 AI 分析</p>
-            <p className="mt-1 text-xs leading-5 text-slate-500">开启后，Console 会优先调用 AI 分析请求格式。</p>
+            <p className="text-sm font-semibold text-foreground">启用 AI 分析</p>
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">开启后，Console 会优先调用 AI 分析请求格式。</p>
           </div>
           <Switch
             checked={formValues.enabled}
@@ -256,7 +253,7 @@ export function AiSettingsDialog({
         </div>
 
         <label className="block">
-          <span className="mb-2 block text-sm font-semibold text-slate-700">AI 服务地址</span>
+          <span className="mb-2 block text-sm font-semibold text-foreground">AI 服务地址</span>
           <Input
             placeholder="https://api.openai.com/v1"
             value={formValues.baseUrl}
@@ -268,12 +265,12 @@ export function AiSettingsDialog({
               });
             }}
           />
-          <p className="mt-2 text-xs leading-5 text-slate-500">支持 OpenAI 兼容接口，会自动追加 /chat/completions。</p>
+          <p className="mt-2 text-xs leading-5 text-muted-foreground">支持 OpenAI 兼容接口，会自动追加 /chat/completions。</p>
         </label>
 
         <div className="block">
           <div className="mb-2 flex items-center justify-between gap-3">
-            <span className="text-sm font-semibold text-slate-700">模型</span>
+            <span className="text-sm font-semibold text-foreground">模型</span>
             <div className="flex items-center gap-2">
               {showModelSelect ? (
                 <Button
@@ -301,7 +298,7 @@ export function AiSettingsDialog({
           {showModelSelect ? (
             <div className="relative">
               <select
-                className={cn(modelFieldClassName, "appearance-none pr-10")}
+                className="w-full appearance-none pr-10 text-xs"
                 value={formValues.model}
                 onChange={(event) =>
                   setFormValues((current) => ({
@@ -317,7 +314,7 @@ export function AiSettingsDialog({
                   </option>
                 ))}
               </select>
-              <ChevronDown className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <ChevronDown className="pointer-events-none absolute right-4 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
             </div>
           ) : (
             <Input
@@ -332,16 +329,16 @@ export function AiSettingsDialog({
               }
             />
           )}
-          <p className="mt-2 min-h-5 text-xs leading-5 text-slate-500">
+          <p className="mt-2 min-h-5 text-xs leading-5 text-muted-foreground">
             {availableModels.length > 0 ? `已从 /v1/models 加载 ${availableModels.length} 个模型。` : "\u00a0"}
           </p>
         </div>
 
         {showThinkingModeSwitch ? (
-          <div className="flex items-center justify-between gap-4 rounded-lg border border-slate-200 bg-slate-50/80 px-4 py-3">
+          <div className="flex items-center justify-between gap-4 rounded-lg border border-border bg-surface-subtle px-4 py-3">
             <div>
-              <p className="text-sm font-semibold text-slate-900">思考模式</p>
-              <p className="mt-1 text-xs leading-5 text-slate-500">
+              <p className="text-sm font-semibold text-foreground">思考模式</p>
+              <p className="mt-1 text-xs leading-5 text-muted-foreground">
                 适用于 kimi-k2.5 / kimi-k2.6。开启后模型会先推理再回答；关闭时更适合结构化 JSON 输出。
               </p>
             </div>
@@ -355,7 +352,7 @@ export function AiSettingsDialog({
         ) : null}
 
         <label className="block">
-          <span className="mb-2 block text-sm font-semibold text-slate-700">
+          <span className="mb-2 block text-sm font-semibold text-foreground">
             API Key{formValues.apiKeyRequired ? "" : "（可选）"}
           </span>
           <Input
@@ -371,10 +368,10 @@ export function AiSettingsDialog({
             onChange={(event) => setApiKeyInput(event.target.value)}
           />
           {credentialScope !== storedCredentialScope && formValues.apiKeyRequired ? (
-            <p className="mt-2 text-xs leading-5 text-slate-500">服务地址已更改，请为当前服务填写 API Key。</p>
+            <p className="mt-2 text-xs leading-5 text-muted-foreground">服务地址已更改，请为当前服务填写 API Key。</p>
           ) : null}
           {apiKeyConfigured ? (
-            <label className="mt-3 flex items-center gap-2 text-xs text-slate-500">
+            <label className="mt-3 flex items-center gap-2 text-xs text-muted-foreground">
               <input
                 type="checkbox"
                 checked={clearApiKey}

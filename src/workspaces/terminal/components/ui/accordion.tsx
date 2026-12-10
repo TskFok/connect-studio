@@ -33,7 +33,7 @@ const AccordionTrigger = React.forwardRef<
     aria-controls={contentId}
     aria-expanded={open}
     className={cn(
-      "flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+      "flex w-full items-center gap-2 rounded-md px-1 py-1.5 text-left transition-colors hover:bg-muted/60 terminal-focus",
       className
     )}
     {...props}

@@ -2,81 +2,54 @@
 
 .redis-workspace-root,
 .redis-portal {
-  font-family: var(--sans, "Inter", "PingFang SC", system-ui, sans-serif);
+  font-family: var(--sans);
+  font-size: var(--cs-font-size-base);
   color: var(--color-text);
+  color-scheme: light;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
 
   --sidebar-width: 224px;
-  --radius-sm: 4px;
-  --radius-md: 6px;
-  --radius-lg: 8px;
+  --radius-sm: var(--cs-radius-sm);
+  --radius-md: var(--cs-radius-md);
+  --radius-lg: var(--cs-radius-lg);
   --transition-fast: 160ms ease;
 
-  /* 浅色模式默认映射到 Connect Studio 浅色靛蓝主题 */
-  color-scheme: light;
-  --color-background: var(--bg-app, #eef0f4);
-  --color-surface: var(--surface, #ffffff);
-  --color-surface-raised: var(--surface-2, #f8f9fb);
-  --color-surface-interactive: var(--surface-2, #f8f9fb);
-  --color-surface-selected: var(--accent-soft, #eef0ff);
-  --color-surface-nav: #0f1633;
-  --color-primary-surface: var(--accent-soft, #eef0ff);
-  --color-border: var(--border, #e6e9ee);
-  --color-border-strong: var(--border-strong, #d5dae2);
-  --color-text: var(--text-1, #10141c);
-  --color-text-strong: var(--text-1, #10141c);
-  --color-text-code: var(--text-1, #10141c);
-  --color-muted: var(--text-2, #4a5263);
-  --color-placeholder: var(--text-3, #8a93a5);
-  --color-primary: var(--accent, #4b5bf5);
-  --color-primary-strong: #3948d6;
-  --color-primary-hover: #3d4ce0;
-  --color-primary-ink: #ffffff;
-  --color-focus: var(--accent, #4b5bf5);
-  --color-danger: var(--danger, #d93a3a);
-  --color-danger-border: var(--danger-border, #f3c7c7);
-  --color-danger-text: var(--danger, #d93a3a);
-  --color-danger-surface: var(--danger-soft, #fdecec);
-  --color-success-border: #5bc69b;
-  --color-success-text: var(--ok, #12a150);
-  --color-success-surface: var(--ok-soft, #e7f7ee);
-  --shadow-panel: var(--shadow-sm, 0 8px 22px rgba(16, 20, 28, 0.08));
+  --color-background: var(--bg-app);
+  --color-surface: var(--surface);
+  --color-surface-raised: var(--surface-2);
+  --color-surface-interactive: var(--surface-3);
+  --color-surface-selected: var(--accent-soft);
+  --color-primary-surface: var(--accent-soft);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-text: var(--text-1);
+  --color-text-strong: var(--text-1);
+  --color-text-code: var(--text-1);
+  --color-muted: var(--text-2);
+  --color-placeholder: var(--text-3);
+  --color-primary: var(--accent);
+  --color-primary-strong: var(--accent-hover);
+  --color-primary-hover: var(--accent-hover);
+  --color-primary-ink: var(--solid-fg);
+  --color-focus: var(--accent);
+  --color-danger: var(--danger);
+  --color-danger-border: var(--danger-border);
+  --color-danger-surface: var(--danger-soft);
+  --color-success-border: var(--ok-border);
+  --color-success-surface: var(--ok-soft);
+  --shadow-panel: var(--shadow-sm);
+
+  /* 提高小字号状态文字在浅色状态背景上的对比度。 */
+  --status-danger-text: color-mix(in srgb, var(--danger) 70%, var(--text-1));
+  --status-success-text: color-mix(in srgb, var(--ok) 70%, var(--text-1));
 }
 
-[data-theme="dark"] .redis-workspace-root,
-[data-theme="dark"] .redis-portal,
 .redis-workspace-root.theme-dark,
-.redis-portal.theme-dark {
+.redis-portal[data-theme="dark"],
+:root:is([data-theme="dark"], .dark) .redis-portal:not([data-theme]) {
   color-scheme: dark;
-  --color-background: var(--bg-app, #0b0e14);
-  --color-surface: var(--surface, #141821);
-  --color-surface-raised: var(--surface-2, #171c26);
-  --color-surface-interactive: var(--surface-3, #1e2431);
-  --color-surface-selected: var(--accent-soft, #1d2243);
-  --color-surface-nav: #0d111d;
-  --color-primary-surface: var(--accent-soft, #1d2243);
-  --color-border: var(--border, #252b38);
-  --color-border-strong: var(--border-strong, #333a4a);
-  --color-text: var(--text-1, #eceff5);
-  --color-text-strong: #ffffff;
-  --color-text-code: var(--text-1, #eceff5);
-  --color-muted: var(--text-2, #a9b1c2);
-  --color-placeholder: var(--text-3, #7a8496);
-  --color-primary: var(--accent, #7c89ff);
-  --color-primary-strong: #6876f5;
-  --color-primary-hover: #96a1ff;
-  --color-primary-ink: #0f1320;
-  --color-focus: var(--accent, #7c89ff);
-  --color-danger: var(--danger, #f06a6a);
-  --color-danger-border: var(--danger-border, #4a2a2a);
-  --color-danger-text: #ff9aac;
-  --color-danger-surface: var(--danger-soft, #2e1818);
-  --color-success-border: #3dd68c;
-  --color-success-text: var(--ok, #3dd68c);
-  --color-success-surface: var(--ok-soft, #12291d);
-  --shadow-panel: var(--shadow-md, 0 10px 28px rgba(0, 0, 0, 0.35));
 }
 
 .redis-workspace-root {
@@ -109,14 +82,10 @@
   touch-action: manipulation;
 }
 
-:where(.redis-workspace-root, .redis-portal) button:focus-visible,
-:where(.redis-workspace-root, .redis-portal) input:focus-visible,
-:where(.redis-workspace-root, .redis-portal) select:focus-visible,
-:where(.redis-workspace-root, .redis-portal) textarea:focus-visible,
-:where(.redis-workspace-root, .redis-portal) summary:focus-visible,
-:where(.redis-workspace-root, .redis-portal) a:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 2px;
+:where(.redis-workspace-root, .redis-portal) :focus-visible {
+  outline: 1px solid var(--color-focus);
+  outline-offset: 1px;
+  box-shadow: var(--focus-ring);
 }
 
 :where(.redis-workspace-root, .redis-portal) button:disabled,
@@ -134,28 +103,27 @@
 :where(.redis-workspace-root, .redis-portal) code,
 :where(.redis-workspace-root, .redis-portal) textarea,
 :where(.redis-workspace-root, .redis-portal) input[type="number"] {
-  font-family: var(--mono, "JetBrains Mono", "SFMono-Regular", Consolas, monospace);
+  font-family: var(--mono);
 }
 
-:where(.redis-workspace-root, .redis-portal) ::-webkit-scrollbar {
-  width: 9px;
-  height: 9px;
+:where(.redis-workspace-root, .redis-workspace-root *, .redis-portal, .redis-portal *)::-webkit-scrollbar {
+  width: var(--cs-scrollbar-size);
+  height: var(--cs-scrollbar-size);
 }
 
-:where(.redis-workspace-root, .redis-portal) ::-webkit-scrollbar-track {
+:where(.redis-workspace-root, .redis-workspace-root *, .redis-portal, .redis-portal *)::-webkit-scrollbar-track {
   background: transparent;
 }
 
-:where(.redis-workspace-root, .redis-portal) ::-webkit-scrollbar-thumb {
+:where(.redis-workspace-root, .redis-workspace-root *, .redis-portal, .redis-portal *)::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
-  border-radius: 99px;
-  background: var(--color-border-strong);
+  border-radius: var(--cs-radius-pill);
+  background: var(--scrollbar-thumb);
   background-clip: padding-box;
 }
 
-:where(.redis-workspace-root, .redis-portal) ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-muted);
-  background-clip: padding-box;
+:where(.redis-workspace-root, .redis-workspace-root *, .redis-portal, .redis-portal *)::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
 }
 
 .redis-workspace-root .app-shell.app-shell-sidebar-collapsed {
@@ -190,11 +158,12 @@
 :where(.redis-workspace-root, .redis-portal) .app-home-header {
   display: flex;
   min-width: 0;
+  min-height: var(--cs-header-h);
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px 24px;
-  padding: 14px 32px;
+  gap: 4px 16px;
+  padding: 4px 16px;
   border-bottom: 1px solid var(--color-border);
   background: var(--color-surface);
 }
@@ -208,11 +177,13 @@
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-home-header .app-brand h1 {
-  color: var(--color-text-strong);
+  font-size: var(--cs-font-size-base);
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-home-header .app-brand > div > span {
-  color: var(--color-muted);
+:where(.redis-workspace-root, .redis-portal) .app-home-header .app-brand-mark {
+  width: var(--cs-control-sm);
+  height: var(--cs-control-sm);
+  font-size: var(--cs-font-size-base);
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-home-actions,
@@ -224,8 +195,9 @@
   gap: 8px;
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-home-actions {
-  gap: 16px;
+:where(.redis-workspace-root, .redis-portal) .app-home-actions .button {
+  min-height: var(--cs-control-md);
+  padding: 4px 10px;
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-home-navigation .app-home-navigation-active {
@@ -245,9 +217,9 @@
   min-height: 0;
   flex-direction: column;
   padding: 20px 12px 14px;
-  border-right: 1px solid #27304f;
-  color: #dfe5ef;
-  background: var(--color-surface-nav);
+  border-right: 1px solid var(--border);
+  color: var(--text-2);
+  background: var(--surface-2);
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-brand {
@@ -261,35 +233,35 @@
 
 :where(.redis-workspace-root, .redis-portal) .app-brand-mark {
   display: grid;
-  width: 34px;
-  height: 34px;
+  width: var(--cs-control-md);
+  height: var(--cs-control-md);
   flex: 0 0 auto;
   place-items: center;
-  border: 1px solid rgba(139, 162, 255, 0.72);
-  border-radius: 6px;
-  color: var(--color-primary);
-  background: rgba(139, 162, 255, 0.1);
-  font-family: "JetBrains Mono", monospace;
+  border: 1px solid var(--accent-border);
+  border-radius: var(--cs-radius-md);
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-family: var(--mono);
   font-size: 16px;
   font-weight: 700;
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-brand h1 {
   margin: 0;
-  color: #ffffff;
-  font-size: 16px;
+  color: var(--text-1);
+  font-size: var(--cs-font-size-lg);
   font-weight: 600;
-  letter-spacing: -0.02em;
+  line-height: 1.2;
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-brand > div > span {
   display: block;
-  margin-top: 3px;
+  margin-top: 2px;
   overflow: hidden;
-  color: #8b90a3;
-  font-family: "JetBrains Mono", monospace;
-  font-size: 9px;
-  letter-spacing: 0.02em;
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: var(--cs-font-size-xs);
+  line-height: 1.2;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -297,15 +269,15 @@
 :where(.redis-workspace-root, .redis-portal) .app-back-button {
   display: flex;
   width: 100%;
-  min-height: 40px;
+  min-height: var(--cs-control-lg);
   flex-shrink: 0;
   align-items: center;
   gap: 10px;
   margin-top: 20px;
   padding: 8px 10px;
-  border: 1px solid #27304f;
+  border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  color: #b5b6c0;
+  color: var(--text-2);
   background: transparent;
   font-size: 12px;
   text-align: left;
@@ -315,9 +287,15 @@
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-back-button:hover {
-  border-color: rgba(139, 162, 255, 0.48);
-  color: #ffffff;
-  background: rgba(139, 162, 255, 0.1);
+  border-color: var(--border-strong);
+  color: var(--text-1);
+  background: var(--surface-3);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-back-button:active {
+  border-color: var(--accent-border);
+  color: var(--accent);
+  background: var(--accent-soft);
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-back-button svg {
@@ -346,8 +324,8 @@
 
 :where(.redis-workspace-root, .redis-portal) .app-navigation-label {
   margin: 0 8px 7px;
-  color: #8b90a3;
-  font-family: "JetBrains Mono", monospace;
+  color: var(--text-3);
+  font-family: var(--mono);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.12em;
@@ -363,7 +341,7 @@
   padding: 9px 10px;
   border: 1px solid transparent;
   border-radius: var(--radius-md);
-  color: #b5b6c0;
+  color: var(--text-2);
   background: transparent;
   cursor: pointer;
   text-align: left;
@@ -371,22 +349,25 @@
     border-color var(--transition-fast);
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-navigation-item:hover:not(:disabled) {
-  border-color: rgba(139, 162, 255, 0.2);
-  color: #dfe5ef;
-  background: rgba(70, 82, 130, 0.34);
+:where(.redis-workspace-root, .redis-portal) .app-navigation-item:hover:not(:disabled, .app-navigation-item-active) {
+  border-color: var(--border);
+  color: var(--text-1);
+  background: var(--surface-3);
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-navigation-item-active,
-:where(.redis-workspace-root, .redis-portal) .app-navigation-item-active:hover {
-  border-color: rgba(139, 162, 255, 0.48);
-  color: #ffffff;
-  background: rgba(70, 82, 130, 0.58);
-  box-shadow: inset 3px 0 0 var(--color-primary);
+:where(.redis-workspace-root, .redis-portal) .app-navigation-item-active {
+  border-color: var(--accent-border);
+  color: var(--accent);
+  background: var(--accent-soft);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-navigation-item:focus-visible {
+  outline-offset: -2px;
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-navigation-item-disabled {
-  color: #626a84;
+  color: var(--text-3);
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-navigation-icon {
@@ -423,15 +404,10 @@
 
 :where(.redis-workspace-root, .redis-portal) .app-navigation-copy small {
   overflow: hidden;
-  color: #8b90a3;
-  font-family: "JetBrains Mono", monospace;
-  font-size: 9px;
+  font-family: var(--mono);
+  font-size: var(--cs-font-size-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-navigation-item-active .app-navigation-copy small {
-  color: #b8c5ff;
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-sidebar-actions {
@@ -445,12 +421,13 @@
   width: 100%;
   justify-content: flex-start;
   gap: 8px;
-  color: #b5b6c0;
+  color: var(--text-2);
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-sidebar-actions .shortcuts-trigger:hover {
-  color: #ffffff;
-  background: rgba(139, 162, 255, 0.1);
+:where(.redis-workspace-root, .redis-portal) .app-sidebar-actions .shortcuts-trigger:hover:not(:disabled) {
+  border-color: var(--border);
+  color: var(--text-1);
+  background: var(--surface-3);
 }
 
 :where(.redis-workspace-root, .redis-portal) .shortcuts-trigger-icon {
@@ -475,15 +452,15 @@
   align-items: center;
   gap: 5px 8px;
   padding: 14px 9px 2px;
-  border-top: 1px solid #27304f;
-  color: #b5b6c0;
+  border-top: 1px solid var(--border);
+  color: var(--text-2);
   font-size: 11px;
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-sidebar-footer small {
   grid-column: 2;
-  color: #727a93;
-  font-family: "JetBrains Mono", monospace;
+  color: var(--text-3);
+  font-family: var(--mono);
   font-size: 9px;
 }
 
@@ -493,11 +470,8 @@
   height: 7px;
   border: 1px solid currentColor;
   border-radius: 50%;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-status-dot {
-  color: #5bc69b;
-  background: #5bc69b;
+  color: var(--ok);
+  background: var(--ok);
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-main {
@@ -512,7 +486,7 @@
 :where(.redis-workspace-root, .redis-portal) .eyebrow {
   margin: 0 0 6px;
   color: var(--color-primary);
-  font-family: "JetBrains Mono", "SourceCodePro", monospace;
+  font-family: var(--mono);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.12em;
@@ -570,7 +544,7 @@
 :where(.redis-workspace-root, .redis-portal) .workspace-context {
   margin: 0 0 18px;
   color: var(--color-muted);
-  font-family: "JetBrains Mono", "SourceCodePro", monospace;
+  font-family: var(--mono);
   font-size: 10px;
 }
 
@@ -647,7 +621,7 @@
 
 :where(.redis-workspace-root, .redis-portal) .panel-hint {
   padding-top: 2px;
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 10px;
   line-height: 1.4;
   text-align: right;
@@ -678,7 +652,6 @@
 :where(.redis-workspace-root, .redis-portal) .button-primary:hover:not(:disabled) {
   border-color: var(--color-primary-hover);
   background: var(--color-primary-hover);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 16%, transparent);
 }
 
 :where(.redis-workspace-root, .redis-portal) .button-secondary {
@@ -702,13 +675,13 @@
 
 :where(.redis-workspace-root, .redis-portal) .button-danger {
   border-color: var(--color-danger-border);
-  color: var(--color-danger-text);
+  color: var(--status-danger-text);
   background: transparent;
 }
 
 :where(.redis-workspace-root, .redis-portal) .button-danger:hover:not(:disabled) {
   border-color: var(--color-danger);
-  color: var(--color-danger-text);
+  color: var(--status-danger-text);
   background: var(--color-danger-surface);
 }
 
@@ -738,7 +711,7 @@
   border-radius: var(--radius-sm);
   color: var(--color-primary);
   background: var(--color-primary-surface);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 15px;
   font-weight: 600;
 }
@@ -770,13 +743,13 @@
 
 :where(.redis-workspace-root, .redis-portal) .feedback-error {
   border-color: var(--color-danger-border);
-  color: var(--color-danger-text);
+  color: var(--status-danger-text);
   background: var(--color-danger-surface);
 }
 
 :where(.redis-workspace-root, .redis-portal) .feedback-success {
   border-color: var(--color-success-border);
-  color: var(--color-success-text);
+  color: var(--status-success-text);
   background: var(--color-success-surface);
 }
 
@@ -791,13 +764,13 @@
 
 :where(.redis-workspace-root, .redis-portal) .transfer-feedback-success {
   border-color: var(--color-success-border);
-  color: var(--color-success-text);
+  color: var(--status-success-text);
   background: var(--color-success-surface);
 }
 
 :where(.redis-workspace-root, .redis-portal) .transfer-feedback-warning {
   border-color: var(--color-danger-border);
-  color: var(--color-danger-text);
+  color: var(--status-danger-text);
   background: var(--color-danger-surface);
 }
 
@@ -1011,8 +984,7 @@
 
 :where(.redis-workspace-root, .redis-portal) code {
   color: var(--color-text-code);
-  font-family: "JetBrains Mono", "SourceCodePro", "SFMono-Regular", Consolas,
-    monospace;
+  font-family: var(--mono);
   font-size: 11px;
 }
 
@@ -1033,8 +1005,8 @@
 }
 
 :where(.redis-workspace-root, .redis-portal) .status-active .status-dot {
-  border-color: var(--color-success-border);
-  background: var(--color-success-border);
+  color: var(--ok);
+  background: var(--ok);
 }
 
 :where(.redis-workspace-root, .redis-portal) .connection-row .connection-status[role="status"] {
@@ -1048,7 +1020,7 @@
 }
 
 :where(.redis-workspace-root, .redis-portal) .connection-row .connection-status.status-active {
-  color: var(--color-success-text);
+  color: var(--status-success-text);
 }
 
 :where(.redis-workspace-root, .redis-portal) .connection-row .connection-status.status-opening {
@@ -1236,7 +1208,7 @@
 }
 
 :where(.redis-workspace-root, .redis-portal) .form-help-warning {
-  color: var(--color-danger-text);
+  color: var(--status-danger-text);
 }
 
 :where(.redis-workspace-root, .redis-portal) .form-grid {
@@ -1295,8 +1267,7 @@
 :where(.redis-workspace-root, .redis-portal) .field textarea:focus,
 :where(.redis-workspace-root, .redis-portal) .browser-filter input:focus {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 18%, transparent);
-  outline: 0;
+  box-shadow: var(--focus-ring);
 }
 
 /* Shared selection controls */
@@ -1336,8 +1307,7 @@
 :where(.redis-workspace-root, .redis-portal) .app-select:focus-visible,
 :where(.redis-workspace-root, .redis-portal) .app-select[aria-expanded="true"] {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 18%, transparent);
-  outline: 0;
+  box-shadow: var(--focus-ring);
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-select-chevron {
@@ -1377,7 +1347,7 @@
   border-radius: var(--radius-lg);
   color: var(--color-text);
   background: var(--color-surface);
-  box-shadow: var(--shadow-panel), 0 4px 12px rgba(0, 0, 0, 0.12);
+  box-shadow: var(--shadow-md);
   font-size: 12px;
   line-height: 1.5;
   list-style: none;
@@ -1474,7 +1444,6 @@
 
 :where(.redis-workspace-root, .redis-portal) input[type="checkbox"]:hover:not(:disabled) {
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 12%, transparent);
 }
 
 @media (forced-colors: active) {
@@ -1560,7 +1529,7 @@
 :where(.redis-workspace-root, .redis-portal) .query-library-card time {
   flex-shrink: 0;
   color: var(--color-muted);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 10px;
 }
 
@@ -1574,7 +1543,7 @@
 :where(.redis-workspace-root, .redis-portal) .query-library-tags span {
   padding: 4px 7px;
   border: 1px solid var(--color-border);
-  border-radius: 99px;
+  border-radius: var(--cs-radius-pill);
   color: var(--color-muted);
   background: var(--color-surface-raised);
   font-size: 10px;
@@ -1656,7 +1625,7 @@
 :where(.redis-workspace-root, .redis-portal) .workbench-connection-id,
 :where(.redis-workspace-root, .redis-portal) .command-result-kind {
   color: var(--color-muted);
-  font-family: "JetBrains Mono", "SourceCodePro", monospace;
+  font-family: var(--mono);
   font-size: 10px;
 }
 
@@ -1796,7 +1765,7 @@
   display: grid;
   place-items: center;
   padding: 24px;
-  background: color-mix(in srgb, var(--color-background) 65%, transparent);
+  background: var(--overlay);
 }
 
 :where(.redis-workspace-root, .redis-portal) .browser-add-key {
@@ -1880,7 +1849,6 @@
 }
 
 :where(.redis-workspace-root, .redis-portal) .key-row-open:focus-visible {
-  outline: 2px solid var(--color-primary);
   outline-offset: -2px;
 }
 
@@ -1953,7 +1921,7 @@
 
 :where(.redis-workspace-root, .redis-portal) .key-row-type {
   color: var(--color-primary);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 9px;
   text-transform: uppercase;
 }
@@ -1963,7 +1931,7 @@
   flex-direction: column;
   align-items: flex-end;
   color: var(--color-muted);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 9px;
   white-space: nowrap;
 }
@@ -1999,7 +1967,7 @@
 }
 
 :where(.redis-workspace-root, .redis-portal) .detail-ttl-summary {
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   white-space: nowrap;
 }
 
@@ -2043,7 +2011,6 @@
 
 :where(.redis-workspace-root, .redis-portal) .detail-tab:focus-visible,
 :where(.redis-workspace-root, .redis-portal) .detail-tab-panel:focus-visible {
-  outline: 2px solid var(--color-focus);
   outline-offset: -2px;
 }
 
@@ -2090,7 +2057,7 @@
 
 :where(.redis-workspace-root, .redis-portal) .detail-metadata strong {
   color: var(--color-text);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 11px;
   font-weight: 500;
 }
@@ -2133,7 +2100,7 @@
   margin: 5px 0 0;
   overflow: hidden;
   color: var(--color-text);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2169,7 +2136,7 @@
 :where(.redis-workspace-root, .redis-portal) .module-detail-badge,
 :where(.redis-workspace-root, .redis-portal) .module-card-heading > span {
   color: var(--color-primary);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 10px;
   letter-spacing: 0.04em;
 }
@@ -2207,7 +2174,7 @@
 :where(.redis-workspace-root, .redis-portal) .module-summary-card strong {
   overflow: hidden;
   color: var(--color-text);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 12px;
   font-weight: 500;
   text-overflow: ellipsis;
@@ -2239,7 +2206,6 @@
 }
 
 :where(.redis-workspace-root, .redis-portal) .module-tab:focus-visible {
-  outline: 2px solid var(--color-focus);
   outline-offset: -2px;
 }
 
@@ -2390,7 +2356,7 @@
 
 :where(.redis-workspace-root, .redis-portal) .module-table td code {
   color: var(--color-text);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
 }
 
 :where(.redis-workspace-root, .redis-portal) .module-value {
@@ -2446,7 +2412,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--color-text-code);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 10px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2461,7 +2427,7 @@
   border-radius: var(--radius-sm);
   color: var(--color-text-code);
   background: var(--color-surface-raised);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 11px;
   line-height: 1.55;
   white-space: pre-wrap;
@@ -2557,7 +2523,7 @@
   margin: 0;
   overflow: auto;
   color: var(--color-text-code);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 11px;
   line-height: 1.55;
   white-space: pre-wrap;
@@ -2657,7 +2623,7 @@
 
 :where(.redis-workspace-root, .redis-portal) :is(.stream-entries, .stream-consumer-groups) .field textarea {
   min-height: 96px;
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   overflow-wrap: anywhere;
 }
 
@@ -2768,7 +2734,7 @@
 :where(.redis-workspace-root, .redis-portal) .stream-group-summary strong,
 :where(.redis-workspace-root, .redis-portal) .stream-group-summary code {
   color: var(--color-text);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 13px;
   font-weight: 500;
   overflow-wrap: anywhere;
@@ -2831,7 +2797,7 @@
 :where(.redis-workspace-root, .redis-portal) .stream-groups-table code,
 :where(.redis-workspace-root, .redis-portal) .stream-entry-fields {
   color: var(--color-text-code);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 12px;
 }
 
@@ -2977,7 +2943,7 @@
 }
 
 :where(.redis-workspace-root, .redis-portal) .stream-feedback-success {
-  color: var(--color-success-text);
+  color: var(--status-success-text);
   background: var(--color-success-surface);
 }
 
@@ -3185,7 +3151,7 @@
   min-width: 0;
   overflow-wrap: anywhere;
   color: var(--color-text);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 10px;
 }
 
@@ -3227,7 +3193,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--color-text-strong);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -3236,7 +3202,7 @@
 :where(.redis-workspace-root, .redis-portal) .key-search-index-list span {
   flex-shrink: 0;
   color: var(--color-primary);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 9px;
 }
 
@@ -3265,7 +3231,7 @@
   gap: 8px 16px;
   margin-top: 18px;
   color: var(--color-muted);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 10px;
 }
 
@@ -3495,7 +3461,7 @@
 
 :where(.redis-workspace-root, .redis-portal) .command-suggestions strong {
   color: var(--color-primary);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
 }
 
 :where(.redis-workspace-root, .redis-portal) .command-suggestions span {
@@ -3553,7 +3519,7 @@
 :where(.redis-workspace-root, .redis-portal) .workbench-history-button time {
   flex-shrink: 0;
   color: var(--color-muted);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 9px;
 }
 
@@ -3634,9 +3600,9 @@
   overflow: auto;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
-  color: var(--color-success-text);
+  color: var(--status-success-text);
   background: var(--color-background);
-  font-family: "JetBrains Mono", "SourceCodePro", monospace;
+  font-family: var(--mono);
   font-size: 11px;
   line-height: 1.6;
   white-space: pre-wrap;
@@ -3735,7 +3701,7 @@
 :where(.redis-workspace-root, .redis-portal) .database-metric-card strong {
   overflow: hidden;
   color: var(--color-text-strong);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 15px;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3768,7 +3734,7 @@
   flex: 0 0 auto;
   padding-top: 4px;
   color: var(--color-primary);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 10px;
 }
 
@@ -3808,7 +3774,7 @@
 
 :where(.redis-workspace-root, .redis-portal) .database-table tbody td {
   color: var(--color-text);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
 }
 
 :where(.redis-workspace-root, .redis-portal) .database-table tbody tr:last-child th,
@@ -3823,7 +3789,7 @@
 
 :where(.redis-workspace-root, .redis-portal) .database-current-badge {
   border-color: var(--color-success-border);
-  color: var(--color-success-text);
+  color: var(--status-success-text);
   background: var(--color-success-surface);
   cursor: default;
 }
@@ -3850,7 +3816,7 @@
 
 :where(.redis-workspace-root, .redis-portal) .database-module-list strong {
   color: var(--color-text-strong);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
 }
 
 :where(.redis-workspace-root, .redis-portal) .database-module-list span,
@@ -3870,7 +3836,7 @@
   padding: 10px 12px;
   border: 1px solid var(--color-danger-border);
   border-radius: var(--radius-sm);
-  color: var(--color-danger-text);
+  color: var(--status-danger-text);
   background: var(--color-danger-surface);
 }
 
@@ -3963,7 +3929,7 @@
 
 :where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-panel[aria-labelledby="command-stats-title"] .database-table tbody th {
   color: var(--color-primary);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
 }
 
 /* Observability */
@@ -3996,7 +3962,7 @@
 :where(.redis-workspace-root, .redis-portal) .observability-config-summary,
 :where(.redis-workspace-root, .redis-portal) .observability-session-note {
   color: var(--color-muted);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 10px;
 }
 
@@ -4112,7 +4078,7 @@
   padding: 11px 13px;
   border: 1px solid var(--color-danger-border);
   border-radius: var(--radius-sm);
-  color: var(--color-danger-text);
+  color: var(--status-danger-text);
   background: var(--color-danger-surface);
   font-size: 11px;
   line-height: 1.55;
@@ -4159,7 +4125,7 @@
 
 :where(.redis-workspace-root, .redis-portal) .observability-mono {
   color: var(--color-muted) !important;
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 10px;
   white-space: nowrap;
 }
@@ -4169,8 +4135,8 @@
   display: block;
   max-width: 360px;
   overflow: hidden;
-  color: var(--color-success-text);
-  font-family: "JetBrains Mono", monospace;
+  color: var(--status-success-text);
+  font-family: var(--mono);
   font-size: 10px;
   line-height: 1.55;
   text-overflow: ellipsis;
@@ -4213,13 +4179,13 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   color: var(--color-muted);
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 10px;
 }
 
 :where(.redis-workspace-root, .redis-portal) .observability-status-running {
   border-color: var(--color-success-border);
-  color: var(--color-success-text);
+  color: var(--status-success-text);
   background: var(--color-success-surface);
 }
 
@@ -4248,7 +4214,7 @@
 :where(.redis-workspace-root, .redis-portal) .pubsub-subscribe-grid textarea {
   min-height: 102px;
   resize: vertical;
-  font-family: "JetBrains Mono", monospace;
+  font-family: var(--mono);
   font-size: 11px;
   line-height: 1.55;
 }
@@ -4357,10 +4323,6 @@
     padding-inline: 0;
   }
 
-  :where(.redis-workspace-root, .redis-portal) .app-home-header {
-    padding-inline: 24px;
-  }
-
   :where(.redis-workspace-root, .redis-portal) .workspace.workspace-home {
     padding-inline: 24px;
   }
@@ -4428,7 +4390,7 @@
     gap: 12px;
     padding: 10px 12px;
     border-right: 0;
-    border-bottom: 1px solid #27304f;
+    border-bottom: 1px solid var(--border);
   }
 
   :where(.redis-workspace-root, .redis-portal) .app-brand > div {
@@ -4452,8 +4414,7 @@
   }
 
   :where(.redis-workspace-root, .redis-portal) .app-home-header {
-    gap: 12px;
-    padding: 14px 12px;
+    padding-inline: 12px;
   }
 
   :where(.redis-workspace-root, .redis-portal) .app-home-actions {

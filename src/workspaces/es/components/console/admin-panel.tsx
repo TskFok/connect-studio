@@ -308,7 +308,7 @@ function formatResultBody(result: AdminExecutionResult | null) {
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block">
-      <span className="text-xs font-bold text-slate-700">{label}</span>
+      <span className="text-xs font-bold text-foreground">{label}</span>
       <div className="mt-1">{children}</div>
     </label>
   );
@@ -328,10 +328,10 @@ function OperationCard({
   return (
     <Card className="p-3 sm:p-4">
       <div className="flex items-start gap-2">
-        <div className="rounded bg-secondary p-2 text-primary">{icon}</div>
+        <div className="rounded-sm bg-secondary p-2 text-primary">{icon}</div>
         <div className="min-w-0">
-          <h3 className="text-sm font-semibold text-slate-950">{title}</h3>
-          <p className="mt-0.5 text-xs leading-5 text-slate-500">{description}</p>
+          <h3 className="text-sm font-semibold text-foreground">{title}</h3>
+          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{description}</p>
         </div>
       </div>
       <div className="mt-3 grid gap-2">{children}</div>
@@ -348,7 +348,7 @@ function ResourceKindBadge({ kind }: { kind: AdminResource["kind"] }) {
     pipeline: "Pipeline",
   };
   return (
-    <span className="rounded-full border border-slate-200 bg-slate-50 px-1.5 py-px text-[10px] font-bold text-slate-600">
+    <span className="rounded-full border border-border bg-surface-subtle px-1.5 py-px text-[10px] font-bold text-muted-foreground">
       {labels[kind]}
     </span>
   );
@@ -370,11 +370,11 @@ function RequestPreviewPanel({
   const tokens = execution?.operation.id === "analyze" ? parseAnalyzeTokens(execution.bodyText) : [];
 
   return (
-    <Card className="sticky bottom-3 z-10 border-slate-200 bg-white p-3 sm:p-4">
+    <Card className="sticky bottom-3 z-10 border-border bg-card p-3 sm:p-4">
       <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div>
-          <h2 className="text-sm font-semibold text-slate-900">请求预览与执行结果</h2>
-          <p className="mt-0.5 text-xs leading-5 text-slate-500">
+          <h2 className="text-sm font-semibold text-foreground">请求预览与执行结果</h2>
+          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
             所有向导都会先生成 Console 请求，可发送到 Console 审阅，也可在此直接执行。
           </p>
         </div>
@@ -391,30 +391,30 @@ function RequestPreviewPanel({
       </div>
 
       {preview ? (
-        <pre className="mt-3 max-h-56 overflow-auto rounded-md bg-slate-950 p-3 text-xs leading-5 text-slate-100">
+        <pre className="mt-3 max-h-56 overflow-auto rounded-md bg-surface-muted p-3 text-xs leading-5 text-foreground">
           {preview.content}
         </pre>
       ) : (
-        <div className="mt-3 rounded-md border border-dashed border-slate-200 bg-background p-3 text-xs text-slate-500">
+        <div className="mt-3 rounded-md border border-dashed border-border bg-background p-3 text-xs text-muted-foreground">
           选择一个向导并生成请求后，这里会显示完整 Console 请求。
         </div>
       )}
 
       {execution ? (
-        <div className="mt-3 rounded-md border border-slate-200 bg-background p-3">
+        <div className="mt-3 rounded-md border border-border bg-background p-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className={cn(
               "rounded-full border px-2 py-0.5 text-[10px] font-bold",
-              execution.ok ? "border-emerald-200 bg-emerald-50 text-emerald-700" : "border-rose-200 bg-rose-50 text-rose-700",
+              execution.ok ? "border-success-border bg-success-soft text-success" : "border-destructive-border bg-destructive-soft text-destructive",
             )}>
               {execution.status || "FAILED"} {execution.statusText}
             </span>
-            <span className="text-xs text-slate-500">{execution.durationMs} ms · {formatShanghaiDateTime(execution.executedAt)}</span>
+            <span className="text-xs text-muted-foreground">{execution.durationMs} ms · {formatShanghaiDateTime(execution.executedAt)}</span>
           </div>
           {tokens.length > 0 ? (
             <div className="mt-2 overflow-x-auto">
               <table className="min-w-[520px] text-left text-xs">
-                <thead className="text-slate-500">
+                <thead className="text-muted-foreground">
                   <tr>
                     <th className="py-1 pr-3">Token</th>
                     <th className="py-1 pr-3">Position</th>
@@ -424,18 +424,18 @@ function RequestPreviewPanel({
                 </thead>
                 <tbody>
                   {tokens.map((token, index) => (
-                    <tr key={`${token.token}:${index}`} className="border-t border-slate-200">
-                      <td className="py-1 pr-3 font-bold text-slate-900">{token.token}</td>
-                      <td className="py-1 pr-3 text-slate-600">{token.position}</td>
-                      <td className="py-1 pr-3 text-slate-600">{token.startOffset}-{token.endOffset}</td>
-                      <td className="py-1 pr-3 text-slate-600">{token.type}</td>
+                    <tr key={`${token.token}:${index}`} className="border-t border-border">
+                      <td className="py-1 pr-3 font-bold text-foreground">{token.token}</td>
+                      <td className="py-1 pr-3 text-muted-foreground">{token.position}</td>
+                      <td className="py-1 pr-3 text-muted-foreground">{token.startOffset}-{token.endOffset}</td>
+                      <td className="py-1 pr-3 text-muted-foreground">{token.type}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
             </div>
           ) : null}
-          <pre className="mt-2 max-h-52 overflow-auto rounded-lg bg-white p-2 text-xs leading-5 text-slate-700">
+          <pre className="mt-2 max-h-52 overflow-auto rounded-lg bg-card p-2 text-xs leading-5 text-foreground">
             {formatResultBody(execution)}
           </pre>
         </div>
@@ -751,25 +751,25 @@ export function AdminPanel({
 
   return (
     <div className={className}>
-      <div className="shrink-0 border-b border-slate-200 bg-white pb-3">
+      <div className="shrink-0 border-b border-border bg-card pb-3">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="section-title">治理工作台</h1>
               {connection.readonly ? (
-                <span className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                <span className="rounded-sm border border-warning-border bg-warning-soft px-2 py-0.5 text-[10px] font-semibold text-warning">
                   只读连接
                 </span>
               ) : null}
             </div>
-            <p className="mt-1 text-xs leading-5 text-slate-500">
+            <p className="mt-1 text-xs leading-5 text-muted-foreground">
               {connection.name} · {connection.baseUrl} · 当前环境 {connection.environment}
             </p>
           </div>
           <Button
             variant="ghost"
             size="sm"
-            className="shrink-0 px-2 text-xs text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            className="shrink-0 px-2 text-xs text-muted-foreground hover:bg-surface-muted hover:text-foreground"
             title={closeTitle}
             aria-label={closeTitle}
             onClick={onClose}
@@ -788,7 +788,7 @@ export function AdminPanel({
                     "rounded-md border p-3 text-left transition",
                     activeSection === section
                       ? "border-primary bg-secondary text-primary"
-                      : "border-slate-200 bg-white text-slate-600 hover:bg-background hover:text-slate-900",
+                      : "border-border bg-card text-muted-foreground hover:bg-background hover:text-foreground",
                   )}
                   onClick={() => { setActiveSection(section); setSelectedResourceId(null); setResourcePage(1); }}
                 >
@@ -802,11 +802,11 @@ export function AdminPanel({
         <div className="mt-3 min-h-0 flex-1 overflow-y-auto pr-0.5">
         <div className="grid gap-3 lg:grid-cols-[320px_minmax(0,1fr)]">
           <Card className="h-fit overflow-hidden p-0">
-            <div className="border-b border-slate-200 p-3">
+            <div className="border-b border-border p-3">
               <div className="flex items-start justify-between gap-2">
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-900">资源列表</h2>
-                  <p className="mt-0.5 text-xs leading-5 text-slate-500">按当前功能区筛选 index、alias、template、pipeline。</p>
+                  <h2 className="text-sm font-semibold text-foreground">资源列表</h2>
+                  <p className="mt-0.5 text-xs leading-5 text-muted-foreground">按当前功能区筛选 index、alias、template、pipeline。</p>
                 </div>
                 <Button
                   size="sm"
@@ -819,15 +819,15 @@ export function AdminPanel({
                 </Button>
               </div>
               {resourcesQuery.error ? (
-                <p className="mt-2 rounded-lg border border-rose-100 bg-rose-50 p-2 text-xs leading-5 text-rose-700">{extractUnknownErrorMessage(resourcesQuery.error, "治理资源刷新失败，请检查连接权限。")}</p>
+                <p className="mt-2 rounded-lg border border-destructive-border bg-destructive-soft p-2 text-xs leading-5 text-destructive">{extractUnknownErrorMessage(resourcesQuery.error, "治理资源刷新失败，请检查连接权限。")}</p>
               ) : null}
               {resourcesQuery.data?.partialFailures.map((failure) => (
-                <p key={failure} className="mt-2 rounded-lg border border-amber-100 bg-amber-50 p-2 text-xs leading-5 text-amber-800">{failure}</p>
+                <p key={failure} className="mt-2 rounded-lg border border-warning-border bg-warning-soft p-2 text-xs leading-5 text-warning">{failure}</p>
               ))}
             </div>
             <div className="max-h-[680px] overflow-y-auto p-2">
               {visibleResources.length === 0 ? (
-                <div className="rounded-md border border-dashed border-slate-200 bg-background p-4 text-center text-xs leading-5 text-slate-500">
+                <div className="rounded-md border border-dashed border-border bg-background p-4 text-center text-xs leading-5 text-muted-foreground">
                   {resourcesQuery.isPending ? "正在读取当前功能区资源…" : "暂无资源数据。点击刷新重试。"}
                 </div>
               ) : (
@@ -841,7 +841,7 @@ export function AdminPanel({
                         "w-full rounded-md border p-2.5 text-left transition",
                         selectedResourceId === resource.id
                           ? "border-primary bg-secondary"
-                          : "border-slate-200 bg-white hover:bg-background",
+                          : "border-border bg-card hover:bg-background",
                       )}
                       onClick={() => {
                         setSelectedResourceId(resource.id);
@@ -857,17 +857,17 @@ export function AdminPanel({
                       }}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <p className="min-w-0 truncate text-xs font-semibold text-slate-950">{resource.name}</p>
+                        <p className="min-w-0 truncate text-xs font-semibold text-foreground">{resource.name}</p>
                         <ResourceKindBadge kind={resource.kind} />
                       </div>
-                      <p className="mt-1 line-clamp-2 text-xs leading-5 text-slate-500">{resource.detail}</p>
+                      <p className="mt-1 line-clamp-2 text-xs leading-5 text-muted-foreground">{resource.detail}</p>
                     </button>
                   ))}
                 </div>
               )}
             </div>
             {resourcePageData.pageCount > 1 ? (
-              <div className="flex items-center justify-between border-t border-slate-100 px-3 py-2 text-xs text-slate-600">
+              <div className="flex items-center justify-between border-t border-border px-3 py-2 text-xs text-muted-foreground">
                 <span>第 {resourcePageData.page} / {resourcePageData.pageCount} 页 · 共 {resourcePageData.total} 项</span>
                 <div className="flex gap-2">
                   <button type="button" aria-label="上一页资源" disabled={resourcePageData.page <= 1} onClick={() => setResourcePage(resourcePageData.page - 1)}>上一页</button>
@@ -876,11 +876,11 @@ export function AdminPanel({
               </div>
             ) : null}
             {selectedResource ? (
-              <div className="border-t border-slate-100 p-3 text-xs">
-                <p className="font-bold text-slate-900">{selectedResource.name} 详情</p>
-                {detailQuery.error ? <p className="mt-2 text-rose-700">{extractUnknownErrorMessage(detailQuery.error, "资源详情读取失败，请检查连接权限。")}</p> :
-                  detailQuery.isPending ? <p className="mt-2 text-slate-500">正在读取详情…</p> :
-                    <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-slate-50 p-2 text-slate-700">{detailQuery.data}</pre>}
+              <div className="border-t border-border p-3 text-xs">
+                <p className="font-bold text-foreground">{selectedResource.name} 详情</p>
+                {detailQuery.error ? <p className="mt-2 text-destructive">{extractUnknownErrorMessage(detailQuery.error, "资源详情读取失败，请检查连接权限。")}</p> :
+                  detailQuery.isPending ? <p className="mt-2 text-muted-foreground">正在读取详情…</p> :
+                    <pre className="mt-2 max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-lg bg-surface-subtle p-2 text-foreground">{detailQuery.data}</pre>}
               </div>
             ) : null}
           </Card>
@@ -1081,7 +1081,7 @@ export function AdminPanel({
                         3. 解除 read_only
                       </Button>
                     </div>
-                    <div className="rounded-md border border-amber-100 bg-amber-50 p-2.5 text-xs leading-5 text-amber-800">
+                    <div className="rounded-md border border-warning-border bg-warning-soft p-2.5 text-xs leading-5 text-warning">
                       shrink/split 需要满足 ES 前置条件，例如源索引只读、分片路由满足要求、目标索引不存在。页面只生成明确步骤，执行前请结合集群状态确认。
                     </div>
                   </OperationCard>
@@ -1104,16 +1104,16 @@ export function AdminPanel({
                     </Button>
                   </div>
                   {mappingDiff ? (
-                    <div className="rounded-md border border-slate-200 bg-white p-2.5">
+                    <div className="rounded-md border border-border bg-card p-2.5">
                       <div className="flex flex-wrap gap-1 text-xs">
-                        <span className="rounded-full bg-emerald-50 px-2 py-0.5 font-bold text-emerald-700">新增 {mappingDiff.summary.added}</span>
-                        <span className="rounded-full bg-rose-50 px-2 py-0.5 font-bold text-rose-700">删除 {mappingDiff.summary.removed}</span>
-                        <span className="rounded-full bg-amber-50 px-2 py-0.5 font-bold text-amber-700">变更 {mappingDiff.summary.changed}</span>
-                        <span className="rounded-full bg-slate-100 px-2 py-0.5 font-bold text-slate-600">未变 {mappingDiff.summary.unchanged}</span>
+                        <span className="rounded-full bg-success-soft px-2 py-0.5 font-bold text-success">新增 {mappingDiff.summary.added}</span>
+                        <span className="rounded-full bg-destructive-soft px-2 py-0.5 font-bold text-destructive">删除 {mappingDiff.summary.removed}</span>
+                        <span className="rounded-full bg-warning-soft px-2 py-0.5 font-bold text-warning">变更 {mappingDiff.summary.changed}</span>
+                        <span className="rounded-full bg-surface-muted px-2 py-0.5 font-bold text-muted-foreground">未变 {mappingDiff.summary.unchanged}</span>
                       </div>
                       <div className="mt-2 max-h-72 overflow-auto">
                         <table className="min-w-[720px] w-full text-left text-xs">
-                          <thead className="text-slate-500">
+                          <thead className="text-muted-foreground">
                             <tr>
                               <th className="py-1 pr-3">字段</th>
                               <th className="py-1 pr-3">状态</th>
@@ -1123,18 +1123,18 @@ export function AdminPanel({
                           </thead>
                           <tbody>
                             {mappingPageData.items.map((entry) => (
-                              <tr key={entry.field} className="border-t border-slate-100">
-                                <td className="py-1 pr-3 font-bold text-slate-900">{entry.field}</td>
+                              <tr key={entry.field} className="border-t border-border">
+                                <td className="py-1 pr-3 font-bold text-foreground">{entry.field}</td>
                                 <td className="py-1 pr-3">{entry.kind}</td>
-                                <td className="py-1 pr-3 text-slate-600">{entry.leftType ?? "-"}</td>
-                                <td className="py-1 pr-3 text-slate-600">{entry.rightType ?? "-"}</td>
+                                <td className="py-1 pr-3 text-muted-foreground">{entry.leftType ?? "-"}</td>
+                                <td className="py-1 pr-3 text-muted-foreground">{entry.rightType ?? "-"}</td>
                               </tr>
                             ))}
                           </tbody>
                         </table>
                       </div>
                       {mappingPageData.pageCount > 1 ? (
-                        <div className="mt-2 flex items-center justify-between text-xs text-slate-600">
+                        <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
                           <span>第 {mappingPageData.page} / {mappingPageData.pageCount} 页</span>
                           <div className="flex gap-2">
                             <button type="button" aria-label="上一页差异" disabled={mappingPageData.page <= 1} onClick={() => setMappingPage(mappingPageData.page - 1)}>上一页</button>

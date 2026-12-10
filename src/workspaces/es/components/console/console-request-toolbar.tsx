@@ -102,7 +102,7 @@ export function ConsoleRequestToolbar({
         </Button>
       </div>
       <div className="flex min-w-[12rem] flex-1 items-center gap-2">
-        <label htmlFor="console-request-name" className="shrink-0 text-xs font-medium text-slate-600">请求名称</label>
+        <label htmlFor="console-request-name" className="shrink-0 text-xs font-medium text-muted-foreground">请求名称</label>
         <Input
           id="console-request-name"
           className={CONSOLE_REQUEST_NAME_INPUT_CLASS}

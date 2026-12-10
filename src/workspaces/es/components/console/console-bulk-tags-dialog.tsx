@@ -47,7 +47,7 @@ export function ConsoleBulkTagsDialog({ open, selectedCount, onClose, onApply }:
     >
       <div className="grid gap-5">
         <label className="block">
-          <span className="mb-2 block text-sm font-semibold text-slate-700">追加标签</span>
+          <span className="mb-2 block text-sm font-semibold text-foreground">追加标签</span>
           <Input
             placeholder="例如 巡检，排障"
             value={addTagsInput}
@@ -55,7 +55,7 @@ export function ConsoleBulkTagsDialog({ open, selectedCount, onClose, onApply }:
           />
         </label>
         <label className="block">
-          <span className="mb-2 block text-sm font-semibold text-slate-700">移除标签</span>
+          <span className="mb-2 block text-sm font-semibold text-foreground">移除标签</span>
           <Input
             placeholder="输入要移除的标签，多个用逗号分隔"
             value={removeTagsInput}

@@ -37,19 +37,19 @@ function AnalysisResultView({ result }: { result: RequestAnalysisResult }) {
   if (result.valid) {
     return (
       <div className="space-y-4">
-        <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
           {result.source === "ai" ? "AI 分析结果" : "本地规则分析"}
         </p>
-        <div className="rounded-lg border border-emerald-100 bg-emerald-50/70 px-4 py-3">
-          <p className="text-sm font-semibold text-emerald-800">格式正确</p>
-          <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-slate-700">{result.meaning}</p>
+        <div className="rounded-lg border border-success-border bg-success-soft px-4 py-3">
+          <p className="text-sm font-semibold text-success">格式正确</p>
+          <p className="mt-2 whitespace-pre-wrap text-sm leading-7 text-foreground">{result.meaning}</p>
         </div>
         {result.details.length > 0 ? (
           <div>
-            <p className="text-sm font-semibold text-slate-700">请求体说明</p>
-            <ul className="mt-2 space-y-2 text-sm leading-7 text-slate-600">
+            <p className="text-sm font-semibold text-foreground">请求体说明</p>
+            <ul className="mt-2 space-y-2 text-sm leading-7 text-muted-foreground">
               {result.details.map((detail) => (
-                <li key={detail} className="rounded-md bg-slate-50 px-3 py-2">
+                <li key={detail} className="rounded-md bg-surface-subtle px-3 py-2">
                   {detail}
                 </li>
               ))}
@@ -62,12 +62,12 @@ function AnalysisResultView({ result }: { result: RequestAnalysisResult }) {
 
   return (
     <div className="space-y-4">
-      <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
         {result.source === "ai" ? "AI 分析结果" : "本地规则分析"}
       </p>
-      <div className="rounded-lg border border-amber-100 bg-amber-50/70 px-4 py-3">
-        <p className="text-sm font-semibold text-amber-800">格式存在问题</p>
-        <ul className="mt-2 space-y-2 text-sm leading-7 text-slate-700">
+      <div className="rounded-lg border border-warning-border bg-warning-soft px-4 py-3">
+        <p className="text-sm font-semibold text-warning">格式存在问题</p>
+        <ul className="mt-2 space-y-2 text-sm leading-7 text-foreground">
           {result.issues.map((issue) => (
             <li key={issue}>{issue}</li>
           ))}
@@ -75,13 +75,13 @@ function AnalysisResultView({ result }: { result: RequestAnalysisResult }) {
       </div>
       {result.suggestion ? (
         <div>
-          <p className="text-sm font-semibold text-slate-700">可能正确的请求内容</p>
-          <pre className="mt-2 overflow-x-auto rounded-lg bg-slate-950 px-4 py-3 text-xs leading-6 text-slate-100">
+          <p className="text-sm font-semibold text-foreground">可能正确的请求内容</p>
+          <pre className="mt-2 overflow-x-auto rounded-lg bg-surface-muted px-4 py-3 text-xs leading-6 text-foreground">
             {result.suggestion}
           </pre>
         </div>
       ) : (
-        <p className="text-sm leading-7 text-slate-500">暂时无法自动生成修正建议，请检查第一行 METHOD /path 与 JSON 请求体。</p>
+        <p className="text-sm leading-7 text-muted-foreground">暂时无法自动生成修正建议，请检查第一行 METHOD /path 与 JSON 请求体。</p>
       )}
     </div>
   );
@@ -89,16 +89,16 @@ function AnalysisResultView({ result }: { result: RequestAnalysisResult }) {
 
 function HistoryCompareColumn({ entry, label }: { entry: AiAnalysisHistoryEntry; label: string }) {
   return (
-    <div className="min-w-0 rounded-lg border border-slate-200 bg-white p-4">
-      <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">{label}</p>
-      <p className="mt-2 text-sm font-semibold text-slate-900">{entry.requestPreview}</p>
-      <p className="mt-1 text-xs text-slate-500">
+    <div className="min-w-0 rounded-lg border border-border bg-card p-4">
+      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">{label}</p>
+      <p className="mt-2 text-sm font-semibold text-foreground">{entry.requestPreview}</p>
+      <p className="mt-1 text-xs text-muted-foreground">
         {formatShanghaiDateTime(entry.createdAt)} · {entry.model}
         {entry.connectionName ? ` · ${entry.connectionName}` : ""}
       </p>
       <div className="mt-4">
-        <p className="text-sm font-semibold text-slate-700">请求内容</p>
-        <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-slate-950 px-3 py-3 text-xs leading-6 text-slate-100">
+        <p className="text-sm font-semibold text-foreground">请求内容</p>
+        <pre className="mt-2 max-h-48 overflow-auto rounded-md bg-surface-muted px-3 py-3 text-xs leading-6 text-foreground">
           {entry.requestContent}
         </pre>
       </div>
@@ -211,10 +211,10 @@ export function AiAnalysisDialog({
       }
     >
       <div className="grid gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
-        <aside className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+        <aside className="rounded-lg border border-border bg-surface-subtle p-3">
           <div className="mb-3 space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <p className="text-sm font-semibold text-slate-900">分析历史</p>
+              <p className="text-sm font-semibold text-foreground">分析历史</p>
               {filteredHistory.length > 0 ? (
                 <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onClearHistory}>
                   清空
@@ -222,10 +222,10 @@ export function AiAnalysisDialog({
               ) : null}
             </div>
 
-            <div className="flex items-center justify-between gap-3 rounded-md border border-slate-200 bg-white px-3 py-2">
+            <div className="flex items-center justify-between gap-3 rounded-md border border-border bg-card px-3 py-2">
               <div className="min-w-0">
-                <p className="text-xs font-semibold text-slate-800">仅当前连接</p>
-                <p className="truncate text-[11px] text-slate-500">{currentConnectionName}</p>
+                <p className="text-xs font-semibold text-foreground">仅当前连接</p>
+                <p className="truncate text-[11px] text-muted-foreground">{currentConnectionName}</p>
               </div>
               <Switch checked={onlyCurrentConnection} onChange={(event) => setOnlyCurrentConnection(event.target.checked)} />
             </div>
@@ -245,14 +245,14 @@ export function AiAnalysisDialog({
             </Button>
 
             {compareMode ? (
-              <p className="text-[11px] leading-5 text-slate-500">
+              <p className="text-[11px] leading-5 text-muted-foreground">
                 依次点击两条历史记录进行并排对比。已选：{compareEntryIds.filter(Boolean).length}/2
               </p>
             ) : null}
           </div>
 
           {filteredHistory.length === 0 ? (
-            <p className="px-1 text-xs leading-5 text-slate-500">
+            <p className="px-1 text-xs leading-5 text-muted-foreground">
               {onlyCurrentConnection
                 ? "当前连接还没有 AI 分析历史。"
                 : "完成 AI 分析后会保存在这里，便于对比和回溯。"}
@@ -266,13 +266,13 @@ export function AiAnalysisDialog({
                   className={`w-full rounded-md border px-3 py-2 text-left transition ${
                     isHistoryHighlighted(entry.id)
                       ? "border-primary/40 bg-secondary"
-                      : "border-transparent bg-white/70 hover:border-slate-200 hover:bg-white"
+                      : "border-transparent bg-card hover:border-border hover:bg-card"
                   }`}
                   onClick={() => handleHistoryClick(entry.id)}
                 >
-                  <p className="truncate text-xs font-semibold text-slate-800">{entry.requestPreview}</p>
-                  <p className="mt-1 text-[11px] text-slate-500">{formatShanghaiDateTime(entry.createdAt)}</p>
-                  <p className="mt-1 text-[11px] text-slate-400">
+                  <p className="truncate text-xs font-semibold text-foreground">{entry.requestPreview}</p>
+                  <p className="mt-1 text-[11px] text-muted-foreground">{formatShanghaiDateTime(entry.createdAt)}</p>
+                  <p className="mt-1 text-[11px] text-muted-foreground">
                     {entry.result.valid ? "格式正确" : "格式有误"} · {entry.model}
                     {!onlyCurrentConnection && entry.connectionName ? ` · ${entry.connectionName}` : ""}
                   </p>
@@ -291,10 +291,10 @@ export function AiAnalysisDialog({
           ) : (
             <>
               {selectedHistory ? (
-                <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50/70 px-4 py-3">
-                  <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">历史记录</p>
-                  <p className="mt-2 text-sm font-semibold text-slate-800">{selectedHistory.requestPreview}</p>
-                  <p className="mt-1 text-xs text-slate-500">
+                <div className="mb-4 rounded-lg border border-border bg-surface-subtle px-4 py-3">
+                  <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">历史记录</p>
+                  <p className="mt-2 text-sm font-semibold text-foreground">{selectedHistory.requestPreview}</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
                     {formatShanghaiDateTime(selectedHistory.createdAt)} · {selectedHistory.model}
                     {selectedHistory.connectionName ? ` · ${selectedHistory.connectionName}` : ""}
                   </p>
@@ -302,7 +302,7 @@ export function AiAnalysisDialog({
               ) : null}
 
               {isAnalyzing && !showStreaming ? (
-                <div className="flex items-center gap-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-6 text-sm text-slate-600">
+                <div className="flex items-center gap-3 rounded-lg border border-border bg-surface-subtle px-4 py-6 text-sm text-muted-foreground">
                   <Loader2 className="h-5 w-5 animate-spin text-primary" />
                   正在分析请求格式...
                 </div>
@@ -312,8 +312,8 @@ export function AiAnalysisDialog({
                 <div className="space-y-4">
                   {hasStreamingReasoning ? (
                     <div className="space-y-3">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-violet-500">思考过程</p>
-                      <pre className="max-h-56 overflow-auto rounded-lg border border-violet-100 bg-violet-50/70 px-4 py-3 text-xs leading-6 text-slate-700">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-primary">思考过程</p>
+                      <pre className="max-h-56 overflow-auto rounded-lg border border-[var(--accent-border)] bg-accent px-4 py-3 text-xs leading-6 text-foreground">
                         {streamingReasoningText}
                       </pre>
                     </div>
@@ -321,16 +321,16 @@ export function AiAnalysisDialog({
 
                   {hasStreamingContent ? (
                     <div className="space-y-3">
-                      <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
+                      <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                         {hasStreamingReasoning ? "生成结果" : "AI 流式输出"}
                       </p>
-                      <pre className="max-h-[420px] overflow-auto rounded-lg bg-slate-950 px-4 py-3 text-xs leading-6 text-slate-100">
+                      <pre className="max-h-[420px] overflow-auto rounded-lg bg-surface-muted px-4 py-3 text-xs leading-6 text-foreground">
                         {streamingContentText}
                       </pre>
                     </div>
                   ) : hasStreamingReasoning ? (
-                    <div className="flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600">
-                      <Loader2 className="h-4 w-4 animate-spin text-violet-600" />
+                    <div className="flex items-center gap-2 rounded-lg border border-border bg-surface-subtle px-4 py-3 text-sm text-muted-foreground">
+                      <Loader2 className="h-4 w-4 animate-spin text-primary" />
                       思考完成，正在生成分析结果...
                     </div>
                   ) : null}
@@ -338,9 +338,9 @@ export function AiAnalysisDialog({
               ) : null}
 
               {!isAnalyzing && analysisError ? (
-                <div className="rounded-lg border border-rose-100 bg-rose-50/70 px-4 py-3">
-                  <p className="text-sm font-semibold text-rose-800">分析失败</p>
-                  <p className="mt-2 text-sm leading-7 text-slate-700">{analysisError}</p>
+                <div className="rounded-lg border border-destructive-border bg-destructive-soft px-4 py-3">
+                  <p className="text-sm font-semibold text-destructive">分析失败</p>
+                  <p className="mt-2 text-sm leading-7 text-foreground">{analysisError}</p>
                 </div>
               ) : null}
 

@@ -61,6 +61,23 @@ function scrollToEnd() {
 }
 
 describe("ConsoleRequestList", () => {
+  it("用不同的语义色显示 HTTP 方法，并保留最近的状态码", () => {
+    const data = requests(5);
+    const methods = ["GET", "POST", "PUT", "PATCH", "DELETE"];
+    renderList({ requests: data.map((request, index) => ({
+      ...request,
+      method: methods[index],
+      lastStatus: index === 0 ? 200 : null,
+    })) });
+
+    expect(screen.getByText("GET")).toHaveClass("bg-success-soft", "text-success");
+    expect(screen.getByText("POST")).toHaveClass("bg-accent", "text-accent-foreground");
+    expect(screen.getByText("PUT")).toHaveClass("bg-info-soft", "text-info");
+    expect(screen.getByText("PATCH")).toHaveClass("bg-warning-soft", "text-warning");
+    expect(screen.getByText("DELETE")).toHaveClass("bg-destructive-soft", "text-destructive");
+    expect(screen.getByText("200")).toBeInTheDocument();
+  });
+
   it("滚到末端后卸载首批行，并支持键盘激活新视口请求", () => {
     const { props } = renderList();
     expect(screen.getAllByRole("button", { name: /请求 \d+/ })).toHaveLength(12);

@@ -985,17 +985,17 @@ export function TerminalPage() {
   return (
     <div className="flex h-full min-h-0 min-w-0 w-full flex-col">
       {(hasTerminals || showPicker) && (
-        <div className="flex items-center border-b bg-background px-2">
+        <div className="flex min-h-[var(--cs-header-h)] items-center border-b bg-surface-subtle px-2">
           <div className="flex flex-1 items-center gap-1 overflow-x-auto overscroll-none py-1">
             {terminals.map((t) => (
               <div
                 key={t.id}
                 title="单击切换标签 · Shift+单击关闭"
                 className={cn(
-                  "group flex select-none items-center gap-2 rounded-md px-3 py-1.5 text-sm cursor-pointer transition-colors",
+                  "group terminal-focus flex h-[var(--cs-control-sm)] select-none items-center gap-2 rounded-md px-3 transition-colors cursor-pointer",
                   activeTab === t.id
-                    ? "bg-muted text-foreground"
-                    : "text-muted-foreground hover:bg-muted/50"
+                    ? "bg-accent font-medium text-foreground"
+                    : "text-muted-foreground hover:bg-surface-muted hover:text-foreground"
                 )}
                 onClick={(e) => {
                   if (
@@ -1015,9 +1015,9 @@ export function TerminalPage() {
                   className={cn(
                     "h-3.5 w-3.5",
                     t.reconnecting
-                      ? "text-yellow-400"
+                      ? "text-warning"
                       : t.disconnected
-                        ? "text-red-400"
+                        ? "text-destructive"
                         : ""
                   )}
                 />
@@ -1025,10 +1025,12 @@ export function TerminalPage() {
                   {t.connectionName}
                 </span>
                 {t.disconnected && !t.reconnecting && (
-                  <span className="text-[10px] text-red-400">已断开</span>
+                  <span className="text-[length:var(--cs-font-size-xs)] text-foreground">已断开</span>
                 )}
                 <button
-                  className="ml-1 rounded p-0.5 opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted-foreground/20"
+                  type="button"
+                  aria-label={`关闭终端 ${t.connectionName}`}
+                  className="terminal-focus ml-1 rounded-sm p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-surface-muted"
                   onClick={(e) => {
                     e.stopPropagation();
                     closeTab(t.id);
@@ -1044,7 +1046,7 @@ export function TerminalPage() {
               type="button"
               variant="ghost"
               size="icon"
-              className="h-7 w-7"
+              className="h-[var(--cs-control-sm)] w-[var(--cs-control-sm)]"
               title="上传文件到终端当前目录"
               disabled={!activeInst || activeInst.disconnected || sftpBusy}
               onClick={() => handleSftpUpload()}
@@ -1055,7 +1057,7 @@ export function TerminalPage() {
               type="button"
               variant="ghost"
               size="icon"
-              className="h-7 w-7"
+              className="h-[var(--cs-control-sm)] w-[var(--cs-control-sm)]"
               title="从终端当前目录下载"
               disabled={!activeInst || activeInst.disconnected || sftpBusy}
               onClick={() => openDownloadDialog()}
@@ -1068,7 +1070,7 @@ export function TerminalPage() {
                 onValueChange={(v) => void persistTerminalColorScheme(v)}
               >
                 <SelectTrigger
-                  className="h-7 w-40 max-w-[45vw] shrink-0 px-2 text-xs border border-border bg-background"
+                  className="h-[var(--cs-control-sm)] w-40 max-w-[45vw] shrink-0 px-2 text-xs"
                   title="终端配色（Symphony，立即保存）"
                 >
                   <SelectValue placeholder="配色" />
@@ -1091,7 +1093,7 @@ export function TerminalPage() {
             <Button
               variant="ghost"
               size="icon"
-              className="h-7 w-7 shrink-0"
+              className="h-[var(--cs-control-sm)] w-[var(--cs-control-sm)] shrink-0"
               onClick={() => setShowPicker(!showPicker)}
             >
               <Plus className="h-4 w-4" />
@@ -1101,7 +1103,7 @@ export function TerminalPage() {
       )}
 
       {sftpError && hasTerminals && (
-        <div className="border-b bg-destructive/10 px-3 py-1.5 text-xs text-destructive">
+        <div className="border-b border-destructive-border bg-destructive-soft px-3 py-1.5 text-xs text-foreground">
           {sftpError}
         </div>
       )}
@@ -1143,7 +1145,7 @@ export function TerminalPage() {
                           <button
                             key={conn.id}
                             className={cn(
-                              "flex min-w-0 items-center gap-3 rounded-lg p-3 text-left transition-colors",
+                              "terminal-focus flex min-w-0 items-center gap-3 rounded-lg p-3 text-left transition-colors",
                               cardState.cardClassName
                             )}
                             onClick={() => connectToHost(conn.id)}
@@ -1164,8 +1166,8 @@ export function TerminalPage() {
                                   {conn.name}
                                 </p>
                                 {cardState.badgeLabel && (
-                                  <span className="inline-flex shrink-0 items-center rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-medium leading-none text-white">
-                                    <Star className="mr-0.5 h-2.5 w-2.5 fill-current" />
+                                  <span className="inline-flex shrink-0 items-center rounded-full border border-warning-border bg-warning-soft px-1.5 py-0.5 text-[length:var(--cs-font-size-xs)] font-medium leading-none text-foreground">
+                                    <Star className="mr-0.5 h-2.5 w-2.5 fill-current text-warning" />
                                     {cardState.badgeLabel}
                                   </span>
                                 )}
@@ -1240,10 +1242,10 @@ export function TerminalPage() {
 
       {showEmptyState && (
         <div className="flex flex-1 flex-col items-center justify-center px-4 py-8">
-          <div className="flex h-20 w-20 items-center justify-center rounded-2xl bg-muted mb-6">
+          <div className="flex h-20 w-20 items-center justify-center rounded-xl bg-surface-subtle mb-6">
             <Server className="h-10 w-10 text-muted-foreground/50" />
           </div>
-          <h2 className="text-xl font-semibold mb-2">开启终端会话</h2>
+          <h2 className="text-[length:var(--cs-font-size-xl)] font-semibold mb-2">开启终端会话</h2>
           <p className="text-muted-foreground mb-6 text-center max-w-md">
             选择一个已保存的连接来开启 SSH 终端会话，或前往连接管理页面添加新连接
           </p>
@@ -1296,7 +1298,7 @@ export function TerminalPage() {
                     }
                     onClick={() => handleDownloadRemoteFile(ent.name)}
                     className={cn(
-                      "flex items-center gap-2 rounded-md px-2 py-2 text-left text-sm transition-colors",
+                      "terminal-focus flex items-center gap-2 rounded-md px-2 py-2 text-left transition-colors",
                       ent.isDirectory
                         ? "cursor-not-allowed opacity-60"
                         : "hover:bg-muted"
