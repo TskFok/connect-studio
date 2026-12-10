@@ -1,0 +1,215 @@
+:where(.redis-workspace-root, .redis-portal) .workspace.workspace-connections:has(.connection-form-panel) {
+  padding-bottom: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact {
+  --connection-form-padding: 24px;
+
+  max-width: none;
+  padding: var(--connection-form-padding);
+  box-shadow: none;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact > .panel-heading {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .panel-heading h2 {
+  margin: 0;
+  font-size: 18px;
+  line-height: 1.4;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-form {
+  margin-top: 20px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 16px 20px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-basic-fields {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-areas:
+    "name name topology database"
+    "username username password password";
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-basic-standalone {
+  grid-template-areas:
+    "name name topology topology"
+    "host host port database"
+    "username username password password";
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-name-field {
+  grid-area: name;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-topology-field {
+  grid-area: topology;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-host-field {
+  grid-area: host;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-port-field {
+  grid-area: port;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-database-field {
+  grid-area: database;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-username-field {
+  grid-area: username;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-password-field {
+  grid-area: password;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .field {
+  gap: 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .field > span {
+  font-size: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .field input:not([type="checkbox"]),
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .app-select {
+  min-height: 42px;
+  height: 42px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  font-size: 13px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .field textarea {
+  min-height: 104px;
+  padding: 10px 12px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-tls-panel {
+  gap: 14px;
+  margin-top: 20px;
+  padding-top: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-tls-panel > h3 {
+  color: var(--color-text-strong);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-tls-panel > p,
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .field-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .checkbox-field {
+  min-height: 28px;
+  width: fit-content;
+  max-width: 100%;
+  color: var(--color-text);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-tls-fields {
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-certificate-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 20px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-certificate-block {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-certificate-block .form-grid {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .form-actions {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  gap: 12px;
+  margin: 20px calc(-1 * var(--connection-form-padding)) calc(-1 * var(--connection-form-padding));
+  padding: 14px var(--connection-form-padding);
+  border-top: 1px solid var(--color-border);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  background: var(--color-surface);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .form-actions > .button:first-child {
+  margin-right: auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .button {
+  min-height: 40px;
+  padding: 9px 16px;
+  font-size: 13px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .form-actions > .button {
+  min-width: 104px;
+}
+
+@media (max-width: 760px) {
+  :where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact {
+    --connection-form-padding: 16px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .form-grid,
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-certificate-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-basic-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas: none;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-basic-fields > .field {
+    grid-area: auto;
+    grid-column: 1 / -1;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-basic-standalone > .connection-port-field,
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .connection-basic-standalone > .connection-database-field {
+    grid-column: auto;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .form-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .form-actions > .button {
+    width: 100%;
+    min-width: 0;
+    padding-right: 10px;
+    padding-left: 10px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .connection-form-panel.connection-form-compact .form-actions > .button:first-child {
+    margin-right: 0;
+  }
+}

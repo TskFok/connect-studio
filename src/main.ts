@@ -1,30 +1,58 @@
 import "./styles/main.css";
 import { setTheme as setTauriTheme } from "@tauri-apps/api/app";
 import { getAppInfo } from "./services/backend";
-import type { ConnFilterId, ConnSourceMode, ProtoId, WorkspaceId } from "./types";
-import { $, $$, $req, clockNow, isEditableElement, toast } from "./utils/dom";
-import { makeSplit } from "./utils/split";
+import type { ProtoId, WorkspaceId } from "./types";
+import { $, $$, $req, isEditableElement, toast } from "./utils/dom";
 import { initApiWorkspace } from "./views/api";
-import { initDataWorkspace } from "./views/data";
+import { initCommandPalette } from "./views/data";
+import { initDbWorkspace, type DbController } from "./views/db";
+import { initEsWorkspace, type EsController } from "./views/es";
+import { initRedisWorkspace, type RedisController } from "./views/redis";
 import { APP_TEMPLATE } from "./views/template";
-import { initTerminalWorkspace, type TerminalController } from "./views/terminal";
+import {
+  initTerminalWorkspace,
+  type TerminalController,
+} from "./views/terminal";
 import type { ApiWorkspaceEnvironmentSummary } from "./workspaces/api/ApiWorkspace";
 
 const THEME_STORAGE_KEY = "cs.theme";
+const VALID_WORKSPACES: readonly WorkspaceId[] = [
+  "term",
+  "db",
+  "redis",
+  "es",
+  "api",
+];
 
 function isMacPlatform(): boolean {
   if (typeof navigator === "undefined") return false;
-  return /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent);
+  return /Mac|iPhone|iPad|iPod/i.test(
+    navigator.platform || navigator.userAgent,
+  );
 }
 
 function isInsideXterm(target: EventTarget | null): boolean {
   return target instanceof Element && Boolean(target.closest(".xterm"));
 }
 
+function isInsideMonaco(target: EventTarget | null): boolean {
+  return target instanceof Element && Boolean(target.closest(".monaco-editor"));
+}
+
 function getInitialTheme(): "light" | "dark" {
   const stored = localStorage.getItem(THEME_STORAGE_KEY);
   if (stored === "light" || stored === "dark") return stored;
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  return window.matchMedia?.("(prefers-color-scheme: dark)").matches
+    ? "dark"
+    : "light";
+}
+
+function normalizeWorkspaceParam(raw: string | null): WorkspaceId | null {
+  if (!raw) return null;
+  if (raw === "data") return "db";
+  return VALID_WORKSPACES.includes(raw as WorkspaceId)
+    ? (raw as WorkspaceId)
+    : null;
 }
 
 function bootstrap(): void {
@@ -32,31 +60,50 @@ function bootstrap(): void {
   root.innerHTML = APP_TEMPLATE;
 
   let termCtrl: TerminalController | null = null;
+  let dbCtrl: DbController | null = null;
+  let redisCtrl: RedisController | null = null;
+  let esCtrl: EsController | null = null;
 
   /* ---------- 主题初始化与双向同步 ---------- */
   const themeBtn = $req("#themeBtn");
   const themeIconUse = themeBtn.querySelector("use");
 
-  function applyTheme(theme: "light" | "dark", syncTerminal = true): void {
+  function applyTheme(
+    theme: "light" | "dark",
+    syncTerminal = true,
+    syncRedis = true,
+    syncDb = true,
+  ): void {
     document.documentElement.dataset.theme = theme;
     document.documentElement.classList.toggle("dark", theme === "dark");
     localStorage.setItem(THEME_STORAGE_KEY, theme);
     if (themeIconUse) {
-      themeIconUse.setAttribute("href", theme === "dark" ? "#i-sun" : "#i-moon");
+      themeIconUse.setAttribute(
+        "href",
+        theme === "dark" ? "#i-sun" : "#i-moon",
+      );
     }
     themeBtn.title = theme === "dark" ? "切换为浅色主题" : "切换为深色主题";
     if (syncTerminal) {
       termCtrl?.setTheme(theme);
     }
+    if (syncDb) {
+      dbCtrl?.setTheme(theme);
+    }
+    if (syncRedis) {
+      redisCtrl?.setTheme(theme);
+    }
+    esCtrl?.setTheme(theme);
     if ("__TAURI_INTERNALS__" in window) {
       void setTauriTheme(theme).catch(() => undefined);
     }
   }
 
   const initialTheme = getInitialTheme();
-  applyTheme(initialTheme, false);
+  applyTheme(initialTheme, false, false, false);
   themeBtn.addEventListener("click", () => {
-    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    const next =
+      document.documentElement.dataset.theme === "dark" ? "light" : "dark";
     applyTheme(next);
   });
 
@@ -65,8 +112,14 @@ function bootstrap(): void {
   const envLabelEl = envBtn.querySelector("b");
   const apiBadgeEl = document.getElementById("apiEndpointBadge");
   const termBadgeEl = document.getElementById("termBadge");
-  let currentWs: WorkspaceId = "data";
-  let apiEnvSummary: ApiWorkspaceEnvironmentSummary = { visible: false, name: "prod" };
+  const dbBadgeEl = document.getElementById("dbBadge");
+  const redisBadgeEl = document.getElementById("redisBadge");
+  const esBadgeEl = document.getElementById("esBadge");
+  let currentWs: WorkspaceId = "db";
+  let apiEnvSummary: ApiWorkspaceEnvironmentSummary = {
+    visible: false,
+    name: "prod",
+  };
 
   function syncSidebarEnvButton(): void {
     if (!envLabelEl) return;
@@ -82,21 +135,101 @@ function bootstrap(): void {
     }
   }
 
-  /* ---------- 初始化三个工作台 ---------- */
+  /* ---------- 初始化五个工作台 ---------- */
   let setWs: (name: WorkspaceId) => void = () => undefined;
 
-  const dataCtrl = initDataWorkspace({ setWs: (ws) => setWs(ws) });
+  const palCtrl = initCommandPalette({
+    onSelectDb: (connectionId) => {
+      setWs("db");
+      if (connectionId) {
+        dbCtrl?.openConnection(connectionId);
+      } else {
+        dbCtrl?.openConnections();
+      }
+    },
+    onSelectRedis: (connectionId) => {
+      setWs("redis");
+      if (connectionId) {
+        redisCtrl?.openConnection(connectionId);
+      } else {
+        redisCtrl?.openConnections();
+      }
+    },
+    onSelectEs: (connectionId) => {
+      setWs("es");
+      if (connectionId) {
+        esCtrl?.openConnection(connectionId);
+      } else {
+        esCtrl?.openConnections();
+      }
+    },
+  });
+
+  dbCtrl = initDbWorkspace({
+    initialTheme,
+    initialActive: currentWs === "db",
+    onThemeChange: (nextTheme) => {
+      applyTheme(nextTheme, true, true, false);
+    },
+    onOpenTerminalSsh: () => {
+      setWs("term");
+      termCtrl?.openHostModal();
+    },
+    onConnectionsChange: (connections) => {
+      if (dbBadgeEl) {
+        dbBadgeEl.textContent = String(connections.length);
+      }
+      palCtrl.syncDbConnections(connections);
+    },
+  });
+
+  redisCtrl = initRedisWorkspace({
+    initialTheme,
+    onThemeChange: (nextTheme) => {
+      applyTheme(nextTheme, true, false, true);
+    },
+    onOpenTerminalSsh: () => {
+      setWs("term");
+      termCtrl?.openHostModal();
+    },
+    onConnectionsChange: (profiles) => {
+      if (redisBadgeEl) {
+        redisBadgeEl.textContent = String(profiles.length);
+      }
+      palCtrl.syncRedisConnections(profiles);
+    },
+  });
+
+  esCtrl = initEsWorkspace({
+    initialTheme,
+    onOpenTerminalSsh: () => {
+      setWs("term");
+      termCtrl?.openHostModal();
+    },
+    onConnectionsChange: (connections, sshProfiles) => {
+      if (esBadgeEl) {
+        esBadgeEl.textContent = String(connections.length);
+      }
+      palCtrl.syncEsConnections(connections, sshProfiles);
+    },
+  });
+
   termCtrl = initTerminalWorkspace({
     initialTheme,
     onBadgeCountChange: (count) => {
       if (termBadgeEl) {
         termBadgeEl.textContent = String(count);
       }
+      // 终端主机增删变更后，刷新数据库、ES 与 Redis 的终端 SSH 主机列表
+      dbCtrl?.refreshTerminalSshHosts();
+      esCtrl?.refreshTerminalSshHosts();
+      redisCtrl?.refreshTerminalSshHosts();
     },
     onThemeChange: (nextTheme) => {
-      applyTheme(nextTheme, false);
+      applyTheme(nextTheme, false, true, true);
     },
   });
+
   const apiCtrl = initApiWorkspace({
     onEndpointCountChange: (count) => {
       if (apiBadgeEl) {
@@ -125,6 +258,9 @@ function bootstrap(): void {
       v.classList.toggle("is-on", v.dataset.ws === name),
     );
     termCtrl?.setActive(name === "term");
+    dbCtrl?.setActive(name === "db");
+    redisCtrl?.setActive(name === "redis");
+    esCtrl?.setActive(name === "es");
     apiCtrl.setActive(name === "api");
     syncSidebarEnvButton();
   };
@@ -144,31 +280,22 @@ function bootstrap(): void {
     }
   });
 
-  /* ---------- 数据工作台分屏比例可拖拽 ---------- */
-  const splitData = makeSplit(
-    document.getElementById("gutterData"),
-    "cs.split.data",
-    38,
-    16,
-    84,
-  );
-
   /* ---------- 全局键盘快捷键 ---------- */
   document.addEventListener("keydown", (e: KeyboardEvent) => {
     const key = e.key.toLowerCase();
     const inXterm = currentWs === "term" && isInsideXterm(e.target);
+    const dbActive = currentWs === "db";
+    const redisActive = currentWs === "redis";
+    const esActive = currentWs === "es";
+    const inMonaco = (esActive || dbActive) && isInsideMonaco(e.target);
 
     if (e.key === "Escape") {
-      // 终端工作台内放行 Escape（供 Vim / tmux / Radix Dialog 自行消费）
-      if (currentWs === "term") {
-        const hasHostOverlay = Boolean(
-          $(".mask.is-on, #insp.is-on"),
-        );
+      // 终端 / 数据库 / Redis / ES 工作台内放行 Escape（供内部弹窗、抽屉、搜索栏、Vim/tmux 自行消费）
+      if (currentWs === "term" || dbActive || redisActive || esActive) {
+        const hasHostOverlay = Boolean($(".mask.is-on"));
         if (!hasHostOverlay) return;
       }
-      dataCtrl.closeDlg();
-      dataCtrl.closeInspector();
-      dataCtrl.closePal();
+      palCtrl.close();
       termCtrl?.closeHostModal();
       apiCtrl.closeModals();
       return;
@@ -186,46 +313,41 @@ function bootstrap(): void {
         termCtrl?.toggleSidebar();
         return;
       }
-      e.preventDefault();
-      if (currentWs === "api") {
-        apiCtrl.toggleSidebar();
-      } else {
-        const side = $(".stage > .view.is-on .view.is-on .side, .stage > .view.is-on > .side");
-        side?.classList.toggle("is-off");
+      if (dbActive) {
+        e.preventDefault();
+        dbCtrl?.toggleSidebar();
+        return;
       }
-      return;
-    }
-
-    if ((e.metaKey || e.ctrlKey) && key === "i") {
-      if (inXterm) return;
-      e.preventDefault();
-      dataCtrl.toggleInspector();
+      if (redisActive) {
+        e.preventDefault();
+        redisCtrl?.toggleSidebar();
+        return;
+      }
+      if (esActive) {
+        // ES Console 自身也监听 Cmd/Ctrl+B；由 ES 内部统一处理避免双触发
+        return;
+      }
+      if (currentWs === "api") {
+        e.preventDefault();
+        apiCtrl.toggleSidebar();
+      }
       return;
     }
 
     if ((e.metaKey || e.ctrlKey) && key === "k") {
-      // 终端聚焦时放行 Ctrl+K（如 Shell 剪切到行尾）
+      // 终端聚焦时放行 Ctrl+K；Monaco 内放行复合快捷键；数据库与 Redis 激活时由内置命令面板消费
       if (inXterm && e.ctrlKey && !e.metaKey) return;
       if (inXterm && !isMacPlatform()) return;
+      if (inMonaco) return;
+      if (dbActive || redisActive) return;
       e.preventDefault();
-      setWs("data");
-      dataCtrl.openPal();
-      return;
-    }
-
-    if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
-      const focusActive =
-        currentWs === "data" && $('[data-dview="focus"]')?.classList.contains("is-on");
-      if (focusActive) {
-        e.preventDefault();
-        dataCtrl.runQuery(false);
-      }
+      palCtrl.open("all");
       return;
     }
 
     const hasModalOpen = Boolean(
       document.querySelector(
-        ".modal-overlay, .file-select-overlay, [role='dialog'], [data-radix-popper-content-wrapper]",
+        ".mask.is-on, .modal-overlay, .file-select-overlay, [role='dialog'], [role='alertdialog'], [data-radix-popper-content-wrapper], .ant-modal-wrap:not([style*='display: none']), .ant-drawer-open",
       ),
     );
 
@@ -235,48 +357,49 @@ function bootstrap(): void {
       !e.altKey &&
       !hasModalOpen &&
       !inXterm &&
+      !inMonaco &&
       !isEditableElement(e.target)
     ) {
       if (e.key === "1") setWs("term");
-      if (e.key === "2") setWs("data");
-      if (e.key === "3") setWs("api");
+      if (e.key === "2") setWs("db");
+      if (e.key === "3") setWs("redis");
+      if (e.key === "4") setWs("es");
+      if (e.key === "5") setWs("api");
     }
   });
 
-  /* ---------- URL 参数（兼容原型调试参数） ---------- */
+  /* ---------- URL 参数（兼容调试参数） ---------- */
   const q = new URLSearchParams(location.search);
-  const wsParam = q.get("ws") as WorkspaceId | null;
+  const wsParam = normalizeWorkspaceParam(q.get("ws"));
   if (wsParam) setWs(wsParam);
 
   const pParam = q.get("p") as ProtoId | null;
-  if (pParam) {
-    const defaultName =
-      pParam === "db" ? "orders-db" : pParam === "redis" ? "cache" : "logs";
-    dataCtrl.openProto(pParam, q.get("name") || defaultName, q.get("tunnel") !== "0");
+  if (pParam === "db") {
+    setWs("db");
+    dbCtrl.openConnections();
+  } else if (pParam === "redis") {
+    setWs("redis");
+    redisCtrl.openConnections();
+  } else if (pParam === "es") {
+    setWs("es");
+    esCtrl.openConnections();
   }
-  const newParam = q.get("new") as ConnSourceMode | null;
-  if (newParam) dataCtrl.openDlg(newParam);
-  if (q.get("adv")) dataCtrl.openAdvanced();
-  if (q.get("insp")) dataCtrl.openInspectorFirstRow();
-  if (q.get("run") === "fail") {
-    dataCtrl.setRun("fail", { rows: 0, ms: 3, clock: clockNow() });
+
+  if (q.get("new")) {
+    if ((currentWs as WorkspaceId) === "redis") {
+      redisCtrl.openNewConnection();
+    } else if ((currentWs as WorkspaceId) === "es") {
+      esCtrl.openNewConnection();
+    } else {
+      setWs("db");
+      dbCtrl.openNewConnection();
+    }
   }
-  if (q.get("run") === "run") {
-    dataCtrl.setRun("run", { clock: clockNow() });
-  }
-  if (q.get("pal")) dataCtrl.openPal();
+  if (q.get("pal")) palCtrl.open("all");
   if (q.get("host")) {
     setWs("term");
     termCtrl.openHostModal();
   }
-  if (q.get("view") === "card") dataCtrl.setViewMode("card");
-  if (q.get("open")) dataCtrl.setOpenGroups(q.get("open")!.split(","));
-  if (q.get("sel")) dataCtrl.setSelected(q.get("sel")!.split(","));
-  if (q.get("f")) dataCtrl.setFilter(q.get("f") as ConnFilterId);
-  if (q.get("q")) dataCtrl.setSearch(q.get("q")!);
-  if (q.get("pin") === "0") dataCtrl.setPinManual(true);
-  if (q.get("pin") === "1") dataCtrl.setPinManual(false);
-  if (q.get("split") && splitData) splitData.set(parseFloat(q.get("split")!));
   if (q.get("theme") === "dark" || q.get("theme") === "light") {
     applyTheme(q.get("theme") as "light" | "dark");
   }

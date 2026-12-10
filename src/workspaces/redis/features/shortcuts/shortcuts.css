@@ -1,0 +1,28 @@
+:where(.redis-workspace-root, .redis-portal) .shortcuts-trigger { white-space: nowrap; }
+:where(.redis-workspace-root, .redis-portal) .shortcuts-trigger kbd { margin-left: 7px; }
+:where(.redis-workspace-root, .redis-portal) .shortcuts-backdrop {
+  position: fixed; inset: 0; z-index: 1000; display: grid; align-items: center;
+  justify-items: center; padding: 24px 18px; background: #0009;
+}
+:where(.redis-workspace-root, .redis-portal) .shortcuts-dialog {
+  width: min(640px, 100%); max-height: calc(100dvh - 48px); overflow-y: auto;
+  padding: 20px; border: 1px solid var(--color-border-strong); border-radius: var(--radius-lg);
+  background: var(--color-surface); box-shadow: var(--shadow-panel); color: var(--color-text);
+}
+:where(.redis-workspace-root, .redis-portal) .shortcuts-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 16px; }
+:where(.redis-workspace-root, .redis-portal) .shortcuts-heading h2 { margin: 0; font-size: 18px; }
+:where(.redis-workspace-root, .redis-portal) .shortcuts-search { width: 100%; margin-bottom: 12px; }
+:where(.redis-workspace-root, .redis-portal) .shortcuts-list { max-height: 42dvh; overflow-y: auto; list-style: none; margin: 0; padding: 0; }
+:where(.redis-workspace-root, .redis-portal) .shortcuts-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 12px; border: 1px solid transparent; border-radius: var(--radius-md); cursor: pointer; }
+:where(.redis-workspace-root, .redis-portal) .shortcuts-list li[aria-selected="true"] { background: var(--color-surface-selected); border-color: var(--color-focus); }
+:where(.redis-workspace-root, .redis-portal) .shortcuts-list li[aria-disabled="true"] { color: var(--color-muted); cursor: default; opacity: 0.7; }
+:where(.redis-workspace-root, .redis-portal) .shortcuts-list li span { display: grid; gap: 4px; }
+:where(.redis-workspace-root, .redis-portal) .shortcuts-list small,
+:where(.redis-workspace-root, .redis-portal) .shortcuts-help,
+:where(.redis-workspace-root, .redis-portal) .shortcuts-existing { color: var(--color-muted); font-size: 12px; line-height: 1.6; }
+:where(.redis-workspace-root, .redis-portal) .shortcuts-help { margin: 16px 0 10px; }
+:where(.redis-workspace-root, .redis-portal) .shortcuts-existing { display: grid; gap: 5px; padding-top: 12px; border-top: 1px solid var(--color-border); }
+:where(.redis-workspace-root, .redis-portal) .shortcuts-dialog kbd,
+:where(.redis-workspace-root, .redis-portal) .shortcuts-trigger kbd { white-space: nowrap; font-size: 11px; font-family: inherit; padding: 2px 5px; border: 1px solid var(--color-border); border-radius: 4px; color: var(--color-muted); }
+:where(.redis-workspace-root, .redis-portal) .shortcuts-empty { padding: 12px; color: var(--color-muted); }
+@media (max-width: 760px) { :where(.redis-workspace-root, .redis-portal) .shortcuts-trigger kbd { display: none; } :where(.redis-workspace-root, .redis-portal) .shortcuts-backdrop { padding-top: 24px; } }

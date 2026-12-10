@@ -1,0 +1,74 @@
+:where(.redis-workspace-root, .redis-portal) .workbench-page .command-parameter-help {
+  max-height: 230px;
+  overflow: auto;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-page .command-parameter-help dl {
+  margin: 8px 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-page .command-parameter-help dd {
+  margin-left: 12px;
+  color: var(--color-muted);
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-page .resp-tree,
+:where(.redis-workspace-root, .redis-portal) .workbench-page .resp-tree ul {
+  list-style: none;
+  padding-left: 16px;
+  overflow-wrap: anywhere;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-page .resp-tree {
+  padding: 10px 0;
+  font-size: 12px;
+  line-height: 1.8;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-page .resp-tree .button {
+  padding: 4px 8px;
+  text-align: left;
+  white-space: normal;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-page .workbench-history-list > li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-page .workbench-panel-heading {
+  flex-wrap: wrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-page .workbench-result-panel table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-page .workbench-result-panel th,
+:where(.redis-workspace-root, .redis-portal) .workbench-page .workbench-result-panel td {
+  padding: 8px;
+  text-align: left;
+  vertical-align: top;
+  border-bottom: 1px solid var(--color-border);
+  overflow-wrap: anywhere;
+}
+
+:where(.redis-workspace-root, .redis-portal) .builtin-visualization { margin: 12px 0; padding: 12px; border: 1px solid var(--color-border); border-radius: var(--radius-sm); }
+:where(.redis-workspace-root, .redis-portal) .builtin-visualization summary { cursor: pointer; font-weight: 600; }
+:where(.redis-workspace-root, .redis-portal) .builtin-visualization p { font-size: 12px; overflow-wrap: anywhere; }
+:where(.redis-workspace-root, .redis-portal) .builtin-plot { display: block; width: 100%; max-width: 900px; }
+:where(.redis-workspace-root, .redis-portal) .builtin-plot text { fill: currentColor; font-size: 10px; }
+:where(.redis-workspace-root, .redis-portal) .builtin-legend { display: flex; flex-wrap: wrap; list-style: none; padding: 0; gap: 12px; font-size: 12px; }
+:where(.redis-workspace-root, .redis-portal) .builtin-legend li { overflow-wrap: anywhere; }
+:where(.redis-workspace-root, .redis-portal) .builtin-legend span { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; }
+:where(.redis-workspace-root, .redis-portal) .builtin-data { max-height: 300px; overflow: auto; }

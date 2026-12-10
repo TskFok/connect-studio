@@ -1,0 +1,251 @@
+/*
+ * Connect Studio · Elasticsearch 工作台作用域隔离样式（源自 ESX）
+ * - 复用宿主 Tailwind（preflight: false）与 --term-* 浅/深色板变量
+ * - 所有基础边框/排版/组件类与深色模式适配严格限定在 .es-workspace-root 下，零样式外泄
+ */
+
+.es-workspace-mount {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+.es-workspace-root,
+.es-workspace-root *,
+.es-workspace-root ::before,
+.es-workspace-root ::after {
+  border-width: 0;
+  border-style: solid;
+  border-color: hsl(var(--term-border));
+  box-sizing: border-box;
+}
+
+.es-workspace-root {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  font-family: var(--sans, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif);
+  font-size: 13px;
+  color: hsl(var(--term-foreground));
+  background-color: hsl(var(--term-background));
+  text-rendering: optimizeLegibility;
+}
+
+.es-workspace-root a {
+  color: inherit;
+  text-decoration: none;
+}
+
+.es-workspace-root button,
+.es-workspace-root input,
+.es-workspace-root textarea,
+.es-workspace-root select {
+  font: inherit;
+}
+
+.es-workspace-root select {
+  border-radius: 0.375rem;
+  border-width: 1px;
+  border-color: hsl(var(--term-input));
+  background-color: hsl(var(--term-card));
+  color: hsl(var(--term-foreground));
+  padding-left: 0.75rem;
+  padding-right: 0.75rem;
+  font-size: 0.75rem;
+  min-height: 2.25rem;
+}
+
+.es-workspace-root .glass-panel {
+  border-radius: 0.5rem;
+  border-width: 1px;
+  border-color: hsl(var(--term-border));
+  background-color: hsl(var(--term-card));
+}
+
+.es-workspace-root .app-shell {
+  height: 100%;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+  background-color: hsl(var(--term-background));
+}
+
+.es-workspace-root .app-sidebar {
+  min-height: 0;
+  flex-shrink: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border-right-width: 1px;
+  border-right-color: rgba(255, 255, 255, 0.1);
+  background-color: #0f1633;
+  padding: 1.25rem 0.75rem;
+  color: #f8faff;
+}
+
+.es-workspace-root .workspace-main {
+  min-height: 0;
+  min-width: 0;
+  flex: 1 1 0%;
+  padding: 0.75rem;
+}
+
+@media (min-width: 640px) {
+  .es-workspace-root .workspace-main {
+    padding: 1.25rem;
+  }
+}
+
+.es-workspace-root .panel-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.es-workspace-root .section-title {
+  font-size: 1.25rem;
+  line-height: 1.75rem;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  color: hsl(var(--term-foreground));
+}
+
+.es-workspace-root .section-subtitle {
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+  color: hsl(var(--term-muted-foreground));
+}
+
+.es-workspace-root .workspace-resizer {
+  display: none;
+  width: 0.375rem;
+  flex-shrink: 0;
+  cursor: col-resize;
+  user-select: none;
+  align-items: stretch;
+  justify-content: center;
+  transition: background-color 150ms ease;
+}
+
+.es-workspace-root .workspace-resizer:hover,
+.es-workspace-root .workspace-resizer:active {
+  background-color: hsl(var(--term-secondary));
+}
+
+@media (min-width: 1024px) {
+  .es-workspace-root .workspace-resizer {
+    display: flex;
+  }
+}
+
+.es-workspace-root .editor-panel-heading {
+  display: flex;
+  min-height: 6.5rem;
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-bottom-width: 1px;
+  border-bottom-color: hsl(var(--term-border));
+  background-color: hsl(var(--term-muted) / 0.55);
+  padding: 0.75rem 1rem;
+}
+
+.es-workspace-root .console-workspace-split {
+  margin-top: 0.75rem;
+  display: flex;
+  min-height: 0;
+  flex: 1 1 0%;
+  flex-direction: column;
+  gap: 0.75rem;
+  overflow-y: auto;
+}
+
+@media (min-width: 1024px) {
+  .es-workspace-root .console-workspace-split {
+    flex-direction: row;
+    gap: 0;
+    overflow: hidden;
+  }
+}
+
+.es-workspace-root .monaco-editor,
+.es-workspace-root .monaco-editor .overflow-guard {
+  border-radius: 0;
+}
+
+.es-workspace-root .monaco-editor .margin,
+.es-workspace-root .monaco-editor-background {
+  background: #ffffff;
+}
+
+/* ---------- 深色主题深度适配（ESX 原版仅浅色，统一映射 Connect Studio 深色板） ---------- */
+[data-theme="dark"] .es-workspace-root .app-sidebar {
+  background-color: #11151f;
+  border-right-color: #252b3b;
+}
+
+[data-theme="dark"] .es-workspace-root .bg-white,
+[data-theme="dark"] .es-workspace-root .bg-white\/90,
+[data-theme="dark"] .es-workspace-root .bg-white\/95 {
+  background-color: #161a23;
+}
+
+[data-theme="dark"] .es-workspace-root .bg-slate-50,
+[data-theme="dark"] .es-workspace-root .bg-slate-50\/70,
+[data-theme="dark"] .es-workspace-root .bg-slate-50\/80,
+[data-theme="dark"] .es-workspace-root .bg-slate-100 {
+  background-color: #1b202c;
+}
+
+[data-theme="dark"] .es-workspace-root .hover\:bg-slate-50:hover,
+[data-theme="dark"] .es-workspace-root .hover\:bg-slate-100:hover {
+  background-color: #232939;
+}
+
+[data-theme="dark"] .es-workspace-root .text-slate-900,
+[data-theme="dark"] .es-workspace-root .text-slate-800 {
+  color: #edf0f7;
+}
+
+[data-theme="dark"] .es-workspace-root .text-slate-700 {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .es-workspace-root .text-slate-600,
+[data-theme="dark"] .es-workspace-root .text-slate-500 {
+  color: #94a3b8;
+}
+
+[data-theme="dark"] .es-workspace-root .border-slate-200,
+[data-theme="dark"] .es-workspace-root .border-slate-300 {
+  border-color: #272d3d;
+}
+
+[data-theme="dark"] .es-workspace-root input,
+[data-theme="dark"] .es-workspace-root textarea,
+[data-theme="dark"] .es-workspace-root select {
+  background-color: #12161f;
+  color: #edf0f7;
+  border-color: #2c3345;
+}
+
+[data-theme="dark"] .es-workspace-root .monaco-editor .margin,
+[data-theme="dark"] .es-workspace-root .monaco-editor-background {
+  background: #161a23;
+}
+
+[data-theme="dark"] .es-console-overflow-widgets {
+  color-scheme: dark;
+}

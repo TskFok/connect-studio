@@ -1,7 +1,7 @@
 [package]
 name = "connect-studio"
 version = "0.1.0"
-description = "Connect Studio — 终端 / 数据 / 接口 三工作台桌面客户端"
+description = "Connect Studio — 终端 / 数据库 / Redis / Elasticsearch / 接口 五工作台桌面客户端"
 authors = ["Connect Studio"]
 edition = "2021"
 
@@ -16,17 +16,42 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["protocol-asset"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-reqwest = { version = "0.12", features = ["rustls-tls", "gzip", "brotli", "deflate"] }
+bytes = "1"
+reqwest = { version = "0.12", features = ["blocking", "json", "rustls-tls", "rustls-tls-manual-roots", "gzip", "brotli", "deflate"] }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring", "tls12"] }
+rustls-native-certs = "0.8.3"
+ring = "0.17.14"
 base64 = "0.22"
+flate2 = "1.1.9"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+redis = { version = "1.5", features = ["tokio-comp", "tokio-rustls-comp", "tls-rustls-insecure", "cluster-async"] }
+mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust", "native-tls-tls"] }
+deadpool-postgres = "0.14.1"
+tokio-postgres = "0.7.18"
+postgres-native-tls = "0.5.3"
+deadpool-sqlite = { version = "0.13", features = ["rt_tokio_1"] }
+bb8 = "0.9"
+bb8-tiberius = { version = "0.16.0", default-features = false, features = ["with-tokio", "tds73"] }
+clickhouse_rs = { package = "clickhouse", version = "0.15", default-features = false, features = ["rustls-tls", "lz4"] }
+native-tls = "0.2"
+libc = "0.2"
+time = { version = "0.3", features = ["formatting"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+pbkdf2 = "0.12"
+same-file = "1.0.6"
+tempfile = "3"
 tauri-plugin-opener = "2.7.3"
 tauri-plugin-http = "2.10.0"
 tauri-plugin-upload = "2.5.0"
 tauri-plugin-websocket = "2.5.1"
 tauri-plugin-sql = { version = "2.7.0", features = ["sqlite"] }
+tauri-plugin-store = "2"
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-fs = "2.8.0"
+tauri-plugin-clipboard-manager = "2"
 tokio = { version = "1.53.3", features = ["full"] }
-rusqlite = { version = "0.43", features = ["bundled", "functions"] }
+rusqlite = { version = "0.43", features = ["bundled", "functions", "hooks"] }
 keyring = { version = "4.1.2", default-features = false, features = ["v1"] }
 aes-gcm = "0.10"
 argon2 = "0.5"
@@ -36,10 +61,19 @@ thiserror = "2"
 encoding_rs = "0.8"
 hmac = "0.12"
 sha1 = "0.10"
+sha2 = "0.10"
+ssh2 = { version = "0.9.5", features = ["vendored-openssl"] }
+
+[target.'cfg(target_vendor = "apple")'.dependencies]
+tiberius = { version = "0.12.3", default-features = false, features = ["tds73", "rustls"] }
+
+[target.'cfg(not(target_vendor = "apple"))'.dependencies]
+tiberius = { version = "0.12.3", default-features = false, features = ["tds73", "native-tls"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 portable-pty = "0.8"
 nix = { version = "0.25", default-features = false, features = ["fs", "poll"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSUserDefaults"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 russh = "0.65"
@@ -48,8 +82,21 @@ russh-sftp = "2"
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-window-state = "2.5.1"
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", default-features = false, features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
+
 [dev-dependencies]
 rusqlite = { version = "0.43", features = ["trace"] }
+tauri = { version = "2", features = ["protocol-asset", "test"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { version = "0.61", default-features = false, features = ["Win32_System_SystemServices"] }
+
+[patch.crates-io]
+mysql_async = { path = "vendor/mysql_async" }
+glib = { path = "vendor/glib" }
+tiberius = { path = "vendor/tiberius" }
+deadpool-sqlite = { path = "vendor/deadpool-sqlite" }
 
 # 避免 Rust 剥离过程宏的调试信息后生成 macOS 27 无法加载的 LINKEDIT 布局。
 # https://github.com/rust-lang/rust/issues/157750

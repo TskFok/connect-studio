@@ -71,7 +71,7 @@ pub(crate) fn ensure_known_hosts_file(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-fn matches_target(pattern: &str, target: &str) -> bool {
+pub(crate) fn matches_target(pattern: &str, target: &str) -> bool {
     if !pattern.starts_with('|') {
         return pattern.eq_ignore_ascii_case(target);
     }

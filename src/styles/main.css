@@ -50,9 +50,9 @@ input, select { font: inherit; color: inherit; }
 
 /* ===== 主侧边栏：工作台切换是唯一主导航 ===== */
 .app-rail {
-  width: 76px; flex: none;
+  width: 88px; flex: none;
   display: flex; flex-direction: column; align-items: center;
-  padding: 12px 8px; gap: 12px;
+  padding: 12px 6px; gap: 12px;
   background: var(--bg-app);
   border-right: 1px solid var(--border);
   user-select: none;
@@ -72,7 +72,7 @@ input, select { font: inherit; color: inherit; }
 }
 .app-rail .ws button {
   position: relative;
-  width: 100%; min-height: 56px; padding: 10px 4px 7px;
+  width: 100%; min-height: 54px; padding: 10px 3px 7px;
   border-radius: 10px;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
   font-size: 11.5px; line-height: 1.2; color: var(--text-2);
@@ -87,11 +87,20 @@ input, select { font: inherit; color: inherit; }
 }
 .app-rail .ws button.is-on::before {
   content: "";
-  position: absolute; left: -8px; top: 12px; bottom: 12px; width: 3px;
+  position: absolute; left: -6px; top: 12px; bottom: 12px; width: 3px;
   border-radius: 0 3px 3px 0;
   background: var(--accent);
 }
-.app-rail .ws button .ws-lbl { white-space: nowrap; }
+.app-rail .ws button .ws-lbl {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.app-rail .ws button .ws-lbl.is-compact {
+  font-size: 10px;
+  letter-spacing: -0.02em;
+}
 .app-rail .ws button .n {
   position: absolute; top: 3px; right: 3px;
   min-width: 16px; max-width: 34px; height: 16px; padding: 0 4px;
@@ -137,6 +146,9 @@ input, select { font: inherit; color: inherit; }
 .view.is-on { display: flex; }
 .api-workspace-mount { flex: 1; min-width: 0; min-height: 0; display: flex; }
 .terminal-workspace-mount { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.db-workspace-mount { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.redis-workspace-mount { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.es-workspace-mount { flex: 1; min-width: 0; min-height: 0; display: flex; }
 
 .btn { height: 34px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface); color: var(--text-2); font-size: 13.5px; display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .btn:hover { border-color: var(--border-strong); color: var(--text-1); }
@@ -339,8 +351,8 @@ body.is-resizing, body.is-resizing * { cursor: row-resize !important; user-selec
 .pal-empty { padding: 22px 18px; font-size: 13px; color: var(--text-3); }
 .pal-foot { padding: 12px 18px; border-top: 1px solid var(--border); font-size: 12.5px; color: var(--text-3); display: flex; gap: 18px; align-items: center; }
 
-.toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 12px); height: 38px; padding: 0 16px; border-radius: 10px; background: var(--text-1); color: var(--surface); font-size: 13.5px; display: flex; align-items: center; gap: 8px; opacity: 0; pointer-events: none; transition: opacity .16s, transform .16s; z-index: 60; }
-.toast.is-on { opacity: 1; transform: translate(-50%, 0); }
+#toast.toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 12px); height: 38px; padding: 0 16px; border-radius: 10px; background: var(--text-1); color: var(--surface); font-size: 13.5px; display: flex; align-items: center; gap: 8px; opacity: 0; pointer-events: none; transition: opacity .16s, transform .16s; z-index: 60; }
+#toast.toast.is-on { opacity: 1; transform: translate(-50%, 0); }
 
 /* ===== 异常连接提级 ===== */
 .alertbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--danger-border); background: var(--danger-soft); font-size: 13.5px; color: var(--text-2); }
@@ -472,6 +484,7 @@ body.is-resizing, body.is-resizing * { cursor: row-resize !important; user-selec
 .host.is-on .tag { display: inline-flex; }
 .tunnel-note { display: flex; align-items: center; gap: 10px; padding: 11px 14px; border-radius: 11px; background: var(--ok-soft); color: var(--ok); font-size: 13px; }
 .types { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+.types.cols-2 { grid-template-columns: repeat(2, 1fr); }
 .ty { border: 1px solid var(--border); border-radius: 11px; padding: 12px; display: flex; flex-direction: column; align-items: center; gap: 8px; font-size: 13px; color: var(--text-2); background: var(--surface); }
 .ty:hover { border-color: var(--border-strong); }
 .ty.is-on { border-color: var(--accent); background: var(--accent-soft); color: var(--text-1); font-weight: 500; }

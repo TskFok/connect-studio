@@ -1,0 +1,83 @@
+import { createElement, createRef } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { $req } from "../utils/dom";
+import {
+  RedisWorkspace,
+  type RedisWorkspaceHandle,
+} from "../workspaces/redis/RedisWorkspace";
+import type { ConnectionProfile } from "../workspaces/redis/lib/types";
+
+export interface RedisController {
+  setActive: (active: boolean) => void;
+  setTheme: (theme: "light" | "dark") => void;
+  openConnections: () => void;
+  openNewConnection: () => void;
+  openConnection: (connectionId: string) => void;
+  toggleSidebar: () => void;
+  refreshTerminalSshHosts: () => void;
+  destroy: () => void;
+}
+
+export interface RedisWorkspaceCallbacks {
+  initialTheme: "light" | "dark";
+  onThemeChange?: (theme: "light" | "dark") => void;
+  onOpenTerminalSsh?: () => void;
+  onConnectionsChange?: (profiles: ConnectionProfile[]) => void;
+}
+
+export function initRedisWorkspace(
+  callbacks: RedisWorkspaceCallbacks,
+): RedisController {
+  const container = $req("#redisWorkspaceRoot");
+  const root: Root = createRoot(container);
+  const workspaceRef = createRef<RedisWorkspaceHandle>();
+
+  let isActive = false;
+  let currentTheme: "light" | "dark" = callbacks.initialTheme;
+
+  const render = () => {
+    root.render(
+      createElement(RedisWorkspace, {
+        ref: workspaceRef,
+        active: isActive,
+        theme: currentTheme,
+        onThemeChange: callbacks.onThemeChange,
+        onOpenTerminalSsh: callbacks.onOpenTerminalSsh,
+        onConnectionsChange: callbacks.onConnectionsChange,
+      }),
+    );
+  };
+
+  render();
+
+  return {
+    setActive(active: boolean) {
+      if (isActive === active) return;
+      isActive = active;
+      render();
+    },
+    setTheme(theme: "light" | "dark") {
+      if (currentTheme === theme) return;
+      currentTheme = theme;
+      render();
+    },
+    openConnections() {
+      workspaceRef.current?.openConnections();
+    },
+    openNewConnection() {
+      workspaceRef.current?.openNewConnection();
+    },
+    openConnection(connectionId: string) {
+      workspaceRef.current?.openConnection(connectionId);
+    },
+    toggleSidebar() {
+      workspaceRef.current?.toggleSidebar();
+    },
+    refreshTerminalSshHosts() {
+      workspaceRef.current?.refreshTerminalSshHosts();
+    },
+    destroy() {
+      root.unmount();
+    },
+  };
+}

@@ -1,8 +1,8 @@
 # Connect Studio
 
-**Connect Studio** 是一款基于 **Tauri 2 + Vite + TypeScript** 构建的跨平台桌面客户端，将开发者日常高频使用的 **终端（SSH）**、**数据（DB / Redis / ES）** 与 **接口（API）** 三大工作台整合在同一套轻量界面中。
+**Connect Studio** 是一款基于 **Tauri 2 + React 19 + Vite + TypeScript** 构建的跨平台桌面客户端，将开发者日常高频使用的 **终端（SSH）**、**数据库（MySQL / PostgreSQL / SQLite / SQL Server / ClickHouse）**、**Redis**、**Elasticsearch** 与 **接口（API）** 五大工作台整合在同一套轻量界面中，并通过统一系统钥匙串主密钥（HKDF-SHA256 域隔离派生）保护各工作台敏感凭据。
 
-> 当前版本（`v0.1.0`）已完成三大工作台的交互界面与 Tauri Rust ↔ TypeScript IPC 基础桥接，后续将逐步接入真实的 SSH、数据库连接及 HTTP 请求执行能力。
+> 当前版本（`v0.1.0`）五大工作台已全部完成生产级原生 Rust 后端与 React 工作区落地。
 
 ## 功能特性
 
@@ -11,11 +11,27 @@
   - **多标签 xterm.js 终端**：支持多标签会话（`Shift+单击` 关闭）、Rust 后端输出流控与有序输入队列、`keyboard-interactive` 动态交互认证弹窗（2FA / 堡垒机）、断线回车快速重连、字体缩放（`Cmd/Ctrl + +/-/0`）与终端内快速 SFTP 上传/下载
   - **双栏文件传输工作区**：多连接标签常驻保活、本地/远程双栏虚拟列表浏览、搜索、多选队列并发上传下载、实时进度与取消、覆盖策略弹窗、断线快速重连与传输历史持久化
   - **终端设置与诊断日志**：字体/光标/历史行数（1,000～500,000 行）/多字符集（UTF-8/GBK/GB2312/GB18030/Big5）、全套 Symphony 配色与动态壁纸 Matugen 自动取色预览，以及实时诊断日志采集与导出
-  - **安全存储与信任**：独立 `terminal.db` + 系统钥匙串（`com.connectstudio.desktop`）AES-256-GCM 凭据加密 + 独立应用级 `known_hosts` 主机指纹核验与单主机缓存清除
+  - **安全存储与信任**：独立 `terminal.db` + 统一系统钥匙串主密钥 AES-256-GCM 凭据加密 + 独立应用级 `known_hosts` 主机指纹核验与单主机缓存清除
+- **数据库工作台（Database）**
+  - **五大引擎与连接管理**：原生支持 **MySQL / MariaDB**、**PostgreSQL**、**SQLite**、**SQL Server**、**ClickHouse**；支持连接分组与拖拽排序、TLS/SSL（CA PEM / PKCS#12 / 主机名覆盖）、PBKDF2 + AES-256-GCM 密码加密导入/导出、空闲超时断开与休眠/断网恢复探测、只读连接与服务端只读感知；**SSH 隧道支持直接复用「终端」工作台已维护的 SSH 主机**（并保留手动 SSH 配置兼容）
+  - **对象浏览、表数据与结构管理**：虚拟滚动对象树与表收藏、数据库/Schema 概览（搜索、新建表、修改/重命名库、例程/事件、带进度的 `.sql` 导入与导出）；多标签表内容页（数据/结构/索引/触发器/外键/创建表/SQL），支持虚拟滚动分页/排序/多条件 Where 筛选、列宽/隐藏偏好持久化、大字段按需加载、单元格行内编辑批量提交与删除、复制 INSERT/JSON、独立 Web Worker 原始二进制流式导出 Excel、Mermaid 外键关系图与结构变更 SQL 预览
+  - **Monaco SQL 编辑器**：多 SQL 标签独立状态、18 模块上下文感知 SQL 自动补全引擎、SQL 格式化、多语句执行与取消查询、EXPLAIN / EXPLAIN ANALYZE、高危语句二次确认与常用 SQL 片段收藏
+  - **数据库对比、结构同步与数据任务**：跨连接数据库表/字段结构对比（支持导出 3 表 Excel）与带 SHA-256 计划指纹漂移校验的结构同步；跨连接/跨类型事务安全数据同步（合并/镜像）与数据传输（追加/替换），支持预览冻结加密快照、后台执行进度推送、安全取消与退出拦截保护
+- **Redis 工作台（Redis）**
+  - **连接与安全传输**：支持 Standalone / Sentinel / Cluster 三种拓扑、TLS / 自定义 CA PEM / 双向 mTLS，SSH 隧道直接复用「终端」工作台已维护的 SSH 主机并共享主机密钥信任库；支持连接标签、无敏感信息 JSON 导入导出与独立 `app_data_dir/redis/` AES-256-GCM 凭据金库
+  - **全二进制安全 Key Browser 与多格式解码**：支持任意字节键名与集合元素、可配置分隔符键树与虚拟滚动、定时自动刷新、DB 0–15 切换、String 多格式编解码（UTF-8/ASCII/Hex/Binary/Base64/JSON + Gzip/Zlib/Deflate + 隔离 Worker 只读解码 MessagePack/PHP Serialized/无 Schema Protobuf）、Hash/List/Set/ZSet/Stream（含 Consumer Groups & Pending/XCLAIM）/RedisJSON 树/Array/VectorSet 深度读写及后台并发批量删除
+  - **RediSearch / Workbench / CLI / 拓扑与运维观测**：RediSearch 索引管理、可视化查询构建、向量 KNN 与 FT.AGGREGATE 聚合查询；Workbench 批处理/命令补全/TimeSeries & Geo 可视化图表与命令历史；独立持久 CLI 会话；Cluster 槽位拓扑；实例概览趋势与可取消后台键空间分析；Slow Log / PubSub / Profiler 实时观测、Query Library 查询包导入导出与 `Ctrl/Cmd+K` 快捷操作面板
 - **数据工作台（Data）**
-  - 统一管理 MySQL、PostgreSQL、Redis、Elasticsearch 数据源
-  - 支持列表 / 卡片双视图切换，按环境、协议、状态（在线 / 隧道 / 本地 / 异常）筛选及排序
-  - 支持直连与 SSH 隧道连接配置、SQL / 命令聚焦编辑、结果集详情检查器（Inspector）以及快捷命令面板
+  - 统一管理 MySQL、PostgreSQL、Elasticsearch 数据源，支持列表 / 卡片双视图切换与按环境、协议、状态筛选排序
+  - **Elasticsearch 完整工作台**：
+    - 多连接管理（Basic / API Key / Bearer Token 认证、4 种 TLS 校验策略、环境与只读保护、系统钥匙串统一凭据金库、AES-GCM 加密导入导出）
+    - **SSH 通道直接复用「终端」工作台 SSH 主机**：凭证由 Rust 后端直接从 `terminal.db` 解密并共享 `known_hosts` 主机密钥信任库，支持首次指纹核验与一键信任
+    - 基于 **Monaco Editor** 的 Kibana Dev Tools 风格 Console：自定义 `es-console` 语法高亮、浅/深双主题、12 模块智能补全与实时诊断、常用模板、危险写删确认与 `_search` 大 `size` 预警、超大响应预览/全量双读
+    - 按连接隔离的请求管理（虚拟滚动、拖拽排序、标签筛选与多选批量编辑标签、明文/AES-GCM 加密导入导出、600ms 防抖草稿与冷热双分区持久化）
+    - **集群运维治理（Admin）**：索引生命周期、Settings/Mapping 管理与 Mapping Diff、Alias 切换、Rollover/Reindex/Shrink/Split/Force Merge、模板与 Ingest Pipeline 管理及 Simulate、Analyzer 与 Runtime Fields 工具
+    - **服务器状态（Status）**：概览、运维指标与索引列表三标签按需懒加载与 30 秒缓存
+    - **AI 辅助与错误诊断**：可选 OpenAI/DeepSeek/Kimi/Ollama 兼容配置、Rust 原生流式背压 AI 分析（失败自动回退本地规则分析）与自然语言生成、开关式脱敏错误日志诊断
+  - MySQL / PostgreSQL：支持直连与 SSH 隧道原型配置、SQL 聚焦编辑、结果集详情检查器（Inspector）以及快捷命令面板
 - **接口工作台（API）**
   - 支持 **HTTP**（GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS）、**WebSocket**、**SSE** 三协议真实请求与流式调试
   - 支持 URL ↔ Query Params 双向同步、Headers / Params / Body（`form-data` 多文件、`x-www-form-urlencoded`、`raw` JSON/Text/XML、`binary`）编辑与启停
@@ -115,5 +131,7 @@ npm run tauri build
 ## 后续规划
 
 - [x] 接入真实 SSH 终端会话、SFTP 文件传输、主机密钥信任与终端加密持久化（Rust 后端）
-- [ ] 接入 MySQL / PostgreSQL / Redis / Elasticsearch 真实连接与查询执行（含基于 SSH 主机的隧道派生）
+- [x] 接入 Redis 真实连接（Standalone/Sentinel/Cluster/TLS/复用终端 SSH 主机）、全二进制 Key Browser 与解码 Worker、RediSearch/Workbench/CLI/Cluster 拓扑、数据库分析与 SlowLog/PubSub/Profiler 运维观测
+- [x] 接入 Elasticsearch 真实连接、终端 SSH 主机复用隧道、Monaco Console、Admin 运维治理、Status 状态监控、AI 流式辅助与错误诊断
+- [x] 接入 MySQL / MariaDB / PostgreSQL / SQLite / SQL Server / ClickHouse 真实连接（含复用终端 SSH 主机隧道）、对象浏览、数据与结构编辑、Monaco SQL 补全、跨连接结构对比同步与数据同步/传输任务
 - [x] 接入 HTTP / WebSocket / SSE 接口请求发送、项目管理、多环境变量、导入导出与 SQLite 持久化

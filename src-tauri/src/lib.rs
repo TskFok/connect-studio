@@ -1,7 +1,12 @@
+pub mod db_ws;
+mod es;
 mod http_client;
+pub(crate) mod master_key;
+pub mod redis_ws;
 mod terminal;
 
 use serde::Serialize;
+use std::sync::Arc;
 use tauri::Manager;
 use terminal::commands::{
     connection, diagnostic as diagnostic_commands, file_transfer as file_transfer_commands,
@@ -30,6 +35,15 @@ fn get_app_info() -> AppInfo {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    {
+        // WebKit 的单词复制会携带 smart-paste 标记，使粘贴自动补空格。
+        // SQL / 数据库输入需要保留原文；此偏好会被 WebKit 缓存，必须在创建 WebView 前关闭。
+        use objc2_foundation::{NSString, NSUserDefaults};
+        NSUserDefaults::standardUserDefaults()
+            .setBool_forKey(false, &NSString::from_str("WebSmartInsertDeleteEnabled"));
+    }
+
     let builder = tauri::Builder::default();
 
     #[cfg(desktop)]
@@ -45,7 +59,9 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_sql::Builder::default().build())
+        .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_websocket::init())
         .plugin(tauri_plugin_upload::init())
         .plugin(tauri_plugin_http::init())
@@ -54,6 +70,12 @@ pub fn run() {
         .manage(AuthPromptManager::new())
         .manage(HostKeyPromptManager::new())
         .manage(file_transfer_commands::TransferCancellationManager::new())
+        .manage(db_ws::DbAppState::new())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                db_ws::confirm_data_task_exit(window.app_handle(), || api.prevent_close());
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
             http_client::http_request,
@@ -97,10 +119,267 @@ pub fn run() {
             transfer_targets::file_transfer_resolve_local_targets,
             settings::get_settings,
             settings::update_settings,
+            es::load_secrets_vault,
+            es::save_connection_password,
+            es::get_connection_password,
+            es::delete_connection_password,
+            es::save_connection_secret,
+            es::get_connection_secret,
+            es::delete_connection_secret,
+            es::save_ai_api_key,
+            es::get_ai_api_key,
+            es::delete_ai_api_key,
+            es::execute_es_http_request,
+            es::validate_es_connection,
+            es::execute_ai_http_request,
+            es::execute_ai_http_request_stream,
+            es::cancel_ai_http_request,
+            es::ack_ai_stream_chunk,
+            es::execute_ssh_http_request,
+            es::cancel_ssh_http_request,
+            es::validate_ssh_tunnel,
+            es::terminal_ssh::validate_terminal_ssh_tunnel,
+            es::terminal_ssh::trust_terminal_ssh_host_key,
+            es::terminal_ssh::execute_es_terminal_ssh_http_request,
+            redis_ws::commands::analysis_tasks::start_analysis_task,
+            redis_ws::commands::analysis_tasks::list_analysis_tasks,
+            redis_ws::commands::analysis_tasks::get_analysis_task,
+            redis_ws::commands::analysis_tasks::cancel_analysis_task,
+            redis_ws::commands::string_value::get_string_value,
+            redis_ws::commands::string_value::set_string_value,
+            redis_ws::commands::string_value::decode_string_value,
+            redis_ws::commands::string_value::encode_string_value,
+            redis_ws::commands::stream_advanced::update_stream_group_id,
+            redis_ws::commands::stream_advanced::get_stream_pending_page,
+            redis_ws::commands::stream_advanced::claim_stream_pending_advanced,
+            redis_ws::commands::local_products::list_connection_tags,
+            redis_ws::commands::local_products::save_connection_tags,
+            redis_ws::commands::local_products::export_query_package,
+            redis_ws::commands::local_products::import_query_package,
+            redis_ws::commands::bulk_tasks::start_bulk_delete,
+            redis_ws::commands::bulk_tasks::list_bulk_tasks,
+            redis_ws::commands::bulk_tasks::cancel_bulk_task,
+            redis_ws::commands::stream_entries::get_stream_entries,
+            redis_ws::commands::stream_entries::add_stream_entry,
+            redis_ws::commands::stream_entries::delete_stream_entries,
+            redis_ws::commands::collection::get_collection_page,
+            redis_ws::commands::collection::get_list_entry,
+            redis_ws::commands::collection::mutate_collection,
+            redis_ws::commands::search_aggregate::aggregate_search,
+            redis_ws::commands::browser::get_browser_key,
+            redis_ws::commands::browser::rename_browser_key,
+            redis_ws::commands::analysis_history::list_analysis_history,
+            redis_ws::commands::analysis_history::save_analysis_history,
+            redis_ws::commands::analysis_history::get_analysis_history,
+            redis_ws::commands::analysis_history::delete_analysis_history,
+            redis_ws::commands::cli::open_cli_session,
+            redis_ws::commands::cli::execute_cli_command,
+            redis_ws::commands::cli::close_cli_session,
+            redis_ws::commands::array::create_array,
+            redis_ws::commands::array::get_array_summary,
+            redis_ws::commands::array::get_array_range,
+            redis_ws::commands::array::scan_array,
+            redis_ws::commands::array::get_array_elements,
+            redis_ws::commands::array::set_array_element,
+            redis_ws::commands::array::append_array_elements,
+            redis_ws::commands::array::delete_array_elements,
+            redis_ws::commands::array::delete_array_range,
+            redis_ws::commands::array::search_array,
+            redis_ws::commands::array::aggregate_array,
+            redis_ws::commands::vector_set::create_vector_set,
+            redis_ws::commands::vector_set::add_vector_set_elements,
+            redis_ws::commands::vector_set::get_vector_set_summary,
+            redis_ws::commands::vector_set::list_vector_set_elements,
+            redis_ws::commands::vector_set::get_vector_set_element,
+            redis_ws::commands::vector_set::set_vector_set_attributes,
+            redis_ws::commands::vector_set::delete_vector_set_attributes,
+            redis_ws::commands::vector_set::delete_vector_set_elements,
+            redis_ws::commands::vector_set::search_vector_set,
+            redis_ws::commands::vector_set::download_vector_embedding,
+            redis_ws::commands::connections::list_connections,
+            redis_ws::commands::connections::save_connection,
+            redis_ws::commands::connections::redis_delete_connection,
+            redis_ws::commands::connections::export_connections,
+            redis_ws::commands::connections::import_connections,
+            redis_ws::commands::connections::redis_test_connection,
+            redis_ws::commands::connections::get_ssh_host_key_challenge,
+            redis_ws::commands::connections::trust_ssh_host_key,
+            redis_ws::commands::connections::discard_ssh_host_key,
+            redis_ws::commands::connections::clear_ssh_known_hosts,
+            redis_ws::commands::connections::open_connection,
+            redis_ws::commands::connections::close_connection,
+            redis_ws::commands::connections::close_connection_if_current,
+            redis_ws::commands::browser::scan_keys,
+            redis_ws::commands::browser::scan_all_keys,
+            redis_ws::commands::browser::get_key,
+            redis_ws::commands::browser::set_key,
+            redis_ws::commands::browser::create_key,
+            redis_ws::commands::browser::rename_key,
+            redis_ws::commands::browser::delete_key,
+            redis_ws::commands::browser::delete_keys,
+            redis_ws::commands::browser::set_key_ttl,
+            redis_ws::commands::browser::get_key_info,
+            redis_ws::commands::browser::get_stream_consumer_groups,
+            redis_ws::commands::browser::create_stream_consumer_group,
+            redis_ws::commands::browser::delete_stream_consumer_group,
+            redis_ws::commands::browser::claim_stream_pending_entries,
+            redis_ws::commands::browser::get_stream_consumers,
+            redis_ws::commands::browser::get_stream_pending_entries,
+            redis_ws::commands::browser::acknowledge_stream_pending_entries,
+            redis_ws::commands::browser::delete_stream_consumer,
+            redis_ws::commands::browser::export_keys,
+            redis_ws::commands::browser::import_keys,
+            redis_ws::commands::database::get_instance_overview,
+            redis_ws::commands::database::get_instance_details,
+            redis_ws::commands::database::get_database_overview,
+            redis_ws::commands::database::analyze_database,
+            redis_ws::commands::database::select_database,
+            redis_ws::commands::topology::get_cluster_topology,
+            redis_ws::commands::topology::refresh_cluster_topology,
+            redis_ws::commands::json::get_module_capabilities,
+            redis_ws::commands::json::get_json_path,
+            redis_ws::commands::json::set_json_path,
+            redis_ws::commands::json::append_json_array,
+            redis_ws::commands::json::delete_json_path,
+            redis_ws::commands::search::list_search_indexes,
+            redis_ws::commands::search::create_search_index,
+            redis_ws::commands::search::get_search_index,
+            redis_ws::commands::search::delete_search_index,
+            redis_ws::commands::search::search_keys,
+            redis_ws::commands::search::search_vector_index,
+            redis_ws::commands::search::get_key_search_indexes,
+            redis_ws::commands::observability::get_slow_logs,
+            redis_ws::commands::observability::clear_slow_logs,
+            redis_ws::commands::observability::get_slow_log_config,
+            redis_ws::commands::observability::update_slow_log_config,
+            redis_ws::commands::observability::start_pub_sub,
+            redis_ws::commands::observability::stop_pub_sub,
+            redis_ws::commands::observability::publish_pub_sub,
+            redis_ws::commands::observability::start_profiler,
+            redis_ws::commands::observability::stop_profiler,
+            redis_ws::commands::query_library::list_query_library,
+            redis_ws::commands::query_library::save_query_library_item,
+            redis_ws::commands::query_library::delete_query_library_item,
+            redis_ws::commands::settings::get_app_settings,
+            redis_ws::commands::settings::save_app_settings,
+            redis_ws::commands::workbench::execute_command,
+            redis_ws::commands::workbench::execute_commands,
+            redis_ws::commands::workbench::get_command_catalog,
+            redis_ws::commands::workbench::list_command_history,
+            redis_ws::commands::workbench::save_command_history,
+            redis_ws::commands::workbench::delete_command_history,
+            redis_ws::commands::workbench::clear_command_history,
+            db_ws::commands::data_tasks::get_data_task_capabilities,
+            db_ws::commands::data_tasks::start_data_task_preview,
+            db_ws::commands::data_tasks::get_data_task,
+            db_ws::commands::data_tasks::get_data_task_diff,
+            db_ws::commands::data_tasks::execute_data_task,
+            db_ws::commands::data_tasks::cancel_data_task,
+            db_ws::commands::data_tasks::list_data_tasks,
+            db_ws::commands::data_tasks::discard_data_task_preview,
+            db_ws::commands::connection::db_test_connection,
+            db_ws::commands::connection::clear_ssh_known_host,
+            db_ws::commands::connection::connect,
+            db_ws::commands::connection::disconnect,
+            db_ws::commands::connection::ping_connection,
+            db_ws::commands::connection::force_disconnect,
+            db_ws::commands::connection::check_idle_disconnect,
+            db_ws::commands::connection::db_save_connection,
+            db_ws::commands::connection::list_saved_connections,
+            db_ws::commands::connection::list_connection_groups,
+            db_ws::commands::connection::create_connection_group,
+            db_ws::commands::connection::rename_connection_group,
+            db_ws::commands::connection::delete_connection_group,
+            db_ws::commands::connection::set_connection_group_collapsed,
+            db_ws::commands::connection::reorder_connection_groups,
+            db_ws::commands::connection::move_connection_to_group,
+            db_ws::commands::connection::get_decrypted_connection,
+            db_ws::commands::connection::delete_saved_connection,
+            db_ws::commands::connection::db_reorder_connections,
+            db_ws::commands::connection::db_export_connections,
+            db_ws::commands::connection::db_import_connections,
+            db_ws::commands::runtime::get_runtime_info,
+            db_ws::commands::github_issue::create_github_issue,
+            db_ws::commands::file_io::write_text_file,
+            db_ws::commands::file_io::prepare_binary_export,
+            db_ws::commands::file_io::write_binary_export,
+            db_ws::commands::file_io::cancel_binary_export,
+            db_ws::commands::preferences::get_table_column_settings,
+            db_ws::commands::preferences::save_table_column_settings,
+            db_ws::commands::preferences::delete_table_column_settings,
+            db_ws::commands::database::list_databases,
+            db_ws::commands::database::list_tables,
+            db_ws::commands::database::list_tables_batch,
+            db_ws::commands::database::invalidate_table_metadata_cache,
+            db_ws::commands::database::get_table_structure,
+            db_ws::commands::database::get_sql_completion_metadata,
+            db_ws::commands::database::get_table_definition,
+            db_ws::commands::database::get_database_info,
+            db_ws::commands::database::alter_database_charset,
+            db_ws::commands::database::create_database,
+            db_ws::commands::database::drop_database,
+            db_ws::commands::database::rename_database,
+            db_ws::commands::database::rename_table,
+            db_ws::commands::database::alter_table_engine,
+            db_ws::commands::database_compare::list_compare_databases,
+            db_ws::commands::database_compare::compare_databases,
+            db_ws::commands::database_sync::preview_database_sync,
+            db_ws::commands::database_sync::execute_database_sync,
+            db_ws::commands::database::get_primary_keys,
+            db_ws::commands::database::column_ops::alter_column,
+            db_ws::commands::database::column_ops::add_column,
+            db_ws::commands::database::structure_preview::preview_add_column,
+            db_ws::commands::database::structure_preview::preview_alter_column,
+            db_ws::commands::database::structure_preview::preview_table_properties,
+            db_ws::commands::database::structure_preview::preview_create_table,
+            db_ws::commands::database::column_ops::drop_column,
+            db_ws::commands::database::create_table,
+            db_ws::commands::database::drop_table,
+            db_ws::commands::database::truncate_table,
+            db_ws::commands::data::query_table_data,
+            db_ws::commands::data::query_table_count,
+            db_ws::commands::data::cancel_table_query,
+            db_ws::commands::data::insert_row,
+            db_ws::commands::data::update_row,
+            db_ws::commands::data::batch_update_rows,
+            db_ws::commands::data::delete_rows,
+            db_ws::commands::data::query_full_rows,
+            db_ws::commands::data::execute_sql,
+            db_ws::commands::data::cancel_query,
+            db_ws::commands::data::get_session_info,
+            db_ws::commands::data::explain_sql,
+            db_ws::commands::sql_file::preview_sql_file_import,
+            db_ws::commands::sql_file::import_sql_file,
+            db_ws::commands::sql_file::export_database_to_file,
+            db_ws::commands::sql_file::cancel_sql_export,
+            db_ws::commands::index_cmd::list_indexes,
+            db_ws::commands::index_cmd::create_index,
+            db_ws::commands::index_cmd::preview_index,
+            db_ws::commands::index_cmd::delete_index,
+            db_ws::commands::trigger::list_triggers,
+            db_ws::commands::trigger::get_trigger_definition,
+            db_ws::commands::trigger::create_trigger,
+            db_ws::commands::trigger::preview_trigger,
+            db_ws::commands::trigger::drop_trigger,
+            db_ws::commands::foreign_key::list_foreign_keys,
+            db_ws::commands::foreign_key::get_sql_completion_foreign_keys,
+            db_ws::commands::foreign_key::add_foreign_key,
+            db_ws::commands::foreign_key::drop_foreign_key,
+            db_ws::commands::routine_event::list_routines,
+            db_ws::commands::routine_event::get_routine_definition,
+            db_ws::commands::routine_event::drop_routine,
+            db_ws::commands::routine_event::list_events,
+            db_ws::commands::routine_event::get_event_definition,
+            db_ws::commands::routine_event::drop_event,
+            db_ws::commands::routine_event::set_event_enabled,
         ])
         .setup(|app| -> Result<(), Box<dyn std::error::Error>> {
             let app_handle = app.handle().clone();
-            terminal::db::init_database(&app_handle)?;
+            let master_key = Arc::new(master_key::MasterKeyProvider::system());
+            terminal::db::init_database(&app_handle, &master_key)?;
+            db_ws::init_db_state(&app_handle, &master_key)?;
+            redis_ws::init_redis_state(&app_handle, &master_key)?;
+            es::init_es_vault(&app_handle, &master_key)?;
             let capture_on = {
                 let db = app.try_state::<Database>().ok_or_else(|| {
                     Box::<dyn std::error::Error>::from("database not initialized")
@@ -113,6 +392,11 @@ pub fn run() {
             terminal::diagnostic::init(&app_handle, 2500, capture_on);
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Connect Studio");
+        .build(tauri::generate_context!())
+        .expect("error while building Connect Studio")
+        .run(|app, event| {
+            if let tauri::RunEvent::ExitRequested { api, .. } = event {
+                db_ws::confirm_data_task_exit(app, || api.prevent_exit());
+            }
+        });
 }

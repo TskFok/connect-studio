@@ -1,0 +1,67 @@
+:where(.redis-workspace-root, .redis-portal) .key-view-switch {
+  display: flex;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-view-switch button[aria-pressed="true"] {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+  background: var(--color-surface-selected);
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-list-panel > .key-tree-panel { display: flex; flex-direction: column; flex: 1 1 0; min-height: 144px; }
+:where(.redis-workspace-root, .redis-portal) .key-list.key-virtual-list {
+  display: block;
+  flex: 1 1 0;
+  min-height: 144px;
+  overflow: auto;
+  overflow-anchor: none;
+  overscroll-behavior: contain;
+}
+:where(.redis-workspace-root, .redis-portal) .key-virtual-list > li { margin: 0; }
+:where(.redis-workspace-root, .redis-portal) .key-virtual-row { box-sizing: border-box; padding-block: 2px; }
+:where(.redis-workspace-root, .redis-portal) .key-virtual-row .key-row,
+:where(.redis-workspace-root, .redis-portal) .key-virtual-row .key-tree-folder { height: 44px; min-height: 0; padding: 0; }
+:where(.redis-workspace-root, .redis-portal) .key-virtual-row .key-tree-folder { padding-inline: 10px; }
+:where(.redis-workspace-root, .redis-portal) .key-virtual-row .key-row-main { flex-direction: row; align-items: center; gap: 8px; }
+:where(.redis-workspace-root, .redis-portal) .key-virtual-row .key-row-main code { flex: 1; }
+:where(.redis-workspace-root, .redis-portal) .key-virtual-row .key-row-type { flex-shrink: 0; }
+:where(.redis-workspace-root, .redis-portal) .key-tree-folder {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  gap: 8px;
+  min-height: 34px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  background: var(--color-surface-interactive);
+  text-align: left;
+  cursor: pointer;
+}
+:where(.redis-workspace-root, .redis-portal) .key-tree-folder code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.redis-workspace-root, .redis-portal) .key-tree-count { margin-inline-start: auto; color: var(--color-muted); font-size: 11px; }
+:where(.redis-workspace-root, .redis-portal) .key-tree-folder:hover { background: var(--color-surface-selected); }
+:where(.redis-workspace-root, .redis-portal) .json-tree-panel { min-width: 0; margin-block: 12px; }
+:where(.redis-workspace-root, .redis-portal) .json-node-tree { list-style: none; margin: 8px 0; padding: 8px; max-height: 360px; overflow: auto; border: 1px solid var(--color-border); border-radius: var(--radius-sm); background: var(--color-surface-interactive); }
+:where(.redis-workspace-root, .redis-portal) .json-tree-row { display: flex; align-items: center; min-height: 30px; width: max-content; min-width: 100%; }
+:where(.redis-workspace-root, .redis-portal) .tree-disclosure,
+:where(.redis-workspace-root, .redis-portal) .tree-disclosure-spacer { flex: 0 0 28px; width: 28px; }
+:where(.redis-workspace-root, .redis-portal) .tree-disclosure,
+:where(.redis-workspace-root, .redis-portal) .json-tree-select,
+:where(.redis-workspace-root, .redis-portal) .tree-more { color: var(--color-text); border: 0; background: transparent; cursor: pointer; min-height: 28px; }
+:where(.redis-workspace-root, .redis-portal) .json-tree-select { display: flex; align-items: center; gap: 10px; padding: 4px 8px; text-align: left; }
+:where(.redis-workspace-root, .redis-portal) .json-tree-select[aria-pressed="true"] { background: var(--color-surface-selected); color: var(--color-primary); }
+:where(.redis-workspace-root, .redis-portal) .json-tree-label { max-width: 280px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:where(.redis-workspace-root, .redis-portal) .json-tree-preview,
+:where(.redis-workspace-root, .redis-portal) .tree-readonly { color: var(--color-muted); font-size: 12px; }
+:where(.redis-workspace-root, .redis-portal) .json-tree-preview { white-space: pre; }
+:where(.redis-workspace-root, .redis-portal) .tree-readonly { padding-inline: 6px; }
+:where(.redis-workspace-root, .redis-portal) .tree-more { color: var(--color-primary); }
+:where(.redis-workspace-root, .redis-portal) .key-tree-folder:focus-visible,
+:where(.redis-workspace-root, .redis-portal) .tree-disclosure:focus-visible,
+:where(.redis-workspace-root, .redis-portal) .json-tree-select:focus-visible,
+:where(.redis-workspace-root, .redis-portal) .tree-more:focus-visible { outline: 2px solid var(--color-focus); outline-offset: -2px; }
+:where(.redis-workspace-root, .redis-portal) .json-tree-panel button:disabled { cursor: default; opacity: 0.55; }

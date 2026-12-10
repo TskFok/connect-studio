@@ -1,0 +1,4791 @@
+/* Connect Studio · Redis 工作台作用域化样式与统一深浅主题映射 */
+
+.redis-workspace-root,
+.redis-portal {
+  font-family: var(--sans, "Inter", "PingFang SC", system-ui, sans-serif);
+  color: var(--color-text);
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+
+  --sidebar-width: 224px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --transition-fast: 160ms ease;
+
+  /* 浅色模式默认映射到 Connect Studio 浅色靛蓝主题 */
+  color-scheme: light;
+  --color-background: var(--bg-app, #eef0f4);
+  --color-surface: var(--surface, #ffffff);
+  --color-surface-raised: var(--surface-2, #f8f9fb);
+  --color-surface-interactive: var(--surface-2, #f8f9fb);
+  --color-surface-selected: var(--accent-soft, #eef0ff);
+  --color-surface-nav: #0f1633;
+  --color-primary-surface: var(--accent-soft, #eef0ff);
+  --color-border: var(--border, #e6e9ee);
+  --color-border-strong: var(--border-strong, #d5dae2);
+  --color-text: var(--text-1, #10141c);
+  --color-text-strong: var(--text-1, #10141c);
+  --color-text-code: var(--text-1, #10141c);
+  --color-muted: var(--text-2, #4a5263);
+  --color-placeholder: var(--text-3, #8a93a5);
+  --color-primary: var(--accent, #4b5bf5);
+  --color-primary-strong: #3948d6;
+  --color-primary-hover: #3d4ce0;
+  --color-primary-ink: #ffffff;
+  --color-focus: var(--accent, #4b5bf5);
+  --color-danger: var(--danger, #d93a3a);
+  --color-danger-border: var(--danger-border, #f3c7c7);
+  --color-danger-text: var(--danger, #d93a3a);
+  --color-danger-surface: var(--danger-soft, #fdecec);
+  --color-success-border: #5bc69b;
+  --color-success-text: var(--ok, #12a150);
+  --color-success-surface: var(--ok-soft, #e7f7ee);
+  --shadow-panel: var(--shadow-sm, 0 8px 22px rgba(16, 20, 28, 0.08));
+}
+
+[data-theme="dark"] .redis-workspace-root,
+[data-theme="dark"] .redis-portal,
+.redis-workspace-root.theme-dark,
+.redis-portal.theme-dark {
+  color-scheme: dark;
+  --color-background: var(--bg-app, #0b0e14);
+  --color-surface: var(--surface, #141821);
+  --color-surface-raised: var(--surface-2, #171c26);
+  --color-surface-interactive: var(--surface-3, #1e2431);
+  --color-surface-selected: var(--accent-soft, #1d2243);
+  --color-surface-nav: #0d111d;
+  --color-primary-surface: var(--accent-soft, #1d2243);
+  --color-border: var(--border, #252b38);
+  --color-border-strong: var(--border-strong, #333a4a);
+  --color-text: var(--text-1, #eceff5);
+  --color-text-strong: #ffffff;
+  --color-text-code: var(--text-1, #eceff5);
+  --color-muted: var(--text-2, #a9b1c2);
+  --color-placeholder: var(--text-3, #7a8496);
+  --color-primary: var(--accent, #7c89ff);
+  --color-primary-strong: #6876f5;
+  --color-primary-hover: #96a1ff;
+  --color-primary-ink: #0f1320;
+  --color-focus: var(--accent, #7c89ff);
+  --color-danger: var(--danger, #f06a6a);
+  --color-danger-border: var(--danger-border, #4a2a2a);
+  --color-danger-text: #ff9aac;
+  --color-danger-surface: var(--danger-soft, #2e1818);
+  --color-success-border: #3dd68c;
+  --color-success-text: var(--ok, #3dd68c);
+  --color-success-surface: var(--ok-soft, #12291d);
+  --shadow-panel: var(--shadow-md, 0 10px 28px rgba(0, 0, 0, 0.35));
+}
+
+.redis-workspace-root {
+  display: flex;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--color-background);
+}
+
+:where(.redis-workspace-root, .redis-portal) *,
+:where(.redis-workspace-root, .redis-portal) *::before,
+:where(.redis-workspace-root, .redis-portal) *::after {
+  box-sizing: border-box;
+}
+
+:where(.redis-workspace-root, .redis-portal) button,
+:where(.redis-workspace-root, .redis-portal) input,
+:where(.redis-workspace-root, .redis-portal) select,
+:where(.redis-workspace-root, .redis-portal) textarea {
+  font: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:where(.redis-workspace-root, .redis-portal) button,
+:where(.redis-workspace-root, .redis-portal) summary {
+  touch-action: manipulation;
+}
+
+:where(.redis-workspace-root, .redis-portal) button:focus-visible,
+:where(.redis-workspace-root, .redis-portal) input:focus-visible,
+:where(.redis-workspace-root, .redis-portal) select:focus-visible,
+:where(.redis-workspace-root, .redis-portal) textarea:focus-visible,
+:where(.redis-workspace-root, .redis-portal) summary:focus-visible,
+:where(.redis-workspace-root, .redis-portal) a:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+:where(.redis-workspace-root, .redis-portal) button:disabled,
+:where(.redis-workspace-root, .redis-portal) input:disabled,
+:where(.redis-workspace-root, .redis-portal) select:disabled,
+:where(.redis-workspace-root, .redis-portal) textarea:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+:where(.redis-workspace-root, .redis-portal) button {
+  border: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) code,
+:where(.redis-workspace-root, .redis-portal) textarea,
+:where(.redis-workspace-root, .redis-portal) input[type="number"] {
+  font-family: var(--mono, "JetBrains Mono", "SFMono-Regular", Consolas, monospace);
+}
+
+:where(.redis-workspace-root, .redis-portal) ::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+
+:where(.redis-workspace-root, .redis-portal) ::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+:where(.redis-workspace-root, .redis-portal) ::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 99px;
+  background: var(--color-border-strong);
+  background-clip: padding-box;
+}
+
+:where(.redis-workspace-root, .redis-portal) ::-webkit-scrollbar-thumb:hover {
+  background: var(--color-muted);
+  background-clip: padding-box;
+}
+
+.redis-workspace-root .app-shell.app-shell-sidebar-collapsed {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.redis-workspace-root .app-shell.app-shell-sidebar-collapsed .app-sidebar {
+  display: none;
+}
+
+/* Application shell */
+
+:where(.redis-workspace-root, .redis-portal) .app-shell {
+  display: grid;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  background: var(--color-background);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-shell.app-shell-home {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-home-header {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+  padding: 14px 32px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-home-header .app-brand {
+  padding: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-home-header .app-brand > div {
+  display: block;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-home-header .app-brand h1 {
+  color: var(--color-text-strong);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-home-header .app-brand > div > span {
+  color: var(--color-muted);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-home-actions,
+:where(.redis-workspace-root, .redis-portal) .app-home-navigation {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-home-actions {
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-home-navigation .app-home-navigation-active {
+  border-color: var(--color-border);
+  color: var(--color-text-strong);
+  background: var(--color-surface-selected);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-shell-home .app-main {
+  min-height: 0;
+  overflow: hidden;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-sidebar {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  padding: 20px 12px 14px;
+  border-right: 1px solid #27304f;
+  color: #dfe5ef;
+  background: var(--color-surface-nav);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-brand {
+  display: flex;
+  flex-shrink: 0;
+  align-items: center;
+  min-width: 0;
+  gap: 10px;
+  padding: 4px 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-brand-mark {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 auto;
+  place-items: center;
+  border: 1px solid rgba(139, 162, 255, 0.72);
+  border-radius: 6px;
+  color: var(--color-primary);
+  background: rgba(139, 162, 255, 0.1);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-brand h1 {
+  margin: 0;
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-brand > div > span {
+  display: block;
+  margin-top: 3px;
+  overflow: hidden;
+  color: #8b90a3;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9px;
+  letter-spacing: 0.02em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-back-button {
+  display: flex;
+  width: 100%;
+  min-height: 40px;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 10px;
+  margin-top: 20px;
+  padding: 8px 10px;
+  border: 1px solid #27304f;
+  border-radius: var(--radius-md);
+  color: #b5b6c0;
+  background: transparent;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: color var(--transition-fast), background-color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-back-button:hover {
+  border-color: rgba(139, 162, 255, 0.48);
+  color: #ffffff;
+  background: rgba(139, 162, 255, 0.1);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-back-button svg {
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-back-button + .app-navigation {
+  margin-top: 20px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-navigation {
+  display: grid;
+  min-height: 0;
+  align-content: start;
+  gap: 5px;
+  margin-top: 36px;
+  overflow-y: auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-navigation-label {
+  margin: 0 8px 7px;
+  color: #8b90a3;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-navigation-item {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 54px;
+  gap: 11px;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  color: #b5b6c0;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition: color var(--transition-fast), background-color var(--transition-fast),
+    border-color var(--transition-fast);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-navigation-item:hover:not(:disabled) {
+  border-color: rgba(139, 162, 255, 0.2);
+  color: #dfe5ef;
+  background: rgba(70, 82, 130, 0.34);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-navigation-item-active,
+:where(.redis-workspace-root, .redis-portal) .app-navigation-item-active:hover {
+  border-color: rgba(139, 162, 255, 0.48);
+  color: #ffffff;
+  background: rgba(70, 82, 130, 0.58);
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-navigation-item-disabled {
+  color: #626a84;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-navigation-icon {
+  display: grid;
+  width: 22px;
+  height: 22px;
+  flex: 0 0 22px;
+  place-items: center;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-navigation-icon svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.7;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-navigation-copy {
+  display: grid;
+  min-width: 0;
+  gap: 3px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-navigation-copy strong {
+  overflow: hidden;
+  font-size: 13px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-navigation-copy small {
+  overflow: hidden;
+  color: #8b90a3;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-navigation-item-active .app-navigation-copy small {
+  color: #b8c5ff;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-sidebar-actions {
+  width: 100%;
+  flex-shrink: 0;
+  margin-top: auto;
+  padding-block: 14px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-sidebar-actions .shortcuts-trigger {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 8px;
+  color: #b5b6c0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-sidebar-actions .shortcuts-trigger:hover {
+  color: #ffffff;
+  background: rgba(139, 162, 255, 0.1);
+}
+
+:where(.redis-workspace-root, .redis-portal) .shortcuts-trigger-icon {
+  width: 20px;
+  height: 20px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-sidebar-actions .shortcuts-trigger kbd {
+  display: none;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-sidebar-footer {
+  display: grid;
+  flex-shrink: 0;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 5px 8px;
+  padding: 14px 9px 2px;
+  border-top: 1px solid #27304f;
+  color: #b5b6c0;
+  font-size: 11px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-sidebar-footer small {
+  grid-column: 2;
+  color: #727a93;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-status-dot {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-status-dot {
+  color: #5bc69b;
+  background: #5bc69b;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-main {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--color-background);
+}
+
+:where(.redis-workspace-root, .redis-portal) .eyebrow {
+  margin: 0 0 6px;
+  color: var(--color-primary);
+  font-family: "JetBrains Mono", "SourceCodePro", monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  line-height: 1.2;
+  text-transform: uppercase;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workspace {
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  padding: 24px 32px 40px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workspace.workspace-home {
+  max-width: 1280px;
+  margin-inline: auto;
+  padding: 32px 40px 48px;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workspace.workspace-connections {
+  padding: 16px 24px 24px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-shell.app-shell-browser,
+:where(.redis-workspace-root, .redis-portal) .app-shell.app-shell-workbench,
+:where(.redis-workspace-root, .redis-portal) .app-shell.app-shell-database,
+:where(.redis-workspace-root, .redis-portal) .app-shell.app-shell-observability {
+  height: 100%;
+  min-height: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workspace.workspace-browser,
+:where(.redis-workspace-root, .redis-portal) .workspace.workspace-workbench,
+:where(.redis-workspace-root, .redis-portal) .workspace.workspace-database,
+:where(.redis-workspace-root, .redis-portal) .workspace.workspace-observability {
+  display: flex;
+  flex-direction: column;
+  padding-bottom: 24px;
+  overflow: hidden;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workspace-browser > .workspace-context,
+:where(.redis-workspace-root, .redis-portal) .workspace-workbench > .workspace-context,
+:where(.redis-workspace-root, .redis-portal) .workspace-database > .workspace-context,
+:where(.redis-workspace-root, .redis-portal) .workspace-observability > .workspace-context {
+  flex-shrink: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workspace-context {
+  margin: 0 0 18px;
+  color: var(--color-muted);
+  font-family: "JetBrains Mono", "SourceCodePro", monospace;
+  font-size: 10px;
+}
+
+/* Shared content primitives */
+
+:where(.redis-workspace-root, .redis-portal) .connections-page {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .page-heading,
+:where(.redis-workspace-root, .redis-portal) .panel-heading,
+:where(.redis-workspace-root, .redis-portal) .browser-panel-heading,
+:where(.redis-workspace-root, .redis-portal) .editor-heading,
+:where(.redis-workspace-root, .redis-portal) .workbench-panel-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .page-heading {
+  margin-bottom: 20px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .page-heading-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 7px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .transfer-file-button {
+  position: relative;
+  overflow: hidden;
+}
+
+:where(.redis-workspace-root, .redis-portal) .transfer-file-button input[type="file"] {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  opacity: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .page-heading h2,
+:where(.redis-workspace-root, .redis-portal) .panel-heading h2 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 20px;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+}
+
+:where(.redis-workspace-root, .redis-portal) .page-description,
+:where(.redis-workspace-root, .redis-portal) .panel-hint,
+:where(.redis-workspace-root, .redis-portal) .empty-state p,
+:where(.redis-workspace-root, .redis-portal) .empty-detail-message,
+:where(.redis-workspace-root, .redis-portal) .workbench-empty-result,
+:where(.redis-workspace-root, .redis-portal) .workspace-context {
+  color: var(--color-muted);
+}
+
+:where(.redis-workspace-root, .redis-portal) .page-description {
+  max-width: 66ch;
+  margin: 7px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+:where(.redis-workspace-root, .redis-portal) .panel-hint {
+  padding-top: 2px;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  line-height: 1.4;
+  text-align: right;
+}
+
+:where(.redis-workspace-root, .redis-portal) .button {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 14px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.2;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast),
+    background-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+:where(.redis-workspace-root, .redis-portal) .button-primary {
+  border-color: var(--color-primary);
+  color: var(--color-primary-ink);
+  background: var(--color-primary);
+}
+
+:where(.redis-workspace-root, .redis-portal) .button-primary:hover:not(:disabled) {
+  border-color: var(--color-primary-hover);
+  background: var(--color-primary-hover);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 16%, transparent);
+}
+
+:where(.redis-workspace-root, .redis-portal) .button-secondary {
+  border-color: var(--color-border-strong);
+  color: var(--color-text);
+  background: transparent;
+}
+
+:where(.redis-workspace-root, .redis-portal) .button-secondary:hover:not(:disabled),
+:where(.redis-workspace-root, .redis-portal) .button-quiet:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-text-strong);
+  background: var(--color-primary-surface);
+}
+
+:where(.redis-workspace-root, .redis-portal) .button-quiet {
+  border-color: transparent;
+  color: var(--color-muted);
+  background: transparent;
+}
+
+:where(.redis-workspace-root, .redis-portal) .button-danger {
+  border-color: var(--color-danger-border);
+  color: var(--color-danger-text);
+  background: transparent;
+}
+
+:where(.redis-workspace-root, .redis-portal) .button-danger:hover:not(:disabled) {
+  border-color: var(--color-danger);
+  color: var(--color-danger-text);
+  background: var(--color-danger-surface);
+}
+
+:where(.redis-workspace-root, .redis-portal) .button-compact {
+  min-width: 86px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .empty-state {
+  display: flex;
+  min-height: 240px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 32px;
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+}
+
+:where(.redis-workspace-root, .redis-portal) .empty-state-mark {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 18px;
+  place-items: center;
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-sm);
+  color: var(--color-primary);
+  background: var(--color-primary-surface);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+:where(.redis-workspace-root, .redis-portal) .empty-state h2 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .empty-state p {
+  max-width: 48ch;
+  margin: 8px 0 20px;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+:where(.redis-workspace-root, .redis-portal) .feedback {
+  display: flex;
+  gap: 8px;
+  margin: 16px 0 0;
+  padding: 10px 12px;
+  border: 1px solid;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+:where(.redis-workspace-root, .redis-portal) .feedback-error {
+  border-color: var(--color-danger-border);
+  color: var(--color-danger-text);
+  background: var(--color-danger-surface);
+}
+
+:where(.redis-workspace-root, .redis-portal) .feedback-success {
+  border-color: var(--color-success-border);
+  color: var(--color-success-text);
+  background: var(--color-success-surface);
+}
+
+:where(.redis-workspace-root, .redis-portal) .transfer-feedback {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border: 1px solid;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+:where(.redis-workspace-root, .redis-portal) .transfer-feedback-success {
+  border-color: var(--color-success-border);
+  color: var(--color-success-text);
+  background: var(--color-success-surface);
+}
+
+:where(.redis-workspace-root, .redis-portal) .transfer-feedback-warning {
+  border-color: var(--color-danger-border);
+  color: var(--color-danger-text);
+  background: var(--color-danger-surface);
+}
+
+:where(.redis-workspace-root, .redis-portal) .transfer-feedback strong {
+  font-weight: 600;
+}
+
+:where(.redis-workspace-root, .redis-portal) .transfer-feedback ul {
+  margin: 6px 0 0;
+  padding-left: 18px;
+}
+
+:where(.redis-workspace-root, .redis-portal) [role="alert"]:not(.feedback):not(.toast),
+:where(.redis-workspace-root, .redis-portal) [role="status"]:not(.feedback):not(.toast) {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-left: 2px solid var(--color-border-strong);
+  color: var(--color-muted);
+  background: var(--color-surface-raised);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+:where(.redis-workspace-root, .redis-portal) [role="alert"]:not(.feedback):not(.toast) {
+  border-left-color: var(--color-danger);
+}
+
+:where(.redis-workspace-root, .redis-portal) [role="status"]:not(.feedback):not(.toast) {
+  border-left-color: var(--color-primary);
+}
+
+:where(.redis-workspace-root, .redis-portal) .loading-state {
+  margin: 0;
+  padding: 18px 0;
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+/* Connections */
+
+:where(.redis-workspace-root, .redis-portal) .connections-heading {
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connections-actions {
+  gap: 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connections-actions .button,
+:where(.redis-workspace-root, .redis-portal) .connections-toolbar .button {
+  min-height: 34px;
+  padding: 7px 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connections-page > .feedback,
+:where(.redis-workspace-root, .redis-portal) .connections-page > .transfer-feedback,
+:where(.redis-workspace-root, .redis-portal) .connections-page > .loading-state {
+  margin: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connections-toolbar {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connections-search {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  flex: 0 1 360px;
+  align-items: center;
+  gap: 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connections-search input {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 8px 11px 8px 34px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  background: var(--color-surface);
+  font-size: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connections-search input::placeholder {
+  color: var(--color-placeholder);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connections-search input:hover {
+  border-color: var(--color-primary);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connections-search-icon {
+  position: absolute;
+  left: 11px;
+  width: 15px;
+  height: 15px;
+  color: var(--color-muted);
+  pointer-events: none;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connections-count {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  margin: 0 0 0 auto;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connections-empty-filter {
+  align-items: center;
+  text-align: center;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connections-empty-filter h3 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-list {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-panel);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-list-header,
+:where(.redis-workspace-root, .redis-portal) .connection-row {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) 72px 112px 104px 220px;
+  align-items: center;
+  gap: 16px;
+  padding: 10px 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-list-header {
+  min-height: 36px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  color: var(--color-muted);
+  background: var(--color-surface-raised);
+  font-size: 11px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-list-header > :last-child {
+  text-align: right;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-row {
+  min-height: 56px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  transition: background-color var(--transition-fast);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-row:hover {
+  background: var(--color-surface-raised);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-row-active {
+  background: var(--color-surface-selected);
+  box-shadow: inset 3px 0 0 var(--color-primary);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-name {
+  min-width: 0;
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-database,
+:where(.redis-workspace-root, .redis-portal) .connection-local {
+  color: var(--color-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-database {
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-detail-label {
+  display: none;
+}
+
+:where(.redis-workspace-root, .redis-portal) code {
+  color: var(--color-text-code);
+  font-family: "JetBrains Mono", "SourceCodePro", "SFMono-Regular", Consolas,
+    monospace;
+  font-size: 11px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .status-dot {
+  width: 7px;
+  height: 7px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+:where(.redis-workspace-root, .redis-portal) .status-active .status-dot {
+  border-color: var(--color-success-border);
+  background: var(--color-success-border);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-row .connection-status[role="status"] {
+  order: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-row .connection-status.status-active {
+  color: var(--color-success-text);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-row .connection-status.status-opening {
+  color: var(--color-primary);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tags-panel,
+:where(.redis-workspace-root, .redis-portal) .connection-tags-editor {
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tags-summary {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tag-list {
+  display: flex;
+  min-width: 0;
+  flex: 1 1 160px;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tag-list span {
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+  background: var(--color-surface-raised);
+  font-size: 11px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tags-empty {
+  color: var(--color-placeholder);
+  font-size: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tags-summary > .button {
+  flex-shrink: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tags-editor {
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-background);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tag-row {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tag-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tags-editor > .feedback {
+  margin: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .card-actions,
+:where(.redis-workspace-root, .redis-portal) .form-actions,
+:where(.redis-workspace-root, .redis-portal) .editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .card-actions {
+  padding-top: 14px;
+  border-top: 1px solid var(--color-border);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-row-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-row-actions .button {
+  width: auto;
+  min-width: 56px;
+  min-height: 32px;
+  padding: 6px 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-row-actions .button:first-child {
+  min-width: 80px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form-panel {
+  width: 100%;
+  max-width: 920px;
+  padding: 24px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-form {
+  margin-top: 24px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tls-panel {
+  display: grid;
+  gap: 16px;
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--color-border);
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tls-panel > p,
+:where(.redis-workspace-root, .redis-portal) .connection-tls-panel > h3 {
+  margin: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tls-panel > p {
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tls-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tls-heading h3 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connection-tls-fields {
+  display: grid;
+  gap: 14px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .field-wide {
+  grid-column: 1 / -1;
+}
+
+:where(.redis-workspace-root, .redis-portal) .field-path-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+:where(.redis-workspace-root, .redis-portal) .field-path-row > input {
+  width: auto;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .field-path-row > .button {
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .form-help {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+:where(.redis-workspace-root, .redis-portal) .form-help-warning {
+  color: var(--color-danger-text);
+}
+
+:where(.redis-workspace-root, .redis-portal) .form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 14px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .field {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .field > span {
+  color: var(--color-text);
+  font-size: 11px;
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .field input:not([type="checkbox"]),
+:where(.redis-workspace-root, .redis-portal) .field textarea,
+:where(.redis-workspace-root, .redis-portal) .browser-filter input {
+  width: 100%;
+  min-height: 40px;
+  padding: 9px 10px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  background: var(--color-background);
+  font-size: 12px;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+:where(.redis-workspace-root, .redis-portal) .field textarea {
+  min-height: 150px;
+  resize: vertical;
+  line-height: 1.55;
+}
+
+:where(.redis-workspace-root, .redis-portal) .field input::placeholder,
+:where(.redis-workspace-root, .redis-portal) .field textarea::placeholder,
+:where(.redis-workspace-root, .redis-portal) .browser-filter input::placeholder {
+  color: var(--color-placeholder);
+}
+
+:where(.redis-workspace-root, .redis-portal) .field input:not([type="checkbox"]):hover:not(:disabled),
+:where(.redis-workspace-root, .redis-portal) .field textarea:hover:not(:disabled),
+:where(.redis-workspace-root, .redis-portal) .browser-filter input:hover:not(:disabled) {
+  border-color: var(--color-muted);
+}
+
+:where(.redis-workspace-root, .redis-portal) .field input:not([type="checkbox"]):focus,
+:where(.redis-workspace-root, .redis-portal) .field textarea:focus,
+:where(.redis-workspace-root, .redis-portal) .browser-filter input:focus {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 18%, transparent);
+  outline: 0;
+}
+
+/* Shared selection controls */
+
+:where(.redis-workspace-root, .redis-portal) .app-select-control {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-select {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 9px 36px 9px 12px;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  background: var(--color-surface-interactive);
+  font-size: 12px;
+  line-height: 1.5;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast),
+    background-color var(--transition-fast);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-select:hover:not(:disabled) {
+  border-color: var(--color-muted);
+  background: var(--color-surface-raised);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-select:focus-visible,
+:where(.redis-workspace-root, .redis-portal) .app-select[aria-expanded="true"] {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 18%, transparent);
+  outline: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-select-chevron {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  width: 14px;
+  height: 14px;
+  color: var(--color-muted);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  pointer-events: none;
+  transform: translateY(-50%);
+  transition: transform var(--transition-fast), color var(--transition-fast);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-select[aria-expanded="true"] + .app-select-chevron {
+  color: var(--color-primary);
+  transform: translateY(-50%) rotate(180deg);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-select:disabled + .app-select-chevron {
+  opacity: 0.55;
+}
+
+.redis-portal.app-select-menu, :where(.redis-workspace-root, .redis-portal) .app-select-menu {
+  position: fixed;
+  z-index: 1100;
+  margin: 0;
+  padding: 5px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  color: var(--color-text);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-panel), 0 4px 12px rgba(0, 0, 0, 0.12);
+  font-size: 12px;
+  line-height: 1.5;
+  list-style: none;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-select-option {
+  display: flex;
+  min-height: 34px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 7px 9px;
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-select-option > span {
+  min-width: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-select-option[aria-selected="true"] {
+  color: var(--color-primary);
+  background: var(--color-surface-selected);
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-select-option[data-active="true"] {
+  color: var(--color-text-strong);
+  background: var(--color-primary-surface);
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-select-option[aria-disabled="true"] {
+  color: var(--color-placeholder);
+  background: transparent;
+  cursor: not-allowed;
+}
+
+:where(.redis-workspace-root, .redis-portal) .app-select-option svg {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
+  color: var(--color-primary);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+:where(.redis-workspace-root, .redis-portal) input[type="checkbox"] {
+  display: inline-grid;
+  width: 15px;
+  height: 15px;
+  min-width: 15px;
+  min-height: 15px;
+  flex: 0 0 15px;
+  place-content: center;
+  padding: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-interactive);
+  vertical-align: middle;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+:where(.redis-workspace-root, .redis-portal) input[type="checkbox"]::before {
+  width: 9px;
+  height: 9px;
+  background: var(--color-primary-ink);
+  clip-path: polygon(10% 42%, 0 55%, 36% 90%, 100% 22%, 85% 9%, 35% 65%);
+  content: "";
+  opacity: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) input[type="checkbox"]:checked,
+:where(.redis-workspace-root, .redis-portal) input[type="checkbox"]:indeterminate {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+}
+
+:where(.redis-workspace-root, .redis-portal) input[type="checkbox"]:checked::before,
+:where(.redis-workspace-root, .redis-portal) input[type="checkbox"]:indeterminate::before {
+  opacity: 1;
+}
+
+:where(.redis-workspace-root, .redis-portal) input[type="checkbox"]:indeterminate::before {
+  clip-path: inset(40% 0 round 1px);
+}
+
+:where(.redis-workspace-root, .redis-portal) input[type="checkbox"]:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+
+@media (forced-colors: active) {
+  :where(.redis-workspace-root, .redis-portal) .app-select:focus-visible,
+:where(.redis-workspace-root, .redis-portal) .app-select[aria-expanded="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) input[type="checkbox"] {
+    appearance: auto;
+    -webkit-appearance: auto;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) input[type="checkbox"]::before {
+    content: none;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-select-option[data-active="true"] {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+}
+
+:where(.redis-workspace-root, .redis-portal) .form-actions {
+  justify-content: flex-end;
+  margin-top: 22px;
+}
+
+/* Query Library and Settings */
+
+:where(.redis-workspace-root, .redis-portal) .query-library-page,
+:where(.redis-workspace-root, .redis-portal) .settings-page {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 14px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .query-library-search {
+  max-width: 560px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .query-library-list {
+  display: grid;
+  gap: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .query-library-card,
+:where(.redis-workspace-root, .redis-portal) .query-library-editor,
+:where(.redis-workspace-root, .redis-portal) .settings-panel {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-panel);
+}
+
+:where(.redis-workspace-root, .redis-portal) .query-library-card-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .query-library-card h3 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .query-library-card code {
+  display: block;
+  margin-top: 7px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+:where(.redis-workspace-root, .redis-portal) .query-library-card time {
+  flex-shrink: 0;
+  color: var(--color-muted);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .query-library-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 14px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .query-library-tags span {
+  padding: 4px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: 99px;
+  color: var(--color-muted);
+  background: var(--color-surface-raised);
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .query-library-card .card-actions {
+  margin-top: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .query-library-editor {
+  display: grid;
+  gap: 14px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .query-library-editor .panel-heading {
+  margin-bottom: 2px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .settings-layout {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .settings-panel {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .settings-panel .panel-heading {
+  margin-bottom: 2px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .settings-panel small {
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1.45;
+}
+
+:where(.redis-workspace-root, .redis-portal) .settings-checkbox > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Browser */
+
+:where(.redis-workspace-root, .redis-portal) .browser-page,
+:where(.redis-workspace-root, .redis-portal) .workbench-page {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-page {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-page > :not(.browser-layout) {
+  flex-shrink: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-page-heading,
+:where(.redis-workspace-root, .redis-portal) .workbench-page-heading {
+  margin-bottom: 20px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-connection-id,
+:where(.redis-workspace-root, .redis-portal) .browser-count,
+:where(.redis-workspace-root, .redis-portal) .detail-type,
+:where(.redis-workspace-root, .redis-portal) .editor-type,
+:where(.redis-workspace-root, .redis-portal) .workbench-connection-id,
+:where(.redis-workspace-root, .redis-portal) .command-result-kind {
+  color: var(--color-muted);
+  font-family: "JetBrains Mono", "SourceCodePro", monospace;
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-connection-id,
+:where(.redis-workspace-root, .redis-portal) .workbench-connection-id {
+  padding-top: 3px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-layout {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  grid-template-columns: minmax(280px, 0.72fr) minmax(0, 1.68fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 12px;
+  min-height: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-list-panel,
+:where(.redis-workspace-root, .redis-portal) .browser-detail-panel {
+  /* Keep absolutely positioned accessible labels inside this scroll container. */
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-panel);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-list-panel > *,
+:where(.redis-workspace-root, .redis-portal) .browser-detail-panel > * {
+  flex-shrink: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-list-panel {
+  padding: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-detail-panel {
+  padding: 20px;
+  overflow: hidden;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-panel-heading h2,
+:where(.redis-workspace-root, .redis-portal) .editor-heading h3,
+:where(.redis-workspace-root, .redis-portal) .workbench-panel-heading h2 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-filter {
+  margin-top: 19px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-filter select {
+  min-height: 40px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-helper {
+  margin: 7px 0 0;
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-database-select,
+:where(.redis-workspace-root, .redis-portal) .browser-auto-refresh {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-database-select > .app-select-control {
+  width: 224px;
+  flex: 0 0 auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-auto-refresh > .app-select-control {
+  width: 108px;
+  flex: 0 0 auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-file-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-file-input-label {
+  position: relative;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-file-feedback {
+  margin: 0;
+}
+
+.redis-portal.browser-add-key-backdrop, :where(.redis-workspace-root, .redis-portal) .browser-add-key-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--color-background) 65%, transparent);
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-add-key {
+  display: grid;
+  width: min(100%, 640px);
+  min-height: 0;
+  max-height: calc(100dvh - 48px);
+  gap: 18px;
+  padding: 24px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: var(--radius-md);
+  color: var(--color-text);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-panel);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-add-key-heading,
+:where(.redis-workspace-root, .redis-portal) .browser-add-key-footer {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-add-key-heading h2 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 18px;
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-add-key-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(160px, 0.7fr);
+  gap: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-add-key-example {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-add-key-example p {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-add-key-footer .field {
+  width: min(280px, 100%);
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-row {
+  align-items: stretch;
+  padding: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-row-checkbox {
+  flex: 0 0 auto;
+  align-self: center;
+  margin: 0 0 0 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-row-open {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  flex: 1;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 0;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-row-open:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: -2px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-loading {
+  padding: 14px 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-empty-list,
+:where(.redis-workspace-root, .redis-portal) .empty-detail-message {
+  margin: 18px 0 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-height: 0;
+  flex: 0 0 auto;
+  margin: 16px -4px 0;
+  padding: 0 4px;
+  overflow: visible;
+  list-style: none;
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 54px;
+  gap: 12px;
+  padding: 8px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  background: var(--color-surface-interactive);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-row:hover:not(:disabled),
+:where(.redis-workspace-root, .redis-portal) .key-row:focus-visible,
+:where(.redis-workspace-root, .redis-portal) .key-row-selected {
+  border-color: var(--color-primary);
+  background: var(--color-surface-selected);
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-row-main,
+:where(.redis-workspace-root, .redis-portal) .key-row-meta {
+  display: flex;
+  min-width: 0;
+  gap: 5px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-row-main {
+  flex: 1;
+  flex-direction: column;
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-row-main code {
+  overflow: hidden;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-row-type {
+  color: var(--color-primary);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9px;
+  text-transform: uppercase;
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-row-meta {
+  flex-shrink: 0;
+  flex-direction: column;
+  align-items: flex-end;
+  color: var(--color-muted);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9px;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-empty-details {
+  justify-content: flex-start;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding-bottom: 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-header .eyebrow {
+  margin: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-ttl-summary,
+:where(.redis-workspace-root, .redis-portal) .detail-metadata span {
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-key-name {
+  overflow: hidden;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-ttl-summary {
+  font-family: "JetBrains Mono", monospace;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-tabs {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+  margin-bottom: 20px;
+  padding-top: 8px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+  scrollbar-width: thin;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-tab {
+  flex: 0 0 auto;
+  min-height: 40px;
+  padding: 10px 14px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--color-muted);
+  background: transparent;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--transition-fast), background-color var(--transition-fast);
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-tab:hover {
+  color: var(--color-text-strong);
+  background: var(--color-surface-raised);
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-tab[aria-selected="true"] {
+  border-bottom-color: var(--color-primary);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-tab:focus-visible,
+:where(.redis-workspace-root, .redis-portal) .detail-tab-panel:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-tab-panel {
+  position: relative;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-tab-panel[hidden] {
+  display: none;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-tab-panel > :is(.module-details, .stream-entries, .stream-consumer-groups, .json-path-editor, .key-search-indexes) {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-tab-panel > .detail-metadata {
+  margin-top: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-tab-panel > .detail-info-grid {
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-metadata {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 28px;
+  margin: 16px 0 22px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-metadata div {
+  display: grid;
+  gap: 4px;
+  min-width: 82px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-metadata strong {
+  color: var(--color-text);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-rename-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-info-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin: -8px 0 14px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-info-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0 0 18px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-info-grid div {
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-info-grid dt {
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .detail-info-grid dd {
+  margin: 5px 0 0;
+  overflow: hidden;
+  color: var(--color-text);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-details {
+  display: grid;
+  gap: 14px;
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--color-border);
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-details-heading,
+:where(.redis-workspace-root, .redis-portal) .module-card-heading,
+:where(.redis-workspace-root, .redis-portal) .module-selection-toolbar,
+:where(.redis-workspace-root, .redis-portal) .module-checkbox-row,
+:where(.redis-workspace-root, .redis-portal) .module-element-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-details-heading h3,
+:where(.redis-workspace-root, .redis-portal) .module-card-heading h4 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 14px;
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-detail-badge,
+:where(.redis-workspace-root, .redis-portal) .module-card-heading > span {
+  color: var(--color-primary);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  letter-spacing: 0.04em;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-detail-badge {
+  padding: 5px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-surface);
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-summary-card {
+  display: grid;
+  min-width: 0;
+  gap: 5px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-summary-card span,
+:where(.redis-workspace-root, .redis-portal) .module-selection-toolbar,
+:where(.redis-workspace-root, .redis-portal) .module-element-meta > span {
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-summary-card strong {
+  overflow: hidden;
+  color: var(--color-text);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-tabs {
+  display: flex;
+  gap: 4px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-tab {
+  min-height: 40px;
+  padding: 8px 12px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--color-muted);
+  background: transparent;
+  cursor: pointer;
+  transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-tab:hover:not(:disabled),
+:where(.redis-workspace-root, .redis-portal) .module-tab-active {
+  border-bottom-color: var(--color-primary);
+  color: var(--color-text-strong);
+  background: var(--color-primary-surface);
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-tab:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: -2px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-tab-content {
+  display: grid;
+  min-width: 0;
+  gap: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-toolbar,
+:where(.redis-workspace-root, .redis-portal) .module-query-form {
+  display: grid;
+  grid-template-columns: minmax(100px, 0.7fr) minmax(100px, 0.7fr) auto auto;
+  align-items: end;
+  gap: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-query-form {
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .collection-search {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .collection-details {
+  min-width: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .collection-details .module-details-heading {
+  flex-wrap: wrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .collection-details .module-card-heading h4 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-action-table th {
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-action-table tbody td {
+  vertical-align: middle;
+}
+
+/* Reserve room for row actions before distributing the data columns. */
+:where(.redis-workspace-root, .redis-portal) .browser-action-table th:last-child,
+:where(.redis-workspace-root, .redis-portal) .browser-action-table td:last-child,
+:where(.redis-workspace-root, .redis-portal) .collection-table-hash th:nth-child(3),
+:where(.redis-workspace-root, .redis-portal) .collection-table-hash td:nth-child(3) {
+  width: 1%;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .browser-action-table .module-row-actions {
+  flex-wrap: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-form-grid-wide {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-action-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-action-card,
+:where(.redis-workspace-root, .redis-portal) .module-element-panel {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-action-card > .button {
+  justify-self: start;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-selection-toolbar {
+  align-items: center;
+  padding: 2px 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-checkbox-row {
+  justify-content: flex-start;
+  flex-wrap: wrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-checkbox-row label {
+  display: inline-flex;
+  min-height: 40px;
+  align-items: center;
+  gap: 7px;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-table-wrap {
+  min-width: 0;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-table {
+  width: 100%;
+  min-width: 520px;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-table caption {
+  padding: 10px 12px;
+  color: var(--color-muted);
+  font-size: 10px;
+  text-align: left;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-table th,
+:where(.redis-workspace-root, .redis-portal) .module-table td {
+  padding: 9px 10px;
+  border-top: 1px solid var(--color-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-table th {
+  color: var(--color-muted);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-table td code {
+  color: var(--color-text);
+  font-family: "JetBrains Mono", monospace;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-value {
+  display: inline-block;
+  max-width: min(360px, 42vw);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: top;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-empty-cell,
+:where(.redis-workspace-root, .redis-portal) .module-muted,
+:where(.redis-workspace-root, .redis-portal) .module-empty-state {
+  color: var(--color-muted);
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-empty-cell {
+  font-style: italic;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-empty-state {
+  margin: 0;
+  padding: 22px 0;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-load-more {
+  width: 100%;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-element-panel {
+  margin-top: 2px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-element-meta {
+  justify-content: flex-start;
+  min-width: 0;
+  padding: 8px 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-element-meta code {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-code);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-result {
+  max-height: 280px;
+  margin: 0;
+  overflow: auto;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text-code);
+  background: var(--color-surface-raised);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+:where(.redis-workspace-root, .redis-portal) .module-common-actions {
+  display: grid;
+  gap: 12px;
+  margin-top: 2px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--color-border);
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-entry {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-entry legend {
+  padding: 0 6px;
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-editor {
+  display: grid;
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .string-value-editor {
+  min-width: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .string-value-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .string-value-toolbar > .field {
+  flex: 1 1 160px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .string-value-toolbar > .button {
+  flex: 0 0 auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .string-value-editor > .feedback {
+  margin: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .json-path-editor {
+  display: grid;
+  gap: 14px;
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--color-border);
+}
+
+:where(.redis-workspace-root, .redis-portal) .json-path-editor textarea {
+  min-height: 132px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .json-path-actions {
+  justify-content: flex-start;
+}
+
+:where(.redis-workspace-root, .redis-portal) .json-path-result {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+}
+
+:where(.redis-workspace-root, .redis-portal) .json-path-result-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .json-path-result pre {
+  max-height: 220px;
+  margin: 0;
+  overflow: auto;
+  color: var(--color-text-code);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+:where(.redis-workspace-root, .redis-portal) .json-path-unavailable {
+  margin-top: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-entries,
+:where(.redis-workspace-root, .redis-portal) .stream-consumer-groups {
+  container: stream-panel / inline-size;
+  display: grid;
+  min-width: 0;
+  gap: 16px;
+  margin-top: 24px;
+  padding-top: 20px;
+  border-top: 1px solid var(--color-border);
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-section-heading,
+:where(.redis-workspace-root, .redis-portal) .stream-groups-heading,
+:where(.redis-workspace-root, .redis-portal) .stream-subpanel-heading,
+:where(.redis-workspace-root, .redis-portal) .stream-action-row,
+:where(.redis-workspace-root, .redis-portal) .stream-pagination,
+:where(.redis-workspace-root, .redis-portal) .stream-message-footer,
+:where(.redis-workspace-root, .redis-portal) .stream-composer-footer,
+:where(.redis-workspace-root, .redis-portal) .stream-group-selector,
+:where(.redis-workspace-root, .redis-portal) .stream-pending-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-section-heading,
+:where(.redis-workspace-root, .redis-portal) .stream-groups-heading,
+:where(.redis-workspace-root, .redis-portal) .stream-subpanel-heading,
+:where(.redis-workspace-root, .redis-portal) .stream-message-footer,
+:where(.redis-workspace-root, .redis-portal) .stream-composer-footer {
+  justify-content: space-between;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-section-heading > div,
+:where(.redis-workspace-root, .redis-portal) .stream-groups-heading > div,
+:where(.redis-workspace-root, .redis-portal) .stream-subpanel-heading > div:first-child {
+  display: grid;
+  min-width: 0;
+  gap: 6px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-section-heading h3,
+:where(.redis-workspace-root, .redis-portal) .stream-groups-heading h3 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-section-heading h4,
+:where(.redis-workspace-root, .redis-portal) .stream-subpanel-heading h4 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-hint,
+:where(.redis-workspace-root, .redis-portal) .stream-subpanel-hint,
+:where(.redis-workspace-root, .redis-portal) .stream-selection-count,
+:where(.redis-workspace-root, .redis-portal) .stream-pagination > span,
+:where(.redis-workspace-root, .redis-portal) .stream-subpanel-heading > span {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+:where(.redis-workspace-root, .redis-portal) :is(.stream-entries, .stream-consumer-groups) .button {
+  min-height: 36px;
+  padding: 8px 12px;
+  flex-shrink: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) :is(.stream-entries, .stream-consumer-groups) .field > span {
+  font-size: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) :is(.stream-entries, .stream-consumer-groups) .field input:not([type="checkbox"]),
+:where(.redis-workspace-root, .redis-portal) :is(.stream-entries, .stream-consumer-groups) .app-select {
+  min-height: 36px;
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) :is(.stream-entries, .stream-consumer-groups) .field textarea {
+  min-height: 96px;
+  font-family: "JetBrains Mono", monospace;
+  overflow-wrap: anywhere;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-message-filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(210px, 0.55fr);
+  align-items: end;
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-range-fields,
+:where(.redis-workspace-root, .redis-portal) .stream-group-create {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-view-fields,
+:where(.redis-workspace-root, .redis-portal) .stream-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  align-items: start;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-message-list {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-message-footer {
+  gap: 12px 20px;
+  padding: 12px;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-surface-raised);
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-pagination {
+  gap: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-message-footer > .stream-pagination {
+  margin-left: auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-composer,
+:where(.redis-workspace-root, .redis-portal) .stream-group-create,
+:where(.redis-workspace-root, .redis-portal) .stream-group-subpanel,
+:where(.redis-workspace-root, .redis-portal) .stream-operation-section {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-raised);
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-composer,
+:where(.redis-workspace-root, .redis-portal) .stream-group-subpanel,
+:where(.redis-workspace-root, .redis-portal) .stream-operation-section {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-composer-fields {
+  display: grid;
+  grid-template-columns: minmax(160px, 0.65fr) minmax(0, 1.6fr);
+  gap: 16px;
+  align-items: start;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-group-selector {
+  align-items: end;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-group-selector .field {
+  min-width: 0;
+  flex: 1;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-group-summary {
+  display: grid;
+  grid-template-columns: minmax(0, 0.65fr) minmax(0, 0.65fr) minmax(0, 1fr);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-group-summary > div {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding: 14px 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-group-summary > div + div {
+  border-left: 1px solid var(--color-border);
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-group-summary span {
+  color: var(--color-muted);
+  font-size: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-group-summary strong,
+:where(.redis-workspace-root, .redis-portal) .stream-group-summary code {
+  color: var(--color-text);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-group-data-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-group-data-grid .stream-group-create {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-table-wrap {
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-groups-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--color-text);
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-groups-table th {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-muted);
+  background: var(--color-surface-raised);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-groups-table td {
+  padding: 12px;
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-groups-table tr:last-child td {
+  border-bottom: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-groups-table tbody tr[data-selected="true"] {
+  background: var(--color-surface-selected);
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-groups-table code,
+:where(.redis-workspace-root, .redis-portal) .stream-entry-fields {
+  color: var(--color-text-code);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-messages-table {
+  table-layout: fixed;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-check-column {
+  width: 40px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-id-column {
+  width: 28%;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-messages-table td {
+  vertical-align: middle;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-entry-fields {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-entry-fields > div {
+  display: grid;
+  grid-template-columns: minmax(64px, 0.65fr) minmax(0, 1.6fr);
+  gap: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-entry-fields dt,
+:where(.redis-workspace-root, .redis-portal) .stream-entry-fields dd {
+  min-width: 0;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-entry-fields dt {
+  color: var(--color-muted);
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-empty-state {
+  margin: 0;
+  padding: 24px 12px;
+  color: var(--color-muted);
+  font-size: 12px;
+  line-height: 1.6;
+  text-align: center;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-pending-actions {
+  justify-content: flex-end;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-advanced-panel {
+  min-width: 0;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-advanced-toggle {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+}
+
+:where(.redis-workspace-root, .redis-portal) :is(.stream-entries, .stream-consumer-groups) .stream-advanced-toggle {
+  min-height: 48px;
+  padding: 14px 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-advanced-toggle svg {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-advanced-content {
+  display: grid;
+  min-width: 0;
+  gap: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-advanced-content .stream-operation-section {
+  border: 0;
+  border-top: 1px solid var(--color-border);
+  border-radius: 0;
+  background: transparent;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-operation-section > .stream-section-heading {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 6px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-inline-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+:where(.redis-workspace-root, .redis-portal) :is(.stream-entries, .stream-consumer-groups) input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 2px 0;
+  accent-color: var(--color-primary);
+  vertical-align: middle;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-feedback {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+:where(.redis-workspace-root, .redis-portal) .stream-feedback-success {
+  color: var(--color-success-text);
+  background: var(--color-success-surface);
+}
+
+@container stream-panel (min-width: 1080px) {
+  :where(.redis-workspace-root, .redis-portal) .stream-group-data-grid {
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.4fr);
+  }
+}
+
+@container stream-panel (max-width: 760px) {
+  :where(.redis-workspace-root, .redis-portal) .stream-message-filters {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .stream-view-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container stream-panel (max-width: 520px) {
+  :where(.redis-workspace-root, .redis-portal) .stream-composer-fields,
+:where(.redis-workspace-root, .redis-portal) .stream-form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .stream-group-create,
+:where(.redis-workspace-root, .redis-portal) .stream-range-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .stream-group-create > .button,
+:where(.redis-workspace-root, .redis-portal) .stream-range-fields > .button {
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .stream-message-footer > .stream-pagination {
+    width: 100%;
+    margin-left: 0;
+    justify-content: space-between;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .stream-entry-fields > div {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .stream-id-column {
+    width: 34%;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .stream-group-summary > div {
+    padding: 12px 10px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .stream-group-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .stream-group-summary > div:last-child {
+    grid-column: 1 / -1;
+    border-left: 0;
+    border-top: 1px solid var(--color-border);
+  }
+}
+
+@container stream-panel (max-width: 360px) {
+  :where(.redis-workspace-root, .redis-portal) .stream-inline-form,
+:where(.redis-workspace-root, .redis-portal) .stream-range-fields,
+:where(.redis-workspace-root, .redis-portal) .stream-group-create {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .stream-group-selector {
+    align-items: stretch;
+    flex-direction: column;
+  }
+}
+
+:where(.redis-workspace-root, .redis-portal) .editor-heading {
+  align-items: center;
+}
+
+:where(.redis-workspace-root, .redis-portal) .editor-type,
+:where(.redis-workspace-root, .redis-portal) .command-result-kind {
+  padding: 4px 7px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-primary);
+  background: var(--color-primary-surface);
+  text-transform: uppercase;
+}
+
+:where(.redis-workspace-root, .redis-portal) .editor-fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 13px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+:where(.redis-workspace-root, .redis-portal) .editor-fieldset legend {
+  padding: 0 6px;
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .editor-rows {
+  display: grid;
+  gap: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .editor-row {
+  display: grid;
+  align-items: end;
+  gap: 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .editor-row-hash,
+:where(.redis-workspace-root, .redis-portal) .editor-row-zset {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .editor-row-single {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .editor-fieldset > .button-secondary {
+  margin-top: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .row-remove {
+  min-width: 48px;
+  padding-inline: 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .ttl-editor {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .editor-actions {
+  justify-content: flex-end;
+  padding-top: 2px;
+}
+
+/* RedisSearch / Query */
+
+:where(.redis-workspace-root, .redis-portal) .search-page {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 14px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-layout {
+  display: grid;
+  grid-template-columns: minmax(260px, 0.75fr) minmax(0, 1.25fr);
+  align-items: start;
+  gap: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-index-panel,
+:where(.redis-workspace-root, .redis-portal) .search-query-panel,
+:where(.redis-workspace-root, .redis-portal) .search-create-panel {
+  min-width: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-index-panel > .field {
+  margin-top: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-delete-button {
+  width: 100%;
+  margin-top: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-index-info {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--color-border);
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-index-info .detail-info-grid {
+  margin-bottom: 14px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-index-summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  padding: 9px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-raised);
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-index-summary code {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--color-text);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-attributes {
+  margin-top: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-section-label {
+  margin: 0 0 8px;
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-attributes ul,
+:where(.redis-workspace-root, .redis-portal) .key-search-index-list {
+  display: grid;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-attributes li,
+:where(.redis-workspace-root, .redis-portal) .key-search-index-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-background);
+  color: var(--color-text);
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-attributes li > span:first-child,
+:where(.redis-workspace-root, .redis-portal) .key-search-index-list code {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text-strong);
+  font-family: "JetBrains Mono", monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-attributes li > span:nth-child(2),
+:where(.redis-workspace-root, .redis-portal) .key-search-index-list span {
+  flex-shrink: 0;
+  color: var(--color-primary);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-attributes li small {
+  flex-shrink: 0;
+  color: var(--color-muted);
+  font-size: 9px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-query-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-query-form .button {
+  min-width: 86px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-result-summary {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 18px;
+  color: var(--color-muted);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-results-table {
+  min-width: 360px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-pagination {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 14px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-create-panel {
+  display: grid;
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-create-grid {
+  margin-top: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-fields-fieldset {
+  display: grid;
+  gap: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-field-list {
+  display: grid;
+  gap: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(140px, 0.65fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-field-row > .button {
+  min-height: 40px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-unavailable {
+  min-height: 260px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-unavailable h2 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .search-unavailable p {
+  max-width: 60ch;
+  margin: 8px 0 0;
+  line-height: 1.5;
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-search-indexes {
+  display: grid;
+  gap: 12px;
+  margin-top: 20px;
+  padding-top: 20px;
+  border-top: 1px solid var(--color-border);
+}
+
+:where(.redis-workspace-root, .redis-portal) .key-search-indexes h3 {
+  margin: 0;
+  color: var(--color-text-strong);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+/* Workbench */
+
+:where(.redis-workspace-root, .redis-portal) .workbench-page {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-page > :not(.workbench-layout) {
+  flex-shrink: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-layout {
+  display: grid;
+  grid-template-columns: minmax(300px, 0.74fr) minmax(0, 1.26fr);
+  grid-template-rows: minmax(0, 1fr);
+  align-items: stretch;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-command-column {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-command-column,
+:where(.redis-workspace-root, .redis-portal) .workbench-result-panel {
+  position: relative;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-command-column > *,
+:where(.redis-workspace-root, .redis-portal) .workbench-result-panel > * {
+  flex-shrink: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-command-panel {
+  flex-grow: 1;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-command-panel,
+:where(.redis-workspace-root, .redis-portal) .workbench-history-panel,
+:where(.redis-workspace-root, .redis-portal) .workbench-result-panel {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  padding: 18px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-panel);
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-page-heading {
+  align-items: flex-start;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-panel-heading {
+  flex: 0 0 auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-form {
+  display: flex;
+  min-height: 0;
+  flex: 1 1 auto;
+  flex-direction: column;
+  margin-top: 18px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-form .field {
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-form textarea {
+  min-height: 180px;
+  flex: 1 1 auto;
+  resize: none;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-continue {
+  margin-top: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-continue > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-continue input {
+  width: 14px;
+  height: 14px;
+  accent-color: var(--color-primary);
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-suggestions {
+  display: grid;
+  gap: 3px;
+  max-height: 190px;
+  margin: 8px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-suggestions li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 34px;
+  gap: 12px;
+  padding: 6px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+  background: var(--color-surface-interactive);
+  cursor: pointer;
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-suggestions li:hover,
+:where(.redis-workspace-root, .redis-portal) .command-suggestion-active {
+  border-color: var(--color-primary);
+  color: var(--color-text-strong);
+  background: var(--color-surface-selected);
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-suggestions strong {
+  color: var(--color-primary);
+  font-family: "JetBrains Mono", monospace;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-suggestions span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-shortcut {
+  margin: 0;
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-history-list {
+  display: grid;
+  gap: 4px;
+  margin: 14px -4px 0;
+  padding: 0 4px;
+  list-style: none;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-history-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: 40px;
+  gap: 10px;
+  padding: 7px 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  background: var(--color-surface-interactive);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast);
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-history-button:hover,
+:where(.redis-workspace-root, .redis-portal) .workbench-history-button:focus-visible {
+  border-color: var(--color-primary);
+  background: var(--color-surface-selected);
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-history-button code {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-history-button time {
+  flex-shrink: 0;
+  color: var(--color-muted);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 9px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-result-actions {
+  display: flex;
+  align-items: end;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-result-format {
+  min-width: 92px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-result-format > span {
+  font-size: 9px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-result-format select {
+  min-height: 32px;
+  padding: 6px 34px 6px 10px;
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-batch-results {
+  display: grid;
+  gap: 10px;
+  margin: 18px 0 0;
+  padding: 0 4px;
+  list-style: none;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-batch-results li {
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-background);
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-batch-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-batch-heading code {
+  overflow: hidden;
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: pre-wrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-batch-results .command-result-pre {
+  margin-top: 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-result-details {
+  min-height: 0;
+  margin-top: 18px;
+  border-top: 1px solid var(--color-border);
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-result-summary {
+  min-height: 40px;
+  padding: 11px 0;
+  color: var(--color-primary);
+  cursor: pointer;
+  font-size: 11px;
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .command-result-pre {
+  margin: 0;
+  padding: 13px;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-success-text);
+  background: var(--color-background);
+  font-family: "JetBrains Mono", "SourceCodePro", monospace;
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workbench-empty-result {
+  margin: 18px 0 0;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+/* Database overview */
+
+:where(.redis-workspace-root, .redis-portal) .database-page {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 14px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-page-heading {
+  align-items: flex-start;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-overview-page {
+  min-height: 0;
+  flex: 1 1 0;
+  overflow: hidden;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-overview-page > .database-page-heading {
+  flex-shrink: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-overview-page > .database-page-heading > :first-child {
+  min-width: 0;
+  flex: 1;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-page-actions {
+  flex-shrink: 0;
+  gap: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-auto-refresh {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-auto-refresh > .app-select-control {
+  width: 100px;
+  flex: 0 0 auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-page-content {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 14px;
+  padding: 2px 4px 4px;
+  overflow: auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-page-content > * {
+  flex-shrink: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-metric-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-metric-card {
+  display: grid;
+  min-width: 0;
+  min-height: 84px;
+  gap: 9px;
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-panel);
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-metric-card span {
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-metric-card strong {
+  overflow: hidden;
+  color: var(--color-text-strong);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 15px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-panel {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-panel);
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-panel-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-panel-heading h3 {
+  margin: 4px 0 0;
+  color: var(--color-text-strong);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-current {
+  flex: 0 0 auto;
+  padding-top: 4px;
+  color: var(--color-primary);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-table-wrap {
+  margin: 16px -4px -4px;
+  overflow-x: auto;
+  padding: 0 4px 4px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-table {
+  width: 100%;
+  min-width: 620px;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-table th,
+:where(.redis-workspace-root, .redis-portal) .database-table td {
+  padding: 11px 9px;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-table thead th {
+  color: var(--color-muted);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-table tbody th {
+  color: var(--color-text-strong);
+  font-weight: 500;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-table tbody td {
+  color: var(--color-text);
+  font-family: "JetBrains Mono", monospace;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-table tbody tr:last-child th,
+:where(.redis-workspace-root, .redis-portal) .database-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-select-action {
+  width: 100%;
+  max-width: 160px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-current-badge {
+  border-color: var(--color-success-border);
+  color: var(--color-success-text);
+  background: var(--color-success-surface);
+  cursor: default;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-module-list {
+  display: grid;
+  gap: 8px;
+  margin: 16px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-module-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-background);
+  font-size: 11px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-module-list strong {
+  color: var(--color-text-strong);
+  font-family: "JetBrains Mono", monospace;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-module-list span,
+:where(.redis-workspace-root, .redis-portal) .empty-state-compact,
+:where(.redis-workspace-root, .redis-portal) .inline-error {
+  color: var(--color-muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+:where(.redis-workspace-root, .redis-portal) .empty-state-compact {
+  margin: 16px 0 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .inline-error {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--color-danger-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-danger-text);
+  background: var(--color-danger-surface);
+}
+
+/* Database analysis and instance details */
+
+:where(.redis-workspace-root, .redis-portal) .database-analysis-page,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] {
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .analysis-form,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .form-grid {
+  grid-template-columns: minmax(0, 1.35fr) repeat(2, minmax(140px, 0.65fr));
+  gap: 12px;
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-background);
+}
+
+:where(.redis-workspace-root, .redis-portal) .analysis-form .field,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .form-grid .field {
+  min-width: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .analysis-summary-grid,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-metric-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-metric-card {
+  min-height: 96px;
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-metric-card:hover {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface-raised);
+}
+
+:where(.redis-workspace-root, .redis-portal) .analysis-table,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-table {
+  min-width: 680px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-table-wrap,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-table-wrap {
+  max-width: 100%;
+  overscroll-behavior-inline: contain;
+}
+
+:where(.redis-workspace-root, .redis-portal) .analysis-progress,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-panel[aria-labelledby="expiration-groups-title"] .database-module-list {
+  gap: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .analysis-progress > li,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-panel[aria-labelledby="expiration-groups-title"] .database-module-list li {
+  display: grid;
+  grid-template-columns: minmax(104px, 0.8fr) minmax(0, 1.2fr);
+  align-items: center;
+  gap: 8px 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .analysis-progress > li > :last-child,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-panel[aria-labelledby="expiration-groups-title"] .database-module-list li > :last-child {
+  grid-column: 1 / -1;
+}
+
+:where(.redis-workspace-root, .redis-portal) .instance-detail-grid,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-metric-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-module-list li {
+  min-height: 42px;
+  transition: border-color var(--transition-fast), background var(--transition-fast);
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-module-list li:hover {
+  border-color: var(--color-border-strong);
+  background: var(--color-surface-raised);
+}
+
+:where(.redis-workspace-root, .redis-portal) .instance-command-table,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-panel[aria-labelledby="command-stats-title"] .database-table {
+  min-width: 760px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-panel[aria-labelledby="command-stats-title"] .database-table tbody th {
+  color: var(--color-primary);
+  font-family: "JetBrains Mono", monospace;
+}
+
+/* Observability */
+
+:where(.redis-workspace-root, .redis-portal) .observability-page {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 14px;
+  overflow: hidden;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-page-content {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex: 1 1 0;
+  flex-direction: column;
+  gap: 14px;
+  padding: 2px 4px 4px;
+  overflow: auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-page-content > * {
+  flex-shrink: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-config-summary,
+:where(.redis-workspace-root, .redis-portal) .observability-session-note {
+  color: var(--color-muted);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-tabs {
+  display: flex;
+  width: fit-content;
+  max-width: 100%;
+  flex-shrink: 0;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-interactive);
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-tab {
+  display: grid;
+  min-width: 150px;
+  gap: 3px;
+  padding: 9px 13px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+  background: transparent;
+  cursor: pointer;
+  font-size: 12px;
+  text-align: left;
+  transition: border-color var(--transition-fast), background-color var(--transition-fast),
+    color var(--transition-fast);
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-tab:hover,
+:where(.redis-workspace-root, .redis-portal) .observability-tab:focus-visible {
+  border-color: var(--color-border-strong);
+  color: var(--color-text-strong);
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-tab-active {
+  border-color: var(--color-primary);
+  color: var(--color-text-strong);
+  background: var(--color-primary-surface);
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-tab small {
+  color: inherit;
+  font-size: 9px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-content {
+  display: grid;
+  gap: 14px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-panel {
+  min-width: 0;
+  padding: 18px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-panel);
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-panel-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-panel-heading h3 {
+  margin: 4px 0 0;
+  color: var(--color-text-strong);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-toolbar {
+  display: flex;
+  align-items: end;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-inline-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-inline-field > .app-select-control {
+  width: 86px;
+  flex: 0 0 auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-inline-field select {
+  min-height: 40px;
+  padding: 8px 34px 8px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.2;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-panel-hint {
+  margin: 14px 0 0;
+  text-align: left;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-warning {
+  margin: 16px 0 0;
+  padding: 11px 13px;
+  border: 1px solid var(--color-danger-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-danger-text);
+  background: var(--color-danger-surface);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-table-wrap {
+  margin: 16px -4px -4px;
+  overflow-x: auto;
+  padding: 0 4px 4px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-table {
+  width: 100%;
+  min-width: 760px;
+  border-collapse: collapse;
+  font-size: 11px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-table th,
+:where(.redis-workspace-root, .redis-portal) .observability-table td {
+  max-width: 360px;
+  padding: 11px 9px;
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-table thead th {
+  color: var(--color-muted);
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-table tbody td {
+  color: var(--color-text);
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-mono {
+  color: var(--color-muted) !important;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-command,
+:where(.redis-workspace-root, .redis-portal) .observability-message {
+  display: block;
+  max-width: 360px;
+  overflow: hidden;
+  color: var(--color-success-text);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+  line-height: 1.55;
+  text-overflow: ellipsis;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-config-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-config-grid .field small,
+:where(.redis-workspace-root, .redis-portal) .pubsub-subscribe-grid .field small {
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1.4;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-panel-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-form-note {
+  color: var(--color-muted);
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 9px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+  font-family: "JetBrains Mono", monospace;
+  font-size: 10px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-status-running {
+  border-color: var(--color-success-border);
+  color: var(--color-success-text);
+  background: var(--color-success-surface);
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-status-stopped {
+  border-color: var(--color-border-strong);
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-status-dot {
+  width: 7px;
+  height: 7px;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-status-running .observability-status-dot {
+  background: currentColor;
+}
+
+:where(.redis-workspace-root, .redis-portal) .pubsub-subscribe-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(180px, 0.36fr);
+  gap: 16px;
+  margin-top: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .pubsub-subscribe-grid textarea {
+  min-height: 102px;
+  resize: vertical;
+  font-family: "JetBrains Mono", monospace;
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+:where(.redis-workspace-root, .redis-portal) .pubsub-subscribe-actions {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-direction: column;
+  gap: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .checkbox-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--color-muted);
+  font-size: 11px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-session-note {
+  margin: 14px 0 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .pubsub-publish-grid {
+  display: grid;
+  grid-template-columns: minmax(150px, 0.42fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 12px;
+  margin-top: 16px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .pubsub-message-field {
+  min-width: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .pubsub-message-table-wrap {
+  max-height: 460px;
+  overflow-y: auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .pubsub-message-table {
+  min-width: 680px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .profiler-controls {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 4px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .profiler-controls .observability-panel-hint {
+  margin-top: 12px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .profiler-event-table-wrap {
+  max-height: 520px;
+  overflow-y: auto;
+}
+
+:where(.redis-workspace-root, .redis-portal) .profiler-event-table {
+  min-width: 800px;
+}
+
+/* Utility and responsive behavior */
+
+:where(.redis-workspace-root, .redis-portal) .sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (max-width: 1080px) {
+  .redis-workspace-root {
+    --sidebar-width: 76px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-sidebar {
+    align-items: center;
+    padding-inline: 8px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-brand {
+    padding-inline: 0;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-brand > div,
+:where(.redis-workspace-root, .redis-portal) .app-back-label,
+:where(.redis-workspace-root, .redis-portal) .app-navigation-label,
+:where(.redis-workspace-root, .redis-portal) .app-navigation-copy,
+:where(.redis-workspace-root, .redis-portal) .app-sidebar-actions .shortcuts-trigger-label,
+:where(.redis-workspace-root, .redis-portal) .app-sidebar-footer {
+    display: none;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-back-button {
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-home-header {
+    padding-inline: 24px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .workspace.workspace-home {
+    padding-inline: 24px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-navigation {
+    width: 100%;
+    margin-top: 32px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-navigation-item {
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-navigation-icon {
+    width: 24px;
+    height: 24px;
+    flex-basis: 24px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-sidebar-actions .shortcuts-trigger {
+    justify-content: center;
+    padding-inline: 0;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .workspace {
+    padding-inline: 24px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .browser-layout,
+:where(.redis-workspace-root, .redis-portal) .workbench-layout {
+    grid-template-columns: minmax(250px, 0.85fr) minmax(0, 1.15fr);
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .database-metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .analysis-summary-grid,
+:where(.redis-workspace-root, .redis-portal) .instance-detail-grid,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-metric-grid,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .redis-workspace-root {
+    overflow: auto;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-shell {
+    display: flex;
+    min-height: 100%;
+    height: auto;
+    flex-direction: column;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-sidebar {
+    min-height: 64px;
+    flex: 0 0 64px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 10px 12px;
+    border-right: 0;
+    border-bottom: 1px solid #27304f;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-brand > div {
+    display: block;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-sidebar .app-brand > div {
+    display: none;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-back-button {
+    width: 44px;
+    min-height: 44px;
+    flex: 0 0 44px;
+    margin-top: 0;
+    padding: 0;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-back-button + .app-navigation {
+    margin-top: 0;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-home-header {
+    gap: 12px;
+    padding: 14px 12px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-home-actions {
+    width: 100%;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-home-navigation {
+    gap: 4px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-home-actions .shortcuts-trigger-label,
+:where(.redis-workspace-root, .redis-portal) .app-home-actions .shortcuts-trigger kbd {
+    display: none;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-home-actions .shortcuts-trigger {
+    width: 40px;
+    padding-inline: 0;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .workspace.workspace-home {
+    padding: 24px 12px 32px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-navigation {
+    display: flex;
+    width: auto;
+    max-width: 100%;
+    flex: 0 0 auto;
+    gap: 3px;
+    margin: 0;
+    overflow-x: auto;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-navigation-item {
+    width: 44px;
+    min-height: 44px;
+    flex: 0 0 44px;
+    padding: 0;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-navigation-item-active {
+    box-shadow: inset 0 -3px 0 var(--color-primary);
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-main {
+    min-height: calc(100dvh - 64px);
+    overflow: visible;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-shell-browser .app-main,
+:where(.redis-workspace-root, .redis-portal) .app-shell-workbench .app-main,
+:where(.redis-workspace-root, .redis-portal) .app-shell-database .app-main,
+:where(.redis-workspace-root, .redis-portal) .app-shell-observability .app-main {
+    min-height: 0;
+    flex: 1 1 0;
+    overflow: hidden;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-shell-browser .app-navigation,
+:where(.redis-workspace-root, .redis-portal) .app-shell-workbench .app-navigation,
+:where(.redis-workspace-root, .redis-portal) .app-shell-database .app-navigation,
+:where(.redis-workspace-root, .redis-portal) .app-shell-observability .app-navigation {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .app-sidebar-actions {
+    width: 44px;
+    flex: 0 0 44px;
+    margin-top: 0;
+    padding: 0;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .workspace {
+    padding: 18px 12px 28px;
+    overflow: visible;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .page-heading,
+:where(.redis-workspace-root, .redis-portal) .panel-heading,
+:where(.redis-workspace-root, .redis-portal) .browser-panel-heading,
+:where(.redis-workspace-root, .redis-portal) .workbench-panel-heading,
+:where(.redis-workspace-root, .redis-portal) .database-panel-heading,
+:where(.redis-workspace-root, .redis-portal) .observability-panel-heading {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .page-heading-actions {
+    width: 100%;
+    justify-content: flex-start;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .connection-tls-heading {
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .panel-hint,
+:where(.redis-workspace-root, .redis-portal) .browser-connection-id,
+:where(.redis-workspace-root, .redis-portal) .workbench-connection-id,
+:where(.redis-workspace-root, .redis-portal) .database-current {
+    padding-top: 0;
+    text-align: left;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .page-heading h2 {
+    font-size: 18px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .form-grid,
+:where(.redis-workspace-root, .redis-portal) .analysis-form,
+:where(.redis-workspace-root, .redis-portal) .browser-add-key-grid,
+:where(.redis-workspace-root, .redis-portal) .module-toolbar,
+:where(.redis-workspace-root, .redis-portal) .module-form-grid,
+:where(.redis-workspace-root, .redis-portal) .module-form-grid-wide,
+:where(.redis-workspace-root, .redis-portal) .module-action-grid,
+:where(.redis-workspace-root, .redis-portal) .settings-layout,
+:where(.redis-workspace-root, .redis-portal) .browser-layout,
+:where(.redis-workspace-root, .redis-portal) .search-layout,
+:where(.redis-workspace-root, .redis-portal) .workbench-layout,
+:where(.redis-workspace-root, .redis-portal) .observability-config-grid,
+:where(.redis-workspace-root, .redis-portal) .pubsub-subscribe-grid,
+:where(.redis-workspace-root, .redis-portal) .pubsub-publish-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .observability-tabs {
+    width: 100%;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .observability-tab {
+    min-width: 0;
+    flex: 1 1 0;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .observability-toolbar {
+    width: 100%;
+    align-items: stretch;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .observability-panel-actions {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .database-metric-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .analysis-summary-grid,
+:where(.redis-workspace-root, .redis-portal) .instance-detail-grid,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-metric-grid,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-metric-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .analysis-progress > li,
+:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-panel[aria-labelledby="expiration-groups-title"] .database-module-list li {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .browser-layout,
+:where(.redis-workspace-root, .redis-portal) .search-layout,
+:where(.redis-workspace-root, .redis-portal) .workbench-layout {
+    min-height: 0;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .search-field-row,
+:where(.redis-workspace-root, .redis-portal) .search-query-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .browser-list-panel,
+:where(.redis-workspace-root, .redis-portal) .browser-detail-panel,
+:where(.redis-workspace-root, .redis-portal) .workbench-command-panel,
+:where(.redis-workspace-root, .redis-portal) .workbench-history-panel,
+:where(.redis-workspace-root, .redis-portal) .workbench-result-panel {
+    min-height: 0;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .browser-layout,
+:where(.redis-workspace-root, .redis-portal) .workbench-layout {
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .browser-panel-heading {
+    flex-direction: row;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .command-form textarea {
+    min-height: 180px;
+    resize: vertical;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .connection-form-panel,
+:where(.redis-workspace-root, .redis-portal) .browser-detail-panel,
+:where(.redis-workspace-root, .redis-portal) .workbench-command-panel,
+:where(.redis-workspace-root, .redis-portal) .workbench-history-panel,
+:where(.redis-workspace-root, .redis-portal) .workbench-result-panel,
+:where(.redis-workspace-root, .redis-portal) .database-panel,
+:where(.redis-workspace-root, .redis-portal) .observability-panel {
+    padding: 16px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .module-summary-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .module-toolbar .button,
+:where(.redis-workspace-root, .redis-portal) .module-query-form > .button,
+:where(.redis-workspace-root, .redis-portal) .module-action-card > .button {
+    width: 100%;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .module-selection-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .editor-row-hash,
+:where(.redis-workspace-root, .redis-portal) .editor-row-zset,
+:where(.redis-workspace-root, .redis-portal) .detail-rename-row,
+:where(.redis-workspace-root, .redis-portal) .ttl-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .detail-info-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .card-actions {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .browser-add-key-footer {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .browser-add-key-footer .field {
+    width: 100%;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .connection-status {
+    order: -1;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .card-actions .button,
+:where(.redis-workspace-root, .redis-portal) .form-actions .button,
+:where(.redis-workspace-root, .redis-portal) .editor-actions .button {
+    width: 100%;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .form-actions,
+:where(.redis-workspace-root, .redis-portal) .editor-actions {
+    align-items: stretch;
+    flex-direction: column-reverse;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .pubsub-subscribe-actions {
+    gap: 12px;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .profiler-controls {
+    align-items: stretch;
+    flex-direction: column;
+  }
+
+  :where(.redis-workspace-root, .redis-portal) .pubsub-subscribe-actions .button,
+:where(.redis-workspace-root, .redis-portal) .pubsub-publish-grid .button,
+:where(.redis-workspace-root, .redis-portal) .observability-panel-actions .button,
+:where(.redis-workspace-root, .redis-portal) .profiler-controls .button {
+    width: 100%;
+  }
+}
+
+:where(.redis-workspace-root, .redis-portal) .topology-page { min-width: 0; max-width: 100%; }
+:where(.redis-workspace-root, .redis-portal) .topology-table-wrap { min-width: 0; max-width: 100%; overflow-x: auto; }
+:where(.redis-workspace-root, .redis-portal) .topology-table { min-width: 1700px; }
+:where(.redis-workspace-root, .redis-portal) .topology-table th,
+:where(.redis-workspace-root, .redis-portal) .topology-table td { max-width: 260px; overflow-wrap: anywhere; }
+:where(.redis-workspace-root, .redis-portal) .topology-dial-address { display: block; }
+:where(.redis-workspace-root, .redis-portal) .workspace-context,
+:where(.redis-workspace-root, .redis-portal) .connection-tls-panel p,
+:where(.redis-workspace-root, .redis-portal) .database-panel summary { overflow-wrap: anywhere; }
+:where(.redis-workspace-root, .redis-portal) .connection-form textarea,
+:where(.redis-workspace-root, .redis-portal) .connection-form select { max-width: 100%; }
+@media (max-width: 760px) {
+  :where(.redis-workspace-root, .redis-portal) .app-navigation { flex: 1 1 0; min-width: 0; }
+  :where(.redis-workspace-root, .redis-portal) .app-brand { flex-shrink: 0; }
+  :where(.redis-workspace-root, .redis-portal) .workspace.workspace-connections { padding: 12px 16px 20px; }
+  :where(.redis-workspace-root, .redis-portal) .connections-heading { align-items: center; gap: 12px; }
+  :where(.redis-workspace-root, .redis-portal) .connections-search { flex: 1 1 220px; }
+  :where(.redis-workspace-root, .redis-portal) .connections-count { min-height: 24px; }
+  :where(.redis-workspace-root, .redis-portal) .connection-list-header,
+:where(.redis-workspace-root, .redis-portal) .connection-row { grid-template-columns: minmax(0, 1fr) 56px 96px 82px 204px; gap: 10px; padding-inline: 12px; }
+  :where(.redis-workspace-root, .redis-portal) .connection-tag-row { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  :where(.redis-workspace-root, .redis-portal) .connection-tag-row > .button { grid-column: 1 / -1; justify-self: end; }
+  :where(.redis-workspace-root, .redis-portal) .connection-tag-actions .button { flex: 1 1 auto; }
+}
+
+@media (max-width: 560px) {
+  :where(.redis-workspace-root, .redis-portal) .connection-list-header { display: none; }
+  :where(.redis-workspace-root, .redis-portal) .connection-row { grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding-block: 10px; }
+  :where(.redis-workspace-root, .redis-portal) .connection-name { grid-column: 1; grid-row: 1; }
+  :where(.redis-workspace-root, .redis-portal) .connection-database { grid-column: 1; grid-row: 2; }
+  :where(.redis-workspace-root, .redis-portal) .connection-local { grid-column: 2; grid-row: 2; justify-self: end; }
+  :where(.redis-workspace-root, .redis-portal) .connection-detail-label { display: inline; }
+  :where(.redis-workspace-root, .redis-portal) .connection-row-actions { grid-column: 1 / -1; }
+  :where(.redis-workspace-root, .redis-portal) .connection-row .connection-status { grid-column: 2; grid-row: 1; justify-self: end; }
+  :where(.redis-workspace-root, .redis-portal) .connections-toolbar { column-gap: 8px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :where(.redis-workspace-root, .redis-portal) *,
+:where(.redis-workspace-root, .redis-portal) *::before,
+:where(.redis-workspace-root, .redis-portal) *::after {
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+  }
+}
+
+:where(.redis-workspace-root, .redis-portal) .bulk-task-panel { margin: 0; max-height: 36vh; overflow: auto; padding: 14px 18px; }
+:where(.redis-workspace-root, .redis-portal) .bulk-task-panel summary { cursor: pointer; font-weight: 600; }
+:where(.redis-workspace-root, .redis-portal) .bulk-task-panel article { border-top: 1px solid var(--color-border); padding: 12px 0; }
+:where(.redis-workspace-root, .redis-portal) .bulk-task-panel progress { max-width: 100%; margin-right: 12px; }

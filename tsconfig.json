@@ -18,7 +18,10 @@
     "noFallthroughCasesInSwitch": true,
     "baseUrl": ".",
     "paths": {
-      "@terminal/*": ["./src/workspaces/terminal/*"]
+      "@terminal/*": ["./src/workspaces/terminal/*"],
+      "@db/*": ["./src/workspaces/db/*"],
+      "@es/*": ["./src/workspaces/es/*"],
+      "@redis/*": ["./src/workspaces/redis/*"]
     }
   },
   "include": ["src"]

@@ -3,7 +3,10 @@ import tailwindcssAnimate from "tailwindcss-animate";
 
 const config = {
   darkMode: ["selector", '[data-theme="dark"]'],
-  content: ["./src/workspaces/terminal/**/*.{ts,tsx}"],
+  content: [
+    "./src/workspaces/terminal/**/*.{ts,tsx}",
+    "./src/workspaces/es/**/*.{ts,tsx}",
+  ],
   corePlugins: {
     preflight: false,
   },
@@ -62,6 +65,9 @@ const config = {
         lg: "var(--term-radius)",
         md: "calc(var(--term-radius) - 2px)",
         sm: "calc(var(--term-radius) - 4px)",
+      },
+      boxShadow: {
+        panel: "0 8px 22px rgba(23, 51, 105, 0.08)",
       },
       keyframes: {
         "accordion-down": {

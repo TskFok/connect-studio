@@ -1,5 +1,5 @@
 pub mod connection;
-mod credentials;
+pub(crate) mod credentials;
 pub mod file_transfer;
 pub mod group;
 pub mod migration;
@@ -8,9 +8,14 @@ use rusqlite::Connection;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
+use crate::master_key::MasterKeyProvider;
+
 pub struct Database(pub Mutex<Connection>);
 
-pub fn init_database(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
+pub fn init_database(
+    app: &AppHandle,
+    master_key: &MasterKeyProvider,
+) -> Result<(), Box<dyn std::error::Error>> {
     let app_dir = app.path().app_data_dir()?;
     std::fs::create_dir_all(&app_dir)?;
     #[cfg(unix)]
@@ -28,7 +33,7 @@ pub fn init_database(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> 
     }
     conn.busy_timeout(std::time::Duration::from_secs(30))?;
     migration::run_migrations(&conn)?;
-    credentials::initialize(&conn)?;
+    credentials::initialize(&conn, master_key)?;
 
     app.manage(Database(Mutex::new(conn)));
     Ok(())

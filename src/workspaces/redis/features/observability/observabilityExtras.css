@@ -1,0 +1,16 @@
+:where(.redis-workspace-root, .redis-portal) .observability-page .observability-toolbar {
+  flex-wrap: wrap;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-page .observability-panel > .field {
+  margin: 14px 0 8px;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-page .observability-panel-heading > div:first-child {
+  flex-shrink: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .observability-page .observability-panel > .panel-hint {
+  text-align: left;
+  line-height: 1.6;
+}

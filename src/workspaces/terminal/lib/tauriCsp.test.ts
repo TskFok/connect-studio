@@ -75,11 +75,17 @@ describe("tauri CSP（终端 + 接口统一安全策略）", () => {
     expect(connectSrc).toContain("http://ipc.localhost");
   });
 
-  it("生产禁止插件对象、外站 frame 与表单提交", () => {
+  it("生产禁止插件对象、外站 frame 与表单提交，并允许本地/blob Worker（Monaco）", () => {
     expect(csp["object-src"]).toBe("'none'");
     expect(csp["frame-src"]).toBe("'self'");
     expect(csp["frame-ancestors"]).toBe("'none'");
     expect(csp["form-action"]).toBe("'none'");
+    expect(tokens(csp["worker-src"], "csp.worker-src")).toEqual(
+      expect.arrayContaining(["'self'", "blob:"]),
+    );
+    expect(tokens(csp["child-src"], "csp.child-src")).toEqual(
+      expect.arrayContaining(["'self'", "blob:"]),
+    );
   });
 
   it("devCsp.script-src 允许 Vite HMR 所需的 eval 与本机开发源", () => {

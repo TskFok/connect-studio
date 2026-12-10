@@ -9,6 +9,8 @@ const PRODUCTION_CSP: Record<string, string> = {
   'img-src': "'self' asset: http://asset.localhost https://asset.localhost data: blob:",
   'font-src': "'self' data:",
   'connect-src': 'ipc: http://ipc.localhost https://ipc.localhost',
+  'worker-src': "'self' blob:",
+  'child-src': "'self' blob:",
   'frame-src': "'self'",
   'object-src': "'none'",
   'base-uri': "'self'",

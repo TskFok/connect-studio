@@ -7,9 +7,14 @@ use rusqlite::{functions::FunctionFlags, Connection, OptionalExtension, Transact
 use std::sync::Arc;
 use thiserror::Error;
 
+use crate::master_key::{KeyDomain, MasterKeyError, MasterKeyProvider, KEYRING_SERVICE};
+
 const VERSION_KEY: &str = "credential_encryption_version";
+const VERSION_LEGACY: &str = "1";
+const VERSION_UNIFIED: &str = "2";
 const CLEANUP_KEY: &str = "credential_cleanup_pending";
 const PREFIX: &str = "sshx:v1:";
+const LEGACY_TERMINAL_KEY_ACCOUNT: &str = "terminal-database-key-v1";
 
 #[derive(Debug, Error)]
 enum CredentialError {
@@ -31,54 +36,42 @@ enum CredentialError {
     Database(#[from] rusqlite::Error),
 }
 
-// 只有系统凭据库边界可替换；测试不接触用户的真实钥匙串。
-trait KeyStore {
-    fn get(&self) -> Result<Option<Vec<u8>>, CredentialError>;
-    fn set(&self, key: &[u8]) -> Result<(), CredentialError>;
+impl From<MasterKeyError> for CredentialError {
+    fn from(error: MasterKeyError) -> Self {
+        match error {
+            MasterKeyError::StoreUnavailable => Self::StoreUnavailable,
+            MasterKeyError::MissingKey => Self::MissingKey,
+            MasterKeyError::InvalidKey => Self::InvalidKey,
+            MasterKeyError::KeyGenerationFailed => Self::EncryptionFailed,
+        }
+    }
 }
 
-struct SystemKeyStore(keyring::Entry);
+// 只有系统凭据库边界可替换；测试不接触用户的真实钥匙串。
+trait LegacyKeyReader {
+    fn get(&self) -> Result<Option<Vec<u8>>, CredentialError>;
+}
 
-impl KeyStore for SystemKeyStore {
+struct LegacySystemKeyReader;
+
+impl LegacyKeyReader for LegacySystemKeyReader {
     fn get(&self) -> Result<Option<Vec<u8>>, CredentialError> {
-        match self.0.get_secret() {
+        let entry = keyring::Entry::new(KEYRING_SERVICE, LEGACY_TERMINAL_KEY_ACCOUNT)
+            .map_err(|_| CredentialError::StoreUnavailable)?;
+        match entry.get_secret() {
             Ok(key) => Ok(Some(key)),
             Err(keyring::Error::NoEntry) => Ok(None),
             Err(_) => Err(CredentialError::StoreUnavailable),
         }
     }
-
-    fn set(&self, key: &[u8]) -> Result<(), CredentialError> {
-        self.0
-            .set_secret(key)
-            .map_err(|_| CredentialError::StoreUnavailable)
-    }
 }
 
-pub(super) fn initialize(conn: &Connection) -> Result<(), Box<dyn std::error::Error>> {
-    let entry = keyring::Entry::new("com.connectstudio.desktop", "terminal-database-key-v1")
-        .map_err(|_| CredentialError::StoreUnavailable)?;
-    initialize_with_store(conn, &SystemKeyStore(entry))?;
+pub(crate) fn initialize(
+    conn: &Connection,
+    master_key: &MasterKeyProvider,
+) -> Result<(), Box<dyn std::error::Error>> {
+    initialize_with_providers(conn, master_key, &LegacySystemKeyReader)?;
     Ok(())
-}
-
-fn load_key(store: &impl KeyStore, encrypted: bool) -> Result<[u8; 32], CredentialError> {
-    if let Some(key) = store.get()? {
-        return key.try_into().map_err(|_| CredentialError::InvalidKey);
-    }
-    if encrypted {
-        return Err(CredentialError::MissingKey);
-    }
-    let mut key = [0u8; 32];
-    OsRng
-        .try_fill_bytes(&mut key)
-        .map_err(|_| CredentialError::EncryptionFailed)?;
-    store.set(&key)?;
-    // 确认系统凭据库确实保存了密钥，再允许写入密文。
-    if store.get()?.as_deref() != Some(key.as_slice()) {
-        return Err(CredentialError::StoreUnavailable);
-    }
-    Ok(key)
 }
 
 fn encrypt(
@@ -162,7 +155,100 @@ fn register_functions(conn: &Connection, key: &[u8; 32]) -> Result<(), Credentia
     Ok(())
 }
 
-fn initialize_with_store(conn: &Connection, store: &impl KeyStore) -> Result<(), CredentialError> {
+fn decrypt_optional(
+    cipher: &Aes256Gcm,
+    ciphertext: Option<String>,
+    id: &str,
+    field: &str,
+) -> Result<Option<String>, CredentialError> {
+    ciphertext
+        .map(|value| decrypt(cipher, &value, id, field))
+        .transpose()
+}
+
+fn migrate_v1_to_v2(
+    transaction: &rusqlite::Transaction<'_>,
+    master_key: &MasterKeyProvider,
+    legacy_reader: &impl LegacyKeyReader,
+) -> Result<(), CredentialError> {
+    let has_encrypted_credentials: bool = transaction.query_row(
+        "SELECT EXISTS(
+            SELECT 1 FROM connections
+            WHERE password IS NOT NULL
+               OR private_key IS NOT NULL
+               OR private_key_passphrase IS NOT NULL
+        )",
+        [],
+        |row| row.get(0),
+    )?;
+
+    if has_encrypted_credentials {
+        let legacy_bytes = legacy_reader.get()?.ok_or(CredentialError::MissingKey)?;
+        let legacy_key: [u8; 32] = legacy_bytes
+            .try_into()
+            .map_err(|_| CredentialError::InvalidKey)?;
+        let legacy_cipher =
+            Aes256Gcm::new_from_slice(&legacy_key).map_err(|_| CredentialError::InvalidKey)?;
+
+        let mut decrypted_rows = Vec::new();
+        {
+            let mut statement = transaction.prepare(
+                "SELECT id, password, private_key, private_key_passphrase FROM connections",
+            )?;
+            let mut rows = statement.query([])?;
+            while let Some(row) = rows.next()? {
+                let id: String = row.get(0)?;
+                let password = decrypt_optional(&legacy_cipher, row.get(1)?, &id, "password")?;
+                let private_key =
+                    decrypt_optional(&legacy_cipher, row.get(2)?, &id, "private_key")?;
+                let passphrase = decrypt_optional(
+                    &legacy_cipher,
+                    row.get(3)?,
+                    &id,
+                    "private_key_passphrase",
+                )?;
+                decrypted_rows.push((id, password, private_key, passphrase));
+            }
+        }
+
+        let unified_key = master_key.derive_key(KeyDomain::TerminalDatabase, true)?;
+        register_functions(transaction, &unified_key)?;
+
+        {
+            let mut update = transaction.prepare(
+                "UPDATE connections SET
+                    password = sshx_encrypt(?1, id, 'password'),
+                    private_key = sshx_encrypt(?2, id, 'private_key'),
+                    private_key_passphrase = sshx_encrypt(?3, id, 'private_key_passphrase')
+                 WHERE id = ?4",
+            )?;
+            for (id, password, private_key, passphrase) in decrypted_rows {
+                update.execute(rusqlite::params![password, private_key, passphrase, id])?;
+            }
+        }
+
+        transaction.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, '1') ON CONFLICT(key) DO UPDATE SET value = '1'",
+            [CLEANUP_KEY],
+        )?;
+    } else {
+        // 无任何已加密连接凭据时，无需读取旧钥匙串条目即可直接切换到统一主密钥。
+        let unified_key = master_key.derive_key(KeyDomain::TerminalDatabase, true)?;
+        register_functions(transaction, &unified_key)?;
+    }
+
+    transaction.execute(
+        "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        [VERSION_KEY, VERSION_UNIFIED],
+    )?;
+    Ok(())
+}
+
+fn initialize_with_providers(
+    conn: &Connection,
+    master_key: &MasterKeyProvider,
+    legacy_reader: &impl LegacyKeyReader,
+) -> Result<(), CredentialError> {
     // ORDER BY 等操作可能对解密后的结果排序，禁止 SQLite 将其溢写到临时文件。
     conn.pragma_update(None, "temp_store", "MEMORY")?;
     conn.pragma_update(None, "secure_delete", "ON")?;
@@ -180,27 +266,35 @@ fn initialize_with_store(conn: &Connection, store: &impl KeyStore) -> Result<(),
             |row| row.get(0),
         )
         .optional()?;
-    if version.as_deref().is_some_and(|value| value != "1") {
-        return Err(CredentialError::UnsupportedVersion);
+    match version.as_deref() {
+        None => {
+            let key = master_key.derive_key(KeyDomain::TerminalDatabase, true)?;
+            register_functions(&transaction, &key)?;
+            transaction.execute_batch(
+                "UPDATE connections SET
+                    password = sshx_encrypt(password, id, 'password'),
+                    private_key = sshx_encrypt(private_key, id, 'private_key'),
+                    private_key_passphrase = sshx_encrypt(private_key_passphrase, id, 'private_key_passphrase');",
+            )?;
+            transaction.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2)",
+                [VERSION_KEY, VERSION_UNIFIED],
+            )?;
+            transaction.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, '1') ON CONFLICT(key) DO UPDATE SET value = '1'",
+                [CLEANUP_KEY],
+            )?;
+        }
+        Some(VERSION_LEGACY) => {
+            migrate_v1_to_v2(&transaction, master_key, legacy_reader)?;
+        }
+        Some(VERSION_UNIFIED) => {
+            let key = master_key.derive_key(KeyDomain::TerminalDatabase, false)?;
+            register_functions(&transaction, &key)?;
+        }
+        Some(_) => return Err(CredentialError::UnsupportedVersion),
     }
-    let key = load_key(store, version.is_some())?;
-    register_functions(&transaction, &key)?;
-    if version.is_none() {
-        transaction.execute_batch(
-            "UPDATE connections SET
-                password = sshx_encrypt(password, id, 'password'),
-                private_key = sshx_encrypt(private_key, id, 'private_key'),
-                private_key_passphrase = sshx_encrypt(private_key_passphrase, id, 'private_key_passphrase');",
-        )?;
-        transaction.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, '1')",
-            [VERSION_KEY],
-        )?;
-        transaction.execute(
-            "INSERT INTO settings (key, value) VALUES (?1, '1') ON CONFLICT(key) DO UPDATE SET value = '1'",
-            [CLEANUP_KEY],
-        )?;
-    }
+
     // 密钥存在但错误、密文被篡改时在启动阶段失败，不把密文当作登录密码使用。
     {
         let mut statement = transaction.prepare(
@@ -230,23 +324,17 @@ fn initialize_with_store(conn: &Connection, store: &impl KeyStore) -> Result<(),
 }
 
 #[cfg(test)]
-#[derive(Default)]
-struct MemoryKeyStore(std::sync::Mutex<Option<Vec<u8>>>);
-
-#[cfg(test)]
-impl KeyStore for MemoryKeyStore {
-    fn get(&self) -> Result<Option<Vec<u8>>, CredentialError> {
-        Ok(self.0.lock().unwrap().clone())
-    }
-    fn set(&self, key: &[u8]) -> Result<(), CredentialError> {
-        *self.0.lock().unwrap() = Some(key.to_vec());
-        Ok(())
-    }
-}
-
-#[cfg(test)]
 pub(super) fn initialize_test(conn: &Connection) {
-    initialize_with_store(conn, &MemoryKeyStore::default()).unwrap();
+    struct EmptyLegacyReader;
+    impl LegacyKeyReader for EmptyLegacyReader {
+        fn get(&self) -> Result<Option<Vec<u8>>, CredentialError> {
+            Ok(None)
+        }
+    }
+    let master_key = MasterKeyProvider::new(Arc::new(
+        crate::master_key::test_support::MemoryMasterKeyStore::default(),
+    ));
+    initialize_with_providers(conn, &master_key, &EmptyLegacyReader).unwrap();
 }
 
 #[cfg(test)]

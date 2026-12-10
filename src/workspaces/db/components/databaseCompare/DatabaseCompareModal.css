@@ -1,0 +1,474 @@
+.database-compare-modal-body {
+  display: grid;
+  gap: 16px;
+  max-height: min(72vh, 760px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  padding: 4px;
+}
+
+.database-compare-modal .ant-modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.database-compare-modal .ant-modal-footer > .ant-btn {
+  margin-inline-start: 0;
+}
+
+.database-sync-preview-button {
+  min-width: 168px;
+}
+
+.database-compare-endpoints {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 48px minmax(0, 1fr);
+  gap: 16px;
+  align-items: center;
+}
+
+.database-compare-endpoints .ant-form-item:last-child {
+  margin-bottom: 0;
+}
+
+.database-compare-swap {
+  justify-self: center;
+  min-width: 44px;
+  min-height: 44px;
+}
+
+.database-compare-results {
+  display: grid;
+  gap: 16px;
+}
+
+.database-compare-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.database-compare-summary .ant-statistic {
+  min-width: 0;
+}
+
+.database-compare-toolbar {
+  display: grid;
+  grid-template-columns: minmax(220px, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+}
+
+.database-sync-selection-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+}
+
+.database-sync-selection-summary,
+.database-sync-drop-control {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.database-sync-drop-control {
+  flex-wrap: nowrap;
+  white-space: nowrap;
+}
+
+.database-sync-selection-count {
+  min-width: 112px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.database-sync-drop-hint {
+  min-height: 22px;
+  padding-inline: 12px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 22px;
+}
+
+.database-sync-preview-body {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding: 4px;
+}
+
+.database-sync-live-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.database-sync-progress {
+  display: grid;
+  gap: 6px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+}
+
+.database-sync-progress > span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.database-sync-progress--indeterminate .ant-progress-bg {
+  width: 35% !important;
+  animation: database-sync-progress-indeterminate 1.4s ease-in-out infinite;
+}
+
+@keyframes database-sync-progress-indeterminate {
+  from {
+    transform: translateX(-120%);
+  }
+
+  to {
+    transform: translateX(290%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .database-sync-progress--indeterminate .ant-progress-bg {
+    width: 35% !important;
+    animation: none;
+    opacity: 0.45;
+  }
+
+  .database-sync-progress
+    .ant-progress.ant-progress-status-active
+    .ant-progress-bg::before {
+    animation: none !important;
+  }
+}
+
+.database-sync-preview-modal .ant-modal {
+  top: 24px;
+  max-height: calc(100dvh - 48px);
+  padding-bottom: 24px;
+}
+
+.database-sync-preview-modal .ant-modal-close {
+  width: 44px;
+  height: 44px;
+}
+
+.database-sync-direction {
+  position: sticky;
+  z-index: 2;
+  top: -4px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+}
+
+.database-sync-direction strong {
+  overflow-wrap: anywhere;
+}
+
+.database-sync-direction span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.database-sync-plan-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+  min-width: 0;
+}
+
+.database-sync-plan-summary {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(88px, 1fr));
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.database-sync-plan-summary .ant-statistic {
+  min-width: 0;
+}
+
+.database-sync-plan-summary .ant-statistic-title {
+  white-space: nowrap;
+}
+
+.database-sync-fingerprint {
+  margin: 0;
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "Courier New", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.database-sync-plan-section,
+.database-sync-execution-result {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.database-sync-section-heading,
+.database-sync-operation-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.database-sync-section-heading h3 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.database-sync-section-heading span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.database-sync-operation-list {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+
+.database-sync-operation {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 6px;
+  background: var(--bg-secondary);
+}
+
+.database-sync-operation-heading strong {
+  overflow-wrap: anywhere;
+}
+
+.database-sync-operation-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.database-sync-operation-tags .ant-tag {
+  margin-inline-end: 0;
+}
+
+.database-sync-operation-summary {
+  margin: 8px 0;
+  color: var(--text-secondary);
+}
+
+.database-sync-sql-list {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+
+.database-sync-sql-list pre {
+  max-width: 100%;
+  margin: 0;
+  overflow-x: auto;
+  padding: 10px 12px;
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family:
+    ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono",
+    "Courier New", monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  scrollbar-gutter: stable;
+  white-space: pre;
+}
+
+.database-sync-sql-list pre:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+.database-sync-item-reason,
+.database-sync-recovery-path {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.database-sync-recovery-path {
+  margin: 8px 0 0;
+}
+
+.database-sync-confirmation {
+  display: grid;
+  gap: 12px;
+  padding-top: 4px;
+}
+
+.database-sync-confirmation .ant-checkbox-wrapper {
+  min-height: 44px;
+  align-items: center;
+  padding: 8px 4px;
+}
+
+.database-sync-preview-modal .ant-modal-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.database-sync-preview-modal .ant-modal-footer > .ant-btn {
+  min-height: 44px;
+  margin-inline-start: 0;
+}
+
+.database-sync-footer-action {
+  min-width: 136px;
+}
+
+.database-sync-confirm-action {
+  min-width: 224px;
+}
+
+.database-sync-failure-detail {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.database-sync-failure-detail strong,
+.database-sync-failure-detail code {
+  overflow-wrap: anywhere;
+}
+
+.database-sync-failure-detail span {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.database-sync-failure-detail code {
+  max-height: 160px;
+  overflow: auto;
+  padding: 8px;
+  border-radius: 4px;
+  background: var(--bg-primary);
+  white-space: pre-wrap;
+}
+
+.database-sync-execution-result .ant-result {
+  padding-block: 16px;
+}
+
+.database-compare-table-wrap,
+.database-compare-expanded-table {
+  min-width: 0;
+  overflow-x: auto;
+}
+
+@media (max-width: 899px) {
+  .database-compare-endpoints {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .database-compare-swap {
+    transform: rotate(90deg);
+  }
+
+  .database-compare-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .database-compare-toolbar {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .database-compare-toolbar .ant-segmented {
+    overflow-x: auto;
+  }
+
+  .database-sync-selection-toolbar {
+    align-items: stretch;
+  }
+
+  .database-sync-selection-summary,
+  .database-sync-drop-control {
+    justify-content: space-between;
+  }
+
+  .database-sync-plan-meta {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .database-sync-plan-summary {
+    grid-template-columns: repeat(3, minmax(88px, 1fr));
+  }
+
+  .database-sync-fingerprint {
+    justify-self: start;
+  }
+}
+
+@media (max-width: 559px) {
+  .database-sync-preview-button {
+    min-width: 0;
+  }
+
+  .database-compare-modal .ant-modal-footer > .ant-btn {
+    flex: 1 1 calc(50% - 4px);
+  }
+
+  .database-sync-plan-summary {
+    grid-template-columns: repeat(2, minmax(88px, 1fr));
+  }
+
+  .database-sync-direction,
+  .database-sync-operation-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .database-sync-preview-modal .ant-modal-footer > .ant-btn {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .database-compare-swap,
+  .database-sync-preview-modal .ant-modal,
+  .database-sync-preview-modal .ant-modal-mask {
+    animation: none !important;
+    transition: none !important;
+  }
+}
