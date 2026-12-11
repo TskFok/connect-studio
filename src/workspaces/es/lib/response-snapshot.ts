@@ -1,5 +1,5 @@
 import type { ResponseSnapshot } from "../types/requests";
-import { serializeJson } from "./utils";
+import { asString, isRecord, serializeJson } from "./utils";
 
 export const RESPONSE_PREVIEW_BYTES = 256 * 1024;
 export const MIN_RESPONSE_PREVIEW_BYTES = 16 * 1024;
@@ -26,14 +26,6 @@ type TextPreview = {
   previewBytes: number;
   truncated: boolean;
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function asString(value: unknown, fallback = "") {
-  return typeof value === "string" ? value : fallback;
-}
 
 function asNumber(value: unknown, fallback = 0) {
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;

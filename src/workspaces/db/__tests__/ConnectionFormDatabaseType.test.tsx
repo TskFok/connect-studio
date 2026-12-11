@@ -393,6 +393,43 @@ describe("ConnectionForm database type defaults", () => {
         password: undefined,
         database: undefined,
       });
+      expect(mockApi.saveConnection.mock.calls[0][0]).not.toHaveProperty(
+        "group_id"
+      );
+    });
+  });
+
+  it("编辑已分组的 PostgreSQL 连接并改名后，保存时保留分组", async () => {
+    const config = {
+      id: "postgres-1",
+      database_type: "postgres" as const,
+      name: "PostgreSQL",
+      host: "db.internal",
+      port: 5432,
+      username: "postgres",
+      group_id: "servers",
+    };
+    mockApi.saveConnection.mockResolvedValue(undefined);
+    mockApi.listSavedConnections.mockResolvedValue([
+      { ...config, name: "Staging PostgreSQL" },
+    ]);
+    useConnectionStore.setState({ editingConnection: config });
+    render(<ConnectionForm />);
+
+    fireEvent.change(screen.getByRole("textbox", { name: "连接名称" }), {
+      target: { value: "Staging PostgreSQL" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /保存$/ }));
+
+    await waitFor(() => {
+      expect(mockApi.saveConnection).toHaveBeenCalledWith(
+        expect.objectContaining({
+          id: "postgres-1",
+          database_type: "postgres",
+          name: "Staging PostgreSQL",
+          group_id: "servers",
+        })
+      );
     });
   });
 
@@ -747,6 +784,41 @@ describe("ConnectionForm database type defaults", () => {
         read_only: true,
         skip_dangerous_sql_confirm: false,
       });
+      expect(mockApi.saveConnection.mock.calls[0][0]).not.toHaveProperty(
+        "group_id"
+      );
+    });
+  });
+
+  it("编辑已分组的 SQLite 文件路径后，保存并连接时保留分组", async () => {
+    const config = {
+      id: "sqlite-1",
+      database_type: "sqlite" as const,
+      name: "Local SQLite",
+      host: "",
+      port: 0,
+      username: "",
+      sqlite_path: "/tmp/app.db",
+      group_id: "local-files",
+    };
+    const updatedConfig = { ...config, sqlite_path: "/tmp/staging.db" };
+    mockApi.saveConnection.mockResolvedValue(undefined);
+    mockApi.listSavedConnections.mockResolvedValue([updatedConfig]);
+    mockApi.getDecryptedConnection.mockResolvedValue(updatedConfig);
+    mockApi.connect.mockResolvedValue("sqlite-session");
+    useConnectionStore.setState({ editingConnection: config });
+    render(<ConnectionForm />);
+
+    fireEvent.change(screen.getByRole("textbox", { name: "SQLite 文件" }), {
+      target: { value: " /tmp/staging.db " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /保存并连接/ }));
+
+    await waitFor(() => {
+      expect(mockApi.saveConnection).toHaveBeenCalledWith(
+        expect.objectContaining(updatedConfig)
+      );
+      expect(mockApi.connect).toHaveBeenCalledWith(updatedConfig);
     });
   });
 

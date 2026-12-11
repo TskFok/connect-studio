@@ -143,7 +143,9 @@ describe("ConsoleEditor", () => {
 
   it("模型销毁并再次挂载后只注册一次语言和补全", () => {
     const tokenStyle = document.createElement("style");
-    tokenStyle.textContent = readFileSync("src/styles/tokens.css", "utf8");
+    tokenStyle.textContent = readFileSync("src/styles/tokens.css", "utf8") + `
+      [data-theme="light"], [data-theme="dark"] { --warn: rgb(255, 220, 10); --info: invalid; }
+    `;
     document.head.appendChild(tokenStyle);
     const readSurface = (theme: "light" | "dark") => {
       const probe = document.createElement("div");
@@ -203,6 +205,10 @@ describe("ConsoleEditor", () => {
       base: "vs-dark",
       colors: expect.objectContaining({ "editor.background": darkSurface, "editorGutter.background": darkSurface }),
     }));
+    for (const [, theme] of defineTheme.mock.calls) {
+      expect(theme.rules.map(({ token }: { token: string }) => token)).not.toContain("string");
+      expect(theme.rules.map(({ token }: { token: string }) => token)).not.toContain("string.escape");
+    }
     expect(registerCompletionItemProvider).toHaveBeenCalledTimes(1);
   });
 

@@ -61,6 +61,7 @@ import {
   saveConnectionPassword,
   type TerminalSshHostSummary,
 } from "../lib/tauri";
+import { asString, isRecord } from "../lib/utils";
 import { useEsHost } from "./workspace-context";
 import { removeConnectionsFromStorage } from "../lib/connection-state";
 import { type RequestImportMode } from "../lib/request-import-export";
@@ -91,6 +92,7 @@ import type {
   ConnectionProfile,
   SshProfile,
   SshProfileFormValues,
+  SshTunnelConfig,
 } from "../types/connections";
 import type {
   ConnectionSearchMetadata,
@@ -366,19 +368,39 @@ function appendLocalLogEntry(logs: ErrorLogEntry[], entry: ErrorLogEntry) {
   return [entry, ...logs].slice(0, MAX_ERROR_LOGS);
 }
 
+const STORED_DATE_FALLBACK = new Date(0).toISOString();
+
+function normalizeStoredTunnel(value: SshTunnelConfig | null | undefined): SshTunnelConfig | null {
+  if (!isRecord(value) || typeof value.host !== "string" || typeof value.username !== "string"
+    || !Number.isInteger(value.port) || value.port < 1 || value.port > 65535
+    || (value.authMethod !== "password" && value.authMethod !== "privateKey")) return null;
+
+  return { ...value, privateKeyPath: asString(value.privateKeyPath) };
+}
+
 function normalizeStoredConnection(connection: ConnectionProfile) {
+  const sshTunnel = normalizeStoredTunnel(connection.sshTunnel);
+  const sshProfileId = asString(connection.sshProfileId) || (connection.sshTunnel ? connection.id : null);
+  const createdAt = asString(connection.createdAt, STORED_DATE_FALLBACK);
+  const updatedAt = asString(connection.updatedAt, createdAt);
   return normalizeConnectionProfileSecurity({
     ...connection,
-    sshProfileId: connection.sshProfileId ?? (connection.sshTunnel ? connection.id : null),
-    sshTunnel: connection.sshTunnel ?? null,
+    name: asString(connection.name, connection.id),
+    baseUrl: asString(connection.baseUrl),
+    username: asString(connection.username),
+    createdAt,
+    updatedAt,
+    lastUsedAt: asString(connection.lastUsedAt, updatedAt),
+    sshProfileId,
+    sshTunnel,
   } satisfies ConnectionProfile);
 }
 
 function normalizeStoredDraft(draft: LegacyStoredDraft): ConsoleDraft {
   return {
     connectionId: draft.connectionId,
-    name: draft.name ?? "",
-    content: draft.content ?? "GET /_cluster/health",
+    name: asString(draft.name),
+    content: asString(draft.content, createDefaultDraft(draft.connectionId).content),
     activeSavedRequestId: draft.activeSavedRequestId ?? null,
     response: draft.response ?? null,
   };
@@ -388,31 +410,27 @@ function normalizeStoredErrorLog(log: ErrorLogEntry, responsePreviewBytes: numbe
   log = redactSensitiveValue(log);
   return {
     ...log,
-    diagnostics: (log.diagnostics ?? []).map((item) => createTextPreview(item, responsePreviewBytes).text),
-    rawResponse: log.rawResponse ? createTextPreview(log.rawResponse, responsePreviewBytes).text : undefined,
+    createdAt: asString(log.createdAt, STORED_DATE_FALLBACK),
+    title: asString(log.title),
+    summary: asString(log.summary),
+    diagnostics: Array.isArray(log.diagnostics)
+      ? log.diagnostics.filter((item) => typeof item === "string").map((item) => createTextPreview(item, responsePreviewBytes).text)
+      : [],
+    rawResponse: typeof log.rawResponse === "string" ? createTextPreview(log.rawResponse, responsePreviewBytes).text : undefined,
   } satisfies ErrorLogEntry;
 }
 
-function normalizeStringRecordOfLists(
-  value: Record<string, unknown> | undefined | null,
-): Record<string, string[]> {
-  if (!value || typeof value !== "object") {
-    return {};
-  }
-  const result: Record<string, string[]> = {};
-  Object.entries(value).forEach(([key, list]) => {
-    const trimmedKey = key.trim();
-    if (!trimmedKey || !Array.isArray(list)) {
-      return;
-    }
-    const normalized = [
-      ...new Set(list.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean)),
-    ].sort((left, right) => left.localeCompare(right, "zh-CN"));
-    if (normalized.length > 0) {
-      result[trimmedKey] = normalized;
-    }
-  });
-  return result;
+function normalizeSearchNames(value: unknown) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter((item): item is string => typeof item === "string").map((item) => item.trim()).filter(Boolean))]
+    .sort((left, right) => left.localeCompare(right, "zh-CN"));
+}
+
+function normalizeStringRecordOfLists(value: unknown): Record<string, string[]> {
+  if (!isRecord(value)) return {};
+  return Object.fromEntries(Object.entries(value)
+    .map(([key, list]) => [key.trim(), normalizeSearchNames(list)] as const)
+    .filter(([key, list]) => key && list.length > 0));
 }
 
 function normalizeStoredSearchMetadata(
@@ -420,21 +438,16 @@ function normalizeStoredSearchMetadata(
   connectionIds: Set<string>,
   connectionUpdatedAt?: string,
 ) {
-  if (!connectionIds.has(cache.connectionId) || (cache.connectionUpdatedAt && cache.connectionUpdatedAt !== connectionUpdatedAt)) {
+  if (!isRecord(cache) || !connectionIds.has(cache.connectionId)
+    || (cache.connectionUpdatedAt && cache.connectionUpdatedAt !== connectionUpdatedAt)) {
     return null;
   }
 
   return normalizeFieldCache({
     connectionId: cache.connectionId,
-    indices: [...new Set((cache.indices ?? []).map((item) => item.trim()).filter(Boolean))].sort((left, right) =>
-      left.localeCompare(right, "zh-CN"),
-    ),
-    aliases: [...new Set((cache.aliases ?? []).map((item) => item.trim()).filter(Boolean))].sort((left, right) =>
-      left.localeCompare(right, "zh-CN"),
-    ),
-    fields: [...new Set((cache.fields ?? []).map((item) => item.trim()).filter(Boolean))].sort((left, right) =>
-      left.localeCompare(right, "zh-CN"),
-    ),
+    indices: normalizeSearchNames(cache.indices),
+    aliases: normalizeSearchNames(cache.aliases),
+    fields: normalizeSearchNames(cache.fields),
     fieldsByIndex: normalizeStringRecordOfLists(cache.fieldsByIndex),
     fieldsFetchedAtByIndex: cache.fieldsFetchedAtByIndex,
     fieldsTruncatedByIndex: cache.fieldsTruncatedByIndex,
@@ -442,15 +455,23 @@ function normalizeStoredSearchMetadata(
     connectionUpdatedAt: cache.connectionUpdatedAt,
     aliasToIndices: normalizeStringRecordOfLists(cache.aliasToIndices),
     cluster: normalizeClusterMetadata(cache.cluster),
-    fetchedAt: cache.fetchedAt,
-    expiresAt: cache.expiresAt,
+    fetchedAt: asString(cache.fetchedAt, STORED_DATE_FALLBACK),
+    expiresAt: asString(cache.expiresAt, STORED_DATE_FALLBACK),
   } satisfies ConnectionSearchMetadata);
 }
 
 function normalizeStoredSshProfile(profile: SshProfile) {
+  const tunnel = normalizeStoredTunnel(profile.tunnel);
+  if (!tunnel) return null;
+  const createdAt = asString(profile.createdAt, STORED_DATE_FALLBACK);
+  const updatedAt = asString(profile.updatedAt, createdAt);
   return normalizeSshProfileSecurity({
     ...profile,
-    name: profile.name.trim() || `${profile.tunnel.username}@${profile.tunnel.host}`,
+    tunnel,
+    name: asString(profile.name).trim() || `${tunnel.username}@${tunnel.host}`,
+    createdAt,
+    updatedAt,
+    lastVerifiedAt: asString(profile.lastVerifiedAt, updatedAt),
   } satisfies SshProfile);
 }
 
@@ -479,8 +500,8 @@ function removeConnectionsFromState(current: AppStateShape, connectionIds: Set<s
 function normalizeAiSettings(settings: AiAnalysisSettings | null | undefined): AiAnalysisSettings {
   return {
     enabled: settings?.enabled ?? DEFAULT_AI_ANALYSIS_SETTINGS.enabled,
-    baseUrl: settings?.baseUrl?.trim() || DEFAULT_AI_ANALYSIS_SETTINGS.baseUrl,
-    model: settings?.model?.trim() || DEFAULT_AI_ANALYSIS_SETTINGS.model,
+    baseUrl: asString(settings?.baseUrl).trim() || DEFAULT_AI_ANALYSIS_SETTINGS.baseUrl,
+    model: asString(settings?.model).trim() || DEFAULT_AI_ANALYSIS_SETTINGS.model,
     providerId: settings?.providerId ?? DEFAULT_AI_ANALYSIS_SETTINGS.providerId,
     apiKeyRequired: settings?.apiKeyRequired ?? DEFAULT_AI_ANALYSIS_SETTINGS.apiKeyRequired,
     thinkingModeEnabled: settings?.thinkingModeEnabled ?? DEFAULT_AI_ANALYSIS_SETTINGS.thinkingModeEnabled,
@@ -488,12 +509,12 @@ function normalizeAiSettings(settings: AiAnalysisSettings | null | undefined): A
 }
 
 function normalizeAiAnalysisHistory(history: AiAnalysisHistoryEntry[] | null | undefined) {
-  return [...(history ?? [])]
+  return (Array.isArray(history) ? history : [])
+    .filter((item) => isRecord(item) && typeof item.id === "string" && typeof item.createdAt === "string")
     .map((item) => ({
       ...item,
       connectionName: item.connectionName ?? null,
     }))
-    .filter((item) => item && typeof item.id === "string" && typeof item.createdAt === "string")
     .sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 }
 
@@ -512,7 +533,8 @@ function normalizeState(state: AppStateShape): AppStateShape {
       .filter((entry): entry is readonly [string, ConnectionSearchMetadata] => Boolean(entry[1])),
   );
 
-  const normalizedSshProfiles = [...(state.sshProfiles ?? [])].map(normalizeStoredSshProfile);
+  const normalizedSshProfiles = [...(state.sshProfiles ?? [])].map(normalizeStoredSshProfile)
+    .filter((profile): profile is SshProfile => profile !== null);
   const sshProfilesById = new Map(normalizedSshProfiles.map((profile) => [profile.id, profile]));
 
   normalizedConnections.forEach((connection) => {
@@ -531,17 +553,19 @@ function normalizeState(state: AppStateShape): AppStateShape {
         return {
           id: legacyRequest.id,
           connectionId: legacyRequest.connectionId,
-          name: legacyRequest.name,
-          method: legacyRequest.method,
-          path: legacyRequest.path,
-          body: legacyRequest.body,
-          headers: legacyRequest.headers,
+          name: asString(legacyRequest.name, "未命名请求"),
+          method: asString(legacyRequest.method, "GET"),
+          path: asString(legacyRequest.path, "/"),
+          body: asString(legacyRequest.body),
+          headers: isRecord(legacyRequest.headers) ? Object.fromEntries(
+            Object.entries(legacyRequest.headers).filter(([, value]) => typeof value === "string"),
+          ) : undefined,
           tags: normalizeRequestTags(legacyRequest.tags),
-          sortOrder: legacyRequest.sortOrder ?? 0,
+          sortOrder: legacyRequest.sortOrder ?? Number.NaN,
           lastResponse,
-          lastStatus: lastResponse?.status ?? legacyRequest.lastStatus ?? null,
-          lastDurationMs: lastResponse?.durationMs ?? legacyRequest.lastDurationMs ?? null,
-          updatedAt: legacyRequest.updatedAt,
+          lastStatus: lastResponse?.status ?? (typeof legacyRequest.lastStatus === "number" ? legacyRequest.lastStatus : null),
+          lastDurationMs: lastResponse?.durationMs ?? (typeof legacyRequest.lastDurationMs === "number" ? legacyRequest.lastDurationMs : null),
+          updatedAt: asString(legacyRequest.updatedAt, STORED_DATE_FALLBACK),
         } satisfies SavedRequest;
       }),
   );
@@ -583,7 +607,8 @@ function normalizeState(state: AppStateShape): AppStateShape {
     }),
     aiSettings: normalizeAiSettings(state.aiSettings),
     aiAnalysisHistory: normalizeAiAnalysisHistory(state.aiAnalysisHistory),
-    errorLogs: [...(state.errorLogs ?? [])]
+    errorLogs: (Array.isArray(state.errorLogs) ? state.errorLogs : [])
+      .filter((log) => isRecord(log) && typeof log.id === "string")
       .map((log) => normalizeStoredErrorLog(log, responsePreviewBytes))
       .sort((left, right) => right.createdAt.localeCompare(left.createdAt)),
     statusHistory: Object.fromEntries(
@@ -591,7 +616,7 @@ function normalizeState(state: AppStateShape): AppStateShape {
         .filter(([connectionId]) => connectionIds.has(connectionId))
         .map(([connectionId, history]) => [
           connectionId,
-          [...(history ?? [])]
+          (Array.isArray(history) ? history : [])
             .filter((item) => item && typeof item.fetchedAt === "string")
             .sort((left, right) => right.fetchedAt.localeCompare(left.fetchedAt))
             .slice(0, 200),
@@ -630,12 +655,16 @@ function isSearchMetadataExpired(cache: ConnectionSearchMetadata | null | undefi
     return true;
   }
 
-  return new Date(cache.expiresAt).getTime() <= Date.now();
+  return !(Date.parse(cache.expiresAt) > Date.now());
 }
 
 function terminalHostToSshProfile(host: TerminalSshHostSummary): SshProfile {
-  const createdAt = host.createdAt ? new Date(host.createdAt * 1000).toISOString() : now();
-  const updatedAt = host.updatedAt ? new Date(host.updatedAt * 1000).toISOString() : createdAt;
+  const timestamp = (seconds: number, fallback: string) => {
+    const date = new Date(seconds * 1000);
+    return typeof seconds === "number" && seconds > 0 && Number.isFinite(date.getTime()) ? date.toISOString() : fallback;
+  };
+  const createdAt = timestamp(host.createdAt, STORED_DATE_FALLBACK);
+  const updatedAt = timestamp(host.updatedAt, createdAt);
   const authMethod = host.authType === "password" ? "password" : "privateKey";
   return {
     id: host.id,

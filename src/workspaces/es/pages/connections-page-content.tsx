@@ -3,6 +3,8 @@ import { Loader2, PanelLeftOpen } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
+import { ES_DESKTOP_QUERY, useMediaQuery } from "../lib/use-media-query";
+import { asString } from "../lib/utils";
 import { Button } from "../components/ui/button";
 import { ConnectionEditorPanel } from "../components/connections/connection-editor-panel";
 import { ConnectionExportDialog } from "../components/connections/connection-export-dialog";
@@ -76,7 +78,7 @@ type PendingLeave = {
 };
 
 function compareConnections(left: ConnectionProfile, right: ConnectionProfile) {
-  return right.lastUsedAt.localeCompare(left.lastUsedAt) || zhNameSorter.compare(left.name, right.name);
+  return asString(right.lastUsedAt).localeCompare(asString(left.lastUsedAt)) || zhNameSorter.compare(asString(left.name), asString(right.name));
 }
 
 function buildConnectionFormValues(
@@ -128,9 +130,7 @@ export function ConnectionsPage() {
   const [formSnapshot, setFormSnapshot] = useState(defaultConnectionForm);
   const [pendingLeave, setPendingLeave] = useState<PendingLeave | null>(null);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
-  const [isLgSplit, setIsLgSplit] = useState(
-    () => typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches,
-  );
+  const isLgSplit = useMediaQuery(ES_DESKTOP_QUERY);
   const [sshDialogOpen, setSshDialogOpen] = useState(false);
   const [editingConnection, setEditingConnection] = useState<ConnectionProfile | null>(null);
   const [editingSshProfile, setEditingSshProfile] = useState<SshProfile | null>(null);
@@ -164,21 +164,13 @@ export function ConnectionsPage() {
     payload: ConnectionExportPayload | null;
   } | null>(null);
 
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1024px)");
-    const update = () => setIsLgSplit(mq.matches);
-    update();
-    mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
-  }, []);
-
   const sortedConnections = useMemo(
     () => [...connections].sort(compareConnections),
     [connections],
   );
 
   const sortedSshProfiles = useMemo(
-    () => [...sshProfiles].sort((left, right) => right.lastVerifiedAt.localeCompare(left.lastVerifiedAt)),
+    () => [...sshProfiles].sort((left, right) => asString(right.lastVerifiedAt).localeCompare(asString(left.lastVerifiedAt))),
     [sshProfiles],
   );
 
@@ -546,6 +538,7 @@ export function ConnectionsPage() {
           environment: connection.environment,
           readonly: connection.readonly,
           insecureTls: connection.insecureTls,
+          sshProfileId: connection.sshProfileId,
         },
         password,
         sshSecret,

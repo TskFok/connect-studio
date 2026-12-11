@@ -654,6 +654,9 @@ async function executeConsoleRequestRaw(
   const startedAt = performance.now();
   const executedAt = new Date().toISOString();
   const sshTunnel = sshTunnelOverride ?? connection.sshTunnel ?? null;
+  if (connection.sshProfileId && !sshTunnel) {
+    throw new Error("此连接关联的 SSH 主机不可用，请在连接页检查配置。");
+  }
   const normalizedConnection = normalizeConnectionProfileSecurity(connection);
   const authSecret = resolveAuthSecret(normalizedConnection, credentials);
 
@@ -1131,7 +1134,7 @@ export async function fetchIndexMappingFields(
 
 export async function testConnection(
   profile: Pick<ConnectionProfile, "baseUrl" | "username" | "insecureTls"> &
-    Partial<Pick<ConnectionProfile, "auth" | "tls" | "environment" | "readonly">>,
+    Partial<Pick<ConnectionProfile, "auth" | "tls" | "environment" | "readonly" | "sshProfileId">>,
   authSecret: string,
   sshSecret?: string | null,
   sshTunnel?: SshTunnelConfig | null,
@@ -1146,7 +1149,7 @@ export async function testConnection(
     environment: profile.environment ?? "dev",
     readonly: profile.readonly ?? false,
     insecureTls: profile.insecureTls,
-    sshProfileId: null,
+    sshProfileId: profile.sshProfileId ?? null,
     sshTunnel: sshTunnel ?? null,
     createdAt: new Date().toISOString(),
     updatedAt: new Date().toISOString(),

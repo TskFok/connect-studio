@@ -692,11 +692,7 @@ pub async fn check_idle_disconnect(
     .await
 }
 
-/// 保存连接配置
-#[tauri::command]
-pub async fn db_save_connection(app: AppHandle, mut config: ConnectionConfig) -> Result<(), String> {
-    let mut storage = load_connection_storage_internal(&app)?;
-
+fn save_connection_in_storage(storage: &mut ConnectionStorageData, mut config: ConnectionConfig) {
     match config.id.clone() {
         None => {
             config.id = Some(uuid::Uuid::new_v4().to_string());
@@ -718,15 +714,23 @@ pub async fn db_save_connection(app: AppHandle, mut config: ConnectionConfig) ->
                         new_ssh.password = old_ssh.password.clone();
                     }
                 }
+                if config.group_id.is_none() {
+                    config.group_id = existing.group_id.clone();
+                }
                 *existing = config;
             } else {
                 storage.connections.push(config);
             }
         }
     }
+}
 
-    save_connection_storage_to_file(&app, &storage)?;
-    Ok(())
+/// 保存连接配置
+#[tauri::command]
+pub async fn db_save_connection(app: AppHandle, config: ConnectionConfig) -> Result<(), String> {
+    let mut storage = load_connection_storage_internal(&app)?;
+    save_connection_in_storage(&mut storage, config);
+    save_connection_storage_to_file(&app, &storage)
 }
 
 /// 获取所有已保存的连接配置（密码已脱敏，用于列表展示）
@@ -896,6 +900,101 @@ mod tests {
     use super::*;
     use crate::db_ws::models::types::{DatabaseType, SshConfig};
     use std::fs;
+
+    fn test_connection_config(id: Option<&str>, group_id: Option<&str>) -> ConnectionConfig {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "name": "Local",
+            "host": "localhost",
+            "port": 3306,
+            "username": "root",
+            "group_id": group_id,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn save_connection_without_group_keeps_existing_group_and_position() {
+        let mut storage = ConnectionStorageData {
+            connections: vec![
+                test_connection_config(Some("first"), None),
+                test_connection_config(Some("edited"), None),
+                test_connection_config(Some("last"), None),
+            ],
+            groups: vec![],
+        };
+        let group = create_group_in_storage(&mut storage, "Servers".to_string()).unwrap();
+        storage.connections[1].group_id = Some(group.id.clone());
+        let mut edited = test_connection_config(Some("edited"), None);
+        edited.name = "Renamed".to_string();
+
+        save_connection_in_storage(&mut storage, edited);
+
+        let ids: Vec<_> = storage
+            .connections
+            .iter()
+            .map(|c| c.id.as_deref())
+            .collect();
+        assert_eq!(ids, [Some("first"), Some("edited"), Some("last")]);
+        assert_eq!(storage.connections[1].name, "Renamed");
+        assert_eq!(storage.connections[1].group_id, Some(group.id));
+    }
+
+    #[test]
+    fn save_connection_with_explicit_group_replaces_existing_group() {
+        let mut storage = ConnectionStorageData {
+            connections: vec![],
+            groups: vec![],
+        };
+        let original = create_group_in_storage(&mut storage, "Original".to_string()).unwrap();
+        let target = create_group_in_storage(&mut storage, "Target".to_string()).unwrap();
+        storage
+            .connections
+            .push(test_connection_config(Some("edited"), Some(&original.id)));
+
+        save_connection_in_storage(
+            &mut storage,
+            test_connection_config(Some("edited"), Some(&target.id)),
+        );
+
+        assert_eq!(storage.connections.len(), 1);
+        assert_eq!(storage.connections[0].group_id, Some(target.id));
+    }
+
+    #[test]
+    fn save_new_connection_appends_with_generated_id_and_no_group() {
+        let mut storage = ConnectionStorageData {
+            connections: vec![test_connection_config(Some("existing"), None)],
+            groups: vec![],
+        };
+
+        save_connection_in_storage(&mut storage, test_connection_config(None, None));
+
+        assert_eq!(storage.connections.len(), 2);
+        assert_eq!(storage.connections[0].id.as_deref(), Some("existing"));
+        let saved = &storage.connections[1];
+        assert!(uuid::Uuid::parse_str(saved.id.as_deref().unwrap()).is_ok());
+        assert_eq!(saved.group_id, None);
+    }
+
+    #[test]
+    fn save_new_connection_with_explicit_id_and_group_keeps_both() {
+        let mut storage = ConnectionStorageData {
+            connections: vec![test_connection_config(Some("existing"), None)],
+            groups: vec![],
+        };
+        let group = create_group_in_storage(&mut storage, "Servers".to_string()).unwrap();
+
+        save_connection_in_storage(
+            &mut storage,
+            test_connection_config(Some("new"), Some(&group.id)),
+        );
+
+        assert_eq!(storage.connections.len(), 2);
+        assert_eq!(storage.connections[0].id.as_deref(), Some("existing"));
+        assert_eq!(storage.connections[1].id.as_deref(), Some("new"));
+        assert_eq!(storage.connections[1].group_id, Some(group.id));
+    }
 
     #[test]
     fn test_mask_passwords() {

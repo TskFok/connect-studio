@@ -10,6 +10,7 @@ import { DEFAULT_ERROR_LOG_SETTINGS } from "./error-log-settings";
 import { sanitizeStoredConnectionUrl } from "./connection-url";
 import { redactSensitiveText, redactSensitiveValue } from "./log-redaction";
 import { applyPersistedPreviewBudget } from "./response-retention";
+import { isRecord } from "./utils";
 
 export type AppStorageState = {
   connections: ConnectionProfile[];
@@ -66,12 +67,14 @@ export function createEmptyStorage(): AppStorageState {
 function sanitizeStorage(state: AppStorageState): AppStorageState {
   return {
     ...state,
-    connections: state.connections?.map((connection) => ({
+    connections: Array.isArray(state.connections) ? state.connections.map((connection) => isRecord(connection) ? {
       ...connection,
       baseUrl: typeof connection.baseUrl === "string" ? sanitizeStoredConnectionUrl(connection.baseUrl) : connection.baseUrl,
       name: typeof connection.name === "string" ? redactSensitiveText(connection.name) : connection.name,
-    })),
-    aiSettings: state.aiSettings ? { ...state.aiSettings, baseUrl: sanitizeStoredConnectionUrl(state.aiSettings.baseUrl) } : state.aiSettings,
+    } : connection) : state.connections,
+    aiSettings: typeof state.aiSettings?.baseUrl === "string"
+      ? { ...state.aiSettings, baseUrl: sanitizeStoredConnectionUrl(state.aiSettings.baseUrl) }
+      : state.aiSettings,
     errorLogs: redactSensitiveValue(state.errorLogs),
   };
 }
@@ -100,8 +103,20 @@ function reconcileHot(state: AppStorageState): AppStorageState {
   };
 }
 
-function prepareForPersistence(state: AppStorageState) {
-  return applyPersistedPreviewBudget(sanitizeStorage(state));
+function storedRecords<T extends { id: string }>(items: T[]): T[] {
+  return Array.isArray(items) ? items.filter((item) => isRecord(item) && typeof item.id === "string" && item.id !== "") : [];
+}
+
+function prepareReadState(state: AppStorageState) {
+  // 先整理磁盘数据结构，再计算预览占用及恢复活动请求。
+  return reconcileHot(applyPersistedPreviewBudget(sanitizeStorage({
+    ...state,
+    connections: storedRecords(state.connections),
+    sshProfiles: storedRecords(state.sshProfiles),
+    requests: storedRecords(state.requests),
+    drafts: Object.fromEntries(Object.entries(isRecord(state.drafts) ? state.drafts : {})
+      .filter(([, draft]) => isRecord(draft))),
+  })));
 }
 
 async function sanitizeLegacyAfterCommit() {
@@ -144,12 +159,12 @@ export async function readAppStorage(): Promise<AppStorageState> {
   if (cold) {
     if (cold.version !== 2) throw new Error("本地冷数据版本无效，需要恢复数据。");
     const hot = await hotStore.get<HotState>(HOT_KEY);
-    if (!hot) throw new Error("本地热数据缺失，无法安全读取 V2 数据，请恢复热数据文件。");
+    if (!isRecord(hot)) throw new Error("本地热数据缺失或无效，无法安全读取 V2 数据，请恢复热数据文件。");
     try { await sanitizeLegacyAfterCommit(); }
     catch { console.warn("旧版存储脱敏暂未保存，将在后续读取时重试。"); }
     const { version: _version, ...coldState } = cold;
-    const stored = { ...coldState, ...hot } as AppStorageState;
-    const prepared = reconcileHot(prepareForPersistence(stored));
+    const stored: AppStorageState = { ...coldState, drafts: hot.drafts, currentConnectionId: hot.currentConnectionId };
+    const prepared = prepareReadState(stored);
     if (JSON.stringify(stored) !== JSON.stringify(prepared)) {
       const dirty = new Set<StoragePartition>();
       const oldParts = partition(stored);
@@ -164,7 +179,7 @@ export async function readAppStorage(): Promise<AppStorageState> {
 
   const legacy = await coldStore.get<AppStorageState>(LEGACY_KEY);
   if (!legacy) return createEmptyStorage();
-  const prepared = prepareForPersistence(legacy);
+  const prepared = prepareReadState(legacy);
   try { await enqueueSave(() => commitInitial(prepared)); }
   catch { console.warn("本地数据迁移暂未保存，将在后续存储更新时重试。"); }
   return prepared;

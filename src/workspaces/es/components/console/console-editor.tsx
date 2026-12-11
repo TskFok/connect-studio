@@ -13,7 +13,6 @@ import { parseConsoleRequestContext } from "../../lib/console-autocomplete/reque
 import { createConsoleValidationScheduler } from "../../lib/console-autocomplete/validation-scheduler";
 import { useEsHost } from "../../providers/workspace-context";
 
-configureMonaco();
 
 const EMPTY_AUTOCOMPLETE_CONTEXT: ConsoleAutocompleteContext = {
   indexNames: [],
@@ -81,7 +80,10 @@ function defineConsoleTheme(monacoInstance: Monaco, probe: HTMLElement, theme: "
   // Monaco 的主题 API 接收十六进制色值，因此先读取对应主题下的 CSS 变量。
   probe.dataset.theme = theme;
   const style = getComputedStyle(probe);
-  const readColor = (token: string) => style.getPropertyValue(token).trim();
+  const readColor = (token: string) => {
+    const color = style.getPropertyValue(token).trim();
+    return /^#[\da-f]{6}(?:[\da-f]{2})?$/i.test(color) ? color : undefined;
+  };
   const surface = readColor("--surface");
   const foreground = readColor("--text-1");
   const accent = readColor("--accent");
@@ -103,14 +105,14 @@ function defineConsoleTheme(monacoInstance: Monaco, probe: HTMLElement, theme: "
   monacoInstance.editor.defineTheme(theme === "dark" ? "es-console-theme-dark" : "es-console-theme", {
     base: theme === "dark" ? "vs-dark" : "vs",
     inherit: true,
-    rules: surface ? [
-      { token: "keyword", foreground: accent.slice(1), fontStyle: "bold" },
-      { token: "string.escape", foreground: readColor("--info").slice(1) },
-      { token: "string", foreground: readColor("--warn").slice(1) },
-      { token: "number", foreground: readColor("--text-2").slice(1) },
-      { token: "delimiter", foreground: foreground.slice(1) },
-    ] : [],
-    colors: Object.fromEntries(Object.entries(colors).filter(([, color]) => color)),
+    rules: [
+      { token: "keyword", foreground: accent, fontStyle: "bold" },
+      { token: "string.escape", foreground: readColor("--info") },
+      { token: "string", foreground: readColor("--warn") },
+      { token: "number", foreground: readColor("--text-2") },
+      { token: "delimiter", foreground },
+    ].filter((rule) => rule.foreground !== undefined),
+    colors: Object.fromEntries(Object.entries(colors).filter((entry): entry is [string, string] => entry[1] !== undefined)),
   });
 }
 
@@ -216,6 +218,7 @@ export function ConsoleEditor({
   onRunShortcut,
   onAnalyzeShortcut,
 }: ConsoleEditorProps) {
+  configureMonaco();
   const host = useEsHost();
   const editorRef = useRef<MonacoTypes.editor.IStandaloneCodeEditor | null>(null);
   const modelRef = useRef<MonacoTypes.editor.ITextModel | null>(null);

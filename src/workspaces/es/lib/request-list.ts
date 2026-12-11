@@ -1,19 +1,22 @@
 import { matchesTagFilter, type RequestTagFilter } from "./request-tags";
 import type { SavedRequest } from "../types/requests";
+import { asString } from "./utils";
 
 export const REQUEST_SORT_ORDER_STEP = 1000;
 
 const zhNameSorter = new Intl.Collator("zh-CN");
 
-export function compareSavedRequests(left: SavedRequest, right: SavedRequest) {
-  const sortOrderDelta = left.sortOrder - right.sortOrder;
-  if (sortOrderDelta !== 0) {
-    return sortOrderDelta;
-  }
+function sortOrder(request: SavedRequest) {
+  return Number.isFinite(request.sortOrder) ? request.sortOrder : Number.POSITIVE_INFINITY;
+}
 
-  return (
-    right.updatedAt.localeCompare(left.updatedAt) || zhNameSorter.compare(left.name, right.name)
-  );
+export function compareSavedRequests(left: SavedRequest, right: SavedRequest) {
+  const leftOrder = sortOrder(left);
+  const rightOrder = sortOrder(right);
+  if (leftOrder !== rightOrder) return leftOrder - rightOrder;
+
+  return asString(right.updatedAt).localeCompare(asString(left.updatedAt)) ||
+    zhNameSorter.compare(asString(left.name), asString(right.name));
 }
 
 export function sortSavedRequests(requests: SavedRequest[]) {
@@ -86,23 +89,12 @@ export function assignMissingSortOrders(requests: SavedRequest[]) {
   const normalized: SavedRequest[] = [];
 
   grouped.forEach((group) => {
-    const sorted = [...group].sort((left, right) => {
-      const leftOrder = typeof left.sortOrder === "number" ? left.sortOrder : Number.POSITIVE_INFINITY;
-      const rightOrder = typeof right.sortOrder === "number" ? right.sortOrder : Number.POSITIVE_INFINITY;
-      if (leftOrder !== rightOrder) {
-        return leftOrder - rightOrder;
-      }
-
-      return compareSavedRequests(
-        { ...left, sortOrder: 0 },
-        { ...right, sortOrder: 0 },
-      );
-    });
+    const sorted = sortSavedRequests(group);
 
     sorted.forEach((request, index) => {
       normalized.push({
         ...request,
-        sortOrder: typeof request.sortOrder === "number" ? request.sortOrder : index * REQUEST_SORT_ORDER_STEP,
+        sortOrder: Number.isFinite(request.sortOrder) ? request.sortOrder : index * REQUEST_SORT_ORDER_STEP,
       });
     });
   });

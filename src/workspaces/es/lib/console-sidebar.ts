@@ -65,7 +65,7 @@ export function readStoredConsoleSidebarWidth(): number {
 
   try {
     const raw = window.localStorage.getItem(CONSOLE_SIDEBAR_WIDTH_STORAGE_KEY);
-    const n = raw ? Number(raw) : Number.NaN;
+    const n = raw?.trim() ? Number(raw) : Number.NaN;
     return Number.isFinite(n) ? clampConsoleSidebarWidth(n) : CONSOLE_SIDEBAR_WIDTH_DEFAULT;
   } catch {
     return CONSOLE_SIDEBAR_WIDTH_DEFAULT;

@@ -15,7 +15,7 @@ export function readStoredConsoleEditorFraction(): number {
 
   try {
     const raw = window.localStorage.getItem(CONSOLE_EDITOR_SPLIT_STORAGE_KEY);
-    const n = raw ? Number(raw) : Number.NaN;
+    const n = raw?.trim() ? Number(raw) : Number.NaN;
     return Number.isFinite(n) ? clampConsoleEditorFraction(n) : CONSOLE_EDITOR_FRACTION_DEFAULT;
   } catch {
     return CONSOLE_EDITOR_FRACTION_DEFAULT;

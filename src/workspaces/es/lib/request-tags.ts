@@ -1,5 +1,6 @@
-export function normalizeRequestTags(tags: string[] | undefined | null): string[] {
-  return [...new Set((tags ?? []).map((tag) => tag.trim()).filter(Boolean))].sort((left, right) =>
+export function normalizeRequestTags(tags: unknown): string[] {
+  if (!Array.isArray(tags)) return [];
+  return [...new Set(tags.filter((tag): tag is string => typeof tag === "string").map((tag) => tag.trim()).filter(Boolean))].sort((left, right) =>
     left.localeCompare(right, "zh-CN"),
   );
 }

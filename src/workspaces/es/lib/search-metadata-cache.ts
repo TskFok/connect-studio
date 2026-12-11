@@ -1,5 +1,6 @@
 import type { ConnectionSearchMetadata } from "../types/requests";
 import type { TargetMappingFieldsResult } from "./http-client";
+import { asString } from "./utils";
 
 export const TARGET_FIELDS_TTL_MS = 5 * 60 * 1000;
 const MAX_CACHED_INDICES = 100;
@@ -10,7 +11,7 @@ export function normalizeFieldCache(cache: ConnectionSearchMetadata): Connection
   const fieldsByIndex: Record<string, string[]> = {};
   const fieldsFetchedAtByIndex: Record<string, string> = {};
   const fieldsTruncatedByIndex: Record<string, boolean> = {};
-  const timestamp = (name: string) => Date.parse(cache.fieldsFetchedAtByIndex?.[name] ?? "") || 0;
+  const timestamp = (name: string) => Date.parse(asString(cache.fieldsFetchedAtByIndex?.[name])) || 0;
   Object.keys(cache.fieldsByIndex ?? {})
     .sort((a, b) => timestamp(b) - timestamp(a) || a.localeCompare(b, "zh-CN"))
     .slice(0, MAX_CACHED_INDICES)
@@ -18,9 +19,9 @@ export function normalizeFieldCache(cache: ConnectionSearchMetadata): Connection
       const fields = sortedUnique((cache.fieldsByIndex[name] ?? []).filter((field) => typeof field === "string" && field.trim()).map((field) => field.trim()));
       if (fields.length === 0) return;
       fieldsByIndex[name] = fields.slice(0, MAX_FIELDS_PER_INDEX);
-      const fetchedAt = cache.fieldsFetchedAtByIndex?.[name];
+      const fetchedAt = asString(cache.fieldsFetchedAtByIndex?.[name]);
       if (fetchedAt && Number.isFinite(Date.parse(fetchedAt))) fieldsFetchedAtByIndex[name] = fetchedAt;
-      if (fields.length > MAX_FIELDS_PER_INDEX || cache.fieldsTruncatedByIndex?.[name]) fieldsTruncatedByIndex[name] = true;
+      if (fields.length > MAX_FIELDS_PER_INDEX || cache.fieldsTruncatedByIndex?.[name] === true) fieldsTruncatedByIndex[name] = true;
     });
   return {
     ...cache,

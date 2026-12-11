@@ -33,3 +33,11 @@ export function toBase64(input: string) {
   });
   return btoa(binary);
 }
+
+export function asString(value: unknown, fallback = "") {
+  return typeof value === "string" ? value : fallback;
+}
+
+export function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}

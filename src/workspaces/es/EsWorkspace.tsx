@@ -1,20 +1,19 @@
 import "./styles/es-workspace.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
-  Component,
   Suspense,
   forwardRef,
-  lazy,
   useEffect,
   useImperativeHandle,
   useMemo,
   useRef,
   type MouseEvent,
-  type ReactNode,
 } from "react";
 import { Loader2 } from "lucide-react";
 import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { Toaster } from "sonner";
+import { logPreloadFailure, PageLoadBoundary } from "./components/page-load-boundary";
+import { createRetryableLazy } from "./lib/retryable-lazy";
 import { queryClient } from "./lib/query-client";
 import { CONSOLE_WORKSPACE_PATH } from "./lib/console-error-logs-panel";
 import { ConnectionsPage } from "./pages/connections-page";
@@ -23,18 +22,18 @@ import { AppStateProvider, useAppActions, useAppStateField } from "./providers/a
 import { EsHostProvider } from "./providers/workspace-context";
 import type { ConnectionProfile, SshProfile } from "./types/connections";
 
-const ConsolePage = lazy(() =>
-  import("./pages/console-page").then((module) => ({ default: module.ConsolePage })),
-);
-const AdminPage = lazy(() =>
-  import("./pages/admin-page").then((module) => ({ default: module.AdminPage })),
-);
-const StatusPage = lazy(() =>
-  import("./pages/status-page").then((module) => ({ default: module.StatusPage })),
-);
-const ErrorLogsPage = lazy(() =>
-  import("./pages/error-logs-page").then((module) => ({ default: module.ErrorLogsPage })),
-);
+const ConsolePage = createRetryableLazy(async () => ({
+  default: (await import("./pages/console-page")).ConsolePage,
+}));
+const AdminPage = createRetryableLazy(async () => ({
+  default: (await import("./pages/admin-page")).AdminPage,
+}));
+const StatusPage = createRetryableLazy(async () => ({
+  default: (await import("./pages/status-page")).StatusPage,
+}));
+const ErrorLogsPage = createRetryableLazy(async () => ({
+  default: (await import("./pages/error-logs-page")).ErrorLogsPage,
+}));
 
 export type EsWorkspaceHandle = {
   openConnections: () => void;
@@ -52,38 +51,13 @@ export type EsWorkspaceProps = {
   onConnectionsChange?: (connections: ConnectionProfile[], sshProfiles: SshProfile[]) => void;
 };
 
-class PageLoadBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  state = { failed: false };
-
-  static getDerivedStateFromError() {
-    return { failed: true };
-  }
-
-  render() {
-    if (this.state.failed) {
-      return (
-        <div role="alert" className="flex h-full min-h-full flex-col items-center justify-center gap-4 text-foreground">
-          <p>页面加载失败，请重新打开页面。</p>
-          <div className="flex gap-4">
-            <Link to="/connections">返回连接页</Link>
-            <button type="button" onClick={() => this.setState({ failed: false })}>
-              重试加载
-            </button>
-          </div>
-        </div>
-      );
-    }
-
-    return this.props.children;
-  }
-}
-
 type InnerBridgeProps = {
+  active: boolean;
   theme: "light" | "dark";
   registerHandle: (handle: EsWorkspaceHandle | null) => void;
 };
 
-function EsWorkspaceInner({ theme, registerHandle }: InnerBridgeProps) {
+function EsWorkspaceInner({ active, theme, registerHandle }: InnerBridgeProps) {
   const ready = useAppStateField("ready");
   const { setCurrentConnection, refreshTerminalSshHosts } = useAppActions();
   const navigate = useNavigate();
@@ -111,10 +85,21 @@ function EsWorkspaceInner({ theme, registerHandle }: InnerBridgeProps) {
     return () => registerHandle(null);
   }, [navigate, refreshTerminalSshHosts, registerHandle, setCurrentConnection]);
 
+  useEffect(() => {
+    if (!active) return;
+    const onPreloadError = (event: Event) => logPreloadFailure(event, location.pathname);
+    window.addEventListener("vite:preloadError", onPreloadError);
+    return () => window.removeEventListener("vite:preloadError", onPreloadError);
+  }, [active, location.pathname]);
+
   return (
     <>
       {ready ? (
-        <PageLoadBoundary key={location.pathname}>
+        <PageLoadBoundary
+          key={location.pathname}
+          pathname={location.pathname}
+          backLink={<Link to="/connections">返回连接页</Link>}
+        >
           <Suspense
             fallback={
               <div role="status" className="flex h-full min-h-full items-center justify-center text-foreground">
@@ -194,6 +179,7 @@ export const EsWorkspace = forwardRef<EsWorkspaceHandle, EsWorkspaceProps>(
             <AppStateProvider>
               <MemoryRouter initialEntries={["/connections"]}>
                 <EsWorkspaceInner
+                  active={active}
                   theme={theme}
                   registerHandle={(handle) => {
                     innerHandleRef.current = handle;

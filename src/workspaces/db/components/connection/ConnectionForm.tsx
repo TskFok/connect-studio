@@ -167,9 +167,11 @@ export function ConnectionForm() {
   const buildConfig = (): ConnectionConfig => {
     const values = form.getFieldsValue();
     const databaseType = normalizeDatabaseType(values.databaseType);
+    const { id, group_id: groupId } = editingConnection ?? {};
+    const identity = { id, ...(groupId != null ? { group_id: groupId } : {}) };
     if (databaseType === "sqlite") {
       return {
-        id: editingConnection?.id,
+        ...identity,
         database_type: "sqlite",
         name: values.name,
         host: "",
@@ -184,7 +186,7 @@ export function ConnectionForm() {
     }
 
     const config: ConnectionConfig = {
-      id: editingConnection?.id,
+      ...identity,
       database_type: databaseType,
       name: values.name,
       host: values.host,

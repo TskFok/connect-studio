@@ -44,6 +44,18 @@ describe("native response modes", () => {
     for (const [, args] of invokeMock.mock.calls) expect(args.payload.readMode).toBe("full");
   });
 
+  it("找不到已关联的 SSH 主机时阻止直接连接", async () => {
+    const viaSsh = { ...connection, sshProfileId: "unavailable-host" };
+
+    await expect(executeConsoleRequest(viaSsh, credentials, parseConsoleRequest("GET /"), null))
+      .rejects.toThrow("SSH 主机不可用");
+    await expect(fetchConnectionSearchMetadata(viaSsh, credentials))
+      .rejects.toThrow("SSH 主机不可用");
+    await expect(testConnection(viaSsh, credentials.password))
+      .rejects.toThrow("SSH 主机不可用");
+    expect(invokeMock).not.toHaveBeenCalled();
+  });
+
   it("propagates SSH abort once and rejects without a failed/success snapshot", async () => {
     invokeMock.mockImplementation((command) => command === "execute_ssh_http_request" ? new Promise(() => {}) : Promise.resolve());
     const controller = new AbortController();

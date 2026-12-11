@@ -6,9 +6,11 @@ import {
   Loader2,
   PanelLeftOpen,
 } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
+import { createRetryableLazy } from "../lib/retryable-lazy";
+import { ES_DESKTOP_QUERY, useMediaQuery } from "../lib/use-media-query";
 import { getSshTunnelForProfile } from "../lib/connection-security";
 import { ConsoleBulkTagsDialog } from "../components/console/console-bulk-tags-dialog";
 import { ConsoleContextBreadcrumb } from "../components/console/console-context-breadcrumb";
@@ -107,24 +109,24 @@ type RunPayload = {
   requestName: string;
 };
 
-const ErrorLogsPanel = lazy(() =>
-  import("../components/console/error-logs-panel").then(({ ErrorLogsPanel }) => ({ default: ErrorLogsPanel })),
-);
-const StatusPanel = lazy(() =>
-  import("../components/console/status-panel").then(({ StatusPanel }) => ({ default: StatusPanel })),
-);
-const AdminPanel = lazy(() =>
-  import("../components/console/admin-panel").then(({ AdminPanel }) => ({ default: AdminPanel })),
-);
-const AiAnalysisDialog = lazy(() =>
-  import("../components/console/ai-analysis-dialog").then(({ AiAnalysisDialog }) => ({ default: AiAnalysisDialog })),
-);
-const AiGenerateDialog = lazy(() =>
-  import("../components/console/ai-generate-dialog").then(({ AiGenerateDialog }) => ({ default: AiGenerateDialog })),
-);
-const AiSettingsDialog = lazy(() =>
-  import("../components/console/ai-settings-dialog").then(({ AiSettingsDialog }) => ({ default: AiSettingsDialog })),
-);
+const ErrorLogsPanel = createRetryableLazy(async () => ({
+  default: (await import("../components/console/error-logs-panel")).ErrorLogsPanel,
+}));
+const StatusPanel = createRetryableLazy(async () => ({
+  default: (await import("../components/console/status-panel")).StatusPanel,
+}));
+const AdminPanel = createRetryableLazy(async () => ({
+  default: (await import("../components/console/admin-panel")).AdminPanel,
+}));
+const AiAnalysisDialog = createRetryableLazy(async () => ({
+  default: (await import("../components/console/ai-analysis-dialog")).AiAnalysisDialog,
+}));
+const AiGenerateDialog = createRetryableLazy(async () => ({
+  default: (await import("../components/console/ai-generate-dialog")).AiGenerateDialog,
+}));
+const AiSettingsDialog = createRetryableLazy(async () => ({
+  default: (await import("../components/console/ai-settings-dialog")).AiSettingsDialog,
+}));
 
 function useHasOpened(open: boolean) {
   const [hasOpened, setHasOpened] = useState(open);
@@ -360,9 +362,7 @@ export function ConsolePage() {
   const sidebarDragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
   const [responseExpanded, setResponseExpanded] = useState(true);
   const [editorFraction, setEditorFraction] = useState(readStoredConsoleEditorFraction);
-  const [isLgSplit, setIsLgSplit] = useState(
-    () => typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches,
-  );
+  const isLgSplit = useMediaQuery(ES_DESKTOP_QUERY);
   const [splitDragging, setSplitDragging] = useState(false);
   const splitRef = useRef<HTMLDivElement | null>(null);
   const splitDragRef = useRef<{ pointerId: number; startX: number; startFraction: number } | null>(null);
@@ -447,14 +447,6 @@ export function ConsolePage() {
   const analysisRequestRef = useRef(0);
   const generateRequestRef = useRef(0);
   const triggerAnalysisRef = useRef<() => void>(() => {});
-
-  useEffect(() => {
-    const mq = window.matchMedia("(min-width: 1024px)");
-    const update = () => setIsLgSplit(mq.matches);
-    update();
-    mq.addEventListener("change", update);
-    return () => mq.removeEventListener("change", update);
-  }, []);
 
   useEffect(() => {
     const toggleSidebar = () => {

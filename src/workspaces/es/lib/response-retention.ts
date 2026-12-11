@@ -1,5 +1,6 @@
 import type { AppStorageState } from "./storage";
 import type { ResponseSnapshot } from "../types/requests";
+import { asString } from "./utils";
 
 export const MAX_SINGLE_PERSISTED_PREVIEW_BYTES = 1 * 1024 * 1024;
 export const MAX_TOTAL_PERSISTED_PREVIEW_BYTES = 32 * 1024 * 1024;
@@ -14,8 +15,8 @@ type PreviewSlot = {
 
 function previewSize(response: ResponseSnapshot) {
   const legacy = response as ResponseSnapshot & { bodyText?: string; bodyPretty?: string };
-  const body = response.bodyPreview ?? legacy.bodyText ?? "";
-  const pretty = response.prettyPreview ?? legacy.bodyPretty ?? "";
+  const body = asString(response.bodyPreview, asString(legacy.bodyText));
+  const pretty = asString(response.prettyPreview, asString(legacy.bodyPretty));
   return encoder.encode(body).length + encoder.encode(pretty).length;
 }
 
@@ -68,7 +69,7 @@ export function applyPersistedPreviewBudget(state: AppStorageState): AppStorageS
 
   slots.filter((slot) => slot.bytes > MAX_SINGLE_PERSISTED_PREVIEW_BYTES).forEach(evict);
   if (total > MAX_TOTAL_PERSISTED_PREVIEW_BYTES) {
-    const oldestFirst = [...slots].sort((left, right) => left.response.executedAt.localeCompare(right.response.executedAt));
+    const oldestFirst = [...slots].sort((left, right) => asString(left.response.executedAt).localeCompare(asString(right.response.executedAt)));
     for (const slot of oldestFirst) {
       if (total <= MAX_TOTAL_PERSISTED_PREVIEW_BYTES) break;
       evict(slot);

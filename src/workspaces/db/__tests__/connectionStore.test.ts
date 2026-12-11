@@ -398,7 +398,44 @@ describe("connectionStore", () => {
 
       const state = useConnectionStore.getState();
       expect(state.activeConnection?.config.database).toBe("myapp");
+      expect(state.activeConnection?.config).not.toHaveProperty("group_id");
       expect(mockSelectDatabase).toHaveBeenCalledWith(connId, "myapp");
+    });
+
+    it("保存配置未携带分组时，以后端保留的分组同步当前活跃连接", async () => {
+      const config = {
+        id: "1",
+        name: "Renamed",
+        host: "localhost",
+        port: 3306,
+        username: "root",
+        password: "pass",
+      };
+      const connId = "conn-456";
+      const conn = {
+        connId,
+        config: { ...config, name: "Original", group_id: "old-group" },
+      };
+      useConnectionStore.setState({
+        activeConnections: { [connId]: conn },
+        activeConnId: connId,
+        activeConnection: conn,
+      });
+      mockApi.saveConnection.mockResolvedValue(undefined);
+      mockApi.listSavedConnections.mockResolvedValue([
+        { ...config, password: "••••••••", group_id: "current-group" },
+      ]);
+
+      await useConnectionStore.getState().saveConnection(config);
+
+      const state = useConnectionStore.getState();
+      expect(state.savedConnections[0].group_id).toBe("current-group");
+      expect(state.activeConnections[connId].config).toStrictEqual({
+        ...config,
+        database_type: "mysql",
+        group_id: "current-group",
+      });
+      expect(state.activeConnection).toBe(state.activeConnections[connId]);
     });
 
     it("编辑非活跃连接时不应调用 selectDatabase", async () => {

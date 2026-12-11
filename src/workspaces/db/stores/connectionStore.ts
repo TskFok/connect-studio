@@ -213,9 +213,17 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
           configToSave.id &&
           activeConn.config.id === configToSave.id
         ) {
+          const savedConfig = connections.find(({ id }) => id === configToSave.id);
+          const { group_id: requestedGroupId, ...updatedConfig } = configToSave;
+          const groupId = savedConfig
+            ? savedConfig.group_id
+            : requestedGroupId ?? activeConn.config.group_id;
           const updatedConn: ActiveConnection = {
             ...activeConn,
-            config: { ...configToSave, id: activeConn.config.id },
+            config: {
+              ...updatedConfig,
+              ...(groupId != null ? { group_id: groupId } : {}),
+            },
           };
           const newConnections = {
             ...activeConnections,

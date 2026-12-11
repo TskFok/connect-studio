@@ -23,12 +23,14 @@ const monacoGlobal = globalThis as typeof globalThis & {
 
 export function configureMonaco(): void {
   if (configured) return;
-  monacoGlobal.MonacoEnvironment = {
-    ...monacoGlobal.MonacoEnvironment,
-    getWorker(_moduleId: string, _label: string): Worker {
-      return new EditorWorker();
-    },
-  };
+  if (!monacoGlobal.MonacoEnvironment?.getWorker) {
+    monacoGlobal.MonacoEnvironment = {
+      ...monacoGlobal.MonacoEnvironment,
+      getWorker() {
+        return new EditorWorker();
+      },
+    };
+  }
   loader.config({ monaco });
   configured = true;
 }

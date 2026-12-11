@@ -1,6 +1,7 @@
 import { createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { $req } from "../utils/dom";
+import { describeLoadFailure, PageLoadBoundary } from "../workspaces/es/components/page-load-boundary";
 import {
   EsWorkspace,
   type EsWorkspaceHandle,
@@ -27,7 +28,14 @@ export interface EsWorkspaceCallbacks {
 
 export function initEsWorkspace(callbacks: EsWorkspaceCallbacks): EsController {
   const container = $req("#esWorkspaceRoot");
-  const root: Root = createRoot(container);
+  const root: Root = createRoot(container, {
+    onCaughtError(error, info) {
+      // PageLoadBoundary 已记录包含路由的脱敏错误。
+      if (!(info.errorBoundary instanceof PageLoadBoundary)) {
+        console.error("[ES 渲染错误]", describeLoadFailure(error, "", info.componentStack));
+      }
+    },
+  });
   const workspaceRef = createRef<EsWorkspaceHandle>();
 
   let isActive = false;
