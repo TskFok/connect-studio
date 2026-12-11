@@ -25,6 +25,8 @@ export function FilePathInput({
   dialogTitle,
   buttonLabel,
   filters,
+  size,
+  disabled,
   style,
   ...inputProps
 }: FilePathInputProps) {
@@ -55,9 +57,10 @@ export function FilePathInput({
   };
 
   return (
-    <Space.Compact block>
+    <Space.Compact block size={size}>
       <SafeInput
         {...inputProps}
+        disabled={disabled}
         value={value}
         onChange={(event) => onChange?.(event.target.value)}
         style={{ ...style, flex: 1 }}
@@ -65,6 +68,7 @@ export function FilePathInput({
       <Button
         type="default"
         aria-label={buttonLabel}
+        disabled={disabled}
         loading={selecting}
         onClick={handleSelect}
       >

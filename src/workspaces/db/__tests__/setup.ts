@@ -34,9 +34,11 @@ unstableSetRender((node, container) => {
   };
 });
 
-afterEach(() => {
-  Modal.destroyAll();
-  message.destroy();
+afterEach(async () => {
+  await act(async () => {
+    Modal.destroyAll();
+    message.destroy();
+  });
   cleanup();
   document.querySelectorAll(".ant-modal-root").forEach((el) => {
     const parent = el.parentElement;
@@ -50,9 +52,11 @@ afterEach(() => {
   });
 });
 
-afterAll(() => {
-  Modal.destroyAll();
-  message.destroy();
+afterAll(async () => {
+  await act(async () => {
+    Modal.destroyAll();
+    message.destroy();
+  });
   if (activeAntdRoots.size > 0) {
     act(() => {
       for (const entry of Array.from(activeAntdRoots)) {
