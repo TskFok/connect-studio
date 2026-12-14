@@ -42,11 +42,11 @@ const monacoTestAliases: Alias[] = isVitest
         replacement: path.resolve(import.meta.dirname, "./src/test/mocks/monaco-editor.ts"),
       },
       {
-        find: /^monaco-editor\/esm\/vs\/editor\/editor\.worker(?:\.js)?(?:\?worker)?$/,
+        find: /^monaco-editor\/esm\/vs\/editor\/editor\.worker\.js\?worker$/,
         replacement: path.resolve(import.meta.dirname, "./src/test/mocks/monaco-worker.ts"),
       },
       {
-        find: /^monaco-editor\/esm\/vs\/(?:basic-languages\/sql\/sql\.contribution|editor\/contrib\/(?:folding\/browser\/folding|find\/browser\/findController|suggest\/browser\/suggestController|snippet\/browser\/snippetController2|format\/browser\/formatActions|linesOperations\/browser\/linesOperations|bracketMatching\/browser\/bracketMatching|wordOperations\/browser\/wordOperations|multicursor\/browser\/multicursor|readOnlyMessage\/browser\/contribution|hover\/browser\/hoverContribution|gotoError\/browser\/gotoError|contextmenu\/browser\/contextmenu|clipboard\/browser\/clipboard))\.js$/,
+        find: /^monaco-editor\/esm\/vs\/editor\/(?:contrib\/[^/]+\/browser\/[^/]+|standalone\/browser\/quickAccess\/standaloneCommandsQuickAccess)\.js$/,
         replacement: path.resolve(import.meta.dirname, "./src/test/mocks/monaco-contribution.ts"),
       },
     ]
@@ -56,10 +56,6 @@ const dbTestAliases: Alias[] = [
   {
     find: /^@monaco-editor\/react$/,
     replacement: path.resolve(import.meta.dirname, "./src/workspaces/db/__tests__/mocks/monacoEditorReact.tsx"),
-  },
-  {
-    find: path.resolve(import.meta.dirname, "./src/workspaces/db/utils/monacoSetup.ts"),
-    replacement: path.resolve(import.meta.dirname, "./src/workspaces/db/__tests__/mocks/monacoSetup.ts"),
   },
   {
     find: path.resolve(import.meta.dirname, "./src/workspaces/db/components/sql/SqlEditorLazy.tsx"),

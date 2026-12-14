@@ -1,4 +1,4 @@
-import { beforeEach, expect, it, vi } from "vitest";
+import { expect, it, vi } from "vitest";
 
 const { configureLoader, createWorker } = vi.hoisted(() => ({
   configureLoader: vi.fn(),
@@ -14,15 +14,12 @@ vi.mock("monaco-editor/esm/vs/editor/editor.worker.js?worker", () => ({
   },
 }));
 
-import { configureMonaco, monaco } from "../monaco-runtime";
+import { configureMonaco, monaco } from "../../../../utils/monaco-runtime";
 
-beforeEach(() => {
-  configureLoader.mockClear();
-  createWorker.mockClear();
-});
-
-it("configure_once_for_multiple_editors", () => {
+it("ES 和 DB 只配置一次 Monaco loader，并共用本地 Worker 工厂", async () => {
   configureMonaco();
+  const { setupMonacoEditor } = await import("@db/utils/monacoSetup");
+  setupMonacoEditor();
   configureMonaco();
 
   expect(configureLoader).toHaveBeenCalledTimes(1);
@@ -32,5 +29,6 @@ it("configure_once_for_multiple_editors", () => {
   }).MonacoEnvironment;
   expect(environment).toBeDefined();
   environment?.getWorker("", "es-console");
-  expect(createWorker).toHaveBeenCalledTimes(1);
+  environment?.getWorker("", "sql");
+  expect(createWorker).toHaveBeenCalledTimes(2);
 });

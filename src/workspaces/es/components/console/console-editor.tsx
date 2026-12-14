@@ -1,6 +1,6 @@
 import Editor, { type Monaco } from "@monaco-editor/react";
 import type * as MonacoTypes from "monaco-editor/esm/vs/editor/editor.api";
-import { configureMonaco, monaco } from "../../lib/monaco-runtime";
+import { configureMonaco, monaco } from "../../../../utils/monaco-runtime";
 import { useEffect, useMemo, useRef } from "react";
 import {
   DEFAULT_CLUSTER_METADATA,

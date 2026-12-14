@@ -1,30 +1,23 @@
-import { loader } from "@monaco-editor/react";
-import * as monaco from "monaco-editor/esm/vs/editor/editor.api";
-import "monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController.js";
-import "monaco-editor/esm/vs/basic-languages/sql/sql.contribution.js";
-import editorWorker from "monaco-editor/esm/vs/editor/editor.worker?worker";
+import { configureMonaco, monaco } from "../../../utils/monaco-runtime";
 
-let initialized = false;
+const SQL_LANGUAGE_ID = "sql";
+let sqlRegistered = false;
 
-/**
- * 配置 Monaco Editor 使用本地打包资源，而非默认 CDN。
- * 与 ES 工作台的 monaco-runtime.ts 共享同一个本地 Worker 环境，互不覆盖。
- */
 export function setupMonacoEditor(): void {
-  if (initialized) return;
-  initialized = true;
+  configureMonaco();
+  if (sqlRegistered) return;
 
-  const monacoGlobal = self as typeof self & {
-    MonacoEnvironment?: { getWorker?: (moduleId: string, label: string) => Worker };
-  };
-  if (!monacoGlobal.MonacoEnvironment?.getWorker) {
-    monacoGlobal.MonacoEnvironment = {
-      ...monacoGlobal.MonacoEnvironment,
-      getWorker() {
-        return new editorWorker();
-      },
-    };
-  }
+  // 文法模块只包含语言数据，可在 StandaloneServices 初始化后加载。
+  let grammar: Promise<typeof import("monaco-editor/esm/vs/basic-languages/sql/sql.js")> | undefined;
+  const loadGrammar = () => (grammar ??= import("monaco-editor/esm/vs/basic-languages/sql/sql.js"));
 
-  loader.config({ monaco });
+  monaco.languages.register({ id: SQL_LANGUAGE_ID, extensions: [".sql"], aliases: ["SQL"] });
+  monaco.languages.registerTokensProviderFactory(SQL_LANGUAGE_ID, {
+    create: async () => (await loadGrammar()).language,
+  });
+  monaco.languages.onLanguageEncountered(SQL_LANGUAGE_ID, async () => {
+    const { conf } = await loadGrammar();
+    monaco.languages.setLanguageConfiguration(SQL_LANGUAGE_ID, conf);
+  });
+  sqlRegistered = true;
 }
