@@ -5,6 +5,8 @@ import { useResponseStore } from '../stores/responseStore';
 
 const mocks = vi.hoisted(() => ({
   sendHttpRequest: vi.fn(),
+  cancelHttpRequest: vi.fn(),
+  updateApiEndpointResponse: vi.fn().mockResolvedValue(undefined),
   addHistory: vi.fn().mockResolvedValue(undefined),
   updateHistory: vi.fn().mockResolvedValue(undefined),
   addApiEndpoint: vi.fn().mockResolvedValue(999),
@@ -16,12 +18,10 @@ const mocks = vi.hoisted(() => ({
   appendErrorLog: vi.fn(),
 }));
 
-vi.mock('../lib/http', () => ({
-  buildUrl: (url: string, params: Record<string, string>) => {
-    const query = new URLSearchParams(params).toString();
-    return query ? `${url}?${query}` : url;
-  },
+vi.mock('../lib/http', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../lib/http')>(),
   sendHttpRequest: mocks.sendHttpRequest,
+  cancelHttpRequest: mocks.cancelHttpRequest,
 }));
 
 vi.mock('../lib/db', () => ({
@@ -29,6 +29,7 @@ vi.mock('../lib/db', () => ({
   updateHistory: mocks.updateHistory,
   addApiEndpoint: mocks.addApiEndpoint,
   updateApiEndpoint: mocks.updateApiEndpoint,
+  updateApiEndpointResponse: mocks.updateApiEndpointResponse,
   getModuleById: mocks.getModuleById,
   getHistoryById: mocks.getHistoryById,
   getFavoriteById: mocks.getFavoriteById,
@@ -147,6 +148,18 @@ describe('useHttpRequest 请求归属', () => {
     }));
   });
 
+  it('只在当前响应保留二进制数据，项目和历史均只写入文本', async () => {
+    setRequestA();
+    mocks.sendHttpRequest.mockResolvedValueOnce({ ...responseA, body: '�', bodyBase64: '/w==', sizeBytes: 1 });
+    const { result } = renderHook(() => useHttpRequest());
+    await result.current.send();
+    expect(useResponseStore.getState().http).toMatchObject({ bodyBase64: '/w==', sizeBytes: 1 });
+    expect(mocks.updateApiEndpointResponse.mock.calls[0][1].response_body).toBe('�');
+    expect(mocks.addHistory.mock.calls[0][9]).toBe('�');
+    expect(JSON.stringify([mocks.addHistory.mock.calls, mocks.updateApiEndpointResponse.mock.calls]))
+      .not.toContain('/w==');
+  });
+
   it('延迟响应期间切换项目时仍写回 A，且不覆盖 B 的响应视图', async () => {
     const pending = deferred<typeof responseA>();
     mocks.sendHttpRequest.mockReturnValueOnce(pending.promise);
@@ -172,7 +185,7 @@ describe('useHttpRequest 请求归属', () => {
     pending.resolve(responseA);
     await sendPromise;
 
-    const responseWrites = mocks.updateApiEndpoint.mock.calls.filter(
+    const responseWrites = mocks.updateApiEndpointResponse.mock.calls.filter(
       ([, patch]) => patch.response_body !== undefined
     );
     expect(responseWrites).toEqual([
@@ -318,7 +331,7 @@ describe('useHttpRequest 请求归属', () => {
 
     await result.current.send();
 
-    expect(mocks.updateApiEndpoint).toHaveBeenCalledWith(111, {
+    expect(mocks.updateApiEndpointResponse).toHaveBeenCalledWith(111, {
       response_status: 200,
       response_time_ms: 31,
       response_headers: JSON.stringify(responseA.headers),
@@ -413,7 +426,7 @@ describe('useHttpRequest 请求归属', () => {
     first.resolve({ ...responseA, body: '{"result":"A1"}', timeMs: 80 });
     await firstPromise;
 
-    const responseWrites = mocks.updateApiEndpoint.mock.calls.filter(
+    const responseWrites = mocks.updateApiEndpointResponse.mock.calls.filter(
       ([, patch]) => patch.response_body !== undefined
     );
     expect(responseWrites[responseWrites.length - 1]).toEqual([
@@ -531,5 +544,90 @@ describe('useHttpRequest 请求归属', () => {
       '{"result":"favorite-B"}',
       '{"result":"favorite-A"}',
     ]);
+  });
+
+  it('新接口插入过程中切换环境时，不回滚环境或挂载旧响应', async () => {
+    const inserted = deferred<number>();
+    mocks.addApiEndpoint.mockReturnValueOnce(inserted.promise);
+    mocks.sendHttpRequest.mockResolvedValueOnce(responseA);
+    setRequestA({ currentEndpointId: null });
+    const { result } = renderHook(useHttpRequest);
+    const pending = result.current.send();
+    const next = { activeEnvironmentId: 'prod', headers: [], variables: [] };
+    useRequestStore.getState().updateProjectGlobalConfig(next);
+    inserted.resolve(1001);
+    await pending;
+    expect(useRequestStore.getState().projectGlobalConfig).toEqual(next);
+    expect(useResponseStore.getState().http).toMatchObject({ loading: false, body: '' });
+    expect(mocks.updateApiEndpointResponse).toHaveBeenCalledWith(1001, expect.objectContaining({ response_body: responseA.body }));
+  });
+
+  it.each([
+    ['Headers', { headers: [] }],
+    ['Params', { queryParams: [] }],
+    ['Body', { body: 'changed' }],
+    ['Body Type', { bodyType: 'binary' as const }],
+    ['表单', { bodyFormFields: [{ key: 'file', value: 'abc', description: '' }] }],
+    ['环境', { projectGlobalConfig: { activeEnvironmentId: 'prod', headers: [], variables: [] } }],
+    ['全局变量', { projectGlobalConfig: { headers: [], variables: [{ key: 'x', value: '2', description: '' }] } }],
+  ] as const)('仅修改 %s 时保留当前视图，仍按快照保存原目标', async (_, patch) => {
+    const pending = deferred<typeof responseA>();
+    mocks.sendHttpRequest.mockReturnValueOnce(pending.promise);
+    setRequestA();
+    const { result } = renderHook(useHttpRequest);
+    const sent = result.current.send();
+    await vi.waitFor(() => expect(mocks.sendHttpRequest).toHaveBeenCalledOnce());
+    useRequestStore.setState({ ...patch } as Partial<ReturnType<typeof useRequestStore.getState>>);
+    pending.resolve(responseA);
+    await sent;
+    expect(useResponseStore.getState().http).toMatchObject({ loading: false, body: '' });
+    expect(mocks.updateApiEndpointResponse).toHaveBeenCalledWith(111, expect.objectContaining({ response_body: responseA.body }));
+  });
+
+  it('逐次生成请求 ID，取消后即使迟到响应成功也不保存或报错', async () => {
+    setRequestA();
+    const { result } = renderHook(useHttpRequest);
+    const first = deferred<typeof responseA>();
+    const second = deferred<typeof responseA>();
+    mocks.sendHttpRequest.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+    const one = result.current.send();
+    await vi.waitFor(() => expect(mocks.sendHttpRequest).toHaveBeenCalledOnce());
+    const { requestId, signal } = mocks.sendHttpRequest.mock.calls[0][0];
+    expect(requestId).toEqual(expect.any(String));
+    await result.current.cancel();
+    expect(signal.aborted).toBe(true);
+    expect(mocks.cancelHttpRequest).toHaveBeenCalledExactlyOnceWith(requestId);
+    expect(useResponseStore.getState().http.loading).toBe(false);
+    const two = result.current.send();
+    await vi.waitFor(() => expect(mocks.sendHttpRequest).toHaveBeenCalledTimes(2));
+    expect(mocks.sendHttpRequest.mock.calls[1][0].requestId).not.toBe(requestId);
+    first.resolve(responseA);
+    await one;
+    expect(useResponseStore.getState().http.loading).toBe(true);
+    await result.current.cancel();
+    second.reject('Request cancelled');
+    await two;
+    expect(useResponseStore.getState().http).toMatchObject({ loading: false, body: '', error: undefined });
+    expect(mocks.addHistory).not.toHaveBeenCalled();
+    expect(mocks.updateApiEndpointResponse).not.toHaveBeenCalled();
+    expect(mocks.appendErrorLog).not.toHaveBeenCalled();
+  });
+
+  it('真实发送保留重复查询和表单字段，raw 尊重用户指定的 Content-Type', async () => {
+    const kv = (key: string, value: string) => ({ key, value, description: '' });
+    setRequestA({
+      queryParams: [kv('a', '1'), kv('a', '2'), kv('flag', ''), { ...kv('x', ''), queryEmptyShowsEquals: true }],
+      headers: [kv('content-type', 'custom')], bodyType: 'x-www-form-urlencoded',
+      bodyFormFields: [kv('a', '1'), kv('a', '2')],
+    });
+    mocks.sendHttpRequest.mockResolvedValueOnce(responseA).mockResolvedValueOnce(responseA);
+    const { result } = renderHook(useHttpRequest);
+    await result.current.send();
+    const first = mocks.sendHttpRequest.mock.calls[0][0];
+    expect(first.url).toBe('https://a.example.test/items?a=1&a=2&flag&x=');
+    expect(first.body.toString()).toBe('a=1&a=2');
+    useRequestStore.getState().setBodyType('raw');
+    await result.current.send();
+    expect(mocks.sendHttpRequest.mock.calls[1][0].headers).toEqual({ 'content-type': 'custom' });
   });
 });

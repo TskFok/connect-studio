@@ -188,11 +188,11 @@ fn merge_preserves_existing_sqlite_rows_and_creates_new_projects_with_responses(
     attach_test_api(&conn);
     let original = fixture();
     terminal::write(&conn, &original.terminal, Mode::Replace).unwrap();
-    api::write(&conn, original.api, Mode::Replace).unwrap();
+    api::write(&conn, original.api, Mode::Replace, &test_api_vault(1)).unwrap();
     let mut imported = fixture();
     imported.remap(Mode::Merge).unwrap();
     terminal::write(&conn, &imported.terminal, Mode::Merge).unwrap();
-    api::write(&conn, imported.api, Mode::Merge).unwrap();
+    api::write(&conn, imported.api, Mode::Merge, &test_api_vault(1)).unwrap();
 
     let catalog = terminal::read(&conn).unwrap();
     assert_eq!(catalog.connections.len(), 2);
@@ -206,7 +206,7 @@ fn merge_preserves_existing_sqlite_rows_and_creates_new_projects_with_responses(
         catalog.connections[1].private_key_passphrase.as_deref(),
         Some("passphrase")
     );
-    let read = serde_json::to_value(api::read(&conn).unwrap()).unwrap();
+    let read = serde_json::to_value(api::read(&conn, &test_api_vault(1)).unwrap()).unwrap();
     let existing = &read["projects"][0];
     let added = &read["projects"][1];
     assert_eq!(existing["id"], 1);
@@ -277,10 +277,13 @@ fn replace_restores_complete_catalog_and_redis_vault_and_removes_old_entries() {
     .unwrap();
     terminal::write(&conn, &original.terminal, Mode::Merge).unwrap();
     terminal::write(&conn, &backup.terminal, Mode::Replace).unwrap();
-    api::write(&conn, backup.api, Mode::Replace).unwrap();
+    api::write(&conn, backup.api, Mode::Replace, &test_api_vault(1)).unwrap();
     assert_eq!(terminal::read(&conn).unwrap().connections[0].id, "term");
     assert_eq!(terminal::read(&conn).unwrap().connections.len(), 1);
-    assert_eq!(api::read(&conn).unwrap().counts(), (1, 1, 1, 1));
+    assert_eq!(
+        api::read(&conn, &test_api_vault(1)).unwrap().counts(),
+        (1, 1, 1, 1)
+    );
     assert_eq!(
         conn.query_row("SELECT id FROM api_backup.request_history", [], |row| row
             .get::<_, i64>(
@@ -345,4 +348,60 @@ fn es_credentials_append_in_merge_and_replace_completely_in_replace() {
     assert_eq!(merged["sec:new:bearer-token"], "new");
     assert_eq!(merged["ai:api-key"], "local-ai");
     assert_eq!(es::import_secrets(&old, &imported, Mode::Replace), imported);
+}
+
+fn test_api_vault(byte: u8) -> ApiVault {
+    use crate::master_key::{test_support::MemoryMasterKeyStore, MasterKeyProvider};
+    let provider = MasterKeyProvider::new(std::sync::Arc::new(MemoryMasterKeyStore::with_key(
+        vec![byte; 32],
+    )));
+    ApiVault::new(&provider).unwrap()
+}
+
+#[test]
+fn api_backup_transfers_plain_business_data_between_different_local_keys() {
+    let source = crate::terminal::db::create_test_db();
+    attach_test_api(&source);
+    source.execute_batch(r#"
+        INSERT INTO api_backup.projects VALUES (1, 'P', 0, '{"token":"old-key"}', 1, 1);
+        INSERT INTO api_backup.modules VALUES (1, 1, 'M', 0, 1, 1);
+        INSERT INTO api_backup.api_endpoints VALUES
+            (1, 1, 'E', 'http', 'GET', '/', 'secret-h', 'secret-p', 'secret-b', 0, 1, 1, 200, 10, 'secret-rh', 'secret-rb');
+        INSERT INTO api_backup.favorites VALUES (1, 'F', 'http', 'GET', '/', 'secret-fh', 'secret-fp', 'secret-fb', 1, 1);
+    "#).unwrap();
+    let a = test_api_vault(1);
+    let b = test_api_vault(2);
+    let mut backup = fixture();
+    backup.api = api::read(&source, &a).unwrap();
+    let legacy = serde_json::to_value(&backup.api).unwrap();
+    assert_eq!(
+        legacy["projects"][0]["global_config"],
+        r#"{"token":"old-key"}"#
+    );
+    assert_eq!(legacy["favorites"][0]["body"], "secret-fb");
+    api::write(&source, backup.api, Mode::Replace, &a).unwrap();
+    assert!(api::read(&source, &b).is_err());
+    backup.api = api::read(&source, &a).unwrap();
+    let plain = serde_json::to_string(&backup.api).unwrap();
+    assert!(!plain.contains("cs-api-enc:"));
+    assert!(plain.contains("secret-rb"));
+    let encrypted = encrypt(&backup, "迁移密码").unwrap();
+    assert!(!encrypted.contains("secret-rb"));
+    let target = crate::terminal::db::create_test_db();
+    attach_test_api(&target);
+    let restored = decrypt(&encrypted, "迁移密码").unwrap();
+    api::write(&target, restored.api, Mode::Merge, &b).unwrap();
+    let raw: String = target
+        .query_row(
+            "SELECT json_array(p.global_config, e.headers, e.params, e.body, e.response_headers,
+         e.response_body, f.headers, f.params, f.body)
+         FROM api_backup.projects p, api_backup.api_endpoints e, api_backup.favorites f",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(raw.matches("cs-api-enc:v1:").count(), 9);
+    assert!(api::read(&target, &a).is_err());
+    let recovered = serde_json::to_value(api::read(&target, &b).unwrap()).unwrap();
+    assert_eq!(recovered, legacy);
 }

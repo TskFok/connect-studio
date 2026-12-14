@@ -245,8 +245,16 @@ function bootstrap(): void {
 
   const backup = initGlobalBackup({
     async flush() {
-      await apiCtrl.flushBackupState();
-      return esCtrl?.flushBackupState();
+      const resumeApi = await apiCtrl.flushBackupState();
+      try {
+        const resumeEs = await esCtrl?.flushBackupState();
+        return () => {
+          try { resumeEs?.(); } finally { resumeApi(); }
+        };
+      } catch (error) {
+        resumeApi();
+        throw error;
+      }
     },
     reloadTerminal: () => termCtrl?.reload(),
     async reloadWorkspaces(mode) {
@@ -297,14 +305,17 @@ function bootstrap(): void {
   });
 
   /* ---------- 全局键盘快捷键 ---------- */
+  // 捕获阶段先处理原生备份弹窗，防止关闭后同一次 Escape 继续传给底层工作台。
+  document.addEventListener("keydown", (e) => {
+    if (!backup.isOpen() || e.key !== "Escape") return;
+    e.stopImmediatePropagation();
+    if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    e.preventDefault();
+    backup.close();
+  }, true);
+
   document.addEventListener("keydown", (e: KeyboardEvent) => {
-    if (backup.isOpen()) {
-      if (e.key === "Escape") {
-        e.preventDefault();
-        backup.close();
-      }
-      return;
-    }
+    if (backup.isOpen() || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     const key = e.key.toLowerCase();
     const inXterm = currentWs === "term" && isInsideXterm(e.target);
     const dbActive = currentWs === "db";
@@ -313,14 +324,13 @@ function bootstrap(): void {
     const inMonaco = (esActive || dbActive) && isInsideMonaco(e.target);
 
     if (e.key === "Escape") {
-      // 终端 / 数据库 / Redis / ES 工作台内放行 Escape（供内部弹窗、抽屉、搜索栏、Vim/tmux 自行消费）
-      if (currentWs === "term" || dbActive || redisActive || esActive) {
-        const hasHostOverlay = Boolean($(".mask.is-on"));
-        if (!hasHostOverlay) return;
+      // 宿主仅消费自己的遮罩，其余 Escape 留给各工作台的最上层弹窗或编辑器。
+      if ($(".mask.is-on")) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        palCtrl.close();
+        termCtrl?.closeHostModal();
       }
-      palCtrl.close();
-      termCtrl?.closeHostModal();
-      apiCtrl.closeModals();
       return;
     }
 

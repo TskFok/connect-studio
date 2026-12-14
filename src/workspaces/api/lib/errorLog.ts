@@ -66,23 +66,22 @@ export function appendErrorLog(source: ErrorLogSource, error: unknown, context?:
   });
 }
 
-let globalErrorListenersBound = false;
-
-export function setupGlobalErrorCollection(): void {
-  if (globalErrorListenersBound || typeof window === 'undefined') return;
-  globalErrorListenersBound = true;
-
-  window.addEventListener('error', (event) => {
+export function setupGlobalErrorCollection(isActive: () => boolean) {
+  const onError = (event: ErrorEvent) => {
+    if (!isActive()) return;
     appendErrorLog('runtime', event.error ?? event.message, {
       filename: event.filename,
       lineno: event.lineno,
       colno: event.colno,
     });
-  });
-
-  window.addEventListener('unhandledrejection', (event) => {
-    appendErrorLog('promise', event.reason, {
-      type: 'unhandledrejection',
-    });
-  });
+  };
+  const onRejection = (event: PromiseRejectionEvent) => {
+    if (isActive()) appendErrorLog('promise', event.reason, { type: 'unhandledrejection' });
+  };
+  window.addEventListener('error', onError);
+  window.addEventListener('unhandledrejection', onRejection);
+  return () => {
+    window.removeEventListener('error', onError);
+    window.removeEventListener('unhandledrejection', onRejection);
+  };
 }

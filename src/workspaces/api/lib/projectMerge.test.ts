@@ -518,3 +518,21 @@ describe('parseProjectGlobalConfig', () => {
     expect(cfg.environments?.[0].headers?.[0].key).toBe('X-Env');
   });
 });
+
+it('按大小写不敏感合并请求头，按原顺序替换所有同名查询行', () => {
+  const kv = (key: string, value: string) => ({ key, value, description: '' });
+  const result = buildResolvedForSend({
+    url: '/p', headers: [kv('authorization', 'Bearer {{token}}')],
+    queryParams: [kv('a', '1'), kv('a', '{{token}}'), { ...kv('a', '3'), enabled: false },
+      kv('flag', ''), { ...kv('x', ''), queryEmptyShowsEquals: true }],
+    bodyType: 'raw', bodyFormFields: [], binaryPath: '', body: '',
+  }, {
+    headers: [kv('Authorization', 'old')],
+    variables: [kv('token', '2'), { ...kv('a', 'default'), target: 'params' }],
+  });
+  expect(result.headers).toEqual({ authorization: 'Bearer 2' });
+  expect(result.queryFields?.map(row => [row.key, row.value])).toEqual([
+    ['a', '1'], ['a', '2'], ['flag', ''], ['x', ''],
+  ]);
+  expect(result.queryFields?.[3].queryEmptyShowsEquals).toBe(true);
+});

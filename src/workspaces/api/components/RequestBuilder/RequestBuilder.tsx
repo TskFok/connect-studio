@@ -1,5 +1,7 @@
+import { ignoreShortcut, topDialog } from '../../hooks/useEscapeToClose';
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
+import { useResponseStore } from '../../stores/responseStore';
 import { useRequestStore } from '../../stores/requestStore';
 import type { HttpMethod, BodyType } from '../../types';
 import { FileSelectModal } from '../FileSelectModal/FileSelectModal';
@@ -61,6 +63,7 @@ function IconCopyCurlDone() {
 
 interface RequestBuilderProps {
   onSendHttp: () => void;
+  onCancelHttp?: () => void;
   onConnectWs: () => void;
   onDisconnectWs: () => void;
   onConnectSse: () => void;
@@ -73,6 +76,7 @@ interface RequestBuilderProps {
 
 export function RequestBuilder({
   onSendHttp,
+  onCancelHttp,
   onConnectWs,
   onDisconnectWs,
   onConnectSse,
@@ -166,17 +170,20 @@ export function RequestBuilder({
   const isWs = protocol === 'ws';
   const isSse = protocol === 'sse';
 
+  const httpLoading = useResponseStore(s => s.http.loading);
+  const canCancel = isHttp && httpLoading && !!onCancelHttp;
   const handleSend = useCallback(() => {
+    if (canCancel) return onCancelHttp();
     if (!url.trim()) return;
     if (isHttp) onSendHttp();
     else if (isWs) wsConnected ? onDisconnectWs() : onConnectWs();
     else if (isSse) sseConnected ? onDisconnectSse() : onConnectSse();
-  }, [url, isHttp, isWs, isSse, wsConnected, sseConnected, onSendHttp, onConnectWs, onDisconnectWs, onConnectSse, onDisconnectSse]);
+  }, [canCancel, onCancelHttp, url, isHttp, isWs, isSse, wsConnected, sseConnected, onSendHttp, onConnectWs, onDisconnectWs, onConnectSse, onDisconnectSse]);
 
   useEffect(() => {
     if (!workspaceActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
+      if (e.key === 'Enter' && (e.metaKey || e.ctrlKey) && !ignoreShortcut(e) && !topDialog()) {
         e.preventDefault();
         handleSend();
       }
@@ -190,7 +197,7 @@ export function RequestBuilder({
   }, [bodyType]);
 
   const getSendButtonLabel = () => {
-    if (isHttp) return '发送';
+    if (isHttp) return canCancel ? '取消' : '发送';
     if (isWs) return wsConnected ? '断开' : '连接';
     if (isSse) return sseConnected ? '断开' : '连接';
     return '发送';
@@ -259,35 +266,14 @@ export function RequestBuilder({
           : {}),
       }));
 
-      setProtocol('http');
-      setMethod(parsed.method);
-      setUrl(base);
-      setHeaders(parsed.headers);
-      setQueryParams(
-        importedQueryParams.length > 0
-          ? [...importedQueryParams, emptyQueryField]
-          : [emptyQueryField]
-      );
-      setQueryTrailingAmpersand(!!trailingAmpersand);
-      setBodyType(parsed.bodyType);
-      setBodyFormFields(parsed.bodyFormFields);
-      setBody(parsed.body);
-      setRawType(parsed.rawType);
-      setBinaryPath(parsed.binaryPath);
+      useRequestStore.getState().applyCurl({
+        ...parsed,
+        url: base,
+        queryParams: [...importedQueryParams, emptyQueryField],
+        queryTrailingAmpersand: !!trailingAmpersand,
+      });
     },
-    [
-      setBinaryPath,
-      setBody,
-      setBodyFormFields,
-      setBodyType,
-      setHeaders,
-      setMethod,
-      setProtocol,
-      setQueryParams,
-      setQueryTrailingAmpersand,
-      setRawType,
-      setUrl,
-    ]
+    []
   );
 
   return (
@@ -375,7 +361,7 @@ export function RequestBuilder({
             </button>
           </FastTooltip>
           <FastTooltip label={`${getSendButtonLabel()} (⌘↵ 或 Ctrl+↵)`}>
-            <button type="button" className="send-btn" onClick={handleSend} disabled={!url.trim()}>
+            <button type="button" className="send-btn" onClick={handleSend} disabled={!canCancel && !url.trim()}>
               {getSendButtonLabel()}
             </button>
           </FastTooltip>
@@ -588,7 +574,8 @@ export function RequestBuilder({
               value={wsMessage}
               onChange={(e) => setWsMessage(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') {
+                if (workspaceActive && e.key === 'Enter' && !ignoreShortcut(e.nativeEvent) && !topDialog()) {
+                  e.preventDefault();
                   onSendWsMessage(wsMessage);
                   setWsMessage('');
                 }
@@ -790,6 +777,7 @@ export function RequestBuilder({
                 </button>
                 {bodyType === 'form-data' && fileModalFieldIndex !== null && (
                   <FileSelectModal
+                    workspaceActive={workspaceActive}
                     open={true}
                     onClose={() => setFileModalFieldIndex(null)}
                     files={
@@ -904,6 +892,7 @@ export function RequestBuilder({
         )}
       </div>
       <Modal
+        workspaceActive={workspaceActive}
         open={bodyImportModalOpen}
         title="导入 Body"
         placeholder={'a=1&b=1\n或每行一个字段：\norder_tag: cart\nsample_goods[0][sku_id]: 100452'}
@@ -913,6 +902,7 @@ export function RequestBuilder({
         onConfirm={handleImportBody}
       />
       <Modal
+        workspaceActive={workspaceActive}
         open={curlImportModalOpen}
         title="导入 cURL 命令"
         placeholder="curl -X POST ..."

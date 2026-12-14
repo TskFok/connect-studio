@@ -143,6 +143,17 @@ describe('RequestBuilder', () => {
   );
 
   it('从弹窗导入 cURL 并回填请求表单', () => {
+    useRequestStore.setState({
+      currentHistoryId: 5,
+      currentProjectId: 1,
+      currentModuleId: 2,
+      currentEndpointId: 3,
+      suppressPersistToProject: true,
+      projectGlobalConfig: {
+        headers: [{ key: 'Authorization', value: 'Bearer old-project', description: '' }],
+        variables: [],
+      },
+    });
     render(
       <RequestBuilder
         onSendHttp={noop}
@@ -167,6 +178,9 @@ describe('RequestBuilder', () => {
     fireEvent.click(screen.getByRole('button', { name: '填充请求' }));
 
     const state = useRequestStore.getState();
+    expect(state.currentHistoryId).toBeNull();
+    expect(state.currentProjectId).toBeNull();
+    expect(state.getResolvedForSend().headers).not.toHaveProperty('Authorization');
     expect(state.protocol).toBe('http');
     expect(state.method).toBe('POST');
     expect(state.url).toBe('https://api.example.com/users');
@@ -203,4 +217,53 @@ describe('RequestBuilder', () => {
     expect(useRequestStore.getState().method).toBe('PATCH');
     expect(useRequestStore.getState().url).toBe('https://example.com/api');
   });
+});
+
+it('HTTP 加载时允许在地址清空后点击取消', async () => {
+  const { useResponseStore } = await import('../../stores/responseStore');
+  await useRequestStore.getState().newRequest();
+  useResponseStore.getState().setHttpResponse({ loading: true });
+  const cancel = vi.fn();
+  const send = vi.fn();
+  render(<RequestBuilder onSendHttp={send} onCancelHttp={cancel} onConnectWs={noop}
+    onDisconnectWs={noop} onConnectSse={noop} onDisconnectSse={noop} wsConnected={false} sseConnected={false} />);
+  fireEvent.click(screen.getByRole('button', { name: '取消' }));
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('发送快捷键避开输入法、已消费事件、失活工作台和内外层弹窗', () => {
+  useRequestStore.setState({ protocol: 'http', url: 'https://example.test' });
+  const send = vi.fn();
+  const props = {
+    onSendHttp: send, onConnectWs: noop, onDisconnectWs: noop,
+    onConnectSse: noop, onDisconnectSse: noop, wsConnected: false, sseConnected: false,
+  };
+  const { rerender } = render(<RequestBuilder {...props} workspaceActive={false} />);
+  const shortcut = { key: 'Enter', ctrlKey: true };
+  fireEvent.keyDown(document, shortcut);
+  rerender(<RequestBuilder {...props} />);
+  fireEvent.keyDown(document, { ...shortcut, isComposing: true });
+  fireEvent.keyDown(document, { ...shortcut, keyCode: 229 });
+  const consumed = new KeyboardEvent('keydown', { ...shortcut, cancelable: true });
+  consumed.preventDefault();
+  fireEvent(document, consumed);
+  fireEvent.click(screen.getByRole('button', { name: '导入 cURL 命令' }));
+  fireEvent.keyDown(document, shortcut);
+  const backup = document.createElement('dialog');
+  backup.id = 'backupDialog';
+  backup.open = true;
+  document.body.appendChild(backup);
+  try {
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByRole('dialog', { name: '导入 cURL 命令' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '取消' }));
+    fireEvent.keyDown(document, { key: 'Enter', metaKey: true });
+    expect(send).not.toHaveBeenCalled();
+    backup.open = false;
+    fireEvent.keyDown(document, shortcut);
+    expect(send).toHaveBeenCalledOnce();
+  } finally {
+    backup.remove();
+  }
 });

@@ -1,3 +1,5 @@
+import { requestWritesPaused } from '../../lib/requestPersistence';
+import { ignoreShortcut, topDialog } from '../../hooks/useEscapeToClose';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { confirm, message } from '@tauri-apps/plugin-dialog';
 import type { KeyValueField, ProjectGlobalVariable, ProjectGlobalVariableTarget } from '../../types';
@@ -82,7 +84,8 @@ export function ProjectGlobalsPanel({ context, keyboardShortcutsEnabled = true }
   useEffect(() => {
     if (currentProjectId == null || !projectGlobalConfig) return;
     const t = window.setTimeout(() => {
-      void flushProjectGlobalsDraft();
+      // 备份会主动保存两处环境草稿，避免旧的防抖定时器在替换期间重复写库。
+      if (!requestWritesPaused()) void flushProjectGlobalsDraft();
     }, GLOBAL_AUTOSAVE_DEBOUNCE_MS);
     return () => window.clearTimeout(t);
   }, [currentProjectId, persistFingerprint, flushProjectGlobalsDraft]);
@@ -91,7 +94,9 @@ export function ProjectGlobalsPanel({ context, keyboardShortcutsEnabled = true }
     if (!keyboardShortcutsEnabled) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 's' && e.key !== 'S') return;
-      if (!(e.metaKey || e.ctrlKey)) return;
+      if (!(e.metaKey || e.ctrlKey) || ignoreShortcut(e)) return;
+      const dialog = topDialog();
+      if (dialog && !(context && dialog.matches('.project-globals-quick-dialog'))) return;
       e.preventDefault();
       void (async () => {
         const ok = await flushProjectGlobalsDraft();
@@ -104,7 +109,7 @@ export function ProjectGlobalsPanel({ context, keyboardShortcutsEnabled = true }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [flushProjectGlobalsDraft, keyboardShortcutsEnabled]);
+  }, [flushProjectGlobalsDraft, keyboardShortcutsEnabled, context]);
 
   useEffect(() => {
     if (currentProjectId == null) {
@@ -333,6 +338,7 @@ export function ProjectGlobalsPanel({ context, keyboardShortcutsEnabled = true }
                 value={environmentNameDraft}
                 onChange={(e) => setEnvironmentNameDraft(e.target.value)}
                 onKeyDown={(e) => {
+                  if (!keyboardShortcutsEnabled || ignoreShortcut(e.nativeEvent)) return;
                   if (e.key === 'Enter') submitEnvironmentEdit();
                   if (e.key === 'Escape') cancelEnvironmentEdit();
                 }}

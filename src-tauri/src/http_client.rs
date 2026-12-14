@@ -1,9 +1,12 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Mutex, time::Duration};
+use tokio::sync::oneshot;
 
 #[derive(Deserialize)]
 pub struct HttpRequestPayload {
+    pub request_id: Option<String>,
+    pub timeout_ms: Option<u64>,
     pub method: String,
     pub url: String,
     pub headers: HashMap<String, String>,
@@ -18,7 +21,11 @@ pub struct HttpResponsePayload {
     pub status_text: String,
     pub headers: HashMap<String, String>,
     pub body: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub body_base64: Option<String>,
     pub time_ms: u64,
+    pub truncated: bool,
+    pub size_bytes: usize,
 }
 
 const MAX_HTTP_REDIRECTS: usize = 10;
@@ -46,6 +53,9 @@ fn safe_redirect_policy() -> reqwest::redirect::Policy {
 }
 
 fn format_http_error(error: reqwest::Error) -> String {
+    if error.is_timeout() {
+        return "HTTP 请求超时".to_owned();
+    }
     if error.is_redirect() {
         return std::error::Error::source(&error)
             .map(ToString::to_string)
@@ -65,8 +75,87 @@ fn build_http_client(
         .build()
 }
 
+const DEFAULT_TIMEOUT_MS: u64 = 30_000;
+const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
+const CANCELLED: &str = "Request cancelled";
+
+#[derive(Default)]
+pub struct HttpRequests {
+    active: Mutex<HashMap<String, Option<oneshot::Sender<()>>>>,
+}
+
+struct Registration<'a>(&'a HttpRequests, String);
+
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        self.0.active.lock().unwrap().remove(&self.1);
+    }
+}
+
+impl HttpRequests {
+    fn cancel(&self, id: &str) -> bool {
+        self.active
+            .lock()
+            .unwrap()
+            .get_mut(id)
+            .and_then(Option::take)
+            .is_some_and(|sender| sender.send(()).is_ok())
+    }
+
+    async fn run(
+        &self,
+        request_id: Option<String>,
+        timeout_ms: Option<u64>,
+        request: impl std::future::Future<Output = Result<HttpResponsePayload, String>>,
+    ) -> Result<HttpResponsePayload, String> {
+        let timeout = timeout_ms
+            .filter(|ms| *ms > 0)
+            .unwrap_or(DEFAULT_TIMEOUT_MS);
+        let operation = async {
+            tokio::time::timeout(Duration::from_millis(timeout), request)
+                .await
+                .map_err(|_| "HTTP 请求超时".to_owned())?
+        };
+        let Some(id) = request_id else {
+            return operation.await;
+        };
+        let (sender, receiver) = oneshot::channel();
+        {
+            let mut active = self.active.lock().unwrap();
+            if active.contains_key(&id) {
+                return Err("HTTP 请求 ID 重复".into());
+            }
+            active.insert(id.clone(), Some(sender));
+        }
+        let _registration = Registration(self, id);
+        tokio::select! {
+            biased;
+            _ = receiver => Err(CANCELLED.to_owned()),
+            response = operation => response,
+        }
+    }
+}
+
 #[tauri::command]
-pub async fn http_request(payload: HttpRequestPayload) -> Result<HttpResponsePayload, String> {
+pub fn cancel_http_request(requests: tauri::State<'_, HttpRequests>, request_id: String) -> bool {
+    requests.cancel(&request_id)
+}
+
+#[tauri::command]
+pub async fn http_request(
+    requests: tauri::State<'_, HttpRequests>,
+    payload: HttpRequestPayload,
+) -> Result<HttpResponsePayload, String> {
+    requests
+        .run(
+            payload.request_id.clone(),
+            payload.timeout_ms,
+            execute_http(payload),
+        )
+        .await
+}
+
+async fn execute_http(payload: HttpRequestPayload) -> Result<HttpResponsePayload, String> {
     let start = std::time::Instant::now();
 
     let client =
@@ -89,18 +178,55 @@ pub async fn http_request(payload: HttpRequestPayload) -> Result<HttpResponsePay
     }
 
     let resp = req.send().await.map_err(format_http_error)?;
+    read_response(resp, start).await
+}
 
+async fn read_response(
+    mut resp: reqwest::Response,
+    start: std::time::Instant,
+) -> Result<HttpResponsePayload, String> {
     let status = resp.status().as_u16();
     let status_text = resp.status().canonical_reason().unwrap_or("").to_string();
 
-    let mut headers = HashMap::new();
+    let mut headers = HashMap::<String, String>::new();
     for (k, v) in resp.headers() {
-        if let Ok(val) = v.to_str() {
-            headers.insert(k.to_string(), val.to_string());
-        }
+        let value = String::from_utf8_lossy(v.as_bytes());
+        headers
+            .entry(k.to_string())
+            .and_modify(|previous| previous.push('\n'))
+            .or_default()
+            .push_str(&value);
     }
 
-    let body = resp.text().await.map_err(|e| e.to_string())?;
+    // 在解压之后计数，不依赖 Content-Length，也不按远端声明的长度分配内存。
+    let mut bytes = Vec::new();
+    let mut truncated = false;
+    while let Some(chunk) = resp.chunk().await.map_err(format_http_error)? {
+        let remaining = MAX_BODY_BYTES - bytes.len();
+        bytes.extend_from_slice(&chunk[..remaining.min(chunk.len())]);
+        if chunk.len() > remaining {
+            truncated = true;
+            break;
+        }
+    }
+    let size_bytes = bytes.len();
+    let encoding = headers
+        .get("content-type")
+        .and_then(|ct| {
+            ct.split(';').skip(1).find_map(|param| {
+                let (key, value) = param.split_once('=')?;
+                key.trim()
+                    .eq_ignore_ascii_case("charset")
+                    .then(|| {
+                        encoding_rs::Encoding::for_label(value.trim().trim_matches('"').as_bytes())
+                    })
+                    .flatten()
+            })
+        })
+        .unwrap_or(encoding_rs::UTF_8);
+    let body = encoding.decode(&bytes).0.into_owned();
+    // 仅在 UTF-8 回写会改变已保留的字节时附带原文，包括非 UTF-8 编码和 BOM。
+    let body_base64 = (body.as_bytes() != bytes).then(|| STANDARD.encode(&bytes));
     let time_ms = start.elapsed().as_millis() as u64;
 
     Ok(HttpResponsePayload {
@@ -108,7 +234,10 @@ pub async fn http_request(payload: HttpRequestPayload) -> Result<HttpResponsePay
         status_text,
         headers,
         body,
+        body_base64,
         time_ms,
+        truncated,
+        size_bytes,
     })
 }
 
@@ -304,5 +433,80 @@ mod tests {
         let requests = server.join().unwrap();
         assert_eq!(requests.len(), 11);
         assert!(requests[10].starts_with("GET /hop/10 HTTP/1.1"));
+    }
+
+    #[tokio::test]
+    async fn cancellation_drops_inflight_operation_and_releases_registration() {
+        let requests = HttpRequests::default();
+        let (sender, receiver) = oneshot::channel();
+        let operation = async { receiver.await.unwrap() };
+        let cancel = async {
+            tokio::task::yield_now().await;
+            assert!(requests.cancel("test"));
+            assert!(!requests.cancel("test"));
+        };
+        let (result, _) = tokio::join!(
+            requests.run(Some("test".into()), Some(1000), operation),
+            cancel
+        );
+        assert_eq!(result.err().as_deref(), Some(CANCELLED));
+        assert!(sender.is_closed());
+        assert!(requests.active.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn timeout_releases_registration() {
+        let requests = HttpRequests::default();
+        let result = requests
+            .run(Some("test".into()), Some(5), std::future::pending())
+            .await;
+        assert_eq!(result.err().as_deref(), Some("HTTP 请求超时"));
+        assert!(requests.active.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn raw_bytes_survive_lossy_decoding_without_duplicating_utf8() {
+        for original in [
+            vec![0xff, 0, 0x80],
+            "中文".as_bytes().to_vec(),
+            b"\xef\xbb\xbfok".to_vec(),
+        ] {
+            let response = tauri::http::Response::new(original.clone());
+            let result = read_response(response.into(), std::time::Instant::now())
+                .await
+                .unwrap();
+            assert_eq!(result.size_bytes, original.len());
+            let payload = serde_json::to_value(&result).unwrap();
+            if original == "中文".as_bytes() {
+                assert!(payload.get("body_base64").is_none());
+                assert_eq!(result.body, "中文");
+            } else {
+                assert_eq!(
+                    STANDARD
+                        .decode(payload["body_base64"].as_str().unwrap())
+                        .unwrap(),
+                    original
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn bounded_body_preserves_both_cookies_and_cleans_up() {
+        let requests = HttpRequests::default();
+        for extra in [0, 1] {
+            let response = tauri::http::Response::builder()
+                .header("Set-Cookie", "a=1")
+                .header("Set-Cookie", "b=2")
+                .body(vec![b'a'; MAX_BODY_BYTES + extra])
+                .unwrap();
+            let read = read_response(response.into(), std::time::Instant::now());
+            let result = requests.run(Some("test".into()), None, read).await.unwrap();
+            assert!(requests.active.lock().unwrap().is_empty());
+            assert_eq!(result.truncated, extra > 0);
+            assert_eq!(result.size_bytes, MAX_BODY_BYTES);
+            assert_eq!(result.body.len(), MAX_BODY_BYTES);
+            assert_eq!(result.headers["set-cookie"], "a=1\nb=2");
+        }
     }
 }

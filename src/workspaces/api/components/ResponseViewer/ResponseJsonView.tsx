@@ -298,11 +298,8 @@ function JsonPrimitiveValue({
   } else if (isBoolean(value)) {
     stringValue = value ? 'true' : 'false';
     valueStyle = style.booleanValue;
-  } else if (isNumber(value)) {
+  } else if (isNumber(value) || isBigInt(value)) {
     stringValue = value.toString();
-    valueStyle = style.numberValue;
-  } else if (isBigInt(value)) {
-    stringValue = `${value.toString()}n`;
     valueStyle = style.numberValue;
   } else if (isDate(value)) {
     stringValue = value.toISOString();

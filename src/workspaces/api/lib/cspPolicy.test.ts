@@ -3,7 +3,7 @@ import tauriConf from '../../../../src-tauri/tauri.conf.json';
 import { normalizeCspSources } from './cspPolicy';
 
 const PRODUCTION_CSP: Record<string, string> = {
-  'default-src': "'self' customprotocol: asset:",
+  'default-src': "'self' customprotocol:",
   'script-src': "'self'",
   'style-src': "'self' 'unsafe-inline'",
   'img-src': "'self' asset: http://asset.localhost https://asset.localhost data: blob:",
@@ -20,7 +20,7 @@ const PRODUCTION_CSP: Record<string, string> = {
 
 const DEV_CSP: Record<string, string> = {
   ...PRODUCTION_CSP,
-  'default-src': "'self' customprotocol: asset: http://localhost:1420",
+  'default-src': "'self' customprotocol: http://localhost:1420",
   'script-src': "'self' 'unsafe-inline' 'unsafe-eval' http://localhost:1420",
   'style-src': "'self' 'unsafe-inline' http://localhost:1420",
   'img-src': "'self' asset: http://asset.localhost https://asset.localhost data: blob: http://localhost:1420",

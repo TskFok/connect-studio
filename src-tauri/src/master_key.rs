@@ -17,6 +17,7 @@ pub enum KeyDomain {
     DbVault,
     RedisVault,
     EsVault,
+    ApiVault,
 }
 
 impl KeyDomain {
@@ -25,6 +26,7 @@ impl KeyDomain {
             Self::TerminalDatabase => b"terminal-database-v2",
             Self::DbVault => b"db-vault-v1",
             Self::RedisVault => b"redis-vault-v2",
+            Self::ApiVault => b"api-vault-v1",
             Self::EsVault => b"es-secrets-vault-v1",
         }
     }
@@ -104,7 +106,7 @@ pub fn derive_subkey(master_key: &[u8; KEY_BYTES], domain: KeyDomain) -> [u8; KE
 }
 
 /// 进程级共享主密钥提供器：整个 Connect Studio 仅访问单个系统钥匙串条目一次，
-/// 并在进程内存中缓存，供终端 / Redis / ES 三个工作台派生独立子密钥。
+/// 并在进程内存中缓存，供各工作台派生独立子密钥。
 pub struct MasterKeyProvider {
     store: Arc<dyn MasterKeyStore>,
     cached: Mutex<Option<[u8; KEY_BYTES]>>,
@@ -232,6 +234,8 @@ mod tests {
         let db_key = provider.derive_key(KeyDomain::DbVault, false).unwrap();
         let redis_key = provider.derive_key(KeyDomain::RedisVault, false).unwrap();
         let es_key = provider.derive_key(KeyDomain::EsVault, false).unwrap();
+        let api_key = provider.derive_key(KeyDomain::ApiVault, false).unwrap();
+        assert!(![terminal_key, db_key, redis_key, es_key].contains(&api_key));
         let terminal_key_again = provider.derive_key(KeyDomain::TerminalDatabase, false).unwrap();
 
         assert_eq!(store.get_calls.load(Ordering::SeqCst), 1);

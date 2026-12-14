@@ -16,7 +16,7 @@ import { persistProjectHttpResponseIfNeeded } from './persistProjectEndpoint';
 describe('persistProjectHttpResponseIfNeeded', () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.spyOn(db, 'updateApiEndpoint').mockResolvedValue(undefined);
+    vi.spyOn(db, 'updateApiEndpointResponse').mockResolvedValue(undefined);
   });
 
   it('无发起时 endpointId 时不写入', async () => {
@@ -25,7 +25,7 @@ describe('persistProjectHttpResponseIfNeeded', () => {
       headers: {},
       body: 'ok',
     });
-    expect(db.updateApiEndpoint).not.toHaveBeenCalled();
+    expect(db.updateApiEndpointResponse).not.toHaveBeenCalled();
   });
 
   it('按发起时 endpointId 更新响应列并刷新树', async () => {
@@ -35,7 +35,7 @@ describe('persistProjectHttpResponseIfNeeded', () => {
       body: '{"a":1}',
       timeMs: 99,
     });
-    expect(db.updateApiEndpoint).toHaveBeenCalledWith(42, {
+    expect(db.updateApiEndpointResponse).toHaveBeenCalledWith(42, {
       response_status: 201,
       response_time_ms: 99,
       response_headers: JSON.stringify({ 'content-type': 'application/json' }),

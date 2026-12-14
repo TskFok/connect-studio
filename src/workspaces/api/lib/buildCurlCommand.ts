@@ -1,6 +1,6 @@
 import type { BodyType, HttpMethod, RawType } from '../types';
 import type { ResolvedForSend } from './projectMerge';
-import { buildUrl } from './http';
+import { buildResolvedUrl, encodeFormFields } from './http';
 
 /** POSIX shell 单引号包裹（内部单引号写成 `'\''`） */
 export function quoteForShSingle(s: string): string {
@@ -31,7 +31,7 @@ export function buildHttpCurlCommand(input: {
 }): string {
   const { method, resolved, bodyType, rawType } = input;
   const m = method.toUpperCase() as HttpMethod;
-  const fullUrl = buildUrl(resolved.url, resolved.queryParams);
+  const fullUrl = buildResolvedUrl(resolved);
   const parts: string[] = ['curl'];
 
   if (m === 'HEAD') {
@@ -57,14 +57,7 @@ export function buildHttpCurlCommand(input: {
         parts.push('--data-raw', quoteForShSingle(data));
       }
     } else if (bodyType === 'x-www-form-urlencoded') {
-      const params = new URLSearchParams();
-      for (const f of resolved.bodyFormFields) {
-        if (f.enabled === false) continue;
-        const key = f.key.trim();
-        if (!key) continue;
-        params.append(key, f.value);
-      }
-      const bodyStr = params.toString();
+      const bodyStr = encodeFormFields(resolved.bodyFormFields).toString();
       if (bodyStr) {
         if (!hasHeaderCaseInsensitive(resolved.headers, 'content-type')) {
           parts.push(
@@ -104,7 +97,7 @@ export function buildHttpCurlCommand(input: {
 
 /** SSE：流式 GET，合并解析后的 URL 与请求头 */
 export function buildSseCurlCommand(resolved: ResolvedForSend): string {
-  const fullUrl = buildUrl(resolved.url, resolved.queryParams);
+  const fullUrl = buildResolvedUrl(resolved);
   const parts: string[] = ['curl', '-N'];
   if (!hasHeaderCaseInsensitive(resolved.headers, 'accept')) {
     parts.push('-H', quoteForShSingle('Accept: text/event-stream'));
@@ -121,10 +114,12 @@ export function buildSseCurlCommand(resolved: ResolvedForSend): string {
 
 /** WebSocket 无法用 curl 完成握手，生成注释 + wscat 示例 */
 export function buildWsCurlHint(resolved: ResolvedForSend): string {
-  const fullUrl = buildUrl(resolved.url, resolved.queryParams);
+  const fullUrl = buildResolvedUrl(resolved);
+  const headers = Object.entries(resolved.headers)
+    .map(([name, value]) => ` -H ${quoteForShSingle(`${name}: ${value}`)}`).join('');
   return (
     `# WebSocket 无法通过普通 curl 完成握手；请使用 wscat、websocat 等工具。\n` +
-    `# 示例（需安装 wscat）: wscat -c ${quoteForShSingle(fullUrl)}`
+    `# 示例（需安装 wscat）: wscat -c ${quoteForShSingle(fullUrl)}${headers}`
   );
 }
 

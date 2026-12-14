@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react';
-import { useEscapeToClose } from '../../hooks/useEscapeToClose';
+import { topDialog, useEscapeToClose } from '../../hooks/useEscapeToClose';
 import './Modal.css';
 
 interface ModalProps {
+  workspaceActive?: boolean;
   open: boolean;
   title: string;
   onClose: () => void;
@@ -15,6 +16,7 @@ interface ModalProps {
 }
 
 export function Modal({
+  workspaceActive = true,
   open,
   title,
   onClose,
@@ -30,16 +32,17 @@ export function Modal({
     inputRef.current = element;
   };
 
-  useEscapeToClose(open, onClose);
+  const dialog = useEscapeToClose(open, onClose, workspaceActive);
 
   useEffect(() => {
-    if (open) {
+    if (open && workspaceActive && topDialog() === dialog.current) {
       inputRef.current?.focus();
     }
-  }, [open]);
+  }, [open, workspaceActive, dialog]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!workspaceActive || topDialog() !== dialog.current) return;
     const value = inputRef.current?.value.trim() ?? '';
     onConfirm?.(value);
     onClose();
@@ -49,7 +52,7 @@ export function Modal({
 
   return (
     <div className="modal-overlay api-modal-overlay" onClick={onClose}>
-      <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
+      <div ref={dialog} role="dialog" aria-modal="true" aria-label={title} className="modal-dialog" onClick={(e) => e.stopPropagation()}>
         <form onSubmit={handleSubmit}>
           <h3 className="modal-title">{title}</h3>
           {multiline ? (

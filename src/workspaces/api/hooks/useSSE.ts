@@ -1,243 +1,78 @@
-import { useCallback, useRef } from 'react';
+import { useCallback } from 'react';
 import { useRequestStore } from '../stores/requestStore';
 import { useResponseStore } from '../stores/responseStore';
-import { useSettingsStore } from '../stores/settingsStore';
-import { addHistory, updateHistory } from '../lib/db';
-import { buildUrl } from '../lib/http';
+import { buildResolvedUrl } from '../lib/http';
+import { mergeHeaderRecords } from '../lib/projectMerge';
 import { SSEParser } from '../lib/sse';
 import { persistProjectEndpointIfNeeded } from '../lib/persistProjectEndpoint';
-import { persistFavoriteDraftIfNeeded, resolveRemarkForHistoryPersistence } from '../lib/historyFavoritePersist';
 import { appendErrorLog } from '../lib/errorLog';
 import { openSSERequest } from '../lib/sseRequest';
+import type { SSERawEvent } from '../types';
+import { StreamSession } from './streamSession';
 
-let abortController: AbortController | null = null;
-let sseIdleCheckInterval: ReturnType<typeof setInterval> | null = null;
-
-const IDLE_CHECK_INTERVAL_MS = 30_000;
+function cancelled(signal: AbortSignal, error: unknown) {
+  if (signal.aborted || error === 'Request cancelled') return true;
+  if (!error || typeof error !== 'object') return false;
+  return ('name' in error && error.name === 'AbortError') ||
+    ('message' in error && error.message === 'Request cancelled');
+}
 
 export function useSSE() {
-  const { url, getHeadersForStorage, getParamsForStorage } = useRequestStore();
-  const {
-    setStreamState,
-    addStreamMessage,
-    clearStreamMessages,
-    refreshHistory,
-    refreshFavorites,
-  } = useResponseStore();
-  const idleTimeoutMs = useSettingsStore((s) => s.idleTimeoutMs);
-  const connectedAtRef = useRef<number>(0);
-  const lastActivityRef = useRef<number>(0);
-
   const connect = useCallback(async () => {
+    const { url, getResolvedForSend } = useRequestStore.getState();
     if (!url.trim()) return;
-
-    await persistProjectEndpointIfNeeded();
-
-    abortController = new AbortController();
-    setStreamState({ loading: true, error: undefined });
-    clearStreamMessages();
-    connectedAtRef.current = Date.now();
-    lastActivityRef.current = Date.now();
-    let resolvedUrl = url;
-
+    const resolved = getResolvedForSend();
+    const session = new StreamSession('sse', url);
+    const { signal } = session;
+    const fullUrl = buildResolvedUrl(resolved);
+    let error: string | undefined;
     try {
-      const resolved = useRequestStore.getState().getResolvedForSend();
-      const fullUrl = buildUrl(resolved.url, resolved.queryParams);
-      resolvedUrl = fullUrl;
-      const headers: Record<string, string> = {
-        Accept: 'text/event-stream',
-        ...resolved.headers,
+      await persistProjectEndpointIfNeeded();
+      if (signal.aborted) return;
+      const headers = mergeHeaderRecords({ Accept: 'text/event-stream' }, resolved.headers);
+      const response = await openSSERequest(fullUrl, headers, signal);
+      if (signal.aborted) return;
+      if (response.status >= 400) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      session.connected(response.status);
+      if (!response.body) return;
+
+      const reader = response.body.getReader();
+      // 某些流不会随 fetch 的 signal 中断挂起的 read，显式释放读取端。
+      session.cleanup = () => reader.cancel().catch(() => {
+        // 插件可能已在 signal.abort 时关闭读取端。
+      });
+      const decoder = new TextDecoder();
+      const parser = new SSEParser();
+      const receive = (event: SSERawEvent) => {
+        if (!signal.aborted) useResponseStore.getState().addStreamMessage({
+          direction: 'in', timestamp: Date.now(), content: event.data ?? '', event: event.event,
+        });
       };
-
-      const response = await openSSERequest(fullUrl, headers, abortController.signal);
-
-      if (response.status >= 400) {
-        throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-      }
-
-      setStreamState({ connected: true, loading: false });
-
-      if (idleTimeoutMs > 0) {
-        sseIdleCheckInterval = setInterval(() => {
-          const idle = Date.now() - lastActivityRef.current;
-          if (idle >= idleTimeoutMs && abortController) {
-            abortController.abort();
-          }
-        }, IDLE_CHECK_INTERVAL_MS);
-      }
-
-      if (response.body) {
-        const reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        const parser = new SSEParser();
-
-        try {
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            const chunk = decoder.decode(value, { stream: true });
-            parser.parse(chunk, (event) => {
-              lastActivityRef.current = Date.now();
-              const content = event.data ?? JSON.stringify(event);
-              addStreamMessage({
-                direction: 'in',
-                timestamp: Date.now(),
-                content,
-                event: event.event,
-              });
-            });
-          }
-          parser.flush((event) => {
-            lastActivityRef.current = Date.now();
-            const content = event.data ?? JSON.stringify(event);
-            addStreamMessage({
-              direction: 'in',
-              timestamp: Date.now(),
-              content,
-              event: event.event,
-            });
-          });
-        } finally {
-          reader.releaseLock();
+      try {
+        while (!signal.aborted) {
+          const { done, value } = await reader.read();
+          if (signal.aborted) return;
+          if (done) break;
+          session.touch();
+          parser.parse(decoder.decode(value, { stream: true }), receive);
         }
+        parser.parse(decoder.decode(), receive);
+        parser.flush(receive);
+      } finally {
+        session.cleanup = undefined;
+        reader.releaseLock();
       }
-
-      setStreamState({ connected: false });
-      const elapsed = Date.now() - connectedAtRef.current;
-      const stOk = useRequestStore.getState();
-      const remarkOk = await resolveRemarkForHistoryPersistence(stOk.currentHistoryId, stOk.endpointRemark);
-      if (stOk.currentHistoryId != null) {
-        await updateHistory(
-          stOk.currentHistoryId,
-          'sse',
-          null,
-          url,
-          getHeadersForStorage(),
-          getParamsForStorage(),
-          null,
-          response.status,
-          elapsed,
-          undefined,
-          undefined,
-          remarkOk
-        );
-      } else {
-        await persistFavoriteDraftIfNeeded(
-          stOk.currentFavoriteId,
-          {
-            url,
-            protocol: 'sse',
-            method: null,
-            headers: getHeadersForStorage(),
-            params: getParamsForStorage(),
-            body: null,
-            endpointRemark: stOk.endpointRemark,
-          },
-          refreshFavorites
-        );
-        await addHistory(
-          'sse',
-          null,
-          url,
-          getHeadersForStorage(),
-          getParamsForStorage(),
-          null,
-          response.status,
-          elapsed,
-          undefined,
-          undefined,
-          remarkOk
-        );
-      }
-      refreshHistory();
     } catch (err) {
-      if ((err as Error).name === 'AbortError') {
-        const elapsed = Date.now() - connectedAtRef.current;
-        const stAb = useRequestStore.getState();
-        const remarkAb = await resolveRemarkForHistoryPersistence(stAb.currentHistoryId, stAb.endpointRemark);
-        if (stAb.currentHistoryId != null) {
-          await updateHistory(
-            stAb.currentHistoryId,
-            'sse',
-            null,
-            url,
-            getHeadersForStorage(),
-            getParamsForStorage(),
-            null,
-            undefined,
-            elapsed,
-            undefined,
-            undefined,
-            remarkAb
-          );
-        } else {
-          await persistFavoriteDraftIfNeeded(
-            stAb.currentFavoriteId,
-            {
-              url,
-              protocol: 'sse',
-              method: null,
-              headers: getHeadersForStorage(),
-              params: getParamsForStorage(),
-              body: null,
-              endpointRemark: stAb.endpointRemark,
-            },
-            refreshFavorites
-          );
-          await addHistory(
-            'sse',
-            null,
-            url,
-            getHeadersForStorage(),
-            getParamsForStorage(),
-            null,
-            undefined,
-            elapsed,
-            undefined,
-            undefined,
-            remarkAb
-          );
-        }
-        refreshHistory();
-      } else {
-        appendErrorLog('sse', err, {
-          originalUrl: url,
-          resolvedUrl,
-        });
-        setStreamState({
-          connected: false,
-          loading: false,
-          error: err instanceof Error ? err.message : String(err),
-        });
+      if (!cancelled(signal, err)) {
+        appendErrorLog('sse', err, { originalUrl: url, resolvedUrl: fullUrl });
+        error = err instanceof Error ? err.message : String(err);
       }
     } finally {
-      if (sseIdleCheckInterval) {
-        clearInterval(sseIdleCheckInterval);
-        sseIdleCheckInterval = null;
-      }
-      abortController = null;
-      setStreamState({ connected: false });
-    }
-  }, [
-    url,
-    getHeadersForStorage,
-    getParamsForStorage,
-    idleTimeoutMs,
-    setStreamState,
-    addStreamMessage,
-    clearStreamMessages,
-    refreshHistory,
-    refreshFavorites,
-  ]);
-
-  const disconnect = useCallback(() => {
-    if (abortController) {
-      abortController.abort();
+      await session.finish(error);
     }
   }, []);
 
-  return {
-    connect,
-    disconnect,
-  };
+  const disconnect = useCallback((options?: { discardHistory?: boolean }) =>
+    StreamSession.active('sse')?.finish(undefined, options), []);
+  return { connect, disconnect };
 }

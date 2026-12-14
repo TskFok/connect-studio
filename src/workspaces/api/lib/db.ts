@@ -1,9 +1,13 @@
+import { invoke } from '@tauri-apps/api/core';
 import Database from '@tauri-apps/plugin-sql';
+import type { ApixExportedModule } from './projectImportExport';
 import type { HistoryItem, FavoriteItem, ProjectRow, ModuleRow, ApiEndpointRow, ProjectSearchResult } from '../types';
 
 let db: Database | null = null;
 
 const DB_PATH = 'sqlite:connect-studio.db';
+const SCHEMA_VERSION = 1;
+const HISTORY_LIMIT = 100;
 
 const DEFAULT_GLOBAL_CONFIG = '{"headers":[],"variables":[]}';
 
@@ -20,7 +24,22 @@ export function initDb(): Promise<void> {
 async function initializeDb(): Promise<void> {
   const database = await Database.load(DB_PATH);
   await database.execute('PRAGMA foreign_keys = ON');
+  const [row] = await database.select<{ user_version: number }[]>('PRAGMA user_version');
+  const version = row?.user_version;
+  if (!Number.isInteger(version) || version < 0 || version > SCHEMA_VERSION) {
+    throw new Error(`不支持的接口数据库版本：${version}`);
+  }
+  // 每一版使用独立的版本门槛，全部步骤成功后才标记完成，中断后可重试。
+  if (version < 1) {
+    await migrateToV1(database);
+    await database.execute('PRAGMA user_version = 1');
+  }
+  // 字段加密有独立事务，即使结构已升级也必须检查旧明文。
+  await invoke('migrate_api_vault');
+  db = database;
+}
 
+async function migrateToV1(database: Database): Promise<void> {
   await database.execute(`
     CREATE TABLE IF NOT EXISTS request_history (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -31,6 +50,7 @@ async function initializeDb(): Promise<void> {
       params TEXT,
       body TEXT,
       created_at INTEGER NOT NULL,
+      remark TEXT,
       response_status INTEGER,
       response_time_ms INTEGER,
       response_headers TEXT,
@@ -52,32 +72,6 @@ async function initializeDb(): Promise<void> {
       updated_at INTEGER NOT NULL
     )
   `);
-
-  try {
-    await database.execute('ALTER TABLE request_history ADD COLUMN params TEXT');
-  } catch {
-    // column exists
-  }
-  try {
-    await database.execute('ALTER TABLE request_history ADD COLUMN response_headers TEXT');
-  } catch {
-    // column exists
-  }
-  try {
-    await database.execute('ALTER TABLE request_history ADD COLUMN response_body TEXT');
-  } catch {
-    // column exists
-  }
-  try {
-    await database.execute('ALTER TABLE favorites ADD COLUMN params TEXT');
-  } catch {
-    // column exists
-  }
-  try {
-    await database.execute('ALTER TABLE request_history ADD COLUMN remark TEXT');
-  } catch {
-    // column exists
-  }
 
   await database.execute(`
     CREATE TABLE IF NOT EXISTS projects (
@@ -112,33 +106,118 @@ async function initializeDb(): Promise<void> {
       headers TEXT,
       params TEXT,
       body TEXT,
+      response_status INTEGER,
+      response_time_ms INTEGER,
+      response_headers TEXT,
+      response_body TEXT,
       sort_order INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     )
   `);
 
+  async function inspect(table: 'request_history' | 'favorites' | 'api_endpoints') {
+    const columns = await database.select<{ name: string }[]>(`PRAGMA table_info(${table})`);
+    const existing = new Set(columns.map(c => c.name.toLowerCase()));
+    return async (name: string, type = 'TEXT') => {
+      if (!existing.has(name)) await database.execute(`ALTER TABLE ${table} ADD COLUMN ${name} ${type}`);
+    };
+  }
+  const history = await inspect('request_history');
+  const favorites = await inspect('favorites');
+  const endpoints = await inspect('api_endpoints');
+  await history('params');
+  await history('response_status', 'INTEGER');
+  await history('response_time_ms', 'INTEGER');
+  await history('response_headers');
+  await history('response_body');
+  await history('remark');
+  await favorites('params');
+  await endpoints('params');
+  await endpoints('response_status', 'INTEGER');
+  await endpoints('response_time_ms', 'INTEGER');
+  await endpoints('response_headers');
+  await endpoints('response_body');
   await database.execute('CREATE INDEX IF NOT EXISTS idx_modules_project ON modules(project_id)');
   await database.execute('CREATE INDEX IF NOT EXISTS idx_endpoints_module ON api_endpoints(module_id)');
-
-  for (const sql of [
-    'ALTER TABLE api_endpoints ADD COLUMN response_status INTEGER',
-    'ALTER TABLE api_endpoints ADD COLUMN response_time_ms INTEGER',
-    'ALTER TABLE api_endpoints ADD COLUMN response_headers TEXT',
-    'ALTER TABLE api_endpoints ADD COLUMN response_body TEXT',
-  ]) {
-    try {
-      await database.execute(sql);
-    } catch {
-      // column exists
-    }
-  }
-  db = database;
+  await database.execute(`CREATE INDEX IF NOT EXISTS idx_history_protocol_recent
+    ON request_history(protocol, created_at DESC, id DESC)`);
+  // 旧库按时间戳裁剪时可能留下超过上限的同毫秒记录。
+  await database.execute(`DELETE FROM request_history WHERE id IN (
+    SELECT id FROM (
+      SELECT id, ROW_NUMBER() OVER (PARTITION BY protocol ORDER BY created_at DESC, id DESC) AS position
+      FROM request_history
+    ) WHERE position > ${HISTORY_LIMIT}
+  )`);
 }
 
 function getDb(): Database {
   if (!db) throw new Error('Database not initialized');
   return db;
+}
+
+const protectedFields = [
+  'global_config', 'headers', 'params', 'body', 'response_headers', 'response_body',
+] as const;
+type ProtectedField = typeof protectedFields[number];
+type ProtectedRow = Partial<Record<ProtectedField, string | null>>;
+
+/** 每次读写只进行一次批量 IPC。数据库与表单之间只传业务值，密钥留在 Rust。 */
+async function transformFields<T extends ProtectedRow>(rows: T[], encrypt: boolean): Promise<T[]> {
+  const result = rows.map(row => ({ ...row }));
+  const fields: [ProtectedField, string][] = [];
+  const targets: [ProtectedRow, ProtectedField][] = [];
+  for (const row of result) {
+    for (const field of protectedFields) {
+      const value = row[field];
+      if (!value || (!encrypt && !value.startsWith('cs-api-enc:'))) continue;
+      fields.push([field, value]);
+      targets.push([row, field]);
+    }
+  }
+  if (!fields.length) return result;
+  const values = await invoke<string[]>('api_vault_fields', { encrypt, fields });
+  if (!Array.isArray(values) || values.length !== fields.length ||
+      values.some(v => typeof v !== 'string' || (encrypt && !v.startsWith('cs-api-enc:v1:')))) {
+    throw new Error('API 敏感字段处理失败');
+  }
+  targets.forEach(([row, field], i) => { row[field] = values[i]; });
+  return result;
+}
+
+const MAX_STORED_BODY_BYTES = 1024 * 1024;
+const TRUNCATED = '\n[响应已截断，数据库仅保留前缀]';
+
+/** 在加密前按 UTF-8 字节限制体积，encodeInto 不会切开多字节字符。 */
+export function limitResponseBody<T extends string | null | undefined>(body: T): T | string {
+  if (!body || body.length * 3 <= MAX_STORED_BODY_BYTES) return body;
+  const encoder = new TextEncoder();
+  const buffer = new Uint8Array(MAX_STORED_BODY_BYTES);
+  if (encoder.encodeInto(body, buffer).read === body.length) return body;
+  const limit = MAX_STORED_BODY_BYTES - encoder.encode(TRUNCATED).length;
+  const { read } = encoder.encodeInto(body, buffer.subarray(0, limit));
+  return body.slice(0, read) + TRUNCATED;
+}
+
+async function protect<T extends ProtectedRow>(row: T): Promise<T> {
+  const safe = row.response_body ? { ...row, response_body: limitResponseBody(row.response_body) } : row;
+  return (await transformFields([safe], true))[0];
+}
+
+async function selectProtected<T extends ProtectedRow>(
+  sql: string, params: unknown[] = []
+): Promise<T[]> {
+  return transformFields(await getDb().select<T[]>(sql, params), false);
+}
+
+async function trimHistory(database: Database, protocol: string): Promise<void> {
+  await database.execute(
+    `DELETE FROM request_history WHERE protocol = ? AND id NOT IN (
+      SELECT id FROM request_history WHERE protocol = ?
+      ORDER BY created_at DESC, id DESC LIMIT ${HISTORY_LIMIT}
+    )`,
+    [protocol, protocol]
+  );
 }
 
 export async function addHistory(
@@ -157,6 +236,9 @@ export async function addHistory(
   await initDb();
   const database = getDb();
   const now = Date.now();
+  const safe = await protect({
+    headers, params, body, response_headers: responseHeaders, response_body: responseBody,
+  });
   await database.execute(
     `INSERT INTO request_history (protocol, method, url, headers, params, body, remark, created_at, response_status, response_time_ms, response_headers, response_body)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
@@ -164,34 +246,19 @@ export async function addHistory(
       protocol,
       method || null,
       url,
-      headers,
-      params || null,
-      body || null,
+      safe.headers,
+      safe.params,
+      safe.body,
       remark ?? null,
       now,
       responseStatus ?? null,
       responseTimeMs ?? null,
-      responseHeaders ?? null,
-      responseBody ?? null,
+      safe.response_headers ?? null,
+      safe.response_body ?? null,
     ]
   );
 
-  const result = await database.select<[{ count: number }]>(
-    'SELECT COUNT(*) as count FROM request_history'
-  );
-  const count = result[0]?.count ?? 0;
-  if (count > 100) {
-    const cutoff = await database.select<[{ created_at: number }]>(
-      'SELECT created_at FROM request_history ORDER BY created_at DESC LIMIT 1 OFFSET 99'
-    );
-    const cutoffTime = cutoff[0]?.created_at;
-    if (cutoffTime != null) {
-      await database.execute(
-        'DELETE FROM request_history WHERE created_at < $1',
-        [cutoffTime]
-      );
-    }
-  }
+  await trimHistory(database, protocol);
 }
 
 export async function updateHistory(
@@ -211,6 +278,9 @@ export async function updateHistory(
   await initDb();
   const database = getDb();
   const now = Date.now();
+  const safe = await protect({
+    headers, params, body, response_headers: responseHeaders, response_body: responseBody,
+  });
   await database.execute(
     `UPDATE request_history
      SET protocol = $1, method = $2, url = $3, headers = $4, params = $5, body = $6,
@@ -222,33 +292,29 @@ export async function updateHistory(
       protocol,
       method || null,
       url,
-      headers,
-      params || null,
-      body || null,
+      safe.headers,
+      safe.params,
+      safe.body,
       remark ?? null,
       now,
       responseStatus ?? null,
       responseTimeMs ?? null,
-      responseHeaders ?? null,
-      responseBody ?? null,
+      safe.response_headers ?? null,
+      safe.response_body ?? null,
       id,
     ]
   );
+  await trimHistory(database, protocol);
 }
 
 export async function getHistory(protocol?: string): Promise<HistoryItem[]> {
   await initDb();
-  const database = getDb();
-  let query = 'SELECT * FROM request_history ORDER BY created_at DESC LIMIT 100';
-  const params: unknown[] = [];
-
-  if (protocol) {
-    query = 'SELECT * FROM request_history WHERE protocol = $1 ORDER BY created_at DESC LIMIT 100';
-    params.push(protocol);
-  }
-
-  const rows = await database.select<HistoryItem[]>(query, params);
-  return rows;
+  const where = protocol ? ' WHERE protocol = $1' : '';
+  const limit = protocol ? HISTORY_LIMIT : HISTORY_LIMIT * 3;
+  return selectProtected<HistoryItem>(
+    `SELECT * FROM request_history${where} ORDER BY created_at DESC, id DESC LIMIT ${limit}`,
+    protocol ? [protocol] : []
+  );
 }
 
 export async function clearHistory(): Promise<void> {
@@ -265,8 +331,7 @@ export async function deleteHistoryById(id: number): Promise<void> {
 
 export async function getHistoryById(id: number): Promise<HistoryItem | null> {
   await initDb();
-  const database = getDb();
-  const rows = await database.select<HistoryItem[]>('SELECT * FROM request_history WHERE id = $1', [id]);
+  const rows = await selectProtected<HistoryItem>('SELECT * FROM request_history WHERE id = $1', [id]);
   return rows[0] ?? null;
 }
 
@@ -282,17 +347,17 @@ export async function addFavorite(
   await initDb();
   const database = getDb();
   const now = Date.now();
+  const safe = await protect({ headers, params, body });
   const result = await database.execute(
     `INSERT INTO favorites (name, protocol, method, url, headers, params, body, created_at, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
-    [name, protocol, method || null, url, headers, params || null, body || null, now, now]
+    [name, protocol, method || null, url, safe.headers, safe.params, safe.body, now, now]
   );
   return result.lastInsertId ?? 0;
 }
 
 export async function getFavorites(protocol?: string): Promise<FavoriteItem[]> {
   await initDb();
-  const database = getDb();
   let query = 'SELECT * FROM favorites ORDER BY updated_at DESC';
   const params: unknown[] = [];
 
@@ -301,8 +366,7 @@ export async function getFavorites(protocol?: string): Promise<FavoriteItem[]> {
     params.push(protocol);
   }
 
-  const rows = await database.select<FavoriteItem[]>(query, params);
-  return rows;
+  return selectProtected<FavoriteItem>(query, params);
 }
 
 export async function updateFavorite(
@@ -318,9 +382,10 @@ export async function updateFavorite(
   await initDb();
   const database = getDb();
   const now = Date.now();
+  const safe = await protect({ headers, params, body });
   await database.execute(
     `UPDATE favorites SET name = $1, protocol = $2, method = $3, url = $4, headers = $5, params = $6, body = $7, updated_at = $8 WHERE id = $9`,
-    [name, protocol, method || null, url, headers, params || null, body || null, now, id]
+    [name, protocol, method || null, url, safe.headers, safe.params, safe.body, now, id]
   );
 }
 
@@ -332,8 +397,7 @@ export async function deleteFavorite(id: number): Promise<void> {
 
 export async function getFavoriteById(id: number): Promise<FavoriteItem | null> {
   await initDb();
-  const database = getDb();
-  const rows = await database.select<FavoriteItem[]>('SELECT * FROM favorites WHERE id = $1', [id]);
+  const rows = await selectProtected<FavoriteItem>('SELECT * FROM favorites WHERE id = $1', [id]);
   return rows[0] ?? null;
 }
 
@@ -341,16 +405,14 @@ export async function getFavoriteById(id: number): Promise<FavoriteItem | null> 
 
 export async function listProjects(): Promise<ProjectRow[]> {
   await initDb();
-  const database = getDb();
-  return database.select<ProjectRow[]>(
+  return selectProtected<ProjectRow>(
     'SELECT * FROM projects ORDER BY sort_order ASC, id ASC'
   );
 }
 
 export async function getProject(id: number): Promise<ProjectRow | null> {
   await initDb();
-  const database = getDb();
-  const rows = await database.select<ProjectRow[]>('SELECT * FROM projects WHERE id = $1', [id]);
+  const rows = await selectProtected<ProjectRow>('SELECT * FROM projects WHERE id = $1', [id]);
   return rows[0] ?? null;
 }
 
@@ -362,10 +424,11 @@ export async function addProject(name: string): Promise<number> {
     'SELECT MAX(sort_order) as m FROM projects'
   );
   const sortOrder = (maxRows[0]?.m ?? -1) + 1;
+  const safe = await protect({ global_config: DEFAULT_GLOBAL_CONFIG });
   const result = await database.execute(
     `INSERT INTO projects (name, sort_order, global_config, created_at, updated_at)
      VALUES ($1, $2, $3, $4, $5)`,
-    [name.trim() || '未命名项目', sortOrder, DEFAULT_GLOBAL_CONFIG, now, now]
+    [name.trim() || '未命名项目', sortOrder, safe.global_config, now, now]
   );
   return result.lastInsertId ?? 0;
 }
@@ -379,11 +442,12 @@ export async function updateProject(
   const now = Date.now();
   const row = await getProject(id);
   if (!row) return;
+  const safe = await protect({ global_config: patch.global_config ?? row.global_config });
   await database.execute(
     `UPDATE projects SET name = $1, global_config = $2, sort_order = $3, updated_at = $4 WHERE id = $5`,
     [
       patch.name ?? row.name,
-      patch.global_config ?? row.global_config,
+      safe.global_config,
       patch.sort_order ?? row.sort_order,
       now,
       id,
@@ -483,8 +547,7 @@ export async function deleteModule(id: number): Promise<void> {
 
 export async function listEndpoints(moduleId: number): Promise<ApiEndpointRow[]> {
   await initDb();
-  const database = getDb();
-  return database.select<ApiEndpointRow[]>(
+  return selectProtected<ApiEndpointRow>(
     'SELECT * FROM api_endpoints WHERE module_id = $1 ORDER BY sort_order ASC, id ASC',
     [moduleId]
   );
@@ -494,8 +557,7 @@ export async function listEndpointsByModuleIds(moduleIds: number[]): Promise<Rec
   await initDb();
   const { clause, params } = buildInClause(moduleIds);
   if (!clause) return {};
-  const database = getDb();
-  const rows = await database.select<ApiEndpointRow[]>(
+  const rows = await selectProtected<ApiEndpointRow>(
     `SELECT * FROM api_endpoints WHERE module_id IN (${clause}) ORDER BY module_id ASC, sort_order ASC, id ASC`,
     params
   );
@@ -504,8 +566,7 @@ export async function listEndpointsByModuleIds(moduleIds: number[]): Promise<Rec
 
 export async function getEndpoint(id: number): Promise<ApiEndpointRow | null> {
   await initDb();
-  const database = getDb();
-  const rows = await database.select<ApiEndpointRow[]>('SELECT * FROM api_endpoints WHERE id = $1', [id]);
+  const rows = await selectProtected<ApiEndpointRow>('SELECT * FROM api_endpoints WHERE id = $1', [id]);
   return rows[0] ?? null;
 }
 
@@ -540,6 +601,7 @@ export async function addApiEndpoint(
     );
     sortOrder = (maxRows[0]?.m ?? -1) + 1;
   }
+  const safe = await protect({ headers, params, body });
   const result = await database.execute(
     `INSERT INTO api_endpoints (module_id, name, protocol, method, url, headers, params, body, sort_order, created_at, updated_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
@@ -549,9 +611,9 @@ export async function addApiEndpoint(
       protocol,
       method,
       url,
-      headers,
-      params,
-      body,
+      safe.headers,
+      safe.params,
+      safe.body,
       sortOrder,
       now,
       now,
@@ -560,56 +622,50 @@ export async function addApiEndpoint(
   return result.lastInsertId ?? 0;
 }
 
-export async function updateApiEndpoint(
+const definitionColumns = ['name', 'protocol', 'method', 'url', 'headers', 'params', 'body', 'sort_order'] as const;
+const responseColumns = ['response_status', 'response_time_ms', 'response_headers', 'response_body'] as const;
+
+/** 仅从固定白名单构造列名，显式 null 表示清空，缺省字段完全不写入。 */
+async function writeEndpointColumns(
   id: number,
-  patch: {
-    name?: string;
-    protocol?: string;
-    method?: string | null;
-    url?: string;
-    headers?: string;
-    params?: string | null;
-    body?: string | null;
-    sort_order?: number;
-    response_status?: number | null;
-    response_time_ms?: number | null;
-    response_headers?: string | null;
-    response_body?: string | null;
-  }
-): Promise<void> {
+  patch: Partial<ApiEndpointRow>,
+  allowed: readonly (keyof ApiEndpointRow)[]
+) {
+  const columns = allowed.filter(key => patch[key] !== undefined);
+  if (!columns.length) return;
   await initDb();
-  const database = getDb();
-  const now = Date.now();
-  const row = await getEndpoint(id);
-  if (!row) return;
-  const responseStatus =
-    patch.response_status !== undefined ? patch.response_status : row.response_status ?? null;
-  const responseTimeMs =
-    patch.response_time_ms !== undefined ? patch.response_time_ms : row.response_time_ms ?? null;
-  const responseHeaders =
-    patch.response_headers !== undefined ? patch.response_headers : row.response_headers ?? null;
-  const responseBody =
-    patch.response_body !== undefined ? patch.response_body : row.response_body ?? null;
-  await database.execute(
-    `UPDATE api_endpoints SET name = $1, protocol = $2, method = $3, url = $4, headers = $5, params = $6, body = $7, sort_order = $8,
-     response_status = $9, response_time_ms = $10, response_headers = $11, response_body = $12, updated_at = $13 WHERE id = $14`,
-    [
-      patch.name ?? row.name,
-      patch.protocol ?? row.protocol,
-      patch.method !== undefined ? patch.method : row.method,
-      patch.url ?? row.url,
-      patch.headers ?? row.headers,
-      patch.params !== undefined ? patch.params : row.params,
-      patch.body !== undefined ? patch.body : row.body,
-      patch.sort_order ?? row.sort_order,
-      responseStatus,
-      responseTimeMs,
-      responseHeaders,
-      responseBody,
-      now,
-      id,
-    ]
+  const safe = await protect(Object.fromEntries(columns.map(key => [key, patch[key]])) as Partial<ApiEndpointRow>);
+  const assignments = columns.map((key, i) => `${key} = $${i + 1}`);
+  await getDb().execute(
+    `UPDATE api_endpoints SET ${assignments.join(', ')}, updated_at = $${columns.length + 1} WHERE id = $${columns.length + 2}`,
+    [...columns.map(key => safe[key]), Date.now(), id]
   );
+}
+
+export function updateApiEndpoint(id: number, patch: Partial<Pick<ApiEndpointRow, typeof definitionColumns[number]>>) {
+  return writeEndpointColumns(id, patch, definitionColumns);
+}
+
+export function updateApiEndpointResponse(id: number, patch: Pick<ApiEndpointRow, typeof responseColumns[number]>) {
+  return writeEndpointColumns(id, patch, responseColumns);
+}
+
+/** Rust 在单一事务中批量加密并插入整个 OpenAPI 项目。 */
+export async function importProjectPayload(
+  target: number | null,
+  project: { name: string; global_config: string },
+  modules: ApixExportedModule[]
+): Promise<number> {
+  await initDb();
+  return invoke<number>('import_api_project', {
+    payload: {
+      ...project, target, now: Date.now(),
+      modules: modules.map(module => ({
+        ...module,
+        endpoints: module.endpoints.map(ep => ({ ...ep, response_body: limitResponseBody(ep.response_body) })),
+      })),
+    },
+  });
 }
 
 export async function deleteApiEndpoint(id: number): Promise<void> {
@@ -630,8 +686,9 @@ async function getNextEndpointSortOrder(moduleId: number): Promise<number> {
 export async function copyApiEndpoint(id: number, targetModuleId: number): Promise<number> {
   await initDb();
   const database = getDb();
-  const source = await getEndpoint(id);
-  if (!source) return 0;
+  const row = await getEndpoint(id);
+  if (!row) return 0;
+  const source = await protect(row);
   const now = Date.now();
   const sortOrder = await getNextEndpointSortOrder(targetModuleId);
   const result = await database.execute(
@@ -671,27 +728,27 @@ export async function moveApiEndpoint(id: number, targetModuleId: number): Promi
 }
 
 export async function reorderModules(projectId: number, moduleIds: number[]): Promise<void> {
+  if (!moduleIds.length) return;
   await initDb();
   const database = getDb();
   const now = Date.now();
-  for (let i = 0; i < moduleIds.length; i++) {
-    await database.execute(
-      'UPDATE modules SET sort_order = $1, updated_at = $2 WHERE id = $3 AND project_id = $4',
-      [i, now, moduleIds[i], projectId]
-    );
-  }
+  await database.execute(
+    `UPDATE modules SET sort_order = positions.key, updated_at = $1
+     FROM json_each($2) AS positions WHERE modules.id = positions.value AND project_id = $3`,
+    [now, JSON.stringify(moduleIds), projectId]
+  );
 }
 
 export async function reorderEndpoints(moduleId: number, endpointIds: number[]): Promise<void> {
+  if (!endpointIds.length) return;
   await initDb();
   const database = getDb();
   const now = Date.now();
-  for (let i = 0; i < endpointIds.length; i++) {
-    await database.execute(
-      'UPDATE api_endpoints SET sort_order = $1, updated_at = $2 WHERE id = $3 AND module_id = $4',
-      [i, now, endpointIds[i], moduleId]
-    );
-  }
+  await database.execute(
+    `UPDATE api_endpoints SET sort_order = positions.key, updated_at = $1
+     FROM json_each($2) AS positions WHERE api_endpoints.id = positions.value AND module_id = $3`,
+    [now, JSON.stringify(endpointIds), moduleId]
+  );
 }
 
 interface ProjectSearchDbRow {
@@ -718,7 +775,7 @@ export async function searchProjectTree(keyword: string): Promise<ProjectSearchR
     `SELECT
        CASE
          WHEN e.id IS NOT NULL AND (
-           e.name LIKE $1 OR e.url LIKE $1 OR COALESCE(e.method, '') LIKE $1 OR COALESCE(e.headers, '') LIKE $1
+           e.name LIKE $1 OR e.url LIKE $1 OR COALESCE(e.method, '') LIKE $1
          ) THEN 'endpoint'
          WHEN m.id IS NOT NULL AND m.name LIKE $1 THEN 'module'
          ELSE 'project'
@@ -741,7 +798,6 @@ export async function searchProjectTree(keyword: string): Promise<ProjectSearchR
         OR e.name LIKE $1
         OR e.url LIKE $1
         OR COALESCE(e.method, '') LIKE $1
-        OR COALESCE(e.headers, '') LIKE $1
      ORDER BY p.sort_order ASC, p.id ASC, m.sort_order ASC, m.id ASC, e.sort_order ASC, e.id ASC
      LIMIT 100`,
     [like]

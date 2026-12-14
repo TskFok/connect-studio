@@ -1,9 +1,11 @@
+import { enqueueRequestWrite } from '../lib/requestPersistence';
 import { useCallback, useRef } from 'react';
 import { readFile } from '@tauri-apps/plugin-fs';
 import { useRequestStore } from '../stores/requestStore';
-import { useResponseStore } from '../stores/responseStore';
+import { currentResponseSignal, useResponseStore } from '../stores/responseStore';
 import { useSettingsStore } from '../stores/settingsStore';
-import { sendHttpRequest, buildUrl } from '../lib/http';
+import { mergeHeaderRecords } from '../lib/projectMerge';
+import { type HttpResponse, cancelHttpRequest, sendHttpRequest, buildResolvedUrl, encodeFormFields } from '../lib/http';
 import { addHistory, updateHistory } from '../lib/db';
 import {
   persistProjectEndpointIfNeeded,
@@ -28,6 +30,8 @@ interface HttpRequestSnapshot {
   headersForStorage: string;
   paramsForStorage: string;
   bodyForStorage: string;
+  config: string;
+  view: AbortSignal;
 }
 
 function isSnapshotStillSelected(
@@ -36,7 +40,14 @@ function isSnapshotStillSelected(
 ): boolean {
   const current = useRequestStore.getState();
   return (
+    !snapshot.view.aborted &&
     current.protocol === 'http' &&
+    current.bodyType === snapshot.bodyType &&
+    current.rawType === snapshot.rawType &&
+    current.getHeadersForStorage() === snapshot.headersForStorage &&
+    current.getParamsForStorage() === snapshot.paramsForStorage &&
+    current.getBodyForStorage() === snapshot.bodyForStorage &&
+    JSON.stringify(current.projectGlobalConfig) === snapshot.config &&
     current.method === snapshot.method &&
     current.url === snapshot.url &&
     current.currentHistoryId === snapshot.currentHistoryId &&
@@ -46,21 +57,6 @@ function isSnapshotStillSelected(
     current.currentModuleId === snapshot.currentModuleId &&
     current.currentEndpointId === selectedEndpointId
   );
-}
-
-async function enqueueLatestTargetWrite(
-  latestRequestByTarget: Map<number, number>,
-  targetId: number,
-  requestId: number,
-  persistTailRef: { current: Promise<void> },
-  write: () => Promise<void>
-): Promise<void> {
-  const queuedWrite = persistTailRef.current.then(async () => {
-    if (latestRequestByTarget.get(targetId) !== requestId) return;
-    await write();
-  });
-  persistTailRef.current = queuedWrite.catch(() => {});
-  await queuedWrite;
 }
 
 function getFieldFiles(field: {
@@ -121,13 +117,7 @@ function buildRequestBodyFrom(
   }
 
   if (bodyType === 'x-www-form-urlencoded') {
-    const params = new URLSearchParams();
-    bodyFormFields
-      .filter((f) => f.enabled !== false)
-      .forEach(({ key, value }) => {
-        if (key.trim()) params.set(key.trim(), value);
-      });
-    return params;
+    return encodeFormFields(bodyFormFields);
   }
 
   if (bodyType === 'raw') {
@@ -160,8 +150,21 @@ export function useHttpRequest() {
   const latestProjectRequestByEndpointRef = useRef(new Map<number, number>());
   const latestHistoryRequestByIdRef = useRef(new Map<number, number>());
   const latestFavoriteRequestByIdRef = useRef(new Map<number, number>());
-  const projectResponsePersistTailRef = useRef<Promise<void>>(Promise.resolve());
-  const historyFavoritePersistTailRef = useRef<Promise<void>>(Promise.resolve());
+  const active = useRef(new Map<string, AbortController>());
+  const cancel = useCallback(async (options?: { all: boolean }) => {
+    const requests = [...active.current];
+    if (!requests.length) return;
+    setHttpResponse({ loading: false, error: undefined });
+    await Promise.all((options?.all ? requests : requests.slice(-1)).map(async ([id, controller]) => {
+      active.current.delete(id);
+      controller.abort();
+      try {
+        await cancelHttpRequest(id);
+      } catch (err) {
+        console.warn('无法通知 HTTP 客户端取消请求', err);
+      }
+    }));
+  }, [setHttpResponse]);
 
   const send = useCallback(async () => {
     const requestState = useRequestStore.getState();
@@ -180,6 +183,9 @@ export function useHttpRequest() {
     if (!resolved.url.trim()) return;
 
     const requestId = ++latestRequestIdRef.current;
+    const operation = { id: crypto.randomUUID(), controller: new AbortController() };
+    const { signal } = operation.controller;
+    active.current.set(operation.id, operation.controller);
     const snapshot: HttpRequestSnapshot = {
       method,
       url,
@@ -195,6 +201,8 @@ export function useHttpRequest() {
       headersForStorage: requestState.getHeadersForStorage(),
       paramsForStorage: requestState.getParamsForStorage(),
       bodyForStorage: requestState.getBodyForStorage(),
+      config: JSON.stringify(requestState.projectGlobalConfig),
+      view: currentResponseSignal(),
     };
 
     if (
@@ -212,6 +220,7 @@ export function useHttpRequest() {
     setHttpResponse({ loading: true, error: undefined });
 
     const responseEndpointId = await persistProjectEndpointIfNeeded();
+    if (signal.aborted) return;
     const selectedEndpointId = responseEndpointId ?? snapshot.currentEndpointId;
     if (responseEndpointId != null) {
       const previousRequestId = latestProjectRequestByEndpointRef.current.get(responseEndpointId) ?? 0;
@@ -220,9 +229,39 @@ export function useHttpRequest() {
       }
     }
 
+    const persistResult = (res?: HttpResponse) =>
+      enqueueRequestWrite(async () => {
+        if (res && responseEndpointId != null &&
+            latestProjectRequestByEndpointRef.current.get(responseEndpointId) === requestId) {
+          await persistProjectHttpResponseIfNeeded(responseEndpointId, res);
+        }
+        const { currentHistoryId, currentFavoriteId, endpointRemark } = snapshot;
+        if (currentHistoryId != null && latestHistoryRequestByIdRef.current.get(currentHistoryId) !== requestId) return;
+        if (currentHistoryId == null && currentFavoriteId != null &&
+            latestFavoriteRequestByIdRef.current.get(currentFavoriteId) === requestId) {
+          await persistFavoriteDraftIfNeeded(currentFavoriteId, {
+            url, protocol: 'http', method,
+            headers: snapshot.headersForStorage,
+            params: snapshot.paramsForStorage,
+            body: snapshot.bodyForStorage,
+            endpointRemark,
+          }, refreshFavorites);
+        }
+        const remark = await resolveRemarkForHistoryPersistence(currentHistoryId, endpointRemark);
+        const args = [
+          'http', method, url, snapshot.headersForStorage, snapshot.paramsForStorage, snapshot.bodyForStorage,
+          res?.status, res?.timeMs, res && JSON.stringify(res.headers), res?.body, remark,
+        ] as const;
+        if (currentHistoryId != null) await updateHistory(currentHistoryId, ...args);
+        else await addHistory(...args);
+        refreshHistory();
+      }, undefined);
+
     try {
-      const headers = { ...resolved.headers };
-      const fullUrl = buildUrl(resolved.url, resolved.queryParams);
+      const headers = bodyType === 'raw' && resolved.body && method !== 'GET' && method !== 'HEAD'
+        ? mergeHeaderRecords({ 'Content-Type': getContentTypeForRaw(rawType) }, resolved.headers)
+        : resolved.headers;
+      const fullUrl = buildResolvedUrl(resolved);
       const ignoreTlsCertificateErrors =
         useSettingsStore.getState().ignoreTlsCertificateErrors;
       resolvedUrl = fullUrl;
@@ -250,17 +289,18 @@ export function useHttpRequest() {
         );
       }
 
-      if (bodyType === 'raw' && resolved.body && !headers['Content-Type']) {
-        headers['Content-Type'] = getContentTypeForRaw(rawType);
-      }
-
+      if (signal.aborted) return;
       const res = await sendHttpRequest({
+        requestId: operation.id,
+        signal,
         method,
         url: fullUrl,
         headers,
         body: requestBody,
         ignoreTlsCertificateErrors,
       });
+      if (signal.aborted) return;
+      active.current.delete(operation.id);
 
       if (latestRequestIdRef.current === requestId) {
         if (isSnapshotStillSelected(snapshot, selectedEndpointId)) {
@@ -270,6 +310,9 @@ export function useHttpRequest() {
             headers: res.headers,
             body: res.body,
             timeMs: res.timeMs,
+            truncated: res.truncated,
+            sizeBytes: res.sizeBytes,
+            bodyBase64: res.bodyBase64,
             loading: false,
           });
         } else {
@@ -277,91 +320,14 @@ export function useHttpRequest() {
         }
       }
 
-      if (
-        responseEndpointId != null &&
-        latestProjectRequestByEndpointRef.current.get(responseEndpointId) === requestId
-      ) {
-        const response = {
-          status: res.status,
-          headers: res.headers,
-          body: res.body,
-          timeMs: res.timeMs,
-        };
-        await enqueueLatestTargetWrite(
-          latestProjectRequestByEndpointRef.current,
-          responseEndpointId,
-          requestId,
-          projectResponsePersistTailRef,
-          () => persistProjectHttpResponseIfNeeded(responseEndpointId, response)
-        );
-      }
-
-      if (snapshot.currentHistoryId != null) {
-        await enqueueLatestTargetWrite(
-          latestHistoryRequestByIdRef.current,
-          snapshot.currentHistoryId,
-          requestId,
-          historyFavoritePersistTailRef,
-          async () => {
-            const remark = await resolveRemarkForHistoryPersistence(
-              snapshot.currentHistoryId,
-              snapshot.endpointRemark
-            );
-            await updateHistory(
-              snapshot.currentHistoryId!,
-              'http',
-              method,
-              url,
-              snapshot.headersForStorage,
-              snapshot.paramsForStorage,
-              snapshot.bodyForStorage,
-              res.status,
-              res.timeMs,
-              JSON.stringify(res.headers),
-              res.body,
-              remark
-            );
-          }
-        );
-      } else {
-        if (snapshot.currentFavoriteId != null) {
-          await enqueueLatestTargetWrite(
-            latestFavoriteRequestByIdRef.current,
-            snapshot.currentFavoriteId,
-            requestId,
-            historyFavoritePersistTailRef,
-            () => persistFavoriteDraftIfNeeded(
-              snapshot.currentFavoriteId,
-              {
-                url,
-                protocol: 'http',
-                method,
-                headers: snapshot.headersForStorage,
-                params: snapshot.paramsForStorage,
-                body: snapshot.bodyForStorage,
-                endpointRemark: snapshot.endpointRemark,
-              },
-              refreshFavorites
-            )
-          );
-        }
-        const remark = await resolveRemarkForHistoryPersistence(null, snapshot.endpointRemark);
-        await addHistory(
-          'http',
-          method,
-          url,
-          snapshot.headersForStorage,
-          snapshot.paramsForStorage,
-          snapshot.bodyForStorage,
-          res.status,
-          res.timeMs,
-          JSON.stringify(res.headers),
-          res.body,
-          remark
-        );
-      }
-      refreshHistory();
+      await persistResult(res);
     } catch (err) {
+      active.current.delete(operation.id);
+      if (signal.aborted) return;
+      if (err === 'Request cancelled' || (err instanceof Error && err.message === 'Request cancelled')) {
+        if (latestRequestIdRef.current === requestId) setHttpResponse({ loading: false });
+        return;
+      }
       appendErrorLog('http', err, {
         method,
         originalUrl: url,
@@ -380,73 +346,9 @@ export function useHttpRequest() {
           setHttpResponse({ loading: false });
         }
       }
-      if (snapshot.currentHistoryId != null) {
-        await enqueueLatestTargetWrite(
-          latestHistoryRequestByIdRef.current,
-          snapshot.currentHistoryId,
-          requestId,
-          historyFavoritePersistTailRef,
-          async () => {
-            const remarkErr = await resolveRemarkForHistoryPersistence(
-              snapshot.currentHistoryId,
-              snapshot.endpointRemark
-            );
-            await updateHistory(
-              snapshot.currentHistoryId!,
-              'http',
-              method,
-              url,
-              snapshot.headersForStorage,
-              snapshot.paramsForStorage,
-              snapshot.bodyForStorage,
-              undefined,
-              undefined,
-              undefined,
-              undefined,
-              remarkErr
-            );
-          }
-        );
-      } else {
-        if (snapshot.currentFavoriteId != null) {
-          await enqueueLatestTargetWrite(
-            latestFavoriteRequestByIdRef.current,
-            snapshot.currentFavoriteId,
-            requestId,
-            historyFavoritePersistTailRef,
-            () => persistFavoriteDraftIfNeeded(
-              snapshot.currentFavoriteId,
-              {
-                url,
-                protocol: 'http',
-                method,
-                headers: snapshot.headersForStorage,
-                params: snapshot.paramsForStorage,
-                body: snapshot.bodyForStorage,
-                endpointRemark: snapshot.endpointRemark,
-              },
-              refreshFavorites
-            )
-          );
-        }
-        const remarkErr = await resolveRemarkForHistoryPersistence(null, snapshot.endpointRemark);
-        await addHistory(
-          'http',
-          method,
-          url,
-          snapshot.headersForStorage,
-          snapshot.paramsForStorage,
-          snapshot.bodyForStorage,
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          remarkErr
-        );
-      }
-      refreshHistory();
+      await persistResult();
     }
   }, [setHttpResponse, refreshHistory, refreshFavorites]);
 
-  return { send };
+  return { send, cancel };
 }

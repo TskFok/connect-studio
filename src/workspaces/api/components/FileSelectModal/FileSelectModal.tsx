@@ -8,6 +8,7 @@ export interface BodyFormFile {
 }
 
 interface FileSelectModalProps {
+  workspaceActive?: boolean;
   open: boolean;
   onClose: () => void;
   files: BodyFormFile[];
@@ -16,13 +17,14 @@ interface FileSelectModalProps {
 }
 
 export function FileSelectModal({
+  workspaceActive = true,
   open,
   onClose,
   files,
   onFilesChange,
   onSelectFromLocal,
 }: FileSelectModalProps) {
-  useEscapeToClose(open, onClose);
+  const dialog = useEscapeToClose(open, onClose, workspaceActive);
 
   const handleRemoveFile = (index: number) => {
     onFilesChange(files.filter((_, i) => i !== index));
@@ -36,7 +38,7 @@ export function FileSelectModal({
 
   return (
     <div className="file-select-overlay" onClick={onClose}>
-      <div className="file-select-modal" onClick={(e) => e.stopPropagation()}>
+      <div ref={dialog} role="dialog" aria-modal="true" className="file-select-modal" onClick={(e) => e.stopPropagation()}>
         <div className="file-select-header">
           <span className="file-select-title">选择文件</span>
           <button

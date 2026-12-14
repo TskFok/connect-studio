@@ -1,4 +1,9 @@
-import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
+import { buildErrorLogCopyText, formatErrorTime } from '../../lib/errorLogText';
+import { useCopyText } from '../../hooks/useCopyText';
+import { formatResponseSize, saveResponse } from '../../lib/responseFile';
+import { prepareBody } from '../../lib/responseJson';
+import { ignoreShortcut, topDialog } from '../../hooks/useEscapeToClose';
+import { useState, useEffect, useRef, useMemo } from 'react';
 import { ResponseJsonView } from './ResponseJsonView';
 import { jsonSyntaxStyles } from './jsonSyntaxStyles';
 import { useResponseStore } from '../../stores/responseStore';
@@ -67,7 +72,7 @@ function HighlightedText({
   useEffect(() => {
     if (!contentRef.current || currentMatchLine < 0) return;
     const el = contentRef.current.querySelector(`[data-line="${currentMatchLine}"]`);
-    el?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    el?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' });
   }, [currentMatchLine, contentRef]);
 
   if (!query) {
@@ -121,38 +126,8 @@ function getStatusClass(status: number): string {
   return 'unknown';
 }
 
-function formatErrorTime(timestamp: number): string {
-  const d = new Date(timestamp);
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(
-    d.getHours()
-  )}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
-}
-
-function buildErrorLogCopyText(logs: Array<{
-  timestamp: number;
-  source: string;
-  name?: string;
-  message: string;
-  detail?: string;
-  stack?: string;
-  context?: Record<string, unknown>;
-}>): string {
-  if (logs.length === 0) return '';
-  return logs
-    .map((log) => {
-      const lines = [
-        `[${formatErrorTime(log.timestamp)}] [${log.source}] ${log.name ? `${log.name}: ` : ''}${log.message}`,
-      ];
-      if (log.detail) lines.push(`detail: ${log.detail}`);
-      if (log.stack) lines.push(`stack:\n${log.stack}`);
-      if (log.context && Object.keys(log.context).length > 0) {
-        lines.push(`context:\n${JSON.stringify(log.context, null, 2)}`);
-      }
-      return lines.join('\n');
-    })
-    .join('\n\n');
-}
+// 宿主为终端壁纸开放了 asset: 图片，预览文档只允许内联样式和嵌入的数据。
+const HTML_PREVIEW_PREFIX = `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'">`;
 
 /** 从响应头中获取 content-type（不区分大小写），可能带参数如 "text/html; charset=utf-8" */
 export function getContentTypeFromHeaders(headers: Record<string, string>): string | undefined {
@@ -165,14 +140,8 @@ export function isHtmlResponse(headers: Record<string, string>): boolean {
   return ct != null && ct.trim().toLowerCase().startsWith('text/html');
 }
 
-/** 复制用文本：合法 JSON 则格式化缩进，否则原文 */
 export function getTextToCopyFromResponseBody(body: string): string {
-  if (!body) return '';
-  try {
-    return JSON.stringify(JSON.parse(body), null, 2);
-  } catch {
-    return body;
-  }
+  return prepareBody(body).text;
 }
 
 export type ResponseViewerProps = {
@@ -190,7 +159,6 @@ export function ResponseViewer({
   workspaceActive = true,
 }: ResponseViewerProps = {}) {
   const [activeTab, setActiveTab] = useState<'headers' | 'body' | 'errors'>('body');
-  const [copyHint, setCopyHint] = useState(false);
   const [htmlViewMode, setHtmlViewMode] = useState<'preview' | 'source'>('preview');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -204,18 +172,9 @@ export function ResponseViewer({
   const clearErrorLogs = useErrorLogStore((s) => s.clearEntries);
   const collectErrorLogs = useSettingsStore((s) => s.collectErrorLogs);
 
-  const isHtml = isHtmlResponse(headers);
-  // 若 body 可解析为 JSON，则按 JSON 显示，不因 Content-Type 为 text/html 而用 iframe 预览
-  const treatAsJson = useMemo(() => {
-    if (!body) return false;
-    try {
-      JSON.parse(body);
-      return true;
-    } catch {
-      return false;
-    }
-  }, [body]);
-  const showAsHtml = isHtml && !treatAsJson;
+  const { parsed: parsedBody, text: bodyText } = useMemo(() => prepareBody(body), [body]);
+  const size = useMemo(() => http.sizeBytes ?? new TextEncoder().encode(body).byteLength, [http.sizeBytes, body]);
+  const showAsHtml = !http.truncated && isHtmlResponse(headers) && parsedBody === undefined;
   useEffect(() => {
     if (!showAsHtml) setHtmlViewMode('preview');
   }, [showAsHtml]);
@@ -229,21 +188,10 @@ export function ResponseViewer({
         .map(([k, v]) => `${k}: ${v}`)
         .join('\n');
     }
-    return getTextToCopyFromResponseBody(body);
-  }, [activeTab, headers, body, errorLogs]);
+    return bodyText;
+  }, [activeTab, headers, bodyText, errorLogs]);
 
-  const searchableText = useMemo(() => {
-    if (activeTab === 'errors') return textToCopy;
-    if (activeTab === 'headers') return textToCopy;
-    if (activeTab === 'body' && body) {
-      try {
-        return JSON.stringify(JSON.parse(body), null, 2);
-      } catch {
-        return body;
-      }
-    }
-    return '';
-  }, [activeTab, body, textToCopy]);
+  const searchableText = textToCopy;
 
   const matchLineIndices = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
@@ -256,14 +204,14 @@ export function ResponseViewer({
 
   const matchCount = matchLineIndices.length;
 
-  useEffect(() => {
-    setCopyHint(false);
-  }, [activeTab]);
+  const { copyHint, handleCopyClipboard } = useCopyText(textToCopy, activeTab);
 
   useEffect(() => {
     if (!workspaceActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'f' && (e.metaKey || e.ctrlKey)) {
+      const search = e.key.toLowerCase() === 'f' && (e.metaKey || e.ctrlKey);
+      if ((!search && e.key !== 'Escape') || ignoreShortcut(e) || topDialog()) return;
+      if (search) {
         e.preventDefault();
         setSearchOpen((o) => !o);
         if (!searchOpen) {
@@ -292,33 +240,6 @@ export function ResponseViewer({
     setCurrentMatchIndex((i) => (i + 1) % matchCount);
   };
 
-  const handleCopyClipboard = useCallback(async () => {
-    if (!textToCopy) return;
-    const done = () => {
-      setCopyHint(true);
-      window.setTimeout(() => setCopyHint(false), 2000);
-    };
-    try {
-      await navigator.clipboard.writeText(textToCopy);
-      done();
-    } catch {
-      try {
-        const ta = document.createElement('textarea');
-        ta.value = textToCopy;
-        ta.setAttribute('readonly', '');
-        ta.style.position = 'fixed';
-        ta.style.left = '-9999px';
-        document.body.appendChild(ta);
-        ta.select();
-        document.execCommand('copy');
-        document.body.removeChild(ta);
-        done();
-      } catch {
-        // ignore
-      }
-    }
-  }, [textToCopy]);
-
   const showSearchableContent = searchOpen && searchQuery.trim() && searchableText;
 
   if (loading) {
@@ -330,16 +251,6 @@ export function ResponseViewer({
         </div>
       </div>
     );
-  }
-
-  let parsedBody: unknown = null;
-  let parseError = false;
-  if (body) {
-    try {
-      parsedBody = JSON.parse(body);
-    } catch {
-      parseError = true;
-    }
   }
 
   const headerEntries = Object.entries(headers);
@@ -358,6 +269,12 @@ export function ResponseViewer({
               <span className="response-badge-dot" /> {timeMs} ms
             </span>
           )}
+          {!error && (status != null || size > 0) && (
+            <span className="response-badge response-badge-time" title={`${size} 字节`}>
+              {formatResponseSize(size)}
+            </span>
+          )}
+          {http.truncated && <span className="response-badge">响应已截断，仅显示和保存已接收部分</span>}
         </div>
         <div className="response-toolbar-actions">
           <div className="response-tabs">
@@ -416,6 +333,16 @@ export function ResponseViewer({
               {copyHint ? <IconCheckResponse /> : <IconCopyResponse />}
             </button>
           </FastTooltip>
+          {activeTab === 'body' && (
+            <button
+              type="button"
+              className="response-log-clear-btn"
+              disabled={!!error || !size}
+              onClick={() => void saveResponse(http)}
+            >
+              保存响应
+            </button>
+          )}
           {activeTab === 'errors' && errorLogs.length > 0 && (
             <button
               type="button"
@@ -519,7 +446,7 @@ export function ResponseViewer({
                 {headerEntries.map(([key, value]) => (
                   <div key={key} className="response-header-row">
                     <span className="response-header-key">{key}</span>
-                    <span className="response-header-value">{value}</span>
+                    <span className="response-header-value" style={{ whiteSpace: 'pre-wrap' }}>{value}</span>
                   </div>
                 ))}
               </div>
@@ -563,8 +490,8 @@ export function ResponseViewer({
                   <div className="response-body-html-preview">
                     <iframe
                       title="HTML 预览"
-                      srcDoc={body}
-                      sandbox="allow-same-origin"
+                      srcDoc={HTML_PREVIEW_PREFIX + body}
+                      sandbox=""
                       className="response-body-html-iframe"
                     />
                   </div>
@@ -590,7 +517,7 @@ export function ResponseViewer({
                   currentMatchLine={matchCount > 0 ? matchLineIndices[currentMatchIndex] ?? -1 : -1}
                 />
               </div>
-            ) : parsedBody && !parseError ? (
+            ) : parsedBody != null ? (
               <div className="response-body-json">
                 <ResponseJsonView data={parsedBody} style={responseJsonStyles} />
               </div>

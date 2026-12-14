@@ -30,6 +30,13 @@ const SENSITIVE_NORMALIZED_NAMES = new Set([
   'pwd',
   'session',
   'sessionid',
+  'sid',
+  'jwt',
+  'bearer',
+  'authcode',
+  'authorizationcode',
+  'accesskeyid',
+  'xauth',
   'credential',
   'credentials',
 ]);
@@ -61,18 +68,39 @@ export function isSensitiveExportFieldName(name: string): boolean {
   return parts.length > 1 && parts.some((part) => SENSITIVE_NAME_PARTS.has(part));
 }
 
+/** 标题和说明可能包含粘贴的 URL、自动截断的相对地址或复制后缀。这里无需保留查询值。 */
+export function sanitizeExportText(text: string): string {
+  return text
+    .replace(/(\/\/)[^/\s?#]*@/g, '$1')
+    .replace(/\b[^\s/:@?#]+:[^\s/@?#]+@(?=[^/\s]+)/g, '')
+    .replace(/([?&][^\s&#=]*=)\s*(?:(?:Bearer|Basic)\s+)?[^&#\s]*/gi, `$1${EXPORT_REDACTED_VALUE}`)
+    .replace(/(\S)#\S+/g, '$1')
+    .replace(/((?:^|\s)(?:authorization|proxy-authorization|cookie|set-cookie)\s*[:=]\s*)[^\r\n]+/gi, `$1${EXPORT_REDACTED_VALUE}`)
+    .replace(/\b(Bearer|Basic)\s+\S+/gi, `$1 ${EXPORT_REDACTED_VALUE}`)
+    .replace(/\b([\w.-]{1,128})(\s*[:=]\s*)("[^"\n]*"|'[^'\n]*'|[^\s,;&]+)/g,
+      (match, key: string, separator: string) =>
+        isSensitiveExportFieldName(key) ? key + separator + EXPORT_REDACTED_VALUE : match);
+}
+
 function fileNameOnly(path: string): string {
-  const trimmed = path.trim();
+  const trimmed = sanitizeExportText(path.trim());
   if (!trimmed) return '';
   return trimmed.split(/[\\/]/).filter(Boolean).pop() ?? '';
 }
 
-function sanitizeSearchParams(params: URLSearchParams): URLSearchParams {
+function isSensitiveQuery(key: string): boolean {
+  return key.trim().toLowerCase() === 'code' || isSensitiveExportFieldName(key);
+}
+
+function sanitizeSearchParams(params: URLSearchParams): string | null {
+  let changed = false;
   const safe = new URLSearchParams();
   params.forEach((value, key) => {
-    safe.append(key, isSensitiveExportFieldName(key) ? EXPORT_REDACTED_VALUE : value);
+    const cleaned = isSensitiveQuery(key) ? EXPORT_REDACTED_VALUE : sanitizeExportText(value);
+    if (cleaned !== value) changed = true;
+    safe.append(key, cleaned);
   });
-  return safe;
+  return changed ? safe.toString() : null;
 }
 
 function sanitizeRelativeOrInvalidUrl(raw: string): string {
@@ -96,10 +124,8 @@ function sanitizeRelativeOrInvalidUrl(raw: string): string {
   }
 
   if (queryAt < 0) return changed ? base : raw;
-  const queryParams = new URLSearchParams(query);
-  const hasSensitiveQuery = [...queryParams.keys()].some(isSensitiveExportFieldName);
-  if (!hasSensitiveQuery) return changed ? `${base}?${query}` : raw;
-  const safeQuery = sanitizeSearchParams(queryParams).toString();
+  const safeQuery = sanitizeSearchParams(new URLSearchParams(query));
+  if (safeQuery == null) return changed ? `${base}?${query}` : raw;
   return `${base}?${safeQuery}`;
 }
 
@@ -108,12 +134,12 @@ export function sanitizeExportUrl(raw: string): string {
   if (!trimmed) return raw;
   try {
     const url = new URL(trimmed);
-    const hasSensitiveQuery = [...url.searchParams.keys()].some(isSensitiveExportFieldName);
-    const needsChange = !!url.username || !!url.password || !!url.hash || hasSensitiveQuery;
+    const safeQuery = sanitizeSearchParams(url.searchParams);
+    const needsChange = !!url.username || !!url.password || !!url.hash || safeQuery != null;
     if (!needsChange) return trimmed;
     if (url.username) url.username = EXPORT_REDACTED_VALUE;
     if (url.password) url.password = EXPORT_REDACTED_VALUE;
-    if (hasSensitiveQuery) url.search = sanitizeSearchParams(url.searchParams).toString();
+    if (safeQuery != null) url.search = safeQuery;
     url.hash = '';
     return url.toString();
   } catch {
@@ -134,26 +160,29 @@ function parseJsonObjectArray(json: string | null | undefined): Record<string, u
   }
 }
 
-function sanitizeKeyValueJson(json: string | null | undefined): string | null | undefined {
+function sanitizeKeyValueJson(json: string | null | undefined, sensitive = isSensitiveExportFieldName): string {
   const rows = parseJsonObjectArray(json);
-  if (rows == null) return json;
+  if (rows == null) return '[]';
   return JSON.stringify(
     rows.map((row) => {
       const key = typeof row.key === 'string' ? row.key : '';
       return {
         ...row,
-        ...(isSensitiveExportFieldName(key) ? { value: EXPORT_REDACTED_VALUE } : {}),
+        key: sanitizeExportText(key),
+        value: sensitive(key) ? EXPORT_REDACTED_VALUE : sanitizeExportText(String(row.value ?? '')),
+        description: sanitizeExportText(String(row.description ?? '')),
       };
     })
   );
 }
 
 function sanitizeJsonValue(value: unknown): unknown {
+  if (typeof value === 'string') return sanitizeExportText(value);
   if (Array.isArray(value)) return value.map(sanitizeJsonValue);
   if (!value || typeof value !== 'object') return value;
   const safe: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
-    safe[key] = isSensitiveExportFieldName(key) ? EXPORT_REDACTED_VALUE : sanitizeJsonValue(child);
+    safe[sanitizeExportText(key)] = isSensitiveExportFieldName(key) ? EXPORT_REDACTED_VALUE : sanitizeJsonValue(child);
   }
   return safe;
 }
@@ -185,15 +214,15 @@ function sanitizeBodyFormField(value: unknown): unknown {
     : field.files;
   return {
     ...field,
+    key: sanitizeExportText(key),
+    description: sanitizeExportText(String(field.description ?? '')),
     ...(isFile
       ? {
           value: fileNameOnly(typeof field.value === 'string' ? field.value : ''),
           filePath: typeof field.filePath === 'string' ? fileNameOnly(field.filePath) : field.filePath,
           files: safeFiles,
         }
-      : isSensitiveExportFieldName(key)
-        ? { value: EXPORT_REDACTED_VALUE }
-        : {}),
+      : { value: isSensitiveExportFieldName(key) ? EXPORT_REDACTED_VALUE : sanitizeExportText(String(field.value ?? '')) }),
   };
 }
 
@@ -201,7 +230,7 @@ function sanitizeBodyJson(body: string | null | undefined): string | null | unde
   if (body == null || !String(body).trim()) return body;
   try {
     const parsed = JSON.parse(body) as Record<string, unknown>;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return body;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
     const rawBody = typeof parsed.body === 'string' ? parsed.body : '';
     const supportedBodyTypes = new Set(['raw', 'form-data', 'x-www-form-urlencoded', 'binary']);
     const requestedBodyType = typeof parsed.bodyType === 'string' ? parsed.bodyType : 'raw';
@@ -232,19 +261,8 @@ function sanitizeBodyJson(body: string | null | undefined): string | null | unde
         typeof parsed.binaryPath === 'string' ? fileNameOnly(parsed.binaryPath) : parsed.binaryPath,
     });
   } catch {
-    return body;
+    return null;
   }
-}
-
-function endpointNameWasGeneratedFromUrl(name: string, url: string): boolean {
-  let generated: string;
-  try {
-    const parsed = new URL(url);
-    generated = parsed.pathname.split('/').filter(Boolean).pop() ?? '未命名接口';
-  } catch {
-    generated = url.trim() ? url.trim().slice(0, 40) : '未命名接口';
-  }
-  return name === generated;
 }
 
 /**
@@ -253,10 +271,12 @@ function endpointNameWasGeneratedFromUrl(name: string, url: string): boolean {
 export function sanitizeEndpointForApiDoc(ep: ApixExportedEndpoint): ApixExportedEndpoint {
   return {
     ...ep,
-    name: endpointNameWasGeneratedFromUrl(ep.name, ep.url) ? sanitizeExportUrl(ep.name) : ep.name,
+    name: sanitizeExportText(ep.name),
+    method: ep.method && sanitizeExportText(ep.method),
+    protocol: sanitizeExportText(ep.protocol),
     url: sanitizeExportUrl(ep.url),
-    headers: sanitizeKeyValueJson(ep.headers) ?? '[]',
-    params: sanitizeKeyValueJson(ep.params) ?? null,
+    headers: sanitizeKeyValueJson(ep.headers),
+    params: sanitizeKeyValueJson(ep.params, isSensitiveQuery),
     body: sanitizeBodyJson(ep.body) ?? null,
     response_headers: null,
     response_body: null,

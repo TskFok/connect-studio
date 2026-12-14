@@ -1,7 +1,11 @@
 import { invoke } from '@tauri-apps/api/core';
+import { mergeHeaderRecords, type ResolvedForSend } from './projectMerge';
 import type { HttpMethod } from '../types';
 
 export interface HttpRequestOptions {
+  requestId?: string;
+  timeoutMs?: number;
+  signal?: AbortSignal;
   method: HttpMethod;
   url: string;
   headers?: Record<string, string>;
@@ -16,6 +20,9 @@ export interface HttpResponse {
   headers: Record<string, string>;
   body: string;
   timeMs: number;
+  truncated?: boolean;
+  sizeBytes?: number;
+  bodyBase64?: string;
 }
 
 interface RustHttpResponse {
@@ -24,6 +31,9 @@ interface RustHttpResponse {
   headers: Record<string, string>;
   body: string;
   time_ms: number;
+  truncated: boolean;
+  size_bytes: number;
+  body_base64?: string;
 }
 
 function bytesToBase64(bytes: Uint8Array): string {
@@ -39,10 +49,7 @@ function bytesToBase64(bytes: Uint8Array): string {
 export async function sendHttpRequest(options: HttpRequestOptions): Promise<HttpResponse> {
   const { method, url, headers = {}, body, ignoreTlsCertificateErrors = false } = options;
 
-  const cleanHeaders: Record<string, string> = {};
-  for (const [k, v] of Object.entries(headers)) {
-    if (v) cleanHeaders[k] = v;
-  }
+  let cleanHeaders = mergeHeaderRecords({}, headers);
 
   let bodyBase64: string | undefined;
   if (body && method !== 'GET' && method !== 'HEAD') {
@@ -50,23 +57,24 @@ export async function sendHttpRequest(options: HttpRequestOptions): Promise<Http
       bodyBase64 = bytesToBase64(new TextEncoder().encode(body));
     } else if (body instanceof URLSearchParams) {
       bodyBase64 = bytesToBase64(new TextEncoder().encode(body.toString()));
-      if (!cleanHeaders['Content-Type']) {
-        cleanHeaders['Content-Type'] = 'application/x-www-form-urlencoded';
-      }
+      cleanHeaders = mergeHeaderRecords({ 'Content-Type': 'application/x-www-form-urlencoded' }, cleanHeaders);
     } else if (body instanceof FormData) {
       // FormData 需要序列化为 multipart 原始字节，不能按文本解码，否则二进制文件会损坏。
       const req = new Request('http://localhost', { method: 'POST', body });
       const buf = await req.arrayBuffer();
       bodyBase64 = bytesToBase64(new Uint8Array(buf));
       const ct = req.headers.get('content-type');
-      if (ct) cleanHeaders['Content-Type'] = ct;
+      if (ct) cleanHeaders = mergeHeaderRecords(cleanHeaders, { 'Content-Type': ct });
     } else if (body instanceof Uint8Array) {
       bodyBase64 = bytesToBase64(body);
     }
   }
 
+  options.signal?.throwIfAborted();
   const resp = await invoke<RustHttpResponse>('http_request', {
     payload: {
+      request_id: options.requestId ?? crypto.randomUUID(),
+      timeout_ms: options.timeoutMs,
       method,
       url,
       headers: cleanHeaders,
@@ -81,22 +89,46 @@ export async function sendHttpRequest(options: HttpRequestOptions): Promise<Http
     headers: resp.headers,
     body: resp.body,
     timeMs: resp.time_ms,
+    truncated: resp.truncated,
+    sizeBytes: resp.size_bytes,
+    bodyBase64: resp.body_base64,
   };
 }
 
-export function buildUrl(base: string, params: Record<string, string>): string {
-  const searchParams = new URLSearchParams();
-  Object.entries(params).forEach(([k, v]) => {
-    if (k && v) searchParams.set(k, v);
-  });
-  const query = searchParams.toString();
-  if (!query) return base;
-  return base.includes('?') ? `${base}&${query}` : `${base}?${query}`;
+export function cancelHttpRequest(requestId: string): Promise<boolean> {
+  return invoke('cancel_http_request', { requestId });
 }
 
-/** 仅编码 & 和 =，用于地址栏展示，避免 [ ] 等被转成 %5B %5D */
+export function buildResolvedUrl(resolved: ResolvedForSend): string {
+  return buildUrl(resolved.url, resolved.queryFields ?? resolved.queryParams);
+}
+
+export function encodeFormFields(fields: DisplayQueryField[]): URLSearchParams {
+  const params = new URLSearchParams();
+  for (const { key, value, enabled } of fields) {
+    if (enabled !== false && key.trim()) params.append(key.trim(), value);
+  }
+  return params;
+}
+
+export function buildUrl(base: string, params: Record<string, string> | DisplayQueryField[]): string {
+  const rows: DisplayQueryField[] = Array.isArray(params)
+    ? params
+    : Object.entries(params).map(([key, value]) => ({ key, value, queryEmptyShowsEquals: true }));
+  const query = rows.filter(row => row.enabled !== false && row.key.trim()).map(row => {
+    const pair = new URLSearchParams([[row.key.trim(), row.value]]).toString();
+    return !row.value && !row.queryEmptyShowsEquals ? pair.slice(0, -1) : pair;
+  }).join('&');
+  if (!query) return base;
+  const hash = base.indexOf('#');
+  const path = hash < 0 ? base : base.slice(0, hash);
+  const separator = !path.includes('?') ? '?' : /[?&]$/.test(path) ? '' : '&';
+  return path + separator + query + (hash < 0 ? '' : base.slice(hash));
+}
+
+/** 地址栏保留方括号等可读字符，转义会改变下一次解析结果的分隔符。 */
 function encodeForDisplay(s: string): string {
-  return s.replace(/&/g, '%26').replace(/=/g, '%3D');
+  return s.replace(/%/g, '%25').replace(/\+/g, '%2B').replace(/#/g, '%23').replace(/&/g, '%26').replace(/=/g, '%3D');
 }
 
 function decodeQueryPart(s: string): string {
@@ -207,44 +239,27 @@ function parseSearchStringToParams(search: string): ParsedQueryPart[] {
   return out;
 }
 
-/**
- * 将完整 URL 解析为 base（不含查询串）和 params 列表。
- * 解析失败时返回 base 为原输入、params 为空。
- */
+/** 直接分离查询串，保留相对路径、变量占位符、根路径斜杠和正在输入的问号。 */
 export function parseUrlToBaseAndParams(full: string): ParsedUrl {
-  const trimmedEnd = full.trimEnd();
-  try {
-    const url = new URL(trimmedEnd);
-    let base = url.origin + url.pathname;
-    const schemeIdx = trimmedEnd.indexOf('://');
-    const hasSlashAfterHost =
-      schemeIdx !== -1 && trimmedEnd.indexOf('/', schemeIdx + 3) !== -1;
-    // 无显式 "/" 时 URL 仍会规范化出 pathname "/"；去掉该斜杠以保持 https://host 形态。
-    // 用户输入 "https://host/" 时必须保留尾部 "/"，否则无法在地址栏继续输入路径。
-    if (
-      base.endsWith('/') &&
-      url.pathname === '/' &&
-      !hasSlashAfterHost &&
-      !trimmedEnd.endsWith('/')
-    ) {
-      base = base.slice(0, -1);
+  const path = full.trimEnd().split('#', 1)[0];
+  const delimiter = path.indexOf('?');
+  let base = delimiter < 0 ? path : path.slice(0, delimiter);
+  if (/^[a-z][a-z\d+.-]*:\/\//i.test(base) && !base.includes('{{')) {
+    try {
+      const url = new URL(base);
+      if (url.origin !== 'null') {
+        base = url.origin + (url.pathname === '/' && !base.endsWith('/') ? '' : url.pathname);
+      }
+    } catch {
+      // 保留正在输入的地址。
     }
-    // new URL 会丢掉仅含 "?" 的空查询串，或仅有 "?" 的 search，导致无法输入 "?"
-    if (
-      trimmedEnd.endsWith('?') &&
-      (url.search === '' || url.search === '?')
-    ) {
-      return { base: `${base}?`, params: [] };
-    }
-    const params = parseSearchStringToParams(url.search);
-    const rawQ = url.search.startsWith('?') ? url.search.slice(1) : '';
-    const trailingAmpersand = rawQ.length > 0 && rawQ.endsWith('&');
-    return {
-      base,
-      params,
-      ...(trailingAmpersand ? { trailingAmpersand: true } : {}),
-    };
-  } catch {
-    return { base: full, params: [] };
   }
+  if (delimiter < 0) return { base, params: [] };
+  if (delimiter === path.length - 1) return { base: base + '?', params: [] };
+  const search = path.slice(delimiter);
+  return {
+    base,
+    params: parseSearchStringToParams(search),
+    ...(search.endsWith('&') ? { trailingAmpersand: true } : {}),
+  };
 }

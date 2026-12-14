@@ -11,9 +11,13 @@ import type {
 import {
   DEFAULT_PROJECT_ENVIRONMENTS,
   buildResolvedForSend,
+  keyValueFieldsToRecord,
+  mergeHeaderRecords,
   serializeProjectGlobalConfig,
   type ResolvedForSend,
 } from '../lib/projectMerge';
+import { parseUrlToBaseAndParams } from '../lib/http';
+import type { ParsedCurlCommand } from '../lib/parseCurlCommand';
 import { updateProject } from '../lib/db';
 import { useResponseStore } from './responseStore';
 
@@ -21,6 +25,32 @@ const EMPTY_KV: KeyValueField = { key: '', value: '', description: '', enabled: 
 
 /** 串行化全局配置的 DB 写入，避免与防抖保存并发导致 SQLITE_BUSY 或读写过期快照 */
 let projectGlobalsFlushTail: Promise<void> = Promise.resolve();
+
+interface ProjectContext {
+  projectId: number;
+  moduleId: number;
+  endpointId?: number | null;
+  globalConfig: ProjectGlobalConfig;
+}
+
+type RequestSource =
+  | ({ kind: 'project' } & ProjectContext)
+  | { kind: 'history' | 'favorite'; id: number };
+
+const detached = {
+  currentProjectId: null,
+  currentModuleId: null,
+  currentEndpointId: null,
+  projectGlobalConfig: null,
+  currentHistoryId: null,
+  currentFavoriteId: null,
+  suppressPersistToProject: false,
+};
+
+function hasProjectBinding(s: RequestState): boolean {
+  return s.currentProjectId != null && !s.suppressPersistToProject &&
+    s.currentFavoriteId == null && s.currentHistoryId == null;
+}
 
 export interface RequestState {
   protocol: Protocol;
@@ -94,7 +124,10 @@ export interface RequestState {
   addBodyFormField: () => void;
   removeBodyFormField: (i: number) => void;
 
+  applyCurl: (form: ParsedCurlCommand & { queryParams: KeyValueField[]; queryTrailingAmpersand: boolean }) => void;
   loadFrom: (config: {
+    /** 缺省为独立请求。只有项目树可显式绑定发送环境。 */
+    source?: RequestSource;
     protocol: Protocol;
     method?: string;
     url: string;
@@ -107,7 +140,7 @@ export interface RequestState {
 
   newRequest: () => Promise<void>;
   /** 在当前项目/模块下新建接口草稿：清空表单与 endpointId，保留项目全局配置上下文 */
-  newEndpointDraft: () => Promise<void>;
+  newEndpointDraft: (target?: ProjectContext) => Promise<void>;
 
   getHeadersRecord: () => Record<string, string>;
   getQueryParamsRecord: () => Record<string, string>;
@@ -160,13 +193,7 @@ export const useRequestStore = create<RequestState>((set, get) => ({
   body: '',
   rawType: 'json',
   binaryPath: '',
-  currentHistoryId: null,
-  currentFavoriteId: null,
-  suppressPersistToProject: false,
-  currentProjectId: null,
-  currentModuleId: null,
-  currentEndpointId: null,
-  projectGlobalConfig: null,
+  ...detached,
   mainWorkspace: 'request',
   newEndpointTargetModule: null,
   endpointRemark: '',
@@ -215,7 +242,9 @@ export const useRequestStore = create<RequestState>((set, get) => ({
         await updateProject(s.currentProjectId, {
           global_config: serializeProjectGlobalConfig(config),
         });
-        set({ projectGlobalConfig: config });
+        if (get().currentProjectId === s.currentProjectId && get().projectGlobalConfig === s.projectGlobalConfig) {
+          set({ projectGlobalConfig: config });
+        }
         useResponseStore.getState().refreshProjects();
         return true;
       } catch (e) {
@@ -231,6 +260,7 @@ export const useRequestStore = create<RequestState>((set, get) => ({
     await get().flushProjectGlobalsDraft();
     set((s) => ({
       mainWorkspace: 'request',
+      currentHistoryId: null,
       currentProjectId: projectId,
       currentModuleId: moduleId ?? null,
       currentEndpointId: endpointId ?? null,
@@ -340,6 +370,18 @@ export const useRequestStore = create<RequestState>((set, get) => ({
       return { bodyFormFields: next };
     }),
 
+  applyCurl: (form) => {
+    const s = get();
+    const inProject = hasProjectBinding(s) && s.currentModuleId != null;
+    set({
+      ...(!inProject && detached),
+      ...((s.currentHistoryId != null || s.currentFavoriteId != null) && { endpointRemark: '' }),
+      ...form,
+      protocol: 'http',
+    });
+    useResponseStore.getState().reset('http');
+  },
+
   loadFrom: async (config) => {
     await get().flushProjectGlobalsDraft();
     const headers: KeyValueField[] = [{ ...EMPTY_KV }];
@@ -385,9 +427,10 @@ export const useRequestStore = create<RequestState>((set, get) => ({
 
     if (config.params) {
       try {
-        const parsed = JSON.parse(config.params) as Array<{ key?: string; value?: string; description?: string; enabled?: boolean }>;
+        const parsed = JSON.parse(config.params) as Partial<KeyValueField>[];
         if (Array.isArray(parsed)) {
           const valid = parsed.filter((x) => x.key || x.value).map((x) => ({
+            ...(x.queryEmptyShowsEquals ? { queryEmptyShowsEquals: true } : {}),
             key: x.key ?? '',
             value: x.value ?? '',
             description: x.description ?? '',
@@ -403,19 +446,13 @@ export const useRequestStore = create<RequestState>((set, get) => ({
         // ignore
       }
     } else {
-      try {
-        const urlObj = new URL(config.url);
-        if (urlObj.search) {
-          baseUrl = urlObj.origin + urlObj.pathname;
-          urlObj.searchParams.forEach((value, key) => {
-            if (queryParams.length === 1 && !queryParams[0].key)
-              queryParams.length = 0;
-            queryParams.push({ key, value, description: '', enabled: true });
-          });
-          if (queryParams.length > 0) queryParams.push({ ...EMPTY_KV });
-        }
-      } catch {
-        // invalid url, use as-is
+      const parsed = parseUrlToBaseAndParams(config.url);
+      if (parsed.params.length) {
+        baseUrl = parsed.base;
+        queryParams.unshift(...parsed.params.map(part => ({
+          ...EMPTY_KV, key: part.key, value: part.value,
+          ...(part.emptyValueHasTrailingEquals ? { queryEmptyShowsEquals: true } : {}),
+        })));
       }
     }
 
@@ -440,7 +477,20 @@ export const useRequestStore = create<RequestState>((set, get) => ({
       }
     }
 
+    const source = config.source;
+    const project = source?.kind === 'project' ? source : null;
     set({
+      ...detached,
+      ...(project && {
+        currentProjectId: project.projectId,
+        currentModuleId: project.moduleId,
+        currentEndpointId: project.endpointId ?? null,
+        projectGlobalConfig: keepActiveEnvironmentForSameProject(project.projectId, project.globalConfig, get()),
+        newEndpointTargetModule: { projectId: project.projectId, moduleId: project.moduleId },
+      }),
+      currentHistoryId: source?.kind === 'history' ? source.id : null,
+      currentFavoriteId: source?.kind === 'favorite' ? source.id : null,
+      suppressPersistToProject: source?.kind === 'history' || source?.kind === 'favorite',
       mainWorkspace: 'request',
       protocol: config.protocol,
       method: (config.method as HttpMethod) || 'GET',
@@ -455,58 +505,21 @@ export const useRequestStore = create<RequestState>((set, get) => ({
       endpointRemark: config.endpointRemark ?? '',
       queryTrailingAmpersand: false,
     });
+    useResponseStore.getState().reset(config.protocol === 'http' ? 'http' : 'stream');
   },
 
-  newRequest: async () => {
-    await get().flushProjectGlobalsDraft();
-    set({
-      mainWorkspace: 'request',
+  newRequest: () => get().loadFrom({ protocol: 'http', url: '' }),
+
+  newEndpointDraft: (target) => {
+    const s = get();
+    const project = target ?? (s.currentProjectId != null && s.currentModuleId != null && s.projectGlobalConfig
+      ? { projectId: s.currentProjectId, moduleId: s.currentModuleId, globalConfig: s.projectGlobalConfig }
+      : null);
+    return s.loadFrom({
       protocol: 'http',
-      method: 'GET',
       url: '',
-      headers: [{ ...EMPTY_KV }],
-      queryParams: [{ ...EMPTY_KV }],
-      bodyType: 'form-data',
-      bodyFormFields: [{ ...EMPTY_FORM_FIELD }],
-      body: '',
-      rawType: 'json',
-      binaryPath: '',
-      currentHistoryId: null,
-      currentProjectId: null,
-      currentModuleId: null,
-      currentEndpointId: null,
-      projectGlobalConfig: null,
-      endpointRemark: '',
-      suppressPersistToProject: false,
-      currentFavoriteId: null,
-      queryTrailingAmpersand: false,
+      source: project ? { ...project, kind: 'project', endpointId: null } : undefined,
     });
-  },
-
-  newEndpointDraft: async () => {
-    await get().flushProjectGlobalsDraft();
-    set((s) => ({
-      mainWorkspace: 'request',
-      protocol: 'http',
-      method: 'GET',
-      url: '',
-      headers: [{ ...EMPTY_KV }],
-      queryParams: [{ ...EMPTY_KV }],
-      bodyType: 'form-data',
-      bodyFormFields: [{ ...EMPTY_FORM_FIELD }],
-      body: '',
-      rawType: 'json',
-      binaryPath: '',
-      currentHistoryId: null,
-      currentEndpointId: null,
-      currentProjectId: s.currentProjectId,
-      currentModuleId: s.currentModuleId,
-      projectGlobalConfig: s.projectGlobalConfig,
-      endpointRemark: '',
-      suppressPersistToProject: false,
-      currentFavoriteId: null,
-      queryTrailingAmpersand: false,
-    }));
   },
 
   getHeadersForStorage: () => JSON.stringify(get().headers),
@@ -522,31 +535,12 @@ export const useRequestStore = create<RequestState>((set, get) => ({
     });
   },
 
-  getHeadersRecord: () => {
-    const { headers } = get();
-    return headers
-      .filter((h) => h.enabled !== false)
-      .reduce<Record<string, string>>((acc, { key, value }) => {
-        if (key.trim()) acc[key.trim()] = value;
-        return acc;
-      }, {});
-  },
-  getQueryParamsRecord: () => {
-    const { queryParams } = get();
-    return queryParams
-      .filter((p) => p.enabled !== false)
-      .reduce<Record<string, string>>((acc, { key, value }) => {
-        if (key.trim()) acc[key.trim()] = value;
-        return acc;
-      }, {});
-  },
+  getHeadersRecord: () => mergeHeaderRecords({}, keyValueFieldsToRecord(get().headers)),
+  getQueryParamsRecord: () => keyValueFieldsToRecord(get().queryParams),
 
   getResolvedForSend: () => {
     const s = get();
-    const global =
-      s.currentProjectId != null
-        ? (s.projectGlobalConfig ?? { headers: [], baseUrl: '', variables: [] })
-        : null;
+    const global = hasProjectBinding(s) ? s.projectGlobalConfig : null;
     return buildResolvedForSend(
       {
         url: s.url,

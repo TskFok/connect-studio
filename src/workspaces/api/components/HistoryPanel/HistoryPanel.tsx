@@ -16,34 +16,32 @@ interface HistoryPanelProps {
 export function HistoryPanel({ protocol, onRefresh }: HistoryPanelProps) {
   const [items, setItems] = useState<HistoryItem[]>([]);
   const [loading, setLoading] = useState(true);
-  const [loadedOnce, setLoadedOnce] = useState(false);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [favoriteModal, setFavoriteModal] = useState<HistoryItem | null>(null);
   const loadFrom = useRequestStore((s) => s.loadFrom);
-  const setCurrentHistoryId = useRequestStore((s) => s.setCurrentHistoryId);
-  const setCurrentFavoriteId = useRequestStore((s) => s.setCurrentFavoriteId);
-  const setSuppressPersistToProject = useRequestStore((s) => s.setSuppressPersistToProject);
   const setHttpResponse = useResponseStore((s) => s.setHttpResponse);
-  const setMode = useResponseStore((s) => s.setMode);
   const historyRefreshTrigger = useResponseStore((s) => s.historyRefreshTrigger);
   const refreshFavorites = useResponseStore((s) => s.refreshFavorites);
 
-  const fetchHistory = async () => {
-    if (!loadedOnce) {
-      setLoading(true);
-    }
-    const list = await getHistory();
-    setItems(list);
-    setLoading(false);
-    setLoadedOnce(true);
-  };
-
   useEffect(() => {
-    fetchHistory();
+    let active = true;
+    void getHistory(protocol).then((list) => {
+      if (!active) return;
+      setItems(list);
+      setLoadFailed(false);
+      setLoading(false);
+    }, () => {
+      if (!active) return;
+      setLoadFailed(true);
+      setLoading(false);
+    });
+    return () => { active = false; };
   }, [protocol, historyRefreshTrigger]);
 
   const handleClick = (item: HistoryItem) => {
     void (async () => {
       await loadFrom({
+        source: { kind: 'history', id: item.id },
         protocol: item.protocol as Protocol,
         method: item.method ?? undefined,
         url: item.url,
@@ -52,11 +50,7 @@ export function HistoryPanel({ protocol, onRefresh }: HistoryPanelProps) {
         body: item.body ?? undefined,
         endpointRemark: item.remark ?? '',
       });
-      setCurrentFavoriteId(null);
-      setSuppressPersistToProject(true);
-      setCurrentHistoryId(item.id);
-      if (item.protocol === 'http' && (item.response_headers != null || item.response_body != null)) {
-        setMode('http');
+      if (item.protocol === 'http' && (item.response_status != null || item.response_headers != null || item.response_body != null)) {
         let headers: Record<string, string> = {};
         if (item.response_headers) {
           try {
@@ -152,6 +146,8 @@ export function HistoryPanel({ protocol, onRefresh }: HistoryPanelProps) {
       </div>
       {loading ? (
         <p className="muted">加载中...</p>
+      ) : loadFailed ? (
+        <p role="alert">历史记录加载失败</p>
       ) : filtered.length === 0 ? (
         <p className="muted">暂无历史</p>
       ) : (

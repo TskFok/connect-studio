@@ -154,3 +154,19 @@ describe('buildCurlCommandFromRequest', () => {
     expect(buildCurlCommandFromRequest({ ...base, protocol: 'ws' })).toContain('wscat');
   });
 });
+
+it('三种协议使用相同查询串，WS 示例包含握手头，表单保留重复字段', () => {
+  const kv = (key: string, value: string) => ({ key, value, description: '' });
+  const resolved = r({
+    headers: { 'X-Test': 'ok', 'content-type': 'custom' },
+    queryFields: [kv('a', '1'), kv('a', '2'), kv('flag', ''), { ...kv('x', ''), queryEmptyShowsEquals: true }],
+    bodyFormFields: [kv('b', '1'), kv('b', '2')],
+  });
+  const http = buildHttpCurlCommand({ resolved, bodyType: 'x-www-form-urlencoded', method: 'POST', rawType: 'json' });
+  expect(http).toContain(" --data-raw 'b=1&b=2'");
+  expect(http.match(/content-type/gi)).toHaveLength(1);
+  for (const cmd of [http, buildSseCurlCommand(resolved), buildWsCurlHint(resolved)]) {
+    expect(cmd).toContain('?a=1&a=2&flag&x=');
+    expect(cmd).toContain("-H 'X-Test: ok'");
+  }
+});

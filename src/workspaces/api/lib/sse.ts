@@ -1,60 +1,52 @@
 import type { SSERawEvent } from '../types';
 
-/**
- * 解析 SSE 格式的 chunk，可能包含多个事件（以 \n\n 分隔）
- * 支持跨 chunk 的缓冲（一个 event 可能被拆分到多个 chunk）
- */
 export class SSEParser {
-  private buffer = '';
+  private line = '';
+  private afterCR = false;
+  private data: string[] = [];
+  private event?: string;
+  private id?: string;
 
-  /**
-   * 解析新的 chunk，返回解析出的事件列表
-   */
   parse(chunk: string, onEvent: (event: SSERawEvent) => void): void {
-    this.buffer += chunk;
-    const events = this.buffer.split(/\n\n+/);
-    this.buffer = events.pop() ?? '';
-
-    for (const raw of events) {
-      const event = this.parseEvent(raw);
-      if (event && (event.data !== undefined || event.event !== undefined)) {
-        onEvent(event);
-      }
+    if (!chunk) return;
+    // CR 本身就是换行。下一块若从 LF 开始，只跳过配对的这一个字符。
+    let start = this.afterCR && chunk.startsWith('\n') ? 1 : 0;
+    this.afterCR = chunk.endsWith('\r');
+    for (let i = start; i < chunk.length; i++) {
+      if (chunk[i] !== '\r' && chunk[i] !== '\n') continue;
+      this.consume(this.line + chunk.slice(start, i), onEvent);
+      this.line = '';
+      if (chunk[i] === '\r' && chunk[i + 1] === '\n') i++;
+      start = i + 1;
     }
+    this.line += chunk.slice(start);
   }
 
-  /**
-   * 处理剩余 buffer（连接关闭时调用）
-   */
   flush(onEvent: (event: SSERawEvent) => void): void {
-    if (this.buffer.trim()) {
-      const event = this.parseEvent(this.buffer);
-      if (event && (event.data !== undefined || event.event !== undefined)) {
-        onEvent(event);
-      }
-    }
-    this.buffer = '';
+    if (this.line) this.consume(this.line, onEvent);
+    this.consume('', onEvent);
+    this.line = '';
+    this.afterCR = false;
   }
 
-  private parseEvent(raw: string): SSERawEvent | null {
-    const lines = raw.split('\n');
-    const event: SSERawEvent = {};
-    let dataLines: string[] = [];
-
-    for (const line of lines) {
-      if (line.startsWith('event:')) {
-        event.event = line.slice(6).trim();
-      } else if (line.startsWith('id:')) {
-        event.id = line.slice(3).trim();
-      } else if (line.startsWith('data:')) {
-        dataLines.push(line.slice(5).trim());
+  private consume(line: string, onEvent: (event: SSERawEvent) => void) {
+    if (!line) {
+      if (this.data.length) {
+        const message: SSERawEvent = { data: this.data.join('\n') };
+        if (this.event) message.event = this.event;
+        if (this.id !== undefined) message.id = this.id;
+        onEvent(message);
       }
+      this.data = [];
+      this.event = undefined;
+      return;
     }
-
-    if (dataLines.length > 0) {
-      event.data = dataLines.join('\n');
-    }
-
-    return Object.keys(event).length > 0 ? event : null;
+    if (line.startsWith(':')) return;
+    const colon = line.indexOf(':');
+    const field = colon < 0 ? line : line.slice(0, colon);
+    const value = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /, '');
+    if (field === 'data') this.data.push(value);
+    if (field === 'event') this.event = value;
+    if (field === 'id' && !value.includes('\0')) this.id = value;
   }
 }

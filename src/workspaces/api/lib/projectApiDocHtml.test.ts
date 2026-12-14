@@ -322,6 +322,23 @@ describe('buildProjectApiDocHtml', () => {
     ],
   };
 
+  it('导出署名、Params 表和流式调试说明统一使用 Connect Studio', () => {
+    const mod = base.modules[0];
+    const ep = mod.endpoints[0];
+    const html = buildProjectApiDocHtml({
+      ...base,
+      modules: [{ ...mod, endpoints: [
+        { ...ep, params: JSON.stringify([{ key: 'page', value: '1' }]) },
+        { ...ep, protocol: 'ws', url: 'wss://example.com' },
+        { ...ep, protocol: 'sse' },
+      ] }],
+    });
+    expect(html).toContain('由 Connect Studio 导出');
+    expect(html).toContain('Connect Studio Params 页');
+    expect(html).toContain('请在 Connect Studio 内调试');
+    expect(html).not.toMatch(/apix/i);
+  });
+
   it('保留完整 URL 与查询参数分解且标题已转义', () => {
     const html = buildProjectApiDocHtml(base);
     expect(html).toContain('https://xx.com/api.php?s=order/getDiscountCombinations');
@@ -370,7 +387,7 @@ describe('buildProjectApiDocHtml', () => {
     expect(html).not.toContain('derived-secret');
   });
 
-  it('保留与 URL 无关的自由接口标题', () => {
+  it('保留手工标题的说明文字，脱敏其中的认证参数', () => {
     const payload: ApixProjectExportFile = {
       ...base,
       modules: [
@@ -395,7 +412,8 @@ describe('buildProjectApiDocHtml', () => {
 
     const html = buildProjectApiDocHtml(payload);
 
-    expect(html).toContain('手工标题 token=仅作说明');
+    expect(html).toContain('手工标题 token=[已脱敏]');
+    expect(html).not.toContain('仅作说明');
     expect(html).not.toContain('derived-secret');
   });
 
@@ -589,6 +607,43 @@ describe('buildProjectApiDocHtml', () => {
     ]) {
       expect(html).not.toContain(secret);
     }
+  });
+
+  it.each([
+    ['sse', '/stream?token=TESTONLY'],
+    ['sse', '/stream?authorization=Bearer TESTONLY 副本'],
+    ['http', '/stream?token= TESTONLY 副本'],
+    ['ws', 'wss://alice:TESTPASS@host/ws?code=TESTONLY'],
+    ['http', '/login?token=TESTONLY 副本'],
+    ['http', '请求 https://alice:TESTPASS@host/resource?custom=TESTONLY 副本 2'],
+  ] as const)('标题和摘要脱敏 %s %s', (protocol, name) => {
+    const ep = { ...base.modules[0].endpoints[0], name, protocol, url: '/stream?token=TESTONLY' };
+    const html = buildProjectApiDocHtml({ ...base, modules: [{ ...base.modules[0], endpoints: [ep] }] });
+    expect(html).not.toMatch(/TESTONLY|TESTPASS|alice/);
+    if (name.includes('副本')) expect(html).toContain('副本');
+  });
+
+  it('OAuth 回调的授权码与嵌套地址不进入文档或复制内容', () => {
+    const ep = {
+      ...base.modules[0].endpoints[0],
+      url: 'https://a.test/callback?code=TESTCODE&next=%2Flogin%3Ftoken%3DTESTNEXT',
+      params: JSON.stringify([{ key: 'code', value: 'TESTPARAM' }]),
+    };
+    const html = buildProjectApiDocHtml({ ...base, modules: [{ ...base.modules[0], endpoints: [ep] }] });
+    expect(html).not.toMatch(/TESTCODE|TESTNEXT|TESTPARAM/);
+  });
+
+  it('项目标题、目录锚点、说明与嵌套 JSON 字符串不泄露凭据', () => {
+    const ep = {
+      ...base.modules[0].endpoints[0],
+      headers: JSON.stringify([{ key: 'X-Url', value: 'https://user:TESTPASS@host', description: 'Bearer TESTAUTH' }]),
+      body: JSON.stringify({ bodyType: 'raw', body: JSON.stringify({ redirect: '/a?token=TESTBODY' }) }),
+    };
+    const html = buildProjectApiDocHtml({
+      ...base, project: { name: 'P /p?token=TESTPROJECT', global_config: '{"headers":"TESTGLOBAL"}' },
+      modules: [{ ...base.modules[0], name: '/m?session=TESTMODULE', endpoints: [ep] }],
+    });
+    expect(html).not.toMatch(/TEST(PASS|AUTH|BODY|PROJECT|MODULE|GLOBAL)/);
   });
 
   it('非 HTTP 记入页脚说明', () => {

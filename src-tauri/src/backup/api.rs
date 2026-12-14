@@ -1,3 +1,4 @@
+use crate::api_vault::ApiVault;
 use rusqlite::Connection;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -68,7 +69,7 @@ fn read_rows<T: DeserializeOwned>(
     serde_json::from_str(&json).map_err(|_| invalid("接口数据库记录"))
 }
 
-pub(super) fn read(conn: &Connection) -> Result<ApiBackup, String> {
+pub(super) fn read(conn: &Connection, vault: &ApiVault) -> Result<ApiBackup, String> {
     let projects: Vec<ProjectRow> = read_rows(conn, "projects", PROJECT, "sort_order, id")?;
     let modules: Vec<ModuleRow> = read_rows(conn, "modules", MODULE, "sort_order, id")?;
     let endpoints: Vec<EndpointRow> = read_rows(conn, "api_endpoints", ENDPOINT, "sort_order, id")?;
@@ -84,7 +85,7 @@ pub(super) fn read(conn: &Connection) -> Result<ApiBackup, String> {
             .or_default()
             .push(Module { row, endpoints });
     }
-    Ok(ApiBackup {
+    let mut backup = ApiBackup {
         projects: projects
             .into_iter()
             .map(|row| Project {
@@ -93,7 +94,9 @@ pub(super) fn read(conn: &Connection) -> Result<ApiBackup, String> {
             })
             .collect(),
         favorites: read_rows(conn, "favorites", FAVORITE, "id")?,
-    })
+    };
+    backup.transform_fields(|field, value| vault.decrypt(field, value))?;
+    Ok(backup)
 }
 
 fn valid_id(ids: &mut HashSet<i64>, id: i64) -> bool {
@@ -101,6 +104,35 @@ fn valid_id(ids: &mut HashSet<i64>, id: i64) -> bool {
 }
 
 impl ApiBackup {
+    // 备份中始终保存可跨设备迁移的业务值，外层密码负责整个文件的加密。
+    fn transform_fields(
+        &mut self,
+        transform: impl Fn(&str, &str) -> Result<String, String>,
+    ) -> Result<(), String> {
+        let optional = |field: &str, value: &mut Option<String>| -> Result<(), String> {
+            if let Some(text) = value {
+                *text = transform(field, text)?;
+            }
+            Ok(())
+        };
+        for project in &mut self.projects {
+            project.row.global_config = transform("global_config", &project.row.global_config)?;
+            for ep in project.modules.iter_mut().flat_map(|m| &mut m.endpoints) {
+                optional("headers", &mut ep.headers)?;
+                optional("params", &mut ep.params)?;
+                optional("body", &mut ep.body)?;
+                optional("response_headers", &mut ep.response_headers)?;
+                optional("response_body", &mut ep.response_body)?;
+            }
+        }
+        for favorite in &mut self.favorites {
+            optional("headers", &mut favorite.headers)?;
+            optional("params", &mut favorite.params)?;
+            optional("body", &mut favorite.body)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn counts(&self) -> (usize, usize, usize, usize) {
         let modules = self.projects.iter().flat_map(|p| &p.modules);
         (
@@ -178,7 +210,13 @@ fn next(value: &mut i64) -> Result<i64, String> {
     Ok(*value)
 }
 
-pub(super) fn write(conn: &Connection, backup: ApiBackup, mode: Mode) -> Result<(), String> {
+pub(super) fn write(
+    conn: &Connection,
+    mut backup: ApiBackup,
+    mode: Mode,
+    vault: &ApiVault,
+) -> Result<(), String> {
+    backup.transform_fields(|field, value| vault.encrypt(field, value))?;
     let (mut project_id, mut module_id, mut endpoint_id, mut favorite_id, mut sort_order) = conn
         .query_row(
             "SELECT

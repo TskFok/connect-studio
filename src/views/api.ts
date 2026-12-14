@@ -14,7 +14,7 @@ export interface ApiWorkspaceController {
   openEnvironmentQuickEdit: () => boolean;
   closeModals: () => void;
   reload: (mode?: BackupMode) => Promise<void> | void;
-  flushBackupState: () => Promise<void>;
+  flushBackupState: () => Promise<() => void>;
   destroy: () => void;
 }
 
@@ -62,7 +62,7 @@ export function initApiWorkspace(callbacks: ApiWorkspaceCallbacks = {}): ApiWork
     },
     async flushBackupState() {
       if (!workspaceRef.current) throw new Error("工作台正在初始化，请稍后重试。");
-      await workspaceRef.current.flushBackupState();
+      return workspaceRef.current.flushBackupState();
     },
     destroy() {
       root.unmount();

@@ -1,3 +1,5 @@
+mod api_import;
+mod api_vault;
 mod backup;
 pub mod db_ws;
 mod es;
@@ -67,6 +69,7 @@ pub fn run() {
         .plugin(tauri_plugin_upload::init())
         .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
+        .manage(http_client::HttpRequests::default())
         .manage(SessionManager::new())
         .manage(AuthPromptManager::new())
         .manage(HostKeyPromptManager::new())
@@ -80,11 +83,15 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
+            api_import::import_api_project,
+            api_vault::api_vault_fields,
+            api_vault::migrate_api_vault,
             backup::export_global_backup,
             backup::prepare_global_backup,
             backup::apply_global_backup,
             backup::discard_global_backup,
             http_client::http_request,
+            http_client::cancel_http_request,
             diagnostic_commands::diagnostic_logs_get,
             diagnostic_commands::diagnostic_logs_clear,
             connection::list_connection_summaries,
@@ -378,6 +385,7 @@ pub fn run() {
             let master_key = Arc::new(master_key::MasterKeyProvider::system());
             redis_ws::require_existing_master_key(&app_handle.path().app_data_dir()?, &master_key)?;
             terminal::db::init_database(&app_handle, &master_key)?;
+            app.manage(api_vault::ApiVault::new(&master_key)?);
             db_ws::init_db_state(&app_handle, &master_key)?;
             redis_ws::init_redis_state(&app_handle, &master_key)?;
             es::init_es_vault(&app_handle, &master_key)?;

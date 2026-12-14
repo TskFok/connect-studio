@@ -1,6 +1,7 @@
+import { enqueueRequestWrite } from './requestPersistence';
 import { useRequestStore } from '../stores/requestStore';
-import { useResponseStore } from '../stores/responseStore';
-import { addApiEndpoint, updateApiEndpoint, getModuleById } from './db';
+import { currentResponseSignal, useResponseStore } from '../stores/responseStore';
+import { addApiEndpoint, updateApiEndpoint, updateApiEndpointResponse, getModuleById } from './db';
 
 export interface PersistableHttpResponse {
   status: number;
@@ -18,7 +19,7 @@ export async function persistProjectHttpResponseIfNeeded(
 ): Promise<void> {
   if (endpointId == null) return;
   try {
-    await updateApiEndpoint(endpointId, {
+    await updateApiEndpointResponse(endpointId, {
       response_status: response.status,
       response_time_ms: response.timeMs ?? null,
       response_headers: JSON.stringify(response.headers),
@@ -72,12 +73,36 @@ export function resolveFavoriteNameForUpdate(
   return defaultEndpointNameFromUrl(url);
 }
 
+function endpointDefinition() {
+  const s = useRequestStore.getState();
+  const name = s.endpointRemark.trim();
+  return {
+    ...(name ? { name } : {}),
+    protocol: s.protocol,
+    method: s.protocol === 'http' ? s.method : null,
+    url: s.url,
+    headers: s.getHeadersForStorage(),
+    params: s.getParamsForStorage(),
+    body: s.getBodyForStorage(),
+  };
+}
+
+/** 备份已暂停请求写队列。只更新明确绑定的已有接口，失败时阻止备份。 */
+export async function flushSavedEndpointDraft() {
+  const s = useRequestStore.getState();
+  if (s.currentProjectId == null || s.currentModuleId == null || s.currentEndpointId == null ||
+      s.suppressPersistToProject || s.currentHistoryId != null || s.currentFavoriteId != null) return;
+  await updateApiEndpoint(s.currentEndpointId, endpointDefinition());
+  useResponseStore.getState().refreshProjects();
+}
+
 /**
  * 若当前请求已关联模块（侧栏项目树），将当前表单写入 api_endpoints。
  * 已有 endpointId 则更新（不修改接口名称）；否则插入并回写 endpointId。
  */
 export async function persistProjectEndpointIfNeeded(): Promise<number | null> {
   const s = useRequestStore.getState();
+  const view = currentResponseSignal();
   const existingResponseEndpointId =
     !s.suppressPersistToProject && s.protocol === 'http'
       ? s.currentEndpointId
@@ -86,29 +111,20 @@ export async function persistProjectEndpointIfNeeded(): Promise<number | null> {
   const moduleId = s.currentModuleId;
   if (moduleId == null || !s.url.trim()) return existingResponseEndpointId;
 
-  const protocol = s.protocol;
-  const method = protocol === 'http' ? s.method : null;
-  const headers = s.getHeadersForStorage();
-  const params = s.getParamsForStorage();
-  const body = s.getBodyForStorage();
-
+  const definition = endpointDefinition();
+  const { protocol, method, headers, params, body } = definition;
+  const remark = s.endpointRemark;
   try {
-    const remark = s.endpointRemark ?? '';
     if (s.currentEndpointId != null) {
-      const trimmed = remark.trim();
-      await updateApiEndpoint(s.currentEndpointId, {
-        ...(trimmed ? { name: trimmed } : {}),
-        protocol,
-        method,
-        url: s.url,
-        headers,
-        params,
-        body,
-      });
+      const id = s.currentEndpointId;
+      await enqueueRequestWrite(() => updateApiEndpoint(id, definition), undefined);
       return existingResponseEndpointId;
     } else {
       const name = resolveEndpointDisplayName(s.url, remark);
-      const id = await addApiEndpoint(moduleId, name, protocol, method, s.url, headers, params, body);
+      const id = await enqueueRequestWrite(
+        () => addApiEndpoint(moduleId, name, protocol, method, s.url, headers, params, body), null
+      );
+      if (id == null) return null;
       let projectId = s.currentProjectId;
       if (projectId == null) {
         const mod = await getModuleById(moduleId);
@@ -116,6 +132,7 @@ export async function persistProjectEndpointIfNeeded(): Promise<number | null> {
       }
       const current = useRequestStore.getState();
       const originalDraftStillSelected =
+        !view.aborted &&
         current.currentProjectId === s.currentProjectId &&
         current.currentModuleId === moduleId &&
         current.currentEndpointId === s.currentEndpointId &&
@@ -135,7 +152,7 @@ export async function persistProjectEndpointIfNeeded(): Promise<number | null> {
           currentProjectId: projectId,
           currentModuleId: moduleId,
           currentEndpointId: id,
-          projectGlobalConfig: s.projectGlobalConfig ?? { headers: [], variables: [] },
+          projectGlobalConfig: current.projectGlobalConfig ?? { headers: [], variables: [] },
           suppressPersistToProject: false,
           currentFavoriteId: null,
         });

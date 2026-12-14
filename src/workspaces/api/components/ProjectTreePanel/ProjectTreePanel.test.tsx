@@ -252,6 +252,16 @@ describe('ProjectTreePanel', () => {
     expect(onSelectEnvironmentProject).toHaveBeenCalledTimes(2);
   });
 
+  it('只在尚未选择新建目标时提示先点模块名', async () => {
+    moduleRowsRef.current = [{ id: 10, project_id: 1, name: '用户模块', sort_order: 0, created_at: 0, updated_at: 0 }];
+    useRequestStore.getState().setNewEndpointTargetModule(null);
+    render(<ProjectTreePanel />);
+    const module = await screen.findByRole('button', { name: '用户模块' });
+    expect(screen.getByText('先点模块名，再用 + 新建')).toBeInTheDocument();
+    fireEvent.click(module);
+    expect(screen.queryByText('先点模块名，再用 + 新建')).not.toBeInTheDocument();
+  });
+
   it('点击模块名称选择所属项目环境，但保留当前请求归属', async () => {
     moduleRowsRef.current = [{ id: 10, project_id: 1, name: '用户模块', sort_order: 0, created_at: 0, updated_at: 0 }];
     await useRequestStore.getState().setProjectContext({
@@ -480,6 +490,110 @@ describe('ProjectTreePanel', () => {
     fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
 
     await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  });
+
+  it('失活、输入法组合或更高层弹窗存在时忽略删除确认的 Escape 和 Enter', async () => {
+    const { rerender } = render(<ProjectTreePanel />);
+    fireEvent.click(await screen.findByRole('button', { name: '删除项目' }));
+    const dialog = screen.getByRole('dialog', { name: '删除项目' });
+    const checkBlocked = (options = {}) => {
+      fireEvent.keyDown(dialog, { key: 'Enter', ...options });
+      fireEvent.keyDown(document, { key: 'Escape', ...options });
+      expect(deleteProjectMock).not.toHaveBeenCalled();
+      expect(dialog).toBeInTheDocument();
+    };
+    rerender(<ProjectTreePanel workspaceActive={false} />);
+    checkBlocked();
+    rerender(<ProjectTreePanel workspaceActive />);
+    checkBlocked({ isComposing: true });
+    checkBlocked({ keyCode: 229 });
+    const overlay = document.createElement('div');
+    overlay.setAttribute('role', 'dialog');
+    document.body.appendChild(overlay);
+    try {
+      checkBlocked();
+    } finally {
+      overlay.remove();
+    }
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(dialog).not.toBeInTheDocument();
+  });
+
+  async function prepareEditingEndpoint() {
+    moduleRowsRef.current = [
+      { id: 10, project_id: 1, name: '原模块', sort_order: 0, created_at: 0, updated_at: 0 },
+      { id: 20, project_id: 2, name: '目标模块', sort_order: 0, created_at: 0, updated_at: 0 },
+    ];
+    endpointRowsRef.current = [{
+      id: 100, module_id: 10, name: '原接口', protocol: 'http', method: 'GET',
+      url: '/original', headers: '{}', params: '[]', body: '{}',
+      sort_order: 0, created_at: 0, updated_at: 0,
+      response_status: null, response_headers: null, response_body: null, response_time_ms: null,
+    }];
+    await useRequestStore.getState().loadFrom({
+      source: { kind: 'project', projectId: 1, moduleId: 10, endpointId: 100, globalConfig: {
+        baseUrl: 'https://old.test', variables: [], headers: [{ key: 'X-Old', value: 'secret', description: '' }],
+      } },
+      protocol: 'http', url: '/edited', endpointRemark: '尚未发送',
+    });
+  }
+
+  it('跨项目移动先落盘两个环境，再切换发送配置，保留未发送的表单', async () => {
+    await prepareEditingEndpoint();
+    const target = { ...testProject, id: 2, name: '目标项目' };
+    listProjectsMock.mockResolvedValue([testProject, target]);
+    getProjectMock.mockResolvedValue({ ...target, global_config: JSON.stringify({
+      headers: [], variables: [], activeEnvironmentId: 'prod', environments: [{
+        id: 'prod', name: '生产', baseUrl: 'https://target.test', variables: [],
+        headers: [{ key: 'X-New', value: 'new', description: '' }],
+      }],
+    }) });
+    const select = vi.fn().mockResolvedValue(true);
+    render(<ProjectTreePanel onSelectEnvironmentProject={select} />);
+    fireEvent.click(await screen.findByRole('button', { name: '移动接口' }));
+    fireEvent.click(screen.getByRole('button', { name: '选择目标模块：目标模块' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认移动' }));
+    await waitFor(() => expect(useRequestStore.getState().currentProjectId).toBe(2));
+    expect(select).toHaveBeenCalledWith(null);
+    expect(select).toHaveBeenCalledBefore(getProjectMock);
+    expect(updateProjectMock).toHaveBeenCalledWith(1, expect.objectContaining({ global_config: expect.stringContaining('X-Old') }));
+    expect(updateProjectMock).toHaveBeenCalledBefore(moveApiEndpointMock);
+    expect(getProjectMock).toHaveBeenCalledWith(2);
+    expect(moveApiEndpointMock).toHaveBeenCalledWith(100, 20);
+    const request = useRequestStore.getState();
+    expect(request).toMatchObject({
+      currentEndpointId: 100, currentModuleId: 20, url: '/edited', endpointRemark: '尚未发送',
+      newEndpointTargetModule: { projectId: 2, moduleId: 20 },
+      projectGlobalConfig: { activeEnvironmentId: 'prod' },
+    });
+    expect(request.getResolvedForSend()).toMatchObject({ url: 'https://target.test/edited', headers: { 'X-New': 'new' } });
+    expect(request.getResolvedForSend().headers).not.toHaveProperty('X-Old');
+  });
+
+  it('环境草稿未能保存时终止移动并保留原项目', async () => {
+    await prepareEditingEndpoint();
+    listProjectsMock.mockResolvedValue([testProject, { ...testProject, id: 2 }]);
+    render(<ProjectTreePanel onSelectEnvironmentProject={async () => false} />);
+    fireEvent.click(await screen.findByRole('button', { name: '移动接口' }));
+    fireEvent.click(screen.getByRole('button', { name: '选择目标模块：目标模块' }));
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '确认移动' })); });
+    expect(moveApiEndpointMock).not.toHaveBeenCalled();
+    expect(useRequestStore.getState().currentProjectId).toBe(1);
+  });
+
+  it.each(['删除模块', '删除项目'])('%s后清除归属、目标模块和发送环境', async action => {
+    await prepareEditingEndpoint();
+    const select = vi.fn().mockResolvedValue(true);
+    render(<ProjectTreePanel onSelectEnvironmentProject={select} />);
+    fireEvent.click(await screen.findByRole('button', { name: action }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '删除' }));
+    await waitFor(() => expect(useRequestStore.getState().currentEndpointId).toBeNull());
+    expect(select).toHaveBeenCalledWith(null);
+    expect(useRequestStore.getState()).toMatchObject({
+      currentProjectId: null, currentModuleId: null, projectGlobalConfig: null, newEndpointTargetModule: null,
+    });
+    expect(useRequestStore.getState().getResolvedForSend().headers).not.toHaveProperty('X-Old');
+    expect(updateProjectMock).toHaveBeenCalledBefore(action === '删除模块' ? deleteModuleMock : deleteProjectMock);
   });
 
   it('按 Escape 关闭删除项目确认弹窗且不删除项目', async () => {

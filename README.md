@@ -36,8 +36,10 @@
   - 支持 **HTTP**（GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS）、**WebSocket**、**SSE** 三协议真实请求与流式调试
   - 支持 URL ↔ Query Params 双向同步、Headers / Params / Body（`form-data` 多文件、`x-www-form-urlencoded`、`raw` JSON/Text/XML、`binary`）编辑与启停
   - 支持 cURL 一键复制与 **cURL 导入解析**、HTTP 同源安全重定向策略及可选「忽略 TLS 证书校验」开关
+  - HTTP 请求可随时取消，Rust 后端按请求 ID 中止对应操作，默认总超时为 30 秒。WebSocket 和 SSE 共用可配置的空闲超时，默认 5 分钟
   - 支持响应体 JSON 结构化树、HTML 沙箱预览/源码切换、文本搜索与复制、脱敏报错收集与错误日志视图
-  - 支持本地 SQLite（`connect-studio.db`）持久化：项目 → 模块 → 接口树管理（搜索、展开记忆、复制/移动、拖拽排序）、多环境 Base URL / Headers / `{{变量}}` 合并、历史记录（最近 100 条）与收藏
+  - 本地 SQLite（`connect-studio.db`）保存项目、模块、接口、多环境配置、历史和收藏。项目树支持搜索、展开记忆、复制、移动和拖拽排序。HTTP、WebSocket、SSE 各保留最近 100 条历史，侧栏按当前协议显示
+  - Rust 端的 `ApiVault` 从系统钥匙串统一主密钥派生独立密钥，用 AES-256-GCM 加密项目全局配置、请求头、参数、请求体、响应头和响应体。首次打开旧库时自动迁移这些字段。名称、URL 和备注仍以明文保存
   - 支持 OpenAPI 3.x / Swagger 2.0（JSON/YAML）导入与脱敏离线 HTML 接口文档导出
   - 支持请求区与响应区「上下堆叠 / 左右并列」一键切换、侧栏与分隔条拖拽持久化
 - **交互与效率**
@@ -52,23 +54,24 @@
 - **合并导入（默认）**保留五个工作台的现有配置，追加备份中的记录，并自动更新导入记录之间的 SSH 引用。
 - **覆盖替换**在密码与备份内容通过校验后清除上述现有配置，再还原备份。提交前需要勾选确认。
 
-导入完成后，五个工作台自动刷新。
+导入完成后，五个工作台自动刷新。接口请求历史仅保存在本机，不随备份迁移。跨设备恢复项目请使用整体加密备份，导入外部接口定义请使用 OpenAPI / Swagger。
 
 ## 快捷键
 
 | 快捷键 | 功能 |
 | --- | --- |
-| `1` / `2` / `3` | 快速切换「终端 / 数据 / 接口」工作台（非输入态） |
+| `1` / `2` / `3` / `4` / `5` | 依次切换终端、数据库、Redis、Elasticsearch、接口。输入框、终端会话或 Monaco 编辑器聚焦时及弹窗打开时不触发 |
 | `Cmd/Ctrl + B` | 折叠 / 展开当前工作台侧边栏（终端工作台在 macOS 仅响应 `Cmd + B`，保留 `Ctrl + B` 给 tmux） |
-| `Cmd/Ctrl + K` | 打开数据连接快捷命令面板（终端聚焦时放行 `Ctrl + K`） |
+| `Cmd/Ctrl + K` | 打开命令面板，数据库与 Redis 使用各自的面板。终端聚焦时放行 `Ctrl + K`，Monaco 内保留组合键 |
 | `Cmd/Ctrl + I` | 打开 / 关闭结果集检查器（Inspector） |
-| `Cmd/Ctrl + Enter` | 在聚焦查询视图中执行当前查询 |
+| `Cmd/Ctrl + Enter` | 在查询视图执行当前查询。在接口工作台发送或取消 HTTP 请求，连接或断开 WebSocket / SSE |
+| `Cmd/Ctrl + F` | 在接口工作台打开或关闭响应文本搜索 |
 | `Cmd/Ctrl + +/-/0` | 在终端会话视图中放大 / 缩小 / 重置字号 |
 | `Esc` | 关闭当前弹窗、检查器或命令面板（终端会话内放行给 Vim / tmux） |
 
 ## 技术栈
 
-- **前端**：TypeScript 5、Vite 6、原生 DOM + CSS 变量主题体系
+- **前端**：TypeScript 5、Vite 8、React 19、原生 DOM 与 CSS 变量主题体系
 - **桌面端 / 后端**：Tauri 2、Rust (Edition 2021)、Serde
 
 ## 目录结构
@@ -86,7 +89,8 @@ connect-studio/
 │   ├── services/backend.ts    # Tauri IPC 调用封装
 │   ├── styles/main.css        # 全局样式与浅/深色主题变量
 │   ├── utils/                 # DOM 工具与分屏拖拽逻辑
-│   └── views/                 # 模板及三大工作台视图逻辑（terminal / data / api）
+│   ├── views/                 # 模板、工作台挂载与整体备份
+│   └── workspaces/            # terminal / db / redis / es / api
 └── src-tauri/
     ├── Cargo.toml             # Rust 依赖配置
     ├── tauri.conf.json        # Tauri 应用窗口与打包配置
@@ -99,7 +103,7 @@ connect-studio/
 
 ### 环境要求
 
-- [Node.js](https://nodejs.org/) 18+（含 npm）
+- [Node.js](https://nodejs.org/) 推荐使用与 CI 一致的 24.x（含 npm），数据库测试使用内置的 `node:sqlite`
 - [Rust 工具链](https://www.rust-lang.org/tools/install)（`rustc` / `cargo`）
 - 对应操作系统的 [Tauri 2 系统构建依赖](https://v2.tauri.app/start/prerequisites/)
 

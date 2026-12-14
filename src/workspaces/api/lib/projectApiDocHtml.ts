@@ -2,15 +2,18 @@ import type { ApixExportedEndpoint, ApixProjectExportFile } from './projectImpor
 import { keyValueFieldsToRecord, type ResolvedForSend } from './projectMerge';
 import { buildUrl } from './http';
 import { buildCurlCommandFromRequest } from './buildCurlCommand';
-import { sanitizeEndpointForApiDoc } from './projectExportSanitizer';
+import { sanitizeEndpointForApiDoc, sanitizeExportText } from './projectExportSanitizer';
 import type { BodyFormField, BodyType, HttpMethod, KeyValueField, RawType } from '../types';
 
 /**
- * 与 Apix 发送 HTTP/WS/SSE 时一致：地址栏 URL + Params 表（有非空值的键）合并为最终查询串。
+ * 与发送 HTTP/WS/SSE 时一致：地址栏 URL + Params 表（启用的行）合并为最终查询串。
  */
 export function endpointEffectiveRequestUrl(ep: ApixExportedEndpoint): string {
-  const safe = sanitizeEndpointForApiDoc(ep);
-  const q = keyValueFieldsToRecord(parseKvFields(safe.params));
+  return safeRequestUrl(sanitizeEndpointForApiDoc(ep));
+}
+
+function safeRequestUrl(safe: ApixExportedEndpoint): string {
+  const q = parseKvFields(safe.params);
   return buildUrl(safe.url.trim(), q);
 }
 
@@ -24,10 +27,12 @@ function parseMethodForCurl(ep: ApixExportedEndpoint): HttpMethod {
 
 function endpointToResolvedForCurl(ep: ApixExportedEndpoint): ResolvedForSend {
   const parsed = parseBodyJson(ep.body);
+  const queryFields = parseKvFields(ep.params);
   return {
     url: ep.url.trim(),
     headers: keyValueFieldsToRecord(parseKvFields(ep.headers)),
-    queryParams: keyValueFieldsToRecord(parseKvFields(ep.params)),
+    queryParams: keyValueFieldsToRecord(queryFields),
+    queryFields,
     body: parsed?.body ?? '',
     bodyFormFields: parsed?.bodyFormFields ?? [],
     binaryPath: parsed?.binaryPath?.trim() ?? '',
@@ -36,7 +41,10 @@ function endpointToResolvedForCurl(ep: ApixExportedEndpoint): ResolvedForSend {
 
 /** 为文档生成脱敏 cURL 示例；不修改客户端正常复制命令的行为。 */
 export function buildEndpointDocCurl(ep: ApixExportedEndpoint): string {
-  const safe = sanitizeEndpointForApiDoc(ep);
+  return safeDocCurl(sanitizeEndpointForApiDoc(ep));
+}
+
+function safeDocCurl(safe: ApixExportedEndpoint): string {
   const parsed = parseBodyJson(safe.body);
   return buildCurlCommandFromRequest({
     protocol: safe.protocol as 'http' | 'ws' | 'sse',
@@ -187,7 +195,7 @@ function bodySection(body: string | null): string {
 
 function urlBlockWithCopyButtons(mergedUrl: string, ep: ApixExportedEndpoint): string {
   const urlAttr = escapeHtmlAttr(mergedUrl);
-  const curl = buildEndpointDocCurl(ep);
+  const curl = safeDocCurl(ep);
   const curlAttr = escapeHtmlAttr(curl);
   return `<div class="url-block">
 <div class="url-toolbar">
@@ -206,7 +214,7 @@ function hasStoredHttpResponse(ep: ApixExportedEndpoint): boolean {
   return false;
 }
 
-/** 最近一次 HTTP 响应（Apix 持久化字段）的 HTML 片段；无数据时返回空串 */
+/** 最近一次 HTTP 响应的 HTML 片段，无数据时返回空串 */
 export function buildLastResponseDocSection(ep: ApixExportedEndpoint): string {
   if (!hasStoredHttpResponse(ep)) return '';
 
@@ -255,24 +263,22 @@ function urlBreakdownHtml(url: string): string {
 </details>`;
 }
 
-function endpointArticle(ep: ApixExportedEndpoint, moduleName: string): string {
-  const safe = sanitizeEndpointForApiDoc(ep);
+function endpointArticle(safe: ApixExportedEndpoint, moduleName: string, lastResp: string): string {
   const method = (safe.protocol === 'http' ? safe.method ?? 'GET' : safe.method ?? '—').toUpperCase();
   const headers = parseKvFields(safe.headers);
   const params = parseKvFields(safe.params);
   const hdrBlock = kvTable(headers, 'Headers');
-  const paramBlock = kvTable(params, 'Query 参数表（Apix Params 页；与地址栏合并规则以客户端为准）');
+  const paramBlock = kvTable(params, 'Query 参数表（Connect Studio Params 页，与地址栏合并规则以客户端为准）');
   const bodyBlock = safe.protocol === 'http' ? bodySection(safe.body) : '';
-  const lastResp = buildLastResponseDocSection(ep);
 
-  const mergedUrl = endpointEffectiveRequestUrl(safe);
+  const mergedUrl = safeRequestUrl(safe);
 
   if (safe.protocol !== 'http') {
     return `<article class="endpoint stream">
 <header><span class="pill">${escapeHtml(safe.protocol)}</span><h3>${escapeHtml(safe.name)}</h3></header>
 <p><strong>地址</strong></p>
 ${urlBlockWithCopyButtons(mergedUrl, safe)}
-<p class="muted">已与 Params 表合并；本文档以 HTTP 为主，WebSocket / SSE 请在 Apix 内调试。</p>
+<p class="muted">地址已与 Params 表合并。本文档以 HTTP 为主，WebSocket / SSE 请在 Connect Studio 内调试。</p>
 ${lastResp}
 </article>`;
   }
@@ -411,30 +417,32 @@ const COPY_CLIPBOARD_SCRIPT = `
  * 生成独立 HTML 接口文档：以「完整 URL + 查询参数表」为核心，适配单入口、查询串路由等形态（非 Swagger）。
  */
 export function buildProjectApiDocHtml(payload: ApixProjectExportFile): string {
-  const title = escapeHtml(payload.project.name);
+  const title = escapeHtml(sanitizeExportText(payload.project.name));
   const exported = new Date(payload.exportedAt).toISOString();
 
   const toc: string[] = [];
   const sections: string[] = [];
   let httpCount = 0;
-  let nonHttp: { name: string; protocol: string }[] = [];
+  const nonHttp: { name: string; protocol: string }[] = [];
 
   payload.modules
     .slice()
     .sort((a, b) => a.sort_order - b.sort_order)
     .forEach((mod, mi) => {
-      const id = slugId(mod.name, mi);
-      toc.push(`<li><a href="#${id}">${escapeHtml(mod.name)}</a></li>`);
+      const moduleName = sanitizeExportText(mod.name);
+      const id = slugId(moduleName, mi);
+      toc.push(`<li><a href="#${id}">${escapeHtml(moduleName)}</a></li>`);
       const articles = mod.endpoints
         .slice()
         .sort((a, b) => a.sort_order - b.sort_order)
         .map((ep) => {
-          if (ep.protocol === 'http') httpCount++;
-          else nonHttp.push({ name: ep.name, protocol: ep.protocol });
-          return endpointArticle(ep, mod.name);
+          const safe = sanitizeEndpointForApiDoc(ep);
+          if (safe.protocol === 'http') httpCount++;
+          else nonHttp.push({ name: safe.name, protocol: safe.protocol });
+          return endpointArticle(safe, moduleName, buildLastResponseDocSection(ep));
         })
         .join('\n');
-      sections.push(`<section class="module" id="${id}"><h2>${escapeHtml(mod.name)}</h2>${articles}</section>`);
+      sections.push(`<section class="module" id="${id}"><h2>${escapeHtml(moduleName)}</h2>${articles}</section>`);
     });
 
   const skippedNote =
@@ -453,7 +461,7 @@ export function buildProjectApiDocHtml(payload: ApixProjectExportFile): string {
 <body>
   <header class="doc-head">
     <h1>${title}</h1>
-    <p class="meta">由 Apix 导出 · ${escapeHtml(exported)} · 共 <strong>${httpCount}</strong> 条 HTTP 接口。本文档按「完整 URL + 查询参数」展示，适合 <code>api.php?s=模块/动作</code> 等入口，无需按 REST 路径拆分。</p>
+    <p class="meta">由 Connect Studio 导出 · ${escapeHtml(exported)} · 共 <strong>${httpCount}</strong> 条 HTTP 接口。本文档按「完整 URL + 查询参数」展示，适合 <code>api.php?s=模块/动作</code> 等入口，无需按 REST 路径拆分。</p>
     <p class="meta">常见敏感字段已脱敏，真实响应内容与非结构化请求体已省略。URL 和 cURL 为文档示例，使用前请填写所需认证信息。</p>
   </header>
   <nav class="toc">

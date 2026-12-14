@@ -5,6 +5,7 @@ import {
   buildDisplayUrlFromQueryFields,
   parseUrlToBaseAndParams,
   sendHttpRequest,
+  cancelHttpRequest,
 } from "./http";
 
 const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
@@ -211,4 +212,42 @@ describe("parseUrlToBaseAndParams", () => {
     expect(r.trailingAmpersand).toBe(true);
     expect(r.params).toEqual([]);
   });
+});
+
+it('相对地址有序保留重复参数、空值、无等号参数并仅编码一次', () => {
+  const { base, params } = parseUrlToBaseAndParams('/p?a=1&a=2&flag&x=&q=a%26b+c');
+  expect(base).toBe('/p');
+  expect(buildUrl(base, params.map(p => ({ ...p, queryEmptyShowsEquals: p.emptyValueHasTrailingEquals }))))
+    .toBe('/p?a=1&a=2&flag&x=&q=a%26b+c');
+  expect(buildUrl('/p?', { x: '' })).toBe('/p?x=');
+});
+
+it('向 Rust 发送超时和请求 ID，尊重已有小写 content-type 并透传截断信息', async () => {
+  invokeMock.mockResolvedValueOnce({
+    status: 200, status_text: 'OK', time_ms: 2, truncated: true, size_bytes: 3,
+    headers: { 'set-cookie': 'a=1\nb=2' }, body: 'abc',
+  });
+  const result = await sendHttpRequest({
+    method: 'POST', url: 'https://a.test', requestId: 'id', timeoutMs: 500,
+    headers: { 'content-type': 'custom' }, body: new URLSearchParams('a=1&a=2'),
+  });
+  expect(invokeMock).toHaveBeenLastCalledWith('http_request', { payload: expect.objectContaining({
+    request_id: 'id', timeout_ms: 500, headers: { 'content-type': 'custom' }, body_base64: btoa('a=1&a=2'),
+  }) });
+  expect(result).toMatchObject({ truncated: true, sizeBytes: 3, headers: { 'set-cookie': 'a=1\nb=2' } });
+});
+
+it('按 Tauri 参数名取消指定请求', async () => {
+  invokeMock.mockResolvedValueOnce(true);
+  expect(await cancelHttpRequest('request-a')).toBe(true);
+  expect(invokeMock).toHaveBeenLastCalledWith('cancel_http_request', { requestId: 'request-a' });
+});
+
+it('透传按原始字节计数的二进制响应', async () => {
+  invokeMock.mockResolvedValueOnce({
+    status: 200, status_text: 'OK', headers: {}, body: '�', body_base64: '/w==',
+    time_ms: 3, truncated: false, size_bytes: 1,
+  });
+  expect(await sendHttpRequest({ method: 'GET', url: 'https://example.com' }))
+    .toMatchObject({ sizeBytes: 1, bodyBase64: '/w==' });
 });

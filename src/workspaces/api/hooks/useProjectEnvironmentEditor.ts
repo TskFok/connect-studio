@@ -155,5 +155,14 @@ export function useProjectEnvironmentEditor() {
     };
   }, [selectedProjectId, currentProjectId, requestConfig, updateRequestConfig, flushRequestConfig, config]);
 
-  return { context, selectEnvironmentProject };
+  const discardEnvironmentDraft = useCallback(() => {
+    selectionVersion.current++;
+    selectedIdRef.current = independentIdRef.current = null;
+    draftRef.current = null;
+    loadingRef.current = false;
+    setSelectedProjectId(null);
+    setConfig(null);
+  }, []);
+
+  return { context, selectEnvironmentProject, discardEnvironmentDraft };
 }

@@ -39,7 +39,12 @@ export function mergeHeaderRecords(
   globalHeaders: Record<string, string>,
   endpointHeaders: Record<string, string>
 ): Record<string, string> {
-  return { ...globalHeaders, ...endpointHeaders };
+  const byName = new Map<string, [string, string]>();
+  for (const [name, value] of [...Object.entries(globalHeaders), ...Object.entries(endpointHeaders)]) {
+    const key = name.trim();
+    if (key) byName.set(key.toLowerCase(), [key, value]);
+  }
+  return Object.fromEntries(byName.values());
 }
 
 export function substituteRecordValues(
@@ -191,16 +196,13 @@ export function mergeGlobalVariablesIntoBodyFormFields(
 
 export function mergeGlobalVariablesIntoQueryParams(
   variableRows: ProjectGlobalVariable[],
-  endpointParams: Record<string, string>
-): Record<string, string> {
-  const globalParams: Record<string, string> = {};
-  for (const row of variableRows) {
-    if (row.enabled === false) continue;
-    const key = row.key.trim();
-    if (!key) continue;
-    globalParams[key] = row.value;
-  }
-  return { ...globalParams, ...endpointParams };
+  endpointParams: KeyValueField[]
+): KeyValueField[] {
+  const enabled = (row: KeyValueField) => row.enabled !== false && row.key.trim();
+  const local = endpointParams.filter(enabled);
+  const keys = new Set(local.map(row => row.key.trim()));
+  const defaults = variableRows.filter(row => enabled(row) && !keys.has(row.key.trim()));
+  return [...defaults, ...local];
 }
 
 function isAbsoluteUrl(value: string): boolean {
@@ -272,6 +274,8 @@ export interface RequestResolutionInput {
 export interface ResolvedForSend {
   url: string;
   headers: Record<string, string>;
+  /** 发送使用有序行，保留重复项及空值的等号。Record 仅供旧调用方按名读取。 */
+  queryFields?: KeyValueField[];
   queryParams: Record<string, string>;
   body: string;
   bodyFormFields: BodyFormField[];
@@ -293,12 +297,10 @@ export function buildResolvedForSend(
   const mergedHeaders = mergeHeaderRecords(globalH, endpointH);
   const headers = substituteRecordValues(mergedHeaders, vars);
 
-  const queryRecord = keyValueFieldsToRecord(input.queryParams);
-  const globalQueryParams = mergeGlobalVariablesIntoQueryParams(
+  const queryFields = mergeGlobalVariablesIntoQueryParams(
     getProjectVariableRowsForSend(globalConfig, 'params'),
-    queryRecord
-  );
-  const queryParams = substituteRecordValues(globalQueryParams, vars);
+    input.queryParams
+  ).map(row => ({ ...row, key: row.key.trim(), value: substituteInString(row.value, vars) }));
 
   const url = resolveUrlWithBaseUrl(
     substituteInString(input.url, vars),
@@ -326,7 +328,8 @@ export function buildResolvedForSend(
   return {
     url,
     headers,
-    queryParams,
+    queryFields,
+    queryParams: keyValueFieldsToRecord(queryFields),
     body,
     bodyFormFields,
     binaryPath: input.binaryPath,

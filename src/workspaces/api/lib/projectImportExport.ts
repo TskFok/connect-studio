@@ -1,14 +1,4 @@
-import {
-  addApiEndpoint,
-  addModule,
-  addProject,
-  getProject,
-  listEndpointsByModuleIds,
-  listModules,
-  listProjects,
-  updateApiEndpoint,
-  updateProject,
-} from './db';
+import { getProject, importProjectPayload, listEndpointsByModuleIds, listModules } from './db';
 import { parseProjectGlobalConfig, serializeProjectGlobalConfig } from './projectMerge';
 
 export const APIX_PROJECT_EXPORT_FORMAT = 'apix-project' as const;
@@ -133,70 +123,22 @@ export class ProjectImportError extends Error {
   }
 }
 
-async function uniqueProjectName(base: string): Promise<string> {
-  const all = await listProjects();
-  const names = new Set(all.map((p) => p.name));
-  if (!names.has(base)) return base;
-  let i = 1;
-  while (names.has(`${base} (${i})`)) i += 1;
-  return `${base} (${i})`;
-}
-
-async function insertEndpoint(moduleId: number, ep: ApixExportedEndpoint): Promise<void> {
-  const id = await addApiEndpoint(
-    moduleId,
-    ep.name,
-    ep.protocol,
-    ep.method,
-    ep.url,
-    ep.headers,
-    ep.params,
-    ep.body,
-    ep.sort_order
-  );
-  if (id <= 0) return;
-  const hasResponse =
-    ep.response_status != null ||
-    ep.response_time_ms != null ||
-    (ep.response_headers != null && ep.response_headers.length > 0) ||
-    (ep.response_body != null && ep.response_body.length > 0);
-  if (hasResponse) {
-    await updateApiEndpoint(id, {
-      response_status: ep.response_status ?? null,
-      response_time_ms: ep.response_time_ms ?? null,
-      response_headers: ep.response_headers ?? null,
-      response_body: ep.response_body ?? null,
-    });
+/** 将 OpenAPI 解析结果一次性交给数据库，新建或合并均使用同一批量写入路径。 */
+async function importParsedProject(target: number | null, payload: ApixProjectExportFile) {
+  try {
+    return await importProjectPayload(target, {
+      name: payload.project.name,
+      global_config: normalizeProjectGlobalConfigForTransfer(payload.project.global_config),
+    }, payload.modules);
+  } catch (error) {
+    throw new ProjectImportError(error instanceof Error ? error.message : String(error));
   }
 }
 
-/** 导入为新建项目，返回新项目 id */
-export async function importProjectAsNew(payload: ApixProjectExportFile): Promise<number> {
-  const name = await uniqueProjectName(payload.project.name);
-  const projectId = await addProject(name);
-  if (projectId <= 0) throw new ProjectImportError('创建项目失败');
-  await updateProject(projectId, {
-    global_config: normalizeProjectGlobalConfigForTransfer(payload.project.global_config),
-  });
-  for (const m of payload.modules) {
-    const moduleId = await addModule(projectId, m.name, m.sort_order);
-    if (moduleId <= 0) continue;
-    for (const ep of m.endpoints) {
-      await insertEndpoint(moduleId, ep);
-    }
-  }
-  return projectId;
+export function importProjectAsNew(payload: ApixProjectExportFile): Promise<number> {
+  return importParsedProject(null, payload);
 }
 
-/** 合并到已有项目（追加模块与接口） */
 export async function importProjectMergeInto(targetProjectId: number, payload: ApixProjectExportFile): Promise<void> {
-  const proj = await getProject(targetProjectId);
-  if (!proj) throw new ProjectImportError('目标项目不存在');
-  for (const m of payload.modules) {
-    const moduleId = await addModule(targetProjectId, m.name, m.sort_order);
-    if (moduleId <= 0) continue;
-    for (const ep of m.endpoints) {
-      await insertEndpoint(moduleId, ep);
-    }
-  }
+  await importParsedProject(targetProjectId, payload);
 }

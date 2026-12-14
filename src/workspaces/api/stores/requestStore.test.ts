@@ -1,3 +1,4 @@
+import { useResponseStore } from './responseStore';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { updateProject } from '../lib/db';
 import { useRequestStore } from './requestStore';
@@ -11,6 +12,42 @@ describe('requestStore', () => {
     vi.clearAllMocks();
     await useRequestStore.getState().newRequest();
     useRequestStore.getState().setNewEndpointTargetModule(null);
+  });
+
+  it.each(['history', 'favorite', 'draft'] as const)('从项目切换到 %s 后清除凭据和旧响应', async (kind) => {
+    const store = useRequestStore.getState();
+    await store.setProjectContext({
+      projectId: 1, moduleId: 2, endpointId: 3,
+      globalConfig: {
+        baseUrl: 'https://a.test',
+        headers: [{ key: 'Authorization', value: 'Bearer secret', description: '' }],
+        variables: [
+          { key: 'session', value: 'secret', target: 'params', description: '' },
+          { key: 'token', value: 'secret', target: 'body', description: '' },
+        ],
+      },
+    });
+    expect(store.getResolvedForSend().headers.Authorization).toBe('Bearer secret');
+    useResponseStore.getState().setHttpResponse({ body: 'old', error: 'failed', status: 401 });
+    useResponseStore.getState().addStreamMessage({ direction: 'in', content: 'old', timestamp: 1 });
+    await store.loadFrom({
+      source: kind === 'draft' ? undefined : { kind, id: 4 },
+      protocol: 'http', url: 'https://b.test/{{session}}',
+      headers: JSON.stringify([{ key: 'X-Own', value: 'keep' }]),
+    });
+    const resolved = store.getResolvedForSend();
+    expect(resolved.headers).toEqual({ 'X-Own': 'keep' });
+    expect(resolved.queryParams).toEqual({});
+    expect(JSON.stringify(resolved)).not.toContain('secret');
+    store.setUrl('/relative');
+    expect(store.getResolvedForSend().url).toBe('/relative');
+    expect(useRequestStore.getState()).toMatchObject({
+      currentProjectId: null, currentModuleId: null, currentEndpointId: null, projectGlobalConfig: null,
+      currentHistoryId: kind === 'history' ? 4 : null, currentFavoriteId: kind === 'favorite' ? 4 : null,
+      suppressPersistToProject: kind !== 'draft',
+    });
+    expect(useResponseStore.getState().http).toEqual({ headers: {}, body: '', loading: false });
+    expect(useResponseStore.getState().stream.messages).toEqual([]);
   });
 
   describe('getBodyForStorage / loadFrom 支持 form-data 文件字段', () => {
@@ -304,11 +341,12 @@ describe('requestStore', () => {
       expect(useRequestStore.getState().endpointRemark).toBe('接口A');
     });
 
-    it('loadFrom 不影响 currentHistoryId（由调用方单独设置）', async () => {
+    it('loadFrom 通过显式来源替换旧历史 ID', async () => {
       const store = useRequestStore.getState();
-      store.setCurrentHistoryId(10);
+      store.setCurrentHistoryId(9);
 
       await store.loadFrom({
+        source: { kind: 'history', id: 10 },
         protocol: 'http',
         method: 'POST',
         url: 'https://example.com/api',
@@ -467,4 +505,14 @@ describe('requestStore', () => {
       expect(record).toEqual({ x: '1' });
     });
   });
+});
+
+it('相对路径和已存储 Params 再加载后保留无等号、空值及重复行', async () => {
+  const store = useRequestStore.getState();
+  await store.loadFrom({ protocol: 'http', url: '/p?a=1&a=2&flag&x=' });
+  const params = store.getParamsForStorage();
+  expect(useRequestStore.getState().url).toBe('/p');
+  await store.loadFrom({ protocol: 'http', url: '/p', params });
+  expect(store.getResolvedForSend().queryFields?.map(r => [r.key, r.value, !!r.queryEmptyShowsEquals]))
+    .toEqual([['a', '1', false], ['a', '2', false], ['flag', '', false], ['x', '', true]]);
 });

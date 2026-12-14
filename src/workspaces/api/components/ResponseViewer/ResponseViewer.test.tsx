@@ -98,8 +98,25 @@ describe('ResponseViewer text/html 美化显示', () => {
 
     const iframe = screen.getByTitle('HTML 预览');
     expect(iframe).toBeInTheDocument();
-    expect(iframe).toHaveAttribute('srcDoc', htmlBody);
-    expect(iframe).toHaveAttribute('sandbox');
+    expect(iframe.getAttribute('srcdoc')?.endsWith(htmlBody)).toBe(true);
+    expect(iframe).toHaveAttribute('sandbox', '');
+    expect(iframe.getAttribute('sandbox')).not.toMatch(/allow-same-origin|allow-scripts/);
+  });
+
+  it('静态预览在响应内容之前限定可加载资源，源代码保持原样', () => {
+    const body = '<style>p{color:red}</style><p>静态内容</p><img src="asset://localhost/test.png">';
+    useResponseStore.getState().setHttpResponse({ status: 200, headers: { 'Content-Type': 'text/html' }, body });
+    render(<ResponseViewer />);
+    const src = screen.getByTitle('HTML 预览').getAttribute('srcdoc')!;
+    const doc = new DOMParser().parseFromString(src, 'text/html');
+    const policy = doc.head.firstElementChild;
+    expect(policy?.getAttribute('http-equiv')).toBe('Content-Security-Policy');
+    expect(policy?.getAttribute('content')).toContain("default-src 'none'");
+    expect(policy?.getAttribute('content')).toMatch(/img-src data:;/);
+    expect(doc.body.querySelector('p')?.textContent).toBe('静态内容');
+    expect(doc.querySelector('style')?.textContent).toBe('p{color:red}');
+    fireEvent.click(screen.getByRole('button', { name: '源代码' }));
+    expect(screen.getByText(body)).toBeInTheDocument();
   });
 
   it('非 text/html 响应不显示 HTML 预览选项卡', () => {
@@ -263,4 +280,131 @@ describe('ResponseViewer 复制响应体', () => {
     expect(copied).not.toContain('copy-auth-secret');
     expect(copied).not.toContain('copy-cookie-secret');
   });
+});
+
+it('切换标签及搜索时只解析一次 JSON，显示截断和多值响应头', () => {
+  const body = '{"memoized":"once"}';
+  useResponseStore.getState().setHttpResponse({
+    body, truncated: true, headers: { 'set-cookie': 'a=1\nb=2' }, loading: false,
+  });
+  const parse = vi.spyOn(JSON, 'parse');
+  try {
+    render(<ResponseViewer />);
+    expect(screen.getByText(/响应已截断/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Headers' }));
+    expect(document.querySelector('.response-header-value')?.textContent).toBe('a=1\nb=2');
+    fireEvent.click(screen.getByRole('button', { name: 'Body' }));
+    fireEvent.keyDown(document, { key: 'f', ctrlKey: true });
+    fireEvent.change(screen.getByPlaceholderText('搜索...'), { target: { value: 'once' } });
+    expect(parse.mock.calls.filter(([value]) => value === body)).toHaveLength(1);
+  } finally {
+    parse.mockRestore();
+  }
+});
+
+it('响应搜索快捷键忽略输入法、已消费事件和顶层弹窗', () => {
+  useResponseStore.getState().setHttpResponse({ body: 'test', loading: false, headers: {} });
+  render(<ResponseViewer />);
+  const shortcut = { key: 'f', metaKey: true };
+  const check = (options = {}) => {
+    fireEvent.keyDown(document, { ...shortcut, ...options });
+    expect(screen.queryByPlaceholderText('搜索...')).toBeNull();
+  };
+  check({ isComposing: true });
+  check({ keyCode: 229 });
+  const consumed = new KeyboardEvent('keydown', { ...shortcut, cancelable: true });
+  consumed.preventDefault();
+  fireEvent(document, consumed);
+  expect(screen.queryByPlaceholderText('搜索...')).toBeNull();
+  const overlay = document.createElement('div');
+  overlay.id = 'globalBackupModal';
+  document.body.appendChild(overlay);
+  try {
+    check();
+    overlay.hidden = true;
+    fireEvent.keyDown(document, shortcut);
+    expect(screen.getByPlaceholderText('搜索...')).toBeInTheDocument();
+    overlay.hidden = false;
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByPlaceholderText('搜索...')).toBeInTheDocument();
+  } finally {
+    overlay.remove();
+  }
+});
+
+const files = vi.hoisted(() => ({ save: vi.fn(), writeFile: vi.fn(), writeTextFile: vi.fn() }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ save: files.save }));
+vi.mock('@tauri-apps/plugin-fs', () => ({ writeFile: files.writeFile, writeTextFile: files.writeTextFile }));
+
+describe('保存响应', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useResponseStore.getState().reset();
+  });
+
+  it('按实际字节显示大小，优先使用安全的 UTF-8 附件名并无损保存二进制', async () => {
+    useResponseStore.getState().setHttpResponse({
+      status: 200, body: '�\0�', sizeBytes: 3, bodyBase64: '/wCA',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'CONTENT-DISPOSITION': "attachment; filename=fallback.png; filename*=UTF-8''..%2F%E5%9B%BE.png",
+      },
+    });
+    files.save.mockResolvedValueOnce('/tmp/image.png');
+    render(<ResponseViewer />);
+    expect(screen.getByText('3 B')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '保存响应' }));
+    await waitFor(() => expect(files.writeFile).toHaveBeenCalledWith('/tmp/image.png', new Uint8Array([255, 0, 128])));
+    expect(files.save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: '图.png' }));
+    expect(files.writeTextFile).not.toHaveBeenCalled();
+  });
+
+  it('恢复历史后按 UTF-8 计数，保存未格式化的原文且不复用上次的字节', async () => {
+    const { setHttpResponse } = useResponseStore.getState();
+    setHttpResponse({ status: 200, body: '�', bodyBase64: '/w==', sizeBytes: 1, truncated: true });
+    setHttpResponse({ status: 200, body: '{"a":"中"}', headers: { 'content-type': 'application/json; charset=utf-8' } });
+    files.save.mockResolvedValueOnce('/tmp/body.json');
+    render(<ResponseViewer />);
+    expect(screen.getByText('11 B')).toBeInTheDocument();
+    expect(screen.queryByText(/响应已截断/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: '保存响应' }));
+    await waitFor(() => expect(files.writeTextFile).toHaveBeenCalledWith('/tmp/body.json', '{"a":"中"}'));
+    expect(files.save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: 'response.json' }));
+  });
+
+  it.each([[1434, '1.4 KB'], [2411725, '2.3 MB']] as const)('展示截断后保留的 %i 字节，取消时不写文件', async (sizeBytes, label) => {
+    useResponseStore.getState().setHttpResponse({ status: 200, body: 'abc', sizeBytes, truncated: true, headers: { 'content-type': 'application/pdf' } });
+    files.save.mockResolvedValueOnce(null);
+    render(<ResponseViewer />);
+    expect(screen.getByText(label)).toBeInTheDocument();
+    expect(screen.getByText(/响应已截断/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '保存响应' }));
+    await waitFor(() => expect(files.save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: 'response.pdf' })));
+    expect(files.writeFile).not.toHaveBeenCalled();
+    expect(files.writeTextFile).not.toHaveBeenCalled();
+  });
+});
+
+it('JSON 树、搜索与格式化复制保留正负大整数和数字字符串的类型', async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  const body = '{"id":9007199254740993,"ids":[12345678901234567890,-18446744073709551615],"str":"9007199254740993","price":0.123456789012345}';
+  try {
+    useResponseStore.getState().setHttpResponse({ status: 200, body, headers: {} });
+    render(<ResponseViewer />);
+    for (const value of ['9007199254740993', '12345678901234567890', '-18446744073709551615']) {
+      expect(screen.getByText(value)).toHaveClass('apix-json-number');
+    }
+    fireEvent.keyDown(document, { key: 'f', ctrlKey: true });
+    fireEvent.change(screen.getByPlaceholderText('搜索...'), { target: { value: '12345678901234567890' } });
+    expect(document.querySelector('mark')?.textContent).toBe('12345678901234567890');
+    fireEvent.click(screen.getByRole('button', { name: '复制响应体' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
+    const copied = writeText.mock.calls[0][0];
+    expect(copied).toContain('\n  "id": 9007199254740993,');
+    expect(copied.replace(/\s/g, '')).toBe(body);
+    expect(JSON.parse(copied).str).toBe('9007199254740993');
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

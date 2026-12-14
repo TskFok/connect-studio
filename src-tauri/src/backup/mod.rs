@@ -20,6 +20,7 @@ use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
 use crate::{
+    api_vault::ApiVault,
     db_ws::{
         commands::connection::{
             load_connection_storage_internal, lock_connection_storage,
@@ -417,7 +418,7 @@ fn snapshot(app: &AppHandle) -> Result<Backup, String> {
             database,
             redis,
             elasticsearch,
-            api: api::read(&transaction)?,
+            api: api::read(&transaction, &app.state::<ApiVault>())?,
         };
         transaction.commit().map_err(sql_error)?;
         backup.identify_missing_terminal_hosts();
@@ -464,7 +465,7 @@ fn restore(app: &AppHandle, mut backup: Backup, mode: Mode) -> Result<Vec<String
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_error)?;
         terminal::write(&tx, &backup.terminal, mode)?;
-        api::write(&tx, backup.api, mode)?;
+        api::write(&tx, backup.api, mode, &app.state::<ApiVault>())?;
         let mut db_written = false;
         let mut redis_started = false;
         let mut es_vault_written = false;

@@ -1,4 +1,7 @@
+import { discardPendingRequestWrites, pauseRequestWrites } from './lib/requestPersistence';
+import { flushSavedEndpointDraft } from './lib/persistProjectEndpoint';
 import type { BackupMode } from "../../views/backup";
+import { message } from '@tauri-apps/plugin-dialog';
 import {
   forwardRef,
   useCallback,
@@ -21,7 +24,7 @@ import { useSettingsStore, IDLE_TIMEOUT_OPTIONS } from './stores/settingsStore';
 import { useHttpRequest } from './hooks/useHttpRequest';
 import { useWebSocket } from './hooks/useWebSocket';
 import { useSSE } from './hooks/useSSE';
-import { useEscapeToClose } from './hooks/useEscapeToClose';
+import { ApiDialogContext, useEscapeToClose } from './hooks/useEscapeToClose';
 import { useProjectEnvironmentEditor } from './hooks/useProjectEnvironmentEditor';
 import { setupGlobalErrorCollection } from './lib/errorLog';
 import { initDb, getProject } from './lib/db';
@@ -79,7 +82,7 @@ export interface ApiWorkspaceHandle {
   toggleSidebar: () => void;
   openEnvironmentQuickEdit: () => boolean;
   closeModals: () => void;
-  flushBackupState: () => Promise<void>;
+  flushBackupState: () => Promise<() => void>;
   reload: (mode?: BackupMode) => Promise<void>;
 }
 
@@ -140,7 +143,7 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
   const rootRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const protocol = useRequestStore((s) => s.protocol);
-  const { context: environmentEditor, selectEnvironmentProject } = useProjectEnvironmentEditor();
+  const { context: environmentEditor, selectEnvironmentProject, discardEnvironmentDraft } = useProjectEnvironmentEditor();
   const { projectId: environmentProjectId, config: projectGlobalConfig } = environmentEditor;
   const showProjectGlobalsPage =
     useRequestStore((s) => s.mainWorkspace === 'project_settings' && s.currentProjectId != null);
@@ -165,7 +168,7 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
   const showProjectEnvironmentShortcut =
     environmentProjectId != null && projectGlobalConfig != null && projectEnvironments.length > 0;
 
-  const { send: sendHttp } = useHttpRequest();
+  const { send: sendHttp, cancel: cancelHttp } = useHttpRequest();
   const { connect: connectWs, disconnect: disconnectWs, send: sendWs } = useWebSocket();
   const { connect: connectSse, disconnect: disconnectSse } = useSSE();
 
@@ -173,8 +176,9 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
     initDb().catch((err) => {
       console.error('initDb', err);
     });
-    setupGlobalErrorCollection();
   }, []);
+
+  useEffect(() => setupGlobalErrorCollection(() => active), [active]);
 
   useEffect(() => {
     onEnvironmentSummaryChange?.({
@@ -204,7 +208,9 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
     void environmentEditor.flush();
   }, [environmentEditor.flush]);
 
-  useEscapeToClose(active && projectGlobalsQuickEditOpen, closeProjectGlobalsQuickEdit);
+  const quickDialog = useEscapeToClose(projectGlobalsQuickEditOpen, closeProjectGlobalsQuickEdit, active);
+  const dialogClosers = useRef(new Set<() => void>());
+  const [restoreVersion, setRestoreVersion] = useState(0);
 
   useEffect(() => {
     if (!showProjectEnvironmentShortcut) {
@@ -223,30 +229,46 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
       },
       async flushBackupState() {
         await initDb();
-        const requestSaved = await useRequestStore.getState().flushProjectGlobalsDraft();
-        const environmentSaved = await environmentEditor.flush();
-        if (!requestSaved || !environmentSaved) throw new Error("接口项目全局配置保存失败。");
+        const resume = await pauseRequestWrites();
+        try {
+          const requestSaved = await useRequestStore.getState().flushProjectGlobalsDraft();
+          const environmentSaved = await environmentEditor.flush();
+          if (!requestSaved || !environmentSaved) throw new Error("接口项目全局配置保存失败。");
+          await flushSavedEndpointDraft();
+          return resume;
+        } catch (error) {
+          resume();
+          throw error;
+        }
       },
       async reload(mode = "merge") {
-        if (mode === "replace") {
-          setProjectGlobalsQuickEditOpen(false);
-          await selectEnvironmentProject(null);
-          await useRequestStore.getState().clearProjectContext();
-          const request = useRequestStore.getState();
-          request.setCurrentFavoriteId(null);
-          request.setNewEndpointTargetModule(null);
-        }
         const response = useResponseStore.getState();
+        if (mode === "replace") {
+          discardPendingRequestWrites();
+          const cleanup = Promise.all([
+            cancelHttp({ all: true }),
+            disconnectWs({ discardHistory: true }),
+            disconnectSse({ discardHistory: true }),
+          ]);
+          // 常规关闭弹窗和 newRequest 都会保存旧环境。覆盖后直接丢弃，并重建局部编辑状态。
+          setProjectGlobalsQuickEditOpen(false);
+          discardEnvironmentDraft();
+          useRequestStore.setState(useRequestStore.getInitialState(), true);
+          response.reset('http');
+          setRestoreVersion(version => version + 1);
+          await cleanup;
+        }
         response.refreshProjects();
         response.refreshFavorites();
+        response.refreshHistory();
       },
       closeModals: () => {
-        if (projectGlobalsQuickEditOpen) {
-          closeProjectGlobalsQuickEdit();
-        }
+        if (projectGlobalsQuickEditOpen) closeProjectGlobalsQuickEdit();
+        dialogClosers.current.forEach(close => close());
       },
     }),
-    [showProjectEnvironmentShortcut, projectGlobalsQuickEditOpen, closeProjectGlobalsQuickEdit, environmentEditor.flush, selectEnvironmentProject]
+    [showProjectEnvironmentShortcut, projectGlobalsQuickEditOpen, closeProjectGlobalsQuickEdit,
+      environmentEditor.flush, discardEnvironmentDraft, cancelHttp, disconnectWs, disconnectSse]
   );
 
   useEffect(() => {
@@ -342,30 +364,32 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
   const sseConnected = streamConnected && protocol === 'sse';
 
   const newRequest = useRequestStore((s) => s.newRequest);
-  const setProjectContext = useRequestStore((s) => s.setProjectContext);
   const newEndpointDraft = useRequestStore((s) => s.newEndpointDraft);
-  const resetResponse = useResponseStore((s) => s.reset);
 
   const handleNewRequest = () => {
+    const target = sideTab === 'projects' ? useRequestStore.getState().newEndpointTargetModule : null;
+    if (sideTab === 'projects' && !target) {
+      void message('请先点击项目树中的模块名称，再点「+ 新建」。如需临时请求，可在「历史」或「收藏」页新建。', {
+        title: 'Connect Studio', kind: 'info',
+      });
+      return;
+    }
     if (wsConnected) disconnectWs();
     if (sseConnected) disconnectSse();
     void (async () => {
       if (!(await selectEnvironmentProject(null))) return;
-      const st = useRequestStore.getState();
-      const target = st.newEndpointTargetModule;
-      if (sideTab === 'projects' && target != null) {
-        await st.flushProjectGlobalsDraft();
+      if (target) {
+        await useRequestStore.getState().flushProjectGlobalsDraft();
         const proj = await getProject(target.projectId);
         const cfg = proj
           ? parseProjectGlobalConfig(proj.global_config)
           : { headers: [], variables: [] };
-        await setProjectContext({
+        await newEndpointDraft({
           projectId: target.projectId,
           moduleId: target.moduleId,
           endpointId: null,
           globalConfig: cfg,
         });
-        await newEndpointDraft();
         useResponseStore.getState().setPendingTreeExpand({
           projectId: target.projectId,
           moduleId: target.moduleId,
@@ -373,10 +397,6 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
       } else {
         await newRequest();
       }
-      st.setCurrentHistoryId(null);
-      st.setCurrentFavoriteId(null);
-      st.setSuppressPersistToProject(false);
-      resetResponse();
     })();
   };
 
@@ -487,6 +507,7 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
         {projectGlobalsQuickEditOpen && showProjectEnvironmentShortcut && (
           <div className="modal-overlay api-modal-overlay" role="presentation" onClick={closeProjectGlobalsQuickEdit}>
             <div
+              ref={quickDialog}
               className="modal-dialog project-globals-quick-dialog"
               role="dialog"
               aria-modal="true"
@@ -523,6 +544,7 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
         )}
 
         <div className="app-body">
+          <ApiDialogContext.Provider key={restoreVersion} value={{ active, closers: dialogClosers.current }}>
           <aside
             className={`sidebar${sidebarCollapsed ? ' api-sidebar-collapsed' : ''}`}
             style={{ width: sidebarWidth, minWidth: sidebarWidth, maxWidth: sidebarWidth }}
@@ -559,6 +581,7 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
             </div>
             {sideTab === 'projects' && (
               <ProjectTreePanel
+                workspaceActive={active}
                 onSelectEnvironmentProject={selectEnvironmentProject}
                 onEndpointCountChange={onEndpointCountChange}
               />
@@ -610,6 +633,7 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
                 <div className="request-panel-main">
                   <RequestBuilder
                     onSendHttp={sendHttp}
+                    onCancelHttp={cancelHttp}
                     onConnectWs={connectWs}
                     onDisconnectWs={disconnectWs}
                     onConnectSse={connectSse}
@@ -650,6 +674,7 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
               )}
             </div>
           </main>
+          </ApiDialogContext.Provider>
         </div>
       </div>
     </div>

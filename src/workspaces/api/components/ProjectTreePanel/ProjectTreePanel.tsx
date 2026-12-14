@@ -25,7 +25,6 @@ import {
 import { Modal } from '../Modal/Modal';
 import { FastTooltip } from '../FastTooltip/FastTooltip';
 import { parseProjectGlobalConfig } from '../../lib/projectMerge';
-import { useEscapeToClose } from '../../hooks/useEscapeToClose';
 import { useEnterToConfirm } from '../../hooks/useEnterToConfirm';
 import {
   buildAllExpanded,
@@ -65,6 +64,7 @@ interface ProjectTreeScrollTarget {
 }
 
 interface ProjectTreePanelProps {
+  workspaceActive?: boolean;
   onSelectEnvironmentProject?: (project: ProjectRow | null) => void | Promise<boolean>;
   onEndpointCountChange?: (count: number) => void;
 }
@@ -88,6 +88,7 @@ async function loadTree(): Promise<TreeData> {
 }
 
 export function ProjectTreePanel({
+  workspaceActive = true,
   onSelectEnvironmentProject,
   onEndpointCountChange,
 }: ProjectTreePanelProps) {
@@ -138,19 +139,16 @@ export function ProjectTreePanel({
   const [dragEndpointCtx, setDragEndpointCtx] = useState<{ moduleId: number; endpointId: number } | null>(null);
 
   const loadFrom = useRequestStore((s) => s.loadFrom);
-  const setCurrentHistoryId = useRequestStore((s) => s.setCurrentHistoryId);
-  const setProjectContext = useRequestStore((s) => s.setProjectContext);
   const enterProjectSettingsView = useRequestStore((s) => s.enterProjectSettingsView);
   const flushProjectGlobalsDraft = useRequestStore((s) => s.flushProjectGlobalsDraft);
   const setNewEndpointTargetModule = useRequestStore((s) => s.setNewEndpointTargetModule);
-  const currentProjectId = useRequestStore((s) => s.currentProjectId);
+  const hasTargetModule = useRequestStore((s) => s.newEndpointTargetModule != null);
 
   const projectsRefreshTrigger = useResponseStore((s) => s.projectsRefreshTrigger);
   const pendingTreeExpand = useResponseStore((s) => s.pendingTreeExpand);
   const refreshProjects = useResponseStore((s) => s.refreshProjects);
   const setPendingTreeExpand = useResponseStore((s) => s.setPendingTreeExpand);
   const setHttpResponse = useResponseStore((s) => s.setHttpResponse);
-  const setMode = useResponseStore((s) => s.setMode);
 
   const fetchTree = useCallback(async (): Promise<TreeData> => {
     if (!loadedOnceRef.current) {
@@ -379,18 +377,12 @@ export function ProjectTreePanel({
       selectedEnvironmentProjectIdRef.current = previousEnvironmentProjectId;
       return;
     }
-    setNewEndpointTargetModule({ projectId, moduleId });
-    // 须先 flush 再读库：否则 setProjectContext 内 flush 写入 DB 后仍会用此处预先读取的旧 global_config 覆盖 store
+    // 先保存再读库，避免用过期配置覆盖快速编辑的内容。
     await flushProjectGlobalsDraft();
     const proj = await getProject(projectId);
     const cfg = proj ? parseProjectGlobalConfig(proj.global_config) : { headers: [], variables: [] };
-    await setProjectContext({
-      projectId,
-      moduleId,
-      endpointId: ep.id,
-      globalConfig: cfg,
-    });
     await loadFrom({
+      source: { kind: 'project', projectId, moduleId, endpointId: ep.id, globalConfig: cfg },
       protocol: ep.protocol as Protocol,
       method: ep.method ?? undefined,
       url: ep.url,
@@ -399,10 +391,8 @@ export function ProjectTreePanel({
       body: ep.body ?? undefined,
       endpointRemark: ep.name,
     });
-    setCurrentHistoryId(null);
 
     if (ep.protocol === 'http') {
-      setMode('http');
       const hasSavedResponse =
         ep.response_status != null ||
         (ep.response_body != null && ep.response_body.length > 0);
@@ -424,27 +414,7 @@ export function ProjectTreePanel({
           loading: false,
           error: undefined,
         });
-      } else {
-        setHttpResponse({
-          loading: false,
-          error: undefined,
-          headers: {},
-          body: '',
-          status: undefined,
-          statusText: undefined,
-          timeMs: undefined,
-        });
       }
-    } else {
-      setHttpResponse({
-        loading: false,
-        error: undefined,
-        headers: {},
-        body: '',
-        status: undefined,
-        statusText: undefined,
-        timeMs: undefined,
-      });
     }
   };
 
@@ -500,70 +470,109 @@ export function ProjectTreePanel({
     setMoveModuleSearch('');
   };
 
-  useEscapeToClose(importPayload != null, () => setImportPayload(null));
-  useEscapeToClose(exportPicker != null, () => setExportPicker(null));
-  useEscapeToClose(moveEndpointCtx != null, closeMoveEndpoint);
-  useEscapeToClose(deleteConfirm != null, () => setDeleteConfirm(null));
+  const prepareContextChange = async () => {
+    const previous = selectedEnvironmentProjectIdRef.current;
+    if (await selectEnvironmentProject(null) === false) {
+      selectedEnvironmentProjectIdRef.current = previous;
+      return false;
+    }
+    if (await flushProjectGlobalsDraft()) return true;
+    await message('项目全局配置保存失败，请重试。', { title: 'Connect Studio', kind: 'error' });
+    return false;
+  };
 
   const handleConfirmDelete = async () => {
     if (!deleteConfirm) return;
     const target = deleteConfirm;
+    const matches = (projectId?: number | null, moduleId?: number | null) =>
+      target.kind === 'project' ? projectId === target.project.id :
+      target.kind === 'module' && moduleId === target.module.id;
+    const before = useRequestStore.getState();
+    if ((matches(before.currentProjectId, before.currentModuleId) ||
+         matches(selectedEnvironmentProjectIdRef.current)) && !(await prepareContextChange())) return;
     setDeleteConfirm(null);
 
-    if (target.kind === 'project') {
-      await deleteProject(target.project.id);
-      selectEnvironmentProject(null);
-      const st0 = useRequestStore.getState();
-      if (st0.newEndpointTargetModule?.projectId === target.project.id) {
-        st0.setNewEndpointTargetModule(null);
-      }
-      if (currentProjectId === target.project.id) {
-        await st0.clearProjectContext();
-      }
-    } else if (target.kind === 'module') {
-      await deleteModule(target.module.id);
-      const st1 = useRequestStore.getState();
-      if (st1.newEndpointTargetModule?.moduleId === target.module.id) {
-        st1.setNewEndpointTargetModule(null);
-      }
-    } else {
+    if (target.kind === 'endpoint') {
       await deleteApiEndpoint(target.endpoint.id);
       const st = useRequestStore.getState();
       if (st.currentEndpointId === target.endpoint.id) {
-        await st.setProjectContext({
+        await st.newEndpointDraft({
           projectId: target.projectId,
           moduleId: target.moduleId,
           endpointId: null,
           globalConfig: st.projectGlobalConfig ?? { headers: [], variables: [] },
         });
-        await st.newEndpointDraft();
+      }
+    } else {
+      if (target.kind === 'project') await deleteProject(target.project.id);
+      else await deleteModule(target.module.id);
+      const st = useRequestStore.getState();
+      const draftTarget = st.newEndpointTargetModule;
+      if (matches(draftTarget?.projectId, draftTarget?.moduleId)) st.setNewEndpointTargetModule(null);
+      if (matches(st.currentProjectId, st.currentModuleId)) {
+        // 保留请求表单供用户取回编辑内容，解除已删除的绑定，不能再保存原项目配置。
+        useRequestStore.setState({
+          currentProjectId: null, currentModuleId: null, currentEndpointId: null,
+          projectGlobalConfig: null, mainWorkspace: 'request', endpointRemark: '',
+        });
+        useResponseStore.getState().reset(st.protocol === 'http' ? 'http' : 'stream');
       }
     }
 
-    refreshProjects();
-    await fetchTree();
+    await refreshAfterTreeMutation();
   };
 
   const handleConfirmMoveEndpoint = async () => {
     if (!moveEndpointCtx || moveTargetModuleId == null || moveTargetModuleId === moveEndpointCtx.moduleId) return;
-    await moveApiEndpoint(moveEndpointCtx.endpoint.id, moveTargetModuleId);
-    const targetProject =
-      tree.projects.find((p) => (tree.modulesByProject[p.id] ?? []).some((m) => m.id === moveTargetModuleId)) ??
-      tree.projects.find((p) => p.id === moveEndpointCtx.projectId);
-    if (targetProject) setExpandedProject((e) => ({ ...e, [targetProject.id]: true }));
+    const target = moveModuleChoices.find(choice => choice.module.id === moveTargetModuleId);
+    if (!target) return;
+    const projectId = target.project.id;
+    const endpointId = moveEndpointCtx.endpoint.id;
+    const crossProject = moveEndpointCtx.projectId !== projectId;
+    let config = null;
+    if (useRequestStore.getState().currentEndpointId === endpointId) {
+      if (!(await prepareContextChange())) return;
+      if (crossProject) {
+        // 独立环境编辑器可能刚刚写入目标项目，不能使用树中的旧副本。
+        const project = await getProject(projectId);
+        if (!project) {
+          await message('目标项目不存在，请刷新后重试。', { title: '移动接口', kind: 'error' });
+          return;
+        }
+        config = parseProjectGlobalConfig(project.global_config);
+      }
+    }
+    await moveApiEndpoint(endpointId, moveTargetModuleId);
+    const st = useRequestStore.getState();
+    if (st.currentEndpointId === endpointId) {
+      useRequestStore.setState({
+        currentProjectId: projectId,
+        currentModuleId: moveTargetModuleId,
+        newEndpointTargetModule: { projectId, moduleId: moveTargetModuleId },
+        ...(crossProject && { projectGlobalConfig: config }),
+      });
+      if (crossProject) useResponseStore.getState().reset(st.protocol === 'http' ? 'http' : 'stream');
+    }
+    setExpandedProject((e) => ({ ...e, [projectId]: true }));
     setExpandedModule((e) => ({ ...e, [moveTargetModuleId]: true }));
     closeMoveEndpoint();
     await refreshAfterTreeMutation();
   };
 
-  const importDialogKeyboard = useEnterToConfirm(importPayload != null, handleConfirmImport);
-  const exportDialogKeyboard = useEnterToConfirm(exportPicker != null, handleConfirmExportPicker);
+  const importDialogKeyboard = useEnterToConfirm(
+    importPayload != null, handleConfirmImport, () => setImportPayload(null), workspaceActive
+  );
+  const exportDialogKeyboard = useEnterToConfirm(
+    exportPicker != null, handleConfirmExportPicker, () => setExportPicker(null), workspaceActive
+  );
   const moveDialogKeyboard = useEnterToConfirm(
     moveEndpointCtx != null,
-    handleConfirmMoveEndpoint,
+    handleConfirmMoveEndpoint, closeMoveEndpoint, workspaceActive,
     moveTargetModuleId != null && moveTargetModuleId !== moveEndpointCtx?.moduleId
   );
-  const deleteDialogKeyboard = useEnterToConfirm(deleteConfirm != null, handleConfirmDelete);
+  const deleteDialogKeyboard = useEnterToConfirm(
+    deleteConfirm != null, handleConfirmDelete, () => setDeleteConfirm(null), workspaceActive
+  );
 
   const handleDropModule = async (projectId: number, targetModuleId: number) => {
     if (!dragModuleCtx || dragModuleCtx.projectId !== projectId || dragModuleCtx.moduleId === targetModuleId) return;
@@ -686,12 +695,13 @@ export function ProjectTreePanel({
           </div>
         </div>
 
+        {!hasTargetModule && <small className="muted">先点模块名，再用 + 新建</small>}
         <div className="project-tree-search">
           <input
             type="search"
             value={searchKeyword}
             onChange={(e) => setSearchKeyword(e.target.value)}
-            placeholder="搜索项目、模块、接口、URL、Header"
+            placeholder="搜索项目、模块、接口、URL、方法"
             aria-label="搜索项目"
           />
           {searchResults.length > 0 && (
@@ -972,6 +982,7 @@ export function ProjectTreePanel({
       )}
 
       <Modal
+        workspaceActive={workspaceActive}
         open={modalProjectOpen}
         title="新建项目"
         placeholder="项目名称"
@@ -990,6 +1001,7 @@ export function ProjectTreePanel({
       />
 
       <Modal
+        workspaceActive={workspaceActive}
         open={modalModuleProjectId != null}
         title="新建模块"
         placeholder="模块名称"
@@ -1010,6 +1022,7 @@ export function ProjectTreePanel({
       />
 
       <Modal
+        workspaceActive={workspaceActive}
         key={renameProjectTarget ? `rename-proj-${renameProjectTarget.id}` : 'rename-proj'}
         open={renameProjectTarget != null}
         title="重命名项目"
@@ -1026,6 +1039,7 @@ export function ProjectTreePanel({
       />
 
       <Modal
+        workspaceActive={workspaceActive}
         key={renameModuleCtx ? `rename-mod-${renameModuleCtx.module.id}` : 'rename-mod'}
         open={renameModuleCtx != null}
         title="重命名模块"

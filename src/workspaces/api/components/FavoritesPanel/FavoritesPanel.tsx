@@ -23,9 +23,6 @@ export function FavoritesPanel({
   const [loading, setLoading] = useState(true);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const loadFrom = useRequestStore((s) => s.loadFrom);
-  const setCurrentHistoryId = useRequestStore((s) => s.setCurrentHistoryId);
-  const setCurrentFavoriteId = useRequestStore((s) => s.setCurrentFavoriteId);
-  const setSuppressPersistToProject = useRequestStore((s) => s.setSuppressPersistToProject);
   const favoritesRefreshTrigger = useResponseStore((s) => s.favoritesRefreshTrigger);
 
   const fetchFavorites = async () => {
@@ -45,6 +42,7 @@ export function FavoritesPanel({
   const handleClick = (item: FavoriteItem) => {
     void (async () => {
       await loadFrom({
+        source: { kind: 'favorite', id: item.id },
         protocol: item.protocol as Protocol,
         method: item.method ?? undefined,
         url: item.url,
@@ -53,9 +51,6 @@ export function FavoritesPanel({
         body: item.body ?? undefined,
         endpointRemark: item.name,
       });
-      setCurrentHistoryId(null);
-      setCurrentFavoriteId(item.id);
-      setSuppressPersistToProject(true);
       onRefresh?.();
     })();
   };

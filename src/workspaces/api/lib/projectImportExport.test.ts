@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 vi.mock('./db', () => ({
+  importProjectPayload: vi.fn(),
   getProject: vi.fn(),
   listModules: vi.fn(),
   listEndpoints: vi.fn(),
@@ -8,7 +9,7 @@ vi.mock('./db', () => ({
 }));
 
 import * as db from './db';
-import { buildProjectExportPayload } from './projectImportExport';
+import { buildProjectExportPayload, importProjectAsNew, importProjectMergeInto, type ApixProjectExportFile } from './projectImportExport';
 
 describe('buildProjectExportPayload', () => {
   const projectRow = {
@@ -80,4 +81,22 @@ describe('buildProjectExportPayload', () => {
     expect(payload?.project.global_config).not.toContain('legacy-cookie-secret');
     expect(config).not.toHaveProperty('auth');
   });
+});
+
+it('新建与合并 OpenAPI 各提交一次完整批次并去掉旧 auth', async () => {
+  const payload: ApixProjectExportFile = {
+    format: 'apix-project', version: 1, exportedAt: 1,
+    project: { name: 'P', global_config: '{"auth":"old-secret"}' },
+    modules: [1, 2].map(i => ({ name: 'A', sort_order: i, endpoints: [
+      { name: 'E', protocol: 'http', method: 'POST', url: '/', headers: '[]', params: null,
+        body: 'data', response_body: 'ok', sort_order: 0 },
+    ] })),
+  };
+  vi.mocked(db.importProjectPayload).mockResolvedValue(77);
+  expect(await importProjectAsNew(payload)).toBe(77);
+  await importProjectMergeInto(42, payload);
+  expect(db.importProjectPayload).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(db.importProjectPayload).mock.calls.map(([target]) => target)).toEqual([null, 42]);
+  expect(vi.mocked(db.importProjectPayload).mock.calls[0][1].global_config).not.toContain('old-secret');
+  expect(vi.mocked(db.importProjectPayload).mock.calls[1][2]).toEqual(payload.modules);
 });
