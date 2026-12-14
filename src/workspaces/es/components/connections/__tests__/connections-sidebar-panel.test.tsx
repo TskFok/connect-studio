@@ -54,8 +54,6 @@ function renderSidebar(overrides: Partial<Parameters<typeof ConnectionsSidebarPa
     testingConnectionId: null,
     getSshProfileForConnection: () => null,
     onCreateConnection: vi.fn(),
-    onExportClick: vi.fn(),
-    onImportFileSelected: vi.fn(),
     onOpenConnection: vi.fn(),
     onTestConnection: vi.fn(),
     onEditConnection: vi.fn(),
@@ -83,35 +81,8 @@ describe("ConnectionsSidebarPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "新建连接" }));
 
     expect(props.onCreateConnection).toHaveBeenCalledOnce();
-  });
-
-  it("无连接时禁用导出，有连接时启用并调用回调", () => {
-    const emptyView = renderSidebar({ connections: [] });
-    expect(screen.getByRole("button", { name: "导出" })).toBeDisabled();
-    emptyView.unmount();
-
-    const { props } = renderSidebar();
-    const exportButton = screen.getByRole("button", { name: "导出" });
-    expect(exportButton).toBeEnabled();
-
-    fireEvent.click(exportButton);
-    expect(props.onExportClick).toHaveBeenCalledOnce();
-  });
-
-  it("通过隐藏的 JSON 文件输入导入所选文件", () => {
-    const { container, props } = renderSidebar();
-    const input = container.querySelector<HTMLInputElement>('input[type="file"]');
-    const file = new File(['{"connections":[]}'], "connections.json", {
-      type: "application/json",
-    });
-
-    expect(input).not.toBeNull();
-    expect(input).toHaveClass("hidden");
-    expect(input).toHaveAttribute("accept", "application/json,.json");
-
-    fireEvent.change(input!, { target: { files: [file] } });
-    expect(props.onImportFileSelected).toHaveBeenCalledOnce();
-    expect(props.onImportFileSelected).toHaveBeenCalledWith(file);
+    expect(screen.queryByRole("button", { name: /^导入$|^导出$/ })).not.toBeInTheDocument();
+    expect(document.querySelector("input[type=file]")).not.toBeInTheDocument();
   });
 
   it("单击连接行进入 Console，编辑按钮不冒泡", () => {

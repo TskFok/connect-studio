@@ -82,11 +82,6 @@ import { buildSecretsMigrationHint } from "../lib/secrets-vault";
 import { appendStatusHistorySnapshot } from "../lib/status-diagnostics";
 import { normalizeBaseUrl } from "../lib/http-client";
 import { normalizeClusterMetadata } from "../lib/console-autocomplete/capabilities";
-import {
-  buildConnectionExportPayload,
-  buildConnectionImportPlan,
-  type ConnectionExportPayload,
-} from "../lib/connection-import-export";
 import type {
   ConnectionFormValues,
   ConnectionProfile,
@@ -241,11 +236,8 @@ type AppStateContextValue = {
   getSshSecret: (sshProfile: SshProfile | null) => Promise<string | null>;
   getSshProfileForConnection: (connection: ConnectionProfile) => SshProfile | null;
   refreshTerminalSshHosts: () => Promise<void>;
-  exportConnections: () => Promise<ConnectionExportPayload>;
-  importConnections: (payload: ConnectionExportPayload) => Promise<{
-    connectionsImported: number;
-    sshProfilesImported: number;
-  }>;
+  flushBackupState: () => Promise<() => void>;
+  reloadBackupState: () => Promise<void>;
 };
 
 export type AppStateView = Pick<AppStateContextValue,
@@ -272,7 +264,7 @@ const actionKeys = [
   "reorderConnectionRequests", "importConnectionRequests", "refreshSearchMetadata", "ensureTargetFields",
   "ensureIndexFields", "recordExecution", "upsertSshProfile", "upsertConnection", "deleteSshProfile",
   "deleteConnection", "getPassword", "getSshSecret", "getSshProfileForConnection",
-  "refreshTerminalSshHosts", "exportConnections", "importConnections",
+  "refreshTerminalSshHosts", "flushBackupState", "reloadBackupState",
 ] as const satisfies readonly (keyof AppStateActions)[];
 
 type AppStateStore = ReturnType<typeof createAppStateStore>;
@@ -705,6 +697,9 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   useLayoutEffect(() => { committedState.current = state; }, [state]);
   const pendingDraftFlushes = useRef(new Set<() => void>());
   const closing = useRef(false);
+  const initialLoad = useRef<Promise<void> | null>(null);
+  const backupReady = useRef(false);
+  const backupPersistencePaused = useRef(false);
   const lastScheduledState = useRef<AppStateShape | null>(null);
   const persistQueue = useRef(createPersistQueue<{ state: AppStateShape; dirty: ReadonlySet<StoragePartition> }>({
     write: async (value) => {
@@ -769,7 +764,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     let cancelled = false;
 
-    readAppStorage()
+    initialLoad.current = readAppStorage()
       .then(async (loaded) => {
         if (cancelled) {
           return;
@@ -796,8 +791,11 @@ export function AppStateProvider({ children }: PropsWithChildren) {
             aiKeyScope.current = null;
             setAiApiKeyConfigured(false);
             toast.error("系统钥匙串暂不可用，已保留本地数据，请解锁后重新启动。");
+            setReady(true);
+            return;
           }
         }
+        backupReady.current = true;
         setReady(true);
       })
       .catch((error) => {
@@ -813,8 +811,28 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     };
   }, []);
 
-  useLayoutEffect(() => {
-    if (!storageLoaded) return;
+  const reloadBackupState = useCallback(async () => {
+    const normalized = normalizeState(await readAppStorage());
+    for (const id of metadataFetchInFlight.current.keys()) {
+      metadataGeneration.current.set(id, (metadataGeneration.current.get(id) ?? 0) + 1);
+    }
+    metadataFetchInFlight.current.clear();
+    indexFieldFetchInFlight.current.clear();
+    const vault = await loadSecretsVault(buildSecretsMigrationHint({
+      connections: normalized.connections,
+      sshProfiles: normalized.sshProfiles,
+      aiBaseUrl: normalized.aiSettings.baseUrl,
+    }));
+    aiKeyScope.current = vault.aiApiKeyConfigured ? getAiCredentialScope(normalized.aiSettings) : null;
+    lastScheduledState.current = normalized;
+    flushSync(() => {
+      setState(normalized);
+      setAiApiKeyConfigured(vault.aiApiKeyConfigured);
+    });
+    await refreshTerminalSshHosts();
+  }, [refreshTerminalSshHosts]);
+
+  const schedulePersistence = useCallback((state: AppStateShape) => {
     const previous = lastScheduledState.current;
     const dirty = new Set<StoragePartition>();
     if (!previous || previous.drafts !== state.drafts || previous.currentConnectionId !== state.currentConnectionId) {
@@ -826,7 +844,23 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     }
     lastScheduledState.current = state;
     if (dirty.size) persistQueue.current.schedule({ state, dirty });
-  }, [storageLoaded, state]);
+  }, []);
+
+  useLayoutEffect(() => {
+    if (storageLoaded && !backupPersistencePaused.current) schedulePersistence(state);
+  }, [schedulePersistence, storageLoaded, state]);
+
+  const flushBackupState = useCallback(async () => {
+    await initialLoad.current;
+    if (!backupReady.current) throw new Error("Elasticsearch 本地数据尚未就绪。");
+    await aiSettingsSaveQueue.current;
+    await flushAppState();
+    backupPersistencePaused.current = true;
+    return () => {
+      backupPersistencePaused.current = false;
+      schedulePersistence(committedState.current);
+    };
+  }, [flushAppState, schedulePersistence]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -951,6 +985,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       ready,
       registerPendingDraftFlush,
       flushAppState,
+      flushBackupState,
+      reloadBackupState,
       connections: state.connections,
       sshProfiles: mergedSshProfiles,
       searchMetadataByConnection: state.searchMetadata,
@@ -1508,47 +1544,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         }
         return getConnectionSshSecret(sshProfile.id);
       },
-      async exportConnections() {
-        return buildConnectionExportPayload({
-          connections: state.connections,
-          sshProfiles: state.sshProfiles,
-          getConnectionSecret: async (connection) =>
-            getConnectionSecret(connection.id, getAuthSecretKey(connection.auth, connection.username)),
-          getSshSecret: async (profile) => getConnectionSshSecret(profile.id),
-        });
-      },
-      async importConnections(payload) {
-        const importPlan = buildConnectionImportPlan(payload);
-
-        await Promise.all([
-          ...importPlan.connectionSecrets.map((secretPlan) =>
-            saveConnectionSecret(
-              secretPlan.connectionId,
-              getAuthSecretKey(secretPlan.auth, secretPlan.username),
-              secretPlan.secret,
-            ),
-          ),
-          ...importPlan.sshSecrets.map((secretPlan) =>
-            saveConnectionSshSecret(secretPlan.profileId, secretPlan.secret),
-          ),
-        ]);
-
-        setState((current) =>
-          normalizeState({
-            ...current,
-            connections: [...importPlan.connections, ...current.connections],
-            sshProfiles: [...importPlan.sshProfiles, ...current.sshProfiles],
-            currentConnectionId: importPlan.connections[0]?.id ?? current.currentConnectionId,
-          }),
-        );
-
-        return {
-          connectionsImported: importPlan.connections.length,
-          sshProfilesImported: importPlan.sshProfiles.length,
-        };
-      },
     }),
-    [aiApiKeyConfigured, currentConnection, currentDraft, flushAppState, mergedSshProfiles, ready, refreshTerminalSshHosts, registerPendingDraftFlush, requestsForCurrentConnection, state],
+    [aiApiKeyConfigured, currentConnection, currentDraft, flushAppState, flushBackupState, reloadBackupState, mergedSshProfiles, ready, refreshTerminalSshHosts, registerPendingDraftFlush, requestsForCurrentConnection, state],
   );
 
   const storeRef = useRef<AppStateStore | null>(null);

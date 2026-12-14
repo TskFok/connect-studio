@@ -1,3 +1,4 @@
+import type { BackupMode } from "../../views/backup";
 import "./styles/redis-workspace.css";
 import {
   forwardRef,
@@ -12,7 +13,7 @@ import {
 
 import BulkTaskPanel from "./features/tasks/BulkTaskPanel";
 import BrowserPage from "./features/browser/BrowserPage";
-import ConnectionPage from "./features/connections/ConnectionPage";
+import ConnectionPage, { type ConnectionPageHandle } from "./features/connections/ConnectionPage";
 import { connectionAddress } from "./features/connections/connectionState";
 import TopologyPage from "./features/topology/TopologyPage";
 import DatabaseAnalysisPage from "./features/database-analysis/DatabaseAnalysisPage";
@@ -24,7 +25,7 @@ import SettingsPage from "./features/settings/SettingsPage";
 import WorkbenchPage from "./features/workbench/WorkbenchPage";
 import CliPage from "./features/cli/CliPage";
 import ShortcutPalette, { type ShortcutAction } from "./features/shortcuts/ShortcutPalette";
-import { getAppSettings, listTerminalSshHosts } from "./lib/tauri";
+import { getAppSettings, listConnections, listTerminalSshHosts } from "./lib/tauri";
 import type {
   AppSettings,
   ConnectionProfile,
@@ -45,6 +46,7 @@ export interface RedisWorkspaceHandle {
   openConnection: (connectionId: string) => void;
   toggleSidebar: () => void;
   refreshTerminalSshHosts: () => void;
+  reload: (mode?: BackupMode) => Promise<void>;
 }
 
 export interface RedisWorkspaceProps {
@@ -248,6 +250,7 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
       null,
     );
     const workspace = useRef<HTMLElement>(null);
+    const connectionPage = useRef<ConnectionPageHandle>(null);
     const pendingNavigationFocus = useRef<AppSection | null>(null);
 
     const refreshTerminalSshHosts = useCallback(async () => {
@@ -360,11 +363,25 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
         toggleSidebar: () => {
           setSidebarCollapsed((collapsed) => !collapsed);
         },
+        async reload(mode = "merge") {
+          if (mode === "replace") {
+            setActiveProfile(null);
+            setSwitchingConnections(new Set());
+            setOpenConnRequest(null);
+            handleBackToConnections();
+          }
+          const [profiles] = await Promise.all([listConnections(), refreshTerminalSshHosts()]);
+          if (connectionPage.current) {
+            connectionPage.current.reloadProfiles(profiles, mode === "replace");
+          } else {
+            onConnectionsChange?.(profiles);
+          }
+        },
         refreshTerminalSshHosts: () => {
           void refreshTerminalSshHosts();
         },
       }),
-      [handleBackToConnections, refreshTerminalSshHosts],
+      [handleBackToConnections, onConnectionsChange, refreshTerminalSshHosts],
     );
 
     const activeNavigation = navigationItems.find((item) => item.id === activeSection);
@@ -602,6 +619,7 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
               >
                 {showConnectionPage ? (
                   <ConnectionPage
+                    ref={connectionPage}
                     activeConnectionId={activeProfile?.id ?? null}
                     onOpenConnection={handleOpenConnection}
                     actionsTarget={connectionActionsTarget}

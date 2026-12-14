@@ -1,24 +1,19 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { useConfirmDialog } from "../../components/useConfirmDialog";
 import Toast from "../../components/Toast";
-import { useTransientFeedback } from "../../components/useTransientFeedback";
 import { useFeedbackState } from "../../components/useFeedbackState";
 
 import {
   closeConnection,
   closeConnectionIfCurrent,
   deleteConnection,
-  exportConnections,
-  importConnections,
   listConnections,
   openConnection,
 } from "../../lib/tauri";
 import type {
-  ConnectionExportDocument,
   ConnectionInfo,
   ConnectionProfile,
-  ImportConnectionsResult,
 } from "../../lib/types";
 import ConnectionForm from "./ConnectionForm";
 import ConnectionList from "./ConnectionList";
@@ -35,7 +30,12 @@ import {
   type ConnectionPageState,
 } from "./connectionState";
 
+export interface ConnectionPageHandle {
+  reloadProfiles: (profiles: ConnectionProfile[], reset: boolean) => void;
+}
+
 interface ConnectionPageProps {
+  ref?: React.Ref<ConnectionPageHandle>;
   activeConnectionId?: string | null;
   onOpenConnection: (profile: ConnectionProfile | null) => void;
   actionsTarget?: HTMLElement | null;
@@ -44,52 +44,8 @@ interface ConnectionPageProps {
   openConnectionRequest?: { id: string; token: number } | null;
 }
 
-interface TransferFeedback {
-  kind: "success" | "error";
-  message: string;
-  details: string[];
-}
-
-const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
-
-function downloadConnectionDocument(documentValue: ConnectionExportDocument) {
-  const payload = JSON.stringify(documentValue, null, 2);
-  const blob = new Blob([payload], { type: "application/json" });
-  const objectUrl =
-    typeof URL.createObjectURL === "function"
-      ? URL.createObjectURL(blob)
-      : `data:application/json;charset=utf-8,${encodeURIComponent(payload)}`;
-  const link = document.createElement("a");
-  link.href = objectUrl;
-  link.download = "redix-connections.json";
-  link.setAttribute("aria-hidden", "true");
-  try {
-    link.click();
-  } finally {
-    if (objectUrl.startsWith("blob:") && typeof URL.revokeObjectURL === "function") {
-      URL.revokeObjectURL(objectUrl);
-    }
-  }
-}
-
-function transferFeedbackFromResult(result: ImportConnectionsResult): TransferFeedback {
-  const details = result.failed.map((failure) =>
-    `${failure.name ?? `第 ${failure.index + 1} 条`}: ${failure.message}`,
-  );
-  if (result.ignored_secret_fields > 0) {
-    details.push(`已忽略 ${result.ignored_secret_fields} 个敏感字段，需在本机重新录入。`);
-  }
-  return {
-    kind: result.failed.length > 0 || result.ignored_secret_fields > 0 ? "error" : "success",
-    message:
-      result.failed.length > 0
-        ? `部分导入：成功 ${result.imported.length} 条，失败 ${result.failed.length} 条。`
-        : `连接已导入：${result.imported.length} 条。`,
-    details,
-  };
-}
-
 export function ConnectionPage({
+  ref,
   activeConnectionId,
   onOpenConnection,
   actionsTarget,
@@ -102,13 +58,11 @@ export function ConnectionPage({
   }));
   const [formOpen, setFormOpen] = useState(false);
   const [failure, setFailure, failureToken] = useFeedbackState<ConnectionFailureFeedback | null>(null);
-  const [transferBusy, setTransferBusy] = useState(false);
-  const [transferFeedback, setTransferFeedback, transferFeedbackToken] = useTransientFeedback<TransferFeedback>();
   const [nameQuery, setNameQuery] = useState("");
   const activeId = activeConnectionId === undefined ? state.activeId : activeConnectionId;
   const { confirm, confirmationDialog } = useConfirmDialog(JSON.stringify([
     activeId, state.profiles, state.editingProfile, formOpen, state.loading, state.saving,
-    state.testingId, state.openingId, state.deletingId, transferBusy, nameQuery,
+    state.testingId, state.openingId, state.deletingId, nameQuery,
   ]));
   const currentConfirmRef = useRef(confirm);
   currentConfirmRef.current = confirm;
@@ -125,11 +79,26 @@ export function ConnectionPage({
     return () => { mountedRef.current = false; };
   }, []);
 
+  const catalogGeneration = useRef(0);
+  useImperativeHandle(ref, () => ({
+    reloadProfiles(profiles, reset) {
+      catalogGeneration.current += 1;
+      if (reset) {
+        setFormOpen(false);
+        setFailure(null);
+      }
+      setState((current) => ({
+        ...(reset ? initialConnectionPageState : current), profiles, loading: false, error: null,
+      }));
+    },
+  }), [setFailure]);
+
   useEffect(() => {
     let mounted = true;
+    const generation = catalogGeneration.current;
     void listConnections()
       .then((profiles) => {
-        if (!mounted) {
+        if (!mounted || generation !== catalogGeneration.current) {
           return;
         }
         setState((current) => ({
@@ -143,7 +112,7 @@ export function ConnectionPage({
         }));
       })
       .catch((caught: unknown) => {
-        if (!mounted) {
+        if (!mounted || generation !== catalogGeneration.current) {
           return;
         }
         setState((current) => ({
@@ -272,7 +241,7 @@ export function ConnectionPage({
   handleOpenRef.current = (profile: ConnectionProfile) => handleOpen(profile);
 
   const handleDelete = async (profile: ConnectionProfile) => {
-    if (deleteInFlight.current || state.loading || state.saving || state.testingId || state.openingId || transferBusy) {
+    if (deleteInFlight.current || state.loading || state.saving || state.testingId || state.openingId) {
       return;
     }
     if (!await confirm(`确定删除连接“${profile.name}”吗？`)) return;
@@ -348,70 +317,6 @@ export function ConnectionPage({
     setFormOpen(false);
   };
 
-  const handleExport = async () => {
-    if (transferBusy) {
-      return;
-    }
-    setTransferBusy(true);
-    setTransferFeedback(null);
-    setState((current) => ({ ...current, error: null }));
-    try {
-      const documentValue = await exportConnections();
-      downloadConnectionDocument(documentValue);
-      setTransferFeedback({
-        kind: "success",
-        message: `连接已导出：${documentValue.connections.length} 条。`,
-        details: ["导出文件不包含密码、CA PEM、客户端证书或私钥。"],
-      });
-    } catch (caught) {
-      setState((current) => ({
-        ...current,
-        error: toUserFacingError(caught, "导出连接失败，请稍后重试。"),
-      }));
-    } finally {
-      setTransferBusy(false);
-    }
-  };
-
-  const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = "";
-    if (!file || transferBusy) {
-      return;
-    }
-    if (file.size > MAX_IMPORT_BYTES) {
-      setTransferFeedback(null);
-      setState((current) => ({
-        ...current,
-        error: "连接导入文件不能超过 10 MB。",
-      }));
-      return;
-    }
-
-    setTransferBusy(true);
-    setTransferFeedback(null);
-    setState((current) => ({ ...current, error: null }));
-    try {
-      const result = await importConnections({ content: await file.text() });
-      if (result.imported.length > 0) {
-        setState((current) => ({
-          ...current,
-          profiles: [...current.profiles, ...result.imported],
-          error: null,
-        }));
-      }
-      const feedback = transferFeedbackFromResult(result);
-      setTransferFeedback(feedback);
-    } catch (caught) {
-      setState((current) => ({
-        ...current,
-        error: toUserFacingError(caught, "导入连接失败，请检查 JSON 文件。"),
-      }));
-    } finally {
-      setTransferBusy(false);
-    }
-  };
-
   const editingId = state.editingProfile?.id ?? "new";
   const normalizedQuery = nameQuery.trim().toLocaleLowerCase();
   const visibleProfiles = state.profiles.filter((profile) =>
@@ -421,26 +326,6 @@ export function ConnectionPage({
 
   const actions = (
     <div className="page-heading-actions connections-actions" role="group" aria-label="连接操作">
-      <label className="button button-secondary transfer-file-button">
-        导入连接
-        <input
-          autoCapitalize="off"
-          autoCorrect="off"
-          type="file"
-          aria-label="导入连接文件"
-          accept="application/json,.json"
-          onChange={(event) => void handleImportFile(event)}
-          disabled={state.loading || transferBusy}
-        />
-      </label>
-      <button
-        type="button"
-        className="button button-secondary"
-        onClick={() => void handleExport()}
-        disabled={state.loading || transferBusy}
-      >
-        {transferBusy ? "处理中…" : "导出连接"}
-      </button>
       {!state.loading ? (
         <button type="button" className="button button-primary" onClick={handleAdd} disabled={Boolean(state.openingId)}>
           新增连接
@@ -454,7 +339,7 @@ export function ConnectionPage({
       className="connections-page"
       aria-labelledby={formOpen ? "connection-form-title" : "connections-page-title"}
       aria-busy={
-        state.loading || state.saving || Boolean(state.testingId) || Boolean(state.openingId) || transferBusy
+        state.loading || state.saving || Boolean(state.testingId) || Boolean(state.openingId)
       }
     >
       {confirmationDialog}
@@ -469,7 +354,6 @@ export function ConnectionPage({
           {state.error ? <Toast kind="error" message={state.error} resetKey={state} onClose={() => setState((current) => ({ ...current, error: null }))} /> : null}
           {failure ? <Toast kind="error" message={failure.message} details={failure.details} durationMs={null} resetKey={failureToken} onClose={() => setFailure(null)} /> : null}
 
-          {transferFeedback ? <Toast kind={transferFeedback.kind} message={transferFeedback.message} details={transferFeedback.details} resetKey={transferFeedbackToken} onClose={() => setTransferFeedback(null)} /> : null}
 
           {state.loading ? (
             <p className="loading-state" role="status" aria-live="polite">

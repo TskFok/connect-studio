@@ -243,11 +243,6 @@ export interface ConnectionGroup {
 }
 
 /** 连接导入结果 */
-export interface ConnectionImportResult {
-  imported_connections: number;
-  imported_groups: number;
-}
-
 /** 当前连接会话信息（get_session_info） */
 export interface SessionInfo {
   version: string;

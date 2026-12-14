@@ -7,24 +7,24 @@
 ## 功能特性
 
 - **终端工作台（Terminal）**
-  - **连接与分组管理**：新建 / 编辑 / 删除 SSH 主机与自定义颜色分组、搜索、重点标星、组内与分组拖拽排序、连接测试、密码 / 私钥 / 私钥+口令认证、Keepalive 配置，以及 Argon2 + AES-256-GCM 加密备份导入导出
+  - **连接与分组管理**：新建 / 编辑 / 删除 SSH 主机与自定义颜色分组、搜索、重点标星、组内与分组拖拽排序、连接测试、密码 / 私钥 / 私钥+口令认证、Keepalive 配置
   - **多标签 xterm.js 终端**：支持多标签会话（`Shift+单击` 关闭）、Rust 后端输出流控与有序输入队列、`keyboard-interactive` 动态交互认证弹窗（2FA / 堡垒机）、断线回车快速重连、字体缩放（`Cmd/Ctrl + +/-/0`）与终端内快速 SFTP 上传/下载
   - **双栏文件传输工作区**：多连接标签常驻保活、本地/远程双栏虚拟列表浏览、搜索、多选队列并发上传下载、实时进度与取消、覆盖策略弹窗、断线快速重连与传输历史持久化
   - **终端设置与诊断日志**：字体/光标/历史行数（1,000～500,000 行）/多字符集（UTF-8/GBK/GB2312/GB18030/Big5）、全套 Symphony 配色与动态壁纸 Matugen 自动取色预览，以及实时诊断日志采集与导出
   - **安全存储与信任**：独立 `terminal.db` + 统一系统钥匙串主密钥 AES-256-GCM 凭据加密 + 独立应用级 `known_hosts` 主机指纹核验与单主机缓存清除
 - **数据库工作台（Database）**
-  - **五大引擎与连接管理**：原生支持 **MySQL / MariaDB**、**PostgreSQL**、**SQLite**、**SQL Server**、**ClickHouse**；支持连接分组与拖拽排序、TLS/SSL（CA PEM / PKCS#12 / 主机名覆盖）、PBKDF2 + AES-256-GCM 密码加密导入/导出、空闲超时断开与休眠/断网恢复探测、只读连接与服务端只读感知；**SSH 隧道支持直接复用「终端」工作台已维护的 SSH 主机**（并保留手动 SSH 配置兼容）
+  - **五大引擎与连接管理**：原生支持 **MySQL / MariaDB**、**PostgreSQL**、**SQLite**、**SQL Server**、**ClickHouse**；支持连接分组与拖拽排序、TLS/SSL（CA PEM / PKCS#12 / 主机名覆盖）、空闲超时断开与休眠/断网恢复探测、只读连接与服务端只读感知；**SSH 隧道支持直接复用「终端」工作台已维护的 SSH 主机**（并保留手动 SSH 配置兼容）
   - **对象浏览、表数据与结构管理**：虚拟滚动对象树与表收藏、数据库/Schema 概览（搜索、新建表、修改/重命名库、例程/事件、带进度的 `.sql` 导入与导出）；多标签表内容页（数据/结构/索引/触发器/外键/创建表/SQL），支持虚拟滚动分页/排序/多条件 Where 筛选、列宽/隐藏偏好持久化、大字段按需加载、单元格行内编辑批量提交与删除、复制 INSERT/JSON、独立 Web Worker 原始二进制流式导出 Excel、Mermaid 外键关系图与结构变更 SQL 预览
   - **Monaco SQL 编辑器**：多 SQL 标签独立状态、18 模块上下文感知 SQL 自动补全引擎、SQL 格式化、多语句执行与取消查询、EXPLAIN / EXPLAIN ANALYZE、高危语句二次确认与常用 SQL 片段收藏
   - **数据库对比、结构同步与数据任务**：跨连接数据库表/字段结构对比（支持导出 3 表 Excel）与带 SHA-256 计划指纹漂移校验的结构同步；跨连接/跨类型事务安全数据同步（合并/镜像）与数据传输（追加/替换），支持预览冻结加密快照、后台执行进度推送、安全取消与退出拦截保护
 - **Redis 工作台（Redis）**
-  - **连接与安全传输**：支持 Standalone / Sentinel / Cluster 三种拓扑、TLS / 自定义 CA PEM / 双向 mTLS，SSH 隧道直接复用「终端」工作台已维护的 SSH 主机并共享主机密钥信任库；支持连接标签、无敏感信息 JSON 导入导出与独立 `app_data_dir/redis/` AES-256-GCM 凭据金库
+  - **连接与安全传输**：支持 Standalone / Sentinel / Cluster 三种拓扑、TLS / 自定义 CA PEM / 双向 mTLS，SSH 隧道直接复用「终端」工作台已维护的 SSH 主机并共享主机密钥信任库；支持连接标签与独立 `app_data_dir/redis/` AES-256-GCM 凭据金库
   - **全二进制安全 Key Browser 与多格式解码**：支持任意字节键名与集合元素、可配置分隔符键树与虚拟滚动、定时自动刷新、DB 0–15 切换、String 多格式编解码（UTF-8/ASCII/Hex/Binary/Base64/JSON + Gzip/Zlib/Deflate + 隔离 Worker 只读解码 MessagePack/PHP Serialized/无 Schema Protobuf）、Hash/List/Set/ZSet/Stream（含 Consumer Groups & Pending/XCLAIM）/RedisJSON 树/Array/VectorSet 深度读写及后台并发批量删除
   - **RediSearch / Workbench / CLI / 拓扑与运维观测**：RediSearch 索引管理、可视化查询构建、向量 KNN 与 FT.AGGREGATE 聚合查询；Workbench 批处理/命令补全/TimeSeries & Geo 可视化图表与命令历史；独立持久 CLI 会话；Cluster 槽位拓扑；实例概览趋势与可取消后台键空间分析；Slow Log / PubSub / Profiler 实时观测、Query Library 查询包导入导出与 `Ctrl/Cmd+K` 快捷操作面板
 - **数据工作台（Data）**
   - 统一管理 MySQL、PostgreSQL、Elasticsearch 数据源，支持列表 / 卡片双视图切换与按环境、协议、状态筛选排序
   - **Elasticsearch 完整工作台**：
-    - 多连接管理（Basic / API Key / Bearer Token 认证、4 种 TLS 校验策略、环境与只读保护、系统钥匙串统一凭据金库、AES-GCM 加密导入导出）
+    - 多连接管理（Basic / API Key / Bearer Token 认证、4 种 TLS 校验策略、环境与只读保护、系统钥匙串统一凭据金库）
     - **SSH 通道直接复用「终端」工作台 SSH 主机**：凭证由 Rust 后端直接从 `terminal.db` 解密并共享 `known_hosts` 主机密钥信任库，支持首次指纹核验与一键信任
     - 基于 **Monaco Editor** 的 Kibana Dev Tools 风格 Console：自定义 `es-console` 语法高亮、浅/深双主题、12 模块智能补全与实时诊断、常用模板、危险写删确认与 `_search` 大 `size` 预警、超大响应预览/全量双读
     - 按连接隔离的请求管理（虚拟滚动、拖拽排序、标签筛选与多选批量编辑标签、明文/AES-GCM 加密导入导出、600ms 防抖草稿与冷热双分区持久化）
@@ -38,12 +38,21 @@
   - 支持 cURL 一键复制与 **cURL 导入解析**、HTTP 同源安全重定向策略及可选「忽略 TLS 证书校验」开关
   - 支持响应体 JSON 结构化树、HTML 沙箱预览/源码切换、文本搜索与复制、脱敏报错收集与错误日志视图
   - 支持本地 SQLite（`connect-studio.db`）持久化：项目 → 模块 → 接口树管理（搜索、展开记忆、复制/移动、拖拽排序）、多环境 Base URL / Headers / `{{变量}}` 合并、历史记录（最近 100 条）与收藏
-  - 支持 `.apix-project.json` 导入导出、OpenAPI 3.x / Swagger 2.0（JSON/YAML）导入与脱敏离线 HTML 接口文档导出
+  - 支持 OpenAPI 3.x / Swagger 2.0（JSON/YAML）导入与脱敏离线 HTML 接口文档导出
   - 支持请求区与响应区「上下堆叠 / 左右并列」一键切换、侧栏与分隔条拖拽持久化
 - **交互与效率**
   - 浅色 / 深色主题一键切换
   - 数据工作台与接口工作台分屏比例支持鼠标拖拽并自动持久化
   - 内置全局键盘快捷键，减少鼠标切换成本
+
+## 整体备份
+
+在主侧边栏底部、主题按钮上方打开 **整体导入 / 导出**。整体备份将终端和数据库的连接与分组、Redis 连接与标签、Elasticsearch 连接、SSH 通道与保存请求，以及接口项目、环境配置、最近响应和收藏写入一个 JSON 文件。连接凭据和跨工作台的 SSH 引用随备份保存。备份使用 Argon2id 和 AES-256-GCM 加密，恢复时需要导出密码。
+
+- **合并导入（默认）**保留五个工作台的现有配置，追加备份中的记录，并自动更新导入记录之间的 SSH 引用。
+- **覆盖替换**在密码与备份内容通过校验后清除上述现有配置，再还原备份。提交前需要勾选确认。
+
+导入完成后，五个工作台自动刷新。
 
 ## 快捷键
 

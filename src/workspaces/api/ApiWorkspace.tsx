@@ -1,3 +1,4 @@
+import type { BackupMode } from "../../views/backup";
 import {
   forwardRef,
   useCallback,
@@ -78,6 +79,8 @@ export interface ApiWorkspaceHandle {
   toggleSidebar: () => void;
   openEnvironmentQuickEdit: () => boolean;
   closeModals: () => void;
+  flushBackupState: () => Promise<void>;
+  reload: (mode?: BackupMode) => Promise<void>;
 }
 
 export interface ApiWorkspaceProps {
@@ -218,13 +221,32 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
         setProjectGlobalsQuickEditOpen(true);
         return true;
       },
+      async flushBackupState() {
+        await initDb();
+        const requestSaved = await useRequestStore.getState().flushProjectGlobalsDraft();
+        const environmentSaved = await environmentEditor.flush();
+        if (!requestSaved || !environmentSaved) throw new Error("接口项目全局配置保存失败。");
+      },
+      async reload(mode = "merge") {
+        if (mode === "replace") {
+          setProjectGlobalsQuickEditOpen(false);
+          await selectEnvironmentProject(null);
+          await useRequestStore.getState().clearProjectContext();
+          const request = useRequestStore.getState();
+          request.setCurrentFavoriteId(null);
+          request.setNewEndpointTargetModule(null);
+        }
+        const response = useResponseStore.getState();
+        response.refreshProjects();
+        response.refreshFavorites();
+      },
       closeModals: () => {
         if (projectGlobalsQuickEditOpen) {
           closeProjectGlobalsQuickEdit();
         }
       },
     }),
-    [showProjectEnvironmentShortcut, projectGlobalsQuickEditOpen, closeProjectGlobalsQuickEdit]
+    [showProjectEnvironmentShortcut, projectGlobalsQuickEditOpen, closeProjectGlobalsQuickEdit, environmentEditor.flush, selectEnvironmentProject]
   );
 
   useEffect(() => {

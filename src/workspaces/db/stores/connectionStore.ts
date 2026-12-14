@@ -3,7 +3,6 @@ import type {
   ActiveConnection,
   ConnectionConfig,
   ConnectionGroup,
-  ConnectionImportResult,
 } from "../types";
 import * as api from "../services/tauriCommands";
 import { useDatabaseStore } from "./databaseStore";
@@ -77,19 +76,13 @@ interface ConnectionState {
   // Actions
   /** 加载已保存的连接 */
   loadSavedConnections: () => Promise<void>;
+  reloadSavedConnectionCatalog: () => Promise<void>;
   /** 保存连接配置 */
   saveConnection: (config: ConnectionConfig) => Promise<void>;
   /** 删除已保存的连接 */
   deleteSavedConnection: (id: string) => Promise<void>;
   /** 按指定顺序重新排列连接 */
   reorderConnections: (ids: string[]) => Promise<void>;
-  /** 导出所有连接和分组到指定文件 */
-  exportConnections: (path: string, password: string) => Promise<number>;
-  /** 从指定文件导入连接和分组 */
-  importConnections: (
-    path: string,
-    password: string
-  ) => Promise<ConnectionImportResult>;
   /** 加载连接分组 */
   loadConnectionGroups: () => Promise<void>;
   /** 创建连接分组 */
@@ -312,37 +305,11 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
       }
     },
 
-    exportConnections: async (path: string, password: string) => {
-      try {
-        set({ loading: true, error: null });
-        const count = await api.exportConnections(path, password);
-        set({ loading: false });
-        return count;
-      } catch (e) {
-        set({ error: String(e), loading: false });
-        throw e;
-      }
-    },
-
-    importConnections: async (path: string, password: string) => {
-      try {
-        set({ loading: true, error: null });
-        const result = await api.importConnections(path, password);
-        const [groups, rawConnections] = await Promise.all([
-          api.listConnectionGroups(),
-          api.listSavedConnections(),
-        ]);
-        const connections = rawConnections.map(normalizeConnectionConfig);
-        set({
-          connectionGroups: groups,
-          savedConnections: connections,
-          loading: false,
-        });
-        return result;
-      } catch (e) {
-        set({ error: String(e), loading: false });
-        throw e;
-      }
+    reloadSavedConnectionCatalog: async () => {
+      const [connectionGroups, connections] = await Promise.all([
+        api.listConnectionGroups(), api.listSavedConnections(),
+      ]);
+      set({ connectionGroups, savedConnections: connections.map(normalizeConnectionConfig), error: null });
     },
 
     loadConnectionGroups: async () => {

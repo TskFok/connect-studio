@@ -77,7 +77,7 @@ describe("connection catalog", () => {
   it.each([
     "create_connection", "update_connection", "delete_connection",
     "reorder_connections", "create_group", "update_group",
-    "delete_group", "reorder_groups", "import_connections_file",
+    "delete_group", "reorder_groups",
   ])("refreshes after successful %s", async (command) => {
     let listCalls = 0;
     vi.mocked(invoke).mockImplementation(async (name) => {

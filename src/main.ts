@@ -3,6 +3,7 @@ import { setTheme as setTauriTheme } from "@tauri-apps/api/app";
 import { getAppInfo } from "./services/backend";
 import type { ProtoId, WorkspaceId } from "./types";
 import { $, $$, $req, isEditableElement, toast } from "./utils/dom";
+import { initGlobalBackup } from "./views/backup";
 import { initApiWorkspace } from "./views/api";
 import { initCommandPalette } from "./views/data";
 import { initDbWorkspace, type DbController } from "./views/db";
@@ -242,6 +243,21 @@ function bootstrap(): void {
     },
   });
 
+  const backup = initGlobalBackup({
+    async flush() {
+      await apiCtrl.flushBackupState();
+      return esCtrl?.flushBackupState();
+    },
+    reloadTerminal: () => termCtrl?.reload(),
+    async reloadWorkspaces(mode) {
+      const results = await Promise.allSettled([
+        dbCtrl?.reload(mode), redisCtrl?.reload(mode), esCtrl?.reload(mode), apiCtrl.reload(mode),
+      ]);
+      const failures = results.flatMap((result) => result.status === "rejected" ? [String(result.reason)] : []);
+      if (failures.length) throw new Error(failures.join("；"));
+    },
+  });
+
   /* ---------- 工作台切换 ---------- */
   setWs = (name: WorkspaceId): void => {
     currentWs = name;
@@ -282,6 +298,13 @@ function bootstrap(): void {
 
   /* ---------- 全局键盘快捷键 ---------- */
   document.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (backup.isOpen()) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        backup.close();
+      }
+      return;
+    }
     const key = e.key.toLowerCase();
     const inXterm = currentWs === "term" && isInsideXterm(e.target);
     const dbActive = currentWs === "db";

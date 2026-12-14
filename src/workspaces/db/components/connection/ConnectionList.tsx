@@ -15,9 +15,7 @@ import {
   Spin,
   Modal,
   Input,
-  message,
 } from "antd";
-import { open, save } from "@tauri-apps/plugin-dialog";
 import {
   DeleteOutlined,
   EditOutlined,
@@ -32,8 +30,6 @@ import {
   FolderOutlined,
   DownOutlined,
   RightOutlined,
-  DownloadOutlined,
-  UploadOutlined,
   ClusterOutlined,
   FileTextOutlined,
   WindowsOutlined,
@@ -477,7 +473,6 @@ function idFromSortableConnectionId(id: string): string | null {
   return id.startsWith(prefix) ? id.slice(prefix.length) : null;
 }
 
-type ConnectionTransferMode = "export" | "import";
 
 export function ConnectionList() {
   const {
@@ -497,8 +492,6 @@ export function ConnectionList() {
     setConnectionGroupCollapsed,
     reorderConnectionGroups,
     moveConnectionToGroup,
-    exportConnections,
-    importConnections,
     connect,
     disconnect,
     switchActive,
@@ -509,14 +502,6 @@ export function ConnectionList() {
   const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
   const [groupName, setGroupName] = useState("");
   const [ungroupedCollapsed, setUngroupedCollapsed] = useState(false);
-  const [transferModalMode, setTransferModalMode] =
-    useState<ConnectionTransferMode | null>(null);
-  const [transferImportPath, setTransferImportPath] = useState<string | null>(
-    null
-  );
-  const [transferPassword, setTransferPassword] = useState("");
-  const [transferPasswordConfirm, setTransferPasswordConfirm] = useState("");
-
   useEffect(() => {
     void loadSavedConnections();
     void loadConnectionGroups();
@@ -587,80 +572,6 @@ export function ConnectionList() {
     setGroupName("");
   };
 
-  const resetTransferModal = () => {
-    setTransferModalMode(null);
-    setTransferImportPath(null);
-    setTransferPassword("");
-    setTransferPasswordConfirm("");
-  };
-
-  const handleExportConnections = () => {
-    setTransferModalMode("export");
-    setTransferImportPath(null);
-    setTransferPassword("");
-    setTransferPasswordConfirm("");
-  };
-
-  const handleImportConnections = async () => {
-    try {
-      const chosen = await open({
-        title: "导入连接",
-        multiple: false,
-        filters: [{ name: "JSON", extensions: ["json"] }],
-      });
-      const path = Array.isArray(chosen) ? chosen[0] : chosen;
-      if (!path) return;
-      setTransferImportPath(path);
-      setTransferModalMode("import");
-      setTransferPassword("");
-      setTransferPasswordConfirm("");
-    } catch (e) {
-      message.error(`导入失败：${String(e)}`);
-    }
-  };
-
-  const handleConfirmTransfer = async () => {
-    const password = transferPassword;
-    if (!password.trim()) {
-      message.error("请输入导入导出密码");
-      return;
-    }
-    if (
-      transferModalMode === "export" &&
-      password !== transferPasswordConfirm
-    ) {
-      message.error("两次输入的密码不一致");
-      return;
-    }
-
-    try {
-      if (transferModalMode === "export") {
-        const path = await save({
-          title: "导出连接",
-          defaultPath: "db-connect-connections.json",
-          filters: [{ name: "JSON", extensions: ["json"] }],
-        });
-        if (!path) return;
-        const count = await exportConnections(path, password);
-        message.success(`已导出 ${count} 个连接`);
-        resetTransferModal();
-        return;
-      }
-
-      if (transferModalMode === "import" && transferImportPath) {
-        const result = await importConnections(transferImportPath, password);
-        message.success(
-          `已导入 ${result.imported_connections} 个连接、${result.imported_groups} 个分组`
-        );
-        resetTransferModal();
-      }
-    } catch (e) {
-      message.error(
-        `${transferModalMode === "export" ? "导出" : "导入"}失败：${String(e)}`
-      );
-    }
-  };
-
   const handleToggleGroup = async (group: ConnectionGroupView) => {
     const nextCollapsed = !group.collapsed;
     if (group.id === UNGROUPED_GROUP_ID) {
@@ -724,24 +635,6 @@ export function ConnectionList() {
             <span className="sidebar-count-badge">{savedConnections.length}</span>
           </div>
           <Space size={4}>
-            <Tooltip title="导入连接">
-              <Button
-                aria-label="导入连接"
-                data-testid="import-connections"
-                size="small"
-                icon={<UploadOutlined />}
-                onClick={() => void handleImportConnections()}
-              />
-            </Tooltip>
-            <Tooltip title="导出连接">
-              <Button
-                aria-label="导出连接"
-                data-testid="export-connections"
-                size="small"
-                icon={<DownloadOutlined />}
-                onClick={handleExportConnections}
-              />
-            </Tooltip>
             <Tooltip title="新建分组">
               <Button
                 aria-label="新建分组"
@@ -909,47 +802,6 @@ export function ConnectionList() {
         />
       </Modal>
 
-      <Modal
-        title={transferModalMode === "export" ? "设置导出密码" : "输入导入密码"}
-        open={transferModalMode !== null}
-        okText={transferModalMode === "export" ? "导出" : "导入"}
-        cancelText="取消"
-        onOk={() => void handleConfirmTransfer()}
-        onCancel={resetTransferModal}
-        okButtonProps={{
-          "aria-label": transferModalMode === "export" ? "导出" : "导入",
-        }}
-        destroyOnHidden
-      >
-        <Space direction="vertical" style={{ width: "100%" }}>
-          <Text type="secondary">
-            {transferModalMode === "export"
-              ? "导出文件将使用此密码加密。请妥善保存密码，丢失后无法恢复。"
-              : "请输入导出时设置的密码，密码正确后才会导入连接。"}
-          </Text>
-          <Input.Password
-            aria-label={
-              transferModalMode === "export" ? "导出密码" : "导入密码"
-            }
-            placeholder={
-              transferModalMode === "export" ? "导出密码" : "导入密码"
-            }
-            value={transferPassword}
-            onChange={(event) => setTransferPassword(event.target.value)}
-            autoFocus
-          />
-          {transferModalMode === "export" && (
-            <Input.Password
-              aria-label="确认密码"
-              placeholder="确认密码"
-              value={transferPasswordConfirm}
-              onChange={(event) =>
-                setTransferPasswordConfirm(event.target.value)
-              }
-            />
-          )}
-        </Space>
-      </Modal>
     </div>
   );
 }

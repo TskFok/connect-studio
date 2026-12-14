@@ -39,16 +39,13 @@ import {
   IconProjectTreeCollapseAll,
   IconProjectTreeDocHtml,
   IconProjectTreeExpandAll,
-  IconProjectTreeExport,
   IconProjectTreeRename,
 } from './projectTreeToolbarIcons';
 import {
   buildProjectExportPayload,
   importProjectAsNew,
   importProjectMergeInto,
-  parseProjectExportJson,
   ProjectImportError,
-  serializeProjectExport,
   type ApixProjectExportFile,
 } from '../../lib/projectImportExport';
 import { parseOpenApiToProjectExport } from '../../lib/projectOpenApiImport';
@@ -121,7 +118,6 @@ export function ProjectTreePanel({
   const [importMode, setImportMode] = useState<'new' | 'merge'>('new');
   const [importTargetId, setImportTargetId] = useState<number | null>(null);
   const [exportPicker, setExportPicker] = useState<{
-    kind: 'json' | 'html';
     projectId: number;
     projectName: string;
     modules: ModuleRow[];
@@ -270,9 +266,9 @@ export function ProjectTreePanel({
   }, [tree.projects, tree.modulesByProject]);
 
   const openExportPicker = useCallback(
-    (kind: 'json' | 'html', p: ProjectRow) => {
+    (p: ProjectRow) => {
       const mods = tree.modulesByProject[p.id] ?? [];
-      setExportPicker({ kind, projectId: p.id, projectName: p.name, modules: mods });
+      setExportPicker({ projectId: p.id, projectName: p.name, modules: mods });
       setExportModuleSelection(new Set(mods.map((m) => m.id)));
     },
     [tree.modulesByProject]
@@ -314,24 +310,14 @@ export function ProjectTreePanel({
         await message('无法读取项目数据。', { title: '导出失败', kind: 'error' });
         return;
       }
-      if (exportPicker.kind === 'json') {
-        const path = await save({
-          defaultPath: `${sanitizeFileName(exportPicker.projectName)}.apix-project.json`,
-          filters: [{ name: 'JSON', extensions: ['json'] }],
-        });
-        if (path == null) return;
-        await writeTextFile(path, serializeProjectExport(payload));
-        await message('导出成功。', { title: 'Connect Studio', kind: 'info' });
-      } else {
-        const html = buildProjectApiDocHtml(payload);
-        const path = await save({
-          defaultPath: `${sanitizeFileName(exportPicker.projectName)}-api-doc.html`,
-          filters: [{ name: 'HTML', extensions: ['html'] }],
-        });
-        if (path == null) return;
-        await writeTextFile(path, html);
-        await message('已导出接口文档 HTML（适合 query 路由类 URL，可离线打开）。', { title: 'Connect Studio', kind: 'info' });
-      }
+      const html = buildProjectApiDocHtml(payload);
+      const path = await save({
+        defaultPath: `${sanitizeFileName(exportPicker.projectName)}-api-doc.html`,
+        filters: [{ name: 'HTML', extensions: ['html'] }],
+      });
+      if (path == null) return;
+      await writeTextFile(path, html);
+      await message('已导出接口文档 HTML（适合 query 路由类 URL，可离线打开）。', { title: 'Connect Studio', kind: 'info' });
       setExportPicker(null);
     } catch (e) {
       console.error(e);
@@ -344,17 +330,11 @@ export function ProjectTreePanel({
     try {
       const selected = await open({
         multiple: false,
-        filters: [{ name: 'API 或项目文件', extensions: ['json', 'yaml', 'yml'] }],
+        filters: [{ name: 'OpenAPI / Swagger', extensions: ['json', 'yaml', 'yml'] }],
       });
       if (selected == null || Array.isArray(selected)) return;
       const text = await readTextFile(selected);
-      let payload: ApixProjectExportFile;
-      try {
-        payload = parseProjectExportJson(text);
-      } catch {
-        payload = parseOpenApiToProjectExport(text);
-      }
-      setImportPayload(payload);
+      setImportPayload(parseOpenApiToProjectExport(text));
       setImportMode('new');
       const st = useRequestStore.getState();
       const pid = st.currentProjectId ?? tree.projects[0]?.id ?? null;
@@ -697,9 +677,9 @@ export function ProjectTreePanel({
                   + 项目
                 </button>
               </FastTooltip>
-              <FastTooltip label="从 JSON 文件导入项目（可新建或合并到已有项目）">
+              <FastTooltip label="导入 OpenAPI 3.x / Swagger 2.0（JSON/YAML）">
                 <button type="button" className="project-tree-add-root" onClick={() => void handlePickImportFile()}>
-                  导入
+                  导入 OpenAPI
                 </button>
               </FastTooltip>
             </div>
@@ -750,7 +730,7 @@ export function ProjectTreePanel({
             onClick={(e) => e.stopPropagation()}
           >
             <h3 id="project-import-title" className="modal-title">
-              导入项目
+              导入 OpenAPI
             </h3>
             <p className="project-import-summary muted">
               源项目「{importPayload.project.name}」，共 {importPayload.modules.length} 个模块。
@@ -822,19 +802,15 @@ export function ProjectTreePanel({
             onClick={(e) => e.stopPropagation()}
           >
             <h3 id="project-export-title" className="modal-title">
-              {exportPicker.kind === 'json' ? '导出项目 JSON' : '导出接口文档 HTML'} · {exportPicker.projectName}
+              导出接口文档 HTML · {exportPicker.projectName}
             </h3>
             <p className="project-export-hint muted">
-              {exportPicker.kind === 'json'
-                ? 'JSON 用于备份，包含全部环境配置、请求与最近响应的真实值；旧版隐藏认证字段会移除。'
-                : '接口文档会脱敏认证与常见敏感字段，并省略最近响应内容和非结构化请求体。'}
+              接口文档会脱敏认证与常见敏感字段，并省略最近响应内容和非结构化请求体。
               请勾选要导出的模块：
             </p>
             {exportPicker.modules.length === 0 ? (
               <p className="muted">
-                {exportPicker.kind === 'json'
-                  ? '该项目下暂无模块，将仅导出项目名称与移除旧版认证字段后的全局配置。'
-                  : '该项目下暂无模块，将生成仅含项目名称的接口文档。'}
+                该项目下暂无模块，将生成仅含项目名称的接口文档。
               </p>
             ) : (
               <>
@@ -1106,21 +1082,11 @@ export function ProjectTreePanel({
                     <IconProjectTreeAddModule />
                   </button>
                 </FastTooltip>
-                <FastTooltip label="导出该项目为 JSON 文件（可选择模块）">
-                  <button
-                    type="button"
-                    className="project-tree-mini-btn project-tree-mini-btn--icon"
-                    onClick={() => openExportPicker('json', p)}
-                    aria-label="导出项目 JSON"
-                  >
-                    <IconProjectTreeExport />
-                  </button>
-                </FastTooltip>
                 <FastTooltip label="导出接口文档 HTML（可选择模块）">
                   <button
                     type="button"
                     className="project-tree-mini-btn project-tree-mini-btn--icon"
-                    onClick={() => openExportPicker('html', p)}
+                    onClick={() => openExportPicker(p)}
                     aria-label="导出接口文档 HTML"
                   >
                     <IconProjectTreeDocHtml />

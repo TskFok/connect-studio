@@ -1,9 +1,10 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { ProjectTreePanel } from './ProjectTreePanel';
-import { open, save } from '@tauri-apps/plugin-dialog';
+import { message, open, save } from '@tauri-apps/plugin-dialog';
+import { parseOpenApiToProjectExport } from '../../lib/projectOpenApiImport';
 import { readTextFile } from '@tauri-apps/plugin-fs';
-import { buildProjectExportPayload, importProjectAsNew, parseProjectExportJson } from '../../lib/projectImportExport';
+import { buildProjectExportPayload, importProjectAsNew } from '../../lib/projectImportExport';
 import { useRequestStore } from '../../stores/requestStore';
 import type { ApiEndpointRow, ModuleRow, ProjectRow } from '../../types';
 
@@ -174,7 +175,7 @@ describe('ProjectTreePanel', () => {
     expect(await screen.findByText('测试项目')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '新建模块' })).not.toHaveAttribute('title');
     expect(screen.getByRole('button', { name: '新建模块' })).toHaveAttribute('aria-label', '新建模块');
-    expect(screen.getByRole('button', { name: '导出项目 JSON' })).not.toHaveAttribute('title');
+    expect(screen.queryByRole('button', { name: '导出项目 JSON' })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '导出接口文档 HTML' })).not.toHaveAttribute('title');
     expect(screen.getByRole('button', { name: '重命名项目' })).not.toHaveAttribute('title');
   });
@@ -399,22 +400,22 @@ describe('ProjectTreePanel', () => {
     expect(trigger).toHaveFocus();
   });
 
-  it('导入项目弹窗按 Enter 执行导入', async () => {
+  it('导入 OpenAPI 后可按 Enter 新建项目', async () => {
     const json = JSON.stringify({
-      format: 'apix-project', version: 1, exportedAt: 1790726400000,
-      project: { name: '导入项目', global_config: '{}' }, modules: [],
+      openapi: '3.0.0', info: { title: '导入项目', version: '1.0' },
+      paths: { '/health': { get: { responses: { 200: { description: 'OK' } } } } },
     });
-    const payload = parseProjectExportJson(json);
+    const payload = parseOpenApiToProjectExport(json);
     vi.mocked(open).mockResolvedValueOnce('/tmp/project.json');
     vi.mocked(readTextFile).mockResolvedValueOnce(json);
     render(<ProjectTreePanel />);
-    fireEvent.click(await screen.findByRole('button', { name: '导入' }));
-    const dialog = await screen.findByRole('dialog', { name: '导入项目' });
+    fireEvent.click(await screen.findByRole('button', { name: '导入 OpenAPI' }));
+    const dialog = await screen.findByRole('dialog', { name: '导入 OpenAPI' });
 
     expect(dialog).toHaveFocus();
     fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
 
-    await waitFor(() => expect(importProjectAsNew).toHaveBeenCalledExactlyOnceWith(payload));
+    await waitFor(() => expect(importProjectAsNew).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ project: payload.project, modules: payload.modules })));
     await waitFor(() => expect(dialog).not.toBeInTheDocument());
   });
 
@@ -454,15 +455,26 @@ describe('ProjectTreePanel', () => {
     expect(deleteProjectMock).not.toHaveBeenCalled();
   });
 
-  it('导出项目弹窗按 Enter 打开保存对话框', async () => {
-    vi.mocked(buildProjectExportPayload).mockResolvedValueOnce(parseProjectExportJson(JSON.stringify({
+  it('OpenAPI 入口拒绝旧项目备份文件', async () => {
+    vi.mocked(open).mockResolvedValueOnce('/tmp/legacy.apix-project.json');
+    vi.mocked(readTextFile).mockResolvedValueOnce(JSON.stringify({
+      format: 'apix-project', version: 1, project: { name: '旧项目' }, modules: [],
+    }));
+    render(<ProjectTreePanel />);
+    fireEvent.click(await screen.findByRole('button', { name: '导入 OpenAPI' }));
+    await waitFor(() => expect(message).toHaveBeenCalledWith(expect.any(String), { title: '导入失败', kind: 'error' }));
+    expect(importProjectAsNew).not.toHaveBeenCalled();
+  });
+
+  it('导出接口文档弹窗按 Enter 打开保存对话框', async () => {
+    vi.mocked(buildProjectExportPayload).mockResolvedValueOnce({
       format: 'apix-project', version: 1, exportedAt: 1790726400000,
       project: { name: '测试项目', global_config: '{}' }, modules: [],
-    })));
+    });
     vi.mocked(save).mockResolvedValueOnce(null);
     render(<ProjectTreePanel />);
-    fireEvent.click(await screen.findByRole('button', { name: '导出项目 JSON' }));
-    const dialog = await screen.findByRole('dialog', { name: /导出项目 JSON/ });
+    fireEvent.click(await screen.findByRole('button', { name: '导出接口文档 HTML' }));
+    const dialog = await screen.findByRole('dialog', { name: /导出接口文档 HTML/ });
 
     expect(dialog).toHaveFocus();
     fireEvent.keyDown(document.activeElement!, { key: 'Enter' });

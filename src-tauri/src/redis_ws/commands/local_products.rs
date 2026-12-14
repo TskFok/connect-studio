@@ -16,7 +16,7 @@ use crate::redis_ws::{
 // Shared with the existing individual query CRUD commands: a package append and
 // an editor save must never race between loading and replacing the same file.
 pub(crate) static QUERY_LIBRARY_LOCK: Mutex<()> = Mutex::new(());
-static CONNECTION_TAGS_LOCK: Mutex<()> = Mutex::new(());
+pub(crate) static CONNECTION_TAGS_LOCK: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
 pub fn list_connection_tags(state: tauri::State<'_, AppState>) -> Result<ConnectionTags, AppError> {
@@ -163,7 +163,7 @@ pub fn import_query_package_inner(
     Ok(items)
 }
 
-fn tags_store(state: &AppState) -> JsonDocumentStore {
+pub(crate) fn tags_store(state: &AppState) -> JsonDocumentStore {
     JsonDocumentStore::new(state.data_dir.join("connection-tags.json"))
 }
 fn query_store(state: &AppState) -> JsonDocumentStore {

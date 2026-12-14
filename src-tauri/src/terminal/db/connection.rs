@@ -1,10 +1,14 @@
+#[cfg(test)]
 use crate::terminal::db::group;
 use crate::terminal::models::{
-    AuthType, ConnectionExportFile, ConnectionInfo, ConnectionSummary, CreateConnectionRequest,
-    ImportConnectionsResult, UpdateConnectionRequest, CONNECTION_EXPORT_FILE_VERSION,
+    AuthType, ConnectionInfo, ConnectionSummary, CreateConnectionRequest, UpdateConnectionRequest,
 };
+#[cfg(test)]
+use crate::terminal::models::{ConnectionExportFile, ImportConnectionsResult, CONNECTION_EXPORT_FILE_VERSION};
 use rusqlite::{params, Connection};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+#[cfg(test)]
+use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
@@ -267,6 +271,7 @@ pub fn reorder(
     }
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct ConnectionDuplicateKey {
     name: String,
@@ -283,6 +288,7 @@ struct ConnectionDuplicateKey {
     is_important: bool,
 }
 
+#[cfg(test)]
 fn connection_duplicate_key(
     connection: &ConnectionInfo,
     group_name: Option<String>,
@@ -303,6 +309,7 @@ fn connection_duplicate_key(
     }
 }
 
+#[cfg(test)]
 pub fn export_all(conn: &Connection) -> Result<ConnectionExportFile, rusqlite::Error> {
     Ok(ConnectionExportFile {
         version: CONNECTION_EXPORT_FILE_VERSION,
@@ -312,6 +319,7 @@ pub fn export_all(conn: &Connection) -> Result<ConnectionExportFile, rusqlite::E
     })
 }
 
+#[cfg(test)]
 pub fn import_all(
     conn: &Connection,
     file: &ConnectionExportFile,

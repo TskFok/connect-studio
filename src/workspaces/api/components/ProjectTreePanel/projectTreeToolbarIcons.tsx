@@ -63,28 +63,6 @@ export function IconProjectTreeAddModule() {
 }
 
 /** 导出到文件：自托盘向上的箭头 */
-export function IconProjectTreeExport() {
-  return (
-    <svg
-      className="project-tree-toolbar-icon-svg"
-      width={16}
-      height={16}
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden
-    >
-      <path d="M12 3v12" />
-      <path d="m7 8 5-5 5 5" />
-      <path d="M3 14v4a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4" />
-    </svg>
-  );
-}
-
-/** 接口文档 HTML：文本页 */
 export function IconProjectTreeDocHtml() {
   return (
     <svg

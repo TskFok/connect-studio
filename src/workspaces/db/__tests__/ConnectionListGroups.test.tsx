@@ -11,17 +11,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectionList } from "../components/connection/ConnectionList";
 import { useConnectionStore } from "../stores/connectionStore";
 import * as api from "../services/tauriCommands";
-import { open, save } from "@tauri-apps/plugin-dialog";
 import { getSortableGroupSectionStyle } from "../utils/connectionGroups";
 import type { ConnectionConfig } from "../types";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
-}));
-
-vi.mock("@tauri-apps/plugin-dialog", () => ({
-  open: vi.fn(),
-  save: vi.fn(),
 }));
 
 vi.mock("../services/tauriCommands", () => ({
@@ -37,8 +31,6 @@ vi.mock("../services/tauriCommands", () => ({
   setConnectionGroupCollapsed: vi.fn(),
   reorderConnectionGroups: vi.fn(),
   moveConnectionToGroup: vi.fn(),
-  exportConnections: vi.fn(),
-  importConnections: vi.fn(),
   testConnection: vi.fn(),
   connect: vi.fn(),
   disconnect: vi.fn(),
@@ -102,8 +94,6 @@ describe("ConnectionList groups", () => {
     vi.clearAllMocks();
     vi.mocked(api.listSavedConnections).mockResolvedValue(connections);
     vi.mocked(api.listConnectionGroups).mockResolvedValue(groups);
-    vi.mocked(open).mockResolvedValue(null);
-    vi.mocked(save).mockResolvedValue(null);
   });
 
   it("渲染未分组、自定义组和新建分组入口", () => {
@@ -120,19 +110,17 @@ describe("ConnectionList groups", () => {
     render(<ConnectionList />);
 
     expect(
-      screen.getByRole("button", { name: "导入连接" })
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: "导入连接" })
+    ).not.toBeInTheDocument();
     expect(
-      screen.getByRole("button", { name: "导出连接" })
-    ).toBeInTheDocument();
+      screen.queryByRole("button", { name: "导出连接" })
+    ).not.toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "新建分组" })
     ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "新建连接" })
     ).toBeInTheDocument();
-    expect(screen.getByTestId("import-connections")).toHaveTextContent("");
-    expect(screen.getByTestId("export-connections")).toHaveTextContent("");
     expect(screen.getByTestId("create-connection-group")).toHaveTextContent("");
     expect(screen.getByTestId("create-connection")).toHaveTextContent("");
   });
@@ -281,100 +269,5 @@ describe("ConnectionList groups", () => {
     });
   });
 
-  it("导出连接时密码确认不一致不打开保存对话框", async () => {
-    render(<ConnectionList />);
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "导出连接" }));
-    });
-
-    fireEvent.change(await screen.findByLabelText("导出密码"), {
-      target: { value: "one-password" },
-    });
-    fireEvent.change(screen.getByLabelText("确认密码"), {
-      target: { value: "another-password" },
-    });
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "导出" }));
-    });
-
-    expect(save).not.toHaveBeenCalled();
-    expect(api.exportConnections).not.toHaveBeenCalled();
-  });
-
-  it("导出连接时输入一致密码后选择文件并调用导出", async () => {
-    vi.mocked(save).mockResolvedValue("/tmp/db-connect-connections.json");
-    vi.mocked(api.exportConnections).mockResolvedValue(2);
-
-    render(<ConnectionList />);
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "导出连接" }));
-    });
-
-    fireEvent.change(await screen.findByLabelText("导出密码"), {
-      target: { value: "迁移密码" },
-    });
-    fireEvent.change(screen.getByLabelText("确认密码"), {
-      target: { value: "迁移密码" },
-    });
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "导出" }));
-    });
-
-    await waitFor(() => {
-      expect(api.exportConnections).toHaveBeenCalledWith(
-        "/tmp/db-connect-connections.json",
-        "迁移密码"
-      );
-    });
-  });
-
-  it("导入连接时未输入密码不调用导入", async () => {
-    vi.mocked(open).mockResolvedValue("/tmp/db-connect-connections.json");
-
-    render(<ConnectionList />);
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "导入连接" }));
-    });
-
-    await screen.findByLabelText("导入密码");
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "导入" }));
-    });
-
-    expect(api.importConnections).not.toHaveBeenCalled();
-  });
-
-  it("导入连接时输入密码后调用导入并刷新", async () => {
-    vi.mocked(open).mockResolvedValue("/tmp/db-connect-connections.json");
-    vi.mocked(api.importConnections).mockResolvedValue({
-      imported_connections: 1,
-      imported_groups: 1,
-    });
-
-    render(<ConnectionList />);
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "导入连接" }));
-    });
-
-    fireEvent.change(await screen.findByLabelText("导入密码"), {
-      target: { value: "迁移密码" },
-    });
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "导入" }));
-    });
-
-    await waitFor(() => {
-      expect(api.importConnections).toHaveBeenCalledWith(
-        "/tmp/db-connect-connections.json",
-        "迁移密码"
-      );
-    });
-  });
 });

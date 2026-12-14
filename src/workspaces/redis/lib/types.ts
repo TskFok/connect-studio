@@ -48,43 +48,6 @@ export interface SaveConnectionInput {
   clear_client_certificate: boolean;
 }
 
-export interface ConnectionExportProfile {
-  ssh?: SshExportConfig | null;
-  sentinel?: Omit<SentinelConfig, "has_password"> | null;
-  cluster?: ClusterConfig | null;
-  name: string;
-  host: string;
-  port: number;
-  username: string | null;
-  database: number;
-  tls: boolean;
-  verify_server_cert: boolean;
-  ca_certificate_name: string | null;
-  client_certificate_name: string | null;
-}
-
-export interface ConnectionExportDocument {
-  version: number;
-  connections: ConnectionExportProfile[];
-}
-
-export interface ImportConnectionsInput {
-  content: string;
-}
-
-export interface ConnectionImportFailure {
-  index: number;
-  name: string | null;
-  code: string;
-  message: string;
-}
-
-export interface ImportConnectionsResult {
-  imported: ConnectionProfile[];
-  failed: ConnectionImportFailure[];
-  ignored_secret_fields: number;
-}
-
 export interface ConnectionInfo {
   server_version: string;
   resolved_endpoint?: ConnectionEndpoint | null;
@@ -119,7 +82,8 @@ export interface TerminalSshHostSummary {
   updatedAt: number;
 }
 
-export interface SshExportConfig {
+export interface SshConfig {
+  terminal_ssh_connection_id?: string | null;
   host: string;
   port: number;
   username: string;
@@ -131,9 +95,6 @@ export interface SshExportConfig {
   has_known_hosts_file: boolean;
 }
 
-export interface SshConfig extends SshExportConfig {
-  terminal_ssh_connection_id?: string | null;
-}
 export type TestConnectionInput = SaveConnectionInput;
 export type ConnectionTargetKind = "standalone" | "sentinel" | "cluster";
 export type NodeScope = "routed" | "primary_nodes" | "all_nodes" | { node: string };

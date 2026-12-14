@@ -1,7 +1,8 @@
+#[cfg(test)]
 use crate::terminal::crypto;
 use crate::terminal::db::{self, Database};
 use crate::terminal::models::*;
-use tauri::{AppHandle, Manager, State};
+use tauri::State;
 
 #[tauri::command]
 pub fn list_connection_summaries(
@@ -48,6 +49,7 @@ pub fn reorder_connections(
         .map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
 fn validate_export_password(password: &str) -> Result<(), String> {
     if password.is_empty() {
         return Err("导出密码不能为空".to_string());
@@ -55,6 +57,7 @@ fn validate_export_password(password: &str) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(test)]
 pub fn build_encrypted_export_file(
     export: &ConnectionExportFile,
     password: &str,
@@ -70,6 +73,7 @@ pub fn build_encrypted_export_file(
     })
 }
 
+#[cfg(test)]
 pub fn decrypt_export_file(
     file: &ConnectionEncryptedExportFile,
     password: &str,
@@ -93,6 +97,7 @@ pub fn decrypt_export_file(
     Ok(export)
 }
 
+#[cfg(test)]
 fn export_connections_with_work<F>(
     db: &Database,
     password: &str,
@@ -110,11 +115,13 @@ where
     })
 }
 
+#[cfg(test)]
 fn read_export_snapshot(db: &Database) -> Result<ConnectionExportFile, String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     db::connection::export_all(&conn).map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
 fn write_export_file(
     export: &ConnectionExportFile,
     password: &str,
@@ -123,46 +130,6 @@ fn write_export_file(
     let encrypted = build_encrypted_export_file(export, password)?;
     let json = serde_json::to_string_pretty(&encrypted).map_err(|e| e.to_string())?;
     std::fs::write(path, json).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-pub async fn export_connections_file(
-    app: AppHandle,
-    path: String,
-    password: String,
-) -> Result<ExportConnectionsResult, String> {
-    validate_export_password(&password)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let db = app.state::<Database>();
-        export_connections_with_work(&db, &password, |export, password| {
-            write_export_file(export, password, &path)
-        })
-    })
-    .await
-    .map_err(|e| format!("导出任务执行失败: {e}"))?
-}
-
-#[tauri::command]
-pub fn import_connections_file(
-    db: State<'_, Database>,
-    path: String,
-    password: String,
-) -> Result<ImportConnectionsResult, String> {
-    let json = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-
-    if let Ok(legacy) = serde_json::from_str::<ConnectionExportFile>(&json) {
-        if legacy.version == CONNECTION_EXPORT_FILE_VERSION
-            && (!legacy.groups.is_empty() || !legacy.connections.is_empty())
-        {
-            return Err("该备份文件未加密，无法导入。请使用当前版本重新导出加密备份。".to_string());
-        }
-    }
-
-    let file: ConnectionEncryptedExportFile =
-        serde_json::from_str(&json).map_err(|e| format!("无效的连接备份文件: {e}"))?;
-    let export = decrypt_export_file(&file, &password)?;
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
-    db::connection::import_all(&conn, &export).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -350,7 +317,8 @@ mod tests {
     }
 
     #[test]
-    fn read_export_snapshot_returns_without_holding_database_lock() {
+    #[cfg(test)]
+fn read_export_snapshot_returns_without_holding_database_lock() {
         let db = Database(Mutex::new(crate::terminal::db::create_test_db()));
         let snapshot = read_export_snapshot(&db).unwrap();
         assert_eq!(snapshot.groups.len(), 0);

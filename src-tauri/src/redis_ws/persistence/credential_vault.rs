@@ -275,6 +275,51 @@ impl CredentialVault {
 }
 
 impl SecretStore for CredentialVault {
+    fn backup_snapshot(
+        &self, ids: &[String], include_unassigned: bool,
+    ) -> Result<BTreeMap<String, ConnectionSecrets>, AppError> {
+        let mut key = self.key.lock().map_err(|_| AppError::PersistenceFailed)?;
+        let _file_lock = lock_private_file(&self.path.with_extension("lock"))
+            .map_err(|_| AppError::PersistenceFailed)?;
+        let stored = self.load(&mut key)?;
+        let mut snapshot = BTreeMap::new();
+        if include_unassigned {
+            snapshot.extend(stored.iter().filter_map(|(id, value)|
+                value.as_ref().map(|value| (id.clone(), value.clone()))));
+        }
+        for id in ids {
+            let value = match stored.get(id) {
+                Some(value) => value.clone(),
+                None => self.legacy.read(id)?,
+            };
+            if let Some(value) = value {
+                snapshot.insert(id.clone(), value);
+            }
+        }
+        Ok(snapshot)
+    }
+
+    fn apply_backup(
+        &self,
+        clear: &[String],
+        entries: &BTreeMap<String, ConnectionSecrets>,
+        replace: bool,
+    ) -> Result<(), AppError> {
+        let mut key = self.key.lock().map_err(|_| AppError::PersistenceFailed)?;
+        let _file_lock = lock_private_file(&self.path.with_extension("lock"))
+            .map_err(|_| AppError::PersistenceFailed)?;
+        let mut stored = self.load(&mut key)?;
+        if replace {
+            // Preserve tombstones so entries from a legacy keychain cannot reappear.
+            for value in stored.values_mut() {
+                *value = None;
+            }
+        }
+        stored.extend(clear.iter().map(|id| (id.clone(), None)));
+        stored.extend(entries.iter().map(|(id, secrets)| (id.clone(), Some(secrets.clone()))));
+        self.save(&stored, self.unlock(&mut key, true)?)
+    }
+
     fn read(&self, connection_id: &str) -> Result<Option<ConnectionSecrets>, AppError> {
         let mut key = self.key.lock().map_err(|_| AppError::PersistenceFailed)?;
         let _file_lock = lock_private_file(&self.path.with_extension("lock"))

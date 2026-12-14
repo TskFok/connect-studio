@@ -25,7 +25,7 @@ pub use browser::{
     rename_key, scan_keys, set_key, set_key_ttl,
 };
 pub use connections::{
-    close_connection, export_connections, import_connections, list_connections, open_connection,
+    close_connection, list_connections, open_connection,
     redis_delete_connection, redis_test_connection, save_connection,
 };
 pub use database::{

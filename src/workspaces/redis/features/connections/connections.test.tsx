@@ -12,8 +12,6 @@ const {
   closeConnectionMock,
   deleteConnectionMock,
   testConnectionMock,
-  exportConnectionsMock,
-  importConnectionsMock,
   onOpenConnectionMock,
   listConnectionTagsMock,
   saveConnectionTagsMock,
@@ -25,8 +23,6 @@ const {
   closeConnectionMock: vi.fn(),
   deleteConnectionMock: vi.fn(),
   testConnectionMock: vi.fn(),
-  exportConnectionsMock: vi.fn(),
-  importConnectionsMock: vi.fn(),
   onOpenConnectionMock: vi.fn(),
   listConnectionTagsMock: vi.fn(),
   saveConnectionTagsMock: vi.fn(),
@@ -45,8 +41,6 @@ vi.mock("../../lib/tauri", () => ({
   closeConnection: closeConnectionMock,
   deleteConnection: deleteConnectionMock,
   testConnection: testConnectionMock,
-  exportConnections: exportConnectionsMock,
-  importConnections: importConnectionsMock,
 }));
 
 vi.mock("../../lib/pickLocalFile", () => ({
@@ -408,76 +402,11 @@ describe("Redis 连接管理页面", () => {
     expect(testConnectionMock.mock.calls[1][0]).toMatchObject({ ssh_password: null, profile: { ssh: { auth_method: "agent", has_password: false } } });
   });
 
-  it("导出连接时调用 typed IPC 并显示成功反馈", async () => {
-    exportConnectionsMock.mockResolvedValue({ version: 2, connections: [] });
-    render(<ConnectionPage onOpenConnection={onOpenConnectionMock} />);
-
-    await screen.findByText("还没有 Redis 连接");
-    vi.useFakeTimers();
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "导出连接" }));
-    });
-
-    expect(exportConnectionsMock).toHaveBeenCalledTimes(1);
-    expect(screen.getByRole("status")).toHaveTextContent("连接已导出");
-    act(() => vi.advanceTimersByTime(3000));
-    expect(screen.queryByText(/连接已导出/)).not.toBeInTheDocument();
-  });
-
-  it("导入 JSON 后追加连接并显示部分成功及敏感字段忽略提示", async () => {
-    importConnectionsMock.mockResolvedValue({
-      imported: [localProfile],
-      failed: [
-        {
-          index: 1,
-          name: "Broken",
-          code: "INVALID_CONNECTION",
-          message: "连接配置无效",
-        },
-      ],
-      ignored_secret_fields: 1,
-    });
-    render(<ConnectionPage onOpenConnection={onOpenConnectionMock} />);
-
-    const file = new File(
-      ['{"connections":[]}'],
-      "connections.json",
-      { type: "application/json" },
-    );
-    fireEvent.change(screen.getByLabelText("导入连接文件"), {
-      target: { files: [file] },
-    });
-
-    await waitFor(() => expect(importConnectionsMock).toHaveBeenCalledTimes(1));
-    expect(importConnectionsMock).toHaveBeenCalledWith({
-      content: '{"connections":[]}',
-    });
-    const alert = await screen.findByRole("alert");
-    expect(screen.getByRole("region", { name: "操作提示" })).toContainElement(alert);
-    expect(alert).toHaveTextContent("部分导入");
-    expect(alert).toHaveTextContent("已忽略 1 个敏感字段");
-    expect(alert).toHaveTextContent("Broken");
-  });
-
-  it("导入时忽略敏感字段显示临时错误 Toast", async () => {
-    importConnectionsMock.mockResolvedValue({
-      imported: [localProfile],
-      failed: [],
-      ignored_secret_fields: 1,
-    });
-    render(<ConnectionPage onOpenConnection={onOpenConnectionMock} />);
-    await screen.findByText("还没有 Redis 连接");
-    vi.useFakeTimers();
-
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText("导入连接文件"), {
-        target: { files: [new File(['{"connections":[]}'], "connections.json", { type: "application/json" })] },
-      });
-    });
-
-    expect(screen.getByRole("alert")).toHaveTextContent("已忽略 1 个敏感字段");
-    act(() => vi.advanceTimersByTime(3000));
-    expect(screen.queryByText("已忽略 1 个敏感字段")).not.toBeInTheDocument();
+  it("只展示连接管理操作", async () => {
+    render(<ConnectionPage onOpenConnection={vi.fn()} />);
+    expect(await screen.findByRole("button", { name: "新增连接" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("导入连接文件")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "导出连接" })).not.toBeInTheDocument();
   });
 
   it("测试连接成功提示会自动消失", async () => {
@@ -491,18 +420,6 @@ describe("Redis 连接管理页面", () => {
     expect(screen.getByText(/连接成功/)).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(3000));
     expect(screen.queryByText(/连接成功/)).not.toBeInTheDocument();
-  });
-
-  it("拒绝超过 10 MiB 的连接导入文件", async () => {
-    render(<ConnectionPage onOpenConnection={onOpenConnectionMock} />);
-    const file = new File(["{}"], "too-large.json", { type: "application/json" });
-    Object.defineProperty(file, "size", { value: 10 * 1024 * 1024 + 1 });
-    fireEvent.change(screen.getByLabelText("导入连接文件"), {
-      target: { files: [file] },
-    });
-
-    expect(await screen.findByRole("alert")).toHaveTextContent("不能超过 10 MB");
-    expect(importConnectionsMock).not.toHaveBeenCalled();
   });
 
   it("连接列表展示数据库和本地连接标记，详细配置留在编辑表单", async () => {

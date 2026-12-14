@@ -341,6 +341,20 @@ impl EsSecretsVault {
         })
     }
 
+    pub(crate) fn backup_values(&self) -> Result<std::collections::BTreeMap<String, String>, String> {
+        self.with_read(|vault| vault.values.iter().map(|(key, value)| (key.clone(), value.clone())).collect())
+    }
+
+    pub(crate) fn restore_backup_values(
+        &self,
+        values: &std::collections::BTreeMap<String, String>,
+    ) -> Result<(), String> {
+        self.with_mut(|vault| {
+            vault.values = values.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
+            Ok(())
+        })
+    }
+
     pub(super) fn with_read<F, R>(&self, operation: F) -> Result<R, String>
     where
         F: FnOnce(&SecretsVault) -> R,

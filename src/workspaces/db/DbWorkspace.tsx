@@ -1,3 +1,4 @@
+import type { BackupMode } from "../../views/backup";
 import "@ant-design/v5-patch-for-react-19";
 import {
   forwardRef,
@@ -90,6 +91,7 @@ export interface DbWorkspaceHandle {
   openConnection: (connectionId: string) => void;
   toggleSidebar: () => void;
   refreshTerminalSshHosts: () => void;
+  reload: (mode?: BackupMode) => Promise<void>;
 }
 
 export interface DbWorkspaceProps {
@@ -791,6 +793,18 @@ export const DbWorkspace = forwardRef<DbWorkspaceHandle, DbWorkspaceProps>(
         },
         toggleSidebar() {
           setSidebarCollapsed((prev) => !prev);
+        },
+        async reload(mode = "merge") {
+          const store = useConnectionStore.getState();
+          if (mode === "replace") {
+            for (const id of Object.keys(store.activeConnections)) {
+              await store.forceCleanupConnection(id);
+            }
+            store.hideConnectionForm();
+            setSidebarMode("connections");
+          }
+          setTerminalSshRefreshSeq((seq) => seq + 1);
+          await store.reloadSavedConnectionCatalog();
         },
         refreshTerminalSshHosts() {
           setTerminalSshRefreshSeq((seq) => seq + 1);

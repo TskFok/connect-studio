@@ -12,6 +12,7 @@ export interface TerminalController {
   toggleSidebar: () => void;
   openHostModal: () => void;
   closeHostModal: () => void;
+  reload: () => Promise<void> | void;
   destroy: () => void;
 }
 
@@ -64,6 +65,9 @@ export function initTerminalWorkspace(
     },
     closeHostModal() {
       // Radix Dialog 自行响应 Escape，不干预终端内 Esc
+    },
+    reload() {
+      return workspaceRef.current?.reload();
     },
     destroy() {
       root.unmount();

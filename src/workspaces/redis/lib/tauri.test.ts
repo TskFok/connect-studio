@@ -18,7 +18,6 @@ import {
   deleteJsonPath,
   deleteSearchIndex,
   deleteStreamConsumer,
-  exportConnections,
   deleteStreamConsumerGroup,
   executeCommands,
   executeCommand,
@@ -43,7 +42,6 @@ import {
   analyzeDatabase,
   getAppSettings,
   importKeys,
-  importConnections,
   listQueryLibrary,
   listCommandHistory,
   listConnections,
@@ -86,7 +84,6 @@ import type {
   QueryLibraryItemInput,
   ConnectionInfo,
   ConnectionProfile,
-  ConnectionExportDocument,
   ExportedKey,
   JsonMutationResult,
   JsonPathValue,
@@ -99,7 +96,6 @@ import type {
   SearchQueryResult,
   RedisValue,
   SaveConnectionInput,
-  ImportConnectionsResult,
   SaveCommandHistoryInput,
   ScanPage,
   SlowLogConfig,
@@ -279,24 +275,6 @@ describe("Tauri IPC bridge", () => {
     await deleteConnection("local");
     expect(invokeMock).toHaveBeenLastCalledWith("redis_delete_connection", {
       connection_id: "local",
-    });
-  });
-
-  it("为连接配置导入导出使用 typed IPC 合同", async () => {
-    const document: ConnectionExportDocument = { version: 2, connections: [] };
-    const result: ImportConnectionsResult = {
-      imported: [],
-      failed: [],
-      ignored_secret_fields: 0,
-    };
-    invokeMock.mockResolvedValueOnce(document).mockResolvedValueOnce(result);
-
-    await expect(exportConnections()).resolves.toEqual(document);
-    expect(invokeMock).toHaveBeenLastCalledWith("export_connections");
-
-    await expect(importConnections({ content: "{}" })).resolves.toEqual(result);
-    expect(invokeMock).toHaveBeenLastCalledWith("import_connections", {
-      input: { content: "{}" },
     });
   });
 

@@ -1,0 +1,348 @@
+use super::*;
+
+#[test]
+fn encrypted_backup_rejects_wrong_password_tampering_and_versions() {
+    let payload = fixture();
+    let encrypted = encrypt(&payload, "备份密码").unwrap();
+    assert!(!encrypted.contains("redis-password"));
+    assert_eq!(
+        decrypt(&encrypted, "备份密码").unwrap().redis.secrets["redis"]
+            .password
+            .as_deref(),
+        Some("redis-password")
+    );
+    assert!(decrypt(&encrypted, "错误密码")
+        .err()
+        .unwrap()
+        .contains("密码错误"));
+    let mut envelope: serde_json::Value = serde_json::from_str(&encrypted).unwrap();
+    envelope["version"] = 2.into();
+    assert!(decrypt(&envelope.to_string(), "备份密码")
+        .err()
+        .unwrap()
+        .contains("版本"));
+    envelope["version"] = 1.into();
+    envelope["format"] = "other".into();
+    assert!(decrypt(&envelope.to_string(), "备份密码")
+        .err()
+        .unwrap()
+        .contains("格式"));
+    envelope["format"] = ENCRYPTED_FORMAT.into();
+    envelope["exported_at"] = 0.into();
+    assert!(decrypt(&envelope.to_string(), "备份密码")
+        .err()
+        .unwrap()
+        .contains("篡改"));
+}
+
+#[test]
+fn merge_remaps_every_ssh_reference_and_its_credentials() {
+    let mut payload = fixture();
+    payload.remap(Mode::Merge).unwrap();
+    let id = &payload.terminal.connections[0].id;
+    assert_ne!(id, "term");
+    assert_eq!(
+        payload.database.connections[0]
+            .ssh
+            .as_ref()
+            .unwrap()
+            .terminal_ssh_connection_id
+            .as_ref(),
+        Some(id)
+    );
+    assert_eq!(
+        payload.redis.profiles[0]
+            .ssh
+            .as_ref()
+            .unwrap()
+            .terminal_ssh_connection_id
+            .as_ref(),
+        Some(id)
+    );
+    assert_eq!(
+        payload.elasticsearch.connections[0]["sshTunnel"]["terminalSshConnectionId"],
+        id.as_str()
+    );
+    let es_id = payload.elasticsearch.connections[0]["id"].as_str().unwrap();
+    assert_eq!(payload.elasticsearch.requests[0]["connectionId"], es_id);
+    let legacy_id = payload.elasticsearch.ssh_profiles[0]["id"]
+        .as_str()
+        .unwrap();
+    assert_ne!(legacy_id, "legacy");
+    assert_eq!(
+        payload.elasticsearch.connections[1]["sshProfileId"],
+        legacy_id
+    );
+    assert_eq!(
+        payload.elasticsearch.secrets[&format!("sec:{legacy_id}:ssh-auth-secret")],
+        "ssh secret"
+    );
+    assert_eq!(
+        payload.elasticsearch.secrets[&format!("sec:{es_id}:bearer-token")],
+        "es-token"
+    );
+    let redis_id = &payload.redis.profiles[0].id;
+    assert_ne!(redis_id, "redis");
+    assert!(payload.redis.connection_tags.contains_key(redis_id));
+    assert_eq!(
+        payload.redis.secrets[redis_id].ca_certificate.as_deref(),
+        Some("CA PEM")
+    );
+}
+
+fn fixture() -> Backup {
+    let time = "2026-12-11T00:00:00Z";
+    serde_json::from_value(serde_json::json!({
+        "format": FORMAT, "version": VERSION, "exported_at": 1,
+        "terminal": {
+            "groups": [{ "id": "group", "name": "Group", "color": "#000", "createdAt": 1, "sortOrder": 0 }],
+            "connections": [{
+                "id": "term", "name": "Host", "host": "localhost", "port": 22, "username": "user",
+                "authType": "key_password", "password": "ssh-password", "privateKey": "private-key",
+                "privateKeyPassphrase": "passphrase", "groupId": "group",
+                "createdAt": 1, "updatedAt": 1, "sortOrder": 0,
+            }],
+        },
+        "database": {
+            "groups": [{ "id": "db-group", "name": "Database", "collapsed": true }],
+            "connections": [{
+                "id": "db", "name": "Database", "host": "localhost", "port": 3306, "username": "user",
+                "password": "db-password", "ssl_ca_path": "/test/ca.pem", "group_id": "db-group",
+                "ssh": { "host": "", "port": 22, "username": "", "terminal_ssh_connection_id": "term" },
+            }],
+        },
+        "redis": {
+            "profiles": [{
+                "id": "redis", "name": "Redis", "host": "localhost", "port": 6379, "database": 0,
+                "has_password": true, "tls": true, "has_ca_certificate": true, "has_client_certificate": true,
+                "ssh": { "host": "", "port": 22, "username": "", "terminal_ssh_connection_id": "term" },
+            }],
+            "connection_tags": { "redis": [{ "key": "env", "value": "test" }] },
+            "secrets": {
+                "redis": { "password": "redis-password", "ca_certificate": "CA PEM", "client_certificate": "Client PEM",
+                    "client_key": "Key PEM", "ssh_private_key": "SSH key", "ssh_password": "SSH password",
+                    "ssh_passphrase": "SSH passphrase", "sentinel_password": "sentinel" },
+            },
+        },
+        "elasticsearch": {
+            "connections": [{
+                "id": "es", "name": "Search", "baseUrl": "https://localhost:9200", "username": "",
+                "auth": { "type": "bearer" }, "tls": { "mode": "default" },
+                "environment": "dev", "readonly": false, "insecureTls": false,
+                "sshProfileId": "term", "createdAt": time, "updatedAt": time, "lastUsedAt": time,
+                "sshTunnel": { "host": "localhost", "port": 22, "username": "user", "authMethod": "password",
+                    "privateKeyPath": "", "terminalSshConnectionId": "term" },
+            }, {
+                "id": "es-legacy", "name": "Legacy search", "baseUrl": "https://localhost:9201", "username": "user",
+                "auth": { "type": "basic" }, "tls": { "mode": "default" },
+                "environment": "dev", "readonly": true, "insecureTls": false,
+                "sshProfileId": "legacy", "createdAt": time, "updatedAt": time, "lastUsedAt": time,
+            }],
+            "sshProfiles": [{
+                "id": "legacy", "name": "Legacy SSH", "hostKeyPolicy": "strict",
+                "createdAt": time, "updatedAt": time, "lastVerifiedAt": time,
+                "tunnel": { "host": "localhost", "port": 22, "username": "user", "authMethod": "password", "privateKeyPath": "" },
+            }],
+            "requests": [{
+                "id": "request", "connectionId": "es", "name": "Health", "method": "GET", "path": "/_cluster/health",
+                "body": "", "tags": ["health"], "sortOrder": 1, "updatedAt": time,
+            }],
+            "secrets": { "sec:es:bearer-token": "es-token", "pwd:es-legacy:user": "basic password",
+                "sec:legacy:ssh-auth-secret": "ssh secret" },
+        },
+        "api": {
+            "projects": [{
+                "id": 1, "name": "Project", "global_config": "{\"headers\":[],\"variables\":[]}",
+                "sort_order": 0, "created_at": 1, "updated_at": 1,
+                "modules": [{
+                    "id": 1, "project_id": 1, "name": "Module", "sort_order": 0, "created_at": 1, "updated_at": 1,
+                    "endpoints": [{
+                        "id": 1, "module_id": 1, "name": "Endpoint", "protocol": "http", "method": "GET", "url": "/health",
+                        "sort_order": 0, "created_at": 1, "updated_at": 1, "response_status": 200, "response_body": "{\"ok\":true}",
+                    }],
+                }],
+            }],
+            "favorites": [{
+                "id": 1, "name": "Favorite", "protocol": "http", "method": "GET", "url": "/health",
+                "created_at": 1, "updated_at": 1,
+            }],
+        },
+    })).unwrap()
+}
+
+fn attach_test_api(conn: &Connection) {
+    conn.execute_batch(
+        "ATTACH DATABASE ':memory:' AS api_backup;
+        CREATE TABLE api_backup.projects (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, sort_order INTEGER, global_config TEXT, created_at INTEGER, updated_at INTEGER);
+        CREATE TABLE api_backup.modules (id INTEGER PRIMARY KEY AUTOINCREMENT, project_id INTEGER REFERENCES projects(id), name TEXT, sort_order INTEGER, created_at INTEGER, updated_at INTEGER);
+        CREATE TABLE api_backup.api_endpoints (id INTEGER PRIMARY KEY AUTOINCREMENT, module_id INTEGER REFERENCES modules(id), name TEXT, protocol TEXT, method TEXT, url TEXT, headers TEXT, params TEXT, body TEXT, sort_order INTEGER, created_at INTEGER, updated_at INTEGER, response_status INTEGER, response_time_ms INTEGER, response_headers TEXT, response_body TEXT);
+        CREATE TABLE api_backup.favorites (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, protocol TEXT, method TEXT, url TEXT, headers TEXT, params TEXT, body TEXT, created_at INTEGER, updated_at INTEGER);
+        CREATE TABLE api_backup.request_history (id INTEGER PRIMARY KEY);
+        INSERT INTO api_backup.request_history VALUES (42);"
+    ).unwrap();
+}
+
+#[test]
+fn merge_preserves_existing_sqlite_rows_and_creates_new_projects_with_responses() {
+    let conn = crate::terminal::db::create_test_db();
+    attach_test_api(&conn);
+    let original = fixture();
+    terminal::write(&conn, &original.terminal, Mode::Replace).unwrap();
+    api::write(&conn, original.api, Mode::Replace).unwrap();
+    let mut imported = fixture();
+    imported.remap(Mode::Merge).unwrap();
+    terminal::write(&conn, &imported.terminal, Mode::Merge).unwrap();
+    api::write(&conn, imported.api, Mode::Merge).unwrap();
+
+    let catalog = terminal::read(&conn).unwrap();
+    assert_eq!(catalog.connections.len(), 2);
+    assert_eq!(catalog.groups.len(), 2);
+    assert_eq!(catalog.connections[0].id, "term");
+    assert_eq!(
+        catalog.connections[1].group_id.as_deref(),
+        Some(catalog.groups[1].id.as_str())
+    );
+    assert_eq!(
+        catalog.connections[1].private_key_passphrase.as_deref(),
+        Some("passphrase")
+    );
+    let read = serde_json::to_value(api::read(&conn).unwrap()).unwrap();
+    let existing = &read["projects"][0];
+    let added = &read["projects"][1];
+    assert_eq!(existing["id"], 1);
+    assert_eq!(added["id"], 2);
+    assert_eq!(added["modules"][0]["project_id"], 2);
+    assert_eq!(added["modules"][0]["endpoints"][0]["module_id"], 2);
+    assert_eq!(
+        added["modules"][0]["endpoints"][0]["response_body"],
+        "{\"ok\":true}"
+    );
+    assert_eq!(read["favorites"].as_array().unwrap().len(), 2);
+}
+
+#[test]
+fn replace_restores_complete_catalog_and_redis_vault_and_removes_old_entries() {
+    use crate::redis_ws::persistence::{
+        CredentialVault, JsonProfileRepository, MemoryKeys, NoopSecretStore, SecretStore,
+    };
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Arc::new(CredentialVault::new(
+        dir.path().join("vault.json"),
+        Arc::new(MemoryKeys::new(4)),
+        Arc::new(NoopSecretStore),
+    ));
+    let state = RedisAppState::with_data_dir(
+        Arc::new(JsonProfileRepository::new(
+            dir.path().join("connections.json"),
+        )),
+        vault.clone(),
+        dir.path().to_owned(),
+    );
+    let mut old = fixture();
+    old.redis.profiles[0].id = "old".into();
+    let old_secret = old.redis.secrets.remove("redis").unwrap();
+    old.redis.secrets.insert("old".into(), old_secret);
+    old.redis.connection_tags.clear();
+    old.redis.write(&state, &[], false).unwrap();
+    vault.write("orphan", &old.redis.secrets["old"]).unwrap();
+
+    let mut backup = fixture();
+    backup.remap(Mode::Replace).unwrap();
+    backup.redis.write(&state, &["old".into()], true).unwrap();
+    assert_eq!(state.profiles.load().unwrap(), backup.redis.profiles);
+    assert_eq!(
+        redis::RedisBackup::read(&state, false)
+            .unwrap()
+            .connection_tags,
+        backup.redis.connection_tags
+    );
+    assert_eq!(
+        vault.read("redis").unwrap().unwrap(),
+        backup.redis.secrets["redis"]
+    );
+    assert!(vault.read("old").unwrap().is_none());
+    assert!(vault.read("orphan").unwrap().is_none());
+
+    let conn = crate::terminal::db::create_test_db();
+    attach_test_api(&conn);
+    let mut original = fixture();
+    original.remap(Mode::Merge).unwrap();
+    conn.execute_batch(
+        "INSERT INTO api_backup.projects VALUES (10, 'Old', 0, '{}', 0, 0);
+        INSERT INTO api_backup.modules VALUES (10, 10, 'Old', 0, 0, 0);
+        INSERT INTO api_backup.favorites (id, name) VALUES (10, 'Old');",
+    )
+    .unwrap();
+    terminal::write(&conn, &original.terminal, Mode::Merge).unwrap();
+    terminal::write(&conn, &backup.terminal, Mode::Replace).unwrap();
+    api::write(&conn, backup.api, Mode::Replace).unwrap();
+    assert_eq!(terminal::read(&conn).unwrap().connections[0].id, "term");
+    assert_eq!(terminal::read(&conn).unwrap().connections.len(), 1);
+    assert_eq!(api::read(&conn).unwrap().counts(), (1, 1, 1, 1));
+    assert_eq!(
+        conn.query_row("SELECT id FROM api_backup.request_history", [], |row| row
+            .get::<_, i64>(
+            0
+        ))
+        .unwrap(),
+        42
+    );
+}
+
+#[test]
+fn refuses_authenticated_payload_with_missing_references_or_wrong_inner_version() {
+    let mut backup = fixture();
+    backup.elasticsearch.requests[0]["connectionId"] = "missing".into();
+    let ciphertext = encrypt(&backup, "test").unwrap();
+    assert!(decrypt(&ciphertext, "test")
+        .err()
+        .unwrap()
+        .contains("请求关联连接"));
+    let mut backup = fixture();
+    backup.version = 2;
+    let ciphertext = encrypt(&backup, "test").unwrap();
+    assert!(decrypt(&ciphertext, "test").err().unwrap().contains("版本"));
+}
+
+#[test]
+fn missing_terminal_host_reference_never_points_to_a_different_local_host() {
+    let mut backup = fixture();
+    backup.terminal.connections.clear();
+    backup.identify_missing_terminal_hosts();
+    assert_eq!(backup.missing_terminal_hosts, ["term"]);
+    backup.remap(Mode::Merge).unwrap();
+    let id = &backup.missing_terminal_hosts[0];
+    assert_ne!(id, "term");
+    assert_eq!(
+        backup.elasticsearch.connections[0]["sshTunnel"]["terminalSshConnectionId"],
+        id.as_str()
+    );
+    assert_eq!(
+        backup.redis.profiles[0]
+            .ssh
+            .as_ref()
+            .unwrap()
+            .terminal_ssh_connection_id
+            .as_ref(),
+        Some(id)
+    );
+}
+
+#[test]
+fn es_credentials_append_in_merge_and_replace_completely_in_replace() {
+    let old = es::Secrets::from([
+        ("pwd:old:user".into(), "old".into()),
+        ("ai:api-key".into(), "local-ai".into()),
+    ]);
+    let imported = es::Secrets::from([
+        ("sec:new:bearer-token".into(), "new".into()),
+        ("ai:api-key".into(), "backup-ai".into()),
+    ]);
+    let merged = es::import_secrets(&old, &imported, Mode::Merge);
+    assert_eq!(merged["pwd:old:user"], "old");
+    assert_eq!(merged["sec:new:bearer-token"], "new");
+    assert_eq!(merged["ai:api-key"], "local-ai");
+    assert_eq!(es::import_secrets(&old, &imported, Mode::Replace), imported);
+}

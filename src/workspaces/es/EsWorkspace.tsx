@@ -1,3 +1,4 @@
+import type { BackupMode } from "../../views/backup";
 import "./styles/es-workspace.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {
@@ -41,6 +42,8 @@ export type EsWorkspaceHandle = {
   openConnection: (connectionId: string) => void;
   toggleSidebar: () => void;
   refreshTerminalSshHosts: () => void;
+  flushBackupState: () => Promise<() => void>;
+  reload: (mode?: BackupMode) => Promise<void>;
 };
 
 export type EsWorkspaceProps = {
@@ -59,7 +62,7 @@ type InnerBridgeProps = {
 
 function EsWorkspaceInner({ active, theme, registerHandle }: InnerBridgeProps) {
   const ready = useAppStateField("ready");
-  const { setCurrentConnection, refreshTerminalSshHosts } = useAppActions();
+  const { setCurrentConnection, refreshTerminalSshHosts, flushBackupState, reloadBackupState } = useAppActions();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -78,12 +81,20 @@ function EsWorkspaceInner({ active, theme, registerHandle }: InnerBridgeProps) {
       toggleSidebar: () => {
         window.dispatchEvent(new CustomEvent("cs:es-toggle-sidebar"));
       },
+      flushBackupState,
+      async reload(mode = "merge") {
+        if (mode === "replace") {
+          navigate("/connections");
+          queryClient.clear();
+        }
+        await reloadBackupState();
+      },
       refreshTerminalSshHosts: () => {
         void refreshTerminalSshHosts();
       },
     });
     return () => registerHandle(null);
-  }, [navigate, refreshTerminalSshHosts, registerHandle, setCurrentConnection]);
+  }, [navigate, refreshTerminalSshHosts, flushBackupState, reloadBackupState, registerHandle, setCurrentConnection]);
 
   useEffect(() => {
     if (!active) return;
@@ -145,6 +156,13 @@ export const EsWorkspace = forwardRef<EsWorkspaceHandle, EsWorkspaceProps>(
         openNewConnection: () => innerHandleRef.current?.openNewConnection(),
         openConnection: (connectionId: string) => innerHandleRef.current?.openConnection(connectionId),
         toggleSidebar: () => innerHandleRef.current?.toggleSidebar(),
+        async flushBackupState() {
+          if (!innerHandleRef.current) throw new Error("Elasticsearch 工作台正在初始化，请稍后重试。");
+          return innerHandleRef.current.flushBackupState();
+        },
+        async reload(mode = "merge") {
+          await innerHandleRef.current?.reload(mode);
+        },
         refreshTerminalSshHosts: () => innerHandleRef.current?.refreshTerminalSshHosts(),
       }),
       [],

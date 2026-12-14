@@ -1,3 +1,4 @@
+import type { BackupMode } from "./backup";
 import { createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { $req } from "../utils/dom";
@@ -15,6 +16,7 @@ export interface RedisController {
   openConnection: (connectionId: string) => void;
   toggleSidebar: () => void;
   refreshTerminalSshHosts: () => void;
+  reload: (mode?: BackupMode) => Promise<void> | void;
   destroy: () => void;
 }
 
@@ -75,6 +77,9 @@ export function initRedisWorkspace(
     },
     refreshTerminalSshHosts() {
       workspaceRef.current?.refreshTerminalSshHosts();
+    },
+    reload(mode: BackupMode = "merge") {
+      return workspaceRef.current?.reload(mode);
     },
     destroy() {
       root.unmount();

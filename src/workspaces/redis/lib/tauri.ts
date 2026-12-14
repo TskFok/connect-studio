@@ -25,7 +25,6 @@ import type {
   ConnectionInfo,
   ClusterTopology,
   ConnectionProfile,
-  ConnectionExportDocument,
   CreateSearchIndexInput,
   CreateKeyInput,
   CreateStreamConsumerGroupInput,
@@ -52,8 +51,6 @@ import type {
   GetStreamPendingEntriesInput,
   IpcError,
   ImportKeysInput,
-  ImportConnectionsInput,
-  ImportConnectionsResult,
   InstanceOverview,
   InstanceDetails,
   KeyInfo,
@@ -174,16 +171,6 @@ export function saveConnection(
 
 export function deleteConnection(connectionId: string): Promise<void> {
   return call<void>("redis_delete_connection", { connection_id: connectionId });
-}
-
-export function exportConnections(): Promise<ConnectionExportDocument> {
-  return call<ConnectionExportDocument>("export_connections");
-}
-
-export function importConnections(
-  input: ImportConnectionsInput,
-): Promise<ImportConnectionsResult> {
-  return call<ImportConnectionsResult>("import_connections", { input });
 }
 
 export function testConnection(input: SaveConnectionInput): Promise<ConnectionInfo> {

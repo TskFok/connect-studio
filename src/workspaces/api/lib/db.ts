@@ -7,12 +7,21 @@ const DB_PATH = 'sqlite:connect-studio.db';
 
 const DEFAULT_GLOBAL_CONFIG = '{"headers":[],"variables":[]}';
 
-export async function initDb(): Promise<void> {
-  if (db) return;
-  db = await Database.load(DB_PATH);
-  await db.execute('PRAGMA foreign_keys = ON');
+let initialization: Promise<void> | null = null;
 
-  await db.execute(`
+export function initDb(): Promise<void> {
+  initialization ??= initializeDb().catch((error) => {
+    initialization = null;
+    throw error;
+  });
+  return initialization;
+}
+
+async function initializeDb(): Promise<void> {
+  const database = await Database.load(DB_PATH);
+  await database.execute('PRAGMA foreign_keys = ON');
+
+  await database.execute(`
     CREATE TABLE IF NOT EXISTS request_history (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       protocol TEXT NOT NULL,
@@ -29,7 +38,7 @@ export async function initDb(): Promise<void> {
     )
   `);
 
-  await db.execute(`
+  await database.execute(`
     CREATE TABLE IF NOT EXISTS favorites (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
@@ -45,32 +54,32 @@ export async function initDb(): Promise<void> {
   `);
 
   try {
-    await db.execute('ALTER TABLE request_history ADD COLUMN params TEXT');
+    await database.execute('ALTER TABLE request_history ADD COLUMN params TEXT');
   } catch {
     // column exists
   }
   try {
-    await db.execute('ALTER TABLE request_history ADD COLUMN response_headers TEXT');
+    await database.execute('ALTER TABLE request_history ADD COLUMN response_headers TEXT');
   } catch {
     // column exists
   }
   try {
-    await db.execute('ALTER TABLE request_history ADD COLUMN response_body TEXT');
+    await database.execute('ALTER TABLE request_history ADD COLUMN response_body TEXT');
   } catch {
     // column exists
   }
   try {
-    await db.execute('ALTER TABLE favorites ADD COLUMN params TEXT');
+    await database.execute('ALTER TABLE favorites ADD COLUMN params TEXT');
   } catch {
     // column exists
   }
   try {
-    await db.execute('ALTER TABLE request_history ADD COLUMN remark TEXT');
+    await database.execute('ALTER TABLE request_history ADD COLUMN remark TEXT');
   } catch {
     // column exists
   }
 
-  await db.execute(`
+  await database.execute(`
     CREATE TABLE IF NOT EXISTS projects (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT NOT NULL,
@@ -81,7 +90,7 @@ export async function initDb(): Promise<void> {
     )
   `);
 
-  await db.execute(`
+  await database.execute(`
     CREATE TABLE IF NOT EXISTS modules (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
@@ -92,7 +101,7 @@ export async function initDb(): Promise<void> {
     )
   `);
 
-  await db.execute(`
+  await database.execute(`
     CREATE TABLE IF NOT EXISTS api_endpoints (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       module_id INTEGER NOT NULL REFERENCES modules(id) ON DELETE CASCADE,
@@ -109,8 +118,8 @@ export async function initDb(): Promise<void> {
     )
   `);
 
-  await db.execute('CREATE INDEX IF NOT EXISTS idx_modules_project ON modules(project_id)');
-  await db.execute('CREATE INDEX IF NOT EXISTS idx_endpoints_module ON api_endpoints(module_id)');
+  await database.execute('CREATE INDEX IF NOT EXISTS idx_modules_project ON modules(project_id)');
+  await database.execute('CREATE INDEX IF NOT EXISTS idx_endpoints_module ON api_endpoints(module_id)');
 
   for (const sql of [
     'ALTER TABLE api_endpoints ADD COLUMN response_status INTEGER',
@@ -119,11 +128,12 @@ export async function initDb(): Promise<void> {
     'ALTER TABLE api_endpoints ADD COLUMN response_body TEXT',
   ]) {
     try {
-      await db.execute(sql);
+      await database.execute(sql);
     } catch {
       // column exists
     }
   }
+  db = database;
 }
 
 function getDb(): Database {

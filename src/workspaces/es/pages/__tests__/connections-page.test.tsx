@@ -79,8 +79,6 @@ vi.mock("../../providers/app-state", () => ({
     deleteConnection: deleteConnectionMock,
     deleteSshProfile: vi.fn(),
     setCurrentConnection: setCurrentConnectionMock,
-    exportConnections: vi.fn(),
-    importConnections: vi.fn(),
     getPassword: vi.fn(async () => "secret"),
     getSshSecret: vi.fn(async () => null),
     getSshProfileForConnection: vi.fn(() => null),

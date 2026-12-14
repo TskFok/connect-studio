@@ -8,7 +8,6 @@ import {
 import type {
   ConnectionConfig,
   ConnectionGroup,
-  ConnectionImportResult,
   TestResult,
   DatabaseInfo,
   DatabaseTableList,
@@ -282,29 +281,6 @@ export async function deleteSavedConnection(id: string): Promise<void> {
  */
 export async function reorderConnections(ids: string[]): Promise<void> {
   return invoke<void>("db_reorder_connections", { ids });
-}
-
-/**
- * 导出所有保存的连接和分组到指定文件；内容使用迁移密码加密。
- */
-export async function exportConnections(
-  path: string,
-  password: string
-): Promise<number> {
-  return invoke<number>("db_export_connections", { path, password });
-}
-
-/**
- * 从加密迁移文件导入连接和分组；后端会解密、合并并生成新 ID。
- */
-export async function importConnections(
-  path: string,
-  password: string
-): Promise<ConnectionImportResult> {
-  return invoke<ConnectionImportResult>("db_import_connections", {
-    path,
-    password,
-  });
 }
 
 // ==================== 应用偏好（列设置等） ====================

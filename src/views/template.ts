@@ -6,6 +6,7 @@ export const APP_TEMPLATE = `
 <symbol id="i-es" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4"/><path d="M10.2 10.2L14 14"/></symbol>
 <symbol id="i-api" viewBox="0 0 16 16"><path d="M14 2L7 9"/><path d="M14 2l-4 12-3-5-5-3z"/></symbol>
 <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4"/><path d="M10.2 10.2L14 14"/></symbol>
+<symbol id="i-backup" viewBox="0 0 16 16"><path d="M6 11H3.5a2.5 2.5 0 0 1-.3-5A4.5 4.5 0 0 1 12 5a3 3 0 0 1 .5 6H10M8 7v7m-2-2 2 2 2-2"/></symbol>
 <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></symbol>
 <symbol id="i-moon" viewBox="0 0 16 16"><path d="M13.2 10.1A5.6 5.6 0 0 1 5.9 2.8a5.6 5.6 0 1 0 7.3 7.3z"/></symbol>
 </defs></svg>
@@ -49,6 +50,9 @@ export const APP_TEMPLATE = `
       <button type="button" class="env" id="envBtn" title="当前环境：prod">
         <span class="env-head"><span class="dot ok"></span><span class="env-k">环境</span></span>
         <b>prod</b>
+      </button>
+      <button type="button" class="icon-btn" id="backupBtn" title="整体导入 / 导出" aria-label="整体导入 / 导出">
+        <svg class="ic" aria-hidden="true"><use href="#i-backup"/></svg>
       </button>
       <button type="button" class="icon-btn" id="themeBtn" title="切换主题" aria-label="切换主题">
         <svg class="ic"><use href="#i-sun"/></svg>
@@ -94,4 +98,61 @@ export const APP_TEMPLATE = `
 
   </div>
 </div>
+
+<dialog id="backupDialog" class="backup-dialog" aria-labelledby="backupTitle">
+  <header class="backup-header">
+    <h2 id="backupTitle">整体导入 / 导出</h2>
+    <button type="button" class="icon-btn" id="backupClose" aria-label="关闭整体备份">×</button>
+  </header>
+  <div class="seg backup-tabs" role="tablist" aria-label="备份操作">
+    <button type="button" role="tab" id="backupExportTab" aria-controls="backupExportPanel" aria-selected="true">导出全部</button>
+    <button type="button" role="tab" id="backupImportTab" aria-controls="backupImportPanel" aria-selected="false" tabindex="-1">导入全部</button>
+  </div>
+  <form id="backupExportForm">
+    <section id="backupExportPanel" role="tabpanel" aria-labelledby="backupExportTab">
+      <fieldset class="backup-fields">
+        <p>备份包含终端和数据库连接分组、Redis 连接与标签、Elasticsearch 连接与保存请求，以及接口项目和收藏。凭据和跨工作台 SSH 隧道关联会随文件一起加密保存。</p>
+        <label class="backup-label">备份密码
+          <input id="backupExportPassword" type="password" autocomplete="new-password" required>
+        </label>
+        <label class="backup-label">确认密码
+          <input id="backupExportConfirm" type="password" autocomplete="new-password" required>
+        </label>
+        <button type="submit" class="btn primary backup-submit">导出备份文件</button>
+      </fieldset>
+    </section>
+  </form>
+  <form id="backupImportForm" hidden>
+    <section id="backupImportPanel" role="tabpanel" aria-labelledby="backupImportTab">
+      <fieldset class="backup-fields">
+        <div class="backup-file">
+          <button type="button" id="backupChooseFile" class="btn">选择备份文件</button>
+          <span id="backupSelectedFile">未选择文件</span>
+        </div>
+        <label class="backup-label">备份密码
+          <input id="backupImportPassword" type="password" autocomplete="current-password" required>
+        </label>
+        <fieldset class="backup-modes">
+          <legend>导入模式</legend>
+          <label><input type="radio" id="backupMerge" name="mode" value="merge" checked>
+            <span><strong>合并导入（推荐）</strong><small>保留现有数据，追加备份内容并保持 SSH 引用。</small></span>
+          </label>
+          <label><input type="radio" id="backupReplace" name="mode" value="replace">
+            <span><strong>覆盖替换</strong><small>清空五个工作台的现有配置与项目，再还原备份。</small></span>
+          </label>
+        </fieldset>
+        <label id="backupReplaceWarning" class="backup-warning" hidden>
+          <input type="checkbox" id="backupConfirmReplace">
+          <span>我了解覆盖替换将清空当前五个工作台的现有配置与项目。</span>
+        </label>
+        <button type="submit" class="btn primary backup-submit" id="backupImportSubmit" disabled>导入备份文件</button>
+      </fieldset>
+    </section>
+  </form>
+  <div class="backup-feedback">
+    <div id="backupStatus" role="status"></div>
+    <ul id="backupCounts" hidden></ul>
+    <div id="backupError" role="alert"></div>
+  </div>
+</dialog>
 `;

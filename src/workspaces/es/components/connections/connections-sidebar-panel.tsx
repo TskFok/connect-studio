@@ -1,13 +1,10 @@
-import { useRef } from "react";
 import {
   ArrowLeft,
   CirclePlus,
   Database,
-  Download,
   PanelLeftClose,
   Pencil,
   Trash2,
-  Upload,
   Zap,
 } from "lucide-react";
 import type { ConnectionProfile, SshProfile } from "../../types/connections";
@@ -19,8 +16,6 @@ export type ConnectionsSidebarPanelProps = {
   testingConnectionId: string | null;
   getSshProfileForConnection: (connection: ConnectionProfile) => SshProfile | null;
   onCreateConnection: () => void;
-  onExportClick: () => void;
-  onImportFileSelected: (file: File) => void;
   onOpenConnection: (connectionId: string) => void;
   onTestConnection: (connection: ConnectionProfile) => void;
   onEditConnection: (connection: ConnectionProfile) => void;
@@ -37,8 +32,6 @@ export function ConnectionsSidebarPanel({
   testingConnectionId,
   getSshProfileForConnection,
   onCreateConnection,
-  onExportClick,
-  onImportFileSelected,
   onOpenConnection,
   onTestConnection,
   onEditConnection,
@@ -48,7 +41,6 @@ export function ConnectionsSidebarPanel({
   closeTitle = "隐藏侧边栏",
   className = "flex h-full min-h-0 flex-col overflow-hidden",
 }: ConnectionsSidebarPanelProps) {
-  const importInputRef = useRef<HTMLInputElement | null>(null);
 
   return (
     <div className={className}>
@@ -97,41 +89,6 @@ export function ConnectionsSidebarPanel({
           <CirclePlus className="mr-2 h-4 w-4" />
           新建连接
         </Button>
-        <div className="flex gap-2 border-b border-border pb-4">
-          <Button
-            variant="outline"
-            size="sm"
-            className="flex-1 px-2 text-sidebar-foreground hover:text-foreground"
-            onClick={() => importInputRef.current?.click()}
-          >
-            <Upload className="mr-1 h-3.5 w-3.5" />
-            导入
-          </Button>
-          <input
-            ref={importInputRef}
-            type="file"
-            accept="application/json,.json"
-            className="hidden"
-            onChange={(event) => {
-              const file = event.target.files?.[0];
-              event.target.value = "";
-              if (file) {
-                onImportFileSelected(file);
-              }
-            }}
-          />
-          <Button
-            variant="outline"
-            size="sm"
-            className="flex-1 px-2 text-sidebar-foreground hover:text-foreground"
-            disabled={connections.length === 0}
-            onClick={onExportClick}
-          >
-            <Download className="mr-1 h-3.5 w-3.5" />
-            导出
-          </Button>
-        </div>
-
         <p className="mt-5 px-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">已保存连接</p>
 
         <div className="mt-2">

@@ -47,6 +47,37 @@ pub trait SecretStore: Send + Sync {
     fn read(&self, connection_id: &str) -> Result<Option<ConnectionSecrets>, AppError>;
     fn write(&self, connection_id: &str, secrets: &ConnectionSecrets) -> Result<(), AppError>;
     fn delete(&self, connection_id: &str) -> Result<(), AppError>;
+
+    fn backup_snapshot(
+        &self,
+        ids: &[String],
+        _include_unassigned: bool,
+    ) -> Result<std::collections::BTreeMap<String, ConnectionSecrets>, AppError> {
+        let mut secrets = std::collections::BTreeMap::new();
+        for id in ids {
+            if let Some(value) = self.read(id)? {
+                secrets.insert(id.clone(), value);
+            }
+        }
+        Ok(secrets)
+    }
+
+    fn apply_backup(
+        &self,
+        clear: &[String],
+        entries: &std::collections::BTreeMap<String, ConnectionSecrets>,
+        _replace: bool,
+    ) -> Result<(), AppError> {
+        for id in clear {
+            if !entries.contains_key(id) {
+                self.delete(id)?;
+            }
+        }
+        for (id, entry) in entries {
+            self.write(id, entry)?;
+        }
+        Ok(())
+    }
 }
 
 pub struct SystemKeyring {

@@ -1,3 +1,4 @@
+mod backup;
 pub mod db_ws;
 mod es;
 mod http_client;
@@ -71,6 +72,7 @@ pub fn run() {
         .manage(HostKeyPromptManager::new())
         .manage(file_transfer_commands::TransferCancellationManager::new())
         .manage(db_ws::DbAppState::new())
+        .manage(backup::BackupState::default())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 db_ws::confirm_data_task_exit(window.app_handle(), || api.prevent_close());
@@ -78,6 +80,10 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
+            backup::export_global_backup,
+            backup::prepare_global_backup,
+            backup::apply_global_backup,
+            backup::discard_global_backup,
             http_client::http_request,
             diagnostic_commands::diagnostic_logs_get,
             diagnostic_commands::diagnostic_logs_clear,
@@ -86,8 +92,6 @@ pub fn run() {
             connection::create_connection,
             connection::update_connection,
             connection::reorder_connections,
-            connection::export_connections_file,
-            connection::import_connections_file,
             connection::delete_connection,
             connection::list_groups,
             connection::create_group,
@@ -199,8 +203,6 @@ pub fn run() {
             redis_ws::commands::connections::list_connections,
             redis_ws::commands::connections::save_connection,
             redis_ws::commands::connections::redis_delete_connection,
-            redis_ws::commands::connections::export_connections,
-            redis_ws::commands::connections::import_connections,
             redis_ws::commands::connections::redis_test_connection,
             redis_ws::commands::connections::get_ssh_host_key_challenge,
             redis_ws::commands::connections::trust_ssh_host_key,
@@ -296,8 +298,6 @@ pub fn run() {
             db_ws::commands::connection::get_decrypted_connection,
             db_ws::commands::connection::delete_saved_connection,
             db_ws::commands::connection::db_reorder_connections,
-            db_ws::commands::connection::db_export_connections,
-            db_ws::commands::connection::db_import_connections,
             db_ws::commands::runtime::get_runtime_info,
             db_ws::commands::github_issue::create_github_issue,
             db_ws::commands::file_io::write_text_file,

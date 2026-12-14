@@ -162,6 +162,7 @@ pub struct ReorderConnectionsRequest {
 }
 
 /// 连接备份明文载荷（仅存在于加密后的密文内）。
+#[cfg(test)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionExportFile {
@@ -172,6 +173,7 @@ pub struct ConnectionExportFile {
 }
 
 /// 写入磁盘的加密连接备份（version 2）。
+#[cfg(test)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionEncryptedExportFile {
@@ -180,9 +182,12 @@ pub struct ConnectionEncryptedExportFile {
     pub ciphertext: String,
 }
 
+#[cfg(test)]
 pub const CONNECTION_EXPORT_FILE_VERSION: u32 = 1;
+#[cfg(test)]
 pub const CONNECTION_ENCRYPTED_EXPORT_FILE_VERSION: u32 = 2;
 
+#[cfg(test)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportConnectionsResult {
@@ -190,6 +195,7 @@ pub struct ExportConnectionsResult {
     pub exported_connections: usize,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportConnectionsResult {

@@ -28,8 +28,6 @@ vi.mock("../services/tauriCommands", () => ({
   deleteConnectionGroup: vi.fn(),
   setConnectionGroupCollapsed: vi.fn(),
   moveConnectionToGroup: vi.fn(),
-  exportConnections: vi.fn(),
-  importConnections: vi.fn(),
   testConnection: vi.fn(),
   connect: vi.fn(),
   disconnect: vi.fn(),

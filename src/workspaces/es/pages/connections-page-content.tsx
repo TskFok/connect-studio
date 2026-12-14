@@ -7,8 +7,6 @@ import { ES_DESKTOP_QUERY, useMediaQuery } from "../lib/use-media-query";
 import { asString } from "../lib/utils";
 import { Button } from "../components/ui/button";
 import { ConnectionEditorPanel } from "../components/connections/connection-editor-panel";
-import { ConnectionExportDialog } from "../components/connections/connection-export-dialog";
-import { ConnectionImportDialog } from "../components/connections/connection-import-dialog";
 import { ConnectionsSidebarPanel } from "../components/connections/connections-sidebar-panel";
 import { SshProfileDialog } from "../components/connections/ssh-profile-dialog";
 import { ConsoleMobileDrawer } from "../components/console/console-mobile-drawer";
@@ -46,16 +44,7 @@ import {
   extractUnknownErrorDiagnostics,
   extractUnknownErrorMessage,
 } from "../lib/errors";
-import {
-  buildConnectionExportFilename,
-  decryptConnectionExportFile,
-  encryptConnectionExportPayload,
-  isEncryptedConnectionExportFile,
-  serializeEncryptedConnectionExportFile,
-  type ConnectionExportPayload,
-} from "../lib/connection-import-export";
 import { testConnection } from "../lib/http-client";
-import { downloadExportContent } from "../lib/request-import-export";
 import {
   trustTerminalSshHostKey,
   validateSshTunnel,
@@ -118,8 +107,6 @@ export function ConnectionsPage() {
     deleteConnection,
     deleteSshProfile,
     setCurrentConnection,
-    exportConnections,
-    importConnections,
     getPassword,
     getSshSecret,
     getSshProfileForConnection,
@@ -152,18 +139,6 @@ export function ConnectionsPage() {
   const [deletingConnection, setDeletingConnection] = useState(false);
   const [pendingDeleteSshProfile, setPendingDeleteSshProfile] = useState<SshProfile | null>(null);
   const [deletingSshProfile, setDeletingSshProfile] = useState(false);
-  const [exportDialogOpen, setExportDialogOpen] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [importDialogOpen, setImportDialogOpen] = useState(false);
-  const [importParsing, setImportParsing] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [pendingImport, setPendingImport] = useState<{
-    fileName: string;
-    rawJson: unknown;
-    payload: ConnectionExportPayload | null;
-  } | null>(null);
-
   const sortedConnections = useMemo(
     () => [...connections].sort(compareConnections),
     [connections],
@@ -621,82 +596,6 @@ export function ConnectionsPage() {
     navigate(CONSOLE_WORKSPACE_PATH);
   }
 
-  async function handleConfirmExport(payload: { password: string }) {
-    setExporting(true);
-    try {
-      const exportPayload = await exportConnections();
-      const encrypted = await encryptConnectionExportPayload(exportPayload, payload.password);
-      downloadExportContent(
-        serializeEncryptedConnectionExportFile(encrypted),
-        buildConnectionExportFilename(),
-      );
-      setExportDialogOpen(false);
-      toast.success(`已导出 ${exportPayload.connections.length} 条连接。`);
-    } catch (error) {
-      toast.error(extractUnknownErrorMessage(error, "导出连接失败"));
-    } finally {
-      setExporting(false);
-    }
-  }
-
-  async function handleImportFileSelected(file: File) {
-    try {
-      const rawJson = JSON.parse(await file.text());
-      if (!isEncryptedConnectionExportFile(rawJson)) {
-        throw new Error("不支持的连接导入文件。");
-      }
-
-      setPendingImport({
-        fileName: file.name,
-        rawJson,
-        payload: null,
-      });
-      setImportError(null);
-      setImportDialogOpen(true);
-    } catch (error) {
-      toast.error(extractUnknownErrorMessage(error, "无法读取导入文件"));
-    }
-  }
-
-  async function handleParseImportFile(password: string) {
-    if (!pendingImport) {
-      return;
-    }
-
-    setImportParsing(true);
-    setImportError(null);
-    try {
-      if (!isEncryptedConnectionExportFile(pendingImport.rawJson)) {
-        throw new Error("不支持的连接导入文件。");
-      }
-      const payload = await decryptConnectionExportFile(pendingImport.rawJson, password);
-      setPendingImport((current) => (current ? { ...current, payload } : current));
-    } catch (error) {
-      setImportError(extractUnknownErrorMessage(error, "导入文件解析失败"));
-    } finally {
-      setImportParsing(false);
-    }
-  }
-
-  async function handleConfirmImport() {
-    if (!pendingImport?.payload) {
-      return;
-    }
-
-    setImporting(true);
-    setImportError(null);
-    try {
-      const result = await importConnections(pendingImport.payload);
-      setImportDialogOpen(false);
-      setPendingImport(null);
-      toast.success(`已导入 ${result.connectionsImported} 条连接和 ${result.sshProfilesImported} 条 SSH 通道。`);
-    } catch (error) {
-      setImportError(extractUnknownErrorMessage(error, "导入连接失败"));
-    } finally {
-      setImporting(false);
-    }
-  }
-
   const sidebarPanel = (
     <ConnectionsSidebarPanel
       connections={sortedConnections}
@@ -704,10 +603,6 @@ export function ConnectionsPage() {
       testingConnectionId={testingConnectionId}
       getSshProfileForConnection={getSshProfileForConnection}
       onCreateConnection={openCreateConnection}
-      onExportClick={() => setExportDialogOpen(true)}
-      onImportFileSelected={(file) => {
-        void handleImportFileSelected(file);
-      }}
       onOpenConnection={handleOpenConnection}
       onTestConnection={(item) => {
         void runSavedConnectionTest(item);
@@ -784,37 +679,6 @@ export function ConnectionsPage() {
         }}
         onChange={setSshFormValues}
         onSave={() => sshSaveMutation.mutate(sshFormValues)}
-      />
-
-      <ConnectionExportDialog
-        open={exportDialogOpen}
-        connectionCount={sortedConnections.length}
-        sshProfileCount={sortedSshProfiles.length}
-        exporting={exporting}
-        onClose={() => {
-          if (!exporting) {
-            setExportDialogOpen(false);
-          }
-        }}
-        onConfirm={handleConfirmExport}
-      />
-
-      <ConnectionImportDialog
-        open={importDialogOpen}
-        fileName={pendingImport?.fileName ?? ""}
-        payload={pendingImport?.payload ?? null}
-        errorMessage={importError}
-        parsing={importParsing}
-        importing={importing}
-        onClose={() => {
-          if (!importParsing && !importing) {
-            setImportDialogOpen(false);
-            setPendingImport(null);
-            setImportError(null);
-          }
-        }}
-        onParse={handleParseImportFile}
-        onConfirm={handleConfirmImport}
       />
 
       <Dialog

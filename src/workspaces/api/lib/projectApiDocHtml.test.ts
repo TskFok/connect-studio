@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import {
   APIX_PROJECT_EXPORT_FORMAT,
   APIX_PROJECT_EXPORT_VERSION,
-  parseProjectExportJson,
   type ApixProjectExportFile,
 } from './projectImportExport';
 import { defaultEndpointNameFromUrl } from './persistProjectEndpoint';
@@ -180,35 +179,33 @@ describe('buildEndpointDocCurl', () => {
     expect(html).not.toContain('--data-raw');
   });
 
-  it('旧导入 Body 缺少类型时按 raw JSON 脱敏并保留非敏感字段', () => {
-    const imported = parseProjectExportJson(
-      JSON.stringify({
-        format: APIX_PROJECT_EXPORT_FORMAT,
-        version: APIX_PROJECT_EXPORT_VERSION,
-        exportedAt: 1,
-        project: { name: '旧项目', global_config: '{}' },
-        modules: [
-          {
-            name: 'M',
-            sort_order: 0,
-            endpoints: [
-              {
-                name: '旧接口',
-                protocol: 'http',
-                method: 'POST',
-                url: 'https://host/legacy',
-                headers: '[]',
-                params: null,
-                body: JSON.stringify({
-                  body: JSON.stringify({ name: 'Ada', password: 'body-secret' }),
-                }),
-                sort_order: 0,
-              },
-            ],
-          },
-        ],
-      })
-    );
+  it('旧项目请求体缺少类型时按 raw JSON 脱敏并保留非敏感字段', () => {
+    const imported: ApixProjectExportFile = {
+      format: APIX_PROJECT_EXPORT_FORMAT,
+      version: APIX_PROJECT_EXPORT_VERSION,
+      exportedAt: 1,
+      project: { name: '旧项目', global_config: '{}' },
+      modules: [
+        {
+          name: 'M',
+          sort_order: 0,
+          endpoints: [
+            {
+              name: '旧接口',
+              protocol: 'http',
+              method: 'POST',
+              url: 'https://host/legacy',
+              headers: '[]',
+              params: null,
+              body: JSON.stringify({
+                body: JSON.stringify({ name: 'Ada', password: 'body-secret' }),
+              }),
+              sort_order: 0,
+            },
+          ],
+        },
+      ],
+    };
 
     const html = buildProjectApiDocHtml(imported);
 

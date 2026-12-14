@@ -4,6 +4,7 @@ import { MemoryRouter, Navigate, Route, Routes, useNavigate } from "react-router
 import { createLazyPage } from "./components/layout/LazyPage";
 import { MainLayout } from "./components/layout/MainLayout";
 import { HostKeyTrustDialog } from "./components/ssh/HostKeyTrustDialog";
+import { loadConnectionCatalog } from "./lib/connectionCatalog";
 import { useAppStore } from "./store";
 
 const Connections = createLazyPage(
@@ -22,6 +23,7 @@ const Diagnostics = createLazyPage(
 export interface TerminalWorkspaceHandle {
   toggleSidebar: () => void;
   navigateToConnections: () => void;
+  reload: () => Promise<void>;
 }
 
 export interface TerminalWorkspaceProps {
@@ -98,6 +100,9 @@ export const TerminalWorkspace = forwardRef<
     () => ({
       toggleSidebar() {
         toggleSidebar();
+      },
+      async reload() {
+        await loadConnectionCatalog(true);
       },
       navigateToConnections() {
         navigateRef.current?.("/connections");

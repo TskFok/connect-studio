@@ -4,31 +4,47 @@ use crate::db_ws::db::{clickhouse, postgres, sqlite, sqlserver};
 use crate::db_ws::models::types::{
     redact_connection_secrets, ConnectionConfig, ConnectionGroup, TestResult, PASSWORD_REDACTED,
 };
+#[cfg(not(unix))]
 use crate::db_ws::util::secure_fs::set_secure_file_permissions;
 use crate::db_ws::AppState;
+#[cfg(test)]
 use aes_gcm::{
     aead::{Aead, KeyInit},
     Aes256Gcm, Nonce,
 };
+#[cfg(test)]
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
+#[cfg(test)]
 use pbkdf2::pbkdf2_hmac;
+#[cfg(test)]
 use rand_core::RngCore;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+#[cfg(test)]
 use sha2::Sha256;
+#[cfg(test)]
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
 use tauri::{AppHandle, State};
 
+#[cfg(test)]
 const CONNECTION_EXPORT_FORMAT: &str = "db-connect.connections";
+#[cfg(test)]
 const CONNECTION_EXPORT_VERSION: u32 = 1;
+#[cfg(test)]
 const CONNECTION_EXPORT_ENCRYPTED_FORMAT: &str = "db-connect.connections.encrypted";
+#[cfg(test)]
 const CONNECTION_EXPORT_ENCRYPTED_VERSION: u32 = 2;
+#[cfg(test)]
 const CONNECTION_EXPORT_KDF: &str = "pbkdf2-sha256";
+#[cfg(test)]
 const CONNECTION_EXPORT_KDF_ITERATIONS: u32 = 100_000;
+#[cfg(test)]
 const CONNECTION_EXPORT_SALT_SIZE: usize = 16;
+#[cfg(test)]
 const CONNECTION_EXPORT_NONCE_SIZE: usize = 12;
+#[cfg(test)]
 const CONNECTION_EXPORT_KEY_SIZE: usize = 32;
 
 /// 存储文件格式：版本 2 为加密格式
@@ -39,19 +55,21 @@ struct StorageFile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-struct ConnectionStorageData {
+pub(crate) struct ConnectionStorageData {
     #[serde(default)]
-    connections: Vec<ConnectionConfig>,
+    pub connections: Vec<ConnectionConfig>,
     #[serde(default)]
-    groups: Vec<ConnectionGroup>,
+    pub groups: Vec<ConnectionGroup>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ConnectionImportResult {
     pub imported_connections: usize,
     pub imported_groups: usize,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ConnectionTransferFile {
     #[serde(default)]
@@ -64,6 +82,7 @@ struct ConnectionTransferFile {
     groups: Vec<ConnectionGroup>,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct EncryptedConnectionTransferFile {
     format: String,
@@ -86,6 +105,7 @@ fn parse_connection_storage_json(content: &str) -> Result<ConnectionStorageData,
         .map_err(|e| format!("解析配置失败: {}", e))
 }
 
+#[cfg(test)]
 fn parse_connection_transfer_json(content: &str) -> Result<ConnectionStorageData, String> {
     let value =
         serde_json::from_str::<Value>(content).map_err(|e| format!("解析导入文件失败: {}", e))?;
@@ -118,6 +138,7 @@ fn parse_connection_transfer_json(content: &str) -> Result<ConnectionStorageData
     }
 }
 
+#[cfg(test)]
 fn export_connection_storage_json(storage: &ConnectionStorageData) -> Result<String, String> {
     let transfer = ConnectionTransferFile {
         format: Some(CONNECTION_EXPORT_FORMAT.to_string()),
@@ -128,6 +149,7 @@ fn export_connection_storage_json(storage: &ConnectionStorageData) -> Result<Str
     serde_json::to_string_pretty(&transfer).map_err(|e| format!("序列化导出文件失败: {}", e))
 }
 
+#[cfg(test)]
 fn validate_transfer_password(password: &str) -> Result<&str, String> {
     if password.trim().is_empty() {
         return Err("导入导出密码不能为空".to_string());
@@ -135,6 +157,7 @@ fn validate_transfer_password(password: &str) -> Result<&str, String> {
     Ok(password)
 }
 
+#[cfg(test)]
 fn derive_transfer_key(
     password: &str,
     salt: &[u8],
@@ -148,6 +171,7 @@ fn derive_transfer_key(
     Ok(key)
 }
 
+#[cfg(test)]
 fn export_connection_storage_encrypted_json(
     storage: &ConnectionStorageData,
     password: &str,
@@ -180,6 +204,7 @@ fn export_connection_storage_encrypted_json(
     serde_json::to_string_pretty(&encrypted).map_err(|e| format!("序列化导出文件失败: {}", e))
 }
 
+#[cfg(test)]
 fn decrypt_connection_transfer_json(content: &str, password: &str) -> Result<String, String> {
     let password = validate_transfer_password(password)?;
     let envelope = serde_json::from_str::<EncryptedConnectionTransferFile>(content)
@@ -218,6 +243,7 @@ fn decrypt_connection_transfer_json(content: &str, password: &str) -> Result<Str
     String::from_utf8(plaintext).map_err(|_| "解密后的导入文件编码无效".to_string())
 }
 
+#[cfg(test)]
 fn import_connection_storage_json(
     storage: &mut ConnectionStorageData,
     content: &str,
@@ -255,6 +281,7 @@ fn import_connection_storage_json(
     })
 }
 
+#[cfg(test)]
 fn import_encrypted_connection_storage_json(
     storage: &mut ConnectionStorageData,
     content: &str,
@@ -416,7 +443,13 @@ where
 }
 
 /// 从文件加载已保存的连接配置（内部使用，返回解密后的完整配置）
-fn load_connection_storage_internal(app: &AppHandle) -> Result<ConnectionStorageData, String> {
+static CONNECTION_STORAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+pub(crate) fn lock_connection_storage() -> Result<std::sync::MutexGuard<'static, ()>, String> {
+    CONNECTION_STORAGE_LOCK.lock().map_err(|_| "无法锁定数据库连接配置".into())
+}
+
+pub(crate) fn load_connection_storage_internal(app: &AppHandle) -> Result<ConnectionStorageData, String> {
     let file_path = get_connections_file(app)?;
     load_connection_storage_from_path_with(
         &file_path,
@@ -433,7 +466,7 @@ pub(crate) fn load_saved_connections_internal(
 }
 
 /// 保存连接配置到文件（加密存储）
-fn save_connection_storage_to_file(
+pub(crate) fn save_connection_storage_to_file(
     app: &AppHandle,
     storage_data: &ConnectionStorageData,
 ) -> Result<(), String> {
@@ -446,9 +479,7 @@ fn save_connection_storage_to_file(
     };
     let content =
         serde_json::to_string_pretty(&storage).map_err(|e| format!("序列化存储文件失败: {}", e))?;
-    std::fs::write(&file_path, content).map_err(|e| format!("写入配置文件失败: {}", e))?;
-    set_secure_file_permissions(&file_path)?;
-    Ok(())
+    atomic_replace_file(&file_path, content.as_bytes())
 }
 
 fn save_connections_to_file(
@@ -728,6 +759,7 @@ fn save_connection_in_storage(storage: &mut ConnectionStorageData, mut config: C
 /// 保存连接配置
 #[tauri::command]
 pub async fn db_save_connection(app: AppHandle, config: ConnectionConfig) -> Result<(), String> {
+    let _lock = lock_connection_storage()?;
     let mut storage = load_connection_storage_internal(&app)?;
     save_connection_in_storage(&mut storage, config);
     save_connection_storage_to_file(&app, &storage)
@@ -755,6 +787,7 @@ pub async fn create_connection_group(
     app: AppHandle,
     name: String,
 ) -> Result<ConnectionGroup, String> {
+    let _lock = lock_connection_storage()?;
     let mut storage = load_connection_storage_internal(&app)?;
     let group = create_group_in_storage(&mut storage, name)?;
     save_connection_storage_to_file(&app, &storage)?;
@@ -768,6 +801,7 @@ pub async fn rename_connection_group(
     id: String,
     name: String,
 ) -> Result<(), String> {
+    let _lock = lock_connection_storage()?;
     let mut storage = load_connection_storage_internal(&app)?;
     rename_group_in_storage(&mut storage, &id, name)?;
     save_connection_storage_to_file(&app, &storage)?;
@@ -777,6 +811,7 @@ pub async fn rename_connection_group(
 /// 删除连接分组；组内连接回到未分组
 #[tauri::command]
 pub async fn delete_connection_group(app: AppHandle, id: String) -> Result<(), String> {
+    let _lock = lock_connection_storage()?;
     let mut storage = load_connection_storage_internal(&app)?;
     delete_group_from_storage(&mut storage, &id)?;
     save_connection_storage_to_file(&app, &storage)?;
@@ -790,6 +825,7 @@ pub async fn set_connection_group_collapsed(
     id: String,
     collapsed: bool,
 ) -> Result<(), String> {
+    let _lock = lock_connection_storage()?;
     let mut storage = load_connection_storage_internal(&app)?;
     set_group_collapsed_in_storage(&mut storage, &id, collapsed)?;
     save_connection_storage_to_file(&app, &storage)?;
@@ -799,6 +835,7 @@ pub async fn set_connection_group_collapsed(
 /// 按指定顺序重新排列连接分组
 #[tauri::command]
 pub async fn reorder_connection_groups(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
+    let _lock = lock_connection_storage()?;
     let mut storage = load_connection_storage_internal(&app)?;
     reorder_groups_in_storage(&mut storage, ids)?;
     save_connection_storage_to_file(&app, &storage)?;
@@ -813,6 +850,7 @@ pub async fn move_connection_to_group(
     group_id: Option<String>,
     ordered_ids: Vec<String>,
 ) -> Result<(), String> {
+    let _lock = lock_connection_storage()?;
     let mut storage = load_connection_storage_internal(&app)?;
     move_connection_to_group_in_storage(&mut storage, &connection_id, group_id, ordered_ids)?;
     save_connection_storage_to_file(&app, &storage)?;
@@ -835,6 +873,7 @@ pub async fn get_decrypted_connection(
 /// 删除已保存的连接配置
 #[tauri::command]
 pub async fn delete_saved_connection(app: AppHandle, id: String) -> Result<(), String> {
+    let _lock = lock_connection_storage()?;
     let mut connections = load_saved_connections_internal(&app)?;
     connections.retain(|c| c.id.as_deref() != Some(&id));
     save_connections_to_file(&app, connections)?;
@@ -844,6 +883,7 @@ pub async fn delete_saved_connection(app: AppHandle, id: String) -> Result<(), S
 /// 按指定顺序重新排列连接（用于自定义显示顺序）
 #[tauri::command]
 pub async fn db_reorder_connections(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
+    let _lock = lock_connection_storage()?;
     let connections = load_saved_connections_internal(&app)?;
     if ids.is_empty() {
         return Ok(());
@@ -864,35 +904,6 @@ pub async fn db_reorder_connections(app: AppHandle, ids: Vec<String>) -> Result<
     }
     save_connections_to_file(&app, reordered)?;
     Ok(())
-}
-
-/// 导出所有保存的连接和分组；内容使用迁移密码加密
-#[tauri::command]
-pub async fn db_export_connections(
-    app: AppHandle,
-    path: String,
-    password: String,
-) -> Result<usize, String> {
-    let storage = load_connection_storage_internal(&app)?;
-    let content = export_connection_storage_encrypted_json(&storage, &password)?;
-    let file_path = std::path::PathBuf::from(path);
-    std::fs::write(&file_path, content).map_err(|e| format!("写入导出文件失败: {}", e))?;
-    set_secure_file_permissions(&file_path)?;
-    Ok(storage.connections.len())
-}
-
-/// 从加密迁移文件导入连接和分组；始终合并并生成新 ID，不覆盖现有配置
-#[tauri::command]
-pub async fn db_import_connections(
-    app: AppHandle,
-    path: String,
-    password: String,
-) -> Result<ConnectionImportResult, String> {
-    let content = std::fs::read_to_string(path).map_err(|e| format!("读取导入文件失败: {}", e))?;
-    let mut storage = load_connection_storage_internal(&app)?;
-    let result = import_encrypted_connection_storage_json(&mut storage, &content, &password)?;
-    save_connection_storage_to_file(&app, &storage)?;
-    Ok(result)
 }
 
 #[cfg(test)]

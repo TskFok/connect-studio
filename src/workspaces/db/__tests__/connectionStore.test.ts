@@ -28,8 +28,6 @@ vi.mock("../services/tauriCommands", () => ({
   deleteConnectionGroup: vi.fn(),
   setConnectionGroupCollapsed: vi.fn(),
   moveConnectionToGroup: vi.fn(),
-  exportConnections: vi.fn(),
-  importConnections: vi.fn(),
   testConnection: vi.fn(),
   connect: vi.fn(),
   disconnect: vi.fn(),
@@ -915,60 +913,6 @@ describe("connectionStore", () => {
       expect(mockApi.deleteConnectionGroup).toHaveBeenCalledWith("group-1");
       expect(useConnectionStore.getState().connectionGroups).toEqual([]);
       expect(useConnectionStore.getState().savedConnections).toHaveLength(1);
-    });
-  });
-
-  describe("import/export connections", () => {
-    it("导出连接时应该把路径和迁移密码传给后端并返回导出数量", async () => {
-      mockApi.exportConnections.mockResolvedValue(2);
-
-      const count = await useConnectionStore
-        .getState()
-        .exportConnections("/tmp/db-connect-connections.json", "迁移密码");
-
-      expect(mockApi.exportConnections).toHaveBeenCalledWith(
-        "/tmp/db-connect-connections.json",
-        "迁移密码"
-      );
-      expect(count).toBe(2);
-      expect(useConnectionStore.getState().loading).toBe(false);
-    });
-
-    it("导入连接时应该把路径和迁移密码传给后端并刷新连接和分组列表", async () => {
-      const groups = [{ id: "group-1", name: "Imported" }];
-      const connections = [
-        {
-          id: "conn-1",
-          name: "Imported Local",
-          host: "localhost",
-          port: 3306,
-          username: "root",
-        },
-      ];
-      mockApi.importConnections.mockResolvedValue({
-        imported_connections: 1,
-        imported_groups: 1,
-      });
-      mockApi.listConnectionGroups.mockResolvedValue(groups);
-      mockApi.listSavedConnections.mockResolvedValue(connections);
-
-      const result = await useConnectionStore
-        .getState()
-        .importConnections("/tmp/db-connect-connections.json", "迁移密码");
-
-      expect(mockApi.importConnections).toHaveBeenCalledWith(
-        "/tmp/db-connect-connections.json",
-        "迁移密码"
-      );
-      expect(result).toEqual({
-        imported_connections: 1,
-        imported_groups: 1,
-      });
-      expect(useConnectionStore.getState().connectionGroups).toEqual(groups);
-      expect(useConnectionStore.getState().savedConnections).toEqual(
-        connections.map((conn) => ({ ...conn, database_type: "mysql" }))
-      );
-      expect(useConnectionStore.getState().loading).toBe(false);
     });
   });
 

@@ -1,3 +1,4 @@
+import type { BackupMode } from "./backup";
 import { createElement, createRef } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { $req } from "../utils/dom";
@@ -12,6 +13,8 @@ export interface ApiWorkspaceController {
   toggleSidebar: () => void;
   openEnvironmentQuickEdit: () => boolean;
   closeModals: () => void;
+  reload: (mode?: BackupMode) => Promise<void> | void;
+  flushBackupState: () => Promise<void>;
   destroy: () => void;
 }
 
@@ -53,6 +56,13 @@ export function initApiWorkspace(callbacks: ApiWorkspaceCallbacks = {}): ApiWork
     },
     closeModals() {
       workspaceRef.current?.closeModals();
+    },
+    reload(mode: BackupMode = "merge") {
+      return workspaceRef.current?.reload(mode);
+    },
+    async flushBackupState() {
+      if (!workspaceRef.current) throw new Error("工作台正在初始化，请稍后重试。");
+      await workspaceRef.current.flushBackupState();
     },
     destroy() {
       root.unmount();

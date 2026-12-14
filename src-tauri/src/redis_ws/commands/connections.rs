@@ -1,8 +1,11 @@
+#[cfg(test)]
+use crate::redis_ws::domain::{
+    ConnectionExportDocument, ConnectionImportFailure, ImportConnectionsInput, ImportConnectionsResult,
+};
 use crate::redis_ws::{
     domain::{
-        validate_certificate_pem, validate_private_key_pem, ConnectionExportDocument,
-        ConnectionImportFailure, ConnectionInfo, ConnectionProfile, ImportConnectionsInput,
-        ImportConnectionsResult, SaveConnectionInput, SshAuthMethod, TestConnectionInput,
+        validate_certificate_pem, validate_private_key_pem, ConnectionInfo, ConnectionProfile,
+        SaveConnectionInput, SshAuthMethod, TestConnectionInput,
     },
     error::AppError,
     persistence::{ConnectionSecrets, SshHostKeyChallenge},
@@ -127,13 +130,7 @@ pub(crate) async fn delete_connection_inner(
     Ok(())
 }
 
-#[tauri::command]
-pub async fn export_connections(
-    state: tauri::State<'_, AppState>,
-) -> Result<ConnectionExportDocument, AppError> {
-    export_connections_inner(state.inner()).await
-}
-
+#[cfg(test)]
 pub(crate) async fn export_connections_inner(
     state: &AppState,
 ) -> Result<ConnectionExportDocument, AppError> {
@@ -142,14 +139,7 @@ pub(crate) async fn export_connections_inner(
     Ok(ConnectionExportDocument::from_profiles(&profiles))
 }
 
-#[tauri::command]
-pub async fn import_connections(
-    state: tauri::State<'_, AppState>,
-    input: ImportConnectionsInput,
-) -> Result<ImportConnectionsResult, AppError> {
-    import_connections_inner(state.inner(), input).await
-}
-
+#[cfg(test)]
 pub(crate) async fn import_connections_inner(
     state: &AppState,
     input: ImportConnectionsInput,
@@ -227,6 +217,7 @@ pub(crate) async fn import_connections_inner(
     })
 }
 
+#[cfg(test)]
 fn non_empty_name(name: &str) -> Option<String> {
     let name = name.trim();
     (!name.is_empty()).then(|| name.to_owned())
