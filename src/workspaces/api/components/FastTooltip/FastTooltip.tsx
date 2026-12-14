@@ -1,6 +1,7 @@
 import {
   cloneElement,
   useCallback,
+  useEffect,
   useId,
   useLayoutEffect,
   useRef,
@@ -15,6 +16,8 @@ import { createPortal } from 'react-dom';
 
 /** 明显快于浏览器原生 `title` 的默认延迟 */
 export const FAST_TOOLTIP_DEFAULT_DELAY_MS = 100;
+const VIEWPORT_PADDING = 8;
+const TOOLTIP_GAP = 8;
 
 function mergeRefs<T>(...refs: (Ref<T> | undefined)[]) {
   return (value: T | null) => {
@@ -46,10 +49,12 @@ export type FastTooltipProps = {
 export function FastTooltip({ label, children, delayMs = FAST_TOOLTIP_DEFAULT_DELAY_MS }: FastTooltipProps) {
   const tooltipId = useId();
   const anchorRef = useRef<HTMLElement | null>(null);
+  const tooltipRef = useRef<HTMLSpanElement | null>(null);
   const showTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [visible, setVisible] = useState(false);
   const [placement, setPlacement] = useState<'top' | 'bottom'>('top');
   const [coords, setCoords] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
+  const hasLabel = label.trim().length > 0;
 
   const clearTimer = useCallback(() => {
     if (showTimerRef.current != null) {
@@ -58,28 +63,55 @@ export function FastTooltip({ label, children, delayMs = FAST_TOOLTIP_DEFAULT_DE
     }
   }, []);
 
+  useEffect(() => clearTimer, [clearTimer]);
+
+  useEffect(() => {
+    if (!hasLabel) {
+      clearTimer();
+      setVisible(false);
+    }
+  }, [hasLabel, clearTimer]);
+
   const updatePosition = useCallback(() => {
     const el = anchorRef.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
     const centerX = r.left + r.width / 2;
-    if (r.top < 52) {
+    const tooltipRect = tooltipRef.current?.getBoundingClientRect();
+    const tooltipWidth = tooltipRect?.width ?? 0;
+    const tooltipHeight = tooltipRect?.height ?? 0;
+    const viewportWidth = window.innerWidth;
+
+    let left = centerX;
+    if (tooltipWidth > 0 && viewportWidth > 0) {
+      const half = tooltipWidth / 2;
+      const minLeft = VIEWPORT_PADDING + half;
+      const maxLeft = viewportWidth - VIEWPORT_PADDING - half;
+      left =
+        minLeft <= maxLeft
+          ? Math.min(Math.max(centerX, minLeft), maxLeft)
+          : viewportWidth / 2;
+    }
+
+    const minTopSpace = Math.max(52, tooltipHeight + VIEWPORT_PADDING + TOOLTIP_GAP);
+    if (r.top < minTopSpace) {
       setPlacement('bottom');
-      setCoords({ left: centerX, top: r.bottom + 8 });
+      setCoords({ left, top: r.bottom + TOOLTIP_GAP });
     } else {
       setPlacement('top');
-      setCoords({ left: centerX, top: r.top - 8 });
+      setCoords({ left, top: r.top - TOOLTIP_GAP });
     }
   }, []);
 
   const scheduleShow = useCallback(() => {
     clearTimer();
+    if (!hasLabel) return;
     showTimerRef.current = setTimeout(() => {
       showTimerRef.current = null;
       updatePosition();
       setVisible(true);
     }, delayMs);
-  }, [clearTimer, delayMs, updatePosition]);
+  }, [clearTimer, delayMs, hasLabel, updatePosition]);
 
   const hide = useCallback(() => {
     clearTimer();
@@ -87,7 +119,7 @@ export function FastTooltip({ label, children, delayMs = FAST_TOOLTIP_DEFAULT_DE
   }, [clearTimer]);
 
   useLayoutEffect(() => {
-    if (!visible) return;
+    if (!visible || !hasLabel) return;
     updatePosition();
     const onScrollOrResize = () => {
       updatePosition();
@@ -98,12 +130,13 @@ export function FastTooltip({ label, children, delayMs = FAST_TOOLTIP_DEFAULT_DE
       window.removeEventListener('scroll', onScrollOrResize, true);
       window.removeEventListener('resize', onScrollOrResize);
     };
-  }, [visible, updatePosition]);
+  }, [visible, hasLabel, label, updatePosition]);
 
+  const showTooltip = visible && hasLabel;
   const child = children as ReactElement<{ ref?: Ref<HTMLElement> } & Record<string, unknown>>;
   const prevDesc = child.props['aria-describedby'] as string | undefined;
   const describedBy =
-    visible ? (prevDesc ? `${prevDesc} ${tooltipId}` : tooltipId) : prevDesc;
+    showTooltip ? (prevDesc ? `${prevDesc} ${tooltipId}` : tooltipId) : prevDesc;
 
   const mergedRef = mergeRefs(anchorRef, child.props.ref as Ref<HTMLElement> | undefined);
 
@@ -123,9 +156,10 @@ export function FastTooltip({ label, children, delayMs = FAST_TOOLTIP_DEFAULT_DE
   return (
     <>
       {cloned}
-      {visible &&
+      {showTooltip &&
         createPortal(
           <span
+            ref={tooltipRef}
             id={tooltipId}
             role="tooltip"
             className="fast-tooltip"
