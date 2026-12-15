@@ -6,8 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConsoleSidebarPanel, type ConsoleSidebarPanelProps } from "../console-sidebar-panel";
 import type { SavedRequest } from "../../../types/requests";
 
-const SIDEBAR_NAV_GHOST_CLASSES = ["text-sidebar-foreground", "hover:bg-surface-muted", "hover:text-foreground"];
-
 beforeEach(() => {
   const heightImpl = function (this: HTMLElement) {
     return this.getAttribute("data-testid") === "console-request-scroll" ? 480 : 88;
@@ -38,11 +36,6 @@ function renderSidebar(overrides: Partial<ConsoleSidebarPanelProps> = {}) {
     requests: [],
     activeSavedRequestId: null,
     onClose: vi.fn(),
-    onNavigateConnections: vi.fn(),
-    onNavigateConsole: vi.fn(),
-    onNavigateStatus: vi.fn(),
-    onNavigateAdmin: vi.fn(),
-    onNavigateLogs: vi.fn(),
     onCreateRequest: vi.fn(),
     onExportClick: vi.fn(),
     onImportFileSelected: vi.fn(),
@@ -64,77 +57,14 @@ function renderSidebar(overrides: Partial<ConsoleSidebarPanelProps> = {}) {
   return { props, ...view };
 }
 
-describe("ConsoleSidebarPanel navigation", () => {
-  it("连接页在品牌块下方，四个面板按钮按顺序位于竖向导航", () => {
-    renderSidebar();
+it("在已保存请求上方展示当前连接，并保留收起与新建操作", () => {
+  const { props } = renderSidebar();
 
-    const connectionsButton = screen.getByRole("button", { name: "连接页" });
-    const consoleButton = screen.getByRole("button", { name: "控制台" });
-    const statusButton = screen.getByRole("button", { name: "状态" });
-
-    expect(connectionsButton.compareDocumentPosition(consoleButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(consoleButton.compareDocumentPosition(statusButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByRole("navigation", { name: "工作区导航" })).toHaveClass("grid");
-    expect(connectionsButton).not.toHaveClass("bg-secondary");
-    expect(connectionsButton).toHaveClass("border-border", ...SIDEBAR_NAV_GHOST_CLASSES);
-    expect(consoleButton).toHaveClass("bg-sidebar-accent", "text-sidebar-primary");
-    expect(statusButton).toHaveClass(...SIDEBAR_NAV_GHOST_CLASSES);
-    expect(screen.getByRole("button", { name: "新建" })).toHaveClass("bg-primary", "text-solid-foreground", "hover:bg-primary-hover");
-  });
-
-  it("默认展示控制台按下态", () => {
-    renderSidebar();
-
-    expect(screen.getByRole("button", { name: "控制台" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "状态" })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("button", { name: "治理" })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("button", { name: "错误日志" })).toHaveAttribute("aria-pressed", "false");
-  });
-
-  it("点击控制台调用切回控制台回调", () => {
-    const { props } = renderSidebar({ statusPanelOpen: true });
-
-    fireEvent.click(screen.getByRole("button", { name: "控制台" }));
-
-    expect(props.onNavigateConsole).toHaveBeenCalledOnce();
-    expect(props.onNavigateConnections).not.toHaveBeenCalled();
-  });
-
-  it("点击连接页调用连接页导航回调", () => {
-    const { props } = renderSidebar();
-
-    fireEvent.click(screen.getByRole("button", { name: "连接页" }));
-
-    expect(props.onNavigateConnections).toHaveBeenCalledOnce();
-    expect(props.onNavigateConsole).not.toHaveBeenCalled();
-  });
-
-  it("错误日志打开时按钮为按下态", () => {
-    renderSidebar({ logsPanelOpen: true });
-
-    expect(screen.getByRole("button", { name: "错误日志" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "控制台" })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("button", { name: "状态" })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("button", { name: "治理" })).toHaveAttribute("aria-pressed", "false");
-  });
-
-  it("状态打开时按钮为按下态", () => {
-    renderSidebar({ statusPanelOpen: true });
-
-    expect(screen.getByRole("button", { name: "状态" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "控制台" })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("button", { name: "错误日志" })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("button", { name: "治理" })).toHaveAttribute("aria-pressed", "false");
-  });
-
-  it("治理打开时按钮为按下态", () => {
-    renderSidebar({ adminPanelOpen: true });
-
-    expect(screen.getByRole("button", { name: "治理" })).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByRole("button", { name: "控制台" })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("button", { name: "状态" })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("button", { name: "错误日志" })).toHaveAttribute("aria-pressed", "false");
-  });
+  expect(screen.getByText("当前连接")).toBeInTheDocument();
+  expect(screen.getByText("local")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "新建" })).toHaveClass("bg-primary", "text-solid-foreground", "hover:bg-primary-hover");
+  fireEvent.click(screen.getByRole("button", { name: "隐藏侧边栏 (⌘B)" }));
+  expect(props.onClose).toHaveBeenCalledOnce();
 });
 
 function createRequests(count: number): SavedRequest[] {

@@ -138,11 +138,15 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
     responseAreaExpandedRef.current = responseAreaExpanded;
   }, [responseAreaExpanded]);
 
-  const isResizing = useRef(false);
+  const sidebarResize = useRef<{
+    handle: HTMLDivElement;
+    startX: number;
+    startWidth: number;
+  } | null>(null);
   const isRequestPanelResizing = useRef(false);
-  const rootRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLElement>(null);
   const protocol = useRequestStore((s) => s.protocol);
+  const setProtocol = useRequestStore((s) => s.setProtocol);
   const { context: environmentEditor, selectEnvironmentProject, discardEnvironmentDraft } = useProjectEnvironmentEditor();
   const { projectId: environmentProjectId, config: projectGlobalConfig } = environmentEditor;
   const showProjectGlobalsPage =
@@ -273,9 +277,9 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
 
   useEffect(() => {
     const onMove = (e: MouseEvent) => {
-      if (isResizing.current) {
-        const leftOffset = rootRef.current?.getBoundingClientRect().left ?? 0;
-        const w = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, e.clientX - leftOffset));
+      if (sidebarResize.current) {
+        const { startX, startWidth } = sidebarResize.current;
+        const w = Math.max(SIDEBAR_MIN, Math.min(SIDEBAR_MAX, startWidth + e.clientX - startX));
         setSidebarWidth(w);
         localStorage.setItem(SIDEBAR_STORAGE_KEY, String(w));
       }
@@ -301,16 +305,19 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
       }
     };
     const onUp = () => {
-      isResizing.current = false;
+      sidebarResize.current?.handle.classList.remove('is-dragging');
+      sidebarResize.current = null;
       isRequestPanelResizing.current = false;
       document.body.style.cursor = '';
       document.body.style.userSelect = '';
     };
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
+    window.addEventListener('blur', onUp);
     return () => {
       document.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseup', onUp);
+      window.removeEventListener('blur', onUp);
       onUp();
     };
   }, []);
@@ -402,204 +409,207 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
 
   return (
     <div
-      ref={rootRef}
       className="api-workspace-root"
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="app">
-        <div className="api-subtoolbar">
-          <div className="api-subtoolbar-left">
-            <span className="api-subtoolbar-title">接口工作台</span>
-            <span className="api-subtoolbar-pill">{protocol.toUpperCase()}</span>
-          </div>
-          <div className="header-actions">
-            {showProjectEnvironmentShortcut && (
+      {projectGlobalsQuickEditOpen && showProjectEnvironmentShortcut && (
+        <div className="modal-overlay api-modal-overlay" role="presentation" onClick={closeProjectGlobalsQuickEdit}>
+          <div
+            ref={quickDialog}
+            className="modal-dialog project-globals-quick-dialog"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="project-globals-quick-title"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="project-globals-quick-head">
+              <div>
+                <h2 id="project-globals-quick-title" className="project-globals-quick-title">
+                  项目全局快速编辑
+                </h2>
+                <p className="project-globals-quick-subtitle">
+                  当前环境：{activeProjectEnvironmentName}
+                </p>
+              </div>
               <button
                 type="button"
-                className="environment-shortcut-button"
-                onClick={() => setProjectGlobalsQuickEditOpen(true)}
-                aria-label={`打开环境快速编辑，当前环境：${activeProjectEnvironmentName}`}
+                className="project-globals-quick-close"
+                onClick={closeProjectGlobalsQuickEdit}
+                aria-label="关闭项目全局快速编辑"
               >
-                <span className="environment-shortcut-text">环境</span>
-                <span className="environment-shortcut-current">{activeProjectEnvironmentName}</span>
+                ×
               </button>
-            )}
-            <FastTooltip label="开启后收集错误细节；请求头值、URL 查询值和消息载荷会脱敏">
-              <label className={`error-collect-label ${collectErrorLogs ? 'is-active' : ''}`}>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  aria-label="报错收集"
-                  aria-checked={collectErrorLogs}
-                  className="error-collect-checkbox"
-                  checked={collectErrorLogs}
-                  onChange={(e) => setCollectErrorLogs(e.target.checked)}
-                />
-                <span className="error-collect-switch" aria-hidden="true">
-                  <span className="error-collect-switch-thumb" />
-                </span>
-                <span className="error-collect-text">报错收集</span>
-                <span className="error-collect-state" aria-hidden="true">
-                  {collectErrorLogs ? '开' : '关'}
-                </span>
-              </label>
-            </FastTooltip>
-            {protocol === 'http' && (
-              <FastTooltip label="仅用于受信任的调试环境；开启后会忽略过期、自签名及主机名不匹配等证书错误">
-                <label
-                  className={`error-collect-label ${ignoreTlsCertificateErrors ? 'is-active' : ''}`}
+            </div>
+            <div className="project-globals-quick-body">
+              <ProjectGlobalsPanel
+                key={environmentProjectId}
+                context={environmentEditor}
+                keyboardShortcutsEnabled={active}
+              />
+            </div>
+          </div>
+        </div>
+      )}
+
+      <ApiDialogContext.Provider key={restoreVersion} value={{ active, closers: dialogClosers.current }}>
+        <aside
+          className={`sidebar${sidebarCollapsed ? ' api-sidebar-collapsed' : ''}`}
+          style={{ width: sidebarWidth, minWidth: sidebarWidth, maxWidth: sidebarWidth }}
+        >
+          <div className="sidebar-tabs">
+            <div className="cs-segmented sidebar-tabs-left" role="group" aria-label="接口侧栏">
+              {([['projects', '项目'], ['history', '历史'], ['favorites', '收藏']] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={sideTab === value ? 'is-on' : undefined}
+                  aria-pressed={sideTab === value}
+                  onClick={() => setSideTab(value)}
                 >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <FastTooltip label="新建请求">
+              <button type="button" className="sidebar-new-request-btn" onClick={handleNewRequest}>
+                + 新建
+              </button>
+            </FastTooltip>
+          </div>
+          {sideTab === 'projects' && (
+            <ProjectTreePanel
+              workspaceActive={active}
+              onSelectEnvironmentProject={selectEnvironmentProject}
+              onEndpointCountChange={onEndpointCountChange}
+            />
+          )}
+          {sideTab === 'history' && <HistoryPanel protocol={protocol} />}
+          {sideTab === 'favorites' && <FavoritesPanel protocol={protocol} />}
+        </aside>
+        <div
+          className={`cs-side-resizer sidebar-resizer${sidebarCollapsed ? ' api-sidebar-collapsed' : ''}`}
+          onMouseDown={(e) => {
+            if (e.button !== 0) return;
+            e.preventDefault();
+            sidebarResize.current = {
+              handle: e.currentTarget,
+              startX: e.clientX,
+              startWidth: sidebarWidth,
+            };
+            e.currentTarget.classList.add('is-dragging');
+            document.body.style.cursor = 'col-resize';
+            document.body.style.userSelect = 'none';
+          }}
+          role="separator"
+          aria-label="调整侧边栏宽度"
+          aria-orientation="vertical"
+        />
+        <div className="cs-sheet api-sheet">
+          <header className="app-header">
+            <div className="cs-segmented protocol-tabs" role="group" aria-label="请求协议">
+              {([['http', 'HTTP'], ['ws', 'WebSocket'], ['sse', 'SSE']] as const).map(([value, label]) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={protocol === value ? 'is-on' : undefined}
+                  aria-pressed={protocol === value}
+                  onClick={() => setProtocol(value)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <div className="header-actions">
+              {showProjectEnvironmentShortcut && (
+                <button
+                  type="button"
+                  className="environment-shortcut-button"
+                  onClick={() => setProjectGlobalsQuickEditOpen(true)}
+                  aria-label={`打开环境快速编辑，当前环境：${activeProjectEnvironmentName}`}
+                >
+                  <span className="environment-shortcut-text">环境</span>
+                  <span className="environment-shortcut-current">{activeProjectEnvironmentName}</span>
+                </button>
+              )}
+              <FastTooltip label="开启后收集错误细节；请求头值、URL 查询值和消息载荷会脱敏">
+                <label className={`error-collect-label ${collectErrorLogs ? 'is-active' : ''}`}>
                   <input
                     type="checkbox"
                     role="switch"
-                    aria-label="忽略证书校验"
-                    aria-checked={ignoreTlsCertificateErrors}
+                    aria-label="报错收集"
+                    aria-checked={collectErrorLogs}
                     className="error-collect-checkbox"
-                    checked={ignoreTlsCertificateErrors}
-                    onChange={(e) => setIgnoreTlsCertificateErrors(e.target.checked)}
+                    checked={collectErrorLogs}
+                    onChange={(e) => setCollectErrorLogs(e.target.checked)}
                   />
                   <span className="error-collect-switch" aria-hidden="true">
                     <span className="error-collect-switch-thumb" />
                   </span>
-                  <span className="error-collect-text">忽略证书</span>
+                  <span className="error-collect-text">报错收集</span>
                   <span className="error-collect-state" aria-hidden="true">
-                    {ignoreTlsCertificateErrors ? '开' : '关'}
+                    {collectErrorLogs ? '开' : '关'}
                   </span>
                 </label>
               </FastTooltip>
-            )}
-            {(protocol === 'ws' || protocol === 'sse') && (
-              <label className="idle-timeout-label">
-                <span className="idle-timeout-text">空闲超时</span>
-                <FastTooltip label="连接空闲超过此时间将自动断开">
-                  <select
-                    className="idle-timeout-select"
-                    value={idleTimeoutMs}
-                    onChange={(e) => setIdleTimeoutMs(Number(e.target.value))}
+              {protocol === 'http' && (
+                <FastTooltip label="仅用于受信任的调试环境；开启后会忽略过期、自签名及主机名不匹配等证书错误">
+                  <label
+                    className={`error-collect-label ${ignoreTlsCertificateErrors ? 'is-active' : ''}`}
                   >
-                    {IDLE_TIMEOUT_OPTIONS.map((opt) => (
-                      <option key={opt.value} value={opt.value}>
-                        {opt.label}
-                      </option>
-                    ))}
-                  </select>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      aria-label="忽略证书校验"
+                      aria-checked={ignoreTlsCertificateErrors}
+                      className="error-collect-checkbox"
+                      checked={ignoreTlsCertificateErrors}
+                      onChange={(e) => setIgnoreTlsCertificateErrors(e.target.checked)}
+                    />
+                    <span className="error-collect-switch" aria-hidden="true">
+                      <span className="error-collect-switch-thumb" />
+                    </span>
+                    <span className="error-collect-text">忽略证书</span>
+                    <span className="error-collect-state" aria-hidden="true">
+                      {ignoreTlsCertificateErrors ? '开' : '关'}
+                    </span>
+                  </label>
                 </FastTooltip>
-              </label>
-            )}
-            <FastTooltip label={sideBySide ? '切换为上下布局' : '切换为左右并列，响应在右侧'}>
-              <button
-                type="button"
-                className={`theme-toggle-btn layout-toggle-btn${sideBySide ? ' is-side' : ''}`}
-                onClick={toggleWorkspaceLayout}
-                aria-label={sideBySide ? '切换为上下布局' : '切换为左右并列布局'}
-                aria-pressed={sideBySide}
-              >
-                <span className="theme-toggle-icon" aria-hidden="true">
-                  {sideBySide ? <IconLayoutSide /> : <IconLayoutStacked />}
-                </span>
-                <span className="theme-toggle-text">布局</span>
-                <span className="theme-toggle-state">{sideBySide ? '左右' : '上下'}</span>
-              </button>
-            </FastTooltip>
-          </div>
-        </div>
-
-        {projectGlobalsQuickEditOpen && showProjectEnvironmentShortcut && (
-          <div className="modal-overlay api-modal-overlay" role="presentation" onClick={closeProjectGlobalsQuickEdit}>
-            <div
-              ref={quickDialog}
-              className="modal-dialog project-globals-quick-dialog"
-              role="dialog"
-              aria-modal="true"
-              aria-labelledby="project-globals-quick-title"
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="project-globals-quick-head">
-                <div>
-                  <h2 id="project-globals-quick-title" className="project-globals-quick-title">
-                    项目全局快速编辑
-                  </h2>
-                  <p className="project-globals-quick-subtitle">
-                    当前环境：{activeProjectEnvironmentName}
-                  </p>
-                </div>
+              )}
+              {(protocol === 'ws' || protocol === 'sse') && (
+                <label className="idle-timeout-label">
+                  <span className="idle-timeout-text">空闲超时</span>
+                  <FastTooltip label="连接空闲超过此时间将自动断开">
+                    <select
+                      className="idle-timeout-select"
+                      value={idleTimeoutMs}
+                      onChange={(e) => setIdleTimeoutMs(Number(e.target.value))}
+                    >
+                      {IDLE_TIMEOUT_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </FastTooltip>
+                </label>
+              )}
+              <FastTooltip label={sideBySide ? '切换为上下布局' : '切换为左右并列，响应在右侧'}>
                 <button
                   type="button"
-                  className="project-globals-quick-close"
-                  onClick={closeProjectGlobalsQuickEdit}
-                  aria-label="关闭项目全局快速编辑"
+                  className={`theme-toggle-btn layout-toggle-btn${sideBySide ? ' is-side' : ''}`}
+                  onClick={toggleWorkspaceLayout}
+                  aria-label={sideBySide ? '切换为上下布局' : '切换为左右并列布局'}
+                  aria-pressed={sideBySide}
                 >
-                  ×
-                </button>
-              </div>
-              <div className="project-globals-quick-body">
-                <ProjectGlobalsPanel
-                  key={environmentProjectId}
-                  context={environmentEditor}
-                  keyboardShortcutsEnabled={active}
-                />
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className="app-body">
-          <ApiDialogContext.Provider key={restoreVersion} value={{ active, closers: dialogClosers.current }}>
-          <aside
-            className={`sidebar${sidebarCollapsed ? ' api-sidebar-collapsed' : ''}`}
-            style={{ width: sidebarWidth, minWidth: sidebarWidth, maxWidth: sidebarWidth }}
-          >
-            <div className="sidebar-tabs">
-              <div className="sidebar-tabs-left">
-                <button
-                  type="button"
-                  className={`sidebar-tab ${sideTab === 'projects' ? 'active' : ''}`}
-                  onClick={() => setSideTab('projects')}
-                >
-                  项目
-                </button>
-                <button
-                  type="button"
-                  className={`sidebar-tab ${sideTab === 'history' ? 'active' : ''}`}
-                  onClick={() => setSideTab('history')}
-                >
-                  历史
-                </button>
-                <button
-                  type="button"
-                  className={`sidebar-tab ${sideTab === 'favorites' ? 'active' : ''}`}
-                  onClick={() => setSideTab('favorites')}
-                >
-                  收藏
-                </button>
-              </div>
-              <FastTooltip label="新建请求">
-                <button type="button" className="sidebar-new-request-btn" onClick={handleNewRequest}>
-                  + 新建
+                  <span className="theme-toggle-icon" aria-hidden="true">
+                    {sideBySide ? <IconLayoutSide /> : <IconLayoutStacked />}
+                  </span>
+                  <span className="theme-toggle-text">布局</span>
+                  <span className="theme-toggle-state">{sideBySide ? '左右' : '上下'}</span>
                 </button>
               </FastTooltip>
             </div>
-            {sideTab === 'projects' && (
-              <ProjectTreePanel
-                workspaceActive={active}
-                onSelectEnvironmentProject={selectEnvironmentProject}
-                onEndpointCountChange={onEndpointCountChange}
-              />
-            )}
-            {sideTab === 'history' && <HistoryPanel protocol={protocol} />}
-            {sideTab === 'favorites' && <FavoritesPanel protocol={protocol} />}
-          </aside>
-          <div
-            className={`sidebar-resizer${sidebarCollapsed ? ' api-sidebar-collapsed' : ''}`}
-            onMouseDown={(e) => {
-              e.preventDefault();
-              isResizing.current = true;
-              document.body.style.cursor = 'col-resize';
-              document.body.style.userSelect = 'none';
-            }}
-            role="separator"
-            aria-label="调整侧边栏宽度"
-          />
+          </header>
           <main
             ref={mainRef}
             className={`main${sideBySide ? ' main--side' : ''}${
@@ -611,16 +621,8 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
               className="request-panel-wrapper"
               style={
                 sideBySide
-                  ? {
-                      width: requestPanelWidth,
-                      minWidth: requestPanelWidth,
-                      maxWidth: requestPanelWidth,
-                    }
-                  : {
-                      height: requestPanelHeight,
-                      minHeight: requestPanelHeight,
-                      maxHeight: requestPanelHeight,
-                    }
+                  ? { width: requestPanelWidth }
+                  : { height: requestPanelHeight }
               }
             >
               {showProjectGlobalsPage ? (
@@ -674,9 +676,8 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
               )}
             </div>
           </main>
-          </ApiDialogContext.Provider>
         </div>
-      </div>
+      </ApiDialogContext.Provider>
     </div>
   );
 });

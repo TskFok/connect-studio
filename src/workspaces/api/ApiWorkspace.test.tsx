@@ -137,6 +137,25 @@ describe('ApiWorkspace', () => {
     }
   });
 
+  it('从画布头部切换协议，侧栏与分屏均保留各自的位置', () => {
+    const { container } = render(<ApiWorkspace />);
+    const root = container.querySelector('.api-workspace-root');
+    const sheet = root?.querySelector(':scope > .cs-sheet');
+    const header = sheet?.querySelector(':scope > header');
+
+    expect(root?.querySelector(':scope > .sidebar .cs-segmented')).toBeInTheDocument();
+    expect(root?.querySelector(':scope > .sidebar-resizer')).toBeInTheDocument();
+    expect(sheet).toContainElement(screen.getByTestId('request-builder'));
+    expect(sheet).toContainElement(screen.getByTestId('response-viewer'));
+
+    const ws = screen.getByRole('button', { name: 'WebSocket' });
+    expect(header).toContainElement(ws);
+    fireEvent.click(ws);
+    expect(useRequestStore.getState().protocol).toBe('ws');
+    expect(ws).toHaveAttribute('aria-pressed', 'true');
+    expect(header).toContainElement(screen.getByText('空闲超时'));
+  });
+
   it.each(['ws', 'sse'] as const)('覆盖恢复释放 %s 且不向新库写回，清空表单、响应、弹窗和旧来源', async protocol => {
     useRequestStore.setState({
       protocol, url: 'https://old.test', headers: [{ key: 'token', value: 'secret', description: '' }],

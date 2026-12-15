@@ -159,10 +159,7 @@ function ConsoleRequestListInner(props: ConsoleRequestListProps): ReactElement {
         tabIndex={0}
         aria-label={request.name}
         aria-pressed={selectionMode ? isSelected : isActive}
-        className={`cursor-pointer rounded-md border p-2 text-xs transition ${highlighted
-          ? "border-[var(--accent-border)] bg-sidebar-accent text-sidebar-primary"
-          : "border-border bg-surface text-sidebar-foreground hover:bg-surface-muted hover:text-foreground"
-        } ${draggedId === request.id ? "opacity-50" : ""}`}
+        className={`es-sidebar-pill cursor-pointer rounded-md p-2 text-xs${highlighted ? " is-on" : ""}${draggedId === request.id ? " opacity-50" : ""}`}
         onClick={() => handleClick(request.id)}
         onKeyDown={(event) => {
           if (event.key === "Enter" || event.key === " ") {
@@ -225,7 +222,7 @@ function ConsoleRequestListInner(props: ConsoleRequestListProps): ReactElement {
   }
 
   return (
-    <div ref={scrollRef} data-testid="console-request-scroll" className="min-h-0 flex-1 overflow-y-auto mt-2"
+    <div ref={scrollRef} data-testid="console-request-scroll" className="mt-2 min-h-0 flex-1 overflow-y-auto p-0.5"
       onDragOver={(event) => {
         if (!draggedIdRef.current || !canReorder) return;
         event.preventDefault();

@@ -3,13 +3,14 @@ import { Loader2, PanelLeftOpen } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { ES_DESKTOP_QUERY, useMediaQuery } from "../lib/use-media-query";
 import { asString } from "../lib/utils";
 import { Button } from "../components/ui/button";
 import { ConnectionEditorPanel } from "../components/connections/connection-editor-panel";
 import { ConnectionsSidebarPanel } from "../components/connections/connections-sidebar-panel";
+import { EsConnectionHub } from "../components/connections/es-connection-hub";
+import { EsHomeSidebar } from "../components/connections/es-home-sidebar";
 import { SshProfileDialog } from "../components/connections/ssh-profile-dialog";
-import { ConsoleMobileDrawer } from "../components/console/console-mobile-drawer";
+import { EsSheetNavigation, type EsWorkspaceSection } from "../components/es-sheet-navigation";
 import { Dialog } from "../components/ui/dialog";
 import {
   getAuthSecretFromForm,
@@ -28,8 +29,8 @@ import {
   type ConnectionEditorLeaveReason,
   type ConnectionEditorMode,
 } from "../lib/connection-form";
-import { CONSOLE_WORKSPACE_PATH } from "../lib/console-error-logs-panel";
-import { CONSOLE_SIDEBAR_WIDTH_DEFAULT } from "../lib/console-sidebar";
+import { CONSOLE_WORKSPACE_PATH, consolePathForRightPane } from "../lib/console-error-logs-panel";
+import { useEsSidebarVisibility } from "../lib/use-es-sidebar-visibility";
 import {
   buildConnectionDeleteDescription,
   buildSshProfileDeleteDescription,
@@ -64,6 +65,7 @@ type PendingLeave = {
   reason: Exclude<ConnectionEditorLeaveReason, "open-console">;
   mode: ConnectionEditorMode;
   connection?: ConnectionProfile;
+  path?: string;
 };
 
 function compareConnections(left: ConnectionProfile, right: ConnectionProfile) {
@@ -102,6 +104,7 @@ export function ConnectionsPage() {
     connections,
     sshProfiles,
     currentConnection,
+    errorLogs = [],
     upsertConnection,
     upsertSshProfile,
     deleteConnection,
@@ -116,8 +119,7 @@ export function ConnectionsPage() {
   const [editorMode, setEditorMode] = useState<ConnectionEditorMode>("idle");
   const [formSnapshot, setFormSnapshot] = useState(defaultConnectionForm);
   const [pendingLeave, setPendingLeave] = useState<PendingLeave | null>(null);
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
-  const isLgSplit = useMediaQuery(ES_DESKTOP_QUERY);
+  const { sidebarVisible, toggleSidebar } = useEsSidebarVisibility(host.active);
   const [sshDialogOpen, setSshDialogOpen] = useState(false);
   const [editingConnection, setEditingConnection] = useState<ConnectionProfile | null>(null);
   const [editingSshProfile, setEditingSshProfile] = useState<SshProfile | null>(null);
@@ -291,6 +293,10 @@ export function ConnectionsPage() {
   }
 
   function applyEditorDestination(next: PendingLeave) {
+    if (next.path) {
+      navigate(next.path);
+      return;
+    }
     if (next.mode === "create") {
       setEditingConnection(null);
       setConnectionFormValues(defaultConnectionForm);
@@ -596,7 +602,19 @@ export function ConnectionsPage() {
     navigate(CONSOLE_WORKSPACE_PATH);
   }
 
-  const sidebarPanel = (
+  function handleSheetNavigation(section: EsWorkspaceSection) {
+    if (section === "connections") return;
+
+    requestEditorLeave({
+      reason: "switch-editor",
+      mode: "idle",
+      path: currentConnection ? consolePathForRightPane(section) : "/logs",
+    });
+  }
+
+  const isEditorOpen = editorMode !== "idle";
+
+  const editorSidebarPanel = (
     <ConnectionsSidebarPanel
       connections={sortedConnections}
       currentConnectionId={currentConnection?.id ?? null}
@@ -609,58 +627,92 @@ export function ConnectionsPage() {
       }}
       onEditConnection={openEditConnection}
       onDeleteConnection={handleDeleteConnection}
-      onBackToDataHome={host.onBackToDataHome}
     />
   );
 
   return (
-    <div className="app-shell h-full min-h-0 overflow-hidden bg-background">
-      <div className="flex h-full min-h-0 lg:flex-row">
-        <aside
-          className="app-sidebar hidden lg:flex"
-          style={{ width: CONSOLE_SIDEBAR_WIDTH_DEFAULT }}
-        >
-          {sidebarPanel}
-        </aside>
-        <ConsoleMobileDrawer
-          open={mobileDrawerOpen && !isLgSplit}
-          onClose={() => setMobileDrawerOpen(false)}
-          closeLabel="关闭连接列表"
-        >
-          {sidebarPanel}
-        </ConsoleMobileDrawer>
-        <main className="workspace-main flex min-h-0 min-w-0 flex-1 flex-col bg-background p-3 sm:p-5">
-          {!isLgSplit ? (
-            <Button variant="outline" className="mb-3 self-start" onClick={() => setMobileDrawerOpen(true)}>
-              <PanelLeftOpen className="mr-2 h-4 w-4" />
-              连接列表
-            </Button>
-          ) : null}
-          <div className="min-h-0 flex-1">
-            <ConnectionEditorPanel
-              mode={editorMode}
-              values={connectionFormValues}
-              sshProfiles={sortedSshProfiles}
-              selectedSshProfile={selectedSshProfile}
-              saving={saveMutation.isPending}
-              incomplete={isConnectionFormIncomplete(connectionFormValues)}
-              testingSshProfileId={testingSshProfileId}
-              onCreate={openCreateConnection}
-              onCancel={handleCancelEditor}
-              onSave={() => saveMutation.mutate(connectionFormValues)}
-              onChange={setConnectionFormValues}
-              onCreateSsh={openCreateSshDialog}
-              onEditSsh={(profile) => {
-                void openEditSshDialog(profile);
-              }}
-              onTestSsh={(profile) => {
-                void runSavedSshProfileTest(profile);
-              }}
-              onDeleteSsh={handleDeleteSshProfile}
-              onRefreshTerminalSsh={host.onOpenTerminalSsh ? () => void handleRefreshTerminalSsh() : undefined}
-              onOpenTerminalSsh={host.onOpenTerminalSsh}
-              refreshingTerminalSsh={refreshingTerminalSsh}
+    <div className="app-shell">
+      <div className="flex h-full min-h-0 gap-[10px]">
+        {sidebarVisible ? (
+          <aside
+            className="app-sidebar flex"
+            aria-label="Elasticsearch 侧边栏"
+            style={{ width: 240 }}
+          >
+            <EsHomeSidebar
+              currentSection="connections"
+              connections={sortedConnections}
+              currentConnectionId={currentConnection?.id ?? null}
+              errorLogCount={errorLogs.length}
+              onNavigate={handleSheetNavigation}
+              onOpenConnection={handleOpenConnection}
+              onCreateConnection={openCreateConnection}
+              onBackToDataHome={host.onBackToDataHome}
+              onCollapse={toggleSidebar}
+              editorSidebarSlot={isEditorOpen ? editorSidebarPanel : undefined}
             />
+          </aside>
+        ) : null}
+        <main className="cs-sheet workspace-main">
+          {!sidebarVisible ? (
+            <header className="es-sheet-header">
+              <Button
+                variant="ghost"
+                size="icon"
+                aria-label="展开侧栏"
+                title="展开侧栏 (⌘B)"
+                onClick={toggleSidebar}
+              >
+                <PanelLeftOpen className="h-4 w-4" />
+              </Button>
+              <EsSheetNavigation
+                current="connections"
+                hasConnection={Boolean(currentConnection)}
+                onNavigate={handleSheetNavigation}
+              />
+            </header>
+          ) : null}
+          <div className={`es-sheet-body${isEditorOpen ? "" : " es-sheet-body-flush"}`}>
+            {isEditorOpen ? (
+              <ConnectionEditorPanel
+                mode={editorMode}
+                values={connectionFormValues}
+                sshProfiles={sortedSshProfiles}
+                selectedSshProfile={selectedSshProfile}
+                saving={saveMutation.isPending}
+                incomplete={isConnectionFormIncomplete(connectionFormValues)}
+                testingSshProfileId={testingSshProfileId}
+                onCreate={openCreateConnection}
+                onCancel={handleCancelEditor}
+                onSave={() => saveMutation.mutate(connectionFormValues)}
+                onChange={setConnectionFormValues}
+                onCreateSsh={openCreateSshDialog}
+                onEditSsh={(profile) => {
+                  void openEditSshDialog(profile);
+                }}
+                onTestSsh={(profile) => {
+                  void runSavedSshProfileTest(profile);
+                }}
+                onDeleteSsh={handleDeleteSshProfile}
+                onRefreshTerminalSsh={host.onOpenTerminalSsh ? () => void handleRefreshTerminalSsh() : undefined}
+                onOpenTerminalSsh={host.onOpenTerminalSsh}
+                refreshingTerminalSsh={refreshingTerminalSsh}
+              />
+            ) : (
+              <EsConnectionHub
+                connections={sortedConnections}
+                currentConnectionId={currentConnection?.id ?? null}
+                testingConnectionId={testingConnectionId}
+                getSshProfileForConnection={getSshProfileForConnection}
+                onCreateConnection={openCreateConnection}
+                onOpenConnection={handleOpenConnection}
+                onTestConnection={(item) => {
+                  void runSavedConnectionTest(item);
+                }}
+                onEditConnection={openEditConnection}
+                onDeleteConnection={handleDeleteConnection}
+              />
+            )}
           </div>
         </main>
       </div>

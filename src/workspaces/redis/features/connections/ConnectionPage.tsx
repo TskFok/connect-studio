@@ -16,10 +16,18 @@ import type {
   ConnectionProfile,
 } from "../../lib/types";
 import ConnectionForm from "./ConnectionForm";
-import ConnectionList from "./ConnectionList";
+import ConnectionList, { isLocalConnection } from "./ConnectionList";
 import { useSshHostKeyConfirmation } from "./useSshHostKeyConfirmation";
 import {
+  ConnectionActiveStrip,
+  ConnectionEmptyState,
+  ConnectionHubHeader,
+  useConnectionViewMode,
+  type ConnectionFilterChip,
+} from "../../../../components/connection-hub/ConnectionHub";
+import {
   initialConnectionPageState,
+  connectionAddress,
   connectionCleanupFailedMessage,
   connectionSwitchFailedMessage,
   replaceProfile,
@@ -59,6 +67,8 @@ export function ConnectionPage({
   const [formOpen, setFormOpen] = useState(false);
   const [failure, setFailure, failureToken] = useFeedbackState<ConnectionFailureFeedback | null>(null);
   const [nameQuery, setNameQuery] = useState("");
+  const [activeFilter, setActiveFilter] = useState("all");
+  const [viewMode, setViewMode] = useConnectionViewMode("cs.redis.connections.view");
   const activeId = activeConnectionId === undefined ? state.activeId : activeConnectionId;
   const { confirm, confirmationDialog } = useConfirmDialog(JSON.stringify([
     activeId, state.profiles, state.editingProfile, formOpen, state.loading, state.saving,
@@ -135,7 +145,7 @@ export function ConnectionPage({
     }
   }, [state.loading, state.profiles]);
 
-  const lastNewTokenRef = useRef<number>(newConnectionRequestToken ?? 0);
+  const lastNewTokenRef = useRef<number>(0);
   useEffect(() => {
     if (
       newConnectionRequestToken !== undefined &&
@@ -147,7 +157,7 @@ export function ConnectionPage({
     }
   }, [newConnectionRequestToken]);
 
-  const lastOpenTokenRef = useRef<number>(openConnectionRequest?.token ?? 0);
+  const lastOpenTokenRef = useRef<number>(0);
   const handleOpenRef = useRef<(profile: ConnectionProfile) => Promise<void>>(async () => undefined);
   useEffect(() => {
     if (
@@ -319,16 +329,78 @@ export function ConnectionPage({
 
   const editingId = state.editingProfile?.id ?? "new";
   const normalizedQuery = nameQuery.trim().toLocaleLowerCase();
-  const visibleProfiles = state.profiles.filter((profile) =>
-    profile.name.toLocaleLowerCase().includes(normalizedQuery),
-  );
   const hasSearch = normalizedQuery.length > 0;
+
+  const filterChips = useMemo<ConnectionFilterChip[]>(() => {
+    const chips: ConnectionFilterChip[] = [
+      { id: "all", label: "全部", count: state.profiles.length },
+    ];
+    if (activeId && state.profiles.some((p) => p.id === activeId)) {
+      chips.push({ id: "active", label: "已连接", count: 1 });
+    }
+    if (state.profiles.some((p) => Boolean(p.cluster))) {
+      chips.push({ id: "cluster", label: "Cluster" });
+    }
+    if (state.profiles.some((p) => Boolean(p.sentinel))) {
+      chips.push({ id: "sentinel", label: "Sentinel" });
+    }
+    if (state.profiles.some((p) => !p.cluster && !p.sentinel)) {
+      chips.push({ id: "standalone", label: "单机" });
+    }
+    if (state.profiles.some((p) => isLocalConnection(p))) {
+      chips.push({ id: "local", label: "本地" });
+    }
+    if (state.profiles.some((p) => Boolean(p.ssh))) {
+      chips.push({ id: "ssh", label: "SSH 隧道" });
+    }
+    return chips;
+  }, [state.profiles, activeId]);
+
+  const effectiveFilter = filterChips.some((chip) => chip.id === activeFilter)
+    ? activeFilter
+    : "all";
+
+  const visibleProfiles = state.profiles.filter((profile) => {
+    if (hasSearch && !profile.name.toLocaleLowerCase().includes(normalizedQuery)) {
+      return false;
+    }
+    if (effectiveFilter === "all") return true;
+    if (effectiveFilter === "active") return activeId === profile.id;
+    if (effectiveFilter === "cluster") return Boolean(profile.cluster);
+    if (effectiveFilter === "sentinel") return Boolean(profile.sentinel);
+    if (effectiveFilter === "standalone") return !profile.cluster && !profile.sentinel;
+    if (effectiveFilter === "local") return isLocalConnection(profile);
+    if (effectiveFilter === "ssh") return Boolean(profile.ssh);
+    return true;
+  });
+
+  const activeProfile = activeId
+    ? state.profiles.find((item) => item.id === activeId) ?? null
+    : null;
 
   const actions = (
     <div className="page-heading-actions connections-actions" role="group" aria-label="连接操作">
       {!state.loading ? (
-        <button type="button" className="button button-primary" onClick={handleAdd} disabled={Boolean(state.openingId)}>
-          新增连接
+        <button
+          type="button"
+          className="cs-conn-btn is-primary"
+          onClick={handleAdd}
+          disabled={Boolean(state.openingId)}
+        >
+          <svg
+            width="13"
+            height="13"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.1"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 5v14M5 12h14" />
+          </svg>
+          <span>新增连接</span>
         </button>
       ) : null}
     </div>
@@ -336,7 +408,7 @@ export function ConnectionPage({
 
   return (
     <section
-      className="connections-page"
+      className={`connections-page${formOpen ? " cs-conn-redis-form-page" : " cs-conn-redis-page"}`}
       aria-labelledby={formOpen ? "connection-form-title" : "connections-page-title"}
       aria-busy={
         state.loading || state.saving || Boolean(state.testingId) || Boolean(state.openingId)
@@ -345,71 +417,120 @@ export function ConnectionPage({
       {confirmationDialog}
       {sshHostKeyDialog}
       {!formOpen ? (
-        <>
-          <div className="page-heading connections-heading">
-            <h2 id="connections-page-title" data-app-section="connections" tabIndex={-1}>连接管理</h2>
-            {actionsTarget ? createPortal(actions, actionsTarget) : actions}
+        <div className="cs-conn-hub">
+          {actionsTarget ? createPortal(actions, actionsTarget) : null}
+          <ConnectionHubHeader
+            emblem="RD"
+            emblemTone="redis"
+            title="连接管理"
+            titleId="connections-page-title"
+            titleDataSection="connections"
+            subtitle={
+              <>
+                <span aria-live="polite" aria-atomic="true">
+                  {hasSearch || effectiveFilter !== "all"
+                    ? `显示 ${visibleProfiles.length} / ${state.profiles.length} 个连接`
+                    : `共 ${state.profiles.length} 个连接`}
+                </span>
+                {activeProfile ? (
+                  <>
+                    <span>·</span>
+                    <span className="cs-conn-stat-live">1 个活跃连接</span>
+                  </>
+                ) : null}
+              </>
+            }
+            actions={!actionsTarget ? actions : undefined}
+            searchValue={nameQuery}
+            onSearchChange={setNameQuery}
+            searchPlaceholder="搜索连接名称…"
+            searchAriaLabel="搜索连接名称"
+            showSearchClearButton={nameQuery.length > 0}
+            onSearchClear={() => setNameQuery("")}
+            filters={state.profiles.length > 0 ? filterChips : undefined}
+            activeFilter={effectiveFilter}
+            onFilterChange={setActiveFilter}
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+            showToolbar={!state.loading && state.profiles.length > 0}
+          />
+
+          <div className="cs-conn-body">
+            {state.error ? (
+              <Toast
+                kind="error"
+                message={state.error}
+                resetKey={state}
+                onClose={() => setState((current) => ({ ...current, error: null }))}
+              />
+            ) : null}
+            {failure ? (
+              <Toast
+                kind="error"
+                message={failure.message}
+                details={failure.details}
+                durationMs={null}
+                resetKey={failureToken}
+                onClose={() => setFailure(null)}
+              />
+            ) : null}
+
+            {state.loading ? (
+              <p className="loading-state" role="status" aria-live="polite">
+                正在加载连接…
+              </p>
+            ) : (
+              <>
+                {activeProfile && !hasSearch && effectiveFilter === "all" ? (
+                  <ConnectionActiveStrip
+                    label="活跃连接直达"
+                    items={[
+                      {
+                        id: activeProfile.id,
+                        name: activeProfile.name,
+                        subtitle: connectionAddress(activeProfile),
+                        onClick: () => void handleOpen(activeProfile),
+                      },
+                    ]}
+                  />
+                ) : null}
+
+                {state.profiles.length > 0 && visibleProfiles.length === 0 ? (
+                  <ConnectionEmptyState
+                    mark="RD"
+                    headingLevel="h3"
+                    title="没有匹配的连接"
+                    description="试试其他连接名称，或清除搜索查看全部连接。"
+                    className="connections-empty-filter"
+                    action={
+                      <button
+                        type="button"
+                        className="cs-conn-btn"
+                        onClick={() => {
+                          setNameQuery("");
+                          setActiveFilter("all");
+                        }}
+                      >
+                        恢复全部连接
+                      </button>
+                    }
+                  />
+                ) : (
+                  <ConnectionList
+                    profiles={visibleProfiles}
+                    activeId={activeId}
+                    openingId={state.openingId}
+                    deletingId={state.deletingId}
+                    viewMode={viewMode}
+                    onEdit={handleEdit}
+                    onOpen={(profile) => void handleOpen(profile)}
+                    onDelete={(profile) => void handleDelete(profile)}
+                  />
+                )}
+              </>
+            )}
           </div>
-
-          {state.error ? <Toast kind="error" message={state.error} resetKey={state} onClose={() => setState((current) => ({ ...current, error: null }))} /> : null}
-          {failure ? <Toast kind="error" message={failure.message} details={failure.details} durationMs={null} resetKey={failureToken} onClose={() => setFailure(null)} /> : null}
-
-
-          {state.loading ? (
-            <p className="loading-state" role="status" aria-live="polite">
-              正在加载连接…
-            </p>
-          ) : (
-            <>
-              {state.profiles.length > 0 && (
-                <div className="connections-toolbar" role="group" aria-label="连接搜索">
-                  <label className="connections-search">
-                    <span className="sr-only">搜索连接名称</span>
-                    <svg className="connections-search-icon" viewBox="0 0 20 20" fill="none" aria-hidden="true">
-                      <circle cx="8.5" cy="8.5" r="5.5" stroke="currentColor" strokeWidth="1.5" />
-                      <path d="m12.5 12.5 4 4" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-                    </svg>
-                    <input
-                      type="search"
-                      autoCapitalize="off"
-                      autoCorrect="off"
-                      spellCheck={false}
-                      value={nameQuery}
-                      placeholder="搜索连接名称"
-                      onChange={(event) => setNameQuery(event.target.value)}
-                    />
-                  </label>
-                  {nameQuery.length > 0 && (
-                    <button type="button" className="button button-quiet" onClick={() => setNameQuery("")}>
-                      清除搜索
-                    </button>
-                  )}
-                  <p className="connections-count" aria-live="polite" aria-atomic="true">
-                    {hasSearch
-                      ? `显示 ${visibleProfiles.length} / ${state.profiles.length} 个连接`
-                      : `共 ${state.profiles.length} 个连接`}
-                  </p>
-                </div>
-              )}
-              {state.profiles.length > 0 && visibleProfiles.length === 0 ? (
-                <div className="empty-state connections-empty-filter">
-                  <h3>没有匹配的连接</h3>
-                  <p>试试其他连接名称，或清除搜索查看全部连接。</p>
-                </div>
-              ) : (
-                <ConnectionList
-                  profiles={visibleProfiles}
-                  activeId={activeId}
-                  openingId={state.openingId}
-                  deletingId={state.deletingId}
-                  onEdit={handleEdit}
-                  onOpen={(profile) => void handleOpen(profile)}
-                  onDelete={(profile) => void handleDelete(profile)}
-                />
-              )}
-            </>
-          )}
-        </>
+        </div>
       ) : (
         <ConnectionForm
           initial={state.editingProfile ?? undefined}

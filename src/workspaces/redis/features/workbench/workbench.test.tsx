@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import RedisWorkspace from "../../RedisWorkspace";
@@ -444,12 +444,17 @@ describe("Redis Workbench 工作区", () => {
     expect(executeCommandMock).toHaveBeenCalledTimes(2);
   });
 
-  it("连接管理页隐藏工作区导航，连接后可切换 Workbench", async () => {
+  it("连接管理页展示侧边栏并隐藏工作区导航，连接后可切换 Workbench", async () => {
     const { unmount } = render(<RedisWorkspace active={true} theme="light" />);
 
     expect(screen.getByRole("heading", { name: "连接管理" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Workbench" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("complementary", { name: "产品侧边栏" })).not.toBeInTheDocument();
+    const sidebar = screen.getByRole("complementary", { name: "产品侧边栏" });
+    expect(sidebar).toBeInTheDocument();
+    expect(within(sidebar).getByRole("button", { name: "连接管理" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
 
     unmount();
     listConnectionsMock.mockResolvedValue([localProfile]);

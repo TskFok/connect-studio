@@ -84,7 +84,10 @@ describe("DbWorkspace Connect Studio 宿主集成", () => {
       );
     });
     expect(document.querySelector(".db-workspace-root")).not.toBeNull();
-    expect(document.querySelector(".db-icon-rail")).not.toBeNull();
+    expect(document.querySelector(".db-icon-rail")).toBeNull();
+    expect(document.querySelector('.db-workspace-root [aria-label="对象浏览器"]')).toBeInTheDocument();
+    expect(document.querySelector('.db-workspace-root [aria-label="连接管理"]')).toBeInTheDocument();
+    expect(document.querySelector(".db-workspace-root .cs-sheet")).toBeInTheDocument();
   });
 
   it("双向同步深浅色主题，并在非活跃态隔离全局快捷键", async () => {

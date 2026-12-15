@@ -151,8 +151,10 @@ describe("ConnectionsSidebarPanel", () => {
     const currentRow = screen.getByRole("button", { name: "开发集群，打开 Console" });
     const otherRow = screen.getByRole("button", { name: "生产集群，打开 Console" });
 
-    expect(currentRow).toHaveClass("border-[var(--accent-border)]", "bg-sidebar-accent", "text-sidebar-primary");
-    expect(otherRow).toHaveClass("border-border", "bg-surface", "text-sidebar-foreground");
+    expect(currentRow).toHaveClass("es-sidebar-pill", "is-on");
+    expect(currentRow).toHaveAttribute("aria-current", "true");
+    expect(otherRow).toHaveClass("es-sidebar-pill");
+    expect(otherRow).not.toHaveClass("is-on");
     expect(currentRow).toHaveAttribute("tabindex", "0");
     expect(otherRow).toHaveAttribute("tabindex", "0");
   });

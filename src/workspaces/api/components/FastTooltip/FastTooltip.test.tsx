@@ -84,12 +84,9 @@ describe('FastTooltip', () => {
     expect(document.querySelector('.fast-tooltip')).toBeNull();
   });
 
-  it.each([
-    ['light', '#FFFFFF', '#10141C', '#D5DAE2'],
-    ['dark', '#141821', '#ECEFF5', '#333A4A'],
-  ] as const)(
+  it.each(['light', 'dark'] as const)(
     '挂载在 document.body 的悬浮提示在 %s 主题下保留卡片样式',
-    async (mode, expectedBg, expectedColor, expectedBorderColor) => {
+    async (mode) => {
       const style = document.createElement('style');
       style.textContent = hostStyles + apiTokenStyles + apiWorkspaceStyles;
       document.head.append(style);
@@ -115,15 +112,17 @@ describe('FastTooltip', () => {
         expect(tooltip?.parentElement).toBe(document.body);
 
         const computed = getComputedStyle(tooltip!);
+        const host = getComputedStyle(document.documentElement);
+        const token = (name: string) => host.getPropertyValue(name).trim().toLowerCase();
         expect(computed.paddingTop).toBe('6px');
         expect(computed.paddingLeft).toBe('10px');
         expect(computed.fontSize).toBe('12px');
         expect(computed.borderTopWidth).toBe('1px');
         expect(computed.borderTopStyle).toBe('solid');
         expect(computed.borderRadius).toBe('8px');
-        expect(computed.backgroundColor.toLowerCase()).toBe(expectedBg.toLowerCase());
-        expect(computed.color.toLowerCase()).toBe(expectedColor.toLowerCase());
-        expect(computed.borderTopColor.toLowerCase()).toBe(expectedBorderColor.toLowerCase());
+        expect(computed.backgroundColor.toLowerCase()).toBe(token('--surface'));
+        expect(computed.color.toLowerCase()).toBe(token('--text-1'));
+        expect(computed.borderTopColor.toLowerCase()).toBe(token('--border-strong'));
         expect(computed.boxShadow).not.toBe('none');
         expect(computed.overflowWrap).toBe('anywhere');
       } finally {

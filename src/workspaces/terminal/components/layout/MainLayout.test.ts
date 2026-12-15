@@ -102,9 +102,16 @@ describe("MainLayout scroll restoration", () => {
       { current: { scrollTop: 0 } }
     );
 
-    MainLayout();
+    const layout = MainLayout() as AnyPropsElement;
+    const shell = layout.props.children as AnyPropsElement;
+    const sheet = Children.toArray(shell.props.children)[1] as AnyPropsElement;
+    const { terminalMain } = getPersistentWorkspaceMains(layout);
 
     expect(scrollContainer.scrollTop).toBe(320);
+    expect(sheet.props.className?.split(" ")).toContain("cs-sheet");
+    expect(terminalMain.props.className?.split(" ")).toEqual(
+      expect.arrayContaining(["min-h-0", "flex-1", "overflow-hidden"])
+    );
   });
 
   it("进入文件传输连接详情时重置文件传输工作区的滚动位置", async () => {

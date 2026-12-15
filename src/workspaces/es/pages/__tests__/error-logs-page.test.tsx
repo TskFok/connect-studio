@@ -74,9 +74,11 @@ describe("ErrorLogsPage", () => {
     expect(screen.getByText(CONSOLE_ERROR_LOGS_PATH.slice(CONSOLE_ERROR_LOGS_PATH.indexOf("?")))).toBeInTheDocument();
   });
 
-  it("没有当前连接时在右侧面板展示日志，关闭后返回连接页", () => {
+  it("没有当前连接时展示左侧边栏与右侧日志面板，关闭或点导航可返回连接页", () => {
+    window.localStorage.clear();
     useAppStateMock.mockReturnValue({
       currentConnection: null,
+      connections: [],
       errorLoggingEnabled: false,
       setErrorLoggingEnabled: vi.fn(),
       clearErrorLogs: vi.fn(),
@@ -85,7 +87,8 @@ describe("ErrorLogsPage", () => {
 
     renderLogsPage();
 
-    expect(screen.getByText("错误日志")).toBeInTheDocument();
+    expect(screen.getByRole("complementary", { name: "Elasticsearch 侧边栏" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "错误日志" }).closest(".cs-sheet")).toBeInTheDocument();
     expect(screen.getByText("当前还没有日志")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "返回连接页" }));

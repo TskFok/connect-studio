@@ -1,18 +1,15 @@
-import { useEscapeToClose } from '../../hooks/useEscapeToClose';
+import { useEffect, useRef } from 'react';
+import { topDialog, useEscapeToClose } from '../../hooks/useEscapeToClose';
+import type { BodyFormFile } from '../../types';
 import { FastTooltip } from '../FastTooltip/FastTooltip';
 import './FileSelectModal.css';
-
-export interface BodyFormFile {
-  path: string;
-  name: string;
-}
 
 interface FileSelectModalProps {
   workspaceActive?: boolean;
   open: boolean;
   onClose: () => void;
   files: BodyFormFile[];
-  onFilesChange: (files: BodyFormFile[]) => void;
+  onFilesChange: (update: (files: BodyFormFile[]) => BodyFormFile[]) => void;
   onSelectFromLocal: () => Promise<void>;
 }
 
@@ -25,23 +22,39 @@ export function FileSelectModal({
   onSelectFromLocal,
 }: FileSelectModalProps) {
   const dialog = useEscapeToClose(open, onClose, workspaceActive);
+  const localButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
 
-  const handleRemoveFile = (index: number) => {
-    onFilesChange(files.filter((_, i) => i !== index));
-  };
-
-  const handleClearAll = () => {
-    onFilesChange([]);
-  };
+  useEffect(() => {
+    if (open && workspaceActive && topDialog() === dialog.current) {
+      localButton.current?.focus();
+    }
+  }, [open, workspaceActive, dialog]);
 
   if (!open) return null;
 
   return (
     <div className="file-select-overlay" onClick={onClose}>
-      <div ref={dialog} role="dialog" aria-modal="true" className="file-select-modal" onClick={(e) => e.stopPropagation()}>
+      <div
+        ref={dialog}
+        role="dialog"
+        aria-modal="true"
+        aria-label="选择文件"
+        className="file-select-modal"
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key !== 'Tab') return;
+          const [first, last] = [closeButton.current, localButton.current];
+          if (e.target === (e.shiftKey ? first : last)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first)?.focus();
+          }
+        }}
+      >
         <div className="file-select-header">
           <span className="file-select-title">选择文件</span>
           <button
+            ref={closeButton}
             type="button"
             className="file-select-close"
             onClick={onClose}
@@ -62,7 +75,11 @@ export function FileSelectModal({
                     <button
                       type="button"
                       className="file-select-chip-remove"
-                      onClick={(e) => { e.stopPropagation(); handleRemoveFile(fi); }}
+                      aria-label={`删除 ${file.name}`}
+                      onClick={() => {
+                        onFilesChange(current => current.filter(item => item.path !== file.path));
+                        localButton.current?.focus();
+                      }}
                     >
                       ×
                     </button>
@@ -74,18 +91,27 @@ export function FileSelectModal({
             )}
             {files.length > 0 && (
               <FastTooltip label="清除全部">
-                <button type="button" className="file-select-clear" onClick={handleClearAll}>
+                <button
+                  type="button"
+                  className="file-select-clear"
+                  aria-label="清除全部"
+                  onClick={() => {
+                    onFilesChange(() => []);
+                    localButton.current?.focus();
+                  }}
+                >
                   ×
                 </button>
               </FastTooltip>
             )}
           </div>
           <button
+            ref={localButton}
             type="button"
             className="file-select-local-btn"
             onClick={onSelectFromLocal}
           >
-            <span className="file-select-plus">+</span>
+            <span className="file-select-plus" aria-hidden>+</span>
             从本机选择文件
           </button>
         </div>

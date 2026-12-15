@@ -1,7 +1,6 @@
 import {
   ArrowLeft,
   CirclePlus,
-  Database,
   PanelLeftClose,
   Pencil,
   Trash2,
@@ -44,52 +43,41 @@ export function ConnectionsSidebarPanel({
 
   return (
     <div className={className}>
-      <div className="mb-5 flex flex-col gap-3 border-b border-border pb-4">
+      <div className="flex flex-col gap-1 empty:hidden">
         {onBackToDataHome ? (
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
-            className="w-full justify-start gap-2 text-sidebar-foreground hover:text-foreground"
+            className="cs-side-pill mb-1 w-full justify-start"
             onClick={onBackToDataHome}
           >
             <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
             返回数据工作台
           </Button>
         ) : null}
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-md border border-[var(--accent-border)] bg-accent text-accent-foreground">
-              <Database className="h-[18px] w-[18px]" aria-hidden="true" />
-            </span>
-            <div className="min-w-0">
-              <h1 className="text-sm font-semibold leading-tight text-foreground">Elasticsearch</h1>
-              <p className="mt-0.5 text-[10px] text-muted-foreground">连接管理</p>
-            </div>
-          </div>
-          {onClose ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="text-sidebar-foreground"
-              title={closeTitle}
-              aria-label={closeTitle}
-              onClick={onClose}
-            >
-              <PanelLeftClose className="h-4 w-4" />
-            </Button>
-          ) : null}
-        </div>
+        {onClose ? (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="self-end"
+            title={closeTitle}
+            aria-label={closeTitle}
+            onClick={onClose}
+          >
+            <PanelLeftClose className="h-4 w-4" />
+          </Button>
+        ) : null}
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto pr-0.5">
+      <div className="min-h-0 flex-1 overflow-y-auto p-1">
         <Button
-          className="mb-3 w-full justify-start"
+          className="mb-2 w-full justify-start"
           onClick={onCreateConnection}
         >
           <CirclePlus className="mr-2 h-4 w-4" />
           新建连接
         </Button>
-        <p className="mt-5 px-1 text-[10px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">已保存连接</p>
+        <p className="mt-2 px-1 text-[11px] font-semibold text-muted-foreground">已保存连接</p>
 
         <div className="mt-2">
           {connections.length === 0 ? (
@@ -110,11 +98,8 @@ export function ConnectionsSidebarPanel({
                     role="button"
                     tabIndex={0}
                     aria-label={`${connection.name}，打开 Console`}
-                    className={`cursor-pointer rounded-md border p-3 text-xs transition-colors ${
-                      isCurrent
-                        ? "border-[var(--accent-border)] bg-sidebar-accent text-sidebar-primary"
-                        : "border-border bg-surface text-sidebar-foreground hover:bg-surface-muted hover:text-foreground"
-                    }`}
+                    aria-current={isCurrent ? "true" : undefined}
+                    className={`es-sidebar-pill cursor-pointer rounded-md p-2 text-xs${isCurrent ? " is-on" : ""}`}
                     onClick={() => onOpenConnection(connection.id)}
                     onKeyDown={(event) => {
                       if (event.key === "Enter" || event.key === " ") {
@@ -124,7 +109,7 @@ export function ConnectionsSidebarPanel({
                     }}
                   >
                     <p className="truncate text-[13px] font-medium leading-snug">{connection.name}</p>
-                    <p className={`mt-1 truncate font-mono text-[10px] ${isCurrent ? "text-sidebar-primary" : "text-muted-foreground"}`}>
+                    <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
                       {connection.baseUrl}
                     </p>
                     {connection.insecureTls || sshProfile ? (

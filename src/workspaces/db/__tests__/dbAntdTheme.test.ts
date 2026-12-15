@@ -15,7 +15,8 @@ it("按宿主主题解析 AntD 的语义色和控件尺寸", () => {
       host.dataset.theme = mode;
       const css = getComputedStyle(host);
       const value = (name: string) => css.getPropertyValue(name).trim();
-      const token = theme.getDesignToken(getDbAntdTheme(mode));
+      const config = getDbAntdTheme(mode);
+      const token = theme.getDesignToken(config);
 
       expect(token).toMatchObject({
         colorPrimary: value("--accent"),
@@ -26,16 +27,15 @@ it("按宿主主题解析 AntD 的语义色和控件尺寸", () => {
         colorError: value("--danger"),
         colorErrorHover: value("--danger-hover"),
         colorErrorBorderHover: value("--danger-hover"),
-        colorBgElevated: value(mode === "dark" ? "--surface-2" : "--surface"),
+        colorBgContainer: value("--surface"),
+        colorBgElevated: value("--surface"),
         colorFillAlter: value("--surface-2"),
-        colorBorder: value("--border"),
+        colorBorder: value("--border-strong"),
         colorBorderSecondary: value("--border"),
         colorTextTertiary: value("--text-3"),
         colorTextPlaceholder: value("--text-3"),
         colorBgContainerDisabled: value("--surface-3"),
-        controlOutline: mode === "dark"
-          ? "rgba(124, 137, 255, 0.28)"
-          : "rgba(75, 91, 245, 0.22)",
+        controlOutline: value("--focus-ring-color"),
         controlOutlineWidth: 3,
         colorBgMask: value("--overlay"),
         fontSize: 13,
@@ -45,6 +45,16 @@ it("按宿主主题解析 AntD 的语义色和控件尺寸", () => {
         controlHeight: 34,
         controlHeightSM: 28,
         controlHeightLG: 38,
+      });
+      expect(config.components?.Button).toMatchObject({
+        colorPrimary: value("--accent-solid"),
+        primaryColor: value("--solid-fg"),
+        dangerColor: value("--solid-fg"),
+      });
+      expect(config.components?.Table).toMatchObject({
+        headerBg: value("--surface-2"),
+        headerColor: value("--text-2"),
+        borderColor: value("--border"),
       });
     }
   } finally {

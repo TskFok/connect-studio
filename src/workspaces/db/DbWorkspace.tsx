@@ -15,13 +15,13 @@ import {
   DiffOutlined,
   SyncOutlined,
   SwapOutlined,
-  PlusOutlined,
   SearchOutlined,
 } from "@ant-design/icons";
 import { useShallow } from "zustand/react/shallow";
 import { DeferredFeature } from "./components/common/DeferredFeatureBoundary";
 import { ConnectionList } from "./components/connection/ConnectionList";
 import { ConnectionForm } from "./components/connection/ConnectionForm";
+import { DbConnectionHub } from "./components/connection/DbConnectionHub";
 import { DatabaseTree } from "./components/database/DatabaseTree";
 import { DatabaseOverview } from "./components/database/DatabaseOverview";
 import { TableContent } from "./components/table/TableContent";
@@ -33,10 +33,6 @@ import { ProjectIntroTrigger } from "./components/common/ProjectIntroTrigger";
 import { IdleTimeoutSetting } from "./components/common/IdleTimeoutSetting";
 import { CommandPalette } from "./components/common/CommandPalette";
 import { AppTitlebar } from "./components/layout/AppTitlebar";
-import {
-  AppIconRail,
-  type SidebarPanelMode,
-} from "./components/layout/AppIconRail";
 import { useSidebarResize } from "./hooks/useSidebarResize";
 import { useIdleDisconnect } from "./hooks/useIdleDisconnect";
 import { useKeyboardShortcuts } from "./hooks/useKeyboardShortcuts";
@@ -84,6 +80,8 @@ const loadDataTaskPanel = () =>
 const isMac =
   typeof navigator !== "undefined" && navigator.platform.includes("Mac");
 const modLabel = isMac ? "⌘" : "Ctrl";
+
+type SidebarPanelMode = "explorer" | "connections";
 
 export interface DbWorkspaceHandle {
   openConnections: () => void;
@@ -180,7 +178,6 @@ function DbWorkspaceInner({
     error,
     clearError,
     loadSavedConnections,
-    showNewConnectionForm,
   } = useConnectionStore(
     useShallow((s) => ({
       activeConnection: s.activeConnection,
@@ -190,7 +187,6 @@ function DbWorkspaceInner({
       error: s.error,
       clearError: s.clearError,
       loadSavedConnections: s.loadSavedConnections,
-      showNewConnectionForm: s.showNewConnectionForm,
     }))
   );
 
@@ -397,10 +393,131 @@ function DbWorkspaceInner({
       className="db-workspace-root"
       onContextMenu={(e) => e.preventDefault()}
     >
-      <div className="app-shell">
-        {contextHolder}
-        <GlobalLoadingBar loading={isGlobalLoading} />
+      {contextHolder}
+      <GlobalLoadingBar loading={isGlobalLoading} />
 
+      <CommandPalette
+        open={paletteVisible}
+        onClose={() => setPaletteVisible(false)}
+        onOpenCompare={() => setCompareVisible(true)}
+        onOpenDataSync={() => {
+          setDataTaskKind("row_sync");
+          setDataTaskVisible(true);
+        }}
+        onOpenDataTransfer={() => {
+          setDataTaskKind("transfer");
+          setDataTaskVisible(true);
+        }}
+        onOpenShortcuts={() => setShortcutsVisible(true)}
+        onSelectExplorer={() => setSidebarMode("explorer")}
+      />
+
+      <DeferredFeature
+        active={shortcutsVisible}
+        loader={loadShortcutsHelp}
+        onClose={() => setShortcutsVisible(false)}
+        modal
+      >
+        {(Feature) => (
+          <Feature
+            open={shortcutsVisible}
+            onClose={() => setShortcutsVisible(false)}
+          />
+        )}
+      </DeferredFeature>
+      <DeferredFeature
+        active={introVisible}
+        loader={loadProjectIntro}
+        onClose={() => setIntroVisible(false)}
+        modal
+      >
+        {(Feature) => (
+          <Feature
+            open={introVisible}
+            onClose={() => setIntroVisible(false)}
+          />
+        )}
+      </DeferredFeature>
+      <DeferredFeature
+        active={compareVisible}
+        loader={loadDatabaseCompare}
+        onClose={() => setCompareVisible(false)}
+        modal
+      >
+        {(Feature) => (
+          <Feature
+            open={compareVisible}
+            onClose={() => setCompareVisible(false)}
+          />
+        )}
+      </DeferredFeature>
+      <DeferredFeature
+        active={dataTaskVisible}
+        loader={loadDataTaskPanel}
+        onClose={() => setDataTaskVisible(false)}
+        modal
+      >
+        {(Feature) => (
+          <Feature
+            open={dataTaskVisible}
+            kind={dataTaskKind}
+            onClose={() => setDataTaskVisible(false)}
+          />
+        )}
+      </DeferredFeature>
+
+      {!sidebarCollapsed && (
+        <>
+          <div
+            ref={siderRef}
+            className="app-resizable-sider"
+            style={{
+              flex: `0 0 ${sidebarWidth}px`,
+              width: sidebarWidth,
+              minWidth: SIDEBAR_WIDTH_MIN,
+              maxWidth: SIDEBAR_WIDTH_MAX,
+            }}
+          >
+            <div className="cs-segmented app-sider-tabs" role="group" aria-label="数据库侧栏">
+              <button
+                type="button"
+                className={showDatabaseTree ? "is-on" : undefined}
+                aria-label="对象浏览器"
+                aria-pressed={showDatabaseTree}
+                disabled={!activeConnection}
+                onClick={() => {
+                  useConnectionStore.getState().hideConnectionForm();
+                  setSidebarMode("explorer");
+                }}
+              >
+                对象浏览器
+              </button>
+              <button
+                type="button"
+                className={showDatabaseTree ? undefined : "is-on"}
+                aria-label="连接管理"
+                aria-pressed={!showDatabaseTree}
+                onClick={() => setSidebarMode("connections")}
+              >
+                连接管理
+              </button>
+            </div>
+            <div className="app-sider-content">
+              {showDatabaseTree ? <DatabaseTree /> : <ConnectionList />}
+            </div>
+          </div>
+          <div
+            className="cs-side-resizer app-sider-resize-handle"
+            onMouseDown={handleResizeStart}
+            role="separator"
+            aria-label="调整侧边栏宽度"
+            aria-orientation="vertical"
+            title="拖拽调整宽度"
+          />
+        </>
+      )}
+
+      <div className="cs-sheet app-sheet">
         <AppTitlebar
           onOpenPalette={() => setPaletteVisible(true)}
           onOpenShortcuts={() => setShortcutsVisible(true)}
@@ -408,166 +525,28 @@ function DbWorkspaceInner({
           onShowExplorer={() => setSidebarMode("explorer")}
         />
 
-        <CommandPalette
-          open={paletteVisible}
-          onClose={() => setPaletteVisible(false)}
-          onOpenCompare={() => setCompareVisible(true)}
-          onOpenDataSync={() => {
-            setDataTaskKind("row_sync");
-            setDataTaskVisible(true);
-          }}
-          onOpenDataTransfer={() => {
-            setDataTaskKind("transfer");
-            setDataTaskVisible(true);
-          }}
-          onOpenShortcuts={() => setShortcutsVisible(true)}
-          onSelectExplorer={() => setSidebarMode("explorer")}
-        />
-
-        <DeferredFeature
-          active={shortcutsVisible}
-          loader={loadShortcutsHelp}
-          onClose={() => setShortcutsVisible(false)}
-          modal
-        >
-          {(Feature) => (
-            <Feature
-              open={shortcutsVisible}
-              onClose={() => setShortcutsVisible(false)}
-            />
-          )}
-        </DeferredFeature>
-        <DeferredFeature
-          active={introVisible}
-          loader={loadProjectIntro}
-          onClose={() => setIntroVisible(false)}
-          modal
-        >
-          {(Feature) => (
-            <Feature
-              open={introVisible}
-              onClose={() => setIntroVisible(false)}
-            />
-          )}
-        </DeferredFeature>
-        <DeferredFeature
-          active={compareVisible}
-          loader={loadDatabaseCompare}
-          onClose={() => setCompareVisible(false)}
-          modal
-        >
-          {(Feature) => (
-            <Feature
-              open={compareVisible}
-              onClose={() => setCompareVisible(false)}
-            />
-          )}
-        </DeferredFeature>
-        <DeferredFeature
-          active={dataTaskVisible}
-          loader={loadDataTaskPanel}
-          onClose={() => setDataTaskVisible(false)}
-          modal
-        >
-          {(Feature) => (
-            <Feature
-              open={dataTaskVisible}
-              kind={dataTaskKind}
-              onClose={() => setDataTaskVisible(false)}
-            />
-          )}
-        </DeferredFeature>
-
-        <div className="app-body">
-          <AppIconRail
-            sidebarMode={sidebarMode}
-            onSelectExplorer={() => setSidebarMode("explorer")}
-            onSelectConnections={() => setSidebarMode("connections")}
-            onOpenCompare={() => setCompareVisible(true)}
-            onOpenDataSync={() => {
-              setDataTaskKind("row_sync");
-              setDataTaskVisible(true);
-            }}
-            onOpenDataTransfer={() => {
-              setDataTaskKind("transfer");
-              setDataTaskVisible(true);
-            }}
-            onOpenShortcuts={() => setShortcutsVisible(true)}
-          />
-
-          {!sidebarCollapsed && (
-            <div
-              ref={siderRef}
-              className="app-resizable-sider"
-              style={{
-                flex: `0 0 ${sidebarWidth}px`,
-                width: sidebarWidth,
-                minWidth: SIDEBAR_WIDTH_MIN,
-                maxWidth: SIDEBAR_WIDTH_MAX,
-              }}
-            >
-              <div style={{ flex: 1, overflow: "hidden", minWidth: 0 }}>
-                {showDatabaseTree ? <DatabaseTree /> : <ConnectionList />}
-              </div>
-              <div
-                className="app-sider-resize-handle"
-                onMouseDown={handleResizeStart}
-                title="拖拽调整宽度"
-              />
+        <main className="app-workspace">
+          {showConnectionForm ? (
+            <div className="connection-form-page">
+              <ConnectionForm />
             </div>
-          )}
-
-          <main className="app-workspace">
-            {showConnectionForm ? (
-              <div className="connection-form-page">
-                <ConnectionForm />
-              </div>
-            ) : activeConnection ? (
-              openTabs.length > 0 ? (
-                <div
-                  style={{
-                    flex: 1,
-                    minHeight: 0,
-                    display: "flex",
-                    flexDirection: "column",
-                  }}
-                >
-                  <TableTabsBar />
-                  {(() => {
-                    const activeTab = openTabs[activeTabIndex];
-                    if (viewMode === "overview" && selectedDatabase) {
-                      return (
-                        <div
-                          style={{
-                            flex: 1,
-                            minHeight: 0,
-                            display: "flex",
-                            flexDirection: "column",
-                          }}
-                        >
-                          <DatabaseOverview />
-                        </div>
-                      );
-                    }
-                    if (activeTab?.type === "sql") {
-                      return (
-                        <div className="sql-editor-pane">
-                          <SqlEditor key={activeTab.id} tabId={activeTab.id} />
-                        </div>
-                      );
-                    }
-                    if (
-                      activeTab?.type === "table" &&
-                      selectedDatabase &&
-                      selectedTable
-                    ) {
-                      return (
-                        <TableContent
-                          key={`${selectedDatabase}|${selectedTable}`}
-                        />
-                      );
-                    }
-                    return selectedDatabase ? (
+          ) : !activeConnection || sidebarMode === "connections" ? (
+            <DbConnectionHub onOpenExplorer={() => setSidebarMode("explorer")} />
+          ) : (
+            openTabs.length > 0 ? (
+              <div
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                }}
+              >
+                <TableTabsBar />
+                {(() => {
+                  const activeTab = openTabs[activeTabIndex];
+                  if (viewMode === "overview" && selectedDatabase) {
+                    return (
                       <div
                         style={{
                           flex: 1,
@@ -578,70 +557,68 @@ function DbWorkspaceInner({
                       >
                         <DatabaseOverview />
                       </div>
-                    ) : (
-                      <ConnectedEmptyState
-                        connectionName={activeConnection.config.name}
-                        host={activeConnection.config.host}
-                        port={activeConnection.config.port}
-                        onOpenPalette={() => setPaletteVisible(true)}
+                    );
+                  }
+                  if (activeTab?.type === "sql") {
+                    return (
+                      <div className="sql-editor-pane">
+                        <SqlEditor key={activeTab.id} tabId={activeTab.id} />
+                      </div>
+                    );
+                  }
+                  if (
+                    activeTab?.type === "table" &&
+                    selectedDatabase &&
+                    selectedTable
+                  ) {
+                    return (
+                      <TableContent
+                        key={`${selectedDatabase}|${selectedTable}`}
                       />
                     );
-                  })()}
-                </div>
-              ) : selectedDatabase ? (
-                <div
-                  style={{
-                    flex: 1,
-                    minHeight: 0,
-                    display: "flex",
-                    flexDirection: "column",
-                  }}
-                >
-                  <DatabaseOverview />
-                </div>
-              ) : (
-                <ConnectedEmptyState
-                  connectionName={activeConnection.config.name}
-                  host={activeConnection.config.host}
-                  port={activeConnection.config.port}
-                  onOpenPalette={() => setPaletteVisible(true)}
-                />
-              )
-            ) : (
-              <div className="welcome-empty">
-                <div className="welcome-logo">
-                  <BrandLogoSvg />
-                </div>
-                <h1 className="welcome-title">数据库工作台</h1>
-                <p className="welcome-subtitle">
-                  选择左侧已保存的连接快速接入，或新建 MySQL、PostgreSQL、SQLite、SQL
-                  Server、ClickHouse 连接
-                </p>
-                <Button
-                  type="primary"
-                  icon={<PlusOutlined />}
-                  onClick={showNewConnectionForm}
-                >
-                  新建连接
-                </Button>
-                <div className="welcome-shortcuts">
-                  <span>
-                    <span className="shortcut-key">{modLabel}</span> +{" "}
-                    <span className="shortcut-key">K</span> 命令面板
-                  </span>
-                  <span>
-                    <span className="shortcut-key">{modLabel}</span> +{" "}
-                    <span className="shortcut-key">N</span> 新建连接
-                  </span>
-                  <span>
-                    <span className="shortcut-key">{modLabel}</span> +{" "}
-                    <span className="shortcut-key">/</span> 查看全部快捷键
-                  </span>
-                </div>
+                  }
+                  return selectedDatabase ? (
+                    <div
+                      style={{
+                        flex: 1,
+                        minHeight: 0,
+                        display: "flex",
+                        flexDirection: "column",
+                      }}
+                    >
+                      <DatabaseOverview />
+                    </div>
+                  ) : (
+                    <ConnectedEmptyState
+                      connectionName={activeConnection.config.name}
+                      host={activeConnection.config.host}
+                      port={activeConnection.config.port}
+                      onOpenPalette={() => setPaletteVisible(true)}
+                    />
+                  );
+                })()}
               </div>
-            )}
-          </main>
-        </div>
+            ) : selectedDatabase ? (
+              <div
+                style={{
+                  flex: 1,
+                  minHeight: 0,
+                  display: "flex",
+                  flexDirection: "column",
+                }}
+              >
+                <DatabaseOverview />
+              </div>
+            ) : (
+              <ConnectedEmptyState
+                connectionName={activeConnection.config.name}
+                host={activeConnection.config.host}
+                port={activeConnection.config.port}
+                onOpenPalette={() => setPaletteVisible(true)}
+              />
+            )
+          )}
+        </main>
 
         <footer className="app-statusbar">
           <div className="app-sb-left">

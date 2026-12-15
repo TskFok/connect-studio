@@ -6,12 +6,10 @@
   width: 100%;
   height: 100%;
   display: flex;
-  flex-direction: column;
-  overflow: hidden;
   font-family: var(--sans);
   font-size: var(--cs-font-size-base);
   line-height: 1.45;
-  background: var(--surface);
+  background: transparent;
   color: var(--text-1);
   -webkit-font-smoothing: antialiased;
 }
@@ -28,14 +26,10 @@
 :where(.ant-modal-root, .ant-drawer, .ant-dropdown, .ant-select-dropdown,
        .ant-popover, .ant-tooltip, .ant-message) {
   --row-h: 40px;
-  --titlebar-h: var(--cs-header-h);
   --statusbar-h: 30px;
-  --rail-w: 48px;
   --drawer-w: 328px;
   --radius: var(--cs-radius-md);
   --radius-sm: var(--cs-radius-sm);
-  --rail: var(--surface-2);
-  --rail-2: var(--surface-3);
   --table-icon: var(--ok);
   --view-icon: var(--info);
 
@@ -93,23 +87,13 @@
   background-color: var(--scrollbar-thumb-hover);
 }
 
-/* ========== 应用外框 Shell ========== */
-.db-workspace-root .app-shell {
-  height: 100%;
-  width: 100%;
+/* ========== 悬浮主画布 ========== */
+.db-workspace-root .app-sheet {
+  flex: 1;
+  min-width: 0;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  background: var(--surface);
-  color: var(--text-1);
-  overflow: hidden;
-}
-
-.db-workspace-root .app-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  overflow: hidden;
 }
 
 .db-workspace-root .app-workspace {
@@ -122,54 +106,17 @@
   overflow: hidden;
 }
 
-/* ========== 顶部标题栏 Titlebar ========== */
+/* ========== 画布工具栏 ========== */
 .db-workspace-root .app-titlebar {
-  height: var(--titlebar-h);
+  height: var(--cs-header-h);
   flex: none;
   display: flex;
   align-items: center;
   gap: 12px;
-  padding: 0 12px 0 14px;
-  background: var(--surface-2);
+  padding: 0 12px;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
   user-select: none;
-}
-
-.db-workspace-root .app-brand {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 650;
-  font-size: var(--cs-font-size-base);
-  letter-spacing: -0.01em;
-  color: var(--text-1);
-  background: none;
-  border: 0;
-  cursor: pointer;
-  padding: 2px 4px;
-  border-radius: var(--radius-sm);
-  flex: none;
-}
-
-.db-workspace-root .app-brand:hover {
-  background: var(--surface-3);
-}
-
-.db-workspace-root .app-brand-logo {
-  width: 22px;
-  height: 22px;
-  border-radius: var(--cs-radius-sm);
-  background: var(--accent);
-  color: var(--solid-fg);
-  display: grid;
-  place-items: center;
-  flex: none;
-  box-shadow: var(--shadow-sm);
-}
-
-.db-workspace-root .app-brand-logo svg {
-  width: 13px;
-  height: 13px;
 }
 
 .db-workspace-root .app-conn-pill {
@@ -183,9 +130,10 @@
   border-radius: var(--cs-radius-pill);
   font-size: 12px;
   color: var(--text-2);
-  box-shadow: var(--shadow-sm);
   cursor: pointer;
+  min-width: 0;
   max-width: 380px;
+  white-space: nowrap;
   transition: border-color 0.15s ease, background-color 0.15s ease;
 }
 
@@ -236,6 +184,7 @@
 
 .db-workspace-root .app-cmdk-trigger {
   flex: 1;
+  min-width: 0;
   max-width: 420px;
   margin: 0 auto;
   height: var(--cs-control-sm);
@@ -243,23 +192,23 @@
   align-items: center;
   gap: 8px;
   padding: 0 8px 0 10px;
-  background: var(--surface);
+  background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--text-3);
   font-size: 12px;
   text-align: left;
   cursor: pointer;
-  min-width: 160px;
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 
 .db-workspace-root .app-cmdk-trigger:hover {
-  border-color: var(--accent-border);
-  color: var(--text-2);
+  border-color: var(--border-strong);
+  color: var(--text-1);
 }
 
 .db-workspace-root .app-cmdk-trigger-text {
+  flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -302,112 +251,62 @@
   color: var(--text-1);
 }
 
-.db-workspace-root .app-titlebar button:focus-visible,
-.db-workspace-root .app-rail-btn:focus-visible {
+.db-workspace-root :is(.app-titlebar, .app-sider-tabs) button:focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 1px;
   box-shadow: var(--focus-ring);
 }
 
-/* ========== 左侧图标导航栏 Icon Rail ========== */
-.db-workspace-root .db-icon-rail {
-  width: var(--rail-w);
+.db-workspace-root .app-sql-action {
+  display: inline-flex;
   flex: none;
-  background: var(--rail);
-  display: flex;
-  flex-direction: column;
+}
+
+.db-workspace-root .app-sql-btn {
+  display: inline-flex;
   align-items: center;
-  padding: 10px 0 8px;
-  gap: 4px;
-  user-select: none;
-  border-right: 1px solid var(--border);
-}
-
-.db-workspace-root .app-rail-btn {
-  width: 36px;
-  height: 36px;
-  border-radius: var(--cs-radius-lg);
-  display: grid;
-  place-items: center;
+  gap: 6px;
+  height: var(--cs-control-sm);
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
   color: var(--text-2);
-  background: transparent;
-  border: 0;
-  cursor: pointer;
-  position: relative;
-  transition: background-color 0.15s ease, color 0.15s ease;
+  font-size: 12px;
+  white-space: nowrap;
 }
 
-.db-workspace-root .app-rail-btn svg {
-  width: 18px;
-  height: 18px;
-}
-
-.db-workspace-root .app-rail-btn:hover:not(.active, :disabled) {
-  background: var(--rail-2);
+.db-workspace-root .app-sql-btn:hover:not(:disabled) {
+  background: var(--side-hover);
   color: var(--text-1);
 }
 
-.db-workspace-root .app-rail-btn:disabled {
-  opacity: 0.35;
+.db-workspace-root :is(.app-sql-btn, .app-sider-tabs > button):disabled {
+  opacity: .45;
   cursor: not-allowed;
 }
 
-.db-workspace-root .app-rail-btn.active {
-  background: var(--accent-soft);
-  color: var(--accent);
-}
-
-.db-workspace-root .app-rail-btn.active::before {
-  content: "";
-  position: absolute;
-  left: -6px;
-  top: 9px;
-  bottom: 9px;
-  width: 3px;
-  border-radius: 0 3px 3px 0;
-  background: var(--accent);
-}
-
-.db-workspace-root .app-rail-spacer {
-  flex: 1;
-}
-
-.db-workspace-root .app-rail-divider {
-  width: 20px;
-  height: 1px;
-  background: var(--border);
-  margin: 4px 0;
-}
-
 /* ========== 可调整宽度的侧边栏 ========== */
-.ant-layout-sider,
 .db-workspace-root .app-resizable-sider {
-  transition: none !important;
-}
-
-.db-workspace-root .app-resizable-sider {
-  position: relative;
-  background: var(--surface-2);
-  border-right: 1px solid var(--border);
-  overflow: hidden;
   display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
-.db-workspace-root .app-sider-resize-handle {
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 6px;
-  height: 100%;
-  cursor: col-resize;
-  flex-shrink: 0;
-  z-index: 2;
+.db-workspace-root .app-sider-tabs {
+  flex: none;
+  margin: 4px 4px 0;
 }
 
-.db-workspace-root .app-sider-resize-handle:hover,
-.db-workspace-root .app-sider-resize-handle:active {
-  background: var(--accent);
-  opacity: 0.2;
+.db-workspace-root .app-sider-tabs > button {
+  flex: 1;
+  justify-content: center;
+}
+
+.db-workspace-root .app-sider-content {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 /* ========== 左侧对象树面板 & 连接列表面板 ========== */
@@ -416,12 +315,10 @@
   flex-direction: column;
   height: 100%;
   min-width: 0;
-  background: var(--surface-2);
 }
 
 .db-workspace-root .sidebar-head {
   padding: 12px 12px 10px;
-  border-bottom: 1px solid var(--border);
   flex: none;
 }
 
@@ -478,7 +375,6 @@
   gap: 8px;
   font-size: 11.5px;
   color: var(--text-3);
-  background: var(--surface-2);
 }
 
 .db-workspace-root .sidebar-foot-btn {
@@ -539,14 +435,14 @@
 }
 
 .db-tree-panel .ant-tree .ant-tree-node-content-wrapper:hover {
-  background: var(--surface-3);
+  background: var(--side-hover);
   color: var(--text-1);
 }
 
 .db-tree-panel .ant-tree .ant-tree-node-content-wrapper.ant-tree-node-selected {
-  background: var(--accent-soft);
+  background: var(--side-active);
   color: var(--text-1);
-  box-shadow: inset 0 0 0 1px var(--accent-border);
+  box-shadow: var(--pill-shadow);
 }
 
 .db-tree-panel .ant-tree-node-content-wrapper .db-tree-node-label {
@@ -557,20 +453,20 @@
 /* ========== 连接列表项 ========== */
 .db-workspace-root .connection-item {
   cursor: pointer;
-  transition: background-color 0.15s ease, border-color 0.15s ease;
+  transition: background-color 0.15s ease, box-shadow 0.15s ease;
   border-radius: var(--radius-sm);
   padding: 8px 10px;
   margin: 2px 8px;
-  border: 1px solid transparent;
 }
 
 .db-workspace-root .connection-item:hover {
-  background-color: var(--surface-3);
+  background-color: var(--side-hover);
 }
 
 .db-workspace-root .connection-item.active {
-  background-color: var(--accent-soft);
-  border-color: var(--accent-border);
+  background-color: var(--side-active);
+  color: var(--text-1);
+  box-shadow: var(--pill-shadow);
 }
 
 .db-workspace-root .connection-group-header {
@@ -595,7 +491,7 @@
   align-items: center;
   background: var(--surface-2);
   border-bottom: 1px solid var(--border);
-  padding: 6px 12px 0;
+  padding: 4px 12px;
   min-height: 36px;
 }
 
@@ -615,8 +511,7 @@
 .workspace-tabs-bar .ant-tabs-tab {
   background: transparent !important;
   border: 1px solid transparent !important;
-  border-bottom: 0 !important;
-  border-radius: 6px 6px 0 0 !important;
+  border-radius: var(--radius-sm) !important;
   padding: 4px 10px !important;
   margin-right: 2px !important;
   font-size: 12px;
@@ -633,17 +528,6 @@
   background: var(--surface) !important;
   border-color: var(--border) !important;
   color: var(--text-1) !important;
-  position: relative;
-}
-
-.workspace-tabs-bar .ant-tabs-tab-active::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 1px;
-  background: var(--surface);
 }
 
 .db-workspace-root .workspace-tab-label-mono {
@@ -1329,6 +1213,10 @@
   min-width: 0;
 }
 
+.db-workspace-root .app-sb-right {
+  flex: none;
+}
+
 .db-workspace-root .app-sb-conn {
   display: inline-flex;
   align-items: center;
@@ -1524,12 +1412,11 @@
   width: 52px;
   height: 52px;
   border-radius: var(--cs-radius-xl);
-  background: var(--accent);
-  color: var(--solid-fg);
+  background: var(--accent-soft);
+  color: var(--accent);
   display: grid;
   place-items: center;
   margin-bottom: 18px;
-  box-shadow: var(--shadow-md);
 }
 
 .db-workspace-root .welcome-logo svg {

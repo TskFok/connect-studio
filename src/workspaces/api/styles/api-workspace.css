@@ -46,83 +46,47 @@
   overscroll-behavior: none;
 }
 
-:where(.api-workspace-root) .app {
+:where(.api-workspace-root) .api-sheet {
   display: flex;
   flex-direction: column;
-  width: 100%;
-  height: 100%;
+  flex: 1;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
-  background: var(--color-bg);
-  color: var(--color-text);
 }
 
-:where(.api-workspace-root) .app-header,
-:where(.api-workspace-root) .api-subtoolbar {
+:where(.api-workspace-root) .app-header {
   display: flex;
+  flex: none;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  flex-shrink: 0;
-  gap: 12px;
+  gap: 4px 10px;
   min-height: var(--cs-header-h);
-  padding: 4px 14px;
-  background: var(--surface-2);
+  padding: 4px 10px;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
 
-:where(.api-workspace-root) .app-header h1 {
-  margin: 0;
-  font-size: 16px;
+:where(.api-workspace-root) .protocol-tabs {
+  flex: none;
 }
 
-:where(.api-workspace-root) .app-header .app-logo {
-  display: block;
-  height: 32px;
-  width: auto;
+:where(.api-workspace-root) .protocol-tabs > button {
+  padding-inline: 8px;
 }
 
 :where(.api-workspace-root) .header-actions {
   display: flex;
+  flex: 1 1 auto;
   align-items: center;
   justify-content: flex-end;
-  gap: 10px;
+  gap: 4px 6px;
   min-width: 0;
   flex-wrap: wrap;
 }
 
-:where(.api-workspace-root) .new-request-btn {
-  min-height: var(--control-h-md);
-  padding: 7px 14px;
-  font-size: 13px;
-  font-weight: 600;
-  background: var(--color-primary);
-  color: var(--color-solid-fg);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  transition:
-    background-color var(--transition-fast),
-    border-color var(--transition-fast);
-}
-
-:where(.api-workspace-root) .new-request-btn:hover {
-  background: var(--color-primary-hover);
-  border-color: var(--color-primary-hover);
-}
-
-:where(.api-workspace-root) .header-tabs {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-
-:where(.api-workspace-root) .header-tabs button {
-  padding: 6px 14px;
-  border: 1px solid var(--color-border);
-  background: var(--color-surface);
-  border-radius: var(--radius-md);
-  cursor: pointer;
+:where(.api-workspace-root) .header-actions > * {
+  white-space: nowrap;
 }
 
 :where(.api-workspace-root) .idle-timeout-label {
@@ -136,9 +100,9 @@
   align-items: center;
   gap: 8px;
   box-sizing: border-box;
-  min-height: var(--control-h-md);
+  min-height: var(--control-h-sm);
   padding: 4px 10px 4px 8px;
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-pill);
   background: var(--color-surface-subtle);
   color: var(--color-muted-strong);
@@ -231,10 +195,10 @@
   align-items: center;
   gap: 8px;
   box-sizing: border-box;
-  min-height: var(--control-h-md);
+  min-height: var(--control-h-sm);
   max-width: min(280px, 36vw);
   padding: 3px 10px;
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-pill);
   background: var(--color-surface-subtle);
   color: var(--color-text);
@@ -297,11 +261,11 @@
   align-items: center;
   gap: 8px;
   box-sizing: border-box;
-  min-height: var(--control-h-md);
+  min-height: var(--control-h-sm);
   padding: 4px 10px 4px 8px;
   font-size: 12px;
   font-weight: 600;
-  border: 1px solid var(--color-border-strong);
+  border: 1px solid var(--color-border);
   background: var(--color-surface-subtle);
   color: var(--color-muted-strong);
   border-radius: var(--radius-pill);
@@ -372,27 +336,8 @@
   opacity: 0.72;
 }
 
-:where(.api-workspace-root) .header-tabs button:hover {
-  background: var(--color-surface-hover);
-  color: var(--color-text-strong);
-}
-
-:where(.api-workspace-root) .header-tabs button.active {
-  background: var(--color-primary);
-  color: var(--color-solid-fg);
-  border-color: var(--color-primary);
-}
-
-:where(.api-workspace-root) .app-body {
-  display: flex;
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-
 :where(.api-workspace-root) .sidebar {
-  background: var(--color-surface-subtle);
-  border-right: 1px solid var(--color-border);
+  background: transparent;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -404,53 +349,35 @@
   align-items: center;
   justify-content: space-between;
   flex-shrink: 0;
-  border-bottom: 1px solid var(--color-border);
-  padding: 0 12px;
+  gap: 4px;
+  padding: 4px;
 }
 
 :where(.api-workspace-root) .sidebar-tabs-left {
-  display: flex;
+  flex: 1;
+}
+
+:where(.api-workspace-root) .sidebar-tabs-left > button {
+  flex: 1;
+  justify-content: center;
+  padding-inline: 6px;
 }
 
 :where(.api-workspace-root) .sidebar-new-request-btn {
-  min-height: var(--control-h-md);
-  padding: 7px 12px;
-  font-size: 12.5px;
-  font-weight: 600;
-  background: var(--color-primary);
-  color: var(--color-solid-fg);
-  border: 1px solid var(--color-primary);
+  flex: none;
+  min-height: var(--control-h-sm);
+  padding: 0 7px;
+  border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
-  cursor: pointer;
-  transition:
-    background-color var(--transition-fast),
-    border-color var(--transition-fast);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: 12px;
+  white-space: nowrap;
+  transition: background-color var(--transition-fast);
 }
 
 :where(.api-workspace-root) .sidebar-new-request-btn:hover {
-  background: var(--color-primary-hover);
-  border-color: var(--color-primary-hover);
-}
-
-:where(.api-workspace-root) .sidebar-tab {
-  padding: 10px 16px;
-  border: none;
-  background: none;
-  cursor: pointer;
-  font-size: 13px;
-  color: var(--color-muted);
-  border-bottom: 2px solid transparent;
-  margin-bottom: -1px;
-}
-
-:where(.api-workspace-root) .sidebar-tab:hover {
-  color: var(--color-text-strong);
-}
-
-:where(.api-workspace-root) .sidebar-tab.active {
-  color: var(--color-primary-text);
-  font-weight: 500;
-  border-bottom-color: var(--color-primary);
+  background: var(--color-sidebar-hover);
 }
 
 :where(.api-workspace-root) .sidebar .history-panel,
@@ -459,18 +386,6 @@
   min-height: 0;
   overflow-y: auto;
   padding: 12px;
-}
-
-:where(.api-workspace-root) .sidebar-resizer {
-  width: 6px;
-  flex-shrink: 0;
-  cursor: col-resize;
-  background: transparent;
-  transition: background 0.15s;
-}
-
-:where(.api-workspace-root) .sidebar-resizer:hover {
-  background: var(--color-primary);
 }
 
 :where(.api-workspace-root) .panel-header {
@@ -514,8 +429,9 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  min-width: 0;
   padding: 8px;
-  background: var(--color-bg);
+  background: var(--surface);
 }
 
 :where(.api-workspace-root) .main--response-expanded .request-response-resizer {
@@ -530,6 +446,7 @@
 :where(.api-workspace-root) .main--side .request-panel-wrapper {
   height: auto;
   max-height: none;
+  max-width: calc(100% - min(160px, 40%) - 6px);
   align-self: stretch;
 }
 
@@ -550,6 +467,7 @@
   display: flex;
   flex-direction: column;
   min-height: 0;
+  max-height: calc(100% - min(80px, 30%) - 6px);
 }
 
 :where(.api-workspace-root) .request-panel-main {
@@ -597,29 +515,6 @@
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-}
-
-:where(.api-workspace-root) .protocol-tabs {
-  display: flex;
-  gap: 4px;
-  padding: 8px 12px 0;
-}
-
-:where(.api-workspace-root) .protocol-tab {
-  padding: 6px 14px;
-  border: 1px solid var(--color-border);
-  background: var(--color-surface-subtle);
-  border-radius: var(--radius-md) var(--radius-md) 0 0;
-  cursor: pointer;
-  font-size: 13px;
-  color: var(--color-muted-strong);
-}
-
-:where(.api-workspace-root) .protocol-tab.active {
-  background: var(--color-surface);
-  border-bottom-color: var(--color-surface);
-  color: var(--color-primary-text);
-  margin-bottom: -1px;
 }
 
 :where(.api-workspace-root) .url-row {
@@ -1027,7 +922,7 @@
   border: none;
 }
 
-:where(.api-workspace-root) .form-value-cell .file-select-btn {
+:where(.api-workspace-root) .file-select-btn {
   flex-shrink: 0;
   padding: 4px 10px;
   font-size: 12px;
@@ -1039,7 +934,7 @@
   cursor: pointer;
 }
 
-:where(.api-workspace-root) .form-value-cell .file-select-btn:hover {
+:where(.api-workspace-root) .file-select-btn:hover {
   background: var(--color-surface-hover);
 }
 
@@ -1260,6 +1155,7 @@
 
 :where(.api-workspace-root) .binary-path-input {
   flex: 1;
+  min-width: 0;
   padding: 8px 12px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-md);
@@ -2098,21 +1994,24 @@
 :where(.api-workspace-root) .favorite-item {
   padding: 10px 12px;
   margin-bottom: 6px;
-  background: var(--color-surface-subtle);
-  border: 1px solid transparent;
   border-radius: var(--radius-md);
   color: var(--color-text);
   cursor: pointer;
   transition:
     background-color var(--transition-fast),
-    border-color var(--transition-fast),
+    box-shadow var(--transition-fast),
     color var(--transition-fast);
 }
 
 :where(.api-workspace-root) .history-item:hover,
 :where(.api-workspace-root) .favorite-item:hover {
-  background: var(--color-surface-hover);
-  border-color: var(--color-primary-border);
+  background: var(--color-sidebar-hover);
+}
+
+:where(.api-workspace-root .sidebar) :is(.history-item, .favorite-item, .project-endpoint-item)[aria-current="true"] {
+  background: var(--color-sidebar-active);
+  color: var(--text-1);
+  box-shadow: var(--pill-shadow);
 }
 
 :where(.api-workspace-root) .history-item-main {
@@ -2690,8 +2589,8 @@
 }
 
 :where(.api-workspace-root) button.project-tree-name-btn:hover {
-  background: var(--color-primary-soft);
-  color: var(--color-primary-text);
+  background: var(--color-sidebar-hover);
+  color: var(--color-text);
 }
 
 :where(.api-workspace-root) button.project-tree-module-name-btn {
@@ -2710,8 +2609,8 @@
 }
 
 :where(.api-workspace-root) button.project-tree-module-name-btn:hover {
-  background: var(--color-primary-soft);
-  color: var(--color-primary-text);
+  background: var(--color-sidebar-hover);
+  color: var(--color-text);
 }
 
 :where(.api-workspace-root) .project-tree-mini-btn.danger {
@@ -2757,16 +2656,14 @@
   border-radius: var(--radius-md);
   cursor: pointer;
   margin-bottom: 2px;
-  border: 1px solid transparent;
   transition:
     background-color var(--transition-fast),
-    border-color var(--transition-fast),
+    box-shadow var(--transition-fast),
     color var(--transition-fast);
 }
 
 :where(.api-workspace-root) .project-endpoint-item:hover {
-  background: var(--color-surface-hover);
-  border-color: var(--color-primary-border);
+  background: var(--color-sidebar-hover);
 }
 
 :where(.api-workspace-root) .project-endpoint-item[draggable='true'],
@@ -3220,30 +3117,6 @@
 }
 
 /* ===== Connect Studio 宿主适配微调 ===== */
-:where(.api-workspace-root) .api-subtoolbar-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-:where(.api-workspace-root) .api-subtoolbar-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-strong);
-  letter-spacing: 0.01em;
-}
-
-:where(.api-workspace-root) .api-subtoolbar-pill {
-  font-size: 12px;
-  color: var(--color-muted);
-  background: var(--color-surface-muted);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-  padding: 1px 8px;
-  white-space: nowrap;
-}
-
 :where(.api-workspace-root) .api-sidebar-collapsed {
   display: none !important;
 }

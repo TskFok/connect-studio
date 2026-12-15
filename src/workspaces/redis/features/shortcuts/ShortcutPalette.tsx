@@ -17,7 +17,15 @@ function editing(target: EventTarget | null) {
   ));
 }
 
-export default function ShortcutPalette({ actions, showTrigger = true }: { actions: ShortcutAction[]; showTrigger?: boolean }) {
+export default function ShortcutPalette({
+  actions,
+  showTrigger = true,
+  dialogContainer,
+}: {
+  actions: ShortcutAction[];
+  showTrigger?: boolean;
+  dialogContainer?: RefObject<HTMLDivElement | null>;
+}) {
   const { active: workspaceActive } = useRedisWorkspaceContext();
   const activeRef = useRef(workspaceActive);
   useLayoutEffect(() => { activeRef.current = workspaceActive; }, [workspaceActive]);
@@ -112,17 +120,8 @@ export default function ShortcutPalette({ actions, showTrigger = true }: { actio
     if (opened && selected) document.getElementById(optionId(selected.id))?.scrollIntoView?.({ block: "nearest" });
   }, [opened, selected?.id]);
 
-  return <>
-    {showTrigger && <button ref={trigger} type="button" className="button button-quiet shortcuts-trigger"
-      aria-label="快捷键与操作" aria-haspopup="dialog" aria-expanded={opened}
-      aria-keyshortcuts="Control+k Meta+k" title="快捷键与操作 (Ctrl/Cmd+K)" onClick={open}>
-      <svg className="shortcuts-trigger-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <rect x="3" y="6" width="18" height="12" rx="2" />
-        <path d="M7 10h1m3 0h1m3 0h2M7 14h1m3 0h6" />
-      </svg>
-      <span className="shortcuts-trigger-label">快捷键与操作</span> <kbd>Ctrl/Cmd+K</kbd>
-    </button>}
-    {opened && <div className="shortcuts-backdrop" onMouseDown={(event) => {
+  const overlay = opened ? (
+    <div className="shortcuts-backdrop" onMouseDown={(event) => {
       if (event.target === event.currentTarget) { event.preventDefault(); close(); }
     }}>
       <div ref={dialog} className="shortcuts-dialog" role="dialog" aria-modal="true"
@@ -177,9 +176,24 @@ export default function ShortcutPalette({ actions, showTrigger = true }: { actio
           <span>键过滤 / Search 查询：<kbd>Enter</kbd> 查询</span>
         </div>
       </div>
-    </div>}
+     </div>
+  ) : null;
+
+  const target = dialogContainer?.current;
+  return <>
+    {showTrigger && <button ref={trigger} type="button" className="button button-quiet shortcuts-trigger"
+      aria-label="快捷键与操作" aria-haspopup="dialog" aria-expanded={opened}
+      aria-keyshortcuts="Control+k Meta+k" title="快捷键与操作 (Ctrl/Cmd+K)" onClick={open}>
+      <svg className="shortcuts-trigger-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <rect x="3" y="6" width="18" height="12" rx="2" />
+        <path d="M7 10h1m3 0h1m3 0h2M7 14h1m3 0h6" />
+      </svg>
+      <span className="shortcuts-trigger-label">快捷键与操作</span> <kbd>Ctrl/Cmd+K</kbd>
+    </button>}
+    {target ? createPortal(overlay, target) : overlay}
   </>;
 }
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { useRedisWorkspaceContext } from "../../workspaceContext";
 import "./shortcuts.css";

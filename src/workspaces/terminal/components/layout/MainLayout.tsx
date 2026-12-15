@@ -26,6 +26,7 @@ export function shouldResetFileTransferScroll(pathname: string): boolean {
 
 export function MainLayout() {
   const location = useLocation();
+  const isConnections = location.pathname === "/connections" || location.pathname === "/";
   const isTerminal = location.pathname === "/terminal";
   const isDiagnostics = location.pathname === "/diagnostics";
   const isFileTransfer =
@@ -57,13 +58,13 @@ export function MainLayout() {
 
   return (
     <TooltipProvider>
-      <div className="flex h-full min-h-0 w-full overflow-hidden">
+      <div className="flex h-full min-h-0 w-full gap-[10px] bg-transparent">
         <Sidebar />
-        <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <div className="cs-sheet flex min-h-0 min-w-0 flex-1 flex-col">
           <main
             ref={mainScrollRef}
-            className={isDiagnostics
-              ? "min-h-0 min-w-0 flex-1 overflow-hidden bg-background"
+            className={isConnections || isDiagnostics
+              ? "flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
               : "flex-1 overflow-auto overscroll-none bg-muted/30 p-6"}
             style={{ display: isPersistentWorkspace ? "none" : undefined }}
           >

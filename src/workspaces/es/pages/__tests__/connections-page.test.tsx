@@ -4,7 +4,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { CONSOLE_WORKSPACE_PATH } from "../../lib/console-error-logs-panel";
+import { CONSOLE_STATUS_PATH, CONSOLE_WORKSPACE_PATH } from "../../lib/console-error-logs-panel";
 import { ConnectionsPage } from "../connections-page";
 import type { ConnectionProfile, SshProfile } from "../../types/connections";
 
@@ -101,6 +101,7 @@ function renderConnectionsPage() {
 }
 
 beforeEach(() => {
+  window.localStorage.clear();
   navigateMock.mockClear();
   setCurrentConnectionMock.mockClear();
   sshProfiles.splice(0, sshProfiles.length);
@@ -132,28 +133,44 @@ beforeEach(() => {
 });
 
 describe("ConnectionsPage", () => {
-  it("默认展示空状态，且没有独立 SSH 通道卡片标题", () => {
+  it("默认在主画布展示统一连接管理列表，且没有独立 SSH 通道卡片标题", () => {
     renderConnectionsPage();
 
-    expect(screen.getByText("选择左侧连接进入 Console，或新建一条连接。")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Elasticsearch 连接管理" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "开发集群，打开 Console" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "已保存 SSH 通道" })).not.toBeInTheDocument();
   });
 
-  it("侧栏不展示连接页、控制台、状态、治理和错误日志按钮", () => {
-    renderConnectionsPage();
+  it("连接管理页默认展示左侧工作区侧边栏，可收起并在顶栏恢复导航", () => {
+    const { container } = renderConnectionsPage();
 
-    expect(screen.queryByRole("button", { name: "连接页" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "控制台" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "状态" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "治理" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "错误日志" })).not.toBeInTheDocument();
+    const sidebar = screen.getByRole("complementary", { name: "Elasticsearch 侧边栏" });
+    const navigation = within(sidebar).getByRole("navigation", { name: "工作区导航" });
+    expect(container.querySelector(".es-sheet-header")).toBeNull();
+    expect(within(navigation).getByRole("button", { name: "连接管理" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(navigation).getAllByRole("button").map((button) => button.textContent?.replace(/\d+$/, "")))
+      .toEqual(["连接管理", "控制台", "索引治理", "集群状态", "错误日志"]);
+
+    fireEvent.click(within(sidebar).getByRole("button", { name: "收起侧栏" }));
+    expect(screen.queryByRole("complementary", { name: "Elasticsearch 侧边栏" })).toBeNull();
+    const headerNav = screen.getByRole("navigation", { name: "工作区导航" });
+    expect(headerNav.closest(".es-sheet-header")?.closest(".cs-sheet")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "展开侧栏" }));
+    expect(screen.getByRole("complementary", { name: "Elasticsearch 侧边栏" })).toBeInTheDocument();
   });
 
-  it("点击连接名称会选中并进入 Console", () => {
+  it("点击连接卡片或侧栏快捷项会选中并进入 Console", () => {
     renderConnectionsPage();
 
-    fireEvent.click(screen.getByRole("button", { name: /开发集群/ }));
+    fireEvent.click(screen.getByRole("button", { name: "开发集群，打开 Console" }));
+    expect(setCurrentConnectionMock).toHaveBeenCalledWith("conn-1");
+    expect(navigateMock).toHaveBeenCalledWith(CONSOLE_WORKSPACE_PATH);
 
+    setCurrentConnectionMock.mockClear();
+    navigateMock.mockClear();
+
+    fireEvent.click(screen.getByRole("button", { name: "快速进入 开发集群" }));
     expect(setCurrentConnectionMock).toHaveBeenCalledWith("conn-1");
     expect(navigateMock).toHaveBeenCalledWith(CONSOLE_WORKSPACE_PATH);
   });
@@ -188,6 +205,20 @@ describe("ConnectionsPage", () => {
 
     expect(screen.getByRole("heading", { name: "放弃未保存的更改？" })).toBeInTheDocument();
     expect(navigateMock).not.toHaveBeenCalled();
+  });
+
+  it("从顶栏切换页面时先确认是否放弃连接表单的更改", async () => {
+    renderConnectionsPage();
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    const nameInput = await screen.findByPlaceholderText("例如 生产 ES / 预发日志集群");
+    fireEvent.change(nameInput, { target: { value: "改名后的集群" } });
+    fireEvent.click(screen.getByRole("button", { name: "集群状态" }));
+
+    const dialog = screen.getByRole("dialog", { name: "放弃未保存的更改？" });
+    expect(navigateMock).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "放弃更改" }));
+    expect(navigateMock).toHaveBeenCalledWith(CONSOLE_STATUS_PATH);
   });
 
   it("右侧表单脏时单击左侧连接仍进入 Console，不出现放弃确认", async () => {
@@ -234,7 +265,7 @@ describe("ConnectionsPage", () => {
     expect(screen.getByText("已选中")).toBeInTheDocument();
   });
 
-  it("删除正在编辑的连接后回到 idle 空状态", async () => {
+  it("删除正在编辑的连接后回到统一连接管理列表", async () => {
     renderConnectionsPage();
 
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
@@ -247,6 +278,6 @@ describe("ConnectionsPage", () => {
     await waitFor(() => {
       expect(deleteConnectionMock).toHaveBeenCalledWith("conn-1");
     });
-    expect(await screen.findByText("选择左侧连接进入 Console，或新建一条连接。")).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Elasticsearch 连接管理" })).toBeInTheDocument();
   });
 });

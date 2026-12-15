@@ -1,0 +1,969 @@
+/* Connect Studio · 统一连接列表页设计系统（V1 分组卡片画廊 & 列表双视图） */
+
+.cs-conn-hub {
+  flex: 1 1 0%;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  color: var(--text-1);
+  overflow: hidden;
+}
+
+.cs-conn-head {
+  flex: none;
+  padding: 16px 22px 14px;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cs-conn-head-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.cs-conn-title-group {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+}
+
+.cs-conn-emblem {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.cs-conn-emblem.is-ssh {
+  background: var(--ok-soft);
+  color: var(--p-ssh);
+}
+
+.cs-conn-emblem.is-db {
+  background: var(--accent-soft);
+  color: var(--p-db);
+}
+
+.cs-conn-emblem.is-redis {
+  background: var(--danger-soft);
+  color: var(--p-redis);
+}
+
+.cs-conn-emblem.is-es {
+  background: var(--info-soft);
+  color: var(--p-es);
+}
+
+.cs-conn-title-wrap {
+  min-width: 0;
+}
+
+.cs-conn-title {
+  margin: 0;
+  font-size: 16.5px;
+  font-weight: 650;
+  letter-spacing: -0.015em;
+  line-height: 1.25;
+  color: var(--text-1);
+}
+
+.cs-conn-sub {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--text-3);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 7px;
+  line-height: 1.3;
+}
+
+.cs-conn-stat-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--ok);
+  font-weight: 500;
+}
+
+.cs-conn-stat-live::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+
+.cs-conn-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* 统一按钮 */
+.cs-conn-btn {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: var(--cs-radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.13s ease, border-color 0.13s ease, color 0.13s ease;
+}
+
+.cs-conn-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text-1);
+  background: var(--surface-2);
+}
+
+.cs-conn-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.cs-conn-btn.is-primary {
+  background: var(--accent-solid);
+  border-color: var(--accent-solid);
+  color: var(--solid-fg);
+}
+
+.cs-conn-btn.is-primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+  color: var(--solid-fg);
+}
+
+.cs-conn-btn.is-ghost {
+  border-color: transparent;
+  background: transparent;
+}
+
+.cs-conn-btn.is-ghost:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: transparent;
+  color: var(--text-1);
+}
+
+.cs-conn-btn.is-danger {
+  color: var(--danger);
+}
+
+.cs-conn-btn.is-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  color: var(--danger);
+}
+
+.cs-conn-btn.is-sm {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+  border-radius: 6.5px;
+}
+
+.cs-conn-btn.is-icon {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 6px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-3);
+}
+
+.cs-conn-btn.is-icon:hover:not(:disabled) {
+  background: var(--surface-3);
+  border-color: transparent;
+  color: var(--text-1);
+}
+
+.cs-conn-btn.is-icon.is-danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+/* 统一工具栏：搜索 + 筛选胶囊 + 卡片/列表切换 */
+.cs-conn-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.cs-conn-search {
+  width: 260px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: var(--cs-radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--text-3);
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, background-color 0.14s ease;
+}
+
+.cs-conn-search:focus-within {
+  border-color: var(--accent-border);
+  background: var(--surface);
+  box-shadow: var(--focus-ring);
+}
+
+.cs-conn-search input {
+  flex: 1 1 0%;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  font-size: 12.5px;
+  color: var(--text-1);
+}
+
+.cs-conn-search input:focus,
+.cs-conn-search input:focus-visible {
+  outline: 0;
+  box-shadow: none;
+}
+
+.cs-conn-search input::placeholder {
+  color: var(--text-3);
+}
+
+.cs-conn-search-clear {
+  flex: none;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--text-3);
+  background: transparent;
+  cursor: pointer;
+}
+
+.cs-conn-search-clear:hover {
+  background: var(--surface-3);
+  color: var(--text-1);
+}
+
+.cs-conn-chips {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.cs-conn-chip {
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--cs-radius-pill);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.13s ease, border-color 0.13s ease, color 0.13s ease;
+}
+
+.cs-conn-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-1);
+}
+
+.cs-conn-chip.is-on {
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+  color: var(--accent);
+}
+
+.cs-conn-chip-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.cs-conn-chip-count {
+  font-family: var(--mono);
+  font-size: 11px;
+  opacity: 0.72;
+}
+
+.cs-conn-view-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--cs-radius-md);
+  background: var(--surface-3);
+  flex: none;
+}
+
+.cs-conn-view-toggle > button {
+  height: 26px;
+  padding: 0 9px;
+  border-radius: var(--cs-radius-sm);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.13s ease, color 0.13s ease, box-shadow 0.13s ease;
+}
+
+.cs-conn-view-toggle > button:hover {
+  color: var(--text-1);
+}
+
+.cs-conn-view-toggle > button.is-on {
+  background: var(--surface);
+  color: var(--text-1);
+  box-shadow: var(--pill-shadow);
+}
+
+/* 可滚动主体 */
+.cs-conn-body {
+  flex: 1 1 0%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 18px 22px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+/* 活跃连接直达条 */
+.cs-conn-active-strip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: var(--cs-radius-lg);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+}
+
+.cs-conn-active-label {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-right: 4px;
+}
+
+.cs-conn-active-pill {
+  height: 30px;
+  padding: 0 10px 0 8px;
+  border-radius: var(--cs-radius-md);
+  background: var(--surface);
+  border: 1px solid var(--ok-border);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-1);
+  cursor: pointer;
+  transition: border-color 0.13s ease, transform 0.13s ease;
+}
+
+.cs-conn-active-pill:hover {
+  border-color: var(--ok);
+  transform: translateY(-1px);
+}
+
+.cs-conn-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 3px var(--ok-soft);
+  flex: none;
+}
+
+.cs-conn-active-host {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-3);
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 分组容器 */
+.cs-conn-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cs-conn-group.is-drag-over {
+  border-radius: var(--cs-radius-lg);
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent-border);
+  padding: 6px;
+}
+
+.cs-conn-group-head-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cs-conn-group-head {
+  flex: 1 1 0%;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 2px;
+  background: transparent;
+  cursor: pointer;
+  user-select: none;
+  text-align: left;
+}
+
+.cs-conn-group-chev {
+  width: 14px;
+  height: 14px;
+  color: var(--text-3);
+  flex: none;
+  transition: transform 0.14s ease;
+}
+
+.cs-conn-group.is-collapsed .cs-conn-group-chev {
+  transform: rotate(-90deg);
+}
+
+.cs-conn-group-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+}
+
+.cs-conn-group-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cs-conn-group-cnt {
+  font-family: var(--mono);
+  font-size: 11px;
+  padding: 1px 7px;
+  border-radius: var(--cs-radius-pill);
+  background: var(--surface-3);
+  color: var(--text-3);
+  flex: none;
+}
+
+.cs-conn-group-line {
+  flex: 1 1 20px;
+  height: 1px;
+  background: var(--border);
+  margin-left: 6px;
+}
+
+.cs-conn-group-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.cs-conn-drag-handle {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-3);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  flex: none;
+}
+
+.cs-conn-drag-handle:hover {
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+
+.cs-conn-drag-handle:active {
+  cursor: grabbing;
+}
+
+/* V1 卡片网格视图 */
+.cs-conn-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 1160px) {
+  .cs-conn-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 720px) {
+  .cs-conn-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.cs-conn-card {
+  position: relative;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  padding: 14px 15px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  cursor: pointer;
+  transition: border-color 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+}
+
+.cs-conn-card:hover {
+  border-color: var(--accent-border);
+  box-shadow: var(--shadow-md);
+  transform: translateY(-1px);
+}
+
+.cs-conn-card.is-active {
+  border-color: var(--ok-border);
+  background: linear-gradient(180deg, var(--ok-soft) 0%, var(--surface) 46%);
+}
+
+.cs-conn-card.is-star {
+  box-shadow: inset 0 2px 0 var(--warn);
+}
+
+.cs-conn-card.is-drag-over,
+.cs-conn-row.is-drag-over {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.cs-conn-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.cs-conn-tile {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--surface-3);
+  color: var(--text-2);
+}
+
+.cs-conn-tile.is-ssh {
+  background: var(--ok-soft);
+  color: var(--p-ssh);
+}
+
+.cs-conn-tile.is-db {
+  background: var(--accent-soft);
+  color: var(--p-db);
+}
+
+.cs-conn-tile.is-redis {
+  background: var(--danger-soft);
+  color: var(--p-redis);
+}
+
+.cs-conn-tile.is-es {
+  background: var(--info-soft);
+  color: var(--p-es);
+}
+
+.cs-conn-tile.is-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.cs-conn-card-meta {
+  flex: 1 1 0%;
+  min-width: 0;
+}
+
+.cs-conn-card-name {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-1);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cs-conn-card-addr {
+  margin-top: 2px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--text-3);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cs-conn-card-top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+}
+
+.cs-conn-star-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-3);
+  background: transparent;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.cs-conn-star-btn:hover {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.cs-conn-star-btn.is-on {
+  color: var(--warn);
+}
+
+.cs-conn-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-height: 21px;
+}
+
+.cs-conn-tag {
+  height: 21px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--surface-3);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+
+.cs-conn-tag.is-ssh {
+  background: var(--info-soft);
+  color: var(--info);
+}
+
+.cs-conn-tag.is-prod,
+.cs-conn-tag.is-danger {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.cs-conn-tag.is-stg,
+.cs-conn-tag.is-warn {
+  background: var(--warn-soft);
+  color: var(--warn);
+}
+
+.cs-conn-tag.is-dev,
+.cs-conn-tag.is-ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+}
+
+.cs-conn-tag.is-acc {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.cs-conn-card-foot {
+  margin-top: auto;
+  padding-top: 9px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cs-conn-status {
+  font-size: 11.5px;
+  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.cs-conn-status-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--text-3);
+  opacity: 0.45;
+  flex: none;
+}
+
+.cs-conn-status.is-ok {
+  color: var(--ok);
+  font-weight: 500;
+}
+
+.cs-conn-status.is-ok .cs-conn-status-dot {
+  background: var(--ok);
+  opacity: 1;
+}
+
+.cs-conn-status.is-opening {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.cs-conn-status.is-opening .cs-conn-status-dot {
+  background: var(--accent);
+  opacity: 1;
+}
+
+.cs-conn-foot-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+
+/* V1 紧凑列表视图 */
+.cs-conn-list-wrap {
+  border: 1px solid var(--border);
+  border-radius: var(--cs-radius-lg);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.cs-conn-row {
+  display: grid;
+  grid-template-columns: auto minmax(150px, 1.15fr) minmax(170px, 1.25fr) minmax(130px, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+  transition: background-color 0.12s ease;
+}
+
+.cs-conn-row:last-child {
+  border-bottom: 0;
+}
+
+.cs-conn-row:hover {
+  background: var(--surface-2);
+}
+
+.cs-conn-row.is-active {
+  background: var(--ok-soft);
+}
+
+.cs-conn-row-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cs-conn-row .cs-conn-tile {
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  font-size: 10px;
+}
+
+.cs-conn-row-name {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-1);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cs-conn-row-name > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cs-conn-row-addr {
+  font-family: var(--mono);
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+@media (max-width: 960px) {
+  .cs-conn-row {
+    grid-template-columns: auto minmax(140px, 1fr) minmax(140px, 1fr) auto;
+  }
+  .cs-conn-row-tags,
+  .cs-conn-row-status {
+    display: none;
+  }
+}
+
+/* 空状态 */
+.cs-conn-empty {
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  background: var(--surface-2);
+  padding: 44px 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 8px;
+}
+
+.cs-conn-empty-mark {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: var(--surface-3);
+  color: var(--text-3);
+  display: grid;
+  place-items: center;
+  font-family: var(--mono);
+  font-size: 14px;
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+
+.cs-conn-empty h2,
+.cs-conn-empty h3 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+.cs-conn-empty p {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-3);
+  max-width: 360px;
+}
+
+.cs-conn-group-empty {
+  padding: 14px 16px;
+  border: 1px dashed var(--border);
+  border-radius: var(--cs-radius-lg);
+  color: var(--text-3);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* 各工作台容器无额外留白修饰 */
+.es-workspace-root .es-sheet-body.es-sheet-body-flush {
+  padding: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .workspace.workspace-connections {
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connections-page.cs-conn-redis-page {
+  flex: 1 1 0%;
+  min-height: 0;
+  gap: 0;
+}
+
+:where(.redis-workspace-root, .redis-portal) .connections-page.cs-conn-redis-form-page {
+  padding: 18px 24px 24px;
+  overflow-y: auto;
+}

@@ -19,6 +19,7 @@ export function HistoryPanel({ protocol, onRefresh }: HistoryPanelProps) {
   const [loadFailed, setLoadFailed] = useState(false);
   const [favoriteModal, setFavoriteModal] = useState<HistoryItem | null>(null);
   const loadFrom = useRequestStore((s) => s.loadFrom);
+  const currentHistoryId = useRequestStore((s) => s.currentHistoryId);
   const setHttpResponse = useResponseStore((s) => s.setHttpResponse);
   const historyRefreshTrigger = useResponseStore((s) => s.historyRefreshTrigger);
   const refreshFavorites = useResponseStore((s) => s.refreshFavorites);
@@ -156,6 +157,7 @@ export function HistoryPanel({ protocol, onRefresh }: HistoryPanelProps) {
             <li
               key={item.id}
               className="history-item"
+              aria-current={currentHistoryId === item.id ? 'true' : undefined}
               onClick={() => handleClick(item)}
             >
               <div className="history-item-main">

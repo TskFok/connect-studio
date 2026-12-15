@@ -56,7 +56,17 @@ function normalizeWorkspaceParam(raw: string | null): WorkspaceId | null {
     : null;
 }
 
+function updateWorkspaceBadge(badge: HTMLElement | null, count: number): void {
+  if (!badge) return;
+  badge.textContent = String(count);
+  badge.toggleAttribute("data-empty", count === 0);
+}
+
 function bootstrap(): void {
+  const isMac = isMacPlatform();
+  document.documentElement.classList.toggle(
+    "is-mac-tauri", isMac && "__TAURI_INTERNALS__" in window,
+  );
   const root = $req("#app");
   root.innerHTML = APP_TEMPLATE;
 
@@ -108,7 +118,7 @@ function bootstrap(): void {
     applyTheme(next);
   });
 
-  /* ---------- 侧边栏环境按钮与徽标联动 ---------- */
+  /* ---------- 顶栏环境按钮与徽标联动 ---------- */
   const envBtn = $req("#envBtn");
   const envLabelEl = envBtn.querySelector("b");
   const apiBadgeEl = document.getElementById("apiEndpointBadge");
@@ -166,6 +176,12 @@ function bootstrap(): void {
     },
   });
 
+  const cmdBtn = $req("#cmdBtn");
+  const cmdShortcut = isMac ? "⌘K" : "Ctrl K";
+  $req("#cmdBtn kbd").textContent = cmdShortcut;
+  cmdBtn.title = `全局搜索 (${cmdShortcut})`;
+  cmdBtn.addEventListener("click", () => palCtrl.open("all"));
+
   dbCtrl = initDbWorkspace({
     initialTheme,
     initialActive: currentWs === "db",
@@ -177,9 +193,7 @@ function bootstrap(): void {
       termCtrl?.openHostModal();
     },
     onConnectionsChange: (connections) => {
-      if (dbBadgeEl) {
-        dbBadgeEl.textContent = String(connections.length);
-      }
+      updateWorkspaceBadge(dbBadgeEl, connections.length);
       palCtrl.syncDbConnections(connections);
     },
   });
@@ -194,9 +208,7 @@ function bootstrap(): void {
       termCtrl?.openHostModal();
     },
     onConnectionsChange: (profiles) => {
-      if (redisBadgeEl) {
-        redisBadgeEl.textContent = String(profiles.length);
-      }
+      updateWorkspaceBadge(redisBadgeEl, profiles.length);
       palCtrl.syncRedisConnections(profiles);
     },
   });
@@ -208,9 +220,7 @@ function bootstrap(): void {
       termCtrl?.openHostModal();
     },
     onConnectionsChange: (connections, sshProfiles) => {
-      if (esBadgeEl) {
-        esBadgeEl.textContent = String(connections.length);
-      }
+      updateWorkspaceBadge(esBadgeEl, connections.length);
       palCtrl.syncEsConnections(connections, sshProfiles);
     },
   });
@@ -218,9 +228,7 @@ function bootstrap(): void {
   termCtrl = initTerminalWorkspace({
     initialTheme,
     onBadgeCountChange: (count) => {
-      if (termBadgeEl) {
-        termBadgeEl.textContent = String(count);
-      }
+      updateWorkspaceBadge(termBadgeEl, count);
       // 终端主机增删变更后，刷新数据库、ES 与 Redis 的终端 SSH 主机列表
       dbCtrl?.refreshTerminalSshHosts();
       esCtrl?.refreshTerminalSshHosts();
@@ -233,9 +241,7 @@ function bootstrap(): void {
 
   const apiCtrl = initApiWorkspace({
     onEndpointCountChange: (count) => {
-      if (apiBadgeEl) {
-        apiBadgeEl.textContent = String(count);
-      }
+      updateWorkspaceBadge(apiBadgeEl, count);
     },
     onEnvironmentSummaryChange: (summary) => {
       apiEnvSummary = summary;
@@ -296,6 +302,18 @@ function bootstrap(): void {
     });
   });
 
+  function toggleActiveSidebar(): void {
+    switch (currentWs) {
+      case "term": termCtrl?.toggleSidebar(); break;
+      case "db": dbCtrl?.toggleSidebar(); break;
+      case "redis": redisCtrl?.toggleSidebar(); break;
+      case "es": esCtrl?.toggleSidebar(); break;
+      case "api": apiCtrl.toggleSidebar(); break;
+    }
+  }
+
+  $req("#sidebarToggleBtn").addEventListener("click", toggleActiveSidebar);
+
   envBtn.addEventListener("click", () => {
     if (currentWs === "api") {
       if (!apiCtrl.openEnvironmentQuickEdit()) {
@@ -335,42 +353,30 @@ function bootstrap(): void {
     }
 
     if ((e.metaKey || e.ctrlKey) && key === "b") {
+      // ES Console 自身也监听 Cmd/Ctrl+B，由 ES 内部处理避免双触发。
+      if (esActive) return;
       if (currentWs === "term") {
         // macOS 上仅 Cmd+B 折叠侧栏，完整放行 Ctrl+B 给 tmux
-        if (isMacPlatform()) {
+        if (isMac) {
           if (!e.metaKey || e.ctrlKey) return;
         } else if (inXterm && !e.shiftKey) {
           return;
         }
-        e.preventDefault();
-        termCtrl?.toggleSidebar();
-        return;
       }
-      if (dbActive) {
-        e.preventDefault();
-        dbCtrl?.toggleSidebar();
-        return;
-      }
-      if (redisActive) {
-        e.preventDefault();
-        redisCtrl?.toggleSidebar();
-        return;
-      }
-      if (esActive) {
-        // ES Console 自身也监听 Cmd/Ctrl+B；由 ES 内部统一处理避免双触发
-        return;
-      }
-      if (currentWs === "api") {
-        e.preventDefault();
-        apiCtrl.toggleSidebar();
-      }
+      e.preventDefault();
+      toggleActiveSidebar();
       return;
     }
 
     if ((e.metaKey || e.ctrlKey) && key === "k") {
+      if ($("#palMask.is-on")) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        return;
+      }
       // 终端聚焦时放行 Ctrl+K；Monaco 内放行复合快捷键；数据库与 Redis 激活时由内置命令面板消费
       if (inXterm && e.ctrlKey && !e.metaKey) return;
-      if (inXterm && !isMacPlatform()) return;
+      if (inXterm && !isMac) return;
       if (inMonaco) return;
       if (dbActive || redisActive) return;
       e.preventDefault();

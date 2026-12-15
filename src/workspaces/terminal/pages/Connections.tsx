@@ -1,10 +1,8 @@
-import { useEffect, useRef, useState, useCallback } from "react";
+import { useEffect, useMemo, useRef, useState, useCallback } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   Plus,
-  Search,
-  Server,
   Key,
   Lock,
   MoreVertical,
@@ -17,8 +15,6 @@ import {
   Loader2,
   CheckCircle2,
   XCircle,
-  ChevronDown,
-  ChevronRight,
   GripVertical,
   Star,
 } from "lucide-react";
@@ -26,15 +22,7 @@ import { useNavigate } from "react-router-dom";
 import { Button } from "@terminal/components/ui/button";
 import { Input } from "@terminal/components/ui/input";
 import { Label } from "@terminal/components/ui/label";
-import { Badge } from "@terminal/components/ui/badge";
 import { HostKeyCacheControl } from "@terminal/components/ssh/HostKeyCacheControl";
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@terminal/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -57,11 +45,13 @@ import {
   DropdownMenuTrigger,
 } from "@terminal/components/ui/dropdown-menu";
 import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@terminal/components/ui/accordion";
+  ConnectionActiveStrip,
+  ConnectionEmptyState,
+  ConnectionGroupSection,
+  ConnectionHubHeader,
+  useConnectionViewMode,
+  type ConnectionFilterChip,
+} from "../../../components/connection-hub/ConnectionHub";
 import { useAppStore, type ConnectionInfo, type ConnectionSummary } from "@terminal/store";
 import { loadConnectionCatalog, mutateConnectionCatalog } from "@terminal/lib/connectionCatalog";
 import {
@@ -127,6 +117,7 @@ export function Connections() {
   const navigate = useNavigate();
   const connections = useAppStore((s) => s.connections);
   const groups = useAppStore((s) => s.groups);
+  const sessions = useAppStore((s) => s.sessions);
 
   const [search, setSearch] = useState("");
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -135,7 +126,8 @@ export function Connections() {
   const editingDetailRef = useRef<ConnectionInfo | null>(null);
   const [form, setForm] = useState<ConnectionFormData>(emptyForm);
   const [groupForm, setGroupForm] = useState({ name: "", color: "#3b82f6" });
-  const [selectedGroup, setSelectedGroup] = useState<string | null>(null);
+  const [activeFilter, setActiveFilter] = useState<string>("all");
+  const [viewMode, setViewMode] = useConnectionViewMode("cs.terminal.connections.view");
   const [collapsedGroupIds, setCollapsedGroupIds] = useState<Set<string>>(
     () => new Set()
   );
@@ -521,14 +513,76 @@ export function Connections() {
     }
   };
 
+  const sessionCountByConnId = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const session of sessions) {
+      counts.set(session.connectionId, (counts.get(session.connectionId) ?? 0) + 1);
+    }
+    return counts;
+  }, [sessions]);
+
+  const activeConnectionCount = useMemo(
+    () => connections.filter((c) => (sessionCountByConnId.get(c.id) ?? 0) > 0).length,
+    [connections, sessionCountByConnId],
+  );
+
+  const importantCount = useMemo(
+    () => connections.filter((c) => c.isImportant).length,
+    [connections],
+  );
+
+  const filterChips = useMemo<ConnectionFilterChip[]>(() => {
+    const chips: ConnectionFilterChip[] = [
+      { id: "all", label: "全部", count: connections.length },
+    ];
+    if (activeConnectionCount > 0) {
+      chips.push({ id: "active", label: "已连接", count: activeConnectionCount });
+    }
+    if (importantCount > 0) {
+      chips.push({ id: "important", label: "重点 ★", count: importantCount });
+    }
+    chips.push({ id: "auth:key", label: "密钥" });
+    chips.push({ id: "auth:password", label: "密码" });
+    for (const g of groups) {
+      chips.push({
+        id: `group:${g.id}`,
+        label: g.name,
+        dotColor: g.color,
+      });
+    }
+    return chips;
+  }, [connections.length, activeConnectionCount, importantCount, groups]);
+
+  const effectiveFilter = filterChips.some((chip) => chip.id === activeFilter)
+    ? activeFilter
+    : "all";
+
   const filteredConnections = connections.filter((c) => {
+    const normalizedSearch = search.trim().toLowerCase();
     const matchesSearch =
-      !search ||
-      c.name.toLowerCase().includes(search.toLowerCase()) ||
-      c.host.toLowerCase().includes(search.toLowerCase());
-    const matchesGroup = !selectedGroup || c.groupId === selectedGroup;
-    return matchesSearch && matchesGroup;
+      !normalizedSearch ||
+      c.name.toLowerCase().includes(normalizedSearch) ||
+      c.host.toLowerCase().includes(normalizedSearch) ||
+      c.username.toLowerCase().includes(normalizedSearch);
+    if (!matchesSearch) return false;
+
+    if (effectiveFilter === "all") return true;
+    if (effectiveFilter === "active") {
+      return (sessionCountByConnId.get(c.id) ?? 0) > 0;
+    }
+    if (effectiveFilter === "important") return Boolean(c.isImportant);
+    if (effectiveFilter === "auth:key") {
+      return c.authType === "key" || c.authType === "key_password";
+    }
+    if (effectiveFilter === "auth:password") {
+      return c.authType === "password";
+    }
+    if (effectiveFilter.startsWith("group:")) {
+      return c.groupId === effectiveFilter.slice("group:".length);
+    }
+    return true;
   });
+
   const connectionSections = groupConnectionsForDisplay(
     filteredConnections,
     groups
@@ -537,350 +591,512 @@ export function Connections() {
     connectionSections,
     collapsedGroupIds
   );
-  const sortingDisabled = isConnectionSortingDisabled(search);
+  const sortingDisabled =
+    isConnectionSortingDisabled(search) || effectiveFilter !== "all";
+
+  const activeStripItems = useMemo(
+    () =>
+      connections
+        .filter((c) => (sessionCountByConnId.get(c.id) ?? 0) > 0)
+        .map((c) => ({
+          id: c.id,
+          name: c.name,
+          subtitle: `${c.username}@${c.host}:${c.port}`,
+          onClick: () => handleOpenTerminal(c),
+        })),
+    [connections, sessionCountByConnId],
+  );
+
+  const openCreateDialog = () => {
+    setEditingId(null);
+    setForm(emptyForm);
+    setDialogOpen(true);
+  };
+
+  const renderAuthTag = (authType: ConnectionSummary["authType"]) => (
+    <span className="cs-conn-tag">
+      {authType === "password" ? (
+        <>
+          <Lock className="h-3 w-3" />
+          {authTypeLabel("password")}
+        </>
+      ) : authType === "key_password" ? (
+        <>
+          <Key className="h-3 w-3" />
+          {authTypeLabel("key_password")}
+        </>
+      ) : (
+        <>
+          <Key className="h-3 w-3" />
+          {authTypeLabel("key")}
+        </>
+      )}
+    </span>
+  );
+
+  const renderMoreMenu = (conn: ConnectionSummary) => (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild onClick={(e) => e.stopPropagation()}>
+        <button
+          type="button"
+          className="cs-conn-btn is-icon"
+          aria-label={`更多操作 ${conn.name}`}
+          title="更多操作"
+        >
+          <MoreVertical className="h-3.5 w-3.5" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        <DropdownMenuItem
+          onClick={(e) => {
+            e.stopPropagation();
+            handleOpenTerminal(conn);
+          }}
+        >
+          <Terminal className="mr-2 h-4 w-4" />
+          连接
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={(e) => {
+            e.stopPropagation();
+            handleOpenFileTransfer(conn);
+          }}
+        >
+          <FolderOpen className="mr-2 h-4 w-4" />
+          文件传输
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={(e) => {
+            e.stopPropagation();
+            handleToggleImportant(conn);
+          }}
+        >
+          <Star className="mr-2 h-4 w-4" />
+          {conn.isImportant ? "取消重点" : "标为重点"}
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          onClick={(e) => {
+            e.stopPropagation();
+            handleEdit(conn);
+          }}
+        >
+          <Pencil className="mr-2 h-4 w-4" />
+          编辑
+        </DropdownMenuItem>
+        <DropdownMenuItem
+          className="text-destructive"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleDelete(conn.id);
+          }}
+        >
+          <Trash2 className="mr-2 h-4 w-4" />
+          删除
+        </DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 
   return (
-    <div className="-mt-6">
-      {/* 抵消主容器的 p-6，让固定区域完整覆盖顶部和两侧留白。 */}
-      <div className="sticky -top-6 z-10 -mx-6 flex flex-wrap items-center gap-4 bg-background p-6">
-        <div className="flex min-w-0 flex-1 basis-80 items-center gap-4">
-          <div className="relative min-w-0 max-w-sm flex-1">
-            <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-            <Input
-              aria-label="搜索连接"
-              placeholder="搜索连接..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="pl-9"
-            />
-          </div>
-          {groups.length > 0 && (
-            <Select
-              value={selectedGroup ?? "all"}
-              onValueChange={(v) => setSelectedGroup(v === "all" ? null : v)}
+    <div className="cs-conn-hub">
+      <ConnectionHubHeader
+        emblem="SSH"
+        emblemTone="ssh"
+        title="SSH 连接管理"
+        subtitle={
+          <>
+            <span>共 {connections.length} 个已保存连接</span>
+            {activeConnectionCount > 0 ? (
+              <>
+                <span>·</span>
+                <span className="cs-conn-stat-live">
+                  {activeConnectionCount} 个活跃会话
+                </span>
+              </>
+            ) : importantCount > 0 ? (
+              <>
+                <span>·</span>
+                <span>{importantCount} 个重点主机</span>
+              </>
+            ) : null}
+          </>
+        }
+        actions={
+          <>
+            <button
+              type="button"
+              className="cs-conn-btn"
+              onClick={() => setGroupDialogOpen(true)}
             >
-              <SelectTrigger className="w-[180px] shrink-0">
-                <SelectValue placeholder="全部分组" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">全部分组</SelectItem>
-                {groups.map((g) => (
-                  <SelectItem key={g.id} value={g.id}>
-                    <span className="flex items-center gap-2">
-                      <span
-                        className="h-2.5 w-2.5 rounded-full"
-                        style={{ backgroundColor: g.color }}
-                      />
-                      {g.name}
-                    </span>
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          )}
-        </div>
-        <div className="ml-auto flex flex-wrap gap-2">
-          <Button
-            variant="outline"
-            onClick={() => setGroupDialogOpen(true)}
-          >
-            <FolderPlus className="mr-2 h-4 w-4" />
-            新建分组
-          </Button>
-          <Button
-            onClick={() => {
-              setEditingId(null);
-              setForm(emptyForm);
-              setDialogOpen(true);
-            }}
-          >
-            <Plus className="mr-2 h-4 w-4" />
-            新建连接
-          </Button>
-        </div>
-      </div>
+              <FolderPlus className="h-3.5 w-3.5" />
+              <span>新建分组</span>
+            </button>
+            <button
+              type="button"
+              className="cs-conn-btn is-primary"
+              onClick={openCreateDialog}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>新建连接</span>
+            </button>
+          </>
+        }
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="搜索连接名称、主机地址、用户名…"
+        searchAriaLabel="搜索连接"
+        showSearchClearButton={search.length > 0}
+        filters={connections.length > 0 ? filterChips : undefined}
+        activeFilter={effectiveFilter}
+        onFilterChange={setActiveFilter}
+        viewMode={viewMode}
+        onViewModeChange={setViewMode}
+        showToolbar={connections.length > 0}
+      />
 
-      {filteredConnections.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center py-16">
-            <Server className="h-16 w-16 text-muted-foreground/20 mb-4" />
-            <h3 className="text-lg font-medium mb-1">还没有连接</h3>
-            <p className="text-sm text-muted-foreground mb-4">
-              添加你的第一个 SSH 连接
-            </p>
-            <Button
-              onClick={() => {
-                setEditingId(null);
-                setForm(emptyForm);
-                setDialogOpen(true);
-              }}
-            >
-              <Plus className="mr-2 h-4 w-4" />
-              新建连接
-            </Button>
-          </CardContent>
-        </Card>
-      ) : (
-        <Accordion>
-          {accordionSections.map((section) => {
+      <div className="cs-conn-body">
+        {activeStripItems.length > 0 && !search.trim() && effectiveFilter === "all" ? (
+          <ConnectionActiveStrip label="活跃会话直达" items={activeStripItems} />
+        ) : null}
+
+        {connections.length === 0 ? (
+          <ConnectionEmptyState
+            mark="SSH"
+            headingLevel="h3"
+            title="还没有连接"
+            description="添加你的第一个 SSH 连接，支持终端会话、SFTP 文件传输与其他工作台隧道复用。"
+            action={
+              <button
+                type="button"
+                className="cs-conn-btn is-primary"
+                onClick={openCreateDialog}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>新建连接</span>
+              </button>
+            }
+          />
+        ) : filteredConnections.length === 0 ? (
+          <ConnectionEmptyState
+            mark="SSH"
+            headingLevel="h3"
+            title="没有匹配的连接"
+            description="试试其他关键字，或切换回全部分组查看所有 SSH 主机。"
+            action={
+              <button
+                type="button"
+                className="cs-conn-btn"
+                onClick={() => {
+                  setSearch("");
+                  setActiveFilter("all");
+                }}
+              >
+                清除筛选条件
+              </button>
+            }
+          />
+        ) : (
+          accordionSections.map((section) => {
             const panelId = `connection-group-panel-${section.id}`;
-            const SectionChevron = section.isCollapsed
-              ? ChevronRight
-              : ChevronDown;
             const sectionGroupId =
               section.id === "ungrouped" ? null : section.id;
 
             return (
-              <AccordionItem key={section.id}>
-                <div
-                  data-connection-group-drop-id={section.id}
-                  className={
-                    `flex items-center gap-2 rounded-md ${
-                      dragOverGroupId === section.id
-                        ? "bg-muted/70 ring-1 ring-ring"
-                        : ""
-                    }`
-                  }
-                >
-                  {section.id !== "ungrouped" &&
-                    section.isCollapsed &&
-                    !sortingDisabled && (
-                      <span
-                        role="button"
-                        aria-label={`拖动分组 ${section.title}`}
-                        className="flex h-7 w-7 shrink-0 cursor-grab touch-none select-none items-center justify-center rounded text-muted-foreground hover:bg-muted active:cursor-grabbing"
-                        onClick={(e) => e.stopPropagation()}
-                        onPointerDown={(e) =>
-                          startPointerDrag(
-                            { type: "group", id: section.id },
-                            e
-                          )
-                        }
-                      >
-                        <GripVertical className="h-4 w-4" />
-                      </span>
-                    )}
-                  <AccordionTrigger
-                    contentId={panelId}
-                    open={!section.isCollapsed}
-                    onClick={() => toggleGroupCollapsed(section.id)}
-                    className="min-w-0 flex-1"
-                  >
-                    <SectionChevron className="h-4 w-4 shrink-0 text-muted-foreground" />
-                    {section.color ? (
-                      <span
-                        className="h-2.5 w-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: section.color }}
-                      />
-                    ) : (
-                      <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-muted-foreground/40" />
-                    )}
-                    <span className="min-w-0 flex-1 truncate text-sm font-semibold">
-                      {section.title}
-                    </span>
-                    <Badge variant="secondary" className="shrink-0 text-xs">
-                      {section.connectionCount}
-                    </Badge>
-                  </AccordionTrigger>
-                </div>
-                <AccordionContent
-                  id={panelId}
-                  open={!section.isCollapsed}
-                  className="grid gap-4 md:grid-cols-2 lg:grid-cols-3"
-                >
-                  {section.visibleConnections.map((conn) => (
-                    <Card
-                      key={conn.id}
-                      data-connection-drop-id={conn.id}
-                      data-connection-drop-group-id={sectionGroupId ?? ""}
-                      className={cn(
-                        "cursor-pointer transition-shadow hover:shadow-md",
-                        conn.isImportant && "border-2 border-warning",
-                        dragOverConnectionId === conn.id && "ring-2 ring-ring"
-                      )}
-                      onClick={() => handleOpenConnection(conn)}
+              <ConnectionGroupSection
+                key={section.id}
+                title={section.title}
+                count={section.connectionCount}
+                dotColor={section.color ?? "var(--text-3)"}
+                collapsed={section.isCollapsed}
+                onToggle={() => toggleGroupCollapsed(section.id)}
+                panelId={panelId}
+                dragOver={dragOverGroupId === section.id}
+                headDataAttributes={{
+                  "data-connection-group-drop-id": section.id,
+                }}
+                leading={
+                  section.id !== "ungrouped" &&
+                  section.isCollapsed &&
+                  !sortingDisabled ? (
+                    <span
+                      role="button"
+                      aria-label={`拖动分组 ${section.title}`}
+                      className="cs-conn-drag-handle"
+                      onClick={(e) => e.stopPropagation()}
+                      onPointerDown={(e) =>
+                        startPointerDrag({ type: "group", id: section.id }, e)
+                      }
                     >
-                      <CardHeader className="flex flex-row items-start justify-between space-y-0 pb-3">
-                        <div className="flex min-w-0 items-center gap-3">
-                          {!sortingDisabled && (
-                            <span
-                              role="button"
-                              aria-label={`拖动连接 ${conn.name}`}
-                              className="flex h-8 w-6 shrink-0 cursor-grab touch-none select-none items-center justify-center rounded text-muted-foreground hover:bg-muted active:cursor-grabbing"
-                              onClick={(e) => e.stopPropagation()}
-                              onPointerDown={(e) =>
-                                startPointerDrag(
-                                  {
-                                    type: "connection",
-                                    id: conn.id,
-                                    groupId: sectionGroupId,
-                                  },
-                                  e
-                                )
-                              }
-                            >
-                              <GripVertical className="h-4 w-4" />
-                            </span>
+                      <GripVertical className="h-3.5 w-3.5" />
+                    </span>
+                  ) : null
+                }
+              >
+                {viewMode === "cards" ? (
+                  <div className="cs-conn-grid">
+                    {section.visibleConnections.map((conn) => {
+                      const activeSessions = sessionCountByConnId.get(conn.id) ?? 0;
+                      const isActive = activeSessions > 0;
+                      const address = `${conn.username}@${conn.host}:${conn.port}`;
+                      return (
+                        <article
+                          key={conn.id}
+                          data-connection-drop-id={conn.id}
+                          data-connection-drop-group-id={sectionGroupId ?? ""}
+                          className={cn(
+                            "cs-conn-card",
+                            isActive && "is-active",
+                            conn.isImportant && "is-star",
+                            dragOverConnectionId === conn.id && "is-drag-over",
                           )}
+                          onClick={() => handleOpenConnection(conn)}
+                        >
+                          <div className="cs-conn-card-top">
+                            {!sortingDisabled ? (
+                              <span
+                                role="button"
+                                aria-label={`拖动连接 ${conn.name}`}
+                                className="cs-conn-drag-handle"
+                                onClick={(e) => e.stopPropagation()}
+                                onPointerDown={(e) =>
+                                  startPointerDrag(
+                                    {
+                                      type: "connection",
+                                      id: conn.id,
+                                      groupId: sectionGroupId,
+                                    },
+                                    e,
+                                  )
+                                }
+                              >
+                                <GripVertical className="h-3.5 w-3.5" />
+                              </span>
+                            ) : null}
+                            <div
+                              className={cn(
+                                "cs-conn-tile",
+                                conn.isImportant ? "is-warn" : isActive ? "is-ssh" : "",
+                              )}
+                              aria-hidden="true"
+                            >
+                              SSH
+                            </div>
+                            <div className="cs-conn-card-meta">
+                              <h3 className="cs-conn-card-name" title={conn.name}>
+                                {conn.name}
+                              </h3>
+                              <div className="cs-conn-card-addr" title={address}>
+                                {address}
+                              </div>
+                            </div>
+                            <div
+                              className="cs-conn-card-top-actions"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <button
+                                type="button"
+                                aria-label={
+                                  conn.isImportant
+                                    ? `取消重点标记 ${conn.name}`
+                                    : `添加重点标记 ${conn.name}`
+                                }
+                                title={conn.isImportant ? "取消重点" : "标为重点"}
+                                className={cn(
+                                  "cs-conn-star-btn",
+                                  conn.isImportant && "is-on",
+                                )}
+                                onClick={() => handleToggleImportant(conn)}
+                              >
+                                <Star
+                                  className={cn(
+                                    "h-3.5 w-3.5",
+                                    conn.isImportant && "fill-current",
+                                  )}
+                                />
+                              </button>
+                              {renderMoreMenu(conn)}
+                            </div>
+                          </div>
+
+                          <div className="cs-conn-tags">
+                            {conn.isImportant ? (
+                              <span className="cs-conn-tag is-warn">重点</span>
+                            ) : null}
+                            {renderAuthTag(conn.authType)}
+                            {section.color ? (
+                              <span className="cs-conn-tag">
+                                <span
+                                  className="cs-conn-chip-dot"
+                                  style={{ backgroundColor: section.color }}
+                                  aria-hidden="true"
+                                />
+                                {section.title}
+                              </span>
+                            ) : null}
+                          </div>
+
                           <div
-                            className={cn(
-                              "flex h-10 w-10 shrink-0 items-center justify-center rounded-lg",
-                              conn.isImportant ? "bg-warning-soft" : "bg-accent"
-                            )}
+                            className="cs-conn-card-foot"
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            <Server
-                              className={cn(
-                                "h-5 w-5",
-                                conn.isImportant ? "text-warning" : "text-primary"
-                              )}
-                            />
-                          </div>
-                          <div className="min-w-0">
-                            <CardTitle className="truncate text-base">
-                              {conn.name}
-                            </CardTitle>
-                            <CardDescription className="truncate text-xs">
-                              {conn.username}@{conn.host}:{conn.port}
-                            </CardDescription>
-                          </div>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-1">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon"
-                            aria-label={
-                              conn.isImportant
-                                ? `取消重点标记 ${conn.name}`
-                                : `添加重点标记 ${conn.name}`
-                            }
-                            className={conn.isImportant
-                              ? "bg-warning-soft text-warning hover:bg-warning-border hover:text-foreground"
-                              : "text-muted-foreground hover:bg-warning-soft hover:text-warning"}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleToggleImportant(conn);
-                            }}
-                          >
-                            <Star
-                              className={cn(
-                                "h-4 w-4",
-                                conn.isImportant && "fill-current"
-                              )}
-                            />
-                          </Button>
-                          <DropdownMenu>
-                            <DropdownMenuTrigger
-                              asChild
-                              onClick={(e) => e.stopPropagation()}
+                            <span
+                              className={cn("cs-conn-status", isActive && "is-ok")}
                             >
-                              <Button
-                                variant="ghost"
-                                size="icon"
+                              <span className="cs-conn-status-dot" aria-hidden="true" />
+                              {isActive
+                                ? `${activeSessions} 个会话活跃`
+                                : "未连接"}
+                            </span>
+                            <div className="cs-conn-foot-actions">
+                              <button
+                                type="button"
+                                className="cs-conn-btn is-sm is-ghost"
+                                onClick={() => handleOpenFileTransfer(conn)}
                               >
-                                <MoreVertical className="h-4 w-4" />
-                              </Button>
-                            </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleOpenTerminal(conn);
-                                }}
-                              >
-                                <Terminal className="mr-2 h-4 w-4" />
-                                连接
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleOpenFileTransfer(conn);
-                                }}
-                              >
-                                <FolderOpen className="mr-2 h-4 w-4" />
                                 文件传输
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleToggleImportant(conn);
-                                }}
+                              </button>
+                              <button
+                                type="button"
+                                className="cs-conn-btn is-icon"
+                                title={`编辑 ${conn.name}`}
+                                aria-label={`编辑 ${conn.name}`}
+                                onClick={() => handleEdit(conn)}
                               >
-                                <Star className="mr-2 h-4 w-4" />
-                                {conn.isImportant ? "取消重点" : "标为重点"}
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleEdit(conn);
-                                }}
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                className={cn(
+                                  "cs-conn-btn is-sm",
+                                  !isActive && "is-primary",
+                                )}
+                                onClick={() => handleOpenTerminal(conn)}
                               >
-                                <Pencil className="mr-2 h-4 w-4" />
-                                编辑
-                              </DropdownMenuItem>
-                              <DropdownMenuItem
-                                className="text-destructive"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  handleDelete(conn.id);
-                                }}
-                              >
-                                <Trash2 className="mr-2 h-4 w-4" />
-                                删除
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
-                          </DropdownMenu>
-                        </div>
-                      </CardHeader>
-                      <CardContent className="pt-0">
-                        <div className="flex items-center gap-2">
-                          {conn.isImportant && (
-                            <Badge variant="warning">
-                              <Star className="mr-1 h-3 w-3 fill-current text-warning" />
-                              重点
-                            </Badge>
+                                {isActive ? "切换终端" : "打开终端"}
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div className="cs-conn-list-wrap">
+                    {section.visibleConnections.map((conn) => {
+                      const activeSessions = sessionCountByConnId.get(conn.id) ?? 0;
+                      const isActive = activeSessions > 0;
+                      const address = `${conn.username}@${conn.host}:${conn.port}`;
+                      return (
+                        <article
+                          key={conn.id}
+                          data-connection-drop-id={conn.id}
+                          data-connection-drop-group-id={sectionGroupId ?? ""}
+                          className={cn(
+                            "cs-conn-row",
+                            isActive && "is-active",
+                            dragOverConnectionId === conn.id && "is-drag-over",
                           )}
-                          <Badge variant="secondary" className="text-xs">
-                            {conn.authType === "password" ? (
-                              <>
-                                <Lock className="mr-1 h-3 w-3" />
-                                {authTypeLabel("password")}
-                              </>
-                            ) : conn.authType === "key_password" ? (
-                              <>
-                                <Key className="mr-1 h-3 w-3" />
-                                <Lock className="mr-1 h-3 w-3" />
-                                {authTypeLabel("key_password")}
-                              </>
-                            ) : (
-                              <>
-                                <Key className="mr-1 h-3 w-3" />
-                                {authTypeLabel("key")}
-                              </>
-                            )}
-                          </Badge>
-                          {section.color && (
-                            <Badge
-                              variant="outline"
-                              className="text-xs"
-                              style={{
-                                borderColor: section.color,
-                                color: section.color,
-                              }}
+                          onClick={() => handleOpenConnection(conn)}
+                        >
+                          <div className="cs-conn-row-lead">
+                            {!sortingDisabled ? (
+                              <span
+                                role="button"
+                                aria-label={`拖动连接 ${conn.name}`}
+                                className="cs-conn-drag-handle"
+                                onClick={(e) => e.stopPropagation()}
+                                onPointerDown={(e) =>
+                                  startPointerDrag(
+                                    {
+                                      type: "connection",
+                                      id: conn.id,
+                                      groupId: sectionGroupId,
+                                    },
+                                    e,
+                                  )
+                                }
+                              >
+                                <GripVertical className="h-3.5 w-3.5" />
+                              </span>
+                            ) : null}
+                            <div
+                              className={cn(
+                                "cs-conn-tile",
+                                conn.isImportant ? "is-warn" : isActive ? "is-ssh" : "",
+                              )}
+                              aria-hidden="true"
                             >
-                              {section.title}
-                            </Badge>
-                          )}
-                        </div>
-                      </CardContent>
-                    </Card>
-                  ))}
-                </AccordionContent>
-              </AccordionItem>
+                              SSH
+                            </div>
+                          </div>
+
+                          <h3 className="cs-conn-row-name" title={conn.name}>
+                            {conn.isImportant ? (
+                              <Star className="h-3.5 w-3.5 shrink-0 fill-current text-warning" />
+                            ) : null}
+                            <span>{conn.name}</span>
+                          </h3>
+
+                          <div className="cs-conn-row-addr" title={address}>
+                            {address}
+                          </div>
+
+                          <div className="cs-conn-tags cs-conn-row-tags">
+                            {renderAuthTag(conn.authType)}
+                          </div>
+
+                          <span
+                            className={cn(
+                              "cs-conn-status cs-conn-row-status",
+                              isActive && "is-ok",
+                            )}
+                          >
+                            <span className="cs-conn-status-dot" aria-hidden="true" />
+                            {isActive ? `${activeSessions} 会话` : "未连接"}
+                          </span>
+
+                          <div
+                            className="cs-conn-foot-actions"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <button
+                              type="button"
+                              className="cs-conn-btn is-sm is-ghost"
+                              onClick={() => handleOpenFileTransfer(conn)}
+                            >
+                              文件传输
+                            </button>
+                            <button
+                              type="button"
+                              className="cs-conn-btn is-icon"
+                              title={`编辑 ${conn.name}`}
+                              aria-label={`编辑 ${conn.name}`}
+                              onClick={() => handleEdit(conn)}
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              className={cn(
+                                "cs-conn-btn is-sm",
+                                !isActive && "is-primary",
+                              )}
+                              onClick={() => handleOpenTerminal(conn)}
+                            >
+                              {isActive ? "切换" : "连接"}
+                            </button>
+                            {renderMoreMenu(conn)}
+                          </div>
+                        </article>
+                      );
+                    })}
+                  </div>
+                )}
+              </ConnectionGroupSection>
             );
-          })}
-        </Accordion>
-      )}
+          })
+        )}
+      </div>
 
       <Dialog
         open={dialogOpen}

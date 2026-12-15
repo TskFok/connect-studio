@@ -73,6 +73,64 @@ interface NavigationItem {
     | "settings";
 }
 
+const navigationGroups: { label: string; items: NavigationItem[] }[] = [
+  {
+    label: "核心工作区",
+    items: [
+      { id: "browser", label: "Browser", description: "键浏览", icon: "browser" },
+      {
+        id: "search-query",
+        label: "Search / Query",
+        description: "索引与查询",
+        icon: "search-query",
+      },
+      {
+        id: "workbench",
+        label: "Workbench",
+        description: "命令工作台",
+        icon: "workbench",
+      },
+      { id: "cli", label: "CLI", description: "持久命令会话", icon: "workbench" },
+    ],
+  },
+  {
+    label: "实例与工具",
+    items: [
+      {
+        id: "database",
+        label: "Database",
+        description: "实例概览",
+        icon: "database",
+      },
+      { id: "topology", label: "Cluster 拓扑", description: "节点与槽位", icon: "database" },
+      {
+        id: "database-analysis",
+        label: "数据库分析",
+        description: "键空间分析",
+        icon: "database-analysis",
+      },
+      {
+        id: "observability",
+        label: "运维观察",
+        description: "Slow Log / Pub/Sub / Profiler",
+        icon: "observability",
+      },
+      {
+        id: "query-library",
+        label: "Query Library",
+        description: "保存查询",
+        icon: "query-library",
+      },
+      {
+        id: "settings",
+        label: "设置",
+        description: "应用偏好",
+        icon: "settings",
+      },
+    ],
+  },
+];
+
 const navigationItems: NavigationItem[] = [
   {
     id: "connections",
@@ -80,51 +138,7 @@ const navigationItems: NavigationItem[] = [
     description: "Connections",
     icon: "connections",
   },
-  { id: "browser", label: "Browser", description: "键浏览", icon: "browser" },
-  {
-    id: "search-query",
-    label: "Search / Query",
-    description: "索引与查询",
-    icon: "search-query",
-  },
-  {
-    id: "workbench",
-    label: "Workbench",
-    description: "命令工作台",
-    icon: "workbench",
-  },
-  {
-    id: "database",
-    label: "Database",
-    description: "实例概览",
-    icon: "database",
-  },
-  { id: "cli", label: "CLI", description: "持久命令会话", icon: "workbench" },
-  { id: "topology", label: "Cluster 拓扑", description: "节点与槽位", icon: "database" },
-  {
-    id: "database-analysis",
-    label: "数据库分析",
-    description: "键空间分析",
-    icon: "database-analysis",
-  },
-  {
-    id: "observability",
-    label: "运维观察",
-    description: "Slow Log / Pub/Sub / Profiler",
-    icon: "observability",
-  },
-  {
-    id: "query-library",
-    label: "Query Library",
-    description: "保存查询",
-    icon: "query-library",
-  },
-  {
-    id: "settings",
-    label: "设置",
-    description: "应用偏好",
-    icon: "settings",
-  },
+  ...navigationGroups.flatMap(({ items }) => items),
 ];
 
 const navigationShortcuts: Partial<Record<AppSection, ShortcutAction["shortcut"]>> = {
@@ -213,24 +227,13 @@ function NavigationIcon({ type }: { type: NavigationItem["icon"] }) {
   );
 }
 
-function WorkspaceBrand() {
-  return (
-    <div className="app-brand">
-      <span className="app-brand-mark" aria-hidden="true">R</span>
-      <div>
-        <h1>Redis 工作台</h1>
-        <span>Connect Studio</span>
-      </div>
-    </div>
-  );
-}
-
 export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspaceProps>(
   function RedisWorkspace(
     { active, theme, onThemeChange, onOpenTerminalSsh, onConnectionsChange },
     ref,
   ) {
     const [activeProfile, setActiveProfile] = useState<ConnectionProfile | null>(null);
+    const [savedProfiles, setSavedProfiles] = useState<ConnectionProfile[]>([]);
     const [switchingConnections, setSwitchingConnections] = useState<Set<string>>(() => new Set());
     const [connectionWorkspaceOpen, setConnectionWorkspaceOpen] = useState(false);
     const [activeSection, setActiveSection] = useState<AppSection>("connections");
@@ -240,15 +243,13 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
       theme,
     }));
     const [pendingWorkbenchCommand, setPendingWorkbenchCommand] = useState<string | null>(null);
-    const [connectionActionsTarget, setConnectionActionsTarget] = useState<HTMLDivElement | null>(
-      null,
-    );
     const [terminalSshHosts, setTerminalSshHosts] = useState<TerminalSshHostSummary[]>([]);
     const [terminalSshLoading, setTerminalSshLoading] = useState(false);
     const [newConnToken, setNewConnToken] = useState(0);
     const [openConnRequest, setOpenConnRequest] = useState<{ id: string; token: number } | null>(
       null,
     );
+    const root = useRef<HTMLDivElement>(null);
     const workspace = useRef<HTMLElement>(null);
     const connectionPage = useRef<ConnectionPageHandle>(null);
     const pendingNavigationFocus = useRef<AppSection | null>(null);
@@ -314,6 +315,37 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
       setActiveSection("connections");
     }, []);
 
+    const handleProfilesChange = useCallback(
+      (profiles: ConnectionProfile[]) => {
+        setSavedProfiles(profiles);
+        onConnectionsChange?.(profiles);
+      },
+      [onConnectionsChange],
+    );
+
+    const handleResumeActiveWorkspace = useCallback(() => {
+      if (!activeProfile) return;
+      setConnectionWorkspaceOpen(true);
+      setActiveSection("browser");
+    }, [activeProfile]);
+
+    const handleQuickOpenProfile = useCallback(
+      (profile: ConnectionProfile) => {
+        if (activeProfile?.id === profile.id) {
+          setConnectionWorkspaceOpen(true);
+          setActiveSection("browser");
+          return;
+        }
+        setConnectionWorkspaceOpen(false);
+        setActiveSection("connections");
+        setOpenConnRequest((current) => ({
+          id: profile.id,
+          token: (current?.token ?? 0) + 1,
+        }));
+      },
+      [activeProfile],
+    );
+
     const handleProfileChanged = useCallback((profile: ConnectionProfile) => {
       setActiveProfile((current) => (current?.id === profile.id ? profile : current));
     }, []);
@@ -371,6 +403,7 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
             handleBackToConnections();
           }
           const [profiles] = await Promise.all([listConnections(), refreshTerminalSshHosts()]);
+          setSavedProfiles(profiles);
           if (connectionPage.current) {
             connectionPage.current.reloadProfiles(profiles, mode === "replace");
           } else {
@@ -490,122 +523,173 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
     return (
       <RedisWorkspaceContext.Provider value={contextValue}>
         <div
+          ref={root}
           className={`redis-workspace-root ${theme === "dark" ? "theme-dark" : "theme-light"}`}
           data-theme={theme}
           onContextMenu={handleContextMenu}
         >
           <main
-            className={`app-shell${canAccessWorkspace ? "" : " app-shell-home"}${
-              canAccessWorkspace && sidebarCollapsed ? " app-shell-sidebar-collapsed" : ""
+            className={`app-shell${
+              sidebarCollapsed ? " app-shell-sidebar-collapsed" : ""
             }${isBrowserWorkspace ? " app-shell-browser" : ""}${
               isWorkbenchWorkspace ? " app-shell-workbench" : ""
             }${isDatabaseWorkspace ? " app-shell-database" : ""}${
               isObservabilityWorkspace ? " app-shell-observability" : ""
             }`}
           >
-            {canAccessWorkspace ? (
-              <aside className="app-sidebar" aria-label="产品侧边栏">
-                <WorkspaceBrand />
-                <button
-                  type="button"
-                  className="app-back-button"
-                  aria-label="返回连接管理"
-                  title="返回连接管理 (Ctrl/Cmd+1)"
-                  onClick={handleBackToConnections}
-                >
-                  <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                    <path d="m12 5-7 7 7 7M5 12h14" />
-                  </svg>
-                  <span className="app-back-label">返回连接管理</span>
-                </button>
+            <aside className="app-sidebar" aria-label="产品侧边栏" inert={sidebarCollapsed}>
+              {canAccessWorkspace ? (
+                <>
+                  <button
+                    type="button"
+                    className="app-back-button cs-side-pill"
+                    aria-label="返回连接管理"
+                    title="返回连接管理 (Ctrl/Cmd+1)"
+                    onClick={handleBackToConnections}
+                  >
+                    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                      <path d="m12 5-7 7 7 7M5 12h14" />
+                    </svg>
+                    <span className="app-back-label">返回连接管理</span>
+                  </button>
 
+                  <div className="app-sidebar-connection" title={connectionAddress(activeProfile)}>
+                    <span>当前连接</span>
+                    <strong>{activeProfile.name}</strong>
+                  </div>
+
+                  <nav aria-label="主导航" className="app-navigation">
+                    {navigationGroups.map(({ label, items }) => (
+                      <div key={label} className="app-navigation-group" role="group" aria-label={label}>
+                        <p className="app-navigation-label">{label}</p>
+                        {items
+                          .filter((item) => item.id !== "topology" || activeProfile.cluster)
+                          .map((item) => {
+                            const isActive = currentSection.id === item.id;
+                            return (
+                              <button
+                                type="button"
+                                className={`app-navigation-item cs-side-pill${isActive ? " app-navigation-item-active is-on" : ""}`}
+                                key={item.id}
+                                data-app-section={item.id}
+                                aria-label={item.label}
+                                aria-current={isActive ? "page" : undefined}
+                                aria-disabled={false}
+                                title={item.description}
+                                onClick={() => navigateTo(item.id)}
+                              >
+                                <span className="app-navigation-icon">
+                                  <NavigationIcon type={item.icon} />
+                                </span>
+                                <span className="app-navigation-copy">{item.label}</span>
+                              </button>
+                            );
+                          })}
+                      </div>
+                    ))}
+                  </nav>
+                </>
+              ) : (
                 <nav aria-label="主导航" className="app-navigation">
-                  <p className="app-navigation-label">工作区</p>
-                  {navigationItems
-                    .filter(
-                      (item) =>
-                        item.id !== "connections" &&
-                        (item.id !== "topology" || activeProfile?.cluster),
-                    )
-                    .map((item) => {
-                      const isAvailable =
-                        canAccessLocalResources(item.id) || canAccessWorkspace;
-                      const isActive = currentSection.id === item.id;
-                      return (
-                        <button
-                          type="button"
-                          className={`app-navigation-item${
-                            isActive ? " app-navigation-item-active" : ""
-                          }${!isAvailable ? " app-navigation-item-disabled" : ""}`}
-                          key={item.id}
-                          data-app-section={item.id}
-                          aria-label={item.label}
-                          aria-current={isActive ? "page" : undefined}
-                          aria-disabled={!isAvailable}
-                          disabled={!isAvailable}
-                          onClick={() => navigateTo(item.id)}
-                        >
-                          <span className="app-navigation-icon">
-                            <NavigationIcon type={item.icon} />
-                          </span>
-                          <span className="app-navigation-copy">
-                            <strong>{item.label}</strong>
-                            <small>{item.description}</small>
-                          </span>
-                        </button>
-                      );
-                    })}
-                </nav>
-
-                <div className="app-sidebar-actions">
-                  <ShortcutPalette actions={shortcutActions} />
-                </div>
-
-                <div className="app-sidebar-footer">
-                  <span className="app-status-dot" aria-hidden="true" />
-                  <span>本地模式</span>
-                  <small>Redis</small>
-                </div>
-              </aside>
-            ) : (
-              <header className="app-home-header">
-                <WorkspaceBrand />
-                <div className="app-home-actions">
-                  {showConnectionPage ? (
-                    <div ref={setConnectionActionsTarget} />
-                  ) : (
-                    <nav className="app-home-navigation" aria-label="主导航">
-                      {navigationItems
-                        .filter((item) => canAccessLocalResources(item.id))
-                        .map((item) => (
+                  <div className="app-navigation-group" role="group" aria-label="Redis 工作台">
+                    <p className="app-navigation-label">Redis 工作台</p>
+                    {navigationItems
+                      .filter((item) => canAccessLocalResources(item.id))
+                      .map((item) => {
+                        const isActive = currentSection.id === item.id;
+                        return (
                           <button
                             type="button"
                             key={item.id}
-                            className={`button button-quiet${
-                              currentSection.id === item.id
-                                ? " app-home-navigation-active"
-                                : ""
-                            }`}
+                            className={`app-navigation-item cs-side-pill${isActive ? " app-navigation-item-active is-on" : ""}`}
                             data-app-section={item.id}
-                            aria-current={
-                              currentSection.id === item.id ? "page" : undefined
-                            }
+                            aria-label={item.label}
+                            aria-current={isActive ? "page" : undefined}
+                            title={item.description}
                             onClick={() => navigateTo(item.id)}
                           >
-                            {item.label}
+                            <span className="app-navigation-icon">
+                              <NavigationIcon type={item.icon} />
+                            </span>
+                            <span className="app-navigation-copy">{item.label}</span>
+                            {item.id === "connections" && savedProfiles.length > 0 ? (
+                              <span className="app-navigation-badge" aria-hidden="true">
+                                {savedProfiles.length}
+                              </span>
+                            ) : null}
                           </button>
-                        ))}
-                    </nav>
-                  )}
-                  <ShortcutPalette
-                    actions={shortcutActions}
-                    showTrigger={!showConnectionPage}
-                  />
-                </div>
-              </header>
-            )}
+                        );
+                      })}
+                  </div>
 
-            <section className="app-main">
+                  {activeProfile ? (
+                    <div className="app-navigation-group app-sidebar-quick-group" role="group" aria-label="当前连接">
+                      <p className="app-navigation-label">当前连接</p>
+                      <button
+                        type="button"
+                        className="app-sidebar-active-card"
+                        title={`返回 ${activeProfile.name} 工作区`}
+                        aria-label={`返回当前连接 ${activeProfile.name}`}
+                        onClick={handleResumeActiveWorkspace}
+                      >
+                        <span className="app-sidebar-active-top">
+                          <span className="app-sidebar-conn-dot is-live" aria-hidden="true" />
+                          <strong className="app-sidebar-active-name">{activeProfile.name}</strong>
+                        </span>
+                        <span className="app-sidebar-active-addr">
+                          {connectionAddress(activeProfile)}
+                        </span>
+                      </button>
+                    </div>
+                  ) : null}
+
+                  {savedProfiles.length > 0 ? (
+                    <div className="app-navigation-group app-sidebar-quick-group" role="group" aria-label="已保存连接">
+                      <p className="app-navigation-label">已保存连接</p>
+                      {savedProfiles.map((profile) => {
+                        const isLive = activeProfile?.id === profile.id;
+                        const dotTone = isLive
+                          ? "is-live"
+                          : profile.cluster
+                            ? "is-cluster"
+                            : profile.sentinel
+                              ? "is-sentinel"
+                              : "";
+                        return (
+                          <button
+                            type="button"
+                            key={profile.id}
+                            className={`app-sidebar-conn-item cs-side-pill${isLive ? " is-live" : ""}`}
+                            title={`${profile.name} · ${connectionAddress(profile)}`}
+                            aria-label={`打开连接 ${profile.name}`}
+                            onClick={() => handleQuickOpenProfile(profile)}
+                          >
+                            <span className={`app-sidebar-conn-dot ${dotTone}`} aria-hidden="true" />
+                            <span className="app-sidebar-conn-name">{profile.name}</span>
+                            {profile.cluster ? (
+                              <span className="app-sidebar-conn-tag" aria-hidden="true">CL</span>
+                            ) : profile.sentinel ? (
+                              <span className="app-sidebar-conn-tag" aria-hidden="true">SN</span>
+                            ) : null}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </nav>
+              )}
+
+              <div className="app-sidebar-actions">
+                <ShortcutPalette actions={shortcutActions} dialogContainer={root} />
+              </div>
+
+              <div className="app-sidebar-footer">
+                <span className="app-status-dot" aria-hidden="true" />
+                <span>本地模式</span>
+              </div>
+            </aside>
+
+            <section className="app-main cs-sheet">
               <section
                 ref={workspace}
                 className={`workspace${canAccessWorkspace ? "" : " workspace-home"}${
@@ -622,8 +706,7 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
                     ref={connectionPage}
                     activeConnectionId={activeProfile?.id ?? null}
                     onOpenConnection={handleOpenConnection}
-                    actionsTarget={connectionActionsTarget}
-                    onProfilesChange={onConnectionsChange}
+                    onProfilesChange={handleProfilesChange}
                     newConnectionRequestToken={newConnToken}
                     openConnectionRequest={openConnRequest}
                   />

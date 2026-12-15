@@ -69,6 +69,7 @@ const config = {
           subtle: "var(--surface-2)",
           muted: "var(--surface-3)",
         },
+        frame: "var(--bg-frame)",
         success: {
           DEFAULT: "var(--ok)",
           soft: "var(--ok-soft)",
@@ -88,11 +89,15 @@ const config = {
         "inverse-foreground": "var(--text-inv)",
         "solid-foreground": "var(--solid-fg)",
       },
+      backgroundImage: {
+        "frame-gradient": "var(--bg-frame-gradient)",
+      },
       borderRadius: {
         sm: "var(--cs-radius-sm)",
         md: "var(--cs-radius-md)",
         lg: "var(--cs-radius-lg)",
         xl: "var(--cs-radius-xl)",
+        sheet: "var(--sheet-radius)",
         full: "var(--cs-radius-pill)",
       },
       fontFamily: {
@@ -104,6 +109,7 @@ const config = {
         md: "var(--shadow-md)",
         lg: "var(--shadow-lg)",
         panel: "var(--shadow-md)",
+        sheet: "var(--sheet-shadow)",
       },
       keyframes: {
         "accordion-down": {

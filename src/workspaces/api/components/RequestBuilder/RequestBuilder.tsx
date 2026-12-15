@@ -1,9 +1,9 @@
 import { ignoreShortcut, topDialog } from '../../hooks/useEscapeToClose';
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { open } from '@tauri-apps/plugin-dialog';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { message, open } from '@tauri-apps/plugin-dialog';
 import { useResponseStore } from '../../stores/responseStore';
 import { useRequestStore } from '../../stores/requestStore';
-import type { HttpMethod, BodyType } from '../../types';
+import type { BodyFormField, BodyFormFile, HttpMethod, BodyType } from '../../types';
 import { FileSelectModal } from '../FileSelectModal/FileSelectModal';
 import { FastTooltip } from '../FastTooltip/FastTooltip';
 import { Modal } from '../Modal/Modal';
@@ -21,6 +21,37 @@ const METHODS: HttpMethod[] = [
   'HEAD',
   'OPTIONS',
 ];
+
+function fieldFiles(field: BodyFormField): BodyFormFile[] {
+  if (field.files?.length) return field.files;
+  if (!field.filePath) return [];
+  return [{ path: field.filePath, name: field.value || field.filePath.replace(/^.*[/\\]/, '') }];
+}
+
+function updateFieldFiles(index: number, key: string, update: (files: BodyFormFile[]) => BodyFormFile[]) {
+  const { bodyType, bodyFormFields, setBodyFormFields } = useRequestStore.getState();
+  const field = bodyFormFields[index];
+  if (bodyType !== 'form-data' || field?.type !== 'file' || field.key !== key) return;
+
+  const next = [...bodyFormFields];
+  next[index] = { ...field, files: update(fieldFiles(field)), filePath: undefined, value: '' };
+  setBodyFormFields(next);
+}
+
+async function pickLocalFiles(multiple: boolean): Promise<string[]> {
+  try {
+    const selected: string | string[] | null = await open({ multiple, directory: false });
+    return (Array.isArray(selected) ? selected : [selected]).filter((path): path is string => !!path);
+  } catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    try {
+      await message('选择文件失败：' + detail, { title: 'Connect Studio', kind: 'error' });
+    } catch (messageError) {
+      console.error('选择文件失败', error, messageError);
+    }
+    return [];
+  }
+}
 
 function IconCopyCurl() {
   return (
@@ -99,7 +130,9 @@ export function RequestBuilder({
     bodyFormFields,
     rawType,
     binaryPath,
-    setProtocol,
+    currentEndpointId,
+    currentFavoriteId,
+    currentHistoryId,
     setMethod,
     setUrl,
     setHeaders,
@@ -162,7 +195,13 @@ export function RequestBuilder({
   );
 
   const [activeTab, setActiveTab] = useState<'params' | 'headers' | 'body'>('params');
-  const [fileModalFieldIndex, setFileModalFieldIndex] = useState<number | null>(null);
+  const [fileModal, setFileModal] = useState<{
+    index: number;
+    fields: BodyFormField[];
+    trigger: HTMLElement;
+  } | null>(null);
+  const fileField = fileModal && bodyFormFields[fileModal.index];
+  const pendingPicker = useRef<Promise<string[]> | null>(null);
   const [bodyImportModalOpen, setBodyImportModalOpen] = useState(false);
   const [curlImportModalOpen, setCurlImportModalOpen] = useState(false);
 
@@ -193,8 +232,37 @@ export function RequestBuilder({
   }, [handleSend, workspaceActive]);
 
   useEffect(() => {
-    if (bodyType !== 'form-data') setFileModalFieldIndex(null);
-  }, [bodyType]);
+    if (!fileModal) return;
+    const original = fileModal.fields[fileModal.index];
+    // 行可重名。删除一行时 store 会保留后续行的对象引用。
+    if (
+      fileField?.type !== 'file' ||
+      fileField.key !== original.key ||
+      (fileField !== original && fileModal.fields.includes(fileField))
+    ) {
+      setFileModal(null);
+    }
+  }, [fileModal, fileField]);
+
+  // 原生对话框可能在切换请求、关闭文件弹窗或卸载后才返回。
+  useEffect(() => {
+    pendingPicker.current = null;
+    setFileModal(null);
+  }, [activeTab, bodyType, protocol, url, currentEndpointId, currentFavoriteId, currentHistoryId]);
+
+  useEffect(() => () => {
+    pendingPicker.current = null;
+  }, [fileModal, workspaceActive]);
+
+  async function selectFiles(multiple: boolean) {
+    if (pendingPicker.current) return [];
+    const pending = pickLocalFiles(multiple);
+    pendingPicker.current = pending;
+    const paths = await pending;
+    if (pendingPicker.current !== pending) return [];
+    pendingPicker.current = null;
+    return paths;
+  }
 
   const getSendButtonLabel = () => {
     if (isHttp) return canCancel ? '取消' : '发送';
@@ -279,18 +347,6 @@ export function RequestBuilder({
   return (
     <div className="request-builder">
       <div className="request-bar">
-        <div className="protocol-tabs">
-          {(['http', 'ws', 'sse'] as const).map((p) => (
-            <button
-              key={p}
-              type="button"
-              className={`protocol-tab ${protocol === p ? 'active' : ''}`}
-              onClick={() => setProtocol(p)}
-            >
-              {p.toUpperCase()}
-            </button>
-          ))}
-        </div>
         <div className="url-row">
           {isHttp && (
             <select
@@ -675,7 +731,7 @@ export function RequestBuilder({
                             className={`value-type-btn ${f.type === 'file' ? 'active' : ''}`}
                             onClick={() => {
                               const next = [...bodyFormFields];
-                              next[i] = { ...next[i], type: 'file' as const, value: '', files: next[i].files ?? [], filePath: undefined };
+                              next[i] = { ...next[i], type: 'file' as const, value: '', files: fieldFiles(f), filePath: undefined };
                               setBodyFormFields(next);
                             }}
                           >
@@ -688,18 +744,21 @@ export function RequestBuilder({
                       {bodyType === 'form-data' && f.type === 'file' ? (
                         <div
                           className="file-list-wrap file-value-trigger"
-                          onClick={() => setFileModalFieldIndex(i)}
+                          onClick={(e) => setFileModal({ index: i, fields: bodyFormFields, trigger: e.currentTarget })}
                           role="button"
+                          aria-haspopup="dialog"
                           tabIndex={0}
-                          onKeyDown={(e) => e.key === 'Enter' && setFileModalFieldIndex(i)}
+                          onKeyDown={(e) => {
+                            if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || ignoreShortcut(e.nativeEvent)) return;
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              e.currentTarget.click();
+                            }
+                          }}
                         >
                           <div className="file-list">
-                            {(f.files ?? (f.filePath ? [{ path: f.filePath, name: f.value || f.filePath.replace(/^.*[/\\]/, '') }] : [])).map((file, fi) => (
-                              <div
-                                key={fi}
-                                className="file-item"
-                                onClick={(e) => e.stopPropagation()}
-                              >
+                            {fieldFiles(f).map((file, fi) => (
+                              <div key={fi} className="file-item">
                                 <FastTooltip label={file.path}>
                                   <span className="file-item-name">{file.name}</span>
                                 </FastTooltip>
@@ -707,19 +766,10 @@ export function RequestBuilder({
                                   <button
                                     type="button"
                                     className="file-item-remove"
+                                    aria-label={'删除 ' + file.name}
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      const next = [...bodyFormFields];
-                                      const files = next[i].files ?? (next[i].filePath ? [{ path: next[i].filePath!, name: next[i].value || next[i].filePath!.replace(/^.*[/\\]/, '') }] : []);
-                                      const newFiles = files.filter((_, idx) => idx !== fi);
-                                      next[i] = {
-                                        ...next[i],
-                                        type: 'file' as const,
-                                        files: newFiles,
-                                        filePath: undefined,
-                                        value: '',
-                                      };
-                                      setBodyFormFields(next);
+                                      updateFieldFiles(i, f.key, files => files.filter(item => item.path !== file.path));
                                     }}
                                   >
                                     ×
@@ -775,48 +825,26 @@ export function RequestBuilder({
                 <button type="button" className="form-add-btn" onClick={addBodyFormField}>
                   + 添加字段
                 </button>
-                {bodyType === 'form-data' && fileModalFieldIndex !== null && (
+                {bodyType === 'form-data' && fileModal && fileField?.type === 'file' && (
                   <FileSelectModal
                     workspaceActive={workspaceActive}
-                    open={true}
-                    onClose={() => setFileModalFieldIndex(null)}
-                    files={
-                      bodyFormFields[fileModalFieldIndex]?.files ??
-                      (bodyFormFields[fileModalFieldIndex]?.filePath
-                        ? [{ path: bodyFormFields[fileModalFieldIndex].filePath!, name: bodyFormFields[fileModalFieldIndex].value || bodyFormFields[fileModalFieldIndex].filePath!.replace(/^.*[/\\]/, '') }]
-                        : [])
-                    }
-                    onFilesChange={(files) => {
-                      const next = [...bodyFormFields];
-                      const idx = fileModalFieldIndex;
-                      if (idx >= 0 && idx < next.length) {
-                        next[idx] = {
-                          ...next[idx],
-                          type: 'file' as const,
-                          files,
-                          filePath: undefined,
-                          value: '',
-                        };
-                        setBodyFormFields(next);
-                      }
+                    open
+                    onClose={() => {
+                      setFileModal(null);
+                      if (workspaceActive) fileModal.trigger.focus();
                     }}
+                    files={fieldFiles(fileField)}
+                    onFilesChange={(update) => updateFieldFiles(fileModal.index, fileField.key, update)}
                     onSelectFromLocal={async () => {
-                      const selected = await open({ multiple: true, directory: false });
-                      const paths = selected == null ? [] : Array.isArray(selected) ? selected : [selected];
-                      if (paths.length > 0) {
-                        const idx = fileModalFieldIndex;
-                        const curFiles = bodyFormFields[idx]?.files ?? (bodyFormFields[idx]?.filePath ? [{ path: bodyFormFields[idx].filePath!, name: bodyFormFields[idx].value || bodyFormFields[idx].filePath!.replace(/^.*[/\\]/, '') }] : []);
-                        const newEntries = paths.map((p) => ({ path: p, name: p.replace(/^.*[/\\]/, '') }));
-                        const next = [...bodyFormFields];
-                        next[idx] = {
-                          ...next[idx],
-                          type: 'file' as const,
-                          files: [...curFiles, ...newEntries],
-                          filePath: undefined,
-                          value: '',
-                        };
-                        setBodyFormFields(next);
-                      }
+                      const paths = await selectFiles(true);
+                      if (!paths.length) return;
+                      updateFieldFiles(fileModal.index, fileField.key, files => {
+                        const byPath = new Map(files.map(file => [file.path, file]));
+                        for (const path of paths) {
+                          if (!byPath.has(path)) byPath.set(path, { path, name: path.replace(/^.*[/\\]/, '') });
+                        }
+                        return [...byPath.values()];
+                      });
                     }}
                   />
                 )}
@@ -876,12 +904,13 @@ export function RequestBuilder({
                 />
                 <button
                   type="button"
+                  className="file-select-btn"
                   onClick={async () => {
-                    const selected = await open({
-                      multiple: false,
-                      directory: false,
-                    });
-                    if (selected) setBinaryPath(selected);
+                    const [path] = await selectFiles(false);
+                    const current = useRequestStore.getState();
+                    if (path && current.bodyType === 'binary' && current.binaryPath === binaryPath) {
+                      current.setBinaryPath(path);
+                    }
                   }}
                 >
                   选择文件

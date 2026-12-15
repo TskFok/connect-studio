@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { createRef } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const { invokeMock } = vi.hoisted(() => ({
@@ -11,7 +12,7 @@ vi.mock("@tauri-apps/api/core", () => ({
   isTauri: () => true,
 }));
 
-import { RedisWorkspace } from "./RedisWorkspace";
+import { RedisWorkspace, type RedisWorkspaceHandle } from "./RedisWorkspace";
 
 describe("RedisWorkspace Connect Studio integration", () => {
   beforeEach(() => {
@@ -41,6 +42,19 @@ describe("RedisWorkspace Connect Studio integration", () => {
       if (cmd === "list_connection_tags") return {};
       if (cmd === "list_bulk_tasks") return [];
       if (cmd === "list_connection_summaries") return [];
+      if (cmd === "open_connection") return { server_version: "8.0.0" };
+      if (cmd === "scan_all_keys" || cmd === "get_database_overview") return [];
+      if (cmd === "get_module_capabilities") {
+        return {
+          modules: [],
+          json_supported: false,
+          json_version: null,
+          search_supported: false,
+          search_version: null,
+          array_supported: false,
+          vector_set_supported: false,
+        };
+      }
       if (cmd === "get_app_settings") {
         return {
           theme: "dark",
@@ -53,8 +67,10 @@ describe("RedisWorkspace Connect Studio integration", () => {
     });
 
     const onConnectionsChange = vi.fn();
+    const ref = createRef<RedisWorkspaceHandle>();
     const { container, rerender } = render(
       <RedisWorkspace
+        ref={ref}
         active={false}
         theme="light"
         onConnectionsChange={onConnectionsChange}
@@ -68,6 +84,18 @@ describe("RedisWorkspace Connect Studio integration", () => {
     // Host document theme must never be overwritten by RedisWorkspace internal settings
     expect(document.documentElement.dataset.theme).toBe("light");
     expect(container.querySelector(".redis-workspace-root")?.classList.contains("theme-light")).toBe(true);
+    const homeSidebar = screen.getByRole("complementary", { name: "产品侧边栏" });
+    expect(within(homeSidebar).getByRole("button", { name: "连接管理" })).toHaveAttribute("aria-current", "page");
+    expect(within(homeSidebar).getByRole("button", { name: "Query Library" })).toBeInTheDocument();
+    expect(within(homeSidebar).getByRole("button", { name: "设置" })).toBeInTheDocument();
+    expect(within(homeSidebar).getByRole("button", { name: "打开连接 prod-cache" })).toBeInTheDocument();
+    expect(container.querySelector(".app-main.cs-sheet [aria-label='连接操作']")).toBeInTheDocument();
+
+    // Sidebar toggle works on the connection list page as well
+    act(() => ref.current?.toggleSidebar());
+    expect(homeSidebar).toHaveAttribute("inert");
+    act(() => ref.current?.toggleSidebar());
+    expect(homeSidebar).not.toHaveAttribute("inert");
 
     // Inactive workspace must not capture Ctrl/Cmd+K
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
@@ -76,6 +104,7 @@ describe("RedisWorkspace Connect Studio integration", () => {
     // Activating workspace & switching theme to dark
     rerender(
       <RedisWorkspace
+        ref={ref}
         active={true}
         theme="dark"
         onConnectionsChange={onConnectionsChange}
@@ -87,6 +116,24 @@ describe("RedisWorkspace Connect Studio integration", () => {
 
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     expect(await screen.findByRole("dialog", { name: "快捷键与操作" })).toBeInTheDocument();
+
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "搜索操作" }), { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "连接" }));
+    const sidebar = await screen.findByRole("complementary", { name: "产品侧边栏" });
+    const core = within(sidebar).getByRole("group", { name: "核心工作区" });
+    const tools = within(sidebar).getByRole("group", { name: "实例与工具" });
+    expect(within(core).getByRole("button", { name: "Browser" })).toHaveAttribute("aria-current", "page");
+    expect(within(core).getByRole("button", { name: "CLI" })).toBeInTheDocument();
+    expect(within(tools).getByRole("button", { name: "Database" })).toBeInTheDocument();
+    expect(within(sidebar).getByText("prod-cache")).toBeInTheDocument();
+    expect(container.querySelector(".app-main.cs-sheet")).toBeInTheDocument();
+
+    act(() => ref.current?.toggleSidebar());
+    expect(sidebar).toHaveAttribute("inert");
+    fireEvent.keyDown(window, { key: "k", metaKey: true });
+    const collapsedPalette = await screen.findByRole("dialog", { name: "快捷键与操作" });
+    expect(sidebar).not.toContainElement(collapsedPalette);
+    expect(within(collapsedPalette).getByRole("combobox")).toHaveFocus();
   });
 
   it("uses maintained Terminal SSH hosts when enabling SSH tunnel in Connect Studio", async () => {

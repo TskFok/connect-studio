@@ -22,6 +22,7 @@ import { ConsoleRequestToolbar } from "../components/console/console-request-too
 import { ConsoleMobileDrawer } from "../components/console/console-mobile-drawer";
 import { ConsoleShortcutsDialog } from "../components/console/console-shortcuts-dialog";
 import { ConsoleSidebarPanel, type ConsoleSidebarPanelProps } from "../components/console/console-sidebar-panel";
+import { EsSheetNavigation, type EsWorkspaceSection } from "../components/es-sheet-navigation";
 import { ConsoleWorkspaceRightPane } from "../components/console/console-workspace-right-pane";
 import { ResponseViewer } from "../components/console/response-viewer";
 import { Button } from "../components/ui/button";
@@ -278,8 +279,7 @@ function buildSuccessfulRequestAudit(content: string, connection: ConnectionProf
 
 type SidebarActions = Pick<
   ConsoleSidebarPanelProps,
-  | "onClose" | "onNavigateConnections" | "onNavigateConsole" | "onNavigateStatus"
-  | "onNavigateAdmin" | "onNavigateLogs" | "onCreateRequest" | "onExportClick"
+  | "onClose" | "onCreateRequest" | "onExportClick"
   | "onImportFileSelected" | "onSelectSavedRequest" | "onEditRequest"
   | "onDuplicateRequest" | "onDeleteRequest" | "onReorderRequests"
   | "onToggleSelectionMode" | "onToggleRequestSelection" | "onSelectAllVisible"
@@ -291,11 +291,6 @@ function useStableSidebarActions(actions: SidebarActions): SidebarActions {
   useLayoutEffect(() => { latest.current = actions; });
   return useMemo<SidebarActions>(() => ({
     onClose: () => latest.current.onClose(),
-    onNavigateConnections: () => latest.current.onNavigateConnections(),
-    onNavigateConsole: () => latest.current.onNavigateConsole(),
-    onNavigateStatus: () => latest.current.onNavigateStatus(),
-    onNavigateAdmin: () => latest.current.onNavigateAdmin(),
-    onNavigateLogs: () => latest.current.onNavigateLogs(),
     onCreateRequest: () => latest.current.onCreateRequest(),
     onExportClick: () => latest.current.onExportClick(),
     onImportFileSelected: (file) => latest.current.onImportFileSelected(file),
@@ -1136,11 +1131,6 @@ export function ConsolePage() {
 
   const sidebarActions = useStableSidebarActions({
     onClose: closeSidebar,
-    onNavigateConnections: () => navigate("/connections"),
-    onNavigateConsole: () => applyRightPaneMode("workspace"),
-    onNavigateStatus: toggleStatus,
-    onNavigateAdmin: toggleAdmin,
-    onNavigateLogs: toggleErrorLogs,
     onCreateRequest: handleCreateRequest,
     onExportClick: handleExportClick,
     onImportFileSelected: handleImportFileSelected,
@@ -1557,24 +1547,22 @@ export function ConsolePage() {
     applyRightPaneMode(next ? "error-logs" : "workspace");
   }
 
-  function toggleErrorLogs() {
-    setErrorLogsOpen(!logsVisible);
-  }
-
   function setStatusOpen(next: boolean) {
     applyRightPaneMode(next ? "status" : "workspace");
-  }
-
-  function toggleStatus() {
-    setStatusOpen(!statusVisible);
   }
 
   function setAdminOpen(next: boolean) {
     applyRightPaneMode(next ? "admin" : "workspace");
   }
 
-  function toggleAdmin() {
-    setAdminOpen(!adminVisible);
+  function handleSheetNavigation(section: EsWorkspaceSection) {
+    if (section === "connections") {
+      navigate("/connections");
+      return;
+    }
+
+    applyRightPaneMode(section === rightPaneMode ? "workspace" : section);
+    if (!isLgSplit) setMobileDrawerOpen(false);
   }
 
   function handleBreadcrumbSegmentClick(segment: ConsoleContextBreadcrumbSegment) {
@@ -1622,7 +1610,11 @@ export function ConsolePage() {
   });
 
   const showDockedSidebar = sidebarVisible && isLgSplit;
-  const showContextBar = !isLgSplit || !sidebarVisible;
+  const showContextBar = !showDockedSidebar;
+  const showDrawer = mobileDrawerOpen && !isLgSplit;
+  const navigation = (
+    <EsSheetNavigation current={rightPaneMode} hasConnection onNavigate={handleSheetNavigation} />
+  );
 
 
   const sidebarPanel = (
@@ -1633,9 +1625,7 @@ export function ConsolePage() {
       requests={connectionRequests}
       activeSavedRequestId={activeDraftState.activeSavedRequestId}
       closeTitle={isLgSplit ? "隐藏侧边栏 (⌘B)" : "关闭抽屉 (⌘B)"}
-      logsPanelOpen={logsVisible}
-      statusPanelOpen={statusVisible}
-      adminPanelOpen={adminVisible}
+      navigation={showDrawer ? navigation : undefined}
       selectionMode={selectionMode}
       selectedRequestIds={selectedRequestIds}
     />
@@ -1663,29 +1653,28 @@ export function ConsolePage() {
               aria-orientation="vertical"
               aria-label="拖动调整侧边栏宽度，双击恢复默认宽度"
               title="拖动调整宽度，双击恢复默认宽度"
-              className={`workspace-resizer ${
-                sidebarDragging ? "bg-secondary" : ""
-              }`}
+              className={`cs-side-resizer es-sidebar-resizer${sidebarDragging ? " is-dragging" : ""}`}
               onPointerDown={handleSidebarPointerDown}
               onPointerMove={handleSidebarPointerMove}
               onPointerUp={endSidebarDrag}
               onPointerCancel={endSidebarDrag}
               onLostPointerCapture={endSidebarDrag}
               onDoubleClick={handleSidebarDoubleClick}
-            >
-              <div className="pointer-events-none w-px flex-1 bg-border" />
-            </div>
+            />
           </>
         ) : null}
 
-        <ConsoleMobileDrawer open={mobileDrawerOpen && !isLgSplit} onClose={closeSidebar}>
+        <ConsoleMobileDrawer open={showDrawer} onClose={closeSidebar}>
           {sidebarPanel}
         </ConsoleMobileDrawer>
 
-        <main className="workspace-main">
-          <div className="flex h-full min-h-0 min-w-0 flex-col">
+        <main className="cs-sheet workspace-main" inert={showDrawer}>
+          <header className="es-sheet-header">
+            {navigation}
+          </header>
+          <div className="es-sheet-body">
             {showContextBar ? (
-              <div className="mb-3 flex flex-wrap items-center gap-3 border-b border-border pb-3">
+              <div className="es-console-context">
                 <Button
                   variant="outline"
                   className="h-8 shrink-0"

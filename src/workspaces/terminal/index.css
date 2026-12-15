@@ -9,16 +9,24 @@
   }
 }
 
+.terminal-workspace-root .terminal-side-pill {
+  min-height: var(--cs-control-md);
+}
+.terminal-workspace-root .terminal-side-pill.is-on {
+  font-weight: 600;
+}
+
 @layer base {
-  /* 关闭全局 Tailwind Preflight 后，仅在终端工作台与 Portal 内部提供基础边框与排版兜底 */
-  .terminal-workspace-root,
-  .terminal-workspace-root *,
-  .terminal-workspace-root ::before,
-  .terminal-workspace-root ::after,
-  .terminal-portal,
-  .terminal-portal *,
-  .terminal-portal ::before,
-  .terminal-portal ::after {
+  /* 关闭全局 Tailwind Preflight 后，仅在终端工作台与 Portal 内部提供零特异度基础边框兜底，避免覆盖共享组件（如 connection-hub.css）的边框声明 */
+  :where(
+    .terminal-workspace-root,
+    .terminal-workspace-root *,
+    .terminal-portal,
+    .terminal-portal *
+  ),
+  :where(.terminal-workspace-root, .terminal-portal) ::before,
+  :where(.terminal-workspace-root, .terminal-portal) ::after,
+  :where(.terminal-workspace-root, .terminal-portal) button {
     border-width: 0;
     border-style: solid;
     border-color: hsl(var(--term-border));
@@ -38,8 +46,7 @@
     min-width: 0;
     min-height: 0;
     display: flex;
-    overflow: hidden;
-    background-color: hsl(var(--term-background));
+    background: transparent;
     overscroll-behavior: none;
   }
 

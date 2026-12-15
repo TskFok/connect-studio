@@ -12,7 +12,9 @@ import {
 } from "@ant-design/icons";
 import { useShallow } from "zustand/react/shallow";
 import { useConnectionStore } from "../../stores/connectionStore";
+import { useDatabaseStore } from "../../stores/databaseStore";
 import { normalizeDatabaseType } from "../../utils/connectionConfig";
+import { getDatabaseCapabilities } from "../../utils/databaseCapabilities";
 
 const isMac =
   typeof navigator !== "undefined" && navigator.platform.includes("Mac");
@@ -43,6 +45,7 @@ export function AppTitlebar({
     activeConnections,
     activeConnId,
     savedConnections,
+    showConnectionForm,
     switchActive,
     connect,
     disconnect,
@@ -54,6 +57,7 @@ export function AppTitlebar({
       activeConnections: s.activeConnections,
       activeConnId: s.activeConnId,
       savedConnections: s.savedConnections,
+      showConnectionForm: s.showConnectionForm,
       switchActive: s.switchActive,
       connect: s.connect,
       disconnect: s.disconnect,
@@ -61,6 +65,32 @@ export function AppTitlebar({
       hideConnectionForm: s.hideConnectionForm,
     }))
   );
+
+  const { openTabs, activeTabIndex, viewMode, openSqlTab, switchTab } =
+    useDatabaseStore(
+      useShallow((s) => ({
+        openTabs: s.openTabs,
+        activeTabIndex: s.activeTabIndex,
+        viewMode: s.viewMode,
+        openSqlTab: s.openSqlTab,
+        switchTab: s.switchTab,
+      }))
+    );
+  const { sqlEditor } = getDatabaseCapabilities(activeConnection?.config.database_type);
+  const isSqlActive =
+    !showConnectionForm && viewMode === "tab" && openTabs[activeTabIndex]?.type === "sql";
+
+  const handleOpenSqlEditor = () => {
+    if (!activeConnection || !sqlEditor) return;
+    hideConnectionForm();
+    onShowExplorer();
+    const existingSqlIndex = openTabs.findIndex((tab) => tab.type === "sql");
+    if (existingSqlIndex >= 0 && !isSqlActive) {
+      switchTab(activeConnection.connId, existingSqlIndex);
+    } else {
+      openSqlTab(activeConnection.connId);
+    }
+  };
 
   const dbTypeLabel = activeConnection
     ? DB_TYPE_LABEL[
@@ -222,6 +252,29 @@ export function AppTitlebar({
           <DownOutlined style={{ fontSize: 10, color: "var(--text-3)" }} />
         </button>
       </Dropdown>
+
+      <Tooltip
+        title={
+          !activeConnection
+            ? "连接数据库后打开 SQL 编辑器"
+            : sqlEditor
+              ? "SQL 编辑器"
+              : "当前数据库类型暂不支持 SQL 编辑器"
+        }
+      >
+        <span className="app-sql-action">
+          <button
+            type="button"
+            className="app-sql-btn"
+            aria-label="SQL 编辑器"
+            disabled={!activeConnection || !sqlEditor}
+            onClick={handleOpenSqlEditor}
+          >
+            <PlusOutlined />
+            新建 SQL
+          </button>
+        </span>
+      </Tooltip>
 
       <button
         type="button"

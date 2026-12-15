@@ -8,8 +8,7 @@ const tableLayout = {
 };
 
 export function getDbAntdTheme(mode: ThemeMode): ThemeConfig {
-  const isDark = mode === "dark";
-  const algorithm = isDark ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm;
+  const algorithm = mode === "dark" ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm;
   const css = typeof document === "undefined"
     ? undefined
     : getComputedStyle(document.documentElement);
@@ -32,6 +31,7 @@ export function getDbAntdTheme(mode: ThemeMode): ThemeConfig {
   const surface2 = read("--surface-2");
   const surface3 = read("--surface-3");
   const border = read("--border");
+  const borderStrong = read("--border-strong");
   const text1 = read("--text-1");
   const text2 = read("--text-2");
   const text3 = read("--text-3");
@@ -75,12 +75,12 @@ export function getDbAntdTheme(mode: ThemeMode): ThemeConfig {
       colorErrorActive: dangerHover,
       colorBgLayout: read("--bg-app"),
       colorBgContainer: surface,
-      colorBgElevated: isDark ? surface2 : surface,
+      colorBgElevated: surface,
       colorBgMask: read("--overlay"),
       colorFillAlter: surface2,
       colorFillQuaternary: surface2,
       colorFillTertiary: surface3,
-      colorBorder: border,
+      colorBorder: borderStrong,
       colorBorderSecondary: border,
       colorText: text1,
       colorTextSecondary: text2,
@@ -109,13 +109,14 @@ export function getDbAntdTheme(mode: ThemeMode): ThemeConfig {
     },
     components: {
       Button: {
+        colorPrimary: read("--accent-solid"),
         primaryColor: solidFg,
         dangerColor: solidFg,
       },
       Table: {
         ...tableLayout,
         headerBg: surface2,
-        headerColor: text3,
+        headerColor: text2,
         borderColor: border,
         rowHoverBg: surface2,
       },
@@ -136,9 +137,6 @@ export function getDbAntdTheme(mode: ThemeMode): ThemeConfig {
       Modal: {
         contentBg: surface,
         headerBg: surface,
-      },
-      Drawer: {
-        colorBgElevated: surface2,
       },
     },
   };

@@ -59,8 +59,7 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
-  overflow: hidden;
-  background: var(--color-background);
+  background: transparent;
 }
 
 :where(.redis-workspace-root, .redis-portal) *,
@@ -126,182 +125,57 @@
   background-color: var(--scrollbar-thumb-hover);
 }
 
-.redis-workspace-root .app-shell.app-shell-sidebar-collapsed {
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.redis-workspace-root .app-shell.app-shell-sidebar-collapsed .app-sidebar {
-  display: none;
-}
-
 /* Application shell */
 
-:where(.redis-workspace-root, .redis-portal) .app-shell {
+.redis-workspace-root .app-shell {
   display: grid;
   grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  column-gap: 10px;
   width: 100%;
   height: 100%;
-  min-height: 0;
-  overflow: hidden;
-  color: var(--color-text);
-  background: var(--color-background);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-shell.app-shell-home {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: auto minmax(0, 1fr);
-  height: 100%;
-  min-height: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-home-header {
-  display: flex;
   min-width: 0;
-  min-height: var(--cs-header-h);
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 16px;
-  padding: 4px 16px;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-surface);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-home-header .app-brand {
-  padding: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-home-header .app-brand > div {
-  display: block;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-home-header .app-brand h1 {
-  font-size: var(--cs-font-size-base);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-home-header .app-brand-mark {
-  width: var(--cs-control-sm);
-  height: var(--cs-control-sm);
-  font-size: var(--cs-font-size-base);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-home-actions,
-:where(.redis-workspace-root, .redis-portal) .app-home-navigation {
-  display: flex;
-  min-width: 0;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-home-actions .button {
-  min-height: var(--cs-control-md);
-  padding: 4px 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-home-navigation .app-home-navigation-active {
-  border-color: var(--color-border);
-  color: var(--color-text-strong);
-  background: var(--color-surface-selected);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-shell-home .app-main {
   min-height: 0;
-  overflow: hidden;
+  background: transparent;
+  transition: grid-template-columns 180ms ease, column-gap 180ms ease, grid-template-rows 180ms ease, row-gap 180ms ease;
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-sidebar {
+.redis-workspace-root .app-shell.app-shell-sidebar-collapsed {
+  grid-template-columns: 0 minmax(0, 1fr);
+  column-gap: 0;
+}
+
+.redis-workspace-root .app-sidebar {
   display: flex;
   min-width: 0;
   min-height: 0;
   flex-direction: column;
-  padding: 20px 12px 14px;
-  border-right: 1px solid var(--border);
-  color: var(--text-2);
-  background: var(--surface-2);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-brand {
-  display: flex;
-  flex-shrink: 0;
-  align-items: center;
-  min-width: 0;
-  gap: 10px;
-  padding: 4px 8px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-brand-mark {
-  display: grid;
-  width: var(--cs-control-md);
-  height: var(--cs-control-md);
-  flex: 0 0 auto;
-  place-items: center;
-  border: 1px solid var(--accent-border);
-  border-radius: var(--cs-radius-md);
-  color: var(--accent);
-  background: var(--accent-soft);
-  font-family: var(--mono);
-  font-size: 16px;
-  font-weight: 700;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-brand h1 {
-  margin: 0;
-  color: var(--text-1);
-  font-size: var(--cs-font-size-lg);
-  font-weight: 600;
-  line-height: 1.2;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-brand > div > span {
-  display: block;
-  margin-top: 2px;
   overflow: hidden;
-  color: var(--text-3);
-  font-family: var(--mono);
-  font-size: var(--cs-font-size-xs);
-  line-height: 1.2;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-back-button {
-  display: flex;
-  width: 100%;
-  min-height: var(--cs-control-lg);
-  flex-shrink: 0;
-  align-items: center;
-  gap: 10px;
-  margin-top: 20px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  padding-block: 4px 8px;
   color: var(--text-2);
   background: transparent;
-  font-size: 12px;
-  text-align: left;
+  transition: opacity 160ms ease;
+}
+
+.redis-workspace-root .app-shell-sidebar-collapsed .app-sidebar {
+  opacity: 0;
+}
+
+.redis-workspace-root .app-back-button {
+  flex-shrink: 0;
+  margin-inline: 4px;
   cursor: pointer;
-  transition: color var(--transition-fast), background-color var(--transition-fast),
-    border-color var(--transition-fast);
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-back-button:hover {
-  border-color: var(--border-strong);
+.redis-workspace-root .app-back-button:active {
+  background: var(--side-active);
   color: var(--text-1);
-  background: var(--surface-3);
+  box-shadow: var(--pill-shadow);
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-back-button:active {
-  border-color: var(--accent-border);
-  color: var(--accent);
-  background: var(--accent-soft);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-back-button svg {
-  width: 18px;
-  height: 18px;
-  flex: 0 0 18px;
+.redis-workspace-root :is(.app-back-button, .app-navigation-icon) svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.7;
@@ -309,112 +183,201 @@
   stroke-linejoin: round;
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-back-button + .app-navigation {
-  margin-top: 20px;
+.redis-workspace-root .app-sidebar-connection {
+  display: grid;
+  flex-shrink: 0;
+  gap: 2px;
+  margin: 8px 4px 6px;
+  padding: 5px 10px;
+  line-height: 1.35;
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-navigation {
+.redis-workspace-root .app-sidebar-connection span,
+.redis-workspace-root .app-navigation-label {
+  color: var(--text-2);
+  font-size: var(--cs-font-size-xs);
+  font-weight: 600;
+}
+
+.redis-workspace-root .app-sidebar-connection strong,
+.redis-workspace-root .app-navigation-copy {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.redis-workspace-root .app-sidebar-connection strong {
+  color: var(--text-1);
+  font-size: var(--cs-font-size-base);
+  font-weight: 600;
+}
+
+.redis-workspace-root .app-navigation {
   display: grid;
+  min-width: 0;
   min-height: 0;
   align-content: start;
-  gap: 5px;
-  margin-top: 36px;
+  gap: 10px;
+  padding: 2px 4px 4px;
   overflow-y: auto;
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-navigation-label {
-  margin: 0 8px 7px;
+.redis-workspace-root .app-navigation-group {
+  display: grid;
+  min-width: 0;
+  gap: 2px;
+}
+
+.redis-workspace-root .app-navigation-label {
+  margin: 0;
+  padding: 4px 10px;
+}
+
+.redis-workspace-root .app-navigation-item {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--cs-control-md);
+  justify-content: flex-start;
+  cursor: pointer;
+  text-align: left;
+}
+
+.redis-workspace-root .app-navigation-item.is-on {
+  font-weight: 600;
+}
+
+.redis-workspace-root .app-navigation-item:focus-visible {
+  outline-offset: -2px;
+}
+
+.redis-workspace-root .app-navigation-icon {
+  display: grid;
+  flex: 0 0 16px;
+  place-items: center;
+}
+
+.redis-workspace-root .app-navigation-badge {
+  margin-left: auto;
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--cs-radius-pill);
+  background: var(--surface-3);
+  color: var(--text-2);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.redis-workspace-root .app-sidebar-active-card {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--ok-border);
+  border-radius: var(--cs-radius-md);
+  background: var(--side-active);
+  box-shadow: var(--pill-shadow);
+  display: grid;
+  gap: 2px;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.14s ease, transform 0.14s ease;
+}
+
+.redis-workspace-root .app-sidebar-active-card:hover {
+  border-color: var(--ok);
+}
+
+.redis-workspace-root .app-sidebar-active-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.redis-workspace-root .app-sidebar-active-name {
+  color: var(--text-1);
+  font-size: 12.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.redis-workspace-root .app-sidebar-active-addr {
+  padding-left: 14px;
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.redis-workspace-root .app-sidebar-conn-item {
+  width: 100%;
+  min-width: 0;
+  min-height: 30px;
+  justify-content: flex-start;
+  cursor: pointer;
+  text-align: left;
+}
+
+.redis-workspace-root .app-sidebar-conn-item.is-live {
+  color: var(--text-1);
+  font-weight: 500;
+}
+
+.redis-workspace-root .app-sidebar-conn-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: var(--text-3);
+  opacity: 0.45;
+}
+
+.redis-workspace-root .app-sidebar-conn-dot.is-live {
+  background: var(--ok);
+  opacity: 1;
+  box-shadow: 0 0 0 2.5px var(--ok-soft);
+}
+
+.redis-workspace-root .app-sidebar-conn-dot.is-cluster {
+  background: var(--p-redis);
+  opacity: 0.85;
+}
+
+.redis-workspace-root .app-sidebar-conn-dot.is-sentinel {
+  background: var(--warn);
+  opacity: 0.85;
+}
+
+.redis-workspace-root .app-sidebar-conn-name {
+  flex: 1 1 0%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.redis-workspace-root .app-sidebar-conn-tag {
+  flex: none;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--surface-3);
   color: var(--text-3);
   font-family: var(--mono);
   font-size: 10px;
   font-weight: 600;
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-navigation-item {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: 54px;
-  gap: 11px;
-  padding: 9px 10px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  color: var(--text-2);
-  background: transparent;
-  cursor: pointer;
-  text-align: left;
-  transition: color var(--transition-fast), background-color var(--transition-fast),
-    border-color var(--transition-fast);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-navigation-item:hover:not(:disabled, .app-navigation-item-active) {
-  border-color: var(--border);
-  color: var(--text-1);
-  background: var(--surface-3);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-navigation-item-active {
-  border-color: var(--accent-border);
-  color: var(--accent);
-  background: var(--accent-soft);
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-navigation-item:focus-visible {
-  outline-offset: -2px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-navigation-item-disabled {
-  color: var(--text-3);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-navigation-icon {
-  display: grid;
-  width: 22px;
-  height: 22px;
-  flex: 0 0 22px;
-  place-items: center;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-navigation-icon svg {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke: currentColor;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  stroke-width: 1.7;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-navigation-copy {
-  display: grid;
-  min-width: 0;
-  gap: 3px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-navigation-copy strong {
-  overflow: hidden;
-  font-size: 13px;
-  font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-navigation-copy small {
-  overflow: hidden;
-  font-family: var(--mono);
-  font-size: var(--cs-font-size-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.3;
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-sidebar-actions {
   width: 100%;
   flex-shrink: 0;
   margin-top: auto;
-  padding-block: 14px;
+  padding: 8px 4px 5px;
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-sidebar-actions .shortcuts-trigger {
@@ -451,17 +414,11 @@
   grid-template-columns: auto 1fr;
   align-items: center;
   gap: 5px 8px;
-  padding: 14px 9px 2px;
+  margin-inline: 4px;
+  padding: 8px 10px 2px;
   border-top: 1px solid var(--border);
   color: var(--text-2);
   font-size: 11px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-sidebar-footer small {
-  grid-column: 2;
-  color: var(--text-3);
-  font-family: var(--mono);
-  font-size: 9px;
 }
 
 :where(.redis-workspace-root, .redis-portal) .app-status-dot {
@@ -480,7 +437,6 @@
   min-height: 0;
   flex-direction: column;
   overflow: hidden;
-  background: var(--color-background);
 }
 
 :where(.redis-workspace-root, .redis-portal) .eyebrow {
@@ -629,12 +585,12 @@
 
 :where(.redis-workspace-root, .redis-portal) .button {
   display: inline-flex;
-  min-height: 40px;
+  min-height: var(--cs-control-md);
   align-items: center;
   justify-content: center;
-  padding: 8px 14px;
+  padding: 6px 12px;
   border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   font-size: 12px;
   font-weight: 500;
   line-height: 1.2;
@@ -644,9 +600,9 @@
 }
 
 :where(.redis-workspace-root, .redis-portal) .button-primary {
-  border-color: var(--color-primary);
+  border-color: var(--accent-solid);
   color: var(--color-primary-ink);
-  background: var(--color-primary);
+  background: var(--accent-solid);
 }
 
 :where(.redis-workspace-root, .redis-portal) .button-primary:hover:not(:disabled) {
@@ -662,9 +618,8 @@
 
 :where(.redis-workspace-root, .redis-portal) .button-secondary:hover:not(:disabled),
 :where(.redis-workspace-root, .redis-portal) .button-quiet:hover:not(:disabled) {
-  border-color: var(--color-primary);
   color: var(--color-text-strong);
-  background: var(--color-primary-surface);
+  background: var(--side-hover);
 }
 
 :where(.redis-workspace-root, .redis-portal) .button-quiet {
@@ -1012,19 +967,22 @@
 :where(.redis-workspace-root, .redis-portal) .connection-row .connection-status[role="status"] {
   order: 0;
   margin: 0;
-  padding: 0;
+  padding: 2px 7px;
   border: 0;
-  background: transparent;
+  border-radius: var(--cs-radius-pill);
+  background: var(--pill-track);
   font-size: 11px;
   white-space: nowrap;
 }
 
 :where(.redis-workspace-root, .redis-portal) .connection-row .connection-status.status-active {
   color: var(--status-success-text);
+  background: var(--ok-soft);
 }
 
 :where(.redis-workspace-root, .redis-portal) .connection-row .connection-status.status-opening {
-  color: var(--color-primary);
+  color: color-mix(in srgb, var(--accent) 70%, var(--text-1));
+  background: var(--accent-soft);
 }
 
 :where(.redis-workspace-root, .redis-portal) .connection-tags-panel,
@@ -1234,12 +1192,12 @@
 :where(.redis-workspace-root, .redis-portal) .field textarea,
 :where(.redis-workspace-root, .redis-portal) .browser-filter input {
   width: 100%;
-  min-height: 40px;
-  padding: 9px 10px;
+  min-height: var(--cs-control-md);
+  padding: 6px 10px;
   border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   color: var(--color-text);
-  background: var(--color-background);
+  background: var(--color-surface);
   font-size: 12px;
   transition: border-color var(--transition-fast), box-shadow var(--transition-fast),
     background-color var(--transition-fast);
@@ -2349,6 +2307,7 @@
 }
 
 :where(.redis-workspace-root, .redis-portal) .module-table th {
+  background: var(--color-surface-raised);
   color: var(--color-muted);
   font-size: 10px;
   font-weight: 500;
@@ -3760,6 +3719,7 @@
 }
 
 :where(.redis-workspace-root, .redis-portal) .database-table thead th {
+  background: var(--color-surface-raised);
   color: var(--color-muted);
   font-size: 9px;
   font-weight: 500;
@@ -4107,6 +4067,7 @@
 }
 
 :where(.redis-workspace-root, .redis-portal) .observability-table thead th {
+  background: var(--color-surface-raised);
   color: var(--color-muted);
   font-size: 9px;
   font-weight: 500;
@@ -4300,52 +4261,36 @@
     --sidebar-width: 76px;
   }
 
-  :where(.redis-workspace-root, .redis-portal) .app-sidebar {
-    align-items: center;
-    padding-inline: 8px;
+  .redis-workspace-root .app-sidebar {
+    align-items: stretch;
   }
 
-  :where(.redis-workspace-root, .redis-portal) .app-brand {
-    padding-inline: 0;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-brand > div,
-:where(.redis-workspace-root, .redis-portal) .app-back-label,
-:where(.redis-workspace-root, .redis-portal) .app-navigation-label,
-:where(.redis-workspace-root, .redis-portal) .app-navigation-copy,
-:where(.redis-workspace-root, .redis-portal) .app-sidebar-actions .shortcuts-trigger-label,
-:where(.redis-workspace-root, .redis-portal) .app-sidebar-footer {
+  .redis-workspace-root :is(
+    .app-back-label, .app-sidebar-connection, .app-navigation-label, .app-navigation-copy,
+    .app-navigation-badge, .app-sidebar-quick-group,
+    .app-sidebar-actions .shortcuts-trigger-label, .app-sidebar-footer
+  ) {
     display: none;
   }
 
-  :where(.redis-workspace-root, .redis-portal) .app-back-button {
+  .redis-workspace-root .app-back-button,
+  .redis-workspace-root .app-navigation-item,
+  .redis-workspace-root .app-sidebar-actions .shortcuts-trigger {
     justify-content: center;
     padding-inline: 0;
+  }
+
+  .redis-workspace-root .app-navigation {
+    margin-top: 8px;
+  }
+
+  .redis-workspace-root .app-navigation-group + .app-navigation-group {
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
   }
 
   :where(.redis-workspace-root, .redis-portal) .workspace.workspace-home {
     padding-inline: 24px;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-navigation {
-    width: 100%;
-    margin-top: 32px;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-navigation-item {
-    justify-content: center;
-    padding-inline: 0;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-navigation-icon {
-    width: 24px;
-    height: 24px;
-    flex-basis: 24px;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-sidebar-actions .shortcuts-trigger {
-    justify-content: center;
-    padding-inline: 0;
   }
 
   :where(.redis-workspace-root, .redis-portal) .workspace {
@@ -4370,130 +4315,69 @@
 }
 
 @media (max-width: 760px) {
-  .redis-workspace-root {
-    overflow: auto;
+  .redis-workspace-root .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: 56px minmax(0, 1fr);
+    row-gap: 10px;
   }
 
-  :where(.redis-workspace-root, .redis-portal) .app-shell {
-    display: flex;
-    min-height: 100%;
-    height: auto;
-    flex-direction: column;
+  .redis-workspace-root .app-shell.app-shell-sidebar-collapsed {
+    grid-template-rows: 0 minmax(0, 1fr);
+    row-gap: 0;
   }
 
-  :where(.redis-workspace-root, .redis-portal) .app-sidebar {
-    min-height: 64px;
-    flex: 0 0 64px;
+  .redis-workspace-root .app-sidebar {
     flex-direction: row;
     align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    padding: 10px 12px;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-brand > div {
-    display: block;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-sidebar .app-brand > div {
-    display: none;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-back-button {
-    width: 44px;
-    min-height: 44px;
-    flex: 0 0 44px;
-    margin-top: 0;
+    gap: 4px;
     padding: 0;
   }
 
-  :where(.redis-workspace-root, .redis-portal) .app-back-button + .app-navigation {
-    margin-top: 0;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-home-header {
-    padding-inline: 12px;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-home-actions {
-    width: 100%;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-home-navigation {
-    gap: 4px;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-home-actions .shortcuts-trigger-label,
-:where(.redis-workspace-root, .redis-portal) .app-home-actions .shortcuts-trigger kbd {
-    display: none;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-home-actions .shortcuts-trigger {
-    width: 40px;
-    padding-inline: 0;
+  .redis-workspace-root .app-back-button {
+    width: 36px;
+    height: 36px;
+    flex: 0 0 36px;
   }
 
   :where(.redis-workspace-root, .redis-portal) .workspace.workspace-home {
-    padding: 24px 12px 32px;
+    padding: 16px 12px 24px;
   }
 
-  :where(.redis-workspace-root, .redis-portal) .app-navigation {
+  .redis-workspace-root .app-navigation {
     display: flex;
-    width: auto;
-    max-width: 100%;
-    flex: 0 0 auto;
-    gap: 3px;
+    flex: 1 1 auto;
+    gap: 4px;
     margin: 0;
     overflow-x: auto;
   }
 
-  :where(.redis-workspace-root, .redis-portal) .app-navigation-item {
-    width: 44px;
-    min-height: 44px;
-    flex: 0 0 44px;
+  .redis-workspace-root .app-navigation-group {
+    display: flex;
+    flex: none;
+  }
+
+  .redis-workspace-root .app-navigation-group + .app-navigation-group {
+    padding: 0 0 0 4px;
+    border-top: 0;
+    border-left: 1px solid var(--border);
+  }
+
+  .redis-workspace-root .app-navigation-item {
+    width: 36px;
+    min-height: 36px;
+    flex: 0 0 36px;
     padding: 0;
   }
 
-  :where(.redis-workspace-root, .redis-portal) .app-navigation-item-active {
-    box-shadow: inset 0 -3px 0 var(--color-primary);
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-main {
-    min-height: calc(100dvh - 64px);
-    overflow: visible;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-shell-browser .app-main,
-:where(.redis-workspace-root, .redis-portal) .app-shell-workbench .app-main,
-:where(.redis-workspace-root, .redis-portal) .app-shell-database .app-main,
-:where(.redis-workspace-root, .redis-portal) .app-shell-observability .app-main {
-    min-height: 0;
-    flex: 1 1 0;
-    overflow: hidden;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-shell-browser .app-navigation,
-:where(.redis-workspace-root, .redis-portal) .app-shell-workbench .app-navigation,
-:where(.redis-workspace-root, .redis-portal) .app-shell-database .app-navigation,
-:where(.redis-workspace-root, .redis-portal) .app-shell-observability .app-navigation {
-    min-width: 0;
-    flex: 1 1 auto;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-sidebar-actions {
-    width: 44px;
-    flex: 0 0 44px;
-    margin-top: 0;
+  .redis-workspace-root .app-sidebar-actions {
+    width: 36px;
+    flex: 0 0 36px;
+    margin: 0;
     padding: 0;
   }
 
   :where(.redis-workspace-root, .redis-portal) .workspace {
     padding: 18px 12px 28px;
-    overflow: visible;
   }
 
   :where(.redis-workspace-root, .redis-portal) .page-heading,
@@ -4711,7 +4595,6 @@
 :where(.redis-workspace-root, .redis-portal) .connection-form select { max-width: 100%; }
 @media (max-width: 760px) {
   :where(.redis-workspace-root, .redis-portal) .app-navigation { flex: 1 1 0; min-width: 0; }
-  :where(.redis-workspace-root, .redis-portal) .app-brand { flex-shrink: 0; }
   :where(.redis-workspace-root, .redis-portal) .workspace.workspace-connections { padding: 12px 16px 20px; }
   :where(.redis-workspace-root, .redis-portal) .connections-heading { align-items: center; gap: 12px; }
   :where(.redis-workspace-root, .redis-portal) .connections-search { flex: 1 1 220px; }

@@ -113,7 +113,7 @@ function EsWorkspaceInner({ active, theme, registerHandle }: InnerBridgeProps) {
         >
           <Suspense
             fallback={
-              <div role="status" className="flex h-full min-h-full items-center justify-center text-foreground">
+              <div role="status" className="cs-sheet es-workspace-placeholder">
                 正在加载 Elasticsearch 工作台...
               </div>
             }
@@ -130,11 +130,9 @@ function EsWorkspaceInner({ active, theme, registerHandle }: InnerBridgeProps) {
           </Suspense>
         </PageLoadBoundary>
       ) : (
-        <div className="flex h-full min-h-full items-center justify-center">
-          <div className="glass-panel flex items-center gap-3 px-6 py-5 text-sm font-semibold text-foreground">
-            <Loader2 className="h-5 w-5 animate-spin text-primary" />
-            正在加载本地连接与请求...
-          </div>
+        <div role="status" className="cs-sheet es-workspace-placeholder">
+          <Loader2 className="h-5 w-5 animate-spin text-primary" aria-hidden="true" />
+          正在加载本地连接与请求...
         </div>
       )}
       <Toaster richColors position="top-right" theme={theme} />
@@ -189,6 +187,7 @@ export const EsWorkspace = forwardRef<EsWorkspaceHandle, EsWorkspaceProps>(
     return (
       <div
         className="es-workspace-root"
+        data-theme={theme}
         onContextMenu={(event) => event.preventDefault()}
         onClickCapture={handleClickCapture}
       >

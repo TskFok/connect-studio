@@ -139,6 +139,7 @@ export function ProjectTreePanel({
   const [dragEndpointCtx, setDragEndpointCtx] = useState<{ moduleId: number; endpointId: number } | null>(null);
 
   const loadFrom = useRequestStore((s) => s.loadFrom);
+  const currentEndpointId = useRequestStore((s) => s.currentEndpointId);
   const enterProjectSettingsView = useRequestStore((s) => s.enterProjectSettingsView);
   const flushProjectGlobalsDraft = useRequestStore((s) => s.flushProjectGlobalsDraft);
   const setNewEndpointTargetModule = useRequestStore((s) => s.setNewEndpointTargetModule);
@@ -1202,6 +1203,7 @@ export function ProjectTreePanel({
                             <li
                               key={ep.id}
                               className="project-endpoint-item"
+                              aria-current={currentEndpointId === ep.id ? 'true' : undefined}
                               data-project-tree-endpoint-id={ep.id}
                               draggable
                               onDragStart={(e) => {

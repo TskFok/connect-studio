@@ -136,6 +136,41 @@ describe("App 根订阅和侧栏拖动", () => {
     expect(onRender).not.toHaveBeenCalled();
   });
 
+  it("在侧栏切换视图，并从画布头部恢复已打开的 SQL 标签", async () => {
+    const { container } = await mountApp();
+    const sqlButton = screen.getByRole("button", { name: "SQL 编辑器" });
+    const explorer = screen.getByRole("button", { name: "对象浏览器" });
+    const connections = screen.getByRole("button", { name: "连接管理" });
+    const sheet = container.querySelector(".cs-sheet");
+
+    expect(sqlButton.closest("header")?.parentElement).toBe(sheet);
+    expect(sheet?.querySelector("footer")).toContainElement(
+      screen.getByRole("button", { name: "数据库对比" })
+    );
+    expect(container.querySelector(".db-icon-rail")).toBeNull();
+    expect(sqlButton).toBeDisabled();
+    expect(explorer).toBeDisabled();
+    expect(connections).toHaveAttribute("aria-pressed", "true");
+
+    act(() => {
+      const connection = {
+        connId: "conn-sql",
+        config: { name: "SQL 测试", host: "localhost", port: 3306, username: "root" },
+      };
+      useConnectionStore.setState({ activeConnection: connection, activeConnId: connection.connId });
+    });
+    fireEvent.click(connections);
+    expect(connections).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(sqlButton);
+    expect(explorer).toHaveAttribute("aria-pressed", "true");
+    expect(useDatabaseStore.getState().openTabs).toHaveLength(1);
+
+    act(() => useDatabaseStore.setState({ viewMode: "overview" }));
+    fireEvent.click(sqlButton);
+    expect(useDatabaseStore.getState().viewMode).toBe("tab");
+    expect(useDatabaseStore.getState().openTabs).toHaveLength(1);
+  });
+
   it("连接加载和错误仍更新展示", async () => {
     const { container } = await mountApp();
     act(() => useConnectionStore.setState({ loading: true }));

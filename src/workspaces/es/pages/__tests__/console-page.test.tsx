@@ -287,7 +287,7 @@ it("状态面板不额外加载编辑器，切换工作区后保留草稿", asyn
   const loadedCount = editorModuleLoaded.mock.calls.length;
   expect(loadedCount).toBeGreaterThan(0);
   fireEvent.change(input, { target: { value: "GET /draft-check" } });
-  fireEvent.click(screen.getByRole("button", { name: "状态" }));
+  fireEvent.click(screen.getByRole("button", { name: "集群状态" }));
   expect(await screen.findByText("服务器状态")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "控制台" }));
   expect(await screen.findByRole("textbox", { name: "测试请求内容" })).toHaveValue("GET /draft-check");
@@ -408,6 +408,14 @@ describe("ConsolePage right pane", () => {
       expect(screen.getByText("服务器状态")).toBeInTheDocument();
     });
 
+    const navigation = screen.getByRole("navigation", { name: "工作区导航" });
+    expect(navigation.closest(".es-sheet-header")?.closest(".cs-sheet")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "集群状态" })).toHaveAttribute("aria-pressed", "true");
+    const sidebarResizer = screen.getByRole("separator", { name: /拖动调整侧边栏宽度/ });
+    expect(sidebarResizer).toHaveClass("cs-side-resizer");
+    fireEvent.click(screen.getByRole("button", { name: "隐藏侧边栏 (⌘B)" }));
+    expect(sidebarResizer).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "显示连接与请求" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "控制台" }));
 
     await waitFor(() => {
@@ -422,19 +430,19 @@ describe("ConsolePage right pane", () => {
     renderConsolePage("/console");
 
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "连接页" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "连接管理" })).toBeInTheDocument();
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "连接页" }));
+    fireEvent.click(screen.getByRole("button", { name: "连接管理" }));
 
     expect(screen.getByText("connections-page")).toBeInTheDocument();
   });
 
   it.each([
-    ["状态", CONSOLE_STATUS_PATH, "服务器状态"],
-    ["治理", CONSOLE_ADMIN_PATH, "治理工作台"],
+    ["集群状态", CONSOLE_STATUS_PATH, "服务器状态"],
+    ["索引治理", CONSOLE_ADMIN_PATH, "治理工作台"],
     ["错误日志", CONSOLE_ERROR_LOGS_PATH, "错误日志面板"],
-  ] as const)("在%s页点击已保存请求时切回控制台", async (_label, path, panelText) => {
+  ] as const)("在%s页点击已保存请求时切回控制台", async (label, path, panelText) => {
     const selectSavedRequest = vi.fn();
     useAppStateMock.mockReturnValue({
       ...useAppStateMock(),
@@ -447,6 +455,7 @@ describe("ConsolePage right pane", () => {
       expect(screen.getByText(panelText)).toBeInTheDocument();
     });
     expect(screen.queryByText("格式化 JSON")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: label })).toHaveAttribute("aria-pressed", "true");
 
     fireEvent.click(screen.getByText("健康检查"));
 

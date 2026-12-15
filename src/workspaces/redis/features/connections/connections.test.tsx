@@ -422,7 +422,7 @@ describe("Redis 连接管理页面", () => {
     expect(screen.queryByText(/连接成功/)).not.toBeInTheDocument();
   });
 
-  it("连接列表展示数据库和本地连接标记，详细配置留在编辑表单", async () => {
+  it("连接列表展示连接地址、数据库和本地/远程标记，详细证书配置留在编辑表单", async () => {
     const tlsProfile: ConnectionProfile = {
       ...localProfile,
       id: "tls-profile",
@@ -439,14 +439,12 @@ describe("Redis 连接管理页面", () => {
 
     const row = screen.getByRole("article");
     expect(within(row).getByRole("heading", { name: "TLS Redis" })).toBeInTheDocument();
-    expect(screen.getByText("数据库")).toBeInTheDocument();
-    expect(screen.getByText("是否是本地连接")).toBeInTheDocument();
+    expect(row).toHaveTextContent("127.0.0.1:6379");
     expect(within(row).getByLabelText("TLS Redis 数据库")).toHaveTextContent("DB 9");
-    expect(within(row).getByLabelText("TLS Redis 是否是本地连接")).toHaveTextContent("是");
+    expect(within(row).getByLabelText("TLS Redis 是否是本地连接")).toHaveTextContent("本地");
     expect(within(row).getByRole("status")).toHaveTextContent("未连接");
     expect(within(row).getAllByRole("button")).toHaveLength(3);
-    expect(row).not.toHaveTextContent("127.0.0.1");
-    expect(row).not.toHaveTextContent("证书");
+    expect(row).not.toHaveTextContent("Root CA");
     expect(row).not.toHaveTextContent("env=prod");
     expect(within(row).queryByRole("button", { name: /管理标签/ })).not.toBeInTheDocument();
 
@@ -456,16 +454,16 @@ describe("Redis 连接管理页面", () => {
   });
 
   it.each([
-    [" localhost ", "是"],
-    ["LOCALHOST", "是"],
-    ["127.0.0.2", "是"],
-    ["::1", "是"],
-    ["[::1]", "是"],
-    ["0:0:0:0:0:0:0:1", "是"],
-    ["192.168.1.10", "否"],
-    ["redis.example.com", "否"],
-    ["localhost.example.com", "否"],
-    ["127.0.0.1.example.com", "否"],
+    [" localhost ", "本地"],
+    ["LOCALHOST", "本地"],
+    ["127.0.0.2", "本地"],
+    ["::1", "本地"],
+    ["[::1]", "本地"],
+    ["0:0:0:0:0:0:0:1", "本地"],
+    ["192.168.1.10", "远程"],
+    ["redis.example.com", "远程"],
+    ["localhost.example.com", "远程"],
+    ["127.0.0.1.example.com", "远程"],
   ])("连接列表将地址 %s 的本地连接标记显示为%s", async (host, expected) => {
     listConnectionsMock.mockResolvedValue([{ ...localProfile, host }]);
     render(<ConnectionPage onOpenConnection={onOpenConnectionMock} />);
@@ -484,7 +482,7 @@ describe("Redis 连接管理页面", () => {
     }]);
     render(<ConnectionPage onOpenConnection={onOpenConnectionMock} />);
 
-    expect(await screen.findByLabelText("本地 Redis 是否是本地连接")).toHaveTextContent("否");
+    expect(await screen.findByLabelText("本地 Redis 是否是本地连接")).toHaveTextContent("远程");
   });
 
   it("Cluster 显示 DB 0 并根据全部种子节点判断本地连接", async () => {
@@ -498,7 +496,7 @@ describe("Redis 连接管理页面", () => {
     render(<ConnectionPage onOpenConnection={onOpenConnectionMock} />);
 
     expect(await screen.findByLabelText("本地 Redis 数据库")).toHaveTextContent("DB 0");
-    expect(screen.getByLabelText("本地 Redis 是否是本地连接")).toHaveTextContent("否");
+    expect(screen.getByLabelText("本地 Redis 是否是本地连接")).toHaveTextContent("远程");
   });
 
   it("Sentinel 根据种子节点判断本地连接并保留配置的数据库", async () => {
@@ -512,7 +510,7 @@ describe("Redis 连接管理页面", () => {
     render(<ConnectionPage onOpenConnection={onOpenConnectionMock} />);
 
     expect(await screen.findByLabelText("本地 Redis 数据库")).toHaveTextContent("DB 3");
-    expect(screen.getByLabelText("本地 Redis 是否是本地连接")).toHaveTextContent("是");
+    expect(screen.getByLabelText("本地 Redis 是否是本地连接")).toHaveTextContent("本地");
   });
 
   it("保存成功后刷新连接列表并按顺序打开对应连接", async () => {

@@ -1,13 +1,9 @@
-import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowLeft,
   CirclePlus,
   Download,
-  FileCode2,
-  Hammer,
-  Logs,
   PanelLeftClose,
-  Server,
   Tags,
   Upload,
 } from "lucide-react";
@@ -24,15 +20,8 @@ export type ConsoleSidebarPanelProps = {
   activeSavedRequestId: string | null;
   closeTitle?: string;
   onClose: () => void;
-  onNavigateConnections: () => void;
-  onNavigateConsole: () => void;
-  onNavigateStatus: () => void;
-  onNavigateAdmin: () => void;
-  onNavigateLogs: () => void;
   onBackToDataHome?: () => void;
-  logsPanelOpen?: boolean;
-  statusPanelOpen?: boolean;
-  adminPanelOpen?: boolean;
+  navigation?: ReactNode;
   onCreateRequest: () => void;
   onExportClick: () => void;
   onImportFileSelected: (file: File) => void;
@@ -57,23 +46,14 @@ function useStableEvent<Args extends unknown[]>(callback: (...args: Args) => voi
   return useCallback((...args: Args) => callbackRef.current(...args), []);
 }
 
-const activeSidebarItemClassName = "border-[color:var(--accent-border)] bg-sidebar-accent text-sidebar-primary";
-
 function ConsoleSidebarPanelInner({
   connectionName,
   requests,
   activeSavedRequestId,
   closeTitle = "隐藏侧边栏 (⌘B)",
   onClose,
-  onNavigateConnections,
-  onNavigateConsole,
-  onNavigateStatus,
-  onNavigateAdmin,
-  onNavigateLogs,
   onBackToDataHome,
-  logsPanelOpen = false,
-  statusPanelOpen = false,
-  adminPanelOpen = false,
+  navigation,
   onCreateRequest,
   onExportClick,
   onImportFileSelected,
@@ -103,7 +83,6 @@ function ConsoleSidebarPanelInner({
   const deleteRequest = useStableEvent(onDeleteRequest);
   const reorderRequests = useStableEvent(onReorderRequests);
   const canReorder = !selectionMode && !searchQuery.trim() && tagFilter === "all";
-  const consolePanelOpen = !statusPanelOpen && !adminPanelOpen && !logsPanelOpen;
 
   const visibleRequests = useMemo(
     () => filterConnectionRequests(requests, { searchQuery, tagFilter }),
@@ -112,117 +91,46 @@ function ConsoleSidebarPanelInner({
 
   return (
     <div className={className}>
-      <div className="mb-3 flex max-h-[45%] shrink-0 flex-col overflow-y-auto border-b border-border pb-3">
-        <div className="flex items-center justify-between gap-2 py-1">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <span className="grid h-9 w-9 shrink-0 place-items-center rounded-md border border-[var(--accent-border)] bg-accent font-mono text-xs font-bold text-accent-foreground">ES</span>
-            <div className="min-w-0">
-              <h1 className="truncate text-sm font-semibold leading-tight text-foreground">Elasticsearch</h1>
-              <p className="mt-0.5 text-[11px] leading-tight text-muted-foreground">连接与请求</p>
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="text-sidebar-foreground"
-              title={closeTitle}
-              aria-label={closeTitle}
-              onClick={onClose}
-            >
-              <PanelLeftClose className="h-4 w-4" />
-            </Button>
-          </div>
-        </div>
-        <div className="mt-3 flex flex-col gap-1.5">
-          {onBackToDataHome ? (
-            <Button
-              variant="outline"
-              size="sm"
-              className="w-full justify-start gap-2 text-sidebar-foreground hover:text-foreground"
-              onClick={onBackToDataHome}
-            >
-              <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
-              返回数据工作台
-            </Button>
-          ) : null}
+      <div className="mb-2 shrink-0">
+        {onBackToDataHome ? (
           <Button
-            variant="outline"
+            variant="ghost"
             size="sm"
-            className="w-full justify-start gap-2 text-sidebar-foreground hover:text-foreground"
-            onClick={onNavigateConnections}
+            className="cs-side-pill mb-1"
+            onClick={onBackToDataHome}
           >
             <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
-            连接页
+            返回数据工作台
+          </Button>
+        ) : null}
+        <div className="flex items-center justify-between gap-2 px-2">
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold text-muted-foreground">当前连接</p>
+            <p className="truncate text-sm font-semibold text-foreground" title={connectionName}>{connectionName}</p>
+          </div>
+          <Button
+            variant="ghost"
+            size="icon"
+            title={closeTitle}
+            aria-label={closeTitle}
+            onClick={onClose}
+          >
+            <PanelLeftClose className="h-4 w-4" />
           </Button>
         </div>
-        <p className="mb-1 mt-4 px-2 text-[11px] font-semibold tracking-[0.12em] text-muted-foreground">导航</p>
-        <nav aria-label="工作区导航" className="grid gap-1">
-          <Button
-            variant="ghost"
-            size="sm"
-            className={`w-full justify-start gap-2.5 ${
-              consolePanelOpen ? activeSidebarItemClassName : "text-sidebar-foreground"
-            }`}
-            aria-pressed={consolePanelOpen}
-            onClick={onNavigateConsole}
-          >
-            <FileCode2 className="h-4 w-4 shrink-0" />
-            控制台
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className={`w-full justify-start gap-2.5 ${
-              statusPanelOpen ? activeSidebarItemClassName : "text-sidebar-foreground"
-            }`}
-            aria-pressed={statusPanelOpen}
-            onClick={onNavigateStatus}
-          >
-            <Server className="h-4 w-4 shrink-0" />
-            状态
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className={`w-full justify-start gap-2.5 ${
-              adminPanelOpen ? activeSidebarItemClassName : "text-sidebar-foreground"
-            }`}
-            aria-pressed={adminPanelOpen}
-            onClick={onNavigateAdmin}
-          >
-            <Hammer className="h-4 w-4 shrink-0" />
-            治理
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className={`w-full justify-start gap-2.5 ${
-              logsPanelOpen ? activeSidebarItemClassName : "text-sidebar-foreground"
-            }`}
-            aria-pressed={logsPanelOpen}
-            onClick={onNavigateLogs}
-          >
-            <Logs className="h-4 w-4 shrink-0" />
-            错误日志
-          </Button>
-        </nav>
+        {navigation}
       </div>
 
-      <div className="min-h-0 flex-1 flex flex-col overflow-hidden pr-0.5">
+      <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-1">
         <div className="shrink-0 max-h-[60%] overflow-y-auto">
-        <div className="rounded-md border border-border bg-surface p-2.5">
-          <p className="text-[11px] font-semibold text-muted-foreground">当前连接</p>
-          <p className="mt-1 truncate text-sm font-semibold leading-snug text-foreground" title={connectionName}>{connectionName}</p>
-        </div>
-
-        <div className="mt-3 flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-2">
           <p className="text-xs font-semibold text-foreground">已保存请求</p>
           <div className="flex gap-1">
             <Button
               variant="ghost"
               size="sm"
-              className={`px-2 ${selectionMode ? activeSidebarItemClassName : "text-sidebar-foreground"}`}
+              className={`cs-side-pill px-2${selectionMode ? " is-on" : ""}`}
+              aria-pressed={selectionMode}
               onClick={onToggleSelectionMode}
             >
               多选
@@ -338,14 +246,13 @@ function ConsoleSidebarPanelInner({
             ))}
           </div>
         ) : null}
-
         </div>
         {requests.length === 0 ? (
-          <div className="mt-2 rounded-md border border-border bg-surface p-2 text-xs leading-5 text-muted-foreground">
+          <div className="glass-panel mt-2 p-2 text-xs leading-5 text-muted-foreground">
             当前连接还没有请求。点击「新建」或运行并保存第一条请求。
           </div>
         ) : visibleRequests.length === 0 ? (
-          <div className="mt-2 rounded-md border border-border bg-surface p-2 text-xs leading-5 text-muted-foreground">
+          <div className="glass-panel mt-2 p-2 text-xs leading-5 text-muted-foreground">
             没有匹配的请求，请调整搜索或标签筛选。
           </div>
         ) : (

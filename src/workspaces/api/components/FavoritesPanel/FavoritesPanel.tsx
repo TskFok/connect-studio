@@ -23,6 +23,7 @@ export function FavoritesPanel({
   const [loading, setLoading] = useState(true);
   const [loadedOnce, setLoadedOnce] = useState(false);
   const loadFrom = useRequestStore((s) => s.loadFrom);
+  const currentFavoriteId = useRequestStore((s) => s.currentFavoriteId);
   const favoritesRefreshTrigger = useResponseStore((s) => s.favoritesRefreshTrigger);
 
   const fetchFavorites = async () => {
@@ -99,6 +100,7 @@ export function FavoritesPanel({
             <li
               key={item.id}
               className="favorite-item"
+              aria-current={currentFavoriteId === item.id ? 'true' : undefined}
               onClick={() => handleClick(item)}
             >
               <div className="favorite-item-main">

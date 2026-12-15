@@ -32,6 +32,7 @@ export function useSidebarResize({
       if (event.button !== 0 || sessionRef.current || !siderRef.current) return;
       event.preventDefault();
       const element = siderRef.current;
+      const handle = event.currentTarget;
       const startX = event.clientX;
       const startWidth = width;
       let lastWidth = startWidth;
@@ -45,6 +46,7 @@ export function useSidebarResize({
       };
       const clear = () => {
         sessionRef.current = null;
+        handle.classList.remove("is-dragging");
         if (frame !== null) cancelAnimationFrame(frame);
         frame = null;
         window.removeEventListener("mousemove", onMove);
@@ -80,6 +82,7 @@ export function useSidebarResize({
       const onBlur = () => session.cancel();
 
       sessionRef.current = session;
+      handle.classList.add("is-dragging");
       document.body.style.cursor = "col-resize";
       document.body.style.userSelect = "none";
       window.addEventListener("mousemove", onMove);

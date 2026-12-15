@@ -11,9 +11,9 @@ describe("五工作台布局与跨工作台命令面板", () => {
     document.body.innerHTML = `<div id="app">${APP_TEMPLATE}</div>`;
   });
 
-  it("主侧边栏平级展示终端、数据库、Redis、Elasticsearch、接口五个独立 React 工作台", () => {
+  it("一体化顶栏平级展示终端、数据库、Redis、Elasticsearch、接口五个独立 React 工作台", () => {
     const buttons = Array.from(
-      document.querySelectorAll<HTMLButtonElement>("#wsNav button"),
+      document.querySelectorAll<HTMLButtonElement>(".app-titlebar #wsNav button"),
     );
     expect(buttons.map((b) => b.dataset.ws)).toEqual([
       "term",

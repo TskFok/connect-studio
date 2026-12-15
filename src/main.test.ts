@@ -1,29 +1,99 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
-import { expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 
 const mocks = vi.hoisted(() => ({
   closeApi: vi.fn(), resumeApi: vi.fn(), resumeEs: vi.fn(), flushEs: vi.fn(),
+  termSidebar: vi.fn(), dbSidebar: vi.fn(), redisSidebar: vi.fn(), esSidebar: vi.fn(), apiSidebar: vi.fn(),
 }));
 vi.mock("./services/backend", () => ({ getAppInfo: vi.fn() }));
-vi.mock("./views/data", () => ({ initCommandPalette: () => ({ close: vi.fn() }) }));
-vi.mock("./views/terminal", () => ({ initTerminalWorkspace: () => ({ closeHostModal: vi.fn() }) }));
-vi.mock("./views/db", () => ({ initDbWorkspace: () => ({}) }));
-vi.mock("./views/redis", () => ({ initRedisWorkspace: () => ({}) }));
-vi.mock("./views/es", () => ({ initEsWorkspace: () => ({ flushBackupState: mocks.flushEs }) }));
+vi.mock("./views/terminal", () => ({ initTerminalWorkspace: () => ({
+  closeHostModal: vi.fn(), setActive: vi.fn(), toggleSidebar: mocks.termSidebar,
+}) }));
+vi.mock("./views/db", () => ({ initDbWorkspace: () => ({ setActive: vi.fn(), toggleSidebar: mocks.dbSidebar }) }));
+vi.mock("./views/redis", () => ({ initRedisWorkspace: () => ({ setActive: vi.fn(), toggleSidebar: mocks.redisSidebar }) }));
+vi.mock("./views/es", () => ({ initEsWorkspace: () => ({
+  flushBackupState: mocks.flushEs, setActive: vi.fn(), toggleSidebar: mocks.esSidebar,
+}) }));
 vi.mock("./views/api", () => ({
-  initApiWorkspace: () => ({ closeModals: mocks.closeApi, flushBackupState: async () => mocks.resumeApi }),
+  initApiWorkspace: () => ({
+    closeModals: mocks.closeApi, flushBackupState: async () => mocks.resumeApi,
+    setActive: vi.fn(), toggleSidebar: mocks.apiSidebar,
+  }),
 }));
+vi.mock("@tauri-apps/api/app", () => ({ setTheme: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: async () => "backup.json" }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue({}) }));
 
-it("宿主优先处理备份 Escape，备份结束或 ES 保存失败都释放 API 写队列", async () => {
+beforeAll(async () => {
   document.body.innerHTML = '<div id="app"></div>';
   vi.stubGlobal("localStorage", { getItem: vi.fn(), setItem: vi.fn() });
+  vi.stubGlobal("__TAURI_INTERNALS__", {});
+  vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
+  await import("./main");
+});
+
+afterAll(() => {
+  document.body.replaceChildren();
+  document.documentElement.classList.remove("is-mac-tauri");
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("一体化顶栏把侧栏按钮路由到激活的工作台，并保留数字键和 Cmd+B", () => {
+  expect(document.documentElement.classList.contains("is-mac-tauri")).toBe(true);
+  const toggle = document.querySelector(".app-titlebar #sidebarToggleBtn")!;
+  const workspaces = [
+    ["term", mocks.termSidebar], ["db", mocks.dbSidebar], ["redis", mocks.redisSidebar],
+    ["es", mocks.esSidebar], ["api", mocks.apiSidebar],
+  ] as const;
+  workspaces.forEach(([workspace, toggleSidebar], index) => {
+    fireEvent.keyDown(document.body, { key: String(index + 1) });
+    expect(document.querySelector('#wsNav [aria-current="page"]')?.getAttribute("data-ws")).toBe(workspace);
+    fireEvent.click(toggle);
+    expect(toggleSidebar).toHaveBeenCalledOnce();
+  });
+  fireEvent.keyDown(document.body, { key: "b", metaKey: true });
+  expect(mocks.apiSidebar).toHaveBeenCalledTimes(2);
+});
+
+it("五个宿主工作台容器都由内部工作台渲染悬浮画布", () => {
+  expect(Array.from(document.querySelectorAll<HTMLElement>("section.view[data-ws]"), (view) => view.dataset.ws))
+    .toEqual(["term", "db", "redis", "es", "api"]);
+  expect(document.querySelector("section.view.cs-sheet")).toBeNull();
+});
+
+it("可从数据库工作台的搜索胶囊打开全局 Spotlight，也可用 Cmd+K 和 Escape 操作", () => {
+  fireEvent.click(document.querySelector('#wsNav [data-ws="db"]')!);
+  const search = document.querySelector(".app-titlebar #cmdBtn")!;
+  const palette = document.querySelector("#palMask")!;
+  expect(search.textContent).toContain("⌘K");
+  fireEvent.click(search);
+  expect(palette.classList.contains("is-on")).toBe(true);
+  const input = document.querySelector("#palInput")!;
+  const workspaceShortcut = vi.fn();
+  window.addEventListener("keydown", workspaceShortcut);
+  try {
+    fireEvent.keyDown(input, { key: "k", metaKey: true });
+    expect(workspaceShortcut).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener("keydown", workspaceShortcut);
+  }
+  expect(palette.classList.contains("is-on")).toBe(true);
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(palette.classList.contains("is-on")).toBe(false);
+
+  fireEvent.keyDown(document.body, { key: "1" });
+  fireEvent.keyDown(document.body, { key: "k", metaKey: true });
+  expect(palette.classList.contains("is-on")).toBe(true);
+  fireEvent.keyDown(document.body, { key: "Escape" });
+  expect(palette.classList.contains("is-on")).toBe(false);
+});
+
+it("宿主优先处理备份 Escape，备份结束或 ES 保存失败都释放 API 写队列", async () => {
   const underlying = vi.fn();
   document.addEventListener("keydown", underlying);
   try {
-    await import("./main");
     const dialog = document.querySelector<HTMLDialogElement>("#backupDialog")!;
     dialog.showModal = () => { dialog.open = true; };
     dialog.close = () => { dialog.open = false; };
@@ -52,7 +122,5 @@ it("宿主优先处理备份 Escape，备份结束或 ES 保存失败都释放 A
     expect(mocks.resumeEs).toHaveBeenCalledOnce();
   } finally {
     document.removeEventListener("keydown", underlying);
-    document.body.replaceChildren();
-    vi.unstubAllGlobals();
   }
 });
