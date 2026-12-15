@@ -964,6 +964,9 @@
 }
 
 :where(.redis-workspace-root, .redis-portal) .connections-page.cs-conn-redis-form-page {
-  padding: 18px 24px 24px;
-  overflow-y: auto;
+  flex: 1 1 0%;
+  min-height: 0;
+  gap: 0;
+  padding: 0;
+  overflow: hidden;
 }

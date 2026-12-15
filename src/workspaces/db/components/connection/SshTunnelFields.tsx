@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Alert,
   Button,
-  Divider,
   Form,
   InputNumber,
   Modal,
@@ -161,137 +160,146 @@ export function SshTunnelFields({ form, initialValues }: SshTunnelFieldsProps) {
       layout="vertical"
       initialValues={initialValues ?? { sshPort: 22 }}
     >
-      <Divider orientation="left" style={{ fontSize: 13 }}>
-        SSH 隧道配置
-      </Divider>
-
-      <Form.Item
-        name="terminalSshConnectionId"
-        label="复用终端工作台 SSH 主机（可选）"
-        extra={
-          <Space size={8} style={{ marginTop: 4 }} wrap>
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              选择后将直接复用终端工作台加密保存的凭据与主机密钥信任库
-            </Typography.Text>
-            <Button
-              type="link"
-              size="small"
-              icon={<ReloadOutlined />}
-              loading={loadingTerminalHosts}
-              onClick={() => void loadTerminalHosts()}
-              style={{ padding: 0, height: "auto" }}
-            >
-              刷新主机列表
-            </Button>
-            {onOpenTerminalSsh && (
+      <div className="cs-conn-grid">
+        <Form.Item
+          name="terminalSshConnectionId"
+          label="复用终端工作台 SSH 主机（可选）"
+          className="cs-conn-span-full"
+          extra={
+            <Space size={8} style={{ marginTop: 4 }} wrap>
+              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                选择后将直接复用终端工作台加密保存的凭据与主机密钥信任库
+              </Typography.Text>
               <Button
                 type="link"
                 size="small"
-                icon={<LinkOutlined />}
-                onClick={onOpenTerminalSsh}
+                icon={<ReloadOutlined />}
+                loading={loadingTerminalHosts}
+                onClick={() => void loadTerminalHosts()}
                 style={{ padding: 0, height: "auto" }}
               >
-                前往终端管理 SSH 主机
+                刷新主机列表
               </Button>
-            )}
-          </Space>
-        }
-      >
-        <Select
-          allowClear
-          loading={loadingTerminalHosts}
-          placeholder="留空则手动填写下方 SSH 连接信息"
-          onOpenChange={(open) => {
-            if (open && !terminalHostsLoadedRef.current && !loadingTerminalHosts) {
-              void loadTerminalHosts();
-            }
-          }}
-          onChange={handleSelectTerminalHost}
-          options={terminalHosts.map((item) => ({
-            value: item.id,
-            label: `${item.name} (${item.username}@${item.host}:${item.port})`,
-          }))}
-        />
-      </Form.Item>
+              {onOpenTerminalSsh && (
+                <Button
+                  type="link"
+                  size="small"
+                  icon={<LinkOutlined />}
+                  onClick={onOpenTerminalSsh}
+                  style={{ padding: 0, height: "auto" }}
+                >
+                  前往终端管理 SSH 主机
+                </Button>
+              )}
+            </Space>
+          }
+        >
+          <Select
+            allowClear
+            loading={loadingTerminalHosts}
+            placeholder="留空则手动填写下方 SSH 连接信息"
+            onOpenChange={(open) => {
+              if (open && !terminalHostsLoadedRef.current && !loadingTerminalHosts) {
+                void loadTerminalHosts();
+              }
+            }}
+            onChange={handleSelectTerminalHost}
+            options={terminalHosts.map((item) => ({
+              value: item.id,
+              label: `${item.name} (${item.username}@${item.host}:${item.port})`,
+            }))}
+          />
+        </Form.Item>
 
-      <Form.Item
-        name="sshHost"
-        label="SSH 服务器"
-        rules={[{ required: true, message: "请输入 SSH 服务器地址" }]}
-      >
-        <SafeInput
-          placeholder="SSH 服务器 IP 或域名"
-          disabled={usingTerminalHost}
-        />
-      </Form.Item>
-
-      <Form.Item
-        name="sshPort"
-        label="SSH 端口"
-        rules={[{ required: true, message: "请输入 SSH 端口" }]}
-      >
-        <InputNumber
-          min={1}
-          max={65535}
-          style={{ width: "100%" }}
-          placeholder="22"
-          disabled={usingTerminalHost}
-        />
-      </Form.Item>
-
-      <Form.Item
-        name="sshUsername"
-        label="SSH 用户名"
-        rules={[{ required: true, message: "请输入 SSH 用户名" }]}
-      >
-        <SafeInput
-          placeholder="SSH 登录用户名"
-          disabled={usingTerminalHost}
-        />
-      </Form.Item>
-
-      {!usingTerminalHost && (
-        <>
-          <Form.Item name="sshPassword" label="SSH 密码">
-            <SafeInputPassword placeholder="SSH 密码 (密码认证时填写)" />
-          </Form.Item>
-
-          <Form.Item name="sshKeyPath" label="SSH 私钥路径">
-            <FilePathInput
-              placeholder="例如: /Users/you/.ssh/id_rsa"
-              dialogTitle="选择 SSH 私钥文件"
-              buttonLabel="选择 SSH 私钥文件"
+        <div className="cs-conn-grid is-host-port cs-conn-span-full">
+          <Form.Item
+            name="sshHost"
+            label="SSH 服务器"
+            rules={[{ required: true, message: "请输入 SSH 服务器地址" }]}
+          >
+            <SafeInput
+              placeholder="SSH 服务器 IP 或域名"
+              disabled={usingTerminalHost}
             />
           </Form.Item>
 
-          <Form.Item style={{ marginBottom: clearResult ? 12 : 0 }}>
-            <Button
-              disabled={!validTarget || clearing || clearTarget !== null}
-              loading={clearing}
-              onClick={() => {
-                if (validTarget && sshPort !== undefined && !clearingRef.current) {
-                  setClearTarget({ host, port: sshPort });
-                }
-              }}
-            >
-              清除主机密钥缓存
-            </Button>
+          <Form.Item
+            name="sshPort"
+            label="SSH 端口"
+            rules={[{ required: true, message: "请输入 SSH 端口" }]}
+          >
+            <InputNumber
+              min={1}
+              max={65535}
+              style={{ width: "100%" }}
+              placeholder="22"
+              disabled={usingTerminalHost}
+            />
           </Form.Item>
-        </>
-      )}
-      {clearResult && (
-        <Alert
-          type={clearResult.type}
-          showIcon
-          message={clearResult.message}
-          style={{
-            whiteSpace: "pre-wrap",
-            overflowWrap: "anywhere",
-            maxHeight: 240,
-            overflowY: "auto",
-          }}
-        />
-      )}
+        </div>
+
+        <Form.Item
+          name="sshUsername"
+          label="SSH 用户名"
+          className={usingTerminalHost ? "cs-conn-span-full" : undefined}
+          rules={[{ required: true, message: "请输入 SSH 用户名" }]}
+        >
+          <SafeInput
+            placeholder="SSH 登录用户名"
+            disabled={usingTerminalHost}
+          />
+        </Form.Item>
+
+        {!usingTerminalHost && (
+          <>
+            <Form.Item name="sshPassword" label="SSH 密码">
+              <SafeInputPassword placeholder="SSH 密码 (密码认证时填写)" />
+            </Form.Item>
+
+            <Form.Item
+              name="sshKeyPath"
+              label="SSH 私钥路径"
+              className="cs-conn-span-full"
+            >
+              <FilePathInput
+                placeholder="例如: /Users/you/.ssh/id_rsa"
+                dialogTitle="选择 SSH 私钥文件"
+                buttonLabel="选择 SSH 私钥文件"
+              />
+            </Form.Item>
+
+            <Form.Item className="cs-conn-span-full" style={{ marginBottom: 0 }}>
+              <Button
+                disabled={!validTarget || clearing || clearTarget !== null}
+                loading={clearing}
+                onClick={() => {
+                  if (validTarget && sshPort !== undefined && !clearingRef.current) {
+                    setClearTarget({ host, port: sshPort });
+                  }
+                }}
+              >
+                清除主机密钥缓存
+              </Button>
+            </Form.Item>
+          </>
+        )}
+
+        {clearResult && (
+          <div className="cs-conn-span-full">
+            <Alert
+              type={clearResult.type}
+              showIcon
+              message={clearResult.message}
+              style={{
+                whiteSpace: "pre-wrap",
+                overflowWrap: "anywhere",
+                maxHeight: 240,
+                overflowY: "auto",
+              }}
+            />
+          </div>
+        )}
+      </div>
       <Modal
         title="清除主机密钥缓存"
         open={clearTarget !== null}

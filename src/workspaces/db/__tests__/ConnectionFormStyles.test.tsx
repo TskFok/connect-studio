@@ -8,10 +8,16 @@ import { ConnectionForm } from "../components/connection/ConnectionForm";
 import { useConnectionStore } from "../stores/connectionStore";
 import { getDbAntdTheme } from "../styles/dbAntdTheme";
 
-const hostStyles = readFileSync("src/styles/main.css", "utf8").replace(
-  '@import "./tokens.css";',
-  readFileSync("src/styles/tokens.css", "utf8"),
-);
+const hostStyles = readFileSync("src/styles/main.css", "utf8")
+  .replace('@import "./tokens.css";', readFileSync("src/styles/tokens.css", "utf8"))
+  .replace(
+    '@import "./connection-hub.css";',
+    readFileSync("src/styles/connection-hub.css", "utf8"),
+  )
+  .replace(
+    '@import "./connection-editor.css";',
+    readFileSync("src/styles/connection-editor.css", "utf8"),
+  );
 const dbStyles = readFileSync("src/workspaces/db/styles/db-workspace.css", "utf8");
 
 describe("数据库连接表单样式", () => {
@@ -105,23 +111,23 @@ describe("数据库连接表单样式", () => {
 
   it("为滚动区内的焦点阴影留白，并将底栏与字段对齐", () => {
     const { container } = renderForm();
-    const body = getComputedStyle(
-      container.querySelector(".connection-form-card > .ant-card-body")!,
+    const editor = getComputedStyle(
+      container.querySelector(".cs-conn-editor")!,
     );
     const scroll = getComputedStyle(
       container.querySelector(".connection-form-scroll")!,
     );
-    const actions = getComputedStyle(
-      container.querySelector(".connection-form-actions")!,
+    const actionsInner = getComputedStyle(
+      container.querySelector(".connection-form-actions .cs-conn-editor-foot-inner")!,
     );
 
-    expect(scroll.overflow).toBe("auto");
-    expect(body.padding).toBe("0px");
-    expect(parseFloat(scroll.paddingInline)).toBeGreaterThan(3);
-    expect(parseFloat(scroll.paddingBlock)).toBeGreaterThan(3);
+    expect(editor.display).toBe("flex");
+    expect(scroll.overflowY).toBe("auto");
+    expect(parseFloat(scroll.paddingLeft)).toBeGreaterThan(3);
+    expect(parseFloat(scroll.paddingTop)).toBeGreaterThan(3);
     expect(parseFloat(scroll.scrollPaddingBlock)).toBeGreaterThan(3);
-    expect(scroll.paddingInline).toBe(actions.paddingInline);
-    expect(actions.marginLeft).toBe("0px");
+    expect(scroll.paddingLeft).toBe(actionsInner.paddingLeft);
+    expect(actionsInner.maxWidth).toBe("760px");
   });
 
   it("文件路径输入框和选择按钮同步应用禁用状态与尺寸", () => {

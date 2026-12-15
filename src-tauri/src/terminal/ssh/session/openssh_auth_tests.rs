@@ -180,3 +180,112 @@ async fn mfa_answer_consumes_all_previous_pty_prompt_text() {
     session.assert_no_interaction().await;
     session.finish().await;
 }
+
+#[tokio::test]
+async fn mfa_prompt_returns_immediately_when_interactive_prompts_disabled() {
+    let log_path = std::env::temp_dir().join(format!("sshx-auth-test-{}", uuid::Uuid::new_v4()));
+    std::fs::write(&log_path, "").unwrap();
+    let (pty_tx, mut pty_rx) = mpsc::channel(16);
+    let (_unused_tx, mut auth_rx) = mpsc::unbounded_channel::<Vec<String>>();
+    let (input_tx, _input_rx) = mpsc::unbounded_channel();
+    let writer: Arc<Mutex<Box<dyn Write + Send>>> =
+        Arc::new(Mutex::new(Box::new(AuthInputWriter(input_tx))));
+
+    pty_tx.send(MFA_PROMPT.as_bytes().to_vec()).await.unwrap();
+
+    let result = tokio::time::timeout(
+        WAIT,
+        run_auth_until_ready_with_mode(
+            None,
+            &mut auth_rx,
+            "test-noninteractive",
+            &AuthMethod::KeyFile("unused-test-key".into()),
+            log_path.to_str().unwrap(),
+            &mut pty_rx,
+            &writer,
+            None,
+            false,
+            |_| panic!("非交互模式不应触发 UI 认证弹窗"),
+        ),
+    )
+    .await
+    .expect("非交互测试检测到 MFA 时应立即结束，不能卡满 120s");
+
+    let _ = std::fs::remove_file(&log_path);
+    assert_eq!(result, Ok(AuthOutcome::InteractivePromptRequired));
+}
+
+#[tokio::test]
+async fn partial_success_with_custom_bastion_prompt_passes_without_dialog_in_test_mode() {
+    let log_path = std::env::temp_dir().join(format!("sshx-auth-test-{}", uuid::Uuid::new_v4()));
+    std::fs::write(
+        &log_path,
+        "Authenticated with partial success.\r\ndebug2: input_userauth_info_req: num_prompts 1\r\n",
+    )
+    .unwrap();
+    let (pty_tx, mut pty_rx) = mpsc::channel(16);
+    let (_unused_tx, mut auth_rx) = mpsc::unbounded_channel::<Vec<String>>();
+    let (input_tx, _input_rx) = mpsc::unbounded_channel();
+    let writer: Arc<Mutex<Box<dyn Write + Send>>> =
+        Arc::new(Mutex::new(Box::new(AuthInputWriter(input_tx))));
+
+    pty_tx
+        .send(b"Passcode: ".to_vec())
+        .await
+        .unwrap();
+
+    let result = tokio::time::timeout(
+        WAIT,
+        run_auth_until_ready_with_mode(
+            None,
+            &mut auth_rx,
+            "test-noninteractive-custom-prompt",
+            &AuthMethod::KeyFile("unused-test-key".into()),
+            log_path.to_str().unwrap(),
+            &mut pty_rx,
+            &writer,
+            None,
+            false,
+            |_| panic!("测试连接遇到堡垒机二次验证不应触发弹窗"),
+        ),
+    )
+    .await
+    .expect("堡垒机公钥部分成功后出现二次提示应立即通过");
+
+    let _ = std::fs::remove_file(&log_path);
+    assert_eq!(result, Ok(AuthOutcome::InteractivePromptRequired));
+}
+
+#[tokio::test]
+async fn cancel_auth_channel_before_mfa_prompt_aborts_immediately() {
+    let log_path = std::env::temp_dir().join(format!("sshx-auth-test-{}", uuid::Uuid::new_v4()));
+    std::fs::write(&log_path, "").unwrap();
+    let (_pty_tx, mut pty_rx) = mpsc::channel(16);
+    let (responses_tx, mut auth_rx) = mpsc::unbounded_channel::<Vec<String>>();
+    let (input_tx, _input_rx) = mpsc::unbounded_channel();
+    let writer: Arc<Mutex<Box<dyn Write + Send>>> =
+        Arc::new(Mutex::new(Box::new(AuthInputWriter(input_tx))));
+
+    drop(responses_tx);
+
+    let result = tokio::time::timeout(
+        WAIT,
+        run_auth_until_ready_with_mode(
+            None,
+            &mut auth_rx,
+            "cancel-before-prompt",
+            &AuthMethod::KeyFile("unused-test-key".into()),
+            log_path.to_str().unwrap(),
+            &mut pty_rx,
+            &writer,
+            None,
+            true,
+            |_| Ok(()),
+        ),
+    )
+    .await
+    .expect("取消认证后应立即中止等待");
+
+    let _ = std::fs::remove_file(&log_path);
+    assert_eq!(result, Err("认证已取消".to_string()));
+}

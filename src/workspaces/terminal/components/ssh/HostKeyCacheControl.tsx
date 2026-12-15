@@ -1,7 +1,6 @@
 import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { Loader2, Trash2 } from "lucide-react";
-import { Button } from "@terminal/components/ui/button";
 
 interface HostKeyCacheControlProps {
   connectionId: string | null;
@@ -37,24 +36,31 @@ function HostKeyCacheTargetControl({ host, port }: Pick<HostKeyCacheControlProps
   };
 
   return (
-    <div className="space-y-3 rounded-md border border-border p-3">
-      <div className="space-y-1">
-        <p className="text-sm font-medium">主机密钥缓存</p>
-        <p className="break-all text-sm">{host || "未填写主机"} · 端口 {port}</p>
-        <p className="text-xs text-muted-foreground">
-          清除 SSHX 自己的 known_hosts 中该主机与端口的记录；下次连接时需重新核验并确认指纹。
-        </p>
+    <div className="cs-conn-toggle-card" style={{ flexDirection: "column", alignItems: "stretch" }}>
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap" }}>
+        <div className="cs-conn-toggle-meta">
+          <div>
+            <span className="cs-conn-toggle-title">主机密钥缓存</span>
+            <span className="cs-conn-toggle-desc" style={{ wordBreak: "break-all" }}>
+              <span className="mono">{host || "未填写主机"}:{port}</span> · 清除本应用 known_hosts 记录后，下次连接将重新核验指纹
+            </span>
+          </div>
+        </div>
+        <button
+          type="button"
+          className="cs-conn-btn is-sm is-danger"
+          disabled={busy || !validTarget}
+          onClick={() => void clearCache()}
+        >
+          {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Trash2 className="h-3.5 w-3.5" />}
+          <span>{busy ? "正在清除…" : "清除主机密钥缓存"}</span>
+        </button>
       </div>
-      <Button type="button" variant="outline" size="sm" disabled={busy || !validTarget} onClick={() => void clearCache()}>
-        {busy ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Trash2 className="mr-2 h-4 w-4" />}
-        {busy ? "正在清除…" : "清除主机密钥缓存"}
-      </Button>
       {result && (
         <p
           role={result.ok ? "status" : "alert"}
-          className={`break-all rounded-md border px-3 py-2 text-sm text-foreground ${result.ok
-            ? "border-success-border bg-success-soft"
-            : "border-destructive-border bg-destructive-soft"}`}
+          className={`cs-conn-banner ${result.ok ? "is-ok" : "is-danger"}`}
+          style={{ margin: 0, wordBreak: "break-all" }}
         >
           {result.message}
         </p>

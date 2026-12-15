@@ -284,6 +284,14 @@ mod tests {
         let r: TestConnectionRequest = serde_json::from_str(json).unwrap();
         assert_eq!(r.keepalive_interval_secs, 30);
         assert_eq!(r.keepalive_max, 3);
+        assert_eq!(r.session_id, None);
+    }
+
+    #[test]
+    fn test_connection_request_reads_optional_session_id() {
+        let json = r#"{"host":"h","port":22,"username":"u","authType":"key","password":null,"privateKey":"~/.ssh/id_ed25519","privateKeyPassphrase":null,"sessionId":"test-sid-1"}"#;
+        let r: TestConnectionRequest = serde_json::from_str(json).unwrap();
+        assert_eq!(r.session_id.as_deref(), Some("test-sid-1"));
     }
 }
 
@@ -336,6 +344,9 @@ pub struct TestConnectionRequest {
     pub keepalive_interval_secs: u32,
     #[serde(default = "default_keepalive_max")]
     pub keepalive_max: u32,
+    /// 可选的前端测试会话标识，用于在取消或关闭编辑页时及时中止进行中的测试连接。
+    #[serde(default)]
+    pub session_id: Option<String>,
 }
 
 /// SFTP 上传/下载请求（`remote_name` 为相对于 `remote_base_dir` 的相对路径，不得含 `..`）。

@@ -177,4 +177,27 @@ describe("TerminalWorkspace 宿主集成", () => {
     expect(aside.style.width).toBe("220px");
     expect(window.localStorage.getItem("cs.terminal.sidebar-width")).toBe("220");
   });
+
+  it("新建 SSH 连接时以内嵌统一表单页打开，并可切换认证方式与返回连接列表", async () => {
+    const { container } = render(
+      <TerminalWorkspace active={true} theme="light" />,
+    );
+
+    const newButtons = await screen.findAllByRole("button", { name: "新建连接" });
+    fireEvent.click(newButtons[0]);
+
+    expect(container.querySelector(".cs-conn-editor")).not.toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { level: 2, name: "新建连接" })).toBeInTheDocument();
+    expect(screen.getByText("新建模式")).toBeInTheDocument();
+    expect(screen.getByLabelText("连接名称")).toBeInTheDocument();
+    expect(screen.getByLabelText("主机地址")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "密钥认证" }));
+    expect(screen.getByLabelText("私钥路径")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "返回连接列表" }));
+    expect(container.querySelector(".cs-conn-editor")).toBeNull();
+    expect(screen.getByRole("heading", { name: "SSH 连接管理" })).toBeInTheDocument();
+  });
 });

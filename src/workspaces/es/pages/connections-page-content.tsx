@@ -672,7 +672,7 @@ export function ConnectionsPage() {
               />
             </header>
           ) : null}
-          <div className={`es-sheet-body${isEditorOpen ? "" : " es-sheet-body-flush"}`}>
+          <div className="es-sheet-body es-sheet-body-flush">
             {isEditorOpen ? (
               <ConnectionEditorPanel
                 mode={editorMode}

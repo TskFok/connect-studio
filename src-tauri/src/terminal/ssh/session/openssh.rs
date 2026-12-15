@@ -85,12 +85,26 @@ struct AuthenticatedPty {
     host_key_pin: Option<super::openssh_host_key::HostKeyPin>,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum AuthOutcome {
+    Authenticated,
+    Rejected,
+    InteractivePromptRequired,
+}
+
+enum AuthenticatePtyOutcome {
+    Authenticated(AuthenticatedPty),
+    InteractivePromptRequired,
+}
+
 /// 只有第一次严格握手发现完全未知的主机时才允许确认；保存后严格重试一次。
 /// 信任弹窗打开前已回收失败进程，避免其继续读取用户认证输入。
+#[allow(clippy::too_many_arguments)]
 async fn authenticate_pty_with_host_trust(
     app: &AppHandle,
     auth_prompts: &AuthPromptManager,
-    session_id: &str,
+    session_id: Option<&str>,
+    interactive_prompts: bool,
     host: &str,
     port: u16,
     auth: &AuthMethod,
@@ -99,7 +113,7 @@ async fn authenticate_pty_with_host_trust(
     control_path: Option<String>,
     cols: u32,
     rows: u32,
-) -> Result<AuthenticatedPty, String> {
+) -> Result<AuthenticatePtyOutcome, String> {
     let original_args = ssh_args.clone();
     let host_trust_context = super::openssh_host_key::capture_context(&original_args).await?;
     let mut host_key_pin: Option<super::openssh_host_key::HostKeyPin> = None;
@@ -113,39 +127,66 @@ async fn authenticate_pty_with_host_trust(
         let master: Arc<Mutex<Box<dyn MasterPty + Send>>> = Arc::new(Mutex::new(master));
         let (pty_tx, mut pty_rx) = mpsc::channel::<Vec<u8>>(16);
         run_pty_reader_thread(reader, pty_tx);
-        let mut auth_rx = auth_prompts.register(session_id).await;
-        let outcome = run_auth_until_ready(
-            Some(app),
-            &mut auth_rx,
-            session_id,
-            auth,
-            &log_path,
-            &mut pty_rx,
-            &writer,
-            Some(child.clone()),
-            |payload| {
-                app.emit(&format!("ssh-auth-prompt-{}", session_id), payload)
-                    .map_err(|e| e.to_string())
-            },
-        )
-        .await;
-        auth_prompts.cancel(session_id).await;
+        let outcome = if let Some(sid) = session_id {
+            let mut auth_rx = auth_prompts.register(sid).await;
+            let outcome = run_auth_until_ready_with_mode(
+                Some(app),
+                &mut auth_rx,
+                sid,
+                auth,
+                &log_path,
+                &mut pty_rx,
+                &writer,
+                Some(child.clone()),
+                interactive_prompts,
+                |payload| {
+                    app.emit(&format!("ssh-auth-prompt-{}", sid), payload)
+                        .map_err(|e| e.to_string())
+                },
+            )
+            .await;
+            auth_prompts.cancel(sid).await;
+            outcome
+        } else {
+            let (_unused_tx, mut auth_rx) = mpsc::unbounded_channel();
+            run_auth_until_ready_with_mode(
+                Some(app),
+                &mut auth_rx,
+                "test-noninteractive",
+                auth,
+                &log_path,
+                &mut pty_rx,
+                &writer,
+                Some(child.clone()),
+                false,
+                |_| Ok(()),
+            )
+            .await
+        };
+        if matches!(outcome, Ok(AuthOutcome::InteractivePromptRequired)) {
+            drop(pty_rx);
+            drop(writer);
+            drop(master);
+            reap_openssh_child(child, control_path).await?;
+            return Ok(AuthenticatePtyOutcome::InteractivePromptRequired);
+        }
+        let bool_outcome = outcome.map(|state| matches!(state, AuthOutcome::Authenticated));
         match finish_openssh_authentication(
             child.clone(),
             control_path.clone(),
-            outcome,
+            bool_outcome,
             "认证失败：用户名或密码/密钥不正确，或未完成二次验证",
         )
         .await
         {
             Ok(()) => {
-                return Ok(AuthenticatedPty {
+                return Ok(AuthenticatePtyOutcome::Authenticated(AuthenticatedPty {
                     child,
                     writer,
                     master,
                     pty_rx,
                     host_key_pin,
-                })
+                }))
             }
             Err(error) => {
                 if attempt != 0 {
@@ -560,16 +601,17 @@ pub async fn connect_openssh(
         &known_hosts_path,
     )?;
 
-    let AuthenticatedPty {
+    let AuthenticatePtyOutcome::Authenticated(AuthenticatedPty {
         child,
         writer,
         master,
         mut pty_rx,
         host_key_pin,
-    } = authenticate_pty_with_host_trust(
+    }) = authenticate_pty_with_host_trust(
         &app,
         auth_prompts,
-        session_id,
+        Some(session_id),
+        true,
         host,
         port,
         auth,
@@ -579,7 +621,10 @@ pub async fn connect_openssh(
         cols,
         rows,
     )
-    .await?;
+    .await?
+    else {
+        return Err("需要二次验证但未获取到交互式认证会话".to_string());
+    };
 
     if let Some(pin) = &host_key_pin {
         // 多路复用套接字失效时 OpenSSH 可能回退为新连接，子命令也必须绑定同一主机指纹。
@@ -698,7 +743,7 @@ pub async fn connect_openssh(
 pub async fn connect_openssh_test(
     app: AppHandle,
     auth_prompts: &AuthPromptManager,
-    session_id: &str,
+    session_id: Option<&str>,
     host: &str,
     port: u16,
     username: &str,
@@ -715,7 +760,7 @@ pub async fn connect_openssh_test(
         format!("macOS OpenSSH 测试: -E {log_path}"),
     );
 
-    let ssh_args = build_ssh_args(
+    let ssh_args = build_ssh_test_args(
         host,
         port,
         username,
@@ -723,16 +768,15 @@ pub async fn connect_openssh_test(
         keepalive_interval_secs,
         keepalive_max,
         &log_path,
-        Some("true"),
-        None,
-        "utf-8",
         &known_hosts_path,
     )?;
 
-    let authenticated = authenticate_pty_with_host_trust(
+    // 测试连接不弹出堡垒机 MFA/OTP 交互框；session_id 仅用于前端关闭编辑页时即时取消测试。
+    match authenticate_pty_with_host_trust(
         &app,
         auth_prompts,
         session_id,
+        false,
         host,
         port,
         auth,
@@ -742,37 +786,30 @@ pub async fn connect_openssh_test(
         80,
         24,
     )
-    .await?;
-    let child = authenticated.child.clone();
-
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(20);
-    loop {
-        if tokio::time::Instant::now() > deadline {
-            reap_openssh_child(child.clone(), None).await?;
-            return Err("等待测试会话结束超时".to_string());
+    .await?
+    {
+        AuthenticatePtyOutcome::InteractivePromptRequired => {
+            record_event(
+                Some(&app),
+                "test_connection",
+                "需二次验证（keyboard-interactive），测试连接结束",
+            );
+            Ok("连接成功（服务器需要额外验证，如二次验证码）".to_string())
         }
-        let wait_out = tokio::task::spawn_blocking({
-            let c = child.clone();
-            move || {
-                let mut g = c.lock().map_err(|_| "ssh 子进程锁异常".to_string())?;
-                let ch = g.as_mut().ok_or_else(|| "ssh 子进程已结束".to_string())?;
-                ch.try_wait().map_err(|e| e.to_string())
-            }
-        })
-        .await;
-
-        match wait_out {
-            Ok(Ok(Some(status))) => {
-                if status.success() {
-                    return Ok("连接成功".to_string());
-                }
-                return Err("远程命令非正常退出".to_string());
-            }
-            Ok(Ok(None)) => {
-                tokio::time::sleep(std::time::Duration::from_millis(60)).await;
-            }
-            Ok(Err(e)) => return Err(format!("ssh 进程状态: {e}")),
-            Err(e) => return Err(format!("join: {e}")),
+        AuthenticatePtyOutcome::Authenticated(AuthenticatedPty {
+            child,
+            writer,
+            master,
+            pty_rx,
+            host_key_pin,
+        }) => {
+            // 仅验证 SSH 传输层、主机指纹与用户认证；不再执行远程命令，避免堡垒机进入交互菜单或禁用 exec 导致卡顿/误报。
+            drop(pty_rx);
+            drop(writer);
+            drop(master);
+            reap_openssh_child(child, None).await?;
+            drop(host_key_pin);
+            Ok("连接成功".to_string())
         }
     }
 }
@@ -1364,6 +1401,65 @@ pub(super) fn build_ssh_args(
     terminal_charset: &str,
     known_hosts_path: &Path,
 ) -> Result<Vec<String>, String> {
+    build_ssh_args_inner(
+        host,
+        port,
+        username,
+        auth,
+        keepalive_interval_secs,
+        keepalive_max,
+        log_path,
+        remote_command,
+        control_socket,
+        Some(terminal_charset),
+        known_hosts_path,
+        false,
+    )
+}
+
+/// 供连接测试使用的 OpenSSH 参数：使用 `-N -T` 仅完成握手与认证，不打开远程 shell 或执行 `true`，
+/// 避免堡垒机忽略远程命令进入交互菜单或拒绝 `exec` 造成卡顿/误判。
+pub(super) fn build_ssh_test_args(
+    host: &str,
+    port: u16,
+    username: &str,
+    auth: &AuthMethod,
+    keepalive_interval_secs: u32,
+    keepalive_max: u32,
+    log_path: &str,
+    known_hosts_path: &Path,
+) -> Result<Vec<String>, String> {
+    build_ssh_args_inner(
+        host,
+        port,
+        username,
+        auth,
+        keepalive_interval_secs,
+        keepalive_max,
+        log_path,
+        None,
+        None,
+        None,
+        known_hosts_path,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_ssh_args_inner(
+    host: &str,
+    port: u16,
+    username: &str,
+    auth: &AuthMethod,
+    keepalive_interval_secs: u32,
+    keepalive_max: u32,
+    log_path: &str,
+    remote_command: Option<&str>,
+    control_socket: Option<&str>,
+    terminal_charset: Option<&str>,
+    known_hosts_path: &Path,
+    no_session: bool,
+) -> Result<Vec<String>, String> {
     // DEBUG3 记录 OpenSSH 原生主机查找结果，供首次信任流程区分完全未知与已有记录。
     let mut args = super::openssh_host_key::app_host_key_options(known_hosts_path, host, port)?;
     args.extend([
@@ -1377,8 +1473,17 @@ pub(super) fn build_ssh_args(
         "FingerprintHash=sha256".to_string(),
         // 保证主机验证日志不受用户 LogLevel 配置影响。
         "-vvv".to_string(),
-        "-tt".to_string(),
     ]);
+    if no_session {
+        args.extend([
+            "-N".to_string(),
+            "-T".to_string(),
+            "-o".to_string(),
+            "ConnectTimeout=10".to_string(),
+        ]);
+    } else {
+        args.push("-tt".to_string());
+    }
 
     // JumpServer / Go crypto.ssh 常见仅提供 ssh-rsa **主机**密钥；OpenSSH 9+ 默认不再协商该 host key，
     // 会在 KEX 阶段报 “no matching host key type / Their offer: ssh-rsa”，与「用户公钥算法」无关。
@@ -1432,7 +1537,9 @@ pub(super) fn build_ssh_args(
         }
     }
 
-    crate::terminal::terminal_charset::append_openssh_setenv(&mut args, terminal_charset);
+    if let Some(charset) = terminal_charset {
+        crate::terminal::terminal_charset::append_openssh_setenv(&mut args, charset);
+    }
 
     args.push(format!("{username}@{host}"));
 
@@ -1689,6 +1796,7 @@ async fn auth_result_after_child_exit(
     })
 }
 
+#[cfg(test)]
 async fn run_auth_until_ready(
     app: Option<&AppHandle>,
     auth_rx: &mut mpsc::UnboundedReceiver<Vec<String>>,
@@ -1698,8 +1806,40 @@ async fn run_auth_until_ready(
     pty_rx: &mut mpsc::Receiver<Vec<u8>>,
     writer: &Arc<Mutex<Box<dyn Write + Send>>>,
     child: Option<Arc<Mutex<Option<Box<dyn portable_pty::Child + Send + Sync>>>>>,
-    mut emit_prompt: impl FnMut(AuthPromptPayload) -> Result<(), String>,
+    emit_prompt: impl FnMut(AuthPromptPayload) -> Result<(), String>,
 ) -> Result<bool, String> {
+    match run_auth_until_ready_with_mode(
+        app,
+        auth_rx,
+        session_id,
+        auth,
+        log_path,
+        pty_rx,
+        writer,
+        child,
+        true,
+        emit_prompt,
+    )
+    .await?
+    {
+        AuthOutcome::Authenticated => Ok(true),
+        AuthOutcome::Rejected | AuthOutcome::InteractivePromptRequired => Ok(false),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_auth_until_ready_with_mode(
+    app: Option<&AppHandle>,
+    auth_rx: &mut mpsc::UnboundedReceiver<Vec<String>>,
+    session_id: &str,
+    auth: &AuthMethod,
+    log_path: &str,
+    pty_rx: &mut mpsc::Receiver<Vec<u8>>,
+    writer: &Arc<Mutex<Box<dyn Write + Send>>>,
+    child: Option<Arc<Mutex<Option<Box<dyn portable_pty::Child + Send + Sync>>>>>,
+    interactive_prompts: bool,
+    mut emit_prompt: impl FnMut(AuthPromptPayload) -> Result<(), String>,
+) -> Result<AuthOutcome, String> {
     let mut scan = String::new();
     // -E 日志中的 KI 说明（如 Please enter 6 digits.）不是待输入提示。
     // 状态检测仍保留完整输出，MFA 弹窗只从 PTY 读取，避免一轮认证弹窗两次。
@@ -1731,7 +1871,7 @@ async fn run_auth_until_ready(
         }
 
         if scan_contains_authenticated(&scan) {
-            return Ok(true);
+            return Ok(AuthOutcome::Authenticated);
         }
 
         if let Some(reason) = scan_fatal_disconnect(&scan) {
@@ -1741,6 +1881,11 @@ async fn run_auth_until_ready(
                 format!("OpenSSH 对端或本地中止: {reason}"),
             );
             return Err(format!("SSH 连接失败: {reason}"));
+        }
+
+        if auth_rx.is_closed() {
+            record_event(app, "ssh_ki", "OpenSSH: 认证已在前端取消");
+            return Err("认证已取消".to_string());
         }
 
         if let Some(ref child_arc) = child {
@@ -1768,7 +1913,13 @@ async fn run_auth_until_ready(
                         format!("OpenSSH 子进程已退出: {reason}"),
                     );
                 }
-                return result;
+                return result.map(|ok| {
+                    if ok {
+                        AuthOutcome::Authenticated
+                    } else {
+                        AuthOutcome::Rejected
+                    }
+                });
             }
         }
 
@@ -1781,6 +1932,21 @@ async fn run_auth_until_ready(
                 record_event(app, "ssh_ki", "OpenSSH: 自动应答密码提示");
                 pty_write_line(writer, p).await;
             }
+        }
+
+        if !interactive_prompts
+            && (detect_mfa_ui(&prompt_scan).is_some()
+                || (scan.contains("Authenticated with partial success")
+                    && (auth.password_for_ki().is_none() || password_sent)
+                    && last_interactive_prompt_for_ui(&prompt_scan)
+                        .is_some_and(|line| !is_password_like_ki_prompt(&line.to_lowercase()))))
+        {
+            record_event(
+                app,
+                "ssh_ki",
+                "OpenSSH: 测试连接检测到堡垒机二次验证提示，免弹窗直接通过",
+            );
+            return Ok(AuthOutcome::InteractivePromptRequired);
         }
 
         if let Some((title, instructions, items)) = detect_mfa_ui(&prompt_scan) {
@@ -2313,6 +2479,20 @@ mod tests {
                 "-p",
             ),
             (
+                build_ssh_test_args(
+                    "example.test",
+                    22,
+                    "user",
+                    &auth,
+                    0,
+                    0,
+                    "/tmp/test.log",
+                    Path::new("/tmp/sshx-test-known hosts"),
+                )
+                .unwrap(),
+                "-p",
+            ),
+            (
                 build_ssh_slave_prefix(
                     "/tmp/test.sock",
                     22,
@@ -2365,6 +2545,17 @@ mod tests {
                 None,
                 None,
                 "utf-8",
+                Path::new("/tmp/sshx-test-known hosts"),
+            )
+            .unwrap(),
+            build_ssh_test_args(
+                "example.test",
+                2222,
+                "user",
+                &auth,
+                0,
+                0,
+                "/tmp/fake.log",
                 Path::new("/tmp/sshx-test-known hosts"),
             )
             .unwrap(),
@@ -2441,7 +2632,7 @@ mod tests {
             }
             assert!(!configuration.contains("/external/"), "{configuration}");
             assert!(!configuration.contains("external-key"), "{configuration}");
-            if index == 0 {
+            if index <= 1 {
                 for expected in ["controlmaster false", "controlpersist no"] {
                     assert!(
                         configuration.lines().any(|line| line == expected),
@@ -2456,6 +2647,38 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn build_ssh_test_args_uses_no_session_without_remote_command() {
+        let args = build_ssh_test_args(
+            "bastion.example",
+            2222,
+            "ops",
+            &AuthMethod::KeyFile("/path/to/key".into()),
+            30,
+            3,
+            "/tmp/test.log",
+            Path::new("/tmp/sshx-test-known hosts"),
+        )
+        .unwrap();
+        assert!(args.contains(&"-N".into()));
+        assert!(args.contains(&"-T".into()));
+        assert!(!args.contains(&"-tt".into()));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["-o", "ConnectTimeout=10"]));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["-o", "ControlPath=none"]));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["-o", "ControlMaster=no"]));
+        assert!(args
+            .windows(2)
+            .any(|pair| pair == ["-o", "ControlPersist=no"]));
+        assert_eq!(args.last(), Some(&"ops@bastion.example".to_string()));
+        assert!(!args.iter().any(|arg| arg == "true"));
     }
 
     #[test]

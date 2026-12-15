@@ -13,8 +13,6 @@ import {
   FolderOpen,
   Zap,
   Loader2,
-  CheckCircle2,
-  XCircle,
   GripVertical,
   Star,
 } from "lucide-react";
@@ -32,13 +30,6 @@ import {
   DialogTitle,
 } from "@terminal/components/ui/dialog";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@terminal/components/ui/select";
-import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -52,6 +43,12 @@ import {
   useConnectionViewMode,
   type ConnectionFilterChip,
 } from "../../../components/connection-hub/ConnectionHub";
+import {
+  ConnectionEditorBanner,
+  ConnectionEditorSection,
+  ConnectionEditorSegmented,
+  ConnectionEditorShell,
+} from "../../../components/connection-editor/ConnectionEditor";
 import { useAppStore, type ConnectionInfo, type ConnectionSummary } from "@terminal/store";
 import { loadConnectionCatalog, mutateConnectionCatalog } from "@terminal/lib/connectionCatalog";
 import {
@@ -136,11 +133,25 @@ export function Connections() {
     null
   );
   const pointerDragCleanupRef = useRef<(() => void) | null>(null);
+  const activeTestAttemptRef = useRef(0);
+  const activeTestSessionIdRef = useRef<string | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{
     ok: boolean;
     message: string;
   } | null>(null);
+
+  const cancelActiveTest = useCallback(() => {
+    activeTestAttemptRef.current += 1;
+    const sessionId = activeTestSessionIdRef.current;
+    activeTestSessionIdRef.current = null;
+    setTesting(false);
+    if (sessionId) {
+      void invoke("ssh_auth_cancel", { sessionId }).catch(() => {});
+    }
+  }, []);
+
+  useEffect(() => () => cancelActiveTest(), [cancelActiveTest]);
 
   const loadData = useCallback(async () => {
     try {
@@ -221,11 +232,13 @@ export function Connections() {
   };
 
   const handleEdit = async (conn: ConnectionSummary) => {
+    cancelActiveTest();
     try {
       const fullConn = await invoke<ConnectionInfo | null>("get_connection", { id: conn.id });
       if (!fullConn) throw new Error("连接详情不存在");
       editingDetailRef.current = fullConn;
       setEditingId(conn.id);
+      setTestResult(null);
       setForm({
       name: fullConn.name,
       host: fullConn.host,
@@ -475,9 +488,21 @@ export function Connections() {
   };
 
   const handleTestConnection = async () => {
+    const attemptId = ++activeTestAttemptRef.current;
+    const sessionId =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? `test-${crypto.randomUUID()}`
+        : `test-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+    activeTestSessionIdRef.current = sessionId;
     setTesting(true);
     setTestResult(null);
-    const credentials = buildConnectionCredentials(form);
+
+    const credentials =
+      editingId && editingDetailRef.current
+        ? buildEditedConnectionCredentials(form, editingDetailRef.current)
+        : buildConnectionCredentials(form);
+
     try {
       const msg = await invoke<string>("test_connection", {
         request: {
@@ -488,16 +513,24 @@ export function Connections() {
           ...credentials,
           keepaliveIntervalSecs: form.keepaliveIntervalSecs,
           keepaliveMax: form.keepaliveMax,
+          sessionId,
         },
       });
-      setTestResult({ ok: true, message: msg });
+      if (activeTestAttemptRef.current === attemptId) {
+        setTestResult({ ok: true, message: msg });
+      }
     } catch (err: unknown) {
-      setTestResult({
-        ok: false,
-        message: typeof err === "string" ? err : String(err),
-      });
+      if (activeTestAttemptRef.current === attemptId) {
+        setTestResult({
+          ok: false,
+          message: typeof err === "string" ? err : String(err),
+        });
+      }
     } finally {
-      setTesting(false);
+      if (activeTestAttemptRef.current === attemptId) {
+        activeTestSessionIdRef.current = null;
+        setTesting(false);
+      }
     }
   };
 
@@ -608,9 +641,20 @@ export function Connections() {
   );
 
   const openCreateDialog = () => {
+    cancelActiveTest();
     setEditingId(null);
+    editingDetailRef.current = null;
     setForm(emptyForm);
+    setTestResult(null);
     setDialogOpen(true);
+  };
+
+  const closeEditor = () => {
+    cancelActiveTest();
+    setDialogOpen(false);
+    setTestResult(null);
+    setEditingId(null);
+    editingDetailRef.current = null;
   };
 
   const renderAuthTag = (authType: ConnectionSummary["authType"]) => (
@@ -696,6 +740,347 @@ export function Connections() {
       </DropdownMenuContent>
     </DropdownMenu>
   );
+
+  if (dialogOpen) {
+    return (
+      <ConnectionEditorShell
+        emblem="SSH"
+        emblemTone="ssh"
+        mode={editingId ? "edit" : "create"}
+        title={editingId ? "编辑连接" : "新建连接"}
+        titleId="terminal-connection-editor-title"
+        subtitle="填写 SSH 服务器地址、认证方式与保活策略。"
+        onBack={closeEditor}
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (form.name && form.host) {
+            void handleSave();
+          }
+        }}
+        feedback={
+          testResult ? (
+            <ConnectionEditorBanner
+              tone={testResult.ok ? "ok" : "danger"}
+              message={testResult.message}
+              onClose={() => setTestResult(null)}
+            />
+          ) : null
+        }
+        footerLeft={
+          <button
+            type="button"
+            className="cs-conn-btn"
+            onClick={handleTestConnection}
+            disabled={!form.host || !form.username || testing}
+          >
+            {testing ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            ) : (
+              <Zap className="h-3.5 w-3.5" />
+            )}
+            <span>{testing ? "测试中…" : "测试连接"}</span>
+          </button>
+        }
+        footerRight={
+          <>
+            <button
+              type="button"
+              className="cs-conn-btn"
+              onClick={closeEditor}
+            >
+              取消
+            </button>
+            <button
+              type="submit"
+              className="cs-conn-btn is-primary"
+              disabled={!form.name || !form.host}
+            >
+              {editingId ? "保存" : "创建"}
+            </button>
+          </>
+        }
+      >
+        <ConnectionEditorSection
+          title="基本信息"
+          description="设置服务器名称、分组与连接地址。"
+        >
+          <div className="cs-conn-grid">
+            <label className="cs-conn-field">
+              <span className="cs-conn-field-label is-required">连接名称</span>
+              <input
+                className="cs-conn-input"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="例如：生产跳板机"
+                value={form.name}
+                onChange={(e) => setForm({ ...form, name: e.target.value })}
+              />
+            </label>
+            <label className="cs-conn-field">
+              <span className="cs-conn-field-label">分组</span>
+              <select
+                className="cs-conn-select"
+                value={form.groupId ?? "none"}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    groupId: e.target.value === "none" ? null : e.target.value,
+                  })
+                }
+              >
+                <option value="none">无分组</option>
+                {groups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+
+          <div className="cs-conn-grid is-host-port">
+            <label className="cs-conn-field">
+              <span className="cs-conn-field-label is-required">主机地址</span>
+              <input
+                className="cs-conn-input is-mono"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="192.168.1.1"
+                value={form.host}
+                onChange={(e) => setForm({ ...form, host: e.target.value })}
+              />
+            </label>
+            <label className="cs-conn-field">
+              <span className="cs-conn-field-label">端口</span>
+              <input
+                className="cs-conn-input is-mono"
+                type="number"
+                min={1}
+                max={65535}
+                value={form.port}
+                onChange={(e) =>
+                  setForm({ ...form, port: parseInt(e.target.value, 10) || 22 })
+                }
+              />
+            </label>
+          </div>
+
+          <button
+            type="button"
+            className="cs-conn-toggle-card is-clickable"
+            aria-pressed={form.isImportant}
+            onClick={() => setForm({ ...form, isImportant: !form.isImportant })}
+          >
+            <span className="cs-conn-toggle-meta">
+              <span
+                className={cn(
+                  "cs-conn-toggle-icon",
+                  form.isImportant && "is-warn",
+                )}
+              >
+                <Star
+                  className={cn("h-4 w-4", form.isImportant && "fill-current")}
+                />
+              </span>
+              <span>
+                <span className="cs-conn-toggle-title">重点连接</span>
+                <span className="cs-conn-toggle-desc">
+                  开启后连接卡片会使用琥珀色边框突出显示，便于快速定位核心主机
+                </span>
+              </span>
+            </span>
+            <span
+              className={cn(
+                "cs-conn-switch is-warn",
+                form.isImportant && "is-on",
+              )}
+              aria-hidden="true"
+            >
+              <span className="cs-conn-switch-thumb" />
+            </span>
+          </button>
+        </ConnectionEditorSection>
+
+        <ConnectionEditorSection
+          title="身份认证"
+          description="配置登录账号与密码或私钥凭据。"
+        >
+          <div className="cs-conn-grid">
+            <label className="cs-conn-field">
+              <span className="cs-conn-field-label is-required">用户名</span>
+              <input
+                className="cs-conn-input is-mono"
+                autoCapitalize="off"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="root"
+                value={form.username}
+                onChange={(e) => setForm({ ...form, username: e.target.value })}
+              />
+            </label>
+            <div className="cs-conn-field">
+              <span className="cs-conn-field-label">认证方式</span>
+              <ConnectionEditorSegmented
+                ariaLabel="认证方式"
+                value={form.authType}
+                onChange={(value) => setForm({ ...form, authType: value })}
+                options={[
+                  { value: "password", label: "密码认证" },
+                  { value: "key", label: "密钥认证" },
+                  { value: "key_password", label: "密钥 + 密码" },
+                ]}
+              />
+            </div>
+          </div>
+
+          {form.authType === "password" ? (
+            <label className="cs-conn-field">
+              <span className="cs-conn-field-label">密码</span>
+              <input
+                className="cs-conn-input"
+                type="password"
+                autoCapitalize="off"
+                autoCorrect="off"
+                placeholder={editingId ? "留空则保留已保存密码" : "输入密码"}
+                value={form.password}
+                onChange={(e) => setForm({ ...form, password: e.target.value })}
+              />
+            </label>
+          ) : (
+            <div className="cs-conn-grid">
+              <div className="cs-conn-field cs-conn-span-full">
+                <span className="cs-conn-field-label">私钥路径</span>
+                <div className="cs-conn-path-row">
+                  <input
+                    className="cs-conn-input is-mono"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    aria-label="私钥路径"
+                    placeholder="~/.ssh/id_rsa"
+                    value={form.privateKey}
+                    onChange={(e) =>
+                      setForm({ ...form, privateKey: e.target.value })
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="cs-conn-btn"
+                    onClick={() => void handlePickPrivateKey()}
+                  >
+                    选择文件
+                  </button>
+                </div>
+                <p className="cs-conn-hint">
+                  可输入绝对路径（支持 ~ 展开），或点击选择文件
+                </p>
+              </div>
+              <label
+                className={cn(
+                  "cs-conn-field",
+                  form.authType !== "key_password" && "cs-conn-span-full",
+                )}
+              >
+                <span className="cs-conn-field-label">私钥密码（可选）</span>
+                <input
+                  className="cs-conn-input"
+                  type="password"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  placeholder="如果私钥有密码保护"
+                  value={form.privateKeyPassphrase}
+                  onChange={(e) =>
+                    setForm({
+                      ...form,
+                      privateKeyPassphrase: e.target.value,
+                    })
+                  }
+                />
+              </label>
+              {form.authType === "key_password" ? (
+                <label className="cs-conn-field">
+                  <span className="cs-conn-field-label">账号密码</span>
+                  <input
+                    className="cs-conn-input"
+                    type="password"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    placeholder="公钥认证后的账号密码"
+                    value={form.password}
+                    onChange={(e) =>
+                      setForm({ ...form, password: e.target.value })
+                    }
+                  />
+                  <p className="cs-conn-hint">
+                    适用于堡垒机等需先公钥、再密码或二次验证的场景
+                  </p>
+                </label>
+              ) : null}
+            </div>
+          )}
+        </ConnectionEditorSection>
+
+        <ConnectionEditorSection
+          title="保活与主机安全"
+          description="配置客户端 Keepalive 心跳与主机密钥缓存。"
+        >
+          <div className="cs-conn-grid">
+            <label className="cs-conn-field">
+              <span className="cs-conn-field-label">Keepalive 间隔（秒）</span>
+              <input
+                className="cs-conn-input is-mono"
+                type="number"
+                min={0}
+                max={86400}
+                value={form.keepaliveIntervalSecs}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    keepaliveIntervalSecs: Math.max(
+                      0,
+                      Math.min(86400, parseInt(e.target.value, 10) || 0),
+                    ),
+                  })
+                }
+              />
+              <p className="cs-conn-hint">
+                0 表示不发送客户端 keepalive；堡垒机建议 30～120
+              </p>
+            </label>
+            <label className="cs-conn-field">
+              <span className="cs-conn-field-label">Keepalive 容忍次数</span>
+              <input
+                className="cs-conn-input is-mono"
+                type="number"
+                min={0}
+                max={100}
+                value={form.keepaliveMax}
+                onChange={(e) =>
+                  setForm({
+                    ...form,
+                    keepaliveMax: Math.max(
+                      0,
+                      Math.min(100, parseInt(e.target.value, 10) || 0),
+                    ),
+                  })
+                }
+              />
+              <p className="cs-conn-hint">
+                连续多少次无对端数据后断开；0 表示不按次数断开；常用 3
+              </p>
+            </label>
+          </div>
+          <HostKeyCacheControl
+            connectionId={editingId}
+            host={form.host}
+            port={form.port}
+          />
+        </ConnectionEditorSection>
+      </ConnectionEditorShell>
+    );
+  }
 
   return (
     <div className="cs-conn-hub">
@@ -1097,308 +1482,6 @@ export function Connections() {
           })
         )}
       </div>
-
-      <Dialog
-        open={dialogOpen}
-        onOpenChange={(open) => {
-          setDialogOpen(open);
-          if (!open) setTestResult(null);
-        }}
-      >
-        <DialogContent className="flex max-h-[90dvh] flex-col gap-4 overflow-hidden p-6 sm:max-w-[500px]">
-          <DialogHeader className="shrink-0">
-            <DialogTitle>
-              {editingId ? "编辑连接" : "新建连接"}
-            </DialogTitle>
-            <DialogDescription>
-              填写 SSH 服务器的连接信息
-            </DialogDescription>
-          </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto overscroll-none px-3">
-            <div className="grid gap-4 py-4">
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label>名称</Label>
-                <Input
-                  placeholder="My Server"
-                  value={form.name}
-                  onChange={(e) =>
-                    setForm({ ...form, name: e.target.value })
-                  }
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>分组</Label>
-                <Select
-                  value={form.groupId ?? "none"}
-                  onValueChange={(v) =>
-                    setForm({ ...form, groupId: v === "none" ? null : v })
-                  }
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="无分组" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">无分组</SelectItem>
-                    {groups.map((g) => (
-                      <SelectItem key={g.id} value={g.id}>
-                        {g.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-            <div className="rounded-md border border-border p-3">
-              <button
-                type="button"
-                className="terminal-focus flex w-full items-center justify-between gap-3 rounded-md text-left"
-                onClick={() =>
-                  setForm({ ...form, isImportant: !form.isImportant })
-                }
-              >
-                <span className="flex min-w-0 items-center gap-3">
-                  <span
-                    className={cn(
-                      "flex h-9 w-9 shrink-0 items-center justify-center rounded-md",
-                      form.isImportant
-                        ? "bg-warning-soft text-warning"
-                        : "bg-muted text-muted-foreground"
-                    )}
-                  >
-                    <Star
-                      className={cn("h-4 w-4", form.isImportant && "fill-current")}
-                    />
-                  </span>
-                  <span className="min-w-0">
-                    <span className="block text-sm font-medium">重点连接</span>
-                    <span className="block text-xs text-muted-foreground">
-                      开启后连接卡片会使用琥珀色边框突出显示
-                    </span>
-                  </span>
-                </span>
-                <span
-                  className={cn(
-                    "h-5 w-9 shrink-0 rounded-full p-0.5 transition-colors",
-                    form.isImportant ? "bg-warning" : "bg-surface-muted"
-                  )}
-                >
-                  <span
-                    className={cn(
-                      "block h-4 w-4 rounded-full bg-inverse-foreground shadow-sm transition-transform",
-                      form.isImportant && "translate-x-4"
-                    )}
-                  />
-                </span>
-              </button>
-            </div>
-            <div className="grid grid-cols-3 gap-4">
-              <div className="col-span-2 space-y-2">
-                <Label>主机地址</Label>
-                <Input
-                  placeholder="192.168.1.1"
-                  value={form.host}
-                  onChange={(e) =>
-                    setForm({ ...form, host: e.target.value })
-                  }
-                />
-              </div>
-              <div className="space-y-2">
-                <Label>端口</Label>
-                <Input
-                  type="number"
-                  value={form.port}
-                  onChange={(e) =>
-                    setForm({ ...form, port: parseInt(e.target.value) || 22 })
-                  }
-                />
-              </div>
-            </div>
-            <HostKeyCacheControl
-              connectionId={editingId}
-              host={form.host}
-              port={form.port}
-            />
-            <div className="space-y-2">
-              <Label>用户名</Label>
-              <Input
-                placeholder="root"
-                value={form.username}
-                onChange={(e) =>
-                  setForm({ ...form, username: e.target.value })
-                }
-              />
-            </div>
-            <div className="space-y-2">
-              <Label>认证方式</Label>
-              <Select
-                value={form.authType}
-                onValueChange={(v: ConnectionAuthType) =>
-                  setForm({ ...form, authType: v })
-                }
-              >
-                <SelectTrigger>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="password">密码认证</SelectItem>
-                  <SelectItem value="key">密钥认证</SelectItem>
-                  <SelectItem value="key_password">密钥 + 密码</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
-            {form.authType === "password" ? (
-              <div className="space-y-2">
-                <Label>密码</Label>
-                <Input
-                  type="password"
-                  placeholder="输入密码"
-                  value={form.password}
-                  onChange={(e) =>
-                    setForm({ ...form, password: e.target.value })
-                  }
-                />
-              </div>
-            ) : (
-              <>
-                <div className="space-y-2">
-                  <Label>私钥路径</Label>
-                  <div className="flex gap-2">
-                    <Input
-                      placeholder="~/.ssh/id_rsa"
-                      value={form.privateKey}
-                      onChange={(e) =>
-                        setForm({ ...form, privateKey: e.target.value })
-                      }
-                    />
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => void handlePickPrivateKey()}
-                    >
-                      选择文件
-                    </Button>
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    可输入绝对路径（支持 ~ 展开），或点击选择文件
-                  </p>
-                </div>
-                <div className="space-y-2">
-                  <Label>私钥密码（可选）</Label>
-                  <Input
-                    type="password"
-                    placeholder="如果私钥有密码保护"
-                    value={form.privateKeyPassphrase}
-                    onChange={(e) =>
-                      setForm({
-                        ...form,
-                        privateKeyPassphrase: e.target.value,
-                      })
-                    }
-                  />
-                </div>
-                {form.authType === "key_password" && (
-                  <div className="space-y-2">
-                    <Label>账号密码</Label>
-                    <Input
-                      type="password"
-                      placeholder="公钥认证后的账号密码"
-                      value={form.password}
-                      onChange={(e) =>
-                        setForm({ ...form, password: e.target.value })
-                      }
-                    />
-                    <p className="text-xs text-muted-foreground">
-                      适用于堡垒机等需先公钥、再密码或二次验证的场景
-                    </p>
-                  </div>
-                )}
-              </>
-            )}
-            <div className="grid grid-cols-2 gap-4 border-t pt-4">
-              <div className="space-y-2">
-                <Label>Keepalive 间隔（秒）</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  max={86400}
-                  value={form.keepaliveIntervalSecs}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      keepaliveIntervalSecs: Math.max(
-                        0,
-                        Math.min(86400, parseInt(e.target.value, 10) || 0)
-                      ),
-                    })
-                  }
-                />
-                <p className="text-xs text-muted-foreground">
-                  0 表示不发送客户端 keepalive；堡垒机建议 30～120
-                </p>
-              </div>
-              <div className="space-y-2">
-                <Label>Keepalive 容忍次数</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  max={100}
-                  value={form.keepaliveMax}
-                  onChange={(e) =>
-                    setForm({
-                      ...form,
-                      keepaliveMax: Math.max(
-                        0,
-                        Math.min(100, parseInt(e.target.value, 10) || 0)
-                      ),
-                    })
-                  }
-                />
-                <p className="text-xs text-muted-foreground">
-                  连续多少次无对端数据后断开；0 表示不按次数断开；常用 3
-                </p>
-              </div>
-            </div>
-            </div>
-            {testResult && (
-              <div
-                className={`mb-2 flex items-center gap-2 rounded-md px-3 py-2 text-sm ${
-                  testResult.ok
-                    ? "border border-success-border bg-success-soft text-foreground"
-                    : "border border-destructive-border bg-destructive-soft text-foreground"
-                }`}
-              >
-                {testResult.ok ? (
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-success" />
-                ) : (
-                  <XCircle className="h-4 w-4 shrink-0 text-destructive" />
-                )}
-                <span className="break-all">{testResult.message}</span>
-              </div>
-            )}
-          </div>
-          <DialogFooter className="shrink-0 border-t border-border/60 pt-4">
-            <Button
-              variant="outline"
-              onClick={handleTestConnection}
-              disabled={!form.host || !form.username || testing}
-            >
-              {testing ? (
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-              ) : (
-                <Zap className="mr-2 h-4 w-4" />
-              )}
-              测试连接
-            </Button>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>
-              取消
-            </Button>
-            <Button onClick={handleSave} disabled={!form.name || !form.host}>
-              {editingId ? "保存" : "创建"}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
       <Dialog open={groupDialogOpen} onOpenChange={setGroupDialogOpen}>
         <DialogContent className="sm:max-w-[400px]">

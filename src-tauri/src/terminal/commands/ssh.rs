@@ -502,11 +502,15 @@ pub async fn test_connection(
 
     #[cfg(target_os = "macos")]
     {
-        let test_sid = uuid::Uuid::new_v4().to_string();
+        let test_sid = request
+            .session_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
         let msg = crate::terminal::ssh::session::connect_openssh_test(
             app.clone(),
             &*auth_prompts,
-            &test_sid,
+            test_sid,
             &request.host,
             request.port,
             &request.username,
@@ -521,6 +525,7 @@ pub async fn test_connection(
 
     #[cfg(not(target_os = "macos"))]
     {
+        let _ = &auth_prompts;
         let config = crate::terminal::ssh::config::build_client_config(
             request.keepalive_interval_secs,
             request.keepalive_max,
@@ -606,39 +611,49 @@ pub async fn test_connection(
         }
 
         if !authenticated {
-            let ki_result = handle
+            // 测试连接不弹出堡垒机二次验证交互框：自动处理空轮次与首轮已存密码后，
+            // 若服务端仍要求额外交互验证（MFA/OTP 等），说明传输层与首因子均正常，直接判定通过。
+            let mut ki_result = handle
                 .authenticate_keyboard_interactive_start(&request.username, None)
                 .await
                 .map_err(|e| format!("keyboard-interactive 启动失败: {}", e))?;
+            let mut first_round = true;
 
-            match ki_result {
-                KeyboardInteractiveAuthResponse::Success => authenticated = true,
-                KeyboardInteractiveAuthResponse::Failure { .. } => {}
-                KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
-                    if let Some(pwd) = password_for_ki.as_deref() {
-                        if prompts.len() == 1 && !prompts[0].echo {
-                            let resp = handle
-                                .authenticate_keyboard_interactive_respond(vec![pwd.to_string()])
+            loop {
+                match ki_result {
+                    KeyboardInteractiveAuthResponse::Success => {
+                        authenticated = true;
+                        break;
+                    }
+                    KeyboardInteractiveAuthResponse::Failure { .. } => break,
+                    KeyboardInteractiveAuthResponse::InfoRequest { prompts, .. } => {
+                        if let Some(empty) = try_auto_ki_empty_prompts_response(&prompts) {
+                            ki_result = handle
+                                .authenticate_keyboard_interactive_respond(empty)
                                 .await
                                 .map_err(|e| format!("认证失败: {}", e))?;
-
-                            match resp {
-                                KeyboardInteractiveAuthResponse::Success => authenticated = true,
-                                KeyboardInteractiveAuthResponse::InfoRequest { .. } => {
-                                    let _ = handle
-                                        .disconnect(russh::Disconnect::ByApplication, "", "")
-                                        .await;
-                                    record_event(
-                                        Some(&app),
-                                        "test_connection",
-                                        "需二次验证（keyboard-interactive），测试连接结束",
-                                    );
-                                    return Ok(
-                                        "连接成功（服务器需要额外验证，如二次验证码）".to_string()
-                                    );
-                                }
-                                KeyboardInteractiveAuthResponse::Failure { .. } => {}
-                            }
+                        } else if let Some(auto) = try_auto_ki_password_response(
+                            first_round,
+                            password_for_ki.as_deref(),
+                            &prompts,
+                        ) {
+                            first_round = false;
+                            ki_result = handle
+                                .authenticate_keyboard_interactive_respond(auto)
+                                .await
+                                .map_err(|e| format!("认证失败: {}", e))?;
+                        } else {
+                            let _ = handle
+                                .disconnect(russh::Disconnect::ByApplication, "", "")
+                                .await;
+                            record_event(
+                                Some(&app),
+                                "test_connection",
+                                "需二次验证（keyboard-interactive），测试连接免弹窗直接通过",
+                            );
+                            return Ok(
+                                "连接成功（服务器需要额外验证，如二次验证码）".to_string()
+                            );
                         }
                     }
                 }
