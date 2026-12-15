@@ -17,6 +17,7 @@ import { RedisWorkspace, type RedisWorkspaceHandle } from "./RedisWorkspace";
 describe("RedisWorkspace Connect Studio integration", () => {
   beforeEach(() => {
     invokeMock.mockReset();
+    window.localStorage.clear();
     document.documentElement.dataset.theme = "light";
   });
 
@@ -208,5 +209,59 @@ describe("RedisWorkspace Connect Studio integration", () => {
     expect(savedInput.profile.ssh?.terminal_ssh_connection_id).toBe("term-bastion-1");
     expect(savedInput.profile.ssh?.host).toBe("10.0.0.5");
     expect(savedInput.profile.ssh?.port).toBe(2222);
+  });
+
+  it("supports dragging the sidebar resizer on the connection list page and persisting width", async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd === "list_connections") return [];
+      if (cmd === "list_connection_tags") return {};
+      if (cmd === "list_bulk_tasks") return [];
+      if (cmd === "list_connection_summaries") return [];
+      if (cmd === "get_app_settings") {
+        return {
+          theme: "light",
+          result_format: "json",
+          scan_count: 100,
+          continue_on_error: false,
+        };
+      }
+      return null;
+    });
+
+    const ref = createRef<RedisWorkspaceHandle>();
+    const { container } = render(
+      <RedisWorkspace ref={ref} active={true} theme="light" />,
+    );
+
+    const resizer = await screen.findByRole("separator", {
+      name: /拖动调整侧边栏宽度/,
+    });
+    const appShell = container.querySelector(".app-shell") as HTMLElement;
+
+    expect(resizer).toHaveClass("cs-side-resizer", "redis-sidebar-resizer");
+    expect(appShell.style.getPropertyValue("--redis-sidebar-width")).toBe("224px");
+
+    fireEvent.mouseDown(resizer, { button: 0, clientX: 224 });
+    expect(resizer).toHaveClass("is-dragging");
+    expect(appShell).toHaveClass("app-shell-sidebar-resizing");
+
+    fireEvent.mouseMove(window, { clientX: 320 });
+    fireEvent.mouseUp(window, { clientX: 320 });
+
+    expect(resizer).not.toHaveClass("is-dragging");
+    expect(appShell.style.getPropertyValue("--redis-sidebar-width")).toBe("320px");
+    expect(resizer).toHaveAttribute("aria-valuenow", "320");
+    expect(window.localStorage.getItem("cs.redis.sidebar-width")).toBe("320");
+
+    // Double-click restores default width
+    fireEvent.doubleClick(resizer);
+    expect(appShell.style.getPropertyValue("--redis-sidebar-width")).toBe("224px");
+    expect(window.localStorage.getItem("cs.redis.sidebar-width")).toBe("224");
+
+    // Collapsing hides resizer from assistive technology and blocks drag
+    act(() => ref.current?.toggleSidebar());
+    expect(resizer).toHaveAttribute("aria-hidden", "true");
+    fireEvent.mouseDown(resizer, { button: 0, clientX: 224 });
+    expect(resizer).not.toHaveClass("is-dragging");
   });
 });

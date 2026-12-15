@@ -1,5 +1,5 @@
 import { createRef } from "react";
-import { act, render, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   TerminalWorkspace,
@@ -29,6 +29,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 
 describe("TerminalWorkspace 宿主集成", () => {
   beforeEach(() => {
+    window.localStorage.clear();
     useAppStore.setState({
       workspaceActive: true,
       sidebarCollapsed: false,
@@ -127,5 +128,53 @@ describe("TerminalWorkspace 宿主集成", () => {
       useAppStore.getState().setOpenTerminalCount(3);
     });
     expect(onBadgeCountChange).toHaveBeenLastCalledWith(3);
+  });
+
+  it("连接列表页侧边栏支持拖拽调宽、双击恢复默认并在折叠后保留宽度", async () => {
+    const ref = createRef<TerminalWorkspaceHandle>();
+    const { container } = render(
+      <TerminalWorkspace ref={ref} active={true} theme="light" />,
+    );
+
+    const aside = container.querySelector("aside") as HTMLElement;
+    const resizer = await screen.findByRole("separator", {
+      name: /拖动调整侧边栏宽度/,
+    });
+
+    expect(aside.style.width).toBe("220px");
+    expect(resizer).toHaveClass("cs-side-resizer", "terminal-sidebar-resizer");
+
+    fireEvent.mouseDown(resizer, { button: 0, clientX: 220 });
+    expect(resizer).toHaveClass("is-dragging");
+    expect(aside.className).toContain("transition-none");
+
+    fireEvent.mouseMove(window, { clientX: 310 });
+    fireEvent.mouseUp(window, { clientX: 310 });
+
+    expect(resizer).not.toHaveClass("is-dragging");
+    expect(aside.style.width).toBe("310px");
+    expect(resizer).toHaveAttribute("aria-valuenow", "310");
+    expect(window.localStorage.getItem("cs.terminal.sidebar-width")).toBe("310");
+
+    // 折叠侧栏时隐藏拖拽条并切回 68px，展开后保留调宽后的宽度
+    act(() => {
+      ref.current?.toggleSidebar();
+    });
+    expect(aside.style.width).toBe("68px");
+    expect(
+      screen.queryByRole("separator", { name: /拖动调整侧边栏宽度/ }),
+    ).toBeNull();
+
+    act(() => {
+      ref.current?.toggleSidebar();
+    });
+    expect(aside.style.width).toBe("310px");
+
+    const restoredResizer = screen.getByRole("separator", {
+      name: /拖动调整侧边栏宽度/,
+    });
+    fireEvent.doubleClick(restoredResizer);
+    expect(aside.style.width).toBe("220px");
+    expect(window.localStorage.getItem("cs.terminal.sidebar-width")).toBe("220");
   });
 });

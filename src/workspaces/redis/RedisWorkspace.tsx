@@ -8,8 +8,11 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type MouseEvent,
 } from "react";
+
+import { useSidebarResize } from "../../hooks/useSidebarResize";
 
 import BulkTaskPanel from "./features/tasks/BulkTaskPanel";
 import BrowserPage from "./features/browser/BrowserPage";
@@ -39,6 +42,11 @@ import {
 } from "./workspaceContext";
 
 type AppSection = "connections" | Workspace;
+
+const REDIS_SIDEBAR_STORAGE_KEY = "cs.redis.sidebar-width";
+const REDIS_SIDEBAR_DEFAULT_WIDTH = 224;
+const REDIS_SIDEBAR_MIN_WIDTH = 180;
+const REDIS_SIDEBAR_MAX_WIDTH = 480;
 
 export interface RedisWorkspaceHandle {
   openConnections: () => void;
@@ -250,9 +258,27 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
       null,
     );
     const root = useRef<HTMLDivElement>(null);
+    const appShell = useRef<HTMLElement>(null);
     const workspace = useRef<HTMLElement>(null);
     const connectionPage = useRef<ConnectionPageHandle>(null);
     const pendingNavigationFocus = useRef<AppSection | null>(null);
+
+    const previewSidebarWidth = useCallback((nextWidth: number) => {
+      appShell.current?.style.setProperty("--redis-sidebar-width", `${nextWidth}px`);
+    }, []);
+    const {
+      width: sidebarWidth,
+      isDragging: sidebarResizing,
+      onMouseDown: handleSidebarResizeStart,
+      resetWidth: handleSidebarWidthReset,
+    } = useSidebarResize({
+      storageKey: REDIS_SIDEBAR_STORAGE_KEY,
+      defaultWidth: REDIS_SIDEBAR_DEFAULT_WIDTH,
+      minWidth: REDIS_SIDEBAR_MIN_WIDTH,
+      maxWidth: REDIS_SIDEBAR_MAX_WIDTH,
+      disabled: sidebarCollapsed,
+      onPreview: previewSidebarWidth,
+    });
 
     const refreshTerminalSshHosts = useCallback(async () => {
       setTerminalSshLoading(true);
@@ -529,13 +555,17 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
           onContextMenu={handleContextMenu}
         >
           <main
+            ref={appShell}
             className={`app-shell${
               sidebarCollapsed ? " app-shell-sidebar-collapsed" : ""
-            }${isBrowserWorkspace ? " app-shell-browser" : ""}${
+            }${sidebarResizing ? " app-shell-sidebar-resizing" : ""}${
+              isBrowserWorkspace ? " app-shell-browser" : ""
+            }${
               isWorkbenchWorkspace ? " app-shell-workbench" : ""
             }${isDatabaseWorkspace ? " app-shell-database" : ""}${
               isObservabilityWorkspace ? " app-shell-observability" : ""
             }`}
+            style={{ "--redis-sidebar-width": `${sidebarWidth}px` } as CSSProperties}
           >
             <aside className="app-sidebar" aria-label="产品侧边栏" inert={sidebarCollapsed}>
               {canAccessWorkspace ? (
@@ -688,6 +718,22 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
                 <span>本地模式</span>
               </div>
             </aside>
+
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="拖动调整侧边栏宽度，双击恢复默认宽度"
+              aria-valuemin={REDIS_SIDEBAR_MIN_WIDTH}
+              aria-valuemax={REDIS_SIDEBAR_MAX_WIDTH}
+              aria-valuenow={sidebarWidth}
+              aria-hidden={sidebarCollapsed || undefined}
+              title="拖动调整宽度，双击恢复默认宽度"
+              className={`cs-side-resizer redis-sidebar-resizer${
+                sidebarResizing ? " is-dragging" : ""
+              }`}
+              onMouseDown={handleSidebarResizeStart}
+              onDoubleClick={handleSidebarWidthReset}
+            />
 
             <section className="app-main cs-sheet">
               <section

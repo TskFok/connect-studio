@@ -58,7 +58,7 @@ export function MainLayout() {
 
   return (
     <TooltipProvider>
-      <div className="flex h-full min-h-0 w-full gap-[10px] bg-transparent">
+      <div className="flex h-full min-h-0 w-full bg-transparent">
         <Sidebar />
         <div className="cs-sheet flex min-h-0 min-w-0 flex-1 flex-col">
           <main

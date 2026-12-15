@@ -15,6 +15,10 @@
 .terminal-workspace-root .terminal-side-pill.is-on {
   font-weight: 600;
 }
+.terminal-workspace-root .terminal-sidebar-resizer {
+  touch-action: none;
+  user-select: none;
+}
 
 @layer base {
   /* 关闭全局 Tailwind Preflight 后，仅在终端工作台与 Portal 内部提供零特异度基础边框兜底，避免覆盖共享组件（如 connection-hub.css）的边框声明 */
