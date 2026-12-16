@@ -17,6 +17,9 @@ vi.mock("../services/tauriCommands");
 vi.mock("../components/connection/ConnectionList", () => ({
   ConnectionList: () => null,
 }));
+vi.mock("../components/connection/DbConnectionHub", () => ({
+  DbConnectionHub: () => null,
+}));
 vi.mock("../components/connection/ConnectionForm", () => ({
   ConnectionForm: () => null,
 }));
