@@ -595,6 +595,8 @@ fn build_fingerprint_tls_config(expected_fingerprint: &str) -> Result<rustls::Cl
     if expected_fingerprint.trim().is_empty() {
         return Err("证书指纹模式需要提供 SHA256 指纹。".into());
     }
+    // Cargo.toml 显式启用 rustls 的 ring provider，局部指定以避免依赖全局 provider。
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let verifier = FingerprintVerifier {
         expected_fingerprint: expected_fingerprint.trim().to_string(),

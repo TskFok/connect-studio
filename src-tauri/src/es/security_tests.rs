@@ -271,6 +271,7 @@ fn exchange_pinned_tls(
     key: PrivateKeyDer<'static>,
     version: &'static rustls::SupportedProtocolVersion,
 ) -> Result<Vec<u8>, rustls::Error> {
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let signing_key = provider.key_provider.load_private_key(key).unwrap();
     let server_config = rustls::ServerConfig::builder_with_provider(provider)
@@ -372,9 +373,9 @@ fn request_local_tls_fixture(
         .unwrap();
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let server_config = rustls::ServerConfig::builder_with_provider(Arc::new(
-        rustls::crypto::ring::default_provider(),
-    ))
+    #[allow(deprecated)]
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let server_config = rustls::ServerConfig::builder_with_provider(provider)
     .with_safe_default_protocol_versions()
     .unwrap()
     .with_no_client_auth()

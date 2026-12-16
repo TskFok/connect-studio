@@ -307,15 +307,15 @@ pub(crate) struct ClickHouseSelectPage<'a> {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct ClickHouseTableDataQuery<'a> {
-    pub(crate) database: &'a str,
-    pub(crate) table: &'a str,
-    pub(crate) page: u32,
-    pub(crate) page_size: u32,
-    pub(crate) sort_fields: Vec<(&'a str, &'a str)>,
-    pub(crate) where_clause: Option<String>,
-    pub(crate) select_columns: Option<Vec<String>>,
-    pub(crate) skip_count: Option<bool>,
+pub struct ClickHouseTableDataQuery<'a> {
+    pub database: &'a str,
+    pub table: &'a str,
+    pub page: u32,
+    pub page_size: u32,
+    pub sort_fields: Vec<(&'a str, &'a str)>,
+    pub where_clause: Option<String>,
+    pub select_columns: Option<Vec<String>>,
+    pub skip_count: Option<bool>,
 }
 
 impl ClickHouseDialect {

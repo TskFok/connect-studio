@@ -129,6 +129,7 @@ pub(crate) fn parse_array_scan(value: Value, limit: usize) -> Result<ArrayScan, 
     })
 }
 
+#[cfg(test)]
 pub(crate) fn parse_array_search(
     value: Value,
     limit: usize,
@@ -292,6 +293,7 @@ pub(crate) fn build_create_array_command(input: &CreateArrayInput) -> Result<Cmd
     Ok(command)
 }
 
+#[cfg(test)]
 pub(crate) fn build_array_get_command(
     key: impl AsRef<[u8]> + Send + Sync,
     index: &str,
@@ -457,6 +459,7 @@ pub(crate) fn build_array_aggregate_command(input: &AggregateArrayInput) -> Resu
     Ok(command)
 }
 
+#[cfg(test)]
 pub(crate) fn build_array_insert_command(
     key: impl AsRef<[u8]> + Send + Sync,
     index: &str,
@@ -475,6 +478,7 @@ pub(crate) fn build_array_insert_command(
     Ok(command)
 }
 
+#[cfg(test)]
 pub(crate) fn build_array_ring_command(
     key: impl AsRef<[u8]> + Send + Sync,
     start: &str,
@@ -492,6 +496,7 @@ pub(crate) fn build_array_ring_command(
     Ok(command)
 }
 
+#[cfg(test)]
 pub(crate) fn build_array_info_command(
     key: impl AsRef<[u8]> + Send + Sync,
 ) -> Result<Cmd, AppError> {

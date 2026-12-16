@@ -495,6 +495,8 @@ fn build_tls_config(material: &TlsClientMaterial) -> Result<rustls::ClientConfig
         }
     }
 
+    // Cargo.toml 显式启用 rustls 的 ring provider，局部指定以避免依赖全局 provider。
+    #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let builder = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_safe_default_protocol_versions()

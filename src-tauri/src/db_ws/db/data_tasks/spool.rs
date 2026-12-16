@@ -64,7 +64,7 @@ impl ResourceBudget {
         let bytes = bytes as u64;
         let previous = self
             .memory_used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |v| {
                 v.checked_add(bytes)
                     .filter(|n| *n <= self.memory_bytes as u64)
             })
@@ -107,7 +107,7 @@ impl ResourceBudget {
     fn reserve(&self, n: u64) -> Result<(), String> {
         self.check()?;
         self.used
-            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |v| {
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |v| {
                 v.checked_add(n).filter(|n| *n <= self.disk_bytes)
             })
             .map(|previous| {

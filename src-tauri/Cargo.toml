@@ -94,7 +94,6 @@ windows-sys = { version = "0.61", default-features = false, features = ["Win32_S
 
 [patch.crates-io]
 mysql_async = { path = "vendor/mysql_async" }
-glib = { path = "vendor/glib" }
 tiberius = { path = "vendor/tiberius" }
 deadpool-sqlite = { path = "vendor/deadpool-sqlite" }
 

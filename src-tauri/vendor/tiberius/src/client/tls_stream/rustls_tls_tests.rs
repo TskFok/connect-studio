@@ -31,7 +31,9 @@ fn server_config_with_cert(
     invalid_signature: bool,
     certificate: &'static [u8],
 ) -> ServerConfig {
-    let builder = ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    #[allow(deprecated)]
+    let provider = Arc::new(ring::default_provider());
+    let builder = ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[version])
         .unwrap()
         .with_no_client_auth();

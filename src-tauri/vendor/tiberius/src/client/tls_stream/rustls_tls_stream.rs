@@ -98,6 +98,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> TlsStream<S> {
 
         // Select a provider locally: other clients may also enable aws-lc-rs,
         // and a library must not replace the application's process-wide choice.
+        #[allow(deprecated)]
         let provider = Arc::new(ring::default_provider());
         let builder = ClientConfig::builder_with_provider(provider.clone())
             .with_safe_default_protocol_versions()?;
