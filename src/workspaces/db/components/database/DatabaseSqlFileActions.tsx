@@ -2,6 +2,7 @@ import { useState, useCallback, useRef, useEffect } from "react";
 import {
   Button,
   Modal,
+  type ModalFuncProps,
   Space,
   Tooltip,
   Checkbox,
@@ -39,58 +40,64 @@ function createSqlExportId(): string {
   return `export-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+function confirmImportStep(options: ModalFuncProps): Promise<boolean> {
+  return new Promise((resolve) => {
+    let confirmed = false;
+    Modal.confirm({
+      ...options,
+      // 同步结束 onOk，等静态弹窗及其高层级遮罩退出后再进入下一步。
+      onOk: () => {
+        confirmed = true;
+      },
+      afterClose: () => resolve(confirmed),
+    });
+  });
+}
+
 function confirmDangerousSqlFileImport(
   preview: PreviewSqlFileImportResult
 ): Promise<boolean> {
-  if (preview.dangerous_statements_total === 0) {
-    return Promise.resolve(true);
-  }
-
-  return new Promise((resolve) => {
-    const hiddenCount =
-      preview.dangerous_statements_total - preview.dangerous_statements.length;
-    Modal.confirm({
-      title: "确认执行高危语句",
-      width: 560,
-      content: (
-        <div>
-          <p style={{ marginBottom: 8 }}>
-            SQL 文件中包含可能造成数据或整库不可恢复丢失的语句，是否仍要导入？
-          </p>
-          <ul
-            style={{
-              paddingLeft: 20,
-              margin: 0,
-              maxHeight: 220,
-              overflow: "auto",
-            }}
-          >
-            {preview.dangerous_statements.map((stmt) => (
-              <li
-                key={stmt.statement_index}
-                style={{
-                  fontFamily: "monospace",
-                  fontSize: 12,
-                  wordBreak: "break-all",
-                }}
-              >
-                第 {stmt.statement_index} 条/批：{stmt.statement_preview}
-              </li>
-            ))}
-          </ul>
-          {hiddenCount > 0 ? (
-            <Text type="secondary" style={{ fontSize: 12 }}>
-              另有 {hiddenCount} 条高危语句未展开显示。
-            </Text>
-          ) : null}
-        </div>
-      ),
-      okText: "仍要导入",
-      okType: "danger",
-      cancelText: "取消",
-      onOk: () => resolve(true),
-      onCancel: () => resolve(false),
-    });
+  const hiddenCount =
+    preview.dangerous_statements_total - preview.dangerous_statements.length;
+  return confirmImportStep({
+    title: "确认执行高危语句",
+    width: 560,
+    content: (
+      <div>
+        <p style={{ marginBottom: 8 }}>
+          SQL 文件中包含可能造成数据或整库不可恢复丢失的语句，是否仍要导入？
+        </p>
+        <ul
+          style={{
+            paddingLeft: 20,
+            margin: 0,
+            maxHeight: 220,
+            overflow: "auto",
+          }}
+        >
+          {preview.dangerous_statements.map((stmt) => (
+            <li
+              key={stmt.statement_index}
+              style={{
+                fontFamily: "monospace",
+                fontSize: 12,
+                wordBreak: "break-all",
+              }}
+            >
+              第 {stmt.statement_index} 条/批：{stmt.statement_preview}
+            </li>
+          ))}
+        </ul>
+        {hiddenCount > 0 ? (
+          <Text type="secondary" style={{ fontSize: 12 }}>
+            另有 {hiddenCount} 条高危语句未展开显示。
+          </Text>
+        ) : null}
+      </div>
+    ),
+    okText: "仍要导入",
+    okType: "danger",
+    cancelText: "取消",
   });
 }
 
@@ -119,6 +126,7 @@ export function DatabaseSqlFileActions({
   const exportRowLimitLabel =
     exportScope === "database" ? "每表最多行数" : "最多导出行数";
   const [importing, setImporting] = useState(false);
+  const importInFlightRef = useRef(false);
   const [activeExport, setActiveExport] = useState<{ table?: string } | null>(
     null
   );
@@ -153,9 +161,7 @@ export function DatabaseSqlFileActions({
     [cleanupImportListener, cleanupExportListener]
   );
 
-  const handleImportSqlFile = useCallback(async () => {
-    if (disabled || !connId) return;
-
+  const prepareSqlFileImport = async () => {
     let readOnly: boolean;
     try {
       readOnly = await isConnectionGloballyReadOnly(
@@ -208,99 +214,98 @@ export function DatabaseSqlFileActions({
       if (!confirmed) return;
     }
 
-    Modal.confirm({
+    const confirmed = await confirmImportStep({
       title: "确认导入 SQL 文件",
       content: buildImportSqlConfirmText(databaseType),
       okText: "开始导入",
       okType: "danger",
       width: 480,
-      onOk: async () => {
-        cleanupImportListener();
-        setImportProgress(null);
-        try {
-          importUnlistenRef.current = await listen<SqlIoProgressPayload>(
-            "sql-import-progress",
-            (e) => {
-              setImportProgress({
-                current: e.payload.current,
-                total: e.payload.total,
-              });
-            }
-          );
-        } catch {
-          // 监听失败时仍继续导入
-        }
-
-        setImporting(true);
-        try {
-          const r = await api.importSqlFile(connId, database, filePath);
-          const store = useDatabaseStore.getState();
-          try {
-            await store.loadTables(connId, database);
-          } catch (err) {
-            console.error("导入后刷新表列表失败:", err);
-          }
-          try {
-            await store.refresh(connId);
-          } catch (err) {
-            console.error("导入后刷新连接视图失败:", err);
-          }
-          const base = `共 ${r.statements_total} 条，成功 ${r.statements_ok}，失败 ${r.statements_failed}，耗时 ${r.elapsed_ms}ms`;
-          if (r.statements_failed === 0) {
-            Modal.success({ content: `导入完成：${base}` });
-          } else if (r.statements_ok === 0) {
-            Modal.error({
-              title: "导入失败",
-              content: (
-                <div
-                  style={{
-                    whiteSpace: "pre-wrap",
-                    maxHeight: 360,
-                    overflow: "auto",
-                  }}
-                >
-                  {base}
-                  {"\n\n"}
-                  {buildImportFailureDetailsText(r)}
-                </div>
-              ),
-            });
-          } else {
-            Modal.warning({
-              title: "导入完成（部分失败）",
-              width: 560,
-              content: (
-                <div
-                  style={{
-                    whiteSpace: "pre-wrap",
-                    maxHeight: 360,
-                    overflow: "auto",
-                  }}
-                >
-                  {base}
-                  {"\n\n"}
-                  {buildImportFailureDetailsText(r)}
-                </div>
-              ),
-            });
-          }
-        } catch (e) {
-          Modal.error({ content: String(e) });
-        } finally {
-          setImporting(false);
-          setImportProgress(null);
-          cleanupImportListener();
-        }
-      },
     });
-  }, [
-    connId,
-    database,
-    databaseType,
-    disabled,
-    activeConnection?.config.skip_dangerous_sql_confirm,
-    cleanupImportListener,
-  ]);
+    return confirmed ? filePath : undefined;
+  };
+
+  const handleImportSqlFile = async () => {
+    if (disabled || !connId || importInFlightRef.current) return;
+    importInFlightRef.current = true;
+    try {
+      const filePath = await prepareSqlFileImport();
+      if (!filePath) return;
+
+      setImporting(true);
+      try {
+        importUnlistenRef.current = await listen<SqlIoProgressPayload>(
+          "sql-import-progress",
+          (e) => {
+            setImportProgress({
+              current: e.payload.current,
+              total: e.payload.total,
+            });
+          }
+        );
+      } catch {
+        // 监听失败时仍继续导入
+      }
+
+      const r = await api.importSqlFile(connId, database, filePath);
+      const store = useDatabaseStore.getState();
+      try {
+        await store.loadTables(connId, database);
+      } catch (err) {
+        console.error("导入后刷新表列表失败:", err);
+      }
+      try {
+        await store.refresh(connId);
+      } catch (err) {
+        console.error("导入后刷新连接视图失败:", err);
+      }
+      const base = `共 ${r.statements_total} 条，成功 ${r.statements_ok}，失败 ${r.statements_failed}，耗时 ${r.elapsed_ms}ms`;
+      if (r.statements_failed === 0) {
+        Modal.success({ content: `导入完成：${base}` });
+      } else if (r.statements_ok === 0) {
+        Modal.error({
+          title: "导入失败",
+          content: (
+            <div
+              style={{
+                whiteSpace: "pre-wrap",
+                maxHeight: 360,
+                overflow: "auto",
+              }}
+            >
+              {base}
+              {"\n\n"}
+              {buildImportFailureDetailsText(r)}
+            </div>
+          ),
+        });
+      } else {
+        Modal.warning({
+          title: "导入完成（部分失败）",
+          width: 560,
+          content: (
+            <div
+              style={{
+                whiteSpace: "pre-wrap",
+                maxHeight: 360,
+                overflow: "auto",
+              }}
+            >
+              {base}
+              {"\n\n"}
+              {buildImportFailureDetailsText(r)}
+            </div>
+          ),
+        });
+      }
+    } catch (e) {
+      Modal.error({ content: String(e) });
+    } finally {
+      importInFlightRef.current = false;
+      setImporting(false);
+      setImportProgress(null);
+      cleanupImportListener();
+    }
+  };
 
   const handleOpenExportModal = useCallback(() => {
     if (disabled || !connId) return;
@@ -442,7 +447,7 @@ export function DatabaseSqlFileActions({
             size="small"
             icon={<ImportOutlined />}
             aria-label="导入 SQL 文件"
-            disabled={importBlocked}
+            disabled={importBlocked || importing}
             onClick={() => void handleImportSqlFile()}
           />
         </Tooltip>

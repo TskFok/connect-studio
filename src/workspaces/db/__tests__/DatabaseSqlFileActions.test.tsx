@@ -1,5 +1,13 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import {
+  act,
+  render,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import { listen } from "@tauri-apps/api/event";
 import { Modal } from "antd";
 import type { ModalFuncProps } from "antd/es/modal/interface";
 import { DatabaseSqlFileActions } from "../components/database/DatabaseSqlFileActions";
@@ -15,6 +23,8 @@ const { mockPreviewSqlFileImport } = vi.hoisted(() => ({
 vi.mock("../services/tauriCommands", () => ({
   listDatabases: vi.fn(),
   listTables: vi.fn(),
+  listTablesBatch: vi.fn().mockResolvedValue([]),
+  invalidateTableMetadataCache: vi.fn().mockResolvedValue(undefined),
   getTableStructure: vi.fn(),
   getDatabaseInfo: vi.fn(),
   executeSql: vi.fn(),
@@ -95,7 +105,10 @@ describe("DatabaseSqlFileActions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.spyOn(Modal, "confirm").mockImplementation((opts: ModalFuncProps) => {
-      void Promise.resolve().then(() => opts.onOk?.());
+      void Promise.resolve().then(() => {
+        opts.onOk?.();
+        opts.afterClose?.();
+      });
       return { destroy: vi.fn(), update: vi.fn() };
     });
     const modalResult = { destroy: vi.fn(), update: vi.fn() };
@@ -214,6 +227,72 @@ describe("DatabaseSqlFileActions", () => {
     expect(mockApi.importSqlFile).not.toHaveBeenCalled();
   });
 
+  it("开始导入后关闭高危和导入确认框，仅显示正在更新的进度弹窗", async () => {
+    vi.mocked(Modal.confirm).mockRestore();
+    mockPreviewSqlFileImport.mockResolvedValueOnce({
+      statements_total: 2,
+      dangerous_statements_total: 1,
+      dangerous_statements: [
+        { statement_index: 1, statement_preview: "TRUNCATE TABLE users" },
+      ],
+    });
+    let finishImport!: () => void;
+    mockApi.importSqlFile.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finishImport = () => resolve({
+          statements_total: 2,
+          statements_ok: 2,
+          statements_failed: 0,
+          failures: [],
+          elapsed_ms: 10,
+        });
+      })
+    );
+    render(<DatabaseSqlFileActions connId="conn-1" database="mydb" />);
+    const importBtn = screen.getByRole("button", { name: "导入 SQL 文件" });
+    fireEvent.click(importBtn);
+    fireEvent.click(await screen.findByRole("button", { name: "仍要导入" }));
+    const start = await screen.findByRole("button", { name: "开始导入" });
+    const confirmation = screen.getByRole("dialog");
+    expect(confirmation).toHaveTextContent("确认导入 SQL 文件");
+    fireEvent.click(start);
+
+    await waitFor(() => expect(mockApi.importSqlFile).toHaveBeenCalledTimes(1));
+    const [event, onProgress] = vi.mocked(listen).mock.calls[0];
+    expect(event).toBe("sql-import-progress");
+    act(() => onProgress({ event, id: 1, payload: { current: 1, total: 2 } }));
+    expect(confirmation).not.toBeInTheDocument();
+    const progress = await screen.findByRole("dialog", { name: "正在导入 SQL" });
+    expect(progress).toBeVisible();
+    const bar = within(progress).getByRole("progressbar");
+    expect(bar).toBeVisible();
+    expect(bar).toHaveAttribute("aria-valuenow", "50");
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    expect(Modal.success).not.toHaveBeenCalled();
+    expect(importBtn).toBeDisabled();
+    fireEvent.click(importBtn);
+
+    await act(async () => finishImport());
+    expect(mockApi.importSqlFile).toHaveBeenCalledTimes(1);
+    expect(Modal.success).toHaveBeenCalledTimes(1);
+    expect(progress).not.toBeInTheDocument();
+    expect(importBtn).toBeEnabled();
+  });
+
+  it("连续点击只启动一次导入预检，取消选文件后可重试", async () => {
+    vi.mocked(open).mockResolvedValueOnce(null);
+    render(<DatabaseSqlFileActions connId="conn-1" database="mydb" />);
+    const importBtn = screen.getByRole("button", { name: "导入 SQL 文件" });
+    fireEvent.click(importBtn);
+    fireEvent.click(importBtn);
+    await waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+    expect(mockPreviewSqlFileImport).not.toHaveBeenCalled();
+
+    fireEvent.click(importBtn);
+    await waitFor(() => expect(mockApi.importSqlFile).toHaveBeenCalledTimes(1));
+    expect(open).toHaveBeenCalledTimes(2);
+  });
+
   it("导入结束后（含部分失败）会刷新当前库表列表并刷新连接视图", async () => {
     const loadTablesSpy = vi.spyOn(useDatabaseStore.getState(), "loadTables");
     const refreshSpy = vi.spyOn(useDatabaseStore.getState(), "refresh");
@@ -249,12 +328,9 @@ describe("DatabaseSqlFileActions", () => {
         },
       ],
     });
-    vi.mocked(Modal.confirm).mockImplementation((opts: ModalFuncProps) => {
-      if (opts.title === "确认执行高危语句") {
-        void Promise.resolve().then(() => opts.onCancel?.());
-      } else {
-        void Promise.resolve().then(() => opts.onOk?.());
-      }
+    vi.mocked(Modal.confirm).mockImplementationOnce((opts: ModalFuncProps) => {
+      opts.onCancel?.();
+      opts.afterClose?.();
       return { destroy: vi.fn(), update: vi.fn() };
     });
 
