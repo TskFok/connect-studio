@@ -569,7 +569,7 @@ pub(crate) async fn fetch_table_page_metadata(
 }
 
 /// 查询拥有连接直到取消清理完成，旧取消不能命中连接池中的下一条查询。
-async fn finish_mysql_table_query<T>(
+pub(crate) async fn finish_mysql_table_query<T>(
     conn: mysql_async::Conn,
     result: Result<T, String>,
     cancellation: &TableQueryCancellation,

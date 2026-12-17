@@ -24,7 +24,10 @@ import {
   buildImportSqlConfirmText,
   isConnectionGloballyReadOnly,
 } from "../../utils/sqlFileIoUi";
-import type { PreviewSqlFileImportResult } from "../../types";
+import type {
+  ImportSqlFileResult,
+  PreviewSqlFileImportResult,
+} from "../../types";
 import {
   type SqlIoProgressPayload,
   sqlIoProgressPercent,
@@ -33,11 +36,80 @@ import {
 const { Text } = Typography;
 const DEFAULT_EXPORT_OPTIONS = { includeData: false, maxRows: 100_000 };
 
-function createSqlExportId(): string {
+function createSqlTaskId(): string {
   if (globalThis.crypto?.randomUUID) {
     return globalThis.crypto.randomUUID();
   }
-  return `export-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `sql-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+}
+
+function useSqlFileTask(kind: "import" | "export") {
+  const [active, setActive] = useState<{ id: string; table?: string } | null>(
+    null
+  );
+  const [canceling, setCanceling] = useState(false);
+  const idRef = useRef<string | null>(null);
+
+  const start = (table?: string) => {
+    const id = createSqlTaskId();
+    idRef.current = id;
+    setActive({ id, table });
+    return id;
+  };
+
+  const finish = () => {
+    idRef.current = null;
+    setActive(null);
+    setCanceling(false);
+  };
+
+  const cancel = async () => {
+    if (!active || active.id !== idRef.current || canceling) return;
+    setCanceling(true);
+    try {
+      const requestCancel =
+        kind === "import" ? api.cancelSqlImport : api.cancelSqlExport;
+      if (!(await requestCancel(active.id))) {
+        throw new Error("未找到正在执行的任务，请稍后重试。");
+      }
+    } catch (e) {
+      // 任务可能已结束，迟到的响应不能影响下一次操作。
+      if (active.id !== idRef.current) return;
+      setCanceling(false);
+      Modal.error({
+        title: kind === "import" ? "中断导入失败" : "取消导出失败",
+        content: String(e),
+      });
+    }
+  };
+
+  return { active, canceling, start, finish, cancel };
+}
+
+function showImportResult(r: ImportSqlFileResult) {
+  const remaining = Math.max(
+    0,
+    r.statements_total - r.statements_ok - r.statements_failed
+  );
+  const unexecuted = r.cancelled ? `，未执行 ${remaining}` : "";
+  const summary = `共 ${r.statements_total} 条，成功 ${r.statements_ok}，失败 ${r.statements_failed}${unexecuted}，耗时 ${r.elapsed_ms}ms`;
+  if (!r.cancelled && r.statements_failed === 0) {
+    Modal.success({ content: `导入完成：${summary}` });
+    return;
+  }
+  const content = (
+    <div style={{ whiteSpace: "pre-wrap", maxHeight: 360, overflow: "auto" }}>
+      {summary}
+      {r.statements_failed > 0 && `\n\n${buildImportFailureDetailsText(r)}`}
+    </div>
+  );
+  if (r.cancelled) {
+    Modal.warning({ title: "导入已中断", width: 560, content });
+  } else if (r.statements_ok === 0) {
+    Modal.error({ title: "导入失败", content });
+  } else {
+    Modal.warning({ title: "导入完成（部分失败）", width: 560, content });
+  }
 }
 
 function confirmImportStep(options: ModalFuncProps): Promise<boolean> {
@@ -125,14 +197,12 @@ export function DatabaseSqlFileActions({
   const { includeData, maxRows } = exportOptions[exportScope];
   const exportRowLimitLabel =
     exportScope === "database" ? "每表最多行数" : "最多导出行数";
-  const [importing, setImporting] = useState(false);
+  const importTask = useSqlFileTask("import");
+  const exportTask = useSqlFileTask("export");
+  const importing = importTask.active !== null;
+  const activeExport = exportTask.active;
   const importInFlightRef = useRef(false);
-  const [activeExport, setActiveExport] = useState<{ table?: string } | null>(
-    null
-  );
   const [choosingExportPath, setChoosingExportPath] = useState(false);
-  const [exportCanceling, setExportCanceling] = useState(false);
-  const exportIdRef = useRef<string | null>(null);
   const activeConnection = useConnectionStore((s) => s.activeConnection);
   const databaseType = activeConnection?.config.database_type;
   const isClickHouse = databaseType === "clickhouse";
@@ -231,7 +301,7 @@ export function DatabaseSqlFileActions({
       const filePath = await prepareSqlFileImport();
       if (!filePath) return;
 
-      setImporting(true);
+      const importId = importTask.start();
       try {
         importUnlistenRef.current = await listen<SqlIoProgressPayload>(
           "sql-import-progress",
@@ -246,64 +316,32 @@ export function DatabaseSqlFileActions({
         // 监听失败时仍继续导入
       }
 
-      const r = await api.importSqlFile(connId, database, filePath);
-      const store = useDatabaseStore.getState();
-      try {
-        await store.loadTables(connId, database);
-      } catch (err) {
-        console.error("导入后刷新表列表失败:", err);
-      }
-      try {
-        await store.refresh(connId);
-      } catch (err) {
-        console.error("导入后刷新连接视图失败:", err);
-      }
-      const base = `共 ${r.statements_total} 条，成功 ${r.statements_ok}，失败 ${r.statements_failed}，耗时 ${r.elapsed_ms}ms`;
-      if (r.statements_failed === 0) {
-        Modal.success({ content: `导入完成：${base}` });
-      } else if (r.statements_ok === 0) {
-        Modal.error({
-          title: "导入失败",
-          content: (
-            <div
-              style={{
-                whiteSpace: "pre-wrap",
-                maxHeight: 360,
-                overflow: "auto",
-              }}
-            >
-              {base}
-              {"\n\n"}
-              {buildImportFailureDetailsText(r)}
-            </div>
-          ),
-        });
-      } else {
-        Modal.warning({
-          title: "导入完成（部分失败）",
-          width: 560,
-          content: (
-            <div
-              style={{
-                whiteSpace: "pre-wrap",
-                maxHeight: 360,
-                overflow: "auto",
-              }}
-            >
-              {base}
-              {"\n\n"}
-              {buildImportFailureDetailsText(r)}
-            </div>
-          ),
-        });
-      }
+      const r = await api.importSqlFile(connId, database, filePath, importId);
+      showImportResult(r);
     } catch (e) {
-      Modal.error({ content: String(e) });
+      if (String(e).includes("导入已中断")) {
+        Modal.warning({ title: "导入已中断", content: String(e) });
+      } else {
+        Modal.error({ content: String(e) });
+      }
+      return;
     } finally {
       importInFlightRef.current = false;
-      setImporting(false);
+      importTask.finish();
       setImportProgress(null);
       cleanupImportListener();
+    }
+
+    const store = useDatabaseStore.getState();
+    try {
+      await store.loadTables(connId, database);
+    } catch (err) {
+      console.error("导入后刷新表列表失败:", err);
+    }
+    try {
+      await store.refresh(connId);
+    } catch (err) {
+      console.error("导入后刷新连接视图失败:", err);
     }
   };
 
@@ -349,11 +387,9 @@ export function DatabaseSqlFileActions({
     if (!outPath || typeof outPath !== "string") return;
 
     closeExportModal();
-    setActiveExport({ table: exportTable });
+    const exportId = exportTask.start(exportTable);
     cleanupExportListener();
     setExportProgress(null);
-    const exportId = isClickHouse ? createSqlExportId() : undefined;
-    exportIdRef.current = exportId ?? null;
     try {
       exportUnlistenRef.current = await listen<SqlIoProgressPayload>(
         "sql-export-progress",
@@ -388,10 +424,7 @@ export function DatabaseSqlFileActions({
       if (String(e).includes("导出已取消")) {
         Modal.warning({
           title: "导出已取消",
-          content:
-            exportTable === undefined
-              ? "已停止后续导出；如目标文件已创建，可删除后重新导出。"
-              : "已停止导出该表。",
+          content: "已停止导出，未写入不完整的目标文件。",
         });
         return;
       }
@@ -400,28 +433,11 @@ export function DatabaseSqlFileActions({
         content: String(e),
       });
     } finally {
-      setActiveExport(null);
-      setExportCanceling(false);
-      exportIdRef.current = null;
+      exportTask.finish();
       setExportProgress(null);
       cleanupExportListener();
     }
   };
-
-  const handleCancelExport = useCallback(async () => {
-    const exportId = exportIdRef.current;
-    if (!exportId) return;
-    setExportCanceling(true);
-    try {
-      await api.cancelSqlExport(exportId);
-    } catch (e) {
-      setExportCanceling(false);
-      Modal.error({
-        title: "取消导出失败",
-        content: String(e),
-      });
-    }
-  }, []);
 
   const importBlocked = disabled || !connId;
   const importPct = sqlIoProgressPercent(importProgress);
@@ -468,13 +484,23 @@ export function DatabaseSqlFileActions({
       <Modal
         title="正在导入 SQL"
         open={importing}
-        footer={null}
+        footer={
+          <Button
+            danger
+            loading={importTask.canceling}
+            onClick={() => void importTask.cancel()}
+          >
+            中断导入
+          </Button>
+        }
         closable={false}
         maskClosable={false}
         destroyOnHidden
       >
         <Text type="secondary" style={{ display: "block", marginBottom: 12 }}>
-          大文件解析与执行可能需较长时间，请勿关闭应用。
+          {importTask.canceling
+            ? "正在中断导入，等待当前语句停止…"
+            : "大文件解析与执行可能需较长时间，请勿关闭应用。"}
         </Text>
         {importParsing ? (
           <>
@@ -498,7 +524,8 @@ export function DatabaseSqlFileActions({
           </>
         ) : (
           <div style={{ textAlign: "center", padding: 16 }}>
-            <Spin tip="连接并准备…" />
+            <Spin />
+            {!importTask.canceling && <div>连接并准备…</div>}
           </div>
         )}
       </Modal>
@@ -507,27 +534,24 @@ export function DatabaseSqlFileActions({
         title="正在导出 SQL"
         open={activeExport !== null}
         footer={
-          exportIdRef.current
-            ? [
-                <Button
-                  key="cancel-export"
-                  danger
-                  loading={exportCanceling}
-                  onClick={() => void handleCancelExport()}
-                >
-                  取消导出
-                </Button>,
-              ]
-            : null
+          <Button
+            danger
+            loading={exportTask.canceling}
+            onClick={() => void exportTask.cancel()}
+          >
+            取消导出
+          </Button>
         }
         closable={false}
         maskClosable={false}
         destroyOnHidden
       >
         <Text type="secondary" style={{ display: "block", marginBottom: 12 }}>
-          {activeExport?.table === undefined
-            ? "正在导出表 / 视图 / 数据 / 触发器等对象，请勿关闭应用。"
-            : `正在导出表「${activeExport.table}」，请勿关闭应用。`}
+          {exportTask.canceling
+            ? "正在中断导出…"
+            : activeExport?.table === undefined
+              ? "正在导出表 / 视图 / 数据 / 触发器等对象，请勿关闭应用。"
+              : `正在导出表「${activeExport.table}」，请勿关闭应用。`}
         </Text>
         {exportPct !== undefined ? (
           <>
@@ -544,7 +568,8 @@ export function DatabaseSqlFileActions({
           </>
         ) : (
           <div style={{ textAlign: "center", padding: 16 }}>
-            <Spin tip="准备导出…" />
+            <Spin />
+            {!exportTask.canceling && <div>准备导出…</div>}
           </div>
         )}
       </Modal>

@@ -14,7 +14,12 @@ import { DatabaseSqlFileActions } from "../components/database/DatabaseSqlFileAc
 import { emptyConnState, useDatabaseStore } from "../stores/databaseStore";
 import { useConnectionStore } from "../stores/connectionStore";
 import * as api from "../services/tauriCommands";
-import type { ActiveConnection, SqlExecuteResult } from "../types";
+import type {
+  ActiveConnection,
+  ExportSqlFileResult,
+  ImportSqlFileResult,
+  SqlExecuteResult,
+} from "../types";
 
 const { mockPreviewSqlFileImport } = vi.hoisted(() => ({
   mockPreviewSqlFileImport: vi.fn(),
@@ -30,6 +35,7 @@ vi.mock("../services/tauriCommands", () => ({
   executeSql: vi.fn(),
   previewSqlFileImport: mockPreviewSqlFileImport,
   importSqlFile: vi.fn(),
+  cancelSqlImport: vi.fn(),
   exportDatabaseToFile: vi.fn(),
   cancelSqlExport: vi.fn(),
   alterDatabaseCharset: vi.fn(),
@@ -87,6 +93,47 @@ const mockActiveConnection: ActiveConnection = {
   },
 };
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function startImport() {
+  const task = deferred<ImportSqlFileResult>();
+  mockApi.importSqlFile.mockReturnValueOnce(task.promise);
+  render(<DatabaseSqlFileActions connId="conn-1" database="mydb" />);
+  fireEvent.click(screen.getByRole("button", { name: "导入 SQL 文件" }));
+  await waitFor(() => expect(mockApi.importSqlFile).toHaveBeenCalledTimes(1));
+  const cancel = await screen.findByRole("button", { name: "中断导入" });
+  return { ...task, cancel };
+}
+
+async function startExport(table?: string) {
+  const task = deferred<ExportSqlFileResult>();
+  mockApi.exportDatabaseToFile.mockReturnValueOnce(task.promise);
+  const actions = <DatabaseSqlFileActions connId="conn-1" database="mydb" />;
+  const { rerender } = render(
+    <DatabaseSqlFileActions
+      connId="conn-1"
+      database="mydb"
+      exportTable={table}
+      onCloseTableExport={() => rerender(actions)}
+    />
+  );
+  if (!table) fireEvent.click(screen.getAllByRole("button")[1]);
+  fireEvent.click(screen.getByRole("button", { name: "选择保存路径" }));
+  await waitFor(() =>
+    expect(mockApi.exportDatabaseToFile).toHaveBeenCalledTimes(1)
+  );
+  const cancel = await screen.findByRole("button", { name: "取消导出" });
+  return { ...task, cancel };
+}
+
 function setupStoreWithDb(database: string) {
   useDatabaseStore.getState().reset();
   useDatabaseStore.setState({
@@ -143,6 +190,7 @@ describe("DatabaseSqlFileActions", () => {
       file_path: "/tmp/export.sql",
       elapsed_ms: 10,
     });
+    mockApi.cancelSqlImport.mockResolvedValue(true);
     mockApi.cancelSqlExport.mockResolvedValue(true);
     mockApi.listTables.mockResolvedValue([]);
     mockApi.listDatabases.mockResolvedValue(["mydb"]);
@@ -179,7 +227,8 @@ describe("DatabaseSqlFileActions", () => {
       expect(mockApi.importSqlFile).toHaveBeenCalledWith(
         "conn-1",
         "main",
-        "/tmp/fake.sql"
+        "/tmp/fake.sql",
+        expect.any(String)
       );
     });
     expect(open).toHaveBeenCalledWith({
@@ -239,13 +288,14 @@ describe("DatabaseSqlFileActions", () => {
     let finishImport!: () => void;
     mockApi.importSqlFile.mockReturnValueOnce(
       new Promise((resolve) => {
-        finishImport = () => resolve({
-          statements_total: 2,
-          statements_ok: 2,
-          statements_failed: 0,
-          failures: [],
-          elapsed_ms: 10,
-        });
+        finishImport = () =>
+          resolve({
+            statements_total: 2,
+            statements_ok: 2,
+            statements_failed: 0,
+            failures: [],
+            elapsed_ms: 10,
+          });
       })
     );
     render(<DatabaseSqlFileActions connId="conn-1" database="mydb" />);
@@ -262,7 +312,9 @@ describe("DatabaseSqlFileActions", () => {
     expect(event).toBe("sql-import-progress");
     act(() => onProgress({ event, id: 1, payload: { current: 1, total: 2 } }));
     expect(confirmation).not.toBeInTheDocument();
-    const progress = await screen.findByRole("dialog", { name: "正在导入 SQL" });
+    const progress = await screen.findByRole("dialog", {
+      name: "正在导入 SQL",
+    });
     expect(progress).toBeVisible();
     const bar = within(progress).getByRole("progressbar");
     expect(bar).toBeVisible();
@@ -277,6 +329,109 @@ describe("DatabaseSqlFileActions", () => {
     expect(Modal.success).toHaveBeenCalledTimes(1);
     expect(progress).not.toBeInTheDocument();
     expect(importBtn).toBeEnabled();
+  });
+
+  it("中断导入时等待当前语句停止，刷新视图并展示未执行数量和失败详情", async () => {
+    const loadTables = vi.spyOn(useDatabaseStore.getState(), "loadTables");
+    const refresh = vi.spyOn(useDatabaseStore.getState(), "refresh");
+    const task = await startImport();
+    const importId = mockApi.importSqlFile.mock.calls[0][3];
+    expect(importId).toEqual(expect.any(String));
+    fireEvent.click(task.cancel);
+    expect(mockApi.cancelSqlImport).toHaveBeenCalledWith(importId);
+    expect(task.cancel).toHaveClass("ant-btn-loading");
+    expect(screen.getByText("正在中断导入，等待当前语句停止…")).toBeVisible();
+    expect(Modal.warning).not.toHaveBeenCalled();
+
+    await act(async () =>
+      task.resolve({
+        cancelled: true,
+        statements_total: 7,
+        statements_ok: 2,
+        statements_failed: 1,
+        failures: [
+          {
+            statement_index: 3,
+            statement_preview: "INSERT INTO t",
+            error: "syntax",
+          },
+        ],
+        elapsed_ms: 48,
+      })
+    );
+
+    expect(loadTables).toHaveBeenCalledWith("conn-1", "mydb");
+    expect(refresh).toHaveBeenCalledWith("conn-1");
+    expect(task.cancel).not.toBeInTheDocument();
+    expect(Modal.success).not.toHaveBeenCalled();
+    expect(Modal.error).not.toHaveBeenCalled();
+    const warning = vi.mocked(Modal.warning).mock.calls[0][0] as ModalFuncProps;
+    expect(warning.title).toBe("导入已中断");
+    const { container } = render(<>{warning.content}</>);
+    expect(container).toHaveTextContent(
+      "共 7 条，成功 2，失败 1，未执行 4，耗时 48ms"
+    );
+    expect(container).toHaveTextContent("第 3 条：INSERT INTO t 错误：syntax");
+  });
+
+  it("导入执行结束后刷新表列表期间不再接受中断请求", async () => {
+    const refreshing = deferred<void>();
+    vi.spyOn(useDatabaseStore.getState(), "loadTables").mockReturnValueOnce(
+      refreshing.promise
+    );
+    const task = await startImport();
+    await act(async () =>
+      task.resolve({
+        statements_total: 1,
+        statements_ok: 1,
+        statements_failed: 0,
+        failures: [],
+        elapsed_ms: 12,
+      })
+    );
+    expect(task.cancel).not.toBeInTheDocument();
+    await act(async () => refreshing.resolve());
+    expect(Modal.success).toHaveBeenCalledTimes(1);
+  });
+
+  it("中断后无失败语句也提示中断，未执行条数不为负数", async () => {
+    const task = await startImport();
+    await act(async () =>
+      task.resolve({
+        cancelled: true,
+        statements_total: 0,
+        statements_ok: 1,
+        statements_failed: 0,
+        failures: [],
+        elapsed_ms: 12,
+      })
+    );
+    expect(Modal.success).not.toHaveBeenCalled();
+    const warning = vi.mocked(Modal.warning).mock.calls[0][0] as ModalFuncProps;
+    expect(warning.title).toBe("导入已中断");
+    const { container } = render(<>{warning.content}</>);
+    expect(container).toHaveTextContent("未执行 0");
+  });
+
+  it("中断导入请求失败后可重试，后端抛出导入已中断时仅提示警告", async () => {
+    mockApi.cancelSqlImport.mockRejectedValueOnce(new Error("中断请求失败"));
+    const task = await startImport();
+    fireEvent.click(task.cancel);
+    await waitFor(() =>
+      expect(Modal.error).toHaveBeenCalledWith({
+        title: "中断导入失败",
+        content: expect.stringContaining("中断请求失败"),
+      })
+    );
+    await waitFor(() => expect(task.cancel).not.toHaveClass("ant-btn-loading"));
+    expect(screen.queryByText(/正在中断导入/)).not.toBeInTheDocument();
+    fireEvent.click(task.cancel);
+    expect(mockApi.cancelSqlImport).toHaveBeenCalledTimes(2);
+    await act(async () => task.reject(new Error("导入已中断")));
+    expect(Modal.warning).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "导入已中断" })
+    );
+    expect(Modal.error).toHaveBeenCalledTimes(1);
   });
 
   it("连续点击只启动一次导入预检，取消选文件后可重试", async () => {
@@ -306,7 +461,8 @@ describe("DatabaseSqlFileActions", () => {
       expect(mockApi.importSqlFile).toHaveBeenCalledWith(
         "conn-1",
         "mydb",
-        "/tmp/fake.sql"
+        "/tmp/fake.sql",
+        expect.any(String)
       );
     });
 
@@ -422,43 +578,23 @@ describe("DatabaseSqlFileActions", () => {
     );
   });
 
-  it("导出进行中可使用同一个 exportId 取消", async () => {
-    const clickhouseConnection: ActiveConnection = {
-      ...mockActiveConnection,
-      config: {
-        ...mockActiveConnection.config,
-        database_type: "clickhouse",
-        name: "ClickHouse 测试",
-        port: 8123,
-      },
-    };
-    useConnectionStore.setState({
-      activeConnections: { "conn-1": clickhouseConnection },
-      activeConnId: "conn-1",
-      activeConnection: clickhouseConnection,
-    });
-    let finishExport: (() => void) | undefined;
-    mockApi.exportDatabaseToFile.mockReturnValue(
-      new Promise((resolve) => {
-        finishExport = () =>
-          resolve({
-            tables_exported: 1,
-            views_exported: 0,
-            triggers_exported: 0,
-            events_exported: 0,
-            insert_rows: 0,
-            file_path: "/tmp/export.sql",
-            elapsed_ms: 10,
-          });
-      })
-    );
-
-    render(<DatabaseSqlFileActions connId="conn-1" database="mydb" />);
-
-    fireEvent.click(screen.getAllByRole("button")[1]);
-    fireEvent.click(screen.getByRole("button", { name: "选择保存路径" }));
-
-    await waitFor(() => {
+  it.each([
+    ["mysql", undefined],
+    ["mysql", "users"],
+    ["clickhouse", undefined],
+  ] as const)(
+    "%s 导出 %s 时可使用同一个 exportId 取消并提示未写入不完整文件",
+    async (databaseType, table) => {
+      useConnectionStore.setState({
+        activeConnection: {
+          ...mockActiveConnection,
+          config: {
+            ...mockActiveConnection.config,
+            database_type: databaseType,
+          },
+        },
+      });
+      const task = await startExport(table);
       expect(mockApi.exportDatabaseToFile).toHaveBeenCalledWith(
         "conn-1",
         "mydb",
@@ -466,17 +602,56 @@ describe("DatabaseSqlFileActions", () => {
         false,
         100_000,
         expect.any(String),
-        undefined
+        table
       );
-    });
-    const exportId = mockApi.exportDatabaseToFile.mock.calls[0]?.[5];
-
-    fireEvent.click(screen.getByRole("button", { name: "取消导出" }));
-
-    await waitFor(() => {
+      const exportId = mockApi.exportDatabaseToFile.mock.calls[0][5];
+      fireEvent.click(task.cancel);
       expect(mockApi.cancelSqlExport).toHaveBeenCalledWith(exportId);
-    });
+      expect(task.cancel).toHaveClass("ant-btn-loading");
+      expect(screen.getByText("正在中断导出…")).toBeVisible();
+      expect(Modal.warning).not.toHaveBeenCalled();
+      await act(async () => task.reject(new Error("导出已取消")));
+      expect(task.cancel).not.toBeInTheDocument();
+      expect(Modal.warning).toHaveBeenCalledWith({
+        title: "导出已取消",
+        content: "已停止导出，未写入不完整的目标文件。",
+      });
+      expect(Modal.success).not.toHaveBeenCalled();
+      expect(Modal.error).not.toHaveBeenCalled();
+    }
+  );
 
-    finishExport?.();
+  it("后端未找到导入任务时允许重试，忽略任务结束后才到达的请求错误", async () => {
+    const retry = deferred<boolean>();
+    mockApi.cancelSqlImport
+      .mockResolvedValueOnce(false)
+      .mockReturnValueOnce(retry.promise);
+    const task = await startImport();
+    await act(async () => fireEvent.click(task.cancel));
+    await waitFor(() => expect(task.cancel).not.toHaveClass("ant-btn-loading"));
+    expect(Modal.error).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "中断导入失败" })
+    );
+    fireEvent.click(task.cancel);
+    await act(async () => task.reject(new Error("导入已中断")));
+    await act(async () => retry.reject(new Error("迟到的请求错误")));
+    expect(Modal.error).toHaveBeenCalledTimes(1);
+  });
+
+  it("取消导出请求失败后恢复按钮并允许重试", async () => {
+    mockApi.cancelSqlExport.mockRejectedValueOnce(new Error("取消请求失败"));
+    const task = await startExport();
+    fireEvent.click(task.cancel);
+    await waitFor(() =>
+      expect(Modal.error).toHaveBeenCalledWith({
+        title: "取消导出失败",
+        content: expect.stringContaining("取消请求失败"),
+      })
+    );
+    await waitFor(() => expect(task.cancel).not.toHaveClass("ant-btn-loading"));
+    expect(screen.queryByText(/正在中断导出/)).not.toBeInTheDocument();
+    fireEvent.click(task.cancel);
+    expect(mockApi.cancelSqlExport).toHaveBeenCalledTimes(2);
+    await act(async () => task.reject(new Error("导出已取消")));
   });
 });

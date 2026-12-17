@@ -657,6 +657,7 @@ export interface PreviewSqlFileImportResult {
 
 /** 自文件导入 SQL 的执行结果（失败条目不中断整体导入） */
 export interface ImportSqlFileResult {
+  cancelled?: boolean;
   statements_total: number;
   statements_ok: number;
   statements_failed: number;

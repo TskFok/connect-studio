@@ -371,7 +371,7 @@ describe("DatabaseOverview", () => {
         "/tmp/users.sql",
         true,
         25,
-        undefined,
+        expect.any(String),
         "users"
       );
     });

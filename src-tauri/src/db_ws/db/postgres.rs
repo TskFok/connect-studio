@@ -416,7 +416,7 @@ pub async fn get_table_structure(
         .collect())
 }
 
-async fn finish_table_query<T>(
+pub(crate) async fn finish_table_query<T>(
     client: deadpool_postgres::Client,
     result: Result<T, String>,
     handle: &PostgresPoolHandle,

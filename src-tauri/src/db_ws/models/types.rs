@@ -837,8 +837,10 @@ pub struct ImportSqlStatementFailure {
 }
 
 /// 从文件批量执行 SQL 的结果（失败条目不中断后续语句）
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ImportSqlFileResult {
+    #[serde(default)]
+    pub cancelled: bool,
     pub statements_total: u32,
     pub statements_ok: u32,
     pub statements_failed: u32,
@@ -1269,6 +1271,7 @@ mod tests {
     #[test]
     fn test_import_sql_file_result_serialization() {
         let r = ImportSqlFileResult {
+            cancelled: true,
             statements_total: 10,
             statements_ok: 8,
             statements_failed: 2,
@@ -1288,6 +1291,11 @@ mod tests {
         };
         let json = serde_json::to_string(&r).unwrap();
         let d: ImportSqlFileResult = serde_json::from_str(&json).unwrap();
+        assert!(d.cancelled);
+        let mut legacy = serde_json::to_value(&d).unwrap();
+        legacy.as_object_mut().unwrap().remove("cancelled");
+        let old: ImportSqlFileResult = serde_json::from_value(legacy).unwrap();
+        assert!(!old.cancelled);
         assert_eq!(d.statements_total, 10);
         assert_eq!(d.statements_failed, 2);
         assert_eq!(d.failures.len(), 2);

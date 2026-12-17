@@ -10,25 +10,27 @@ const MAX_RETAINED: usize = 256;
 type QueryKey = (String, String);
 
 #[derive(Clone)]
-pub struct TableQueryCancellation {
+pub struct QueryCancellation {
     requested: watch::Sender<bool>,
+    message: &'static str,
 }
 
-impl Default for TableQueryCancellation {
+impl Default for QueryCancellation {
     fn default() -> Self {
         Self {
             requested: watch::channel(false).0,
+            message: CANCELLED,
         }
     }
 }
 
-impl TableQueryCancellation {
+impl QueryCancellation {
     pub fn is_cancelled(&self) -> bool {
         *self.requested.borrow()
     }
     pub fn check(&self) -> Result<(), String> {
         if self.is_cancelled() {
-            Err(CANCELLED.into())
+            Err(self.message.into())
         } else {
             Ok(())
         }
@@ -44,44 +46,56 @@ impl TableQueryCancellation {
         self.check()?;
         tokio::select! {
             biased;
-            _ = requested.changed() => Err(CANCELLED.into()),
+            _ = requested.changed() => Err(self.message.into()),
             result = future => { self.check()?; result }
         }
     }
 }
 
 enum Entry {
-    Running(TableQueryCancellation),
+    Running(QueryCancellation),
     Pending(Instant),
     Finished(Instant),
 }
 
 #[derive(Clone, Default)]
-pub struct TableQueryRegistry {
+pub struct QueryRegistry {
     entries: Arc<Mutex<HashMap<QueryKey, Entry>>>,
 }
 
-impl TableQueryRegistry {
+impl QueryRegistry {
     pub fn register(
         &self,
         connection: &str,
         execution: Option<&str>,
-    ) -> Result<TableQueryGuard, String> {
-        let cancellation = TableQueryCancellation::default();
+    ) -> Result<QueryGuard, String> {
+        self.register_with_message(connection, execution, CANCELLED)
+    }
+
+    pub(crate) fn register_with_message(
+        &self,
+        connection: &str,
+        execution: Option<&str>,
+        message: &'static str,
+    ) -> Result<QueryGuard, String> {
+        let cancellation = QueryCancellation {
+            message,
+            ..Default::default()
+        };
         let key = execution.map(|execution| (connection.to_string(), execution.to_string()));
         if let Some(key) = &key {
             let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
             Self::prune(&mut entries);
             match entries.get(key) {
                 Some(Entry::Running(_) | Entry::Finished(_)) => {
-                    return Err("表查询执行标识已使用".into())
+                    return Err("任务执行标识已使用".into())
                 }
                 Some(Entry::Pending(_)) => cancellation.cancel(),
                 None => {}
             }
             entries.insert(key.clone(), Entry::Running(cancellation.clone()));
         }
-        Ok(TableQueryGuard {
+        Ok(QueryGuard {
             cancellation,
             key,
             registry: self.clone(),
@@ -94,9 +108,8 @@ impl TableQueryRegistry {
         Self::prune(&mut entries);
         let key = (connection.to_string(), execution.to_string());
         match entries.get(&key) {
-            Some(Entry::Running(token)) => token.cancel(),
-            Some(Entry::Finished(_)) => return false,
-            Some(Entry::Pending(_)) => {}
+            Some(Entry::Running(token)) if !token.is_cancelled() => token.cancel(),
+            Some(_) => return false,
             None => {
                 entries.insert(key, Entry::Pending(Instant::now()));
             }
@@ -127,13 +140,22 @@ impl TableQueryRegistry {
     }
 }
 
-pub struct TableQueryGuard {
-    pub cancellation: TableQueryCancellation,
+pub struct QueryGuard {
+    pub cancellation: QueryCancellation,
     key: Option<QueryKey>,
-    registry: TableQueryRegistry,
+    registry: QueryRegistry,
 }
 
-impl Drop for TableQueryGuard {
+impl QueryGuard {
+    /// 先在注册表中关闭取消窗口，再检查最后一次请求，避免取消与文件替换同时成功。
+    pub(crate) fn finish(self) -> Result<(), String> {
+        let cancellation = self.cancellation.clone();
+        drop(self);
+        cancellation.check()
+    }
+}
+
+impl Drop for QueryGuard {
     fn drop(&mut self) {
         if let Some(key) = self.key.take() {
             let mut entries = self
@@ -142,10 +164,15 @@ impl Drop for TableQueryGuard {
                 .lock()
                 .unwrap_or_else(|e| e.into_inner());
             entries.insert(key, Entry::Finished(Instant::now()));
-            TableQueryRegistry::prune(&mut entries);
+            QueryRegistry::prune(&mut entries);
         }
     }
 }
+
+// 表查询沿用原有接口，SQL 文件任务共用同一套通知、登记和清理逻辑。
+pub type TableQueryCancellation = QueryCancellation;
+pub type TableQueryRegistry = QueryRegistry;
+pub type TableQueryGuard = QueryGuard;
 
 #[cfg(test)]
 mod tests {
@@ -155,6 +182,25 @@ mod tests {
         Arc,
     };
     use std::time::Duration;
+
+    #[test]
+    fn repeated_cancellation_is_rejected_before_and_after_registration() {
+        let registry = TableQueryRegistry::default();
+        assert!(registry.cancel("import", "pending"));
+        assert!(!registry.cancel("import", "pending"));
+        let guard = registry.register("import", Some("pending")).unwrap();
+        assert!(guard.cancellation.is_cancelled());
+        assert!(!registry.cancel("import", "pending"));
+        drop(guard);
+        assert!(!registry.cancel("import", "pending"));
+
+        let guard = registry.register("export", Some("running")).unwrap();
+        assert!(registry.cancel("export", "running"));
+        assert!(guard.cancellation.is_cancelled());
+        assert!(!registry.cancel("export", "running"));
+        drop(guard);
+        assert!(!registry.cancel("export", "running"));
+    }
 
     #[tokio::test]
     async fn cancellation_before_registration_prevents_starting_work() {

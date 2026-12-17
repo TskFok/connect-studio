@@ -1275,13 +1275,20 @@ export async function previewSqlFileImport(
 export async function importSqlFile(
   connId: string,
   database: string | null,
-  filePath: string
+  filePath: string,
+  importId?: string
 ): Promise<ImportSqlFileResult> {
   return invoke<ImportSqlFileResult>("import_sql_file", {
     connId,
     database,
     filePath,
+    importId,
   });
+}
+
+/** 请求中断指定的 SQL 文件导入任务。 */
+export async function cancelSqlImport(importId: string): Promise<boolean> {
+  return invoke<boolean>("cancel_sql_import", { importId });
 }
 
 /**
@@ -1308,7 +1315,7 @@ export async function exportDatabaseToFile(
 }
 
 /**
- * 协作式取消正在执行的 SQL 文件导出。当前用于 ClickHouse 按表数据导出。
+ * 请求取消指定的整库或单表 SQL 文件导出任务。
  */
 export async function cancelSqlExport(exportId: string): Promise<boolean> {
   return invoke<boolean>("cancel_sql_export", { exportId });

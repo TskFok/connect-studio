@@ -11,7 +11,6 @@ use db::connection::ConnectionManager;
 use db::postgres::PostgresCancelHandle;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, OnceLock};
 use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
@@ -35,8 +34,8 @@ pub struct DbAppState {
     pub table_queries: db::table_query::TableQueryRegistry,
     /// SQL 编辑器 MySQL 查询生命周期，按连接和执行标识隔离。
     pub mysql_queries: db::mysql_query::MysqlQueryRegistry,
-    /// 正在导出的 SQL 文件：导出令牌（export_id）-> 协作式取消标记。
-    pub running_sql_exports: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    /// SQL 文件任务按操作类型与任务 ID 隔离。
+    pub running_sql_files: db::table_query::QueryRegistry,
     /// 尚未领取的二进制文件导出，最多保留一个有效的一次性 ID。
     pub binary_exports: commands::file_io::BinaryExportRegistry,
 }
@@ -52,7 +51,7 @@ impl DbAppState {
             running_queries: Arc::new(Mutex::new(HashMap::new())),
             table_queries: db::table_query::TableQueryRegistry::default(),
             mysql_queries: db::mysql_query::MysqlQueryRegistry::default(),
-            running_sql_exports: Arc::new(Mutex::new(HashMap::new())),
+            running_sql_files: db::table_query::QueryRegistry::default(),
             binary_exports: commands::file_io::BinaryExportRegistry::default(),
         }
     }

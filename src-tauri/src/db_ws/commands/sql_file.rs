@@ -9,6 +9,7 @@ use crate::db_ws::db::sql_utils::{
 };
 use crate::db_ws::db::sqlite;
 use crate::db_ws::db::sqlserver;
+use crate::db_ws::db::table_query::QueryCancellation;
 use crate::db_ws::models::types::{
     ExportSqlFileResult, ImportSqlFileResult, ImportSqlStatementFailure, TableInfo,
 };
@@ -20,7 +21,6 @@ use std::io::BufWriter;
 use std::io::ErrorKind;
 use std::io::Write;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tauri::AppHandle;
@@ -89,47 +89,51 @@ fn is_select_like(sql: &str) -> bool {
         || upper.starts_with("WITH")
 }
 
-async fn run_one_statement(conn: &mut mysql_async::Conn, stmt: &str) -> Result<(), String> {
-    if is_select_like(stmt) {
-        let _: Vec<mysql_async::Row> = conn.query(stmt).await.map_err(|e| format!("{}", e))?;
-    } else {
-        conn.query_drop(stmt).await.map_err(|e| format!("{}", e))?;
+trait ImportExecutor {
+    fn run_statement(
+        &mut self,
+        stmt: &str,
+    ) -> impl std::future::Future<Output = Result<(), String>> + Send;
+}
+
+impl ImportExecutor for mysql_async::Conn {
+    async fn run_statement(&mut self, stmt: &str) -> Result<(), String> {
+        if is_select_like(stmt) {
+            let _: Vec<mysql_async::Row> = self.query(stmt).await.map_err(|e| format!("{}", e))?;
+        } else {
+            self.query_drop(stmt).await.map_err(|e| format!("{}", e))?;
+        }
+        Ok(())
     }
-    Ok(())
 }
 
-async fn run_one_postgres_statement(
-    client: &deadpool_postgres::Client,
-    stmt: &str,
-) -> Result<(), String> {
-    client
-        .simple_query(stmt)
-        .await
-        .map(|_| ())
-        .map_err(|e| format_pg_error("导入 SQL", e))
+impl ImportExecutor for deadpool_postgres::Client {
+    async fn run_statement(&mut self, stmt: &str) -> Result<(), String> {
+        self.simple_query(stmt)
+            .await
+            .map(|_| ())
+            .map_err(|e| format_pg_error("导入 SQL", e))
+    }
 }
 
-async fn run_one_sqlserver_batch(
-    client: &mut bb8::PooledConnection<'_, sqlserver::SqlServerConnectionManager>,
-    batch: &str,
-) -> Result<(), String> {
-    client
-        .simple_query(batch)
-        .await
-        .map_err(|e| sqlserver::normalize_sqlserver_error("导入 SQL", e.to_string()))?
-        .into_results()
-        .await
-        .map(|_| ())
-        .map_err(|e| sqlserver::normalize_sqlserver_error("导入 SQL", e.to_string()))
+impl ImportExecutor for sqlserver::SqlServerConnection {
+    async fn run_statement(&mut self, stmt: &str) -> Result<(), String> {
+        self.simple_query(stmt)
+            .await
+            .map_err(|e| sqlserver::normalize_sqlserver_error("导入 SQL", e.to_string()))?
+            .into_results()
+            .await
+            .map(|_| ())
+            .map_err(|e| sqlserver::normalize_sqlserver_error("导入 SQL", e.to_string()))
+    }
 }
 
-async fn run_one_clickhouse_statement(
-    client: &clickhouse_rs::Client,
-    stmt: &str,
-) -> Result<(), String> {
-    clickhouse::run_sql_on_client(client, stmt, false, Instant::now())
-        .await
-        .map(|_| ())
+impl ImportExecutor for clickhouse_rs::Client {
+    async fn run_statement(&mut self, stmt: &str) -> Result<(), String> {
+        clickhouse::run_sql_on_client(self, stmt, false, Instant::now())
+            .await
+            .map(|_| ())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -312,43 +316,11 @@ struct ClickHouseExportTableRow {
 
 #[derive(Clone, Copy)]
 struct SqlExportOptions<'a> {
+    token: &'a QueryCancellation,
     database: &'a str,
     table: Option<&'a str>,
     include_data: bool,
     max_rows: u64,
-}
-
-#[derive(Debug, Clone)]
-struct SqlExportCancelToken {
-    cancelled: Arc<AtomicBool>,
-}
-
-impl SqlExportCancelToken {
-    fn new() -> Self {
-        Self {
-            cancelled: Arc::new(AtomicBool::new(false)),
-        }
-    }
-
-    fn from_arc(cancelled: Arc<AtomicBool>) -> Self {
-        Self { cancelled }
-    }
-
-    fn flag(&self) -> Arc<AtomicBool> {
-        Arc::clone(&self.cancelled)
-    }
-
-    fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
-    }
-
-    fn check(&self) -> Result<(), String> {
-        if self.cancelled.load(Ordering::SeqCst) {
-            Err("导出已取消".to_string())
-        } else {
-            Ok(())
-        }
-    }
 }
 
 fn ensure_semicolon(sql: &str) -> String {
@@ -983,7 +955,9 @@ fn build_postgres_export_script(
     metadata: &PgExportMetadata,
     inserts: &[PgExportInsertBatch],
     single_table: bool,
+    token: &QueryCancellation,
 ) -> Result<String, String> {
+    token.check()?;
     if metadata.schema.trim().is_empty() {
         return Err("schema 名称不能为空".to_string());
     }
@@ -1004,6 +978,7 @@ fn build_postgres_export_script(
     ));
 
     for sequence in &metadata.sequences {
+        token.check()?;
         if let Some(ddl) = &sequence.create {
             append_ddl(&mut out, ddl);
         }
@@ -1012,6 +987,7 @@ fn build_postgres_export_script(
     if !metadata.tables.is_empty() {
         out.push_str("/* Tables */\n");
         for table in &metadata.tables {
+            token.check()?;
             out.push_str(&format!("/* table {} */\n", pg_id(&table.name)));
             append_ddl(&mut out, &table.ddl);
             out.push('\n');
@@ -1019,6 +995,7 @@ fn build_postgres_export_script(
     }
 
     for sequence in &metadata.sequences {
+        token.check()?;
         if let Some(ddl) = &sequence.ownership {
             append_ddl(&mut out, ddl);
         }
@@ -1027,6 +1004,7 @@ fn build_postgres_export_script(
     if !metadata.routines.is_empty() {
         out.push_str("/* Functions and procedures */\n");
         for routine in &metadata.routines {
+            token.check()?;
             out.push_str(&format!("/* routine {} */\n", routine.name));
             append_ddl(&mut out, &routine.ddl);
         }
@@ -1036,6 +1014,7 @@ fn build_postgres_export_script(
     if !inserts.is_empty() {
         out.push_str("/* Data */\n");
         for batch in inserts {
+            token.check()?;
             if batch.rows.is_empty() {
                 continue;
             }
@@ -1045,26 +1024,30 @@ fn build_postgres_export_script(
                 .map(|c| pg_id(c))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let values = batch
-                .rows
-                .iter()
-                .map(|row| format!("({})", row.join(", ")))
-                .collect::<Vec<_>>()
-                .join(", ");
             let identity_override = if single_table {
                 " OVERRIDING SYSTEM VALUE"
             } else {
                 ""
             };
             out.push_str(&format!(
-                "INSERT INTO {} ({}){} VALUES {};\n",
+                "INSERT INTO {} ({}){} VALUES ",
                 pg_id(&batch.table),
                 cols,
-                identity_override,
-                values
+                identity_override
             ));
+            for (index, row) in batch.rows.iter().enumerate() {
+                token.check()?;
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                out.push('(');
+                out.push_str(&row.join(", "));
+                out.push(')');
+            }
+            out.push_str(";\n");
         }
         for sequence in &metadata.sequences {
+            token.check()?;
             append_ddl(&mut out, &sequence.restore_value);
         }
         out.push('\n');
@@ -1073,6 +1056,7 @@ fn build_postgres_export_script(
     if !metadata.views.is_empty() {
         out.push_str("/* Views */\n");
         for view in &metadata.views {
+            token.check()?;
             out.push_str(&format!("/* view {} */\n", pg_id(&view.name)));
             append_ddl(&mut out, &view.ddl);
             out.push('\n');
@@ -1082,6 +1066,7 @@ fn build_postgres_export_script(
     if !metadata.indexes.is_empty() {
         out.push_str("/* Indexes */\n");
         for idx in &metadata.indexes {
+            token.check()?;
             out.push_str(&format!("/* index {} */\n", pg_id(&idx.name)));
             append_ddl(&mut out, &idx.ddl);
         }
@@ -1091,6 +1076,7 @@ fn build_postgres_export_script(
     if !metadata.foreign_keys.is_empty() {
         out.push_str("/* Foreign keys */\n");
         for fk in &metadata.foreign_keys {
+            token.check()?;
             out.push_str(&format!("/* foreign key {} */\n", pg_id(&fk.name)));
             append_ddl(&mut out, &fk.ddl);
         }
@@ -1100,6 +1086,7 @@ fn build_postgres_export_script(
     if !metadata.triggers.is_empty() {
         out.push_str("/* Triggers */\n");
         for trigger in &metadata.triggers {
+            token.check()?;
             out.push_str(&format!("/* trigger {} */\n", pg_id(&trigger.name)));
             append_ddl(&mut out, &trigger.ddl);
         }
@@ -1349,7 +1336,9 @@ fn append_sqlserver_batch(out: &mut String, ddl: &str) {
 fn build_sqlserver_export_script(
     metadata: &SqlServerExportMetadata,
     inserts: &[SqlServerExportInsertBatch],
+    token: &QueryCancellation,
 ) -> Result<String, String> {
+    token.check()?;
     if metadata.schema.trim().is_empty() {
         return Err("schema 名称不能为空".to_string());
     }
@@ -1369,6 +1358,7 @@ fn build_sqlserver_export_script(
     if !metadata.tables.is_empty() {
         out.push_str("/* Tables */\n");
         for table in &metadata.tables {
+            token.check()?;
             out.push_str(&format!("/* table {} */\n", sqlserver_id(&table.name)));
             append_sqlserver_batch(&mut out, &table.ddl);
             out.push('\n');
@@ -1378,6 +1368,7 @@ fn build_sqlserver_export_script(
     if !metadata.routines.is_empty() {
         out.push_str("/* Functions and procedures */\n");
         for routine in &metadata.routines {
+            token.check()?;
             out.push_str(&format!("/* routine {} */\n", routine.name));
             append_sqlserver_batch(&mut out, &routine.ddl);
         }
@@ -1387,6 +1378,7 @@ fn build_sqlserver_export_script(
     if !inserts.is_empty() {
         out.push_str("/* Data */\n");
         for batch in inserts {
+            token.check()?;
             if batch.rows.is_empty() || batch.columns.is_empty() {
                 continue;
             }
@@ -1406,6 +1398,7 @@ fn build_sqlserver_export_script(
                 .collect::<Vec<_>>()
                 .join(", ");
             for rows in batch.rows.chunks(EXPORT_INSERT_BATCH) {
+                token.check()?;
                 let values = rows
                     .iter()
                     .map(|row| format!("({})", row.join(", ")))
@@ -1426,6 +1419,7 @@ fn build_sqlserver_export_script(
     if !metadata.views.is_empty() {
         out.push_str("/* Views */\n");
         for view in &metadata.views {
+            token.check()?;
             out.push_str(&format!("/* view {} */\n", sqlserver_id(&view.name)));
             append_sqlserver_batch(&mut out, &view.ddl);
             out.push('\n');
@@ -1435,6 +1429,7 @@ fn build_sqlserver_export_script(
     if !metadata.indexes.is_empty() {
         out.push_str("/* Indexes */\n");
         for idx in &metadata.indexes {
+            token.check()?;
             out.push_str(&format!("/* index {} */\n", sqlserver_id(&idx.name)));
             append_sqlserver_batch(&mut out, &idx.ddl);
         }
@@ -1444,6 +1439,7 @@ fn build_sqlserver_export_script(
     if !metadata.foreign_keys.is_empty() {
         out.push_str("/* Foreign keys */\n");
         for fk in &metadata.foreign_keys {
+            token.check()?;
             out.push_str(&format!("/* foreign key {} */\n", sqlserver_id(&fk.name)));
             append_sqlserver_batch(&mut out, &fk.ddl);
         }
@@ -1453,6 +1449,7 @@ fn build_sqlserver_export_script(
     if !metadata.triggers.is_empty() {
         out.push_str("/* Triggers */\n");
         for trigger in &metadata.triggers {
+            token.check()?;
             out.push_str(&format!("/* trigger {} */\n", sqlserver_id(&trigger.name)));
             append_sqlserver_batch(&mut out, &trigger.ddl);
         }
@@ -1476,14 +1473,10 @@ fn sqlserver_row_opt_string(row: &tiberius::Row, column: &str) -> Option<String>
 }
 
 async fn query_sqlserver_rows(
-    pool: &sqlserver::SqlServerPool,
+    client: &mut sqlserver::SqlServerConnection,
     action: &str,
     sql: String,
 ) -> Result<Vec<tiberius::Row>, String> {
-    let mut client = pool
-        .get()
-        .await
-        .map_err(|e| sqlserver::normalize_sqlserver_error("获取连接失败", e.to_string()))?;
     let rows = client
         .simple_query(sql)
         .await
@@ -1495,7 +1488,7 @@ async fn query_sqlserver_rows(
 }
 
 async fn load_sqlserver_export_metadata(
-    pool: &sqlserver::SqlServerPool,
+    client: &mut sqlserver::SqlServerConnection,
     schema: &str,
     table: Option<&str>,
 ) -> Result<SqlServerExportMetadata, String> {
@@ -1504,7 +1497,7 @@ async fn load_sqlserver_export_metadata(
         .map(sqlserver_nstr)
         .unwrap_or_else(|| "NULL".to_string());
     let relation_rows = query_sqlserver_rows(
-        pool,
+        client,
         "查询 SQL Server 表/视图",
         format!(
             "SELECT CAST(o.object_id AS int) AS object_id, o.name, o.type AS object_type, \
@@ -1533,7 +1526,7 @@ async fn load_sqlserver_export_metadata(
         .collect::<Vec<_>>();
 
     let column_rows = query_sqlserver_rows(
-        pool,
+        client,
         "查询 SQL Server 列",
         format!(
             "SELECT CAST(t.object_id AS int) AS object_id, c.name AS column_name, \
@@ -1593,7 +1586,7 @@ async fn load_sqlserver_export_metadata(
     }
 
     let primary_key_rows = query_sqlserver_rows(
-        pool,
+        client,
         "查询 SQL Server 主键",
         format!(
             "SELECT CAST(t.object_id AS int) AS object_id, kc.name AS constraint_name, \
@@ -1667,7 +1660,7 @@ async fn load_sqlserver_export_metadata(
     }
 
     let index_rows = query_sqlserver_rows(
-        pool,
+        client,
         "查询 SQL Server 索引",
         format!(
             "SELECT t.name AS table_name, i.name AS index_name, CAST(i.is_unique AS bit) AS is_unique, \
@@ -1731,7 +1724,7 @@ async fn load_sqlserver_export_metadata(
         .collect::<Vec<_>>();
 
     let fk_rows = query_sqlserver_rows(
-        pool,
+        client,
         "查询 SQL Server 外键",
         format!(
             "SELECT fk.name AS fk_name, t.name AS table_name, rs.name AS referenced_schema, \
@@ -1786,7 +1779,7 @@ async fn load_sqlserver_export_metadata(
         .collect::<Vec<_>>();
 
     let trigger_rows = query_sqlserver_rows(
-        pool,
+        client,
         "查询 SQL Server 触发器",
         format!(
             "SELECT tr.name, m.definition \
@@ -1812,7 +1805,7 @@ async fn load_sqlserver_export_metadata(
         .collect::<Vec<_>>();
 
     let routine_rows = query_sqlserver_rows(
-        pool,
+        client,
         "查询 SQL Server 函数/过程",
         format!(
             "SELECT o.name, m.definition \
@@ -1894,18 +1887,20 @@ fn build_sqlserver_insert_batch_query(
 }
 
 async fn load_sqlserver_insert_batches(
-    pool: &sqlserver::SqlServerPool,
+    client: &mut sqlserver::SqlServerConnection,
     schema: &str,
     tables: &[SqlServerExportRelation],
     max_rows: u64,
+    token: &QueryCancellation,
 ) -> Result<(Vec<SqlServerExportInsertBatch>, u64), String> {
     let Some(sql) = build_sqlserver_insert_batch_query(schema, tables, max_rows) else {
         return Ok((Vec::new(), 0));
     };
-    let rows = query_sqlserver_rows(pool, "导出 SQL Server 表数据", sql).await?;
+    let rows = query_sqlserver_rows(client, "导出 SQL Server 表数据", sql).await?;
     let mut insert_rows = 0u64;
     let mut rows_by_table: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
     for row in &rows {
+        token.check()?;
         let table_name = sqlserver_row_string(row, "table_name");
         let values_sql = sqlserver_row_string(row, "values_sql");
         if table_name.is_empty() || values_sql.is_empty() {
@@ -1935,11 +1930,10 @@ async fn load_sqlserver_insert_batches(
 }
 
 async fn load_postgres_export_metadata(
-    pool: &deadpool_postgres::Pool,
+    client: &deadpool_postgres::Client,
     schema: &str,
     table: Option<&str>,
 ) -> Result<PgExportMetadata, String> {
-    let client = postgres::get_client_with_retry(pool).await?;
     let params: &[&(dyn tokio_postgres::types::ToSql + Sync)] = &[&schema, &table];
 
     let relation_rows = client
@@ -2286,6 +2280,7 @@ async fn load_postgres_insert_batches(
     schema: &str,
     tables: &[PgExportRelation],
     max_rows: u64,
+    token: &QueryCancellation,
 ) -> Result<(Vec<PgExportInsertBatch>, u64), String> {
     let mut batches = Vec::new();
     let mut insert_rows = 0u64;
@@ -2300,6 +2295,7 @@ async fn load_postgres_insert_batches(
 
     let mut rows_by_table: BTreeMap<String, Vec<Vec<String>>> = BTreeMap::new();
     for row in &rows {
+        token.check()?;
         let table_name: String = row.get("table_name");
         let values_sql: Vec<String> = row.get("values_sql");
         insert_rows += 1;
@@ -2422,16 +2418,34 @@ pub async fn preview_sql_file_import(
     ))
 }
 
+#[tauri::command]
+pub async fn cancel_sql_import(
+    state: State<'_, AppState>,
+    import_id: String,
+) -> Result<bool, String> {
+    Ok(!import_id.trim().is_empty() && state.running_sql_files.cancel("import", import_id.trim()))
+}
+
 /// 从用户选择的 UTF-8 SQL 文件依次执行语句（SELECT 类会执行并丢弃结果）。
 #[tauri::command]
-pub async fn import_sql_file(
-    app: AppHandle,
+pub async fn import_sql_file<R: tauri::Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     conn_id: String,
     database: Option<String>,
     file_path: String,
+    import_id: Option<String>,
 ) -> Result<ImportSqlFileResult, String> {
-    // 解析阶段：total=0 表示前端显示「解析中」
+    let guard = state.running_sql_files.register_with_message(
+        "import",
+        import_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty()),
+        "导入已中断",
+    )?;
+    let token = &guard.cancellation;
+    let start = Instant::now();
     let _ = app.emit(
         "sql-import-progress",
         SqlImportProgress {
@@ -2439,160 +2453,161 @@ pub async fn import_sql_file(
             total: 0,
         },
     );
-
-    // 读取整文件（上限 512MB）是阻塞型 IO，放到 blocking 线程池，
-    // 避免阻塞当前 Tokio worker 线程影响其它异步命令。拆分需按数据库类型选择。
-    let sql_text = read_sql_file_text(file_path.clone()).await?;
-
-    let pool_handle = {
-        let mut manager = state.connection_manager.lock().await;
-        manager.get_database_pool_for_write(&conn_id)?
-    };
-
-    let statements: Vec<String> = match &pool_handle {
-        DatabasePoolHandle::SqlServer(_) => {
-            split_import_sql_for_database_type("sqlserver", &sql_text)
+    // SQLite 在阻塞线程上执行。中断时即使工作线程返回错误，也要保留已处理的统计。
+    let stats = Arc::new(std::sync::Mutex::new(ImportSqlFileResult::default()));
+    let result = async {
+        let sql_text = token.run(read_sql_file_text(file_path)).await?;
+        let pool = token
+            .run(async {
+                state
+                    .connection_manager
+                    .lock()
+                    .await
+                    .get_database_pool_for_write(&conn_id)
+            })
+            .await?;
+        let dialect = match &pool {
+            DatabasePoolHandle::SqlServer(_) => "sqlserver",
+            DatabasePoolHandle::ClickHouse(_) => "clickhouse",
+            _ => "mysql",
+        };
+        let statements = token
+            .run(async move {
+                tokio::task::spawn_blocking(move || {
+                    split_import_sql_for_database_type(dialect, &sql_text)
+                })
+                .await
+                .map_err(|e| format!("拆分 SQL 文件任务失败: {e}"))
+            })
+            .await?;
+        let total = statements.len() as u32;
+        if total == 0 {
+            return Err("未解析到任何 SQL 语句".to_string());
         }
-        DatabasePoolHandle::ClickHouse(_) => {
-            split_import_sql_for_database_type("clickhouse", &sql_text)
-        }
-        _ => split_import_sql_for_database_type("mysql", &sql_text),
-    };
-    let total = statements.len() as u32;
-    if total == 0 {
-        return Err("未解析到任何 SQL 语句".to_string());
+        stats.lock().unwrap().statements_total = total;
+        let _ = app.emit(
+            "sql-import-progress",
+            SqlImportProgress { current: 0, total },
+        );
+
+        let stats = stats.clone();
+        let app = app.clone();
+        let record = move |stmt: &str, outcome: Result<(), String>| {
+            let mut stats = stats.lock().unwrap();
+            let current = stats.statements_ok + stats.statements_failed + 1;
+            match outcome {
+                Ok(()) => stats.statements_ok += 1,
+                Err(error) => {
+                    stats.statements_failed += 1;
+                    record_import_failure(&mut stats.failures, current, stmt, error);
+                }
+            }
+            drop(stats);
+            if current == 1 || current.is_multiple_of(IMPORT_PROGRESS_EMIT_INTERVAL as u32) {
+                let _ = app.emit("sql-import-progress", SqlImportProgress { current, total });
+            }
+        };
+        execute_import(pool, database, statements, token, record).await
     }
+    .await;
 
-    let start = Instant::now();
-    let mut ok: u32 = 0;
-    let mut failed: u32 = 0;
-    let mut failures: Vec<ImportSqlStatementFailure> = Vec::new();
+    let cancelled = guard.finish().is_err();
+    if !cancelled {
+        result?;
+    }
+    let mut report = std::mem::take(&mut *stats.lock().unwrap());
+    report.cancelled = cancelled;
+    report.elapsed_ms = start.elapsed().as_millis() as u64;
     let _ = app.emit(
         "sql-import-progress",
-        SqlImportProgress { current: 0, total },
+        SqlImportProgress {
+            current: report.statements_ok + report.statements_failed,
+            total: report.statements_total,
+        },
     );
+    Ok(report)
+}
 
-    match pool_handle {
+async fn run_import_statements(
+    statements: &[String],
+    token: &QueryCancellation,
+    executor: &mut impl ImportExecutor,
+    record: impl Fn(&str, Result<(), String>),
+) -> Result<(), String> {
+    // 连接由调用者持有。丢弃执行 future 后，先清理协议状态，再结束命令。
+    token
+        .run(async {
+            for stmt in statements {
+                token.check()?;
+                record(stmt, executor.run_statement(stmt).await);
+            }
+            Ok(())
+        })
+        .await
+}
+
+async fn execute_import(
+    pool: DatabasePoolHandle,
+    database: Option<String>,
+    statements: Vec<String>,
+    token: &QueryCancellation,
+    record: impl Fn(&str, Result<(), String>) + Send + Sync + 'static,
+) -> Result<(), String> {
+    match pool {
         DatabasePoolHandle::MySql(pool) => {
-            let mut conn = get_conn_with_retry(&pool).await?;
-            if let Some(ref db) = database {
-                if !db.is_empty() {
-                    conn.query_drop(format!("USE {}", esc_id(db)))
-                        .await
-                        .map_err(|e| format!("切换数据库失败: {}", e))?;
+            let mut conn = token.run(get_conn_with_retry(&pool)).await?;
+            let result = async {
+                if let Some(db) = database.as_deref().filter(|db| !db.is_empty()) {
+                    token
+                        .run(async {
+                            conn.query_drop(format!("USE {}", esc_id(db)))
+                                .await
+                                .map_err(|e| format!("切换数据库失败: {e}"))
+                        })
+                        .await?;
                 }
+                run_import_statements(&statements, token, &mut conn, record).await
             }
-
-            for (i, stmt) in statements.iter().enumerate() {
-                match run_one_statement(&mut conn, stmt).await {
-                    Ok(()) => ok += 1,
-                    Err(e) => {
-                        failed += 1;
-                        record_import_failure(&mut failures, (i + 1) as u32, stmt, e);
-                    }
-                }
-                let done = (i + 1) as u32;
-                if done == 1
-                    || done == total
-                    || done.is_multiple_of(IMPORT_PROGRESS_EMIT_INTERVAL as u32)
-                {
-                    let _ = app.emit(
-                        "sql-import-progress",
-                        SqlImportProgress {
-                            current: done,
-                            total,
-                        },
-                    );
-                }
-            }
+            .await;
+            super::data::finish_mysql_table_query(conn, result, token).await
         }
         DatabasePoolHandle::Postgres(handle) => {
-            let client = postgres::get_client_with_retry(&handle.pool).await?;
-            postgres::set_search_path_if_set(&client, &database).await?;
-
-            for (i, stmt) in statements.iter().enumerate() {
-                match run_one_postgres_statement(&client, stmt).await {
-                    Ok(()) => ok += 1,
-                    Err(e) => {
-                        failed += 1;
-                        record_import_failure(&mut failures, (i + 1) as u32, stmt, e);
-                    }
-                }
-                let done = (i + 1) as u32;
-                if done == 1
-                    || done == total
-                    || done.is_multiple_of(IMPORT_PROGRESS_EMIT_INTERVAL as u32)
-                {
-                    let _ = app.emit(
-                        "sql-import-progress",
-                        SqlImportProgress {
-                            current: done,
-                            total,
-                        },
-                    );
-                }
+            let mut client = token
+                .run(postgres::get_client_with_retry(&handle.pool))
+                .await?;
+            let result = async {
+                token
+                    .run(postgres::set_search_path_if_set(&client, &database))
+                    .await?;
+                run_import_statements(&statements, token, &mut client, record).await
             }
+            .await;
+            postgres::finish_table_query(client, result, &handle).await
         }
         DatabasePoolHandle::Sqlite(handle) => {
-            let conn = handle
-                .pool
-                .get()
-                .await
-                .map_err(|e| format!("获取 SQLite 连接失败: {}", e))?;
-            for (i, stmt) in statements.iter().enumerate() {
-                match sqlite::run_one_statement(&conn, stmt).await {
-                    Ok(()) => ok += 1,
-                    Err(e) => {
-                        failed += 1;
-                        record_import_failure(&mut failures, (i + 1) as u32, stmt, e);
+            let worker_token = token.clone();
+            sqlite::interact_cancellable(&handle.pool, token, move |conn| {
+                for stmt in &statements {
+                    worker_token.check()?;
+                    let result = sqlite::run_one_statement_on_conn(conn, stmt);
+                    if result.is_err() {
+                        worker_token.check()?;
                     }
+                    record(stmt, result);
                 }
-                let done = (i + 1) as u32;
-                if done == 1
-                    || done == total
-                    || done.is_multiple_of(IMPORT_PROGRESS_EMIT_INTERVAL as u32)
-                {
-                    let _ = app.emit(
-                        "sql-import-progress",
-                        SqlImportProgress {
-                            current: done,
-                            total,
-                        },
-                    );
-                }
-            }
+                Ok(())
+            })
+            .await
         }
         DatabasePoolHandle::SqlServer(handle) => {
-            let mut client =
-                handle.pool.get().await.map_err(|e| {
-                    sqlserver::normalize_sqlserver_error("获取连接失败", e.to_string())
-                })?;
-
-            for (i, stmt) in statements.iter().enumerate() {
-                match run_one_sqlserver_batch(&mut client, stmt).await {
-                    Ok(()) => ok += 1,
-                    Err(e) => {
-                        failed += 1;
-                        record_import_failure(&mut failures, (i + 1) as u32, stmt, e);
-                    }
-                }
-                let done = (i + 1) as u32;
-                if done == 1
-                    || done == total
-                    || done.is_multiple_of(IMPORT_PROGRESS_EMIT_INTERVAL as u32)
-                {
-                    let _ = app.emit(
-                        "sql-import-progress",
-                        SqlImportProgress {
-                            current: done,
-                            total,
-                        },
-                    );
-                }
-            }
+            let mut client = token
+                .run(sqlserver::get_client_with_retry(&handle.pool))
+                .await?;
+            let result = run_import_statements(&statements, token, &mut *client, record).await;
+            client.discard_on_error(result)
         }
         DatabasePoolHandle::ClickHouse(handle) => {
-            let client = match database
+            let mut client = match database
                 .as_deref()
                 .map(str::trim)
                 .filter(|db| !db.is_empty())
@@ -2600,47 +2615,9 @@ pub async fn import_sql_file(
                 Some(db) => handle.client.as_ref().clone().with_database(db.to_string()),
                 None => handle.client.as_ref().clone(),
             };
-
-            for (i, stmt) in statements.iter().enumerate() {
-                match run_one_clickhouse_statement(&client, stmt).await {
-                    Ok(()) => ok += 1,
-                    Err(e) => {
-                        failed += 1;
-                        record_import_failure(&mut failures, (i + 1) as u32, stmt, e);
-                    }
-                }
-                let done = (i + 1) as u32;
-                if done == 1
-                    || done == total
-                    || done.is_multiple_of(IMPORT_PROGRESS_EMIT_INTERVAL as u32)
-                {
-                    let _ = app.emit(
-                        "sql-import-progress",
-                        SqlImportProgress {
-                            current: done,
-                            total,
-                        },
-                    );
-                }
-            }
+            run_import_statements(&statements, token, &mut client, record).await
         }
     }
-
-    let _ = app.emit(
-        "sql-import-progress",
-        SqlImportProgress {
-            current: total,
-            total,
-        },
-    );
-
-    Ok(ImportSqlFileResult {
-        statements_total: total,
-        statements_ok: ok,
-        statements_failed: failed,
-        failures,
-        elapsed_ms: start.elapsed().as_millis() as u64,
-    })
 }
 
 fn format_cell_for_export(v: Option<&MyValue>) -> String {
@@ -2752,7 +2729,9 @@ async fn write_mysql_export_data(
     file: &mut (impl Write + Send),
     table: &str,
     query: String,
+    token: &QueryCancellation,
 ) -> Result<u64, String> {
+    token.check()?;
     let data_error = |e| format!("导出表 `{}` 数据失败: {}", table, e);
     // 逐行读取结果集，按固定大小写入文件。
     let mut result = conn.query_iter(query).await.map_err(data_error)?;
@@ -2767,6 +2746,7 @@ async fn write_mysql_export_data(
     let mut batch = Vec::with_capacity(EXPORT_INSERT_BATCH);
     let mut count = 0;
     while let Some(row) = result.next().await.map_err(data_error)? {
+        token.check()?;
         batch.push(row);
         if batch.len() == EXPORT_INSERT_BATCH {
             write_insert_batch(file, table, columns.len(), &cols_sql, &batch)?;
@@ -2798,6 +2778,7 @@ async fn export_mysql_table_to_file(
 
     let mut insert_rows = 0;
     if options.include_data {
+        options.token.check()?;
         let table_ref = format!("{}.{}", esc_id(options.database), esc_id(table));
         let columns: Vec<mysql_async::Row> = conn
             .query(format!("SHOW COLUMNS FROM {table_ref}"))
@@ -2818,7 +2799,8 @@ async fn export_mysql_table_to_file(
                 columns.join(", "),
                 options.max_rows
             );
-            insert_rows = write_mysql_export_data(conn, &mut file, table, query).await?;
+            insert_rows =
+                write_mysql_export_data(conn, &mut file, table, query, options.token).await?;
         }
     }
     finish_mysql_export(file)?;
@@ -2914,15 +2896,20 @@ async fn load_clickhouse_export_metadata(
     })
 }
 
-fn count_clickhouse_values_rows(rows_sql: &str) -> u64 {
-    let chars = rows_sql.chars().collect::<Vec<_>>();
+fn count_clickhouse_values_rows(rows_sql: &str, token: &QueryCancellation) -> Result<u64, String> {
+    let chars = rows_sql.as_bytes();
     let mut count = 0u64;
     let mut depth = 0usize;
     let mut in_single = false;
     let mut escaped = false;
     let mut i = 0usize;
+    let mut next_check = 0;
 
     while i < chars.len() {
+        if i >= next_check {
+            token.check()?;
+            next_check = i + 64 * 1024;
+        }
         let c = chars[i];
         if in_single {
             if escaped {
@@ -2930,13 +2917,13 @@ fn count_clickhouse_values_rows(rows_sql: &str) -> u64 {
                 i += 1;
                 continue;
             }
-            if c == '\\' {
+            if c == b'\\' {
                 escaped = true;
                 i += 1;
                 continue;
             }
-            if c == '\'' {
-                if chars.get(i + 1) == Some(&'\'') {
+            if c == b'\'' {
+                if chars.get(i + 1) == Some(&b'\'') {
                     i += 2;
                     continue;
                 }
@@ -2946,23 +2933,23 @@ fn count_clickhouse_values_rows(rows_sql: &str) -> u64 {
             continue;
         }
 
-        if c == '\'' {
+        if c == b'\'' {
             in_single = true;
             i += 1;
             continue;
         }
-        if c == '(' {
+        if c == b'(' {
             if depth == 0 {
                 count += 1;
             }
             depth += 1;
-        } else if c == ')' && depth > 0 {
+        } else if c == b')' && depth > 0 {
             depth -= 1;
         }
         i += 1;
     }
 
-    count
+    Ok(count)
 }
 
 async fn fetch_clickhouse_values_rows(
@@ -2989,41 +2976,38 @@ async fn load_clickhouse_export_data_block(
     database: &str,
     table: &str,
     max_rows: u64,
-    cancel_token: Option<&SqlExportCancelToken>,
+    token: &QueryCancellation,
 ) -> Result<ClickHouseExportDataBlock, String> {
-    if let Some(token) = cancel_token {
-        token.check()?;
-    }
+    token.check()?;
     let sql = format!(
         "SELECT * FROM {} LIMIT {}",
         clickhouse::clickhouse_table_ref(database, table),
         max_rows
     );
-    let rows_sql = fetch_clickhouse_values_rows(
-        client,
-        &sql,
-        &format!("导出 ClickHouse 表 `{}` 数据失败", table),
-    )
-    .await?;
-    if let Some(token) = cancel_token {
-        token.check()?;
-    }
+    let rows_sql = token
+        .run(fetch_clickhouse_values_rows(
+            client,
+            &sql,
+            &format!("导出 ClickHouse 表 `{}` 数据失败", table),
+        ))
+        .await?;
+    token.check()?;
     Ok(ClickHouseExportDataBlock {
         table: table.to_string(),
-        row_count: count_clickhouse_values_rows(&rows_sql),
+        row_count: count_clickhouse_values_rows(&rows_sql, token)?,
         rows_sql,
     })
 }
 
 /// 按表导出数据是用户显式选择的业务循环；元数据仍由 `system.tables` 一次性读取。
 async fn load_clickhouse_export_data_blocks(
-    app: &AppHandle,
+    app: &AppHandle<impl tauri::Runtime>,
     client: &clickhouse_rs::Client,
     metadata: &ClickHouseExportMetadata,
     max_rows: u64,
     progress_offset: u32,
     total_steps: u32,
-    cancel_token: Option<&SqlExportCancelToken>,
+    token: &QueryCancellation,
 ) -> Result<(Vec<ClickHouseExportDataBlock>, u64), String> {
     let mut blocks = Vec::new();
     let mut insert_rows = 0u64;
@@ -3034,7 +3018,7 @@ async fn load_clickhouse_export_data_blocks(
             &metadata.database,
             &table.name,
             max_rows,
-            cancel_token,
+            token,
         )
         .await?;
         if block.row_count > 0 {
@@ -3074,7 +3058,9 @@ fn build_clickhouse_export_script(
     data_blocks: &[ClickHouseExportDataBlock],
     include_data: bool,
     max_rows: u64,
+    token: &QueryCancellation,
 ) -> Result<String, String> {
+    token.check()?;
     let mut out = String::new();
     out.push_str("-- DB Connect ClickHouse export\n");
     out.push_str(&format!(
@@ -3100,6 +3086,7 @@ fn build_clickhouse_export_script(
             "-- ClickHouse data export is a per-table business loop using SELECT ... FORMAT Values; metadata is not queried in this loop.\n",
         );
         for block in data_blocks {
+            token.check()?;
             if block.rows_sql.trim().is_empty() {
                 continue;
             }
@@ -3120,26 +3107,41 @@ fn build_clickhouse_export_script(
     Ok(out)
 }
 
+fn write_export_script(
+    mut file: impl Write,
+    script: &str,
+    token: &QueryCancellation,
+) -> Result<(), String> {
+    for chunk in script.as_bytes().chunks(64 * 1024) {
+        token.check()?;
+        file.write_all(chunk)
+            .map_err(|e| format_fs_err("写入导出文件失败", e))?;
+    }
+    token.check()?;
+    file.flush()
+        .map_err(|e| format_fs_err("写入导出文件失败", e))
+}
+
 async fn export_clickhouse_database_to_file_impl(
-    app: &AppHandle,
+    app: &AppHandle<impl tauri::Runtime>,
     client: &clickhouse_rs::Client,
     options: SqlExportOptions<'_>,
     file_path: String,
-    mut file: BufWriter<std::fs::File>,
-    cancel_token: Option<&SqlExportCancelToken>,
+    file: BufWriter<std::fs::File>,
 ) -> Result<ExportSqlFileResult, String> {
     let start = Instant::now();
     let SqlExportOptions {
+        token,
         database,
         table,
         include_data,
         max_rows,
     } = options;
-    let metadata = load_clickhouse_export_metadata(client, database, table).await?;
+    let metadata = token
+        .run(load_clickhouse_export_metadata(client, database, table))
+        .await?;
     ensure_export_table_exists(table, !metadata.tables.is_empty())?;
-    if let Some(token) = cancel_token {
-        token.check()?;
-    }
+    token.check()?;
     let metadata_steps = metadata.tables.len() + metadata.views.len();
     let data_steps = if include_data {
         metadata.tables.len()
@@ -3159,8 +3161,7 @@ async fn export_clickhouse_database_to_file_impl(
         (Vec::new(), 0)
     } else if let Some(table) = table {
         let block =
-            load_clickhouse_export_data_block(client, database, table, max_rows, cancel_token)
-                .await?;
+            load_clickhouse_export_data_block(client, database, table, max_rows, token).await?;
         let row_count = block.row_count;
         (vec![block], row_count)
     } else {
@@ -3171,20 +3172,13 @@ async fn export_clickhouse_database_to_file_impl(
             max_rows,
             metadata_steps as u32,
             total_steps_u32,
-            cancel_token,
+            token,
         )
         .await?
     };
-    if let Some(token) = cancel_token {
-        token.check()?;
-    }
-
-    let script = build_clickhouse_export_script(&metadata, &data_blocks, include_data, max_rows)?;
-    file.write_all(script.as_bytes())
-        .map_err(|e| format_fs_err("写入导出文件失败", e))?;
-    file.flush()
-        .map_err(|e| format_fs_err("写入导出文件失败", e))?;
-    drop(file);
+    let script =
+        build_clickhouse_export_script(&metadata, &data_blocks, include_data, max_rows, token)?;
+    write_export_script(file, &script, token)?;
 
     let _ = app.emit(
         "sql-export-progress",
@@ -3206,20 +3200,21 @@ async fn export_clickhouse_database_to_file_impl(
 }
 
 async fn export_postgres_database_to_file_impl(
-    app: &AppHandle,
-    pool: &deadpool_postgres::Pool,
+    app: &AppHandle<impl tauri::Runtime>,
+    client: &deadpool_postgres::Client,
     options: SqlExportOptions<'_>,
     file_path: String,
-    mut file: BufWriter<std::fs::File>,
+    file: BufWriter<std::fs::File>,
 ) -> Result<ExportSqlFileResult, String> {
     let start = Instant::now();
     let SqlExportOptions {
+        token,
         database: schema,
         table,
         include_data,
         max_rows,
     } = options;
-    let metadata = load_postgres_export_metadata(pool, schema, table).await?;
+    let metadata = load_postgres_export_metadata(client, schema, table).await?;
     ensure_export_table_exists(table, !metadata.tables.is_empty())?;
     let metadata_steps = metadata.tables.len()
         + metadata.views.len()
@@ -3242,18 +3237,13 @@ async fn export_postgres_database_to_file_impl(
     );
 
     let (inserts, insert_rows) = if include_data {
-        let client = postgres::get_client_with_retry(pool).await?;
-        load_postgres_insert_batches(&client, schema, &metadata.tables, max_rows).await?
+        load_postgres_insert_batches(client, schema, &metadata.tables, max_rows, token).await?
     } else {
         (Vec::new(), 0)
     };
 
-    let script = build_postgres_export_script(&metadata, &inserts, table.is_some())?;
-    file.write_all(script.as_bytes())
-        .map_err(|e| format_fs_err("写入导出文件失败", e))?;
-    file.flush()
-        .map_err(|e| format_fs_err("写入导出文件失败", e))?;
-    drop(file);
+    let script = build_postgres_export_script(&metadata, &inserts, table.is_some(), token)?;
+    write_export_script(file, &script, token)?;
 
     let _ = app.emit(
         "sql-export-progress",
@@ -3275,20 +3265,21 @@ async fn export_postgres_database_to_file_impl(
 }
 
 async fn export_sqlite_database_to_file_impl(
-    app: &AppHandle,
+    app: &AppHandle<impl tauri::Runtime>,
     pool: &deadpool_sqlite::Pool,
     options: SqlExportOptions<'_>,
     file_path: String,
-    mut file: BufWriter<std::fs::File>,
+    file: BufWriter<std::fs::File>,
 ) -> Result<ExportSqlFileResult, String> {
     let start = Instant::now();
     let SqlExportOptions {
+        token,
         database: schema,
         table,
         include_data,
         max_rows,
     } = options;
-    let metadata = sqlite::load_export_metadata(pool, schema, table).await?;
+    let metadata = sqlite::load_export_metadata(pool, schema, table, token).await?;
     ensure_export_table_exists(table, !metadata.tables.is_empty())?;
     let metadata_steps = metadata.objects.len();
     let data_steps = if include_data {
@@ -3306,16 +3297,12 @@ async fn export_sqlite_database_to_file_impl(
     );
 
     let (inserts, insert_rows) = if include_data {
-        sqlite::load_export_insert_batches(pool, schema, &metadata.tables, max_rows).await?
+        sqlite::load_export_insert_batches(pool, schema, &metadata.tables, max_rows, token).await?
     } else {
         (Vec::new(), 0)
     };
-    let script = sqlite::build_export_script(&metadata, &inserts)?;
-    file.write_all(script.as_bytes())
-        .map_err(|e| format_fs_err("写入导出文件失败", e))?;
-    file.flush()
-        .map_err(|e| format_fs_err("写入导出文件失败", e))?;
-    drop(file);
+    let script = sqlite::build_export_script(&metadata, &inserts, token)?;
+    write_export_script(file, &script, token)?;
 
     let _ = app.emit(
         "sql-export-progress",
@@ -3349,20 +3336,21 @@ async fn export_sqlite_database_to_file_impl(
 }
 
 async fn export_sqlserver_database_to_file_impl(
-    app: &AppHandle,
-    pool: &sqlserver::SqlServerPool,
+    app: &AppHandle<impl tauri::Runtime>,
+    client: &mut sqlserver::SqlServerConnection,
     options: SqlExportOptions<'_>,
     file_path: String,
-    mut file: BufWriter<std::fs::File>,
+    file: BufWriter<std::fs::File>,
 ) -> Result<ExportSqlFileResult, String> {
     let start = Instant::now();
     let SqlExportOptions {
+        token,
         database: schema,
         table,
         include_data,
         max_rows,
     } = options;
-    let metadata = load_sqlserver_export_metadata(pool, schema, table).await?;
+    let metadata = load_sqlserver_export_metadata(client, schema, table).await?;
     ensure_export_table_exists(table, !metadata.tables.is_empty())?;
     let metadata_steps = metadata.tables.len()
         + metadata.views.len()
@@ -3385,17 +3373,13 @@ async fn export_sqlserver_database_to_file_impl(
     );
 
     let (inserts, insert_rows) = if include_data {
-        load_sqlserver_insert_batches(pool, schema, &metadata.tables, max_rows).await?
+        load_sqlserver_insert_batches(client, schema, &metadata.tables, max_rows, token).await?
     } else {
         (Vec::new(), 0)
     };
 
-    let script = build_sqlserver_export_script(&metadata, &inserts)?;
-    file.write_all(script.as_bytes())
-        .map_err(|e| format_fs_err("写入导出文件失败", e))?;
-    file.flush()
-        .map_err(|e| format_fs_err("写入导出文件失败", e))?;
-    drop(file);
+    let script = build_sqlserver_export_script(&metadata, &inserts, token)?;
+    write_export_script(file, &script, token)?;
 
     let _ = app.emit(
         "sql-export-progress",
@@ -3421,17 +3405,7 @@ pub async fn cancel_sql_export(
     state: State<'_, AppState>,
     export_id: String,
 ) -> Result<bool, String> {
-    let token = {
-        let exports = state.running_sql_exports.lock().await;
-        exports.get(export_id.trim()).cloned()
-    };
-
-    let Some(token) = token else {
-        return Ok(false);
-    };
-
-    SqlExportCancelToken::from_arc(token).cancel();
-    Ok(true)
+    Ok(!export_id.trim().is_empty() && state.running_sql_files.cancel("export", export_id.trim()))
 }
 
 fn ensure_export_table_exists(table: Option<&str>, found: bool) -> Result<(), String> {
@@ -3444,8 +3418,8 @@ fn ensure_export_table_exists(table: Option<&str>, found: bool) -> Result<(), St
 /// 将当前库或指定表导出为 .sql，可选导出表数据，每表最多 `max_rows_per_table` 行。
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
-pub async fn export_database_to_file(
-    app: AppHandle,
+pub async fn export_database_to_file<R: tauri::Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     conn_id: String,
     database: String,
@@ -3455,6 +3429,15 @@ pub async fn export_database_to_file(
     export_id: Option<String>,
     table_name: Option<String>,
 ) -> Result<ExportSqlFileResult, String> {
+    let guard = state.running_sql_files.register_with_message(
+        "export",
+        export_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|id| !id.is_empty()),
+        "导出已取消",
+    )?;
+    guard.cancellation.check()?;
     if database.trim().is_empty() {
         return Err("请选择要导出的数据库".to_string());
     }
@@ -3462,54 +3445,98 @@ pub async fn export_database_to_file(
         return Err("请选择要导出的表".to_string());
     }
     let options = SqlExportOptions {
+        token: &guard.cancellation,
         database: &database,
         table: table_name.as_deref(),
         include_data,
         max_rows: u64::from(max_rows_per_table.clamp(1, 1_000_000)),
     };
     let path = Path::new(&file_path);
-    let temp_file = if options.table.is_some() {
-        // 在目标目录内暂存结果，只有导出完整成功后才替换目标文件。
-        Some(
-            crate::db_ws::util::secure_fs::stage_file_replacement(path)
-                .map_err(|e| format_fs_err("创建导出文件失败", e))?,
-        )
-    } else {
-        None
-    };
-    let file = if let Some(temp_file) = &temp_file {
-        temp_file
-            .reopen()
-            .map_err(|e| format_fs_err("打开导出文件失败", e))?
-    } else {
-        crate::db_ws::util::secure_fs::create_secure_file(path)
-            .map_err(|e| format!("创建导出文件失败: {}", e))?
-    };
-    let result = run_sql_export(
-        &app,
-        &state,
-        &conn_id,
-        file_path.clone(),
-        options,
-        export_id,
-        BufWriter::new(file),
-    )
-    .await?;
-    if let Some(temp_file) = temp_file {
-        temp_file
-            .persist(path)
-            .map_err(|e| format_fs_err("保存导出文件失败", e.error))?;
-    }
+    let temp_file = crate::db_ws::util::secure_fs::stage_file_replacement(path)
+        .map_err(|e| format_fs_err("创建导出文件失败", e))?;
+    let file = temp_file
+        .reopen()
+        .map_err(|e| format_fs_err("打开导出文件失败", e))?;
+    let pool = options
+        .token
+        .run(async {
+            state
+                .connection_manager
+                .lock()
+                .await
+                .get_database_pool_and_touch(&conn_id)
+        })
+        .await?;
+    let result =
+        run_sql_export(&app, pool, file_path.clone(), options, BufWriter::new(file)).await?;
+    guard.finish()?;
+    temp_file
+        .persist(path)
+        .map_err(|e| format_fs_err("保存导出文件失败", e.error))?;
     Ok(result)
 }
 
 async fn run_sql_export(
-    app: &AppHandle,
-    state: &AppState,
-    conn_id: &str,
+    app: &AppHandle<impl tauri::Runtime>,
+    pool: DatabasePoolHandle,
     file_path: String,
     options: SqlExportOptions<'_>,
-    export_id: Option<String>,
+    file: BufWriter<std::fs::File>,
+) -> Result<ExportSqlFileResult, String> {
+    let token = options.token;
+    // select! 只丢弃借用连接的查询，连接本身必须活到取消清理结束。
+    match pool {
+        DatabasePoolHandle::MySql(pool) => {
+            let mut conn = token.run(get_conn_with_retry(&pool)).await?;
+            let result = token
+                .run(export_mysql_database_to_file_impl(
+                    app, &mut conn, options, file_path, file,
+                ))
+                .await;
+            super::data::finish_mysql_table_query(conn, result, token).await
+        }
+        DatabasePoolHandle::Postgres(handle) => {
+            let client = token
+                .run(postgres::get_client_with_retry(&handle.pool))
+                .await?;
+            let result = token
+                .run(export_postgres_database_to_file_impl(
+                    app, &client, options, file_path, file,
+                ))
+                .await;
+            postgres::finish_table_query(client, result, &handle).await
+        }
+        DatabasePoolHandle::Sqlite(handle) => {
+            // interact_cancellable 必须等待阻塞线程退出，不能在这里直接丢弃 future。
+            export_sqlite_database_to_file_impl(app, &handle.pool, options, file_path, file).await
+        }
+        DatabasePoolHandle::SqlServer(handle) => {
+            let mut client = token
+                .run(sqlserver::get_client_with_retry(&handle.pool))
+                .await?;
+            let result = token
+                .run(export_sqlserver_database_to_file_impl(
+                    app,
+                    &mut client,
+                    options,
+                    file_path,
+                    file,
+                ))
+                .await;
+            client.discard_on_error(result)
+        }
+        DatabasePoolHandle::ClickHouse(handle) => {
+            export_clickhouse_database_to_file_impl(app, &handle.client, options, file_path, file)
+                .await
+        }
+    }
+}
+
+async fn export_mysql_database_to_file_impl(
+    app: &AppHandle<impl tauri::Runtime>,
+    conn: &mut mysql_async::Conn,
+    options: SqlExportOptions<'_>,
+    file_path: String,
     mut file: BufWriter<std::fs::File>,
 ) -> Result<ExportSqlFileResult, String> {
     let SqlExportOptions {
@@ -3517,76 +3544,10 @@ async fn run_sql_export(
         table,
         include_data,
         max_rows,
+        token,
     } = options;
-    let pool_handle = {
-        let mut manager = state.connection_manager.lock().await;
-        manager.get_database_pool_and_touch(conn_id)?
-    };
-    let pool = match pool_handle {
-        DatabasePoolHandle::MySql(pool) => pool,
-        DatabasePoolHandle::Postgres(handle) => {
-            return export_postgres_database_to_file_impl(
-                app,
-                &handle.pool,
-                options,
-                file_path,
-                file,
-            )
-            .await;
-        }
-        DatabasePoolHandle::Sqlite(handle) => {
-            return export_sqlite_database_to_file_impl(
-                app,
-                &handle.pool,
-                options,
-                file_path,
-                file,
-            )
-            .await;
-        }
-        DatabasePoolHandle::SqlServer(handle) => {
-            return export_sqlserver_database_to_file_impl(
-                app,
-                &handle.pool,
-                options,
-                file_path,
-                file,
-            )
-            .await;
-        }
-        DatabasePoolHandle::ClickHouse(handle) => {
-            let cancel_registration = export_id
-                .as_deref()
-                .map(str::trim)
-                .filter(|id| !id.is_empty())
-                .map(|id| (id.to_string(), SqlExportCancelToken::new()));
-            if let Some((id, token)) = &cancel_registration {
-                state
-                    .running_sql_exports
-                    .lock()
-                    .await
-                    .insert(id.clone(), token.flag());
-            }
-
-            let result = export_clickhouse_database_to_file_impl(
-                app,
-                &handle.client,
-                options,
-                file_path,
-                file,
-                cancel_registration.as_ref().map(|(_, token)| token),
-            )
-            .await;
-
-            if let Some((id, _)) = cancel_registration {
-                state.running_sql_exports.lock().await.remove(&id);
-            }
-            return result;
-        }
-    };
-    let mut conn = get_conn_with_retry(&pool).await?;
     if let Some(table) = table {
-        return export_mysql_table_to_file(&mut conn, options, table, file_path, file).await;
+        return export_mysql_table_to_file(conn, options, table, file_path, file).await;
     }
 
     let query = format!("SHOW TABLE STATUS FROM {}", esc_id(database));
@@ -3628,6 +3589,7 @@ async fn run_sql_export(
         oa.cmp(&ob).then_with(|| a.name.cmp(&b.name))
     });
 
+    token.check()?;
     let trig_q = format!("SHOW TRIGGERS FROM {}", esc_id(database));
     let trig_rows: Vec<mysql_async::Row> = conn
         .query(&trig_q)
@@ -3641,6 +3603,7 @@ async fn run_sql_export(
     trigger_names.sort();
     trigger_names.dedup();
 
+    token.check()?;
     let ev_q = format!("SHOW EVENTS FROM {}", esc_id(database));
     let ev_rows: Vec<mysql_async::Row> = conn
         .query(&ev_q)
@@ -3666,6 +3629,7 @@ async fn run_sql_export(
 
     let start = Instant::now();
 
+    token.check()?;
     write_mysql_export_header(&mut file, options)?;
 
     let mut tables_exported: u32 = 0;
@@ -3676,7 +3640,8 @@ async fn run_sql_export(
     let mut step: u32 = 0;
 
     for t in &tables {
-        if let Some(ddl) = load_mysql_create_relation(&mut conn, database, &t.name, true).await? {
+        token.check()?;
+        if let Some(ddl) = load_mysql_create_relation(conn, database, &t.name, true).await? {
             writeln!(file).map_err(|e| format_fs_err("写入导出文件失败", e))?;
             writeln!(file, "/* `{}` */", t.name)
                 .map_err(|e| format_fs_err("写入导出文件失败", e))?;
@@ -3696,7 +3661,7 @@ async fn run_sql_export(
                     max_rows
                 );
                 insert_rows +=
-                    write_mysql_export_data(&mut conn, &mut file, &t.name, query).await?;
+                    write_mysql_export_data(conn, &mut file, &t.name, query, token).await?;
             }
         }
 
@@ -3714,6 +3679,7 @@ async fn run_sql_export(
         writeln!(file).map_err(|e| format_fs_err("写入导出文件失败", e))?;
         writeln!(file, "/* Triggers */").map_err(|e| format_fs_err("写入导出文件失败", e))?;
         for name in &trigger_names {
+            token.check()?;
             let def_q = format!("SHOW CREATE TRIGGER {}.{}", esc_id(database), esc_id(name));
             let def_rows: Vec<mysql_async::Row> = conn
                 .query(&def_q)
@@ -3748,6 +3714,7 @@ async fn run_sql_export(
         writeln!(file, "/* Events (event_scheduler) */")
             .map_err(|e| format_fs_err("写入导出文件失败", e))?;
         for ev_name in &event_names {
+            token.check()?;
             let def_q = format!("SHOW CREATE EVENT {}.{}", esc_id(database), esc_id(ev_name));
             let def_rows: Vec<mysql_async::Row> = conn
                 .query(&def_q)
@@ -3783,6 +3750,7 @@ async fn run_sql_export(
         },
     );
 
+    token.check()?;
     finish_mysql_export(file)?;
 
     Ok(ExportSqlFileResult {
@@ -3855,7 +3823,9 @@ mod format_fs_err_tests {
             ],
         }];
 
-        let script = build_postgres_export_script(&metadata, &inserts, false).unwrap();
+        let script =
+            build_postgres_export_script(&metadata, &inserts, false, &QueryCancellation::default())
+                .unwrap();
 
         assert!(script.contains("CREATE SCHEMA IF NOT EXISTS \"app\";"));
         assert!(script.contains("SET search_path TO \"app\";"));
@@ -3897,7 +3867,9 @@ mod format_fs_err_tests {
             }],
         };
 
-        let script = build_postgres_export_script(&metadata, &[], false).unwrap();
+        let script =
+            build_postgres_export_script(&metadata, &[], false, &QueryCancellation::default())
+                .unwrap();
         let routine_pos = script.find("CREATE FUNCTION").expect("routine DDL");
         let trigger_pos = script.find("CREATE TRIGGER").expect("trigger DDL");
 
@@ -3959,7 +3931,9 @@ mod format_fs_err_tests {
             },
         ];
 
-        let script = build_postgres_export_script(&metadata, &inserts, false).unwrap();
+        let script =
+            build_postgres_export_script(&metadata, &inserts, false, &QueryCancellation::default())
+                .unwrap();
         let insert_pos = script.find("INSERT INTO").expect("insert data");
         let fk_pos = script.find("ADD CONSTRAINT").expect("foreign key DDL");
         let trigger_pos = script.find("CREATE TRIGGER").expect("trigger DDL");
@@ -4151,7 +4125,9 @@ go\n";
             ],
         }];
 
-        let script = build_sqlserver_export_script(&metadata, &inserts).unwrap();
+        let script =
+            build_sqlserver_export_script(&metadata, &inserts, &QueryCancellation::default())
+                .unwrap();
 
         assert!(script.contains("IF SCHEMA_ID(N'dbo') IS NULL EXEC(N'CREATE SCHEMA [dbo]');"));
         assert!(script.contains("CREATE TABLE [dbo].[users]"));
@@ -4276,21 +4252,33 @@ DROP DATABASE `old_analytics`;
     #[test]
     fn clickhouse_values_row_count_counts_comma_separated_rows() {
         assert_eq!(
-            count_clickhouse_values_rows("(1,'Ada'),(2,'Bob'),(3,'Eve')"),
+            count_clickhouse_values_rows(
+                "(1,'Ada'),(2,'Bob'),(3,'Eve')",
+                &QueryCancellation::default()
+            )
+            .unwrap(),
             3
         );
         assert_eq!(
-            count_clickhouse_values_rows("(1,'comma, inside string'),(2,'paren ) inside string')"),
+            count_clickhouse_values_rows(
+                "(1,'comma, inside string'),(2,'paren ) inside string')",
+                &QueryCancellation::default()
+            )
+            .unwrap(),
             2
         );
     }
 
     #[test]
     fn sql_export_cancel_token_reports_cancelled() {
-        let token = SqlExportCancelToken::new();
+        let registry = crate::db_ws::db::table_query::QueryRegistry::default();
+        let guard = registry
+            .register_with_message("export", Some("id"), "导出已取消")
+            .unwrap();
+        let token = &guard.cancellation;
 
         assert!(token.check().is_ok());
-        token.cancel();
+        assert!(registry.cancel("export", "id"));
         assert_eq!(token.check().unwrap_err(), "导出已取消");
     }
 
@@ -4317,7 +4305,14 @@ DROP DATABASE `old_analytics`;
             row_count: 2,
         }];
 
-        let script = build_clickhouse_export_script(&metadata, &data, true, 100).unwrap();
+        let script = build_clickhouse_export_script(
+            &metadata,
+            &data,
+            true,
+            100,
+            &QueryCancellation::default(),
+        )
+        .unwrap();
 
         assert!(script.contains("CREATE DATABASE IF NOT EXISTS `analytics`;"));
         assert!(script.contains("USE `analytics`;"));
@@ -4329,3 +4324,7 @@ DROP DATABASE `old_analytics`;
         assert!(!script.contains("FOREIGN_KEY_CHECKS"));
     }
 }
+
+#[cfg(test)]
+#[path = "sql_file_cancel_tests.rs"]
+mod cancel_tests;

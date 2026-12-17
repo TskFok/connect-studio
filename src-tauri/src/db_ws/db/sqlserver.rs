@@ -36,7 +36,7 @@ pub struct SqlServerConnection<
 }
 
 impl<C> SqlServerConnection<C> {
-    fn discard_on_error<T, E>(&mut self, result: Result<T, E>) -> Result<T, E> {
+    pub(crate) fn discard_on_error<T, E>(&mut self, result: Result<T, E>) -> Result<T, E> {
         if result.is_err() {
             // Drop Tiberius client 会关闭 socket，不触发 flush_stream 排空剩余结果。
             drop(self.inner.take());
@@ -225,7 +225,7 @@ pub async fn ping_pool(pool: &SqlServerPool) -> bool {
     )
 }
 
-async fn get_client_with_retry(
+pub(crate) async fn get_client_with_retry(
     pool: &SqlServerPool,
 ) -> Result<SqlServerPooledConnection<'_>, String> {
     pool.get()

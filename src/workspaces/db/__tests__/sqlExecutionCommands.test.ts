@@ -44,6 +44,21 @@ describe("tauriCommands SQL 执行与取消", () => {
     expect(r).toBe(true);
   });
 
+  it("导入和中断命令使用相同的 importId", async () => {
+    vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(true);
+    await api.importSqlFile("cid", "db", "/tmp/test.sql", "import-123");
+    expect(invoke).toHaveBeenCalledWith("import_sql_file", {
+      connId: "cid",
+      database: "db",
+      filePath: "/tmp/test.sql",
+      importId: "import-123",
+    });
+    expect(await api.cancelSqlImport("import-123")).toBe(true);
+    expect(invoke).toHaveBeenCalledWith("cancel_sql_import", {
+      importId: "import-123",
+    });
+  });
+
   it("getSqlCompletionMetadata 调用批量补全元数据命令", async () => {
     vi.mocked(invoke).mockResolvedValue({
       databases: ["public"],

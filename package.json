@@ -12,7 +12,8 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "test": "vitest run",
-    "test:watch": "vitest"
+    "test:watch": "vitest",
+    "clean": "rm -rf node_modules/.vite dist src-tauri/target"
   },
   "dependencies": {
     "@ant-design/icons": "^5.6.1",

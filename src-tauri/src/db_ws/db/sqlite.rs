@@ -1013,16 +1013,6 @@ pub fn build_drop_trigger_sql(database: &str, trigger_name: &str) -> Result<Stri
     ))
 }
 
-pub async fn run_one_statement(conn: &SqliteObject, stmt: &str) -> Result<(), String> {
-    let stmt = stmt.trim().to_string();
-    if stmt.is_empty() {
-        return Ok(());
-    }
-    conn.interact(move |conn| run_one_statement_on_conn(conn, &stmt))
-        .await
-        .map_err(|e| format!("SQLite 导入任务失败: {}", e))?
-}
-
 pub fn run_one_statement_on_conn(
     conn: &mut rusqlite::Connection,
     stmt: &str,
@@ -1067,22 +1057,22 @@ pub async fn load_export_metadata(
     pool: &Pool,
     schema: &str,
     table: Option<&str>,
+    cancellation: &TableQueryCancellation,
 ) -> Result<SqliteExportMetadata, String> {
     let schema = schema.to_string();
     let table = table.map(str::to_owned);
-    let conn = pool
-        .get()
-        .await
-        .map_err(|e| format!("获取 SQLite 连接失败: {}", e))?;
-    conn.interact(move |conn| load_export_metadata_on_conn(conn, &schema, table.as_deref()))
-        .await
-        .map_err(|e| format!("SQLite 导出元数据任务失败: {}", e))?
+    let worker_cancellation = cancellation.clone();
+    interact_cancellable(pool, cancellation, move |conn| {
+        load_export_metadata_on_conn(conn, &schema, table.as_deref(), &worker_cancellation)
+    })
+    .await
 }
 
 fn load_export_metadata_on_conn(
     conn: &rusqlite::Connection,
     schema: &str,
     table: Option<&str>,
+    cancellation: &TableQueryCancellation,
 ) -> Result<SqliteExportMetadata, String> {
     validate_sqlite_object_name("数据库名", schema)?;
     let object_sql = format!(
@@ -1115,12 +1105,14 @@ fn load_export_metadata_on_conn(
         .map_err(|e| format!("查询 SQLite 导出对象失败: {}", e))?;
     let mut objects = Vec::new();
     for row in rows {
+        cancellation.check()?;
         let object = row.map_err(|e| format!("读取 SQLite 导出对象失败: {}", e))?;
         if !object.sql.trim().is_empty() {
             objects.push(object);
         }
     }
 
+    cancellation.check()?;
     let column_sql = format!(
         "SELECT m.name AS table_name,
                 x.name AS column_name
@@ -1146,6 +1138,7 @@ fn load_export_metadata_on_conn(
         .map_err(|e| format!("查询 SQLite 导出列失败: {}", e))?;
     let mut columns_by_table: BTreeMap<String, Vec<String>> = BTreeMap::new();
     for row in column_rows {
+        cancellation.check()?;
         let (table_name, column_name) =
             row.map_err(|e| format!("读取 SQLite 导出列失败: {}", e))?;
         columns_by_table
@@ -1210,17 +1203,17 @@ pub async fn load_export_insert_batches(
     schema: &str,
     tables: &[SqliteExportTable],
     max_rows: u64,
+    cancellation: &TableQueryCancellation,
 ) -> Result<(Vec<SqliteExportInsertBatch>, u64), String> {
+    cancellation.check()?;
     let schema = schema.to_string();
     let tables = tables.to_vec();
-    let conn = pool
-        .get()
-        .await
-        .map_err(|e| format!("获取 SQLite 连接失败: {}", e))?;
-    conn.interact(move |conn| {
+    let worker_cancellation = cancellation.clone();
+    interact_cancellable(pool, cancellation, move |conn| {
         let Some(sql) = build_sqlite_export_data_query(&schema, &tables, max_rows) else {
             return Ok((Vec::new(), 0));
         };
+        worker_cancellation.check()?;
         let mut stmt = conn
             .prepare(&sql)
             .map_err(|e| format!("导出 SQLite 表数据失败: {}", e))?;
@@ -1235,6 +1228,7 @@ pub async fn load_export_insert_batches(
         let mut rows_by_table: BTreeMap<String, Vec<String>> = BTreeMap::new();
         let mut total = 0u64;
         for row in rows {
+            worker_cancellation.check()?;
             let (table_name, values_sql) =
                 row.map_err(|e| format!("读取 SQLite 表数据失败: {}", e))?;
             total += 1;
@@ -1259,7 +1253,6 @@ pub async fn load_export_insert_batches(
         Ok((batches, total))
     })
     .await
-    .map_err(|e| format!("SQLite 导出数据任务失败: {}", e))?
 }
 
 fn ensure_sqlite_semicolon(sql: &str) -> String {
@@ -1282,7 +1275,9 @@ fn append_sqlite_ddl(out: &mut String, ddl: &str) {
 pub fn build_export_script(
     metadata: &SqliteExportMetadata,
     inserts: &[SqliteExportInsertBatch],
+    cancellation: &TableQueryCancellation,
 ) -> Result<String, String> {
+    cancellation.check()?;
     validate_sqlite_object_name("数据库名", &metadata.schema)?;
     let mut inserts_by_table = inserts
         .iter()
@@ -1298,6 +1293,7 @@ pub fn build_export_script(
         .iter()
         .filter(|object| object.object_type == "table")
     {
+        cancellation.check()?;
         append_sqlite_ddl(&mut out, &object.sql);
         if let Some(batch) = inserts_by_table.remove(object.name.as_str()) {
             let columns_sql = batch
@@ -1307,6 +1303,7 @@ pub fn build_export_script(
                 .collect::<Vec<_>>()
                 .join(", ");
             for row in &batch.rows {
+                cancellation.check()?;
                 out.push_str(&format!(
                     "INSERT INTO {} ({}) VALUES ({});\n",
                     sqlite_id(&batch.table),
@@ -1323,6 +1320,7 @@ pub fn build_export_script(
             .iter()
             .filter(|object| object.object_type == object_type)
         {
+            cancellation.check()?;
             append_sqlite_ddl(&mut out, &object.sql);
         }
     }
@@ -1372,7 +1370,7 @@ pub fn build_order_by_sql(fields: &[(&str, &str)]) -> String {
     }
 }
 
-async fn interact_table_query<T, F>(
+pub(crate) async fn interact_cancellable<T, F>(
     pool: &Pool,
     cancellation: &TableQueryCancellation,
     query: F,
@@ -1400,7 +1398,7 @@ where
     let worker = conn.interact(move |conn| {
         worker_cancellation.check()?;
         let progress_cancellation = worker_cancellation.clone();
-        // interrupt 对尚未开始的语句无效；progress handler 覆盖 COUNT 与数据查询的间隙。
+        // interrupt 对尚未开始的语句无效；progress handler 覆盖多条 SQL 之间的间隙。
         conn.progress_handler(1000, Some(move || progress_cancellation.is_cancelled()))
             .map_err(|e| format!("设置 SQLite 查询中断失败: {}", e))?;
         let result = query(conn);
@@ -1411,21 +1409,39 @@ where
         cleared?;
         result
     });
-    tokio::pin!(worker);
-    let mut finished = false;
-    let result = cancellation
-        .run(async {
-            let result = (&mut worker).await;
-            finished = true;
-            result.map_err(|e| format!("SQLite 查询任务失败: {}", e))?
-        })
-        .await;
-    if !finished {
-        interrupt.interrupt();
-        // 丢弃 interact future 不会停止后台线程；等它退出后才可归还连接。
-        let _ = worker.await;
+    let result = {
+        tokio::pin!(worker);
+        let mut finished = false;
+        let result = cancellation
+            .run(async {
+                let result = (&mut worker).await;
+                finished = true;
+                result.map_err(|e| format!("SQLite 查询任务失败: {}", e))?
+            })
+            .await;
+        if !finished {
+            interrupt.interrupt();
+            // 丢弃 interact future 不会停止后台线程；等它退出后才可归还连接。
+            let _ = worker.await;
+        }
+        result
+    };
+    if let Err(cancelled) = cancellation.check() {
+        // 中断 SELECT 不会自动回滚导入脚本此前开启的事务。
+        let cleanup = conn
+            .interact(|conn| {
+                if conn.is_autocommit() {
+                    Ok(())
+                } else {
+                    conn.execute_batch("ROLLBACK")
+                }
+            })
+            .await;
+        if !matches!(cleanup, Ok(Ok(()))) {
+            drop(SqliteObject::take(conn));
+        }
+        return Err(cancelled);
     }
-    cancellation.check()?;
     result
 }
 
@@ -1438,7 +1454,7 @@ pub async fn query_table_count(
 ) -> Result<u64, String> {
     let where_sql = build_where_sql(&where_clause)?;
     let count_sql = sqlite_count_query(database, table, &where_sql);
-    interact_table_query(pool, cancellation, move |conn| {
+    interact_cancellable(pool, cancellation, move |conn| {
         let count = conn
             .query_row(&count_sql, [], |row| row.get::<_, i64>(0))
             .map_err(|e| e.to_string())?;
@@ -1475,7 +1491,7 @@ pub async fn query_table_data(
         offset,
     );
 
-    let (columns, rows, total) = interact_table_query(pool, cancellation, move |conn| {
+    let (columns, rows, total) = interact_cancellable(pool, cancellation, move |conn| {
         let total = if skip_count == Some(true) {
             0
         } else {
@@ -2794,20 +2810,19 @@ mod tests {
     #[tokio::test]
     async fn sqlite_import_statement_runner_executes_sql_and_reports_failures() {
         let (pool, path) = test_pool_with_schema().await;
-        let conn = pool.get().await.expect("get sqlite connection");
-
-        run_one_statement(
-            &conn,
-            "CREATE TABLE imported (id INTEGER PRIMARY KEY, name TEXT);",
-        )
+        let cancellation = TableQueryCancellation::default();
+        let err = interact_cancellable(&pool, &cancellation, |conn| {
+            run_one_statement_on_conn(
+                conn,
+                "CREATE TABLE imported (id INTEGER PRIMARY KEY, name TEXT);",
+            )?;
+            run_one_statement_on_conn(conn, "INSERT INTO imported (id, name) VALUES (1, 'Ada');")?;
+            run_one_statement_on_conn(conn, "SELECT * FROM imported;")?;
+            run_one_statement_on_conn(conn, "INSERT INTO missing_table VALUES (1);")
+        })
         .await
-        .expect("create imported table");
-        run_one_statement(&conn, "INSERT INTO imported (id, name) VALUES (1, 'Ada');")
-            .await
-            .expect("insert imported row");
-        run_one_statement(&conn, "SELECT * FROM imported;")
-            .await
-            .expect("select statements are allowed during import");
+        .expect_err("bad import statement reports error");
+        assert!(err.contains("no such table"));
 
         let count = query_table_count(
             &pool,
@@ -2820,12 +2835,121 @@ mod tests {
         .expect("imported count");
         assert_eq!(count, 1);
 
-        let err = run_one_statement(&conn, "INSERT INTO missing_table VALUES (1);")
-            .await
-            .expect_err("bad import statement reports error");
-        assert!(err.contains("no such table"));
+        let _ = fs::remove_file(path);
+    }
 
+    #[tokio::test]
+    async fn sqlite_cancelled_import_rolls_back_open_transaction_before_pool_reuse() {
+        use std::time::Duration;
+
+        let (pool, path) = single_connection_test_pool_with_schema().await;
+        let token = TableQueryCancellation::default();
+        let worker_token = token.clone();
+        let query_pool = pool.clone();
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let mut query = tokio::spawn(async move {
+            interact_cancellable(&query_pool, &worker_token, move |conn| {
+                run_one_statement_on_conn(conn, "BEGIN; INSERT INTO users(name) VALUES ('Ada')")?;
+                let _ = started.send(conn.get_interrupt_handle());
+                run_one_statement_on_conn(
+                    conn,
+                    "WITH RECURSIVE nums(x) AS (
+                        SELECT 1 UNION ALL SELECT x+1 FROM nums WHERE x<100000000
+                     ) SELECT SUM(x) FROM nums",
+                )
+            })
+            .await
+        });
+        let interrupt = ready.await.unwrap();
+        token.cancel();
+        let result = tokio::time::timeout(Duration::from_secs(1), &mut query).await;
+        if result.is_err() {
+            interrupt.interrupt();
+            let _ = query.await;
+        }
+        assert_eq!(result.unwrap().unwrap(), token.check());
+
+        let conn = tokio::time::timeout(Duration::from_secs(1), pool.get())
+            .await
+            .unwrap()
+            .unwrap();
+        let (autocommit, count) = conn
+            .interact(|conn| {
+                let count = conn
+                    .query_row("SELECT COUNT(*) FROM users", [], |row| row.get::<_, i64>(0))
+                    .unwrap();
+                (conn.is_autocommit(), count)
+            })
+            .await
+            .unwrap();
+        assert!(autocommit, "取消导入后不得复用仍有活动事务的连接");
+        assert_eq!(count, 2);
         drop(conn);
+        drop(pool);
+        let _ = fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_cancelled_import_discards_connection_if_rollback_fails() {
+        use rusqlite::hooks::{AuthAction, AuthContext, Authorization, TransactionOperation};
+
+        let (pool, path) = single_connection_test_pool_with_schema().await;
+        let original_id = SqliteObject::id(&pool.get().await.unwrap());
+        let token = TableQueryCancellation::default();
+        let worker_token = token.clone();
+        let result = interact_cancellable(&pool, &token, move |conn| {
+            run_one_statement_on_conn(conn, "BEGIN; INSERT INTO users(name) VALUES ('Ada')")?;
+            conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+                AuthAction::Transaction {
+                    operation: TransactionOperation::Rollback,
+                } => Authorization::Deny,
+                _ => Authorization::Allow,
+            }))
+            .unwrap();
+            worker_token.cancel();
+            Ok(())
+        })
+        .await;
+        assert_eq!(result, token.check());
+        assert_ne!(SqliteObject::id(&pool.get().await.unwrap()), original_id);
+        drop(pool);
+        let _ = fs::remove_file(path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_cancelled_export_skips_pool_wait_and_script_generation() {
+        use std::time::Duration;
+
+        let (pool, path) = single_connection_test_pool_with_schema().await;
+        let token = TableQueryCancellation::default();
+        let metadata = load_export_metadata(&pool, "main", None, &token)
+            .await
+            .unwrap();
+        let held = pool.get().await.unwrap();
+        token.cancel();
+        let cancelled = token.check().unwrap_err();
+        tokio::time::timeout(Duration::from_secs(1), async {
+            assert_eq!(
+                load_export_metadata(&pool, "main", None, &token)
+                    .await
+                    .unwrap_err(),
+                cancelled,
+            );
+            assert_eq!(
+                load_export_insert_batches(&pool, "main", &metadata.tables, 100, &token)
+                    .await
+                    .unwrap_err(),
+                cancelled,
+            );
+        })
+        .await
+        .expect("已取消的导出不应等待连接");
+        assert_eq!(
+            build_export_script(&metadata, &[], &token).unwrap_err(),
+            cancelled
+        );
+        drop(held);
+        drop(pool);
         let _ = fs::remove_file(path);
     }
 
@@ -2833,7 +2957,8 @@ mod tests {
     async fn sqlite_export_script_includes_schema_data_and_sqlite_literals() {
         let (pool, path) = test_pool_with_schema().await;
 
-        let metadata = load_export_metadata(&pool, "main", None)
+        let cancellation = TableQueryCancellation::default();
+        let metadata = load_export_metadata(&pool, "main", None, &cancellation)
             .await
             .expect("load sqlite export metadata");
         assert!(metadata
@@ -2848,12 +2973,14 @@ mod tests {
             .iter()
             .any(|object| object.name.starts_with("sqlite_autoindex_")));
 
-        let (inserts, rows) = load_export_insert_batches(&pool, "main", &metadata.tables, 100)
-            .await
-            .expect("load sqlite export rows");
+        let (inserts, rows) =
+            load_export_insert_batches(&pool, "main", &metadata.tables, 100, &cancellation)
+                .await
+                .expect("load sqlite export rows");
         assert_eq!(rows, 2);
 
-        let script = build_export_script(&metadata, &inserts).expect("build sqlite export script");
+        let script = build_export_script(&metadata, &inserts, &cancellation)
+            .expect("build sqlite export script");
         assert!(script.starts_with("-- DB Connect SQLite export\n"));
         assert!(script.contains("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;"));
         assert!(script.contains("CREATE TABLE users"));
@@ -2884,14 +3011,16 @@ mod tests {
         .unwrap();
         drop(conn);
 
-        let metadata = load_export_metadata(&pool, "main", Some("order' details"))
+        let cancellation = TableQueryCancellation::default();
+        let metadata = load_export_metadata(&pool, "main", Some("order' details"), &cancellation)
             .await
             .unwrap();
-        let (inserts, count) = load_export_insert_batches(&pool, "main", &metadata.tables, 1)
-            .await
-            .unwrap();
+        let (inserts, count) =
+            load_export_insert_batches(&pool, "main", &metadata.tables, 1, &cancellation)
+                .await
+                .unwrap();
         assert_eq!(count, 1);
-        let script = build_export_script(&metadata, &inserts).unwrap();
+        let script = build_export_script(&metadata, &inserts, &cancellation).unwrap();
         let target = rusqlite::Connection::open_in_memory().unwrap();
         target.execute_batch(&script).unwrap();
         let objects = target
@@ -3025,15 +3154,26 @@ mod tests {
 
     #[tokio::test]
     async fn sqlite_table_count_cancellation_interrupts_worker_and_reuses_connection() {
-        assert_table_query_cancellation(false).await;
+        assert_query_cancellation(SlowQuery::Count).await;
     }
 
     #[tokio::test]
     async fn sqlite_table_data_cancellation_interrupts_worker_and_reuses_connection() {
-        assert_table_query_cancellation(true).await;
+        assert_query_cancellation(SlowQuery::Data).await;
     }
 
-    async fn assert_table_query_cancellation(data: bool) {
+    #[tokio::test]
+    async fn sqlite_export_cancellation_interrupts_worker_and_reuses_connection() {
+        assert_query_cancellation(SlowQuery::Export).await;
+    }
+
+    enum SlowQuery {
+        Count,
+        Data,
+        Export,
+    }
+
+    async fn assert_query_cancellation(kind: SlowQuery) {
         use crate::db_ws::db::table_query::TableQueryRegistry;
         use std::time::Duration;
 
@@ -3059,8 +3199,8 @@ mod tests {
         let cancellation = guard.cancellation.clone();
         let query_pool = pool.clone();
         let mut query = tokio::spawn(async move {
-            if data {
-                query_table_data(
+            match kind {
+                SlowQuery::Data => query_table_data(
                     &query_pool,
                     "main",
                     "slow_query",
@@ -3073,11 +3213,24 @@ mod tests {
                     &cancellation,
                 )
                 .await
-                .map(|_| ())
-            } else {
-                query_table_count(&query_pool, "main", "slow_query", None, &cancellation)
-                    .await
-                    .map(|_| ())
+                .map(|_| ()),
+                SlowQuery::Count => {
+                    query_table_count(&query_pool, "main", "slow_query", None, &cancellation)
+                        .await
+                        .map(|_| ())
+                }
+                SlowQuery::Export => load_export_insert_batches(
+                    &query_pool,
+                    "main",
+                    &[SqliteExportTable {
+                        name: "slow_query".into(),
+                        columns: vec!["total".into()],
+                    }],
+                    1,
+                    &cancellation,
+                )
+                .await
+                .map(|_| ()),
             }
         });
         tokio::time::sleep(Duration::from_millis(30)).await;
@@ -3088,9 +3241,9 @@ mod tests {
             interrupt.interrupt();
             let _ = query.await;
         }
-        assert!(
-            matches!(result, Ok(Ok(Err(_)))),
-            "取消应及时结束真实 SQLite 查询: {result:?}"
+        assert_eq!(
+            result.expect("取消应及时结束真实 SQLite 查询").unwrap(),
+            guard.cancellation.check(),
         );
 
         let conn = tokio::time::timeout(Duration::from_secs(1), pool.get())
@@ -3152,7 +3305,7 @@ mod tests {
         let worker_token = token.clone();
         let query_pool = pool.clone();
         let mut query = tokio::spawn(async move {
-            interact_table_query(&query_pool, &token, move |conn| {
+            interact_cancellable(&query_pool, &token, move |conn| {
                 conn.query_row("SELECT 1", [], |row| row.get::<_, i64>(0))
                     .map_err(|e| e.to_string())?;
                 worker_token.cancel();

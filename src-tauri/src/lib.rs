@@ -357,6 +357,7 @@ pub fn run() {
             db_ws::commands::data::explain_sql,
             db_ws::commands::sql_file::preview_sql_file_import,
             db_ws::commands::sql_file::import_sql_file,
+            db_ws::commands::sql_file::cancel_sql_import,
             db_ws::commands::sql_file::export_database_to_file,
             db_ws::commands::sql_file::cancel_sql_export,
             db_ws::commands::index_cmd::list_indexes,
