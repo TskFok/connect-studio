@@ -14,7 +14,7 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "release": "node scripts/release.mjs",
-    "test:release": "node --test scripts/release.node-test.mjs",
+    "test:release": "node --test scripts/release.node-test.mjs scripts/release-notes-utils.node-test.mjs scripts/release-drafter-config.node-test.mjs",
     "clean": "rm -rf node_modules/.vite dist src-tauri/target"
   },
   "dependencies": {
