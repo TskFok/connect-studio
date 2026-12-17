@@ -422,7 +422,7 @@ describe('ProjectTreePanel', () => {
     fireEvent.click(await screen.findByRole('button', { name: '导入 OpenAPI' }));
     const dialog = await screen.findByRole('dialog', { name: '导入 OpenAPI' });
 
-    expect(dialog).toHaveFocus();
+    await waitFor(() => expect(dialog).toHaveFocus());
     fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
 
     await waitFor(() => expect(importProjectAsNew).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ project: payload.project, modules: payload.modules })));
