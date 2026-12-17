@@ -72,12 +72,12 @@ describe("settingsStore", () => {
       "当前 %i，输入 %i 规范化后相同不写 storage，也不通知订阅者",
       (current, next) => {
         useSettingsStore.setState({ sidebarWidth: current });
-        const writes = vi.spyOn(localStorage, "setItem");
+        const writes = vi.spyOn(Storage.prototype, "setItem");
         const listener = vi.fn();
         const unsubscribe = useSettingsStore.subscribe(listener);
         try {
           useSettingsStore.getState().setSidebarWidth(next);
-          expect(writes).not.toHaveBeenCalled();
+          expect(writes.mock.contexts).not.toContain(localStorage);
           expect(listener).not.toHaveBeenCalled();
         } finally {
           unsubscribe();
@@ -86,9 +86,9 @@ describe("settingsStore", () => {
     );
 
     it("变化的宽度只持久化一次", () => {
-      const writes = vi.spyOn(localStorage, "setItem");
+      const writes = vi.spyOn(Storage.prototype, "setItem");
       useSettingsStore.getState().setSidebarWidth(320);
-      expect(writes).toHaveBeenCalledTimes(1);
+      expect(writes.mock.contexts.filter((target) => target === localStorage)).toHaveLength(1);
       const state = JSON.parse(localStorage.getItem("db-connect-settings")!);
       expect(state.state.sidebarWidth).toBe(320);
     });

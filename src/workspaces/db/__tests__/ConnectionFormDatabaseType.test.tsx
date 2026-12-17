@@ -1,3 +1,4 @@
+import { configure, getConfig } from "@testing-library/dom";
 import {
   act,
   fireEvent,
@@ -5,7 +6,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { describe, expect, it, vi, beforeEach } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectionForm } from "../components/connection/ConnectionForm";
 import { useConnectionStore } from "../stores/connectionStore";
 import * as api from "../services/tauriCommands";
@@ -41,7 +42,21 @@ vi.mock("../services/tauriCommands", () => ({
 const mockApi = vi.mocked(api);
 const mockOpen = vi.mocked(open);
 
+async function selectFile(name: string) {
+  // 等待文件对话框的 Promise 回调和 React 更新，包括取消选择的情况。
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name }));
+  });
+}
+
 describe("ConnectionForm database type defaults", () => {
+  beforeAll(() => {
+    // 并发运行时，AntD 表单校验和后续渲染可能超过默认的 1 秒。
+    const { asyncUtilTimeout } = getConfig();
+    configure({ asyncUtilTimeout: 5_000 });
+    return () => configure({ asyncUtilTimeout });
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
     mockOpen.mockReset();
@@ -118,7 +133,7 @@ describe("ConnectionForm database type defaults", () => {
     render(<ConnectionForm />);
 
     fireEvent.click(screen.getByRole("checkbox", { name: "使用 SSL / TLS" }));
-    fireEvent.click(screen.getByRole("button", { name: "选择 CA 证书文件" }));
+    await selectFile("选择 CA 证书文件");
 
     await waitFor(() => {
       expect(
@@ -138,7 +153,7 @@ describe("ConnectionForm database type defaults", () => {
     render(<ConnectionForm />);
 
     fireEvent.click(screen.getByRole("checkbox", { name: "使用 SSL / TLS" }));
-    fireEvent.click(screen.getByRole("button", { name: "选择 PKCS#12 文件" }));
+    await selectFile("选择 PKCS#12 文件");
 
     await waitFor(() => {
       expect(
@@ -173,7 +188,7 @@ describe("ConnectionForm database type defaults", () => {
     render(<ConnectionForm />);
 
     fireEvent.click(screen.getByRole("checkbox", { name: "使用 SSH 隧道" }));
-    fireEvent.click(screen.getByRole("button", { name: "选择 SSH 私钥文件" }));
+    await selectFile("选择 SSH 私钥文件");
 
     await waitFor(() => {
       expect(screen.getByRole("textbox", { name: "SSH 私钥路径" })).toHaveValue(
@@ -198,9 +213,9 @@ describe("ConnectionForm database type defaults", () => {
     fireEvent.change(keyPathInput, {
       target: { value: "/manually-entered/id_rsa" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "选择 SSH 私钥文件" }));
+    await selectFile("选择 SSH 私钥文件");
 
-    await waitFor(() => expect(mockOpen).toHaveBeenCalledTimes(1));
+    expect(mockOpen).toHaveBeenCalledTimes(1);
     expect(keyPathInput).toHaveValue("/manually-entered/id_rsa");
   });
 
@@ -215,7 +230,7 @@ describe("ConnectionForm database type defaults", () => {
     fireEvent.change(keyPathInput, {
       target: { value: "/manually-entered/id_rsa" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "选择 SSH 私钥文件" }));
+    await selectFile("选择 SSH 私钥文件");
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "选择 SSH 私钥文件失败：permission denied"

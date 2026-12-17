@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { configure, getConfig } from "@testing-library/dom";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   fireEvent,
@@ -44,13 +45,14 @@ async function selectColumnType(value: string, row = 0) {
   const input = document.getElementById(`columns_${row}_data_type`)!;
   fireEvent.mouseDown(input);
   fireEvent.change(input, { target: { value: value.replace(/\(.*/, "") } });
-  await waitFor(() => {
-    const option = document.querySelector(
+  const option = await waitFor(() => {
+    const item = document.querySelector(
       `.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option[title="${value}"]`
     );
-    expect(option).not.toBeNull();
-    fireEvent.click(option!);
+    expect(item).not.toBeNull();
+    return item!;
   });
+  fireEvent.click(option);
 }
 
 function columnInput(field: string, row = 0) {
@@ -58,6 +60,13 @@ function columnInput(field: string, row = 0) {
 }
 
 describe("新建表切换数据类型", () => {
+  beforeAll(() => {
+    // 并发运行时，AntD 表单校验和后续渲染可能超过默认的 1 秒。
+    const { asyncUtilTimeout } = getConfig();
+    configure({ asyncUtilTimeout: 5_000 });
+    return () => configure({ asyncUtilTimeout });
+  });
+
   beforeEach(() => {
     vi.mocked(invoke).mockReset();
     Object.defineProperty(window, "matchMedia", {
@@ -242,7 +251,7 @@ describe("新建表切换数据类型", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /SQL 预览/ }));
     await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
-    fireEvent.click(screen.getByRole("button", { name: /关\s*闭/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /关\s*闭/ }));
     fireEvent.change(screen.getByPlaceholderText("例如: users"), {
       target: { value: "current_prices" },
     });

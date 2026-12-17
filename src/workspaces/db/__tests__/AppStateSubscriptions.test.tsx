@@ -69,9 +69,11 @@ async function mountApp() {
   );
   await act(async () => {});
   onRender.mockClear();
-  const storage = vi.spyOn(localStorage, "setItem");
+  const storage = vi.spyOn(Storage.prototype, "setItem");
   const settingsWrites = () =>
-    storage.mock.calls.filter(([key]) => key === "db-connect-settings");
+    storage.mock.calls.filter(
+      ([key], i) => storage.mock.contexts[i] === localStorage && key === "db-connect-settings"
+    );
   return { ...view, onRender, settingsWrites };
 }
 

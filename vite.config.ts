@@ -105,6 +105,8 @@ export default defineConfig({
   },
   test: {
     testTimeout: 30000,
+    // Node 25 默认提供 Web Storage，Vitest 会保留同名全局属性，导致 jsdom 的存储被遮蔽。
+    execArgv: ["--no-experimental-webstorage"],
     projects: [
       {
         extends: true,
