@@ -660,6 +660,8 @@ export interface ImportSqlFileResult {
   cancelled?: boolean;
   rolled_back?: boolean;
   rollback_error?: string;
+  /** 流式导入提前终止且未读到文件末尾时为 true */
+  stopped_before_eof?: boolean;
   statements_total: number;
   statements_ok: number;
   statements_failed: number;

@@ -104,17 +104,21 @@ async fn sqlite_import_interrupt_keeps_completed_counts_failures_and_final_progr
     .unwrap();
     let result = result.unwrap();
     assert!(result.cancelled);
+    assert!(result.stopped_before_eof);
     assert_eq!(
         (
             result.statements_total,
             result.statements_ok,
             result.statements_failed
         ),
-        (27, 24, 1)
+        (25, 24, 1)
     );
     assert_eq!(result.failures[0].statement_index, 2);
     let last = rx.try_recv().unwrap();
-    assert_eq!(last, serde_json::json!({"current":25,"total":27}));
+    assert_eq!(last["current"], 25);
+    assert_eq!(last["total"], 0);
+    assert!(last["bytes_read"].as_u64().unwrap() > 0);
+    assert!(last["bytes_total"].as_u64().unwrap() >= last["bytes_read"].as_u64().unwrap());
     let db = rusqlite::Connection::open(path).unwrap();
     let count: i64 = db
         .query_row("SELECT count(*) FROM items", [], |row| row.get(0))
@@ -234,13 +238,44 @@ async fn sqlite_single_table_cancel_after_flush_does_not_publish_file() {
     assert_eq!(std::fs::read_dir(targets.path()).unwrap().count(), 0);
 }
 
+struct VecStatementSource {
+    items: std::collections::VecDeque<Result<StreamedSqlStatement, String>>,
+}
+
+impl VecStatementSource {
+    fn from_sqls(sqls: Vec<&str>) -> Self {
+        let mut offset = 0u64;
+        let items = sqls
+            .into_iter()
+            .map(|sql| {
+                offset += sql.len() as u64 + 1;
+                Ok(StreamedSqlStatement {
+                    sql: sql.to_string(),
+                    bytes_consumed: offset,
+                })
+            })
+            .collect();
+        Self { items }
+    }
+}
+
+impl AsyncStatementSource for VecStatementSource {
+    async fn next_statement(&mut self) -> Result<Option<StreamedSqlStatement>, String> {
+        match self.items.pop_front() {
+            Some(Ok(stmt)) => Ok(Some(stmt)),
+            Some(Err(err)) => Err(err),
+            None => Ok(None),
+        }
+    }
+}
+
 #[tokio::test]
 async fn async_import_cancels_pending_statement_without_counting_it_or_running_next() {
     let registry = crate::db_ws::db::table_query::QueryRegistry::default();
     let guard = registry
         .register_with_message("import", Some("id"), "导入已中断")
         .unwrap();
-    let statements = vec!["first".into(), "slow".into(), "skipped".into()];
+    let mut source = VecStatementSource::from_sqls(vec!["first", "slow", "skipped"]);
     struct SlowExecutor {
         processed: Vec<String>,
         registry: crate::db_ws::db::table_query::QueryRegistry,
@@ -260,16 +295,19 @@ async fn async_import_cancels_pending_statement_without_counting_it_or_running_n
         registry,
     };
     let recorded = std::cell::RefCell::new(Vec::new());
+    let eof = std::cell::Cell::new(false);
     let result = run_import_statements(
-        &statements,
+        &mut source,
         &guard.cancellation,
         &mut executor,
-        |stmt, _| recorded.borrow_mut().push(stmt.to_owned()),
+        |stmt, _| recorded.borrow_mut().push(stmt.sql.clone()),
+        || eof.set(true),
     );
     let result = tokio::time::timeout(std::time::Duration::from_secs(1), result)
         .await
         .unwrap();
     assert_eq!(result.unwrap_err(), "导入已中断");
+    assert!(!eof.get());
     assert_eq!(executor.processed, ["first", "slow"]);
     assert_eq!(*recorded.borrow(), ["first"]);
 }
@@ -346,6 +384,7 @@ async fn sqlite_transactional_import_rolls_back_all_on_statement_failure() {
 
     assert!(!result.cancelled);
     assert!(result.rolled_back);
+    assert!(result.stopped_before_eof);
     assert_eq!(result.rollback_error, None);
     assert_eq!(
         (
@@ -353,7 +392,7 @@ async fn sqlite_transactional_import_rolls_back_all_on_statement_failure() {
             result.statements_ok,
             result.statements_failed
         ),
-        (4, 2, 1)
+        (3, 2, 1)
     );
     assert_eq!(result.failures.len(), 1);
     assert_eq!(result.failures[0].statement_index, 3);
@@ -439,6 +478,7 @@ async fn sqlite_transactional_import_rolls_back_all_on_interrupt() {
 
     assert!(result.cancelled);
     assert!(result.rolled_back);
+    assert!(result.stopped_before_eof);
     assert_eq!(result.rollback_error, None);
     assert_eq!(
         (
@@ -446,7 +486,7 @@ async fn sqlite_transactional_import_rolls_back_all_on_interrupt() {
             result.statements_ok,
             result.statements_failed
         ),
-        (27, 25, 0)
+        (25, 25, 0)
     );
 
     let db = rusqlite::Connection::open(&path).unwrap();
@@ -645,20 +685,27 @@ async fn async_transactional_import_commits_when_all_statements_succeed() {
         fail_rollback: false,
         registry: registry.clone(),
     };
-    let statements = vec!["s1".into(), "s2".into()];
+    let mut source = VecStatementSource::from_sqls(vec!["s1", "s2"]);
     let recorded = std::cell::RefCell::new(Vec::new());
+    let eof = std::cell::Cell::new(false);
     let outcome = run_transactional_import_statements(
-        &statements,
+        "postgres",
+        &mut source,
         &token,
         &gate,
         &mut executor,
-        |stmt, r| recorded.borrow_mut().push((stmt.to_owned(), r.is_ok())),
+        |stmt, r| recorded.borrow_mut().push((stmt.sql.clone(), r.is_ok())),
+        || eof.set(true),
     )
     .await
     .unwrap();
     assert_eq!(outcome, TxRunOutcome::Committed);
+    assert!(eof.get());
     assert_eq!(executor.events, ["begin", "run:s1", "run:s2", "commit"]);
-    assert_eq!(*recorded.borrow(), vec![("s1".into(), true), ("s2".into(), true)]);
+    assert_eq!(
+        *recorded.borrow(),
+        vec![("s1".into(), true), ("s2".into(), true)]
+    );
     assert!(!registry.cancel("import", "id"));
 }
 
@@ -678,20 +725,27 @@ async fn async_transactional_import_stops_and_rolls_back_on_statement_failure() 
         fail_rollback: false,
         registry,
     };
-    let statements = vec!["s1".into(), "s2".into(), "s3".into()];
+    let mut source = VecStatementSource::from_sqls(vec!["s1", "s2", "s3"]);
     let recorded = std::cell::RefCell::new(Vec::new());
+    let eof = std::cell::Cell::new(false);
     let outcome = run_transactional_import_statements(
-        &statements,
+        "postgres",
+        &mut source,
         &token,
         &gate,
         &mut executor,
-        |stmt, r| recorded.borrow_mut().push((stmt.to_owned(), r.is_ok())),
+        |stmt, r| recorded.borrow_mut().push((stmt.sql.clone(), r.is_ok())),
+        || eof.set(true),
     )
     .await
     .unwrap();
     assert_eq!(outcome, TxRunOutcome::RolledBackOnError);
+    assert!(!eof.get());
     assert_eq!(executor.events, ["begin", "run:s1", "run:s2", "rollback"]);
-    assert_eq!(*recorded.borrow(), vec![("s1".into(), true), ("s2".into(), false)]);
+    assert_eq!(
+        *recorded.borrow(),
+        vec![("s1".into(), true), ("s2".into(), false)]
+    );
 }
 
 #[tokio::test]
@@ -710,19 +764,21 @@ async fn async_transactional_import_rolls_back_when_cancelled_between_statements
         fail_rollback: false,
         registry: registry.clone(),
     };
-    let statements = vec!["s1".into(), "s2".into()];
+    let mut source = VecStatementSource::from_sqls(vec!["s1", "s2"]);
     let recorded = std::cell::RefCell::new(Vec::new());
     let outcome = run_transactional_import_statements(
-        &statements,
+        "postgres",
+        &mut source,
         &token,
         &gate,
         &mut executor,
         |stmt, r| {
-            recorded.borrow_mut().push((stmt.to_owned(), r.is_ok()));
-            if stmt == "s1" {
+            recorded.borrow_mut().push((stmt.sql.clone(), r.is_ok()));
+            if stmt.sql == "s1" {
                 assert!(registry.cancel("import", "id"));
             }
         },
+        || {},
     )
     .await
     .unwrap();
@@ -747,15 +803,18 @@ async fn async_transactional_import_rolls_back_when_cancelled_right_before_commi
         fail_rollback: false,
         registry: registry.clone(),
     };
-    let statements = vec!["s1".into()];
+    let mut source = VecStatementSource::from_sqls(vec!["s1"]);
+    let eof = std::cell::Cell::new(false);
     let outcome = run_transactional_import_statements(
-        &statements,
+        "postgres",
+        &mut source,
         &token,
         &gate,
         &mut executor,
         |_, _| {
             assert!(registry.cancel("import", "id"));
         },
+        || eof.set(true),
     )
     .await
     .unwrap();
@@ -779,16 +838,18 @@ async fn async_transactional_import_marks_in_flight_cancel_without_reusing_strea
         fail_rollback: false,
         registry,
     };
-    let statements = vec!["s1".into(), "slow".into(), "skipped".into()];
+    let mut source = VecStatementSource::from_sqls(vec!["s1", "slow", "skipped"]);
     let recorded = std::cell::RefCell::new(Vec::new());
     let outcome = tokio::time::timeout(
         std::time::Duration::from_secs(1),
         run_transactional_import_statements(
-            &statements,
+            "postgres",
+            &mut source,
             &token,
             &gate,
             &mut executor,
-            |stmt, _| recorded.borrow_mut().push(stmt.to_owned()),
+            |stmt, _| recorded.borrow_mut().push(stmt.sql.clone()),
+            || {},
         ),
     )
     .await
@@ -815,13 +876,15 @@ async fn async_transactional_import_reports_rollback_failure() {
         fail_rollback: true,
         registry,
     };
-    let statements = vec!["s1".into(), "s2".into(), "s3".into()];
+    let mut source = VecStatementSource::from_sqls(vec!["s1", "s2", "s3"]);
     let outcome = run_transactional_import_statements(
-        &statements,
+        "postgres",
+        &mut source,
         &token,
         &gate,
         &mut executor,
         |_, _| {},
+        || {},
     )
     .await
     .unwrap();
@@ -833,4 +896,240 @@ async fn async_transactional_import_reports_rollback_failure() {
         }
     );
     assert_eq!(executor.events, ["begin", "run:s1", "run:s2", "rollback"]);
+}
+
+#[tokio::test]
+async fn async_transactional_streaming_import_rolls_back_on_explicit_tx_and_stream_error() {
+    let registry = crate::db_ws::db::table_query::QueryRegistry::default();
+    let guard = registry
+        .register_with_message("import", Some("tx-mid"), "导入已中断")
+        .unwrap();
+    let gate = CommitGate::new(guard);
+    let token = gate.token.clone();
+    let mut executor = MockTxExecutor {
+        events: Vec::new(),
+        fail_on: None,
+        cancel_on: None,
+        cancel_after: None,
+        fail_rollback: false,
+        registry: registry.clone(),
+    };
+    let mut source = VecStatementSource::from_sqls(vec!["INSERT INTO t VALUES (1)", "COMMIT"]);
+    let outcome = run_transactional_import_statements(
+        "postgres",
+        &mut source,
+        &token,
+        &gate,
+        &mut executor,
+        |_, _| {},
+        || {},
+    )
+    .await
+    .unwrap();
+    match outcome {
+        TxRunOutcome::AbortedRolledBack(msg) => {
+            assert!(msg.contains("显式事务控制语句"), "{msg}");
+            assert!(msg.contains("第 2 条"), "{msg}");
+        }
+        other => panic!("expected AbortedRolledBack, got {other:?}"),
+    }
+    assert_eq!(
+        executor.events,
+        ["begin", "run:INSERT INTO t VALUES (1)", "rollback"]
+    );
+
+    let guard = registry
+        .register_with_message("import", Some("stream-err"), "导入已中断")
+        .unwrap();
+    let gate = CommitGate::new(guard);
+    let token = gate.token.clone();
+    let mut executor = MockTxExecutor {
+        events: Vec::new(),
+        fail_on: None,
+        cancel_on: None,
+        cancel_after: None,
+        fail_rollback: false,
+        registry,
+    };
+    let mut source = VecStatementSource {
+        items: std::collections::VecDeque::from([
+            Ok(StreamedSqlStatement {
+                sql: "INSERT INTO t VALUES (1)".into(),
+                bytes_consumed: 25,
+            }),
+            Err("文件不是有效 UTF-8 文本".into()),
+        ]),
+    };
+    let outcome = run_transactional_import_statements(
+        "postgres",
+        &mut source,
+        &token,
+        &gate,
+        &mut executor,
+        |_, _| {},
+        || {},
+    )
+    .await
+    .unwrap();
+    match outcome {
+        TxRunOutcome::AbortedRolledBack(msg) => {
+            assert!(msg.contains("文件不是有效 UTF-8 文本"), "{msg}");
+            assert!(msg.contains("已回滚"), "{msg}");
+        }
+        other => panic!("expected AbortedRolledBack, got {other:?}"),
+    }
+    assert_eq!(
+        executor.events,
+        ["begin", "run:INSERT INTO t VALUES (1)", "rollback"]
+    );
+}
+
+#[tokio::test]
+async fn sqlite_streaming_import_starts_executing_before_reading_corrupt_tail() {
+    let app = app();
+    let state = app.state::<AppState>();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db.sqlite");
+    let conn_id = connect_sqlite(&state, &path).await;
+    let script = dir.path().join("stream_tail_corrupt.sql");
+
+    // 前 25 条正常执行，第 26 条进入长查询并在此中断；文件尾部 256 KB 之后放置非法 UTF-8 字节。
+    // 若一次性读入整文件，会在第一条执行前就报 UTF-8 错误；流式读取则可立即执行前 25 条并提前中断。
+    let mut content = format!(
+        "CREATE TABLE items(id INTEGER); INSERT INTO items VALUES (1); {}\n\
+        WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n WHERE x < 1000000000)\n\
+        SELECT sum(x) FROM n;\n",
+        "SELECT 1;".repeat(23)
+    )
+    .into_bytes();
+    content.extend(std::iter::repeat_n(b' ', 256 * 1024));
+    content.extend_from_slice(&[0xFF, 0xFE, 0xFD]);
+    std::fs::write(&script, &content).unwrap();
+
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    app.listen("sql-import-progress", move |event| {
+        let progress: serde_json::Value = serde_json::from_str(event.payload()).unwrap();
+        tx.send(progress).unwrap();
+    });
+
+    let import = import_sql_file(
+        app.handle().clone(),
+        state.clone(),
+        conn_id,
+        None,
+        script.to_string_lossy().into_owned(),
+        Some("stream-early".into()),
+        None,
+    );
+    let cancel = async {
+        while let Some(progress) = rx.recv().await {
+            if progress["current"] == 25 {
+                break;
+            }
+        }
+        assert!(cancel_sql_import(state.clone(), "stream-early".into())
+            .await
+            .unwrap());
+    };
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        tokio::join!(import, cancel)
+    })
+    .await
+    .unwrap();
+    let result = result.unwrap();
+    assert!(result.cancelled);
+    assert!(result.stopped_before_eof);
+    assert_eq!(result.statements_ok, 25);
+    assert_eq!(result.statements_failed, 0);
+
+    let db = rusqlite::Connection::open(path).unwrap();
+    let count: i64 = db
+        .query_row("SELECT count(*) FROM items", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(count, 1, "边读边执行应在触及尾部损坏数据前完成前面语句");
+}
+
+#[tokio::test]
+async fn sqlite_transactional_streaming_import_rolls_back_on_mid_file_invalid_utf8() {
+    let app = app();
+    let state = app.state::<AppState>();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("db.sqlite");
+    let conn_id = connect_sqlite(&state, &path).await;
+    let script = dir.path().join("tx_corrupt_mid.sql");
+
+    let mut content =
+        b"CREATE TABLE items(id INTEGER); INSERT INTO items VALUES (1);\n".to_vec();
+    content.extend(std::iter::repeat_n(b' ', 128 * 1024));
+    content.extend_from_slice(&[0xFF, 0xFE]);
+    std::fs::write(&script, &content).unwrap();
+
+    let err = import_sql_file(
+        app.handle().clone(),
+        state.clone(),
+        conn_id.clone(),
+        None,
+        script.to_string_lossy().into_owned(),
+        Some("tx-utf8".into()),
+        Some(true),
+    )
+    .await
+    .unwrap_err();
+    assert!(err.contains("文件不是有效 UTF-8 文本"), "{err}");
+    assert!(err.contains("已回滚"), "{err}");
+
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let table_exists: i64 = db
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='items'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(table_exists, 0, "流式读取中途遇到非法 UTF-8 应回滚整个事务");
+
+    // 连接池中的连接应可继续执行后续导入。
+    let follow_up = dir.path().join("ok.sql");
+    std::fs::write(&follow_up, "CREATE TABLE ok_after_utf8(id INTEGER);").unwrap();
+    let second = import_sql_file(
+        app.handle().clone(),
+        state,
+        conn_id,
+        None,
+        follow_up.to_string_lossy().into_owned(),
+        Some("tx-utf8-followup".into()),
+        Some(true),
+    )
+    .await
+    .unwrap();
+    assert!(!second.stopped_before_eof);
+    assert_eq!(second.statements_total, 1);
+    assert_eq!(second.statements_ok, 1);
+}
+
+#[tokio::test]
+async fn preview_sql_file_import_streams_file_with_bom_and_detects_dangerous_statements() {
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("preview_stream.sql");
+    let mut content = String::from("\u{FEFF}CREATE TABLE items(id INTEGER);\n");
+    for i in 0..1000 {
+        content.push_str(&format!("INSERT INTO items VALUES ({i});\n"));
+    }
+    content.push_str("TRUNCATE TABLE items;\nDROP DATABASE legacy;\n");
+    std::fs::write(&script, content).unwrap();
+
+    let preview = preview_sql_file_import(
+        Some("mysql".to_string()),
+        script.to_string_lossy().into_owned(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(preview.statements_total, 1003);
+    assert_eq!(preview.dangerous_statements_total, 2);
+    assert_eq!(preview.dangerous_statements[0].statement_index, 1002);
+    assert_eq!(
+        preview.dangerous_statements[0].statement_preview,
+        "TRUNCATE TABLE items"
+    );
+    assert_eq!(preview.dangerous_statements[1].statement_index, 1003);
 }

@@ -1,187 +1,978 @@
-//! 将 SQL 脚本拆成单条语句（与前端 `splitSqlStatements` 行为一致：分号分隔，尊重引号/反引号、行注释与块注释）。
+//! 将 SQL 脚本拆成单条语句（支持一次性拆分与面向大文件的流式读取拆分）。
+//!
+//! 行为与前端 `splitSqlStatements` 保持一致：
+//! - 标准方言（MySQL / PostgreSQL / SQLite）：按分号拆分，尊重单引号/双引号/反引号、
+//!   PostgreSQL dollar-quote（`$$` / `$tag$`）、`--` / `#` 行注释与 `/* */` 块注释。
+//! - SQL Server：按独立行 `GO [count]` 批处理分隔符拆分，尊重引号、方括号标识符与注释。
+//! - ClickHouse：在标准分号规则基础上，保留 `INSERT ... FORMAT` 原始数据体中的非行尾分号。
 
-/// 按分号拆分语句，忽略：
-/// - 单引号、双引号、反引号字符串内的分号  
-/// - `--` / `#` 行注释与 `/* */` 块注释内的分号
-pub fn split_sql_statements(sql: &str) -> Vec<String> {
-    let trimmed = sql.trim();
-    if trimmed.is_empty() {
-        return vec![];
+use std::collections::VecDeque;
+use std::io::{ErrorKind, Read};
+
+/// 流式读取 SQL 文件时的默认块大小（64 KB）。
+pub const STREAM_READ_CHUNK_BYTES: usize = 64 * 1024;
+/// 单条 SQL 语句的内存保护上限（128 MB），避免未闭合引号/注释或非 SQL 大文件导致内存无限增长。
+pub const MAX_IMPORT_STATEMENT_BYTES: usize = 128 * 1024 * 1024;
+/// 语句缓冲区超过该容量并在提交语句后收缩，避免单条大 INSERT 长期占用堆内存。
+const STATEMENT_BUFFER_SHRINK_THRESHOLD: usize = 64 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SqlImportDialect {
+    Standard,
+    SqlServer,
+    ClickHouse,
+}
+
+impl SqlImportDialect {
+    pub fn from_database_type(database_type: &str) -> Self {
+        let trimmed = database_type.trim();
+        if trimmed.eq_ignore_ascii_case("sqlserver") {
+            Self::SqlServer
+        } else if trimmed.eq_ignore_ascii_case("clickhouse") {
+            Self::ClickHouse
+        } else {
+            Self::Standard
+        }
     }
-    let mut result: Vec<String> = Vec::new();
-    let mut current = String::new();
-    let chars: Vec<char> = trimmed.chars().collect();
-    let mut i = 0usize;
-    let mut in_single = false;
-    let mut in_double = false;
-    let mut in_backtick = false;
-    let mut dollar_quote_tag: Option<String> = None;
-    let mut in_line_comment = false;
-    let mut in_block_comment = false;
-    let mut escaped = false;
+}
 
-    while i < chars.len() {
-        let c = chars[i];
-        if let Some(tag) = dollar_quote_tag.as_ref() {
-            if starts_with_chars(&chars, i, tag) {
-                current.push_str(tag);
-                i += tag.chars().count();
-                dollar_quote_tag = None;
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StreamedSqlStatement {
+    pub sql: String,
+    /// 当前语句结束时在源文件中的累计字节偏移（含开头已剥离的 UTF-8 BOM）。
+    pub bytes_consumed: u64,
+}
+
+#[derive(Debug, Clone)]
+struct ReadyStatement {
+    sql: String,
+    remaining: usize,
+    bytes_consumed: u64,
+}
+
+fn format_read_err(e: std::io::Error) -> String {
+    let hint = match e.kind() {
+        ErrorKind::PermissionDenied => "（权限不足，请检查文件或目录是否可读写）",
+        ErrorKind::NotFound => "（路径不存在或父目录缺失）",
+        ErrorKind::AlreadyExists => "（目标已存在）",
+        _ => "",
+    };
+    format!("读取 SQL 文件失败{}: {}", hint, e)
+}
+
+fn read_ignoring_interrupt<R: Read>(reader: &mut R, buf: &mut [u8]) -> Result<usize, String> {
+    loop {
+        match reader.read(buf) {
+            Ok(n) => return Ok(n),
+            Err(e) if e.kind() == ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format_read_err(e)),
+        }
+    }
+}
+
+struct Utf8ChunkReader<R: Read> {
+    reader: R,
+    chunk_size: usize,
+    buf: Vec<u8>,
+    carry: [u8; 4],
+    carry_len: usize,
+    bom_checked: bool,
+    bom_buf: [u8; 3],
+    bom_len: usize,
+    eof: bool,
+    utf8_bytes_emitted: u64,
+}
+
+impl<R: Read> Utf8ChunkReader<R> {
+    fn new(reader: R, chunk_size: usize) -> Self {
+        let chunk_size = chunk_size.max(1);
+        Self {
+            reader,
+            chunk_size,
+            buf: vec![0u8; chunk_size + 4],
+            carry: [0u8; 4],
+            carry_len: 0,
+            bom_checked: false,
+            bom_buf: [0u8; 3],
+            bom_len: 0,
+            eof: false,
+            utf8_bytes_emitted: 0,
+        }
+    }
+
+    fn total_bytes_emitted(&self) -> u64 {
+        self.utf8_bytes_emitted
+    }
+
+    /// 读取下一段有效 UTF-8 数据到 `self.buf[..len]`，返回 `(valid_len, chunk_start_offset)`。
+    fn read_next_valid_len(&mut self) -> Result<Option<(usize, u64)>, String> {
+        if self.eof {
+            return Ok(None);
+        }
+
+        if !self.bom_checked {
+            while self.bom_len < 3 {
+                let n = read_ignoring_interrupt(
+                    &mut self.reader,
+                    &mut self.bom_buf[self.bom_len..],
+                )?;
+                if n == 0 {
+                    self.bom_checked = true;
+                    self.eof = true;
+                    if self.bom_len == 0 {
+                        return Ok(None);
+                    }
+                    self.buf[..self.bom_len].copy_from_slice(&self.bom_buf[..self.bom_len]);
+                    std::str::from_utf8(&self.buf[..self.bom_len])
+                        .map_err(|_| "文件不是有效 UTF-8 文本".to_string())?;
+                    let start = self.utf8_bytes_emitted;
+                    self.utf8_bytes_emitted += self.bom_len as u64;
+                    return Ok(Some((self.bom_len, start)));
+                }
+                self.bom_len += n;
+            }
+            self.bom_checked = true;
+            if self.bom_buf == [0xEF, 0xBB, 0xBF] {
+                self.utf8_bytes_emitted = 3;
+                self.carry_len = 0;
             } else {
-                current.push(c);
-                i += 1;
+                self.carry[..3].copy_from_slice(&self.bom_buf);
+                self.carry_len = 3;
             }
-            continue;
         }
-        if in_line_comment {
-            current.push(c);
-            if c == '\n' {
-                in_line_comment = false;
+
+        loop {
+            if self.carry_len > 0 {
+                self.buf[..self.carry_len].copy_from_slice(&self.carry[..self.carry_len]);
             }
-            i += 1;
-            continue;
+            let read_end = self.carry_len + self.chunk_size;
+            let n = read_ignoring_interrupt(&mut self.reader, &mut self.buf[self.carry_len..read_end])?;
+            if n == 0 {
+                self.eof = true;
+                if self.carry_len == 0 {
+                    return Ok(None);
+                }
+                let total = self.carry_len;
+                self.carry_len = 0;
+                std::str::from_utf8(&self.buf[..total])
+                    .map_err(|_| "文件不是有效 UTF-8 文本".to_string())?;
+                let start = self.utf8_bytes_emitted;
+                self.utf8_bytes_emitted += total as u64;
+                return Ok(Some((total, start)));
+            }
+
+            let total = self.carry_len + n;
+            match std::str::from_utf8(&self.buf[..total]) {
+                Ok(_) => {
+                    self.carry_len = 0;
+                    let start = self.utf8_bytes_emitted;
+                    self.utf8_bytes_emitted += total as u64;
+                    return Ok(Some((total, start)));
+                }
+                Err(err) => {
+                    if err.error_len().is_some() {
+                        return Err("文件不是有效 UTF-8 文本".to_string());
+                    }
+                    let valid_len = err.valid_up_to();
+                    let rem = total - valid_len;
+                    self.carry[..rem].copy_from_slice(&self.buf[valid_len..total]);
+                    self.carry_len = rem;
+                    if valid_len > 0 {
+                        let start = self.utf8_bytes_emitted;
+                        self.utf8_bytes_emitted += valid_len as u64;
+                        return Ok(Some((valid_len, start)));
+                    }
+                }
+            }
         }
-        if in_block_comment {
-            if c == '*' && i + 1 < chars.len() && chars[i + 1] == '/' {
-                current.push('*');
-                current.push('/');
-                in_block_comment = false;
-                i += 2;
-            } else {
-                current.push(c);
-                i += 1;
-            }
-            continue;
-        }
-        if escaped {
-            current.push(c);
-            escaped = false;
-            i += 1;
-            continue;
-        }
-        if c == '\\' && (in_single || in_double) {
-            escaped = true;
-            current.push(c);
-            i += 1;
-            continue;
-        }
-        if !in_single && !in_double && !in_backtick {
-            if c == '-' && i + 1 < chars.len() && chars[i + 1] == '-' {
-                current.push('-');
-                current.push('-');
-                in_line_comment = true;
-                i += 2;
-                continue;
-            }
-            if c == '#' {
-                current.push(c);
-                in_line_comment = true;
-                i += 1;
-                continue;
-            }
-            if c == '/' && i + 1 < chars.len() && chars[i + 1] == '*' {
-                current.push('/');
-                current.push('*');
-                in_block_comment = true;
-                i += 2;
-                continue;
-            }
-            if c == '\'' {
-                in_single = true;
-                current.push(c);
-                i += 1;
-                continue;
-            }
-            if c == '"' {
-                in_double = true;
-                current.push(c);
-                i += 1;
-                continue;
-            }
-            if c == '`' {
-                in_backtick = true;
-                current.push(c);
-                i += 1;
-                continue;
-            }
-            if c == '$' {
-                if let Some(tag) = parse_dollar_quote_tag(&chars, i) {
-                    current.push_str(&tag);
-                    i += tag.chars().count();
-                    dollar_quote_tag = Some(tag);
+    }
+
+    fn chunk_str(&self, len: usize) -> &str {
+        // 调用方仅传入 read_next_valid_len 验证过的长度。
+        std::str::from_utf8(&self.buf[..len]).expect("validated utf-8 chunk")
+    }
+}
+
+fn check_statement_size_limit(len: usize, max_bytes: usize) -> Result<(), String> {
+    if len > max_bytes {
+        let max_mb = (max_bytes as f64 / (1024.0 * 1024.0)).max(0.01);
+        let limit_label = if max_bytes >= 1024 * 1024 && max_bytes.is_multiple_of(1024 * 1024) {
+            format!("{} MB", max_bytes / (1024 * 1024))
+        } else if max_bytes >= 1024 * 1024 {
+            format!("{:.1} MB", max_mb)
+        } else {
+            format!("{} 字节", max_bytes)
+        };
+        return Err(format!(
+            "单条 SQL 语句过大（超过 {}），请拆分语句或检查是否存在未闭合的引号或注释。",
+            limit_label
+        ));
+    }
+    Ok(())
+}
+
+fn clear_and_maybe_shrink(buf: &mut String) {
+    if buf.capacity() > STATEMENT_BUFFER_SHRINK_THRESHOLD {
+        *buf = String::new();
+    } else {
+        buf.clear();
+    }
+}
+
+fn strip_leading_sql_comments(mut sql: &str) -> &str {
+    loop {
+        let trimmed = sql.trim_start();
+        if let Some(rest) = trimmed.strip_prefix("--") {
+            match rest.find('\n') {
+                Some(pos) => {
+                    sql = &rest[pos + 1..];
                     continue;
                 }
-            }
-            if c == ';' {
-                let stmt = current.trim();
-                if !stmt.is_empty() {
-                    result.push(stmt.to_string());
-                }
-                current.clear();
-                i += 1;
-                continue;
-            }
-        } else {
-            if c == '\'' && in_single {
-                in_single = false;
-            }
-            if c == '"' && in_double {
-                in_double = false;
-            }
-            if c == '`' && in_backtick {
-                in_backtick = false;
+                None => return "",
             }
         }
-        current.push(c);
-        i += 1;
+        if let Some(rest) = trimmed.strip_prefix('#') {
+            match rest.find('\n') {
+                Some(pos) => {
+                    sql = &rest[pos + 1..];
+                    continue;
+                }
+                None => return "",
+            }
+        }
+        if let Some(rest) = trimmed.strip_prefix("/*") {
+            match rest.find("*/") {
+                Some(pos) => {
+                    sql = &rest[pos + 2..];
+                    continue;
+                }
+                None => return "",
+            }
+        }
+        return trimmed;
     }
-    let last = current.trim();
-    if !last.is_empty() {
-        result.push(last.to_string());
-    }
-    result
 }
 
-fn starts_with_chars(chars: &[char], start: usize, expected: &str) -> bool {
-    let expected_chars: Vec<char> = expected.chars().collect();
-    if start + expected_chars.len() > chars.len() {
-        return false;
-    }
-    chars[start..start + expected_chars.len()] == expected_chars[..]
-}
-
-fn parse_dollar_quote_tag(chars: &[char], start: usize) -> Option<String> {
-    if chars.get(start) != Some(&'$') {
-        return None;
-    }
-    let mut end = start + 1;
-    while end < chars.len() && chars[end] != '$' {
-        end += 1;
-    }
-    if end >= chars.len() {
-        return None;
-    }
-    let tag_body = &chars[start + 1..end];
-    let valid = if tag_body.is_empty() {
-        true
-    } else {
-        tag_body
-            .first()
-            .map(|c| c.is_ascii_alphabetic() || *c == '_')
-            .unwrap_or(false)
-            && tag_body
-                .iter()
-                .all(|c| c.is_ascii_alphanumeric() || *c == '_')
+fn current_line_is_only_whitespace(s: &str) -> bool {
+    let tail = match s.rfind(['\n', '\r']) {
+        Some(pos) => &s[pos + 1..],
+        None => s,
     };
-    if !valid {
+    tail.chars().all(char::is_whitespace)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClickHouseFormatState {
+    Unknown,
+    NotFormatInsert,
+    FormatInsert,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SemicolonPending {
+    None,
+    Dash,
+    Slash,
+    BlockCommentStar,
+    DollarTag(String),
+    ClickHouseLineSemicolon {
+        ws_after: String,
+        semi_end_offset: u64,
+    },
+}
+
+struct SemicolonSplitter {
+    clickhouse_mode: bool,
+    max_statement_bytes: usize,
+    current: String,
+    in_single: bool,
+    in_double: bool,
+    in_backtick: bool,
+    dollar_quote_tag: Option<(String, usize)>,
+    in_line_comment: bool,
+    in_block_comment: bool,
+    escaped: bool,
+    pending: SemicolonPending,
+    clickhouse_format_state: ClickHouseFormatState,
+    clickhouse_format_scanned_len: usize,
+}
+
+impl SemicolonSplitter {
+    fn new(clickhouse_mode: bool, max_statement_bytes: usize) -> Self {
+        Self {
+            clickhouse_mode,
+            max_statement_bytes,
+            current: String::new(),
+            in_single: false,
+            in_double: false,
+            in_backtick: false,
+            dollar_quote_tag: None,
+            in_line_comment: false,
+            in_block_comment: false,
+            escaped: false,
+            pending: SemicolonPending::None,
+            clickhouse_format_state: ClickHouseFormatState::Unknown,
+            clickhouse_format_scanned_len: 0,
+        }
+    }
+
+    fn reset_statement_state(&mut self) {
+        clear_and_maybe_shrink(&mut self.current);
+        self.clickhouse_format_state = ClickHouseFormatState::Unknown;
+        self.clickhouse_format_scanned_len = 0;
+    }
+
+    fn emit_current(&mut self, bytes_consumed: u64, out: &mut VecDeque<ReadyStatement>) {
+        let trimmed = self.current.trim();
+        if !trimmed.is_empty() {
+            out.push_back(ReadyStatement {
+                sql: trimmed.to_string(),
+                remaining: 1,
+                bytes_consumed,
+            });
+        }
+        self.reset_statement_state();
+    }
+
+    fn push_char(&mut self, c: char) -> Result<(), String> {
+        self.current.push(c);
+        check_statement_size_limit(self.current.len(), self.max_statement_bytes)
+    }
+
+    fn push_str(&mut self, s: &str) -> Result<(), String> {
+        self.current.push_str(s);
+        check_statement_size_limit(self.current.len(), self.max_statement_bytes)
+    }
+
+    fn is_clickhouse_format_insert(&mut self) -> bool {
+        match self.clickhouse_format_state {
+            ClickHouseFormatState::FormatInsert => return true,
+            ClickHouseFormatState::NotFormatInsert => return false,
+            ClickHouseFormatState::Unknown => {}
+        }
+
+        let stripped = strip_leading_sql_comments(&self.current);
+        if stripped.is_empty() {
+            return false;
+        }
+        let first_word_end = stripped
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(stripped.len());
+        let first_word = &stripped[..first_word_end];
+        if !first_word.eq_ignore_ascii_case("INSERT") {
+            if first_word_end < stripped.len() || first_word.len() >= 6 {
+                self.clickhouse_format_state = ClickHouseFormatState::NotFormatInsert;
+            }
+            return false;
+        }
+
+        // 只增量扫描尚未检查过的尾部片段，保证长 FORMAT 数据体下总时间复杂度为 O(N)。
+        let stripped_start = self.current.len() - stripped.len();
+        let mut scan_from = self.clickhouse_format_scanned_len.max(stripped_start);
+        while scan_from > stripped_start {
+            let prev = self.current[..scan_from].chars().next_back();
+            match prev {
+                Some(ch) if ch.is_ascii_alphanumeric() || ch == '_' => {
+                    scan_from -= ch.len_utf8();
+                }
+                _ => break,
+            }
+        }
+
+        let found = self.current[scan_from..]
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .any(|token| token.eq_ignore_ascii_case("FORMAT"));
+        self.clickhouse_format_scanned_len = self.current.len();
+        if found {
+            self.clickhouse_format_state = ClickHouseFormatState::FormatInsert;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn feed_chunk(
+        &mut self,
+        chunk: &str,
+        chunk_start_offset: u64,
+        out: &mut VecDeque<ReadyStatement>,
+    ) -> Result<(), String> {
+        for (rel_idx, c) in chunk.char_indices() {
+            let char_end_offset = chunk_start_offset + (rel_idx + c.len_utf8()) as u64;
+            self.feed_char(c, char_end_offset, out)?;
+        }
+        Ok(())
+    }
+
+    fn feed_char(
+        &mut self,
+        c: char,
+        char_end_offset: u64,
+        out: &mut VecDeque<ReadyStatement>,
+    ) -> Result<(), String> {
+        loop {
+            match std::mem::replace(&mut self.pending, SemicolonPending::None) {
+                SemicolonPending::None => break,
+                SemicolonPending::Dash => {
+                    if c == '-' {
+                        self.push_str("--")?;
+                        self.in_line_comment = true;
+                        return Ok(());
+                    }
+                    self.push_char('-')?;
+                    // 未匹配 `--`，继续在常规状态处理当前字符 `c`
+                    break;
+                }
+                SemicolonPending::Slash => {
+                    if c == '*' {
+                        self.push_str("/*")?;
+                        self.in_block_comment = true;
+                        return Ok(());
+                    }
+                    self.push_char('/')?;
+                    break;
+                }
+                SemicolonPending::BlockCommentStar => {
+                    if c == '/' {
+                        self.push_str("*/")?;
+                        self.in_block_comment = false;
+                        return Ok(());
+                    }
+                    if c == '*' {
+                        self.push_char('*')?;
+                        self.pending = SemicolonPending::BlockCommentStar;
+                        return Ok(());
+                    }
+                    self.push_char('*')?;
+                    self.push_char(c)?;
+                    return Ok(());
+                }
+                SemicolonPending::DollarTag(mut buf) => {
+                    if c == '$' {
+                        buf.push('$');
+                        self.push_str(&buf)?;
+                        let body_start = self.current.len();
+                        self.dollar_quote_tag = Some((buf, body_start));
+                        return Ok(());
+                    }
+                    let valid_tag_char = if buf.len() == 1 {
+                        c.is_ascii_alphabetic() || c == '_'
+                    } else {
+                        c.is_ascii_alphanumeric() || c == '_'
+                    };
+                    if valid_tag_char {
+                        buf.push(c);
+                        check_statement_size_limit(
+                            self.current.len() + buf.len(),
+                            self.max_statement_bytes,
+                        )?;
+                        self.pending = SemicolonPending::DollarTag(buf);
+                        return Ok(());
+                    }
+                    self.push_str(&buf)?;
+                    // 非 dollar-quote 标签，继续按常规状态处理 `c`
+                    break;
+                }
+                SemicolonPending::ClickHouseLineSemicolon {
+                    mut ws_after,
+                    semi_end_offset,
+                } => {
+                    if c == '\n' || c == '\r' {
+                        self.emit_current(char_end_offset, out);
+                        return Ok(());
+                    }
+                    if c.is_whitespace() {
+                        ws_after.push(c);
+                        check_statement_size_limit(
+                            self.current.len() + 1 + ws_after.len(),
+                            self.max_statement_bytes,
+                        )?;
+                        self.pending = SemicolonPending::ClickHouseLineSemicolon {
+                            ws_after,
+                            semi_end_offset,
+                        };
+                        return Ok(());
+                    }
+                    self.push_char(';')?;
+                    self.push_str(&ws_after)?;
+                    // `;` 后面同行存在非空白字符，不是独立行终止符，继续按常规状态处理 `c`
+                    let _ = semi_end_offset;
+                    break;
+                }
+            }
+        }
+
+        if self.dollar_quote_tag.is_some() {
+            self.push_char(c)?;
+            let closed = self.dollar_quote_tag.as_ref().is_some_and(|(tag, body_start)| {
+                c == '$'
+                    && self.current.len() - *body_start >= tag.len()
+                    && self.current[*body_start..].ends_with(tag.as_str())
+            });
+            if closed {
+                self.dollar_quote_tag = None;
+            }
+            return Ok(());
+        }
+
+        if self.in_line_comment {
+            self.push_char(c)?;
+            if c == '\n' {
+                self.in_line_comment = false;
+            }
+            return Ok(());
+        }
+
+        if self.in_block_comment {
+            if c == '*' {
+                self.pending = SemicolonPending::BlockCommentStar;
+                return Ok(());
+            }
+            self.push_char(c)?;
+            return Ok(());
+        }
+
+        if self.escaped {
+            self.push_char(c)?;
+            self.escaped = false;
+            return Ok(());
+        }
+
+        if c == '\\' && (self.in_single || self.in_double) {
+            self.escaped = true;
+            self.push_char(c)?;
+            return Ok(());
+        }
+
+        if !self.in_single && !self.in_double && !self.in_backtick {
+            if self.current.is_empty() && c.is_whitespace() {
+                return Ok(());
+            }
+            if c == '-' {
+                self.pending = SemicolonPending::Dash;
+                return Ok(());
+            }
+            if c == '#' {
+                self.push_char(c)?;
+                self.in_line_comment = true;
+                return Ok(());
+            }
+            if c == '/' {
+                self.pending = SemicolonPending::Slash;
+                return Ok(());
+            }
+            if c == '\'' {
+                self.in_single = true;
+                self.push_char(c)?;
+                return Ok(());
+            }
+            if c == '"' {
+                self.in_double = true;
+                self.push_char(c)?;
+                return Ok(());
+            }
+            if c == '`' {
+                self.in_backtick = true;
+                self.push_char(c)?;
+                return Ok(());
+            }
+            if c == '$' {
+                self.pending = SemicolonPending::DollarTag("$".to_string());
+                return Ok(());
+            }
+            if c == ';' {
+                if self.clickhouse_mode && self.is_clickhouse_format_insert() {
+                    if current_line_is_only_whitespace(&self.current) {
+                        self.pending = SemicolonPending::ClickHouseLineSemicolon {
+                            ws_after: String::new(),
+                            semi_end_offset: char_end_offset,
+                        };
+                    } else {
+                        self.push_char(';')?;
+                    }
+                    return Ok(());
+                }
+                self.emit_current(char_end_offset, out);
+                return Ok(());
+            }
+        } else {
+            if c == '\'' && self.in_single {
+                self.in_single = false;
+            }
+            if c == '"' && self.in_double {
+                self.in_double = false;
+            }
+            if c == '`' && self.in_backtick {
+                self.in_backtick = false;
+            }
+        }
+
+        self.push_char(c)
+    }
+
+    fn finish(
+        &mut self,
+        total_bytes: u64,
+        out: &mut VecDeque<ReadyStatement>,
+    ) -> Result<(), String> {
+        match std::mem::replace(&mut self.pending, SemicolonPending::None) {
+            SemicolonPending::None => {}
+            SemicolonPending::Dash => self.push_char('-')?,
+            SemicolonPending::Slash => self.push_char('/')?,
+            SemicolonPending::BlockCommentStar => self.push_char('*')?,
+            SemicolonPending::DollarTag(buf) => self.push_str(&buf)?,
+            SemicolonPending::ClickHouseLineSemicolon { .. } => {
+                // EOF 处的独立行分号属于有效语句终止符
+                self.emit_current(total_bytes, out);
+                return Ok(());
+            }
+        }
+        self.emit_current(total_bytes, out);
+        Ok(())
+    }
+}
+
+#[derive(Debug, Default, Clone)]
+struct SqlServerBatchParseState {
+    in_single: bool,
+    in_double: bool,
+    in_bracket: bool,
+    in_block_comment: bool,
+}
+
+fn sqlserver_go_repeat_count(line: &str) -> Option<usize> {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
         return None;
     }
-    Some(chars[start..=end].iter().collect())
+    let without_comment = trimmed
+        .split_once("--")
+        .map(|(head, _)| head.trim())
+        .unwrap_or(trimmed);
+    let mut parts = without_comment.split_whitespace();
+    let first = parts.next()?;
+    if !first.eq_ignore_ascii_case("GO") {
+        return None;
+    }
+    let Some(count) = parts.next() else {
+        return Some(1);
+    };
+    if parts.next().is_some() {
+        return None;
+    }
+    let count = count.parse::<usize>().ok()?;
+    (count > 0).then_some(count)
+}
+
+fn update_sqlserver_batch_parse_state(line: &str, state: &mut SqlServerBatchParseState) {
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        if state.in_block_comment {
+            if c == '*' && chars.peek() == Some(&'/') {
+                chars.next();
+                state.in_block_comment = false;
+            }
+            continue;
+        }
+        if state.in_single {
+            if c == '\'' {
+                if chars.peek() == Some(&'\'') {
+                    chars.next();
+                } else {
+                    state.in_single = false;
+                }
+            }
+            continue;
+        }
+        if state.in_double {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                } else {
+                    state.in_double = false;
+                }
+            }
+            continue;
+        }
+        if state.in_bracket {
+            if c == ']' {
+                if chars.peek() == Some(&']') {
+                    chars.next();
+                } else {
+                    state.in_bracket = false;
+                }
+            }
+            continue;
+        }
+
+        if c == '-' && chars.peek() == Some(&'-') {
+            break;
+        }
+        if c == '/' && chars.peek() == Some(&'*') {
+            chars.next();
+            state.in_block_comment = true;
+            continue;
+        }
+        match c {
+            '\'' => state.in_single = true,
+            '"' => state.in_double = true,
+            '[' => state.in_bracket = true,
+            _ => {}
+        }
+    }
+}
+
+struct SqlServerBatchSplitter {
+    max_statement_bytes: usize,
+    state: SqlServerBatchParseState,
+    current: String,
+    line_buf: String,
+}
+
+impl SqlServerBatchSplitter {
+    fn new(max_statement_bytes: usize) -> Self {
+        Self {
+            max_statement_bytes,
+            state: SqlServerBatchParseState::default(),
+            current: String::new(),
+            line_buf: String::new(),
+        }
+    }
+
+    fn process_complete_line(
+        &mut self,
+        line_end_offset: u64,
+        out: &mut VecDeque<ReadyStatement>,
+    ) -> Result<(), String> {
+        let can_split = !self.state.in_single
+            && !self.state.in_double
+            && !self.state.in_bracket
+            && !self.state.in_block_comment;
+        if can_split {
+            if let Some(repeat) =
+                sqlserver_go_repeat_count(self.line_buf.trim_end_matches(['\r', '\n']))
+            {
+                let batch = self.current.trim();
+                if !batch.is_empty() {
+                    out.push_back(ReadyStatement {
+                        sql: batch.to_string(),
+                        remaining: repeat,
+                        bytes_consumed: line_end_offset,
+                    });
+                }
+                clear_and_maybe_shrink(&mut self.current);
+                clear_and_maybe_shrink(&mut self.line_buf);
+                return Ok(());
+            }
+        }
+        update_sqlserver_batch_parse_state(&self.line_buf, &mut self.state);
+        self.current.push_str(&self.line_buf);
+        clear_and_maybe_shrink(&mut self.line_buf);
+        check_statement_size_limit(self.current.len(), self.max_statement_bytes)
+    }
+
+    fn feed_chunk(
+        &mut self,
+        chunk: &str,
+        chunk_start_offset: u64,
+        out: &mut VecDeque<ReadyStatement>,
+    ) -> Result<(), String> {
+        let mut offset = chunk_start_offset;
+        for segment in chunk.split_inclusive('\n') {
+            offset += segment.len() as u64;
+            self.line_buf.push_str(segment);
+            check_statement_size_limit(
+                self.current.len() + self.line_buf.len(),
+                self.max_statement_bytes,
+            )?;
+            if segment.ends_with('\n') {
+                self.process_complete_line(offset, out)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn finish(
+        &mut self,
+        total_bytes: u64,
+        out: &mut VecDeque<ReadyStatement>,
+    ) -> Result<(), String> {
+        if !self.line_buf.is_empty() {
+            self.process_complete_line(total_bytes, out)?;
+        }
+        let tail = self.current.trim();
+        if !tail.is_empty() {
+            out.push_back(ReadyStatement {
+                sql: tail.to_string(),
+                remaining: 1,
+                bytes_consumed: total_bytes,
+            });
+        }
+        clear_and_maybe_shrink(&mut self.current);
+        Ok(())
+    }
+}
+
+enum DialectSplitter {
+    Semicolon(SemicolonSplitter),
+    SqlServer(SqlServerBatchSplitter),
+}
+
+impl DialectSplitter {
+    fn new(dialect: SqlImportDialect, max_statement_bytes: usize) -> Self {
+        match dialect {
+            SqlImportDialect::Standard => {
+                Self::Semicolon(SemicolonSplitter::new(false, max_statement_bytes))
+            }
+            SqlImportDialect::ClickHouse => {
+                Self::Semicolon(SemicolonSplitter::new(true, max_statement_bytes))
+            }
+            SqlImportDialect::SqlServer => {
+                Self::SqlServer(SqlServerBatchSplitter::new(max_statement_bytes))
+            }
+        }
+    }
+
+    fn feed_chunk(
+        &mut self,
+        chunk: &str,
+        chunk_start_offset: u64,
+        out: &mut VecDeque<ReadyStatement>,
+    ) -> Result<(), String> {
+        match self {
+            Self::Semicolon(splitter) => splitter.feed_chunk(chunk, chunk_start_offset, out),
+            Self::SqlServer(splitter) => splitter.feed_chunk(chunk, chunk_start_offset, out),
+        }
+    }
+
+    fn finish(
+        &mut self,
+        total_bytes: u64,
+        out: &mut VecDeque<ReadyStatement>,
+    ) -> Result<(), String> {
+        match self {
+            Self::Semicolon(splitter) => splitter.finish(total_bytes, out),
+            Self::SqlServer(splitter) => splitter.finish(total_bytes, out),
+        }
+    }
+}
+
+/// 按块流式读取 UTF-8 SQL 内容并逐条产出语句的迭代器，峰值内存与文件总大小无关。
+pub struct SqlStatementStream<R: Read> {
+    reader: Utf8ChunkReader<R>,
+    splitter: DialectSplitter,
+    ready: VecDeque<ReadyStatement>,
+    finished: bool,
+}
+
+impl<R: Read> SqlStatementStream<R> {
+    pub fn new(reader: R, dialect: SqlImportDialect) -> Self {
+        Self::with_limits(
+            reader,
+            dialect,
+            STREAM_READ_CHUNK_BYTES,
+            MAX_IMPORT_STATEMENT_BYTES,
+        )
+    }
+
+    pub fn with_limits(
+        reader: R,
+        dialect: SqlImportDialect,
+        chunk_size: usize,
+        max_statement_bytes: usize,
+    ) -> Self {
+        Self {
+            reader: Utf8ChunkReader::new(reader, chunk_size),
+            splitter: DialectSplitter::new(dialect, max_statement_bytes),
+            ready: VecDeque::new(),
+            finished: false,
+        }
+    }
+
+    fn pop_ready(&mut self) -> Option<StreamedSqlStatement> {
+        let front = self.ready.front_mut()?;
+        if front.remaining > 1 {
+            front.remaining -= 1;
+            return Some(StreamedSqlStatement {
+                sql: front.sql.clone(),
+                bytes_consumed: front.bytes_consumed,
+            });
+        }
+        let item = self.ready.pop_front()?;
+        Some(StreamedSqlStatement {
+            sql: item.sql,
+            bytes_consumed: item.bytes_consumed,
+        })
+    }
+
+    pub fn next_statement(&mut self) -> Result<Option<StreamedSqlStatement>, String> {
+        loop {
+            if let Some(stmt) = self.pop_ready() {
+                return Ok(Some(stmt));
+            }
+            if self.finished {
+                return Ok(None);
+            }
+            match self.reader.read_next_valid_len()? {
+                Some((valid_len, chunk_start_offset)) => {
+                    let chunk = self.reader.chunk_str(valid_len);
+                    self.splitter
+                        .feed_chunk(chunk, chunk_start_offset, &mut self.ready)?;
+                }
+                None => {
+                    let total_bytes = self.reader.total_bytes_emitted();
+                    self.splitter.finish(total_bytes, &mut self.ready)?;
+                    self.finished = true;
+                }
+            }
+        }
+    }
+}
+
+/// 按方言一次性拆分内存中的 SQL 字符串（供查询编辑器、测试等场景复用）。
+pub fn split_sql_statements_for_dialect(dialect: SqlImportDialect, sql: &str) -> Vec<String> {
+    let mut stream = SqlStatementStream::with_limits(
+        sql.as_bytes(),
+        dialect,
+        STREAM_READ_CHUNK_BYTES,
+        usize::MAX,
+    );
+    let mut statements = Vec::new();
+    while let Ok(Some(stmt)) = stream.next_statement() {
+        statements.push(stmt.sql);
+    }
+    statements
+}
+
+/// 按分号拆分语句，忽略：
+/// - 单引号、双引号、反引号字符串内的分号
+/// - `--` / `#` 行注释与 `/* */` 块注释内的分号
+/// - PostgreSQL `$$` / `$tag$` dollar-quote 内的分号
+pub fn split_sql_statements(sql: &str) -> Vec<String> {
+    split_sql_statements_for_dialect(SqlImportDialect::Standard, sql)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn collect_with_chunk_size(
+        dialect: SqlImportDialect,
+        bytes: &[u8],
+        chunk_size: usize,
+    ) -> Result<Vec<StreamedSqlStatement>, String> {
+        let mut stream = SqlStatementStream::with_limits(
+            bytes,
+            dialect,
+            chunk_size,
+            MAX_IMPORT_STATEMENT_BYTES,
+        );
+        let mut out = Vec::new();
+        while let Some(stmt) = stream.next_statement()? {
+            out.push(stmt);
+        }
+        Ok(out)
+    }
 
     #[test]
     fn single_statement() {
@@ -266,5 +1057,165 @@ FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
                 "CREATE TRIGGER users_touch BEFORE UPDATE ON public.users\nFOR EACH ROW EXECUTE FUNCTION public.touch_updated_at()"
             ]
         );
+    }
+
+    #[test]
+    fn streaming_standard_matches_across_arbitrary_chunk_sizes_and_utf8_bom() {
+        let sql = concat!(
+            "\u{FEFF}-- 中文注释; 忽略分号\n",
+            "INSERT INTO t VALUES ('你好;世界', 'escaped\\';quote', '🚀;emoji');\n",
+            "SELECT 1 - 2 / 3 /***/ /* ; */;\n",
+            "CREATE FUNCTION f() RETURNS void AS $tag_1$\n",
+            "BEGIN\n",
+            "  PERFORM '$other$';\n",
+            "  PERFORM 1;\n",
+            "END;\n",
+            "$tag_1$ LANGUAGE plpgsql;\n",
+            "SELECT $1, $not_a_tag; SELECT 42;",
+        );
+
+        let expected = vec![
+            "-- 中文注释; 忽略分号\nINSERT INTO t VALUES ('你好;世界', 'escaped\\';quote', '🚀;emoji')",
+            "SELECT 1 - 2 / 3 /***/ /* ; */",
+            "CREATE FUNCTION f() RETURNS void AS $tag_1$\nBEGIN\n  PERFORM '$other$';\n  PERFORM 1;\nEND;\n$tag_1$ LANGUAGE plpgsql",
+            "SELECT $1, $not_a_tag",
+            "SELECT 42",
+        ];
+
+        for chunk_size in [1, 2, 3, 4, 5, 7, 13, 64, STREAM_READ_CHUNK_BYTES] {
+            let items =
+                collect_with_chunk_size(SqlImportDialect::Standard, sql.as_bytes(), chunk_size)
+                    .unwrap_or_else(|e| panic!("chunk_size={chunk_size} failed: {e}"));
+            let actual: Vec<&str> = items.iter().map(|s| s.sql.as_str()).collect();
+            assert_eq!(actual, expected, "chunk_size={chunk_size}");
+            assert_eq!(
+                items.last().unwrap().bytes_consumed,
+                sql.len() as u64,
+                "chunk_size={chunk_size}"
+            );
+            for pair in items.windows(2) {
+                assert!(pair[0].bytes_consumed < pair[1].bytes_consumed);
+            }
+        }
+    }
+
+    #[test]
+    fn streaming_sqlserver_batches_match_across_chunk_sizes_and_repeat_counts() {
+        let sql = "\u{FEFF}CREATE TABLE [dbo].[t] ([id] INT);\r\n\
+GO\r\n\
+INSERT INTO [dbo].[t] VALUES (1);\n\
+GO 3 -- repeat three times\n\
+SELECT N'GO\nGO' AS text_val;\n\
+/*\nGO\n*/\n\
+GO\n\
+SELECT 99";
+
+        let expected = vec![
+            "CREATE TABLE [dbo].[t] ([id] INT);",
+            "INSERT INTO [dbo].[t] VALUES (1);",
+            "INSERT INTO [dbo].[t] VALUES (1);",
+            "INSERT INTO [dbo].[t] VALUES (1);",
+            "SELECT N'GO\nGO' AS text_val;\n/*\nGO\n*/",
+            "SELECT 99",
+        ];
+
+        for chunk_size in [1, 2, 3, 5, 11, 64] {
+            let items =
+                collect_with_chunk_size(SqlImportDialect::SqlServer, sql.as_bytes(), chunk_size)
+                    .unwrap();
+            let actual: Vec<&str> = items.iter().map(|s| s.sql.as_str()).collect();
+            assert_eq!(actual, expected, "chunk_size={chunk_size}");
+            assert_eq!(items.last().unwrap().bytes_consumed, sql.len() as u64);
+        }
+    }
+
+    #[test]
+    fn streaming_clickhouse_format_payload_matches_across_chunk_sizes() {
+        let sql = "CREATE TABLE t (id UInt64, v String) ENGINE = MergeTree ORDER BY id;\n\
+INSERT INTO t FORMAT TabSeparated\n\
+1\ta;b\n\
+;not_terminator\n\
+2\tc;d\n\
+  ;  \n\
+INSERT INTO t VALUES (3, 'x;y');\n\
+INSERT INTO t FORMAT JSONEachRow\n\
+{\"id\":4,\"v\":\"k;v\"}\n\
+;";
+
+        let expected = vec![
+            "CREATE TABLE t (id UInt64, v String) ENGINE = MergeTree ORDER BY id",
+            "INSERT INTO t FORMAT TabSeparated\n1\ta;b\n;not_terminator\n2\tc;d",
+            "INSERT INTO t VALUES (3, 'x;y')",
+            "INSERT INTO t FORMAT JSONEachRow\n{\"id\":4,\"v\":\"k;v\"}",
+        ];
+
+        for chunk_size in [1, 2, 3, 5, 11, 64] {
+            let items =
+                collect_with_chunk_size(SqlImportDialect::ClickHouse, sql.as_bytes(), chunk_size)
+                    .unwrap();
+            let actual: Vec<&str> = items.iter().map(|s| s.sql.as_str()).collect();
+            assert_eq!(actual, expected, "chunk_size={chunk_size}");
+        }
+    }
+
+    #[test]
+    fn streaming_rejects_invalid_and_truncated_utf8() {
+        for bad in [
+            vec![0xFF, 0xFE, 0x00],
+            vec![0xEF, 0xBB], // truncated BOM / UTF-8
+            b"SELECT 1; \xE4\xB8".to_vec(), // truncated 3-byte char at EOF
+            b"SELECT 1;\n\x80invalid".to_vec(),
+        ] {
+            for chunk_size in [1, 2, 4, 64] {
+                let err = collect_with_chunk_size(SqlImportDialect::Standard, &bad, chunk_size)
+                    .unwrap_err();
+                assert_eq!(err, "文件不是有效 UTF-8 文本");
+            }
+        }
+    }
+
+    #[test]
+    fn streaming_handles_empty_bom_only_and_short_files() {
+        assert!(collect_with_chunk_size(SqlImportDialect::Standard, b"", 1)
+            .unwrap()
+            .is_empty());
+        assert!(
+            collect_with_chunk_size(SqlImportDialect::Standard, &[0xEF, 0xBB, 0xBF], 1)
+                .unwrap()
+                .is_empty()
+        );
+        let short = collect_with_chunk_size(SqlImportDialect::Standard, b"GO", 1).unwrap();
+        assert_eq!(short.len(), 1);
+        assert_eq!(short[0].sql, "GO");
+        assert_eq!(short[0].bytes_consumed, 2);
+    }
+
+    #[test]
+    fn streaming_enforces_single_statement_memory_guard() {
+        let sql = "SELECT 'aaaaaaaaaaaaaaaaaaaaaaaaaaaa';";
+        let mut stream = SqlStatementStream::with_limits(
+            sql.as_bytes(),
+            SqlImportDialect::Standard,
+            8,
+            16,
+        );
+        let err = stream.next_statement().unwrap_err();
+        assert!(err.contains("单条 SQL 语句过大"), "{err}");
+    }
+
+    #[test]
+    fn streaming_yields_first_statement_before_reading_corrupt_tail() {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"SELECT 1;\n");
+        data.resize(STREAM_READ_CHUNK_BYTES * 2, b' ');
+        data.extend_from_slice(&[0xFF, 0xFE, 0xFD]);
+
+        let mut stream = SqlStatementStream::new(data.as_slice(), SqlImportDialect::Standard);
+        let first = stream.next_statement().unwrap().unwrap();
+        assert_eq!(first.sql, "SELECT 1");
+        assert_eq!(first.bytes_consumed, 9);
+        // 只有在继续读到尾部损坏块时才会报错
+        let err = stream.next_statement().unwrap_err();
+        assert_eq!(err, "文件不是有效 UTF-8 文本");
     }
 }

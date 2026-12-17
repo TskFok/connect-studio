@@ -31,6 +31,7 @@ import type {
   PreviewSqlFileImportResult,
 } from "../../types";
 import {
+  formatSqlIoBytes,
   type SqlIoProgressPayload,
   sqlIoProgressPercent,
 } from "../../utils/sqlIoProgress";
@@ -95,15 +96,14 @@ function useSqlFileTask(kind: "import" | "export") {
 }
 
 function showImportResult(r: ImportSqlFileResult) {
-  const remaining = Math.max(
-    0,
-    r.statements_total - r.statements_ok - r.statements_failed
-  );
+  const executed = r.statements_ok + r.statements_failed;
+  const remaining = Math.max(0, r.statements_total - executed);
   const hasStoppedEarly = Boolean(
     r.cancelled || r.rolled_back || r.rollback_error
   );
-  const unexecuted = hasStoppedEarly ? `，未执行 ${remaining}` : "";
-  const summary = `共 ${r.statements_total} 条，成功 ${r.statements_ok}，失败 ${r.statements_failed}${unexecuted}，耗时 ${r.elapsed_ms}ms`;
+  const summary = r.stopped_before_eof
+    ? `已处理 ${executed} 条（文件未读完），成功 ${r.statements_ok}，失败 ${r.statements_failed}，耗时 ${r.elapsed_ms}ms`
+    : `共 ${r.statements_total} 条，成功 ${r.statements_ok}，失败 ${r.statements_failed}${hasStoppedEarly ? `，未执行 ${remaining}` : ""}，耗时 ${r.elapsed_ms}ms`;
   if (
     !r.cancelled &&
     !r.rolled_back &&
@@ -346,25 +346,27 @@ export function DatabaseSqlFileActions({
     const filePath = Array.isArray(chosen) ? chosen[0] : chosen;
     if (!filePath || typeof filePath !== "string") return;
 
-    let preview: PreviewSqlFileImportResult;
-    try {
-      preview = await api.previewSqlFileImport(
-        databaseType ?? "mysql",
-        filePath
-      );
-    } catch (e) {
-      Modal.error({
-        title: "导入预检失败",
-        content: String(e),
-      });
-      return;
-    }
-
     const skipDangerConfirm =
       activeConnection?.config.skip_dangerous_sql_confirm === true;
-    if (preview.dangerous_statements_total > 0 && !skipDangerConfirm) {
-      const confirmed = await confirmDangerousSqlFileImport(preview);
-      if (!confirmed) return;
+    if (!skipDangerConfirm) {
+      let preview: PreviewSqlFileImportResult;
+      try {
+        preview = await api.previewSqlFileImport(
+          databaseType ?? "mysql",
+          filePath
+        );
+      } catch (e) {
+        Modal.error({
+          title: "导入预检失败",
+          content: String(e),
+        });
+        return;
+      }
+
+      if (preview.dangerous_statements_total > 0) {
+        const confirmed = await confirmDangerousSqlFileImport(preview);
+        if (!confirmed) return;
+      }
     }
 
     let transactional = false;
@@ -401,6 +403,8 @@ export function DatabaseSqlFileActions({
             setImportProgress({
               current: e.payload.current,
               total: e.payload.total,
+              bytes_read: e.payload.bytes_read,
+              bytes_total: e.payload.bytes_total,
             });
           }
         );
@@ -539,8 +543,17 @@ export function DatabaseSqlFileActions({
 
   const importBlocked = disabled || !connId;
   const importPct = sqlIoProgressPercent(importProgress);
+  const importStreaming =
+    importing &&
+    importProgress !== null &&
+    importProgress.total === 0 &&
+    importProgress.bytes_total !== undefined &&
+    importProgress.bytes_total > 0;
   const importParsing =
-    importing && importProgress !== null && importProgress.total === 0;
+    importing &&
+    importProgress !== null &&
+    importProgress.total === 0 &&
+    !importStreaming;
   const importExecuting =
     importing && importProgress !== null && importProgress.total > 0;
 
@@ -611,7 +624,19 @@ export function DatabaseSqlFileActions({
               type="secondary"
               style={{ fontSize: 12, marginTop: 8, display: "block" }}
             >
-              正在解析 SQL 文件…
+              正在读取 SQL 文件…
+            </Text>
+          </>
+        ) : importStreaming && importPct !== undefined ? (
+          <>
+            <Progress percent={importPct} status="active" />
+            <Text
+              type="secondary"
+              style={{ fontSize: 12, marginTop: 8, display: "block" }}
+            >
+              已执行 {importProgress!.current} 条语句（已读取{" "}
+              {formatSqlIoBytes(importProgress!.bytes_read ?? 0)} /{" "}
+              {formatSqlIoBytes(importProgress!.bytes_total!)}）
             </Text>
           </>
         ) : importExecuting && importPct !== undefined ? (

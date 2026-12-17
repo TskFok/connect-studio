@@ -845,6 +845,9 @@ pub struct ImportSqlFileResult {
     pub rolled_back: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rollback_error: Option<String>,
+    /// 流式导入提前终止且未读到文件末尾时为 true（此时 statements_total 仅为已处理条数，非整文件总条数）
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stopped_before_eof: bool,
     pub statements_total: u32,
     pub statements_ok: u32,
     pub statements_failed: u32,
@@ -1278,6 +1281,7 @@ mod tests {
             cancelled: true,
             rolled_back: true,
             rollback_error: Some("connection lost".to_string()),
+            stopped_before_eof: true,
             statements_total: 10,
             statements_ok: 8,
             statements_failed: 2,
@@ -1299,15 +1303,18 @@ mod tests {
         let d: ImportSqlFileResult = serde_json::from_str(&json).unwrap();
         assert!(d.cancelled);
         assert!(d.rolled_back);
+        assert!(d.stopped_before_eof);
         assert_eq!(d.rollback_error.as_deref(), Some("connection lost"));
         let mut legacy = serde_json::to_value(&d).unwrap();
         let obj = legacy.as_object_mut().unwrap();
         obj.remove("cancelled");
         obj.remove("rolled_back");
         obj.remove("rollback_error");
+        obj.remove("stopped_before_eof");
         let old: ImportSqlFileResult = serde_json::from_value(legacy).unwrap();
         assert!(!old.cancelled);
         assert!(!old.rolled_back);
+        assert!(!old.stopped_before_eof);
         assert_eq!(old.rollback_error, None);
         assert_eq!(d.statements_total, 10);
         assert_eq!(d.statements_failed, 2);

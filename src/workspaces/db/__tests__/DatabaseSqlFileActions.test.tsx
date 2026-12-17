@@ -824,4 +824,81 @@ describe("DatabaseSqlFileActions", () => {
       )
     );
   });
+
+  it("流式导入时展示字节进度，提前中断且文件未读完时明确提示已处理条数", async () => {
+    const task = await startImport();
+    const [event, onProgress] = vi.mocked(listen).mock.calls[0];
+    expect(event).toBe("sql-import-progress");
+
+    act(() =>
+      onProgress({
+        event,
+        id: 1,
+        payload: {
+          current: 50,
+          total: 0,
+          bytes_read: 2 * 1024 * 1024,
+          bytes_total: 8 * 1024 * 1024,
+        },
+      })
+    );
+
+    const progress = await screen.findByRole("dialog", {
+      name: "正在导入 SQL",
+    });
+    const bar = within(progress).getByRole("progressbar");
+    expect(bar).toHaveAttribute("aria-valuenow", "25");
+    expect(progress).toHaveTextContent(
+      "已执行 50 条语句（已读取 2.0 MB / 8.0 MB）"
+    );
+
+    await act(async () =>
+      task.resolve({
+        cancelled: true,
+        stopped_before_eof: true,
+        statements_total: 50,
+        statements_ok: 49,
+        statements_failed: 1,
+        failures: [
+          {
+            statement_index: 12,
+            statement_preview: "INSERT INTO bad VALUES (1)",
+            error: "syntax",
+          },
+        ],
+        elapsed_ms: 120,
+      })
+    );
+
+    const warning = vi.mocked(Modal.warning).mock.calls[0][0] as ModalFuncProps;
+    expect(warning.title).toBe("导入已中断");
+    const { container } = render(<>{warning.content}</>);
+    expect(container).toHaveTextContent(
+      "已处理 50 条（文件未读完），成功 49，失败 1，耗时 120ms"
+    );
+    expect(container).not.toHaveTextContent("未执行 0");
+  });
+
+  it("连接配置跳过高危语句确认时直接进入导入确认而不额外扫描整文件", async () => {
+    const skipConn: ActiveConnection = {
+      ...mockActiveConnection,
+      config: {
+        ...mockActiveConnection.config,
+        skip_dangerous_sql_confirm: true,
+      },
+    };
+    useConnectionStore.setState({
+      activeConnections: { "conn-1": skipConn },
+      activeConnId: "conn-1",
+      activeConnection: skipConn,
+    });
+
+    render(<DatabaseSqlFileActions connId="conn-1" database="mydb" />);
+    fireEvent.click(screen.getByRole("button", { name: "导入 SQL 文件" }));
+
+    await waitFor(() =>
+      expect(mockApi.importSqlFile).toHaveBeenCalledTimes(1)
+    );
+    expect(mockPreviewSqlFileImport).not.toHaveBeenCalled();
+  });
 });
