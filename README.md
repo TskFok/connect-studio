@@ -141,6 +141,21 @@ npm run build
 npm run tauri build
 ```
 
+### 发布
+
+```bash
+# 默认递增 patch，例如 0.1.0 -> 0.1.1
+npm run release
+
+# 指定比当前版本更高的稳定版本，例如当前为 0.1.0 时
+npm run release -- 0.2.0
+
+# 重新推送当前版本标签（例如提交已推送但标签推送失败时重试）
+npm run release -- --current
+```
+
+发布前会先检查工作区干净、当前分支与 `origin` 完全同步，并在本地执行 `npm test`、`npm run build`、`cargo test`；通过后同步更新 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 与 `src/workspaces/db/appVersion.ts`，创建 `发布：vX.Y.Z` 提交并推送分支及附注标签 `vX.Y.Z`。
+
 ## 后续规划
 
 - [x] 接入真实 SSH 终端会话、SFTP 文件传输、主机密钥信任与终端加密持久化（Rust 后端）
