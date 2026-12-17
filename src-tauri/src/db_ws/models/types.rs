@@ -836,11 +836,15 @@ pub struct ImportSqlStatementFailure {
     pub error: String,
 }
 
-/// 从文件批量执行 SQL 的结果（失败条目不中断后续语句）
+/// 从文件批量执行 SQL 的结果（默认失败条目不中断后续语句；开启整体事务后失败或中断会整体回滚）
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ImportSqlFileResult {
     #[serde(default)]
     pub cancelled: bool,
+    #[serde(default)]
+    pub rolled_back: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rollback_error: Option<String>,
     pub statements_total: u32,
     pub statements_ok: u32,
     pub statements_failed: u32,
@@ -1272,6 +1276,8 @@ mod tests {
     fn test_import_sql_file_result_serialization() {
         let r = ImportSqlFileResult {
             cancelled: true,
+            rolled_back: true,
+            rollback_error: Some("connection lost".to_string()),
             statements_total: 10,
             statements_ok: 8,
             statements_failed: 2,
@@ -1292,10 +1298,17 @@ mod tests {
         let json = serde_json::to_string(&r).unwrap();
         let d: ImportSqlFileResult = serde_json::from_str(&json).unwrap();
         assert!(d.cancelled);
+        assert!(d.rolled_back);
+        assert_eq!(d.rollback_error.as_deref(), Some("connection lost"));
         let mut legacy = serde_json::to_value(&d).unwrap();
-        legacy.as_object_mut().unwrap().remove("cancelled");
+        let obj = legacy.as_object_mut().unwrap();
+        obj.remove("cancelled");
+        obj.remove("rolled_back");
+        obj.remove("rollback_error");
         let old: ImportSqlFileResult = serde_json::from_value(legacy).unwrap();
         assert!(!old.cancelled);
+        assert!(!old.rolled_back);
+        assert_eq!(old.rollback_error, None);
         assert_eq!(d.statements_total, 10);
         assert_eq!(d.statements_failed, 2);
         assert_eq!(d.failures.len(), 2);

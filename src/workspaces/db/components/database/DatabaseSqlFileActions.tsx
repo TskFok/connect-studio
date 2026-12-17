@@ -22,7 +22,9 @@ import {
   buildImportFailureDetailsText,
   buildImportReadOnlyWarningText,
   buildImportSqlConfirmText,
+  buildImportTransactionalOptionHint,
   isConnectionGloballyReadOnly,
+  supportsTransactionalSqlImport,
 } from "../../utils/sqlFileIoUi";
 import type {
   ImportSqlFileResult,
@@ -44,16 +46,22 @@ function createSqlTaskId(): string {
 }
 
 function useSqlFileTask(kind: "import" | "export") {
-  const [active, setActive] = useState<{ id: string; table?: string } | null>(
-    null
-  );
+  const [active, setActive] = useState<{
+    id: string;
+    table?: string;
+    transactional?: boolean;
+  } | null>(null);
   const [canceling, setCanceling] = useState(false);
   const idRef = useRef<string | null>(null);
 
-  const start = (table?: string) => {
+  const start = (options?: { table?: string; transactional?: boolean }) => {
     const id = createSqlTaskId();
     idRef.current = id;
-    setActive({ id, table });
+    setActive({
+      id,
+      table: options?.table,
+      transactional: options?.transactional,
+    });
     return id;
   };
 
@@ -91,25 +99,100 @@ function showImportResult(r: ImportSqlFileResult) {
     0,
     r.statements_total - r.statements_ok - r.statements_failed
   );
-  const unexecuted = r.cancelled ? `，未执行 ${remaining}` : "";
+  const hasStoppedEarly = Boolean(
+    r.cancelled || r.rolled_back || r.rollback_error
+  );
+  const unexecuted = hasStoppedEarly ? `，未执行 ${remaining}` : "";
   const summary = `共 ${r.statements_total} 条，成功 ${r.statements_ok}，失败 ${r.statements_failed}${unexecuted}，耗时 ${r.elapsed_ms}ms`;
-  if (!r.cancelled && r.statements_failed === 0) {
+  if (
+    !r.cancelled &&
+    !r.rolled_back &&
+    !r.rollback_error &&
+    r.statements_failed === 0
+  ) {
     Modal.success({ content: `导入完成：${summary}` });
     return;
   }
+  const rollbackNote = r.rollback_error
+    ? `\n事务回滚失败：${r.rollback_error}`
+    : r.rolled_back
+      ? "\n已整体回滚本次事务，此前执行的语句未提交。"
+      : "";
   const content = (
     <div style={{ whiteSpace: "pre-wrap", maxHeight: 360, overflow: "auto" }}>
       {summary}
+      {rollbackNote}
       {r.statements_failed > 0 && `\n\n${buildImportFailureDetailsText(r)}`}
     </div>
   );
-  if (r.cancelled) {
+  if (r.rollback_error) {
+    Modal.error({
+      title: r.cancelled ? "导入已中断（回滚失败）" : "导入失败（回滚失败）",
+      width: 560,
+      content,
+    });
+  } else if (r.rolled_back) {
+    if (r.cancelled) {
+      Modal.warning({
+        title: "导入已中断（已整体回滚）",
+        width: 560,
+        content,
+      });
+    } else {
+      Modal.error({
+        title: "导入失败（已整体回滚）",
+        width: 560,
+        content,
+      });
+    }
+  } else if (r.cancelled) {
     Modal.warning({ title: "导入已中断", width: 560, content });
   } else if (r.statements_ok === 0) {
     Modal.error({ title: "导入失败", content });
   } else {
     Modal.warning({ title: "导入完成（部分失败）", width: 560, content });
   }
+}
+
+function ImportSqlConfirmContent({
+  databaseType,
+  onTransactionalChange,
+}: {
+  databaseType?: string;
+  onTransactionalChange: (checked: boolean) => void;
+}) {
+  const supportsTx = supportsTransactionalSqlImport(databaseType);
+  const [transactional, setTransactional] = useState(false);
+
+  return (
+    <Space direction="vertical" size={12} style={{ width: "100%" }}>
+      <div style={{ whiteSpace: "pre-wrap" }}>
+        {buildImportSqlConfirmText(databaseType, supportsTx && transactional)}
+      </div>
+      <div>
+        <Checkbox
+          checked={supportsTx && transactional}
+          disabled={!supportsTx}
+          onChange={(e) => {
+            const checked = e.target.checked;
+            setTransactional(checked);
+            onTransactionalChange(checked);
+          }}
+        >
+          失败或中断时整体回滚
+        </Checkbox>
+        <Text
+          type="secondary"
+          style={{ fontSize: 12, display: "block", marginTop: 4 }}
+        >
+          {buildImportTransactionalOptionHint(
+            databaseType,
+            supportsTx && transactional
+          )}
+        </Text>
+      </div>
+    </Space>
+  );
 }
 
 function confirmImportStep(options: ModalFuncProps): Promise<boolean> {
@@ -284,24 +367,33 @@ export function DatabaseSqlFileActions({
       if (!confirmed) return;
     }
 
+    let transactional = false;
     const confirmed = await confirmImportStep({
       title: "确认导入 SQL 文件",
-      content: buildImportSqlConfirmText(databaseType),
+      content: (
+        <ImportSqlConfirmContent
+          databaseType={databaseType}
+          onTransactionalChange={(checked) => {
+            transactional = checked;
+          }}
+        />
+      ),
       okText: "开始导入",
       okType: "danger",
-      width: 480,
+      width: 520,
     });
-    return confirmed ? filePath : undefined;
+    return confirmed ? { filePath, transactional } : undefined;
   };
 
   const handleImportSqlFile = async () => {
     if (disabled || !connId || importInFlightRef.current) return;
     importInFlightRef.current = true;
     try {
-      const filePath = await prepareSqlFileImport();
-      if (!filePath) return;
+      const prepared = await prepareSqlFileImport();
+      if (!prepared) return;
+      const { filePath, transactional } = prepared;
 
-      const importId = importTask.start();
+      const importId = importTask.start({ transactional });
       try {
         importUnlistenRef.current = await listen<SqlIoProgressPayload>(
           "sql-import-progress",
@@ -316,7 +408,13 @@ export function DatabaseSqlFileActions({
         // 监听失败时仍继续导入
       }
 
-      const r = await api.importSqlFile(connId, database, filePath, importId);
+      const r = await api.importSqlFile(
+        connId,
+        database,
+        filePath,
+        importId,
+        transactional
+      );
       showImportResult(r);
     } catch (e) {
       if (String(e).includes("导入已中断")) {
@@ -387,7 +485,7 @@ export function DatabaseSqlFileActions({
     if (!outPath || typeof outPath !== "string") return;
 
     closeExportModal();
-    const exportId = exportTask.start(exportTable);
+    const exportId = exportTask.start({ table: exportTable });
     cleanupExportListener();
     setExportProgress(null);
     try {
@@ -499,8 +597,12 @@ export function DatabaseSqlFileActions({
       >
         <Text type="secondary" style={{ display: "block", marginBottom: 12 }}>
           {importTask.canceling
-            ? "正在中断导入，等待当前语句停止…"
-            : "大文件解析与执行可能需较长时间，请勿关闭应用。"}
+            ? importTask.active?.transactional
+              ? "正在中断导入并回滚事务，等待当前语句停止…"
+              : "正在中断导入，等待当前语句停止…"
+            : importTask.active?.transactional
+              ? "当前已开启整体事务：失败或中断时将整体回滚，请勿关闭应用。"
+              : "大文件解析与执行可能需较长时间，请勿关闭应用。"}
         </Text>
         {importParsing ? (
           <>

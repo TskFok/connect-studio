@@ -10,17 +10,31 @@ import { normalizeDatabaseType } from "./connectionConfig";
 export const IMPORT_SQL_BACKUP_HINT =
   "重要：导入前建议先备份当前数据，或使用「导出当前库」保存 .sql 再操作。";
 
+/** 当前数据库类型是否支持导入整体事务回滚 */
+export function supportsTransactionalSqlImport(
+  databaseType: DatabaseType | string | null | undefined = "mysql"
+): boolean {
+  return normalizeDatabaseType(databaseType) !== "clickhouse";
+}
+
 /**
  * 构建导入 SQL 文件的确认说明（纯文案，便于测试）
  */
 export function buildImportSqlConfirmText(
-  databaseType: DatabaseType | string | null | undefined = "mysql"
+  databaseType: DatabaseType | string | null | undefined = "mysql",
+  transactional = false
 ): string {
   const normalizedType = normalizeDatabaseType(databaseType);
+  const useTransaction =
+    transactional && supportsTransactionalSqlImport(normalizedType);
   if (normalizedType === "sqlserver") {
     return [
-      "将按 GO 批处理分隔符拆分 SQL Server 文件，并按批顺序执行（含 SELECT 时会执行并丢弃结果）。",
-      "单个批次执行失败时将跳过该批并继续后续批次；结束时可查看失败条数与详情（详情条数有上限）。",
+      useTransaction
+        ? "将按 GO 批处理分隔符拆分 SQL Server 文件，并在单个事务中按批顺序执行（含 SELECT 时会执行并丢弃结果）。"
+        : "将按 GO 批处理分隔符拆分 SQL Server 文件，并按批顺序执行（含 SELECT 时会执行并丢弃结果）。",
+      useTransaction
+        ? "任意批次失败或导入被中断时，将立即停止并整体回滚此前已执行的批次（脚本内不应包含显式 BEGIN TRAN / COMMIT / ROLLBACK）。"
+        : "单个批次执行失败时将跳过该批并继续后续批次；结束时可查看失败条数与详情（详情条数有上限）。",
       "未显式限定 schema 的对象名仍按 SQL Server 当前用户默认 schema 执行；本应用导出的 SQL 会保留 schema 前缀。",
       "若包含 DROP、DELETE 等操作可能破坏数据，请确认文件来源可信。",
       "",
@@ -36,6 +50,23 @@ export function buildImportSqlConfirmText(
       IMPORT_SQL_BACKUP_HINT,
     ].join("\n");
   }
+  if (useTransaction) {
+    const lines = [
+      "将在单个事务中按顺序执行文件中的语句（含 SELECT 时会执行并丢弃结果）。",
+      "任意语句失败或导入被中断时，将立即停止并整体回滚此前已执行的语句（脚本内不应包含显式事务控制语句）。",
+    ];
+    if (normalizedType === "mysql") {
+      lines.push(
+        "注意：MySQL 中 DDL 语句（如 CREATE、ALTER、DROP、TRUNCATE）会触发隐式提交，无法随事务回滚；该选项仅能保证 InnoDB 等事务型表的 DML 变更整体回滚。"
+      );
+    }
+    lines.push(
+      "若包含 DROP、DELETE 等操作可能破坏数据，请确认文件来源可信。",
+      "",
+      IMPORT_SQL_BACKUP_HINT
+    );
+    return lines.join("\n");
+  }
   return [
     "将按顺序执行文件中的语句（含 SELECT 时会执行并丢弃结果）。",
     "单条执行失败时将跳过该条并继续后续语句；结束时可查看失败条数与详情（详情条数有上限）。",
@@ -43,6 +74,23 @@ export function buildImportSqlConfirmText(
     "",
     IMPORT_SQL_BACKUP_HINT,
   ].join("\n");
+}
+
+export function buildImportTransactionalOptionHint(
+  databaseType: DatabaseType | string | null | undefined = "mysql",
+  transactional = false
+): string {
+  const normalizedType = normalizeDatabaseType(databaseType);
+  if (!supportsTransactionalSqlImport(normalizedType)) {
+    return "ClickHouse 不支持整体事务回滚。";
+  }
+  if (!transactional) {
+    return "默认遇到失败会跳过并继续，中断后已执行的语句会保留；勾选后将在单个事务中执行，失败或中断时整体回滚。";
+  }
+  if (normalizedType === "mysql") {
+    return "将在单个事务中执行，失败或中断时立即停止并回滚（MySQL 的 DDL 语句会隐式提交，无法随事务回滚）。";
+  }
+  return "将在单个事务中执行，失败或中断时立即停止并整体回滚。";
 }
 
 export function buildImportReadOnlyWarningText(

@@ -96,6 +96,16 @@ trait ImportExecutor {
     ) -> impl std::future::Future<Output = Result<(), String>> + Send;
 }
 
+trait TransactionalImportExecutor: ImportExecutor {
+    fn begin_transaction(&mut self) -> impl std::future::Future<Output = Result<(), String>> + Send;
+    fn commit_transaction(
+        &mut self,
+    ) -> impl std::future::Future<Output = Result<(), String>> + Send;
+    fn rollback_transaction(
+        &mut self,
+    ) -> impl std::future::Future<Output = Result<(), String>> + Send;
+}
+
 impl ImportExecutor for mysql_async::Conn {
     async fn run_statement(&mut self, stmt: &str) -> Result<(), String> {
         if is_select_like(stmt) {
@@ -104,6 +114,29 @@ impl ImportExecutor for mysql_async::Conn {
             self.query_drop(stmt).await.map_err(|e| format!("{}", e))?;
         }
         Ok(())
+    }
+}
+
+impl TransactionalImportExecutor for mysql_async::Conn {
+    async fn begin_transaction(&mut self) -> Result<(), String> {
+        self.query_drop("SET autocommit = 0")
+            .await
+            .map_err(|e| format!("开启事务失败: {e}"))?;
+        self.query_drop("START TRANSACTION")
+            .await
+            .map_err(|e| format!("开启事务失败: {e}"))
+    }
+
+    async fn commit_transaction(&mut self) -> Result<(), String> {
+        self.query_drop("COMMIT")
+            .await
+            .map_err(|e| format!("提交事务失败: {e}"))
+    }
+
+    async fn rollback_transaction(&mut self) -> Result<(), String> {
+        self.query_drop("ROLLBACK")
+            .await
+            .map_err(|e| format!("回滚事务失败: {e}"))
     }
 }
 
@@ -116,6 +149,26 @@ impl ImportExecutor for deadpool_postgres::Client {
     }
 }
 
+impl TransactionalImportExecutor for deadpool_postgres::Client {
+    async fn begin_transaction(&mut self) -> Result<(), String> {
+        self.batch_execute("BEGIN")
+            .await
+            .map_err(|e| format!("开启事务失败: {}", format_pg_error("导入 SQL", e)))
+    }
+
+    async fn commit_transaction(&mut self) -> Result<(), String> {
+        self.batch_execute("COMMIT")
+            .await
+            .map_err(|e| format!("提交事务失败: {}", format_pg_error("导入 SQL", e)))
+    }
+
+    async fn rollback_transaction(&mut self) -> Result<(), String> {
+        self.batch_execute("ROLLBACK")
+            .await
+            .map_err(|e| format!("回滚事务失败: {}", format_pg_error("导入 SQL", e)))
+    }
+}
+
 impl ImportExecutor for sqlserver::SqlServerConnection {
     async fn run_statement(&mut self, stmt: &str) -> Result<(), String> {
         self.simple_query(stmt)
@@ -125,6 +178,26 @@ impl ImportExecutor for sqlserver::SqlServerConnection {
             .await
             .map(|_| ())
             .map_err(|e| sqlserver::normalize_sqlserver_error("导入 SQL", e.to_string()))
+    }
+}
+
+impl TransactionalImportExecutor for sqlserver::SqlServerConnection {
+    async fn begin_transaction(&mut self) -> Result<(), String> {
+        self.run_statement("BEGIN TRANSACTION")
+            .await
+            .map_err(|e| format!("开启事务失败: {e}"))
+    }
+
+    async fn commit_transaction(&mut self) -> Result<(), String> {
+        self.run_statement("COMMIT TRANSACTION")
+            .await
+            .map_err(|e| format!("提交事务失败: {e}"))
+    }
+
+    async fn rollback_transaction(&mut self) -> Result<(), String> {
+        self.run_statement("IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION")
+            .await
+            .map_err(|e| format!("回滚事务失败: {e}"))
     }
 }
 
@@ -2426,7 +2499,271 @@ pub async fn cancel_sql_import(
     Ok(!import_id.trim().is_empty() && state.running_sql_files.cancel("import", import_id.trim()))
 }
 
+/// 从 SQL 语句中按顺序提取顶层关键字/标识符（跳过空白、注释、引号字符串和方括号标识符）。
+fn extract_sql_keyword_tokens(sql: &str, limit: Option<usize>, hash_comments: bool) -> Vec<String> {
+    let chars: Vec<char> = sql.chars().collect();
+    let mut tokens = Vec::new();
+    let mut i = 0usize;
+    while i < chars.len() {
+        if let Some(max) = limit {
+            if tokens.len() >= max {
+                break;
+            }
+        }
+        let c = chars[i];
+        if c.is_whitespace() || c == ';' {
+            i += 1;
+            continue;
+        }
+        if c == '-' && chars.get(i + 1) == Some(&'-') {
+            i += 2;
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if hash_comments && c == '#' {
+            i += 1;
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if c == '/' && chars.get(i + 1) == Some(&'*') {
+            i += 2;
+            while i < chars.len() {
+                if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                    i += 2;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if c == '\'' {
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\\' && hash_comments {
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == '\'' {
+                    if chars.get(i + 1) == Some(&'\'') {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if c == '"' {
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '"' {
+                    if chars.get(i + 1) == Some(&'"') {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if c == '`' {
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '`' {
+                    if chars.get(i + 1) == Some(&'`') {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if c == '[' {
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == ']' {
+                    if chars.get(i + 1) == Some(&']') {
+                        i += 2;
+                        continue;
+                    }
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if c == '$' {
+            if let Some(tag) = read_pg_dollar_quote_tag(&chars, i) {
+                i += tag.chars().count();
+                while i < chars.len() {
+                    if starts_with_chars(&chars, i, &tag) {
+                        i += tag.chars().count();
+                        break;
+                    }
+                    i += 1;
+                }
+                continue;
+            }
+        }
+        if c.is_ascii_alphabetic() || c == '_' || c == '@' {
+            let start = i;
+            i += 1;
+            while i < chars.len()
+                && (chars[i].is_ascii_alphanumeric()
+                    || chars[i] == '_'
+                    || chars[i] == '@'
+                    || chars[i] == '.')
+            {
+                i += 1;
+            }
+            let word: String = chars[start..i].iter().collect();
+            tokens.push(word.to_ascii_uppercase());
+            continue;
+        }
+        i += 1;
+    }
+    tokens
+}
+
+fn is_sqlserver_routine_definition(tokens: &[String]) -> bool {
+    let first = tokens.first().map(String::as_str);
+    let target = match first {
+        Some("CREATE") => {
+            if tokens.get(1).map(String::as_str) == Some("OR")
+                && tokens.get(2).map(String::as_str) == Some("ALTER")
+            {
+                tokens.get(3).map(String::as_str)
+            } else {
+                tokens.get(1).map(String::as_str)
+            }
+        }
+        Some("ALTER") => tokens.get(1).map(String::as_str),
+        _ => None,
+    };
+    matches!(
+        target,
+        Some("PROCEDURE" | "PROC" | "FUNCTION" | "TRIGGER")
+    )
+}
+
+fn is_explicit_transaction_statement(dialect: &str, stmt: &str) -> bool {
+    if dialect.eq_ignore_ascii_case("sqlserver") {
+        let tokens = extract_sql_keyword_tokens(stmt, None, false);
+        if is_sqlserver_routine_definition(&tokens) {
+            return false;
+        }
+        for i in 0..tokens.len() {
+            match tokens[i].as_str() {
+                "BEGIN" => {
+                    let next = tokens.get(i + 1).map(String::as_str);
+                    if matches!(next, Some("TRAN" | "TRANSACTION")) {
+                        return true;
+                    }
+                    if next == Some("DISTRIBUTED")
+                        && matches!(
+                            tokens.get(i + 2).map(String::as_str),
+                            Some("TRAN" | "TRANSACTION")
+                        )
+                    {
+                        return true;
+                    }
+                }
+                "COMMIT" | "ROLLBACK" => return true,
+                _ => {}
+            }
+        }
+        return false;
+    }
+
+    let is_mysql = dialect.eq_ignore_ascii_case("mysql");
+    let tokens = extract_sql_keyword_tokens(stmt, Some(4), is_mysql);
+    match tokens.first().map(String::as_str) {
+        Some("BEGIN") => true,
+        Some("START") => tokens.get(1).map(String::as_str) == Some("TRANSACTION"),
+        Some("COMMIT") => true,
+        Some("END") => matches!(
+            tokens.get(1).map(String::as_str),
+            None | Some("TRANSACTION" | "WORK")
+        ),
+        Some("ROLLBACK") => {
+            let is_savepoint_rollback = tokens.get(1).map(String::as_str) == Some("TO")
+                || (matches!(
+                    tokens.get(1).map(String::as_str),
+                    Some("TRANSACTION" | "WORK")
+                ) && tokens.get(2).map(String::as_str) == Some("TO"));
+            !is_savepoint_rollback
+        }
+        Some("SET") if is_mysql => {
+            let var = match tokens.get(1).map(String::as_str) {
+                Some("SESSION" | "LOCAL") => tokens.get(2).map(String::as_str),
+                other => other,
+            };
+            matches!(
+                var,
+                Some("AUTOCOMMIT" | "@@AUTOCOMMIT" | "@@SESSION.AUTOCOMMIT" | "@@LOCAL.AUTOCOMMIT")
+            )
+        }
+        _ => false,
+    }
+}
+
+fn find_explicit_transaction_statement<'a>(
+    dialect: &str,
+    statements: &'a [String],
+) -> Option<(u32, &'a str)> {
+    statements.iter().enumerate().find_map(|(idx, stmt)| {
+        is_explicit_transaction_statement(dialect, stmt).then_some(((idx + 1) as u32, stmt.as_str()))
+    })
+}
+
+struct CommitGate {
+    guard: std::sync::Mutex<Option<crate::db_ws::db::table_query::QueryGuard>>,
+    token: QueryCancellation,
+}
+
+impl CommitGate {
+    fn new(guard: crate::db_ws::db::table_query::QueryGuard) -> Self {
+        let token = guard.cancellation.clone();
+        Self {
+            guard: std::sync::Mutex::new(Some(guard)),
+            token,
+        }
+    }
+
+    /// 原子关闭取消窗口并检查是否已收到取消请求，避免提交与取消同时成功。
+    fn close(&self) -> Result<(), String> {
+        if let Some(guard) = self.guard.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            guard.finish()
+        } else {
+            self.token.check()
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum TxRunOutcome {
+    NonTransactional,
+    Committed,
+    RolledBackOnError,
+    RolledBackOnCancel,
+    InterruptedInFlight,
+    RollbackFailed { cancelled: bool, error: String },
+}
+
 /// 从用户选择的 UTF-8 SQL 文件依次执行语句（SELECT 类会执行并丢弃结果）。
+/// 当 `transactional` 为 `Some(true)` 时，整份脚本在单个事务中执行，任意语句失败或导入被中断时整体回滚。
 #[tauri::command]
 pub async fn import_sql_file<R: tauri::Runtime>(
     app: AppHandle<R>,
@@ -2435,7 +2772,9 @@ pub async fn import_sql_file<R: tauri::Runtime>(
     database: Option<String>,
     file_path: String,
     import_id: Option<String>,
+    transactional: Option<bool>,
 ) -> Result<ImportSqlFileResult, String> {
+    let transactional = transactional.unwrap_or(false);
     let guard = state.running_sql_files.register_with_message(
         "import",
         import_id
@@ -2444,7 +2783,8 @@ pub async fn import_sql_file<R: tauri::Runtime>(
             .filter(|id| !id.is_empty()),
         "导入已中断",
     )?;
-    let token = &guard.cancellation;
+    let gate = Arc::new(CommitGate::new(guard));
+    let token = gate.token.clone();
     let start = Instant::now();
     let _ = app.emit(
         "sql-import-progress",
@@ -2466,10 +2806,18 @@ pub async fn import_sql_file<R: tauri::Runtime>(
                     .get_database_pool_for_write(&conn_id)
             })
             .await?;
+        if transactional && matches!(&pool, DatabasePoolHandle::ClickHouse(_)) {
+            return Err(
+                "ClickHouse 不支持整体事务回滚，请取消勾选「失败或中断时整体回滚」后重试。"
+                    .to_string(),
+            );
+        }
         let dialect = match &pool {
+            DatabasePoolHandle::MySql(_) => "mysql",
+            DatabasePoolHandle::Postgres(_) => "postgres",
+            DatabasePoolHandle::Sqlite(_) => "sqlite",
             DatabasePoolHandle::SqlServer(_) => "sqlserver",
             DatabasePoolHandle::ClickHouse(_) => "clickhouse",
-            _ => "mysql",
         };
         let statements = token
             .run(async move {
@@ -2483,6 +2831,15 @@ pub async fn import_sql_file<R: tauri::Runtime>(
         let total = statements.len() as u32;
         if total == 0 {
             return Err("未解析到任何 SQL 语句".to_string());
+        }
+        if transactional {
+            if let Some((idx, stmt)) = find_explicit_transaction_statement(dialect, &statements) {
+                return Err(format!(
+                    "开启整体事务导入时不支持脚本内包含显式事务控制语句（第 {} 条：{}），请移除相关事务语句或取消勾选「失败或中断时整体回滚」后重试。",
+                    idx,
+                    summarize_import_statement(stmt)
+                ));
+            }
         }
         stats.lock().unwrap().statements_total = total;
         let _ = app.emit(
@@ -2507,16 +2864,49 @@ pub async fn import_sql_file<R: tauri::Runtime>(
                 let _ = app.emit("sql-import-progress", SqlImportProgress { current, total });
             }
         };
-        execute_import(pool, database, statements, token, record).await
+        execute_import(
+            pool,
+            database,
+            statements,
+            &token,
+            gate.clone(),
+            transactional,
+            record,
+        )
+        .await
     }
     .await;
 
-    let cancelled = guard.finish().is_err();
-    if !cancelled {
-        result?;
-    }
+    let (cancelled, rolled_back, rollback_error) = match result {
+        Ok(TxRunOutcome::NonTransactional) => (gate.close().is_err(), false, None),
+        Ok(TxRunOutcome::Committed) => {
+            let _ = gate.close();
+            (false, false, None)
+        }
+        Ok(TxRunOutcome::RolledBackOnError) => {
+            let _ = gate.close();
+            (false, true, None)
+        }
+        Ok(TxRunOutcome::RolledBackOnCancel | TxRunOutcome::InterruptedInFlight) => {
+            let _ = gate.close();
+            (true, true, None)
+        }
+        Ok(TxRunOutcome::RollbackFailed { cancelled, error }) => {
+            let _ = gate.close();
+            (cancelled, false, Some(error))
+        }
+        Err(err) => {
+            let cancelled = gate.close().is_err();
+            if !cancelled {
+                return Err(err);
+            }
+            (true, false, None)
+        }
+    };
     let mut report = std::mem::take(&mut *stats.lock().unwrap());
     report.cancelled = cancelled;
+    report.rolled_back = rolled_back;
+    report.rollback_error = rollback_error;
     report.elapsed_ms = start.elapsed().as_millis() as u64;
     let _ = app.emit(
         "sql-import-progress",
@@ -2546,13 +2936,71 @@ async fn run_import_statements(
         .await
 }
 
+async fn run_transactional_import_statements(
+    statements: &[String],
+    token: &QueryCancellation,
+    gate: &CommitGate,
+    executor: &mut impl TransactionalImportExecutor,
+    record: impl Fn(&str, Result<(), String>),
+) -> Result<TxRunOutcome, String> {
+    token.run(executor.begin_transaction()).await?;
+
+    for stmt in statements {
+        if token.is_cancelled() {
+            return Ok(match executor.rollback_transaction().await {
+                Ok(()) => TxRunOutcome::RolledBackOnCancel,
+                Err(error) => TxRunOutcome::RollbackFailed {
+                    cancelled: true,
+                    error,
+                },
+            });
+        }
+        match token
+            .run(async { Ok(executor.run_statement(stmt).await) })
+            .await
+        {
+            Err(_) => {
+                // 语句执行途中被中断：future 已被丢弃，连接协议流可能未读完，交由连接关闭/终止会话回滚。
+                return Ok(TxRunOutcome::InterruptedInFlight);
+            }
+            Ok(Ok(())) => record(stmt, Ok(())),
+            Ok(Err(stmt_err)) => {
+                record(stmt, Err(stmt_err));
+                let _ = gate.close();
+                return Ok(match executor.rollback_transaction().await {
+                    Ok(()) => TxRunOutcome::RolledBackOnError,
+                    Err(error) => TxRunOutcome::RollbackFailed {
+                        cancelled: false,
+                        error,
+                    },
+                });
+            }
+        }
+    }
+
+    if gate.close().is_err() {
+        return Ok(match executor.rollback_transaction().await {
+            Ok(()) => TxRunOutcome::RolledBackOnCancel,
+            Err(error) => TxRunOutcome::RollbackFailed {
+                cancelled: true,
+                error,
+            },
+        });
+    }
+
+    executor.commit_transaction().await?;
+    Ok(TxRunOutcome::Committed)
+}
+
 async fn execute_import(
     pool: DatabasePoolHandle,
     database: Option<String>,
     statements: Vec<String>,
     token: &QueryCancellation,
+    gate: Arc<CommitGate>,
+    transactional: bool,
     record: impl Fn(&str, Result<(), String>) + Send + Sync + 'static,
-) -> Result<(), String> {
+) -> Result<TxRunOutcome, String> {
     match pool {
         DatabasePoolHandle::MySql(pool) => {
             let mut conn = token.run(get_conn_with_retry(&pool)).await?;
@@ -2566,10 +3014,44 @@ async fn execute_import(
                         })
                         .await?;
                 }
-                run_import_statements(&statements, token, &mut conn, record).await
+                if transactional {
+                    run_transactional_import_statements(&statements, token, &gate, &mut conn, record)
+                        .await
+                } else {
+                    run_import_statements(&statements, token, &mut conn, record)
+                        .await
+                        .map(|()| TxRunOutcome::NonTransactional)
+                }
             }
             .await;
-            super::data::finish_mysql_table_query(conn, result, token).await
+            match result {
+                Ok(
+                    outcome @ (TxRunOutcome::Committed
+                    | TxRunOutcome::RolledBackOnError
+                    | TxRunOutcome::RolledBackOnCancel),
+                ) => {
+                    // 归还连接前恢复会话 autocommit；若恢复失败则丢弃连接，避免污染连接池。
+                    if conn.query_drop("SET autocommit = 1").await.is_err() {
+                        conn.disconnect_immediately();
+                    }
+                    Ok(outcome)
+                }
+                Ok(TxRunOutcome::InterruptedInFlight) => {
+                    let _ = super::data::finish_mysql_table_query(
+                        conn,
+                        Err::<(), String>("导入已中断".to_string()),
+                        token,
+                    )
+                    .await;
+                    Ok(TxRunOutcome::InterruptedInFlight)
+                }
+                Ok(outcome @ TxRunOutcome::RollbackFailed { .. }) => {
+                    conn.disconnect_immediately();
+                    Ok(outcome)
+                }
+                Ok(TxRunOutcome::NonTransactional) => Ok(TxRunOutcome::NonTransactional),
+                Err(err) => super::data::finish_mysql_table_query(conn, Err(err), token).await,
+            }
         }
         DatabasePoolHandle::Postgres(handle) => {
             let mut client = token
@@ -2579,34 +3061,153 @@ async fn execute_import(
                 token
                     .run(postgres::set_search_path_if_set(&client, &database))
                     .await?;
-                run_import_statements(&statements, token, &mut client, record).await
+                if transactional {
+                    run_transactional_import_statements(
+                        &statements,
+                        token,
+                        &gate,
+                        &mut client,
+                        record,
+                    )
+                    .await
+                } else {
+                    run_import_statements(&statements, token, &mut client, record)
+                        .await
+                        .map(|()| TxRunOutcome::NonTransactional)
+                }
             }
             .await;
-            postgres::finish_table_query(client, result, &handle).await
+            match result {
+                Ok(TxRunOutcome::InterruptedInFlight) => {
+                    let _ = postgres::finish_table_query(
+                        client,
+                        Err::<(), String>("导入已中断".to_string()),
+                        &handle,
+                    )
+                    .await;
+                    Ok(TxRunOutcome::InterruptedInFlight)
+                }
+                Ok(outcome @ TxRunOutcome::RollbackFailed { .. }) => {
+                    drop(deadpool_postgres::Client::take(client));
+                    Ok(outcome)
+                }
+                other => postgres::finish_table_query(client, other, &handle).await,
+            }
         }
         DatabasePoolHandle::Sqlite(handle) => {
-            let worker_token = token.clone();
-            sqlite::interact_cancellable(&handle.pool, token, move |conn| {
-                for stmt in &statements {
-                    worker_token.check()?;
-                    let result = sqlite::run_one_statement_on_conn(conn, stmt);
-                    if result.is_err() {
+            if !transactional {
+                let worker_token = token.clone();
+                sqlite::interact_cancellable(&handle.pool, token, move |conn| {
+                    for stmt in &statements {
                         worker_token.check()?;
+                        let result = sqlite::run_one_statement_on_conn(conn, stmt);
+                        if result.is_err() {
+                            worker_token.check()?;
+                        }
+                        record(stmt, result);
                     }
-                    record(stmt, result);
+                    Ok(TxRunOutcome::NonTransactional)
+                })
+                .await
+            } else {
+                use std::sync::atomic::{AtomicBool, Ordering};
+                let tx_started = Arc::new(AtomicBool::new(false));
+                let committed = Arc::new(AtomicBool::new(false));
+                let rollback_failed = Arc::new(std::sync::Mutex::new(None::<String>));
+                let worker_token = token.clone();
+                let worker_gate = gate;
+                let worker_tx_started = tx_started.clone();
+                let worker_committed = committed.clone();
+                let worker_rollback_failed = rollback_failed.clone();
+                let result = sqlite::interact_cancellable(&handle.pool, token, move |conn| {
+                    conn.execute_batch("BEGIN IMMEDIATE")
+                        .map_err(|e| format!("开启事务失败: {e}"))?;
+                    worker_tx_started.store(true, Ordering::Release);
+                    for stmt in &statements {
+                        worker_token.check()?;
+                        let stmt_result = sqlite::run_one_statement_on_conn(conn, stmt);
+                        if let Err(err) = stmt_result {
+                            worker_token.check()?;
+                            record(stmt, Err(err));
+                            let _ = worker_gate.close();
+                            if !conn.is_autocommit() {
+                                if let Err(rollback_err) = conn.execute_batch("ROLLBACK") {
+                                    let msg = format!("回滚事务失败: {rollback_err}");
+                                    *worker_rollback_failed
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
+                                    return Err(msg);
+                                }
+                            }
+                            return Ok(TxRunOutcome::RolledBackOnError);
+                        }
+                        record(stmt, Ok(()));
+                    }
+                    if worker_gate.close().is_err() {
+                        return Err("导入已中断".to_string());
+                    }
+                    conn.execute_batch("COMMIT")
+                        .map_err(|e| format!("提交事务失败: {e}"))?;
+                    worker_committed.store(true, Ordering::Release);
+                    Ok(TxRunOutcome::Committed)
+                })
+                .await;
+                if let Some(error) = rollback_failed
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .take()
+                {
+                    return Ok(TxRunOutcome::RollbackFailed {
+                        cancelled: false,
+                        error,
+                    });
                 }
-                Ok(())
-            })
-            .await
+                match result {
+                    Ok(outcome) => Ok(outcome),
+                    Err(err) => {
+                        if token.is_cancelled()
+                            && tx_started.load(Ordering::Acquire)
+                            && !committed.load(Ordering::Acquire)
+                        {
+                            Ok(TxRunOutcome::InterruptedInFlight)
+                        } else {
+                            Err(err)
+                        }
+                    }
+                }
+            }
         }
         DatabasePoolHandle::SqlServer(handle) => {
             let mut client = token
                 .run(sqlserver::get_client_with_retry(&handle.pool))
                 .await?;
-            let result = run_import_statements(&statements, token, &mut *client, record).await;
-            client.discard_on_error(result)
+            let result = if transactional {
+                run_transactional_import_statements(&statements, token, &gate, &mut *client, record)
+                    .await
+            } else {
+                run_import_statements(&statements, token, &mut *client, record)
+                    .await
+                    .map(|()| TxRunOutcome::NonTransactional)
+            };
+            match result {
+                Ok(TxRunOutcome::InterruptedInFlight) => {
+                    let _ = client.discard_on_error(Err::<(), String>("导入已中断".to_string()));
+                    Ok(TxRunOutcome::InterruptedInFlight)
+                }
+                Ok(outcome @ TxRunOutcome::RollbackFailed { .. }) => {
+                    let _ = client.discard_on_error(Err::<(), String>("回滚事务失败".to_string()));
+                    Ok(outcome)
+                }
+                other => client.discard_on_error(other),
+            }
         }
         DatabasePoolHandle::ClickHouse(handle) => {
+            if transactional {
+                return Err(
+                    "ClickHouse 不支持整体事务回滚，请取消勾选「失败或中断时整体回滚」后重试。"
+                        .to_string(),
+                );
+            }
             let mut client = match database
                 .as_deref()
                 .map(str::trim)
@@ -2615,7 +3216,9 @@ async fn execute_import(
                 Some(db) => handle.client.as_ref().clone().with_database(db.to_string()),
                 None => handle.client.as_ref().clone(),
             };
-            run_import_statements(&statements, token, &mut client, record).await
+            run_import_statements(&statements, token, &mut client, record)
+                .await
+                .map(|()| TxRunOutcome::NonTransactional)
         }
     }
 }

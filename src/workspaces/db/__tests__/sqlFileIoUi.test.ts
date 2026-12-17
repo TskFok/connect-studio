@@ -17,8 +17,10 @@ import {
   buildImportFailureDetailsText,
   buildImportReadOnlyWarningText,
   buildImportSqlConfirmText,
+  buildImportTransactionalOptionHint,
   isConnectionGloballyReadOnly,
   isServerReadOnlyFromSqlResult,
+  supportsTransactionalSqlImport,
 } from "../utils/sqlFileIoUi";
 import type { ImportSqlFileResult, SqlExecuteResult } from "../types";
 
@@ -49,6 +51,38 @@ describe("sqlFileIoUi", () => {
     expect(t).toContain("FORMAT");
     expect(t).toContain("跳过");
     expect(t).toContain(IMPORT_SQL_BACKUP_HINT);
+  });
+
+  it("supportsTransactionalSqlImport 区分 ClickHouse 与事务型数据库", () => {
+    expect(supportsTransactionalSqlImport("mysql")).toBe(true);
+    expect(supportsTransactionalSqlImport("postgres")).toBe(true);
+    expect(supportsTransactionalSqlImport("sqlite")).toBe(true);
+    expect(supportsTransactionalSqlImport("sqlserver")).toBe(true);
+    expect(supportsTransactionalSqlImport("clickhouse")).toBe(false);
+  });
+
+  it("开启整体事务时按数据库类型返回对应确认与提示文案", () => {
+    const mysqlText = buildImportSqlConfirmText("mysql", true);
+    expect(mysqlText).toContain("单个事务");
+    expect(mysqlText).toContain("整体回滚");
+    expect(mysqlText).toContain("隐式提交");
+
+    const pgText = buildImportSqlConfirmText("postgres", true);
+    expect(pgText).toContain("单个事务");
+    expect(pgText).toContain("整体回滚");
+    expect(pgText).not.toContain("隐式提交");
+
+    const sqlserverText = buildImportSqlConfirmText("sqlserver", true);
+    expect(sqlserverText).toContain("GO");
+    expect(sqlserverText).toContain("单个事务");
+    expect(sqlserverText).toContain("整体回滚");
+
+    expect(buildImportTransactionalOptionHint("clickhouse", false)).toContain(
+      "ClickHouse 不支持整体事务回滚"
+    );
+    expect(buildImportTransactionalOptionHint("mysql", true)).toContain(
+      "隐式提交"
+    );
   });
 
   it("SQL Server 只读导入提示不使用 MySQL read_only 文案", () => {

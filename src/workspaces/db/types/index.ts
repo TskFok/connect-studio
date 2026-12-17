@@ -655,9 +655,11 @@ export interface PreviewSqlFileImportResult {
   dangerous_statements: DangerousSqlStatementPreview[];
 }
 
-/** 自文件导入 SQL 的执行结果（失败条目不中断整体导入） */
+/** 自文件导入 SQL 的执行结果（默认失败跳过继续；开启整体事务后失败或中断会整体回滚） */
 export interface ImportSqlFileResult {
   cancelled?: boolean;
+  rolled_back?: boolean;
+  rollback_error?: string;
   statements_total: number;
   statements_ok: number;
   statements_failed: number;

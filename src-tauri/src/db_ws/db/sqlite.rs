@@ -1426,8 +1426,9 @@ where
         }
         result
     };
-    if let Err(cancelled) = cancellation.check() {
-        // 中断 SELECT 不会自动回滚导入脚本此前开启的事务。
+    let cancelled = cancellation.check().err();
+    if cancelled.is_some() || result.is_err() {
+        // 中断 SELECT 或提交/回滚出错时，确保不会把仍有未提交事务的连接归还到连接池。
         let cleanup = conn
             .interact(|conn| {
                 if conn.is_autocommit() {
@@ -1440,7 +1441,9 @@ where
         if !matches!(cleanup, Ok(Ok(()))) {
             drop(SqliteObject::take(conn));
         }
-        return Err(cancelled);
+        if let Some(cancelled) = cancelled {
+            return Err(cancelled);
+        }
     }
     result
 }

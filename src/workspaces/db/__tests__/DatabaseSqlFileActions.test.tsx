@@ -228,7 +228,8 @@ describe("DatabaseSqlFileActions", () => {
         "conn-1",
         "main",
         "/tmp/fake.sql",
-        expect.any(String)
+        expect.any(String),
+        false
       );
     });
     expect(open).toHaveBeenCalledWith({
@@ -462,7 +463,8 @@ describe("DatabaseSqlFileActions", () => {
         "conn-1",
         "mydb",
         "/tmp/fake.sql",
-        expect.any(String)
+        expect.any(String),
+        false
       );
     });
 
@@ -653,5 +655,173 @@ describe("DatabaseSqlFileActions", () => {
     fireEvent.click(task.cancel);
     expect(mockApi.cancelSqlExport).toHaveBeenCalledTimes(2);
     await act(async () => task.reject(new Error("导出已取消")));
+  });
+
+  it("勾选失败或中断时整体回滚后透传 transactional=true，中断时展示已整体回滚结果", async () => {
+    vi.mocked(Modal.confirm).mockRestore();
+    const task = deferred<ImportSqlFileResult>();
+    mockApi.importSqlFile.mockReturnValueOnce(task.promise);
+
+    render(<DatabaseSqlFileActions connId="conn-1" database="mydb" />);
+    fireEvent.click(screen.getByRole("button", { name: "导入 SQL 文件" }));
+
+    const checkbox = await screen.findByRole("checkbox", {
+      name: "失败或中断时整体回滚",
+    });
+    expect(checkbox).not.toBeChecked();
+    expect(checkbox).toBeEnabled();
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+    expect(screen.getByRole("dialog")).toHaveTextContent("隐式提交");
+
+    fireEvent.click(screen.getByRole("button", { name: "开始导入" }));
+    await waitFor(() =>
+      expect(mockApi.importSqlFile).toHaveBeenCalledWith(
+        "conn-1",
+        "mydb",
+        "/tmp/fake.sql",
+        expect.any(String),
+        true
+      )
+    );
+
+    expect(
+      await screen.findByText(
+        "当前已开启整体事务：失败或中断时将整体回滚，请勿关闭应用。"
+      )
+    ).toBeVisible();
+
+    const cancelBtn = await screen.findByRole("button", { name: "中断导入" });
+    fireEvent.click(cancelBtn);
+    expect(
+      screen.getByText("正在中断导入并回滚事务，等待当前语句停止…")
+    ).toBeVisible();
+
+    await act(async () =>
+      task.resolve({
+        cancelled: true,
+        rolled_back: true,
+        statements_total: 5,
+        statements_ok: 2,
+        statements_failed: 0,
+        failures: [],
+        elapsed_ms: 35,
+      })
+    );
+
+    const warning = vi.mocked(Modal.warning).mock.calls[0][0] as ModalFuncProps;
+    expect(warning.title).toBe("导入已中断（已整体回滚）");
+    const { container } = render(<>{warning.content}</>);
+    expect(container).toHaveTextContent(
+      "共 5 条，成功 2，失败 0，未执行 3，耗时 35ms"
+    );
+    expect(container).toHaveTextContent(
+      "已整体回滚本次事务，此前执行的语句未提交。"
+    );
+  });
+
+  it("整体事务导入遇到语句失败并回滚时展示失败且已整体回滚弹窗", async () => {
+    const task = await startImport();
+    await act(async () =>
+      task.resolve({
+        cancelled: false,
+        rolled_back: true,
+        statements_total: 4,
+        statements_ok: 2,
+        statements_failed: 1,
+        failures: [
+          {
+            statement_index: 3,
+            statement_preview: "INSERT INTO missing VALUES (1)",
+            error: "no such table: missing",
+          },
+        ],
+        elapsed_ms: 21,
+      })
+    );
+
+    expect(Modal.warning).not.toHaveBeenCalled();
+    expect(Modal.success).not.toHaveBeenCalled();
+    const errorModal = vi.mocked(Modal.error).mock
+      .calls[0][0] as ModalFuncProps;
+    expect(errorModal.title).toBe("导入失败（已整体回滚）");
+    const { container } = render(<>{errorModal.content}</>);
+    expect(container).toHaveTextContent(
+      "共 4 条，成功 2，失败 1，未执行 1，耗时 21ms"
+    );
+    expect(container).toHaveTextContent(
+      "已整体回滚本次事务，此前执行的语句未提交。"
+    );
+    expect(container).toHaveTextContent("no such table: missing");
+  });
+
+  it("整体事务回滚失败时明确提示回滚错误详情", async () => {
+    const task = await startImport();
+    await act(async () =>
+      task.resolve({
+        cancelled: false,
+        rolled_back: false,
+        rollback_error: "回滚事务失败: connection closed",
+        statements_total: 4,
+        statements_ok: 1,
+        statements_failed: 1,
+        failures: [
+          {
+            statement_index: 2,
+            statement_preview: "INSERT INTO bad VALUES (1)",
+            error: "constraint error",
+          },
+        ],
+        elapsed_ms: 18,
+      })
+    );
+
+    const errorModal = vi.mocked(Modal.error).mock
+      .calls[0][0] as ModalFuncProps;
+    expect(errorModal.title).toBe("导入失败（回滚失败）");
+    const { container } = render(<>{errorModal.content}</>);
+    expect(container).toHaveTextContent(
+      "事务回滚失败：回滚事务失败: connection closed"
+    );
+    expect(container).toHaveTextContent("constraint error");
+  });
+
+  it("ClickHouse 导入确认弹窗禁用整体事务回滚选项", async () => {
+    vi.mocked(Modal.confirm).mockRestore();
+    const clickhouseConnection: ActiveConnection = {
+      ...mockActiveConnection,
+      config: {
+        ...mockActiveConnection.config,
+        database_type: "clickhouse",
+        name: "ClickHouse 测试",
+        port: 8123,
+      },
+    };
+    useConnectionStore.setState({
+      activeConnections: { "conn-1": clickhouseConnection },
+      activeConnId: "conn-1",
+      activeConnection: clickhouseConnection,
+    });
+
+    render(<DatabaseSqlFileActions connId="conn-1" database="analytics" />);
+    fireEvent.click(screen.getByRole("button", { name: "导入 SQL 文件" }));
+
+    const checkbox = await screen.findByRole("checkbox", {
+      name: "失败或中断时整体回滚",
+    });
+    expect(checkbox).toBeDisabled();
+    expect(checkbox).not.toBeChecked();
+    expect(screen.getByText("ClickHouse 不支持整体事务回滚。")).toBeVisible();
+
+    fireEvent.click(screen.getByRole("button", { name: "开始导入" }));
+    await waitFor(() =>
+      expect(mockApi.importSqlFile).toHaveBeenCalledWith(
+        "conn-1",
+        "analytics",
+        "/tmp/fake.sql",
+        expect.any(String),
+        false
+      )
+    );
   });
 });

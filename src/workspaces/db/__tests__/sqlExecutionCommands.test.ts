@@ -44,14 +44,25 @@ describe("tauriCommands SQL 执行与取消", () => {
     expect(r).toBe(true);
   });
 
-  it("导入和中断命令使用相同的 importId", async () => {
-    vi.mocked(invoke).mockResolvedValueOnce({}).mockResolvedValueOnce(true);
+  it("导入和中断命令使用相同的 importId，并按需透传 transactional", async () => {
+    vi.mocked(invoke)
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce({})
+      .mockResolvedValueOnce(true);
     await api.importSqlFile("cid", "db", "/tmp/test.sql", "import-123");
     expect(invoke).toHaveBeenCalledWith("import_sql_file", {
       connId: "cid",
       database: "db",
       filePath: "/tmp/test.sql",
       importId: "import-123",
+    });
+    await api.importSqlFile("cid", "db", "/tmp/test.sql", "import-124", true);
+    expect(invoke).toHaveBeenCalledWith("import_sql_file", {
+      connId: "cid",
+      database: "db",
+      filePath: "/tmp/test.sql",
+      importId: "import-124",
+      transactional: true,
     });
     expect(await api.cancelSqlImport("import-123")).toBe(true);
     expect(invoke).toHaveBeenCalledWith("cancel_sql_import", {

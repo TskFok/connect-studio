@@ -1271,19 +1271,25 @@ export async function previewSqlFileImport(
 
 /**
  * 从本地 UTF-8 SQL 文件依次执行语句（当前连接与可选默认库）
+ * @param transactional 为 true 时在单个事务中执行，失败或中断时整体回滚
  */
 export async function importSqlFile(
   connId: string,
   database: string | null,
   filePath: string,
-  importId?: string
+  importId?: string,
+  transactional?: boolean
 ): Promise<ImportSqlFileResult> {
-  return invoke<ImportSqlFileResult>("import_sql_file", {
+  const args: Record<string, unknown> = {
     connId,
     database,
     filePath,
     importId,
-  });
+  };
+  if (transactional !== undefined) {
+    args.transactional = transactional;
+  }
+  return invoke<ImportSqlFileResult>("import_sql_file", args);
 }
 
 /** 请求中断指定的 SQL 文件导入任务。 */
