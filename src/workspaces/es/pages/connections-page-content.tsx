@@ -9,6 +9,7 @@ import { ConnectionEditorPanel } from "../components/connections/connection-edit
 import { ConnectionsSidebarPanel } from "../components/connections/connections-sidebar-panel";
 import { EsConnectionHub } from "../components/connections/es-connection-hub";
 import { EsHomeSidebar } from "../components/connections/es-home-sidebar";
+import { EsResizableSidebar } from "../components/connections/es-resizable-sidebar";
 import { SshProfileDialog } from "../components/connections/ssh-profile-dialog";
 import { EsSheetNavigation, type EsWorkspaceSection } from "../components/es-sheet-navigation";
 import { Dialog } from "../components/ui/dialog";
@@ -632,13 +633,9 @@ export function ConnectionsPage() {
 
   return (
     <div className="app-shell">
-      <div className="flex h-full min-h-0 gap-[10px]">
+      <div className="flex h-full min-h-0">
         {sidebarVisible ? (
-          <aside
-            className="app-sidebar flex"
-            aria-label="Elasticsearch 侧边栏"
-            style={{ width: 240 }}
-          >
+          <EsResizableSidebar>
             <EsHomeSidebar
               currentSection="connections"
               connections={sortedConnections}
@@ -651,7 +648,7 @@ export function ConnectionsPage() {
               onCollapse={toggleSidebar}
               editorSidebarSlot={isEditorOpen ? editorSidebarPanel : undefined}
             />
-          </aside>
+          </EsResizableSidebar>
         ) : null}
         <main className="cs-sheet workspace-main">
           {!sidebarVisible ? (

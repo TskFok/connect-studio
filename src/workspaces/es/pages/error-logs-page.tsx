@@ -1,6 +1,7 @@
 import { PanelLeftOpen } from "lucide-react";
 import { Navigate, useNavigate } from "react-router-dom";
 import { EsHomeSidebar } from "../components/connections/es-home-sidebar";
+import { EsResizableSidebar } from "../components/connections/es-resizable-sidebar";
 import { ErrorLogsPanel } from "../components/console/error-logs-panel";
 import { EsSheetNavigation, type EsWorkspaceSection } from "../components/es-sheet-navigation";
 import { Button } from "../components/ui/button";
@@ -37,13 +38,9 @@ export function ErrorLogsPage() {
 
   return (
     <div className="app-shell" onContextMenu={(event) => event.preventDefault()}>
-      <div className="flex h-full min-h-0 gap-[10px]">
+      <div className="flex h-full min-h-0">
         {sidebarVisible ? (
-          <aside
-            className="app-sidebar flex"
-            aria-label="Elasticsearch 侧边栏"
-            style={{ width: 240 }}
-          >
+          <EsResizableSidebar>
             <EsHomeSidebar
               currentSection="error-logs"
               connections={connections}
@@ -55,7 +52,7 @@ export function ErrorLogsPage() {
               onBackToDataHome={host.onBackToDataHome}
               onCollapse={toggleSidebar}
             />
-          </aside>
+          </EsResizableSidebar>
         ) : null}
         <main className="cs-sheet workspace-main">
           {!sidebarVisible ? (
