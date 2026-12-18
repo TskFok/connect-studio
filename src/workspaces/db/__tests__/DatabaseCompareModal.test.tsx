@@ -840,10 +840,10 @@ describe("DatabaseCompareModal", () => {
         include_drops: false,
       });
     });
+    expect(await screen.findByText("同步 SQL 预览")).toBeInTheDocument();
     expect(successSpy).toHaveBeenCalledWith(
       "同步预览已生成；执行前仍需检查并确认 SQL"
     );
-    expect(await screen.findByText("同步 SQL 预览")).toBeInTheDocument();
     expect(
       screen.getByText(
         "ALTER TABLE `users` MODIFY `email` varchar(255) NOT NULL"
@@ -1087,7 +1087,8 @@ describe("DatabaseCompareModal", () => {
     await openSafePreview();
     acknowledgeSyncPlan();
     fireEvent.click(screen.getByRole("button", { name: "确认执行" }));
-    expect(await screen.findByText("数据库结构已同步")).toBeInTheDocument();
+    expect(await screen.findByText("同步执行结果")).toBeInTheDocument();
+    expect(screen.getAllByText("数据库结构已同步")).not.toHaveLength(0);
 
     fireEvent.click(screen.getByRole("button", { name: "重新对比" }));
 
