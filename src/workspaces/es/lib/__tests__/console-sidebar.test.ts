@@ -1,21 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   CONSOLE_SIDEBAR_VISIBLE_STORAGE_KEY,
-  CONSOLE_SIDEBAR_WIDTH_DEFAULT,
-  CONSOLE_SIDEBAR_WIDTH_MAX,
-  CONSOLE_SIDEBAR_WIDTH_MIN,
-  CONSOLE_SIDEBAR_WIDTH_STORAGE_KEY,
   buildConsoleContextBreadcrumb,
   buildConsoleContextBreadcrumbSegments,
-  clampConsoleSidebarWidth,
-  computeSidebarWidthFromDrag,
   formatConsoleContextBreadcrumbSegments,
   isConsoleSidebarToggleShortcut,
   readStoredConsoleSidebarVisible,
-  readStoredConsoleSidebarWidth,
-  resetConsoleSidebarWidth,
   writeStoredConsoleSidebarVisible,
-  writeStoredConsoleSidebarWidth,
 } from "../console-sidebar";
 
 function createLocalStorageMock() {
@@ -72,69 +63,6 @@ describe("console sidebar visibility storage", () => {
 
     writeStoredConsoleSidebarVisible(true);
     expect(localStorageMock.getItem(CONSOLE_SIDEBAR_VISIBLE_STORAGE_KEY)).toBe("true");
-  });
-});
-
-describe("console sidebar width storage", () => {
-  let localStorageMock: ReturnType<typeof createLocalStorageMock>;
-
-  beforeEach(() => {
-    localStorageMock = createLocalStorageMock();
-    vi.stubGlobal("window", { localStorage: localStorageMock });
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("defaults to standard width when storage is empty", () => {
-    expect(readStoredConsoleSidebarWidth()).toBe(CONSOLE_SIDEBAR_WIDTH_DEFAULT);
-  });
-
-  it("reads persisted width", () => {
-    localStorageMock.setItem(CONSOLE_SIDEBAR_WIDTH_STORAGE_KEY, "320");
-    expect(readStoredConsoleSidebarWidth()).toBe(320);
-  });
-
-  it("writes clamped width to storage", () => {
-    writeStoredConsoleSidebarWidth(999);
-    expect(localStorageMock.getItem(CONSOLE_SIDEBAR_WIDTH_STORAGE_KEY)).toBe(String(CONSOLE_SIDEBAR_WIDTH_MAX));
-  });
-});
-
-describe("clampConsoleSidebarWidth", () => {
-  it("clamps below minimum", () => {
-    expect(clampConsoleSidebarWidth(100)).toBe(CONSOLE_SIDEBAR_WIDTH_MIN);
-  });
-
-  it("clamps above maximum", () => {
-    expect(clampConsoleSidebarWidth(900)).toBe(CONSOLE_SIDEBAR_WIDTH_MAX);
-  });
-
-  it("leaves in-range values unchanged", () => {
-    expect(clampConsoleSidebarWidth(300)).toBe(300);
-  });
-});
-
-describe("computeSidebarWidthFromDrag", () => {
-  it("adds horizontal movement to start width", () => {
-    expect(
-      computeSidebarWidthFromDrag({
-        startWidth: 280,
-        startClientX: 100,
-        currentClientX: 150,
-      }),
-    ).toBe(330);
-  });
-
-  it("respects clamp when dragging far right", () => {
-    expect(
-      computeSidebarWidthFromDrag({
-        startWidth: 460,
-        startClientX: 0,
-        currentClientX: 100,
-      }),
-    ).toBe(CONSOLE_SIDEBAR_WIDTH_MAX);
   });
 });
 
@@ -235,23 +163,5 @@ describe("buildConsoleContextBreadcrumbSegments", () => {
         requestId: "request-1",
       },
     ]);
-  });
-});
-
-describe("resetConsoleSidebarWidth", () => {
-  let localStorageMock: ReturnType<typeof createLocalStorageMock>;
-
-  beforeEach(() => {
-    localStorageMock = createLocalStorageMock();
-    vi.stubGlobal("window", { localStorage: localStorageMock });
-  });
-
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
-
-  it("writes default width to storage", () => {
-    expect(resetConsoleSidebarWidth()).toBe(CONSOLE_SIDEBAR_WIDTH_DEFAULT);
-    expect(localStorageMock.getItem(CONSOLE_SIDEBAR_WIDTH_STORAGE_KEY)).toBe(String(CONSOLE_SIDEBAR_WIDTH_DEFAULT));
   });
 });

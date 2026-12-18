@@ -1,9 +1,4 @@
 export const CONSOLE_SIDEBAR_VISIBLE_STORAGE_KEY = "esx.console.sidebarVisible";
-export const CONSOLE_SIDEBAR_WIDTH_STORAGE_KEY = "esx.console.sidebarWidth";
-
-export const CONSOLE_SIDEBAR_WIDTH_DEFAULT = 280;
-export const CONSOLE_SIDEBAR_WIDTH_MIN = 220;
-export const CONSOLE_SIDEBAR_WIDTH_MAX = 480;
 
 export type ConsoleContextBreadcrumb = {
   connectionName: string;
@@ -52,45 +47,6 @@ export function writeStoredConsoleSidebarVisible(visible: boolean): void {
   } catch {
     /* ignore */
   }
-}
-
-export function clampConsoleSidebarWidth(value: number): number {
-  return Math.min(CONSOLE_SIDEBAR_WIDTH_MAX, Math.max(CONSOLE_SIDEBAR_WIDTH_MIN, value));
-}
-
-export function readStoredConsoleSidebarWidth(): number {
-  if (typeof window === "undefined") {
-    return CONSOLE_SIDEBAR_WIDTH_DEFAULT;
-  }
-
-  try {
-    const raw = window.localStorage.getItem(CONSOLE_SIDEBAR_WIDTH_STORAGE_KEY);
-    const n = raw?.trim() ? Number(raw) : Number.NaN;
-    return Number.isFinite(n) ? clampConsoleSidebarWidth(n) : CONSOLE_SIDEBAR_WIDTH_DEFAULT;
-  } catch {
-    return CONSOLE_SIDEBAR_WIDTH_DEFAULT;
-  }
-}
-
-export function writeStoredConsoleSidebarWidth(width: number): void {
-  if (typeof window === "undefined") {
-    return;
-  }
-
-  try {
-    window.localStorage.setItem(CONSOLE_SIDEBAR_WIDTH_STORAGE_KEY, String(clampConsoleSidebarWidth(width)));
-  } catch {
-    /* ignore */
-  }
-}
-
-export function computeSidebarWidthFromDrag(params: {
-  startWidth: number;
-  startClientX: number;
-  currentClientX: number;
-}): number {
-  const delta = params.currentClientX - params.startClientX;
-  return clampConsoleSidebarWidth(params.startWidth + delta);
 }
 
 export function isConsoleSidebarToggleShortcut(event: KeyboardShortcutEvent): boolean {
@@ -158,9 +114,4 @@ export function buildConsoleContextBreadcrumbSegments(params: {
   }
 
   return segments;
-}
-
-export function resetConsoleSidebarWidth(): number {
-  writeStoredConsoleSidebarWidth(CONSOLE_SIDEBAR_WIDTH_DEFAULT);
-  return CONSOLE_SIDEBAR_WIDTH_DEFAULT;
 }

@@ -22,6 +22,7 @@ import { ConsoleRequestToolbar } from "../components/console/console-request-too
 import { ConsoleMobileDrawer } from "../components/console/console-mobile-drawer";
 import { ConsoleShortcutsDialog } from "../components/console/console-shortcuts-dialog";
 import { ConsoleSidebarPanel, type ConsoleSidebarPanelProps } from "../components/console/console-sidebar-panel";
+import { EsResizableSidebar } from "../components/connections/es-resizable-sidebar";
 import { EsSheetNavigation, type EsWorkspaceSection } from "../components/es-sheet-navigation";
 import { ConsoleWorkspaceRightPane } from "../components/console/console-workspace-right-pane";
 import { ResponseViewer } from "../components/console/response-viewer";
@@ -41,13 +42,9 @@ import {
 } from "../lib/console-shortcuts";
 import {
   buildConsoleContextBreadcrumbSegments,
-  computeSidebarWidthFromDrag,
   isConsoleSidebarToggleShortcut,
   readStoredConsoleSidebarVisible,
-  readStoredConsoleSidebarWidth,
-  resetConsoleSidebarWidth,
   writeStoredConsoleSidebarVisible,
-  writeStoredConsoleSidebarWidth,
   type ConsoleContextBreadcrumbSegment,
 } from "../lib/console-sidebar";
 import {
@@ -346,15 +343,10 @@ export function ConsolePage() {
     clearAiAnalysisHistory,
   } = useAppActions();
   const [sidebarVisible, setSidebarVisible] = useState(readStoredConsoleSidebarVisible);
-  const [sidebarWidth, setSidebarWidth] = useState(readStoredConsoleSidebarWidth);
-  const [sidebarDragging, setSidebarDragging] = useState(false);
   const [rightPaneMode, setRightPaneMode] = useState(() => readInitialConsoleRightPaneMode(location.search));
   const { logsVisible, statusVisible, adminVisible } = flagsFromConsoleRightPaneMode(rightPaneMode);
   const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const sidebarWidthRef = useRef(sidebarWidth);
-  sidebarWidthRef.current = sidebarWidth;
-  const sidebarDragRef = useRef<{ pointerId: number; startX: number; startWidth: number } | null>(null);
   const [responseExpanded, setResponseExpanded] = useState(true);
   const [editorFraction, setEditorFraction] = useState(readStoredConsoleEditorFraction);
   const isLgSplit = useMediaQuery(ES_DESKTOP_QUERY);
@@ -527,66 +519,13 @@ export function ConsolePage() {
     );
   }, [location.pathname, location.search, navigate]);
 
-  const isPanelDragging = sidebarDragging || splitDragging;
-
   useEffect(() => {
-    if (!isPanelDragging) {
+    if (!splitDragging) {
       return;
     }
 
     return lockPanelDragSelection();
-  }, [isPanelDragging]);
-
-  const endSidebarDrag = useCallback((event: PointerEvent<HTMLDivElement>) => {
-    const drag = sidebarDragRef.current;
-    if (!drag || event.pointerId !== drag.pointerId) {
-      return;
-    }
-
-    sidebarDragRef.current = null;
-    setSidebarDragging(false);
-    writeStoredConsoleSidebarWidth(sidebarWidthRef.current);
-  }, []);
-
-  const handleSidebarPointerDown = useCallback(
-    (event: PointerEvent<HTMLDivElement>) => {
-      if (!isLgSplit || event.button !== 0) {
-        return;
-      }
-
-      event.preventDefault();
-
-      sidebarDragRef.current = {
-        pointerId: event.pointerId,
-        startX: event.clientX,
-        startWidth: sidebarWidthRef.current,
-      };
-      setSidebarDragging(true);
-      event.currentTarget.setPointerCapture(event.pointerId);
-    },
-    [isLgSplit],
-  );
-
-  const handleSidebarPointerMove = useCallback((event: PointerEvent<HTMLDivElement>) => {
-    const drag = sidebarDragRef.current;
-    if (!drag || event.pointerId !== drag.pointerId) {
-      return;
-    }
-
-    const next = computeSidebarWidthFromDrag({
-      startWidth: drag.startWidth,
-      startClientX: drag.startX,
-      currentClientX: event.clientX,
-    });
-    sidebarWidthRef.current = next;
-    setSidebarWidth(next);
-  }, []);
-
-  const handleSidebarDoubleClick = useCallback(() => {
-    const next = resetConsoleSidebarWidth();
-    sidebarWidthRef.current = next;
-    setSidebarWidth(next);
-  }, []);
+  }, [splitDragging]);
 
   const endSplitDrag = useCallback((event: PointerEvent<HTMLDivElement>) => {
     const drag = splitDragRef.current;
@@ -1633,35 +1572,11 @@ export function ConsolePage() {
 
   return (
     <div className="app-shell" onContextMenu={(event) => event.preventDefault()}>
-      <div
-        className={`flex h-full min-h-0 ${showDockedSidebar ? "lg:flex-row" : ""} ${
-          sidebarDragging ? "select-none" : ""
-        }`}
-        style={sidebarDragging ? { cursor: "col-resize" } : undefined}
-      >
+      <div className={`flex h-full min-h-0 ${showDockedSidebar ? "lg:flex-row" : ""}`}>
         {showDockedSidebar ? (
-          <>
-            <aside
-              className="app-sidebar hidden lg:flex"
-              style={{ width: sidebarWidth }}
-            >
-              {sidebarPanel}
-            </aside>
-
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="拖动调整侧边栏宽度，双击恢复默认宽度"
-              title="拖动调整宽度，双击恢复默认宽度"
-              className={`cs-side-resizer es-sidebar-resizer${sidebarDragging ? " is-dragging" : ""}`}
-              onPointerDown={handleSidebarPointerDown}
-              onPointerMove={handleSidebarPointerMove}
-              onPointerUp={endSidebarDrag}
-              onPointerCancel={endSidebarDrag}
-              onLostPointerCapture={endSidebarDrag}
-              onDoubleClick={handleSidebarDoubleClick}
-            />
-          </>
+          <EsResizableSidebar className="app-sidebar hidden lg:flex">
+            {sidebarPanel}
+          </EsResizableSidebar>
         ) : null}
 
         <ConsoleMobileDrawer open={showDrawer} onClose={closeSidebar}>

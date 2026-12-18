@@ -2,9 +2,9 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  ES_HOME_SIDEBAR_WIDTH_DEFAULT,
-  ES_HOME_SIDEBAR_WIDTH_MAX,
-  ES_HOME_SIDEBAR_WIDTH_STORAGE_KEY,
+  ES_SIDEBAR_WIDTH_DEFAULT,
+  ES_SIDEBAR_WIDTH_MAX,
+  ES_SIDEBAR_WIDTH_STORAGE_KEY,
   EsResizableSidebar,
 } from "../es-resizable-sidebar";
 
@@ -36,10 +36,10 @@ describe("EsResizableSidebar", () => {
 
   it("默认宽度渲染，并读取已保存的宽度", () => {
     const first = renderSidebar();
-    expect(first.aside.style.width).toBe(`${ES_HOME_SIDEBAR_WIDTH_DEFAULT}px`);
+    expect(first.aside.style.width).toBe(`${ES_SIDEBAR_WIDTH_DEFAULT}px`);
     cleanup();
 
-    window.localStorage.setItem(ES_HOME_SIDEBAR_WIDTH_STORAGE_KEY, "320");
+    window.localStorage.setItem(ES_SIDEBAR_WIDTH_STORAGE_KEY, "320");
     const second = renderSidebar();
     expect(second.aside.style.width).toBe("320px");
   });
@@ -51,31 +51,31 @@ describe("EsResizableSidebar", () => {
     act(() => {
       fireEvent.mouseMove(window, { clientX: 160 });
     });
-    expect(aside.style.width).toBe(`${ES_HOME_SIDEBAR_WIDTH_DEFAULT + 60}px`);
+    expect(aside.style.width).toBe(`${ES_SIDEBAR_WIDTH_DEFAULT + 60}px`);
     act(() => {
       fireEvent.mouseUp(window, { clientX: 160 });
     });
-    expect(window.localStorage.getItem(ES_HOME_SIDEBAR_WIDTH_STORAGE_KEY)).toBe(
-      String(ES_HOME_SIDEBAR_WIDTH_DEFAULT + 60),
+    expect(window.localStorage.getItem(ES_SIDEBAR_WIDTH_STORAGE_KEY)).toBe(
+      String(ES_SIDEBAR_WIDTH_DEFAULT + 60),
     );
-    expect(resizer.getAttribute("aria-valuenow")).toBe(String(ES_HOME_SIDEBAR_WIDTH_DEFAULT + 60));
+    expect(resizer.getAttribute("aria-valuenow")).toBe(String(ES_SIDEBAR_WIDTH_DEFAULT + 60));
 
     fireEvent.mouseDown(resizer, { button: 0, clientX: 0 });
     act(() => {
       fireEvent.mouseMove(window, { clientX: 2000 });
       fireEvent.mouseUp(window, { clientX: 2000 });
     });
-    expect(aside.style.width).toBe(`${ES_HOME_SIDEBAR_WIDTH_MAX}px`);
+    expect(aside.style.width).toBe(`${ES_SIDEBAR_WIDTH_MAX}px`);
   });
 
   it("双击分隔条恢复默认宽度", () => {
-    window.localStorage.setItem(ES_HOME_SIDEBAR_WIDTH_STORAGE_KEY, "360");
+    window.localStorage.setItem(ES_SIDEBAR_WIDTH_STORAGE_KEY, "360");
     const { aside, resizer } = renderSidebar();
 
     fireEvent.doubleClick(resizer);
-    expect(aside.style.width).toBe(`${ES_HOME_SIDEBAR_WIDTH_DEFAULT}px`);
-    expect(window.localStorage.getItem(ES_HOME_SIDEBAR_WIDTH_STORAGE_KEY)).toBe(
-      String(ES_HOME_SIDEBAR_WIDTH_DEFAULT),
+    expect(aside.style.width).toBe(`${ES_SIDEBAR_WIDTH_DEFAULT}px`);
+    expect(window.localStorage.getItem(ES_SIDEBAR_WIDTH_STORAGE_KEY)).toBe(
+      String(ES_SIDEBAR_WIDTH_DEFAULT),
     );
   });
 });
