@@ -21,6 +21,7 @@ export type ConsoleSidebarPanelProps = {
   closeTitle?: string;
   onClose: () => void;
   onBackToDataHome?: () => void;
+  onBackToConnections: () => void;
   navigation?: ReactNode;
   onCreateRequest: () => void;
   onExportClick: () => void;
@@ -53,6 +54,7 @@ function ConsoleSidebarPanelInner({
   closeTitle = "隐藏侧边栏 (⌘B)",
   onClose,
   onBackToDataHome,
+  onBackToConnections,
   navigation,
   onCreateRequest,
   onExportClick,
@@ -103,6 +105,15 @@ function ConsoleSidebarPanelInner({
             返回数据工作台
           </Button>
         ) : null}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="cs-side-pill mb-1"
+          onClick={onBackToConnections}
+        >
+          <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+          返回连接管理
+        </Button>
         <div className="flex items-center justify-between gap-2 px-2">
           <div className="min-w-0">
             <p className="text-[11px] font-semibold text-muted-foreground">当前连接</p>

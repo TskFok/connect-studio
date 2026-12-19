@@ -36,6 +36,7 @@ function renderSidebar(overrides: Partial<ConsoleSidebarPanelProps> = {}) {
     requests: [],
     activeSavedRequestId: null,
     onClose: vi.fn(),
+    onBackToConnections: vi.fn(),
     onCreateRequest: vi.fn(),
     onExportClick: vi.fn(),
     onImportFileSelected: vi.fn(),

@@ -276,7 +276,7 @@ function buildSuccessfulRequestAudit(content: string, connection: ConnectionProf
 
 type SidebarActions = Pick<
   ConsoleSidebarPanelProps,
-  | "onClose" | "onCreateRequest" | "onExportClick"
+  | "onClose" | "onBackToConnections" | "onCreateRequest" | "onExportClick"
   | "onImportFileSelected" | "onSelectSavedRequest" | "onEditRequest"
   | "onDuplicateRequest" | "onDeleteRequest" | "onReorderRequests"
   | "onToggleSelectionMode" | "onToggleRequestSelection" | "onSelectAllVisible"
@@ -288,6 +288,7 @@ function useStableSidebarActions(actions: SidebarActions): SidebarActions {
   useLayoutEffect(() => { latest.current = actions; });
   return useMemo<SidebarActions>(() => ({
     onClose: () => latest.current.onClose(),
+    onBackToConnections: () => latest.current.onBackToConnections(),
     onCreateRequest: () => latest.current.onCreateRequest(),
     onExportClick: () => latest.current.onExportClick(),
     onImportFileSelected: (file) => latest.current.onImportFileSelected(file),
@@ -1069,6 +1070,7 @@ export function ConsolePage() {
   }, [activeConnection, currentPathIndexNames, ensureTargetFields, connectionSearchMetadata, selectedConnection]);
 
   const sidebarActions = useStableSidebarActions({
+    onBackToConnections: () => navigate("/connections"),
     onClose: closeSidebar,
     onCreateRequest: handleCreateRequest,
     onExportClick: handleExportClick,
@@ -1552,7 +1554,12 @@ export function ConsolePage() {
   const showContextBar = !showDockedSidebar;
   const showDrawer = mobileDrawerOpen && !isLgSplit;
   const navigation = (
-    <EsSheetNavigation current={rightPaneMode} hasConnection onNavigate={handleSheetNavigation} />
+    <EsSheetNavigation
+      current={rightPaneMode}
+      hasConnection
+      onNavigate={handleSheetNavigation}
+      hideConnections={showDockedSidebar || showDrawer}
+    />
   );
 
 

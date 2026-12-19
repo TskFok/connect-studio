@@ -426,12 +426,23 @@ describe("ConsolePage right pane", () => {
     expect(screen.queryByText("服务器状态")).not.toBeInTheDocument();
   });
 
-  it("点击连接页按钮进入连接管理页", async () => {
+  it("连接管理入口在侧栏，点击后进入连接管理页", async () => {
     renderConsolePage("/console");
 
-    await waitFor(() => {
-      expect(screen.getByRole("button", { name: "连接管理" })).toBeInTheDocument();
-    });
+    const backButton = await screen.findByRole("button", { name: "返回连接管理" });
+    expect(backButton.closest("aside")).toHaveClass("app-sidebar");
+    expect(screen.queryByRole("button", { name: "连接管理" })).not.toBeInTheDocument();
+
+    fireEvent.click(backButton);
+
+    expect(screen.getByText("connections-page")).toBeInTheDocument();
+  });
+
+  it("侧栏隐藏后顶栏恢复连接管理入口", async () => {
+    renderConsolePage("/console");
+
+    fireEvent.click(await screen.findByRole("button", { name: "隐藏侧边栏 (⌘B)" }));
+    expect(screen.queryByRole("button", { name: "返回连接管理" })).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "连接管理" }));
 
