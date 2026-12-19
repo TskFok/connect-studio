@@ -47,6 +47,12 @@
   - 数据工作台与接口工作台分屏比例支持鼠标拖拽并自动持久化
   - 内置全局键盘快捷键，减少鼠标切换成本
 
+## macOS 本地网络权限
+
+Connect Studio 启动时会尝试触发系统的本地网络授权提示。启动检查不会发送数据，也不会登录已保存的服务器。需要连接局域网内的 SSH 主机、数据库或其他服务时，请选择「允许」。
+
+macOS 会记住你的选择。如果之前拒绝了访问，可在「系统设置 → 隐私与安全 → 本地网络」中打开 Connect Studio 的开关，再重试连接。
+
 ## 整体备份
 
 在主侧边栏底部、主题按钮上方打开 **整体导入 / 导出**。整体备份将终端和数据库的连接与分组、Redis 连接与标签、Elasticsearch 连接、SSH 通道与保存请求，以及接口项目、环境配置、最近响应和收藏写入一个 JSON 文件。连接凭据和跨工作台的 SSH 引用随备份保存。备份使用 Argon2id 和 AES-256-GCM 加密，恢复时需要导出密码。
@@ -140,6 +146,8 @@ npm run build
 ```bash
 npm run tauri build
 ```
+
+macOS 本地构建与 GitHub Release 共用 `src-tauri/tauri.conf.json` 中的 `bundle.macOS.signingIdentity` 设置。默认值 `"-"` 让 Tauri 在生成 DMG 前自动对应用进行临时签名（ad hoc），无需在安装后手动运行 `codesign`。临时签名不包含 Apple 公证，首次打开下载的应用时，macOS 仍可能要求确认。
 
 ### 发布
 

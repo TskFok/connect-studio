@@ -72,7 +72,7 @@ tiberius = { version = "0.12.3", default-features = false, features = ["tds73", 
 
 [target.'cfg(target_os = "macos")'.dependencies]
 portable-pty = "0.8"
-nix = { version = "0.25", default-features = false, features = ["fs", "poll"] }
+nix = { version = "0.25", default-features = false, features = ["fs", "net", "poll"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSUserDefaults"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]

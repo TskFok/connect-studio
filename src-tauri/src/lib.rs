@@ -4,6 +4,8 @@ mod backup;
 pub mod db_ws;
 mod es;
 mod http_client;
+#[cfg(target_os = "macos")]
+mod local_network;
 pub(crate) mod master_key;
 pub mod redis_ws;
 mod terminal;
@@ -405,6 +407,10 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building Connect Studio")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if matches!(event, tauri::RunEvent::Ready) {
+                tauri::async_runtime::spawn_blocking(local_network::request_access);
+            }
             if let tauri::RunEvent::ExitRequested { api, .. } = event {
                 db_ws::confirm_data_task_exit(app, || api.prevent_exit());
             }
