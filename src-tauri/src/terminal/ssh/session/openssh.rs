@@ -453,9 +453,13 @@ impl SshSession {
     }
 
     /// 列出远程当前目录下的文件/子目录（`ls -lnAp`）。
-    pub async fn list_remote_cwd(&self) -> Result<crate::terminal::models::RemoteDirSnapshot, String> {
+    pub async fn list_remote_cwd(
+        &self,
+    ) -> Result<crate::terminal::models::RemoteDirSnapshot, String> {
         use crate::terminal::models::RemoteDirSnapshot;
-        use crate::terminal::ssh::path_secure::{parse_ls_ln_ap, validate_remote_abs_path_for_exec};
+        use crate::terminal::ssh::path_secure::{
+            parse_ls_ln_ap, validate_remote_abs_path_for_exec,
+        };
         if !std::path::Path::new(&self.control_path).exists() {
             return Err("SSH 控制套接字已失效，请重新连接后再试".to_string());
         }
@@ -477,7 +481,9 @@ impl SshSession {
         path: &str,
     ) -> Result<crate::terminal::models::RemoteDirSnapshot, String> {
         use crate::terminal::models::RemoteDirSnapshot;
-        use crate::terminal::ssh::path_secure::{parse_ls_ln_ap, validate_remote_abs_path_for_exec};
+        use crate::terminal::ssh::path_secure::{
+            parse_ls_ln_ap, validate_remote_abs_path_for_exec,
+        };
         let requested = validate_remote_abs_path_for_exec(path)?;
         if !std::path::Path::new(&self.control_path).exists() {
             return Err("SSH 控制套接字已失效，请重新连接后再试".to_string());

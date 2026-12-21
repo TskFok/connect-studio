@@ -98,8 +98,7 @@ pub fn init_db_state(
     crypto::init_master_key(Arc::clone(master_key));
     terminal_ssh::init_app_handle(app_handle.clone());
 
-    let data_dir = db_data_dir(app_handle)
-        .map_err(|e| Box::<dyn std::error::Error>::from(e))?;
+    let data_dir = db_data_dir(app_handle).map_err(Box::<dyn std::error::Error>::from)?;
     let _ = DB_DATA_DIR.set(data_dir);
 
     let state = app_handle.state::<DbAppState>();

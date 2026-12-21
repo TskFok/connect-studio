@@ -12,7 +12,9 @@ use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 use crate::db_ws::db::sql_utils::{
     esc_id, esc_str, validate_column_extra, validate_column_type, validate_engine_name,
 };
-use crate::db_ws::db::table_pagination::{invalidate_table_metadata, with_table_metadata_invalidation};
+use crate::db_ws::db::table_pagination::{
+    invalidate_table_metadata, with_table_metadata_invalidation,
+};
 use crate::db_ws::db::{clickhouse, postgres, sqlite, sqlserver};
 use crate::db_ws::db::{postgres_ddl, sqlserver_ddl};
 use crate::db_ws::models::types::{

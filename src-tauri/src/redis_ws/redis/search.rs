@@ -130,7 +130,8 @@ fn parse_vector_search_result(
     if result.total > u64::from(count) {
         return Err(AppError::CommandFailed);
     }
-    let mut matches: Vec<crate::redis_ws::domain::SearchVectorMatch> = Vec::with_capacity(result.keys.len());
+    let mut matches: Vec<crate::redis_ws::domain::SearchVectorMatch> =
+        Vec::with_capacity(result.keys.len());
     for key in result.keys {
         let fields = key.fields.ok_or(AppError::CommandFailed)?;
         if fields.len() != 1 || fields[0].name != score {
@@ -284,7 +285,7 @@ fn parse_search_resp2(
     let mut values = values.into_iter();
     let total = search_total(values.next().ok_or(AppError::CommandFailed)?)?;
     let width = if content { 2 } else { 1 };
-    if values.len() % width != 0 || values.len() / width > limit {
+    if !values.len().is_multiple_of(width) || values.len() / width > limit {
         return Err(AppError::CommandFailed);
     }
     let mut keys = Vec::with_capacity(values.len() / width);
@@ -583,7 +584,9 @@ fn object_pairs(value: Value) -> Result<Vec<(Value, Value)>, AppError> {
     match unwrap_attribute(value) {
         Value::Map(entries) => Ok(entries),
         Value::Array(values) if values.len() % 2 == 0 => Ok(values
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|chunk| (chunk[0].clone(), chunk[1].clone()))
             .collect()),
         _ => Err(AppError::CommandFailed),
@@ -705,10 +708,12 @@ fn parse_attribute(value: Value) -> Result<SearchIndexAttribute, AppError> {
         .ok_or(AppError::CommandFailed)?;
     let vector = if field_type.eq_ignore_ascii_case("VECTOR") {
         vector_type.zip(vector_dimension).zip(vector_metric).map(
-            |((data_type, dimension), distance_metric)| crate::redis_ws::domain::SearchVectorFieldInfo {
-                data_type: data_type.to_ascii_uppercase(),
-                dimension,
-                distance_metric: distance_metric.to_ascii_uppercase(),
+            |((data_type, dimension), distance_metric)| {
+                crate::redis_ws::domain::SearchVectorFieldInfo {
+                    data_type: data_type.to_ascii_uppercase(),
+                    dimension,
+                    distance_metric: distance_metric.to_ascii_uppercase(),
+                }
             },
         )
     } else {
@@ -1115,7 +1120,8 @@ mod tests {
         );
         let mut content = base;
         content["include_content"] = true.into();
-        let enabled: crate::redis_ws::domain::SearchQueryInput = serde_json::from_value(content).unwrap();
+        let enabled: crate::redis_ws::domain::SearchQueryInput =
+            serde_json::from_value(content).unwrap();
         assert_eq!(
             serde_json::to_value(enabled).unwrap()["include_content"],
             true
@@ -1656,11 +1662,15 @@ mod tests {
             super::build_vector_search_command(&vector_input(), &info, "__redix_distance").is_err()
         );
         assert!(
-            crate::redis_ws::domain::SearchVectorQueryInput::validate_search_version(Some("2.2.0")).is_err()
+            crate::redis_ws::domain::SearchVectorQueryInput::validate_search_version(Some("2.2.0"))
+                .is_err()
         );
-        assert!(crate::redis_ws::domain::SearchVectorQueryInput::validate_search_version(None).is_err());
         assert!(
-            crate::redis_ws::domain::SearchVectorQueryInput::validate_search_version(Some("2.4.0")).is_ok()
+            crate::redis_ws::domain::SearchVectorQueryInput::validate_search_version(None).is_err()
+        );
+        assert!(
+            crate::redis_ws::domain::SearchVectorQueryInput::validate_search_version(Some("2.4.0"))
+                .is_ok()
         );
     }
 

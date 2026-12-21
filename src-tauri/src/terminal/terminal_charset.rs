@@ -35,6 +35,8 @@ pub fn remote_locale(charset: &str) -> &'static str {
     }
 }
 
+// 仅 macOS 的 OpenSSH 会话使用。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn append_openssh_setenv(args: &mut Vec<String>, charset: &str) {
     let locale = remote_locale(charset);
     args.push("-o".to_string());

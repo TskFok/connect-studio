@@ -222,7 +222,9 @@ fn decode_payload(table: &str, keys: &[usize], payload: &str) -> Result<Canonica
                 }
                 DataValue::Binary(
                     b.as_bytes()
-                        .chunks_exact(2)
+                        .as_chunks::<2>()
+                        .0
+                        .iter()
                         .map(|p| {
                             std::str::from_utf8(p)
                                 .ok()
@@ -596,9 +598,8 @@ impl SqlServerSession {
             consistent_snapshot: consistent,
             protected_write: write_permissions && !read_only,
             schema_fingerprint: signature,
-            configuration_fingerprint: crate::db_ws::db::data_tasks::executor::configuration_fingerprint(
-                &config,
-            ),
+            configuration_fingerprint:
+                crate::db_ws::db::data_tasks::executor::configuration_fingerprint(&config),
         };
         self.identity = Some(EndpointIdentity {
             database_type: DatabaseType::SqlServer,

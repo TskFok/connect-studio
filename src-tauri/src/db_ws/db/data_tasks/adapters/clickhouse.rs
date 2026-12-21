@@ -88,7 +88,9 @@ fn unhex(text: &str) -> Result<Vec<u8>, String> {
         return Err("ClickHouse 字节编码无效".into());
     }
     text.as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|s| {
             std::str::from_utf8(s)
                 .ok()
@@ -122,9 +124,9 @@ fn decode_line(line: &[u8], projections: &[Projection]) -> Result<CanonicalRow, 
             Ok(match kind {
                 "int" => DataValue::Int(value.parse().map_err(|_| "ClickHouse 整数溢出")?),
                 "uint" => DataValue::UInt(value.parse().map_err(|_| "ClickHouse 无符号整数溢出")?),
-                "decimal" => {
-                    DataValue::Decimal(crate::db_ws::db::data_tasks::value::normalize_decimal(&value)?)
-                }
+                "decimal" => DataValue::Decimal(
+                    crate::db_ws::db::data_tasks::value::normalize_decimal(&value)?,
+                ),
                 "datetime" => DataValue::Temporal {
                     kind: "datetime".into(),
                     value,
@@ -334,9 +336,8 @@ impl ClickHouseSession {
             consistent_snapshot: false,
             protected_write: false,
             schema_fingerprint,
-            configuration_fingerprint: crate::db_ws::db::data_tasks::executor::configuration_fingerprint(
-                &self.config,
-            ),
+            configuration_fingerprint:
+                crate::db_ws::db::data_tasks::executor::configuration_fingerprint(&self.config),
         };
         self.metadata = Some(metadata.clone());
         Ok(metadata)

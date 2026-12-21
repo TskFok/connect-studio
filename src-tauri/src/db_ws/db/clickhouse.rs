@@ -1581,7 +1581,10 @@ mod tests {
         let err = super::clickhouse_json_to_sql_execute_result(&body, 0)
             .expect_err("byte limit exceeded");
 
-        assert_eq!(err, crate::db_ws::db::result_budget::result_bytes_exceeded());
+        assert_eq!(
+            err,
+            crate::db_ws::db::result_budget::result_bytes_exceeded()
+        );
     }
 
     #[test]
@@ -1613,7 +1616,10 @@ mod tests {
             .expect_err("chunk crosses byte limit");
 
         assert_eq!(response, b"12345");
-        assert_eq!(err, crate::db_ws::db::result_budget::result_bytes_exceeded());
+        assert_eq!(
+            err,
+            crate::db_ws::db::result_budget::result_bytes_exceeded()
+        );
     }
 
     #[test]

@@ -10,7 +10,10 @@ use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 use crate::redis_ws::error::AppError;
 
 /// Restrict only the application-owned directory, never an arbitrary store's parent.
-pub(crate) fn prepare_private_dir_and_files(data_dir: &Path, file_names: &[&str]) -> io::Result<()> {
+pub(crate) fn prepare_private_dir_and_files(
+    data_dir: &Path,
+    file_names: &[&str],
+) -> io::Result<()> {
     create_parent(data_dir)?;
     restrict_permissions(data_dir, true)?;
     for name in file_names {

@@ -122,10 +122,9 @@ pub(crate) fn resolve_ssh_config(ssh: &SshConfig) -> Result<Cow<'_, SshConfig>, 
     let db = app
         .try_state::<Database>()
         .ok_or_else(|| "终端工作台主机库尚未初始化".to_string())?;
-    let conn = db
-        .0
-        .lock()
-        .map_err(|_| "读取终端 SSH 主机库失败".to_string())?;
+    let conn =
+        db.0.lock()
+            .map_err(|_| "读取终端 SSH 主机库失败".to_string())?;
     let info = db::connection::get_by_id(&conn, trimmed)
         .map_err(|e| format!("读取终端 SSH 主机失败: {e}"))?
         .ok_or_else(|| "绑定的终端 SSH 主机不存在或已被删除，请在连接配置中重新选择".to_string())?;
@@ -169,7 +168,10 @@ mod tests {
     fn maps_terminal_password_connection_to_db_ssh() {
         let info = sample_info(AuthType::Password);
         let ssh = terminal_connection_to_db_ssh(&info).unwrap();
-        assert_eq!(ssh.terminal_ssh_connection_id.as_deref(), Some("term-ssh-1"));
+        assert_eq!(
+            ssh.terminal_ssh_connection_id.as_deref(),
+            Some("term-ssh-1")
+        );
         assert_eq!(ssh.host, "10.0.0.5");
         assert_eq!(ssh.port, 2222);
         assert_eq!(ssh.username, "ops");
@@ -181,7 +183,10 @@ mod tests {
     fn maps_terminal_key_and_passphrase_connection_to_db_ssh() {
         let info = sample_info(AuthType::KeyPassword);
         let ssh = terminal_connection_to_db_ssh(&info).unwrap();
-        assert_eq!(ssh.private_key_path.as_deref(), Some("/tmp/test_id_ed25519"));
+        assert_eq!(
+            ssh.private_key_path.as_deref(),
+            Some("/tmp/test_id_ed25519")
+        );
         assert_eq!(ssh.password.as_deref(), Some("key-pass"));
     }
 

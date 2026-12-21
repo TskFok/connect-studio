@@ -1,4 +1,6 @@
-use crate::redis_ws::{domain::is_sensitive_command, error::AppError, persistence::VersionedJsonDocument};
+use crate::redis_ws::{
+    domain::is_sensitive_command, error::AppError, persistence::VersionedJsonDocument,
+};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 pub struct QueryLibraryItem {

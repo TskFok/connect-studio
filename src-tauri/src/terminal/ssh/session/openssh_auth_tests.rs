@@ -229,10 +229,7 @@ async fn partial_success_with_custom_bastion_prompt_passes_without_dialog_in_tes
     let writer: Arc<Mutex<Box<dyn Write + Send>>> =
         Arc::new(Mutex::new(Box::new(AuthInputWriter(input_tx))));
 
-    pty_tx
-        .send(b"Passcode: ".to_vec())
-        .await
-        .unwrap();
+    pty_tx.send(b"Passcode: ".to_vec()).await.unwrap();
 
     let result = tokio::time::timeout(
         WAIT,

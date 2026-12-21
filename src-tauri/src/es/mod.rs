@@ -3,17 +3,12 @@ use std::io::{Read, Write};
 #[cfg(not(unix))]
 use std::path::Path;
 mod ai_stream;
+mod http_client_pool;
+mod http_response_reader;
 mod secrets_vault;
 mod ssh_transport;
-mod http_response_reader;
-mod http_client_pool;
 pub mod terminal_ssh;
-use std::{
-    collections::HashMap,
-    fs,
-    sync::Arc,
-    time::Duration,
-};
+use std::{collections::HashMap, fs, sync::Arc, time::Duration};
 
 use reqwest::{Method, StatusCode, Url};
 use rustls::{
@@ -149,7 +144,11 @@ pub(crate) fn save_connection_password(
     username: String,
     password: String,
 ) -> Result<(), String> {
-    vault_set(vault.inner(), password_vault_key(&connection_id, &username), password)
+    vault_set(
+        vault.inner(),
+        password_vault_key(&connection_id, &username),
+        password,
+    )
 }
 
 #[tauri::command]
@@ -158,7 +157,10 @@ pub(crate) fn get_connection_password(
     connection_id: String,
     username: String,
 ) -> Result<Option<String>, String> {
-    vault_get(vault.inner(), &password_vault_key(&connection_id, &username))
+    vault_get(
+        vault.inner(),
+        &password_vault_key(&connection_id, &username),
+    )
 }
 
 #[tauri::command]
@@ -167,7 +169,10 @@ pub(crate) fn delete_connection_password(
     connection_id: String,
     username: String,
 ) -> Result<(), String> {
-    vault_delete(vault.inner(), &password_vault_key(&connection_id, &username))
+    vault_delete(
+        vault.inner(),
+        &password_vault_key(&connection_id, &username),
+    )
 }
 
 #[tauri::command]
@@ -215,7 +220,11 @@ pub(crate) fn get_ai_api_key(
     vault.with_read(|store| ai_api_key_for_url(store, &base_url))?
 }
 
-fn set_ai_api_key_in_vault(vault: &mut SecretsVault, api_key: String, base_url: &str) -> Result<(), String> {
+fn set_ai_api_key_in_vault(
+    vault: &mut SecretsVault,
+    api_key: String,
+    base_url: &str,
+) -> Result<(), String> {
     let origin = validate_http_url(base_url)?.origin().ascii_serialization();
     vault.values.insert(ai_api_key_vault_key(), api_key);
     vault.values.insert(ai_api_key_origin_vault_key(), origin);
@@ -231,10 +240,15 @@ fn ai_api_key_for_url(vault: &SecretsVault, base_url: &str) -> Result<Option<Str
 }
 
 fn bind_legacy_ai_api_key_origin(vault: &mut SecretsVault, base_url: Option<&str>) -> bool {
-    if !vault.values.contains_key(&ai_api_key_vault_key()) || vault.values.contains_key(&ai_api_key_origin_vault_key()) {
+    if !vault.values.contains_key(&ai_api_key_vault_key())
+        || vault.values.contains_key(&ai_api_key_origin_vault_key())
+    {
         return false;
     }
-    let Some(origin) = base_url.and_then(|url| validate_http_url(url).ok()).map(|url| url.origin().ascii_serialization()) else {
+    let Some(origin) = base_url
+        .and_then(|url| validate_http_url(url).ok())
+        .map(|url| url.origin().ascii_serialization())
+    else {
         return false;
     };
     vault.values.insert(ai_api_key_origin_vault_key(), origin);
@@ -453,17 +467,30 @@ fn base64_encode(bytes: &[u8]) -> String {
 }
 
 fn require_ssh_trusted_key(config: &SshTunnelConfig, allow_first_use: bool) -> Result<(), String> {
-    let has_pin = config.trusted_host_key_sha256.as_deref().is_some_and(|value| !value.trim().is_empty());
-    if !has_pin && (!allow_first_use || matches!(config.host_key_policy, Some(SshHostKeyPolicy::Strict))) {
+    let has_pin = config
+        .trusted_host_key_sha256
+        .as_deref()
+        .is_some_and(|value| !value.trim().is_empty());
+    if !has_pin
+        && (!allow_first_use || matches!(config.host_key_policy, Some(SshHostKeyPolicy::Strict)))
+    {
         return Err("SSH 连接缺少可信指纹，请先验证并保存 SSH 主机。".into());
     }
     Ok(())
 }
 
-fn verify_ssh_host_key(config: &SshTunnelConfig, digest: Option<&[u8]>, allow_first_use: bool) -> Result<String, String> {
+fn verify_ssh_host_key(
+    config: &SshTunnelConfig,
+    digest: Option<&[u8]>,
+    allow_first_use: bool,
+) -> Result<String, String> {
     require_ssh_trusted_key(config, allow_first_use)?;
     let digest = digest.ok_or_else(|| "SSH 服务端未返回可校验的主机指纹。".to_string())?;
-    if let Some(expected) = config.trusted_host_key_sha256.as_deref().filter(|value| !value.trim().is_empty()) {
+    if let Some(expected) = config
+        .trusted_host_key_sha256
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    {
         let matched = expected
             .split(',')
             .map(str::trim)
@@ -481,8 +508,13 @@ fn validate_http_url(input: &str) -> Result<Url, String> {
     if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
         return Err("请求地址必须使用 HTTP 或 HTTPS。".into());
     }
-    let authority = input.split_once("://").map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""));
-    if !parsed.username().is_empty() || parsed.password().is_some() || authority.is_some_and(|value| value.contains('@')) {
+    let authority = input
+        .split_once("://")
+        .map(|(_, rest)| rest.split(['/', '?', '#']).next().unwrap_or(""));
+    if !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || authority.is_some_and(|value| value.contains('@'))
+    {
         return Err("请求地址不能包含用户名或密码。".into());
     }
     Ok(parsed)
@@ -498,8 +530,7 @@ fn validate_es_request_url(base_url: &str, request_url: &str) -> Result<Url, Str
 }
 
 fn resolve_auth_type(auth: Option<&ConnectionAuthConfig>) -> ConnectionAuthType {
-    auth
-        .and_then(|auth| auth.r#type.clone().or_else(|| auth.auth_type.clone()))
+    auth.and_then(|auth| auth.r#type.clone().or_else(|| auth.auth_type.clone()))
         .unwrap_or(ConnectionAuthType::Basic)
 }
 
@@ -522,16 +553,24 @@ fn build_authorization_header(
     }
 }
 
-fn resolve_tls_mode(tls: Option<&ConnectionTlsConfig>, legacy_insecure_tls: bool) -> ConnectionTlsMode {
-    tls.and_then(|value| value.mode.clone()).unwrap_or(if legacy_insecure_tls {
-        ConnectionTlsMode::Insecure
-    } else {
-        ConnectionTlsMode::Default
-    })
+fn resolve_tls_mode(
+    tls: Option<&ConnectionTlsConfig>,
+    legacy_insecure_tls: bool,
+) -> ConnectionTlsMode {
+    tls.and_then(|value| value.mode.clone())
+        .unwrap_or(if legacy_insecure_tls {
+            ConnectionTlsMode::Insecure
+        } else {
+            ConnectionTlsMode::Default
+        })
 }
 
 fn compact_hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect::<Vec<_>>().join("")
+    bytes
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<Vec<_>>()
+        .join("")
 }
 
 fn fingerprint_matches(input: &str, digest: &[u8]) -> bool {
@@ -541,9 +580,10 @@ fn fingerprint_matches(input: &str, digest: &[u8]) -> bool {
     }
 
     let expected_base64 = base64_encode(digest);
-    if trimmed.get(.."SHA256:".len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case("SHA256:"))
-        && trimmed["SHA256:".len()..].trim_end_matches('=')
-            == expected_base64.trim_end_matches('=')
+    if trimmed
+        .get(.."SHA256:".len())
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("SHA256:"))
+        && trimmed["SHA256:".len()..].trim_end_matches('=') == expected_base64.trim_end_matches('=')
     {
         return true;
     }
@@ -571,18 +611,31 @@ impl ServerCertVerifier for FingerprintVerifier {
         _ocsp_response: &[u8],
         _now: UnixTime,
     ) -> Result<ServerCertVerified, rustls::Error> {
-        if !fingerprint_matches(&self.expected_fingerprint, &Sha256::digest(end_entity.as_ref())) {
+        if !fingerprint_matches(
+            &self.expected_fingerprint,
+            &Sha256::digest(end_entity.as_ref()),
+        ) {
             return Err(rustls::Error::General("服务端证书指纹不匹配。".into()));
         }
         // 指纹明确指定受信叶证书；后续握手签名仍必须证明对端持有对应私钥。
         Ok(ServerCertVerified::assertion())
     }
 
-    fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+    fn verify_tls12_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
         verify_tls12_signature(message, cert, dss, &self.algorithms)
     }
 
-    fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
         verify_tls13_signature(message, cert, dss, &self.algorithms)
     }
 
@@ -591,7 +644,9 @@ impl ServerCertVerifier for FingerprintVerifier {
     }
 }
 
-fn build_fingerprint_tls_config(expected_fingerprint: &str) -> Result<rustls::ClientConfig, String> {
+fn build_fingerprint_tls_config(
+    expected_fingerprint: &str,
+) -> Result<rustls::ClientConfig, String> {
     if expected_fingerprint.trim().is_empty() {
         return Err("证书指纹模式需要提供 SHA256 指纹。".into());
     }
@@ -632,7 +687,9 @@ fn es_http_client_builder_with_ca(
     match mode {
         ConnectionTlsMode::Default => {}
         ConnectionTlsMode::CertificateFingerprint => {
-            let fingerprint = tls.and_then(|value| value.fingerprint.as_deref()).unwrap_or("");
+            let fingerprint = tls
+                .and_then(|value| value.fingerprint.as_deref())
+                .unwrap_or("");
             builder = builder.use_preconfigured_tls(build_fingerprint_tls_config(fingerprint)?);
         }
         ConnectionTlsMode::Insecure => {
@@ -650,12 +707,13 @@ fn es_http_client_builder_with_ca(
             let certificate_bytes = match ca_bytes {
                 Some(bytes) => bytes,
                 None => {
-                    owned_bytes = fs::read(ca_path).map_err(|error| format!("无法读取 CA 证书 {ca_path}：{error}"))?;
+                    owned_bytes = fs::read(ca_path)
+                        .map_err(|error| format!("无法读取 CA 证书 {ca_path}：{error}"))?;
                     &owned_bytes
                 }
             };
-            let certificate = reqwest::Certificate::from_pem(&certificate_bytes)
-                .or_else(|_| reqwest::Certificate::from_der(&certificate_bytes))
+            let certificate = reqwest::Certificate::from_pem(certificate_bytes)
+                .or_else(|_| reqwest::Certificate::from_der(certificate_bytes))
                 .map_err(|error| format!("无法加载 CA 证书 {ca_path}：{error}"))?;
             builder = builder.add_root_certificate(certificate);
         }
@@ -664,7 +722,10 @@ fn es_http_client_builder_with_ca(
     Ok(builder)
 }
 
-fn build_es_http_client(tls: Option<&ConnectionTlsConfig>, insecure_tls: bool) -> Result<reqwest::blocking::Client, String> {
+fn build_es_http_client(
+    tls: Option<&ConnectionTlsConfig>,
+    insecure_tls: bool,
+) -> Result<reqwest::blocking::Client, String> {
     http_client_pool::HTTP_CLIENT_POOL.es_client(tls, insecure_tls)
 }
 
@@ -681,7 +742,12 @@ fn map_reqwest_error(error: reqwest::Error) -> String {
     error.to_string()
 }
 
-fn authenticate_ssh(session: &Session, config: &SshTunnelConfig, ssh_secret: Option<&str>, private_key: Option<&[u8]>) -> Result<(), String> {
+fn authenticate_ssh(
+    session: &Session,
+    config: &SshTunnelConfig,
+    ssh_secret: Option<&str>,
+    private_key: Option<&[u8]>,
+) -> Result<(), String> {
     match config.auth_method {
         SshAuthMethod::Password => {
             let password = ssh_secret
@@ -700,19 +766,25 @@ fn authenticate_ssh(session: &Session, config: &SshTunnelConfig, ssh_secret: Opt
 
             let private_key = private_key.ok_or_else(|| "未读取 SSH 私钥。".to_string())?;
             #[cfg(unix)]
-            session.userauth_pubkey_memory(
-                &config.username,
-                None,
-                std::str::from_utf8(private_key).map_err(|e| e.to_string())?,
-                ssh_secret.filter(|secret| !secret.is_empty()),
-            ).map_err(|error| format!("SSH 私钥认证失败：{error}"))?;
+            session
+                .userauth_pubkey_memory(
+                    &config.username,
+                    None,
+                    std::str::from_utf8(private_key).map_err(|e| e.to_string())?,
+                    ssh_secret.filter(|secret| !secret.is_empty()),
+                )
+                .map_err(|error| format!("SSH 私钥认证失败：{error}"))?;
             #[cfg(not(unix))]
             {
                 let _ = private_key;
-                session.userauth_pubkey_file(
-                    &config.username, None, Path::new(private_key_path),
-                    ssh_secret.filter(|secret| !secret.is_empty()),
-                ).map_err(|error| format!("SSH 私钥认证失败：{error}"))?;
+                session
+                    .userauth_pubkey_file(
+                        &config.username,
+                        None,
+                        Path::new(private_key_path),
+                        ssh_secret.filter(|secret| !secret.is_empty()),
+                    )
+                    .map_err(|error| format!("SSH 私钥认证失败：{error}"))?;
             }
         }
     }
@@ -727,26 +799,40 @@ fn authenticate_ssh(session: &Session, config: &SshTunnelConfig, ssh_secret: Opt
 #[cfg(test)]
 fn perform_ssh_validation(payload: ValidateSshTunnelPayload) -> TunnelValidationResponsePayload {
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    perform_ssh_validation_until(payload, &cancel, std::time::Instant::now() + ssh_transport::TOTAL_TIMEOUT)
+    perform_ssh_validation_until(
+        payload,
+        &cancel,
+        std::time::Instant::now() + ssh_transport::TOTAL_TIMEOUT,
+    )
 }
-fn perform_ssh_validation_until(payload: ValidateSshTunnelPayload, cancel: &ssh_transport::CancellationToken, deadline: std::time::Instant) -> TunnelValidationResponsePayload {
+fn perform_ssh_validation_until(
+    payload: ValidateSshTunnelPayload,
+    cancel: &ssh_transport::CancellationToken,
+    deadline: std::time::Instant,
+) -> TunnelValidationResponsePayload {
     let auth_label = match payload.ssh_tunnel.auth_method {
         SshAuthMethod::Password => "密码",
         SshAuthMethod::PrivateKey => "私钥",
     };
     let mut diagnostics = vec![format!(
         "开始验证 SSH 通道，目标 {}@{}:{}，认证方式：{}",
-        payload.ssh_tunnel.username,
-        payload.ssh_tunnel.host,
-        payload.ssh_tunnel.port,
-        auth_label
+        payload.ssh_tunnel.username, payload.ssh_tunnel.host, payload.ssh_tunnel.port, auth_label
     )];
 
     let result = (|| -> Result<(), String> {
         require_ssh_trusted_key(&payload.ssh_tunnel, true)?;
-        let lease = ssh_transport::POOL.validation_until(&payload.ssh_tunnel, payload.ssh_secret.as_deref(), cancel, deadline)?;
+        let lease = ssh_transport::POOL.validation_until(
+            &payload.ssh_tunnel,
+            payload.ssh_secret.as_deref(),
+            cancel,
+            deadline,
+        )?;
         let session = lease.session();
-        let fingerprint = verify_ssh_host_key(&payload.ssh_tunnel, session.host_key_hash(ssh2::HashType::Sha256), true)?;
+        let fingerprint = verify_ssh_host_key(
+            &payload.ssh_tunnel,
+            session.host_key_hash(ssh2::HashType::Sha256),
+            true,
+        )?;
         diagnostics.push(format!("SSH 主机指纹：{fingerprint}"));
         diagnostics.push("SSH 认证成功。".into());
         let _ = session.disconnect(None, "esx validation completed", None);
@@ -756,9 +842,10 @@ fn perform_ssh_validation_until(payload: ValidateSshTunnelPayload, cancel: &ssh_
     match result {
         Ok(()) => TunnelValidationResponsePayload {
             ok: true,
-            host_key_sha256: diagnostics
-                .iter()
-                .find_map(|line| line.strip_prefix("SSH 主机指纹：").map(|value| value.to_string())),
+            host_key_sha256: diagnostics.iter().find_map(|line| {
+                line.strip_prefix("SSH 主机指纹：")
+                    .map(|value| value.to_string())
+            }),
             error_message: None,
             diagnostics,
         },
@@ -766,9 +853,10 @@ fn perform_ssh_validation_until(payload: ValidateSshTunnelPayload, cancel: &ssh_
             diagnostics.push(error.clone());
             TunnelValidationResponsePayload {
                 ok: false,
-                host_key_sha256: diagnostics
-                    .iter()
-                    .find_map(|line| line.strip_prefix("SSH 主机指纹：").map(|value| value.to_string())),
+                host_key_sha256: diagnostics.iter().find_map(|line| {
+                    line.strip_prefix("SSH 主机指纹：")
+                        .map(|value| value.to_string())
+                }),
                 error_message: Some(error),
                 diagnostics,
             }
@@ -818,11 +906,17 @@ fn build_remote_curl_script(payload: &ExecuteSshHttpRequestPayload) -> String {
         "connect-timeout = 10".to_string(),
         "max-time = 60".to_string(),
         format!("request = {}", curl_config_value(&payload.method)),
-        format!("header = {}", curl_config_value("Accept: application/json, text/plain, */*")),
+        format!(
+            "header = {}",
+            curl_config_value("Accept: application/json, text/plain, */*")
+        ),
         format!("header = {}", curl_config_value("Connection: close")),
         format!("header = {}", curl_config_value(&authorization)),
         format!("url = {}", curl_config_value(&payload.url)),
-        format!("write-out = {}", curl_config_value("\n__ESX_STATUS__:%{http_code}\n")),
+        format!(
+            "write-out = {}",
+            curl_config_value("\n__ESX_STATUS__:%{http_code}\n")
+        ),
     ];
 
     if payload.insecure_tls {
@@ -832,7 +926,13 @@ fn build_remote_curl_script(payload: &ExecuteSshHttpRequestPayload) -> String {
     if !payload.body_text.is_empty() {
         config_lines.push(format!(
             "header = {}",
-            curl_config_value(&format!("Content-Type: {}", payload.content_type.as_deref().unwrap_or("application/json")))
+            curl_config_value(&format!(
+                "Content-Type: {}",
+                payload
+                    .content_type
+                    .as_deref()
+                    .unwrap_or("application/json")
+            ))
         ));
     }
 
@@ -881,29 +981,42 @@ fn build_remote_curl_script(payload: &ExecuteSshHttpRequestPayload) -> String {
     script
 }
 
-fn perform_es_http_request(payload: ExecuteEsHttpRequestPayload) -> Result<HttpResponsePayload, DiagnosticFailure> {
+fn perform_es_http_request(
+    payload: ExecuteEsHttpRequestPayload,
+) -> Result<HttpResponsePayload, DiagnosticFailure> {
     perform_es_http_request_with_timeout(payload, Duration::from_secs(60))
 }
 
-fn perform_es_http_request_with_timeout(payload: ExecuteEsHttpRequestPayload, timeout: Duration) -> Result<HttpResponsePayload, DiagnosticFailure> {
+fn perform_es_http_request_with_timeout(
+    payload: ExecuteEsHttpRequestPayload,
+    timeout: Duration,
+) -> Result<HttpResponsePayload, DiagnosticFailure> {
     let url = validate_es_request_url(&payload.base_url, &payload.url)
         .map_err(|error| DiagnosticFailure::new(error, vec![]))?;
-    let mut diagnostics = vec![format!("开始执行 Elasticsearch 请求：{} {}{}", payload.method, url.origin().ascii_serialization(), url.path())];
+    let mut diagnostics = vec![format!(
+        "开始执行 Elasticsearch 请求：{} {}{}",
+        payload.method,
+        url.origin().ascii_serialization(),
+        url.path()
+    )];
     if matches!(
         resolve_tls_mode(payload.tls.as_ref(), payload.insecure_tls),
         ConnectionTlsMode::CertificateFingerprint
-    ) {
-        if url.scheme() != "https" {
-            return Err(DiagnosticFailure::new("证书指纹 TLS 模式仅支持 HTTPS Elasticsearch 地址。", diagnostics));
-        }
+    ) && url.scheme() != "https"
+    {
+        return Err(DiagnosticFailure::new(
+            "证书指纹 TLS 模式仅支持 HTTPS Elasticsearch 地址。",
+            diagnostics,
+        ));
     }
 
     let mode = http_response_reader::read_mode(payload.read_mode.as_deref(), payload.preview_bytes)
         .map_err(|error| DiagnosticFailure::new(error, diagnostics.clone()))?;
-    let client = build_es_http_client(payload.tls.as_ref(), payload.insecure_tls).map_err(|error| {
-        diagnostics.push(error.clone());
-        DiagnosticFailure::new(error, diagnostics.clone())
-    })?;
+    let client =
+        build_es_http_client(payload.tls.as_ref(), payload.insecure_tls).map_err(|error| {
+            diagnostics.push(error.clone());
+            DiagnosticFailure::new(error, diagnostics.clone())
+        })?;
     let method = Method::from_bytes(payload.method.as_bytes()).map_err(|error| {
         diagnostics.push(error.to_string());
         DiagnosticFailure::new(format!("HTTP 方法无效：{error}"), diagnostics.clone())
@@ -925,7 +1038,13 @@ fn perform_es_http_request_with_timeout(payload: ExecuteEsHttpRequestPayload, ti
 
     if !payload.body_text.is_empty() {
         request = request
-            .header("Content-Type", payload.content_type.as_deref().unwrap_or("application/json"))
+            .header(
+                "Content-Type",
+                payload
+                    .content_type
+                    .as_deref()
+                    .unwrap_or("application/json"),
+            )
             .body(payload.body_text);
     }
 
@@ -940,16 +1059,25 @@ fn perform_es_http_request_with_timeout(payload: ExecuteEsHttpRequestPayload, ti
         .canonical_reason()
         .map(|value| value.to_string())
         .unwrap_or_else(|| status.as_str().to_string());
-    let charset = response.headers().get(reqwest::header::CONTENT_TYPE)
+    let charset = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split(';').skip(1).find_map(|parameter| {
-            let (name, value) = parameter.trim().split_once('=')?;
-            name.trim().eq_ignore_ascii_case("charset").then(|| value.trim().trim_matches('"').to_owned())
-        }));
+        .and_then(|value| {
+            value.split(';').skip(1).find_map(|parameter| {
+                let (name, value) = parameter.trim().split_once('=')?;
+                name.trim()
+                    .eq_ignore_ascii_case("charset")
+                    .then(|| value.trim().trim_matches('"').to_owned())
+            })
+        });
     let result = match charset.as_deref() {
-        Some(charset) => http_response_reader::read_response_with_charset(response, mode, Some(charset)),
+        Some(charset) => {
+            http_response_reader::read_response_with_charset(response, mode, Some(charset))
+        }
         None => http_response_reader::read_response(response, mode),
-    }.map_err(|error| {
+    }
+    .map_err(|error| {
         let message = format!("读取 Elasticsearch 响应失败：{error}");
         diagnostics.push(message.clone());
         DiagnosticFailure::new(message, diagnostics.clone())
@@ -1012,9 +1140,13 @@ fn perform_es_connection_validation(payload: ValidateEsConnectionPayload) -> Htt
         };
         match perform_es_http_request(probe_payload) {
             Ok(response) => {
-                diagnostics.push(format!("探测 {path} -> {} {}", response.status, response.status_text));
+                diagnostics.push(format!(
+                    "探测 {path} -> {} {}",
+                    response.status, response.status_text
+                ));
                 diagnostics.extend(response.diagnostics.clone());
-                if response.ok && looks_like_elasticsearch_probe_response(path, &response.body_text) {
+                if response.ok && looks_like_elasticsearch_probe_response(path, &response.body_text)
+                {
                     return HttpResponsePayload {
                         diagnostics,
                         ..response
@@ -1026,37 +1158,69 @@ fn perform_es_connection_validation(payload: ValidateEsConnectionPayload) -> Htt
                 diagnostics.push(format!("探测 {path} 失败：{}", error.message));
                 diagnostics.extend(error.diagnostics);
                 last_response = Some(build_request_failed_payload(
-                    format!("连接验证失败：{}", diagnostics.last().cloned().unwrap_or_default()),
+                    format!(
+                        "连接验证失败：{}",
+                        diagnostics.last().cloned().unwrap_or_default()
+                    ),
                     diagnostics.clone(),
                 ));
             }
         }
     }
 
-    last_response.unwrap_or_else(|| build_request_failed_payload("连接验证失败。".into(), diagnostics))
+    last_response
+        .unwrap_or_else(|| build_request_failed_payload("连接验证失败。".into(), diagnostics))
 }
 
-fn perform_ai_http_request(payload: ExecuteAiHttpRequestPayload) -> Result<HttpResponsePayload, DiagnosticFailure> {
-    let parsed_url = validate_http_url(&payload.url).map_err(|error| DiagnosticFailure::new(error, vec![]))?;
-    let mut diagnostics = vec![format!("开始执行 AI HTTP 请求：{} {}{}", payload.method, parsed_url.origin().ascii_serialization(), parsed_url.path())];
+fn perform_ai_http_request(
+    payload: ExecuteAiHttpRequestPayload,
+) -> Result<HttpResponsePayload, DiagnosticFailure> {
+    let parsed_url =
+        validate_http_url(&payload.url).map_err(|error| DiagnosticFailure::new(error, vec![]))?;
+    let mut diagnostics = vec![format!(
+        "开始执行 AI HTTP 请求：{} {}{}",
+        payload.method,
+        parsed_url.origin().ascii_serialization(),
+        parsed_url.path()
+    )];
 
-    let client = http_client_pool::HTTP_CLIENT_POOL.ai_client()
+    let client = http_client_pool::HTTP_CLIENT_POOL
+        .ai_client()
         .map_err(|error| {
             diagnostics.push(error.to_string());
-            DiagnosticFailure::new(format!("无法创建 AI HTTP 客户端：{error}"), diagnostics.clone())
+            DiagnosticFailure::new(
+                format!("无法创建 AI HTTP 客户端：{error}"),
+                diagnostics.clone(),
+            )
         })?;
     let method = Method::from_bytes(payload.method.as_bytes()).map_err(|error| {
         diagnostics.push(error.to_string());
         DiagnosticFailure::new(format!("AI HTTP 方法无效：{error}"), diagnostics.clone())
     })?;
-    let mut request = client.request(method, parsed_url).timeout(Duration::from_secs(120));
-    request = request.header("Accept", payload.accept.as_deref().unwrap_or("application/json"));
-    if let Some(api_key) = payload.api_key.as_deref().map(str::trim).filter(|value| !value.is_empty()) {
+    let mut request = client
+        .request(method, parsed_url)
+        .timeout(Duration::from_secs(120));
+    request = request.header(
+        "Accept",
+        payload.accept.as_deref().unwrap_or("application/json"),
+    );
+    if let Some(api_key) = payload
+        .api_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
         request = request.header("Authorization", format!("Bearer {api_key}"));
     }
     if let Some(body_text) = payload.body_text.filter(|value| !value.is_empty()) {
         request = request
-            .header("Content-Type", payload.content_type.as_deref().unwrap_or("application/json"))
+            .header(
+                "Content-Type",
+                payload
+                    .content_type
+                    .as_deref()
+                    .unwrap_or("application/json"),
+            )
             .body(body_text);
     }
 
@@ -1091,16 +1255,33 @@ fn perform_ai_http_request(payload: ExecuteAiHttpRequestPayload) -> Result<HttpR
 }
 
 #[cfg(test)]
-fn perform_ssh_http_request(payload: ExecuteSshHttpRequestPayload) -> Result<HttpResponsePayload, DiagnosticFailure> {
-    let registration = ssh_transport::Registration::new(payload.request_id.clone()).map_err(|error| DiagnosticFailure::new(error, vec![]))?;
-    perform_ssh_http_request_registered(payload, registration, std::time::Instant::now() + ssh_transport::TOTAL_TIMEOUT)
+fn perform_ssh_http_request(
+    payload: ExecuteSshHttpRequestPayload,
+) -> Result<HttpResponsePayload, DiagnosticFailure> {
+    let registration = ssh_transport::Registration::new(payload.request_id.clone())
+        .map_err(|error| DiagnosticFailure::new(error, vec![]))?;
+    perform_ssh_http_request_registered(
+        payload,
+        registration,
+        std::time::Instant::now() + ssh_transport::TOTAL_TIMEOUT,
+    )
 }
 
-fn perform_ssh_http_request_registered(payload: ExecuteSshHttpRequestPayload, registration: ssh_transport::Registration, deadline: std::time::Instant) -> Result<HttpResponsePayload, DiagnosticFailure> {
+fn perform_ssh_http_request_registered(
+    payload: ExecuteSshHttpRequestPayload,
+    registration: ssh_transport::Registration,
+    deadline: std::time::Instant,
+) -> Result<HttpResponsePayload, DiagnosticFailure> {
     let url = validate_es_request_url(&payload.base_url, &payload.url)
         .map_err(|error| DiagnosticFailure::new(error, vec![]))?;
-    if matches!(resolve_tls_mode(payload.tls.as_ref(), payload.insecure_tls), ConnectionTlsMode::CaCertificate | ConnectionTlsMode::CertificateFingerprint) {
-        return Err(DiagnosticFailure::new("SSH 远程请求暂不支持 CA 证书或证书指纹 TLS 模式，请使用直连。", vec![]));
+    if matches!(
+        resolve_tls_mode(payload.tls.as_ref(), payload.insecure_tls),
+        ConnectionTlsMode::CaCertificate | ConnectionTlsMode::CertificateFingerprint
+    ) {
+        return Err(DiagnosticFailure::new(
+            "SSH 远程请求暂不支持 CA 证书或证书指纹 TLS 模式，请使用直连。",
+            vec![],
+        ));
     }
     require_ssh_trusted_key(&payload.ssh_tunnel, false)
         .map_err(|error| DiagnosticFailure::new(error, vec![]))?;
@@ -1121,26 +1302,48 @@ fn perform_ssh_http_request_registered(payload: ExecuteSshHttpRequestPayload, re
         .host_str()
         .ok_or_else(|| {
             diagnostics.push("请求地址中没有可用的主机名。".into());
-            DiagnosticFailure::new("请求地址缺少主机名，无法通过 SSH 主机发起请求。", diagnostics.clone())
+            DiagnosticFailure::new(
+                "请求地址缺少主机名，无法通过 SSH 主机发起请求。",
+                diagnostics.clone(),
+            )
         })?
         .to_string();
-    let target_port = url
-        .port_or_known_default()
-        .ok_or_else(|| {
-            diagnostics.push("请求地址中没有可用端口。".into());
-            DiagnosticFailure::new("请求地址缺少端口，无法通过 SSH 主机发起请求。", diagnostics.clone())
-        })?;
+    let target_port = url.port_or_known_default().ok_or_else(|| {
+        diagnostics.push("请求地址中没有可用端口。".into());
+        DiagnosticFailure::new(
+            "请求地址缺少端口，无法通过 SSH 主机发起请求。",
+            diagnostics.clone(),
+        )
+    })?;
     diagnostics.push(format!("目标 Elasticsearch：{}:{}", host, target_port));
 
     let mode = http_response_reader::read_mode(payload.read_mode.as_deref(), payload.preview_bytes)
         .map_err(|error| DiagnosticFailure::new(error, diagnostics.clone()))?;
-    let limit = match mode { http_response_reader::ReadMode::Full => None, http_response_reader::ReadMode::Preview { max_bytes } => Some(max_bytes) };
-    let mut lease = ssh_transport::POOL.checkout_until(&payload.ssh_tunnel, payload.ssh_secret.as_deref(), &registration.cancel, deadline)
+    let limit = match mode {
+        http_response_reader::ReadMode::Full => None,
+        http_response_reader::ReadMode::Preview { max_bytes } => Some(max_bytes),
+    };
+    let mut lease = ssh_transport::POOL
+        .checkout_until(
+            &payload.ssh_tunnel,
+            payload.ssh_secret.as_deref(),
+            &registration.cancel,
+            deadline,
+        )
         .map_err(|error| DiagnosticFailure::new(error, diagnostics.clone()))?;
-    let response = ssh_transport::execute(lease.session(), &build_remote_curl_command(&payload), &build_remote_curl_script(&payload), limit, &registration.cancel, deadline)
-        .map_err(|error| DiagnosticFailure::new(error, diagnostics.clone()))?;
+    let response = ssh_transport::execute(
+        lease.session(),
+        &build_remote_curl_command(&payload),
+        &build_remote_curl_script(&payload),
+        limit,
+        &registration.cancel,
+        deadline,
+    )
+    .map_err(|error| DiagnosticFailure::new(error, diagnostics.clone()))?;
     lease.reuse();
-    if !response.stderr.is_empty() { diagnostics.push(format!("远程 curl stderr：{}", response.stderr)); }
+    if !response.stderr.is_empty() {
+        diagnostics.push(format!("远程 curl stderr：{}", response.stderr));
+    }
     let status_code = response.status;
     let body_text = response.body;
     let status = StatusCode::from_u16(status_code).unwrap_or(StatusCode::BAD_GATEWAY);
@@ -1167,7 +1370,9 @@ fn perform_ssh_http_request_registered(payload: ExecuteSshHttpRequestPayload, re
 }
 
 #[tauri::command]
-pub(crate) async fn execute_es_http_request(payload: ExecuteEsHttpRequestPayload) -> Result<HttpResponsePayload, String> {
+pub(crate) async fn execute_es_http_request(
+    payload: ExecuteEsHttpRequestPayload,
+) -> Result<HttpResponsePayload, String> {
     tauri::async_runtime::spawn_blocking(move || match perform_es_http_request(payload) {
         Ok(response) => response,
         Err(error) => build_request_failed_payload(error.message, error.diagnostics),
@@ -1177,7 +1382,9 @@ pub(crate) async fn execute_es_http_request(payload: ExecuteEsHttpRequestPayload
 }
 
 #[tauri::command]
-pub(crate) async fn validate_es_connection(payload: ValidateEsConnectionPayload) -> Result<HttpResponsePayload, String> {
+pub(crate) async fn validate_es_connection(
+    payload: ValidateEsConnectionPayload,
+) -> Result<HttpResponsePayload, String> {
     tauri::async_runtime::spawn_blocking(move || perform_es_connection_validation(payload))
         .await
         .map_err(|error| error.to_string())
@@ -1189,7 +1396,10 @@ pub(crate) async fn execute_ai_http_request_stream(
     request_id: String,
     on_event: tauri::ipc::Channel<ai_stream::AiStreamEvent>,
 ) -> Result<(), String> {
-    ai_stream::run(payload, request_id, move |event| on_event.send(event).map_err(|error| error.to_string())).await
+    ai_stream::run(payload, request_id, move |event| {
+        on_event.send(event).map_err(|error| error.to_string())
+    })
+    .await
 }
 
 #[tauri::command]
@@ -1203,7 +1413,9 @@ pub(crate) fn ack_ai_stream_chunk(request_id: String, sequence: u64) -> Result<(
 }
 
 #[tauri::command]
-pub(crate) async fn execute_ai_http_request(payload: ExecuteAiHttpRequestPayload) -> Result<HttpResponsePayload, String> {
+pub(crate) async fn execute_ai_http_request(
+    payload: ExecuteAiHttpRequestPayload,
+) -> Result<HttpResponsePayload, String> {
     tauri::async_runtime::spawn_blocking(move || match perform_ai_http_request(payload) {
         Ok(response) => response,
         Err(error) => build_request_failed_payload(error.message, error.diagnostics),
@@ -1213,7 +1425,9 @@ pub(crate) async fn execute_ai_http_request(payload: ExecuteAiHttpRequestPayload
 }
 
 #[tauri::command]
-pub(crate) async fn execute_ssh_http_request(payload: ExecuteSshHttpRequestPayload) -> Result<HttpResponsePayload, String> {
+pub(crate) async fn execute_ssh_http_request(
+    payload: ExecuteSshHttpRequestPayload,
+) -> Result<HttpResponsePayload, String> {
     let deadline = std::time::Instant::now() + ssh_transport::TOTAL_TIMEOUT;
     let registration = ssh_transport::Registration::new(payload.request_id.clone())?;
     let permit = ssh_transport::admit(&registration.cancel, deadline).await?;
@@ -1235,7 +1449,9 @@ pub(crate) fn cancel_ssh_http_request(request_id: String) -> Result<(), String> 
 }
 
 #[tauri::command]
-pub(crate) async fn validate_ssh_tunnel(payload: ValidateSshTunnelPayload) -> Result<TunnelValidationResponsePayload, String> {
+pub(crate) async fn validate_ssh_tunnel(
+    payload: ValidateSshTunnelPayload,
+) -> Result<TunnelValidationResponsePayload, String> {
     let deadline = std::time::Instant::now() + ssh_transport::TOTAL_TIMEOUT;
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let permit = ssh_transport::admit(&cancel, deadline).await?;
@@ -1259,7 +1475,8 @@ mod tests {
             "url": url, "baseUrl": base_url, "method": "GET",
             "username": "fixture-user", "password": "fixture-password",
             "bodyText": "", "insecureTls": false
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     fn ssh_payload(tls_mode: Option<&str>) -> ExecuteSshHttpRequestPayload {
@@ -1282,12 +1499,18 @@ mod tests {
             let url = format!("http://{}/", listener.local_addr().unwrap());
             let server = std::thread::spawn(move || {
                 let (mut socket, _) = listener.accept().unwrap();
-                socket.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+                socket
+                    .set_read_timeout(Some(Duration::from_secs(2)))
+                    .unwrap();
                 let mut request = [0; 4096];
-                socket.read(&mut request).unwrap();
-                socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n").unwrap();
+                let _request_len = socket.read(&mut request).unwrap();
+                socket
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 40\r\n\r\n")
+                    .unwrap();
                 for _ in 0..40 {
-                    if socket.write_all(b"x").is_err() { break; }
+                    if socket.write_all(b"x").is_err() {
+                        break;
+                    }
                     std::thread::sleep(Duration::from_millis(20));
                 }
             });
@@ -1304,17 +1527,26 @@ mod tests {
 
     #[test]
     fn rejects_cross_origin_requests_before_sending_credentials() {
-        let failure = perform_es_http_request(request_payload("http://127.0.0.1:0/", "https://es.example.invalid"))
-            .unwrap_err();
+        let failure = perform_es_http_request(request_payload(
+            "http://127.0.0.1:0/",
+            "https://es.example.invalid",
+        ))
+        .unwrap_err();
         assert!(failure.message.contains("同源"), "{}", failure.message);
     }
 
     #[test]
     fn rejects_url_credentials_without_echoing_them() {
         let failure = perform_es_http_request(request_payload(
-            "http://fixture-user:fixture-password@127.0.0.1:0/", "http://127.0.0.1:0"
-        )).unwrap_err();
-        assert!(failure.message.contains("用户名或密码"), "{}", failure.message);
+            "http://fixture-user:fixture-password@127.0.0.1:0/",
+            "http://127.0.0.1:0",
+        ))
+        .unwrap_err();
+        assert!(
+            failure.message.contains("用户名或密码"),
+            "{}",
+            failure.message
+        );
         assert!(!format!("{failure:?}").contains("fixture-password"));
     }
 
@@ -1328,7 +1560,8 @@ mod tests {
     fn rejects_strict_ssh_validation_without_pin_before_connecting() {
         let payload = ssh_payload(None);
         let result = perform_ssh_validation(ValidateSshTunnelPayload {
-            ssh_tunnel: payload.ssh_tunnel, ssh_secret: payload.ssh_secret,
+            ssh_tunnel: payload.ssh_tunnel,
+            ssh_secret: payload.ssh_secret,
         });
         assert!(result.error_message.unwrap().contains("可信指纹"));
     }
@@ -1337,13 +1570,21 @@ mod tests {
     fn rejects_unsupported_ssh_tls_modes_before_connecting() {
         for mode in ["caCertificate", "certificateFingerprint"] {
             let failure = perform_ssh_http_request(ssh_payload(Some(mode))).unwrap_err();
-            assert!(failure.message.contains("SSH") && failure.message.contains("TLS"), "{}", failure.message);
+            assert!(
+                failure.message.contains("SSH") && failure.message.contains("TLS"),
+                "{}",
+                failure.message
+            );
         }
     }
 
     #[test]
     fn rejects_missing_tls_fingerprint_when_building_client() {
-        let tls = ConnectionTlsConfig { mode: Some(ConnectionTlsMode::CertificateFingerprint), ca_path: None, fingerprint: None };
+        let tls = ConnectionTlsConfig {
+            mode: Some(ConnectionTlsMode::CertificateFingerprint),
+            ca_path: None,
+            fingerprint: None,
+        };
         assert!(build_es_http_client(Some(&tls), false).is_err());
     }
 
@@ -1389,8 +1630,14 @@ mod tests {
 
     #[test]
     fn resolves_legacy_insecure_tls_mode() {
-        assert!(matches!(resolve_tls_mode(None, true), ConnectionTlsMode::Insecure));
-        assert!(matches!(resolve_tls_mode(None, false), ConnectionTlsMode::Default));
+        assert!(matches!(
+            resolve_tls_mode(None, true),
+            ConnectionTlsMode::Insecure
+        ));
+        assert!(matches!(
+            resolve_tls_mode(None, false),
+            ConnectionTlsMode::Default
+        ));
     }
 
     #[test]
@@ -1404,7 +1651,10 @@ mod tests {
             .collect::<Vec<_>>()
             .join(":");
 
-        assert!(fingerprint_matches(&format!("SHA256:{}", base64_encode(&digest)), &digest));
+        assert!(fingerprint_matches(
+            &format!("SHA256:{}", base64_encode(&digest)),
+            &digest
+        ));
         assert!(fingerprint_matches(
             &format!("SHA256:{}", base64_encode(&digest).trim_end_matches('=')),
             &digest

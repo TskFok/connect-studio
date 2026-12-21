@@ -1,4 +1,6 @@
-use crate::db_ws::db::dialect::{MYSQL_DIALECT, POSTGRES_DIALECT, SQLITE_DIALECT, SQLSERVER_DIALECT};
+use crate::db_ws::db::dialect::{
+    MYSQL_DIALECT, POSTGRES_DIALECT, SQLITE_DIALECT, SQLSERVER_DIALECT,
+};
 
 /// Escape a MySQL identifier by doubling internal backticks and wrapping in backticks.
 /// Prevents SQL injection through identifier names (database, table, column, index, trigger).

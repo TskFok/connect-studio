@@ -110,7 +110,7 @@ pub(crate) fn parse_array_scan(value: Value, limit: usize) -> Result<ArrayScan, 
         if entries.len() % 2 != 0 {
             return Err(AppError::CommandFailed);
         }
-        for pair in entries.chunks_exact(2) {
+        for pair in entries.as_chunks::<2>().0 {
             if let (Some(index), Some(value)) = (
                 optional_decimal(pair[0].clone())?,
                 optional_text(pair[1].clone())?,
@@ -162,7 +162,9 @@ fn parse_array_search_inner(
     if values.first().is_some_and(is_pair_container) {
         for entry in values {
             let pair = match unwrap_attributes(entry) {
-                Value::Array(pair) | Value::Set(pair) if pair.len() >= 1 && pair.len() <= 2 => pair,
+                Value::Array(pair) | Value::Set(pair) if !pair.is_empty() && pair.len() <= 2 => {
+                    pair
+                }
                 _ => return Err(AppError::CommandFailed),
             };
             let Some(index) = optional_decimal(pair[0].clone())? else {
@@ -184,7 +186,7 @@ fn parse_array_search_inner(
         if values.len() % 2 != 0 {
             return Err(AppError::CommandFailed);
         }
-        for pair in values.chunks_exact(2) {
+        for pair in values.as_chunks::<2>().0 {
             let Some(index) = optional_decimal(pair[0].clone())? else {
                 continue;
             };
@@ -204,10 +206,12 @@ fn parse_array_search_inner(
         }
     } else if values.len() % 2 == 0
         && values
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .all(|pair| optional_decimal(pair[0].clone()).ok().flatten().is_some())
     {
-        for pair in values.chunks_exact(2) {
+        for pair in values.as_chunks::<2>().0 {
             let Some(index) = optional_decimal(pair[0].clone())? else {
                 continue;
             };
@@ -525,7 +529,7 @@ fn unwrap_attributes(mut value: Value) -> Value {
 }
 
 fn is_pair_container(value: &Value) -> bool {
-    matches!(unwrap_attributes(value.clone()), Value::Array(values) | Value::Set(values) if values.len() >= 1)
+    matches!(unwrap_attributes(value.clone()), Value::Array(values) | Value::Set(values) if !values.is_empty())
 }
 
 fn required_decimal(value: Value) -> Result<String, AppError> {

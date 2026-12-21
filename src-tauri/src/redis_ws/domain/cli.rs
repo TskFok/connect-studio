@@ -37,8 +37,8 @@ impl CliCommandInput {
         if self.command.len() > 16 * 1024 || self.command.contains(['\r', '\n']) {
             return Err(AppError::InvalidInput);
         }
-        let args =
-            crate::redis_ws::redis::tokenize_command(&self.command).map_err(|_| AppError::InvalidInput)?;
+        let args = crate::redis_ws::redis::tokenize_command(&self.command)
+            .map_err(|_| AppError::InvalidInput)?;
         let name = args[0].to_ascii_uppercase();
         let subcommand = args
             .get(1)

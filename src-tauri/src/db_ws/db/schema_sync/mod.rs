@@ -4,7 +4,9 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::db_ws::db::connection::DatabasePoolHandle;
-use crate::db_ws::db::schema_compare::{compare_table_columns, load_schema_snapshot, TableSnapshot};
+use crate::db_ws::db::schema_compare::{
+    compare_table_columns, load_schema_snapshot, TableSnapshot,
+};
 use crate::db_ws::models::types::{
     DatabaseSyncBlocker, DatabaseSyncOperation, DatabaseSyncOperationKind, DatabaseSyncPlanSummary,
     DatabaseSyncPreview, DatabaseSyncRequest, DatabaseSyncRisk, DatabaseSyncSkippedItem,

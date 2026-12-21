@@ -91,12 +91,7 @@ pub fn set_capture_enabled(on: bool, app: Option<&AppHandle>) {
     } else if let Some(app) = app {
         let msg = "诊断日志收集已开启".to_string();
         if let Some(buf) = global_buffer() {
-            buf.push(
-                Level::Info,
-                "sshx.event.app",
-                msg,
-                Some(app),
-            );
+            buf.push(Level::Info, "sshx.event.app", msg, Some(app));
         }
     }
 }
@@ -191,8 +186,7 @@ fn should_capture(level: Level, target: &str) -> bool {
         return true;
     }
     // 依赖的详细日志可能包含认证数据，仅记录 Warn 和 Error。
-    (target.contains("russh") || target.contains("portable_pty"))
-        && level <= Level::Warn
+    (target.contains("russh") || target.contains("portable_pty")) && level <= Level::Warn
 }
 
 #[cfg(test)]

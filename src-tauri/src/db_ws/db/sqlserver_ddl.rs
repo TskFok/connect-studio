@@ -9,7 +9,9 @@
 
 use crate::db_ws::db::sql_utils::{sqlserver_id, sqlserver_str, validate_column_type};
 use crate::db_ws::db::sqlserver::{normalize_sqlserver_error, SqlServerPool};
-use crate::db_ws::models::types::{AddColumnRequest, AlterColumnRequest, ColumnInfo, CreateTableRequest};
+use crate::db_ws::models::types::{
+    AddColumnRequest, AlterColumnRequest, ColumnInfo, CreateTableRequest,
+};
 use sha2::{Digest, Sha256};
 
 const SYSTEM_SCHEMAS: &[&str] = &[
@@ -1072,7 +1074,8 @@ mod tests {
         assert!(drop_column_sql.contains("ALTER TABLE [dbo].[users] DROP COLUMN [email]"));
 
         let mut reorder_req = req.clone();
-        reorder_req.column_placement = Some(crate::db_ws::models::types::AlterColumnPlacement::First);
+        reorder_req.column_placement =
+            Some(crate::db_ws::models::types::AlterColumnPlacement::First);
         assert!(build_alter_column_sqls("dbo", "users", &current, &reorder_req).is_err());
 
         let mut positioned_add = add;

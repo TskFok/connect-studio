@@ -286,11 +286,11 @@ fn parse_module_entry(value: Value) -> Result<crate::redis_ws::domain::ModuleSum
             }
         }
         Value::Array(entries) => {
-            let mut pairs = entries.chunks_exact(2);
-            for pair in &mut pairs {
-                update_module_field(&pair[0], &pair[1], &mut name, &mut version);
+            let (pairs, remainder) = entries.as_chunks::<2>();
+            for [key, value] in pairs {
+                update_module_field(key, value, &mut name, &mut version);
             }
-            if !pairs.remainder().is_empty() {
+            if !remainder.is_empty() {
                 return Err(AppError::CommandFailed);
             }
         }

@@ -230,13 +230,17 @@ mod tests {
         let store = Arc::new(MemoryMasterKeyStore::with_key(vec![9u8; KEY_BYTES]));
         let provider = MasterKeyProvider::new(store.clone());
 
-        let terminal_key = provider.derive_key(KeyDomain::TerminalDatabase, false).unwrap();
+        let terminal_key = provider
+            .derive_key(KeyDomain::TerminalDatabase, false)
+            .unwrap();
         let db_key = provider.derive_key(KeyDomain::DbVault, false).unwrap();
         let redis_key = provider.derive_key(KeyDomain::RedisVault, false).unwrap();
         let es_key = provider.derive_key(KeyDomain::EsVault, false).unwrap();
         let api_key = provider.derive_key(KeyDomain::ApiVault, false).unwrap();
         assert!(![terminal_key, db_key, redis_key, es_key].contains(&api_key));
-        let terminal_key_again = provider.derive_key(KeyDomain::TerminalDatabase, false).unwrap();
+        let terminal_key_again = provider
+            .derive_key(KeyDomain::TerminalDatabase, false)
+            .unwrap();
 
         assert_eq!(store.get_calls.load(Ordering::SeqCst), 1);
         assert_eq!(store.set_calls.load(Ordering::SeqCst), 0);

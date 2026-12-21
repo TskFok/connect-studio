@@ -412,9 +412,8 @@ pub(crate) fn parse_module_entry(value: Value) -> Option<ModuleSummary> {
             }
         }
         Value::Array(entries) => {
-            let mut pairs = entries.chunks_exact(2);
-            for pair in &mut pairs {
-                update_module_field(&pair[0], &pair[1], &mut name, &mut version);
+            for [key, value] in entries.as_chunks::<2>().0 {
+                update_module_field(key, value, &mut name, &mut version);
             }
         }
         Value::Attribute { data, .. } => return parse_module_entry(*data),

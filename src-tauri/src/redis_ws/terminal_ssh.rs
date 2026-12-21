@@ -225,7 +225,9 @@ mod tests {
     #[test]
     fn maps_inline_pem_private_key_to_memory_secret() {
         let mut info = sample_info(AuthType::Key);
-        info.private_key = Some("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----".into());
+        info.private_key = Some(
+            "-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n-----END OPENSSH PRIVATE KEY-----".into(),
+        );
         let (config, secrets) = terminal_connection_to_redis_ssh(&info).unwrap();
         assert!(config.has_private_key);
         assert!(!config.has_identity_file);

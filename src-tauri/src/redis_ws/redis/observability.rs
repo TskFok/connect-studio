@@ -488,7 +488,7 @@ pub fn parse_slow_log_config_reply(value: ::redis::Value) -> Result<SlowLogConfi
 
     let mut max_len = None;
     let mut slower_than = None;
-    for pair in values.chunks_exact(2) {
+    for pair in values.as_chunks::<2>().0 {
         let name = value_to_string(pair[0].clone())?;
         match name.as_str() {
             "slowlog-max-len" => max_len = Some(value_to_u64(pair[1].clone())?),
@@ -761,6 +761,8 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    // 测试有意持锁等待清理任务进入临界区，以复现替换注册与旧清理的竞态。
+    #[allow(clippy::await_holding_lock)]
     async fn displaced_same_session_cleanup_cannot_remove_the_replacement_registration() {
         let registry = Arc::new(TaskRegistry::default());
         let old_stopped = Arc::new(AtomicUsize::new(0));

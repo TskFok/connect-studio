@@ -112,10 +112,8 @@ impl<R: Read> Utf8ChunkReader<R> {
 
         if !self.bom_checked {
             while self.bom_len < 3 {
-                let n = read_ignoring_interrupt(
-                    &mut self.reader,
-                    &mut self.bom_buf[self.bom_len..],
-                )?;
+                let n =
+                    read_ignoring_interrupt(&mut self.reader, &mut self.bom_buf[self.bom_len..])?;
                 if n == 0 {
                     self.bom_checked = true;
                     self.eof = true;
@@ -146,7 +144,8 @@ impl<R: Read> Utf8ChunkReader<R> {
                 self.buf[..self.carry_len].copy_from_slice(&self.carry[..self.carry_len]);
             }
             let read_end = self.carry_len + self.chunk_size;
-            let n = read_ignoring_interrupt(&mut self.reader, &mut self.buf[self.carry_len..read_end])?;
+            let n =
+                read_ignoring_interrupt(&mut self.reader, &mut self.buf[self.carry_len..read_end])?;
             if n == 0 {
                 self.eof = true;
                 if self.carry_len == 0 {
@@ -410,105 +409,102 @@ impl SemicolonSplitter {
         char_end_offset: u64,
         out: &mut VecDeque<ReadyStatement>,
     ) -> Result<(), String> {
-        loop {
-            match std::mem::replace(&mut self.pending, SemicolonPending::None) {
-                SemicolonPending::None => break,
-                SemicolonPending::Dash => {
-                    if c == '-' {
-                        self.push_str("--")?;
-                        self.in_line_comment = true;
-                        return Ok(());
-                    }
-                    self.push_char('-')?;
-                    // 未匹配 `--`，继续在常规状态处理当前字符 `c`
-                    break;
-                }
-                SemicolonPending::Slash => {
-                    if c == '*' {
-                        self.push_str("/*")?;
-                        self.in_block_comment = true;
-                        return Ok(());
-                    }
-                    self.push_char('/')?;
-                    break;
-                }
-                SemicolonPending::BlockCommentStar => {
-                    if c == '/' {
-                        self.push_str("*/")?;
-                        self.in_block_comment = false;
-                        return Ok(());
-                    }
-                    if c == '*' {
-                        self.push_char('*')?;
-                        self.pending = SemicolonPending::BlockCommentStar;
-                        return Ok(());
-                    }
-                    self.push_char('*')?;
-                    self.push_char(c)?;
+        match std::mem::replace(&mut self.pending, SemicolonPending::None) {
+            SemicolonPending::None => {}
+            SemicolonPending::Dash => {
+                if c == '-' {
+                    self.push_str("--")?;
+                    self.in_line_comment = true;
                     return Ok(());
                 }
-                SemicolonPending::DollarTag(mut buf) => {
-                    if c == '$' {
-                        buf.push('$');
-                        self.push_str(&buf)?;
-                        let body_start = self.current.len();
-                        self.dollar_quote_tag = Some((buf, body_start));
-                        return Ok(());
-                    }
-                    let valid_tag_char = if buf.len() == 1 {
-                        c.is_ascii_alphabetic() || c == '_'
-                    } else {
-                        c.is_ascii_alphanumeric() || c == '_'
-                    };
-                    if valid_tag_char {
-                        buf.push(c);
-                        check_statement_size_limit(
-                            self.current.len() + buf.len(),
-                            self.max_statement_bytes,
-                        )?;
-                        self.pending = SemicolonPending::DollarTag(buf);
-                        return Ok(());
-                    }
+                self.push_char('-')?;
+                // 未匹配 `--`，继续在常规状态处理当前字符 `c`
+            }
+            SemicolonPending::Slash => {
+                if c == '*' {
+                    self.push_str("/*")?;
+                    self.in_block_comment = true;
+                    return Ok(());
+                }
+                self.push_char('/')?;
+            }
+            SemicolonPending::BlockCommentStar => {
+                if c == '/' {
+                    self.push_str("*/")?;
+                    self.in_block_comment = false;
+                    return Ok(());
+                }
+                if c == '*' {
+                    self.push_char('*')?;
+                    self.pending = SemicolonPending::BlockCommentStar;
+                    return Ok(());
+                }
+                self.push_char('*')?;
+                self.push_char(c)?;
+                return Ok(());
+            }
+            SemicolonPending::DollarTag(mut buf) => {
+                if c == '$' {
+                    buf.push('$');
                     self.push_str(&buf)?;
-                    // 非 dollar-quote 标签，继续按常规状态处理 `c`
-                    break;
+                    let body_start = self.current.len();
+                    self.dollar_quote_tag = Some((buf, body_start));
+                    return Ok(());
                 }
-                SemicolonPending::ClickHouseLineSemicolon {
-                    mut ws_after,
-                    semi_end_offset,
-                } => {
-                    if c == '\n' || c == '\r' {
-                        self.emit_current(char_end_offset, out);
-                        return Ok(());
-                    }
-                    if c.is_whitespace() {
-                        ws_after.push(c);
-                        check_statement_size_limit(
-                            self.current.len() + 1 + ws_after.len(),
-                            self.max_statement_bytes,
-                        )?;
-                        self.pending = SemicolonPending::ClickHouseLineSemicolon {
-                            ws_after,
-                            semi_end_offset,
-                        };
-                        return Ok(());
-                    }
-                    self.push_char(';')?;
-                    self.push_str(&ws_after)?;
-                    // `;` 后面同行存在非空白字符，不是独立行终止符，继续按常规状态处理 `c`
-                    let _ = semi_end_offset;
-                    break;
+                let valid_tag_char = if buf.len() == 1 {
+                    c.is_ascii_alphabetic() || c == '_'
+                } else {
+                    c.is_ascii_alphanumeric() || c == '_'
+                };
+                if valid_tag_char {
+                    buf.push(c);
+                    check_statement_size_limit(
+                        self.current.len() + buf.len(),
+                        self.max_statement_bytes,
+                    )?;
+                    self.pending = SemicolonPending::DollarTag(buf);
+                    return Ok(());
                 }
+                self.push_str(&buf)?;
+                // 非 dollar-quote 标签，继续按常规状态处理 `c`
+            }
+            SemicolonPending::ClickHouseLineSemicolon {
+                mut ws_after,
+                semi_end_offset,
+            } => {
+                if c == '\n' || c == '\r' {
+                    self.emit_current(char_end_offset, out);
+                    return Ok(());
+                }
+                if c.is_whitespace() {
+                    ws_after.push(c);
+                    check_statement_size_limit(
+                        self.current.len() + 1 + ws_after.len(),
+                        self.max_statement_bytes,
+                    )?;
+                    self.pending = SemicolonPending::ClickHouseLineSemicolon {
+                        ws_after,
+                        semi_end_offset,
+                    };
+                    return Ok(());
+                }
+                self.push_char(';')?;
+                self.push_str(&ws_after)?;
+                // `;` 后面同行存在非空白字符，不是独立行终止符，继续按常规状态处理 `c`
+                let _ = semi_end_offset;
             }
         }
 
         if self.dollar_quote_tag.is_some() {
             self.push_char(c)?;
-            let closed = self.dollar_quote_tag.as_ref().is_some_and(|(tag, body_start)| {
-                c == '$'
-                    && self.current.len() - *body_start >= tag.len()
-                    && self.current[*body_start..].ends_with(tag.as_str())
-            });
+            let closed = self
+                .dollar_quote_tag
+                .as_ref()
+                .is_some_and(|(tag, body_start)| {
+                    c == '$'
+                        && self.current.len() - *body_start >= tag.len()
+                        && self.current[*body_start..].ends_with(tag.as_str())
+                });
             if closed {
                 self.dollar_quote_tag = None;
             }
@@ -961,12 +957,8 @@ mod tests {
         bytes: &[u8],
         chunk_size: usize,
     ) -> Result<Vec<StreamedSqlStatement>, String> {
-        let mut stream = SqlStatementStream::with_limits(
-            bytes,
-            dialect,
-            chunk_size,
-            MAX_IMPORT_STATEMENT_BYTES,
-        );
+        let mut stream =
+            SqlStatementStream::with_limits(bytes, dialect, chunk_size, MAX_IMPORT_STATEMENT_BYTES);
         let mut out = Vec::new();
         while let Some(stmt) = stream.next_statement()? {
             out.push(stmt);
@@ -1162,7 +1154,7 @@ INSERT INTO t FORMAT JSONEachRow\n\
     fn streaming_rejects_invalid_and_truncated_utf8() {
         for bad in [
             vec![0xFF, 0xFE, 0x00],
-            vec![0xEF, 0xBB], // truncated BOM / UTF-8
+            vec![0xEF, 0xBB],               // truncated BOM / UTF-8
             b"SELECT 1; \xE4\xB8".to_vec(), // truncated 3-byte char at EOF
             b"SELECT 1;\n\x80invalid".to_vec(),
         ] {
@@ -1193,12 +1185,8 @@ INSERT INTO t FORMAT JSONEachRow\n\
     #[test]
     fn streaming_enforces_single_statement_memory_guard() {
         let sql = "SELECT 'aaaaaaaaaaaaaaaaaaaaaaaaaaaa';";
-        let mut stream = SqlStatementStream::with_limits(
-            sql.as_bytes(),
-            SqlImportDialect::Standard,
-            8,
-            16,
-        );
+        let mut stream =
+            SqlStatementStream::with_limits(sql.as_bytes(), SqlImportDialect::Standard, 8, 16);
         let err = stream.next_statement().unwrap_err();
         assert!(err.contains("单条 SQL 语句过大"), "{err}");
     }

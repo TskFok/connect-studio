@@ -276,7 +276,9 @@ impl CredentialVault {
 
 impl SecretStore for CredentialVault {
     fn backup_snapshot(
-        &self, ids: &[String], include_unassigned: bool,
+        &self,
+        ids: &[String],
+        include_unassigned: bool,
     ) -> Result<BTreeMap<String, ConnectionSecrets>, AppError> {
         let mut key = self.key.lock().map_err(|_| AppError::PersistenceFailed)?;
         let _file_lock = lock_private_file(&self.path.with_extension("lock"))
@@ -284,8 +286,11 @@ impl SecretStore for CredentialVault {
         let stored = self.load(&mut key)?;
         let mut snapshot = BTreeMap::new();
         if include_unassigned {
-            snapshot.extend(stored.iter().filter_map(|(id, value)|
-                value.as_ref().map(|value| (id.clone(), value.clone()))));
+            snapshot.extend(
+                stored.iter().filter_map(|(id, value)| {
+                    value.as_ref().map(|value| (id.clone(), value.clone()))
+                }),
+            );
         }
         for id in ids {
             let value = match stored.get(id) {
@@ -316,7 +321,11 @@ impl SecretStore for CredentialVault {
             }
         }
         stored.extend(clear.iter().map(|id| (id.clone(), None)));
-        stored.extend(entries.iter().map(|(id, secrets)| (id.clone(), Some(secrets.clone()))));
+        stored.extend(
+            entries
+                .iter()
+                .map(|(id, secrets)| (id.clone(), Some(secrets.clone()))),
+        );
         self.save(&stored, self.unlock(&mut key, true)?)
     }
 
@@ -412,7 +421,7 @@ mod tests {
         }
     }
 
-    fn write_v1_vault(path: &PathBuf, legacy_key: &[u8; 32], secrets: &Secrets) {
+    fn write_v1_vault(path: &std::path::Path, legacy_key: &[u8; 32], secrets: &Secrets) {
         let unbound = UnboundKey::new(&aead::AES_256_GCM, legacy_key).unwrap();
         let key = LessSafeKey::new(unbound);
         let mut ciphertext = serde_json::to_vec(secrets).unwrap();

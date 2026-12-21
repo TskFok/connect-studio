@@ -137,7 +137,9 @@ fn unhex(value: &str) -> Result<Vec<u8>, String> {
     }
     value
         .as_bytes()
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             std::str::from_utf8(pair)
                 .ok()
@@ -675,9 +677,8 @@ impl PgSession {
             consistent_snapshot: true,
             protected_write: writable,
             schema_fingerprint,
-            configuration_fingerprint: crate::db_ws::db::data_tasks::executor::configuration_fingerprint(
-                &self.config,
-            ),
+            configuration_fingerprint:
+                crate::db_ws::db::data_tasks::executor::configuration_fingerprint(&self.config),
         };
         self.metadata = Some(metadata.clone());
         Ok(metadata)

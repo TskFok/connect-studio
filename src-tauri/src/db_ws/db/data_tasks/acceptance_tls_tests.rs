@@ -193,7 +193,8 @@ async fn rejected_identity(wrong_ca: bool) {
     }
     // 直接验证项目连接器确实拒绝证书，再验证任务入口拒绝且目标未写入。
     let handle =
-        crate::db_ws::db::postgres::build_postgres_pool(&invalid.host, invalid.port, &invalid).unwrap();
+        crate::db_ws::db::postgres::build_postgres_pool(&invalid.host, invalid.port, &invalid)
+            .unwrap();
     assert!(
         handle.pool.get().await.is_err(),
         "错误 CA/主机名必须导致真实 TLS 握手失败"

@@ -11,7 +11,9 @@
 
 use crate::db_ws::db::postgres::{esc_pg_str_external, get_client_with_retry};
 use crate::db_ws::db::sql_utils::pg_id;
-use crate::db_ws::models::types::{AddColumnRequest, AlterColumnRequest, ColumnInfo, CreateTableRequest};
+use crate::db_ws::models::types::{
+    AddColumnRequest, AlterColumnRequest, ColumnInfo, CreateTableRequest,
+};
 use deadpool_postgres::Pool as PgPool;
 
 pub use crate::db_ws::db::postgres_error::format_pg_error;

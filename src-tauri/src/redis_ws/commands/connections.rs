@@ -1,6 +1,7 @@
 #[cfg(test)]
 use crate::redis_ws::domain::{
-    ConnectionExportDocument, ConnectionImportFailure, ImportConnectionsInput, ImportConnectionsResult,
+    ConnectionExportDocument, ConnectionImportFailure, ImportConnectionsInput,
+    ImportConnectionsResult,
 };
 use crate::redis_ws::{
     domain::{
@@ -1290,7 +1291,10 @@ mod tests {
         let (state, profiles, secrets) = state_with(vec![], None);
         let app = tauri::test::mock_builder()
             .manage(state)
-            .invoke_handler(tauri::generate_handler![save_connection, redis_test_connection])
+            .invoke_handler(tauri::generate_handler![
+                save_connection,
+                redis_test_connection
+            ])
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
         let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
@@ -1539,7 +1543,9 @@ mod tests {
                 .unwrap_err(),
             AppError::SshTunnelFailed
         );
-        delete_connection_inner(state.inner(), "local").await.unwrap();
+        delete_connection_inner(state.inner(), "local")
+            .await
+            .unwrap();
         assert_eq!(vault.read("local").unwrap(), None);
         assert_eq!(master_store.get_calls.load(Ordering::SeqCst), 1);
         assert_eq!(master_store.set_calls.load(Ordering::SeqCst), 0);

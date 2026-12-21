@@ -6,6 +6,7 @@ use argon2::Argon2;
 use thiserror::Error;
 
 #[derive(Error, Debug)]
+#[allow(clippy::enum_variant_names)]
 pub enum CryptoError {
     #[error("encryption failed: {0}")]
     EncryptionFailed(String),
@@ -99,7 +100,7 @@ impl<W: std::io::Write> Base64Encoder<W> {
 
 impl<W: std::io::Write> std::io::Write for Base64Encoder<W> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let encoded = STANDARD_ENCODE.iter().copied().collect::<Vec<_>>();
+        let encoded = STANDARD_ENCODE.to_vec();
         let _ = encoded;
 
         let mut i = 0;

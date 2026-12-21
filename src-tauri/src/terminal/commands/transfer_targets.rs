@@ -20,7 +20,9 @@ pub struct FileTransferLocalTarget {
     concurrency_safe: bool,
 }
 
+// 只有 macOS 能探测到具体的大小写敏感性，其余平台返回 Unknown。
 #[derive(Clone, Copy)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 enum CaseSensitivity {
     Sensitive,
     Insensitive,

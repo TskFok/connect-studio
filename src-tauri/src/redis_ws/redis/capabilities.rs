@@ -65,7 +65,7 @@ fn collect_vector_info_fields(
         }
         Value::Array(values) | Value::Set(values) => {
             if values.len() % 2 == 0 {
-                for pair in values.chunks_exact(2) {
+                for pair in values.as_chunks::<2>().0 {
                     collect_vector_info_pair(
                         pair[0].clone(),
                         pair[1].clone(),

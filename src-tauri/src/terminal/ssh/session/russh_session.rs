@@ -57,8 +57,10 @@ impl SshSession {
 
         tokio::spawn(async move {
             let _end_guard = end_guard;
-            let mut encoder = crate::terminal::terminal_charset::CharsetEncoder::new(&terminal_charset);
-            let mut decoder = crate::terminal::terminal_charset::CharsetDecoder::new(&terminal_charset);
+            let mut encoder =
+                crate::terminal::terminal_charset::CharsetEncoder::new(&terminal_charset);
+            let mut decoder =
+                crate::terminal::terminal_charset::CharsetDecoder::new(&terminal_charset);
             enum PendingOutput {
                 Data { bytes: Vec<u8>, offset: usize },
                 Close,
@@ -242,7 +244,9 @@ impl SshSession {
     where
         F: FnMut(u64) + Send + 'static,
     {
-        use crate::terminal::ssh::path_secure::{is_subpath, join_remote_relative, validate_remote_relative};
+        use crate::terminal::ssh::path_secure::{
+            is_subpath, join_remote_relative, validate_remote_relative,
+        };
         use russh_sftp::{client::SftpSession, protocol::OpenFlags};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -352,7 +356,9 @@ impl SshSession {
     where
         F: FnMut(u64) + Send + 'static,
     {
-        use crate::terminal::ssh::path_secure::{is_subpath, join_remote_relative, validate_remote_relative};
+        use crate::terminal::ssh::path_secure::{
+            is_subpath, join_remote_relative, validate_remote_relative,
+        };
         use russh_sftp::{client::SftpSession, protocol::OpenFlags};
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -589,7 +595,9 @@ impl SshSession {
         validate_remote_abs_path_for_exec(&out)
     }
 
-    pub async fn list_remote_cwd(&self) -> Result<crate::terminal::models::RemoteDirSnapshot, String> {
+    pub async fn list_remote_cwd(
+        &self,
+    ) -> Result<crate::terminal::models::RemoteDirSnapshot, String> {
         use crate::terminal::models::RemoteDirSnapshot;
         use crate::terminal::ssh::path_secure::{parse_ls_1ap, sh_single_quote};
         let cwd = self.get_remote_pwd().await?;

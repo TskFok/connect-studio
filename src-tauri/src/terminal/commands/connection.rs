@@ -177,7 +177,9 @@ pub fn delete_group(db: State<'_, Database>, id: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::terminal::models::{AuthType, ConnectionGroup, CreateConnectionRequest, CreateGroupRequest};
+    use crate::terminal::models::{
+        AuthType, ConnectionGroup, CreateConnectionRequest, CreateGroupRequest,
+    };
     use std::sync::{mpsc, Arc, Mutex};
     use std::time::Duration;
 
@@ -318,7 +320,7 @@ mod tests {
 
     #[test]
     #[cfg(test)]
-fn read_export_snapshot_returns_without_holding_database_lock() {
+    fn read_export_snapshot_returns_without_holding_database_lock() {
         let db = Database(Mutex::new(crate::terminal::db::create_test_db()));
         let snapshot = read_export_snapshot(&db).unwrap();
         assert_eq!(snapshot.groups.len(), 0);

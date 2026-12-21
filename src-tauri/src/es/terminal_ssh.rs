@@ -262,14 +262,10 @@ pub(crate) fn append_trusted_host_key(
     Ok(())
 }
 
-fn load_terminal_connection(
-    db: &Database,
-    connection_id: &str,
-) -> Result<ConnectionInfo, String> {
-    let conn = db
-        .0
-        .lock()
-        .map_err(|_| "无法锁定终端连接数据库。".to_string())?;
+fn load_terminal_connection(db: &Database, connection_id: &str) -> Result<ConnectionInfo, String> {
+    let conn =
+        db.0.lock()
+            .map_err(|_| "无法锁定终端连接数据库。".to_string())?;
     db::connection::get_by_id(&conn, connection_id)
         .map_err(|error| format!("读取终端 SSH 主机失败：{error}"))?
         .ok_or_else(|| "未找到对应的终端 SSH 主机，可能已在终端工作台删除。".to_string())
@@ -280,7 +276,11 @@ pub(crate) fn terminal_connection_to_ssh_config(
     trusted_pin: Option<String>,
 ) -> Result<(SshTunnelConfig, Option<String>), String> {
     let (auth_method, private_key_path, ssh_secret) = match info.auth_type {
-        AuthType::Password => (SshAuthMethod::Password, String::new(), info.password.clone()),
+        AuthType::Password => (
+            SshAuthMethod::Password,
+            String::new(),
+            info.password.clone(),
+        ),
         AuthType::Key => (
             SshAuthMethod::PrivateKey,
             expand_home_path(info.private_key.as_deref().unwrap_or("")),
@@ -328,8 +328,7 @@ fn connect_handshake_only(
     let _ = stream.set_read_timeout(Some(connect_timeout));
     let _ = stream.set_write_timeout(Some(connect_timeout));
 
-    let mut session =
-        Session::new().map_err(|error| format!("无法初始化 SSH 会话：{error}"))?;
+    let mut session = Session::new().map_err(|error| format!("无法初始化 SSH 会话：{error}"))?;
     session.set_tcp_stream(stream);
     session.set_timeout(connect_timeout.as_millis().min(u32::MAX as u128) as u32);
     if let Some(prefs) = preferred_host_key_algorithms {
@@ -409,22 +408,22 @@ pub(crate) async fn validate_terminal_ssh_tunnel(
             deadline,
             preferred_host_keys.as_deref(),
         ) {
-                Ok(values) => values,
-                Err(error) => {
-                    diagnostics.push(error.clone());
-                    return TerminalSshValidationResponse {
-                        ok: false,
-                        host: info.host,
-                        port: info.port,
-                        host_key_sha256: None,
-                        host_key_algorithm: None,
-                        needs_host_key_trust: false,
-                        host_key_mismatch: false,
-                        error_message: Some(error),
-                        diagnostics,
-                    };
-                }
-            };
+            Ok(values) => values,
+            Err(error) => {
+                diagnostics.push(error.clone());
+                return TerminalSshValidationResponse {
+                    ok: false,
+                    host: info.host,
+                    port: info.port,
+                    host_key_sha256: None,
+                    host_key_algorithm: None,
+                    needs_host_key_trust: false,
+                    host_key_mismatch: false,
+                    error_message: Some(error),
+                    diagnostics,
+                };
+            }
+        };
         let digest = Sha256::digest(&key_blob);
         diagnostics.push(format!("SSH 主机指纹：{fingerprint} ({key_type})"));
 
@@ -487,24 +486,25 @@ pub(crate) async fn validate_terminal_ssh_tunnel(
             };
         }
 
-        let (config, ssh_secret) = match terminal_connection_to_ssh_config(&info, Some(fingerprint.clone())) {
-            Ok(pair) => pair,
-            Err(error) => {
-                let _ = session.disconnect(None, "config error", None);
-                diagnostics.push(error.clone());
-                return TerminalSshValidationResponse {
-                    ok: false,
-                    host: info.host,
-                    port: info.port,
-                    host_key_sha256: Some(fingerprint),
-                    host_key_algorithm: Some(key_type),
-                    needs_host_key_trust: false,
-                    host_key_mismatch: false,
-                    error_message: Some(error),
-                    diagnostics,
-                };
-            }
-        };
+        let (config, ssh_secret) =
+            match terminal_connection_to_ssh_config(&info, Some(fingerprint.clone())) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    let _ = session.disconnect(None, "config error", None);
+                    diagnostics.push(error.clone());
+                    return TerminalSshValidationResponse {
+                        ok: false,
+                        host: info.host,
+                        port: info.port,
+                        host_key_sha256: Some(fingerprint),
+                        host_key_algorithm: Some(key_type),
+                        needs_host_key_trust: false,
+                        host_key_mismatch: false,
+                        error_message: Some(error),
+                        diagnostics,
+                    };
+                }
+            };
 
         let private_key_bytes = match read_private_key_bytes(&config) {
             Ok(bytes) => bytes,
@@ -607,10 +607,25 @@ pub(crate) async fn trust_terminal_ssh_host_key(
             return Err((error, Some(fingerprint), Some(key_type), diagnostics));
         }
 
-        let (config, ssh_secret) = terminal_connection_to_ssh_config(&info_clone, Some(fingerprint.clone()))
-            .map_err(|error| (error, Some(fingerprint.clone()), Some(key_type.clone()), diagnostics.clone()))?;
-        let private_key_bytes = read_private_key_bytes(&config)
-            .map_err(|error| (error, Some(fingerprint.clone()), Some(key_type.clone()), diagnostics.clone()))?;
+        let (config, ssh_secret) =
+            terminal_connection_to_ssh_config(&info_clone, Some(fingerprint.clone())).map_err(
+                |error| {
+                    (
+                        error,
+                        Some(fingerprint.clone()),
+                        Some(key_type.clone()),
+                        diagnostics.clone(),
+                    )
+                },
+            )?;
+        let private_key_bytes = read_private_key_bytes(&config).map_err(|error| {
+            (
+                error,
+                Some(fingerprint.clone()),
+                Some(key_type.clone()),
+                diagnostics.clone(),
+            )
+        })?;
 
         match authenticate_ssh(
             &session,
@@ -710,7 +725,8 @@ pub(crate) async fn execute_es_terminal_ssh_http_request(
     }
 
     let joined_pins = pins.trusted_sha256.join(",");
-    let (ssh_tunnel, ssh_secret) = match terminal_connection_to_ssh_config(&info, Some(joined_pins)) {
+    let (ssh_tunnel, ssh_secret) = match terminal_connection_to_ssh_config(&info, Some(joined_pins))
+    {
         Ok(pair) => pair,
         Err(error) => return Ok(build_request_failed_payload(error, vec![])),
     };
@@ -759,7 +775,10 @@ mod tests {
         blob.extend_from_slice(&(kind.len() as u32).to_be_bytes());
         blob.extend_from_slice(kind);
         blob.extend_from_slice(&[1, 2, 3, 4]);
-        assert_eq!(parse_ssh_wire_key_type(&blob, HostKeyType::Unknown), "ssh-ed25519");
+        assert_eq!(
+            parse_ssh_wire_key_type(&blob, HostKeyType::Unknown),
+            "ssh-ed25519"
+        );
     }
 
     #[test]
@@ -778,8 +797,15 @@ mod tests {
 
         // 吊销 key_a 后，不应再出现在 trusted 列表中。
         let encoded_a = base64::engine::general_purpose::STANDARD.encode(key_a);
-        let mut file = std::fs::OpenOptions::new().append(true).open(&path).unwrap();
-        writeln!(file, "@revoked [bastion.internal]:2222 ssh-ed25519 {encoded_a}").unwrap();
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap();
+        writeln!(
+            file,
+            "@revoked [bastion.internal]:2222 ssh-ed25519 {encoded_a}"
+        )
+        .unwrap();
 
         let pins_after = read_known_host_pins(&path, "bastion.internal", 2222).unwrap();
         assert_eq!(pins_after.trusted_sha256.len(), 1);
@@ -808,7 +834,8 @@ mod tests {
             updated_at: 0,
             sort_order: 0,
         };
-        let (cfg, secret) = terminal_connection_to_ssh_config(&base, Some("SHA256:abc".into())).unwrap();
+        let (cfg, secret) =
+            terminal_connection_to_ssh_config(&base, Some("SHA256:abc".into())).unwrap();
         assert!(matches!(cfg.auth_method, SshAuthMethod::PrivateKey));
         assert_eq!(cfg.private_key_path, "/tmp/id_ed25519");
         assert_eq!(secret.as_deref(), Some("passphrase"));

@@ -144,7 +144,9 @@ impl DataSession for SqliteAsyncSession {
                 protected_write: worker.writable,
                 schema_fingerprint: metadata.signature,
                 configuration_fingerprint:
-                    crate::db_ws::db::data_tasks::executor::configuration_fingerprint(&worker.config),
+                    crate::db_ws::db::data_tasks::executor::configuration_fingerprint(
+                        &worker.config,
+                    ),
             })
         }))
     }

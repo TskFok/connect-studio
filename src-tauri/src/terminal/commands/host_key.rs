@@ -7,7 +7,9 @@ pub async fn ssh_host_key_clear(
     host: String,
     port: u16,
 ) -> Result<usize, String> {
-    use crate::terminal::ssh::known_hosts::{app_known_hosts_path, clear_host_keys, KNOWN_HOSTS_LOCK};
+    use crate::terminal::ssh::known_hosts::{
+        app_known_hosts_path, clear_host_keys, KNOWN_HOSTS_LOCK,
+    };
     let path = app_known_hosts_path(&app)?;
     let _guard = KNOWN_HOSTS_LOCK.lock().await;
     clear_host_keys(&path, &host, port)

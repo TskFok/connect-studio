@@ -92,6 +92,13 @@ tauri = { version = "2", features = ["protocol-asset", "test"] }
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", default-features = false, features = ["Win32_System_SystemServices"] }
 
+[lints.clippy]
+# 以下属于结构性风格建议，现有命令与会话接口参数较多，逐一重构收益有限；
+# CI 以 `-D warnings` 运行 clippy，其余 lint 仍保持拦截。
+too_many_arguments = "allow"
+type_complexity = "allow"
+large_enum_variant = "allow"
+
 [patch.crates-io]
 mysql_async = { path = "vendor/mysql_async" }
 tiberius = { path = "vendor/tiberius" }

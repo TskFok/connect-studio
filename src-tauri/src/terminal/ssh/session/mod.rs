@@ -312,7 +312,7 @@ mod output_flow_tests {
         assert_still_waiting(&mut waiting).await;
 
         flow.ready();
-        assert_eq!(waiting.await.unwrap(), true);
+        assert!(waiting.await.unwrap());
     }
 
     #[tokio::test]
@@ -328,7 +328,7 @@ mod output_flow_tests {
         assert_still_waiting(&mut waiting).await;
 
         flow.ack(1);
-        assert_eq!(waiting.await.unwrap(), true);
+        assert!(waiting.await.unwrap());
     }
 
     #[tokio::test]
@@ -343,7 +343,7 @@ mod output_flow_tests {
         assert_still_waiting(&mut waiting).await;
 
         flow.close();
-        assert_eq!(waiting.await.unwrap(), false);
+        assert!(!waiting.await.unwrap());
         assert!(!flow.reserve(1).await);
     }
 

@@ -318,7 +318,7 @@ fn collect_info_pairs(value: Value, pairs: &mut Vec<(String, String)>) -> Result
                 if values.len() % 2 != 0 {
                     return Err(AppError::CommandFailed);
                 }
-                for pair in values.chunks_exact(2) {
+                for pair in values.as_chunks::<2>().0 {
                     let key = text_value(pair[0].clone())?.ok_or(AppError::CommandFailed)?;
                     let value = text_value(pair[1].clone())?.ok_or(AppError::CommandFailed)?;
                     pairs.push((key, value));

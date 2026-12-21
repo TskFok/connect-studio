@@ -201,12 +201,8 @@ fn migrate_v1_to_v2(
                 let password = decrypt_optional(&legacy_cipher, row.get(1)?, &id, "password")?;
                 let private_key =
                     decrypt_optional(&legacy_cipher, row.get(2)?, &id, "private_key")?;
-                let passphrase = decrypt_optional(
-                    &legacy_cipher,
-                    row.get(3)?,
-                    &id,
-                    "private_key_passphrase",
-                )?;
+                let passphrase =
+                    decrypt_optional(&legacy_cipher, row.get(3)?, &id, "private_key_passphrase")?;
                 decrypted_rows.push((id, password, private_key, passphrase));
             }
         }

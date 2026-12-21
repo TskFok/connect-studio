@@ -497,7 +497,10 @@ async fn sqlite_transactional_import_rolls_back_all_on_interrupt() {
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(table_exists, 0, "中断后应整体回滚，已执行的 DDL 和 INSERT 不得保留");
+    assert_eq!(
+        table_exists, 0,
+        "中断后应整体回滚，已执行的 DDL 和 INSERT 不得保留"
+    );
 
     // 回滚后连接池连接仍可正常复用。
     let follow_up = dir.path().join("after_cancel.sql");
@@ -560,17 +563,44 @@ async fn sqlite_transactional_import_rejects_explicit_transaction_statements() {
 #[test]
 fn explicit_transaction_statement_detection_handles_dialects_and_avoids_false_positives() {
     // 应识别的显式事务控制语句
-    assert!(is_explicit_transaction_statement("sqlite", "BEGIN TRANSACTION"));
-    assert!(is_explicit_transaction_statement("sqlite", "-- comment\nBEGIN IMMEDIATE"));
-    assert!(is_explicit_transaction_statement("postgres", "/* c */ BEGIN"));
-    assert!(is_explicit_transaction_statement("postgres", "START TRANSACTION"));
-    assert!(is_explicit_transaction_statement("postgres", "END TRANSACTION"));
+    assert!(is_explicit_transaction_statement(
+        "sqlite",
+        "BEGIN TRANSACTION"
+    ));
+    assert!(is_explicit_transaction_statement(
+        "sqlite",
+        "-- comment\nBEGIN IMMEDIATE"
+    ));
+    assert!(is_explicit_transaction_statement(
+        "postgres",
+        "/* c */ BEGIN"
+    ));
+    assert!(is_explicit_transaction_statement(
+        "postgres",
+        "START TRANSACTION"
+    ));
+    assert!(is_explicit_transaction_statement(
+        "postgres",
+        "END TRANSACTION"
+    ));
     assert!(is_explicit_transaction_statement("postgres", "COMMIT"));
     assert!(is_explicit_transaction_statement("postgres", "ROLLBACK"));
-    assert!(is_explicit_transaction_statement("mysql", "START TRANSACTION"));
-    assert!(is_explicit_transaction_statement("mysql", "SET autocommit = 1"));
-    assert!(is_explicit_transaction_statement("mysql", "SET SESSION autocommit = 0"));
-    assert!(is_explicit_transaction_statement("mysql", "SET @@autocommit = 1"));
+    assert!(is_explicit_transaction_statement(
+        "mysql",
+        "START TRANSACTION"
+    ));
+    assert!(is_explicit_transaction_statement(
+        "mysql",
+        "SET autocommit = 1"
+    ));
+    assert!(is_explicit_transaction_statement(
+        "mysql",
+        "SET SESSION autocommit = 0"
+    ));
+    assert!(is_explicit_transaction_statement(
+        "mysql",
+        "SET @@autocommit = 1"
+    ));
     assert!(is_explicit_transaction_statement(
         "sqlserver",
         "INSERT INTO t VALUES (1);\nBEGIN TRAN;\nINSERT INTO t VALUES (2);"
@@ -593,7 +623,10 @@ fn explicit_transaction_statement_detection_handles_dialects_and_avoids_false_po
         "postgres",
         "DO $$ BEGIN INSERT INTO items VALUES (1); END $$"
     ));
-    assert!(!is_explicit_transaction_statement("postgres", "SAVEPOINT sp1"));
+    assert!(!is_explicit_transaction_statement(
+        "postgres",
+        "SAVEPOINT sp1"
+    ));
     assert!(!is_explicit_transaction_statement(
         "postgres",
         "ROLLBACK TO SAVEPOINT sp1"
@@ -602,7 +635,10 @@ fn explicit_transaction_statement_detection_handles_dialects_and_avoids_false_po
         "postgres",
         "ROLLBACK TRANSACTION TO sp1"
     ));
-    assert!(!is_explicit_transaction_statement("mysql", "SET NAMES utf8mb4"));
+    assert!(!is_explicit_transaction_statement(
+        "mysql",
+        "SET NAMES utf8mb4"
+    ));
     assert!(!is_explicit_transaction_statement(
         "mysql",
         "SET FOREIGN_KEY_CHECKS = 0"
@@ -1058,8 +1094,7 @@ async fn sqlite_transactional_streaming_import_rolls_back_on_mid_file_invalid_ut
     let conn_id = connect_sqlite(&state, &path).await;
     let script = dir.path().join("tx_corrupt_mid.sql");
 
-    let mut content =
-        b"CREATE TABLE items(id INTEGER); INSERT INTO items VALUES (1);\n".to_vec();
+    let mut content = b"CREATE TABLE items(id INTEGER); INSERT INTO items VALUES (1);\n".to_vec();
     content.extend(std::iter::repeat_n(b' ', 128 * 1024));
     content.extend_from_slice(&[0xFF, 0xFE]);
     std::fs::write(&script, &content).unwrap();

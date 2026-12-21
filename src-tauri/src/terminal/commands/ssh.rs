@@ -103,7 +103,7 @@ pub async fn ssh_connect(
         let terminal_charset = terminal_charset_from_db(&db)?;
         let session = crate::terminal::ssh::session::connect_openssh(
             app,
-            &*auth_prompts,
+            &auth_prompts,
             &session_id,
             request.connection_id.clone(),
             &connection.host,
@@ -134,7 +134,7 @@ pub async fn ssh_connect(
             "ssh_connect",
             format!("会话已建立 session_id={session_id}"),
         );
-        return Ok(session_id);
+        Ok(session_id)
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -509,7 +509,7 @@ pub async fn test_connection(
             .filter(|s| !s.is_empty());
         let msg = crate::terminal::ssh::session::connect_openssh_test(
             app.clone(),
-            &*auth_prompts,
+            &auth_prompts,
             test_sid,
             &request.host,
             request.port,
@@ -520,7 +520,7 @@ pub async fn test_connection(
         )
         .await?;
         record_event(Some(&app), "test_connection", "测试完成（OpenSSH）");
-        return Ok(msg);
+        Ok(msg)
     }
 
     #[cfg(not(target_os = "macos"))]
@@ -651,9 +651,7 @@ pub async fn test_connection(
                                 "test_connection",
                                 "需二次验证（keyboard-interactive），测试连接免弹窗直接通过",
                             );
-                            return Ok(
-                                "连接成功（服务器需要额外验证，如二次验证码）".to_string()
-                            );
+                            return Ok("连接成功（服务器需要额外验证，如二次验证码）".to_string());
                         }
                     }
                 }

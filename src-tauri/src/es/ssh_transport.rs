@@ -959,12 +959,12 @@ fn drain_streams(
     loop {
         check(cancel, deadline)?;
         let mut progress = false;
-        for stream in 0..2 {
-            if ended[stream] {
+        for (stream, stream_ended) in ended.iter_mut().enumerate() {
+            if *stream_ended {
                 continue;
             }
             match read(stream, &mut buffer) {
-                Ok(0) => ended[stream] = true,
+                Ok(0) => *stream_ended = true,
                 Ok(size) => {
                     progress = true;
                     if stream == 0 {
@@ -1146,7 +1146,7 @@ mod reuse_tests {
                     &token,
                     Instant::now() + TOTAL_TIMEOUT,
                     &connector,
-                    &verify,
+                    verify,
                 )
                 .unwrap();
             lease.reuse();
@@ -1161,7 +1161,7 @@ mod reuse_tests {
                     &token,
                     Instant::now() + TOTAL_TIMEOUT,
                     &connector,
-                    &verify,
+                    verify,
                 )
                 .unwrap();
             lease.reuse();
@@ -1176,7 +1176,7 @@ mod reuse_tests {
                     &token,
                     Instant::now() + TOTAL_TIMEOUT,
                     &connector,
-                    &verify,
+                    verify,
                 )
                 .unwrap();
             lease.reuse();
@@ -1191,7 +1191,7 @@ mod reuse_tests {
                     &token,
                     Instant::now() + TOTAL_TIMEOUT,
                     &connector,
-                    &verify,
+                    verify,
                 )
                 .unwrap();
             lease.reuse();

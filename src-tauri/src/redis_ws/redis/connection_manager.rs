@@ -108,7 +108,10 @@ pub trait RedisOperations: Send + Sync {
         input: UpdateSlowLogConfigInput,
     ) -> Result<SlowLogConfig, AppError>;
     async fn publish_pub_sub(&self, input: PublishPubSubInput) -> Result<u64, AppError>;
-    async fn scan_keys(&self, input: crate::redis_ws::domain::ScanKeysInput) -> Result<ScanPage, AppError>;
+    async fn scan_keys(
+        &self,
+        input: crate::redis_ws::domain::ScanKeysInput,
+    ) -> Result<ScanPage, AppError>;
     async fn get_key(
         &self,
         connection_id: &str,
@@ -123,8 +126,10 @@ pub trait RedisOperations: Send + Sync {
         &self,
         input: ArrayRangeInput,
     ) -> Result<crate::redis_ws::domain::ArrayRange, AppError>;
-    async fn scan_array(&self, input: ArrayScanInput)
-        -> Result<crate::redis_ws::domain::ArrayScan, AppError>;
+    async fn scan_array(
+        &self,
+        input: ArrayScanInput,
+    ) -> Result<crate::redis_ws::domain::ArrayScan, AppError>;
     async fn get_array_elements(
         &self,
         input: ArrayMultiGetInput,
@@ -359,9 +364,9 @@ impl Drop for PendingConnectionAttempt {
             let pending = self.pending.clone();
             let connection_id = self.connection_id.clone();
             let token = self.token;
-            let _ = runtime.spawn(async move {
+            drop(runtime.spawn(async move {
                 clear_connection_attempt(&generations, &pending, &connection_id, token).await;
-            });
+            }));
         }
     }
 }
@@ -4173,18 +4178,21 @@ mod tests {
         let backend = RedisClusterScanBackend {
             key_type: None,
             factory: Arc::new(
-                crate::redis_ws::redis::ClusterNodeConnectionFactory::new(None, None, None).unwrap(),
+                crate::redis_ws::redis::ClusterNodeConnectionFactory::new(None, None, None)
+                    .unwrap(),
             ),
         };
 
-        let page = crate::redis_ws::redis::scan_cluster(&backend, 5, &nodes, Some(&initial), "*", 100)
-            .await
-            .unwrap();
+        let page =
+            crate::redis_ws::redis::scan_cluster(&backend, 5, &nodes, Some(&initial), "*", 100)
+                .await
+                .unwrap();
         assert_eq!(page.keys, vec![b"visible".to_vec(), vec![0xff, 0, b'k']]);
         assert!(page.node_failures.is_empty());
         let known =
             std::collections::HashSet::from(["visible-node".to_owned(), "binary-node".to_owned()]);
-        let state = crate::redis_ws::redis::ClusterScanState::decode(&page.cursor, 5, &known).unwrap();
+        let state =
+            crate::redis_ws::redis::ClusterScanState::decode(&page.cursor, 5, &known).unwrap();
         assert_eq!(state.cursor_for("visible-node"), Some(17));
         assert_eq!(state.cursor_for("binary-node"), Some(23));
     }
@@ -4192,8 +4200,9 @@ mod tests {
     #[tokio::test]
     async fn production_cluster_backend_records_only_successful_endpoints_in_shared_factory() {
         let successful_endpoint = spawn_cluster_scan_node(0, vec![b"visible".to_vec()]).await;
-        let factory =
-            Arc::new(crate::redis_ws::redis::ClusterNodeConnectionFactory::new(None, None, None).unwrap());
+        let factory = Arc::new(
+            crate::redis_ws::redis::ClusterNodeConnectionFactory::new(None, None, None).unwrap(),
+        );
         let backend = RedisClusterScanBackend {
             key_type: None,
             factory: factory.clone(),
@@ -4272,11 +4281,11 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
         #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = rustls::ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .unwrap()
-        .with_no_client_auth()
-        .with_single_cert(certs, key)
-        .unwrap();
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(certs, key)
+            .unwrap();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server_names = Arc::new(Mutex::new(Vec::new()));
@@ -4571,9 +4580,9 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
         let primary_local_endpoint = {
             let active = service.active.read().await;
             let handle = active.get("local").unwrap();
-            let crate::redis_ws::redis::RoutedClient::Standalone(crate::redis_ws::redis::StandaloneClient::Tunneled(
-                client,
-            )) = &handle.client
+            let crate::redis_ws::redis::RoutedClient::Standalone(
+                crate::redis_ws::redis::StandaloneClient::Tunneled(client),
+            ) = &handle.client
             else {
                 panic!("sentinel SSH publication must retain the tunneled primary")
             };
@@ -4602,20 +4611,21 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
             }));
             assert!(!commands.iter().flatten().any(|arg| arg == "redis-pass"));
         }
-        let primary_commands = primary_commands.lock().unwrap();
-        assert!(primary_commands.iter().any(|command| {
-            command
-                == &[
-                    "AUTH".to_owned(),
-                    "redis-user".to_owned(),
-                    "redis-pass".to_owned(),
-                ]
-        }));
-        assert!(!primary_commands
-            .iter()
-            .flatten()
-            .any(|arg| arg == "sentinel-pass"));
-        drop(primary_commands);
+        {
+            let primary_commands = primary_commands.lock().unwrap();
+            assert!(primary_commands.iter().any(|command| {
+                command
+                    == &[
+                        "AUTH".to_owned(),
+                        "redis-user".to_owned(),
+                        "redis-pass".to_owned(),
+                    ]
+            }));
+            assert!(!primary_commands
+                .iter()
+                .flatten()
+                .any(|arg| arg == "sentinel-pass"));
+        }
         let forwarded = backend.forwarded_targets();
         assert_eq!(forwarded[0], failed_seed_endpoint);
         assert_eq!(forwarded[1], seed_endpoint);
@@ -4665,8 +4675,10 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
             let address = listener.local_addr().unwrap();
             (listener, address)
         };
-        let (transport, _) =
-            crate::redis_ws::redis::ssh::test_forwarding_transport(vec![(original.clone(), address)]);
+        let (transport, _) = crate::redis_ws::redis::ssh::test_forwarding_transport(vec![(
+            original.clone(),
+            address,
+        )]);
         let mut profile = valid_profile();
         profile.host = original.host.clone();
         profile.port = original.port;
@@ -5297,7 +5309,7 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
         let opening_service = Arc::clone(&service);
         let opening = tokio::spawn(async move { opening_service.open_connection("local").await });
         let ping_arrived = tokio::time::timeout(Duration::from_millis(100), &mut server.ping).await;
-        profiles.save(&[original.clone()]).unwrap();
+        profiles.save(std::slice::from_ref(&original)).unwrap();
         drop(transaction);
         if ping_arrived.is_err() {
             server.wait_for_ping().await;
@@ -5921,19 +5933,19 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
             fn resolve(
                 &self,
                 connection_id: &str,
-            ) -> Result<(crate::redis_ws::domain::SshConfig, ConnectionSecrets), AppError> {
+            ) -> Result<(crate::redis_ws::domain::SshConfig, ConnectionSecrets), AppError>
+            {
                 assert_eq!(connection_id, "term-bastion");
-                let ssh: crate::redis_ws::domain::SshConfig = serde_json::from_value(
-                    serde_json::json!({
+                let ssh: crate::redis_ws::domain::SshConfig =
+                    serde_json::from_value(serde_json::json!({
                         "terminal_ssh_connection_id": "term-bastion",
                         "host": "106.14.192.55",
                         "port": 10022,
                         "username": "ops",
                         "auth_method": "password",
                         "has_password": true
-                    }),
-                )
-                .unwrap();
+                    }))
+                    .unwrap();
                 let secrets = ConnectionSecrets {
                     ssh_password: Some("terminal-db-secret".into()),
                     ..ConnectionSecrets::default()

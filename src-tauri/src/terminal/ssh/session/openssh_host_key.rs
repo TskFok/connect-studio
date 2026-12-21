@@ -621,7 +621,9 @@ pub(super) async fn confirm_unknown_host(
     )
     .await?;
     // 与清缓存及其他保存操作串行；不能在用户查看指纹期间持有锁。
-    let _cache_guard = crate::terminal::ssh::known_hosts::KNOWN_HOSTS_LOCK.lock().await;
+    let _cache_guard = crate::terminal::ssh::known_hosts::KNOWN_HOSTS_LOCK
+        .lock()
+        .await;
     crate::terminal::ssh::known_hosts::ensure_known_hosts_file(
         &crate::terminal::ssh::known_hosts::app_known_hosts_path(app)?,
     )?;
@@ -1357,8 +1359,12 @@ mod tests {
         }
 
         assert_eq!(
-            crate::terminal::ssh::known_hosts::clear_host_keys(&known_hosts, "FIXTURE.LOGICAL.INVALID", port)
-                .unwrap(),
+            crate::terminal::ssh::known_hosts::clear_host_keys(
+                &known_hosts,
+                "FIXTURE.LOGICAL.INVALID",
+                port
+            )
+            .unwrap(),
             1
         );
         assert_eq!(

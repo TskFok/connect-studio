@@ -446,10 +446,14 @@ where
 static CONNECTION_STORAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 pub(crate) fn lock_connection_storage() -> Result<std::sync::MutexGuard<'static, ()>, String> {
-    CONNECTION_STORAGE_LOCK.lock().map_err(|_| "无法锁定数据库连接配置".into())
+    CONNECTION_STORAGE_LOCK
+        .lock()
+        .map_err(|_| "无法锁定数据库连接配置".into())
 }
 
-pub(crate) fn load_connection_storage_internal(app: &AppHandle) -> Result<ConnectionStorageData, String> {
+pub(crate) fn load_connection_storage_internal(
+    app: &AppHandle,
+) -> Result<ConnectionStorageData, String> {
     let file_path = get_connections_file(app)?;
     load_connection_storage_from_path_with(
         &file_path,

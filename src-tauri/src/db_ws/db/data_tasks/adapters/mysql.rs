@@ -87,7 +87,9 @@ fn decode_payload(
             }
             encoded
                 .as_bytes()
-                .chunks_exact(2)
+                .as_chunks::<2>()
+                .0
+                .iter()
                 .map(|pair| {
                     std::str::from_utf8(pair)
                         .ok()
@@ -101,9 +103,9 @@ fn decode_payload(
             "null" => DataValue::Null,
             "int" => DataValue::Int(text()?.parse().map_err(|_| "MySQL 有符号整数溢出")?),
             "uint" => DataValue::UInt(text()?.parse().map_err(|_| "MySQL 无符号整数溢出")?),
-            "decimal" => {
-                DataValue::Decimal(crate::db_ws::db::data_tasks::value::normalize_decimal(text()?)?)
-            }
+            "decimal" => DataValue::Decimal(
+                crate::db_ws::db::data_tasks::value::normalize_decimal(text()?)?,
+            ),
             "text" => DataValue::Text(text()?.into()),
             "binary" => DataValue::Binary(bytes),
             "date" | "datetime" | "timestamp" | "time" => DataValue::Temporal {
@@ -689,9 +691,8 @@ impl MySqlSession {
             consistent_snapshot: true,
             protected_write: locking,
             schema_fingerprint,
-            configuration_fingerprint: crate::db_ws::db::data_tasks::executor::configuration_fingerprint(
-                &config,
-            ),
+            configuration_fingerprint:
+                crate::db_ws::db::data_tasks::executor::configuration_fingerprint(&config),
         };
         self.instance = Some(instance);
         self.actual_database = actual_database;
@@ -703,7 +704,9 @@ impl DataSession for MySqlSession {
     fn take_cleanup_errors(&mut self) -> Vec<String> {
         std::mem::take(&mut self.cleanup_errors)
     }
-    fn endpoint_identity(&self) -> Option<crate::db_ws::db::data_tasks::metadata::EndpointIdentity> {
+    fn endpoint_identity(
+        &self,
+    ) -> Option<crate::db_ws::db::data_tasks::metadata::EndpointIdentity> {
         Some(crate::db_ws::db::data_tasks::metadata::EndpointIdentity {
             database_type: DatabaseType::MySql,
             instance: self.instance.clone(),

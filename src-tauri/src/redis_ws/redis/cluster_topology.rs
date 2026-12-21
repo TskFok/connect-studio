@@ -320,10 +320,8 @@ fn parse_shard(
     }
     let mut primary = None;
     for (index, node) in parsed.iter().enumerate() {
-        if node.role == ClusterNodeRole::Primary {
-            if primary.replace(index).is_some() {
-                return Err(AppError::ClusterTopologyFailed);
-            }
+        if node.role == ClusterNodeRole::Primary && primary.replace(index).is_some() {
+            return Err(AppError::ClusterTopologyFailed);
         }
     }
     let primary = primary.ok_or(AppError::ClusterTopologyFailed)?;
@@ -498,7 +496,7 @@ fn parse_slot_ranges(value: &Value) -> Result<Vec<SlotRange>, AppError> {
         return Err(AppError::ClusterTopologyFailed);
     }
     let mut ranges = Vec::with_capacity(values.len() / 2);
-    for pair in values.chunks_exact(2) {
+    for pair in values.as_chunks::<2>().0 {
         ranges.push(valid_slot_range(
             value_as_u16(&pair[0]).ok_or(AppError::ClusterTopologyFailed)?,
             value_as_u16(&pair[1]).ok_or(AppError::ClusterTopologyFailed)?,
@@ -564,7 +562,7 @@ fn for_each_pair<'a>(
             Ok(())
         }
         Value::Array(values) | Value::Set(values) if values.len() % 2 == 0 => {
-            for pair in values.chunks_exact(2) {
+            for pair in values.as_chunks::<2>().0 {
                 callback(&pair[0], &pair[1]);
             }
             Ok(())
@@ -744,7 +742,7 @@ fn push_values<'a>(stack: &mut Vec<&'a Value>, children: &'a [Value]) -> Result<
     Ok(())
 }
 
-fn reserve_value_stack(stack: &Vec<&Value>, additional: usize) -> Result<(), AppError> {
+fn reserve_value_stack(stack: &[&Value], additional: usize) -> Result<(), AppError> {
     stack
         .len()
         .checked_add(additional)

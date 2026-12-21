@@ -1,5 +1,7 @@
 pub use crate::db_ws::db::batch_update::RowUpdate as SqliteRowUpdate;
-use crate::db_ws::db::batch_update::{build_batch_update_statements, BatchDialect, BatchUpdateStatement};
+use crate::db_ws::db::batch_update::{
+    build_batch_update_statements, BatchDialect, BatchUpdateStatement,
+};
 use crate::db_ws::db::dialect::SQLITE_DIALECT;
 use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 use crate::db_ws::db::result_budget::ResultBudget;
@@ -4495,7 +4497,10 @@ mod tests {
         .await
         .expect_err("byte limit exceeded");
 
-        assert_eq!(err, crate::db_ws::db::result_budget::result_bytes_exceeded());
+        assert_eq!(
+            err,
+            crate::db_ws::db::result_budget::result_bytes_exceeded()
+        );
 
         let _ = fs::remove_file(path);
     }

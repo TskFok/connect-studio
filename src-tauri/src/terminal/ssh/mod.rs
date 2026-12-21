@@ -4,9 +4,9 @@ pub mod config;
 #[cfg(not(target_os = "macos"))]
 pub(crate) mod host_key;
 pub(crate) mod host_key_prompt;
-pub(crate) mod known_hosts;
 #[cfg(not(target_os = "macos"))]
 pub(crate) mod keyboard_interactive;
+pub(crate) mod known_hosts;
 pub mod manager;
 pub mod path_secure;
 pub mod prompt;

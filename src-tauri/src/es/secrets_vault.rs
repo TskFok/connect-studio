@@ -184,8 +184,8 @@ impl EsSecretsVault {
         let unbound = UnboundKey::new(&aead::AES_256_GCM, &derived)
             .map_err(|_| "初始化 ES 加密密钥失败".to_string())?;
         let key = LessSafeKey::new(unbound);
-        let mut ciphertext =
-            serde_json::to_vec(vault).map_err(|error| format!("序列化 ES 凭据金库失败: {error}"))?;
+        let mut ciphertext = serde_json::to_vec(vault)
+            .map_err(|error| format!("序列化 ES 凭据金库失败: {error}"))?;
         let mut nonce = [0u8; aead::NONCE_LEN];
         SystemRandom::new()
             .fill(&mut nonce)
@@ -201,8 +201,8 @@ impl EsSecretsVault {
             nonce: STANDARD.encode(nonce),
             ciphertext: STANDARD.encode(ciphertext),
         };
-        let encoded =
-            serde_json::to_vec(&document).map_err(|error| format!("编码 ES 凭据金库失败: {error}"))?;
+        let encoded = serde_json::to_vec(&document)
+            .map_err(|error| format!("编码 ES 凭据金库失败: {error}"))?;
         write_private_file(&self.path, &encoded)
             .map_err(|error| format!("写入 ES 凭据金库文件失败: {error}"))
     }
@@ -215,12 +215,12 @@ impl EsSecretsVault {
         let mut migrated = 0_u32;
         let ai_key = ai_api_key_vault_key();
 
-        if !vault.values.contains_key(&ai_key) {
+        if let std::collections::hash_map::Entry::Vacant(e) = vault.values.entry(ai_key) {
             if let Some(value) = self
                 .legacy
                 .read_scoped_secret(AI_CONFIG_SCOPE, AI_API_KEY_ACCOUNT)?
             {
-                vault.values.insert(ai_key, value);
+                e.insert(value);
                 migrated += 1;
             }
         }
@@ -341,8 +341,16 @@ impl EsSecretsVault {
         })
     }
 
-    pub(crate) fn backup_values(&self) -> Result<std::collections::BTreeMap<String, String>, String> {
-        self.with_read(|vault| vault.values.iter().map(|(key, value)| (key.clone(), value.clone())).collect())
+    pub(crate) fn backup_values(
+        &self,
+    ) -> Result<std::collections::BTreeMap<String, String>, String> {
+        self.with_read(|vault| {
+            vault
+                .values
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        })
     }
 
     pub(crate) fn restore_backup_values(
@@ -350,7 +358,10 @@ impl EsSecretsVault {
         values: &std::collections::BTreeMap<String, String>,
     ) -> Result<(), String> {
         self.with_mut(|vault| {
-            vault.values = values.iter().map(|(key, value)| (key.clone(), value.clone())).collect();
+            vault.values = values
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
             Ok(())
         })
     }
@@ -503,7 +514,10 @@ mod tests {
         assert_eq!(legacy_after.scoped_reads.load(Ordering::SeqCst), 0);
         assert_eq!(
             reopened
-                .with_read(|v| v.values.get(&password_vault_key("es-1", "elastic")).cloned())
+                .with_read(|v| v
+                    .values
+                    .get(&password_vault_key("es-1", "elastic"))
+                    .cloned())
                 .unwrap()
                 .as_deref(),
             Some("super-secret-es-password")
@@ -664,7 +678,10 @@ mod tests {
             es_vault.load_vault(&empty_hint()).unwrap();
             assert_eq!(
                 es_vault
-                    .with_read(|v| v.values.get(&password_vault_key("es-1", "elastic")).cloned())
+                    .with_read(|v| v
+                        .values
+                        .get(&password_vault_key("es-1", "elastic"))
+                        .cloned())
                     .unwrap()
                     .as_deref(),
                 Some("es-pass")

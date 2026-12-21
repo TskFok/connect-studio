@@ -340,16 +340,20 @@ mod scrollback_tests {
     #[test]
     fn terminal_charset_is_normalized_before_it_is_stored() {
         let db = Database(Mutex::new(create_test_db()));
-        let mut settings = AppSettings::default();
-        settings.terminal_charset = "GBK".into();
+        let settings = AppSettings {
+            terminal_charset: "GBK".into(),
+            ..AppSettings::default()
+        };
         update_settings_with_capture(&db, settings, |_| {}).unwrap();
         {
             let conn = db.0.lock().unwrap();
             assert_eq!(stored_terminal_charset(&conn), "gbk");
         }
 
-        let mut settings = AppSettings::default();
-        settings.terminal_charset = "latin1".into();
+        let settings = AppSettings {
+            terminal_charset: "latin1".into(),
+            ..AppSettings::default()
+        };
         update_settings_with_capture(&db, settings, |_| {}).unwrap();
         let conn = db.0.lock().unwrap();
         assert_eq!(stored_terminal_charset(&conn), "utf-8");

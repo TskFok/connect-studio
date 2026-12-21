@@ -9,7 +9,10 @@ use std::time::Duration;
 
 /// `keepalive_interval_secs == 0` 时不发送客户端 keepalive（`keepalive_interval: None`）。
 /// `keepalive_max == 0` 时按 russh 语义不根据未应答次数断开（仅依赖 inactivity 等）。
-pub fn build_client_config(keepalive_interval_secs: u32, keepalive_max: u32) -> Arc<client::Config> {
+pub fn build_client_config(
+    keepalive_interval_secs: u32,
+    keepalive_max: u32,
+) -> Arc<client::Config> {
     let keepalive_interval = if keepalive_interval_secs > 0 {
         Some(Duration::from_secs(u64::from(keepalive_interval_secs)))
     } else {

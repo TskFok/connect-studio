@@ -202,7 +202,7 @@ pub fn encode_value(input: EncodeStringValueInput) -> Result<String, AppError> {
             } else {
                 8
             };
-            if digits.len() % width != 0 || digits.len() / width > MAX_STRING_BYTES {
+            if !digits.len().is_multiple_of(width) || digits.len() / width > MAX_STRING_BYTES {
                 return Err(AppError::InvalidInput);
             }
             digits

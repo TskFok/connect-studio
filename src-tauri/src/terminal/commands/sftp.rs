@@ -44,7 +44,9 @@ pub async fn sftp_download(
     request: SftpTransferRequest,
 ) -> Result<(), String> {
     let local = Path::new(&request.local_path);
-    let parent = local.parent().ok_or_else(|| "无效的本地保存路径".to_string())?;
+    let parent = local
+        .parent()
+        .ok_or_else(|| "无效的本地保存路径".to_string())?;
     if !parent.as_os_str().is_empty() && !parent.exists() {
         return Err("本地保存路径的父目录不存在".to_string());
     }

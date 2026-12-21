@@ -32,6 +32,9 @@ jobs:
       matrix:
         os: [ubuntu-24.04, macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    env:
+      # 只保留行号调试信息：测试 panic 仍可定位，链接测试二进制的内存和缓存体积大幅下降。
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v6
       - name: 安装 Linux 桌面依赖
@@ -43,7 +46,20 @@ jobs:
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
             libxdo-dev patchelf
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
-      - run: cargo check --manifest-path src-tauri/Cargo.toml --locked --tests
+      # 格式与平台无关，只在 Linux 上检查一次。
+      - name: cargo fmt
+        if: runner.os == 'Linux'
+        working-directory: src-tauri
+        run: cargo fmt --check
+      # 各平台 cfg 分支不同（macOS 走 portable-pty，其余走 russh），clippy 三个平台都跑。
+      - name: cargo clippy
+        working-directory: src-tauri
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: cargo test
+        working-directory: src-tauri
+        run: cargo test --locked

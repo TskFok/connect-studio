@@ -4,11 +4,13 @@ use crate::terminal::models::{
     AuthType, ConnectionInfo, ConnectionSummary, CreateConnectionRequest, UpdateConnectionRequest,
 };
 #[cfg(test)]
-use crate::terminal::models::{ConnectionExportFile, ImportConnectionsResult, CONNECTION_EXPORT_FILE_VERSION};
+use crate::terminal::models::{
+    ConnectionExportFile, ImportConnectionsResult, CONNECTION_EXPORT_FILE_VERSION,
+};
 use rusqlite::{params, Connection};
-use std::collections::HashSet;
 #[cfg(test)]
 use std::collections::HashMap;
+use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
@@ -748,7 +750,7 @@ mod tests {
             assert!(json.get(field).is_none(), "{field} leaked into summary");
         }
         assert_eq!(summaries[0].id, created.id);
-        assert_eq!(summaries[0].is_important, true);
+        assert!(summaries[0].is_important);
         let detail = get_by_id(&conn, &created.id).unwrap().unwrap();
         assert_eq!(detail.password.as_deref(), Some("secret-password"));
         assert_eq!(detail.private_key.as_deref(), Some("private-key"));

@@ -81,8 +81,8 @@ impl SshHostKeyStore {
             CheckResult::Failure => Err(AppError::SshHostKeyStoreFailed),
             CheckResult::NotFound => {
                 if let Some(shared_path) = self.shared_known_hosts.as_ref() {
-                    let _shared_guard = crate::terminal::ssh::known_hosts::KNOWN_HOSTS_LOCK
-                        .blocking_lock();
+                    let _shared_guard =
+                        crate::terminal::ssh::known_hosts::KNOWN_HOSTS_LOCK.blocking_lock();
                     if let Ok(pins) =
                         crate::es::terminal_ssh::read_known_host_pins(shared_path, host, port)
                     {
@@ -196,7 +196,8 @@ impl SshHostKeyStore {
         if raw.len() as u64 > MAX_STORE_BYTES {
             return Err(AppError::SshHostKeyStoreFailed);
         }
-        write_private_file(&self.path, raw.as_bytes()).map_err(|_| AppError::SshHostKeyStoreFailed)?;
+        write_private_file(&self.path, raw.as_bytes())
+            .map_err(|_| AppError::SshHostKeyStoreFailed)?;
         if let Some(shared_path) = self.shared_known_hosts.as_ref() {
             let _shared_guard = crate::terminal::ssh::known_hosts::KNOWN_HOSTS_LOCK.blocking_lock();
             let _ = crate::es::terminal_ssh::append_trusted_host_key(
@@ -265,8 +266,7 @@ impl SshHostKeyStore {
             }
         }
         if let Some(shared_path) = self.shared_known_hosts.as_ref() {
-            let _shared_guard =
-                crate::terminal::ssh::known_hosts::KNOWN_HOSTS_LOCK.blocking_lock();
+            let _shared_guard = crate::terminal::ssh::known_hosts::KNOWN_HOSTS_LOCK.blocking_lock();
             if let Ok(pins) = crate::es::terminal_ssh::read_known_host_pins(shared_path, host, port)
             {
                 for algorithm in pins.trusted_algorithms {
@@ -363,7 +363,7 @@ fn valid_key(key: &[u8], algorithm: &str) -> bool {
             "ssh-dss" => (0..4)
                 .all(|_| take_key_field(&mut remaining).is_some_and(|value| !value.is_empty())),
             "ecdsa-sha2-nistp256" | "ecdsa-sha2-nistp384" | "ecdsa-sha2-nistp521" => {
-                take_key_field(&mut remaining) == Some(algorithm[11..].as_bytes())
+                take_key_field(&mut remaining) == Some(&algorithm.as_bytes()[11..])
                     && take_key_field(&mut remaining).is_some_and(|value| !value.is_empty())
             }
             _ => false,

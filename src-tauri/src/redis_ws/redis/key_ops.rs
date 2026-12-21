@@ -105,12 +105,14 @@ pub(crate) fn key_summaries(
 }
 
 pub fn decode_stream_entry(id: &str, entries: Vec<String>) -> Result<StreamEntry, AppError> {
-    if id.trim().is_empty() || entries.is_empty() || entries.len() % 2 != 0 {
+    if id.trim().is_empty() || entries.is_empty() || !entries.len().is_multiple_of(2) {
         return Err(AppError::CommandFailed);
     }
 
     let fields = entries
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| {
             if pair[0].trim().is_empty() {
                 return Err(AppError::CommandFailed);
@@ -226,7 +228,10 @@ mod tests {
     // cannot complete this exchange; no wall-clock performance assertion is needed.
     async fn pipelined_connection(
         stages: Vec<Vec<Reply>>,
-    ) -> (crate::redis_ws::redis::RoutedConnection, tokio::task::JoinHandle<()>) {
+    ) -> (
+        crate::redis_ws::redis::RoutedConnection,
+        tokio::task::JoinHandle<()>,
+    ) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let server = tokio::spawn(async move {
@@ -276,11 +281,12 @@ mod tests {
             }
         });
         let client = ::redis::Client::open(format!("redis://{address}/")).unwrap();
-        let connection =
-            crate::redis_ws::redis::RoutedClient::Standalone(crate::redis_ws::redis::StandaloneClient::Direct(client))
-                .connection()
-                .await
-                .unwrap();
+        let connection = crate::redis_ws::redis::RoutedClient::Standalone(
+            crate::redis_ws::redis::StandaloneClient::Direct(client),
+        )
+        .connection()
+        .await
+        .unwrap();
         (connection, server)
     }
 
@@ -441,10 +447,12 @@ mod tests {
     #[tokio::test]
     async fn scan_all_keys_rejects_node_failures_even_on_the_final_page() {
         let mut failed_page = scan_page(0.into(), &["partial"], false);
-        failed_page.node_failures.push(crate::redis_ws::domain::NodeFailure {
-            node_id: "unavailable".into(),
-            code: "CLUSTER_NODE_UNAVAILABLE".into(),
-        });
+        failed_page
+            .node_failures
+            .push(crate::redis_ws::domain::NodeFailure {
+                node_id: "unavailable".into(),
+                code: "CLUSTER_NODE_UNAVAILABLE".into(),
+            });
         assert_eq!(
             collect_pages(vec![Ok(failed_page)]).await,
             Err(AppError::ClusterNodeUnavailable)

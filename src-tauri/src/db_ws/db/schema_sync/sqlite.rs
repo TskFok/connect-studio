@@ -1233,9 +1233,10 @@ mod tests {
             crate::db_ws::db::schema_compare::sqlite::load_snapshot(&source_pool, "main")
                 .await
                 .expect("load source snapshot");
-        let target_tables = crate::db_ws::db::schema_compare::sqlite::load_snapshot(&target_pool, "main")
-            .await
-            .expect("load target snapshot");
+        let target_tables =
+            crate::db_ws::db::schema_compare::sqlite::load_snapshot(&target_pool, "main")
+                .await
+                .expect("load target snapshot");
         let source_native = load_metadata(&source_pool, "main")
             .await
             .expect("load source metadata");

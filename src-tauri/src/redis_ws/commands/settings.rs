@@ -1,4 +1,6 @@
-use crate::redis_ws::{domain::AppSettings, error::AppError, persistence::JsonDocumentStore, AppState};
+use crate::redis_ws::{
+    domain::AppSettings, error::AppError, persistence::JsonDocumentStore, AppState,
+};
 
 #[tauri::command]
 pub fn get_app_settings(state: tauri::State<'_, AppState>) -> Result<AppSettings, AppError> {

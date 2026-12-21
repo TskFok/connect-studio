@@ -101,7 +101,8 @@ trait ImportExecutor {
 }
 
 trait TransactionalImportExecutor: ImportExecutor {
-    fn begin_transaction(&mut self) -> impl std::future::Future<Output = Result<(), String>> + Send;
+    fn begin_transaction(&mut self)
+        -> impl std::future::Future<Output = Result<(), String>> + Send;
     fn commit_transaction(
         &mut self,
     ) -> impl std::future::Future<Output = Result<(), String>> + Send;
@@ -416,7 +417,10 @@ fn split_sqlserver_batches(sql: &str) -> Vec<String> {
 
 #[cfg(test)]
 fn split_import_sql_for_database_type(database_type: &str, sql_text: &str) -> Vec<String> {
-    split_sql_statements_for_dialect(SqlImportDialect::from_database_type(database_type), sql_text)
+    split_sql_statements_for_dialect(
+        SqlImportDialect::from_database_type(database_type),
+        sql_text,
+    )
 }
 
 fn starts_with_chars(chars: &[char], start: usize, expected: &str) -> bool {
@@ -2079,8 +2083,7 @@ fn open_sql_import_file(file_path: &Path) -> Result<(std::fs::File, u64), String
     if meta.is_dir() {
         return Err("所选路径是目录，请选择 SQL 文件".to_string());
     }
-    let file =
-        std::fs::File::open(file_path).map_err(|e| format_fs_err("读取 SQL 文件失败", e))?;
+    let file = std::fs::File::open(file_path).map_err(|e| format_fs_err("读取 SQL 文件失败", e))?;
     Ok((file, meta.len()))
 }
 
@@ -2278,10 +2281,7 @@ fn is_sqlserver_routine_definition(tokens: &[String]) -> bool {
         Some("ALTER") => tokens.get(1).map(String::as_str),
         _ => None,
     };
-    matches!(
-        target,
-        Some("PROCEDURE" | "PROC" | "FUNCTION" | "TRIGGER")
-    )
+    matches!(target, Some("PROCEDURE" | "PROC" | "FUNCTION" | "TRIGGER"))
 }
 
 fn is_explicit_transaction_statement(dialect: &str, stmt: &str) -> bool {
@@ -2398,7 +2398,10 @@ enum TxRunOutcome {
     RolledBackOnError,
     RolledBackOnCancel,
     InterruptedInFlight,
-    RollbackFailed { cancelled: bool, error: String },
+    RollbackFailed {
+        cancelled: bool,
+        error: String,
+    },
     /// 事务内遇到不可执行错误（如显式事务语句、流读取/UTF-8 错误），已成功回滚，需作为 Err 返回给调用方
     AbortedRolledBack(String),
     /// 事务内遇到不可执行错误且回滚失败（需丢弃连接），需作为 Err 返回给调用方
@@ -2471,7 +2474,10 @@ impl ChannelStatementSource {
             while !token.is_cancelled() {
                 match stream.next_statement() {
                     Ok(Some(stmt)) => {
-                        if tx.blocking_send(StreamChannelMessage::Statement(stmt)).is_err() {
+                        if tx
+                            .blocking_send(StreamChannelMessage::Statement(stmt))
+                            .is_err()
+                        {
                             break;
                         }
                     }
@@ -2763,9 +2769,9 @@ async fn run_transactional_import_statements(
                 }
                 let _ = gate.close();
                 return Ok(match executor.rollback_transaction().await {
-                    Ok(()) => TxRunOutcome::AbortedRolledBack(format!(
-                        "{err}（已回滚此前已执行的语句）"
-                    )),
+                    Ok(()) => {
+                        TxRunOutcome::AbortedRolledBack(format!("{err}（已回滚此前已执行的语句）"))
+                    }
                     Err(rb_err) => TxRunOutcome::AbortedRollbackFailed(format!(
                         "{err}（且回滚事务失败：{rb_err}）"
                     )),

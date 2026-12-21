@@ -276,7 +276,7 @@ mod tests {
                 .set_read_timeout(Some(Duration::from_secs(3)))
                 .unwrap();
             let mut request = [0; 4096];
-            socket.read(&mut request).unwrap();
+            let _request_len = socket.read(&mut request).unwrap();
             write!(socket, "HTTP/1.1 {status}\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").unwrap();
             for part in parts {
                 if write!(socket, "{:x}\r\n", part.len())
@@ -430,7 +430,7 @@ mod tests {
                     .set_read_timeout(Some(Duration::from_secs(2)))
                     .unwrap();
                 let mut buf = [0; 4096];
-                socket.read(&mut buf).unwrap();
+                let _request_len = socket.read(&mut buf).unwrap();
                 if headers {
                     socket
                         .write_all(b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n")

@@ -202,7 +202,9 @@ async fn compare_databases_with_saved(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db_ws::models::types::{ConnectionConfig, DatabaseType, SshConfig, PASSWORD_REDACTED};
+    use crate::db_ws::models::types::{
+        ConnectionConfig, DatabaseType, SshConfig, PASSWORD_REDACTED,
+    };
     use time::OffsetDateTime;
 
     fn config(id: &str, database_type: DatabaseType) -> ConnectionConfig {

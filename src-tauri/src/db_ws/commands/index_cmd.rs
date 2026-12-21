@@ -398,7 +398,9 @@ async fn preview_index_with_pool(
 }
 
 /// 辅助函数: 构建索引列定义片段（`column`(`len`) ASC/DESC），由 `create_index` 与单测共用。
-pub fn build_columns_sql(columns: &[crate::db_ws::models::types::CreateIndexColumn]) -> Vec<String> {
+pub fn build_columns_sql(
+    columns: &[crate::db_ws::models::types::CreateIndexColumn],
+) -> Vec<String> {
     columns
         .iter()
         .map(|col| {
@@ -420,7 +422,9 @@ pub fn build_columns_sql(columns: &[crate::db_ws::models::types::CreateIndexColu
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db_ws::models::types::{CreateIndexColumn, CreateIndexRequest, IndexColumnInfo, IndexInfo};
+    use crate::db_ws::models::types::{
+        CreateIndexColumn, CreateIndexRequest, IndexColumnInfo, IndexInfo,
+    };
 
     #[tokio::test]
     async fn metadata_cache_index_ddl_invalidates_on_success_and_preserves_on_failure() {

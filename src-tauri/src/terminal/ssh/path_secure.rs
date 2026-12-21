@@ -48,6 +48,7 @@ pub fn parse_ls_1ap(listing: &str) -> Vec<RemoteFileEntry> {
 }
 
 /// 解析 `ls -lnAp` 输出，包含文件大小；目录名以 `/` 结尾。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn parse_ls_ln_ap(listing: &str) -> Vec<RemoteFileEntry> {
     let mut out = Vec::new();
     for line in listing.lines() {
@@ -81,6 +82,8 @@ pub fn parse_ls_ln_ap(listing: &str) -> Vec<RemoteFileEntry> {
     out
 }
 
+// 仅 macOS 的 OpenSSH 会话使用，其余平台只在测试中覆盖。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn parse_ls_long_line(line: &str) -> Option<(&str, u64, &str)> {
     let mut fields = Vec::with_capacity(8);
     let mut index = 0;
@@ -97,6 +100,7 @@ fn parse_ls_long_line(line: &str) -> Option<(&str, u64, &str)> {
     Some((fields[0], size, line[name_start..].trim_end()))
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn next_non_whitespace(s: &str, start: usize) -> Option<usize> {
     s.get(start..)?.char_indices().find_map(|(offset, ch)| {
         if ch.is_whitespace() {
@@ -107,6 +111,7 @@ fn next_non_whitespace(s: &str, start: usize) -> Option<usize> {
     })
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn next_whitespace(s: &str, start: usize) -> usize {
     s.get(start..)
         .and_then(|tail| {
