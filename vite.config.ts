@@ -92,7 +92,7 @@ export default defineConfig({
   },
   plugins: [react()],
   build: {
-    // 桌面端本地打包内含共享 monaco-runtime（~3.2 MB）、mermaid ELK（~1.4 MB）与 antd（~1.2 MB）分包
+    // 桌面端本地打包内含共享 monaco-runtime（~3.2 MB）与 antd（~1.2 MB）分包
     chunkSizeWarningLimit: 3500,
     rollupOptions: {
       output: {

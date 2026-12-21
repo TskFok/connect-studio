@@ -19,7 +19,7 @@ const purifyPackage = JSON.parse(
 );
 
 // Monaco 0.55.1 内嵌 DOMPurify 3.2.7，不受 npm overrides 影响。
-// 整份替换 ESM 入口，保留上游许可证及独立实例，避免与 Mermaid 共享 hooks。
+// 整份替换 ESM 入口，保留上游许可证及独立实例，避免与其他使用方共享 hooks。
 // 更新版本时必须重新审查嵌入路径、原始文件哈希和清洗回归测试。
 const originalHash =
   "9b2835fc7de5bd37faff156e83bf060067577a1f09c6620d9f37d5fa5e5970b1";

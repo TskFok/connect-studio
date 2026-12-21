@@ -55,7 +55,6 @@
     "json-bigint": "^1.0.0",
     "lucide-react": "^0.460.0",
     "lz4js": "^0.2.0",
-    "mermaid": "^10.9.5",
     "monaco-editor": "0.55.1",
     "msgpackr": "^2.1.0",
     "protobufjs": "^8.8.0",
@@ -75,10 +74,7 @@
       "minimatch": "11.0.13"
     },
     "browserslist": "^4.28.8",
-    "dompurify": "$dompurify",
-    "mermaid": {
-      "katex": "0.18.2"
-    }
+    "dompurify": "$dompurify"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",

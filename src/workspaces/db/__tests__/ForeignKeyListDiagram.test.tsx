@@ -16,12 +16,6 @@ import { isConnectionGloballyReadOnly } from "../utils/sqlFileIoUi";
 import { subscribeSqlCompletionInvalidation } from "../utils/sqlCompletionInvalidation";
 import type { SqlCompletionInvalidation } from "../utils/sqlCompletionInvalidation";
 
-vi.mock("../components/common/MermaidBlock", () => ({
-  MermaidBlock: ({ chart }: { chart: string }) => (
-    <div data-testid="mock-mermaid">{chart}</div>
-  ),
-}));
-
 vi.mock("../services/tauriCommands", () => ({
   listForeignKeys: vi.fn().mockResolvedValue([]),
   addForeignKey: vi.fn().mockResolvedValue(undefined),
@@ -264,15 +258,15 @@ describe("ForeignKeyList 关系图", () => {
     await waitFor(() => expect(api.listForeignKeys).toHaveBeenCalledTimes(1));
   }
 
-  it("关系图默认折叠，展开后显示 Mermaid", async () => {
+  it("关系图默认折叠，展开后显示关系图", async () => {
     await renderLoadedForeignKeyList();
 
-    expect(screen.queryByTestId("mock-mermaid")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("fk-diagram")).not.toBeInTheDocument();
     expect(screen.getByText("外键列表")).toBeInTheDocument();
 
     fireEvent.click(screen.getByText("关系图"));
 
-    expect(screen.getByTestId("mock-mermaid")).toBeInTheDocument();
+    expect(screen.getByTestId("fk-diagram")).toHaveTextContent("无外键关联");
   });
 
   it("展开关系图后外键列表仍可见且关系图区域可内部滚动", async () => {

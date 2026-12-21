@@ -28,7 +28,7 @@ import { useDatabaseStore } from "../../stores/databaseStore";
 import type { AddForeignKeyRequest, ForeignKeyInfo } from "../../types";
 import * as api from "../../services/tauriCommands";
 import { SafeInput } from "../common/SafeInput";
-import { MermaidBlock } from "../common/MermaidBlock";
+import { ForeignKeyDiagram } from "./ForeignKeyDiagram";
 import { buildForeignKeyMermaidDiagram } from "../../utils/foreignKeyMermaid";
 import { previewAddForeignKeySql } from "../../utils/foreignKeySql";
 import { isConnectionGloballyReadOnly } from "../../utils/sqlFileIoUi";
@@ -453,9 +453,9 @@ export function ForeignKeyList() {
                     type="secondary"
                     style={{ fontSize: 12, display: "block", marginBottom: 8 }}
                   >
-                    由 Mermaid 在本地渲染；可展开查看源码以便复制到文档。
+                    可展开 Mermaid 源码以便复制到文档。
                   </Text>
-                  <MermaidBlock chart={mermaidText} minHeight={120} />
+                  <ForeignKeyDiagram fks={fks} />
                   <Collapse
                     size="small"
                     style={{ marginTop: 8 }}
