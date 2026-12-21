@@ -105,11 +105,9 @@ jobs:
           sudo apt-get install -y --no-install-recommends \
             build-essential \
             pkg-config \
-            cmake \
             curl \
             wget \
             file \
-            libssl-dev \
             libdbus-1-dev \
             libwebkit2gtk-4.1-dev \
             libayatana-appindicator3-dev \
