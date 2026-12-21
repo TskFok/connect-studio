@@ -1,7 +1,7 @@
 import type { BackupMode } from "./backup";
 import { createElement, createRef } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { $req } from "../utils/dom";
+import { mountWorkspaceRoot } from "./workspaceRoot";
 import {
   RedisWorkspace,
   type RedisWorkspaceHandle,
@@ -31,7 +31,7 @@ export function initRedisWorkspace(
   callbacks: RedisWorkspaceCallbacks,
 ): RedisController {
   const container = $req("#redisWorkspaceRoot");
-  const root: Root = createRoot(container);
+  const root = mountWorkspaceRoot(container, { workspace: "Redis" });
   const workspaceRef = createRef<RedisWorkspaceHandle>();
 
   let isActive = false;

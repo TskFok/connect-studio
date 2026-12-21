@@ -1,7 +1,7 @@
 import type { BackupMode } from "./backup";
 import { createElement, createRef } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { $req } from "../utils/dom";
+import { mountWorkspaceRoot } from "./workspaceRoot";
 import {
   ApiWorkspace,
   type ApiWorkspaceEnvironmentSummary,
@@ -25,7 +25,7 @@ export interface ApiWorkspaceCallbacks {
 
 export function initApiWorkspace(callbacks: ApiWorkspaceCallbacks = {}): ApiWorkspaceController {
   const container = $req("#apiWorkspaceRoot");
-  const root: Root = createRoot(container);
+  const root = mountWorkspaceRoot(container, { workspace: "接口" });
   const workspaceRef = createRef<ApiWorkspaceHandle>();
   let isActive = false;
 

@@ -1,6 +1,6 @@
 import { createElement, createRef } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { $req } from "../utils/dom";
+import { mountWorkspaceRoot } from "./workspaceRoot";
 import {
   TerminalWorkspace,
   type TerminalWorkspaceHandle,
@@ -26,7 +26,7 @@ export function initTerminalWorkspace(
   callbacks: TerminalWorkspaceCallbacks,
 ): TerminalController {
   const container = $req("#terminalWorkspaceRoot");
-  const root: Root = createRoot(container);
+  const root = mountWorkspaceRoot(container, { workspace: "终端" });
   const workspaceRef = createRef<TerminalWorkspaceHandle>();
 
   let isActive = false;

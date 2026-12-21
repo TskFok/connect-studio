@@ -11,7 +11,7 @@ type LoadDiagnostic = {
   componentStack?: string;
 };
 
-function sanitize(text: string, limit: number) {
+export function sanitize(text: string, limit: number) {
   return redactSensitiveText(text)
     .replace(/(\b(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*)[^\r\n]+/gi, "$1[REDACTED]")
     .replace(/\b(?:Basic|Bearer|ApiKey)\s+[\w.~+/=-]+/gi, "[REDACTED]")

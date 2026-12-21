@@ -49,8 +49,8 @@ export class ErrorBoundary extends React.Component<Props, State> {
     return { hasError: true, error };
   }
 
-  componentDidCatch(error: Error, errorInfo: React.ErrorInfo) {
-    console.error("[ErrorBoundary] 捕获渲染错误:", error, errorInfo);
+  componentDidCatch(_error: Error, errorInfo: React.ErrorInfo) {
+    // 日志由工作台挂载根的 onCaughtError 统一上报（见 views/workspaceRoot）。
     this.setState({ errorInfo });
   }
 

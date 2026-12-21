@@ -1,7 +1,7 @@
 import type { BackupMode } from "./backup";
 import { createElement, createRef } from "react";
-import { createRoot, type Root } from "react-dom/client";
 import { $req } from "../utils/dom";
+import { mountWorkspaceRoot } from "./workspaceRoot";
 import {
   DbWorkspace,
   type DbWorkspaceHandle,
@@ -44,7 +44,7 @@ export function initDbWorkspace(
     .catch(() => undefined);
 
   const container = $req("#dbWorkspaceRoot");
-  const root: Root = createRoot(container);
+  const root = mountWorkspaceRoot(container, { workspace: "数据库" });
   const workspaceRef = createRef<DbWorkspaceHandle>();
 
   let isActive = callbacks.initialActive ?? true;
