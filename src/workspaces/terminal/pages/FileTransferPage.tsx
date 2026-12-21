@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { confirm as confirmDialog, open } from "@tauri-apps/plugin-dialog";
+import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
+import { pickDirectory } from "../../../services/localPaths";
 import { Link, useParams } from "react-router-dom";
 import {
   ArrowLeft,
@@ -817,6 +818,14 @@ export function FileTransferPage({
         if (decision.shouldContinue) approved.push({ file, overwrite: decision.overwrite });
       }
       if (!approved.length) return;
+      // 本地目录由前端浏览得到，Rust 只接受经原生确认放行（或经目录对话框选择）的路径。
+      const authorized = await invoke<boolean>("file_transfer_authorize_local", {
+        request: {
+          direction, localDir,
+          fileNames: direction === "upload" ? approved.map(({ file }) => file.name) : [],
+        },
+      });
+      if (!authorized || !canContinue()) return;
       const targets = direction === "download"
         ? await invoke<LocalTransferTarget[]>("file_transfer_resolve_local_targets", {
           request: { localDir, fileNames: approved.map(({ file }) => file.name) },
@@ -942,8 +951,8 @@ export function FileTransferPage({
   }, [loadRemoteDir, remotePathInput]);
 
   const chooseLocalDir = async () => {
-    const selected = await open({ directory: true, multiple: false });
-    if (typeof selected === "string") {
+    const selected = await pickDirectory();
+    if (selected) {
       await loadLocalDir(selected);
     }
   };

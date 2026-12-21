@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { pickOpenFile, pickSavePath } from "../services/localPaths";
 import { $req } from "../utils/dom";
 
 export type BackupMode = "merge" | "replace";
@@ -218,8 +218,8 @@ export function initGlobalBackup(deps: Omit<BackupDependencies, "run">) {
   confirmReplace.addEventListener("change", syncControls);
 
   chooseFile.addEventListener("click", () => void run(async () => {
-    const path = await open({ title: "选择整体备份文件", multiple: false, filters });
-    if (typeof path !== "string") return;
+    const path = await pickOpenFile({ title: "选择整体备份文件", filters });
+    if (!path) return;
     selectedPath = path;
     selectedFile.textContent = path;
     selectedFile.title = path;
@@ -232,7 +232,7 @@ export function initGlobalBackup(deps: Omit<BackupDependencies, "run">) {
     void run(async () => {
       const validation = backupInputError("export", password.value, confirmPassword.value, "", "merge", false);
       if (validation) throw new Error(validation);
-      const path = await save({ title: "导出整体备份", defaultPath: defaultFilename(), filters });
+      const path = await pickSavePath({ title: "导出整体备份", defaultName: defaultFilename(), filters });
       if (!path) return;
       status.textContent = "正在加密并导出备份…";
       showCounts("备份已导出", await coordinator.export(path, password.value));

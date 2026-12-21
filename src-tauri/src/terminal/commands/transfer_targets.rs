@@ -108,7 +108,7 @@ fn resolve_local_targets_with_case(
     Ok(targets)
 }
 
-fn validate_file_name(name: &str) -> Result<(), String> {
+pub(super) fn validate_file_name(name: &str) -> Result<(), String> {
     use std::path::Component;
     if name.is_empty() || name.contains('\0') || name.contains('/') {
         return Err("本地文件名必须是单个普通名称".into());

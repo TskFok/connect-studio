@@ -23,6 +23,7 @@ vi.mock("./views/api", () => ({
 }));
 vi.mock("@tauri-apps/api/app", () => ({ setTheme: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: async () => "backup.json" }));
+vi.mock("./services/localPaths", () => ({ pickSavePath: async () => "backup.json", pickOpenFile: async () => null }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue({}) }));
 
 beforeAll(async () => {

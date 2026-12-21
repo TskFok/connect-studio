@@ -12,7 +12,7 @@ import {
   Spin,
 } from "antd";
 import { ImportOutlined, ExportOutlined } from "@ant-design/icons";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { pickOpenFile, pickSavePath } from "../../../../services/localPaths";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import * as api from "../../services/tauriCommands";
 import { useDatabaseStore } from "../../stores/databaseStore";
@@ -338,13 +338,10 @@ export function DatabaseSqlFileActions({
       return;
     }
 
-    const chosen = await open({
-      multiple: false,
-      directory: false,
+    const filePath = await pickOpenFile({
       filters: [{ name: "SQL", extensions: ["sql"] }],
     });
-    const filePath = Array.isArray(chosen) ? chosen[0] : chosen;
-    if (!filePath || typeof filePath !== "string") return;
+    if (!filePath) return;
 
     const skipDangerConfirm =
       activeConnection?.config.skip_dangerous_sql_confirm === true;
@@ -476,8 +473,8 @@ export function DatabaseSqlFileActions({
     let outPath: string | null;
     setChoosingExportPath(true);
     try {
-      outPath = await save({
-        defaultPath,
+      outPath = await pickSavePath({
+        defaultName: defaultPath,
         filters: [{ name: "SQL", extensions: ["sql"] }],
       });
     } catch (e) {

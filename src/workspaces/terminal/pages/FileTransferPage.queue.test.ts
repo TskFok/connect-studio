@@ -44,6 +44,7 @@ let sessions: string[];
 let deferNextHistory: boolean;
 let resolveOldHistory: ((rows: unknown[]) => void) | undefined;
 let historyRows: unknown[];
+let authorizeLocal: boolean;
 
 function calls(command: string) { return vi.mocked(invoke).mock.calls.filter(([name]) => name === command); }
 async function click(selector: string) {
@@ -63,7 +64,7 @@ beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   vi.clearAllMocks(); vi.stubEnv("VITE_SSHX_TRANSFER_LIMIT", "1"); mocks.listeners.clear();
   transfers = []; sessions = []; safeTargets = true; historyFails = false; delayLocalRefresh = false; resolveLocalRefresh = undefined;
-  deferNextHistory = false; resolveOldHistory = undefined; historyRows = [];
+  deferNextHistory = false; resolveOldHistory = undefined; historyRows = []; authorizeLocal = true;
   useAppStore.setState({ connections: [connection], groups: [] });
   vi.mocked(invoke).mockImplementation(async (command, args) => {
     const request = (args as { request?: Record<string, unknown> } | undefined)?.request;
@@ -82,6 +83,7 @@ beforeEach(() => {
       if (historyFails) throw "history unavailable";
       return historyRows;
     }
+    if (command === "file_transfer_authorize_local") return authorizeLocal;
     if (command === "file_transfer_resolve_local_targets") return (request!.fileNames as string[]).map((fileName) => ({
       fileName, concurrencySafe: safeTargets, targetKeys: [`volume:directory:${fileName}`],
     }));
@@ -99,6 +101,17 @@ afterEach(async () => {
 });
 
 describe("FileTransferPage 真实队列接入", () => {
+  it("传输前请求 Rust 授权本地目录，用户在原生确认框拒绝时不入队", async () => {
+    authorizeLocal = false;
+    await mountAndSelect();
+    expect(calls("file_transfer_authorize_local")).toEqual([["file_transfer_authorize_local", {
+      request: { direction: "download", localDir: "/local", fileNames: [] },
+    }]]);
+    expect(calls("file_transfer_resolve_local_targets")).toHaveLength(0);
+    expect(calls("file_transfer_download")).toHaveLength(0);
+    expect(transfers).toHaveLength(0);
+  });
+
   it("默认串行，取消queued不调用后端，整批完成仅刷新一次目录和历史", async () => {
     await mountAndSelect();
     expect(transfers.map((item) => item.name)).toEqual(["a.bin"]);

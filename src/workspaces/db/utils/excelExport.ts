@@ -1,4 +1,4 @@
-import { save } from "@tauri-apps/plugin-dialog";
+import { pickSavePath } from "../../../services/localPaths";
 import {
   cancelBinaryExport,
   prepareBinaryExport,
@@ -83,8 +83,8 @@ export async function exportExcelWithDialog(
   let prepared: PreparedExcelExport | undefined;
   let exportId: string | undefined;
   try {
-    const path = await save({
-      defaultPath: suggestedFileName,
+    const path = await pickSavePath({
+      defaultName: suggestedFileName,
       filters: [{ name: "Excel", extensions: ["xlsx"] }],
     });
     if (path == null || signal?.aborted) return false;

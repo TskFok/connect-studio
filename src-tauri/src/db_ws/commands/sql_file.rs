@@ -16,6 +16,7 @@ use crate::db_ws::models::types::{
     ExportSqlFileResult, ImportSqlFileResult, ImportSqlStatementFailure, TableInfo,
 };
 use crate::db_ws::AppState;
+use crate::local_paths::LocalPathGrants;
 use mysql_async::prelude::*;
 use mysql_async::Value as MyValue;
 use std::collections::BTreeMap;
@@ -2136,12 +2137,14 @@ fn preview_sql_file_dangerous_statements(
 
 #[tauri::command]
 pub async fn preview_sql_file_import(
+    grants: State<'_, LocalPathGrants>,
     database_type: Option<String>,
     file_path: String,
 ) -> Result<PreviewSqlFileImportResult, String> {
     let database_type = database_type.unwrap_or_else(|| "mysql".to_string());
+    let file_path = grants.require_read_file(&file_path)?;
     tokio::task::spawn_blocking(move || -> Result<PreviewSqlFileImportResult, String> {
-        let (file, _) = open_sql_import_file(Path::new(&file_path))?;
+        let (file, _) = open_sql_import_file(&file_path)?;
         preview_sql_file_dangerous_statements_from_reader(&database_type, file)
     })
     .await
@@ -2526,6 +2529,7 @@ impl AsyncStatementSource for ChannelStatementSource {
 pub async fn import_sql_file<R: tauri::Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
+    grants: State<'_, LocalPathGrants>,
     conn_id: String,
     database: Option<String>,
     file_path: String,
@@ -2579,6 +2583,11 @@ pub async fn import_sql_file<R: tauri::Runtime>(
             DatabasePoolHandle::SqlServer(_) => "sqlserver",
             DatabasePoolHandle::ClickHouse(_) => "clickhouse",
         };
+        // 已取消的导入不触碰文件；授权检查放在真正打开文件之前。
+        let file_path = grants
+            .require_read_file(&file_path)?
+            .to_string_lossy()
+            .into_owned();
         let opened = token
             .run(open_import_statement_stream(
                 file_path,
@@ -3960,6 +3969,7 @@ fn ensure_export_table_exists(table: Option<&str>, found: bool) -> Result<(), St
 pub async fn export_database_to_file<R: tauri::Runtime>(
     app: AppHandle<R>,
     state: State<'_, AppState>,
+    grants: State<'_, LocalPathGrants>,
     conn_id: String,
     database: String,
     file_path: String,
@@ -3990,8 +4000,9 @@ pub async fn export_database_to_file<R: tauri::Runtime>(
         include_data,
         max_rows: u64::from(max_rows_per_table.clamp(1, 1_000_000)),
     };
-    let path = Path::new(&file_path);
-    let temp_file = crate::db_ws::util::secure_fs::stage_file_replacement(path)
+    let path = grants.take_save_file(&file_path)?;
+    let file_path = path.to_string_lossy().into_owned();
+    let temp_file = crate::db_ws::util::secure_fs::stage_file_replacement(&path)
         .map_err(|e| format_fs_err("创建导出文件失败", e))?;
     let file = temp_file
         .reopen()
@@ -4010,7 +4021,7 @@ pub async fn export_database_to_file<R: tauri::Runtime>(
         run_sql_export(&app, pool, file_path.clone(), options, BufWriter::new(file)).await?;
     guard.finish()?;
     temp_file
-        .persist(path)
+        .persist(&path)
         .map_err(|e| format_fs_err("保存导出文件失败", e.error))?;
     Ok(result)
 }

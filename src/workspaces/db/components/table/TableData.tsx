@@ -51,7 +51,7 @@ import {
   StopOutlined,
   ExportOutlined,
 } from "@ant-design/icons";
-import { save } from "@tauri-apps/plugin-dialog";
+import { pickSavePath } from "../../../../services/localPaths";
 import { writeTextFile } from "../../services/tauriCommands";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -1740,8 +1740,8 @@ export function TableData() {
       let path: string | null = null;
       if (insertOutput === "file") {
         const safeTable = table.replace(/[<>:"/\\|?*\p{Cc}]/gu, "_");
-        path = await save({
-          defaultPath: `${safeTable}_selected.sql`,
+        path = await pickSavePath({
+          defaultName: `${safeTable}_selected.sql`,
           filters: [{ name: "SQL", extensions: ["sql"] }],
         });
         if (!path || !stillCurrent()) return;

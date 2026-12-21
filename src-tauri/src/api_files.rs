@@ -3,45 +3,17 @@
 //! 请求体引用的本地文件需经对话框选择或原生确认授权后才能读取。
 use crate::api_store::{self, ApiStore};
 use crate::db_ws::util::secure_fs::stage_file_replacement;
+use crate::local_paths::{blocking, confirm_native, with_filters, DialogFilter};
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Deserialize;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use tauri::{ipc::Response, AppHandle, State};
-use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, MessageDialogButtons, MessageDialogKind};
+use tauri_plugin_dialog::DialogExt;
 
 /// 请求体文件读入内存后整体发送，过大文件会拖垮 WebView。
 const MAX_REQUEST_FILE_BYTES: u64 = 256 * 1024 * 1024;
 const MAX_IMPORT_TEXT_BYTES: u64 = 64 * 1024 * 1024;
-
-#[derive(Deserialize)]
-pub(crate) struct DialogFilter {
-    name: String,
-    extensions: Vec<String>,
-}
-
-fn with_filters(
-    mut dialog: FileDialogBuilder<tauri::Wry>,
-    title: Option<String>,
-    filters: Vec<DialogFilter>,
-) -> FileDialogBuilder<tauri::Wry> {
-    if let Some(title) = title {
-        dialog = dialog.set_title(title);
-    }
-    for filter in filters {
-        let extensions: Vec<&str> = filter.extensions.iter().map(String::as_str).collect();
-        dialog = dialog.add_filter(filter.name, &extensions);
-    }
-    dialog
-}
-
-async fn blocking<T: Send + 'static>(
-    op: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(op)
-        .await
-        .map_err(|_| "文件操作被中断".to_owned())?
-}
 
 fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
     let mut file = stage_file_replacement(path).map_err(|e| format!("创建临时文件失败：{e}"))?;
@@ -168,13 +140,12 @@ pub(crate) async fn api_read_request_file(
         let resolved = canonical(&path)?;
         let key = resolved.to_string_lossy().into_owned();
         if !api_store::file_granted(&store, &key)? {
-            let allowed = app
-                .dialog()
-                .message(format!("接口请求需要读取本地文件并作为请求体发送：\n\n{key}\n\n仅在你信任当前请求时允许。"))
-                .title("允许读取文件？")
-                .kind(MessageDialogKind::Warning)
-                .buttons(MessageDialogButtons::OkCancelCustom("允许读取".into(), "取消".into()))
-                .blocking_show();
+            let allowed = confirm_native(
+                &app,
+                "允许读取文件？",
+                format!("接口请求需要读取本地文件并作为请求体发送：\n\n{key}\n\n仅在你信任当前请求时允许。"),
+                "允许读取",
+            );
             if !allowed {
                 return Err(format!("未授权读取文件：{path}"));
             }

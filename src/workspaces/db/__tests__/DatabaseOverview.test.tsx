@@ -20,7 +20,7 @@ import { useConnectionStore } from "../stores/connectionStore";
 import { useFavoriteStore } from "../stores/favoriteStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { LIST_TABLE_IDS } from "../utils/listTableColumns";
-import { save } from "@tauri-apps/plugin-dialog";
+import { pickSavePath as save } from "../../../services/localPaths";
 
 vi.mock("../services/tauriCommands", () => ({
   executeSql: vi.fn(),
@@ -28,7 +28,7 @@ vi.mock("../services/tauriCommands", () => ({
   exportDatabaseToFile: vi.fn(),
 }));
 
-vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
+vi.mock("../../../services/localPaths", () => ({ pickSavePath: vi.fn() }));
 
 const mockTables: TableInfo[] = [
   {
@@ -360,7 +360,7 @@ describe("DatabaseOverview", () => {
     await act(async () => fireEvent.click(saveButton));
     expect(api.exportDatabaseToFile).not.toHaveBeenCalled();
     expect(save).toHaveBeenCalledWith({
-      defaultPath: "users.sql",
+      defaultName: "users.sql",
       filters: [{ name: "SQL", extensions: ["sql"] }],
     });
     fireEvent.click(saveButton);

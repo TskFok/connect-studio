@@ -59,9 +59,9 @@ vi.mock("../services/tauriCommands", () => ({
   disconnect: vi.fn(),
 }));
 
-vi.mock("@tauri-apps/plugin-dialog", () => ({
-  open: vi.fn(),
-  save: vi.fn(),
+vi.mock("../../../services/localPaths", () => ({
+  pickOpenFile: vi.fn(),
+  pickSavePath: vi.fn(),
 }));
 
 vi.mock("@tauri-apps/api/event", () => ({
@@ -70,7 +70,7 @@ vi.mock("@tauri-apps/api/event", () => ({
 
 const mockApi = vi.mocked(api);
 
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { pickOpenFile as open, pickSavePath as save } from "../../../services/localPaths";
 
 const notReadonlySelect: SqlExecuteResult = {
   result_type: "select",
@@ -233,8 +233,6 @@ describe("DatabaseSqlFileActions", () => {
       );
     });
     expect(open).toHaveBeenCalledWith({
-      multiple: false,
-      directory: false,
       filters: [{ name: "SQL", extensions: ["sql"] }],
     });
     expect(mockPreviewSqlFileImport).toHaveBeenCalledWith(

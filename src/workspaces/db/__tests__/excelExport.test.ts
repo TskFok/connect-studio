@@ -1,13 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { exportExcelWithDialog } from "../utils/excelExport";
-import { save } from "@tauri-apps/plugin-dialog";
+import { pickSavePath as save } from "../../../services/localPaths";
 import {
   cancelBinaryExport,
   prepareBinaryExport,
   writeBinaryExport,
 } from "../services/tauriCommands";
 
-vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
+vi.mock("../../../services/localPaths", () => ({ pickSavePath: vi.fn() }));
 vi.mock("../services/tauriCommands", () => ({
   prepareBinaryExport: vi.fn(),
   writeBinaryExport: vi.fn(),

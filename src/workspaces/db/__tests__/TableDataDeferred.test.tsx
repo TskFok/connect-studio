@@ -38,9 +38,9 @@ vi.mock("../utils/excelExport", () => ({
 }));
 
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { save } from "@tauri-apps/plugin-dialog";
+import { pickSavePath as save } from "../../../services/localPaths";
 
-vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
+vi.mock("../../../services/localPaths", () => ({ pickSavePath: vi.fn() }));
 
 const mockApi = vi.mocked(api);
 const mockedWriteText = vi.mocked(writeText);
@@ -640,7 +640,7 @@ describe("TableData 大字段按需加载", () => {
       );
     });
     expect(save).toHaveBeenCalledWith({
-      defaultPath: "articles_selected.sql",
+      defaultName: "articles_selected.sql",
       filters: [{ name: "SQL", extensions: ["sql"] }],
     });
     expect(mockApi.queryFullRows.mock.calls).toEqual([

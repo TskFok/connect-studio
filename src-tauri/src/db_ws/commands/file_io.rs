@@ -1,7 +1,8 @@
 use crate::db_ws::util::secure_fs::stage_file_replacement;
 use crate::db_ws::AppState;
+use crate::local_paths::LocalPathGrants;
 use std::io::Write;
-use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::http::HeaderMap;
@@ -11,16 +12,24 @@ use uuid::Uuid;
 
 const BINARY_EXPORT_TTL: Duration = Duration::from_secs(5 * 60);
 
-/// 将文本写入用户通过系统对话框选择的路径
+/// 将文本写入用户经 `local_pick_save_path` 选择的路径；未经 Rust 对话框登记的路径一律拒绝。
 #[tauri::command]
-pub async fn write_text_file(path: String, contents: String) -> Result<(), String> {
+pub async fn write_text_file(
+    grants: State<'_, LocalPathGrants>,
+    path: String,
+    contents: String,
+) -> Result<(), String> {
+    let path = grants.take_save_file(&path)?;
+    write_text_atomically(path, contents).await
+}
+
+async fn write_text_atomically(path: PathBuf, contents: String) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
-        let path = Path::new(&path);
         let mut file =
-            stage_file_replacement(path).map_err(|e| format!("创建临时文件失败: {e}"))?;
+            stage_file_replacement(&path).map_err(|e| format!("创建临时文件失败: {e}"))?;
         file.write_all(contents.as_bytes())
             .map_err(|e| format!("写入文件失败: {e}"))?;
-        file.persist(path)
+        file.persist(&path)
             .map_err(|e| format!("保存文件失败: {}", e.error))?;
         Ok(())
     })
@@ -107,10 +116,17 @@ async fn write_binary_export_payload(
     .map_err(|error| format!("写入文件任务失败: {error}"))?
 }
 
-/// 登记用户选定的路径；此时不创建或截断文件。
+/// 登记用户经 `local_pick_save_path` 选定的路径（领取其一次性保存授权）；此时不创建或截断文件。
 #[tauri::command]
-pub fn prepare_binary_export(path: String, state: State<'_, AppState>) -> Result<String, String> {
-    state.binary_exports.prepare(path, Instant::now())
+pub fn prepare_binary_export(
+    path: String,
+    state: State<'_, AppState>,
+    grants: State<'_, LocalPathGrants>,
+) -> Result<String, String> {
+    let path = grants.take_save_file(&path)?;
+    state
+        .binary_exports
+        .prepare(path.to_string_lossy().into_owned(), Instant::now())
 }
 
 /// 领取一次性 ID 后在锁外写盘，原始请求头中仅传输 ASCII UUID。
@@ -131,7 +147,7 @@ pub fn cancel_binary_export(export_id: String, state: State<'_, AppState>) -> Re
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
+    use std::path::Path;
     use std::sync::{Arc, Barrier};
     use std::time::{Duration, Instant};
     use tauri::http::{HeaderMap, HeaderValue};
@@ -169,7 +185,7 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
 
         let sql = "INSERT INTO sample VALUES ('中文');\n";
-        write_text_file(path.to_string_lossy().into_owned(), sql.to_string())
+        write_text_atomically(path.clone(), sql.to_string())
             .await
             .unwrap();
 
@@ -178,6 +194,38 @@ mod tests {
             std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
             0o600
         );
+    }
+
+    #[tokio::test]
+    async fn text_and_binary_exports_require_a_rust_dialog_save_grant() {
+        use tauri::Manager;
+        let app = tauri::test::mock_builder()
+            .manage(AppState::new())
+            .manage(LocalPathGrants::default())
+            .build(tauri::test::mock_context(tauri::test::noop_assets()))
+            .unwrap();
+        let dir = TestDirectory::new();
+        let path = dir.path("任意路径.sql");
+        let arg = path.to_string_lossy().into_owned();
+        let error = write_text_file(app.state(), arg.clone(), "x".into())
+            .await
+            .unwrap_err();
+        assert!(error.contains("未授权写入"));
+        assert!(!path.exists());
+        assert!(prepare_binary_export(arg.clone(), app.state(), app.state()).is_err());
+
+        app.state::<LocalPathGrants>()
+            .grant_save_file(&path)
+            .unwrap();
+        write_text_file(app.state(), arg.clone(), "ok".into())
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "ok");
+        // 一次选择只能写入一次。
+        assert!(write_text_file(app.state(), arg, "again".into())
+            .await
+            .is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "ok");
     }
 
     fn headers(export_id: &str) -> HeaderMap {

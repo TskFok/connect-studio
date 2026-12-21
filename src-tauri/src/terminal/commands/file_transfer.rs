@@ -1,4 +1,6 @@
+use crate::local_paths::{blocking, confirm_native, LocalPathGrants};
 use crate::terminal::commands::transfer_progress::ProgressGate;
+use crate::terminal::commands::transfer_targets::validate_file_name;
 use crate::terminal::db::{file_transfer, Database};
 use crate::terminal::models::{
     FileTransferCancelRequest, FileTransferDirection, FileTransferDownloadRequest,
@@ -10,6 +12,7 @@ use crate::terminal::ssh::manager::SessionManager;
 use crate::terminal::ssh::path_secure::{
     join_remote_relative, validate_remote_abs_path_for_exec, validate_remote_relative,
 };
+use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -138,6 +141,124 @@ async fn run_local_directory_task<T: Send + 'static>(
         .map_err(|e| format!("本地目录任务异常: {e}"))?
 }
 
+/// 原生确认框中最多列出的文件数，其余以计数概括。
+const AUTHORIZE_LIST_LIMIT: usize = 10;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileTransferAuthorizeLocalRequest {
+    direction: FileTransferDirection,
+    local_dir: String,
+    #[serde(default)]
+    file_names: Vec<String>,
+}
+
+enum LocalAuthorization {
+    Granted,
+    Upload(Vec<PathBuf>),
+    Download(PathBuf),
+}
+
+fn pending_local_authorization(
+    grants: &LocalPathGrants,
+    request: &FileTransferAuthorizeLocalRequest,
+) -> Result<LocalAuthorization, String> {
+    let dir = PathBuf::from(&request.local_dir)
+        .canonicalize()
+        .map_err(|e| format!("无法访问本地目录: {e}"))?;
+    if !dir.is_dir() {
+        return Err("本地路径不是目录".to_string());
+    }
+    match request.direction {
+        FileTransferDirection::Download => Ok(if grants.write_dir_granted(&dir)? {
+            LocalAuthorization::Granted
+        } else {
+            LocalAuthorization::Download(dir)
+        }),
+        FileTransferDirection::Upload => {
+            if request.file_names.is_empty() || request.file_names.len() > 10_000 {
+                return Err("上传文件数量无效".to_string());
+            }
+            let mut pending = Vec::new();
+            for name in &request.file_names {
+                validate_file_name(name)?;
+                // 规范化后再判断：指向其他位置的符号链接按真实路径展示和授权。
+                let path = dir
+                    .join(name)
+                    .canonicalize()
+                    .map_err(|e| format!("无法访问本地文件 {name}: {e}"))?;
+                if !grants.read_file_granted(&path)? {
+                    pending.push(path);
+                }
+            }
+            Ok(if pending.is_empty() {
+                LocalAuthorization::Granted
+            } else {
+                LocalAuthorization::Upload(pending)
+            })
+        }
+    }
+}
+
+fn upload_confirmation_message(paths: &[PathBuf]) -> String {
+    let mut lines: Vec<String> = paths
+        .iter()
+        .take(AUTHORIZE_LIST_LIMIT)
+        .map(|path| path.display().to_string())
+        .collect();
+    if paths.len() > AUTHORIZE_LIST_LIMIT {
+        lines.push(format!("……等共 {} 个文件", paths.len()));
+    }
+    format!(
+        "将读取以下本地文件并上传到远程服务器：\n\n{}\n\n仅在这是你本人发起的上传时允许。",
+        lines.join("\n")
+    )
+}
+
+/// 文件传输面板中的本地目录由前端浏览得到，未经 Rust 对话框选择，传输前须由用户在原生确认框中放行：
+/// 上传只放行本批文件；下载只放行目标目录本身（不含子目录）在本次运行内的写入。
+/// 经 `local_pick_directory` 选择的目录及其子目录无需再次确认。已授权或用户放行时返回 `true`。
+#[tauri::command]
+pub async fn file_transfer_authorize_local(
+    app: AppHandle,
+    grants: State<'_, LocalPathGrants>,
+    request: FileTransferAuthorizeLocalRequest,
+) -> Result<bool, String> {
+    let pending = pending_local_authorization(&grants, &request)?;
+    let (title, message, ok_label) = match &pending {
+        LocalAuthorization::Granted => return Ok(true),
+        LocalAuthorization::Upload(paths) => (
+            "允许上传本地文件？",
+            upload_confirmation_message(paths),
+            "允许上传",
+        ),
+        LocalAuthorization::Download(dir) => (
+            "允许下载到本地目录？",
+            format!(
+                "将把远程文件写入本地目录：\n\n{}\n\n允许后，本次运行期间下载到该目录（不含子目录）不再询问。",
+                dir.display()
+            ),
+            "允许下载",
+        ),
+    };
+    let allowed = blocking(move || Ok(confirm_native(&app, title, message, ok_label))).await?;
+    if !allowed {
+        return Ok(false);
+    }
+    match pending {
+        LocalAuthorization::Granted => {}
+        LocalAuthorization::Upload(paths) => {
+            for path in paths {
+                grants.grant_read_file(&path)?;
+            }
+        }
+        LocalAuthorization::Download(dir) => {
+            grants.grant_write_dir_exact(&dir)?;
+        }
+    }
+    Ok(true)
+}
+
 #[tauri::command]
 pub async fn file_transfer_list_remote_dir(
     manager: State<'_, SessionManager>,
@@ -154,11 +275,13 @@ pub async fn file_transfer_upload(
     db: State<'_, Database>,
     manager: State<'_, SessionManager>,
     cancellations: State<'_, TransferCancellationManager>,
+    grants: State<'_, LocalPathGrants>,
     request: FileTransferUploadRequest,
 ) -> Result<(), String> {
     validate_transfer_id(&request.transfer_id)?;
+    // 只上传经对话框选择或 `file_transfer_authorize_local` 放行的文件。
+    let local = grants.require_read_file(&request.local_path)?;
     let transfer = cancellations.register_scoped(&request.transfer_id)?;
-    let local = PathBuf::from(&request.local_path);
     if !local.is_file() {
         return Err("本地路径不是已存在的文件".to_string());
     }
@@ -268,15 +391,17 @@ pub async fn file_transfer_download(
     db: State<'_, Database>,
     manager: State<'_, SessionManager>,
     cancellations: State<'_, TransferCancellationManager>,
+    grants: State<'_, LocalPathGrants>,
     request: FileTransferDownloadRequest,
 ) -> Result<(), String> {
     validate_transfer_id(&request.transfer_id)?;
+    // 只写入经对话框选择或 `file_transfer_authorize_local` 放行的目录。
+    let local_dir_path = grants.require_write_dir(&request.local_dir)?;
     let transfer = cancellations.register_scoped(&request.transfer_id)?;
     let remote_path = validate_remote_abs_path_for_exec(&request.remote_path)?;
     let (remote_dir, file_name) = split_remote_file_path(&remote_path)?;
     validate_remote_relative(&file_name)?;
 
-    let local_dir_path = PathBuf::from(&request.local_dir);
     if !local_dir_path.is_dir() {
         return Err("本地保存目录不存在".to_string());
     }
@@ -654,6 +779,75 @@ fn validate_local_download_target(path: &Path, overwrite: bool) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn authorize_request(
+        direction: FileTransferDirection,
+        dir: &Path,
+        names: &[&str],
+    ) -> FileTransferAuthorizeLocalRequest {
+        FileTransferAuthorizeLocalRequest {
+            direction,
+            local_dir: dir.to_string_lossy().into_owned(),
+            file_names: names.iter().map(|name| (*name).to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn upload_authorization_lists_only_ungranted_files() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("a.txt"), "a").unwrap();
+        std::fs::write(dir.path().join("b.txt"), "b").unwrap();
+        let grants = LocalPathGrants::default();
+        grants.grant_read_file(&dir.path().join("a.txt")).unwrap();
+        let request = authorize_request(
+            FileTransferDirection::Upload,
+            dir.path(),
+            &["a.txt", "b.txt"],
+        );
+        let LocalAuthorization::Upload(pending) =
+            pending_local_authorization(&grants, &request).unwrap()
+        else {
+            panic!("expected pending upload");
+        };
+        assert_eq!(pending.len(), 1);
+        assert!(pending[0].ends_with("b.txt"));
+        grants.grant_read_file(&pending[0]).unwrap();
+        assert!(matches!(
+            pending_local_authorization(&grants, &request).unwrap(),
+            LocalAuthorization::Granted
+        ));
+        for bad in [&["../a.txt"][..], &[][..], &["missing.txt"][..]] {
+            let request = authorize_request(FileTransferDirection::Upload, dir.path(), bad);
+            assert!(pending_local_authorization(&grants, &request).is_err());
+        }
+    }
+
+    #[test]
+    fn download_authorization_requires_directory_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let grants = LocalPathGrants::default();
+        let request = authorize_request(FileTransferDirection::Download, dir.path(), &[]);
+        assert!(matches!(
+            pending_local_authorization(&grants, &request).unwrap(),
+            LocalAuthorization::Download(_)
+        ));
+        grants.grant_write_dir_exact(dir.path()).unwrap();
+        assert!(matches!(
+            pending_local_authorization(&grants, &request).unwrap(),
+            LocalAuthorization::Granted
+        ));
+    }
+
+    #[test]
+    fn upload_confirmation_message_truncates_long_lists() {
+        let paths: Vec<PathBuf> = (0..12)
+            .map(|i| PathBuf::from(format!("/tmp/{i}")))
+            .collect();
+        let message = upload_confirmation_message(&paths);
+        assert!(message.contains("/tmp/9"));
+        assert!(!message.contains("/tmp/10"));
+        assert!(message.contains("共 12 个文件"));
+    }
 
     #[tokio::test(flavor = "current_thread")]
     async fn file_transfer_list_local_dir_does_not_block_runtime() {

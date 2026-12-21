@@ -13,7 +13,6 @@ use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    path::Path,
     sync::Mutex,
 };
 use tauri::{AppHandle, Manager};
@@ -30,6 +29,7 @@ use crate::{
         DbAppState,
     },
     es::EsSecretsVault,
+    local_paths::LocalPathGrants,
     redis_ws::{
         commands::local_products::CONNECTION_TAGS_LOCK,
         persistence::private_file::write_private_file, redis::RedisOperations, RedisAppState,
@@ -523,6 +523,8 @@ pub(crate) async fn export_global_backup(
     path: String,
     password: String,
 ) -> Result<BackupCounts, String> {
+    // 只接受经 `local_pick_save_path` 选择的路径，且每次选择仅可写入一次。
+    let path = app.state::<LocalPathGrants>().take_save_file(&path)?;
     let state = app.state::<BackupState>();
     let _operation = state.operation.lock().await;
     let redis = app.state::<RedisAppState>();
@@ -531,7 +533,7 @@ pub(crate) async fn export_global_backup(
     tauri::async_runtime::spawn_blocking(move || {
         let backup = snapshot(&handle)?;
         let encrypted = encrypt(&backup, &password)?;
-        write_private_file(Path::new(&path), encrypted.as_bytes())
+        write_private_file(&path, encrypted.as_bytes())
             .map_err(|error| format!("无法写入备份文件：{error}"))?;
         Ok(backup.counts())
     })
@@ -545,6 +547,7 @@ pub(crate) async fn prepare_global_backup(
     path: String,
     password: String,
 ) -> Result<String, String> {
+    let path = app.state::<LocalPathGrants>().require_read_file(&path)?;
     let backup = tauri::async_runtime::spawn_blocking(move || {
         let content =
             std::fs::read_to_string(path).map_err(|error| format!("无法读取备份文件：{error}"))?;

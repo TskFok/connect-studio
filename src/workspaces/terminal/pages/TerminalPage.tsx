@@ -6,7 +6,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Terminal as XTerminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { pickOpenFile, pickSavePath } from "../../../services/localPaths";
 import {
   Plus,
   X,
@@ -932,9 +932,7 @@ export function TerminalPage() {
       const cwd = await invoke<string>("sftp_get_remote_pwd", {
         request: { sessionId: inst.sessionId },
       });
-      const sel = await open({ multiple: false, directory: false });
-      if (sel == null) return;
-      const path = Array.isArray(sel) ? sel[0] : sel;
+      const path = await pickOpenFile();
       if (!path) return;
       const remoteName = resolveLocalBasename(path);
       await invoke("sftp_upload", {
@@ -959,8 +957,8 @@ export function TerminalPage() {
       setSftpError(null);
       try {
         setSftpBusy(true);
-        const dest = await save({
-          defaultPath: name,
+        const dest = await pickSavePath({
+          defaultName: name,
           title: "保存下载文件",
         });
         if (dest == null) return;

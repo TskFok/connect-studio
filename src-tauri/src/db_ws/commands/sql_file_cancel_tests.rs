@@ -4,8 +4,29 @@ use tauri::{Listener, Manager};
 fn app() -> tauri::App<tauri::test::MockRuntime> {
     tauri::test::mock_builder()
         .manage(AppState::new())
+        .manage(LocalPathGrants::default())
         .build(tauri::test::mock_context(tauri::test::noop_assets()))
         .unwrap()
+}
+
+/// 模拟用户经打开对话框选择该文件。
+fn read_grant<'a>(
+    app: &'a tauri::App<tauri::test::MockRuntime>,
+    path: &Path,
+) -> State<'a, LocalPathGrants> {
+    let grants = app.state::<LocalPathGrants>();
+    grants.grant_read_file(path).unwrap();
+    grants
+}
+
+/// 模拟用户经保存对话框选择该路径（一次性授权）。
+fn save_grant<'a>(
+    app: &'a tauri::App<tauri::test::MockRuntime>,
+    path: &Path,
+) -> State<'a, LocalPathGrants> {
+    let grants = app.state::<LocalPathGrants>();
+    grants.grant_save_file(path).unwrap();
+    grants
 }
 
 async fn connect_sqlite(state: &AppState, path: &Path) -> String {
@@ -34,6 +55,7 @@ async fn pending_import_skips_file_and_does_not_cancel_export_with_same_id() {
     let result = import_sql_file(
         app.handle().clone(),
         state.clone(),
+        app.state::<LocalPathGrants>(),
         "missing".into(),
         None,
         "missing.sql".into(),
@@ -80,6 +102,7 @@ async fn sqlite_import_interrupt_keeps_completed_counts_failures_and_final_progr
     let import = import_sql_file(
         app.handle().clone(),
         state.clone(),
+        read_grant(&app, &script),
         conn_id,
         None,
         script.to_string_lossy().into_owned(),
@@ -143,6 +166,7 @@ async fn sqlite_export_cancellation_keeps_old_target_and_removes_staging_file() 
     let result = export_database_to_file(
         app.handle().clone(),
         state.clone(),
+        save_grant(&app, &path),
         conn_id.clone(),
         "main".into(),
         path.to_string_lossy().into_owned(),
@@ -166,6 +190,7 @@ async fn sqlite_export_cancellation_keeps_old_target_and_removes_staging_file() 
     let result = export_database_to_file(
         app.handle().clone(),
         state.clone(),
+        save_grant(&app, &fresh),
         conn_id.clone(),
         "main".into(),
         fresh.to_string_lossy().into_owned(),
@@ -181,6 +206,7 @@ async fn sqlite_export_cancellation_keeps_old_target_and_removes_staging_file() 
     export_database_to_file(
         app.handle().clone(),
         state.clone(),
+        save_grant(&app, &path),
         conn_id,
         "main".into(),
         path.to_string_lossy().into_owned(),
@@ -225,6 +251,7 @@ async fn sqlite_single_table_cancel_after_flush_does_not_publish_file() {
     let result = export_database_to_file(
         app.handle().clone(),
         state.clone(),
+        save_grant(&app, &path),
         conn_id,
         "main".into(),
         path.to_string_lossy().into_owned(),
@@ -329,6 +356,7 @@ async fn sqlite_transactional_import_commits_all_on_success() {
     let result = import_sql_file(
         app.handle().clone(),
         state.clone(),
+        read_grant(&app, &script),
         conn_id,
         None,
         script.to_string_lossy().into_owned(),
@@ -373,6 +401,7 @@ async fn sqlite_transactional_import_rolls_back_all_on_statement_failure() {
     let result = import_sql_file(
         app.handle().clone(),
         state.clone(),
+        read_grant(&app, &script),
         conn_id.clone(),
         None,
         script.to_string_lossy().into_owned(),
@@ -413,6 +442,7 @@ async fn sqlite_transactional_import_rolls_back_all_on_statement_failure() {
     let second = import_sql_file(
         app.handle().clone(),
         state,
+        read_grant(&app, &follow_up),
         conn_id,
         None,
         follow_up.to_string_lossy().into_owned(),
@@ -453,6 +483,7 @@ async fn sqlite_transactional_import_rolls_back_all_on_interrupt() {
     let import = import_sql_file(
         app.handle().clone(),
         state.clone(),
+        read_grant(&app, &script),
         conn_id.clone(),
         None,
         script.to_string_lossy().into_owned(),
@@ -508,6 +539,7 @@ async fn sqlite_transactional_import_rolls_back_all_on_interrupt() {
     let second = import_sql_file(
         app.handle().clone(),
         state,
+        read_grant(&app, &follow_up),
         conn_id,
         None,
         follow_up.to_string_lossy().into_owned(),
@@ -538,6 +570,7 @@ async fn sqlite_transactional_import_rejects_explicit_transaction_statements() {
     let err = import_sql_file(
         app.handle().clone(),
         state,
+        read_grant(&app, &script),
         conn_id,
         None,
         script.to_string_lossy().into_owned(),
@@ -1051,6 +1084,7 @@ async fn sqlite_streaming_import_starts_executing_before_reading_corrupt_tail() 
     let import = import_sql_file(
         app.handle().clone(),
         state.clone(),
+        read_grant(&app, &script),
         conn_id,
         None,
         script.to_string_lossy().into_owned(),
@@ -1102,6 +1136,7 @@ async fn sqlite_transactional_streaming_import_rolls_back_on_mid_file_invalid_ut
     let err = import_sql_file(
         app.handle().clone(),
         state.clone(),
+        read_grant(&app, &script),
         conn_id.clone(),
         None,
         script.to_string_lossy().into_owned(),
@@ -1129,6 +1164,7 @@ async fn sqlite_transactional_streaming_import_rolls_back_on_mid_file_invalid_ut
     let second = import_sql_file(
         app.handle().clone(),
         state,
+        read_grant(&app, &follow_up),
         conn_id,
         None,
         follow_up.to_string_lossy().into_owned(),
@@ -1144,6 +1180,7 @@ async fn sqlite_transactional_streaming_import_rolls_back_on_mid_file_invalid_ut
 
 #[tokio::test]
 async fn preview_sql_file_import_streams_file_with_bom_and_detects_dangerous_statements() {
+    let app = app();
     let dir = tempfile::tempdir().unwrap();
     let script = dir.path().join("preview_stream.sql");
     let mut content = String::from("\u{FEFF}CREATE TABLE items(id INTEGER);\n");
@@ -1154,6 +1191,7 @@ async fn preview_sql_file_import_streams_file_with_bom_and_detects_dangerous_sta
     std::fs::write(&script, content).unwrap();
 
     let preview = preview_sql_file_import(
+        read_grant(&app, &script),
         Some("mysql".to_string()),
         script.to_string_lossy().into_owned(),
     )
@@ -1167,4 +1205,64 @@ async fn preview_sql_file_import_streams_file_with_bom_and_detects_dangerous_sta
         "TRUNCATE TABLE items"
     );
     assert_eq!(preview.dangerous_statements[1].statement_index, 1003);
+}
+
+#[tokio::test]
+async fn sql_file_commands_reject_paths_not_chosen_in_rust_dialogs() {
+    let app = app();
+    let state = app.state::<AppState>();
+    let dir = tempfile::tempdir().unwrap();
+    let db = dir.path().join("db.sqlite");
+    rusqlite::Connection::open(&db)
+        .unwrap()
+        .execute_batch("CREATE TABLE items(id INTEGER);")
+        .unwrap();
+    let conn_id = connect_sqlite(&state, &db).await;
+    let script = dir.path().join("script.sql");
+    std::fs::write(&script, "INSERT INTO items VALUES (1);").unwrap();
+    let script_arg = script.to_string_lossy().into_owned();
+
+    let preview =
+        preview_sql_file_import(app.state(), Some("sqlite".into()), script_arg.clone()).await;
+    assert!(preview.unwrap_err().contains("未授权读取"));
+    let import = import_sql_file(
+        app.handle().clone(),
+        state.clone(),
+        app.state(),
+        conn_id.clone(),
+        None,
+        script_arg,
+        Some("ungranted-import".into()),
+        None,
+    )
+    .await;
+    assert!(import.unwrap_err().contains("未授权读取"));
+
+    let target = dir.path().join("out.sql");
+    let export = |grants| {
+        export_database_to_file(
+            app.handle().clone(),
+            state.clone(),
+            grants,
+            conn_id.clone(),
+            "main".into(),
+            target.to_string_lossy().into_owned(),
+            false,
+            100,
+            None,
+            None,
+        )
+    };
+    assert!(export(app.state())
+        .await
+        .unwrap_err()
+        .contains("未授权写入"));
+    assert!(!target.exists());
+    // 保存授权只能使用一次。
+    export(save_grant(&app, &target)).await.unwrap();
+    assert!(target.exists());
+    assert!(export(app.state())
+        .await
+        .unwrap_err()
+        .contains("未授权写入"));
 }
