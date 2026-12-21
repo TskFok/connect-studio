@@ -1,5 +1,5 @@
 import { Select, Tooltip } from "antd";
-import { ClockCircleOutlined } from "@ant-design/icons";
+import { ClockCircleOutlined } from "./icons";
 import {
   useSettingsStore,
   IDLE_TIMEOUT_OPTIONS,

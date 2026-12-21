@@ -24,7 +24,7 @@ import {
   PlusOutlined,
   CodeOutlined,
   SearchOutlined,
-} from "@ant-design/icons";
+} from "../common/icons";
 import type { DataNode, EventDataNode } from "antd/es/tree";
 import { SafeInput } from "../common/SafeInput";
 import { useDatabaseStore } from "../../stores/databaseStore";

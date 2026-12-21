@@ -16,7 +16,7 @@ import {
   TableOutlined,
   FolderOpenOutlined,
   DeleteOutlined,
-} from "@ant-design/icons";
+} from "../common/icons";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { useFavoriteStore } from "../../stores/favoriteStore";

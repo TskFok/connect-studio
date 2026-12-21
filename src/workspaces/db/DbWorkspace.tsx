@@ -16,7 +16,7 @@ import {
   SyncOutlined,
   SwapOutlined,
   SearchOutlined,
-} from "@ant-design/icons";
+} from "./components/common/icons";
 import { useShallow } from "zustand/react/shallow";
 import { DeferredFeature } from "./components/common/DeferredFeatureBoundary";
 import { ConnectionList } from "./components/connection/ConnectionList";

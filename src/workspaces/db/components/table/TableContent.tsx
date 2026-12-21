@@ -15,7 +15,7 @@ import {
   BarChartOutlined,
   ThunderboltOutlined,
   LinkOutlined,
-} from "@ant-design/icons";
+} from "../common/icons";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { TableStructure } from "./TableStructure";

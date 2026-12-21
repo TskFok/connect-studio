@@ -1,7 +1,7 @@
 import { useShallow } from "zustand/react/shallow";
 import { useEffect, useState, useCallback } from "react";
 import { Button, Alert, Typography, Space, message } from "antd";
-import { ReloadOutlined, CopyOutlined } from "@ant-design/icons";
+import { ReloadOutlined, CopyOutlined } from "../common/icons";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import * as api from "../../services/tauriCommands";

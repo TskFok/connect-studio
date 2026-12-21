@@ -8,7 +8,7 @@ import {
   LinkOutlined,
   PlusOutlined,
   SwapOutlined,
-} from "@ant-design/icons";
+} from "../common/icons";
 import {
   ConnectionActiveStrip,
   ConnectionEmptyState,

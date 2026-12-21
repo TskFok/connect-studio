@@ -15,7 +15,7 @@ import {
   FolderOpenOutlined,
   PlayCircleOutlined,
   DeleteOutlined,
-} from "@ant-design/icons";
+} from "../common/icons";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { useSavedSqlStore, type SavedSql } from "../../stores/savedSqlStore";

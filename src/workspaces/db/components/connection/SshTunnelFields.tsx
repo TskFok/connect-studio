@@ -10,7 +10,7 @@ import {
   Typography,
   type FormInstance,
 } from "antd";
-import { ReloadOutlined, LinkOutlined } from "@ant-design/icons";
+import { ReloadOutlined, LinkOutlined } from "../common/icons";
 import { commands } from "../../../../ipc/bindings";
 import { SafeInput, SafeInputPassword } from "../common/SafeInput";
 import { FilePathInput } from "../common/FilePathInput";

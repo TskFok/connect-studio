@@ -5,7 +5,7 @@ import {
   CloudUploadOutlined,
   CopyOutlined,
   ReloadOutlined,
-} from "@ant-design/icons";
+} from "./icons";
 import { getAppVersion } from "../../appVersion";
 import { getCrashBreadcrumbs } from "../../utils/crashBreadcrumbs";
 import { copyTextWithBreadcrumb } from "../../utils/crashBreadcrumbs";

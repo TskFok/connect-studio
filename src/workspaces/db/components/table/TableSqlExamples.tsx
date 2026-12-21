@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { Button, Typography, message } from "antd";
-import { CopyOutlined } from "@ant-design/icons";
+import { CopyOutlined } from "../common/icons";
 import { useShallow } from "zustand/react/shallow";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useDatabaseStore } from "../../stores/databaseStore";

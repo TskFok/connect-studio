@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from "react";
 import { Button, Modal, Space, Typography } from "antd";
-import { EditOutlined } from "@ant-design/icons";
+import { EditOutlined } from "../common/icons";
 import type { TextAreaRef } from "antd/es/input/TextArea";
 import { SafeTextArea } from "../common/SafeInput";
 import {

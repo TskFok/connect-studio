@@ -1,6 +1,6 @@
 import { useShallow } from "zustand/react/shallow";
 import { Tabs } from "antd";
-import { TableOutlined, EyeOutlined, CloseOutlined, CodeOutlined } from "@ant-design/icons";
+import { TableOutlined, EyeOutlined, CloseOutlined, CodeOutlined } from "../common/icons";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useTableDataStore } from "../../stores/tableDataStore";

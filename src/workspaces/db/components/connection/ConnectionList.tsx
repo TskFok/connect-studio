@@ -34,7 +34,7 @@ import {
   FileTextOutlined,
   WindowsOutlined,
   ThunderboltOutlined,
-} from "@ant-design/icons";
+} from "../common/icons";
 import {
   DndContext,
   closestCenter,

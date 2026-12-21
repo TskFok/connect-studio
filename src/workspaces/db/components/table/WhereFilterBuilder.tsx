@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, type Ref } from "react";
 import { Select, Button, Space, Checkbox } from "antd";
 import { FilterValueEditor } from "./FilterValueEditor";
-import { SearchOutlined, PlusOutlined, MinusCircleOutlined } from "@ant-design/icons";
+import { SearchOutlined, PlusOutlined, MinusCircleOutlined } from "../common/icons";
 import {
   buildWhereClauseFromFilters,
   columnSupportsEmptyStringValue,

@@ -1,4 +1,4 @@
-import { EyeOutlined, LoadingOutlined, SwapOutlined } from "@ant-design/icons";
+import { EyeOutlined, LoadingOutlined, SwapOutlined } from "../common/icons";
 import { Alert, Button, Card, Form, Modal, Select, message } from "antd";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";

@@ -11,7 +11,7 @@ import {
   Progress,
   Spin,
 } from "antd";
-import { ImportOutlined, ExportOutlined } from "@ant-design/icons";
+import { ImportOutlined, ExportOutlined } from "../common/icons";
 import { pickOpenFile, pickSavePath } from "../../../../services/localPaths";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import * as api from "../../services/tauriCommands";

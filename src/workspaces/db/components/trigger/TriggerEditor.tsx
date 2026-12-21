@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, useCallback } from "react";
 import { Modal, Form, Select, Button, Space, Typography, Alert } from "antd";
-import { EyeOutlined } from "@ant-design/icons";
+import { EyeOutlined } from "../common/icons";
 import { SafeInput } from "../common/SafeInput";
 import { SqlPreviewModal } from "../common/SqlPreviewModal";
 import Editor from "@monaco-editor/react";

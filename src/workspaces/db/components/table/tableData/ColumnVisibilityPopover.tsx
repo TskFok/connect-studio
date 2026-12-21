@@ -1,6 +1,6 @@
 import { Button, Space, Typography, Tooltip, Checkbox, Popover } from "antd";
 import { SafeInput } from "../../common/SafeInput";
-import { SettingOutlined } from "@ant-design/icons";
+import { SettingOutlined } from "../../common/icons";
 import { searchColumns } from "../tableDataUtils";
 
 const { Text } = Typography;

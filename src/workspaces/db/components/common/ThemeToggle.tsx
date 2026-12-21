@@ -1,5 +1,5 @@
 import { Button, Tooltip } from "antd";
-import { SunOutlined, MoonOutlined } from "@ant-design/icons";
+import { SunOutlined, MoonOutlined } from "./icons";
 import { useThemeStore } from "../../stores/themeStore";
 
 /**

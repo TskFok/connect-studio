@@ -18,7 +18,7 @@ import {
   DeleteOutlined,
   EditOutlined,
   KeyOutlined,
-} from "@ant-design/icons";
+} from "../common/icons";
 import type { ColumnsType } from "antd/es/table";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useDatabaseStore } from "../../stores/databaseStore";

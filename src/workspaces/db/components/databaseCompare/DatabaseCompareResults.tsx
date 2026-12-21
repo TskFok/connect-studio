@@ -10,7 +10,7 @@ import {
   Table,
   Tag,
 } from "antd";
-import { WarningOutlined } from "@ant-design/icons";
+import { WarningOutlined } from "../common/icons";
 import { useEffect, useMemo, useState } from "react";
 import type { ColumnsType } from "antd/es/table";
 import type {

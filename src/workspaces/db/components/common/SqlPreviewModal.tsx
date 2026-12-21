@@ -1,5 +1,5 @@
 import { Alert, Button, Modal, Spin, message } from "antd";
-import { CopyOutlined } from "@ant-design/icons";
+import { CopyOutlined } from "./icons";
 import { copyTextWithBreadcrumb } from "../../utils/crashBreadcrumbs";
 
 interface SqlPreviewModalProps {

@@ -1,4 +1,4 @@
-import { HolderOutlined } from "@ant-design/icons";
+import { HolderOutlined } from "./icons";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {

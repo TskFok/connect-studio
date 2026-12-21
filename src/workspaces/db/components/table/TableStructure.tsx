@@ -34,7 +34,7 @@ import {
   DeleteOutlined,
   HolderOutlined,
   CodeOutlined,
-} from "@ant-design/icons";
+} from "../common/icons";
 import type { ColumnsType } from "antd/es/table";
 import {
   DndContext,

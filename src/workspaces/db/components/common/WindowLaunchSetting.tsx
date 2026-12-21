@@ -1,5 +1,5 @@
 import { Select, Tooltip } from "antd";
-import { ExpandOutlined } from "@ant-design/icons";
+import { ExpandOutlined } from "./icons";
 import {
   useSettingsStore,
   WINDOW_LAUNCH_OPTIONS,

@@ -14,7 +14,7 @@ import {
   SaveOutlined,
   ApiOutlined,
   ThunderboltOutlined,
-} from "@ant-design/icons";
+} from "../common/icons";
 import { useConnectionStore } from "../../stores/connectionStore";
 import type { ConnectionConfig, DatabaseType } from "../../types";
 import {

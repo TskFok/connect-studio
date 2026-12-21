@@ -13,7 +13,7 @@ import {
   MoonOutlined,
   ApiOutlined,
   QuestionCircleOutlined,
-} from "@ant-design/icons";
+} from "./icons";
 import { useShallow } from "zustand/react/shallow";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useDatabaseStore } from "../../stores/databaseStore";

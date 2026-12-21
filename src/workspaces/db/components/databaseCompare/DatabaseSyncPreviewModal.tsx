@@ -7,7 +7,7 @@ import {
   LoadingOutlined,
   StopOutlined,
   WarningOutlined,
-} from "@ant-design/icons";
+} from "../common/icons";
 import {
   Alert,
   Button,

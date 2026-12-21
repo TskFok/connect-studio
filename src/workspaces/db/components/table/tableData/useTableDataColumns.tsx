@@ -1,6 +1,6 @@
 import { useCallback, useRef, useMemo } from "react";
 import { Button, Tooltip } from "antd";
-import { CopyOutlined } from "@ant-design/icons";
+import { CopyOutlined } from "../../common/icons";
 import { type PendingChange } from "../../../stores/tableDataStore";
 import { isDeferredField } from "../deferredFields";
 import { copyTextWithBreadcrumb } from "../../../utils/crashBreadcrumbs";

@@ -1,5 +1,5 @@
 import { Button, Typography, Tooltip, Tag } from "antd";
-import { ArrowUpOutlined, ArrowDownOutlined } from "@ant-design/icons";
+import { ArrowUpOutlined, ArrowDownOutlined } from "../../common/icons";
 import type {
   TableSortField as SortField,
 } from "../../../stores/tableDataStore";

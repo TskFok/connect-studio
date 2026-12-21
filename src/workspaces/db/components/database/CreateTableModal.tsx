@@ -12,7 +12,7 @@ import {
   Checkbox,
 } from "antd";
 import { SafeInput } from "../common/SafeInput";
-import { PlusOutlined, MinusCircleOutlined } from "@ant-design/icons";
+import { PlusOutlined, MinusCircleOutlined } from "../common/icons";
 import type { CreateTableRequest, CreateTableColumnDef } from "../../types";
 import {
   MYSQL_DATA_TYPES,

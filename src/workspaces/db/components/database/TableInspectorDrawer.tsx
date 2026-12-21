@@ -7,7 +7,7 @@ import {
   EditOutlined,
   DownloadOutlined,
   CopyOutlined,
-} from "@ant-design/icons";
+} from "../common/icons";
 import type { ColumnInfo, IndexInfo, TableInfo } from "../../types";
 import * as api from "../../services/tauriCommands";
 import { formatBytes } from "../../utils/formatBytes";

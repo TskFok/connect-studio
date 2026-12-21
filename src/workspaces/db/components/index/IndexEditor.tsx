@@ -14,7 +14,7 @@ import {
   PlusOutlined,
   MinusCircleOutlined,
   EyeOutlined,
-} from "@ant-design/icons";
+} from "../common/icons";
 import { SqlPreviewModal } from "../common/SqlPreviewModal";
 import type { ColumnInfo, CreateIndexRequest, IndexInfo } from "../../types";
 import * as api from "../../services/tauriCommands";

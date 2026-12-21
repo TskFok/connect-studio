@@ -1,5 +1,5 @@
 import { Button, Tooltip } from "antd";
-import { QuestionCircleOutlined } from "@ant-design/icons";
+import { QuestionCircleOutlined } from "./icons";
 
 /** 打开「功能介绍」弹窗的触发按钮（与 ThemeToggle 同款 text 样式） */
 export function ProjectIntroTrigger({ onOpen }: { onOpen: () => void }) {

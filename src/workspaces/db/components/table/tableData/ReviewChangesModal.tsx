@@ -1,6 +1,6 @@
 import { Table, Button, Typography, Alert, Modal, Tooltip } from "antd";
 import { SafeInput } from "../../common/SafeInput";
-import { DeleteOutlined } from "@ant-design/icons";
+import { DeleteOutlined } from "../../common/icons";
 import { type PendingChange } from "../../../stores/tableDataStore";
 import { generateUpdateStatements } from "../../../utils/sqlUtils";
 import { isStringColumnType } from "../../../utils/whereFilterUtils";

@@ -33,7 +33,7 @@ import {
   CalculatorOutlined,
   StopOutlined,
   ExportOutlined,
-} from "@ant-design/icons";
+} from "../common/icons";
 import { useShallow } from "zustand/react/shallow";
 import {
   useTableDataStore,

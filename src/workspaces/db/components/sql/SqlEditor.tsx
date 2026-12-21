@@ -33,7 +33,7 @@ import {
   AlignLeftOutlined,
   LeftOutlined,
   RightOutlined,
-} from "@ant-design/icons";
+} from "../common/icons";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type { editor } from "monaco-editor";
 import { useConnectionStore } from "../../stores/connectionStore";

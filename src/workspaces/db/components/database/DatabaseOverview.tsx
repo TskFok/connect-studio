@@ -40,7 +40,7 @@ import {
   ReloadOutlined,
   ProfileOutlined,
   RightOutlined,
-} from "@ant-design/icons";
+} from "../common/icons";
 import type { InputRef } from "antd";
 import { useShallow } from "zustand/react/shallow";
 import { useDatabaseStore } from "../../stores/databaseStore";
