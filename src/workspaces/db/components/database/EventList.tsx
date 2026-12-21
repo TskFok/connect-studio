@@ -123,7 +123,7 @@ export function EventList({ remeasureKey }: EventListProps = {}) {
   }, [connId, database, msg]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   useEffect(() => {
@@ -162,7 +162,7 @@ export function EventList({ remeasureKey }: EventListProps = {}) {
     try {
       await api.setEventEnabled(connId, database, row.name, enabled);
       msg.success(enabled ? `已启用「${row.name}」` : `已禁用「${row.name}」`);
-      load();
+      void load();
     } catch (e) {
       msg.error(`操作失败: ${e}`);
     }
@@ -173,7 +173,7 @@ export function EventList({ remeasureKey }: EventListProps = {}) {
     try {
       await api.dropEvent(connId, database, row.name);
       msg.success(`已删除事件「${row.name}」`);
-      load();
+      void load();
     } catch (e) {
       msg.error(`删除失败: ${e}`);
     }

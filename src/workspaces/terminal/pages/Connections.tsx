@@ -162,7 +162,7 @@ export function Connections() {
   }, []);
 
   useEffect(() => {
-    loadData();
+    void loadData();
   }, [loadData]);
 
   useEffect(() => {
@@ -637,6 +637,7 @@ export function Connections() {
           subtitle: `${c.username}@${c.host}:${c.port}`,
           onClick: () => handleOpenTerminal(c),
         })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- handleOpenTerminal 只依赖稳定的 navigate
     [connections, sessionCountByConnId],
   );
 
@@ -712,7 +713,7 @@ export function Connections() {
         <DropdownMenuItem
           onClick={(e) => {
             e.stopPropagation();
-            handleToggleImportant(conn);
+            void handleToggleImportant(conn);
           }}
         >
           <Star className="mr-2 h-4 w-4" />
@@ -721,7 +722,7 @@ export function Connections() {
         <DropdownMenuItem
           onClick={(e) => {
             e.stopPropagation();
-            handleEdit(conn);
+            void handleEdit(conn);
           }}
         >
           <Pencil className="mr-2 h-4 w-4" />
@@ -731,7 +732,7 @@ export function Connections() {
           className="text-destructive"
           onClick={(e) => {
             e.stopPropagation();
-            handleDelete(conn.id);
+            void handleDelete(conn.id);
           }}
         >
           <Trash2 className="mr-2 h-4 w-4" />

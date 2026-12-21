@@ -896,7 +896,7 @@ export function DatabaseOverview() {
   const handleRowClick = useCallback(
     (record: TableInfo) => {
       if (connId && selectedDatabase) {
-        selectTable(connId, selectedDatabase, record.name);
+        void selectTable(connId, selectedDatabase, record.name);
       }
     },
     [connId, selectedDatabase, selectTable]

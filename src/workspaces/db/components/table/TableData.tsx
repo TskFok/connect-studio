@@ -775,7 +775,7 @@ export function TableData() {
     if (connId && database && table) {
       const fromCache = switchToTable(connId, database, table);
       if (!fromCache && tableContentActiveTab === "data") {
-        loadData(connId, database, table, selectColumnsRef.current);
+        void loadData(connId, database, table, selectColumnsRef.current);
         // 本轮恢复已发起读取，后续查询条件 effect 不应因子页切换重复读取。
         skipRestoredQueryForTableRef.current = `${connId}|${database}|${table}`;
         restoredFromCacheRef.current = false;
@@ -798,7 +798,7 @@ export function TableData() {
     }
     if (selectColumns && selectColumns.length > 0) {
       hasReloadedForColumns.current = true;
-      loadData(connId, database, table, selectColumns);
+      void loadData(connId, database, table, selectColumns);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectColumns, tableContentActiveTab]);
@@ -876,7 +876,7 @@ export function TableData() {
     }
 
     queryEffectStateRef.current = nextQueryState;
-    loadData(connId, database, table, selectColumnsRef.current);
+    void loadData(connId, database, table, selectColumnsRef.current);
     clearPendingChanges(connId, database, table);
   }, [
     activeTableKey,
@@ -897,7 +897,7 @@ export function TableData() {
   // 刷新数据
   const handleRefresh = useCallback(() => {
     if (connId && database && table) {
-      loadData(connId, database, table, selectColumnsRef.current);
+      void loadData(connId, database, table, selectColumnsRef.current);
       clearPendingChanges(connId, database, table);
     }
   }, [clearPendingChanges, connId, database, table, loadData]);
@@ -1081,7 +1081,7 @@ export function TableData() {
           newHidden.size === 0
             ? undefined
             : allColumnNames.filter((c) => !newHidden.has(c));
-        loadData(connId, database, table, newSelectCols);
+        void loadData(connId, database, table, newSelectCols);
       }
     },
     [
@@ -2115,7 +2115,7 @@ export function TableData() {
                       const hadHidden = hiddenColumns.size > 0;
                       setStoreHiddenColumns(stableConnId, database, table, []);
                       if (hadHidden && connId && database && table) {
-                        loadData(connId, database, table, undefined);
+                        void loadData(connId, database, table, undefined);
                       }
                     }}
                   >

@@ -73,9 +73,9 @@ export function useKeyboardShortcuts() {
           }
           if (activeConnection) {
             if (selectedDatabase && selectedTable && tableContentActiveTab === "data") {
-              loadData(activeConnection.connId, selectedDatabase, selectedTable);
+              void loadData(activeConnection.connId, selectedDatabase, selectedTable);
             } else {
-              refresh(activeConnection.connId);
+              void refresh(activeConnection.connId);
             }
           }
           break;
@@ -86,7 +86,7 @@ export function useKeyboardShortcuts() {
           e.preventDefault();
           if (activeConnection) {
             resetDb();
-            disconnectFn();
+            void disconnectFn();
           }
           break;
 

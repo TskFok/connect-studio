@@ -118,6 +118,7 @@ export default function ShortcutPalette({
   const optionId = (id: string) => `${baseId}-${id}`;
   useEffect(() => {
     if (opened && selected) document.getElementById(optionId(selected.id))?.scrollIntoView?.({ block: "nearest" });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在选中项变化时滚动
   }, [opened, selected?.id]);
 
   const overlay = opened ? (

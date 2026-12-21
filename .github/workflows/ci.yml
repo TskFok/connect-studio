@@ -20,10 +20,12 @@ jobs:
           cache: npm
       # 保留 postinstall 和 prebuild，安装和构建时均校验 Monaco 内嵌的 DOMPurify。
       - run: npm ci
-      - run: npx tsc --noEmit
+      # ESLint 覆盖 tsc 查不出的问题：hooks 依赖、未处理的 Promise。
+      - run: npm run lint
       - run: npx vitest run
         env:
           VITEST_MAX_WORKERS: "4"
+      # build 脚本已包含 tsc --noEmit，类型检查不再单独跑。
       - run: npm run build
 
   rust:

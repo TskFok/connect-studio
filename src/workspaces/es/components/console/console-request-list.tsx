@@ -92,6 +92,7 @@ function ConsoleRequestListInner(props: ConsoleRequestListProps): ReactElement {
       document.removeEventListener("keydown", onKeyDown);
       window.removeEventListener("blur", cancel);
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在拖拽对象变化时重新绑定监听
   }, [draggedId]);
 
   function finishDrag(targetId: string | null) {

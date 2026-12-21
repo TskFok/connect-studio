@@ -70,6 +70,7 @@ export function StreamConsumerGroups({
     connectionId, streamKey, selectedGroupName, consumers, selectedPendingIds,
     claimConsumer, claimIdle, busy, loading, detailsLoading, detailsRefresh,
   ]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 作用域变化时生成新的确认令牌
   const confirmationToken = useMemo(() => ({}), [confirmationScope]);
   const confirmationTokenRef = useRef(confirmationToken);
   confirmationTokenRef.current = confirmationToken;
@@ -89,7 +90,7 @@ export function StreamConsumerGroups({
     setBusy(false);
     setAdvancedBusy(false);
     setClaimNotice(null);
-  }, [connectionId, streamKey, selectedGroupName]);
+  }, [connectionId, streamKey, selectedGroupName, setClaimNotice]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -157,6 +158,7 @@ export function StreamConsumerGroups({
     setSelectedPendingIds([]);
     setError(null);
     void loadGroups();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在切换连接或 Stream 时重新加载
   }, [connectionId, streamKey]);
 
   useEffect(() => {
@@ -200,6 +202,7 @@ export function StreamConsumerGroups({
           setDetailsLoading(false);
         }
       });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在选中分组或手动刷新时重新加载详情
   }, [connectionId, streamKey, selectedGroupName, detailsRefresh]);
 
   const selectedGroup = groups.find((group) => group.name === selectedGroupName) ?? null;

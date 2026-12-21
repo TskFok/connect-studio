@@ -722,7 +722,7 @@ export function TerminalPage() {
         term.onData((data) => {
           if (inst.disconnected && !inst.reconnecting) {
             if (data.includes("\r") || data.includes("\n")) {
-              doReconnectRef.current(inst);
+              void doReconnectRef.current(inst);
             }
             return;
           }
@@ -815,7 +815,7 @@ export function TerminalPage() {
     if (pendingConnectRef.current && connections.length > 0) {
       const id = pendingConnectRef.current;
       pendingConnectRef.current = null;
-      connectToHost(id);
+      void connectToHost(id);
     }
   }, [location.state, location.pathname, navigate, connections, connectToHost]);
 

@@ -293,6 +293,7 @@ export function ConnectionForm({
   const { confirm: confirmClearHosts, confirmationDialog: clearHostsDialog } = useConfirmDialog(
     JSON.stringify([initial?.id, values.ssh_enabled]),
   );
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 作用域变化时生成新的清理令牌
   const clearScope = useMemo(() => ({}), [initial?.id, values.ssh_enabled]);
   const activeClearScope = useRef<object | null>(null);
   useLayoutEffect(() => {

@@ -518,6 +518,7 @@ export function ConsolePage() {
       { pathname: location.pathname, search: removeConsoleRightPaneOpenParams(location.search) },
       { replace: true },
     );
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 只响应 URL 参数变化
   }, [location.pathname, location.search, navigate]);
 
   useEffect(() => {
@@ -1042,6 +1043,7 @@ export function ConsolePage() {
 
     metadataAutoRefreshRef.current[selectedConnection.id] = refreshKey;
     void metadataRefreshMutation.mutateAsync({ force: false }).catch(() => undefined);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 元数据按过期时间判断是否刷新
   }, [activeConnection, connectionSearchMetadata?.expiresAt, metadataRefreshMutation, selectedConnection.id, selectedConnection.updatedAt]);
 
   const targetFieldsAttemptedRef = useRef<string | null>(null);

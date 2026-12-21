@@ -890,16 +890,17 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     [state.connections, state.currentConnectionId],
   );
 
+  const currentConnectionId = currentConnection?.id ?? null;
   const currentDraft = useMemo(
-    () => currentConnection
-      ? state.drafts[currentConnection.id] ?? createDefaultDraft(currentConnection.id)
+    () => currentConnectionId !== null
+      ? state.drafts[currentConnectionId] ?? createDefaultDraft(currentConnectionId)
       : null,
-    [currentConnection?.id, state.drafts],
+    [currentConnectionId, state.drafts],
   );
 
   const requestsForCurrentConnection = useMemo(
-    () => (currentConnection ? getConnectionRequests(currentConnection.id, state.requests) : []),
-    [currentConnection?.id, state.requests],
+    () => (currentConnectionId !== null ? getConnectionRequests(currentConnectionId, state.requests) : []),
+    [currentConnectionId, state.requests],
   );
   const responsePreviewBytes = normalizeResponsePreviewBytes(state.settings.responsePreviewBytes);
 
@@ -1545,7 +1546,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         return getConnectionSshSecret(sshProfile.id);
       },
     }),
-    [aiApiKeyConfigured, currentConnection, currentDraft, flushAppState, flushBackupState, reloadBackupState, mergedSshProfiles, ready, refreshTerminalSshHosts, registerPendingDraftFlush, requestsForCurrentConnection, state],
+    [aiApiKeyConfigured, currentConnection, currentDraft, flushAppState, flushBackupState, reloadBackupState, mergedSshProfiles, ready, refreshTerminalSshHosts, registerPendingDraftFlush, requestsForCurrentConnection, responsePreviewBytes, state],
   );
 
   const storeRef = useRef<AppStateStore | null>(null);

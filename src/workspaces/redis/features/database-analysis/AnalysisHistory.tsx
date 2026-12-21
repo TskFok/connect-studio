@@ -54,7 +54,7 @@ export default function AnalysisHistory({ connectionId, database, report, render
       .catch(() => { if (token === generation.current && scopeRef.current === scope) setError("读取分析历史失败，本机文件可能损坏或不可访问；原文件不会被覆盖。"); })
       .finally(() => { if (token === generation.current && scopeRef.current === scope) setBusy(false); });
     return () => { generation.current += 1; };
-  }, [connectionId, database, scope]);
+  }, [connectionId, database, scope, setError, setMessage, setPartialReadError]);
 
   const run = async (operation: (isCurrent: () => boolean) => Promise<void>) => {
     if (busy) return;

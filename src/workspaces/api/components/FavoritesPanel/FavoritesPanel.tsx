@@ -30,14 +30,19 @@ export function FavoritesPanel({
     if (!loadedOnce) {
       setLoading(true);
     }
-    const list = await getFavorites();
-    setItems(list);
-    setLoading(false);
-    setLoadedOnce(true);
+    try {
+      setItems(await getFavorites());
+    } catch (e) {
+      console.error('getFavorites', e);
+    } finally {
+      setLoading(false);
+      setLoadedOnce(true);
+    }
   };
 
   useEffect(() => {
-    fetchFavorites();
+    void fetchFavorites();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在协议或刷新触发器变化时重新拉取
   }, [protocol, favoritesRefreshTrigger]);
 
   const handleClick = (item: FavoriteItem) => {
@@ -66,7 +71,7 @@ export function FavoritesPanel({
     });
     if (!ok) return;
     await deleteFavorite(id);
-    fetchFavorites();
+    void fetchFavorites();
     onRefresh?.();
   };
 

@@ -100,6 +100,7 @@ function ExpandableObject({
     } else {
       setExpanded(shouldExpandNode(level, value, field));
     }
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在展开策略变化时重算，节点数据变化不重置展开状态
   }, [shouldExpandNode]);
 
   const contentsId = React.useId();

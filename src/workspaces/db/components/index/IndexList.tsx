@@ -88,13 +88,13 @@ export function IndexList() {
 
   // 表切换时加载索引
   useEffect(() => {
-    loadIndexes();
+    void loadIndexes();
   }, [loadIndexes]);
 
   // 表结构变化时自动刷新索引（例如在“结构”页修改主键后）
   useEffect(() => {
     if (!tableStructure) return;
-    loadIndexes();
+    void loadIndexes();
   }, [tableStructure, loadIndexes]);
 
   useEffect(() => {
@@ -131,7 +131,7 @@ export function IndexList() {
     try {
       await api.deleteIndex(connId, database, table, indexName);
       messageApi.success(`索引 "${indexName}" 已删除`);
-      loadIndexes();
+      void loadIndexes();
     } catch (e) {
       messageApi.error(`删除失败: ${e}`);
     }
@@ -144,7 +144,7 @@ export function IndexList() {
       : "索引创建成功";
     setEditorOpen(false);
     setEditingIndex(null);
-    loadIndexes();
+    void loadIndexes();
     messageApi.success(msg);
   };
 

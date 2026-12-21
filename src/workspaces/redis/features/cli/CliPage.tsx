@@ -41,7 +41,7 @@ function CliSessionView({ connectionId, database, isCluster = false, onRestart }
       if (sessionRef.current === session) sessionRef.current = null;
       void closeCliSession(session).catch(() => undefined);
     };
-  }, [connectionId]);
+  }, [connectionId, setError]);
 
   useEffect(() => { if (status === "ready" && !busy) inputRef.current?.focus(); }, [status, busy]);
 

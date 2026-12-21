@@ -134,7 +134,7 @@ export function ForeignKeyList() {
   }, [connId, database, table]);
 
   useEffect(() => {
-    loadForeignKeys();
+    void loadForeignKeys();
   }, [loadForeignKeys]);
 
   useEffect(() => {
@@ -176,7 +176,7 @@ export function ForeignKeyList() {
       );
       invalidateSqlCompletion({ connId, reason: "schema-change" });
       messageApi.success(`已删除外键约束 "${fk.constraint_name}"`);
-      loadForeignKeys();
+      void loadForeignKeys();
     } catch (e) {
       messageApi.error(`删除失败: ${e}`);
     }
@@ -264,7 +264,7 @@ export function ForeignKeyList() {
             invalidateSqlCompletion({ connId, reason: "schema-change" });
             messageApi.success("外键已添加");
             setWizardOpen(false);
-            loadForeignKeys();
+            void loadForeignKeys();
           } catch (e) {
             messageApi.error(`执行失败: ${e}`);
             throw e;

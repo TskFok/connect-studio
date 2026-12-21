@@ -87,7 +87,7 @@ export function DatabaseEditModal({
   // 仅在需要字符集字段时才主动拉取数据库信息；PG 下省略一次后端请求。
   useEffect(() => {
     if (open && connId && database && showCharset) {
-      loadDatabaseInfo(connId, database);
+      void loadDatabaseInfo(connId, database);
     }
   }, [open, connId, database, loadDatabaseInfo, showCharset]);
 

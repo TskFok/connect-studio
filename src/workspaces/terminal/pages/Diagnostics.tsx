@@ -75,14 +75,14 @@ export function Diagnostics() {
   }, []);
 
   useEffect(() => {
-    loadLogs();
+    void loadLogs();
   }, [loadLogs]);
 
   useEffect(() => {
     if (!captureEnabled) return;
     let disposed = false;
     let unlisten: UnlistenFn | undefined;
-    listen<DiagnosticLogEntry>("diagnostic-log", (e) => {
+    void listen<DiagnosticLogEntry>("diagnostic-log", (e) => {
       if (disposed) return;
       setEntries((prev) => {
         const next = [...prev, e.payload];

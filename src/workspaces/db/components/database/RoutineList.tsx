@@ -129,7 +129,7 @@ export function RoutineList({ remeasureKey }: RoutineListProps = {}) {
   }, [connId, database, filterType, msg]);
 
   useEffect(() => {
-    load();
+    void load();
   }, [load]);
 
   useEffect(() => {
@@ -192,7 +192,7 @@ export function RoutineList({ remeasureKey }: RoutineListProps = {}) {
             ? `已删除 ${row.routine_type}「${row.name}(${row.identity_arguments})」`
             : `已删除 ${row.routine_type}「${row.name}」`
         );
-        load();
+        void load();
       } catch (e) {
         msg.error(`删除失败: ${e}`);
       }

@@ -76,7 +76,7 @@ function StreamEntriesScope({ connectionId, streamKey, disabled = false, onChang
       .catch((reason: unknown) => { if (current) setError(browserErrorMessage(reason, "Stream 消息操作失败，请重试。")); })
       .finally(() => { if (current) setLoading(false); });
     return () => { current = false; };
-  }, [connectionId, streamKey, query, refresh]);
+  }, [connectionId, streamKey, query, refresh, setError]);
 
   const unavailable = disabled || busy || loading;
   function applyRange() {

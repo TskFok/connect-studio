@@ -141,7 +141,7 @@ export function DatabaseTree() {
     if (connId && capabilities.tableBrowsing) {
       if (!hasCachedDatabases) {
         const defaultDb = activeConnection?.config.database ?? undefined;
-        loadDatabases(connId, defaultDb);
+        void loadDatabases(connId, defaultDb);
       }
     }
   }, [
@@ -274,7 +274,7 @@ export function DatabaseTree() {
       if (!capabilities.tableBrowsing) return;
       if (key.startsWith("db:") && connId) {
         const db = key.substring(3);
-        selectDatabase(connId, db);
+        void selectDatabase(connId, db);
       } else if (key.startsWith("table:") && connId) {
         const parts = key.split(":");
         const db = parts[1];
@@ -289,7 +289,7 @@ export function DatabaseTree() {
             return;
           }
         }
-        selectTable(connId, db, table);
+        void selectTable(connId, db, table);
       }
     },
     [
@@ -365,7 +365,7 @@ export function DatabaseTree() {
   // 编辑成功后刷新
   const handleEditSuccess = useCallback(() => {
     if (connId) {
-      refresh(connId);
+      void refresh(connId);
     }
     setEditModalOpen(false);
     setEditingDb(null);

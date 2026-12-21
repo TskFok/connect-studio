@@ -96,6 +96,7 @@ export default function Select({ children, className, disabled, value, onChange,
   }, [children, value, disabled, open]);
 
   // A fieldset can disable the native control without changing this component's props.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 每次渲染都检查 fieldset 是否禁用了原生控件
   useLayoutEffect(() => {
     if (open && selectRef.current?.matches(":disabled")) setOpen(false);
   });

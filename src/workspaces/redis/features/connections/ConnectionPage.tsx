@@ -78,6 +78,7 @@ export function ConnectionPage({
   currentConfirmRef.current = confirm;
   const deleteInFlight = useRef(false);
   const openInFlight = useRef(false);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 切换连接时生成新的打开令牌
   const openScope = useMemo(() => ({}), [activeId]);
   const currentOpenScope = useRef(openScope);
   currentOpenScope.current = openScope;

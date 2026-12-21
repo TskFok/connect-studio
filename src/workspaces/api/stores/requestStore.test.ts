@@ -406,7 +406,7 @@ describe('requestStore', () => {
         },
       });
 
-      useRequestStore.getState().switchProjectEnvironment('prod');
+      void useRequestStore.getState().switchProjectEnvironment('prod');
 
       expect(useRequestStore.getState().projectGlobalConfig?.activeEnvironmentId).toBe('prod');
     });
@@ -449,7 +449,7 @@ describe('requestStore', () => {
         },
       });
 
-      useRequestStore.getState().switchProjectEnvironment('missing');
+      void useRequestStore.getState().switchProjectEnvironment('missing');
 
       expect(useRequestStore.getState().projectGlobalConfig?.activeEnvironmentId).toBe('dev');
     });
@@ -470,7 +470,7 @@ describe('requestStore', () => {
         endpointId: 3,
         globalConfig,
       });
-      useRequestStore.getState().switchProjectEnvironment('prod');
+      void useRequestStore.getState().switchProjectEnvironment('prod');
 
       await useRequestStore.getState().setProjectContext({
         projectId: 1,

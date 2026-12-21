@@ -148,7 +148,7 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
   const protocol = useRequestStore((s) => s.protocol);
   const setProtocol = useRequestStore((s) => s.setProtocol);
   const { context: environmentEditor, selectEnvironmentProject, discardEnvironmentDraft } = useProjectEnvironmentEditor();
-  const { projectId: environmentProjectId, config: projectGlobalConfig } = environmentEditor;
+  const { projectId: environmentProjectId, config: projectGlobalConfig, flush: flushEnvironmentEditor } = environmentEditor;
   const showProjectGlobalsPage =
     useRequestStore((s) => s.mainWorkspace === 'project_settings' && s.currentProjectId != null);
   const [projectGlobalsQuickEditOpen, setProjectGlobalsQuickEditOpen] = useState(false);
@@ -209,8 +209,8 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
 
   const closeProjectGlobalsQuickEdit = useCallback(() => {
     setProjectGlobalsQuickEditOpen(false);
-    void environmentEditor.flush();
-  }, [environmentEditor.flush]);
+    void flushEnvironmentEditor();
+  }, [flushEnvironmentEditor]);
 
   const quickDialog = useEscapeToClose(projectGlobalsQuickEditOpen, closeProjectGlobalsQuickEdit, active);
   const dialogClosers = useRef(new Set<() => void>());
@@ -236,7 +236,7 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
         const resume = await pauseRequestWrites();
         try {
           const requestSaved = await useRequestStore.getState().flushProjectGlobalsDraft();
-          const environmentSaved = await environmentEditor.flush();
+          const environmentSaved = await flushEnvironmentEditor();
           if (!requestSaved || !environmentSaved) throw new Error("接口项目全局配置保存失败。");
           await flushSavedEndpointDraft();
           return resume;
@@ -272,7 +272,7 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
       },
     }),
     [showProjectEnvironmentShortcut, projectGlobalsQuickEditOpen, closeProjectGlobalsQuickEdit,
-      environmentEditor.flush, discardEnvironmentDraft, cancelHttp, disconnectWs, disconnectSse]
+      flushEnvironmentEditor, discardEnvironmentDraft, cancelHttp, disconnectWs, disconnectSse]
   );
 
   useEffect(() => {
@@ -359,10 +359,10 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
   const prevProtocol = useRef(protocol);
   useEffect(() => {
     if (prevProtocol.current === 'ws' && protocol !== 'ws') {
-      disconnectWs();
+      void disconnectWs();
     }
     if (prevProtocol.current === 'sse' && protocol !== 'sse') {
-      disconnectSse();
+      void disconnectSse();
     }
     prevProtocol.current = protocol;
   }, [protocol, disconnectWs, disconnectSse]);
@@ -381,8 +381,8 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
       });
       return;
     }
-    if (wsConnected) disconnectWs();
-    if (sseConnected) disconnectSse();
+    if (wsConnected) void disconnectWs();
+    if (sseConnected) void disconnectSse();
     void (async () => {
       if (!(await selectEnvironmentProject(null))) return;
       if (target) {

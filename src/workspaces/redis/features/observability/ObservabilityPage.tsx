@@ -138,7 +138,7 @@ function ObservabilitySessionPage({ connectionId, isCluster = false }: Observabi
       disposed = true;
       requestRef.current += 1;
     };
-  }, [connectionId, isCluster, slowLogCount]);
+  }, [connectionId, isCluster, slowLogCount, setError]);
 
   useEffect(() => {
     let disposed = false;
@@ -237,7 +237,7 @@ function ObservabilitySessionPage({ connectionId, isCluster = false }: Observabi
         }).catch(() => undefined);
       }
     };
-  }, [connectionId]);
+  }, [connectionId, setError]);
 
   const refreshSlowLogs = async () => {
     setSlowLogBusy(true);

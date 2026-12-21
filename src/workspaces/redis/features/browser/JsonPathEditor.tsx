@@ -97,7 +97,7 @@ export function JsonPathEditor({
     setValidationError(null);
     setOperationError(null);
     setReadResult(null);
-  }, [value]);
+  }, [value, setValidationError, setOperationError]);
 
   const validatePath = () => {
     if (blockedReason) return null;

@@ -178,7 +178,7 @@ describe("编辑器显式关系补全会话", () => {
     const relations = () =>
       s.run(2).suggestions.filter((item) => item.kind === 2);
     expect(relations()).toEqual([]);
-    s.explicit();
+    void s.explicit();
     expect(relations()).toHaveLength(1);
     expect(relations()).toHaveLength(1);
     s.dom.innerHTML = "";
@@ -188,7 +188,7 @@ describe("编辑器显式关系补全会话", () => {
   });
   it("失焦结束显式会话", () => {
     const s = setup("SELECT * FROM orders o JOIN customers c ON ");
-    s.explicit();
+    void s.explicit();
     expect(s.run().suggestions.some((item) => item.kind === 2)).toBe(true);
     s.blur();
     expect(s.run().suggestions.some((item) => item.kind === 2)).toBe(false);

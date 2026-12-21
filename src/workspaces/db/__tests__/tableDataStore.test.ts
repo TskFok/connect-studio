@@ -246,7 +246,7 @@ describe("tableDataStore", () => {
       });
       mockApi.queryTableCount.mockResolvedValue(100);
 
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
 
       // loadData 为异步，数据与 count 并行请求，需等待完成
       await vi.waitFor(
@@ -297,7 +297,7 @@ describe("tableDataStore", () => {
       });
       mockApi.queryTableCount.mockResolvedValue(50);
 
-      useTableDataStore
+      void useTableDataStore
         .getState()
         .loadData("conn-1", "mydb", "users", ["name", "email"]);
 
@@ -339,7 +339,7 @@ describe("tableDataStore", () => {
       mockApi.queryTableData.mockRejectedValue("查询失败");
       mockApi.queryTableCount.mockResolvedValue(100);
 
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
 
       await vi.waitFor(
         () => {
@@ -361,7 +361,7 @@ describe("tableDataStore", () => {
       });
       mockApi.queryTableCount.mockResolvedValue(100);
 
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
       await vi.waitFor(
         () => {
           expect(useTableDataStore.getState().total).toBe(100);
@@ -376,7 +376,7 @@ describe("tableDataStore", () => {
       });
 
       useTableDataStore.setState({ page: 2 });
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
 
       await vi.waitFor(
         () => {
@@ -434,7 +434,7 @@ describe("tableDataStore", () => {
         total: 0,
       });
       mockApi.queryTableCount.mockResolvedValue(100);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
       await vi.waitFor(
         () => expect(useTableDataStore.getState().total).toBe(100),
         { timeout: 2000 }
@@ -490,7 +490,7 @@ describe("tableDataStore", () => {
         whereClause: "id > 10",
       });
 
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
 
       await vi.waitFor(
         () => {
@@ -539,9 +539,9 @@ describe("tableDataStore", () => {
       });
       mockApi.queryTableCount.mockImplementation(() => Promise.resolve(100));
 
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
       useTableDataStore.getState().setWhereClause("id = 1");
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
 
       const filteredResult = {
         columns: ["id", "name", "email"],
@@ -782,7 +782,7 @@ describe("tableDataStore", () => {
         total: 0,
       });
       mockApi.queryTableCount.mockResolvedValue(100);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
       await vi.waitFor(
         () => expect(useTableDataStore.getState().dataLoading).toBe(false),
         { timeout: 2000 }
@@ -879,7 +879,7 @@ describe("tableDataStore", () => {
         total: 0,
       });
       mockApi.queryTableCount.mockResolvedValue(100);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
       await vi.waitFor(
         () => expect(useTableDataStore.getState().dataLoading).toBe(false),
         { timeout: 2000 }
@@ -903,7 +903,7 @@ describe("tableDataStore", () => {
         execution_time_ms: 3,
       });
       mockApi.queryTableCount.mockResolvedValue(5);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "posts");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "posts");
       await vi.waitFor(
         () => expect(useTableDataStore.getState().dataLoading).toBe(false),
         { timeout: 2000 }
@@ -1047,7 +1047,7 @@ describe("tableDataStore", () => {
         total: 0,
       });
       mockApi.queryTableCount.mockResolvedValue(100);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
       await vi.waitFor(
         () => expect(useTableDataStore.getState().rows).toHaveLength(2),
         { timeout: 2000 }
@@ -1062,7 +1062,7 @@ describe("tableDataStore", () => {
       };
       mockApi.queryTableData.mockResolvedValue({ ...postsResult, total: 0 });
       mockApi.queryTableCount.mockResolvedValue(1);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "posts");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "posts");
 
       vi.clearAllMocks();
       const fromCache = useTableDataStore
@@ -1082,7 +1082,7 @@ describe("tableDataStore", () => {
         total: 0,
       });
       mockApi.queryTableCount.mockResolvedValue(100);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
       await vi.waitFor(
         () => expect(useTableDataStore.getState().dataLoading).toBe(false),
         { timeout: 2000 }
@@ -1102,7 +1102,7 @@ describe("tableDataStore", () => {
       };
       mockApi.queryTableData.mockResolvedValue({ ...postsResult, total: 0 });
       mockApi.queryTableCount.mockResolvedValue(1);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "posts");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "posts");
       await vi.waitFor(
         () => expect(useTableDataStore.getState().dataLoading).toBe(false),
         { timeout: 2000 }
@@ -1124,7 +1124,7 @@ describe("tableDataStore", () => {
         total: 0,
       });
       mockApi.queryTableCount.mockResolvedValue(100);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
       await vi.waitFor(
         () => expect(useTableDataStore.getState().dataLoading).toBe(false),
         { timeout: 2000 }
@@ -1138,7 +1138,7 @@ describe("tableDataStore", () => {
         execution_time_ms: 3,
       });
       mockApi.queryTableCount.mockResolvedValue(1);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "posts");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "posts");
       await vi.waitFor(
         () => expect(useTableDataStore.getState().dataLoading).toBe(false),
         { timeout: 2000 }
@@ -1164,7 +1164,7 @@ describe("tableDataStore", () => {
         total: 0,
       });
       mockApi.queryTableCount.mockResolvedValue(100);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
       await vi.waitFor(
         () => expect(useTableDataStore.getState().dataLoading).toBe(false),
         { timeout: 2000 }
@@ -1178,7 +1178,7 @@ describe("tableDataStore", () => {
         execution_time_ms: 3,
       });
       mockApi.queryTableCount.mockResolvedValue(1);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "posts");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "posts");
       await vi.waitFor(
         () => expect(useTableDataStore.getState().dataLoading).toBe(false),
         { timeout: 2000 }
@@ -1208,7 +1208,7 @@ describe("tableDataStore", () => {
         total: 0,
       });
       mockApi.queryTableCount.mockResolvedValue(100);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
       await vi.waitFor(
         () => expect(useTableDataStore.getState().dataLoading).toBe(false),
         { timeout: 2000 }
@@ -1228,7 +1228,7 @@ describe("tableDataStore", () => {
     it("清除其它表的 count / 行缓存且不发 query", async () => {
       mockApi.queryTableData.mockResolvedValue(mockQueryResult);
       mockApi.queryTableCount.mockResolvedValue(100);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
       await vi.waitFor(
         () => expect(useTableDataStore.getState().dataLoading).toBe(false),
         { timeout: 2000 }
@@ -1260,7 +1260,7 @@ describe("tableDataStore", () => {
     it("应移除被清空表自身的快照缓存", async () => {
       mockApi.queryTableData.mockResolvedValue(mockQueryResult);
       mockApi.queryTableCount.mockResolvedValue(100);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
       await vi.waitFor(
         () => expect(useTableDataStore.getState().dataLoading).toBe(false),
         { timeout: 2000 }
@@ -1282,7 +1282,7 @@ describe("tableDataStore", () => {
     it("当前激活表应重新 loadData", async () => {
       mockApi.queryTableData.mockResolvedValue(mockQueryResult);
       mockApi.queryTableCount.mockResolvedValue(100);
-      useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
       await vi.waitFor(
         () => expect(useTableDataStore.getState().dataLoading).toBe(false),
         { timeout: 2000 }

@@ -340,7 +340,7 @@ export function SearchPage({ connectionId }: SearchPageProps) {
       infoRequestRef.current += 1;
       searchRequestRef.current += 1;
     };
-  }, [connectionId, loadIndexes]);
+  }, [connectionId, loadIndexes, setCreateError]);
 
   useEffect(() => {
     const requestId = infoRequestRef.current + 1;

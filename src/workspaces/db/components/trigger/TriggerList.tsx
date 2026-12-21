@@ -102,7 +102,7 @@ export function TriggerList() {
 
   // 表切换时加载触发器
   useEffect(() => {
-    loadTriggers();
+    void loadTriggers();
   }, [loadTriggers]);
 
   useEffect(() => {
@@ -170,7 +170,7 @@ export function TriggerList() {
     try {
       await api.dropTrigger(connId, database, triggerName, table);
       messageApi.success(`触发器 "${triggerName}" 已删除`);
-      loadTriggers();
+      void loadTriggers();
     } catch (e) {
       messageApi.error(`删除失败: ${e}`);
     }
@@ -183,7 +183,7 @@ export function TriggerList() {
       : "触发器创建成功";
     setEditorOpen(false);
     setEditingTrigger(null);
-    loadTriggers();
+    void loadTriggers();
     messageApi.success(msg);
   };
 

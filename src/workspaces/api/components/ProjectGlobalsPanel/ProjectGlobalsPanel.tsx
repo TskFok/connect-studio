@@ -88,6 +88,7 @@ export function ProjectGlobalsPanel({ context, keyboardShortcutsEnabled = true }
       if (!requestWritesPaused()) void flushProjectGlobalsDraft();
     }, GLOBAL_AUTOSAVE_DEBOUNCE_MS);
     return () => window.clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 配置内容变化由 persistFingerprint 追踪
   }, [currentProjectId, persistFingerprint, flushProjectGlobalsDraft]);
 
   useEffect(() => {

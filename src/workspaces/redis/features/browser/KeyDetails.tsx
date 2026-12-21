@@ -126,6 +126,7 @@ export function KeyDetails({
     setRenameDraft(bytesToInput(keyToBytes(detail?.key ?? ""), format));
     setLocalInfo(null);
     onMetadataChange?.(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在切换连接或 key 时重置
   }, [connectionId, detail?.key, onBusyChange]);
 
   const uiBusy = busy || childBusy || consumerGroupsBusy;
@@ -148,6 +149,7 @@ export function KeyDetails({
 
   useEffect(() => {
     setKeyTtlDraft(detail && detail.ttl_ms >= 0 ? String(detail.ttl_ms) : "");
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在 key 或 TTL 变化时同步草稿
   }, [connectionId, detail?.key, detail?.ttl_ms]);
 
   const searchableKey =
@@ -198,6 +200,7 @@ export function KeyDetails({
     return () => {
       searchIndexesRequestRef.current += 1;
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在 key 或搜索能力变化时重新读取
   }, [connectionId, detail?.key, searchableKey, searchSupported]);
 
   const isCurrent = (operation: OperationContext) =>

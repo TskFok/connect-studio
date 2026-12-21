@@ -82,11 +82,14 @@ function createEditor(model: MockModel): MockEditor {
 }
 
 vi.mock("@monaco-editor/react", () => ({
-  default: (props: { options: unknown; onMount?: (editor: MockEditor) => void }) => {
+  default: function MockMonacoEditor(props: { options: unknown; onMount?: (editor: MockEditor) => void }) {
     editorMock(props);
+    const { onMount } = props;
     useEffect(() => {
-      props.onMount?.(createEditor(currentModel));
+      onMount?.(createEditor(currentModel));
       return () => editorDisposers.forEach((dispose) => dispose());
+      // 模拟 Monaco 只在挂载时回调一次 onMount。
+      // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
     return <div data-testid="monaco-editor" />;
   },

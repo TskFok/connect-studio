@@ -501,6 +501,7 @@ export function FileTransferPage({
       connectionId,
       previousRemotePath: lastRemotePathRef.current,
     }));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- connection 按 id 判断是否变化
   }, [connection?.id, connectionId, connectionPhase]);
 
   useEffect(() => {
@@ -747,6 +748,7 @@ export function FileTransferPage({
     void connect();
     return () => {
       transferGenerationRef.current += 1;
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- transferBatchGateRef 创建后不会被替换
       transferBatchGateRef.current.interrupt();
       connectionAttemptRef.current += 1;
       if (pendingConnectionIdRef.current === targetConnectionId) {
@@ -770,6 +772,7 @@ export function FileTransferPage({
         setSessionId(null);
       }
     };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- connection 按 id 判断是否变化
   }, [
     connectionId,
     connection?.id,

@@ -51,6 +51,7 @@ function StringValueEditorScope({ connectionId, keyName, disabled = false, onBus
     mounted.current = true;
     void load();
     return () => { mounted.current = false; generation.current += 1; busyCallback.current?.(false); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅挂载时加载一次
   }, []);
 
   async function show(value: StringValue, nextFormat: ValueFormat, nextCompression: ValueCompression, token: number, fallback = false) {

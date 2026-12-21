@@ -38,6 +38,7 @@ function releaseRegion(target: HTMLDivElement) {
 
 export default function Toast({ kind, message, details, onClose, resetKey, durationMs = 3000 }: ToastProps) {
   const { theme } = useRedisWorkspaceContext();
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 内容变化时生成新的通知标识
   const notification = useMemo(() => ({}), [kind, message, resetKey]);
   const [dismissed, setDismissed] = useState<object | null>(null);
   const [target, setTarget] = useState<HTMLDivElement | null>(null);

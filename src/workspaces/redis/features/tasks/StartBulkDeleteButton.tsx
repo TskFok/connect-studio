@@ -18,7 +18,7 @@ export default function StartBulkDeleteButton({ connectionId, keys, disabled, on
     setBusy(false);
     setError("");
     return () => { generation.current += 1; };
-  }, [connectionId]);
+  }, [connectionId, setError]);
 
   const start = async () => {
     if (busy || inFlight.current || disabled || !keys.length || keys.length > 10_000) return;

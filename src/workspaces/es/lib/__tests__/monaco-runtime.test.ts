@@ -28,7 +28,7 @@ it("ES 和 DB 只配置一次 Monaco loader，并共用本地 Worker 工厂", as
     MonacoEnvironment?: { getWorker: (moduleId: string, label: string) => Worker };
   }).MonacoEnvironment;
   expect(environment).toBeDefined();
-  environment?.getWorker("", "es-console");
-  environment?.getWorker("", "sql");
+  void environment?.getWorker("", "es-console");
+  void environment?.getWorker("", "sql");
   expect(createWorker).toHaveBeenCalledTimes(2);
 });

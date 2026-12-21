@@ -66,6 +66,7 @@ export default function StreamAdvancedPanel({ connectionId, streamKey, group, la
 
   useEffect(() => {
     mounted.current = true;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- tokenRef 是计数器，不指向 DOM 节点
     return () => { mounted.current = false; tokenRef.current++; };
   }, []);
   useEffect(() => {
@@ -75,6 +76,7 @@ export default function StreamAdvancedPanel({ connectionId, streamKey, group, la
     setPage(emptyPage); setHistory([null]); setSelected([]); setGroupId(lastDeliveredId);
     setConsumer(""); setMinIdle("0"); setTimeMode("default"); setDeliveryTime("0");
     setRetryCount(""); setForce(false); setExplicitIds(""); setError(null); setMessage(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在作用域变化时重置表单
   }, [scope]);
 
   const perform = async (action: (isCurrent: () => boolean) => Promise<void>, fallback: string) => {

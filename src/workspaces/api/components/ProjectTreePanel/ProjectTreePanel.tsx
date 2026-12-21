@@ -162,7 +162,7 @@ export function ProjectTreePanel({
         !data.projects.some((project) => project.id === selectedEnvironmentProjectIdRef.current)
       ) {
         selectedEnvironmentProjectIdRef.current = null;
-        onSelectEnvironmentProjectRef.current?.(null);
+        void onSelectEnvironmentProjectRef.current?.(null);
       }
       const savedP = loadExpandedProjects();
       const savedM = loadExpandedModules();
@@ -192,7 +192,7 @@ export function ProjectTreePanel({
   }, []);
 
   useEffect(() => {
-    fetchTree();
+    void fetchTree();
   }, [fetchTree, projectsRefreshTrigger]);
 
   useEffect(() => {
@@ -435,7 +435,7 @@ export function ProjectTreePanel({
       if (ep) await handleSelectEndpoint(result.projectId, moduleId, ep);
     } else {
       const project = tree.projects.find((p) => p.id === result.projectId);
-      if (project) selectEnvironmentProject(project);
+      if (project) void selectEnvironmentProject(project);
       if (moduleId != null) {
         setNewEndpointTargetModule({ projectId: result.projectId, moduleId });
       }
@@ -996,7 +996,7 @@ export function ProjectTreePanel({
           const row = await getProject(projectId);
           const cfg = row ? parseProjectGlobalConfig(row.global_config) : { headers: [], variables: [] };
           await enterProjectSettingsView(projectId, cfg);
-          selectEnvironmentProject(null);
+          void selectEnvironmentProject(null);
           setExpandedProject((e) => ({ ...e, [projectId]: true }));
         }}
       />
@@ -1018,7 +1018,7 @@ export function ProjectTreePanel({
             setNewEndpointTargetModule({ projectId: pid, moduleId });
           }
           const project = tree.projects.find((p) => p.id === pid);
-          if (project) selectEnvironmentProject(project);
+          if (project) void selectEnvironmentProject(project);
         }}
       />
 
@@ -1080,7 +1080,7 @@ export function ProjectTreePanel({
                     className="project-tree-label project-tree-name-btn"
                     aria-expanded={!!expandedProject[p.id]}
                     onClick={() => {
-                      selectEnvironmentProject(p);
+                      void selectEnvironmentProject(p);
                       setExpandedProject((e) => ({ ...e, [p.id]: !e[p.id] }));
                     }}
                   >
@@ -1162,7 +1162,7 @@ export function ProjectTreePanel({
                             className="project-tree-label project-tree-module-name-btn"
                             aria-expanded={!!expandedModule[m.id]}
                             onClick={() => {
-                              selectEnvironmentProject(p);
+                              void selectEnvironmentProject(p);
                               setNewEndpointTargetModule({ projectId: p.id, moduleId: m.id });
                               setExpandedModule((e) => ({ ...e, [m.id]: !e[m.id] }));
                             }}

@@ -258,6 +258,7 @@ export function DatabaseAnalysisPage({ connectionId, activeDatabase }: DatabaseA
   }, [connectionId, activeDatabase]);
   useEffect(() => {
     if (job.task) setState((current) => ({ ...current, input: job.task!.analysis }));
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在任务切换时回填参数
   }, [job.task?.id]);
 
   const handleSubmit = () => {

@@ -40,6 +40,7 @@ function TopologySession({ connectionId }: { connectionId: string }) {
     void load(false);
     return () => {
       active.current = false;
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- request 是计数器，不指向 DOM 节点
       ++request.current;
     };
     // Each mounted session is scoped to a connection ID.

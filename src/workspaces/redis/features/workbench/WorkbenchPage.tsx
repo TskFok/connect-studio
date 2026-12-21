@@ -128,6 +128,7 @@ export function WorkbenchPage({
           setHistoryError(normalizeWorkbenchError(caught).message);
         }
       });
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在切换连接时重置并读取历史
   }, [normalizedConnectionId]);
 
   useEffect(() => {

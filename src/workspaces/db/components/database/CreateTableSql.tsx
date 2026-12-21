@@ -47,7 +47,7 @@ export function CreateTableSql() {
   }, [connId, database, table]);
 
   useEffect(() => {
-    loadCreateTableSql();
+    void loadCreateTableSql();
   }, [loadCreateTableSql]);
 
   const handleCopy = async () => {
