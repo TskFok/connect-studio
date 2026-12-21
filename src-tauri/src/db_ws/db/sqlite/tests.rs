@@ -1,0 +1,2330 @@
+use super::*;
+use crate::db_ws::models::types::{
+    AddColumnRequest, CreateIndexColumn, CreateIndexRequest, CreateTableColumnDef,
+    CreateTableRequest, CreateTriggerRequest,
+};
+use rusqlite::types::Value as SqliteValue;
+use serde_json::Value as JsonValue;
+use std::collections::HashMap;
+use std::fs;
+use std::path::PathBuf;
+use std::time::Instant;
+use uuid::Uuid;
+
+#[tokio::test]
+async fn metadata_batch_contract_empty_and_oversized_do_not_acquire_sqlite() {
+    let pool = SqliteConfig::new(":memory:")
+        .builder(Runtime::Tokio1)
+        .unwrap()
+        .max_size(1)
+        .build()
+        .unwrap();
+    pool.close();
+    assert!(list_tables_batch(&pool, &[]).await.unwrap().is_empty());
+    let oversized = (0..257).map(|i| format!("db{i}")).collect::<Vec<_>>();
+    assert!(list_tables_batch(&pool, &oversized)
+        .await
+        .unwrap_err()
+        .contains("256"));
+}
+
+#[tokio::test]
+async fn metadata_batch_attached_connection_scope() {
+    let pool = SqliteConfig::new(":memory:")
+        .builder(Runtime::Tokio1)
+        .unwrap()
+        .max_size(1)
+        .build()
+        .unwrap();
+    let conn = pool.get().await.unwrap();
+    conn.interact(|conn| {
+        conn.execute_batch(
+            "ATTACH DATABASE ':memory:' AS \"other\";
+             ATTACH DATABASE ':memory:' AS \"quote'`[\"\"schema\";
+             ATTACH DATABASE ':memory:' AS empty;
+             CREATE TABLE main.same(id INTEGER PRIMARY KEY AUTOINCREMENT);
+             CREATE VIEW main.same_view AS SELECT id FROM same;
+             CREATE TEMP TABLE same(id);
+             CREATE TABLE other.same(id);
+             CREATE TABLE \"quote'`[\"\"schema\".same(id);",
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    drop(conn);
+    let databases = vec![
+        "other".into(),
+        "empty".into(),
+        "main".into(),
+        "temp".into(),
+        "quote'`[\"schema".into(),
+        "main".into(),
+    ];
+    let result = list_tables_batch(&pool, &databases).await.unwrap();
+    assert_eq!(
+        result
+            .iter()
+            .map(|v| v.database.as_str())
+            .collect::<Vec<_>>(),
+        ["other", "empty", "main", "temp", "quote'`[\"schema"]
+    );
+    assert!(result[1].tables.is_empty());
+    assert_eq!(
+        result[2]
+            .tables
+            .iter()
+            .map(|v| v.name.as_str())
+            .collect::<Vec<_>>(),
+        ["same", "same_view"]
+    );
+    assert_eq!(result[2].tables[0].engine.as_deref(), Some("SQLite"));
+    assert_eq!(result[2].tables[1].engine, None);
+    assert_eq!(result[2].tables[1].table_type, "VIEW");
+    assert_eq!(result[2].tables[0].rows, None);
+    assert_eq!(result[3].tables[0].name, "same");
+    assert_eq!(result[4].tables[0].name, "same");
+    assert_eq!(
+        serde_json::to_value(list_tables(&pool, "main").await.unwrap()).unwrap(),
+        serde_json::to_value(&result[2].tables).unwrap()
+    );
+    let other_connection = SqliteConfig::new(":memory:")
+        .builder(Runtime::Tokio1)
+        .unwrap()
+        .max_size(1)
+        .build()
+        .unwrap();
+    assert!(
+        list_tables_batch(&other_connection, &["main".into(), "other".into()])
+            .await
+            .unwrap_err()
+            .contains("other.sqlite_schema")
+    );
+}
+
+#[tokio::test]
+async fn metadata_batch_authorizer_and_missing_schema_fail_whole_request() {
+    use rusqlite::hooks::{AuthContext, Authorization};
+    let pool = SqliteConfig::new(":memory:")
+        .builder(Runtime::Tokio1)
+        .unwrap()
+        .max_size(1)
+        .build()
+        .unwrap();
+    let conn = pool.get().await.unwrap();
+    conn.interact(|conn| {
+            conn.execute_batch("CREATE TABLE visible(id); ATTACH DATABASE ':memory:' AS secret; CREATE TABLE secret.hidden(id);").unwrap();
+            conn.authorizer(Some(|ctx: AuthContext<'_>| {
+                if ctx.database_name == Some("secret") { Authorization::Deny } else { Authorization::Allow }
+            })).unwrap();
+        }).await.unwrap();
+    drop(conn);
+    assert!(list_tables_batch(&pool, &["main".into(), "secret".into()])
+        .await
+        .is_err());
+    assert!(list_tables_batch(&pool, &["main".into(), "missing".into()])
+        .await
+        .is_err());
+    assert_eq!(list_tables(&pool, "main").await.unwrap()[0].name, "visible");
+}
+
+#[test]
+fn full_rows_result_budget_stops_before_later_sqlite_row_error() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    let result = select_json_rows(
+        &conn,
+        "WITH RECURSIVE seq(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM seq WHERE x<100002)
+             SELECT CASE WHEN x=100002 THEN json('invalid') ELSE 'ok' END AS v FROM seq",
+        &[],
+    );
+    assert!(result.unwrap_err().contains("最大行数"));
+    let next = select_json_rows(&conn, "SELECT 42 AS n", &[]).unwrap();
+    assert_eq!(next.1, vec![vec![serde_json::json!(42)]]);
+}
+
+#[tokio::test]
+async fn table_and_full_rows_result_budget_reject_oversized_payload_and_pool_recovers() {
+    let pool = SqliteConfig::new(":memory:")
+        .builder(Runtime::Tokio1)
+        .unwrap()
+        .max_size(1)
+        .build()
+        .unwrap();
+    let conn = pool.get().await.unwrap();
+    conn.interact(|conn| {
+        conn.execute_batch(
+            "CREATE TABLE payloads (id INTEGER PRIMARY KEY, body TEXT);
+                INSERT INTO payloads VALUES (1, CAST(zeroblob(8388608) AS TEXT));
+                CREATE TABLE empty_no_key (name TEXT);",
+        )
+        .unwrap();
+    })
+    .await
+    .unwrap();
+    drop(conn);
+    let page = query_table_data(
+        &pool,
+        "main",
+        "payloads",
+        1,
+        10,
+        String::new(),
+        None,
+        None,
+        Some(true),
+        &TableQueryCancellation::default(),
+    )
+    .await;
+    assert!(page.is_err(), "超限表页不得作为成功结果返回");
+    assert!(page.unwrap_err().contains("最大字节数"));
+    let full = query_full_rows(&pool, "main", "payloads", "id", vec![serde_json::json!(1)]).await;
+    assert!(full.is_err(), "超限完整行不得作为成功结果返回");
+    assert!(full.unwrap_err().contains("最大字节数"));
+    let empty = query_table_data(
+        &pool,
+        "main",
+        "empty_no_key",
+        1,
+        10,
+        String::new(),
+        None,
+        None,
+        Some(true),
+        &TableQueryCancellation::default(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(empty.columns, vec!["name"]);
+    assert!(empty.rows.is_empty());
+    let next = run_sql_on_pool(&pool, "SELECT 42", true, Instant::now())
+        .await
+        .unwrap();
+    assert_eq!(next.rows.unwrap(), vec![vec![serde_json::json!(42)]]);
+}
+
+#[tokio::test]
+async fn sql_completion_foreign_keys_from_memory_schema_keep_pairs_and_namespace() {
+    let pool = SqliteConfig::new(":memory:")
+        .builder(Runtime::Tokio1)
+        .unwrap()
+        .max_size(1)
+        .build()
+        .unwrap();
+    let conn = pool.get().await.unwrap();
+    conn.interact(|conn| {
+        conn.execute_batch(
+            "CREATE TABLE users (tenant_id INTEGER, id INTEGER, PRIMARY KEY (tenant_id, id));
+                 CREATE TABLE orders (tenant_id INTEGER, buyer_id INTEGER,
+                   FOREIGN KEY (tenant_id, buyer_id) REFERENCES users (tenant_id, id));
+                 CREATE TABLE employees (id INTEGER PRIMARY KEY, manager_id INTEGER,
+                   FOREIGN KEY (manager_id) REFERENCES employees (id));
+                 CREATE TABLE implicit_ref (user_id INTEGER REFERENCES employees);
+                 ATTACH DATABASE ':memory:' AS archive;
+                 CREATE TABLE archive.users (id INTEGER PRIMARY KEY);
+                 CREATE TABLE archive.orders (user_id INTEGER REFERENCES users(id));",
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    drop(conn);
+
+    let main = list_sql_completion_foreign_keys(&pool, "main")
+        .await
+        .unwrap();
+    assert_eq!(main.len(), 2); // implicit_ref has no explicit parent column.
+    let orders = main.iter().find(|fk| fk.table_name == "orders").unwrap();
+    assert_eq!(orders.table_namespace, "main");
+    assert_eq!(orders.referenced_namespace, "main");
+    assert_eq!(orders.referenced_table, "users");
+    assert_eq!(orders.columns, vec!["tenant_id", "buyer_id"]);
+    assert_eq!(orders.referenced_columns, vec!["tenant_id", "id"]);
+    assert_eq!(orders.id, "main.orders.fk_0");
+    let self_ref = main.iter().find(|fk| fk.table_name == "employees").unwrap();
+    assert_eq!(self_ref.columns, vec!["manager_id"]);
+    assert_eq!(self_ref.referenced_columns, vec!["id"]);
+
+    let archive = list_sql_completion_foreign_keys(&pool, "archive")
+        .await
+        .unwrap();
+    assert_eq!(archive.len(), 1);
+    assert_eq!(archive[0].id, "archive.orders.fk_0");
+    assert_eq!(archive[0].referenced_namespace, "archive");
+    assert_eq!(archive[0].columns, vec!["user_id"]);
+    assert_eq!(archive[0].referenced_columns, vec!["id"]);
+}
+
+#[tokio::test]
+async fn sql_completion_foreign_keys_empty_memory_database_is_empty() {
+    let pool = SqliteConfig::new(":memory:")
+        .builder(Runtime::Tokio1)
+        .unwrap()
+        .max_size(1)
+        .build()
+        .unwrap();
+    assert!(list_sql_completion_foreign_keys(&pool, "main")
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn sql_completion_foreign_keys_ids_distinguish_dotted_namespace_and_table() {
+    let pool = SqliteConfig::new(":memory:")
+        .builder(Runtime::Tokio1)
+        .unwrap()
+        .max_size(1)
+        .build()
+        .unwrap();
+    let conn = pool.get().await.unwrap();
+    conn.interact(|conn| {
+        conn.execute_batch(
+            "CREATE TABLE users (id INTEGER PRIMARY KEY);
+                 CREATE TABLE \"a.b\" (user_id INTEGER REFERENCES users(id));
+                 ATTACH DATABASE ':memory:' AS \"main.a\";
+                 CREATE TABLE \"main.a\".users (id INTEGER PRIMARY KEY);
+                 CREATE TABLE \"main.a\".b (user_id INTEGER REFERENCES users(id));",
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    drop(conn);
+
+    let main = list_sql_completion_foreign_keys(&pool, "main")
+        .await
+        .unwrap();
+    let attached = list_sql_completion_foreign_keys(&pool, "main.a")
+        .await
+        .unwrap();
+    assert_eq!(main.len(), 1);
+    assert_eq!(attached.len(), 1);
+    assert_ne!(main[0].id, attached[0].id);
+}
+
+async fn test_pool_with_schema() -> (Pool, PathBuf) {
+    let path = std::env::temp_dir().join(format!("db-connect-{}.sqlite", Uuid::new_v4()));
+    fs::File::create(&path).expect("create sqlite test file");
+    let cfg = SqliteConfig::new(path.to_str().expect("utf8 sqlite path"));
+    let pool = cfg
+        .create_pool(Runtime::Tokio1)
+        .expect("create sqlite pool");
+    let conn = pool.get().await.expect("get sqlite connection");
+    conn.interact(|conn| {
+        conn.execute_batch(
+            "CREATE TABLE users (
+                    id INTEGER PRIMARY KEY,
+                    name TEXT NOT NULL DEFAULT 'anon',
+                    age INTEGER,
+                    big INTEGER,
+                    active INTEGER,
+                    profile TEXT,
+                    payload BLOB,
+                    upper_name TEXT GENERATED ALWAYS AS (upper(name)) VIRTUAL
+                );
+                CREATE TABLE order_items (
+                    order_id INTEGER NOT NULL,
+                    item_id INTEGER NOT NULL,
+                    qty INTEGER NOT NULL,
+                    PRIMARY KEY (order_id, item_id)
+                );
+                CREATE TABLE posts (
+                    id INTEGER PRIMARY KEY,
+                    user_id INTEGER,
+                    title TEXT,
+                    FOREIGN KEY (user_id)
+                        REFERENCES users(id)
+                        ON UPDATE CASCADE
+                        ON DELETE SET NULL
+                );
+                CREATE TABLE no_pk (
+                    name TEXT
+                );
+                CREATE UNIQUE INDEX idx_users_name ON users (name DESC);
+                CREATE INDEX idx_users_age_partial ON users (age) WHERE age IS NOT NULL;
+                INSERT INTO users (id, name, age, big, payload)
+                VALUES
+                    (1, 'Alice', 30, 9007199254740992, X'000102'),
+                    (2, 'Bob', 20, 42, X'FF');
+                CREATE TRIGGER trg_users_ai
+                AFTER INSERT ON users
+                BEGIN
+                    UPDATE users SET active = 1 WHERE id = NEW.id;
+                END;
+                CREATE VIEW adult_users AS
+                    SELECT id, name FROM users WHERE age >= 18;",
+        )
+        .map_err(|e| e.to_string())
+    })
+    .await
+    .expect("sqlite interact")
+    .expect("seed sqlite schema");
+    drop(conn);
+    (pool, path)
+}
+
+#[tokio::test]
+async fn sqlite_indexes_list_create_and_drop_with_sqlite_ddl() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let indexes = list_indexes(&pool, "main", "users")
+        .await
+        .expect("list sqlite indexes");
+    let name_idx = indexes
+        .iter()
+        .find(|idx| idx.name == "idx_users_name")
+        .expect("unique name index");
+    assert!(name_idx.unique);
+    assert_eq!(name_idx.index_type, "BTREE");
+    assert!(!name_idx.is_primary);
+    assert_eq!(name_idx.columns[0].column_name, "name");
+    assert_eq!(name_idx.columns[0].seq_in_index, 1);
+    assert_eq!(name_idx.columns[0].collation.as_deref(), Some("D"));
+
+    let partial_idx = indexes
+        .iter()
+        .find(|idx| idx.name == "idx_users_age_partial")
+        .expect("partial index");
+    assert_eq!(partial_idx.comment, "partial");
+
+    let pk_indexes = list_indexes(&pool, "main", "order_items")
+        .await
+        .expect("list primary key index");
+    assert!(pk_indexes
+        .iter()
+        .any(|idx| idx.name.starts_with("sqlite_autoindex_") && idx.is_primary));
+
+    let request = CreateIndexRequest {
+        index_name: "idx_users_email".to_string(),
+        index_type: "UNIQUE".to_string(),
+        index_method: Some("BTREE".to_string()),
+        columns: vec![CreateIndexColumn {
+            column_name: "profile".to_string(),
+            length: None,
+            order: Some("ASC".to_string()),
+        }],
+        comment: Some("ignored by sqlite".to_string()),
+    };
+    let sql = build_sqlite_create_index_sql("main", "users", &request)
+        .expect("build sqlite create index sql");
+    assert_eq!(
+        sql,
+        "CREATE UNIQUE INDEX \"main\".\"idx_users_email\" ON \"users\" (\"profile\" ASC)"
+    );
+
+    create_index(&pool, "main", "users", &request)
+        .await
+        .expect("create sqlite unique index");
+    let indexes = list_indexes(&pool, "main", "users")
+        .await
+        .expect("list indexes after create");
+    assert!(indexes.iter().any(|idx| idx.name == "idx_users_email"));
+
+    delete_index(&pool, "main", "idx_users_email")
+        .await
+        .expect("drop sqlite index");
+    let indexes = list_indexes(&pool, "main", "users")
+        .await
+        .expect("list indexes after drop");
+    assert!(!indexes.iter().any(|idx| idx.name == "idx_users_email"));
+
+    let mut unsupported = request;
+    unsupported.index_type = "FULLTEXT".to_string();
+    let err = build_sqlite_create_index_sql("main", "users", &unsupported)
+        .expect_err("fulltext unsupported");
+    assert_eq!(
+        err,
+        "SQLite 暂不支持通过当前入口创建 FULLTEXT 或 SPATIAL 索引"
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_foreign_keys_are_loaded_in_one_schema_query_and_grouped() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let outgoing = list_foreign_keys(&pool, "main", "posts")
+        .await
+        .expect("list outgoing foreign keys");
+    assert_eq!(outgoing.len(), 1);
+    assert_eq!(outgoing[0].constraint_name, "fk_posts_0");
+    assert_eq!(outgoing[0].direction, "outgoing");
+    assert_eq!(outgoing[0].table_schema, "main");
+    assert_eq!(outgoing[0].table_name, "posts");
+    assert_eq!(outgoing[0].column_names, vec!["user_id"]);
+    assert_eq!(outgoing[0].referenced_table_schema, "main");
+    assert_eq!(outgoing[0].referenced_table_name, "users");
+    assert_eq!(outgoing[0].referenced_column_names, vec!["id"]);
+    assert_eq!(outgoing[0].update_rule, "CASCADE");
+    assert_eq!(outgoing[0].delete_rule, "SET NULL");
+
+    let incoming = list_foreign_keys(&pool, "main", "users")
+        .await
+        .expect("list incoming foreign keys");
+    assert_eq!(incoming.len(), 1);
+    assert_eq!(incoming[0].constraint_name, "fk_posts_0");
+    assert_eq!(incoming[0].direction, "incoming");
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_triggers_list_definition_create_and_drop() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let triggers = list_triggers(&pool, "main", Some("users"))
+        .await
+        .expect("list sqlite triggers");
+    let trigger = triggers
+        .iter()
+        .find(|item| item.name == "trg_users_ai")
+        .expect("seed trigger");
+    assert_eq!(trigger.timing, "AFTER");
+    assert_eq!(trigger.event, "INSERT");
+    assert_eq!(trigger.table_name, "users");
+    assert!(trigger.statement.contains("CREATE TRIGGER trg_users_ai"));
+    assert_eq!(trigger.created, None);
+    assert_eq!(trigger.sql_mode, "");
+    assert_eq!(trigger.definer, "");
+
+    let definition = get_trigger_definition(&pool, "main", "trg_users_ai", Some("users"))
+        .await
+        .expect("get sqlite trigger definition");
+    assert!(definition.contains("AFTER INSERT ON users"));
+
+    let request = CreateTriggerRequest {
+        name: "trg_users_bu".to_string(),
+        timing: "BEFORE".to_string(),
+        event: "UPDATE".to_string(),
+        body: "BEGIN\n  SELECT RAISE(IGNORE);\nEND".to_string(),
+    };
+    let sql = build_sqlite_create_trigger_sql("main", "users", &request)
+        .expect("build sqlite trigger sql");
+    assert_eq!(
+            sql,
+            "CREATE TRIGGER \"trg_users_bu\"\nBEFORE UPDATE ON \"main\".\"users\"\nBEGIN\n  SELECT RAISE(IGNORE);\nEND"
+        );
+
+    create_trigger(&pool, "main", "users", &request)
+        .await
+        .expect("create sqlite trigger");
+    assert!(list_triggers(&pool, "main", Some("users"))
+        .await
+        .expect("list triggers after create")
+        .iter()
+        .any(|item| item.name == "trg_users_bu"));
+
+    drop_trigger(&pool, "main", "trg_users_bu")
+        .await
+        .expect("drop sqlite trigger");
+    assert!(!list_triggers(&pool, "main", Some("users"))
+        .await
+        .expect("list triggers after drop")
+        .iter()
+        .any(|item| item.name == "trg_users_bu"));
+
+    assert_eq!(
+        parse_sqlite_trigger_timing_event("CREATE TRIGGER weird BEGIN SELECT 1; END"),
+        (String::new(), String::new())
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_import_statement_runner_executes_sql_and_reports_failures() {
+    let (pool, path) = test_pool_with_schema().await;
+    let cancellation = TableQueryCancellation::default();
+    let err = interact_cancellable(&pool, &cancellation, |conn| {
+        run_one_statement_on_conn(
+            conn,
+            "CREATE TABLE imported (id INTEGER PRIMARY KEY, name TEXT);",
+        )?;
+        run_one_statement_on_conn(conn, "INSERT INTO imported (id, name) VALUES (1, 'Ada');")?;
+        run_one_statement_on_conn(conn, "SELECT * FROM imported;")?;
+        run_one_statement_on_conn(conn, "INSERT INTO missing_table VALUES (1);")
+    })
+    .await
+    .expect_err("bad import statement reports error");
+    assert!(err.contains("no such table"));
+
+    let count = query_table_count(
+        &pool,
+        "main",
+        "imported",
+        None,
+        &TableQueryCancellation::default(),
+    )
+    .await
+    .expect("imported count");
+    assert_eq!(count, 1);
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_cancelled_import_rolls_back_open_transaction_before_pool_reuse() {
+    use std::time::Duration;
+
+    let (pool, path) = single_connection_test_pool_with_schema().await;
+    let token = TableQueryCancellation::default();
+    let worker_token = token.clone();
+    let query_pool = pool.clone();
+    let (started, ready) = tokio::sync::oneshot::channel();
+    let mut query = tokio::spawn(async move {
+        interact_cancellable(&query_pool, &worker_token, move |conn| {
+            run_one_statement_on_conn(conn, "BEGIN; INSERT INTO users(name) VALUES ('Ada')")?;
+            let _ = started.send(conn.get_interrupt_handle());
+            run_one_statement_on_conn(
+                conn,
+                "WITH RECURSIVE nums(x) AS (
+                        SELECT 1 UNION ALL SELECT x+1 FROM nums WHERE x<100000000
+                     ) SELECT SUM(x) FROM nums",
+            )
+        })
+        .await
+    });
+    let interrupt = ready.await.unwrap();
+    token.cancel();
+    let result = tokio::time::timeout(Duration::from_secs(1), &mut query).await;
+    if result.is_err() {
+        interrupt.interrupt();
+        let _ = query.await;
+    }
+    assert_eq!(result.unwrap().unwrap(), token.check());
+
+    let conn = tokio::time::timeout(Duration::from_secs(1), pool.get())
+        .await
+        .unwrap()
+        .unwrap();
+    let (autocommit, count) = conn
+        .interact(|conn| {
+            let count = conn
+                .query_row("SELECT COUNT(*) FROM users", [], |row| row.get::<_, i64>(0))
+                .unwrap();
+            (conn.is_autocommit(), count)
+        })
+        .await
+        .unwrap();
+    assert!(autocommit, "取消导入后不得复用仍有活动事务的连接");
+    assert_eq!(count, 2);
+    drop(conn);
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_cancelled_import_discards_connection_if_rollback_fails() {
+    use rusqlite::hooks::{AuthAction, AuthContext, Authorization, TransactionOperation};
+
+    let (pool, path) = single_connection_test_pool_with_schema().await;
+    let original_id = SqliteObject::id(&pool.get().await.unwrap());
+    let token = TableQueryCancellation::default();
+    let worker_token = token.clone();
+    let result = interact_cancellable(&pool, &token, move |conn| {
+        run_one_statement_on_conn(conn, "BEGIN; INSERT INTO users(name) VALUES ('Ada')")?;
+        conn.authorizer(Some(|ctx: AuthContext<'_>| match ctx.action {
+            AuthAction::Transaction {
+                operation: TransactionOperation::Rollback,
+            } => Authorization::Deny,
+            _ => Authorization::Allow,
+        }))
+        .unwrap();
+        worker_token.cancel();
+        Ok(())
+    })
+    .await;
+    assert_eq!(result, token.check());
+    assert_ne!(SqliteObject::id(&pool.get().await.unwrap()), original_id);
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_cancelled_export_skips_pool_wait_and_script_generation() {
+    use std::time::Duration;
+
+    let (pool, path) = single_connection_test_pool_with_schema().await;
+    let token = TableQueryCancellation::default();
+    let metadata = load_export_metadata(&pool, "main", None, &token)
+        .await
+        .unwrap();
+    let held = pool.get().await.unwrap();
+    token.cancel();
+    let cancelled = token.check().unwrap_err();
+    tokio::time::timeout(Duration::from_secs(1), async {
+        assert_eq!(
+            load_export_metadata(&pool, "main", None, &token)
+                .await
+                .unwrap_err(),
+            cancelled,
+        );
+        assert_eq!(
+            load_export_insert_batches(&pool, "main", &metadata.tables, 100, &token)
+                .await
+                .unwrap_err(),
+            cancelled,
+        );
+    })
+    .await
+    .expect("已取消的导出不应等待连接");
+    assert_eq!(
+        build_export_script(&metadata, &[], &token).unwrap_err(),
+        cancelled
+    );
+    drop(held);
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_export_script_includes_schema_data_and_sqlite_literals() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let cancellation = TableQueryCancellation::default();
+    let metadata = load_export_metadata(&pool, "main", None, &cancellation)
+        .await
+        .expect("load sqlite export metadata");
+    assert!(metadata
+        .objects
+        .iter()
+        .any(|object| { object.object_type == "table" && object.name == "users" }));
+    assert!(metadata
+        .objects
+        .iter()
+        .any(|object| { object.object_type == "index" && object.name == "idx_users_age_partial" }));
+    assert!(!metadata
+        .objects
+        .iter()
+        .any(|object| object.name.starts_with("sqlite_autoindex_")));
+
+    let (inserts, rows) =
+        load_export_insert_batches(&pool, "main", &metadata.tables, 100, &cancellation)
+            .await
+            .expect("load sqlite export rows");
+    assert_eq!(rows, 2);
+
+    let script = build_export_script(&metadata, &inserts, &cancellation)
+        .expect("build sqlite export script");
+    assert!(script.starts_with("-- DB Connect SQLite export\n"));
+    assert!(script.contains("PRAGMA foreign_keys=OFF;\nBEGIN TRANSACTION;"));
+    assert!(script.contains("CREATE TABLE users"));
+    assert!(script.contains("CREATE INDEX idx_users_age_partial"));
+    assert!(script.contains("CREATE TRIGGER trg_users_ai"));
+    assert!(script.contains(
+            "INSERT INTO \"users\" (\"id\", \"name\", \"age\", \"big\", \"active\", \"profile\", \"payload\") VALUES (1, 'Alice', 30, 9007199254740992, NULL, NULL, X'000102');"
+        ));
+    assert!(script.contains("COMMIT;\nPRAGMA foreign_keys=ON;"));
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_single_table_export_restores_only_selected_table_and_index() {
+    let (pool, path) = test_pool_with_schema().await;
+    let conn = pool.get().await.unwrap();
+    conn.interact(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE 'order'' details'(id INTEGER PRIMARY KEY, label TEXT, upper_label TEXT GENERATED ALWAYS AS (upper(label)));
+                 CREATE INDEX details_label ON 'order'' details'(label);
+                 CREATE VIEW details_view AS SELECT * FROM 'order'' details';
+                 INSERT INTO 'order'' details'(id, label) VALUES (1, '小明''s'), (2, '第二行');",
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    drop(conn);
+
+    let cancellation = TableQueryCancellation::default();
+    let metadata = load_export_metadata(&pool, "main", Some("order' details"), &cancellation)
+        .await
+        .unwrap();
+    let (inserts, count) =
+        load_export_insert_batches(&pool, "main", &metadata.tables, 1, &cancellation)
+            .await
+            .unwrap();
+    assert_eq!(count, 1);
+    let script = build_export_script(&metadata, &inserts, &cancellation).unwrap();
+    let target = rusqlite::Connection::open_in_memory().unwrap();
+    target.execute_batch(&script).unwrap();
+    let objects = target
+        .prepare("SELECT name FROM sqlite_schema ORDER BY name")
+        .unwrap()
+        .query_map([], |row| row.get::<_, String>(0))
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(objects, ["details_label", "order' details"]);
+    let row = target
+        .query_row(
+            "SELECT id, label, upper_label FROM 'order'' details'",
+            [],
+            |row| {
+                Ok((
+                    row.get::<_, i32>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, String>(2)?,
+                ))
+            },
+        )
+        .unwrap();
+    assert_eq!(row, (1, "小明's".to_string(), "小明'S".to_string()));
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_metadata_lists_databases_tables_and_columns() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let databases = list_databases(&pool).await.expect("list databases");
+    assert_eq!(databases, vec!["main"]);
+
+    let tables = list_tables(&pool, "main").await.expect("list tables");
+    let users = tables
+        .iter()
+        .find(|t| t.name == "users")
+        .expect("users table");
+    assert_eq!(users.table_type, "TABLE");
+    assert_eq!(users.engine.as_deref(), Some("SQLite"));
+    assert_eq!(users.rows, None);
+    assert_eq!(users.data_length, None);
+    assert_eq!(users.index_length, None);
+    assert_eq!(users.comment, "");
+
+    let view = tables
+        .iter()
+        .find(|t| t.name == "adult_users")
+        .expect("adult_users view");
+    assert_eq!(view.table_type, "VIEW");
+    assert_eq!(view.engine, None);
+
+    let columns = get_table_structure(&pool, "main", "users")
+        .await
+        .expect("get table structure");
+    let id = columns.iter().find(|c| c.name == "id").expect("id column");
+    assert_eq!(id.column_type, "INTEGER");
+    assert!(!id.nullable);
+    assert_eq!(id.key, "PRI");
+
+    let name = columns
+        .iter()
+        .find(|c| c.name == "name")
+        .expect("name column");
+    assert_eq!(name.column_type, "TEXT");
+    assert!(!name.nullable);
+    assert_eq!(name.default_value.as_deref(), Some("'anon'"));
+
+    let generated = columns
+        .iter()
+        .find(|c| c.name == "upper_name")
+        .expect("generated column");
+    assert_eq!(generated.extra, "generated");
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_data_queries_count_page_sort_and_convert_values() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let count = query_table_count(
+        &pool,
+        "main",
+        "users",
+        Some("\"age\" >= 20".to_string()),
+        &TableQueryCancellation::default(),
+    )
+    .await
+    .expect("query count");
+    assert_eq!(count, 2);
+
+    let order_sql = build_order_by_sql(&[("age", "DESC"), ("name", "invalid")]);
+    assert_eq!(order_sql, " ORDER BY \"age\" DESC, \"name\" ASC");
+
+    let result = query_table_data(
+        &pool,
+        "main",
+        "users",
+        1,
+        1,
+        order_sql,
+        Some("\"age\" >= 20".to_string()),
+        Some(vec![
+            "name".to_string(),
+            "big".to_string(),
+            "payload".to_string(),
+        ]),
+        Some(false),
+        &TableQueryCancellation::default(),
+    )
+    .await
+    .expect("query data");
+
+    assert_eq!(result.columns, vec!["name", "big", "payload"]);
+    assert_eq!(result.total, 2);
+    assert_eq!(result.rows.len(), 1);
+    assert_eq!(result.rows[0][0], JsonValue::String("Alice".to_string()));
+    assert_eq!(
+        result.rows[0][1],
+        JsonValue::String("9007199254740992".to_string())
+    );
+    assert_eq!(
+        result.rows[0][2],
+        JsonValue::String("[binary 3 bytes]".to_string())
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_table_count_cancellation_interrupts_worker_and_reuses_connection() {
+    assert_query_cancellation(SlowQuery::Count).await;
+}
+
+#[tokio::test]
+async fn sqlite_table_data_cancellation_interrupts_worker_and_reuses_connection() {
+    assert_query_cancellation(SlowQuery::Data).await;
+}
+
+#[tokio::test]
+async fn sqlite_export_cancellation_interrupts_worker_and_reuses_connection() {
+    assert_query_cancellation(SlowQuery::Export).await;
+}
+
+enum SlowQuery {
+    Count,
+    Data,
+    Export,
+}
+
+async fn assert_query_cancellation(kind: SlowQuery) {
+    use crate::db_ws::db::table_query::TableQueryRegistry;
+    use std::time::Duration;
+
+    let (pool, path) = single_connection_test_pool_with_schema().await;
+    let conn = pool.get().await.expect("get connection");
+    let interrupt = conn
+        .interact(|conn| {
+            conn.execute_batch(
+                "CREATE VIEW slow_query AS
+                     WITH RECURSIVE nums(value) AS (
+                         SELECT 1 UNION ALL SELECT value + 1 FROM nums WHERE value < 100000000
+                     ) SELECT SUM(value) AS total FROM nums;",
+            )
+            .expect("create slow query view");
+            conn.get_interrupt_handle()
+        })
+        .await
+        .expect("prepare slow query");
+    drop(conn);
+
+    let registry = TableQueryRegistry::default();
+    let guard = registry.register("sqlite", Some("slow")).unwrap();
+    let cancellation = guard.cancellation.clone();
+    let query_pool = pool.clone();
+    let mut query = tokio::spawn(async move {
+        match kind {
+            SlowQuery::Data => query_table_data(
+                &query_pool,
+                "main",
+                "slow_query",
+                1,
+                1,
+                String::new(),
+                None,
+                None,
+                Some(true),
+                &cancellation,
+            )
+            .await
+            .map(|_| ()),
+            SlowQuery::Count => {
+                query_table_count(&query_pool, "main", "slow_query", None, &cancellation)
+                    .await
+                    .map(|_| ())
+            }
+            SlowQuery::Export => load_export_insert_batches(
+                &query_pool,
+                "main",
+                &[SqliteExportTable {
+                    name: "slow_query".into(),
+                    columns: vec!["total".into()],
+                }],
+                1,
+                &cancellation,
+            )
+            .await
+            .map(|_| ()),
+        }
+    });
+    tokio::time::sleep(Duration::from_millis(30)).await;
+    registry.cancel("sqlite", "slow");
+    let result = tokio::time::timeout(Duration::from_secs(1), &mut query).await;
+    // 即使取消实现回归，也中断测试工作线程，避免慢查询拖住整个测试进程。
+    if result.is_err() {
+        interrupt.interrupt();
+        let _ = query.await;
+    }
+    assert_eq!(
+        result.expect("取消应及时结束真实 SQLite 查询").unwrap(),
+        guard.cancellation.check(),
+    );
+
+    let conn = tokio::time::timeout(Duration::from_secs(1), pool.get())
+        .await
+        .expect("cancelled worker must release pool connection")
+        .expect("reuse cancelled connection");
+    let sum = conn
+        .interact(|conn| {
+            conn.query_row(
+                "WITH RECURSIVE nums(value) AS (
+                    SELECT 1 UNION ALL SELECT value + 1 FROM nums WHERE value < 10000
+                 ) SELECT SUM(value) FROM nums",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+        })
+        .await
+        .expect("reused worker should run")
+        .expect("no cancelled progress hook may remain");
+    assert_eq!(sum, 50_005_000);
+    drop(conn);
+    let count = query_table_count(
+        &pool,
+        "main",
+        "users",
+        None,
+        &TableQueryCancellation::default(),
+    )
+    .await
+    .expect("subsequent table query must succeed");
+    assert_eq!(count, 2);
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+async fn single_connection_test_pool_with_schema() -> (Pool, PathBuf) {
+    let (_, path) = test_pool_with_schema().await;
+    let pool = SqliteConfig::new(&path)
+        .builder(Runtime::Tokio1)
+        .unwrap()
+        .max_size(1)
+        .build()
+        .unwrap();
+    (pool, path)
+}
+
+#[tokio::test]
+async fn sqlite_table_query_cancellation_between_statements_stops_next_statement() {
+    use std::time::Duration;
+
+    let (pool, path) = single_connection_test_pool_with_schema().await;
+    let conn = pool.get().await.unwrap();
+    let interrupt = conn
+        .interact(|conn| conn.get_interrupt_handle())
+        .await
+        .unwrap();
+    drop(conn);
+    let token = TableQueryCancellation::default();
+    let worker_token = token.clone();
+    let query_pool = pool.clone();
+    let mut query = tokio::spawn(async move {
+        interact_cancellable(&query_pool, &token, move |conn| {
+            conn.query_row("SELECT 1", [], |row| row.get::<_, i64>(0))
+                .map_err(|e| e.to_string())?;
+            worker_token.cancel();
+            // 让异步端在两条 SQL 之间调用 interrupt；后续 SQL 仍须被 progress hook 中断。
+            std::thread::sleep(Duration::from_millis(50));
+            conn.query_row(
+                "WITH RECURSIVE nums(value) AS (
+                        SELECT 1 UNION ALL SELECT value + 1 FROM nums WHERE value < 100000000
+                     ) SELECT SUM(value) FROM nums",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(|e| e.to_string())
+        })
+        .await
+    });
+    let result = tokio::time::timeout(Duration::from_secs(1), &mut query).await;
+    if result.is_err() {
+        interrupt.interrupt();
+        let _ = query.await;
+    }
+    assert!(
+        matches!(result, Ok(Ok(Err(_)))),
+        "阶段间取消也应停止后续 SQL: {result:?}"
+    );
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_table_count_cancellation_does_not_wait_for_pool_connection() {
+    use crate::db_ws::db::table_query::TableQueryRegistry;
+    use std::time::Duration;
+
+    let (pool, path) = single_connection_test_pool_with_schema().await;
+    let held = pool.get().await.expect("hold only pool connection");
+    let registry = TableQueryRegistry::default();
+    let guard = registry.register("sqlite", Some("waiting")).unwrap();
+    let query = query_table_count(&pool, "main", "users", None, &guard.cancellation);
+    let cancel = async {
+        tokio::task::yield_now().await;
+        registry.cancel("sqlite", "waiting");
+    };
+    let result = tokio::time::timeout(Duration::from_millis(500), async {
+        tokio::join!(query, cancel).0
+    })
+    .await;
+    assert!(
+        matches!(result, Ok(Err(_))),
+        "取消不应等待连接归还: {result:?}"
+    );
+    drop(held);
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_get_primary_keys_preserves_pk_order_and_blocks_no_pk_writes() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    assert_eq!(
+        get_primary_keys(&pool, "main", "users")
+            .await
+            .expect("users primary key"),
+        vec!["id".to_string()]
+    );
+    assert_eq!(
+        get_primary_keys(&pool, "main", "order_items")
+            .await
+            .expect("composite primary key"),
+        vec!["order_id".to_string(), "item_id".to_string()]
+    );
+    assert!(get_primary_keys(&pool, "main", "no_pk")
+        .await
+        .expect("no pk table")
+        .is_empty());
+
+    let mut values = HashMap::new();
+    values.insert("name".to_string(), JsonValue::String("orphan".to_string()));
+    let err = insert_row(&pool, "main", "no_pk", values)
+        .await
+        .expect_err("no primary key tables cannot be edited");
+    assert_eq!(err, "SQLite 表没有主键，无法安全定位要修改的行");
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_query_full_rows_supports_composite_primary_keys() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    insert_row(
+        &pool,
+        "main",
+        "order_items",
+        HashMap::from([
+            ("order_id".to_string(), serde_json::json!(10)),
+            ("item_id".to_string(), serde_json::json!(1)),
+            ("qty".to_string(), serde_json::json!(2)),
+        ]),
+    )
+    .await
+    .expect("insert first order item");
+    insert_row(
+        &pool,
+        "main",
+        "order_items",
+        HashMap::from([
+            ("order_id".to_string(), serde_json::json!(10)),
+            ("item_id".to_string(), serde_json::json!(2)),
+            ("qty".to_string(), serde_json::json!(5)),
+        ]),
+    )
+    .await
+    .expect("insert second order item");
+
+    let result = query_full_rows_by_primary_keys(
+        &pool,
+        "main",
+        "order_items",
+        vec![
+            HashMap::from([
+                ("order_id".to_string(), serde_json::json!(10)),
+                ("item_id".to_string(), serde_json::json!(1)),
+            ]),
+            HashMap::from([
+                ("order_id".to_string(), serde_json::json!(10)),
+                ("item_id".to_string(), serde_json::json!(2)),
+            ]),
+        ],
+    )
+    .await
+    .expect("query composite primary key rows");
+
+    assert_eq!(result.total, 2);
+    let order_id_idx = result
+        .columns
+        .iter()
+        .position(|column| column == "order_id")
+        .expect("order_id column");
+    let item_id_idx = result
+        .columns
+        .iter()
+        .position(|column| column == "item_id")
+        .expect("item_id column");
+    let qty_idx = result
+        .columns
+        .iter()
+        .position(|column| column == "qty")
+        .expect("qty column");
+    assert!(result.rows.iter().any(|row| {
+        row[order_id_idx] == serde_json::json!(10)
+            && row[item_id_idx] == serde_json::json!(1)
+            && row[qty_idx] == serde_json::json!(2)
+    }));
+    assert!(result.rows.iter().any(|row| {
+        row[order_id_idx] == serde_json::json!(10)
+            && row[item_id_idx] == serde_json::json!(2)
+            && row[qty_idx] == serde_json::json!(5)
+    }));
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_crud_binds_params_and_uses_table_primary_keys() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let mut values = HashMap::new();
+    values.insert("id".to_string(), serde_json::json!(3));
+    values.insert("name".to_string(), JsonValue::String("Cara".to_string()));
+    values.insert("age".to_string(), serde_json::json!(25));
+    values.insert("active".to_string(), JsonValue::Bool(true));
+    values.insert("profile".to_string(), serde_json::json!({"role": "admin"}));
+    assert_eq!(
+        insert_row(&pool, "main", "users", values)
+            .await
+            .expect("insert row"),
+        1
+    );
+
+    let mut pk = HashMap::new();
+    pk.insert("id".to_string(), serde_json::json!(3));
+    let mut updates = HashMap::new();
+    updates.insert("name".to_string(), JsonValue::String("Cora".to_string()));
+    updates.insert("age".to_string(), JsonValue::Null);
+    assert_eq!(
+        update_row(&pool, "main", "users", pk, updates)
+            .await
+            .expect("update row"),
+        1
+    );
+
+    let batch_rows = vec![
+        SqliteRowUpdate {
+            primary_keys: HashMap::from([("id".to_string(), serde_json::json!(1))]),
+            updates: HashMap::from([("name".to_string(), JsonValue::String("Alicia".to_string()))]),
+        },
+        SqliteRowUpdate {
+            primary_keys: HashMap::from([("id".to_string(), serde_json::json!(2))]),
+            updates: HashMap::from([("name".to_string(), JsonValue::String("Bobby".to_string()))]),
+        },
+    ];
+    assert_eq!(
+        batch_update_rows(&pool, "main", "users", batch_rows)
+            .await
+            .expect("batch update rows"),
+        2
+    );
+
+    let result = query_full_rows(
+        &pool,
+        "main",
+        "users",
+        "id",
+        vec![serde_json::json!(1), serde_json::json!(3)],
+    )
+    .await
+    .expect("query full rows");
+    assert!(result.columns.iter().any(|column| column == "profile"));
+    assert_eq!(result.total, 2);
+    let id_idx = result
+        .columns
+        .iter()
+        .position(|column| column == "id")
+        .expect("id column");
+    let name_idx = result
+        .columns
+        .iter()
+        .position(|column| column == "name")
+        .expect("name column");
+    let profile_idx = result
+        .columns
+        .iter()
+        .position(|column| column == "profile")
+        .expect("profile column");
+    assert!(result.rows.iter().any(|row| {
+        row[id_idx] == serde_json::json!(1)
+            && row[name_idx] == JsonValue::String("Alicia".to_string())
+    }));
+    assert!(result.rows.iter().any(|row| {
+        row[id_idx] == serde_json::json!(3)
+            && row[name_idx] == JsonValue::String("Cora".to_string())
+            && row[profile_idx] == JsonValue::String("{\"role\":\"admin\"}".to_string())
+    }));
+
+    assert_eq!(
+        delete_rows(
+            &pool,
+            "main",
+            "users",
+            vec![HashMap::from([("id".to_string(), serde_json::json!(2))])],
+        )
+        .await
+        .expect("delete rows"),
+        1
+    );
+    let remaining = query_table_count(
+        &pool,
+        "main",
+        "users",
+        None,
+        &TableQueryCancellation::default(),
+    )
+    .await
+    .expect("remaining count");
+    assert_eq!(remaining, 2);
+
+    let _ = fs::remove_file(path);
+}
+
+fn sqlite_batch_test_update(
+    primary_keys: &[(&str, JsonValue)],
+    updates: &[(&str, JsonValue)],
+) -> SqliteRowUpdate {
+    SqliteRowUpdate {
+        primary_keys: primary_keys
+            .iter()
+            .map(|(column, value)| ((*column).to_string(), value.clone()))
+            .collect(),
+        updates: updates
+            .iter()
+            .map(|(column, value)| ((*column).to_string(), value.clone()))
+            .collect(),
+    }
+}
+
+async fn sqlite_batch_test_seed(pool: &Pool, sql: &str) {
+    let sql = sql.to_string();
+    pool.get()
+        .await
+        .expect("get sqlite connection")
+        .interact(move |conn| conn.execute_batch(&sql))
+        .await
+        .expect("sqlite interact")
+        .expect("seed batch update fixture");
+}
+
+async fn sqlite_batch_test_rows(pool: &Pool, sql: &str) -> Vec<Vec<JsonValue>> {
+    run_sql_on_pool(pool, sql, true, Instant::now())
+        .await
+        .expect("query batch update result")
+        .rows
+        .expect("select rows")
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_rejects_duplicate_locators_without_writes() {
+    let (pool, path) = test_pool_with_schema().await;
+    let rows = vec![
+        sqlite_batch_test_update(
+            &[("id", serde_json::json!(1))],
+            &[("name", serde_json::json!("changed"))],
+        ),
+        sqlite_batch_test_update(
+            &[("id", serde_json::json!(1))],
+            &[("age", serde_json::json!(99))],
+        ),
+    ];
+
+    let result = batch_update_rows(&pool, "main", "users", rows).await;
+    assert!(result.is_err(), "duplicate locators must be rejected");
+    assert_eq!(
+        sqlite_batch_test_rows(&pool, "SELECT name, age FROM users WHERE id = 1").await,
+        vec![vec![serde_json::json!("Alice"), serde_json::json!(30)]]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_distinguishes_integer_and_text_keys_without_affinity() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "CREATE TABLE flexible_keys (id BLOB PRIMARY KEY, value TEXT);
+             INSERT INTO flexible_keys VALUES (1, 'integer'), ('1', 'text');",
+    )
+    .await;
+    let rows = vec![
+        sqlite_batch_test_update(
+            &[("id", serde_json::json!(1))],
+            &[("value", serde_json::json!("updated integer"))],
+        ),
+        sqlite_batch_test_update(
+            &[("id", serde_json::json!("1"))],
+            &[("value", serde_json::json!("updated text"))],
+        ),
+    ];
+
+    assert_eq!(
+        batch_update_rows(&pool, "main", "flexible_keys", rows)
+            .await
+            .expect("different stored key types identify different rows"),
+        2
+    );
+    assert_eq!(
+        sqlite_batch_test_rows(
+            &pool,
+            "SELECT typeof(id), value FROM flexible_keys ORDER BY typeof(id)",
+        )
+        .await,
+        vec![
+            vec![
+                serde_json::json!("integer"),
+                serde_json::json!("updated integer")
+            ],
+            vec![serde_json::json!("text"), serde_json::json!("updated text")],
+        ]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_distinguishes_text_keys_after_embedded_nul() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+            &pool,
+            "CREATE TABLE nul_keys (id TEXT PRIMARY KEY, value INTEGER);
+             INSERT INTO nul_keys VALUES (CAST(X'610078' AS TEXT), 0), (CAST(X'610079' AS TEXT), 0);",
+        )
+        .await;
+    let rows = vec![
+        sqlite_batch_test_update(
+            &[("id", serde_json::json!("a\u{0000}x"))],
+            &[("value", serde_json::json!(1))],
+        ),
+        sqlite_batch_test_update(
+            &[("id", serde_json::json!("a\u{0000}y"))],
+            &[("value", serde_json::json!(2))],
+        ),
+    ];
+
+    assert_eq!(
+        batch_update_rows(&pool, "main", "nul_keys", rows)
+            .await
+            .expect("text key identities retain bytes after NUL"),
+        2
+    );
+    assert_eq!(
+        sqlite_batch_test_rows(&pool, "SELECT hex(id), value FROM nul_keys ORDER BY id").await,
+        vec![
+            vec![serde_json::json!("610078"), serde_json::json!(1)],
+            vec![serde_json::json!("610079"), serde_json::json!(2)],
+        ]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_rejects_affinity_equivalent_locators() {
+    let (pool, path) = test_pool_with_schema().await;
+    let rows = vec![
+        sqlite_batch_test_update(
+            &[("id", serde_json::json!(1))],
+            &[("age", serde_json::json!(90))],
+        ),
+        sqlite_batch_test_update(
+            &[("id", serde_json::json!("01"))],
+            &[("age", serde_json::json!(99))],
+        ),
+    ];
+
+    assert!(batch_update_rows(&pool, "main", "users", rows)
+        .await
+        .is_err());
+    assert_eq!(
+        sqlite_batch_test_rows(&pool, "SELECT age FROM users ORDER BY id").await,
+        vec![vec![serde_json::json!(30)], vec![serde_json::json!(20)]]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_rejects_collation_equivalent_locators() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "CREATE TABLE case_keys (code TEXT PRIMARY KEY COLLATE NOCASE, value INTEGER);
+             INSERT INTO case_keys VALUES ('Alpha', 0);",
+    )
+    .await;
+    let rows = vec![
+        sqlite_batch_test_update(
+            &[("code", serde_json::json!("alpha"))],
+            &[("value", serde_json::json!(1))],
+        ),
+        sqlite_batch_test_update(
+            &[("code", serde_json::json!("ALPHA"))],
+            &[("value", serde_json::json!(2))],
+        ),
+    ];
+
+    assert!(batch_update_rows(&pool, "main", "case_keys", rows)
+        .await
+        .is_err());
+    assert_eq!(
+        sqlite_batch_test_rows(&pool, "SELECT code, value FROM case_keys").await,
+        vec![vec![serde_json::json!("Alpha"), serde_json::json!(0)]]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_rejects_equivalent_locators_across_column_groups() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "CREATE TABLE case_keys (code TEXT PRIMARY KEY COLLATE NOCASE, value INTEGER, note TEXT);
+             INSERT INTO case_keys VALUES ('Alpha', 0, 'original');",
+    )
+    .await;
+    let rows = vec![
+        sqlite_batch_test_update(
+            &[("code", serde_json::json!("alpha"))],
+            &[("value", serde_json::json!(1))],
+        ),
+        sqlite_batch_test_update(
+            &[("code", serde_json::json!("ALPHA"))],
+            &[("note", serde_json::json!("changed"))],
+        ),
+    ];
+
+    assert!(batch_update_rows(&pool, "main", "case_keys", rows)
+        .await
+        .is_err());
+    assert_eq!(
+        sqlite_batch_test_rows(&pool, "SELECT value, note FROM case_keys").await,
+        vec![vec![serde_json::json!(0), serde_json::json!("original")]]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_rejects_equivalent_locators_across_chunks() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "CREATE TABLE case_keys (code TEXT PRIMARY KEY COLLATE NOCASE, value INTEGER);
+             WITH RECURSIVE ids(id) AS (VALUES (1) UNION ALL SELECT id + 1 FROM ids WHERE id < 130)
+             INSERT INTO case_keys SELECT printf('key-%04d', id), 0 FROM ids;",
+    )
+    .await;
+    let mut rows = (1..=130)
+        .map(|id| {
+            sqlite_batch_test_update(
+                &[("code", serde_json::json!(format!("key-{id:04}")))],
+                &[("value", serde_json::json!(id))],
+            )
+        })
+        .collect::<Vec<_>>();
+    rows.push(sqlite_batch_test_update(
+        &[("code", serde_json::json!("KEY-0001"))],
+        &[("value", serde_json::json!(999))],
+    ));
+
+    assert!(batch_update_rows(&pool, "main", "case_keys", rows)
+        .await
+        .is_err());
+    assert_eq!(
+        sqlite_batch_test_rows(&pool, "SELECT COUNT(*), SUM(value) FROM case_keys").await,
+        vec![vec![serde_json::json!(130), serde_json::json!(0)]]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_rejects_missing_original_target_when_primary_keys_change() {
+    let (pool, path) = test_pool_with_schema().await;
+    let rows = vec![
+        sqlite_batch_test_update(
+            &[("id", serde_json::json!(1))],
+            &[("id", serde_json::json!("09"))],
+        ),
+        sqlite_batch_test_update(
+            &[("id", serde_json::json!(9))],
+            &[("name", serde_json::json!("wrong target"))],
+        ),
+    ];
+
+    assert!(batch_update_rows(&pool, "main", "users", rows)
+        .await
+        .is_err());
+    assert_eq!(
+        sqlite_batch_test_rows(&pool, "SELECT id, name FROM users ORDER BY id").await,
+        vec![
+            vec![serde_json::json!(1), serde_json::json!("Alice")],
+            vec![serde_json::json!(2), serde_json::json!("Bob")],
+        ]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_allows_unmatched_locators_without_primary_key_edits() {
+    let (pool, path) = test_pool_with_schema().await;
+    let rows = vec![sqlite_batch_test_update(
+        &[("id", serde_json::json!(99))],
+        &[("age", serde_json::json!(80))],
+    )];
+
+    assert_eq!(
+        batch_update_rows(&pool, "main", "users", rows)
+            .await
+            .expect("missing rows are allowed without primary key edits"),
+        0
+    );
+    assert_eq!(
+        sqlite_batch_test_rows(&pool, "SELECT age FROM users ORDER BY id").await,
+        vec![vec![serde_json::json!(30)], vec![serde_json::json!(20)]]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_matches_nullable_composite_primary_keys() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "CREATE TABLE nullable_keys (tenant INTEGER, code TEXT, value TEXT,
+                PRIMARY KEY (tenant, code));
+             INSERT INTO nullable_keys VALUES
+                (NULL, 'a', 'first'), (NULL, 'b', 'second'), (7, 'a', 'untouched');",
+    )
+    .await;
+    let rows = vec![
+        sqlite_batch_test_update(
+            &[
+                ("tenant", JsonValue::Null),
+                ("code", serde_json::json!("a")),
+            ],
+            &[("value", JsonValue::Null)],
+        ),
+        sqlite_batch_test_update(
+            &[
+                ("tenant", JsonValue::Null),
+                ("code", serde_json::json!("b")),
+            ],
+            &[("value", serde_json::json!("updated"))],
+        ),
+    ];
+
+    assert_eq!(
+        batch_update_rows(&pool, "main", "nullable_keys", rows)
+            .await
+            .expect("update nullable composite keys"),
+        2
+    );
+    assert_eq!(
+        sqlite_batch_test_rows(
+            &pool,
+            "SELECT tenant, code, value FROM nullable_keys ORDER BY tenant, code",
+        )
+        .await,
+        vec![
+            vec![JsonValue::Null, serde_json::json!("a"), JsonValue::Null],
+            vec![
+                JsonValue::Null,
+                serde_json::json!("b"),
+                serde_json::json!("updated")
+            ],
+            vec![
+                serde_json::json!(7),
+                serde_json::json!("a"),
+                serde_json::json!("untouched")
+            ],
+        ]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_rejects_equivalent_nullable_key_migration_without_writes() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "CREATE TABLE nullable_moves (tenant INTEGER, id INTEGER, value TEXT,
+                PRIMARY KEY (tenant, id));
+             INSERT INTO nullable_moves VALUES (NULL, 1, 'first'), (NULL, 2, 'second');",
+    )
+    .await;
+    let rows = vec![
+        sqlite_batch_test_update(
+            &[("tenant", JsonValue::Null), ("id", serde_json::json!(1))],
+            &[("id", serde_json::json!("02"))],
+        ),
+        sqlite_batch_test_update(
+            &[("tenant", JsonValue::Null), ("id", serde_json::json!(2))],
+            &[("value", serde_json::json!("changed second"))],
+        ),
+    ];
+
+    assert!(batch_update_rows(&pool, "main", "nullable_moves", rows)
+        .await
+        .is_err());
+    assert_eq!(
+        sqlite_batch_test_rows(
+            &pool,
+            "SELECT tenant, id, value FROM nullable_moves ORDER BY id"
+        )
+        .await,
+        vec![
+            vec![
+                JsonValue::Null,
+                serde_json::json!(1),
+                serde_json::json!("first")
+            ],
+            vec![
+                JsonValue::Null,
+                serde_json::json!(2),
+                serde_json::json!("second")
+            ],
+        ]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_allows_independent_nullable_key_migrations() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "CREATE TABLE nullable_moves (tenant INTEGER, id INTEGER, value TEXT,
+                PRIMARY KEY (tenant, id));
+             INSERT INTO nullable_moves VALUES (NULL, 1, 'first'), (NULL, 2, 'second');",
+    )
+    .await;
+    let rows = vec![
+        sqlite_batch_test_update(
+            &[("tenant", JsonValue::Null), ("id", serde_json::json!(1))],
+            &[
+                ("id", serde_json::json!("03")),
+                ("value", serde_json::json!("changed first")),
+            ],
+        ),
+        sqlite_batch_test_update(
+            &[("tenant", JsonValue::Null), ("id", serde_json::json!(2))],
+            &[
+                ("id", serde_json::json!("04")),
+                ("value", serde_json::json!("changed second")),
+            ],
+        ),
+    ];
+
+    assert_eq!(
+        batch_update_rows(&pool, "main", "nullable_moves", rows)
+            .await
+            .expect("unoccupied destinations allow independent nullable key changes"),
+        2
+    );
+    assert_eq!(
+        sqlite_batch_test_rows(
+            &pool,
+            "SELECT tenant, id, value FROM nullable_moves ORDER BY id"
+        )
+        .await,
+        vec![
+            vec![
+                JsonValue::Null,
+                serde_json::json!(3),
+                serde_json::json!("changed first")
+            ],
+            vec![
+                JsonValue::Null,
+                serde_json::json!(4),
+                serde_json::json!("changed second")
+            ],
+        ]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_preserves_heterogeneous_columns_and_null_values() {
+    let (pool, path) = test_pool_with_schema().await;
+    let rows = vec![
+        sqlite_batch_test_update(
+            &[("id", serde_json::json!(1))],
+            &[
+                ("name", serde_json::json!("O'Reilly")),
+                ("age", JsonValue::Null),
+            ],
+        ),
+        sqlite_batch_test_update(
+            &[("id", serde_json::json!(2))],
+            &[("age", serde_json::json!(21))],
+        ),
+    ];
+
+    assert_eq!(
+        batch_update_rows(&pool, "main", "users", rows)
+            .await
+            .expect("update heterogeneous columns"),
+        2
+    );
+    assert_eq!(
+        sqlite_batch_test_rows(&pool, "SELECT id, name, age FROM users ORDER BY id").await,
+        vec![
+            vec![
+                serde_json::json!(1),
+                serde_json::json!("O'Reilly"),
+                JsonValue::Null
+            ],
+            vec![
+                serde_json::json!(2),
+                serde_json::json!("Bob"),
+                serde_json::json!(21)
+            ],
+        ]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_matches_complete_composite_primary_keys() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "INSERT INTO order_items VALUES (10, 1, 2), (10, 2, 5), (11, 1, 8);",
+    )
+    .await;
+    let rows = vec![
+        sqlite_batch_test_update(
+            &[
+                ("order_id", serde_json::json!(10)),
+                ("item_id", serde_json::json!(1)),
+            ],
+            &[("qty", serde_json::json!(20))],
+        ),
+        sqlite_batch_test_update(
+            &[
+                ("order_id", serde_json::json!(10)),
+                ("item_id", serde_json::json!(2)),
+            ],
+            &[("qty", serde_json::json!(50))],
+        ),
+    ];
+
+    assert_eq!(
+        batch_update_rows(&pool, "main", "order_items", rows)
+            .await
+            .expect("update composite primary keys"),
+        2
+    );
+    assert_eq!(
+        sqlite_batch_test_rows(
+            &pool,
+            "SELECT qty FROM order_items ORDER BY order_id, item_id"
+        )
+        .await,
+        vec![
+            vec![serde_json::json!(20)],
+            vec![serde_json::json!(50)],
+            vec![serde_json::json!(8)]
+        ]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_handles_more_than_one_thousand_rows() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "CREATE TABLE batch_items (id INTEGER PRIMARY KEY, value INTEGER NOT NULL);
+             WITH RECURSIVE ids(id) AS (VALUES (1) UNION ALL SELECT id + 1 FROM ids WHERE id < 1100)
+             INSERT INTO batch_items SELECT id, 0 FROM ids;",
+    )
+    .await;
+    let rows = (1..=1100)
+        .map(|id| {
+            sqlite_batch_test_update(
+                &[("id", serde_json::json!(id))],
+                &[("value", serde_json::json!(id * 2))],
+            )
+        })
+        .collect();
+
+    assert_eq!(
+        batch_update_rows(&pool, "main", "batch_items", rows)
+            .await
+            .expect("update across statement parameter and row limits"),
+        1100
+    );
+    assert_eq!(
+        sqlite_batch_test_rows(
+            &pool,
+            "SELECT COUNT(*), SUM(value), SUM(value != id * 2) FROM batch_items"
+        )
+        .await,
+        vec![vec![
+            serde_json::json!(1100),
+            serde_json::json!(1211100),
+            serde_json::json!(0)
+        ]]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_rolls_back_prior_chunks_when_later_chunk_fails() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "CREATE TABLE batch_items (id INTEGER PRIMARY KEY, value INTEGER CHECK (value >= 0));
+             WITH RECURSIVE ids(id) AS (VALUES (1) UNION ALL SELECT id + 1 FROM ids WHERE id < 300)
+             INSERT INTO batch_items SELECT id, 0 FROM ids;",
+    )
+    .await;
+    let rows = (1..=300)
+        .map(|id| {
+            sqlite_batch_test_update(
+                &[("id", serde_json::json!(id))],
+                &[("value", serde_json::json!(if id == 300 { -1 } else { id }))],
+            )
+        })
+        .collect();
+
+    let error = batch_update_rows(&pool, "main", "batch_items", rows)
+        .await
+        .expect_err("last chunk must fail its check constraint");
+    assert!(error.contains("CHECK constraint failed"), "{error}");
+    assert_eq!(
+        sqlite_batch_test_rows(&pool, "SELECT COUNT(*), SUM(value != 0) FROM batch_items").await,
+        vec![vec![serde_json::json!(300), serde_json::json!(0)]]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_batch_update_changes_both_primary_key_columns_using_original_locator() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "INSERT INTO order_items VALUES (10, 1, 2), (20, 2, 5), (30, 3, 8);",
+    )
+    .await;
+    let rows = vec![
+        sqlite_batch_test_update(
+            &[
+                ("order_id", serde_json::json!(10)),
+                ("item_id", serde_json::json!(1)),
+            ],
+            &[
+                ("order_id", serde_json::json!(11)),
+                ("item_id", serde_json::json!(4)),
+                ("qty", serde_json::json!(20)),
+            ],
+        ),
+        sqlite_batch_test_update(
+            &[
+                ("order_id", serde_json::json!(20)),
+                ("item_id", serde_json::json!(2)),
+            ],
+            &[
+                ("order_id", serde_json::json!(21)),
+                ("item_id", serde_json::json!(5)),
+                ("qty", serde_json::json!(50)),
+            ],
+        ),
+    ];
+
+    assert_eq!(
+        batch_update_rows(&pool, "main", "order_items", rows)
+            .await
+            .expect("update both primary key columns"),
+        2
+    );
+    assert_eq!(
+        sqlite_batch_test_rows(
+            &pool,
+            "SELECT order_id, item_id, qty FROM order_items ORDER BY order_id"
+        )
+        .await,
+        vec![
+            vec![
+                serde_json::json!(11),
+                serde_json::json!(4),
+                serde_json::json!(20)
+            ],
+            vec![
+                serde_json::json!(21),
+                serde_json::json!(5),
+                serde_json::json!(50)
+            ],
+            vec![
+                serde_json::json!(30),
+                serde_json::json!(3),
+                serde_json::json!(8)
+            ],
+        ]
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_table_and_column_ddl_supports_safe_subset() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let request = CreateTableRequest {
+        table_name: "ddl_users".to_string(),
+        columns: vec![
+            CreateTableColumnDef {
+                name: "id".to_string(),
+                column_type: "INTEGER".to_string(),
+                nullable: false,
+                default_value: None,
+                extra: "auto_increment".to_string(),
+                comment: "ignored".to_string(),
+            },
+            CreateTableColumnDef {
+                name: "name".to_string(),
+                column_type: "TEXT".to_string(),
+                nullable: false,
+                default_value: Some("anon".to_string()),
+                extra: "".to_string(),
+                comment: "".to_string(),
+            },
+            CreateTableColumnDef {
+                name: "age".to_string(),
+                column_type: "INTEGER".to_string(),
+                nullable: true,
+                default_value: None,
+                extra: "".to_string(),
+                comment: "".to_string(),
+            },
+        ],
+        primary_keys: vec!["id".to_string()],
+        engine: "InnoDB".to_string(),
+        order_by: None,
+        comment: "ignored".to_string(),
+    };
+    create_table(&pool, "main", &request)
+        .await
+        .expect("create table");
+    assert_eq!(
+        get_primary_keys(&pool, "main", "ddl_users")
+            .await
+            .expect("created table pk"),
+        vec!["id".to_string()]
+    );
+
+    add_column(
+        &pool,
+        "main",
+        "ddl_users",
+        &AddColumnRequest {
+            name: "email".to_string(),
+            column_type: "TEXT".to_string(),
+            nullable: true,
+            default_value: None,
+            extra: "ON UPDATE CURRENT_TIMESTAMP".to_string(),
+            comment: "ignored".to_string(),
+            after_column: Some("name".to_string()),
+        },
+    )
+    .await
+    .expect("add column");
+    let cols = get_table_structure(&pool, "main", "ddl_users")
+        .await
+        .expect("columns after add");
+    assert!(cols.iter().any(|column| column.name == "email"));
+
+    drop_column(&pool, "main", "ddl_users", "age")
+        .await
+        .expect("drop column");
+    let cols = get_table_structure(&pool, "main", "ddl_users")
+        .await
+        .expect("columns after drop");
+    assert!(!cols.iter().any(|column| column.name == "age"));
+
+    rename_table(&pool, "main", "ddl_users", "ddl_people")
+        .await
+        .expect("rename table");
+    truncate_table(&pool, "main", "ddl_people")
+        .await
+        .expect("truncate table");
+    drop_table(&pool, "main", "ddl_people")
+        .await
+        .expect("drop table");
+
+    let mut bad_request = request.clone();
+    bad_request.table_name = "bad_defaults".to_string();
+    bad_request.columns[1].default_value = Some("1; DROP TABLE users".to_string());
+    let err = create_table(&pool, "main", &bad_request)
+        .await
+        .expect_err("unsafe default rejected");
+    assert_eq!(err, "SQLite 默认值包含非法字符");
+
+    let err = drop_table(&pool, "main", "adult_users")
+        .await
+        .expect_err("table operation on view rejected");
+    assert_eq!(err, "SQLite 视图不支持该表操作");
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_run_sql_returns_select_rows_and_columns() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let result = run_sql_on_pool(
+        &pool,
+        "SELECT id, name FROM users ORDER BY id",
+        false,
+        Instant::now(),
+    )
+    .await
+    .expect("run select");
+
+    assert_eq!(result.result_type, "select");
+    assert_eq!(
+        result.columns.as_deref(),
+        Some(&["id".to_string(), "name".to_string()][..])
+    );
+    assert_eq!(result.rows.as_ref().expect("rows").len(), 2);
+    assert_eq!(result.affected_rows, None);
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_run_sql_returns_affected_rows_for_modify_statement() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let result = run_sql_on_pool(
+        &pool,
+        "INSERT INTO users (id, name) VALUES (3, 'Cara')",
+        false,
+        Instant::now(),
+    )
+    .await
+    .expect("run insert");
+
+    assert_eq!(result.result_type, "modify");
+    assert_eq!(result.columns, None);
+    assert_eq!(result.rows, None);
+    assert_eq!(result.affected_rows, Some(1));
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_run_sql_enforces_read_only_sql_allowlist() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let pragma = run_sql_on_pool(&pool, "PRAGMA table_info(users)", true, Instant::now())
+        .await
+        .expect("readonly pragma");
+    assert_eq!(pragma.result_type, "select");
+
+    let err = run_sql_on_pool(
+        &pool,
+        "INSERT INTO users (id, name) VALUES (4, 'Dora')",
+        true,
+        Instant::now(),
+    )
+    .await
+    .expect_err("readonly insert rejected");
+    assert!(err.contains("只读模式"));
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_run_sql_rejects_select_results_over_row_limit() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let err = run_sql_on_pool(
+        &pool,
+        "WITH RECURSIVE cnt(x) AS (
+                SELECT 1
+                UNION ALL
+                SELECT x + 1 FROM cnt WHERE x < 100001
+            )
+            SELECT x FROM cnt",
+        false,
+        Instant::now(),
+    )
+    .await
+    .expect_err("row limit exceeded");
+
+    assert_eq!(
+        err,
+        "查询结果超过最大行数 100000，请限制返回行数或缩小范围后重试"
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_run_sql_rejects_select_results_over_byte_limit() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let err = run_sql_on_pool(
+        &pool,
+        "SELECT hex(zeroblob(16777217)) AS payload",
+        false,
+        Instant::now(),
+    )
+    .await
+    .expect_err("byte limit exceeded");
+
+    assert_eq!(
+        err,
+        crate::db_ws::db::result_budget::result_bytes_exceeded()
+    );
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_completion_metadata_lists_databases_only_without_selection() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let metadata = get_sql_completion_metadata(&pool, None)
+        .await
+        .expect("completion metadata");
+
+    assert_eq!(metadata.databases, vec!["main"]);
+    assert!(metadata.tables.is_empty());
+    assert!(metadata.columns.is_empty());
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_completion_metadata_uses_batch_schema_query_for_tables_and_columns() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let metadata = get_sql_completion_metadata(&pool, Some("main".to_string()))
+        .await
+        .expect("completion metadata");
+
+    assert_eq!(metadata.databases, vec!["main"]);
+    assert!(metadata.tables.iter().any(|table| table.name == "users"));
+    assert!(metadata
+        .tables
+        .iter()
+        .any(|table| table.name == "adult_users"));
+    assert!(metadata.columns.iter().any(|column| {
+        column.table == "users"
+            && column.name == "name"
+            && column.data_type.as_deref() == Some("TEXT")
+    }));
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_session_info_maps_local_connection_fields() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let info = get_session_info(&pool, None, None, true)
+        .await
+        .expect("session info");
+
+    assert!(!info.version.is_empty());
+    assert_eq!(info.hostname, "local");
+    assert!(info.server_read_only);
+    assert_eq!(info.max_execution_time_ms, 0);
+    assert_eq!(info.time_zone, "local");
+    assert_eq!(info.database.as_deref(), Some("main"));
+    assert_eq!(info.connection_id, 0);
+    assert!(!info.grant_write_capable);
+
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_explain_uses_query_plan_and_rejects_analyze() {
+    let (pool, path) = test_pool_with_schema().await;
+
+    let result = explain_sql_on_pool(
+        &pool,
+        "SELECT * FROM users WHERE id = 1",
+        false,
+        Instant::now(),
+    )
+    .await
+    .expect("explain query plan");
+
+    assert_eq!(result.result_type, "select");
+    assert_eq!(
+        result.columns.as_deref(),
+        Some(
+            &[
+                "id".to_string(),
+                "parent".to_string(),
+                "notused".to_string(),
+                "detail".to_string(),
+            ][..]
+        )
+    );
+    assert!(result.rows.as_ref().is_some_and(|rows| !rows.is_empty()));
+
+    let err = explain_sql_on_pool(
+        &pool,
+        "SELECT * FROM users WHERE id = 1",
+        true,
+        Instant::now(),
+    )
+    .await
+    .expect_err("analyze rejected");
+    assert_eq!(err, "SQLite 暂不支持 EXPLAIN ANALYZE");
+
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn sqlite_value_to_json_preserves_large_integers_and_binary_display() {
+    assert_eq!(
+        sqlite_value_to_json(&SqliteValue::Integer(9_007_199_254_740_992)),
+        JsonValue::String("9007199254740992".to_string())
+    );
+    assert_eq!(
+        sqlite_value_to_json(&SqliteValue::Blob(vec![1, 2, 3, 4])),
+        JsonValue::String("[binary 4 bytes]".to_string())
+    );
+}

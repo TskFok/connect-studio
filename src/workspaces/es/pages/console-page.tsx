@@ -1,4 +1,3 @@
-import { useMutation } from "@tanstack/react-query";
 import {
   Boxes,
   ChevronDown,
@@ -6,304 +5,104 @@ import {
   Loader2,
   PanelLeftOpen,
 } from "lucide-react";
-import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
-import { createRetryableLazy } from "../lib/retryable-lazy";
 import { ES_DESKTOP_QUERY, useMediaQuery } from "../lib/use-media-query";
-import { getSshTunnelForProfile } from "../lib/connection-security";
-import { ConsoleBulkTagsDialog } from "../components/console/console-bulk-tags-dialog";
-import { ConsoleContextBreadcrumb } from "../components/console/console-context-breadcrumb";
-import { ConsoleExportDialog } from "../components/console/console-export-dialog";
-import { ConsoleImportDialog } from "../components/console/console-import-dialog";
-import { ConsoleTemplateDialog } from "../components/console/console-template-dialog";
+import {
+  ConsoleBulkTagsDialog,
+} from "../components/console/console-bulk-tags-dialog";
+import {
+  ConsoleContextBreadcrumb,
+} from "../components/console/console-context-breadcrumb";
+import {
+  ConsoleTemplateDialog,
+} from "../components/console/console-template-dialog";
 import { LazyConsoleEditor } from "../components/console/lazy-console-editor";
-import { ConsoleRequestToolbar } from "../components/console/console-request-toolbar";
-import { ConsoleMobileDrawer } from "../components/console/console-mobile-drawer";
-import { ConsoleShortcutsDialog } from "../components/console/console-shortcuts-dialog";
-import { ConsoleSidebarPanel, type ConsoleSidebarPanelProps } from "../components/console/console-sidebar-panel";
-import { EsResizableSidebar } from "../components/connections/es-resizable-sidebar";
-import { EsSheetNavigation, type EsWorkspaceSection } from "../components/es-sheet-navigation";
-import { ConsoleWorkspaceRightPane } from "../components/console/console-workspace-right-pane";
+import {
+  ConsoleRequestToolbar,
+} from "../components/console/console-request-toolbar";
+import {
+  ConsoleMobileDrawer,
+} from "../components/console/console-mobile-drawer";
+import {
+  ConsoleShortcutsDialog,
+} from "../components/console/console-shortcuts-dialog";
+import {
+  ConsoleSidebarPanel,
+} from "../components/console/console-sidebar-panel";
+import {
+  EsResizableSidebar,
+} from "../components/connections/es-resizable-sidebar";
+import { EsSheetNavigation } from "../components/es-sheet-navigation";
+import {
+  ConsoleWorkspaceRightPane,
+} from "../components/console/console-workspace-right-pane";
 import { ResponseViewer } from "../components/console/response-viewer";
 import { Button } from "../components/ui/button";
 import { Card } from "../components/ui/card";
-import { Dialog } from "../components/ui/dialog";
 import { Input } from "../components/ui/input";
 import {
   buildConsoleAutocompleteContextForRequest,
   buildConsoleAutocompleteStaticContext,
-  extractIndexNamesFromPath,
 } from "../lib/console-autocomplete";
 import {
-  isConsoleAiAnalysisShortcut,
-  isConsoleShortcutsHelpShortcut,
-  shouldIgnoreConsoleShortcutTarget,
-} from "../lib/console-shortcuts";
-import {
   buildConsoleContextBreadcrumbSegments,
-  isConsoleSidebarToggleShortcut,
-  readStoredConsoleSidebarVisible,
-  writeStoredConsoleSidebarVisible,
   type ConsoleContextBreadcrumbSegment,
 } from "../lib/console-sidebar";
-import {
-  flagsFromConsoleRightPaneMode,
-  readInitialConsoleRightPaneMode,
-  removeConsoleRightPaneOpenParams,
-  resolveConsoleRightPaneFromSearch,
-  writeStoredConsoleRightPaneMode,
-  type ConsoleWorkspaceRightPaneMode,
-} from "../lib/console-error-logs-panel";
-import {
-  CONSOLE_EDITOR_SPLIT_STORAGE_KEY,
-  computeEditorFractionFromDrag,
-  readStoredConsoleEditorFraction,
-} from "../lib/console-split";
-import { lockPanelDragSelection } from "../lib/panel-drag-selection";
 import { getConnectionRequests } from "../lib/request-list";
-import {
-  buildExportFilename,
-  buildRequestExportPayload,
-  downloadExportContent,
-  downloadRequestExport,
-  parseRequestImportFile,
-  parseRequestImportPayload,
-  type RequestExportPayload,
-} from "../lib/request-import-export";
-import {
-  buildEncryptedExportFilename,
-  encryptRequestExportPayload,
-  isEncryptedRequestExportFile,
-  serializeEncryptedRequestExportFile,
-} from "../lib/request-export-crypto";
 import type { RequestTemplate } from "../lib/request-templates";
-import { formatTagsInput, parseTagsInput } from "../lib/request-tags";
-import { buildConnectionLogContextFromProfile, buildRequestLogContext } from "../lib/error-logs";
-import { extractUnknownErrorDiagnostics, extractUnknownErrorMessage, getResponseErrorMessage } from "../lib/errors";
-import { createAiStreamFrame } from "../lib/ai-stream-frame";
-import { checkRequestAbort, isRequestAbort } from "../lib/request-cancellation";
-import { executeConsoleRequest } from "../lib/http-client";
-import { formatConsoleRequest, parseConsoleRequest, parseConsoleRequests } from "../lib/console-parser";
-import { analyzeRequestContent, type RequestAnalysisResult } from "../lib/request-analysis";
-import { fetchAiModels, isAiAnalysisConfigured, testAiConnection } from "../lib/ai-analysis-client";
-import { generateRequestContent } from "../lib/ai-generate-client";
+import { formatConsoleRequest } from "../lib/console-parser";
+import { fetchAiModels, testAiConnection } from "../lib/ai-analysis-client";
 import { MIN_RESPONSE_PREVIEW_BYTES } from "../lib/response-snapshot";
-import { classifyRequestSafety } from "../lib/request-safety";
 import { getSearchSizeWarning } from "../lib/search-size-warning";
 import { formatShanghaiDateTime } from "../lib/time";
 import { formatBytes } from "../lib/utils";
 import { useAppActions, useAppStateField } from "../providers/app-state";
 import { useEsHost } from "../providers/workspace-context";
 import { getAiCredentialScope } from "../types/ai-settings";
-import type { ConnectionProfile } from "../types/connections";
-import type { ConnectionSearchMetadata, ConsoleDraft, ResponseSnapshot, SavedRequest } from "../types/requests";
-
-type RunPayload = {
-  signal: AbortSignal;
-  connection: ConnectionProfile;
-  content: string;
-  overwriteRequestId: string | null;
-  requestName: string;
-};
-
-const ErrorLogsPanel = createRetryableLazy(async () => ({
-  default: (await import("../components/console/error-logs-panel")).ErrorLogsPanel,
-}));
-const StatusPanel = createRetryableLazy(async () => ({
-  default: (await import("../components/console/status-panel")).StatusPanel,
-}));
-const AdminPanel = createRetryableLazy(async () => ({
-  default: (await import("../components/console/admin-panel")).AdminPanel,
-}));
-const AiAnalysisDialog = createRetryableLazy(async () => ({
-  default: (await import("../components/console/ai-analysis-dialog")).AiAnalysisDialog,
-}));
-const AiGenerateDialog = createRetryableLazy(async () => ({
-  default: (await import("../components/console/ai-generate-dialog")).AiGenerateDialog,
-}));
-const AiSettingsDialog = createRetryableLazy(async () => ({
-  default: (await import("../components/console/ai-settings-dialog")).AiSettingsDialog,
-}));
-
-function useHasOpened(open: boolean) {
-  const [hasOpened, setHasOpened] = useState(open);
-  useEffect(() => {
-    if (open) setHasOpened(true);
-  }, [open]);
-  return open || hasOpened;
-}
-
-function LazyDialogFallback({ open, title, onClose }: { open: boolean; title: string; onClose: () => void }) {
-  return (
-    <Dialog open={open} title={title} onClose={onClose}>
-      <p role="status" aria-label={title} className="text-sm text-muted-foreground">请稍候…</p>
-      <Button variant="outline" className="mt-4" onClick={onClose}>取消加载</Button>
-    </Dialog>
-  );
-}
-
-const DRAFT_SAVE_DEBOUNCE_MS = 600;
-const EMPTY_CONNECTION: ConnectionProfile = {
-  id: "__missing_connection__",
-  name: "",
-  baseUrl: "",
-  username: "",
-  auth: { type: "basic" },
-  tls: { mode: "default" },
-  environment: "dev",
-  readonly: true,
-  insecureTls: false,
-  sshProfileId: null,
-  createdAt: new Date(0).toISOString(),
-  updatedAt: new Date(0).toISOString(),
-  lastUsedAt: new Date(0).toISOString(),
-};
-const EMPTY_DRAFT: ConsoleDraft = {
-  connectionId: EMPTY_CONNECTION.id,
-  name: "",
-  content: "",
-  activeSavedRequestId: null,
-  response: null,
-};
-
-function resolveDraftRequestName(preferredName: string, fallbackName: string | null | undefined, content: string) {
-  const manualName = preferredName.trim() || fallbackName?.trim();
-  if (manualName) {
-    return manualName;
-  }
-
-  try {
-    const requests = parseConsoleRequests(content);
-    if (requests.length > 1) {
-      return `多请求（${requests.length} 条）`;
-    }
-    const parsed = requests[0] ?? parseConsoleRequest(content);
-    return `${parsed.method} ${parsed.path}`;
-  } catch {
-    return "未命名请求";
-  }
-}
-
-function formatAutocompleteClusterLabel(metadata: ConnectionSearchMetadata | null) {
-  const cluster = metadata?.cluster;
-  if (!cluster || cluster.product === "unknown") {
-    return "集群版本未知";
-  }
-
-  const productLabel = cluster.product === "opensearch" ? "OpenSearch" : "Elasticsearch";
-  const versionLabel = cluster.version.number ?? "版本未知";
-  const licenseLabel = cluster.product === "elasticsearch" && cluster.license.type
-    ? ` · ${cluster.license.type}`
-    : "";
-
-  return `${productLabel} ${versionLabel}${licenseLabel}`;
-}
-
-function buildDuplicateRequestName(sourceName: string, existingNames: string[]) {
-  const occupiedNames = new Set(existingNames);
-  let candidate = `${sourceName} 副本`;
-  let index = 2;
-
-  while (occupiedNames.has(candidate)) {
-    candidate = `${sourceName} 副本 ${index}`;
-    index += 1;
-  }
-
-  return candidate;
-}
-
-function buildUntitledRequestName(existingNames: string[]) {
-  const occupiedNames = new Set(existingNames);
-  let candidate = "未命名请求";
-  let index = 2;
-
-  while (occupiedNames.has(candidate)) {
-    candidate = `未命名请求 ${index}`;
-    index += 1;
-  }
-
-  return candidate;
-}
-
-const safetyLevelLabels = {
-  write: "写入",
-  clusterAdmin: "集群管理",
-  destructive: "破坏性",
-} as const;
-
-function buildSuccessfulRequestAudit(content: string, connection: ConnectionProfile) {
-  try {
-    const entries = parseConsoleRequests(content).flatMap((request, index) => {
-      const safety = classifyRequestSafety(request, connection);
-      if (!safety.auditOnSuccess || safety.level === "safe") {
-        return [];
-      }
-      const auditLevel = safety.level as keyof typeof safetyLevelLabels;
-
-      return [{
-        index: index + 1,
-        method: request.method,
-        path: request.path,
-        level: auditLevel,
-        reasons: safety.reasons,
-      }];
-    });
-
-    if (entries.length === 0) {
-      return null;
-    }
-
-    const highestLevel = entries.some((entry) => entry.level === "destructive")
-      ? "destructive"
-      : entries.some((entry) => entry.level === "clusterAdmin")
-        ? "clusterAdmin"
-        : "write";
-    const targets = entries.map((entry) => `${entry.method} ${entry.path}`).join("，");
-
-    return {
-      title: `${safetyLevelLabels[highestLevel]}请求执行成功`,
-      summary: `成功执行 ${entries.length} 条需要审计的请求：${targets}`,
-      diagnostics: entries.map((entry) => {
-        const reason = entry.reasons.length ? `；${entry.reasons.join(" ")}` : "";
-        return `第 ${entry.index} 条 ${safetyLevelLabels[entry.level]}请求：${entry.method} ${entry.path}${reason}`;
-      }),
-    };
-  } catch {
-    return null;
-  }
-}
-
-type SidebarActions = Pick<
-  ConsoleSidebarPanelProps,
-  | "onClose" | "onBackToConnections" | "onCreateRequest" | "onExportClick"
-  | "onImportFileSelected" | "onSelectSavedRequest" | "onEditRequest"
-  | "onDuplicateRequest" | "onDeleteRequest" | "onReorderRequests"
-  | "onToggleSelectionMode" | "onToggleRequestSelection" | "onSelectAllVisible"
-  | "onClearSelection" | "onOpenBulkTags"
->;
-
-function useStableSidebarActions(actions: SidebarActions): SidebarActions {
-  const latest = useRef(actions);
-  useLayoutEffect(() => { latest.current = actions; });
-  return useMemo<SidebarActions>(() => ({
-    onClose: () => latest.current.onClose(),
-    onBackToConnections: () => latest.current.onBackToConnections(),
-    onCreateRequest: () => latest.current.onCreateRequest(),
-    onExportClick: () => latest.current.onExportClick(),
-    onImportFileSelected: (file) => latest.current.onImportFileSelected(file),
-    onSelectSavedRequest: (id) => latest.current.onSelectSavedRequest(id),
-    onEditRequest: (request) => latest.current.onEditRequest(request),
-    onDuplicateRequest: (id, name) => latest.current.onDuplicateRequest(id, name),
-    onDeleteRequest: (request) => latest.current.onDeleteRequest(request),
-    onReorderRequests: (ids) => latest.current.onReorderRequests(ids),
-    onToggleSelectionMode: () => latest.current.onToggleSelectionMode(),
-    onToggleRequestSelection: (id) => latest.current.onToggleRequestSelection(id),
-    onSelectAllVisible: (ids) => latest.current.onSelectAllVisible(ids),
-    onClearSelection: () => latest.current.onClearSelection(),
-    onOpenBulkTags: () => latest.current.onOpenBulkTags(),
-  }), []);
-}
+import { useConsoleLayout } from "./console-page-internal/use-console-layout";
+import {
+  useConsoleSplitPane,
+} from "./console-page-internal/use-console-split-pane";
+import { useAiAnalysis } from "./console-page-internal/use-ai-analysis";
+import { useAiGeneration } from "./console-page-internal/use-ai-generation";
+import { useConsoleRun } from "./console-page-internal/use-console-run";
+import {
+  useConsoleDraftEditor,
+} from "./console-page-internal/use-console-draft-editor";
+import {
+  useSearchMetadataSync,
+} from "./console-page-internal/use-search-metadata-sync";
+import { useRequestLibrary } from "./console-page-internal/use-request-library";
+import {
+  RequestLibraryDialogs,
+} from "./console-page-internal/request-library-dialogs";
+import {
+  useStableSidebarActions,
+} from "./console-page-internal/use-stable-sidebar-actions";
+import {
+  EMPTY_CONNECTION,
+  EMPTY_DRAFT,
+  resolveDraftRequestName,
+} from "./console-page-internal/helpers";
+import {
+  ErrorLogsPanel,
+  StatusPanel,
+  AdminPanel,
+  AiAnalysisDialog,
+  AiGenerateDialog,
+  AiSettingsDialog,
+  useHasOpened,
+  LazyDialogFallback,
+} from "./console-page-internal/lazy-panels";
 
 export function ConsolePage() {
   const host = useEsHost();
@@ -343,57 +142,38 @@ export function ConsolePage() {
     recordAiAnalysisHistory,
     clearAiAnalysisHistory,
   } = useAppActions();
-  const [sidebarVisible, setSidebarVisible] = useState(readStoredConsoleSidebarVisible);
-  const [rightPaneMode, setRightPaneMode] = useState(() => readInitialConsoleRightPaneMode(location.search));
-  const { logsVisible, statusVisible, adminVisible } = flagsFromConsoleRightPaneMode(rightPaneMode);
-  const [mobileDrawerOpen, setMobileDrawerOpen] = useState(false);
-  const [shortcutsOpen, setShortcutsOpen] = useState(false);
-  const [responseExpanded, setResponseExpanded] = useState(true);
-  const [editorFraction, setEditorFraction] = useState(readStoredConsoleEditorFraction);
   const isLgSplit = useMediaQuery(ES_DESKTOP_QUERY);
-  const [splitDragging, setSplitDragging] = useState(false);
-  const splitRef = useRef<HTMLDivElement | null>(null);
-  const splitDragRef = useRef<{ pointerId: number; startX: number; startFraction: number } | null>(null);
-  const editorFractionRef = useRef(editorFraction);
-  editorFractionRef.current = editorFraction;
-  const [requestDialogOpen, setRequestDialogOpen] = useState(false);
-  const [editingRequest, setEditingRequest] = useState<SavedRequest | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<SavedRequest | null>(null);
-  const [requestName, setRequestName] = useState("");
-  const [requestTagsInput, setRequestTagsInput] = useState("");
-  const [exportDialogOpen, setExportDialogOpen] = useState(false);
-  const [exporting, setExporting] = useState(false);
-  const [importDialogOpen, setImportDialogOpen] = useState(false);
-  const [importing, setImporting] = useState(false);
-  const [importError, setImportError] = useState<string | null>(null);
-  const [pendingImport, setPendingImport] = useState<{
-    fileName: string;
-    rawJson: unknown;
-    encrypted: boolean;
-    payload: RequestExportPayload | null;
-  } | null>(null);
-  const [templateDialogOpen, setTemplateDialogOpen] = useState(false);
-  const [bulkTagsDialogOpen, setBulkTagsDialogOpen] = useState(false);
-  const [selectionMode, setSelectionMode] = useState(false);
-  const [selectedRequestIds, setSelectedRequestIds] = useState<string[]>([]);
+  const triggerAnalysisRef = useRef<() => void>(() => {});
+  const {
+    sidebarVisible,
+    rightPaneMode,
+    logsVisible,
+    statusVisible,
+    adminVisible,
+    mobileDrawerOpen,
+    setMobileDrawerOpen,
+    shortcutsOpen,
+    setShortcutsOpen,
+    openSidebar,
+    closeSidebar,
+    toggleSidebar,
+    applyRightPaneMode,
+    setErrorLogsOpen,
+    setStatusOpen,
+    setAdminOpen,
+    handleSheetNavigation,
+  } = useConsoleLayout({ host, location, navigate, isLgSplit, triggerAnalysisRef });
+  const [responseExpanded, setResponseExpanded] = useState(true);
+  const {
+    editorFraction,
+    splitDragging,
+    splitRef,
+    endSplitDrag,
+    handleSplitPointerDown,
+    handleSplitPointerMove,
+  } = useConsoleSplitPane(isLgSplit);
   const [responsePreviewInputKb, setResponsePreviewInputKb] = useState("");
-  const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
-  const [analysisResult, setAnalysisResult] = useState<RequestAnalysisResult | null>(null);
-  const [analysisError, setAnalysisError] = useState<string | null>(null);
-  const [analysisStreamingReasoning, setAnalysisStreamingReasoning] = useState("");
-  const [analysisStreamingContent, setAnalysisStreamingContent] = useState("");
-  const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [selectedHistoryId, setSelectedHistoryId] = useState<string | null>(null);
   const [aiSettingsDialogOpen, setAiSettingsDialogOpen] = useState(false);
-  const [generateDialogOpen, setGenerateDialogOpen] = useState(false);
-  const analysisDialogMounted = useHasOpened(analysisDialogOpen);
-  const generateDialogMounted = useHasOpened(generateDialogOpen);
-  const aiSettingsDialogMounted = useHasOpened(aiSettingsDialogOpen);
-  const [generatedContent, setGeneratedContent] = useState<string | null>(null);
-  const [generateError, setGenerateError] = useState<string | null>(null);
-  const [generateStreamingReasoning, setGenerateStreamingReasoning] = useState("");
-  const [generateStreamingContent, setGenerateStreamingContent] = useState("");
-  const [isGenerating, setIsGenerating] = useState(false);
   const analysisControllerRef = useRef<AbortController | null>(null);
   const generateControllerRef = useRef<AbortController | null>(null);
   const runControllerRef = useRef<AbortController | null>(null);
@@ -404,6 +184,36 @@ export function ConsolePage() {
     generateControllerRef.current?.abort();
     runControllerRef.current?.abort();
   }, []);
+  const {
+    analysisDialogOpen,
+    setAnalysisDialogOpen,
+    analysisDialogMounted,
+    analysisResult,
+    analysisError,
+    analysisStreamingReasoning,
+    analysisStreamingContent,
+    isAnalyzing,
+    setIsAnalyzing,
+    selectedHistoryId,
+    setSelectedHistoryId,
+    closeAnalysis,
+    runAnalysis,
+  } = useAiAnalysis({ analysisControllerRef, aiSettings, currentConnection, getAiApiKey, recordAiAnalysisHistory });
+  const {
+    generateDialogOpen,
+    setGenerateDialogOpen,
+    generateDialogMounted,
+    generatedContent,
+    generateError,
+    generateStreamingReasoning,
+    generateStreamingContent,
+    isGenerating,
+    setIsGenerating,
+    closeGeneration,
+    runGeneration,
+    handleOpenGenerateDialog,
+  } = useAiGeneration({ generateControllerRef, aiSettings, getAiApiKey });
+  const aiSettingsDialogMounted = useHasOpened(aiSettingsDialogOpen);
   useEffect(() => {
     const context = { connectionId: currentConnection?.id, requestId: currentDraft?.activeSavedRequestId };
     const previous = previousWorkContextRef.current;
@@ -420,368 +230,22 @@ export function ConsolePage() {
     savedRunContextRef.current = null;
     setIsAnalyzing(false);
     setIsGenerating(false);
-  }, [currentConnection?.id, currentDraft?.activeSavedRequestId]);
+  }, [currentConnection?.id, currentDraft?.activeSavedRequestId, setIsAnalyzing, setIsGenerating]);
   useEffect(() => cancelActiveWork, [cancelActiveWork]);
-  const closeAnalysis = () => {
-    analysisControllerRef.current?.abort();
-    setIsAnalyzing(false);
-    setAnalysisDialogOpen(false);
-  };
-  const closeGeneration = () => {
-    generateControllerRef.current?.abort();
-    setIsGenerating(false);
-    setGenerateDialogOpen(false);
-  };
-  const analysisRequestRef = useRef(0);
-  const generateRequestRef = useRef(0);
-  const triggerAnalysisRef = useRef<() => void>(() => {});
-
-  useEffect(() => {
-    const toggleSidebar = () => {
-      if (isLgSplit) {
-        setSidebarVisible((current) => {
-          const next = !current;
-          writeStoredConsoleSidebarVisible(next);
-          return next;
-        });
-      } else {
-        setMobileDrawerOpen((current) => !current);
-      }
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (!host.active) {
-        return;
-      }
-
-      const target = event.target as HTMLElement | null;
-      const inDialog = Boolean(target?.closest('[role="dialog"]'));
-
-      if (isConsoleSidebarToggleShortcut(event)) {
-        if (inDialog) {
-          return;
-        }
-
-        event.preventDefault();
-        toggleSidebar();
-        return;
-      }
-
-      if (isConsoleShortcutsHelpShortcut(event)) {
-        if (shouldIgnoreConsoleShortcutTarget(target)) {
-          return;
-        }
-
-        event.preventDefault();
-        setShortcutsOpen((current) => !current);
-        return;
-      }
-
-      if (isConsoleAiAnalysisShortcut(event)) {
-        if (inDialog || shouldIgnoreConsoleShortcutTarget(target)) {
-          return;
-        }
-
-        event.preventDefault();
-        triggerAnalysisRef.current();
-      }
-    };
-
-    const handleHostToggleSidebar = () => {
-      if (!host.active) return;
-      toggleSidebar();
-    };
-
-    window.addEventListener("keydown", handleKeyDown);
-    window.addEventListener("cs:es-toggle-sidebar", handleHostToggleSidebar);
-    return () => {
-      window.removeEventListener("keydown", handleKeyDown);
-      window.removeEventListener("cs:es-toggle-sidebar", handleHostToggleSidebar);
-    };
-  }, [host.active, isLgSplit]);
-
-  useEffect(() => {
-    if (isLgSplit) {
-      setMobileDrawerOpen(false);
-    }
-  }, [isLgSplit]);
-
-  useEffect(() => {
-    const nextMode = resolveConsoleRightPaneFromSearch(location.search);
-    if (!nextMode) {
-      return;
-    }
-
-    applyRightPaneMode(nextMode);
-
-    navigate(
-      { pathname: location.pathname, search: removeConsoleRightPaneOpenParams(location.search) },
-      { replace: true },
-    );
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- 只响应 URL 参数变化
-  }, [location.pathname, location.search, navigate]);
-
-  useEffect(() => {
-    if (!splitDragging) {
-      return;
-    }
-
-    return lockPanelDragSelection();
-  }, [splitDragging]);
-
-  const endSplitDrag = useCallback((event: PointerEvent<HTMLDivElement>) => {
-    const drag = splitDragRef.current;
-    if (!drag || event.pointerId !== drag.pointerId) {
-      return;
-    }
-
-    splitDragRef.current = null;
-    setSplitDragging(false);
-    try {
-      localStorage.setItem(CONSOLE_EDITOR_SPLIT_STORAGE_KEY, String(editorFractionRef.current));
-    } catch {
-      /* ignore */
-    }
-  }, []);
-
-  const handleSplitPointerDown = useCallback(
-    (event: PointerEvent<HTMLDivElement>) => {
-      if (!isLgSplit || event.button !== 0) {
-        return;
-      }
-
-      event.preventDefault();
-
-      splitDragRef.current = {
-        pointerId: event.pointerId,
-        startX: event.clientX,
-        startFraction: editorFractionRef.current,
-      };
-      setSplitDragging(true);
-      event.currentTarget.setPointerCapture(event.pointerId);
-    },
-    [isLgSplit],
-  );
-
-  const handleSplitPointerMove = useCallback((event: PointerEvent<HTMLDivElement>) => {
-    const drag = splitDragRef.current;
-    if (!drag || event.pointerId !== drag.pointerId) {
-      return;
-    }
-
-    const pane = splitRef.current;
-    if (!pane) {
-      return;
-    }
-
-    const width = pane.getBoundingClientRect().width;
-    const next = computeEditorFractionFromDrag({
-      startFraction: drag.startFraction,
-      startClientX: drag.startX,
-      currentClientX: event.clientX,
-      containerWidth: width,
-    });
-    editorFractionRef.current = next;
-    setEditorFraction(next);
-  }, []);
 
   const aiConfiguredForAnalysis =
     aiSettings.apiKeyRequired ? aiApiKeyConfigured : Boolean(aiSettings.baseUrl.trim() && aiSettings.model.trim());
 
-  async function runAnalysis(content: string) {
-    if (isAnalyzing) {
-      return;
-    }
-
-    analysisControllerRef.current?.abort();
-    const controller = new AbortController();
-    analysisControllerRef.current = controller;
-    const streamFrame = createAiStreamFrame(controller.signal,
-      (text) => setAnalysisStreamingReasoning(current => current + text),
-      (text) => setAnalysisStreamingContent(current => current + text),
-    );
-    const requestId = analysisRequestRef.current + 1;
-    analysisRequestRef.current = requestId;
-    setIsAnalyzing(true);
-    setAnalysisResult(null);
-    setAnalysisError(null);
-    setAnalysisStreamingReasoning("");
-    setAnalysisStreamingContent("");
-    setSelectedHistoryId(null);
-    setAnalysisDialogOpen(true);
-
-    try {
-      const apiKey = await getAiApiKey(getAiCredentialScope(aiSettings));
-      checkRequestAbort(controller.signal);
-      const useAiStream = isAiAnalysisConfigured(aiSettings, apiKey);
-      const result = await analyzeRequestContent({
-        content,
-        aiSettings,
-        apiKey,
-        signal: controller.signal,
-        onStreamDelta: useAiStream ? streamFrame.push : undefined,
-      });
-
-      if (controller.signal.aborted || analysisRequestRef.current !== requestId) {
-        return;
-      }
-
-      streamFrame.finish();
-      setAnalysisResult(result);
-      setAnalysisStreamingReasoning("");
-      setAnalysisStreamingContent("");
-
-      if (result.source === "ai") {
-        recordAiAnalysisHistory({
-          connectionId: currentConnection?.id ?? null,
-          connectionName: currentConnection?.name ?? null,
-          requestContent: content,
-          result,
-        });
-      } else if (aiSettings.enabled && isAiAnalysisConfigured(aiSettings, apiKey)) {
-        toast.message("AI 分析失败，已回退到本地规则分析。");
-      }
-    } catch (error) {
-      if (isRequestAbort(error) || controller.signal.aborted || analysisRequestRef.current !== requestId) {
-        return;
-      }
-
-      streamFrame.finish();
-      const message = error instanceof Error ? error.message : "AI 分析失败";
-      setAnalysisError(message);
-      setAnalysisStreamingReasoning("");
-      setAnalysisStreamingContent("");
-    } finally {
-      streamFrame.finish();
-      if (!controller.signal.aborted && analysisRequestRef.current === requestId) {
-        setIsAnalyzing(false);
-      }
-    }
-  }
-
-  const runMutation = useMutation({
-    mutationFn: async (payload: RunPayload) => {
-      const sshProfile = getSshProfileForConnection(payload.connection);
-      const [password, sshSecret] = await Promise.all([getPassword(payload.connection), getSshSecret(sshProfile)]);
-
-      checkRequestAbort(payload.signal);
-      if (!password) {
-        throw new Error("当前连接未找到已保存密码，请回到连接页重新保存。");
-      }
-
-      const requests = parseConsoleRequests(payload.content);
-      let lastResponse: ResponseSnapshot | null = null;
-      for (const [index, request] of requests.entries()) {
-        checkRequestAbort(payload.signal);
-        const safety = classifyRequestSafety(request, payload.connection);
-        if (safety.blocked) {
-          throw new Error(`第 ${index + 1} 条请求被阻断：${safety.reasons.join(" ")}`);
-        }
-        if (safety.requiresConfirmation) {
-          const confirmed = window.confirm(
-            `第 ${index + 1} 条请求 ${request.method} ${request.path} 被识别为 ${
-              safety.level === "destructive" ? "高危破坏性操作" : "集群管理操作"
-            }。\n\n${safety.reasons.join("\n")}\n\n确认继续执行？`,
-          );
-          if (!confirmed) {
-            throw new Error("已取消执行高风险请求。");
-          }
-        }
-
-        lastResponse = await executeConsoleRequest(payload.connection, { password, sshSecret }, request, getSshTunnelForProfile(sshProfile), {
-          responsePreviewBytes,
-          signal: payload.signal,
-        });
-        checkRequestAbort(payload.signal);
-        if (!lastResponse.ok) {
-          return lastResponse;
-        }
-      }
-
-      if (!lastResponse) {
-        throw new Error("请输入请求内容。");
-      }
-      return lastResponse;
-    },
-    async onSuccess(response, payload) {
-      if (payload.signal.aborted) return;
-      let saveErrorMessage: string | null = null;
-
-      try {
-        await flushAppState(() => {
-          if (payload.signal.aborted) return;
-          const saved = saveRequestFromDraft({
-            connectionId: payload.connection.id,
-            name: payload.requestName,
-            content: payload.content,
-            response,
-            overwriteRequestId: payload.overwriteRequestId,
-          });
-          savedRunContextRef.current = { connectionId: payload.connection.id, requestId: saved.id, signal: payload.signal };
-        });
-      } catch (error) {
-        saveErrorMessage = error instanceof Error ? error.message : "保存失败";
-      } finally {
-        savedRunContextRef.current = null;
-      }
-
-      if (payload.signal.aborted) return;
-      if (!response.ok) {
-        const message = getResponseErrorMessage(response, "请求失败");
-        recordErrorLog({
-          scope: "request-execution",
-          title: "请求执行失败",
-          summary: message,
-          diagnostics: response.diagnostics,
-          status: response.status,
-          rawResponse: response.bodyPreview,
-          connection: buildConnectionLogContextFromProfile(payload.connection, getSshProfileForConnection(payload.connection)),
-          request: buildRequestLogContext(payload.content),
-        });
-
-        if (saveErrorMessage) {
-          toast.error(`${message}，且${saveErrorMessage}`);
-          return;
-        }
-
-        toast.error(`${message}，当前请求已保存。`);
-        return;
-      }
-
-      const audit = buildSuccessfulRequestAudit(payload.content, payload.connection);
-      if (audit) {
-        recordAuditLog({
-          scope: "request-audit",
-          title: audit.title,
-          summary: audit.summary,
-          diagnostics: audit.diagnostics,
-          status: response.status,
-          connection: buildConnectionLogContextFromProfile(payload.connection, getSshProfileForConnection(payload.connection)),
-          request: buildRequestLogContext(payload.content),
-        });
-      }
-
-      if (saveErrorMessage) {
-        toast.error(`请求已完成，但${saveErrorMessage}`);
-        return;
-      }
-
-      toast.success("请求已完成并保存。");
-    },
-    onError(error, payload) {
-      if (payload.signal.aborted || isRequestAbort(error)) return;
-      const message = extractUnknownErrorMessage(error, "请求失败");
-      toast.error(message);
-
-      recordErrorLog({
-        scope: "request-execution",
-        title: "请求执行异常",
-        summary: message,
-        diagnostics: extractUnknownErrorDiagnostics(error),
-        connection: buildConnectionLogContextFromProfile(payload.connection, getSshProfileForConnection(payload.connection)),
-        request: buildRequestLogContext(payload.content),
-      });
-    },
+  const runMutation = useConsoleRun({
+    savedRunContextRef,
+    responsePreviewBytes,
+    getSshProfileForConnection,
+    getPassword,
+    getSshSecret,
+    flushAppState,
+    saveRequestFromDraft,
+    recordErrorLog,
+    recordAuditLog,
   });
 
   const activeConnection = currentConnection;
@@ -802,139 +266,25 @@ export function ConsolePage() {
   useEffect(() => {
     setResponsePreviewInputKb(String(Math.round(responsePreviewBytes / 1024)));
   }, [responsePreviewBytes]);
-  const [editorContent, setEditorContent] = useState(activeDraftState.content);
-  const [draftName, setDraftName] = useState(activeDraftState.name);
-  const draftNameRef = useRef(activeDraftState.name);
-  const latestDraftNameRef = useRef(activeDraftState.name);
-  const lastFlushedNameRef = useRef(activeDraftState.name);
-  const draftNameTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const editorContentRef = useRef(activeDraftState.content);
-  const latestDraftContentRef = useRef(activeDraftState.content);
-  const lastFlushedContentRef = useRef(activeDraftState.content);
-  const lastDraftKeyRef = useRef(draftKey);
-  const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const metadataAutoRefreshRef = useRef<Record<string, string>>({});
+  const {
+    editorContent,
+    editorContentRef,
+    draftName,
+    draftNameRef,
+    updateEditorContent,
+    updateDraftName,
+    flushEditorContent,
+    flushDraftName,
+    replaceEditorContent,
+  } = useConsoleDraftEditor({
+    activeConnection,
+    selectedConnection,
+    activeDraftState,
+    draftKey,
+    updateDraft,
+    registerPendingDraftFlush,
+  });
   const connectionSearchMetadata = searchMetadataByConnection[selectedConnection.id] ?? null;
-
-  const clearDraftSaveTimer = useCallback(() => {
-    if (!draftSaveTimerRef.current) {
-      return;
-    }
-
-    clearTimeout(draftSaveTimerRef.current);
-    draftSaveTimerRef.current = null;
-  }, []);
-
-  const clearDraftNameTimer = useCallback(() => {
-    if (draftNameTimerRef.current !== null) {
-      clearTimeout(draftNameTimerRef.current);
-      draftNameTimerRef.current = null;
-    }
-  }, []);
-
-  const flushDraftName = useCallback(() => {
-    if (!activeConnection) return;
-    clearDraftNameTimer();
-    const nextName = draftNameRef.current;
-    if (nextName === latestDraftNameRef.current) return;
-    lastFlushedNameRef.current = nextName;
-    latestDraftNameRef.current = nextName;
-    updateDraft(selectedConnection.id, (currentDraftState) => ({ ...currentDraftState, name: nextName }));
-  }, [activeConnection, clearDraftNameTimer, selectedConnection.id, updateDraft]);
-
-  const updateDraftName = useCallback((value: string) => {
-    draftNameRef.current = value;
-    setDraftName(value);
-    clearDraftNameTimer();
-    draftNameTimerRef.current = setTimeout(flushDraftName, 300);
-  }, [clearDraftNameTimer, flushDraftName]);
-
-  const flushEditorContent = useCallback(() => {
-    if (!activeConnection) {
-      return;
-    }
-    clearDraftSaveTimer();
-    const nextContent = editorContentRef.current;
-    if (nextContent === latestDraftContentRef.current) {
-      return;
-    }
-
-    lastFlushedContentRef.current = nextContent;
-    latestDraftContentRef.current = nextContent;
-    updateDraft(selectedConnection.id, (currentDraftState) => ({
-      ...currentDraftState,
-      content: nextContent,
-    }));
-  }, [activeConnection, clearDraftSaveTimer, selectedConnection.id, updateDraft]);
-
-  const updateEditorContent = useCallback(
-    (value: string) => {
-      editorContentRef.current = value;
-      setEditorContent(value);
-      clearDraftSaveTimer();
-      draftSaveTimerRef.current = setTimeout(() => {
-        flushEditorContent();
-      }, DRAFT_SAVE_DEBOUNCE_MS);
-    },
-    [clearDraftSaveTimer, flushEditorContent],
-  );
-  const flushEditorContentRef = useRef(flushEditorContent);
-  const flushDraftNameRef = useRef(flushDraftName);
-
-  useEffect(() => {
-    flushEditorContentRef.current = flushEditorContent;
-    flushDraftNameRef.current = flushDraftName;
-  }, [flushDraftName, flushEditorContent]);
-
-  useEffect(() => registerPendingDraftFlush(() => {
-    flushEditorContentRef.current();
-    flushDraftNameRef.current();
-  }), [registerPendingDraftFlush]);
-
-  useEffect(() => {
-    latestDraftContentRef.current = activeDraftState.content;
-  }, [activeDraftState.content]);
-
-  useEffect(() => {
-    if (lastDraftKeyRef.current !== draftKey) {
-      clearDraftSaveTimer();
-      clearDraftNameTimer();
-      lastDraftKeyRef.current = draftKey;
-      lastFlushedNameRef.current = activeDraftState.name;
-      latestDraftNameRef.current = activeDraftState.name;
-      draftNameRef.current = activeDraftState.name;
-      setDraftName(activeDraftState.name);
-      lastFlushedContentRef.current = activeDraftState.content;
-      latestDraftContentRef.current = activeDraftState.content;
-      editorContentRef.current = activeDraftState.content;
-      setEditorContent(activeDraftState.content);
-      return;
-    }
-
-    latestDraftNameRef.current = activeDraftState.name;
-    if (activeDraftState.name !== lastFlushedNameRef.current && activeDraftState.name !== draftNameRef.current) {
-      clearDraftNameTimer();
-      lastFlushedNameRef.current = activeDraftState.name;
-      draftNameRef.current = activeDraftState.name;
-      setDraftName(activeDraftState.name);
-    }
-
-    if (
-      activeDraftState.content !== lastFlushedContentRef.current &&
-      activeDraftState.content !== editorContentRef.current
-    ) {
-      clearDraftSaveTimer();
-      lastFlushedContentRef.current = activeDraftState.content;
-      latestDraftContentRef.current = activeDraftState.content;
-      editorContentRef.current = activeDraftState.content;
-      setEditorContent(activeDraftState.content);
-    }
-  }, [activeDraftState.content, activeDraftState.name, clearDraftNameTimer, clearDraftSaveTimer, draftKey]);
-
-  useEffect(() => () => {
-    flushEditorContentRef.current();
-    flushDraftNameRef.current();
-  }, []);
 
   const autocompleteStaticContext = useMemo(
     () => buildConsoleAutocompleteStaticContext(requestsForCurrentConnection, connectionSearchMetadata),
@@ -946,130 +296,51 @@ export function ConsolePage() {
     [autocompleteStaticContext, requestFirstLine],
   );
 
-  async function runGeneration(description: string) {
-    if (isGenerating) {
-      return;
-    }
-
-    generateControllerRef.current?.abort();
-    const controller = new AbortController();
-    generateControllerRef.current = controller;
-    const streamFrame = createAiStreamFrame(controller.signal,
-      (text) => setGenerateStreamingReasoning(current => current + text),
-      (text) => setGenerateStreamingContent(current => current + text),
-    );
-    const requestId = generateRequestRef.current + 1;
-    generateRequestRef.current = requestId;
-    setIsGenerating(true);
-    setGeneratedContent(null);
-    setGenerateError(null);
-    setGenerateStreamingReasoning("");
-    setGenerateStreamingContent("");
-
-    try {
-      const apiKey = await getAiApiKey(getAiCredentialScope(aiSettings));
-      checkRequestAbort(controller.signal);
-      const useAiStream = isAiAnalysisConfigured(aiSettings, apiKey);
-      const content = await generateRequestContent({
-        description,
-        aiSettings,
-        apiKey,
-        context: {
-          indexNames: autocompleteContext.indexNames,
-          aliasNames: autocompleteContext.aliasNames,
-        },
-        signal: controller.signal,
-        onStreamDelta: useAiStream ? streamFrame.push : undefined,
-      });
-
-      if (controller.signal.aborted || generateRequestRef.current !== requestId) {
-        return;
-      }
-
-      streamFrame.finish();
-      setGeneratedContent(content);
-      setGenerateStreamingReasoning("");
-      setGenerateStreamingContent("");
-    } catch (error) {
-      if (isRequestAbort(error) || controller.signal.aborted || generateRequestRef.current !== requestId) {
-        return;
-      }
-
-      streamFrame.finish();
-      const message = error instanceof Error ? error.message : "AI 生成失败";
-      setGenerateError(message);
-      setGenerateStreamingReasoning("");
-      setGenerateStreamingContent("");
-    } finally {
-      streamFrame.finish();
-      if (!controller.signal.aborted && generateRequestRef.current === requestId) {
-        setIsGenerating(false);
-      }
-    }
-  }
-
-  const metadataRefreshMutation = useMutation({
-    mutationFn: async (payload: { force: boolean }) => {
-      if (!activeConnection) {
-        throw new Error("当前没有可用连接。");
-      }
-      return refreshSearchMetadata(activeConnection, payload);
-    },
-    onError(error, payload) {
-      if (!payload.force) {
-        return;
-      }
-
-      toast.error(error instanceof Error ? error.message : "索引元数据刷新失败");
-    },
+  const { metadataRefreshMutation, metadataStatus, handleRefreshSearchMetadata } = useSearchMetadataSync({
+    activeConnection,
+    selectedConnection,
+    connectionSearchMetadata,
+    requestFirstLine,
+    refreshSearchMetadata,
+    ensureTargetFields,
   });
 
-  useEffect(() => {
-    if (!activeConnection) {
-      return;
-    }
-    if (metadataRefreshMutation.isPending) {
-      return;
-    }
-
-    if (connectionSearchMetadata && new Date(connectionSearchMetadata.expiresAt).getTime() > Date.now()) {
-      return;
-    }
-
-    const refreshKey = `${selectedConnection.id}:${selectedConnection.updatedAt}:${connectionSearchMetadata?.expiresAt ?? "missing"}`;
-    if (metadataAutoRefreshRef.current[selectedConnection.id] === refreshKey) {
-      return;
-    }
-
-    metadataAutoRefreshRef.current[selectedConnection.id] = refreshKey;
-    void metadataRefreshMutation.mutateAsync({ force: false }).catch(() => undefined);
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- 元数据按过期时间判断是否刷新
-  }, [activeConnection, connectionSearchMetadata?.expiresAt, metadataRefreshMutation, selectedConnection.id, selectedConnection.updatedAt]);
-
-  const targetFieldsAttemptedRef = useRef<string | null>(null);
-
-  const currentPathIndexNamesKey = useMemo(() => {
-    if (!requestFirstLine) {
-      return "";
-    }
-    const [, ...pathParts] = requestFirstLine.split(/\s+/);
-    return extractIndexNamesFromPath(pathParts.join(" ").trim()).join(",");
-  }, [requestFirstLine]);
-  const currentPathIndexNames = useMemo(
-    () => (currentPathIndexNamesKey ? currentPathIndexNamesKey.split(",") : []),
-    [currentPathIndexNamesKey],
-  );
-
-  useEffect(() => {
-    if (!activeConnection || currentPathIndexNames.length === 0 || !connectionSearchMetadata) {
-      targetFieldsAttemptedRef.current = null;
-      return;
-    }
-    const key = JSON.stringify([selectedConnection.id, selectedConnection.updatedAt, connectionSearchMetadata.fetchedAt, currentPathIndexNames]);
-    if (targetFieldsAttemptedRef.current === key) return;
-    targetFieldsAttemptedRef.current = key;
-    void ensureTargetFields(selectedConnection, currentPathIndexNames).catch(() => undefined);
-  }, [activeConnection, currentPathIndexNames, ensureTargetFields, connectionSearchMetadata, selectedConnection]);
+  const library = useRequestLibrary({
+    selectedConnection,
+    requestsForCurrentConnection,
+    connectionRequests,
+    flushEditorContent,
+    flushDraftName,
+    applyRightPaneMode,
+    flushAppState,
+    saveRequestFromDraft,
+    selectSavedRequest,
+    duplicateRequest,
+    updateRequest,
+    deleteRequest,
+    importConnectionRequests,
+    reorderConnectionRequests,
+    bulkUpdateRequestTags,
+  });
+  const {
+    templateDialogOpen,
+    setTemplateDialogOpen,
+    bulkTagsDialogOpen,
+    setBulkTagsDialogOpen,
+    selectionMode,
+    selectedRequestIds,
+    setSelectedRequestIds,
+    handleCreateRequest,
+    handleExportClick,
+    handleImportFileSelected,
+    openEditRequestDialog,
+    handleDuplicateRequest,
+    handleDeleteRequest,
+    handleReorderRequests,
+    handleToggleSelectionMode,
+    handleToggleRequestSelection,
+    handleApplyBulkTags,
+  } = library;
 
   const sidebarActions = useStableSidebarActions({
     onBackToConnections: () => navigate("/connections"),
@@ -1097,25 +368,6 @@ export function ConsolePage() {
     return <Navigate to="/connections" replace />;
   }
 
-  function handleRefreshSearchMetadata() {
-    targetFieldsAttemptedRef.current = null;
-    void metadataRefreshMutation.mutateAsync({ force: true }).then(() => {
-      toast.success("索引元数据已刷新。");
-    }).catch(() => undefined);
-  }
-
-  const hasMetadataAutoAttempted = Boolean(metadataAutoRefreshRef.current[selectedConnection.id]);
-  const metadataStatus = (connectionSearchMetadata
-    ? new Date(connectionSearchMetadata.expiresAt).getTime() > Date.now()
-      ? `索引元数据已同步：${formatShanghaiDateTime(connectionSearchMetadata.fetchedAt)} · ${formatAutocompleteClusterLabel(connectionSearchMetadata)}`
-      : `索引元数据已过期：${formatShanghaiDateTime(connectionSearchMetadata.fetchedAt)} · ${formatAutocompleteClusterLabel(connectionSearchMetadata)}`
-    : metadataRefreshMutation.isPending
-      ? "正在拉取索引 / alias 元数据..."
-      : hasMetadataAutoAttempted
-        ? "索引元数据自动拉取失败，可手动重试。"
-        : "首次进入时会自动拉取索引 / alias 元数据。") +
-    (connectionSearchMetadata?.fieldsCacheTruncated || Object.values(connectionSearchMetadata?.fieldsTruncatedByIndex ?? {}).some(Boolean) ? " · 字段候选不完整（已限制缓存字段数量）" : "");
-
   function handleFormatJson() {
     const content = editorContentRef.current;
     if (!content.trim()) {
@@ -1124,12 +376,7 @@ export function ConsolePage() {
 
     try {
       const formatted = formatConsoleRequest(content);
-      editorContentRef.current = formatted;
-      setEditorContent(formatted);
-      lastFlushedContentRef.current = formatted;
-      latestDraftContentRef.current = formatted;
-      clearDraftSaveTimer();
-      updateDraft(selectedConnection.id, (currentDraftState) => ({ ...currentDraftState, content: formatted }));
+      replaceEditorContent(formatted);
       toast.success("请求已格式化。");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "格式化失败");
@@ -1141,25 +388,12 @@ export function ConsolePage() {
     void runAnalysis(content);
   }
 
-  function handleOpenGenerateDialog() {
-    setGeneratedContent(null);
-    setGenerateError(null);
-    setGenerateStreamingReasoning("");
-    setGenerateStreamingContent("");
-    setGenerateDialogOpen(true);
-  }
-
   function handleApplyGeneratedContent() {
     if (!generatedContent) {
       return;
     }
 
-    editorContentRef.current = generatedContent;
-    setEditorContent(generatedContent);
-    lastFlushedContentRef.current = generatedContent;
-    latestDraftContentRef.current = generatedContent;
-    clearDraftSaveTimer();
-    updateDraft(selectedConnection.id, (currentDraftState) => ({ ...currentDraftState, content: generatedContent }));
+    replaceEditorContent(generatedContent);
     setGenerateDialogOpen(false);
     toast.success("已应用 AI 生成的请求内容。");
   }
@@ -1194,12 +428,7 @@ export function ConsolePage() {
     }
 
     const suggestion = analysisResult.suggestion;
-    editorContentRef.current = suggestion;
-    setEditorContent(suggestion);
-    lastFlushedContentRef.current = suggestion;
-    latestDraftContentRef.current = suggestion;
-    clearDraftSaveTimer();
-    updateDraft(selectedConnection.id, (currentDraftState) => ({ ...currentDraftState, content: suggestion }));
+    replaceEditorContent(suggestion);
     setAnalysisDialogOpen(false);
     toast.success("已应用建议的请求内容。");
   }
@@ -1228,26 +457,6 @@ export function ConsolePage() {
     });
   }
 
-  async function handleCreateRequest() {
-    try {
-      flushEditorContent();
-      flushDraftName();
-      await flushAppState(() => {
-        const request = saveRequestFromDraft({
-          connectionId: selectedConnection.id,
-          name: buildUntitledRequestName(requestsForCurrentConnection.map((item) => item.name)),
-          content: "GET /_cluster/health",
-          response: null,
-        });
-        selectSavedRequest(request.id);
-      });
-      applyRightPaneMode("workspace");
-      toast.success("已新建请求。");
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "保存请求失败");
-    }
-  }
-
   function handleSelectSavedRequest(requestId: string) {
     cancelActiveWork();
     setIsAnalyzing(false);
@@ -1258,169 +467,8 @@ export function ConsolePage() {
     applyRightPaneMode("workspace");
   }
 
-  function handleDuplicateRequest(requestId: string, requestNameValue: string) {
-    try {
-      flushEditorContent();
-      flushDraftName();
-      const duplicated = duplicateRequest(
-        requestId,
-        buildDuplicateRequestName(
-          requestNameValue,
-          requestsForCurrentConnection.map((item) => item.name),
-        ),
-      );
-      selectSavedRequest(duplicated.id);
-      applyRightPaneMode("workspace");
-      toast.success(`已复制为“${duplicated.name}”。`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "复制失败");
-    }
-  }
-
-  function openEditRequestDialog(request: SavedRequest) {
-    setEditingRequest(request);
-    setRequestName(request.name);
-    setRequestTagsInput(formatTagsInput(request.tags));
-    setRequestDialogOpen(true);
-  }
-
-  async function submitRequestDialog() {
-    if (!editingRequest) {
-      return;
-    }
-
-    try {
-      await flushAppState(() => {
-        updateRequest(editingRequest.id, {
-          name: requestName,
-          tags: parseTagsInput(requestTagsInput),
-        });
-      });
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "保存请求失败");
-      return;
-    }
-    setRequestDialogOpen(false);
-    setEditingRequest(null);
-    setRequestName("");
-    setRequestTagsInput("");
-    toast.success("请求已更新。");
-  }
-
-  function handleExportClick() {
-    setExportDialogOpen(true);
-  }
-
-  async function handleConfirmExport(payload: { encrypt: boolean; password: string }) {
-    setExporting(true);
-    try {
-      const exportPayload = buildRequestExportPayload(selectedConnection.name, connectionRequests);
-      if (payload.encrypt) {
-        const encrypted = await encryptRequestExportPayload(exportPayload, payload.password);
-        downloadExportContent(
-          serializeEncryptedRequestExportFile(encrypted),
-          buildEncryptedExportFilename(selectedConnection.name),
-        );
-      } else {
-        downloadRequestExport(exportPayload, buildExportFilename(selectedConnection.name));
-      }
-
-      setExportDialogOpen(false);
-      toast.success(`已导出 ${exportPayload.requests.length} 条请求。`);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "导出失败");
-    } finally {
-      setExporting(false);
-    }
-  }
-
-  async function handleImportFileSelected(file: File) {
-    try {
-      const rawJson = JSON.parse(await file.text());
-      const encrypted = isEncryptedRequestExportFile(rawJson);
-      setPendingImport({
-        fileName: file.name,
-        rawJson,
-        encrypted,
-        payload: encrypted ? null : parseRequestImportPayload(rawJson),
-      });
-      setImportError(null);
-      setImportDialogOpen(true);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "无法读取导入文件");
-    }
-  }
-
-  async function handleConfirmImport(payload: {
-    connectionId: string;
-    mode: "merge" | "replace";
-    password: string;
-  }) {
-    if (!pendingImport) {
-      return;
-    }
-
-    setImporting(true);
-    setImportError(null);
-
-    try {
-      const parsed = pendingImport.encrypted
-        ? await parseRequestImportFile(pendingImport.rawJson, payload.password)
-        : pendingImport.payload;
-      if (!parsed) {
-        throw new Error("无法解析导入文件。");
-      }
-
-      const imported = importConnectionRequests(payload.connectionId, parsed.requests, payload.mode);
-      setImportDialogOpen(false);
-      setPendingImport(null);
-      toast.success(
-        payload.mode === "merge"
-          ? `已合并导入 ${imported.length} 条请求。`
-          : `已替换为 ${imported.length} 条导入请求。`,
-      );
-    } catch (error) {
-      setImportError(error instanceof Error ? error.message : "导入失败");
-    } finally {
-      setImporting(false);
-    }
-  }
-
-  function handleReorderRequests(orderedRequestIds: string[]) {
-    reorderConnectionRequests(selectedConnection.id, orderedRequestIds);
-  }
-
-  function handleToggleSelectionMode() {
-    setSelectionMode((current) => {
-      if (current) {
-        setSelectedRequestIds([]);
-      }
-      return !current;
-    });
-  }
-
-  function handleToggleRequestSelection(requestId: string) {
-    setSelectedRequestIds((current) =>
-      current.includes(requestId) ? current.filter((id) => id !== requestId) : [...current, requestId],
-    );
-  }
-
-  function handleApplyBulkTags(payload: { add: string[]; remove: string[] }) {
-    const count = selectedRequestIds.length;
-    bulkUpdateRequestTags(selectedRequestIds, payload);
-    setBulkTagsDialogOpen(false);
-    setSelectedRequestIds([]);
-    setSelectionMode(false);
-    toast.success(`已更新 ${count} 条请求的标签。`);
-  }
-
   function handleApplyTemplate(template: RequestTemplate) {
-    editorContentRef.current = template.content;
-    setEditorContent(template.content);
-    lastFlushedContentRef.current = template.content;
-    latestDraftContentRef.current = template.content;
-    clearDraftSaveTimer();
-    updateDraft(selectedConnection.id, (currentDraftState) => ({
+    replaceEditorContent(template.content, (currentDraftState) => ({
       ...currentDraftState,
       content: template.content,
       name: currentDraftState.name.trim() || template.name,
@@ -1429,84 +477,7 @@ export function ConsolePage() {
     toast.success(`已插入模板“${template.name}”。`);
   }
 
-  function handleDeleteRequest(request: SavedRequest) {
-    setPendingDelete(request);
-  }
-
-  function submitDeleteDialog() {
-    if (!pendingDelete) {
-      return;
-    }
-
-    deleteRequest(pendingDelete.id);
-    toast.success("请求已删除。");
-    setPendingDelete(null);
-  }
-
   const minResponsePreviewKb = Math.round(MIN_RESPONSE_PREVIEW_BYTES / 1024);
-
-  function openSidebar() {
-    if (isLgSplit) {
-      setSidebarVisible(true);
-      writeStoredConsoleSidebarVisible(true);
-      return;
-    }
-
-    setMobileDrawerOpen(true);
-  }
-
-  function closeSidebar() {
-    if (isLgSplit) {
-      setSidebarVisible(false);
-      writeStoredConsoleSidebarVisible(false);
-      return;
-    }
-
-    setMobileDrawerOpen(false);
-  }
-
-  function toggleSidebar() {
-    if (isLgSplit) {
-      setSidebarVisible((current) => {
-        const next = !current;
-        writeStoredConsoleSidebarVisible(next);
-        return next;
-      });
-      return;
-    }
-
-    setMobileDrawerOpen((current) => !current);
-  }
-
-  function applyRightPaneMode(mode: ConsoleWorkspaceRightPaneMode) {
-    setRightPaneMode(mode);
-    writeStoredConsoleRightPaneMode(mode);
-    if (mode !== "workspace" && !isLgSplit) {
-      setMobileDrawerOpen(false);
-    }
-  }
-
-  function setErrorLogsOpen(next: boolean) {
-    applyRightPaneMode(next ? "error-logs" : "workspace");
-  }
-
-  function setStatusOpen(next: boolean) {
-    applyRightPaneMode(next ? "status" : "workspace");
-  }
-
-  function setAdminOpen(next: boolean) {
-    applyRightPaneMode(next ? "admin" : "workspace");
-  }
-
-  function handleSheetNavigation(section: EsWorkspaceSection) {
-    if (section === "connections") {
-      navigate("/connections");
-      return;
-    }
-
-    applyRightPaneMode(section === rightPaneMode ? "workspace" : section);
-    if (!isLgSplit) setMobileDrawerOpen(false);
-  }
 
   function handleBreadcrumbSegmentClick(segment: ConsoleContextBreadcrumbSegment) {
     openSidebar();
@@ -1829,7 +800,10 @@ export function ConsolePage() {
           onClose={closeGeneration}
           onOpenSettings={() => setAiSettingsDialogOpen(true)}
           onGenerate={(description) => {
-            void runGeneration(description);
+            void runGeneration(description, {
+              indexNames: autocompleteContext.indexNames,
+              aliasNames: autocompleteContext.aliasNames,
+            });
           }}
           onApply={handleApplyGeneratedContent}
         />
@@ -1850,84 +824,11 @@ export function ConsolePage() {
         />
       </Suspense> : null}
 
-      <Dialog
-        open={requestDialogOpen}
-        title="编辑请求"
-        description="修改请求名称与标签，不影响请求内容。"
-        onClose={() => setRequestDialogOpen(false)}
-        onConfirm={submitRequestDialog}
-        confirmDisabled={!requestName.trim()}
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setRequestDialogOpen(false)}>
-              取消
-            </Button>
-            <Button onClick={submitRequestDialog} disabled={!requestName.trim()}>
-              保存
-            </Button>
-          </>
-        }
-      >
-        <div className="grid gap-5">
-          <label className="block">
-            <span className="mb-2 block text-sm font-semibold text-foreground">请求名称</span>
-            <Input value={requestName} onChange={(event) => setRequestName(event.target.value)} />
-          </label>
-          <label className="block">
-            <span className="mb-2 block text-sm font-semibold text-foreground">标签</span>
-            <Input
-              placeholder="例如 巡检，排障（多个标签用逗号分隔）"
-              value={requestTagsInput}
-              onChange={(event) => setRequestTagsInput(event.target.value)}
-            />
-          </label>
-        </div>
-      </Dialog>
-
-      <Dialog
-        open={pendingDelete != null}
-        title="确认删除"
-        description={pendingDelete ? `确定删除请求“${pendingDelete.name}”吗？` : ""}
-        onClose={() => setPendingDelete(null)}
-        onConfirm={submitDeleteDialog}
-        footer={
-          <>
-            <Button variant="outline" onClick={() => setPendingDelete(null)}>
-              取消
-            </Button>
-            <Button variant="destructive" onClick={submitDeleteDialog}>
-              删除
-            </Button>
-          </>
-        }
-      >
-        <div className="text-sm leading-7 text-muted-foreground">删除后不可恢复。</div>
-      </Dialog>
-
-      <ConsoleExportDialog
-        open={exportDialogOpen}
-        connectionName={selectedConnection.name}
+      <RequestLibraryDialogs
+        library={library}
+        connections={connections}
+        selectedConnection={selectedConnection}
         requestCount={connectionRequests.length}
-        exporting={exporting}
-        onClose={() => setExportDialogOpen(false)}
-        onConfirm={handleConfirmExport}
-      />
-
-      <ConsoleImportDialog
-        open={importDialogOpen}
-        fileName={pendingImport?.fileName ?? ""}
-        encrypted={pendingImport?.encrypted ?? false}
-        payload={pendingImport?.payload ?? null}
-        connections={connections.map((connection) => ({ id: connection.id, name: connection.name }))}
-        defaultConnectionId={selectedConnection.id}
-        errorMessage={importError}
-        importing={importing}
-        onClose={() => {
-          setImportDialogOpen(false);
-          setPendingImport(null);
-          setImportError(null);
-        }}
-        onConfirm={handleConfirmImport}
       />
 
       <ConsoleTemplateDialog

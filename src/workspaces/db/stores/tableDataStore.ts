@@ -68,7 +68,7 @@ export interface PendingChange {
   primaryKeys: Record<string, unknown>;
 }
 
-interface TableDataState {
+export interface TableDataState {
   cacheKey?: string;
   retention: "resident" | "evicted";
   retainedRowCount: number;

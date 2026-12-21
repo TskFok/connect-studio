@@ -1,0 +1,274 @@
+//! SQLite 适配器：连接池、值转换与各子模块共享的辅助函数。
+
+pub use crate::db_ws::db::batch_update::RowUpdate as SqliteRowUpdate;
+use crate::db_ws::db::sql_utils::{sqlite_id, validate_where_clause};
+use crate::db_ws::db::table_query::TableQueryCancellation;
+use crate::db_ws::models::types::ConnectionConfig;
+use deadpool_sqlite::{Config as SqliteConfig, Object as SqliteObject, Pool, Runtime};
+use rusqlite::types::Value as SqliteValue;
+use rusqlite::OptionalExtension;
+use serde_json::Value as JsonValue;
+use std::path::Path;
+
+mod data;
+mod ddl;
+mod foreign_keys;
+mod metadata;
+mod script;
+mod sql;
+#[cfg(test)]
+mod tests;
+mod triggers;
+
+pub use data::*;
+pub use ddl::*;
+pub use foreign_keys::*;
+pub use metadata::*;
+pub use script::*;
+pub use sql::*;
+pub use triggers::*;
+
+const JS_MAX_SAFE_INTEGER: i64 = 9007199254740991;
+const JS_MIN_SAFE_INTEGER: i64 = -9007199254740991;
+const SQLITE_NO_PRIMARY_KEY_EDIT_ERROR: &str = "SQLite 表没有主键，无法安全定位要修改的行";
+const SQLITE_VIEW_TABLE_OPERATION_ERROR: &str = "SQLite 视图不支持该表操作";
+
+#[derive(Clone)]
+pub struct SqlitePoolHandle {
+    pub pool: Pool,
+}
+
+pub fn sqlite_path_from_config(config: &ConnectionConfig) -> Result<String, String> {
+    let path = config
+        .sqlite_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| "SQLite 连接需要选择数据库文件".to_string())?;
+    Ok(path.to_string())
+}
+
+pub fn build_sqlite_pool(config: &ConnectionConfig) -> Result<SqlitePoolHandle, String> {
+    let path = sqlite_path_from_config(config)?;
+    if !Path::new(&path).exists() {
+        return Err("SQLite 数据库文件不存在".to_string());
+    }
+    let cfg = SqliteConfig::new(path);
+    let pool = cfg
+        .create_pool(Runtime::Tokio1)
+        .map_err(|e| format!("构造 SQLite 连接池失败: {}", e))?;
+    Ok(SqlitePoolHandle { pool })
+}
+
+pub async fn test_pool(pool: &Pool) -> Result<(), String> {
+    let conn = pool
+        .get()
+        .await
+        .map_err(|e| format!("获取 SQLite 连接失败: {}", e))?;
+    conn.interact(|conn| {
+        conn.query_row("SELECT 1", [], |_row| Ok(()))
+            .map_err(|e| format!("查询测试失败: {}", e))
+    })
+    .await
+    .map_err(|e| format!("SQLite 连接任务失败: {}", e))?
+}
+
+pub async fn ping_pool(pool: &Pool) -> bool {
+    tokio::time::timeout(std::time::Duration::from_secs(3), test_pool(pool))
+        .await
+        .is_ok_and(|r| r.is_ok())
+}
+
+pub async fn list_databases(pool: &Pool) -> Result<Vec<String>, String> {
+    let conn = pool
+        .get()
+        .await
+        .map_err(|e| format!("获取 SQLite 连接失败: {}", e))?;
+    conn.interact(|conn| {
+        let mut stmt = conn
+            .prepare("PRAGMA database_list")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| row.get::<_, String>(1))
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    })
+    .await
+    .map_err(|e| format!("SQLite 查询任务失败: {}", e))?
+}
+
+pub fn sqlite_value_to_json(value: &SqliteValue) -> JsonValue {
+    match value {
+        SqliteValue::Null => JsonValue::Null,
+        SqliteValue::Integer(i) => {
+            if (JS_MIN_SAFE_INTEGER..=JS_MAX_SAFE_INTEGER).contains(i) {
+                serde_json::json!(*i)
+            } else {
+                JsonValue::String(i.to_string())
+            }
+        }
+        SqliteValue::Real(n) => serde_json::json!(*n),
+        SqliteValue::Text(s) => JsonValue::String(s.clone()),
+        SqliteValue::Blob(bytes) => JsonValue::String(format!("[binary {} bytes]", bytes.len())),
+    }
+}
+
+pub fn build_order_by_sql(fields: &[(&str, &str)]) -> String {
+    if fields.is_empty() {
+        return String::new();
+    }
+    let mut parts = Vec::new();
+    for (column, order) in fields {
+        let col = column.trim();
+        if col.is_empty() {
+            continue;
+        }
+        let safe_order = if order.to_uppercase() == "DESC" {
+            "DESC"
+        } else {
+            "ASC"
+        };
+        parts.push(format!("{} {}", sqlite_id(col), safe_order));
+    }
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" ORDER BY {}", parts.join(", "))
+    }
+}
+
+pub(crate) async fn interact_cancellable<T, F>(
+    pool: &Pool,
+    cancellation: &TableQueryCancellation,
+    query: F,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut rusqlite::Connection) -> Result<T, String> + Send + 'static,
+{
+    let conn = cancellation
+        .run(async {
+            pool.get()
+                .await
+                .map_err(|e| format!("获取 SQLite 连接失败: {}", e))
+        })
+        .await?;
+    let interrupt = cancellation
+        .run(async {
+            conn.interact(|conn| conn.get_interrupt_handle())
+                .await
+                .map_err(|e| format!("SQLite 查询任务失败: {}", e))
+        })
+        .await?;
+
+    let worker_cancellation = cancellation.clone();
+    let worker = conn.interact(move |conn| {
+        worker_cancellation.check()?;
+        let progress_cancellation = worker_cancellation.clone();
+        // interrupt 对尚未开始的语句无效；progress handler 覆盖多条 SQL 之间的间隙。
+        conn.progress_handler(1000, Some(move || progress_cancellation.is_cancelled()))
+            .map_err(|e| format!("设置 SQLite 查询中断失败: {}", e))?;
+        let result = query(conn);
+        let cleared = conn
+            .progress_handler(0, None::<fn() -> bool>)
+            .map_err(|e| format!("清理 SQLite 查询中断失败: {}", e));
+        worker_cancellation.check()?;
+        cleared?;
+        result
+    });
+    let result = {
+        tokio::pin!(worker);
+        let mut finished = false;
+        let result = cancellation
+            .run(async {
+                let result = (&mut worker).await;
+                finished = true;
+                result.map_err(|e| format!("SQLite 查询任务失败: {}", e))?
+            })
+            .await;
+        if !finished {
+            interrupt.interrupt();
+            // 丢弃 interact future 不会停止后台线程；等它退出后才可归还连接。
+            let _ = worker.await;
+        }
+        result
+    };
+    let cancelled = cancellation.check().err();
+    if cancelled.is_some() || result.is_err() {
+        // 中断 SELECT 或提交/回滚出错时，确保不会把仍有未提交事务的连接归还到连接池。
+        let cleanup = conn
+            .interact(|conn| {
+                if conn.is_autocommit() {
+                    Ok(())
+                } else {
+                    conn.execute_batch("ROLLBACK")
+                }
+            })
+            .await;
+        if !matches!(cleanup, Ok(Ok(()))) {
+            drop(SqliteObject::take(conn));
+        }
+        if let Some(cancelled) = cancelled {
+            return Err(cancelled);
+        }
+    }
+    result
+}
+
+fn ensure_not_view(conn: &rusqlite::Connection, database: &str, table: &str) -> Result<(), String> {
+    if sqlite_object_type(conn, database, table)?.as_deref() == Some("view") {
+        return Err(SQLITE_VIEW_TABLE_OPERATION_ERROR.to_string());
+    }
+    Ok(())
+}
+
+fn sqlite_object_type(
+    conn: &rusqlite::Connection,
+    database: &str,
+    table: &str,
+) -> Result<Option<String>, String> {
+    let sql = format!(
+        "SELECT type FROM {}.sqlite_schema WHERE name = ?1 AND type IN ('table', 'view')",
+        sqlite_id(database)
+    );
+    conn.query_row(&sql, [table], |row| row.get::<_, String>(0))
+        .optional()
+        .map_err(|e| format!("查询 SQLite 对象类型失败: {}", e))
+}
+
+fn build_where_sql(where_clause: &Option<String>) -> Result<String, String> {
+    match where_clause {
+        Some(w) if !w.trim().is_empty() => {
+            validate_where_clause(w)?;
+            Ok(format!(" WHERE {}", w))
+        }
+        _ => Ok(String::new()),
+    }
+}
+
+fn build_select_part(select_columns: &Option<Vec<String>>) -> String {
+    match select_columns {
+        Some(cols) if !cols.is_empty() => {
+            let columns = cols
+                .iter()
+                .map(|c| c.trim())
+                .filter(|c| !c.is_empty())
+                .map(sqlite_id)
+                .collect::<Vec<_>>();
+            if columns.is_empty() {
+                "*".to_string()
+            } else {
+                columns.join(", ")
+            }
+        }
+        _ => "*".to_string(),
+    }
+}
+
+fn i64_to_u64(value: i64) -> u64 {
+    u64::try_from(value).unwrap_or(0)
+}

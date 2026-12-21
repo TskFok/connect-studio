@@ -1,0 +1,225 @@
+//! SQL 执行、EXPLAIN、补全元数据与会话信息。
+
+use crate::db_ws::db::dialect::SQLITE_DIALECT;
+use crate::db_ws::db::result_budget::ResultBudget;
+use crate::db_ws::db::sql_utils::sqlite_id;
+use crate::db_ws::models::types::{
+    SessionInfo, SqlCompletionColumn, SqlCompletionMetadata, SqlCompletionTable, SqlExecuteResult,
+};
+use deadpool_sqlite::Pool;
+use rusqlite::types::Value as SqliteValue;
+use std::collections::BTreeSet;
+use std::time::Instant;
+
+use super::*;
+
+pub async fn run_sql_on_pool(
+    pool: &Pool,
+    sql: &str,
+    read_only: bool,
+    start: Instant,
+) -> Result<SqlExecuteResult, String> {
+    if read_only && !SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(sql) {
+        return Err("当前连接为只读模式，仅允许 SELECT/EXPLAIN/安全 PRAGMA 等读操作".to_string());
+    }
+    let sql = sql.to_string();
+    let conn = pool
+        .get()
+        .await
+        .map_err(|e| format!("获取 SQLite 连接失败: {}", e))?;
+    conn.interact(move |conn| run_sql_on_conn(conn, &sql, start))
+        .await
+        .map_err(|e| format!("SQLite SQL 执行任务失败: {}", e))?
+}
+
+pub(super) fn run_sql_on_conn(
+    conn: &mut rusqlite::Connection,
+    sql: &str,
+    start: Instant,
+) -> Result<SqlExecuteResult, String> {
+    let mut stmt = conn
+        .prepare(sql)
+        .map_err(|e| format!("执行 SQL 失败: {}", e))?;
+    let column_count = stmt.column_count();
+
+    if column_count > 0 {
+        let columns = stmt.column_names().map(str::to_string).collect::<Vec<_>>();
+        let mut budget = ResultBudget::default();
+        budget.add_columns(&columns)?;
+        let mut query = stmt.query([]).map_err(|e| format!("执行查询失败: {}", e))?;
+        let mut rows = Vec::new();
+
+        while let Some(row) = query.next().map_err(|e| format!("执行查询失败: {}", e))? {
+            let mut values = Vec::with_capacity(column_count);
+            for idx in 0..column_count {
+                let value: SqliteValue = row
+                    .get(idx)
+                    .map_err(|e| format!("读取查询结果失败: {}", e))?;
+                values.push(sqlite_value_to_json(&value));
+            }
+            budget.add_row(&values)?;
+            rows.push(values);
+        }
+
+        let elapsed = start.elapsed().as_millis() as u64;
+        let row_count = rows.len();
+        return Ok(SqlExecuteResult {
+            result_type: "select".to_string(),
+            columns: Some(columns),
+            rows: Some(rows),
+            affected_rows: None,
+            message: format!("返回 {} 行 (耗时 {}ms)", row_count, elapsed),
+            execution_time_ms: elapsed,
+        });
+    }
+
+    let affected = stmt
+        .execute([])
+        .map_err(|e| format!("执行 SQL 失败: {}", e))? as u64;
+    let elapsed = start.elapsed().as_millis() as u64;
+
+    Ok(SqlExecuteResult {
+        result_type: "modify".to_string(),
+        columns: None,
+        rows: None,
+        affected_rows: Some(affected),
+        message: format!("执行成功, 影响 {} 行 (耗时 {}ms)", affected, elapsed),
+        execution_time_ms: elapsed,
+    })
+}
+
+pub async fn explain_sql_on_pool(
+    pool: &Pool,
+    sql: &str,
+    analyze: bool,
+    start: Instant,
+) -> Result<SqlExecuteResult, String> {
+    if analyze {
+        return Err("SQLite 暂不支持 EXPLAIN ANALYZE".to_string());
+    }
+
+    let trimmed = sql.trim();
+    let explain_sql = if trimmed.to_uppercase().starts_with("EXPLAIN") {
+        trimmed.to_string()
+    } else {
+        format!("EXPLAIN QUERY PLAN {}", trimmed)
+    };
+    run_sql_on_pool(pool, &explain_sql, false, start).await
+}
+
+pub async fn get_sql_completion_metadata(
+    pool: &Pool,
+    database: Option<String>,
+) -> Result<SqlCompletionMetadata, String> {
+    let databases = list_databases(pool).await?;
+    let Some(schema) = database
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        return Ok(SqlCompletionMetadata {
+            databases,
+            tables: Vec::new(),
+            columns: Vec::new(),
+        });
+    };
+
+    let schema_id = sqlite_id(&schema);
+    let sql = format!(
+        "SELECT m.name AS table_name, \
+                x.name AS column_name, \
+                x.type AS column_type \
+         FROM {}.sqlite_schema AS m \
+         LEFT JOIN pragma_table_xinfo(m.name, ?1) AS x \
+         WHERE m.type IN ('table', 'view') \
+           AND m.name NOT LIKE 'sqlite_%' \
+         ORDER BY m.name, x.cid",
+        schema_id
+    );
+
+    let conn = pool
+        .get()
+        .await
+        .map_err(|e| format!("获取 SQLite 连接失败: {}", e))?;
+    let (tables, columns) = conn
+        .interact(move |conn| {
+            let mut stmt = conn.prepare(&sql).map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([schema.as_str()], |row| {
+                    Ok((
+                        row.get::<_, String>("table_name")?,
+                        row.get::<_, Option<String>>("column_name")?,
+                        row.get::<_, Option<String>>("column_type")?,
+                    ))
+                })
+                .map_err(|e| e.to_string())?;
+
+            let mut seen_tables = BTreeSet::new();
+            let mut tables = Vec::new();
+            let mut columns = Vec::new();
+
+            for row in rows {
+                let (table_name, column_name, column_type) = row.map_err(|e| e.to_string())?;
+                if seen_tables.insert(table_name.clone()) {
+                    tables.push(SqlCompletionTable {
+                        name: table_name.clone(),
+                    });
+                }
+                if let Some(name) = column_name {
+                    columns.push(SqlCompletionColumn {
+                        table: table_name,
+                        name,
+                        data_type: column_type,
+                    });
+                }
+            }
+
+            Ok::<(Vec<SqlCompletionTable>, Vec<SqlCompletionColumn>), String>((tables, columns))
+        })
+        .await
+        .map_err(|e| format!("SQLite 查询任务失败: {}", e))??;
+
+    Ok(SqlCompletionMetadata {
+        databases,
+        tables,
+        columns,
+    })
+}
+
+pub async fn get_session_info(
+    pool: &Pool,
+    database: Option<String>,
+    _path: Option<String>,
+    read_only: bool,
+) -> Result<SessionInfo, String> {
+    let conn = pool
+        .get()
+        .await
+        .map_err(|e| format!("读取 SQLite 会话信息失败: {}", e))?;
+    let version = conn
+        .interact(|conn| {
+            conn.query_row("SELECT sqlite_version()", [], |row| row.get::<_, String>(0))
+                .map_err(|e| format!("读取 SQLite 版本失败: {}", e))
+        })
+        .await
+        .map_err(|e| format!("SQLite 会话信息任务失败: {}", e))??;
+
+    let database = database
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| Some("main".to_string()));
+
+    Ok(SessionInfo {
+        version,
+        hostname: "local".to_string(),
+        server_read_only: read_only,
+        max_execution_time_ms: 0,
+        time_zone: "local".to_string(),
+        database,
+        connection_id: 0,
+        grant_write_capable: !read_only,
+    })
+}
