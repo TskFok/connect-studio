@@ -1,20 +1,12 @@
-//! SSH 隧道：**Windows** 使用 russh；**macOS / Linux** 使用系统 OpenSSH（`ssh`）。
+//! SSH 隧道：所有平台统一使用共享 `ssh_transport`（russh）实现本地端口转发。
 
 mod known_hosts;
+mod tunnel;
 pub use known_hosts::clear_known_host;
+pub use tunnel::SshTunnel;
 
 // 首次握手可能写入主机密钥，与缓存清理共用锁，避免同进程覆盖其他连接的新记录。
 pub(super) static KNOWN_HOSTS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-#[cfg(target_os = "windows")]
-mod russh_tunnel;
-#[cfg(target_os = "windows")]
-pub use russh_tunnel::SshTunnel;
-
-#[cfg(not(target_os = "windows"))]
-mod openssh_tunnel;
-#[cfg(not(target_os = "windows"))]
-pub use openssh_tunnel::SshTunnel;
 
 use std::path::{Path, PathBuf};
 

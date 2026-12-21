@@ -1,11 +1,12 @@
 //! 终端工作台 SSH 主机桥接：复用 `terminal.db` 中的加密 SSH 凭据与共享 `app_data_dir/known_hosts`。
 
 use super::{
-    authenticate_ssh, base64_encode, build_request_failed_payload, fingerprint_matches,
-    perform_ssh_http_request_registered, ssh_transport, ConnectionAuthConfig, ConnectionTlsConfig,
-    ExecuteSshHttpRequestPayload, HttpResponsePayload, SshAuthMethod, SshHostKeyPolicy,
-    SshTunnelConfig,
+    base64_encode, build_request_failed_payload, fingerprint_matches,
+    perform_ssh_http_request_registered, ssh_credentials, ssh_transport, ConnectionAuthConfig,
+    ConnectionTlsConfig, ExecuteSshHttpRequestPayload, HttpResponsePayload, SshAuthMethod,
+    SshHostKeyPolicy, SshTunnelConfig,
 };
+use crate::ssh_transport::{ConnectOptions, Handshake};
 use crate::terminal::db::{self, Database};
 use crate::terminal::models::{AuthType, ConnectionInfo};
 use crate::terminal::ssh::known_hosts::{
@@ -15,9 +16,7 @@ use crate::terminal::ssh::known_hosts::{
 use base64::Engine;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use ssh2::{HostKeyType, Session};
 use std::io::Write;
-use std::net::{TcpStream, ToSocketAddrs};
 use std::path::Path;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, State};
@@ -84,7 +83,7 @@ fn expand_home_path(raw: &str) -> String {
     trimmed.to_string()
 }
 
-pub(crate) fn parse_ssh_wire_key_type(blob: &[u8], fallback: HostKeyType) -> String {
+pub(crate) fn parse_ssh_wire_key_type(blob: &[u8]) -> String {
     if blob.len() >= 4 {
         let len = u32::from_be_bytes([blob[0], blob[1], blob[2], blob[3]]) as usize;
         if len > 0 && blob.len() >= 4 + len {
@@ -98,15 +97,7 @@ pub(crate) fn parse_ssh_wire_key_type(blob: &[u8], fallback: HostKeyType) -> Str
             }
         }
     }
-    match fallback {
-        HostKeyType::Rsa => "ssh-rsa".into(),
-        HostKeyType::Dss => "ssh-dss".into(),
-        HostKeyType::Ecdsa256 => "ecdsa-sha2-nistp256".into(),
-        HostKeyType::Ecdsa384 => "ecdsa-sha2-nistp384".into(),
-        HostKeyType::Ecdsa521 => "ecdsa-sha2-nistp521".into(),
-        HostKeyType::Ed25519 => "ssh-ed25519".into(),
-        HostKeyType::Unknown => "ssh-unknown".into(),
-    }
+    "ssh-unknown".into()
 }
 
 pub(crate) fn read_known_host_pins(
@@ -310,43 +301,57 @@ fn connect_handshake_only(
     port: u16,
     deadline: Instant,
     preferred_host_key_algorithms: Option<&str>,
-) -> Result<(Session, Vec<u8>, String, String), String> {
+) -> Result<(Handshake, Vec<u8>, String, String), String> {
     let remaining = deadline
         .checked_duration_since(Instant::now())
         .ok_or_else(|| "SSH 连接已超时。".to_string())?;
-    let connect_timeout = remaining.min(Duration::from_secs(10));
-    let addr = format!("{host}:{port}")
-        .to_socket_addrs()
-        .map_err(|error| format!("无法解析 SSH 主机 {host}:{port}：{error}"))?
-        .next()
-        .ok_or_else(|| format!("无法解析 SSH 主机 {host}:{port}。"))?;
-
-    let stream = TcpStream::connect_timeout(&addr, connect_timeout)
+    let options = ConnectOptions {
+        timeout: remaining.min(Duration::from_secs(10)),
+        preferred_host_key_algorithms: preferred_host_key_algorithms
+            .map(|names| names.split(',').map(str::to_owned).collect())
+            .unwrap_or_default(),
+        ..ConnectOptions::default()
+    };
+    let handshake = ssh_transport::SSH_RUNTIME
+        .block_on(Handshake::connect(host, port, &options))
         .map_err(|error| format!("无法连接 SSH 主机 {host}:{port}：{error}"))?;
-    let _ = stream.set_read_timeout(Some(connect_timeout));
-    let _ = stream.set_write_timeout(Some(connect_timeout));
+    let key_blob = handshake.server_key_blob();
+    let key_type = parse_ssh_wire_key_type(&key_blob);
+    let fingerprint = format!("SHA256:{}", base64_encode(&handshake.server_key_sha256()));
+    Ok((handshake, key_blob, key_type, fingerprint))
+}
 
-    let mut session = Session::new().map_err(|error| format!("无法初始化 SSH 会话：{error}"))?;
-    session.set_tcp_stream(stream);
-    session.set_timeout(connect_timeout.as_millis().min(u32::MAX as u128) as u32);
-    if let Some(prefs) = preferred_host_key_algorithms {
-        let _ = session.method_pref(ssh2::MethodType::HostKey, prefs);
-    }
-    session
-        .handshake()
-        .map_err(|error| format!("SSH 握手失败：{error}"))?;
+/// 主机密钥未通过或无需继续时断开握手，不发送任何凭据。
+fn close_handshake(handshake: Handshake) {
+    ssh_transport::SSH_RUNTIME.block_on(handshake.close());
+}
 
-    let (key_blob, key_kind) = session
-        .host_key()
-        .ok_or_else(|| "SSH 服务端未返回主机公钥。".to_string())?;
-    let key_blob = key_blob.to_vec();
-    let key_type = parse_ssh_wire_key_type(&key_blob, key_kind);
-    let digest = session
-        .host_key_hash(ssh2::HashType::Sha256)
-        .map(|slice| slice.to_vec())
-        .unwrap_or_else(|| Sha256::digest(&key_blob).to_vec());
-    let fingerprint = format!("SHA256:{}", base64_encode(&digest));
-    Ok((session, key_blob, key_type, fingerprint))
+/// 发送凭据完成认证，随即断开：仅用于验证连通性与凭据。
+fn authenticate_and_disconnect(
+    handshake: Handshake,
+    config: &SshTunnelConfig,
+    ssh_secret: Option<&str>,
+    private_key: Option<&[u8]>,
+    deadline: Instant,
+) -> Result<(), String> {
+    let credentials = match ssh_credentials(config, ssh_secret, private_key) {
+        Ok(credentials) => credentials,
+        Err(error) => {
+            close_handshake(handshake);
+            return Err(error);
+        }
+    };
+    let timeout = deadline
+        .saturating_duration_since(Instant::now())
+        .min(Duration::from_secs(15));
+    ssh_transport::SSH_RUNTIME.block_on(async {
+        let client = handshake
+            .authenticate(&config.username, &credentials, timeout)
+            .await
+            .map_err(|error| error.to_string())?;
+        client.disconnect().await;
+        Ok(())
+    })
 }
 
 fn read_private_key_bytes(config: &SshTunnelConfig) -> Result<Option<Vec<u8>>, String> {
@@ -430,7 +435,7 @@ pub(crate) async fn validate_terminal_ssh_tunnel(
             .iter()
             .any(|revoked| fingerprint_matches(revoked, &digest))
         {
-            let _ = session.disconnect(None, "host key revoked", None);
+            close_handshake(session);
             let error = "该 SSH 主机密钥已被吊销，已在发送认证凭据前终止连接。".to_string();
             diagnostics.push(error.clone());
             return TerminalSshValidationResponse {
@@ -447,7 +452,7 @@ pub(crate) async fn validate_terminal_ssh_tunnel(
         }
 
         if pins.trusted_sha256.is_empty() {
-            let _ = session.disconnect(None, "host key trust required", None);
+            close_handshake(session);
             let error = "该终端 SSH 主机尚未信任主机指纹，请核验后确认信任。".to_string();
             diagnostics.push(error.clone());
             return TerminalSshValidationResponse {
@@ -468,7 +473,7 @@ pub(crate) async fn validate_terminal_ssh_tunnel(
             .iter()
             .any(|trusted| fingerprint_matches(trusted, &digest))
         {
-            let _ = session.disconnect(None, "host key mismatch", None);
+            close_handshake(session);
             let error = "SSH 主机指纹发生变化，已在发送认证凭据前终止连接。请前往终端工作台清除旧主机密钥缓存后重新核验。".to_string();
             diagnostics.push(error.clone());
             return TerminalSshValidationResponse {
@@ -488,7 +493,7 @@ pub(crate) async fn validate_terminal_ssh_tunnel(
             match terminal_connection_to_ssh_config(&info, Some(fingerprint.clone())) {
                 Ok(pair) => pair,
                 Err(error) => {
-                    let _ = session.disconnect(None, "config error", None);
+                    close_handshake(session);
                     diagnostics.push(error.clone());
                     return TerminalSshValidationResponse {
                         ok: false,
@@ -507,7 +512,7 @@ pub(crate) async fn validate_terminal_ssh_tunnel(
         let private_key_bytes = match read_private_key_bytes(&config) {
             Ok(bytes) => bytes,
             Err(error) => {
-                let _ = session.disconnect(None, "key read error", None);
+                close_handshake(session);
                 diagnostics.push(error.clone());
                 return TerminalSshValidationResponse {
                     ok: false,
@@ -523,14 +528,14 @@ pub(crate) async fn validate_terminal_ssh_tunnel(
             }
         };
 
-        match authenticate_ssh(
-            &session,
+        match authenticate_and_disconnect(
+            session,
             &config,
             ssh_secret.as_deref(),
             private_key_bytes.as_deref(),
+            deadline,
         ) {
             Ok(()) => {
-                let _ = session.disconnect(None, "validation completed", None);
                 diagnostics.push("终端 SSH 主机认证成功。".into());
                 TerminalSshValidationResponse {
                     ok: true,
@@ -545,7 +550,6 @@ pub(crate) async fn validate_terminal_ssh_tunnel(
                 }
             }
             Err(error) => {
-                let _ = session.disconnect(None, "auth failed", None);
                 diagnostics.push(error.clone());
                 TerminalSshValidationResponse {
                     ok: false,
@@ -599,7 +603,7 @@ pub(crate) async fn trust_terminal_ssh_host_key(
             };
         let digest = Sha256::digest(&key_blob);
         if !fingerprint_matches(&expected_host_key_sha256, &digest) {
-            let _ = session.disconnect(None, "fingerprint changed during trust", None);
+            close_handshake(session);
             let error = "SSH 主机指纹在确认期间发生变化，已中止信任与认证。".to_string();
             diagnostics.push(error.clone());
             return Err((error, Some(fingerprint), Some(key_type), diagnostics));
@@ -625,19 +629,18 @@ pub(crate) async fn trust_terminal_ssh_host_key(
             )
         })?;
 
-        match authenticate_ssh(
-            &session,
+        match authenticate_and_disconnect(
+            session,
             &config,
             ssh_secret.as_deref(),
             private_key_bytes.as_deref(),
+            deadline,
         ) {
             Ok(()) => {
-                let _ = session.disconnect(None, "trusted and authenticated", None);
                 diagnostics.push("SSH 主机指纹已确认且认证成功。".into());
                 Ok((key_blob, key_type, fingerprint, diagnostics))
             }
             Err(error) => {
-                let _ = session.disconnect(None, "auth failed after trust", None);
                 diagnostics.push(error.clone());
                 Err((error, Some(fingerprint), Some(key_type), diagnostics))
             }
@@ -773,10 +776,7 @@ mod tests {
         blob.extend_from_slice(&(kind.len() as u32).to_be_bytes());
         blob.extend_from_slice(kind);
         blob.extend_from_slice(&[1, 2, 3, 4]);
-        assert_eq!(
-            parse_ssh_wire_key_type(&blob, HostKeyType::Unknown),
-            "ssh-ed25519"
-        );
+        assert_eq!(parse_ssh_wire_key_type(&blob), "ssh-ed25519");
     }
 
     #[test]

@@ -47,9 +47,7 @@ mod tests {
             Instant::now() + TOTAL_TIMEOUT,
             |_| {
                 calls.set(calls.get() + 1);
-                Session::new()
-                    .map(Connection::fixture)
-                    .map_err(|e| e.to_string())
+                Ok(Connection::fixture())
             },
             |_| Ok(()),
         );
@@ -80,32 +78,18 @@ mod tests {
         output.push(b"abcdef");
         assert!(output.finish().is_err());
     }
-    #[test]
-    fn cancelled_operation_never_runs() {
-        let cancel = Arc::new(AtomicBool::new(true));
-        let mut calls = 0;
-        assert!(
-            retry_nonblocking(&cancel, Instant::now() + TOTAL_TIMEOUT, || {
-                calls += 1;
-                Ok(())
-            })
-            .is_err()
-        );
-        assert_eq!(calls, 0);
-    }
 }
 
-use super::{authenticate_ssh, require_ssh_trusted_key, verify_ssh_host_key, SshTunnelConfig};
+use super::{require_ssh_trusted_key, ssh_credentials, verify_ssh_host_key, SshTunnelConfig};
+use crate::ssh_transport::{ConnectOptions, Handshake, SshClient};
 use parking_lot::Mutex;
 use ring::{
     hmac,
     rand::{SecureRandom, SystemRandom},
 };
-use ssh2::{ErrorCode, Session};
 use std::{
     collections::HashMap,
-    io::{Read, Write},
-    net::TcpStream,
+    io::Read,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, LazyLock,
@@ -115,18 +99,21 @@ use std::{
 pub type CancellationToken = Arc<AtomicBool>;
 pub const TOTAL_TIMEOUT: Duration = Duration::from_secs(75);
 const POLL: Duration = Duration::from_millis(20);
+const MAX_STDERR_BYTES: usize = 16384;
 #[derive(Default)]
 struct Requests {
     active: HashMap<String, CancellationToken>,
     early: HashMap<String, Instant>,
 }
 static REQUESTS: LazyLock<Mutex<Requests>> = LazyLock::new(Default::default);
-static DNS_RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
+/// SSH 会话的后台任务与 DNS 解析都运行在此运行时；调用方位于阻塞线程，以 `block_on` 驱动。
+pub(crate) static SSH_RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(1)
+        .worker_threads(2)
+        .thread_name("es-ssh")
         .enable_all()
         .build()
-        .expect("无法初始化 SSH DNS 运行时")
+        .expect("无法初始化 SSH 运行时")
 });
 static DNS_SLOTS: LazyLock<Arc<tokio::sync::Semaphore>> =
     LazyLock::new(|| Arc::new(tokio::sync::Semaphore::new(4)));
@@ -208,11 +195,10 @@ async fn admit_with(
 fn stage_deadline(now: Instant, total_deadline: Instant, limit: Duration) -> Instant {
     total_deadline.min(now + limit)
 }
-fn blocking_timeout_ms(now: Instant, total_deadline: Instant) -> u32 {
+fn blocking_timeout(now: Instant, total_deadline: Instant) -> Duration {
     stage_deadline(now, total_deadline, Duration::from_secs(15))
         .saturating_duration_since(now)
-        .as_millis()
-        .max(1) as u32
+        .max(Duration::from_millis(1))
 }
 pub struct Registration {
     id: Option<String>,
@@ -275,17 +261,18 @@ fn check(cancel: &CancellationToken, deadline: Instant) -> Result<(), String> {
     }
     Ok(())
 }
-fn retry_nonblocking<T>(
+/// 在取消或截止时放弃等待；被放弃的 future 随之释放（关闭对应的通道或连接）。
+pub(crate) async fn guard<T>(
     cancel: &CancellationToken,
     deadline: Instant,
-    mut operation: impl FnMut() -> Result<T, ssh2::Error>,
+    future: impl std::future::Future<Output = T>,
 ) -> Result<T, String> {
+    tokio::pin!(future);
     loop {
         check(cancel, deadline)?;
-        match operation() {
-            Ok(value) => return Ok(value),
-            Err(e) if e.code() == ErrorCode::Session(-37) => std::thread::sleep(POLL),
-            Err(e) => return Err(e.to_string()),
+        tokio::select! {
+            result = &mut future => return Ok(result),
+            _ = tokio::time::sleep(POLL.min(deadline.saturating_duration_since(Instant::now()))) => {}
         }
     }
 }
@@ -328,45 +315,39 @@ fn read_private_key(
     }
     Ok(Some(bytes))
 }
+/// 已认证的 SSH 会话。认证始终使用 `checkout` 读取的私钥字节快照，
+/// 因此按凭据标签复用会话不会跨越私钥轮换。
 pub struct Connection {
-    session: Session,
-    socket: Option<TcpStream>,
-    cacheable: bool,
-}
-impl std::ops::Deref for Connection {
-    type Target = Session;
-    fn deref(&self) -> &Session {
-        &self.session
-    }
+    client: Option<SshClient>,
+    host_key_sha256: Vec<u8>,
 }
 impl Connection {
-    fn shutdown(&self) {
-        if let Some(socket) = &self.socket {
-            let _ = socket.shutdown(std::net::Shutdown::Both);
+    fn client(&self) -> Result<&SshClient, String> {
+        self.client
+            .as_ref()
+            .ok_or_else(|| "SSH 会话不可用。".to_string())
+    }
+    pub fn host_key_sha256(&self) -> &[u8] {
+        &self.host_key_sha256
+    }
+    pub fn disconnect(&self) {
+        if let Some(client) = self.client.clone() {
+            SSH_RUNTIME.block_on(client.disconnect());
         }
     }
     #[cfg(test)]
-    fn fixture(session: Session) -> Self {
+    fn fixture() -> Self {
         Self {
-            session,
-            socket: None,
-            cacheable: true,
+            client: None,
+            host_key_sha256: Vec::new(),
         }
     }
 }
 impl Drop for Connection {
     fn drop(&mut self) {
-        self.shutdown();
-    }
-}
-struct ChannelCleanup<'a> {
-    connection: &'a Connection,
-    complete: bool,
-}
-impl Drop for ChannelCleanup<'_> {
-    fn drop(&mut self) {
-        if !self.complete {
-            self.connection.shutdown();
+        // 不能在可能位于运行时内的析构中阻塞；交给后台任务发送 SSH 断开。
+        if let Some(client) = self.client.take() {
+            SSH_RUNTIME.spawn(async move { client.disconnect().await });
         }
     }
 }
@@ -382,7 +363,7 @@ fn connect_with_key(
     check(cancel, deadline)?;
     let host = config.host.clone();
     let port = config.port;
-    let addresses = DNS_RUNTIME.block_on(resolve_with(
+    let addresses = SSH_RUNTIME.block_on(resolve_with(
         DNS_SLOTS.clone(),
         cancel,
         stage_deadline(Instant::now(), deadline, Duration::from_secs(5)),
@@ -393,56 +374,44 @@ fn connect_with_key(
                 .map_err(|e| e.to_string())
         },
     ))?;
-    let tcp_deadline = stage_deadline(Instant::now(), deadline, Duration::from_secs(10));
-    let mut connection = None;
-    for address in addresses {
-        check(cancel, tcp_deadline)?;
-        match TcpStream::connect_timeout(
-            &address,
-            tcp_deadline.saturating_duration_since(Instant::now()),
-        ) {
-            Ok(stream) => {
-                connection = Some(stream);
-                break;
+    SSH_RUNTIME.block_on(async {
+        let options = ConnectOptions {
+            timeout: stage_deadline(Instant::now(), deadline, Duration::from_secs(25))
+                .saturating_duration_since(Instant::now()),
+            ..ConnectOptions::default()
+        };
+        let handshake = guard(
+            cancel,
+            deadline,
+            Handshake::connect_addresses(addresses, &options),
+        )
+        .await?
+        .map_err(|error| error.to_string())?;
+        let host_key_sha256 = handshake.server_key_sha256();
+        let credentials = verify_ssh_host_key(config, Some(&host_key_sha256), validation)
+            .and_then(|_| ssh_credentials(config, secret, private_key));
+        let credentials = match credentials {
+            Ok(credentials) => credentials,
+            Err(error) => {
+                handshake.close().await;
+                return Err(error);
             }
-            Err(_) => continue,
-        }
-    }
-    let tcp = connection.ok_or_else(|| "无法在连接期限内连接 SSH 主机。".to_string())?;
-    tcp.set_read_timeout(Some(Duration::from_secs(15)))
-        .map_err(|e| e.to_string())?;
-    tcp.set_write_timeout(Some(Duration::from_secs(15)))
-        .map_err(|e| e.to_string())?;
-    let socket = tcp.try_clone().map_err(|e| e.to_string())?;
-    let mut session = Session::new().map_err(|e| e.to_string())?;
-    session.set_tcp_stream(tcp);
-    session.set_timeout(blocking_timeout_ms(Instant::now(), deadline));
-    check(cancel, deadline)?;
-    session
-        .handshake()
-        .map_err(|e| format!("SSH 握手失败：{e}"))?;
-    check(cancel, deadline)?;
-    verify_ssh_host_key(
-        config,
-        session.host_key_hash(ssh2::HashType::Sha256),
-        validation,
-    )?;
-    session.set_timeout(blocking_timeout_ms(Instant::now(), deadline));
-    #[cfg(not(unix))]
-    if read_private_key(config, cancel, deadline)?.as_deref() != private_key {
-        return Err("SSH 私钥在认证前发生变化。".into());
-    }
-    authenticate_ssh(&session, config, secret, private_key)?;
-    #[cfg(not(unix))]
-    if read_private_key(config, cancel, deadline)?.as_deref() != private_key {
-        return Err("SSH 私钥在认证期间发生变化。".into());
-    }
-    check(cancel, deadline)?;
-    session.set_blocking(false);
-    Ok(Connection {
-        session,
-        socket: Some(socket),
-        cacheable: cfg!(unix) || !matches!(config.auth_method, super::SshAuthMethod::PrivateKey),
+        };
+        let client = guard(
+            cancel,
+            deadline,
+            handshake.authenticate(
+                &config.username,
+                &credentials,
+                blocking_timeout(Instant::now(), deadline),
+            ),
+        )
+        .await?
+        .map_err(|error| error.to_string())?;
+        Ok(Connection {
+            client: Some(client),
+            host_key_sha256,
+        })
     })
 }
 struct Idle {
@@ -499,8 +468,7 @@ impl SshLease<'_> {
         self.session.as_ref().unwrap()
     }
     pub fn reuse(&mut self) {
-        // 文件认证无法保证跨平台内容快照，禁止缓存潜在轮换期间的身份。
-        self.reusable = self.session().cacheable;
+        self.reusable = true;
     }
 }
 impl Drop for SshLease<'_> {
@@ -568,8 +536,7 @@ impl SshSessionPool {
             deadline,
             |private_key| connect_with_key(config, secret, cancel, deadline, false, private_key),
             |session| {
-                verify_ssh_host_key(config, session.host_key_hash(ssh2::HashType::Sha256), false)
-                    .map(|_| ())
+                verify_ssh_host_key(config, Some(session.host_key_sha256()), false).map(|_| ())
             },
         )
     }
@@ -588,8 +555,7 @@ impl SshSessionPool {
             deadline,
             |private_key| connect_with_key(config, secret, cancel, deadline, true, private_key),
             |session| {
-                verify_ssh_host_key(config, session.host_key_hash(ssh2::HashType::Sha256), true)
-                    .map(|_| ())
+                verify_ssh_host_key(config, Some(session.host_key_sha256()), true).map(|_| ())
             },
         )
     }
@@ -601,7 +567,7 @@ impl SshSessionPool {
         cancel: &CancellationToken,
         deadline: Instant,
         connector: impl FnMut(Option<&[u8]>) -> Result<Connection, String>,
-        verifier: impl Fn(&Session) -> Result<(), String>,
+        verifier: impl Fn(&Connection) -> Result<(), String>,
     ) -> Result<SshLease<'_>, String> {
         self.checkout_with_policy(false, config, secret, cancel, deadline, connector, verifier)
     }
@@ -613,7 +579,7 @@ impl SshSessionPool {
         cancel: &CancellationToken,
         deadline: Instant,
         mut connector: impl FnMut(Option<&[u8]>) -> Result<Connection, String>,
-        verifier: impl Fn(&Session) -> Result<(), String>,
+        verifier: impl Fn(&Connection) -> Result<(), String>,
     ) -> Result<SshLease<'_>, String> {
         require_ssh_trusted_key(config, allow_first_use)?;
         check(cancel, deadline)?;
@@ -682,6 +648,7 @@ impl SshSessionPool {
         }
     }
 }
+#[derive(Debug)]
 pub struct Response {
     pub status: u16,
     pub body: String,
@@ -780,42 +747,54 @@ impl Output {
         })
     }
 }
-trait ChannelIo {
-    fn exec(&mut self, command: &str) -> Result<(), ssh2::Error>;
-    fn write_input(&mut self, bytes: &[u8]) -> std::io::Result<usize>;
-    fn send_eof(&mut self) -> Result<(), ssh2::Error>;
-    fn read_stream(&mut self, stream: usize, bytes: &mut [u8]) -> std::io::Result<usize>;
-    fn close(&mut self) -> Result<(), ssh2::Error>;
-    fn wait_close(&mut self) -> Result<(), ssh2::Error>;
-    fn exit_status(&self) -> Result<i32, ssh2::Error>;
+/// 远程命令的输出事件。
+enum ExecEvent {
+    Stdout(Vec<u8>),
+    Stderr(Vec<u8>),
+    Exit(u32),
+    /// 服务端拒绝执行命令。
+    Rejected,
 }
-impl ChannelIo for ssh2::Channel {
-    fn exec(&mut self, command: &str) -> Result<(), ssh2::Error> {
-        ssh2::Channel::exec(self, command)
+
+/// exec 通道的最小抽象，便于在测试中模拟失败与取消。
+trait ExecChannel {
+    async fn exec(&mut self, command: &str) -> Result<(), String>;
+    async fn write_input(&mut self, bytes: &[u8]) -> Result<(), String>;
+    async fn send_eof(&mut self) -> Result<(), String>;
+    /// `None` 表示通道已关闭。
+    async fn next_event(&mut self) -> Option<ExecEvent>;
+}
+
+struct RusshExec(russh::Channel<russh::client::Msg>);
+
+impl ExecChannel for RusshExec {
+    async fn exec(&mut self, command: &str) -> Result<(), String> {
+        self.0.exec(true, command).await.map_err(|e| e.to_string())
     }
-    fn write_input(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        Write::write(self, bytes)
+    async fn write_input(&mut self, bytes: &[u8]) -> Result<(), String> {
+        self.0.data(bytes).await.map_err(|e| e.to_string())
     }
-    fn send_eof(&mut self) -> Result<(), ssh2::Error> {
-        ssh2::Channel::send_eof(self)
+    async fn send_eof(&mut self) -> Result<(), String> {
+        self.0.eof().await.map_err(|e| e.to_string())
     }
-    fn read_stream(&mut self, stream: usize, bytes: &mut [u8]) -> std::io::Result<usize> {
-        if stream == 0 {
-            Read::read(self, bytes)
-        } else {
-            self.stderr().read(bytes)
+    async fn next_event(&mut self) -> Option<ExecEvent> {
+        loop {
+            match self.0.wait().await? {
+                russh::ChannelMsg::Data { data } => return Some(ExecEvent::Stdout(data.to_vec())),
+                russh::ChannelMsg::ExtendedData { data, ext: 1 } => {
+                    return Some(ExecEvent::Stderr(data.to_vec()))
+                }
+                russh::ChannelMsg::ExitStatus { exit_status } => {
+                    return Some(ExecEvent::Exit(exit_status))
+                }
+                russh::ChannelMsg::Failure => return Some(ExecEvent::Rejected),
+                russh::ChannelMsg::Close => return None,
+                _ => {}
+            }
         }
     }
-    fn close(&mut self) -> Result<(), ssh2::Error> {
-        ssh2::Channel::close(self)
-    }
-    fn wait_close(&mut self) -> Result<(), ssh2::Error> {
-        ssh2::Channel::wait_close(self)
-    }
-    fn exit_status(&self) -> Result<i32, ssh2::Error> {
-        ssh2::Channel::exit_status(self)
-    }
 }
+
 pub fn execute(
     session: &Connection,
     command: &str,
@@ -824,43 +803,55 @@ pub fn execute(
     cancel: &CancellationToken,
     deadline: Instant,
 ) -> Result<Response, String> {
-    let mut channel = retry_nonblocking(cancel, deadline, || session.channel_session())?;
-    // 必须在 channel 析构前关闭失败传输，让 libssh2 free 不再等待远端 CLOSE。
-    let mut cleanup = ChannelCleanup {
-        connection: session,
-        complete: false,
-    };
-    let result = execute_channel(&mut channel, command, script, limit, cancel, deadline);
-    cleanup.complete = result.is_ok();
-    result
+    let client = session.client()?.clone();
+    // 失败的会话不会被 lease 回收，随 Connection 释放而断开。
+    SSH_RUNTIME.block_on(async {
+        let channel = guard(cancel, deadline, client.open_session())
+            .await?
+            .map_err(|e| e.to_string())?;
+        execute_channel(
+            &mut RusshExec(channel),
+            command,
+            script,
+            limit,
+            cancel,
+            deadline,
+        )
+        .await
+    })
 }
-fn execute_channel(
-    channel: &mut impl ChannelIo,
+
+/// 每个请求只执行一次远程命令：任何失败或取消都直接返回错误，绝不重放写请求。
+async fn execute_channel(
+    channel: &mut impl ExecChannel,
     command: &str,
     script: &str,
     limit: Option<usize>,
     cancel: &CancellationToken,
     deadline: Instant,
 ) -> Result<Response, String> {
-    retry_nonblocking(cancel, deadline, || channel.exec(command))?;
-    let mut remaining = script.as_bytes();
-    while !remaining.is_empty() {
-        check(cancel, deadline)?;
-        match channel.write_input(remaining) {
-            Ok(0) => return Err("SSH 写入通道已关闭。".into()),
-            Ok(size) => remaining = &remaining[size..],
-            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => std::thread::sleep(POLL),
-            Err(e) => return Err(e.to_string()),
+    guard(cancel, deadline, channel.exec(command)).await??;
+    guard(cancel, deadline, channel.write_input(script.as_bytes())).await??;
+    guard(cancel, deadline, channel.send_eof()).await??;
+    let mut output = Output::new(limit);
+    let mut stderr = Vec::new();
+    let mut exit_status = None;
+    while let Some(event) = guard(cancel, deadline, channel.next_event()).await? {
+        match event {
+            ExecEvent::Stdout(bytes) => output.push(&bytes),
+            ExecEvent::Stderr(bytes) => {
+                let retain = MAX_STDERR_BYTES
+                    .saturating_sub(stderr.len())
+                    .min(bytes.len());
+                stderr.extend_from_slice(&bytes[..retain]);
+            }
+            ExecEvent::Exit(status) => exit_status = Some(status),
+            ExecEvent::Rejected => return Err("SSH 服务端拒绝执行远程命令。".into()),
         }
     }
-    retry_nonblocking(cancel, deadline, || channel.send_eof())?;
-    let (output, stderr) = drain_streams(limit, cancel, deadline, |stream, buffer| {
-        channel.read_stream(stream, buffer)
-    })?;
-    retry_nonblocking(cancel, deadline, || channel.close())?;
-    retry_nonblocking(cancel, deadline, || channel.wait_close())?;
     let stderr = String::from_utf8_lossy(&stderr).into_owned();
-    if channel.exit_status().map_err(|e| e.to_string())? != 0 {
+    // 未收到退出状态时由状态尾标记判断请求是否完整，与此前 libssh2 的默认值一致。
+    if exit_status.is_some_and(|status| status != 0) {
         return Err(format!("远程 curl 执行失败：{stderr}"));
     }
     let mut response = output.finish()?;
@@ -909,7 +900,7 @@ mod pool_tests {
             let mut state = pool.state.lock();
             state.total = 1;
             state.idle.push(Idle {
-                session: Connection::fixture(Session::new().unwrap()),
+                session: Connection::fixture(),
                 key: pool_key(&config).unwrap(),
                 tag: hmac::sign(&pool.hmac_key, b"secret").as_ref().to_vec(),
                 since: Instant::now() - Duration::from_secs(61),
@@ -932,124 +923,6 @@ mod pool_tests {
             hmac::sign(&a.hmac_key, b"secret").as_ref(),
             hmac::sign(&a.hmac_key, b"other").as_ref()
         );
-    }
-    #[test]
-    fn deadline_prevents_remote_operation() {
-        let mut calls = 0;
-        assert!(
-            retry_nonblocking(&Arc::new(AtomicBool::new(false)), Instant::now(), || {
-                calls += 1;
-                Ok(())
-            })
-            .is_err()
-        );
-        assert_eq!(calls, 0);
-    }
-}
-
-fn drain_streams(
-    limit: Option<usize>,
-    cancel: &CancellationToken,
-    deadline: Instant,
-    mut read: impl FnMut(usize, &mut [u8]) -> std::io::Result<usize>,
-) -> Result<(Output, Vec<u8>), String> {
-    let mut output = Output::new(limit);
-    let mut stderr = Vec::new();
-    let mut buffer = [0; 8192];
-    let mut ended = [false; 2];
-    loop {
-        check(cancel, deadline)?;
-        let mut progress = false;
-        for (stream, stream_ended) in ended.iter_mut().enumerate() {
-            if *stream_ended {
-                continue;
-            }
-            match read(stream, &mut buffer) {
-                Ok(0) => *stream_ended = true,
-                Ok(size) => {
-                    progress = true;
-                    if stream == 0 {
-                        output.push(&buffer[..size]);
-                    } else {
-                        let retain = (16384usize - stderr.len()).min(size);
-                        stderr.extend_from_slice(&buffer[..retain]);
-                    }
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
-                Err(e) => return Err(e.to_string()),
-            }
-        }
-        if ended.iter().all(|ended| *ended) {
-            return Ok((output, stderr));
-        }
-        if !progress {
-            std::thread::sleep(POLL);
-        }
-    }
-}
-
-#[cfg(test)]
-mod stream_tests {
-    use super::*;
-    #[test]
-    fn alternating_streams_drain_large_stderr_without_blocking_stdout() {
-        let mut stdout = std::io::Cursor::new(b"abcdefgh\n__ESX_STATUS__:200\n");
-        let mut stderr = std::io::Cursor::new(vec![b'x'; 131072]);
-        let mut last = None;
-        let mut alternations = 0;
-        let (output, error) = drain_streams(
-            Some(4),
-            &Arc::new(AtomicBool::new(false)),
-            Instant::now() + TOTAL_TIMEOUT,
-            |stream, buffer| {
-                if last.is_some_and(|last| last != stream) {
-                    alternations += 1;
-                }
-                last = Some(stream);
-                if stream == 0 {
-                    stdout.read(buffer)
-                } else {
-                    stderr.read(buffer)
-                }
-            },
-        )
-        .unwrap();
-        assert_eq!(output.finish().unwrap().body, "abcd");
-        assert_eq!(stderr.position(), 131072);
-        assert_eq!(error.len(), 16384);
-        assert!(alternations >= 2);
-    }
-    #[test]
-    fn continuous_output_stops_on_cancellation_and_drops_lease() {
-        let pool = SshSessionPool::default();
-        pool.state.lock().total = 1;
-        let token = Arc::new(AtomicBool::new(false));
-        let mut reads = 0;
-        {
-            let _lease = SshLease {
-                pool: &pool,
-                session: Some(Connection::fixture(Session::new().unwrap())),
-                key: String::new(),
-                tag: vec![],
-                reusable: false,
-            };
-            let result = drain_streams(
-                Some(4),
-                &token,
-                Instant::now() + TOTAL_TIMEOUT,
-                |_, buffer| {
-                    reads += 1;
-                    buffer[0] = b'x';
-                    if reads == 6 {
-                        token.store(true, Ordering::Release);
-                    }
-                    Ok(1)
-                },
-            );
-            assert!(result.unwrap_err().contains("取消"));
-        }
-        assert_eq!(reads, 6);
-        assert_eq!(pool.state.lock().total, 0);
     }
 }
 
@@ -1099,7 +972,7 @@ mod race_tests {
     #[test]
     fn dns_timeout_does_not_wait_for_blocking_resolver_drop() {
         let started = Instant::now();
-        let result = DNS_RUNTIME.block_on(async {
+        let result = SSH_RUNTIME.block_on(async {
             tokio::time::timeout(
                 Duration::from_millis(10),
                 tokio::task::spawn_blocking(|| std::thread::sleep(Duration::from_millis(300))),
@@ -1131,11 +1004,9 @@ mod reuse_tests {
         let mut config: SshTunnelConfig=serde_json::from_value(serde_json::json!({"host":"localhost","port":22,"username":"test","authMethod":"password","privateKeyPath":"","hostKeyPolicy":"strict","trustedHostKeySha256":"a"})).unwrap();
         let connector = |_: Option<&[u8]>| {
             connections.set(connections.get() + 1);
-            Session::new()
-                .map(Connection::fixture)
-                .map_err(|e| e.to_string())
+            Ok(Connection::fixture())
         };
-        let verify = |_: &Session| {
+        let verify = |_: &Connection| {
             verifications.set(verifications.get() + 1);
             Ok(())
         };
@@ -1219,9 +1090,7 @@ mod reuse_tests {
         let config: SshTunnelConfig=serde_json::from_value(serde_json::json!({"host":"localhost","port":22,"username":"test","authMethod":"password","privateKeyPath":"","hostKeyPolicy":"strict","trustedHostKeySha256":"a"})).unwrap();
         let connector = |_: Option<&[u8]>| {
             calls.set(calls.get() + 1);
-            Session::new()
-                .map(Connection::fixture)
-                .map_err(|e| e.to_string())
+            Ok(Connection::fixture())
         };
         {
             let mut lease = pool
@@ -1255,27 +1124,8 @@ mod reuse_tests {
 mod resource_review_tests {
     use super::*;
     #[test]
-    fn file_authenticated_connection_cannot_be_returned_to_pool() {
-        let pool = SshSessionPool::default();
-        pool.state.lock().total = 1;
-        let mut connection = Connection::fixture(Session::new().unwrap());
-        connection.cacheable = false;
-        let mut lease = SshLease {
-            pool: &pool,
-            session: Some(connection),
-            key: String::new(),
-            tag: vec![],
-            reusable: false,
-        };
-        lease.reuse();
-        drop(lease);
-        let state = pool.state.lock();
-        assert_eq!(state.total, 0);
-        assert!(state.idle.is_empty());
-    }
-    #[test]
     fn total_deadline_includes_queued_blocking_work() {
-        DNS_RUNTIME.block_on(async {
+        SSH_RUNTIME.block_on(async {
             let cancel = Arc::new(AtomicBool::new(false));
             let started = Instant::now();
             let result = await_work(
@@ -1301,7 +1151,10 @@ mod resource_review_tests {
                     Duration::from_secs(expected[index])
                 );
             }
-            assert_eq!(blocking_timeout_ms(now, total), (expected[2] * 1000) as u32);
+            assert_eq!(
+                blocking_timeout(now, total),
+                Duration::from_secs(expected[2])
+            );
         }
         let cancelled = Arc::new(AtomicBool::new(false));
         assert!(check(&cancelled, start - Duration::from_secs(1)).is_err());
@@ -1309,7 +1162,7 @@ mod resource_review_tests {
 
     #[test]
     fn admission_wait_is_bounded_and_cancel_does_not_release_active_work() {
-        DNS_RUNTIME.block_on(async {
+        SSH_RUNTIME.block_on(async {
             let slots = Arc::new(tokio::sync::Semaphore::new(4));
             let token = Arc::new(AtomicBool::new(false));
             let mut permits = Vec::new();
@@ -1361,9 +1214,7 @@ mod resource_review_tests {
             Instant::now() + Duration::from_millis(25),
             |_| {
                 calls.set(calls.get() + 1);
-                Session::new()
-                    .map(Connection::fixture)
-                    .map_err(|e| e.to_string())
+                Ok(Connection::fixture())
             },
             |_| Ok(()),
         );
@@ -1372,39 +1223,8 @@ mod resource_review_tests {
         assert_eq!(pool.state.lock().total, 4);
     }
     #[test]
-    fn failed_lease_shuts_down_transport_before_drop() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let socket = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (mut peer, _) = listener.accept().unwrap();
-        peer.set_read_timeout(Some(Duration::from_millis(200)))
-            .unwrap();
-        let observer = socket.try_clone().unwrap();
-        let mut session = Session::new().unwrap();
-        session.set_tcp_stream(socket.try_clone().unwrap());
-        session.set_blocking(false);
-        let session = Connection {
-            session,
-            socket: Some(socket),
-            cacheable: true,
-        };
-        let pool = SshSessionPool::default();
-        pool.state.lock().total = 1;
-        let lease = SshLease {
-            pool: &pool,
-            session: Some(session),
-            key: String::new(),
-            tag: vec![],
-            reusable: false,
-        };
-        drop(lease);
-        let mut byte = [0];
-        assert_eq!(peer.read(&mut byte).unwrap(), 0);
-        assert_eq!(pool.state.lock().total, 0);
-        drop(observer);
-    }
-    #[test]
     fn dns_timeout_keeps_capacity_until_real_lookup_finishes() {
-        DNS_RUNTIME.block_on(async {
+        SSH_RUNTIME.block_on(async {
             let slots = Arc::new(tokio::sync::Semaphore::new(4));
             let release = Arc::new(tokio::sync::Notify::new());
             let started = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -1454,7 +1274,7 @@ mod resource_review_tests {
     }
     #[test]
     fn dns_cancellation_releases_caller_without_releasing_real_work_slot() {
-        DNS_RUNTIME.block_on(async {
+        SSH_RUNTIME.block_on(async {
             let slots = Arc::new(tokio::sync::Semaphore::new(4));
             let token = Arc::new(AtomicBool::new(false));
             let trigger = token.clone();
@@ -1505,9 +1325,9 @@ mod resource_review_tests {
 #[cfg(test)]
 mod execution_review_tests {
     use super::*;
-    #[derive(Clone, Copy, Debug)]
+    #[derive(Clone, Copy, Debug, PartialEq)]
     enum Failure {
-        InvalidSession,
+        Rejected,
         Disconnected,
         Cancelled,
         None,
@@ -1516,58 +1336,43 @@ mod execution_review_tests {
         failure: Failure,
         cancel: CancellationToken,
         exec_calls: usize,
-        remote_starts: usize,
-        resume_exec: bool,
         input: Vec<u8>,
-        output: std::io::Cursor<Vec<u8>>,
+        events: std::collections::VecDeque<ExecEvent>,
     }
-    impl ChannelIo for ScriptChannel {
-        fn exec(&mut self, command: &str) -> Result<(), ssh2::Error> {
+    impl ScriptChannel {
+        fn new(failure: Failure, cancel: CancellationToken, events: Vec<ExecEvent>) -> Self {
+            Self {
+                failure,
+                cancel,
+                exec_calls: 0,
+                input: vec![],
+                events: events.into(),
+            }
+        }
+    }
+    impl ExecChannel for ScriptChannel {
+        async fn exec(&mut self, command: &str) -> Result<(), String> {
             assert_eq!(command, "sh -s");
             self.exec_calls += 1;
-            if matches!(self.failure, Failure::InvalidSession) {
-                return Err(ssh2::Error::from_errno(ErrorCode::Session(-7)));
-            }
-            if self.exec_calls == 1 {
-                self.remote_starts += 1;
-                if self.resume_exec {
-                    return Err(ssh2::Error::from_errno(ErrorCode::Session(-37)));
-                }
-            } else if !self.resume_exec || self.exec_calls > 2 {
-                self.remote_starts += 1;
-            }
             Ok(())
         }
-        fn write_input(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-            let count = bytes.len().min(7);
-            self.input.extend_from_slice(&bytes[..count]);
-            Ok(count)
-        }
-        fn send_eof(&mut self) -> Result<(), ssh2::Error> {
+        async fn write_input(&mut self, bytes: &[u8]) -> Result<(), String> {
+            self.input.extend_from_slice(bytes);
             Ok(())
         }
-        fn read_stream(&mut self, stream: usize, bytes: &mut [u8]) -> std::io::Result<usize> {
+        async fn send_eof(&mut self) -> Result<(), String> {
+            Ok(())
+        }
+        async fn next_event(&mut self) -> Option<ExecEvent> {
             match self.failure {
-                Failure::Disconnected => Err(std::io::Error::new(
-                    std::io::ErrorKind::ConnectionReset,
-                    "fixture disconnect",
-                )),
+                Failure::Rejected => Some(ExecEvent::Rejected),
+                Failure::Disconnected => None,
                 Failure::Cancelled => {
                     self.cancel.store(true, Ordering::Release);
-                    Err(std::io::Error::from(std::io::ErrorKind::WouldBlock))
+                    std::future::pending().await
                 }
-                _ if stream == 0 => self.output.read(bytes),
-                _ => Ok(0),
+                Failure::None => self.events.pop_front(),
             }
-        }
-        fn close(&mut self) -> Result<(), ssh2::Error> {
-            Ok(())
-        }
-        fn wait_close(&mut self) -> Result<(), ssh2::Error> {
-            Ok(())
-        }
-        fn exit_status(&self) -> Result<i32, ssh2::Error> {
-            Ok(0)
         }
     }
     fn script(method: &str) -> String {
@@ -1578,71 +1383,80 @@ mod execution_review_tests {
         })).unwrap();
         crate::es::build_remote_curl_script(&payload)
     }
+    fn run(channel: &mut ScriptChannel, method: &str) -> Result<Response, String> {
+        let cancel = channel.cancel.clone();
+        SSH_RUNTIME.block_on(execute_channel(
+            channel,
+            "sh -s",
+            &script(method),
+            Some(32),
+            &cancel,
+            Instant::now() + TOTAL_TIMEOUT,
+        ))
+    }
     #[test]
     fn write_requests_never_replay_after_channel_failure_or_cancellation() {
         for method in ["POST", "PUT", "PATCH", "DELETE"] {
-            for failure in [
-                Failure::InvalidSession,
-                Failure::Disconnected,
-                Failure::Cancelled,
-            ] {
-                let cancel = Arc::new(AtomicBool::new(false));
-                let mut channel = ScriptChannel {
-                    failure,
-                    cancel: cancel.clone(),
-                    exec_calls: 0,
-                    remote_starts: 0,
-                    resume_exec: false,
-                    input: vec![],
-                    output: std::io::Cursor::new(vec![]),
-                };
-                let result = execute_channel(
-                    &mut channel,
-                    "sh -s",
-                    &script(method),
-                    Some(32),
-                    &cancel,
-                    Instant::now() + TOTAL_TIMEOUT,
-                );
+            for failure in [Failure::Rejected, Failure::Disconnected, Failure::Cancelled] {
+                let mut channel =
+                    ScriptChannel::new(failure, Arc::new(AtomicBool::new(false)), vec![]);
+                let result = run(&mut channel, method);
                 assert!(result.is_err(), "{method} {failure:?}");
                 assert_eq!(channel.exec_calls, 1, "{method} {failure:?}");
-                assert!(channel.remote_starts <= 1, "{method} {failure:?}");
-                if !matches!(failure, Failure::InvalidSession) {
-                    let input = std::str::from_utf8(&channel.input).unwrap();
-                    assert!(input.contains(&format!("request = \"{method}\"")));
-                    assert!(input.ends_with("curl --config \"$config_file\"\n"));
-                } else {
-                    assert!(channel.input.is_empty());
-                }
+                let input = std::str::from_utf8(&channel.input).unwrap();
+                assert!(input.contains(&format!("request = \"{method}\"")));
+                assert!(input.ends_with("curl --config \"$config_file\"\n"));
             }
         }
     }
     #[test]
-    fn eagain_resumes_same_exec_without_restarting_remote_command() {
-        for method in ["POST", "PUT", "PATCH", "DELETE"] {
-            let cancel = Arc::new(AtomicBool::new(false));
-            let mut channel = ScriptChannel {
-                failure: Failure::None,
-                cancel: cancel.clone(),
-                exec_calls: 0,
-                remote_starts: 0,
-                resume_exec: true,
-                input: vec![],
-                output: std::io::Cursor::new(b"ok\n__ESX_STATUS__:200\n".to_vec()),
-            };
-            let response = execute_channel(
-                &mut channel,
-                "sh -s",
-                &script(method),
-                Some(32),
-                &cancel,
-                Instant::now() + TOTAL_TIMEOUT,
-            )
-            .unwrap();
-            assert_eq!(response.body, "ok");
-            assert_eq!(channel.exec_calls, 2);
-            assert_eq!(channel.remote_starts, 1);
-            assert_eq!(channel.input, script(method).as_bytes());
-        }
+    fn successful_request_runs_once_and_collects_interleaved_output() {
+        let mut events = vec![ExecEvent::Stdout(b"ok".to_vec())];
+        events.extend((0..8).map(|_| ExecEvent::Stderr(vec![b'x'; 8192])));
+        events.push(ExecEvent::Stdout(b"\n__ESX_STATUS__:200\n".to_vec()));
+        events.push(ExecEvent::Exit(0));
+        let mut channel =
+            ScriptChannel::new(Failure::None, Arc::new(AtomicBool::new(false)), events);
+        let response = run(&mut channel, "POST").unwrap();
+        assert_eq!(response.body, "ok");
+        assert_eq!(response.status, 200);
+        assert_eq!(response.stderr.len(), MAX_STDERR_BYTES);
+        assert_eq!(channel.exec_calls, 1);
+        assert_eq!(channel.input, script("POST").as_bytes());
+    }
+    #[test]
+    fn non_zero_exit_status_reports_remote_stderr() {
+        let events = vec![
+            ExecEvent::Stderr(b"curl: (7) Failed to connect".to_vec()),
+            ExecEvent::Exit(7),
+        ];
+        let mut channel =
+            ScriptChannel::new(Failure::None, Arc::new(AtomicBool::new(false)), events);
+        let error = run(&mut channel, "GET").unwrap_err();
+        assert!(error.contains("Failed to connect"), "{error}");
+    }
+    #[test]
+    fn cancellation_stops_waiting_for_remote_output() {
+        let mut channel =
+            ScriptChannel::new(Failure::Cancelled, Arc::new(AtomicBool::new(false)), vec![]);
+        let started = Instant::now();
+        let error = run(&mut channel, "GET").unwrap_err();
+        assert!(error.contains("取消"), "{error}");
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+    #[test]
+    fn deadline_prevents_remote_operation() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let mut channel = ScriptChannel::new(Failure::None, cancel.clone(), vec![]);
+        let result = SSH_RUNTIME.block_on(execute_channel(
+            &mut channel,
+            "sh -s",
+            "",
+            None,
+            &cancel,
+            Instant::now(),
+        ));
+        assert!(result.is_err());
+        assert_eq!(channel.exec_calls, 0);
     }
 }

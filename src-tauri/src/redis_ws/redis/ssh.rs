@@ -1,14 +1,13 @@
-use parking_lot::Mutex;
+//! Redis SSH 隧道：基于共享 `ssh_transport`。一个认证后的 SSH 会话为哨兵、
+//! 种子与主节点等多个目标各开一个本地转发，所有转发释放后会话随之断开。
+
+use futures_util::future::BoxFuture;
 use std::{
-    collections::HashMap,
     future::Future,
-    io::{self, Read, Write},
-    net::{Shutdown, SocketAddr, TcpStream},
+    io,
+    net::SocketAddr,
     path::Path,
-    sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, OnceLock,
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -17,73 +16,16 @@ use crate::redis_ws::{
     error::AppError,
     persistence::{ConnectionSecrets, SshHostKeyStore},
 };
+use crate::ssh_transport::{
+    ChannelOpener, ConnectOptions, Handshake, LocalForward, ProxyStream, SshClient, SshCredential,
+    SshError,
+};
 
 const SSH_CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
 const SSH_KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
-const SSH_KEEPALIVE_RETRY_WAIT: Duration = Duration::from_millis(50);
-const PROXY_IDLE_WAIT: Duration = Duration::from_millis(2);
-const MAX_PROXY_WORKERS: usize = 32;
-const MAX_BLOCKING_SSH_WORKERS: usize = 64;
-const MAX_AGENT_IDENTITIES: usize = 32;
-
-fn blocking_ssh_limit() -> Arc<tokio::sync::Semaphore> {
-    static LIMIT: OnceLock<Arc<tokio::sync::Semaphore>> = OnceLock::new();
-    LIMIT
-        .get_or_init(|| Arc::new(tokio::sync::Semaphore::new(MAX_BLOCKING_SSH_WORKERS)))
-        .clone()
-}
-
-#[derive(Default)]
-struct PendingConnection {
-    cancelled: AtomicBool,
-    socket: Mutex<Option<TcpStream>>,
-}
-
-impl PendingConnection {
-    fn register(&self, socket: &TcpStream) -> Result<(), AppError> {
-        let control = socket.try_clone().map_err(|_| AppError::SshTunnelFailed)?;
-        let mut pending = self.socket.lock();
-        if self.cancelled.load(Ordering::SeqCst) {
-            let _ = control.shutdown(Shutdown::Both);
-            return Err(AppError::SshTunnelFailed);
-        }
-        *pending = Some(control);
-        Ok(())
-    }
-
-    fn disarm(&self) {
-        {
-            let mut pending = self.socket.lock();
-            pending.take();
-        }
-    }
-
-    fn cancel(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
-        {
-            let mut pending = self.socket.lock();
-            if let Some(socket) = pending.take() {
-                let _ = socket.shutdown(Shutdown::Both);
-            }
-        }
-    }
-
-    fn ensure_active(&self) -> Result<(), AppError> {
-        if self.cancelled.load(Ordering::SeqCst) {
-            Err(AppError::SshTunnelFailed)
-        } else {
-            Ok(())
-        }
-    }
-}
-
-struct CancelPendingConnection(Arc<PendingConnection>);
-
-impl Drop for CancelPendingConnection {
-    fn drop(&mut self) {
-        self.0.cancel();
-    }
-}
+const SSH_KEEPALIVE_MAX: usize = 3;
+const MAX_PROXY_CONNECTIONS: usize = 32;
+const MAX_ADDRESSES: usize = 8;
 
 #[derive(Debug, PartialEq, Eq)]
 enum AuthSelection<'a> {
@@ -142,127 +84,49 @@ fn valid_secret_path(path: &Path) -> bool {
             .is_some_and(|value| !value.contains(['\n', '\r', '\0']))
 }
 
-trait ProxyChannel: Read + Write + Send {
-    fn eof(&self) -> bool;
-    fn send_eof(&mut self) -> io::Result<()>;
+fn credentials_for(
+    config: &SshConfig,
+    secrets: &ConnectionSecrets,
+) -> Result<Vec<SshCredential>, AppError> {
+    let credential = match select_auth(config, secrets)? {
+        AuthSelection::Agent => SshCredential::Agent,
+        AuthSelection::Password(password) => SshCredential::Password(password.to_owned()),
+        AuthSelection::PrivateKeyMemory {
+            private_key,
+            passphrase,
+        } => SshCredential::private_key_from_text(private_key, passphrase)
+            .map_err(|_| AppError::SshTunnelFailed)?,
+        AuthSelection::PrivateKeyFile {
+            identity_file,
+            passphrase,
+        } => SshCredential::private_key_from_file(identity_file, passphrase)
+            .map_err(|_| AppError::SshTunnelFailed)?,
+    };
+    Ok(vec![credential])
 }
 
-impl ProxyChannel for ssh2::Channel {
-    fn eof(&self) -> bool {
-        ssh2::Channel::eof(self)
-    }
-
-    fn send_eof(&mut self) -> io::Result<()> {
-        ssh2::Channel::send_eof(self).map_err(io::Error::from)
-    }
+/// 转发所依赖的会话：真实 SSH 会话，或测试中的直连后端。
+trait SessionHandle: ChannelOpener {
+    fn is_healthy(&self) -> bool;
 }
 
-trait SessionBackend: Send + Sync {
-    fn authenticate(
-        &self,
-        config: &SshConfig,
-        secrets: &ConnectionSecrets,
-        deadline: Instant,
-    ) -> Result<(), AppError>;
-    fn open_channel(
-        &self,
-        target: &ConnectionEndpoint,
-        cancelled: &AtomicBool,
-    ) -> Result<Box<dyn ProxyChannel>, AppError>;
-    fn keepalive(&self) -> io::Result<()>;
-    fn disconnect(&self);
-}
-
-struct Libssh2Backend {
-    session: ssh2::Session,
-    socket: TcpStream,
-}
-
-impl SessionBackend for Libssh2Backend {
-    fn authenticate(
-        &self,
-        config: &SshConfig,
-        secrets: &ConnectionSecrets,
-        deadline: Instant,
-    ) -> Result<(), AppError> {
-        authenticate_session(&self.session, config, secrets, deadline)
-    }
-
-    fn open_channel(
-        &self,
-        target: &ConnectionEndpoint,
-        cancelled: &AtomicBool,
-    ) -> Result<Box<dyn ProxyChannel>, AppError> {
-        let deadline = Instant::now() + SSH_CONNECT_TIMEOUT;
-        loop {
-            if cancelled.load(Ordering::SeqCst) {
-                return Err(AppError::SshTunnelFailed);
-            }
-            match self
-                .session
-                .channel_direct_tcpip(&target.host, target.port, None)
-            {
-                Ok(channel) => return Ok(Box::new(channel)),
-                Err(error) => {
-                    if io::Error::from(error).kind() != io::ErrorKind::WouldBlock
-                        || Instant::now() >= deadline
-                    {
-                        return Err(AppError::SshTunnelFailed);
-                    }
-                    std::thread::sleep(PROXY_IDLE_WAIT);
-                }
-            }
-        }
-    }
-
-    fn disconnect(&self) {
-        let _ = self.session.disconnect(None, "application shutdown", None);
-        let _ = self.socket.shutdown(Shutdown::Both);
-    }
-
-    fn keepalive(&self) -> io::Result<()> {
-        self.session
-            .keepalive_send()
-            .map(|_| ())
-            .map_err(io::Error::from)
-    }
-}
-
-struct SessionOwner {
-    backend: Arc<dyn SessionBackend>,
-    healthy: AtomicBool,
-    keepalive_task: Mutex<Option<tokio::task::AbortHandle>>,
-}
-
-impl SessionOwner {
-    fn new(backend: Arc<dyn SessionBackend>, keepalive_interval: Duration) -> Arc<Self> {
-        let owner = Arc::new(Self {
-            backend,
-            healthy: AtomicBool::new(true),
-            keepalive_task: Mutex::new(None),
-        });
-        let task = spawn_keepalive_task(Arc::downgrade(&owner), keepalive_interval);
-        {
-            let mut keepalive_task = owner.keepalive_task.lock();
-            *keepalive_task = Some(task.abort_handle());
-        }
-        owner
-    }
-
+impl SessionHandle for SshClient {
     fn is_healthy(&self) -> bool {
-        self.healthy.load(Ordering::SeqCst)
+        // keepalive 连续无应答时 russh 会结束会话。
+        !self.is_closed()
     }
 }
 
-impl Drop for SessionOwner {
-    fn drop(&mut self) {
-        {
-            let mut keepalive_task = self.keepalive_task.lock();
-            if let Some(task) = keepalive_task.take() {
-                task.abort();
-            }
-        }
-        self.backend.disconnect();
+/// 把会话借给本地转发打开通道；转发持有它即保持会话存活。
+struct SessionOpener(Arc<dyn SessionHandle>);
+
+impl ChannelOpener for SessionOpener {
+    fn open<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+    ) -> BoxFuture<'a, Result<Box<dyn ProxyStream>, SshError>> {
+        self.0.open(host, port)
     }
 }
 
@@ -274,8 +138,7 @@ struct SshReconnectMaterial {
 
 #[derive(Clone)]
 pub(super) struct SshTransport {
-    session: Arc<SessionOwner>,
-    proxy_limit: Arc<tokio::sync::Semaphore>,
+    session: Arc<dyn SessionHandle>,
     reconnect: Option<Arc<SshReconnectMaterial>>,
 }
 
@@ -290,47 +153,14 @@ impl SshTransport {
             config.clone(),
             secrets.clone(),
             host_keys,
-            blocking_ssh_limit(),
             SSH_CONNECT_TIMEOUT,
             |host, port| async move {
                 tokio::net::lookup_host((host.as_str(), port))
                     .await
-                    .map(|addresses| addresses.take(8).collect())
+                    .map(|addresses| addresses.take(MAX_ADDRESSES).collect())
             },
         )
         .await
-    }
-
-    #[cfg(test)]
-    fn from_backend(backend: Arc<dyn SessionBackend>) -> Self {
-        Self::from_backend_with_proxy_limit(backend, MAX_PROXY_WORKERS)
-    }
-
-    #[cfg(test)]
-    fn from_backend_with_proxy_limit(backend: Arc<dyn SessionBackend>, proxy_limit: usize) -> Self {
-        Self::from_backend_with_options(backend, proxy_limit, SSH_KEEPALIVE_INTERVAL, None)
-    }
-
-    fn from_backend_with_options(
-        backend: Arc<dyn SessionBackend>,
-        proxy_limit: usize,
-        keepalive_interval: Duration,
-        reconnect: Option<Arc<SshReconnectMaterial>>,
-    ) -> Self {
-        Self {
-            session: SessionOwner::new(backend, keepalive_interval),
-            proxy_limit: Arc::new(tokio::sync::Semaphore::new(proxy_limit)),
-            reconnect,
-        }
-    }
-
-    #[cfg(test)]
-    fn from_backend_with_keepalive(
-        backend: Arc<dyn SessionBackend>,
-        proxy_limit: usize,
-        keepalive_interval: Duration,
-    ) -> Self {
-        Self::from_backend_with_options(backend, proxy_limit, keepalive_interval, None)
     }
 
     pub(super) async fn reconnect(&self) -> Result<Self, AppError> {
@@ -347,29 +177,21 @@ impl SshTransport {
         if !valid_forward_target(target) {
             return Err(AppError::SshTunnelFailed);
         }
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .map_err(|_| AppError::SshTunnelFailed)?;
-        let endpoint = ConnectionEndpoint {
-            host: "127.0.0.1".into(),
-            port: listener
-                .local_addr()
-                .map_err(|_| AppError::SshTunnelFailed)?
-                .port(),
-        };
-        let state = Arc::new(ForwardState::default());
-        let accept_task = spawn_accept_task(
-            listener,
-            Arc::downgrade(&self.session),
-            self.proxy_limit.clone(),
-            target.clone(),
-            state.clone(),
-        );
+        let forward = LocalForward::bind(
+            Arc::new(SessionOpener(self.session.clone())),
+            target.host.clone(),
+            target.port,
+            MAX_PROXY_CONNECTIONS,
+        )
+        .await
+        .map_err(|_| AppError::SshTunnelFailed)?;
         Ok(Arc::new(SshForward {
-            endpoint,
-            state,
-            accept_task,
-            _session: self.session.clone(),
+            endpoint: ConnectionEndpoint {
+                host: "127.0.0.1".into(),
+                port: forward.local_port(),
+            },
+            _forward: forward,
+            session: self.session.clone(),
         }))
     }
 }
@@ -385,11 +207,17 @@ fn valid_forward_target(target: &ConnectionEndpoint) -> bool {
                 })))
 }
 
+fn remaining_before(deadline: Instant) -> Result<Duration, AppError> {
+    deadline
+        .checked_duration_since(Instant::now())
+        .filter(|remaining| !remaining.is_zero())
+        .ok_or(AppError::SshTunnelFailed)
+}
+
 async fn connect_with_resolver<R, F>(
     config: SshConfig,
     secrets: ConnectionSecrets,
     host_keys: Arc<SshHostKeyStore>,
-    blocking_limit: Arc<tokio::sync::Semaphore>,
     timeout: Duration,
     resolver: R,
 ) -> Result<SshTransport, AppError>
@@ -397,6 +225,7 @@ where
     R: FnOnce(String, u16) -> F,
     F: Future<Output = io::Result<Vec<SocketAddr>>>,
 {
+    let deadline = Instant::now() + timeout;
     let reconnect = Arc::new(SshReconnectMaterial {
         config: config.clone(),
         secrets: ssh_connection_secrets(&secrets),
@@ -405,285 +234,74 @@ where
     let addresses = tokio::time::timeout(timeout, resolver(config.host.clone(), config.port))
         .await
         .map_err(|_| AppError::SshTunnelFailed)?
-        .map_err(|_| AppError::SshTunnelFailed)?;
-    let addresses = addresses.into_iter().take(8).collect::<Vec<_>>();
+        .map_err(|_| AppError::SshTunnelFailed)?
+        .into_iter()
+        .take(MAX_ADDRESSES)
+        .collect::<Vec<_>>();
     if addresses.is_empty() {
         return Err(AppError::SshTunnelFailed);
     }
-    let permit = tokio::time::timeout(timeout, blocking_limit.acquire_owned())
-        .await
-        .map_err(|_| AppError::SshTunnelFailed)?
-        .map_err(|_| AppError::SshTunnelFailed)?;
-    let deadline = Instant::now() + timeout;
-    let pending = Arc::new(PendingConnection::default());
-    let cancel_on_drop = CancelPendingConnection(Arc::clone(&pending));
-    let worker_pending = Arc::clone(&pending);
-    let mut worker = tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        connect_blocking(
-            &config,
-            &secrets,
-            &host_keys,
-            addresses,
-            deadline,
-            &worker_pending,
-        )
-    });
-    let backend = match tokio::time::timeout_at(
-        tokio::time::Instant::from_std(deadline),
-        &mut worker,
-    )
-    .await
-    {
-        Ok(result) => result.map_err(|_| AppError::SshTunnelFailed)??,
-        Err(_) => {
-            pending.cancel();
-            worker.await.map_err(|_| AppError::SshTunnelFailed)??;
-            return Err(AppError::SshTunnelFailed);
-        }
+
+    // 主机密钥存储会读文件并持有终端侧的同步锁，必须离开异步线程执行。
+    let store = host_keys.clone();
+    let (host, port) = (config.host.clone(), config.port);
+    let preferred_host_key_algorithms =
+        tokio::task::spawn_blocking(move || store.preferred_host_key_algorithms(&host, port))
+            .await
+            .ok()
+            .flatten()
+            .map(|names| names.split(',').map(str::to_owned).collect())
+            .unwrap_or_default();
+    let options = ConnectOptions {
+        timeout: remaining_before(deadline)?,
+        keepalive_interval: Some(SSH_KEEPALIVE_INTERVAL),
+        keepalive_max: SSH_KEEPALIVE_MAX,
+        preferred_host_key_algorithms,
     };
-    drop(cancel_on_drop);
-    Ok(SshTransport::from_backend_with_options(
-        backend,
-        MAX_PROXY_WORKERS,
-        SSH_KEEPALIVE_INTERVAL,
-        Some(reconnect),
-    ))
-}
-
-fn connect_blocking(
-    config: &SshConfig,
-    secrets: &ConnectionSecrets,
-    host_keys: &SshHostKeyStore,
-    addresses: Vec<SocketAddr>,
-    deadline: Instant,
-    pending: &PendingConnection,
-) -> Result<Arc<dyn SessionBackend>, AppError> {
-    let socket = connect_socket(addresses, deadline)?;
-    pending.register(&socket)?;
-    configure_socket_deadline(&socket, deadline)?;
-    let control_socket = socket.try_clone().map_err(|_| AppError::SshTunnelFailed)?;
-
-    let mut session = ssh2::Session::new().map_err(|_| AppError::SshTunnelFailed)?;
-    configure_session_deadline(&session, deadline)?;
-    session.set_tcp_stream(socket);
-    if let Some(prefs) = host_keys.preferred_host_key_algorithms(&config.host, config.port) {
-        let _ = session.method_pref(ssh2::MethodType::HostKey, &prefs);
-    }
-    session.handshake().map_err(|_| AppError::SshTunnelFailed)?;
-    ensure_deadline(deadline)?;
-    verify_session_host_key(&session, config, host_keys)?;
-    configure_session_deadline(&session, deadline)?;
-    let backend = Arc::new(Libssh2Backend {
-        session,
-        socket: control_socket,
-    });
-    authenticate_backend(backend.as_ref(), config, secrets, deadline)?;
-    if !backend.session.authenticated() {
-        return Err(AppError::SshTunnelFailed);
-    }
-    ensure_deadline(deadline)?;
-    pending.ensure_active()?;
-
-    backend
-        .socket
-        .set_nonblocking(true)
+    let handshake = Handshake::connect_addresses(addresses, &options)
+        .await
         .map_err(|_| AppError::SshTunnelFailed)?;
-    backend.session.set_blocking(false);
-    backend.session.set_keepalive(
-        true,
-        SSH_KEEPALIVE_INTERVAL
-            .as_secs()
-            .try_into()
-            .unwrap_or(u32::MAX),
-    );
-    pending.disarm();
-    Ok(backend)
-}
 
-fn connect_socket(addresses: Vec<SocketAddr>, deadline: Instant) -> Result<TcpStream, AppError> {
-    for address in addresses.into_iter().take(8) {
-        let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
-            break;
-        };
-        match TcpStream::connect_timeout(&address, remaining) {
-            Ok(socket) => return Ok(socket),
-            Err(_) if Instant::now() < deadline => continue,
-            Err(_) => break,
-        }
-    }
-    Err(AppError::SshTunnelFailed)
-}
-
-fn remaining_before(deadline: Instant) -> Result<Duration, AppError> {
-    deadline
-        .checked_duration_since(Instant::now())
-        .filter(|remaining| !remaining.is_zero())
-        .ok_or(AppError::SshTunnelFailed)
-}
-
-fn ensure_deadline(deadline: Instant) -> Result<(), AppError> {
-    remaining_before(deadline).map(|_| ())
-}
-
-fn configure_socket_deadline(socket: &TcpStream, deadline: Instant) -> Result<(), AppError> {
-    let remaining = remaining_before(deadline)?;
-    socket
-        .set_read_timeout(Some(remaining))
-        .map_err(|_| AppError::SshTunnelFailed)?;
-    socket
-        .set_write_timeout(Some(remaining))
+    // 未信任的主机在发送任何凭据前断开；未知主机返回确认挑战。
+    let store = host_keys.clone();
+    let (host, port) = (config.host.clone(), config.port);
+    let key = handshake.server_key_blob();
+    let verified = tokio::task::spawn_blocking(move || store.verify(&host, port, &key))
+        .await
         .map_err(|_| AppError::SshTunnelFailed)
-}
-
-fn configure_session_deadline(session: &ssh2::Session, deadline: Instant) -> Result<(), AppError> {
-    let remaining = remaining_before(deadline)?;
-    session.set_timeout(protocol_timeout_millis(remaining));
-    Ok(())
-}
-
-fn protocol_timeout_millis(remaining: Duration) -> u32 {
-    let nanos = remaining.as_nanos();
-    nanos
-        .saturating_add(999_999)
-        .checked_div(1_000_000)
-        .unwrap_or(1)
-        .clamp(1, u32::MAX as u128) as u32
-}
-
-fn verify_session_host_key(
-    session: &ssh2::Session,
-    config: &SshConfig,
-    host_keys: &SshHostKeyStore,
-) -> Result<(), AppError> {
-    let (key, key_type) = session.host_key().ok_or(AppError::SshTunnelFailed)?;
-    host_keys.verify(&config.host, config.port, key, key_type)
-}
-
-fn authenticate_backend(
-    backend: &dyn SessionBackend,
-    config: &SshConfig,
-    secrets: &ConnectionSecrets,
-    deadline: Instant,
-) -> Result<(), AppError> {
-    backend.authenticate(config, secrets, deadline)
-}
-
-fn authenticate_session(
-    session: &ssh2::Session,
-    config: &SshConfig,
-    secrets: &ConnectionSecrets,
-    deadline: Instant,
-) -> Result<(), AppError> {
-    configure_session_deadline(session, deadline)?;
-    match select_auth(config, secrets)? {
-        AuthSelection::Agent => {
-            return authenticate_session_with_agent(session, &config.username, deadline);
-        }
-        AuthSelection::Password(password) => session.userauth_password(&config.username, password),
-        AuthSelection::PrivateKeyMemory {
-            private_key,
-            passphrase,
-        } => session.userauth_pubkey_memory(&config.username, None, private_key, passphrase),
-        AuthSelection::PrivateKeyFile {
-            identity_file,
-            passphrase,
-        } => session.userauth_pubkey_file(&config.username, None, identity_file, passphrase),
-    }
-    .map_err(|_| AppError::SshTunnelFailed)
-}
-
-fn authenticate_session_with_agent(
-    session: &ssh2::Session,
-    username: &str,
-    deadline: Instant,
-) -> Result<(), AppError> {
-    ensure_deadline(deadline)?;
-    let mut agent = session.agent().map_err(|_| AppError::SshTunnelFailed)?;
-    agent.connect().map_err(|_| AppError::SshTunnelFailed)?;
-    ensure_deadline(deadline)?;
-    agent
-        .list_identities()
-        .map_err(|_| AppError::SshTunnelFailed)?;
-    ensure_deadline(deadline)?;
-    let identities = agent.identities().map_err(|_| AppError::SshTunnelFailed)?;
-    ensure_deadline(deadline)?;
-    let result = authenticate_agent_identities(
-        &identities,
-        deadline,
-        |identity| {
-            configure_session_deadline(session, deadline)?;
-            agent
-                .userauth(username, identity)
-                .map_err(|_| AppError::SshTunnelFailed)
-        },
-        || session.authenticated(),
-    );
-    let _ = agent.disconnect();
-    result
-}
-
-fn authenticate_agent_identities<T>(
-    identities: &[T],
-    deadline: Instant,
-    mut userauth: impl FnMut(&T) -> Result<(), AppError>,
-    mut authenticated: impl FnMut() -> bool,
-) -> Result<(), AppError> {
-    for identity in identities.iter().take(MAX_AGENT_IDENTITIES) {
-        ensure_deadline(deadline)?;
-        let accepted = userauth(identity).is_ok();
-        if accepted && authenticated() {
-            return Ok(());
-        }
-        ensure_deadline(deadline)?;
-    }
-    Err(AppError::SshTunnelFailed)
-}
-
-#[derive(Default)]
-struct ForwardState {
-    cancelled: AtomicBool,
-    next_id: AtomicU64,
-    active: Mutex<HashMap<u64, TcpStream>>,
-}
-
-impl ForwardState {
-    fn register(&self, socket: &TcpStream) -> Result<u64, AppError> {
-        let copy = socket.try_clone().map_err(|_| AppError::SshTunnelFailed)?;
-        let mut active = self.active.lock();
-        if self.cancelled.load(Ordering::SeqCst) {
-            let _ = copy.shutdown(Shutdown::Both);
-            return Err(AppError::SshTunnelFailed);
-        }
-        let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-        active.insert(id, copy);
-        Ok(id)
+        .and_then(|result| result);
+    if let Err(error) = verified {
+        handshake.close().await;
+        return Err(error);
     }
 
-    fn remove(&self, id: u64) {
-        {
-            let mut active = self.active.lock();
-            active.remove(&id);
-        }
-    }
-
-    fn cancel_all(&self) {
-        self.cancelled.store(true, Ordering::SeqCst);
-        {
-            let mut active = self.active.lock();
-            for socket in active.values() {
-                let _ = socket.shutdown(Shutdown::Both);
+    let auth_config = config.clone();
+    let credentials =
+        match tokio::task::spawn_blocking(move || credentials_for(&auth_config, &secrets)).await {
+            Ok(Ok(credentials)) => credentials,
+            Ok(Err(error)) => {
+                handshake.close().await;
+                return Err(error);
             }
-            active.clear();
-        }
-    }
+            Err(_) => {
+                handshake.close().await;
+                return Err(AppError::SshTunnelFailed);
+            }
+        };
+    let client = handshake
+        .authenticate(&config.username, &credentials, remaining_before(deadline)?)
+        .await
+        .map_err(|_| AppError::SshTunnelFailed)?;
+    Ok(SshTransport {
+        session: Arc::new(client),
+        reconnect: Some(reconnect),
+    })
 }
 
 pub(super) struct SshForward {
     endpoint: ConnectionEndpoint,
-    state: Arc<ForwardState>,
-    accept_task: tokio::task::JoinHandle<()>,
-    _session: Arc<SessionOwner>,
+    _forward: LocalForward,
+    session: Arc<dyn SessionHandle>,
 }
 
 impl SshForward {
@@ -692,7 +310,7 @@ impl SshForward {
     }
 
     pub(super) fn is_healthy(&self) -> bool {
-        self._session.is_healthy()
+        self.session.is_healthy()
     }
 }
 
@@ -706,17 +324,13 @@ fn ssh_connection_secrets(secrets: &ConnectionSecrets) -> ConnectionSecrets {
     }
 }
 
-impl Drop for SshForward {
-    fn drop(&mut self) {
-        self.state.cancel_all();
-        self.accept_task.abort();
-    }
-}
-
+/// 测试后端：按路由表直连本地 TCP 服务代替 SSH 通道。
 #[cfg(test)]
 pub(super) struct TestForwardingBackend {
     routes: Vec<(ConnectionEndpoint, SocketAddr)>,
-    forwarded: Mutex<Vec<ConnectionEndpoint>>,
+    forwarded: parking_lot::Mutex<Vec<ConnectionEndpoint>>,
+    healthy: std::sync::atomic::AtomicBool,
+    disconnected: std::sync::atomic::AtomicBool,
 }
 
 #[cfg(test)]
@@ -726,78 +340,50 @@ impl TestForwardingBackend {
     }
 }
 
+/// 测试会话的生命周期等同真实会话：最后一个持有者释放时“断开”。
 #[cfg(test)]
-struct TcpProxyChannel {
-    stream: TcpStream,
-    eof: bool,
-}
+struct TestSession(Arc<TestForwardingBackend>);
 
 #[cfg(test)]
-impl Read for TcpProxyChannel {
-    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
-        let size = self.stream.read(buffer)?;
-        if size == 0 {
-            self.eof = true;
-        }
-        Ok(size)
+impl Drop for TestSession {
+    fn drop(&mut self) {
+        self.0
+            .disconnected
+            .store(true, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
 #[cfg(test)]
-impl Write for TcpProxyChannel {
-    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-        self.stream.write(buffer)
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        self.stream.flush()
+impl ChannelOpener for TestSession {
+    fn open<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+    ) -> BoxFuture<'a, Result<Box<dyn ProxyStream>, SshError>> {
+        Box::pin(async move {
+            let target = ConnectionEndpoint {
+                host: host.to_owned(),
+                port,
+            };
+            let address = self
+                .0
+                .routes
+                .iter()
+                .find_map(|(candidate, address)| (candidate == &target).then_some(*address))
+                .ok_or_else(|| SshError::Channel("no route".into()))?;
+            let stream = tokio::net::TcpStream::connect(address)
+                .await
+                .map_err(|error| SshError::Channel(error.to_string()))?;
+            self.0.forwarded.lock().push(target);
+            Ok(Box::new(stream) as Box<dyn ProxyStream>)
+        })
     }
 }
 
 #[cfg(test)]
-impl ProxyChannel for TcpProxyChannel {
-    fn eof(&self) -> bool {
-        self.eof
-    }
-
-    fn send_eof(&mut self) -> io::Result<()> {
-        self.stream.shutdown(Shutdown::Write)
-    }
-}
-
-#[cfg(test)]
-impl SessionBackend for TestForwardingBackend {
-    fn authenticate(
-        &self,
-        _config: &SshConfig,
-        _secrets: &ConnectionSecrets,
-        _deadline: Instant,
-    ) -> Result<(), AppError> {
-        Ok(())
-    }
-
-    fn open_channel(
-        &self,
-        target: &ConnectionEndpoint,
-        _cancelled: &AtomicBool,
-    ) -> Result<Box<dyn ProxyChannel>, AppError> {
-        let address = self
-            .routes
-            .iter()
-            .find_map(|(candidate, address)| (candidate == target).then_some(*address))
-            .ok_or(AppError::SshTunnelFailed)?;
-        let stream = TcpStream::connect(address).map_err(|_| AppError::SshTunnelFailed)?;
-        stream
-            .set_nonblocking(true)
-            .map_err(|_| AppError::SshTunnelFailed)?;
-        self.forwarded.lock().push(target.clone());
-        Ok(Box::new(TcpProxyChannel { stream, eof: false }))
-    }
-
-    fn disconnect(&self) {}
-
-    fn keepalive(&self) -> io::Result<()> {
-        Ok(())
+impl SessionHandle for TestSession {
+    fn is_healthy(&self) -> bool {
+        self.0.healthy.load(std::sync::atomic::Ordering::SeqCst)
     }
 }
 
@@ -807,216 +393,24 @@ pub(super) fn test_forwarding_transport(
 ) -> (SshTransport, Arc<TestForwardingBackend>) {
     let backend = Arc::new(TestForwardingBackend {
         routes,
-        forwarded: Mutex::new(Vec::new()),
+        forwarded: parking_lot::Mutex::new(Vec::new()),
+        healthy: std::sync::atomic::AtomicBool::new(true),
+        disconnected: std::sync::atomic::AtomicBool::new(false),
     });
-    (SshTransport::from_backend(backend.clone()), backend)
-}
-
-fn spawn_keepalive_task(
-    session: std::sync::Weak<SessionOwner>,
-    keepalive_interval: Duration,
-) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        let mut wait = keepalive_interval;
-        loop {
-            tokio::time::sleep(wait).await;
-            let permit = match blocking_ssh_limit().try_acquire_owned() {
-                Ok(permit) => permit,
-                Err(_) => {
-                    wait = SSH_KEEPALIVE_RETRY_WAIT;
-                    continue;
-                }
-            };
-            let worker_session = session.clone();
-            let result = tokio::task::spawn_blocking(move || {
-                let _permit = permit;
-                let owner = worker_session.upgrade()?;
-                let backend = owner.backend.clone();
-                drop(owner);
-                Some(backend.keepalive())
-            })
-            .await;
-
-            match result {
-                Ok(Some(Ok(()))) => wait = keepalive_interval,
-                Ok(Some(Err(error))) if error.kind() == io::ErrorKind::WouldBlock => {
-                    wait = SSH_KEEPALIVE_RETRY_WAIT;
-                }
-                Ok(Some(Err(_))) | Err(_) => {
-                    if let Some(owner) = session.upgrade() {
-                        owner.healthy.store(false, Ordering::SeqCst);
-                        let backend = owner.backend.clone();
-                        drop(owner);
-                        // Shutdown can contend on libssh2's session lock too. Do
-                        // not retain a public owner or block the async runtime.
-                        let _ = tokio::task::spawn_blocking(move || backend.disconnect()).await;
-                    }
-                    break;
-                }
-                Ok(None) => break,
-            }
-        }
-    })
-}
-
-fn spawn_accept_task(
-    listener: tokio::net::TcpListener,
-    session: std::sync::Weak<SessionOwner>,
-    proxy_limit: Arc<tokio::sync::Semaphore>,
-    target: ConnectionEndpoint,
-    state: Arc<ForwardState>,
-) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move {
-        loop {
-            let (socket, _) = match listener.accept().await {
-                Ok(value) => value,
-                Err(_) => break,
-            };
-            let socket = match socket.into_std() {
-                Ok(socket) => socket,
-                Err(_) => continue,
-            };
-            let permit = match proxy_limit.clone().try_acquire_owned() {
-                Ok(permit) => permit,
-                Err(_) => {
-                    let _ = socket.shutdown(Shutdown::Both);
-                    continue;
-                }
-            };
-            let blocking_permit = match blocking_ssh_limit().try_acquire_owned() {
-                Ok(permit) => permit,
-                Err(_) => {
-                    let _ = socket.shutdown(Shutdown::Both);
-                    continue;
-                }
-            };
-            let id = match state.register(&socket) {
-                Ok(id) => id,
-                Err(_) => break,
-            };
-            let Some(session_owner) = session.upgrade() else {
-                state.remove(id);
-                let _ = socket.shutdown(Shutdown::Both);
-                break;
-            };
-            let worker_backend = session_owner.backend.clone();
-            drop(session_owner);
-            let worker_target = target.clone();
-            let worker_state = state.clone();
-            tokio::task::spawn_blocking(move || {
-                let _permit = permit;
-                let _blocking_permit = blocking_permit;
-                if let Ok(channel) =
-                    worker_backend.open_channel(&worker_target, &worker_state.cancelled)
-                {
-                    proxy_connection(socket, channel, &worker_state.cancelled);
-                }
-                worker_state.remove(id);
-            });
-        }
-    })
-}
-
-fn proxy_connection(
-    mut local: TcpStream,
-    mut remote: Box<dyn ProxyChannel>,
-    cancelled: &AtomicBool,
-) {
-    if local.set_nonblocking(true).is_err() {
-        return;
-    }
-    let mut to_remote = [0_u8; 16 * 1024];
-    let mut to_remote_range = 0..0;
-    let mut to_local = [0_u8; 16 * 1024];
-    let mut to_local_range = 0..0;
-    let mut local_eof = false;
-    let mut local_eof_sent = false;
-    let mut remote_eof = false;
-
-    while !cancelled.load(Ordering::SeqCst) {
-        let mut progress = false;
-
-        if to_remote_range.is_empty() && !local_eof {
-            match local.read(&mut to_remote) {
-                Ok(0) => local_eof = true,
-                Ok(size) => {
-                    to_remote_range = 0..size;
-                    progress = true;
-                }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(_) => break,
-            }
-        }
-        if !to_remote_range.is_empty() {
-            match remote.write(&to_remote[to_remote_range.clone()]) {
-                Ok(0) => {}
-                Ok(size) => {
-                    to_remote_range.start += size;
-                    progress = true;
-                }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(_) => break,
-            }
-        }
-        if local_eof && to_remote_range.is_empty() && !local_eof_sent {
-            match remote.send_eof() {
-                Ok(()) => {
-                    local_eof_sent = true;
-                    progress = true;
-                }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(_) => break,
-            }
-        }
-
-        if to_local_range.is_empty() && !remote_eof {
-            match remote.read(&mut to_local) {
-                Ok(0) if remote.eof() => remote_eof = true,
-                Ok(0) => {}
-                Ok(size) => {
-                    to_local_range = 0..size;
-                    progress = true;
-                }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(_) => break,
-            }
-        }
-        if !to_local_range.is_empty() {
-            match local.write(&to_local[to_local_range.clone()]) {
-                Ok(0) => break,
-                Ok(size) => {
-                    to_local_range.start += size;
-                    progress = true;
-                }
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                Err(_) => break,
-            }
-        }
-
-        if remote_eof && to_local_range.is_empty() {
-            let _ = local.shutdown(Shutdown::Write);
-            if local_eof {
-                break;
-            }
-        }
-        if !progress {
-            std::thread::sleep(PROXY_IDLE_WAIT);
-        }
-    }
-
-    let _ = local.shutdown(Shutdown::Both);
+    (
+        SshTransport {
+            session: Arc::new(TestSession(backend.clone())),
+            reconnect: None,
+        },
+        backend,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        future::pending,
-        net::SocketAddr,
-        path::PathBuf,
-        sync::atomic::{AtomicUsize, Ordering},
-    };
-    use tokio::io::AsyncReadExt;
+    use std::{future::pending, path::PathBuf, sync::atomic::Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn ssh_config(auth_method: SshAuthMethod) -> SshConfig {
         serde_json::from_value(serde_json::json!({
@@ -1048,170 +442,57 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn dns_timeout_does_not_occupy_custom_blocking_permit() {
-        let limit = Arc::new(tokio::sync::Semaphore::new(1));
-        let (started, ready) = tokio::sync::oneshot::channel();
-        let task_limit = limit.clone();
-        let task = tokio::spawn(async move {
-            connect_with_resolver(
-                ssh_config(SshAuthMethod::Agent),
-                ConnectionSecrets::default(),
-                unused_host_key_store(),
-                task_limit,
-                Duration::from_millis(50),
-                move |_, _| async move {
-                    started.send(()).unwrap();
-                    pending::<io::Result<Vec<SocketAddr>>>().await
-                },
-            )
+    async fn echo_server() -> (SocketAddr, tokio::task::JoinHandle<()>) {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
+            .unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            while let Ok((mut socket, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let (mut reader, mut writer) = socket.split();
+                    let _ = tokio::io::copy(&mut reader, &mut writer).await;
+                });
+            }
         });
-
-        ready.await.unwrap();
-        let permit = limit
-            .clone()
-            .try_acquire_owned()
-            .expect("DNS resolution must happen before acquiring a blocking permit");
-        drop(permit);
-        assert!(matches!(
-            task.await.unwrap(),
-            Err(AppError::SshTunnelFailed)
-        ));
+        (address, task)
     }
 
     #[tokio::test]
-    async fn blocking_permit_acquisition_is_timeout_bounded() {
-        let limit = Arc::new(tokio::sync::Semaphore::new(1));
-        let _held = limit.clone().acquire_owned().await.unwrap();
+    async fn dns_timeout_fails_closed() {
         let result = connect_with_resolver(
             ssh_config(SshAuthMethod::Agent),
             ConnectionSecrets::default(),
             unused_host_key_store(),
-            limit,
-            Duration::from_millis(20),
-            |_, _| async { Ok(vec!["127.0.0.1:22".parse().unwrap()]) },
+            Duration::from_millis(50),
+            |_, _| async { pending::<io::Result<Vec<SocketAddr>>>().await },
         )
         .await;
         assert!(matches!(result, Err(AppError::SshTunnelFailed)));
     }
 
     #[tokio::test]
-    async fn silent_ssh_banner_is_bounded_by_the_blocking_connect_budget() {
+    async fn silent_ssh_banner_is_bounded_by_the_connect_budget() {
         let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
             .await
             .unwrap();
         let address = listener.local_addr().unwrap();
-        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
         let server = tokio::spawn(async move {
-            let (socket, _) = listener.accept().await.unwrap();
-            let _socket = socket;
-            let _ = release_rx.await;
+            let (_socket, _) = listener.accept().await.unwrap();
+            pending::<()>().await;
         });
-
         let started = Instant::now();
-        let result = tokio::time::timeout(
-            Duration::from_millis(500),
-            connect_with_resolver(
-                ssh_config(SshAuthMethod::Agent),
-                ConnectionSecrets::default(),
-                unused_host_key_store(),
-                Arc::new(tokio::sync::Semaphore::new(1)),
-                Duration::from_millis(75),
-                move |_, _| async move { Ok(vec![address]) },
-            ),
+        let result = connect_with_resolver(
+            ssh_config(SshAuthMethod::Agent),
+            ConnectionSecrets::default(),
+            unused_host_key_store(),
+            Duration::from_millis(100),
+            move |_, _| async move { Ok(vec![address]) },
         )
         .await;
-        let _ = release_tx.send(());
-        server.await.unwrap();
-
-        let result = result.expect("silent banner must not outlive the connect budget");
         assert!(matches!(result, Err(AppError::SshTunnelFailed)));
-        assert!(started.elapsed() < Duration::from_millis(500));
-    }
-
-    #[tokio::test]
-    async fn cancelling_a_silent_handshake_closes_the_socket_and_releases_the_permit() {
-        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-            .await
-            .unwrap();
-        let address = listener.local_addr().unwrap();
-        let (accepted_tx, accepted_rx) = tokio::sync::oneshot::channel();
-        let (release_tx, mut release_rx) = tokio::sync::oneshot::channel();
-        let mut server = tokio::spawn(async move {
-            let (mut socket, _) = listener.accept().await.unwrap();
-            accepted_tx.send(()).unwrap();
-            let mut byte = [0_u8; 1];
-            loop {
-                tokio::select! {
-                    read = socket.read(&mut byte) => match read.unwrap() {
-                        0 => break 0,
-                        _ => continue,
-                    },
-                    _ = &mut release_rx => break 1,
-                }
-            }
-        });
-        let limit = Arc::new(tokio::sync::Semaphore::new(1));
-        let task_limit = Arc::clone(&limit);
-        let connect = tokio::spawn(async move {
-            connect_with_resolver(
-                ssh_config(SshAuthMethod::Agent),
-                ConnectionSecrets::default(),
-                unused_host_key_store(),
-                task_limit,
-                Duration::from_secs(2),
-                move |_, _| async move { Ok(vec![address]) },
-            )
-            .await
-        });
-        accepted_rx.await.unwrap();
-        connect.abort();
-        let _ = connect.await;
-
-        let server_read = match tokio::time::timeout(Duration::from_millis(500), &mut server).await
-        {
-            Ok(result) => result.unwrap(),
-            Err(_) => {
-                let _ = release_tx.send(());
-                server.await.unwrap()
-            }
-        };
-        let permit_released =
-            tokio::time::timeout(Duration::from_millis(500), limit.clone().acquire_owned())
-                .await
-                .is_ok();
-
-        assert_eq!(server_read, 0, "cancel must close the owned socket");
-        assert!(permit_released, "cancel must release the blocking permit");
-    }
-
-    #[test]
-    fn positive_submillisecond_protocol_budget_never_becomes_an_infinite_session_timeout() {
-        assert_eq!(protocol_timeout_millis(Duration::from_nanos(1)), 1);
-        assert_eq!(protocol_timeout_millis(Duration::from_millis(1)), 1);
-        assert_eq!(
-            protocol_timeout_millis(Duration::from_millis(1) + Duration::from_nanos(1)),
-            2
-        );
-    }
-
-    #[test]
-    fn successful_pending_connection_is_disarmed_before_the_cancel_guard_drops() {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (mut server, _) = listener.accept().unwrap();
-        let pending = Arc::new(PendingConnection::default());
-        let cancel_on_drop = CancelPendingConnection(Arc::clone(&pending));
-        pending.register(&client).unwrap();
-
-        pending.disarm();
-        drop(cancel_on_drop);
-        client.try_clone().unwrap().write_all(b"x").unwrap();
-
-        let mut byte = [0_u8; 1];
-        server.read_exact(&mut byte).unwrap();
-        assert_eq!(byte, [b'x']);
+        assert!(started.elapsed() < Duration::from_secs(2));
+        server.abort();
     }
 
     #[test]
@@ -1245,90 +526,6 @@ mod tests {
                 passphrase: Some("key-passphrase"),
             })
         );
-    }
-
-    #[test]
-    fn agent_authentication_tries_the_second_identity_after_the_first_is_rejected() {
-        let authenticated = std::cell::Cell::new(false);
-        let attempts = Mutex::new(Vec::new());
-        let identities = [0_u8, 1, 2];
-
-        let result = authenticate_agent_identities(
-            &identities,
-            Instant::now() + Duration::from_secs(1),
-            |identity| {
-                attempts.lock().push(*identity);
-                if *identity == 1 {
-                    authenticated.set(true);
-                    Ok(())
-                } else {
-                    Err(AppError::SshTunnelFailed)
-                }
-            },
-            || authenticated.get(),
-        );
-
-        assert_eq!(result, Ok(()));
-        assert_eq!(*attempts.lock(), vec![0, 1]);
-    }
-
-    #[test]
-    fn agent_authentication_reports_a_fixed_error_when_all_identities_are_rejected() {
-        let attempts = Mutex::new(Vec::new());
-        let identities = [0_u8, 1, 2];
-
-        let result = authenticate_agent_identities(
-            &identities,
-            Instant::now() + Duration::from_secs(1),
-            |identity| {
-                attempts.lock().push(*identity);
-                Err(AppError::SshTunnelFailed)
-            },
-            || false,
-        );
-
-        assert_eq!(result, Err(AppError::SshTunnelFailed));
-        assert_eq!(*attempts.lock(), identities);
-    }
-
-    #[test]
-    fn agent_authentication_never_attempts_more_than_thirty_two_identities() {
-        let attempts = Mutex::new(Vec::new());
-        let identities = (0_u8..40).collect::<Vec<_>>();
-
-        let result = authenticate_agent_identities(
-            &identities,
-            Instant::now() + Duration::from_secs(1),
-            |identity| {
-                attempts.lock().push(*identity);
-                Err(AppError::SshTunnelFailed)
-            },
-            || false,
-        );
-
-        assert_eq!(result, Err(AppError::SshTunnelFailed));
-        assert_eq!(attempts.lock().len(), MAX_AGENT_IDENTITIES);
-        assert_eq!(attempts.lock().last(), Some(&31));
-    }
-
-    #[test]
-    fn agent_identity_attempts_stop_when_the_shared_deadline_is_exhausted() {
-        let attempts = Mutex::new(Vec::new());
-        let identities = [0_u8, 1, 2];
-
-        let result = authenticate_agent_identities(
-            &identities,
-            Instant::now() + Duration::from_millis(5),
-            |identity| {
-                attempts.lock().push(*identity);
-                std::thread::sleep(Duration::from_millis(20));
-                Err(AppError::SshTunnelFailed)
-            },
-            || false,
-        );
-
-        assert_eq!(result, Err(AppError::SshTunnelFailed));
-        assert_eq!(*attempts.lock(), vec![0]);
     }
 
     #[test]
@@ -1419,9 +616,65 @@ mod tests {
         }
     }
 
+    #[test]
+    fn reconnect_material_retains_only_ssh_credentials() {
+        let secrets = ConnectionSecrets {
+            sentinel_password: Some("sentinel".into()),
+            password: Some("redis".into()),
+            ca_certificate: Some("ca".into()),
+            client_certificate: Some("certificate".into()),
+            client_key: Some("key".into()),
+            ssh_password: Some("ssh-password".into()),
+            ssh_private_key: Some("ssh-private-key".into()),
+            ssh_passphrase: Some("ssh-passphrase".into()),
+            ssh_identity_file: Some("/ssh/identity".into()),
+            ssh_known_hosts_file: Some("/ssh/known-hosts".into()),
+        };
+
+        assert_eq!(
+            ssh_connection_secrets(&secrets),
+            ConnectionSecrets {
+                ssh_password: Some("ssh-password".into()),
+                ssh_private_key: Some("ssh-private-key".into()),
+                ssh_passphrase: Some("ssh-passphrase".into()),
+                ssh_identity_file: Some("/ssh/identity".into()),
+                ..ConnectionSecrets::default()
+            }
+        );
+    }
+
+    #[test]
+    fn inline_private_key_is_decoded_and_invalid_material_fails_closed() {
+        let key = russh::keys::PrivateKey::random(
+            &mut russh::keys::key::safe_rng(),
+            russh::keys::Algorithm::Ed25519,
+        )
+        .unwrap()
+        .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+        .unwrap();
+        let secrets = ConnectionSecrets {
+            ssh_private_key: Some(key.to_string()),
+            ..Default::default()
+        };
+        assert!(matches!(
+            credentials_for(&ssh_config(SshAuthMethod::PrivateKey), &secrets)
+                .unwrap()
+                .as_slice(),
+            [SshCredential::PrivateKey(_)]
+        ));
+        let secrets = ConnectionSecrets {
+            ssh_private_key: Some("not a key".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            credentials_for(&ssh_config(SshAuthMethod::PrivateKey), &secrets).err(),
+            Some(AppError::SshTunnelFailed)
+        );
+    }
+
     #[tokio::test]
     async fn invalid_or_overlong_forward_targets_are_rejected_before_registration() {
-        let (transport, backend) = test_backend_transport();
+        let (transport, backend) = test_forwarding_transport(Vec::new());
         let overlong = "a".repeat(257);
         for host in [
             " bad",
@@ -1443,217 +696,43 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn one_authenticated_session_forwards_sentinel_seed_and_primary() {
-        let (transport, backend) = test_backend_transport();
+    async fn one_session_forwards_sentinel_seed_and_primary() {
+        let (sentinel, sentinel_server) = echo_server().await;
+        let (primary, primary_server) = echo_server().await;
+        let (transport, backend) = test_forwarding_transport(vec![
+            (endpoint("sentinel.internal", 26379), sentinel),
+            (endpoint("redis.internal", 6379), primary),
+        ]);
         let seed = transport
             .forward(&endpoint("sentinel.internal", 26379))
             .await
             .unwrap();
-        let primary = transport
+        let primary_forward = transport
             .forward(&endpoint("redis.internal", 6379))
             .await
             .unwrap();
-        let seed_endpoint = seed.local_endpoint();
-        let primary_endpoint = primary.local_endpoint();
-        let seed_socket =
-            tokio::net::TcpStream::connect((seed_endpoint.host.as_str(), seed_endpoint.port))
+        assert_ne!(seed.local_endpoint(), primary_forward.local_endpoint());
+        for forward in [&seed, &primary_forward] {
+            let local = forward.local_endpoint();
+            let mut socket = tokio::net::TcpStream::connect((local.host.as_str(), local.port))
                 .await
                 .unwrap();
-        let primary_socket =
-            tokio::net::TcpStream::connect((primary_endpoint.host.as_str(), primary_endpoint.port))
-                .await
-                .unwrap();
-        backend.wait_for_active_proxy_count(2).await;
-        assert_ne!(seed.local_endpoint(), primary.local_endpoint());
-        assert_eq!(backend.authenticated_session_count(), 1);
+            socket.write_all(b"ping").await.unwrap();
+            let mut reply = [0_u8; 4];
+            socket.read_exact(&mut reply).await.unwrap();
+            assert_eq!(&reply, b"ping");
+        }
         let forwarded_targets = backend.forwarded_targets();
         assert_eq!(forwarded_targets.len(), 2);
         assert!(forwarded_targets.contains(&endpoint("sentinel.internal", 26379)));
         assert!(forwarded_targets.contains(&endpoint("redis.internal", 6379)));
-        drop(seed_socket);
-        drop(primary_socket);
-    }
-
-    #[tokio::test]
-    async fn idle_forwards_do_not_consume_proxy_worker_capacity() {
-        let (transport, backend) = test_backend_transport();
-        let mut forwards = Vec::new();
-        for index in 0..=MAX_PROXY_WORKERS {
-            forwards.push(
-                transport
-                    .forward(&endpoint(&format!("redis-{index}.internal"), 6379))
-                    .await
-                    .unwrap(),
-            );
-        }
-        tokio::task::yield_now().await;
-        let local_endpoint = forwards.last().unwrap().local_endpoint();
-        let socket =
-            tokio::net::TcpStream::connect((local_endpoint.host.as_str(), local_endpoint.port))
-                .await
-                .unwrap();
-        backend.wait_for_active_proxy_count(1).await;
-        assert_eq!(
-            backend.forwarded_targets(),
-            vec![endpoint("redis-32.internal", 6379)]
-        );
-        drop(socket);
-    }
-
-    #[tokio::test]
-    async fn idle_session_sends_keepalive_without_any_forward() {
-        let backend = Arc::new(TestBackend::new());
-        authenticate_test_backend(&backend);
-        let _transport = SshTransport::from_backend_with_keepalive(
-            backend.clone(),
-            MAX_PROXY_WORKERS,
-            Duration::from_millis(5),
-        );
-
-        backend.wait_for_keepalive_count(1).await;
-    }
-
-    #[tokio::test]
-    async fn would_block_keepalive_is_retried_without_marking_the_forward_unhealthy() {
-        let backend = Arc::new(TestBackend::new());
-        backend.keepalive_would_block.store(2, Ordering::SeqCst);
-        authenticate_test_backend(&backend);
-        let transport = SshTransport::from_backend_with_keepalive(
-            backend.clone(),
-            MAX_PROXY_WORKERS,
-            Duration::from_millis(5),
-        );
-        let forward = transport
-            .forward(&endpoint("redis.internal", 6379))
-            .await
-            .unwrap();
-
-        backend.wait_for_keepalive_count(3).await;
-
-        assert!(forward.is_healthy());
-    }
-
-    #[tokio::test]
-    async fn failed_keepalive_marks_transport_and_forward_unhealthy() {
-        let backend = Arc::new(TestBackend::new());
-        backend.keepalive_fails.store(true, Ordering::SeqCst);
-        authenticate_test_backend(&backend);
-        let transport = SshTransport::from_backend_with_keepalive(
-            backend.clone(),
-            MAX_PROXY_WORKERS,
-            Duration::from_millis(5),
-        );
-        let forward = transport
-            .forward(&endpoint("redis.internal", 6379))
-            .await
-            .unwrap();
-
-        backend.wait_for_keepalive_count(1).await;
-        backend.wait_for_unhealthy(&forward).await;
-
-        assert!(!forward.is_healthy());
-        tokio::time::timeout(Duration::from_secs(1), async {
-            while !backend.disconnected.load(Ordering::SeqCst) {
-                tokio::task::yield_now().await;
-            }
-        })
-        .await
-        .expect("failed keepalive must close the old SSH socket");
-    }
-
-    #[tokio::test]
-    async fn dropping_the_final_session_owner_stops_keepalive() {
-        let backend = Arc::new(TestBackend::new());
-        authenticate_test_backend(&backend);
-        let transport = SshTransport::from_backend_with_keepalive(
-            backend.clone(),
-            MAX_PROXY_WORKERS,
-            Duration::from_millis(5),
-        );
-        backend.wait_for_keepalive_count(1).await;
-
-        drop(transport);
-        assert!(backend.disconnected.load(Ordering::SeqCst));
-        tokio::time::sleep(Duration::from_millis(10)).await;
-        let calls_after_drop = backend.keepalive_calls.load(Ordering::SeqCst);
-        tokio::time::sleep(Duration::from_millis(25)).await;
-
-        assert_eq!(
-            backend.keepalive_calls.load(Ordering::SeqCst),
-            calls_after_drop
-        );
-    }
-
-    #[tokio::test]
-    async fn final_public_owner_disconnects_while_keepalive_worker_is_blocked() {
-        let backend = Arc::new(TestBackend::new());
-        backend.block_keepalive.store(true, Ordering::SeqCst);
-        authenticate_test_backend(&backend);
-        let transport = SshTransport::from_backend_with_keepalive(
-            backend.clone(),
-            MAX_PROXY_WORKERS,
-            Duration::from_millis(5),
-        );
-        backend.wait_for_keepalive_count(1).await;
-
-        drop(transport);
-
-        assert!(backend.disconnected.load(Ordering::SeqCst));
-        backend.block_keepalive.store(false, Ordering::SeqCst);
-    }
-
-    #[tokio::test]
-    async fn periodic_keepalive_does_not_consume_proxy_capacity() {
-        let backend = Arc::new(TestBackend::new());
-        authenticate_test_backend(&backend);
-        let transport =
-            SshTransport::from_backend_with_keepalive(backend.clone(), 1, Duration::from_millis(5));
-        backend.wait_for_keepalive_count(1).await;
-        let forward = transport
-            .forward(&endpoint("redis.internal", 6379))
-            .await
-            .unwrap();
-        let endpoint = forward.local_endpoint();
-
-        let socket = tokio::net::TcpStream::connect((endpoint.host.as_str(), endpoint.port))
-            .await
-            .unwrap();
-
-        backend.wait_for_active_proxy_count(1).await;
-        drop(socket);
-    }
-
-    #[tokio::test]
-    async fn saturated_proxy_capacity_closes_newly_accepted_socket() {
-        let backend = Arc::new(TestBackend::new());
-        authenticate_test_backend(&backend);
-        let transport = SshTransport::from_backend_with_proxy_limit(backend.clone(), 1);
-        let forward = transport
-            .forward(&endpoint("redis.internal", 6379))
-            .await
-            .unwrap();
-        let endpoint = forward.local_endpoint();
-        let first = tokio::net::TcpStream::connect((endpoint.host.as_str(), endpoint.port))
-            .await
-            .unwrap();
-        backend.wait_for_active_proxy_count(1).await;
-        let mut rejected = tokio::net::TcpStream::connect((endpoint.host.as_str(), endpoint.port))
-            .await
-            .unwrap();
-        use tokio::io::AsyncReadExt;
-        let mut byte = [0_u8; 1];
-        let read = tokio::time::timeout(Duration::from_secs(1), rejected.read(&mut byte))
-            .await
-            .expect("saturated accepted socket must be closed promptly")
-            .unwrap();
-        assert_eq!(read, 0);
-        assert_eq!(backend.active_proxies.load(Ordering::SeqCst), 1);
-        drop(first);
+        sentinel_server.abort();
+        primary_server.abort();
     }
 
     #[tokio::test]
     async fn dropping_forward_closes_the_app_owned_listener() {
-        let (transport, _) = test_backend_transport();
+        let (transport, _) = test_forwarding_transport(Vec::new());
         let forward = transport
             .forward(&endpoint("redis.internal", 6379))
             .await
@@ -1684,32 +763,33 @@ mod tests {
 
     #[tokio::test]
     async fn dropping_forward_closes_active_local_proxy_socket() {
-        let (transport, backend) = test_backend_transport();
+        let (target, server) = echo_server().await;
+        let (transport, backend) =
+            test_forwarding_transport(vec![(endpoint("redis.internal", 6379), target)]);
         let forward = transport
             .forward(&endpoint("redis.internal", 6379))
             .await
             .unwrap();
-        let endpoint = forward.local_endpoint();
-        let mut socket = tokio::net::TcpStream::connect((endpoint.host.as_str(), endpoint.port))
+        let local = forward.local_endpoint();
+        let mut socket = tokio::net::TcpStream::connect((local.host.as_str(), local.port))
             .await
             .unwrap();
-        backend.wait_for_active_proxy().await;
-        drop(forward);
-        backend.wait_for_channel_drop().await;
-        assert!(!backend.disconnected.load(Ordering::SeqCst));
-
-        use tokio::io::AsyncReadExt;
+        socket.write_all(b"x").await.unwrap();
         let mut byte = [0_u8; 1];
+        socket.read_exact(&mut byte).await.unwrap();
+
+        drop(forward);
+        assert!(!backend.disconnected.load(Ordering::SeqCst));
         let result = tokio::time::timeout(Duration::from_secs(1), socket.read(&mut byte))
             .await
-            .expect("dropping a forward must promptly close active local sockets")
-            .unwrap();
-        assert_eq!(result, 0);
+            .expect("dropping a forward must promptly close active local sockets");
+        assert!(result.map(|size| size == 0).unwrap_or(true));
+        server.abort();
     }
 
     #[tokio::test]
     async fn session_disconnects_only_after_transport_and_forwards_are_released() {
-        let (transport, backend) = test_backend_transport();
+        let (transport, backend) = test_forwarding_transport(Vec::new());
         let forward = transport
             .forward(&endpoint("redis.internal", 6379))
             .await
@@ -1717,45 +797,30 @@ mod tests {
         drop(transport);
         assert!(!backend.disconnected.load(Ordering::SeqCst));
         drop(forward);
-        assert!(backend.disconnected.load(Ordering::SeqCst));
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while !backend.disconnected.load(Ordering::SeqCst) {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("releasing the final forward must close the session");
     }
 
     #[tokio::test]
-    async fn final_public_owner_disconnects_while_open_channel_worker_is_blocked() {
-        let backend = Arc::new(TestBackend::new_blocked());
-        authenticate_test_backend(&backend);
-        let transport = SshTransport::from_backend(backend.clone());
+    async fn closed_session_marks_forward_unhealthy() {
+        let (transport, backend) = test_forwarding_transport(Vec::new());
         let forward = transport
             .forward(&endpoint("redis.internal", 6379))
             .await
             .unwrap();
-        let endpoint = forward.local_endpoint();
-        let mut socket = tokio::net::TcpStream::connect((endpoint.host.as_str(), endpoint.port))
-            .await
-            .unwrap();
-        backend.wait_for_open_started().await;
-
-        drop(transport);
-        assert!(!backend.disconnected.load(Ordering::SeqCst));
-        drop(forward);
-        assert!(backend.disconnected.load(Ordering::SeqCst));
-        backend.wait_for_open_cancelled().await;
-
-        use tokio::io::AsyncReadExt;
-        let mut byte = [0_u8; 1];
-        assert_eq!(
-            tokio::time::timeout(Duration::from_secs(1), socket.read(&mut byte))
-                .await
-                .unwrap()
-                .unwrap(),
-            0
-        );
+        assert!(forward.is_healthy());
+        backend.healthy.store(false, Ordering::SeqCst);
+        assert!(!forward.is_healthy());
     }
 
     #[tokio::test]
     async fn backend_transport_without_connection_material_cannot_reconnect() {
-        let (transport, _) = test_backend_transport();
-
+        let (transport, _) = test_forwarding_transport(Vec::new());
         assert!(matches!(
             transport.reconnect().await,
             Err(AppError::SshTunnelFailed)
@@ -1795,7 +860,7 @@ mod tests {
         key.extend_from_slice(&32_u32.to_be_bytes());
         key.extend_from_slice(&[7_u8; 32]);
         let Err(AppError::SshHostKeyUnknown(id)) =
-            wrong_store.verify(&config.host, config.port, &key, ssh2::HostKeyType::Ed25519)
+            wrong_store.verify(&config.host, config.port, &key)
         else {
             panic!("expected a replacement test key challenge");
         };
@@ -1805,249 +870,5 @@ mod tests {
             transport.reconnect().await,
             Err(AppError::SshHostKeyChanged)
         ));
-    }
-
-    #[test]
-    fn reconnect_material_retains_only_ssh_credentials() {
-        let secrets = ConnectionSecrets {
-            sentinel_password: Some("sentinel".into()),
-            password: Some("redis".into()),
-            ca_certificate: Some("ca".into()),
-            client_certificate: Some("certificate".into()),
-            client_key: Some("key".into()),
-            ssh_password: Some("ssh-password".into()),
-            ssh_private_key: Some("ssh-private-key".into()),
-            ssh_passphrase: Some("ssh-passphrase".into()),
-            ssh_identity_file: Some("/ssh/identity".into()),
-            ssh_known_hosts_file: Some("/ssh/known-hosts".into()),
-        };
-
-        assert_eq!(
-            ssh_connection_secrets(&secrets),
-            ConnectionSecrets {
-                ssh_password: Some("ssh-password".into()),
-                ssh_private_key: Some("ssh-private-key".into()),
-                ssh_passphrase: Some("ssh-passphrase".into()),
-                ssh_identity_file: Some("/ssh/identity".into()),
-                ..ConnectionSecrets::default()
-            }
-        );
-    }
-
-    struct TestBackend {
-        authenticated: AtomicUsize,
-        active_proxies: AtomicUsize,
-        forwarded: Mutex<Vec<ConnectionEndpoint>>,
-        disconnected: AtomicBool,
-        block_open: AtomicBool,
-        open_started: AtomicBool,
-        open_cancelled: AtomicBool,
-        channel_drops: Arc<AtomicUsize>,
-        keepalive_calls: AtomicUsize,
-        keepalive_would_block: AtomicUsize,
-        keepalive_fails: AtomicBool,
-        block_keepalive: AtomicBool,
-    }
-
-    impl TestBackend {
-        fn authenticated_session_count(&self) -> usize {
-            self.authenticated.load(Ordering::SeqCst)
-        }
-
-        fn forwarded_targets(&self) -> Vec<ConnectionEndpoint> {
-            self.forwarded.lock().clone()
-        }
-
-        fn new() -> Self {
-            Self {
-                authenticated: AtomicUsize::new(0),
-                active_proxies: AtomicUsize::new(0),
-                forwarded: Mutex::new(Vec::new()),
-                disconnected: AtomicBool::new(false),
-                block_open: AtomicBool::new(false),
-                open_started: AtomicBool::new(false),
-                open_cancelled: AtomicBool::new(false),
-                channel_drops: Arc::new(AtomicUsize::new(0)),
-                keepalive_calls: AtomicUsize::new(0),
-                keepalive_would_block: AtomicUsize::new(0),
-                keepalive_fails: AtomicBool::new(false),
-                block_keepalive: AtomicBool::new(false),
-            }
-        }
-
-        fn new_blocked() -> Self {
-            let backend = Self::new();
-            backend.block_open.store(true, Ordering::SeqCst);
-            backend
-        }
-
-        async fn wait_for_active_proxy_count(&self, count: usize) {
-            tokio::time::timeout(Duration::from_secs(1), async {
-                while self.active_proxies.load(Ordering::SeqCst) < count {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .expect("test backend proxy worker did not start");
-        }
-
-        async fn wait_for_active_proxy(&self) {
-            self.wait_for_active_proxy_count(1).await;
-        }
-
-        async fn wait_for_open_started(&self) {
-            tokio::time::timeout(Duration::from_secs(1), async {
-                while !self.open_started.load(Ordering::SeqCst) {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .expect("blocked open_channel did not start");
-        }
-
-        async fn wait_for_open_cancelled(&self) {
-            tokio::time::timeout(Duration::from_secs(1), async {
-                while !self.open_cancelled.load(Ordering::SeqCst) {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .expect("blocked open_channel did not observe cancellation");
-        }
-
-        async fn wait_for_channel_drop(&self) {
-            tokio::time::timeout(Duration::from_secs(1), async {
-                while self.channel_drops.load(Ordering::SeqCst) == 0 {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .expect("active proxy channel was not dropped after cancellation");
-        }
-
-        async fn wait_for_keepalive_count(&self, count: usize) {
-            tokio::time::timeout(Duration::from_secs(1), async {
-                while self.keepalive_calls.load(Ordering::SeqCst) < count {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .expect("SSH keepalive was not sent");
-        }
-
-        async fn wait_for_unhealthy(&self, forward: &SshForward) {
-            tokio::time::timeout(Duration::from_secs(1), async {
-                while forward.is_healthy() {
-                    tokio::task::yield_now().await;
-                }
-            })
-            .await
-            .expect("failed SSH keepalive did not mark the transport unhealthy");
-        }
-    }
-
-    impl SessionBackend for TestBackend {
-        fn authenticate(
-            &self,
-            _config: &SshConfig,
-            _secrets: &ConnectionSecrets,
-            _deadline: Instant,
-        ) -> Result<(), AppError> {
-            self.authenticated.fetch_add(1, Ordering::SeqCst);
-            Ok(())
-        }
-
-        fn open_channel(
-            &self,
-            target: &ConnectionEndpoint,
-            cancelled: &AtomicBool,
-        ) -> Result<Box<dyn ProxyChannel>, AppError> {
-            self.open_started.store(true, Ordering::SeqCst);
-            while self.block_open.load(Ordering::SeqCst) {
-                if cancelled.load(Ordering::SeqCst) {
-                    self.open_cancelled.store(true, Ordering::SeqCst);
-                    return Err(AppError::SshTunnelFailed);
-                }
-                std::thread::sleep(PROXY_IDLE_WAIT);
-            }
-            self.forwarded.lock().push(target.clone());
-            self.active_proxies.fetch_add(1, Ordering::SeqCst);
-            Ok(Box::new(TestChannel {
-                drops: self.channel_drops.clone(),
-            }))
-        }
-
-        fn disconnect(&self) {
-            self.disconnected.store(true, Ordering::SeqCst);
-        }
-
-        fn keepalive(&self) -> io::Result<()> {
-            self.keepalive_calls.fetch_add(1, Ordering::SeqCst);
-            while self.block_keepalive.load(Ordering::SeqCst) {
-                std::thread::sleep(PROXY_IDLE_WAIT);
-            }
-            let remaining = self.keepalive_would_block.load(Ordering::SeqCst);
-            if remaining > 0 {
-                self.keepalive_would_block.fetch_sub(1, Ordering::SeqCst);
-                return Err(io::ErrorKind::WouldBlock.into());
-            }
-            if self.keepalive_fails.load(Ordering::SeqCst) {
-                return Err(io::ErrorKind::ConnectionReset.into());
-            }
-            Ok(())
-        }
-    }
-
-    struct TestChannel {
-        drops: Arc<AtomicUsize>,
-    }
-
-    impl Drop for TestChannel {
-        fn drop(&mut self) {
-            self.drops.fetch_add(1, Ordering::SeqCst);
-        }
-    }
-
-    impl Read for TestChannel {
-        fn read(&mut self, _buffer: &mut [u8]) -> io::Result<usize> {
-            Err(io::ErrorKind::WouldBlock.into())
-        }
-    }
-
-    impl Write for TestChannel {
-        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
-            Ok(buffer.len())
-        }
-
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    impl ProxyChannel for TestChannel {
-        fn eof(&self) -> bool {
-            false
-        }
-
-        fn send_eof(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    fn test_backend_transport() -> (SshTransport, Arc<TestBackend>) {
-        let backend = Arc::new(TestBackend::new());
-        authenticate_test_backend(&backend);
-        let transport = SshTransport::from_backend(backend.clone());
-        (transport, backend)
-    }
-
-    fn authenticate_test_backend(backend: &Arc<TestBackend>) {
-        authenticate_backend(
-            backend.as_ref(),
-            &ssh_config(SshAuthMethod::Agent),
-            &ConnectionSecrets::default(),
-            Instant::now() + SSH_CONNECT_TIMEOUT,
-        )
-        .unwrap();
     }
 }

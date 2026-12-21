@@ -19,7 +19,6 @@ use rustls::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use ssh2::Session;
 use tauri::Manager;
 
 pub use secrets_vault::EsSecretsVault;
@@ -744,57 +743,32 @@ fn map_reqwest_error(error: reqwest::Error) -> String {
     error.to_string()
 }
 
-fn authenticate_ssh(
-    session: &Session,
+/// 按配置组装 SSH 凭据。私钥始终从调用方读取的字节快照解析（各平台一致），
+/// 这样会话池按凭据标签复用会话时不会跨越私钥文件的轮换。
+fn ssh_credentials(
     config: &SshTunnelConfig,
     ssh_secret: Option<&str>,
     private_key: Option<&[u8]>,
-) -> Result<(), String> {
+) -> Result<Vec<crate::ssh_transport::SshCredential>, String> {
+    use crate::ssh_transport::SshCredential;
     match config.auth_method {
         SshAuthMethod::Password => {
             let password = ssh_secret
                 .filter(|secret| !secret.is_empty())
                 .ok_or_else(|| "SSH 已启用密码认证，但未找到已保存的 SSH 密码。".to_string())?;
-
-            session
-                .userauth_password(&config.username, password)
-                .map_err(|error| format!("SSH 密码认证失败：{error}"))?;
+            Ok(vec![SshCredential::Password(password.to_string())])
         }
         SshAuthMethod::PrivateKey => {
-            let private_key_path = config.private_key_path.trim();
-            if private_key_path.is_empty() {
+            if config.private_key_path.trim().is_empty() {
                 return Err("SSH 私钥路径不能为空。".into());
             }
-
             let private_key = private_key.ok_or_else(|| "未读取 SSH 私钥。".to_string())?;
-            #[cfg(unix)]
-            session
-                .userauth_pubkey_memory(
-                    &config.username,
-                    None,
-                    std::str::from_utf8(private_key).map_err(|e| e.to_string())?,
-                    ssh_secret.filter(|secret| !secret.is_empty()),
-                )
+            let text = std::str::from_utf8(private_key)
                 .map_err(|error| format!("SSH 私钥认证失败：{error}"))?;
-            #[cfg(not(unix))]
-            {
-                let _ = private_key;
-                session
-                    .userauth_pubkey_file(
-                        &config.username,
-                        None,
-                        Path::new(private_key_path),
-                        ssh_secret.filter(|secret| !secret.is_empty()),
-                    )
-                    .map_err(|error| format!("SSH 私钥认证失败：{error}"))?;
-            }
+            SshCredential::private_key_from_text(text, ssh_secret)
+                .map(|credential| vec![credential])
+                .map_err(|error| format!("SSH 私钥认证失败：{error}"))
         }
-    }
-
-    if session.authenticated() {
-        Ok(())
-    } else {
-        Err("SSH 认证未通过。".into())
     }
 }
 
@@ -830,14 +804,11 @@ fn perform_ssh_validation_until(
             deadline,
         )?;
         let session = lease.session();
-        let fingerprint = verify_ssh_host_key(
-            &payload.ssh_tunnel,
-            session.host_key_hash(ssh2::HashType::Sha256),
-            true,
-        )?;
+        let fingerprint =
+            verify_ssh_host_key(&payload.ssh_tunnel, Some(session.host_key_sha256()), true)?;
         diagnostics.push(format!("SSH 主机指纹：{fingerprint}"));
         diagnostics.push("SSH 认证成功。".into());
-        let _ = session.disconnect(None, "esx validation completed", None);
+        session.disconnect();
         Ok(())
     })();
 

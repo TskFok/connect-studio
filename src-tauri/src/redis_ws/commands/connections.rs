@@ -424,8 +424,8 @@ fn resolve_ssh_secrets(
         SshAuthMethod::PrivateKey => {
             secrets.ssh_password = None;
             if let Some(key) = &input.ssh_private_key {
-                // ssh2 accepts OpenSSH, PEM and encrypted keys. TLS key validation
-                // is intentionally not used; ssh2 validates the selected key at authentication.
+                // The SSH transport accepts OpenSSH, PEM, PKCS#8 and encrypted keys. TLS key validation
+                // is intentionally not used; the selected key is validated at authentication.
                 secrets.ssh_private_key = Some(key.clone());
             }
             if let Some(path) = &input.ssh_identity_file {
@@ -1180,7 +1180,7 @@ mod tests {
         key.extend_from_slice(b"ssh-ed25519");
         key.extend_from_slice(&32_u32.to_be_bytes());
         key.extend_from_slice(&[7_u8; 32]);
-        let pending_id = |host| match store.verify(host, 22, &key, ssh2::HostKeyType::Ed25519) {
+        let pending_id = |host| match store.verify(host, 22, &key) {
             Err(AppError::SshHostKeyUnknown(id)) => id.to_string(),
             result => panic!("expected challenge, got {result:?}"),
         };
@@ -1230,10 +1230,7 @@ mod tests {
         assert_eq!(challenge.as_object().unwrap().len(), 5);
         assert!(!directory.path().join("known_hosts").exists());
         invoke("trust_ssh_host_key", &accepted).unwrap();
-        assert_eq!(
-            store.verify("accepted.example", 22, &key, ssh2::HostKeyType::Ed25519),
-            Ok(())
-        );
+        assert_eq!(store.verify("accepted.example", 22, &key), Ok(()));
         invoke("discard_ssh_host_key", &cancelled).unwrap();
         assert_eq!(
             invoke("trust_ssh_host_key", &cancelled).unwrap_err()["code"],
@@ -1250,7 +1247,7 @@ mod tests {
         let stale = pending_id("stale.example");
         invoke("clear_ssh_known_hosts", "").unwrap();
         assert!(matches!(
-            store.verify("accepted.example", 22, &key, ssh2::HostKeyType::Ed25519),
+            store.verify("accepted.example", 22, &key),
             Err(AppError::SshHostKeyUnknown(_))
         ));
         assert_eq!(

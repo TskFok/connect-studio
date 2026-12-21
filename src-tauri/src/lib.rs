@@ -12,6 +12,7 @@ mod local_paths;
 mod logging;
 pub(crate) mod master_key;
 pub mod redis_ws;
+mod ssh_transport;
 mod terminal;
 
 use serde::Serialize;

@@ -11,7 +11,6 @@ use base64::{
     Engine,
 };
 use ring::digest::{digest, SHA256};
-use ssh2::{CheckResult, HostKeyType, KnownHostFileKind, KnownHosts};
 use uuid::Uuid;
 
 use super::private_file::{lock_private_file, open_private_file, write_private_file};
@@ -62,23 +61,17 @@ impl SshHostKeyStore {
         }
     }
 
-    pub fn verify(
-        &self,
-        host: &str,
-        port: u16,
-        key: &[u8],
-        key_type: HostKeyType,
-    ) -> Result<(), AppError> {
-        let algorithm = key_algorithm(key_type)?;
+    /// `key` 为主机公钥的 SSH 线格式编码。
+    pub fn verify(&self, host: &str, port: u16, key: &[u8]) -> Result<(), AppError> {
+        let algorithm = key_algorithm(key)?;
         if !valid_host(host) || port == 0 || !valid_key(key, algorithm) {
             return Err(AppError::SshTunnelFailed);
         }
         let (known_hosts, raw) = self.load()?;
         let reset_epoch = reset_epoch(&raw)?;
-        match known_hosts.check_port(host, port, key) {
+        match check_port(&known_hosts, host, port, key) {
             CheckResult::Match => Ok(()),
             CheckResult::Mismatch => Err(AppError::SshHostKeyChanged),
-            CheckResult::Failure => Err(AppError::SshHostKeyStoreFailed),
             CheckResult::NotFound => {
                 if let Some(shared_path) = self.shared_known_hosts.as_ref() {
                     let _shared_guard =
@@ -170,10 +163,14 @@ impl SshHostKeyStore {
         if reset_epoch(&raw)? != value.reset_epoch {
             return Err(AppError::SshHostKeyChallengeExpired);
         }
-        match known_hosts.check_port(&value.challenge.host, value.challenge.port, &value.key) {
+        match check_port(
+            &known_hosts,
+            &value.challenge.host,
+            value.challenge.port,
+            &value.key,
+        ) {
             CheckResult::Match => return Ok(()),
             CheckResult::Mismatch => return Err(AppError::SshHostKeyChanged),
-            CheckResult::Failure => return Err(AppError::SshHostKeyStoreFailed),
             CheckResult::NotFound => (),
         }
         if !raw.is_empty() && !raw.ends_with('\n') {
@@ -266,7 +263,7 @@ impl SshHostKeyStore {
         crate::es::terminal_ssh::build_host_key_method_pref(&algorithms)
     }
 
-    fn load(&self) -> Result<(KnownHosts, String), AppError> {
+    fn load(&self) -> Result<(Vec<KnownHostEntry>, String), AppError> {
         let mut raw = String::new();
         match open_private_file(&self.path) {
             Ok(file) => {
@@ -280,16 +277,13 @@ impl SshHostKeyStore {
             Err(error) if error.kind() == ErrorKind::NotFound => (),
             Err(_) => return Err(AppError::SshHostKeyStoreFailed),
         }
-        let session = ssh2::Session::new().map_err(|_| AppError::SshHostKeyStoreFailed)?;
-        let mut known_hosts = session
-            .known_hosts()
-            .map_err(|_| AppError::SshHostKeyStoreFailed)?;
+        let mut known_hosts = Vec::new();
         for line in raw
             .lines()
             .map(str::trim)
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
         {
-            // libssh2 can ignore unsupported/malformed lines. Validate the key fields first.
+            // Reject malformed lines instead of silently ignoring them.
             let mut fields = line.split_whitespace();
             let host = fields.next().ok_or(AppError::SshHostKeyStoreFailed)?;
             let algorithm = fields.next().ok_or(AppError::SshHostKeyStoreFailed)?;
@@ -303,11 +297,51 @@ impl SshHostKeyStore {
             {
                 return Err(AppError::SshHostKeyStoreFailed);
             }
-            known_hosts
-                .read_str(line, KnownHostFileKind::OpenSSH)
-                .map_err(|_| AppError::SshHostKeyStoreFailed)?;
+            known_hosts.push(KnownHostEntry {
+                host_field: host.to_owned(),
+                key,
+            });
         }
         Ok((known_hosts, raw))
+    }
+}
+
+struct KnownHostEntry {
+    host_field: String,
+    key: Vec<u8>,
+}
+
+enum CheckResult {
+    Match,
+    Mismatch,
+    NotFound,
+}
+
+/// Same lookup as the libssh2 store this replaces: `[host]:port` first, then the bare
+/// host name; any recorded key for a matching name that differs is a mismatch, whatever
+/// its algorithm (the connection prefers recorded algorithms to avoid false mismatches).
+fn check_port(entries: &[KnownHostEntry], host: &str, port: u16, key: &[u8]) -> CheckResult {
+    let bracketed = format!("[{host}]:{port}");
+    let mut mismatch = false;
+    for name in [bracketed.as_str(), host] {
+        for entry in entries {
+            let matched = entry
+                .host_field
+                .split(',')
+                .any(|pattern| crate::ssh_transport::known_hosts::matches_target(pattern, name));
+            if !matched {
+                continue;
+            }
+            if entry.key == key {
+                return CheckResult::Match;
+            }
+            mismatch = true;
+        }
+    }
+    if mismatch {
+        CheckResult::Mismatch
+    } else {
+        CheckResult::NotFound
     }
 }
 
@@ -408,16 +442,20 @@ fn fingerprint_pin_matches(pin: &str, sha256_digest: &[u8]) -> bool {
         && trimmed["SHA256:".len()..].trim_end_matches('=') == expected
 }
 
-fn key_algorithm(key_type: HostKeyType) -> Result<&'static str, AppError> {
-    match key_type {
-        HostKeyType::Rsa => Ok("ssh-rsa"),
-        HostKeyType::Dss => Ok("ssh-dss"),
-        HostKeyType::Ecdsa256 => Ok("ecdsa-sha2-nistp256"),
-        HostKeyType::Ecdsa384 => Ok("ecdsa-sha2-nistp384"),
-        HostKeyType::Ecdsa521 => Ok("ecdsa-sha2-nistp521"),
-        HostKeyType::Ed25519 => Ok("ssh-ed25519"),
-        HostKeyType::Unknown => Err(AppError::SshTunnelFailed),
-    }
+fn key_algorithm(key: &[u8]) -> Result<&'static str, AppError> {
+    let mut remaining = key;
+    let name = take_key_field(&mut remaining).ok_or(AppError::SshTunnelFailed)?;
+    [
+        "ssh-rsa",
+        "ssh-dss",
+        "ecdsa-sha2-nistp256",
+        "ecdsa-sha2-nistp384",
+        "ecdsa-sha2-nistp521",
+        "ssh-ed25519",
+    ]
+    .into_iter()
+    .find(|algorithm| algorithm.as_bytes() == name)
+    .ok_or(AppError::SshTunnelFailed)
 }
 
 #[cfg(test)]
@@ -438,7 +476,7 @@ mod tests {
     }
 
     fn challenge_id(store: &SshHostKeyStore, host: &str) -> Uuid {
-        match store.verify(host, 22, &key(), HostKeyType::Ed25519) {
+        match store.verify(host, 22, &key()) {
             Err(AppError::SshHostKeyUnknown(id)) => id,
             result => panic!("expected challenge, got {result:?}"),
         }
@@ -494,12 +532,9 @@ mod tests {
         let store =
             SshHostKeyStore::with_shared_known_hosts(redis_known_hosts, shared_known_hosts.clone());
 
+        assert_eq!(store.verify("106.14.192.55", 10022, &trusted), Ok(()));
         assert_eq!(
-            store.verify("106.14.192.55", 10022, &trusted, HostKeyType::Ed25519),
-            Ok(())
-        );
-        assert_eq!(
-            store.verify("106.14.192.55", 10022, &other, HostKeyType::Ed25519),
+            store.verify("106.14.192.55", 10022, &other),
             Err(AppError::SshHostKeyChanged)
         );
 
@@ -509,7 +544,7 @@ mod tests {
         );
         std::fs::write(&shared_known_hosts, revoked_line).unwrap();
         assert_eq!(
-            store.verify("106.14.192.55", 10022, &trusted, HostKeyType::Ed25519),
+            store.verify("106.14.192.55", 10022, &trusted),
             Err(AppError::SshHostKeyChanged)
         );
     }
@@ -545,5 +580,79 @@ mod tests {
             prefs.starts_with("rsa-sha2-512,rsa-sha2-256,ssh-rsa,"),
             "unexpected prefs: {prefs}"
         );
+    }
+
+    fn entry(host_field: &str, key: Vec<u8>) -> KnownHostEntry {
+        KnownHostEntry {
+            host_field: host_field.to_owned(),
+            key,
+        }
+    }
+
+    fn hashed(target: &str) -> String {
+        use hmac::{Hmac, Mac};
+        let salt = [5_u8; 20];
+        let hash = Hmac::<sha1::Sha1>::new_from_slice(&salt)
+            .unwrap()
+            .chain_update(target.as_bytes())
+            .finalize()
+            .into_bytes();
+        format!("|1|{}|{}", STANDARD.encode(salt), STANDARD.encode(hash))
+    }
+
+    #[test]
+    fn check_port_matches_bracketed_bare_and_hashed_names() {
+        let trusted = key_with_byte(7);
+        let bracketed = [entry("[db.example]:2222", trusted.clone())];
+        assert!(matches!(
+            check_port(&bracketed, "db.example", 2222, &trusted),
+            CheckResult::Match
+        ));
+        // Bare host entries apply to every port, as libssh2 matched them.
+        let bare = [entry("other.example,DB.example", trusted.clone())];
+        assert!(matches!(
+            check_port(&bare, "db.example", 2222, &trusted),
+            CheckResult::Match
+        ));
+        let hashed_entry = [entry(&hashed("[db.example]:2222"), trusted.clone())];
+        assert!(matches!(
+            check_port(&hashed_entry, "db.example", 2222, &trusted),
+            CheckResult::Match
+        ));
+        assert!(matches!(
+            check_port(&hashed_entry, "db.example", 22, &trusted),
+            CheckResult::NotFound
+        ));
+    }
+
+    #[test]
+    fn check_port_reports_mismatch_for_any_differing_key_of_a_matching_name() {
+        let trusted = key_with_byte(7);
+        let mut rsa = Vec::new();
+        rsa.extend_from_slice(&7_u32.to_be_bytes());
+        rsa.extend_from_slice(b"ssh-rsa");
+        let entries = [entry("db.example", rsa)];
+        assert!(matches!(
+            check_port(&entries, "db.example", 22, &trusted),
+            CheckResult::Mismatch
+        ));
+        // A matching key anywhere wins over a differing one.
+        let entries = [
+            entry("db.example", key_with_byte(9)),
+            entry("[db.example]:22", trusted.clone()),
+        ];
+        assert!(matches!(
+            check_port(&entries, "db.example", 22, &trusted),
+            CheckResult::Match
+        ));
+        assert!(matches!(
+            check_port(
+                &[entry("elsewhere", trusted.clone())],
+                "db.example",
+                22,
+                &trusted
+            ),
+            CheckResult::NotFound
+        ));
     }
 }

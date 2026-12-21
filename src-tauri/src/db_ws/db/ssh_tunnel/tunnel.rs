@@ -1,0 +1,356 @@
+//! DB 隧道：基于共享 `ssh_transport` 的本地端口转发，所有平台同一实现。
+//!
+//! 一个隧道持有一个 SSH 会话，连接池中的每个数据库连接各占一条 direct-tcpip 通道；
+//! 会话断开后，下一条新连接会透明地重新建立会话（重新校验主机密钥）。
+
+use crate::db_ws::models::types::SshConfig;
+use crate::ssh_transport::known_hosts::{
+    classify_server_key, ensure_known_hosts_file, save_confirmed_key, HostKeyStatus,
+};
+use crate::ssh_transport::{
+    ChannelOpener, ConnectOptions, Handshake, LocalForward, ProxyStream, SshClient, SshCredential,
+    SshError,
+};
+use futures_util::future::BoxFuture;
+use russh::keys::PublicKey;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::Duration;
+
+use super::{ensure_db_connect_data_dir, expand_ssh_private_key_path, known_hosts};
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+const AUTH_TIMEOUT: Duration = Duration::from_secs(30);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(60);
+const MAX_FORWARDED_CONNECTIONS: usize = 64;
+const HOST_KEY_CHANGED_HINT: &str = "SSH 主机密钥已变更。请先确认服务器身份；确认安全后，在 SSH 配置中点击“清除主机密钥缓存”，再重新连接。";
+
+pub struct SshTunnel {
+    forward: LocalForward,
+}
+
+impl SshTunnel {
+    pub async fn start(
+        ssh_config: &SshConfig,
+        remote_host: &str,
+        remote_port: u16,
+    ) -> Result<Self, String> {
+        let resolved = crate::db_ws::terminal_ssh::resolve_ssh_config(ssh_config)?;
+        let connector = Arc::new(Connector::new(resolved.into_owned())?);
+        // 先同步建立首个会话，让主机密钥与认证错误在连接时直接返回给用户。
+        let client = connector.connect().await?;
+        let opener = Arc::new(ReconnectingOpener {
+            connector,
+            client: tokio::sync::Mutex::new(Some(client)),
+        });
+        let forward = LocalForward::bind(
+            opener,
+            remote_host.to_string(),
+            remote_port,
+            MAX_FORWARDED_CONNECTIONS,
+        )
+        .await
+        .map_err(|e| format!("绑定本地端口失败: {}", e))?;
+        Ok(Self { forward })
+    }
+
+    pub fn local_port(&self) -> u16 {
+        self.forward.local_port()
+    }
+
+    pub fn close(&self) {
+        self.forward.close();
+    }
+}
+
+/// 隧道使用的主机密钥缓存位置。
+struct HostKeyStore {
+    path: PathBuf,
+    /// 绑定终端 SSH 主机时与终端工作台共用 known_hosts，需要同时持有终端侧的锁。
+    shared_with_terminal: bool,
+    /// 旧版 Windows 隧道使用的 JSON 缓存，用于延续已建立的信任与换钥检测。
+    legacy_json: Option<PathBuf>,
+}
+
+struct Connector {
+    config: SshConfig,
+    credentials: Vec<SshCredential>,
+    host_keys: HostKeyStore,
+}
+
+impl Connector {
+    fn new(config: SshConfig) -> Result<Self, String> {
+        let credentials = credentials_for(&config)?;
+        let host_keys = host_key_store(&config)?;
+        Ok(Self {
+            config,
+            credentials,
+            host_keys,
+        })
+    }
+
+    async fn connect(&self) -> Result<SshClient, String> {
+        let options = ConnectOptions {
+            timeout: CONNECT_TIMEOUT,
+            keepalive_interval: Some(KEEPALIVE_INTERVAL),
+            ..ConnectOptions::default()
+        };
+        let handshake = Handshake::connect(&self.config.host, self.config.port, &options)
+            .await
+            .map_err(|e| e.to_string())?;
+        if let Err(error) = self.verify_host_key(handshake.server_key().clone()).await {
+            handshake.close().await;
+            return Err(error);
+        }
+        handshake
+            .authenticate(&self.config.username, &self.credentials, AUTH_TIMEOUT)
+            .await
+            .map_err(|e| e.to_string())
+    }
+
+    async fn verify_host_key(&self, key: PublicKey) -> Result<(), String> {
+        let _db_guard = super::KNOWN_HOSTS_LOCK.lock().await;
+        let _terminal_guard = if self.host_keys.shared_with_terminal {
+            Some(
+                crate::terminal::ssh::known_hosts::KNOWN_HOSTS_LOCK
+                    .lock()
+                    .await,
+            )
+        } else {
+            None
+        };
+        let host = self.config.host.clone();
+        let port = self.config.port;
+        let path = self.host_keys.path.clone();
+        let legacy_json = self.host_keys.legacy_json.clone();
+        tokio::task::spawn_blocking(move || {
+            accept_new_host_key(&host, port, &key, &path, legacy_json.as_deref())
+        })
+        .await
+        .map_err(|e| format!("校验 SSH 主机密钥失败: {e}"))?
+    }
+}
+
+/// 与 OpenSSH `StrictHostKeyChecking=accept-new` 一致：首次见到的主机自动记录，
+/// 已记录主机的密钥变化、撤销或缓存损坏一律拒绝。
+fn accept_new_host_key(
+    host: &str,
+    port: u16,
+    key: &PublicKey,
+    path: &std::path::Path,
+    legacy_json: Option<&std::path::Path>,
+) -> Result<(), String> {
+    if let Some(legacy_json) = legacy_json {
+        if known_hosts::legacy_json_key_changed(legacy_json, host, port, key) {
+            return Err(format!(
+                "SSH 主机密钥与 {} 中的记录不匹配。\n{HOST_KEY_CHANGED_HINT}",
+                legacy_json.display()
+            ));
+        }
+    }
+    ensure_known_hosts_file(path)?;
+    match classify_server_key(host, port, key, path, true) {
+        Ok(HostKeyStatus::Trusted) => Ok(()),
+        Ok(HostKeyStatus::Unknown) => save_confirmed_key(host, port, key, path).map(|_| ()),
+        Err(message) => Err(format!("{message}\n{HOST_KEY_CHANGED_HINT}")),
+    }
+}
+
+fn host_key_store(config: &SshConfig) -> Result<HostKeyStore, String> {
+    let data_dir = ensure_db_connect_data_dir()?;
+    let terminal_path = config
+        .terminal_ssh_connection_id
+        .as_deref()
+        .filter(|id| !id.trim().is_empty())
+        .and_then(|_| crate::db_ws::terminal_ssh::terminal_known_hosts_path());
+    let legacy_json = Some(data_dir.join(known_hosts::LEGACY_JSON_FILE));
+    Ok(match terminal_path {
+        Some(path) => HostKeyStore {
+            path,
+            shared_with_terminal: true,
+            legacy_json: None,
+        },
+        None => HostKeyStore {
+            path: data_dir.join(known_hosts::OPENSSH_FILE),
+            shared_with_terminal: false,
+            legacy_json,
+        },
+    })
+}
+
+/// 与此前 OpenSSH + askpass 的行为一致：配置了私钥时先用私钥（密码兼作私钥口令），
+/// 被拒绝后再以同一密码尝试密码 / keyboard-interactive 认证。
+fn credentials_for(config: &SshConfig) -> Result<Vec<SshCredential>, String> {
+    let password = config.password.as_deref().filter(|p| !p.is_empty());
+    let key_path = config
+        .private_key_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty());
+    let mut credentials = Vec::new();
+    if let Some(key_path) = key_path {
+        let path = expand_ssh_private_key_path(key_path);
+        credentials.push(
+            SshCredential::private_key_from_file(&path, password)
+                .map_err(|e| format!("读取 SSH 私钥失败: {e}"))?,
+        );
+    }
+    if let Some(password) = password {
+        credentials.push(SshCredential::Password(password.to_string()));
+    }
+    if credentials.is_empty() {
+        return Err("未提供 SSH 认证方式 (密码或私钥)".to_string());
+    }
+    Ok(credentials)
+}
+
+struct ReconnectingOpener {
+    connector: Arc<Connector>,
+    client: tokio::sync::Mutex<Option<SshClient>>,
+}
+
+impl ReconnectingOpener {
+    async fn live_client(&self) -> Result<SshClient, SshError> {
+        let mut slot = self.client.lock().await;
+        if let Some(client) = slot.as_ref().filter(|client| !client.is_closed()) {
+            return Ok(client.clone());
+        }
+        slot.take();
+        let client = self.connector.connect().await.map_err(SshError::Connect)?;
+        *slot = Some(client.clone());
+        Ok(client)
+    }
+}
+
+impl ChannelOpener for ReconnectingOpener {
+    fn open<'a>(
+        &'a self,
+        host: &'a str,
+        port: u16,
+    ) -> BoxFuture<'a, Result<Box<dyn ProxyStream>, SshError>> {
+        Box::pin(async move {
+            let client = self.live_client().await?;
+            match client.open_direct_tcpip(host, port).await {
+                Ok(stream) => Ok(Box::new(stream) as Box<dyn ProxyStream>),
+                // 会话在检查后才断开：重建一次，避免把一次瞬断暴露为连接失败。
+                Err(_) if client.is_closed() => {
+                    let client = self.live_client().await?;
+                    let stream = client.open_direct_tcpip(host, port).await?;
+                    Ok(Box::new(stream) as Box<dyn ProxyStream>)
+                }
+                Err(error) => Err(error),
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const KEY: &str = "AAAAC3NzaC1lZDI1NTE5AAAAIJdD7y3aLq454yWBdwLWbieU1ebz9/cu7/QEXn9OIeZJ";
+    const OTHER_KEY: &str = "AAAAC3NzaC1lZDI1NTE5AAAAILIG2T/B0l0gaqj3puu510tu9N1OkQ4znY3LYuEm5zCF";
+
+    fn key(encoded: &str) -> PublicKey {
+        russh::keys::parse_public_key_base64(encoded).unwrap()
+    }
+
+    fn config(password: Option<&str>, key_path: Option<&str>) -> SshConfig {
+        SshConfig {
+            host: "db.example".into(),
+            port: 22,
+            username: "ops".into(),
+            password: password.map(str::to_owned),
+            private_key_path: key_path.map(str::to_owned),
+            terminal_ssh_connection_id: None,
+        }
+    }
+
+    #[test]
+    fn first_use_is_recorded_then_changed_keys_are_rejected_with_a_hint() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(known_hosts::OPENSSH_FILE);
+        accept_new_host_key("db.example", 2222, &key(KEY), &path, None).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap().trim(),
+            format!("[db.example]:2222 ssh-ed25519 {KEY}")
+        );
+        accept_new_host_key("db.example", 2222, &key(KEY), &path, None).unwrap();
+
+        let error =
+            accept_new_host_key("db.example", 2222, &key(OTHER_KEY), &path, None).unwrap_err();
+        assert!(error.contains("不符"), "{error}");
+        assert!(error.contains("清除主机密钥缓存"), "{error}");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap().trim(),
+            format!("[db.example]:2222 ssh-ed25519 {KEY}")
+        );
+    }
+
+    #[test]
+    fn records_written_by_openssh_are_still_trusted() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(known_hosts::OPENSSH_FILE);
+        std::fs::write(&path, format!("db.example ssh-ed25519 {KEY}\n")).unwrap();
+        accept_new_host_key("db.example", 22, &key(KEY), &path, None).unwrap();
+        assert!(accept_new_host_key("db.example", 22, &key(OTHER_KEY), &path, None).is_err());
+    }
+
+    #[test]
+    fn legacy_windows_cache_keeps_detecting_changed_keys() {
+        use base64::Engine;
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join(known_hosts::OPENSSH_FILE);
+        let legacy = directory.path().join(known_hosts::LEGACY_JSON_FILE);
+        let encoded =
+            base64::engine::general_purpose::STANDARD.encode(key(KEY).to_bytes().unwrap());
+        std::fs::write(&legacy, format!(r#"{{"[db.example]:22":"{encoded}"}}"#)).unwrap();
+
+        let error = accept_new_host_key("db.example", 22, &key(OTHER_KEY), &path, Some(&legacy))
+            .unwrap_err();
+        assert!(error.contains("清除主机密钥缓存"), "{error}");
+        accept_new_host_key("db.example", 22, &key(KEY), &path, Some(&legacy)).unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains(KEY));
+    }
+
+    #[test]
+    fn credentials_follow_key_then_password_order() {
+        assert!(credentials_for(&config(None, None)).is_err());
+        assert!(matches!(
+            credentials_for(&config(Some("secret"), None))
+                .unwrap()
+                .as_slice(),
+            [SshCredential::Password(_)]
+        ));
+
+        let directory = tempfile::tempdir().unwrap();
+        let key_path = directory.path().join("id_ed25519");
+        let private_key = russh::keys::PrivateKey::random(
+            &mut russh::keys::key::safe_rng(),
+            russh::keys::Algorithm::Ed25519,
+        )
+        .unwrap();
+        std::fs::write(
+            &key_path,
+            private_key
+                .to_openssh(russh::keys::ssh_key::LineEnding::LF)
+                .unwrap()
+                .as_bytes(),
+        )
+        .unwrap();
+        let key_path = key_path.to_str().unwrap();
+        assert!(matches!(
+            credentials_for(&config(None, Some(key_path)))
+                .unwrap()
+                .as_slice(),
+            [SshCredential::PrivateKey(_)]
+        ));
+        assert!(matches!(
+            credentials_for(&config(Some("secret"), Some(key_path)))
+                .unwrap()
+                .as_slice(),
+            [SshCredential::PrivateKey(_), SshCredential::Password(_)]
+        ));
+        assert!(credentials_for(&config(None, Some("/nonexistent/id_ed25519"))).is_err());
+    }
+}
