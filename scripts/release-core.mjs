@@ -1,6 +1,7 @@
 const STABLE_SEMVER = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
 const PACKAGE_NAME = "connect-studio";
 const APP_VERSION_FALLBACK_RE = /: "(\d+\.\d+\.\d+)";\n\}/;
+const README_VERSION_RE = /(当前版本（`v)([^`]+)(`）)/;
 
 function parseVersion(version) {
   const match = STABLE_SEMVER.exec(version);
@@ -49,6 +50,7 @@ export const VERSION_PATHS = {
   cargoToml: "src-tauri/Cargo.toml",
   cargoLock: "src-tauri/Cargo.lock",
   appVersion: "src/workspaces/db/appVersion.ts",
+  readme: "README.md",
 };
 
 function jsonVersion(content, path) {
@@ -133,6 +135,15 @@ function appVersionFallback(content) {
   return match[1];
 }
 
+function readmeVersion(content) {
+  const match = README_VERSION_RE.exec(content);
+  if (!match) {
+    throw new Error(`${VERSION_PATHS.readme} 缺少“当前版本（\`vX.Y.Z\`）”标记`);
+  }
+  parseVersion(match[2]);
+  return match[2];
+}
+
 export function getConsistentVersion(contents) {
   const versions = {
     packageJson: jsonVersion(contents.packageJson, VERSION_PATHS.packageJson),
@@ -141,6 +152,7 @@ export function getConsistentVersion(contents) {
     cargoToml: tomlVersion(contents.cargoToml, "cargoToml"),
     cargoLock: tomlVersion(contents.cargoLock, "cargoLock"),
     appVersion: appVersionFallback(contents.appVersion),
+    readme: readmeVersion(contents.readme),
   };
   const unique = new Set(Object.values(versions));
   if (unique.size !== 1) {
@@ -207,6 +219,11 @@ function replaceAppVersionFallback(content, version) {
   return content.replace(APP_VERSION_FALLBACK_RE, `: "${version}";\n}`);
 }
 
+function replaceReadmeVersion(content, version) {
+  readmeVersion(content);
+  return content.replace(README_VERSION_RE, `$1${version}$3`);
+}
+
 export function updateVersionContents(contents, version) {
   parseVersion(version);
   return {
@@ -224,5 +241,6 @@ export function updateVersionContents(contents, version) {
     cargoToml: replaceCargoVersion(contents.cargoToml, version, "cargoToml"),
     cargoLock: replaceCargoVersion(contents.cargoLock, version, "cargoLock"),
     appVersion: replaceAppVersionFallback(contents.appVersion, version),
+    readme: replaceReadmeVersion(contents.readme, version),
   };
 }

@@ -2,7 +2,7 @@
 
 **Connect Studio** 是一款基于 **Tauri 2 + React 19 + Vite + TypeScript** 构建的跨平台桌面客户端，将开发者日常高频使用的 **终端（SSH）**、**数据库（MySQL / PostgreSQL / SQLite / SQL Server / ClickHouse）**、**Redis**、**Elasticsearch** 与 **接口（API）** 五大工作台整合在同一套轻量界面中，并通过统一系统钥匙串主密钥（HKDF-SHA256 域隔离派生）保护各工作台敏感凭据。
 
-> 当前版本（`v0.1.0`）五大工作台已全部完成生产级原生 Rust 后端与 React 工作区落地。
+> 当前版本（`v0.1.1`）五大工作台已全部完成生产级原生 Rust 后端与 React 工作区落地。
 
 ## 功能特性
 
@@ -162,7 +162,7 @@ npm run release -- 0.2.0
 npm run release -- --current
 ```
 
-发布前会先检查工作区干净、当前分支与 `origin` 完全同步，并在本地执行 `npm test`、`npm run build`、`cargo test`；通过后同步更新 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock` 与 `src/workspaces/db/appVersion.ts`，创建 `发布：vX.Y.Z` 提交并推送分支及附注标签 `vX.Y.Z`。
+发布前会先检查工作区干净、当前分支与 `origin` 完全同步，并在本地执行 `npm test`、`npm run build`、`cargo test`；通过后同步更新 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src/workspaces/db/appVersion.ts` 与 `README.md` 中的“当前版本”，创建 `发布：vX.Y.Z` 提交并推送分支及附注标签 `vX.Y.Z`。
 
 ## 后续规划
 

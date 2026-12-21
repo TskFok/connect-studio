@@ -96,14 +96,15 @@ export function getAppVersion(): string {
     : "0.1.0";
 }
 `,
+  readme: "# Connect Studio\n\n> 当前版本（`v0.1.0`）五大工作台已全部完成。\n",
 };
 
 describe("版本清单", () => {
-  it("读取六个一致的版本源", () => {
+  it("读取七个一致的版本源", () => {
     assert.equal(getConsistentVersion(manifests), "0.1.0");
   });
 
-  it("当前仓库六个版本源保持一致", () => {
+  it("当前仓库七个版本源保持一致", () => {
     const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
     const realContents = Object.fromEntries(
       Object.entries(VERSION_PATHS).map(([key, relativePath]) => [
@@ -126,7 +127,7 @@ describe("版本清单", () => {
     );
   });
 
-  it("更新六个版本源的版本字段", () => {
+  it("更新七个版本源的版本字段", () => {
     const updated = updateVersionContents(manifests, "0.1.1");
     assert.match(updated.packageJson, /"version": "0\.1\.1"/);
     assert.match(updated.packageLock, /"version": "0\.1\.1"/);
@@ -134,7 +135,18 @@ describe("版本清单", () => {
     assert.match(updated.cargoToml, /version = "0\.1\.1"/);
     assert.match(updated.cargoLock, /version = "0\.1\.1"/);
     assert.match(updated.appVersion, /: "0\.1\.1";\n\}/);
+    assert.equal(
+      updated.readme,
+      "# Connect Studio\n\n> 当前版本（`v0.1.1`）五大工作台已全部完成。\n",
+    );
     assert.equal(getConsistentVersion(updated), "0.1.1");
+  });
+
+  it("README 缺少当前版本标记时报错", () => {
+    assert.throws(
+      () => getConsistentVersion({ ...manifests, readme: "# Connect Studio\n" }),
+      /README\.md 缺少/,
+    );
   });
 
   it("Cargo.lock 存在同名远程依赖时只更新本地根包", () => {
@@ -188,6 +200,7 @@ function releaseHarness(
     ["/repo/src-tauri/Cargo.toml", manifests.cargoToml],
     ["/repo/src-tauri/Cargo.lock", manifests.cargoLock],
     ["/repo/src/workspaces/db/appVersion.ts", manifests.appVersion],
+    ["/repo/README.md", manifests.readme],
   ]);
   const calls = [];
   const events = [];
@@ -360,7 +373,8 @@ describe("发布编排", () => {
           call[0] === "git" &&
           call[1] === "restore" &&
           call.includes("package.json") &&
-          call.includes("src/workspaces/db/appVersion.ts"),
+          call.includes("src/workspaces/db/appVersion.ts") &&
+          call.includes("README.md"),
       ),
     );
     assert.equal(state.files.get("/repo/package.json"), manifests.packageJson);
@@ -368,6 +382,7 @@ describe("发布编排", () => {
       state.files.get("/repo/src/workspaces/db/appVersion.ts"),
       manifests.appVersion,
     );
+    assert.equal(state.files.get("/repo/README.md"), manifests.readme);
   });
 
   it("分支推送失败时保留原错误并给出 current 恢复命令", () => {
