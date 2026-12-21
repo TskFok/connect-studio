@@ -1,6 +1,5 @@
 import { enqueueRequestWrite } from '../lib/requestPersistence';
 import { useCallback, useRef } from 'react';
-import { readFile } from '@tauri-apps/plugin-fs';
 import { useRequestStore } from '../stores/requestStore';
 import { currentResponseSignal, useResponseStore } from '../stores/responseStore';
 import { useSettingsStore } from '../stores/settingsStore';
@@ -13,6 +12,7 @@ import {
 } from '../lib/persistProjectEndpoint';
 import { persistFavoriteDraftIfNeeded, resolveRemarkForHistoryPersistence } from '../lib/historyFavoritePersist';
 import { appendErrorLog } from '../lib/errorLog';
+import { readRequestFile } from '../lib/localFiles';
 import type { BodyFormField, BodyType, HttpMethod } from '../types';
 
 interface HttpRequestSnapshot {
@@ -83,7 +83,7 @@ async function buildFormDataBodyFrom(
     const files = getFieldFiles(field);
     if (files.length > 0) {
       for (const { path, name } of files) {
-        const bytes = await readFile(path);
+        const bytes = await readRequestFile(path);
         const blob = new Blob([bytes], { type: 'application/octet-stream' });
         form.append(field.key.trim(), blob, name);
       }
@@ -270,7 +270,7 @@ export function useHttpRequest() {
       let requestBody: string | FormData | URLSearchParams | Uint8Array | undefined;
 
       if (bodyType === 'binary' && resolved.binaryPath) {
-        const bytes = await readFile(resolved.binaryPath);
+        const bytes = await readRequestFile(resolved.binaryPath);
         requestBody = bytes;
       } else if (bodyType === 'form-data') {
         const hasFileField = resolved.bodyFormFields.some(

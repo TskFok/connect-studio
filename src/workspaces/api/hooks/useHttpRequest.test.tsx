@@ -40,8 +40,8 @@ vi.mock('../lib/errorLog', () => ({
   appendErrorLog: mocks.appendErrorLog,
 }));
 
-vi.mock('@tauri-apps/plugin-fs', () => ({
-  readFile: vi.fn(),
+vi.mock('../lib/localFiles', () => ({
+  readRequestFile: vi.fn(),
 }));
 
 import { useHttpRequest } from './useHttpRequest';

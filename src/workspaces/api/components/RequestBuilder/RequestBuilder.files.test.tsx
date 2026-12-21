@@ -5,12 +5,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRequestStore } from '../../stores/requestStore';
 import { RequestBuilder } from './RequestBuilder';
 
-type Selection = string | string[] | null;
+type Selection = string[];
 const picker = vi.hoisted(() => ({
-  open: vi.fn<() => Promise<Selection>>(),
+  pick: vi.fn<(multiple: boolean) => Promise<string[]>>(),
   message: vi.fn().mockResolvedValue(undefined),
 }));
-vi.mock('@tauri-apps/plugin-dialog', () => picker);
+vi.mock('@tauri-apps/plugin-dialog', () => ({ message: picker.message }));
+vi.mock('../../lib/localFiles', () => ({ pickRequestFiles: picker.pick }));
 
 const noop = () => {};
 const state = useRequestStore.getState;
@@ -44,14 +45,14 @@ function binaryButton() {
 }
 
 async function choose(button: HTMLElement, result: Selection | Error) {
-  if (result instanceof Error) picker.open.mockRejectedValueOnce(result);
-  else picker.open.mockResolvedValueOnce(result);
+  if (result instanceof Error) picker.pick.mockRejectedValueOnce(result);
+  else picker.pick.mockResolvedValueOnce(result);
   await act(async () => { fireEvent.click(button); });
 }
 
 function pendingSelection(button: HTMLElement) {
   let finish!: (result: Selection) => void;
-  picker.open.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+  picker.pick.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
   fireEvent.click(button);
   return async (result: Selection) => {
     await act(async () => { finish(result); });
@@ -59,7 +60,7 @@ function pendingSelection(button: HTMLElement) {
 }
 
 beforeEach(async () => {
-  picker.open.mockReset();
+  picker.pick.mockReset();
   picker.message.mockClear();
   await state().newRequest();
 });
@@ -128,7 +129,7 @@ describe('Body 文件选择', () => {
   it('多选以完整路径去重，支持追加、弹窗删除、行内删除和清空', async () => {
     const modal = openFileModal();
     await choose(localButton(), ['/a/a.txt', 'C:\\b.txt', '/a/a.txt']);
-    expect(picker.open).toHaveBeenCalledWith({ multiple: true, directory: false });
+    expect(picker.pick).toHaveBeenCalledWith(true);
     await choose(localButton(), ['/a/a.txt', '/b/a.txt']);
     expect(state().bodyFormFields[0].files).toEqual([
       { path: '/a/a.txt', name: 'a.txt' },
@@ -151,13 +152,13 @@ describe('Body 文件选择', () => {
 
   it('本机选择取消或失败时保留原文件，仍能重试', async () => {
     const modal = openFileModal();
-    await choose(localButton(), '/a.txt');
-    await choose(localButton(), null);
+    await choose(localButton(), ['/a.txt']);
+    await choose(localButton(), []);
     expect(picker.message).not.toHaveBeenCalled();
     await choose(localButton(), new Error('权限不足'));
     expect(picker.message).toHaveBeenCalledWith(expect.stringContaining('权限不足'), expect.objectContaining({ kind: 'error' }));
     expect(modal.getByText('a.txt')).toBeInTheDocument();
-    await choose(localButton(), '/b.txt');
+    await choose(localButton(), ['/b.txt']);
     expect(modal.getByText('b.txt')).toBeInTheDocument();
   });
 
@@ -186,7 +187,7 @@ describe('Body 文件选择', () => {
     fireEvent.click(screen.getByText('原名'));
     const finish = pendingSelection(localButton());
     fireEvent.click(localButton());
-    expect(picker.open).toHaveBeenCalledTimes(1);
+    expect(picker.pick).toHaveBeenCalledTimes(1);
     await finish(['/legacy', '/new']);
     expect(state().bodyFormFields[0].files).toEqual([
       { path: '/legacy', name: '原名' },
@@ -204,7 +205,7 @@ describe('Body 文件选择', () => {
     fireEvent.click(screen.getAllByText('点击选择文件')[0]);
     const finish = pendingSelection(localButton());
     act(() => state().removeBodyFormField(0));
-    await finish('/late');
+    await finish(['/late']);
     expect(state().bodyFormFields[0].files).toEqual([]);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -215,7 +216,7 @@ describe('Body 文件选择', () => {
     await act(() => state().loadFrom({
       protocol: 'http', url: 'https://example.com/other', body: state().getBodyForStorage(),
     }));
-    await finish('/late');
+    await finish(['/late']);
     expect(state().bodyFormFields[0].files).toEqual([]);
     expect(screen.queryByRole('dialog')).toBeNull();
   });
@@ -233,22 +234,21 @@ describe('Body 文件选择', () => {
     expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('binary 单选兼容字符串和数组，取消或失败保留路径，允许重试', async () => {
+  it('binary 单选取首个结果，取消或失败保留路径，允许重试', async () => {
     renderBody('binary');
     const input = screen.getByPlaceholderText('选择文件或输入路径');
-    await choose(binaryButton(), '/one');
-    expect(picker.open).toHaveBeenCalledWith({ multiple: false, directory: false });
+    await choose(binaryButton(), ['/one']);
+    expect(picker.pick).toHaveBeenCalledWith(false);
     expect(input).toHaveValue('/one');
     await choose(binaryButton(), ['/two', '/ignored']);
     expect(input).toHaveValue('/two');
     expect(state().binaryPath).toBe('/two');
-    await choose(binaryButton(), null);
     await choose(binaryButton(), []);
     expect(picker.message).not.toHaveBeenCalled();
     await choose(binaryButton(), new Error('打开失败'));
     expect(picker.message).toHaveBeenCalledWith(expect.stringContaining('打开失败'), expect.objectContaining({ kind: 'error' }));
     expect(input).toHaveValue('/two');
-    await choose(binaryButton(), '/three');
+    await choose(binaryButton(), ['/three']);
     expect(input).toHaveValue('/three');
   });
 
@@ -256,11 +256,11 @@ describe('Body 文件选择', () => {
     renderBody('binary');
     const finish = pendingSelection(binaryButton());
     fireEvent.change(screen.getByPlaceholderText('选择文件或输入路径'), { target: { value: '/manual' } });
-    await finish('/late');
+    await finish(['/late']);
     expect(state().binaryPath).toBe('/manual');
     const finishAgain = pendingSelection(binaryButton());
     fireEvent.click(screen.getByLabelText('raw'));
-    await finishAgain('/other');
+    await finishAgain(['/other']);
     expect(state().binaryPath).toBe('/manual');
   });
 });

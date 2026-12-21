@@ -56,7 +56,7 @@
       "assetProtocol": {
         "enable": true,
         "scope": [
-          "**"
+          "$APPDATA/terminal-wallpapers/*"
         ]
       }
     }

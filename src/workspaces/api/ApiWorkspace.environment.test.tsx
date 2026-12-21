@@ -16,7 +16,6 @@ vi.mock('@tauri-apps/plugin-dialog', () => ({
   open: vi.fn(),
   save: vi.fn(),
 }));
-vi.mock('@tauri-apps/plugin-fs', () => ({ readTextFile: vi.fn(), writeTextFile: vi.fn() }));
 vi.mock('./lib/errorLog', () => ({ setupGlobalErrorCollection: vi.fn() }));
 vi.mock('./lib/db', () => ({
   initDb: vi.fn().mockResolvedValue(undefined),

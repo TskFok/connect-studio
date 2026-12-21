@@ -1,4 +1,6 @@
+mod api_files;
 mod api_import;
+mod api_store;
 mod api_vault;
 mod backup;
 pub mod db_ws;
@@ -16,7 +18,7 @@ use tauri::Manager;
 use terminal::commands::{
     connection, diagnostic as diagnostic_commands, file_transfer as file_transfer_commands,
     host_key as host_key_commands, settings, sftp as sftp_commands, ssh as ssh_commands,
-    transfer_targets,
+    transfer_targets, wallpaper,
 };
 use terminal::db::Database;
 use terminal::ssh::host_key_prompt::HostKeyPromptManager;
@@ -62,14 +64,10 @@ pub fn run() {
     );
 
     builder
-        .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_sql::Builder::default().build())
         .plugin(tauri_plugin_store::Builder::default().build())
         .plugin(tauri_plugin_websocket::init())
-        .plugin(tauri_plugin_upload::init())
-        .plugin(tauri_plugin_http::init())
         .plugin(tauri_plugin_opener::init())
         .manage(http_client::HttpRequests::default())
         .manage(SessionManager::new())
@@ -85,15 +83,48 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             get_app_info,
-            api_import::import_api_project,
-            api_vault::api_vault_fields,
-            api_vault::migrate_api_vault,
+            api_store::api_init,
+            api_store::api_add_history,
+            api_store::api_update_history,
+            api_store::api_get_history,
+            api_store::api_get_history_item,
+            api_store::api_delete_history,
+            api_store::api_add_favorite,
+            api_store::api_update_favorite,
+            api_store::api_get_favorites,
+            api_store::api_get_favorite,
+            api_store::api_delete_favorite,
+            api_store::api_list_projects,
+            api_store::api_get_project,
+            api_store::api_add_project,
+            api_store::api_update_project,
+            api_store::api_delete_project,
+            api_store::api_list_modules,
+            api_store::api_get_module,
+            api_store::api_add_module,
+            api_store::api_update_module,
+            api_store::api_delete_module,
+            api_store::api_list_endpoints,
+            api_store::api_get_endpoint,
+            api_store::api_add_endpoint,
+            api_store::api_update_endpoint,
+            api_store::api_delete_endpoint,
+            api_store::api_copy_endpoint,
+            api_store::api_move_endpoint,
+            api_store::api_reorder,
+            api_store::api_search_project_tree,
+            api_store::api_import_project,
+            api_files::api_save_file,
+            api_files::api_open_text_file,
+            api_files::api_pick_request_files,
+            api_files::api_read_request_file,
             backup::export_global_backup,
             backup::prepare_global_backup,
             backup::apply_global_backup,
             backup::discard_global_backup,
             http_client::http_request,
             http_client::cancel_http_request,
+            http_client::sse_request,
             diagnostic_commands::diagnostic_logs_get,
             diagnostic_commands::diagnostic_logs_clear,
             connection::list_connection_summaries,
@@ -132,6 +163,7 @@ pub fn run() {
             transfer_targets::file_transfer_resolve_local_targets,
             settings::get_settings,
             settings::update_settings,
+            wallpaper::pick_terminal_wallpaper,
             es::load_secrets_vault,
             es::save_connection_password,
             es::get_connection_password,
@@ -388,7 +420,13 @@ pub fn run() {
             let master_key = Arc::new(master_key::MasterKeyProvider::system());
             redis_ws::require_existing_master_key(&app_handle.path().app_data_dir()?, &master_key)?;
             terminal::db::init_database(&app_handle, &master_key)?;
-            app.manage(api_vault::ApiVault::new(&master_key)?);
+            let api_vault = api_vault::ApiVault::new(&master_key)?;
+            app.manage(api_store::ApiStore::new(
+                api_store::database_path(&app_handle)?,
+                api_vault.clone(),
+            ));
+            app.manage(api_vault);
+            wallpaper::migrate_legacy_wallpaper(&app_handle);
             db_ws::init_db_state(&app_handle, &master_key)?;
             redis_ws::init_redis_state(&app_handle, &master_key)?;
             es::init_es_vault(&app_handle, &master_key)?;

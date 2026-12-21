@@ -1,6 +1,6 @@
 import { ignoreShortcut, topDialog } from '../../hooks/useEscapeToClose';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { message, open } from '@tauri-apps/plugin-dialog';
+import { message } from '@tauri-apps/plugin-dialog';
 import { useResponseStore } from '../../stores/responseStore';
 import { useRequestStore } from '../../stores/requestStore';
 import type { BodyFormField, BodyFormFile, HttpMethod, BodyType } from '../../types';
@@ -11,6 +11,7 @@ import { EMPTY_BODY_FORM_FIELD, parseBodyFormInput } from '../../lib/bodyForm';
 import { buildDisplayUrlFromQueryFields, parseUrlToBaseAndParams } from '../../lib/http';
 import { buildCurlCommandFromRequest } from '../../lib/buildCurlCommand';
 import { parseCurlCommand } from '../../lib/parseCurlCommand';
+import { pickRequestFiles } from '../../lib/localFiles';
 
 const METHODS: HttpMethod[] = [
   'GET',
@@ -40,8 +41,7 @@ function updateFieldFiles(index: number, key: string, update: (files: BodyFormFi
 
 async function pickLocalFiles(multiple: boolean): Promise<string[]> {
   try {
-    const selected: string | string[] | null = await open({ multiple, directory: false });
-    return (Array.isArray(selected) ? selected : [selected]).filter((path): path is string => !!path);
+    return await pickRequestFiles(multiple);
   } catch (error) {
     const detail = error instanceof Error ? error.message : String(error);
     try {

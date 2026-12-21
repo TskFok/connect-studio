@@ -1,61 +1,65 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fetch } from '@tauri-apps/plugin-http';
-import { openSSERequest } from './sseRequest';
+import { openSSERequest, type SSEStreamEvent } from './sseRequest';
 
-vi.mock('@tauri-apps/plugin-http', () => ({
-  fetch: vi.fn(),
-}));
+const tauri = vi.hoisted(() => {
+  class Channel<T> {
+    onmessage: (message: T) => void = () => undefined;
+  }
+  return { Channel, invoke: vi.fn() };
+});
+vi.mock('@tauri-apps/api/core', () => tauri);
 
 describe('openSSERequest', () => {
   beforeEach(() => {
-    vi.mocked(fetch).mockReset();
+    tauri.invoke.mockReset();
   });
 
-  it('禁用插件自动重定向', async () => {
-    vi.mocked(fetch).mockResolvedValue(new Response('', { status: 200 }));
-
-    await openSSERequest(
-      'https://stream.example.test/events',
-      { 'X-API-Key': 'secret' },
-      new AbortController().signal
-    );
-
-    expect(fetch).toHaveBeenCalledWith(
-      'https://stream.example.test/events',
-      expect.objectContaining({ maxRedirections: 0 })
-    );
-  });
-
-  it('将重定向响应作为安全拦截错误返回且不暴露 Location', async () => {
-    const response = new Response('redirect body', {
-      status: 307,
-      statusText: 'Temporary Redirect',
-      headers: { Location: 'https://evil.example.test/steal?token=secret' },
+  function start(onEvent = vi.fn()) {
+    const promise = openSSERequest({
+      requestId: 'req-1',
+      url: 'https://stream.example.test/events',
+      headers: { 'X-API-Key': 'secret' },
+      ignoreTlsCertificateErrors: true,
+      onEvent,
     });
-    const cancel = vi.spyOn(response.body!, 'cancel');
-    vi.mocked(fetch).mockResolvedValue(response);
+    const [command, args] = tauri.invoke.mock.calls[0];
+    const channel = args.onEvent as InstanceType<typeof tauri.Channel<SSEStreamEvent>>;
+    return { promise, command, args, channel, onEvent };
+  }
 
-    await expect(
-      openSSERequest(
-        'https://stream.example.test/events',
-        { 'X-API-Key': 'secret' },
-        new AbortController().signal
-      )
-    ).rejects.toThrow('SSE 请求已阻止重定向（HTTP 307），请直接使用目标地址');
-    expect(cancel).toHaveBeenCalledOnce();
+  it('由 Rust 命令发出请求并按序转发事件', async () => {
+    tauri.invoke.mockResolvedValue(undefined);
+    const { promise, command, args, channel, onEvent } = start();
+    expect(command).toBe('sse_request');
+    expect(args.payload).toEqual({
+      request_id: 'req-1',
+      url: 'https://stream.example.test/events',
+      headers: { 'X-API-Key': 'secret' },
+      ignore_tls_certificate_errors: true,
+    });
+    channel.onmessage({ event: 'open', status: 200 });
+    channel.onmessage({ event: 'chunk', text: 'data: a\n\n' });
+    channel.onmessage({ event: 'end' });
+    await promise;
+    expect(onEvent.mock.calls.map(([event]) => event.event)).toEqual(['open', 'chunk', 'end']);
   });
 
-  it('响应流取消失败时仍返回安全拦截错误', async () => {
-    const response = new Response('redirect body', { status: 302 });
-    vi.spyOn(response.body!, 'cancel').mockRejectedValue(new Error('cancel failed'));
-    vi.mocked(fetch).mockResolvedValue(response);
+  it('命令先于 end 事件返回时继续等待剩余数据', async () => {
+    tauri.invoke.mockResolvedValue(undefined);
+    const { promise, channel } = start();
+    let settled = false;
+    void promise.then(() => { settled = true; });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(settled).toBe(false);
+    channel.onmessage({ event: 'end' });
+    await promise;
+    expect(settled).toBe(true);
+  });
 
-    await expect(
-      openSSERequest(
-        'https://stream.example.test/events',
-        { 'X-API-Key': 'secret' },
-        new AbortController().signal
-      )
-    ).rejects.toThrow('SSE 请求已阻止重定向（HTTP 302），请直接使用目标地址');
+  it('命令失败时直接返回 Rust 的错误', async () => {
+    tauri.invoke.mockRejectedValue('SSE 请求已阻止重定向（HTTP 307），请直接使用目标地址');
+    const { promise } = start();
+    await expect(promise).rejects.toBe('SSE 请求已阻止重定向（HTTP 307），请直接使用目标地址');
   });
 });

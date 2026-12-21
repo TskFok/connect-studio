@@ -1,9 +1,9 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { ProjectTreePanel } from './ProjectTreePanel';
-import { message, open, save } from '@tauri-apps/plugin-dialog';
+import { message } from '@tauri-apps/plugin-dialog';
 import { parseOpenApiToProjectExport } from '../../lib/projectOpenApiImport';
-import { readTextFile } from '@tauri-apps/plugin-fs';
+import { openTextFile, saveTextFile } from '../../lib/localFiles';
 import { buildProjectExportPayload, importProjectAsNew } from '../../lib/projectImportExport';
 import { useRequestStore } from '../../stores/requestStore';
 import type { ApiEndpointRow, ModuleRow, ProjectRow } from '../../types';
@@ -78,13 +78,11 @@ vi.mock('../../lib/db', () => ({
 vi.mock('@tauri-apps/plugin-dialog', () => ({
   confirm: vi.fn().mockResolvedValue(true),
   message: vi.fn().mockResolvedValue(undefined),
-  open: vi.fn(),
-  save: vi.fn(),
 }));
 
-vi.mock('@tauri-apps/plugin-fs', () => ({
-  readTextFile: vi.fn(),
-  writeTextFile: vi.fn(),
+vi.mock('../../lib/localFiles', () => ({
+  openTextFile: vi.fn(),
+  saveTextFile: vi.fn(),
 }));
 
 vi.mock('../../lib/projectImportExport', async (importOriginal) => ({
@@ -416,8 +414,7 @@ describe('ProjectTreePanel', () => {
       paths: { '/health': { get: { responses: { 200: { description: 'OK' } } } } },
     });
     const payload = parseOpenApiToProjectExport(json);
-    vi.mocked(open).mockResolvedValueOnce('/tmp/project.json');
-    vi.mocked(readTextFile).mockResolvedValueOnce(json);
+    vi.mocked(openTextFile).mockResolvedValueOnce(json);
     render(<ProjectTreePanel />);
     fireEvent.click(await screen.findByRole('button', { name: '导入 OpenAPI' }));
     const dialog = await screen.findByRole('dialog', { name: '导入 OpenAPI' });
@@ -466,8 +463,7 @@ describe('ProjectTreePanel', () => {
   });
 
   it('OpenAPI 入口拒绝旧项目备份文件', async () => {
-    vi.mocked(open).mockResolvedValueOnce('/tmp/legacy.apix-project.json');
-    vi.mocked(readTextFile).mockResolvedValueOnce(JSON.stringify({
+    vi.mocked(openTextFile).mockResolvedValueOnce(JSON.stringify({
       format: 'apix-project', version: 1, project: { name: '旧项目' }, modules: [],
     }));
     render(<ProjectTreePanel />);
@@ -481,7 +477,7 @@ describe('ProjectTreePanel', () => {
       format: 'apix-project', version: 1, exportedAt: 1790726400000,
       project: { name: '测试项目', global_config: '{}' }, modules: [],
     });
-    vi.mocked(save).mockResolvedValueOnce(null);
+    vi.mocked(saveTextFile).mockResolvedValueOnce(null);
     render(<ProjectTreePanel />);
     fireEvent.click(await screen.findByRole('button', { name: '导出接口文档 HTML' }));
     const dialog = await screen.findByRole('dialog', { name: /导出接口文档 HTML/ });
@@ -489,7 +485,7 @@ describe('ProjectTreePanel', () => {
     expect(dialog).toHaveFocus();
     fireEvent.keyDown(document.activeElement!, { key: 'Enter' });
 
-    await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(saveTextFile).toHaveBeenCalledTimes(1));
   });
 
   it('失活、输入法组合或更高层弹窗存在时忽略删除确认的 Escape 和 Enter', async () => {

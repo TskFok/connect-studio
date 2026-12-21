@@ -1,25 +1,40 @@
-import { fetch } from '@tauri-apps/plugin-http';
+import { Channel, invoke } from '@tauri-apps/api/core';
 
-export async function openSSERequest(
-  url: string,
-  headers: Record<string, string>,
-  signal: AbortSignal
-): Promise<Response> {
-  const response = await fetch(url, {
-    method: 'GET',
-    headers,
-    signal,
-    maxRedirections: 0,
+export type SSEStreamEvent =
+  | { event: 'open'; status: number }
+  | { event: 'chunk'; text: string }
+  | { event: 'end' };
+
+export interface SSERequestOptions {
+  requestId: string;
+  url: string;
+  headers: Record<string, string>;
+  ignoreTlsCertificateErrors: boolean;
+  onEvent: (event: SSEStreamEvent) => void;
+}
+
+/**
+ * 由 Rust 发出 SSE 请求并按块回传已解码文本。Rust 拒绝跟随重定向，
+ * 4xx/5xx 直接以错误结束。返回的 Promise 在收到全部数据后才完成，
+ * 用 `cancel_http_request` 按 requestId 中止。
+ */
+export function openSSERequest({ requestId, url, headers, ignoreTlsCertificateErrors, onEvent }: SSERequestOptions) {
+  let ended!: () => void;
+  const allReceived = new Promise<void>((resolve) => { ended = resolve; });
+  const channel = new Channel<SSEStreamEvent>();
+  // 通道消息有序，但不保证先于命令结果到达，以显式的 end 事件为准。
+  channel.onmessage = (event) => {
+    onEvent(event);
+    if (event.event === 'end') ended();
+  };
+  const request = invoke<void>('sse_request', {
+    payload: {
+      request_id: requestId,
+      url,
+      headers,
+      ignore_tls_certificate_errors: ignoreTlsCertificateErrors,
+    },
+    onEvent: channel,
   });
-
-  if (response.status >= 300 && response.status < 400) {
-    try {
-      await response.body?.cancel();
-    } catch {
-      // 资源释放失败不能掩盖重定向安全错误。
-    }
-    throw new Error(`SSE 请求已阻止重定向（HTTP ${response.status}），请直接使用目标地址`);
-  }
-
-  return response;
+  return Promise.all([request, allReceived]).then(() => undefined);
 }

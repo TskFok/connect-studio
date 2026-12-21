@@ -6,7 +6,6 @@ use aes_gcm::{
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rand_core::{OsRng, RngCore};
 use rusqlite::{functions::FunctionFlags, Connection, TransactionBehavior};
-use tauri::{AppHandle, Manager, State};
 
 const PREFIX: &str = "cs-api-enc:v1:";
 const NONCE_LEN: usize = 12;
@@ -73,7 +72,7 @@ impl ApiVault {
         String::from_utf8(plain).map_err(|_| INVALID.into())
     }
 
-    fn migrate(&self, db: &mut Connection) -> rusqlite::Result<()> {
+    pub(crate) fn migrate(&self, db: &mut Connection) -> rusqlite::Result<()> {
         let vault = self.clone();
         db.create_scalar_function(
             "api_protect",
@@ -126,46 +125,6 @@ impl ApiVault {
         tx.execute_batch(&sql)?;
         tx.commit()
     }
-}
-
-#[tauri::command]
-pub(crate) async fn migrate_api_vault(
-    app: AppHandle,
-    vault: State<'_, ApiVault>,
-) -> Result<(), String> {
-    let path = app
-        .path()
-        .app_config_dir()
-        .map_err(|_| "无法定位接口数据库")?
-        .join("connect-studio.db");
-    let vault = vault.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .map_err(|e| format!("打开接口数据库失败：{e}"))?;
-        vault
-            .migrate(&mut db)
-            .map_err(|e| format!("升级 API 敏感字段失败：{e}"))
-    })
-    .await
-    .map_err(|_| "API 数据迁移被中断")?
-}
-
-#[tauri::command]
-pub(crate) async fn api_vault_fields(
-    vault: State<'_, ApiVault>,
-    encrypt: bool,
-    fields: Vec<(String, String)>,
-) -> Result<Vec<String>, String> {
-    fields
-        .into_iter()
-        .map(|(field, value)| {
-            if encrypt {
-                vault.encrypt(&field, &value)
-            } else {
-                vault.decrypt(&field, &value)
-            }
-        })
-        .collect()
 }
 
 #[cfg(test)]

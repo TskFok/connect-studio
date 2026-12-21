@@ -4,13 +4,35 @@ import { useRequestStore } from '../stores/requestStore';
 import { useResponseStore } from '../stores/responseStore';
 import { useWebSocket } from './useWebSocket';
 import { useSSE } from './useSSE';
+import type { SSERequestOptions, SSEStreamEvent } from '../lib/sseRequest';
 
 const mocks = vi.hoisted(() => ({
-  updateFavorite: vi.fn(), appendErrorLog: vi.fn(),
+  updateFavorite: vi.fn(), appendErrorLog: vi.fn(), cancelHttpRequest: vi.fn(),
   connect: vi.fn(), openSSERequest: vi.fn(), addHistory: vi.fn(), updateHistory: vi.fn(),
 }));
 vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: mocks.connect } }));
 vi.mock('../lib/sseRequest', () => ({ openSSERequest: mocks.openSSERequest }));
+vi.mock('../lib/http', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../lib/http')>(),
+  cancelHttpRequest: mocks.cancelHttpRequest,
+}));
+
+/** 模拟 Rust 端的 SSE 命令：按 requestId 登记，取消时以 Rust 的取消错误结束。 */
+function sseStream() {
+  let options!: SSERequestOptions;
+  let resolve!: () => void;
+  let reject!: (reason: unknown) => void;
+  mocks.openSSERequest.mockImplementationOnce((opts: SSERequestOptions) => {
+    options = opts;
+    return new Promise<void>((done, fail) => { resolve = done; reject = fail; });
+  });
+  return {
+    get requestId() { return options.requestId; },
+    emit: (event: SSEStreamEvent) => options.onEvent(event),
+    end: () => { options.onEvent({ event: 'end' }); resolve(); },
+    fail: (reason: unknown) => reject(reason),
+  };
+}
 vi.mock('../lib/errorLog', () => ({ appendErrorLog: mocks.appendErrorLog }));
 vi.mock('../lib/db', () => ({
   updateApiEndpoint: vi.fn(), updateProject: vi.fn(),
@@ -18,7 +40,10 @@ vi.mock('../lib/db', () => ({
   addHistory: mocks.addHistory, updateHistory: mocks.updateHistory, getHistoryById: vi.fn(),
 }));
 
-beforeEach(() => vi.clearAllMocks());
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.cancelHttpRequest.mockResolvedValue(true);
+});
 afterEach(() => {
   useResponseStore.getState().reset();
   vi.useRealTimers();
@@ -44,19 +69,20 @@ describe('流式请求切换', () => {
 
   it('切换 SSE 收藏后中止旧请求，并忽略迟到的响应', async () => {
     await useRequestStore.getState().loadFrom({ protocol: 'sse', url: 'https://a.test' });
-    let finish!: (value: Response) => void;
-    mocks.openSSERequest.mockReturnValue(new Promise<Response>(resolve => { finish = resolve; }));
+    const stream = sseStream();
     const { result } = renderHook(useSSE);
     let pending!: Promise<void>;
     await act(async () => { pending = result.current.connect(); });
     await act(() => useRequestStore.getState().loadFrom({
       protocol: 'sse', url: 'https://b.test', source: { kind: 'favorite', id: 3 },
     }));
+    expect(mocks.cancelHttpRequest).toHaveBeenCalledWith(stream.requestId);
     await act(async () => {
-      finish(new Response('data: old\n\n'));
+      stream.emit({ event: 'open', status: 200 });
+      stream.emit({ event: 'chunk', text: 'data: old\n\n' });
+      stream.end();
       await pending;
     });
-    expect(mocks.openSSERequest.mock.calls[0][2].aborted).toBe(true);
     expect(useResponseStore.getState().stream).toEqual({ connected: false, loading: false, messages: [], droppedCount: 0 });
   });
 });
@@ -116,18 +142,18 @@ it('SSE 切换收藏后立即停止旧会话并保存连接时的收藏内容', 
   });
   const original = useRequestStore.getState();
   const headers = original.getHeadersForStorage(), params = original.getParamsForStorage();
-  let stream!: ReadableStreamDefaultController<Uint8Array>;
-  mocks.openSSERequest.mockResolvedValue(new Response(new ReadableStream({ start(c) { stream = c; } })));
+  const stream = sseStream();
   const { result } = renderHook(useSSE);
   let pending!: Promise<void>;
   await act(async () => { pending = result.current.connect(); });
+  act(() => stream.emit({ event: 'open', status: 200 }));
   expect(useResponseStore.getState().stream.connected).toBe(true);
   await act(() => original.loadFrom({
     protocol: 'sse', url: 'https://next.test', source: { kind: 'favorite', id: 9 },
   }));
   await act(async () => {
     await result.current.disconnect();
-    stream.error('Request cancelled');
+    stream.fail('Request cancelled');
     await pending;
   });
   expect(mocks.updateFavorite).toHaveBeenCalledExactlyOnceWith(
@@ -168,18 +194,21 @@ it('同一视图重连后，迟到的 WS 握手不能接管新连接', async () 
 
 it('SSE 重连时，旧请求的迟到错误不影响新流，主动断开释放挂起的读取', async () => {
   await useRequestStore.getState().loadFrom({ protocol: 'sse', url: 'https://a.test' });
-  let reject!: (reason: unknown) => void;
-  const cancel = vi.fn();
-  mocks.openSSERequest.mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }))
-    .mockResolvedValueOnce(new Response(new ReadableStream({ cancel })));
+  const stale = sseStream();
+  const latest = sseStream();
   const { result } = renderHook(useSSE);
   let first!: Promise<void>, second!: Promise<void>;
   await act(async () => { first = result.current.connect(); });
   await act(async () => { second = result.current.connect(); });
-  await act(async () => { reject(new Error('stale')); await first; });
+  act(() => latest.emit({ event: 'open', status: 200 }));
+  await act(async () => { stale.fail(new Error('stale')); await first; });
   expect(useResponseStore.getState().stream.connected).toBe(true);
+  mocks.cancelHttpRequest.mockImplementationOnce(async (id: string) => {
+    if (id === latest.requestId) latest.fail('Request cancelled');
+    return true;
+  });
   await act(async () => { await result.current.disconnect(); await second; });
-  expect(cancel).toHaveBeenCalledOnce();
+  expect(mocks.cancelHttpRequest).toHaveBeenLastCalledWith(latest.requestId);
   expect(mocks.appendErrorLog).not.toHaveBeenCalled();
   expect(mocks.addHistory).toHaveBeenCalledTimes(2);
 });

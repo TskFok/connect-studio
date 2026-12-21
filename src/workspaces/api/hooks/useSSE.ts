@@ -1,13 +1,14 @@
 import { useCallback } from 'react';
 import { useRequestStore } from '../stores/requestStore';
 import { useResponseStore } from '../stores/responseStore';
-import { buildResolvedUrl } from '../lib/http';
+import { buildResolvedUrl, cancelHttpRequest } from '../lib/http';
 import { mergeHeaderRecords } from '../lib/projectMerge';
 import { SSEParser } from '../lib/sse';
 import { persistProjectEndpointIfNeeded } from '../lib/persistProjectEndpoint';
 import { appendErrorLog } from '../lib/errorLog';
 import { openSSERequest } from '../lib/sseRequest';
 import type { SSERawEvent } from '../types';
+import { useSettingsStore } from '../stores/settingsStore';
 import { StreamSession } from './streamSession';
 
 function cancelled(signal: AbortSignal, error: unknown) {
@@ -30,18 +31,8 @@ export function useSSE() {
       await persistProjectEndpointIfNeeded();
       if (signal.aborted) return;
       const headers = mergeHeaderRecords({ Accept: 'text/event-stream' }, resolved.headers);
-      const response = await openSSERequest(fullUrl, headers, signal);
-      if (signal.aborted) return;
-      if (response.status >= 400) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-      session.connected(response.status);
-      if (!response.body) return;
-
-      const reader = response.body.getReader();
-      // 某些流不会随 fetch 的 signal 中断挂起的 read，显式释放读取端。
-      session.cleanup = () => reader.cancel().catch(() => {
-        // 插件可能已在 signal.abort 时关闭读取端。
-      });
-      const decoder = new TextDecoder();
+      const requestId = crypto.randomUUID();
+      session.cleanup = () => cancelHttpRequest(requestId).then(() => undefined);
       const parser = new SSEParser();
       const receive = (event: SSERawEvent) => {
         if (!signal.aborted) useResponseStore.getState().addStreamMessage({
@@ -49,18 +40,26 @@ export function useSSE() {
         });
       };
       try {
-        while (!signal.aborted) {
-          const { done, value } = await reader.read();
-          if (signal.aborted) return;
-          if (done) break;
-          session.touch();
-          parser.parse(decoder.decode(value, { stream: true }), receive);
-        }
-        parser.parse(decoder.decode(), receive);
-        parser.flush(receive);
+        await openSSERequest({
+          requestId,
+          url: fullUrl,
+          headers,
+          ignoreTlsCertificateErrors: useSettingsStore.getState().ignoreTlsCertificateErrors,
+          onEvent: (event) => {
+            // 取消可能先于 Rust 登记请求到达，收到后续事件时再补发一次。
+            if (signal.aborted) {
+              void cancelHttpRequest(requestId).catch(() => undefined);
+              return;
+            }
+            if (event.event === 'open') session.connected(event.status);
+            else if (event.event === 'chunk') {
+              session.touch();
+              parser.parse(event.text, receive);
+            } else parser.flush(receive);
+          },
+        });
       } finally {
         session.cleanup = undefined;
-        reader.releaseLock();
       }
     } catch (err) {
       if (!cancelled(signal, err)) {

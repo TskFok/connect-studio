@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
-import { open } from "@tauri-apps/plugin-dialog";
 import { Check, ImagePlus, Monitor, Moon, Palette, Save, Sun, Terminal } from "lucide-react";
 import { Button } from "@terminal/components/ui/button";
 import { Input } from "@terminal/components/ui/input";
@@ -92,17 +91,8 @@ export function Settings() {
     setWallpaperBusy(true);
     setWallpaperError(null);
     try {
-      const sel = await open({
-        multiple: false,
-        filters: [
-          {
-            name: "Image",
-            extensions: ["png", "jpg", "jpeg", "webp", "gif", "bmp"],
-          },
-        ],
-      });
-      if (sel == null) return;
-      const path = Array.isArray(sel) ? sel[0] : sel;
+      // 壁纸由 Rust 校验并复制进应用数据目录，资源协议只开放该目录。
+      const path = await invoke<string | null>("pick_terminal_wallpaper");
       if (!path) return;
 
       const url = convertFileSrc(path);

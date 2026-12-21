@@ -7,3 +7,4 @@ pub mod sftp;
 pub mod ssh;
 mod transfer_progress;
 pub mod transfer_targets;
+pub mod wallpaper;

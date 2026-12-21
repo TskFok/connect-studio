@@ -1,5 +1,5 @@
-import { message, save } from '@tauri-apps/plugin-dialog';
-import { writeFile, writeTextFile } from '@tauri-apps/plugin-fs';
+import { message } from '@tauri-apps/plugin-dialog';
+import { saveBinaryFile, saveTextFile } from './localFiles';
 import type { HttpResponseState } from '../stores/responseStore';
 
 export function formatResponseSize(bytes: number): string {
@@ -41,19 +41,12 @@ function suggestedName({ headers, bodyBase64 }: HttpResponseState): string {
 
 export async function saveResponse(response: HttpResponseState) {
   try {
-    const path = await save({
+    const options = {
       title: response.truncated ? '保存已截断的响应' : '保存响应',
-      defaultPath: suggestedName(response),
-    });
-    if (!path) return;
-    if (response.bodyBase64 != null) {
-      const binary = atob(response.bodyBase64);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-      await writeFile(path, bytes);
-    } else {
-      await writeTextFile(path, response.body);
-    }
+      defaultName: suggestedName(response),
+    };
+    if (response.bodyBase64 != null) await saveBinaryFile(response.bodyBase64, options);
+    else await saveTextFile(response.body, options);
   } catch (error) {
     await message(String(error), { title: '保存响应失败', kind: 'error' });
   }

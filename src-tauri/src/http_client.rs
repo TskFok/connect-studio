@@ -102,20 +102,29 @@ impl HttpRequests {
             .is_some_and(|sender| sender.send(()).is_ok())
     }
 
-    async fn run(
+    async fn run<T>(
         &self,
         request_id: Option<String>,
         timeout_ms: Option<u64>,
-        request: impl std::future::Future<Output = Result<HttpResponsePayload, String>>,
-    ) -> Result<HttpResponsePayload, String> {
+        request: impl std::future::Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
         let timeout = timeout_ms
             .filter(|ms| *ms > 0)
             .unwrap_or(DEFAULT_TIMEOUT_MS);
-        let operation = async {
+        self.track(request_id, async {
             tokio::time::timeout(Duration::from_millis(timeout), request)
                 .await
                 .map_err(|_| "HTTP 请求超时".to_owned())?
-        };
+        })
+        .await
+    }
+
+    /// 登记可取消的请求；取消或完成后都会移除登记。
+    async fn track<T>(
+        &self,
+        request_id: Option<String>,
+        operation: impl std::future::Future<Output = Result<T, String>>,
+    ) -> Result<T, String> {
         let Some(id) = request_id else {
             return operation.await;
         };
@@ -153,6 +162,93 @@ pub async fn http_request(
             execute_http(payload),
         )
         .await
+}
+
+#[derive(Deserialize)]
+pub struct SseRequestPayload {
+    pub request_id: String,
+    pub url: String,
+    pub headers: HashMap<String, String>,
+    #[serde(default)]
+    pub ignore_tls_certificate_errors: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "event", rename_all = "camelCase")]
+pub enum SseEvent {
+    Open { status: u16 },
+    Chunk { text: String },
+    End,
+}
+
+/// SSE 由 Rust 发出，前端不再持有任意地址的 HTTP 权限。流不设总超时，用 `cancel_http_request` 中止。
+#[tauri::command]
+pub async fn sse_request(
+    requests: tauri::State<'_, HttpRequests>,
+    payload: SseRequestPayload,
+    on_event: tauri::ipc::Channel<SseEvent>,
+) -> Result<(), String> {
+    requests
+        .track(
+            Some(payload.request_id.clone()),
+            execute_sse(payload, |event| {
+                on_event.send(event).map_err(|e| e.to_string())
+            }),
+        )
+        .await
+}
+
+async fn execute_sse(
+    payload: SseRequestPayload,
+    emit: impl Fn(SseEvent) -> Result<(), String>,
+) -> Result<(), String> {
+    // 重定向可能把携带凭据的请求头转发到其他站点，SSE 一律拒绝跟随。
+    let client = reqwest::Client::builder()
+        .danger_accept_invalid_certs(payload.ignore_tls_certificate_errors)
+        .redirect(reqwest::redirect::Policy::none())
+        .referer(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut req = client.get(&payload.url);
+    for (k, v) in &payload.headers {
+        req = req.header(k, v);
+    }
+    let mut resp = req.send().await.map_err(format_http_error)?;
+    let status = resp.status();
+    if status.is_redirection() {
+        return Err(format!(
+            "SSE 请求已阻止重定向（HTTP {}），请直接使用目标地址",
+            status.as_u16()
+        ));
+    }
+    if status.as_u16() >= 400 {
+        return Err(format!(
+            "HTTP {}: {}",
+            status.as_u16(),
+            status.canonical_reason().unwrap_or("")
+        ));
+    }
+    emit(SseEvent::Open {
+        status: status.as_u16(),
+    })?;
+    let mut decoder = encoding_rs::UTF_8.new_decoder();
+    let mut decode = |bytes: &[u8], last: bool| -> Result<(), String> {
+        let capacity = decoder
+            .max_utf8_buffer_length(bytes.len())
+            .ok_or("SSE 数据块过大")?;
+        let mut text = String::with_capacity(capacity);
+        let _ = decoder.decode_to_string(bytes, &mut text, last);
+        if text.is_empty() {
+            Ok(())
+        } else {
+            emit(SseEvent::Chunk { text })
+        }
+    };
+    while let Some(chunk) = resp.chunk().await.map_err(format_http_error)? {
+        decode(&chunk, false)?;
+    }
+    decode(&[], true)?;
+    emit(SseEvent::End)
 }
 
 async fn execute_http(payload: HttpRequestPayload) -> Result<HttpResponsePayload, String> {
@@ -435,10 +531,69 @@ mod tests {
         assert!(requests[10].starts_with("GET /hop/10 HTTP/1.1"));
     }
 
+    fn collect_sse(addr: SocketAddr, path: &str) -> (Result<(), String>, Vec<String>) {
+        let events = Mutex::new(Vec::new());
+        let payload = SseRequestPayload {
+            request_id: "sse".into(),
+            url: format!("http://{addr}{path}"),
+            headers: HashMap::from([("Accept".into(), "text/event-stream".into())]),
+            ignore_tls_certificate_errors: false,
+        };
+        let result = tauri::async_runtime::block_on(execute_sse(payload, |event| {
+            events.lock().unwrap().push(match event {
+                SseEvent::Open { status } => format!("open:{status}"),
+                SseEvent::Chunk { text } => text,
+                SseEvent::End => "end".into(),
+            });
+            Ok(())
+        }));
+        (result, events.into_inner().unwrap())
+    }
+
+    #[test]
+    fn sse_streams_utf8_text_across_chunk_boundaries() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            read_http_request(&mut stream);
+            stream
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            // 在多字节字符中间切开，验证解码器跨块拼接。
+            let body = "data: 中文\n\n".as_bytes();
+            let (first, rest) = body.split_at(8);
+            stream.write_all(first).unwrap();
+            stream.flush().unwrap();
+            thread::sleep(std::time::Duration::from_millis(50));
+            stream.write_all(rest).unwrap();
+        });
+        let (result, events) = collect_sse(addr, "/events");
+        handle.join().unwrap();
+        result.unwrap();
+        assert_eq!(events.first().map(String::as_str), Some("open:200"));
+        assert_eq!(events.last().map(String::as_str), Some("end"));
+        assert_eq!(events[1..events.len() - 1].concat(), "data: 中文\n\n");
+    }
+
+    #[test]
+    fn sse_refuses_redirects_without_following() {
+        let (addr, handle) =
+            spawn_http_server(1, |_, _| redirect_response("https://evil.example.test/"));
+        let (result, events) = collect_sse(addr, "/events");
+        let requests = handle.join().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(
+            result.unwrap_err(),
+            "SSE 请求已阻止重定向（HTTP 307），请直接使用目标地址"
+        );
+        assert!(events.is_empty());
+    }
+
     #[tokio::test]
     async fn cancellation_drops_inflight_operation_and_releases_registration() {
         let requests = HttpRequests::default();
-        let (sender, receiver) = oneshot::channel();
+        let (sender, receiver) = oneshot::channel::<Result<(), String>>();
         let operation = async { receiver.await.unwrap() };
         let cancel = async {
             tokio::task::yield_now().await;
@@ -458,7 +613,11 @@ mod tests {
     async fn timeout_releases_registration() {
         let requests = HttpRequests::default();
         let result = requests
-            .run(Some("test".into()), Some(5), std::future::pending())
+            .run(
+                Some("test".into()),
+                Some(5),
+                std::future::pending::<Result<(), String>>(),
+            )
             .await;
         assert_eq!(result.err().as_deref(), Some("HTTP 请求超时"));
         assert!(requests.active.lock().unwrap().is_empty());

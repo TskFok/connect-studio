@@ -332,9 +332,9 @@ it('响应搜索快捷键忽略输入法、已消费事件和顶层弹窗', () =
   }
 });
 
-const files = vi.hoisted(() => ({ save: vi.fn(), writeFile: vi.fn(), writeTextFile: vi.fn() }));
-vi.mock('@tauri-apps/plugin-dialog', () => ({ save: files.save }));
-vi.mock('@tauri-apps/plugin-fs', () => ({ writeFile: files.writeFile, writeTextFile: files.writeTextFile }));
+const files = vi.hoisted(() => ({ saveBinaryFile: vi.fn(), saveTextFile: vi.fn() }));
+vi.mock('@tauri-apps/plugin-dialog', () => ({ message: vi.fn() }));
+vi.mock('../../lib/localFiles', () => files);
 
 describe('保存响应', () => {
   beforeEach(() => {
@@ -350,38 +350,41 @@ describe('保存响应', () => {
         'CONTENT-DISPOSITION': "attachment; filename=fallback.png; filename*=UTF-8''..%2F%E5%9B%BE.png",
       },
     });
-    files.save.mockResolvedValueOnce('/tmp/image.png');
+    files.saveBinaryFile.mockResolvedValueOnce('/tmp/image.png');
     render(<ResponseViewer />);
     expect(screen.getByText('3 B')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '保存响应' }));
-    await waitFor(() => expect(files.writeFile).toHaveBeenCalledWith('/tmp/image.png', new Uint8Array([255, 0, 128])));
-    expect(files.save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: '图.png' }));
-    expect(files.writeTextFile).not.toHaveBeenCalled();
+    await waitFor(() => expect(files.saveBinaryFile).toHaveBeenCalledWith(
+      '/wCA', expect.objectContaining({ defaultName: '图.png' })
+    ));
+    expect(files.saveTextFile).not.toHaveBeenCalled();
   });
 
   it('恢复历史后按 UTF-8 计数，保存未格式化的原文且不复用上次的字节', async () => {
     const { setHttpResponse } = useResponseStore.getState();
     setHttpResponse({ status: 200, body: '�', bodyBase64: '/w==', sizeBytes: 1, truncated: true });
     setHttpResponse({ status: 200, body: '{"a":"中"}', headers: { 'content-type': 'application/json; charset=utf-8' } });
-    files.save.mockResolvedValueOnce('/tmp/body.json');
+    files.saveTextFile.mockResolvedValueOnce('/tmp/body.json');
     render(<ResponseViewer />);
     expect(screen.getByText('11 B')).toBeInTheDocument();
     expect(screen.queryByText(/响应已截断/)).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: '保存响应' }));
-    await waitFor(() => expect(files.writeTextFile).toHaveBeenCalledWith('/tmp/body.json', '{"a":"中"}'));
-    expect(files.save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: 'response.json' }));
+    await waitFor(() => expect(files.saveTextFile).toHaveBeenCalledWith(
+      '{"a":"中"}', expect.objectContaining({ defaultName: 'response.json' })
+    ));
+    expect(files.saveBinaryFile).not.toHaveBeenCalled();
   });
 
-  it.each([[1434, '1.4 KB'], [2411725, '2.3 MB']] as const)('展示截断后保留的 %i 字节，取消时不写文件', async (sizeBytes, label) => {
+  it.each([[1434, '1.4 KB'], [2411725, '2.3 MB']] as const)('展示截断后保留的 %i 字节，保存时提示已截断', async (sizeBytes, label) => {
     useResponseStore.getState().setHttpResponse({ status: 200, body: 'abc', sizeBytes, truncated: true, headers: { 'content-type': 'application/pdf' } });
-    files.save.mockResolvedValueOnce(null);
+    files.saveTextFile.mockResolvedValueOnce(null);
     render(<ResponseViewer />);
     expect(screen.getByText(label)).toBeInTheDocument();
     expect(screen.getByText(/响应已截断/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '保存响应' }));
-    await waitFor(() => expect(files.save).toHaveBeenCalledWith(expect.objectContaining({ defaultPath: 'response.pdf' })));
-    expect(files.writeFile).not.toHaveBeenCalled();
-    expect(files.writeTextFile).not.toHaveBeenCalled();
+    await waitFor(() => expect(files.saveTextFile).toHaveBeenCalledWith(
+      'abc', { title: '保存已截断的响应', defaultName: 'response.pdf' }
+    ));
   });
 });
 

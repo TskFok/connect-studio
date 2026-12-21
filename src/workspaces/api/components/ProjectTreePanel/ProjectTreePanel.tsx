@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { message, open, save } from '@tauri-apps/plugin-dialog';
-import { readTextFile, writeTextFile } from '@tauri-apps/plugin-fs';
+import { message } from '@tauri-apps/plugin-dialog';
+import { openTextFile, saveTextFile } from '../../lib/localFiles';
 import type { Protocol, ProjectRow, ModuleRow, ApiEndpointRow } from '../../types';
 import { useRequestStore } from '../../stores/requestStore';
 import { useResponseStore } from '../../stores/responseStore';
@@ -310,12 +310,11 @@ export function ProjectTreePanel({
         return;
       }
       const html = buildProjectApiDocHtml(payload);
-      const path = await save({
-        defaultPath: `${sanitizeFileName(exportPicker.projectName)}-api-doc.html`,
+      const path = await saveTextFile(html, {
+        defaultName: `${sanitizeFileName(exportPicker.projectName)}-api-doc.html`,
         filters: [{ name: 'HTML', extensions: ['html'] }],
       });
       if (path == null) return;
-      await writeTextFile(path, html);
       await message('已导出接口文档 HTML（适合 query 路由类 URL，可离线打开）。', { title: 'Connect Studio', kind: 'info' });
       setExportPicker(null);
     } catch (e) {
@@ -327,12 +326,10 @@ export function ProjectTreePanel({
 
   const handlePickImportFile = useCallback(async () => {
     try {
-      const selected = await open({
-        multiple: false,
+      const text = await openTextFile({
         filters: [{ name: 'OpenAPI / Swagger', extensions: ['json', 'yaml', 'yml'] }],
       });
-      if (selected == null || Array.isArray(selected)) return;
-      const text = await readTextFile(selected);
+      if (text == null) return;
       setImportPayload(parseOpenApiToProjectExport(text));
       setImportMode('new');
       const st = useRequestStore.getState();

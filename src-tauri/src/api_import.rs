@@ -1,20 +1,17 @@
-//! OpenAPI 解析后的项目数据。所有写入共用同一连接和事务，避免插件连接池切换连接。
+//! OpenAPI 解析后的项目数据。所有写入共用同一连接和事务。
 use crate::api_vault::ApiVault;
 use rusqlite::{functions::FunctionFlags, params, Connection, TransactionBehavior};
-use serde::Deserialize;
 use std::collections::HashSet;
-use tauri::{AppHandle, Manager, State};
 
-#[derive(Deserialize)]
 pub(crate) struct ProjectImport {
-    target: Option<i64>,
-    name: String,
-    global_config: String,
-    modules: Vec<serde_json::Value>,
-    now: i64,
+    pub(crate) target: Option<i64>,
+    pub(crate) name: String,
+    pub(crate) global_config: String,
+    pub(crate) modules: Vec<serde_json::Value>,
+    pub(crate) now: i64,
 }
 
-fn insert_project(
+pub(crate) fn insert_project(
     db: &mut Connection,
     vault: ApiVault,
     data: ProjectImport,
@@ -92,30 +89,6 @@ fn insert_project(
     )?;
     tx.commit()?;
     Ok(project_id)
-}
-
-#[tauri::command]
-pub(crate) async fn import_api_project(
-    app: AppHandle,
-    vault: State<'_, ApiVault>,
-    payload: ProjectImport,
-) -> Result<i64, String> {
-    let path = app
-        .path()
-        .app_config_dir()
-        .map_err(|_| "无法定位接口数据库")?
-        .join("connect-studio.db");
-    let vault = vault.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut db = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
-            .map_err(|e| format!("打开接口数据库失败：{e}"))?;
-        insert_project(&mut db, vault, payload).map_err(|e| match e {
-            rusqlite::Error::QueryReturnedNoRows => "目标项目不存在".to_owned(),
-            _ => format!("导入接口项目失败：{e}"),
-        })
-    })
-    .await
-    .map_err(|_| "导入接口项目被中断")?
 }
 
 #[cfg(test)]
