@@ -1,9 +1,5 @@
-use std::{
-    collections::HashMap,
-    future::Future,
-    sync::{Arc, RwLock},
-    time::Duration,
-};
+use parking_lot::RwLock;
+use std::{collections::HashMap, future::Future, sync::Arc, time::Duration};
 
 use futures_util::{stream, StreamExt};
 
@@ -87,13 +83,12 @@ impl ClusterNodeConnectionFactory {
         let connection = self.connection(endpoint).await?;
         self.successful_endpoints
             .write()
-            .map_err(|_| AppError::ClusterNodeUnavailable)?
             .insert(node_id.to_owned(), endpoint.clone());
         Ok(connection)
     }
 
     pub fn connection_endpoint(&self, node_id: &str) -> Option<ConnectionEndpoint> {
-        self.successful_endpoints.read().ok()?.get(node_id).cloned()
+        self.successful_endpoints.read().get(node_id).cloned()
     }
 
     pub async fn connection_for_node(

@@ -7,13 +7,14 @@ use crate::db_ws::models::types::DatabaseType;
 use crate::db_ws::models::{data_tasks::*, types::ConnectionConfig};
 use crate::db_ws::util::secure_fs::set_secure_dir_permissions;
 use crate::db_ws::AppState;
+use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc,
     },
     time::{Duration, Instant},
 };
@@ -108,7 +109,7 @@ fn failed_result(error: DataTaskError) -> DataTaskResult {
 
 impl DataTaskRuntime {
     pub fn initialize(&self, app: &AppHandle) -> Result<PathBuf, DataTaskError> {
-        let mut directory = self.directory.lock().unwrap_or_else(|e| e.into_inner());
+        let mut directory = self.directory.lock();
         if let Some(dir) = directory.as_ref() {
             return Ok(dir.clone());
         }
@@ -135,20 +136,12 @@ impl DataTaskRuntime {
         set_secure_dir_permissions(&snapshots).map_err(|_| file_error())?;
         self.registry.restore(restored);
         *directory = Some(dir.clone());
-        *self
-            .directory_lock
-            .lock()
-            .unwrap_or_else(|e| e.into_inner()) = Some(directory_lock);
+        *self.directory_lock.lock() = Some(directory_lock);
         Ok(dir)
     }
     fn persist(&self) -> Result<(), DataTaskError> {
-        let _serial = self.history_lock.lock().unwrap_or_else(|e| e.into_inner());
-        let path = self
-            .directory
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .clone()
-            .ok_or_else(file_error)?;
+        let _serial = self.history_lock.lock();
+        let path = self.directory.lock().clone().ok_or_else(file_error)?;
         history::save_history(&path.join("history.json"), &self.registry.list())
     }
     fn publish(&self, app: &AppHandle, snapshot: &DataTaskSnapshot) {
@@ -173,7 +166,7 @@ impl DataTaskRuntime {
             .filter_map(|s| s.preview.map(|p| p.plan_id))
             .collect::<HashSet<_>>();
         let removed = {
-            let mut plans = self.plans.lock().unwrap_or_else(|e| e.into_inner());
+            let mut plans = self.plans.lock();
             let ids = plans
                 .keys()
                 .filter(|id| !keep.contains(*id))
@@ -225,7 +218,7 @@ impl DataTaskRuntime {
             let status = update.status;
             runtime.registry.progress(&task_id, update);
             let emit = {
-                let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+                let mut last = last.lock();
                 if last.1 != status || last.0.elapsed() >= Duration::from_millis(200) {
                     *last = (Instant::now(), status);
                     true
@@ -402,19 +395,11 @@ pub async fn start_data_task_preview(
                     target_digest,
                     directory: path.clone(),
                 });
-                runtime
-                    .plans
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(plan_id.clone(), envelope);
+                runtime.plans.lock().insert(plan_id.clone(), envelope);
                 match runtime.registry.set_ready(&task_id, preview) {
                     Ok(snapshot) => Ok(snapshot),
                     Err(error) => {
-                        let removed = runtime
-                            .plans
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .remove(&plan_id);
+                        let removed = runtime.plans.lock().remove(&plan_id);
                         drop(removed);
                         runtime.registry.finish(&task_id, failed_result(error))
                     }
@@ -466,7 +451,6 @@ pub async fn get_data_task_diff(
         .data_tasks
         .plans
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
         .get(&plan_id)
         .cloned()
         .ok_or_else(|| DataTaskError::new("plan_stale", "预览不存在或已过期"))?;
@@ -512,7 +496,6 @@ pub async fn execute_data_task(
     let envelope = runtime
         .plans
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
         .get(&input.plan_id)
         .cloned()
         .ok_or_else(|| DataTaskError::new("plan_stale", "预览已失效，请重新预览"))?;

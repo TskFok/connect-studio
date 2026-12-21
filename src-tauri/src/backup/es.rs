@@ -385,7 +385,9 @@ impl EsStore {
         if let Some(settings) = current.ai_settings {
             cold["aiSettings"] = settings;
         } else if mode == Mode::Replace {
-            cold.as_object_mut().unwrap().remove("aiSettings");
+            if let Some(cold) = cold.as_object_mut() {
+                cold.remove("aiSettings");
+            }
         }
         self.hot.set(HOT, hot);
         save(&self.hot, &self.hot_path)?;

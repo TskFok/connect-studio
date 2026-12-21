@@ -8,13 +8,11 @@ use aes_gcm::{
     Aes256Gcm, Nonce,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
+use parking_lot::Mutex;
 use rand_core::{OsRng, RngCore};
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
-    sync::Mutex,
-};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use tauri::{AppHandle, Manager};
 use uuid::Uuid;
 
@@ -370,7 +368,7 @@ fn with_databases<T>(
     operation: impl FnOnce(&mut Connection) -> Result<T, String>,
 ) -> Result<T, String> {
     let state = app.state::<Database>();
-    let mut conn = state.0.lock().map_err(|_| "无法锁定终端数据库。")?;
+    let mut conn = state.0.lock();
     let path = app
         .path()
         .app_config_dir()
@@ -395,10 +393,8 @@ fn with_databases<T>(
 }
 
 fn snapshot(app: &AppHandle) -> Result<Backup, String> {
-    let _db_storage = lock_connection_storage()?;
-    let _tags = CONNECTION_TAGS_LOCK
-        .lock()
-        .map_err(|_| "无法锁定 Redis 标签。")?;
+    let _db_storage = lock_connection_storage();
+    let _tags = CONNECTION_TAGS_LOCK.lock();
     let redis_state = app.state::<RedisAppState>();
     let mut redis = redis::RedisBackup::read(&redis_state, false)?;
     redis
@@ -428,10 +424,8 @@ fn snapshot(app: &AppHandle) -> Result<Backup, String> {
 }
 
 fn restore(app: &AppHandle, mut backup: Backup, mode: Mode) -> Result<Vec<String>, String> {
-    let _db_storage = lock_connection_storage()?;
-    let _tags = CONNECTION_TAGS_LOCK
-        .lock()
-        .map_err(|_| "无法锁定 Redis 标签。")?;
+    let _db_storage = lock_connection_storage();
+    let _tags = CONNECTION_TAGS_LOCK.lock();
     let redis_state = app.state::<RedisAppState>();
     let es_vault = app.state::<EsSecretsVault>();
     let es_store = es::EsStore::open(app)?;
@@ -556,7 +550,7 @@ pub(crate) async fn prepare_global_backup(
     .await
     .map_err(|_| "读取备份任务被中断。")??;
     let state = app.state::<BackupState>();
-    let mut pending = state.pending.lock().map_err(|_| "无法暂存已校验的备份。")?;
+    let mut pending = state.pending.lock();
     let token = Uuid::new_v4().to_string();
     *pending = Some((token.clone(), backup));
     Ok(token)
@@ -564,7 +558,8 @@ pub(crate) async fn prepare_global_backup(
 
 #[tauri::command]
 pub(crate) fn discard_global_backup(state: tauri::State<'_, BackupState>, token: String) {
-    if let Ok(mut pending) = state.pending.lock() {
+    {
+        let mut pending = state.pending.lock();
         if pending
             .as_ref()
             .is_some_and(|(current, _)| *current == token)
@@ -583,7 +578,7 @@ pub(crate) async fn apply_global_backup(
     let state = app.state::<BackupState>();
     let _operation = state.operation.lock().await;
     let mut backup = {
-        let mut pending = state.pending.lock().map_err(|_| "无法读取已校验的备份。")?;
+        let mut pending = state.pending.lock();
         if !pending
             .as_ref()
             .is_some_and(|(current, _)| *current == token)

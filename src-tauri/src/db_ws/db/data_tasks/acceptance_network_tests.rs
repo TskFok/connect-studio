@@ -4,13 +4,14 @@ use super::{
     executor, Cancellation,
 };
 use crate::db_ws::models::{data_tasks::*, types::ConnectionConfig};
+use parking_lot::Mutex;
 use std::{
     collections::HashMap,
     io,
     path::PathBuf,
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
-        Arc, Mutex,
+        Arc,
     },
 };
 use tokio::{
@@ -165,11 +166,7 @@ impl PgProxy {
                                 | io::ErrorKind::ConnectionReset
                                 | io::ErrorKind::BrokenPipe
                         ) {
-                            stats
-                                .errors
-                                .lock()
-                                .unwrap()
-                                .push(format!("{:?}", error.kind()));
+                            stats.errors.lock().push(format!("{:?}", error.kind()));
                         }
                     }
                 });
@@ -406,7 +403,7 @@ async fn postgres_unconfirmed_commit(stall: bool) {
         1,
         "必须证明故障注入发生在服务器提交之后"
     );
-    assert!(proxy.stats.errors.lock().unwrap().is_empty());
+    assert!(proxy.stats.errors.lock().is_empty());
 }
 
 async fn postgres_query_budget(table_count: usize) {
@@ -469,7 +466,7 @@ async fn postgres_query_budget(table_count: usize) {
         data_selects, 1,
         "{table_count} 表必须建立一个集合数据 SELECT"
     );
-    assert!(proxy.stats.errors.lock().unwrap().is_empty());
+    assert!(proxy.stats.errors.lock().is_empty());
 }
 #[tokio::test]
 #[ignore = "需要专属 PostgreSQL；代理统计真实协议中的 SELECT"]

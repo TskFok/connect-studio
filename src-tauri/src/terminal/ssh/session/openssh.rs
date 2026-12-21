@@ -6,12 +6,13 @@ use crate::terminal::diagnostic::record_event;
 use crate::terminal::models::SshClosePayload;
 use crate::terminal::ssh::auth::AuthMethod;
 use crate::terminal::ssh::prompt::{AuthPromptManager, AuthPromptPayload, PromptItem};
+use parking_lot::Mutex;
 use portable_pty::{native_pty_system, CommandBuilder, MasterPty, PtySize};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc as std_mpsc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
@@ -34,7 +35,7 @@ async fn reap_openssh_child(
     control_path: Option<String>,
 ) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
-        let child = child.lock().map_err(|error| error.to_string())?.take();
+        let child = child.lock().take();
         let result = if let Some(mut child) = child {
             // kill 只发送信号，wait 才真正回收进程；两者都在 blocking worker 中。
             (|| {
@@ -673,7 +674,7 @@ pub async fn connect_openssh(
                             if encoded.is_empty() {
                                 return Ok(());
                             }
-                            let mut writer = w.lock().map_err(|e| e.to_string())?;
+                            let mut writer = w.lock();
                             writer.write_all(&encoded).map_err(|e| e.to_string())?;
                             writer.flush().map_err(|e| e.to_string())
                         })();
@@ -690,7 +691,7 @@ pub async fn connect_openssh(
                     let (cols, rows) = *resize_rx.borrow_and_update();
                     let m = master_loop.clone();
                     let result = tokio::task::spawn_blocking(move || {
-                        let master = m.lock().map_err(|e| e.to_string())?;
+                        let master = m.lock();
                         master.resize(PtySize {
                             rows: rows as u16, cols: cols as u16,
                             pixel_width: 0, pixel_height: 0,
@@ -1623,7 +1624,7 @@ async fn pty_write_line(writer: &Arc<Mutex<Box<dyn Write + Send>>>, line: &str) 
     let b = data.into_bytes();
     let w = writer.clone();
     let _ = tokio::task::spawn_blocking(move || {
-        let mut g = w.lock().ok()?;
+        let mut g = w.lock();
         g.write_all(&b).ok()?;
         g.flush().ok()?;
         Some(())
@@ -1898,7 +1899,7 @@ async fn run_auth_until_ready_with_mode(
             let exited = tokio::task::spawn_blocking({
                 let c = child_arc.clone();
                 move || {
-                    let mut g = c.lock().ok()?;
+                    let mut g = c.lock();
                     let ch = g.as_mut()?;
                     ch.try_wait().ok().flatten()
                 }
@@ -2355,14 +2356,14 @@ mod tests {
             .arg("60")
             .spawn()
             .unwrap();
-        *session.child.lock().unwrap() = Some(Box::new(ReapedChild {
+        *session.child.lock() = Some(Box::new(ReapedChild {
             child,
             reaped: reaped.clone(),
         }));
 
         session.close().await.unwrap();
         assert!(reaped.load(Ordering::SeqCst));
-        assert!(session.child.lock().unwrap().is_none());
+        assert!(session.child.lock().is_none());
         assert!(!std::path::Path::new(&session.control_path).exists());
         session.close().await.unwrap();
     }
@@ -2381,7 +2382,7 @@ mod tests {
                 .arg("60")
                 .spawn()
                 .unwrap();
-            *session.child.lock().unwrap() = Some(Box::new(ReapedChild {
+            *session.child.lock() = Some(Box::new(ReapedChild {
                 child,
                 reaped: reaped.clone(),
             }));
@@ -2399,7 +2400,7 @@ mod tests {
             .await;
             assert_eq!(result, Err(expected));
             assert!(reaped.load(Ordering::SeqCst));
-            assert!(session.child.lock().unwrap().is_none());
+            assert!(session.child.lock().is_none());
             assert!(!std::path::Path::new(&session.control_path).exists());
         }
     }

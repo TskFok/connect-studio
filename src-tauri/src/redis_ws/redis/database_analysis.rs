@@ -449,7 +449,7 @@ mod tests {
 
     struct StoppingConnection {
         stop_after: &'static str,
-        requests: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
+        requests: std::sync::Arc<parking_lot::Mutex<Vec<&'static str>>>,
         generations: std::sync::Arc<tokio::sync::RwLock<HashMap<String, u64>>>,
     }
     impl ::redis::aio::ConnectionLike for StoppingConnection {
@@ -458,7 +458,7 @@ mod tests {
             _command: &'a ::redis::Cmd,
         ) -> ::redis::RedisFuture<'a, Value> {
             Box::pin(async move {
-                self.requests.lock().unwrap().push("SCAN");
+                self.requests.lock().push("SCAN");
                 if self.stop_after != "metadata" {
                     self.generations.write().await.insert("test".into(), 2);
                 }
@@ -478,7 +478,7 @@ mod tests {
         ) -> ::redis::RedisFuture<'a, Vec<Value>> {
             Box::pin(async move {
                 if count == 3 {
-                    self.requests.lock().unwrap().push("metadata");
+                    self.requests.lock().push("metadata");
                     self.generations.write().await.insert("test".into(), 2);
                     Ok(vec![
                         Value::BulkString(b"string".to_vec()),
@@ -486,7 +486,7 @@ mod tests {
                         Value::Int(-1),
                     ])
                 } else {
-                    self.requests.lock().unwrap().push("length");
+                    self.requests.lock().push("length");
                     Ok(vec![Value::Int(5)])
                 }
             })
@@ -502,10 +502,8 @@ mod tests {
             AnalysisGeneration, AnalysisTaskKey, AnalysisTaskManager, AnalysisTaskStatus,
             StartAnalysisTaskInput,
         };
-        use std::{
-            sync::{Arc, Mutex},
-            time::Duration,
-        };
+        use parking_lot::Mutex;
+        use std::{sync::Arc, time::Duration};
         for (stop_after, expected) in [
             ("next_scan", vec!["SCAN"]),
             ("metadata_start", vec!["SCAN"]),
@@ -571,7 +569,7 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(result.task.status, AnalysisTaskStatus::Cancelled);
-            assert_eq!(*requests.lock().unwrap(), expected);
+            assert_eq!(*requests.lock(), expected);
             assert!(result.report.is_none());
         }
     }

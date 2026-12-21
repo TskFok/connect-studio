@@ -443,12 +443,10 @@ where
 }
 
 /// 从文件加载已保存的连接配置（内部使用，返回解密后的完整配置）
-static CONNECTION_STORAGE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static CONNECTION_STORAGE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
-pub(crate) fn lock_connection_storage() -> Result<std::sync::MutexGuard<'static, ()>, String> {
-    CONNECTION_STORAGE_LOCK
-        .lock()
-        .map_err(|_| "无法锁定数据库连接配置".into())
+pub(crate) fn lock_connection_storage() -> parking_lot::MutexGuard<'static, ()> {
+    CONNECTION_STORAGE_LOCK.lock()
 }
 
 pub(crate) fn load_connection_storage_internal(
@@ -763,7 +761,7 @@ fn save_connection_in_storage(storage: &mut ConnectionStorageData, mut config: C
 /// 保存连接配置
 #[tauri::command]
 pub async fn db_save_connection(app: AppHandle, config: ConnectionConfig) -> Result<(), String> {
-    let _lock = lock_connection_storage()?;
+    let _lock = lock_connection_storage();
     let mut storage = load_connection_storage_internal(&app)?;
     save_connection_in_storage(&mut storage, config);
     save_connection_storage_to_file(&app, &storage)
@@ -791,7 +789,7 @@ pub async fn create_connection_group(
     app: AppHandle,
     name: String,
 ) -> Result<ConnectionGroup, String> {
-    let _lock = lock_connection_storage()?;
+    let _lock = lock_connection_storage();
     let mut storage = load_connection_storage_internal(&app)?;
     let group = create_group_in_storage(&mut storage, name)?;
     save_connection_storage_to_file(&app, &storage)?;
@@ -805,7 +803,7 @@ pub async fn rename_connection_group(
     id: String,
     name: String,
 ) -> Result<(), String> {
-    let _lock = lock_connection_storage()?;
+    let _lock = lock_connection_storage();
     let mut storage = load_connection_storage_internal(&app)?;
     rename_group_in_storage(&mut storage, &id, name)?;
     save_connection_storage_to_file(&app, &storage)?;
@@ -815,7 +813,7 @@ pub async fn rename_connection_group(
 /// 删除连接分组；组内连接回到未分组
 #[tauri::command]
 pub async fn delete_connection_group(app: AppHandle, id: String) -> Result<(), String> {
-    let _lock = lock_connection_storage()?;
+    let _lock = lock_connection_storage();
     let mut storage = load_connection_storage_internal(&app)?;
     delete_group_from_storage(&mut storage, &id)?;
     save_connection_storage_to_file(&app, &storage)?;
@@ -829,7 +827,7 @@ pub async fn set_connection_group_collapsed(
     id: String,
     collapsed: bool,
 ) -> Result<(), String> {
-    let _lock = lock_connection_storage()?;
+    let _lock = lock_connection_storage();
     let mut storage = load_connection_storage_internal(&app)?;
     set_group_collapsed_in_storage(&mut storage, &id, collapsed)?;
     save_connection_storage_to_file(&app, &storage)?;
@@ -839,7 +837,7 @@ pub async fn set_connection_group_collapsed(
 /// 按指定顺序重新排列连接分组
 #[tauri::command]
 pub async fn reorder_connection_groups(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
-    let _lock = lock_connection_storage()?;
+    let _lock = lock_connection_storage();
     let mut storage = load_connection_storage_internal(&app)?;
     reorder_groups_in_storage(&mut storage, ids)?;
     save_connection_storage_to_file(&app, &storage)?;
@@ -854,7 +852,7 @@ pub async fn move_connection_to_group(
     group_id: Option<String>,
     ordered_ids: Vec<String>,
 ) -> Result<(), String> {
-    let _lock = lock_connection_storage()?;
+    let _lock = lock_connection_storage();
     let mut storage = load_connection_storage_internal(&app)?;
     move_connection_to_group_in_storage(&mut storage, &connection_id, group_id, ordered_ids)?;
     save_connection_storage_to_file(&app, &storage)?;
@@ -877,7 +875,7 @@ pub async fn get_decrypted_connection(
 /// 删除已保存的连接配置
 #[tauri::command]
 pub async fn delete_saved_connection(app: AppHandle, id: String) -> Result<(), String> {
-    let _lock = lock_connection_storage()?;
+    let _lock = lock_connection_storage();
     let mut connections = load_saved_connections_internal(&app)?;
     connections.retain(|c| c.id.as_deref() != Some(&id));
     save_connections_to_file(&app, connections)?;
@@ -887,7 +885,7 @@ pub async fn delete_saved_connection(app: AppHandle, id: String) -> Result<(), S
 /// 按指定顺序重新排列连接（用于自定义显示顺序）
 #[tauri::command]
 pub async fn db_reorder_connections(app: AppHandle, ids: Vec<String>) -> Result<(), String> {
-    let _lock = lock_connection_storage()?;
+    let _lock = lock_connection_storage();
     let connections = load_saved_connections_internal(&app)?;
     if ids.is_empty() {
         return Ok(());

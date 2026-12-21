@@ -1,15 +1,10 @@
 use super::{
     es_http_client_builder_with_ca, resolve_tls_mode, ConnectionTlsConfig, ConnectionTlsMode,
 };
+use parking_lot::Mutex;
 use reqwest::blocking::Client;
 use sha2::{Digest, Sha256};
-use std::{
-    collections::VecDeque,
-    fs,
-    path::PathBuf,
-    sync::{LazyLock, Mutex},
-    time::Duration,
-};
+use std::{collections::VecDeque, fs, path::PathBuf, sync::LazyLock, time::Duration};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ClientKey {
@@ -69,9 +64,13 @@ impl HttpClientPool {
             }
         };
         {
-            let mut state = self.state.lock().map_err(|_| "HTTP 客户端池不可用。")?;
-            if let Some(index) = state.es.iter().position(|(candidate, _)| candidate == &key) {
-                let entry = state.es.remove(index).unwrap();
+            let mut state = self.state.lock();
+            if let Some(entry) = state
+                .es
+                .iter()
+                .position(|(candidate, _)| candidate == &key)
+                .and_then(|index| state.es.remove(index))
+            {
                 let client = entry.1.clone();
                 state.es.push_back(entry);
                 return Ok(client);
@@ -88,9 +87,13 @@ impl HttpClientPool {
         #[cfg(test)]
         self.build_count
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let mut state = self.state.lock().map_err(|_| "HTTP 客户端池不可用。")?;
-        if let Some(index) = state.es.iter().position(|(candidate, _)| candidate == &key) {
-            let entry = state.es.remove(index).unwrap();
+        let mut state = self.state.lock();
+        if let Some(entry) = state
+            .es
+            .iter()
+            .position(|(candidate, _)| candidate == &key)
+            .and_then(|index| state.es.remove(index))
+        {
             let cached = entry.1.clone();
             state.es.push_back(entry);
             return Ok(cached);
@@ -106,13 +109,7 @@ impl HttpClientPool {
     }
 
     pub(crate) fn ai_client(&self) -> Result<Client, String> {
-        if let Some(client) = self
-            .state
-            .lock()
-            .map_err(|_| "HTTP 客户端池不可用。")?
-            .ai
-            .clone()
-        {
+        if let Some(client) = self.state.lock().ai.clone() {
             return Ok(client);
         }
         let client = Client::builder()
@@ -121,7 +118,7 @@ impl HttpClientPool {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|error| format!("无法创建 AI HTTP 客户端：{error}"))?;
-        let mut state = self.state.lock().map_err(|_| "HTTP 客户端池不可用。")?;
+        let mut state = self.state.lock();
         Ok(state.ai.get_or_insert(client).clone())
     }
 }
@@ -201,7 +198,7 @@ mod tests {
         pool.es_client(Some(&config), false).unwrap();
         pool.es_client(None, false).unwrap();
         assert_eq!(pool.build_count.load(Ordering::Relaxed), 3);
-        assert_eq!(pool.state.lock().unwrap().es.len(), 2);
+        assert_eq!(pool.state.lock().es.len(), 2);
         fs::remove_file(path).unwrap();
     }
     #[test]
@@ -217,7 +214,7 @@ mod tests {
         pool.es_client(Some(&hot), false).unwrap();
         pool.es_client(None, false).unwrap();
         pool.es_client(Some(&hot), false).unwrap();
-        assert_eq!(pool.state.lock().unwrap().es.len(), 8);
+        assert_eq!(pool.state.lock().es.len(), 8);
         assert_eq!(pool.build_count.load(Ordering::Relaxed), 9);
     }
     #[test]

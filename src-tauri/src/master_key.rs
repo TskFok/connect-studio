@@ -1,4 +1,5 @@
-use std::sync::{Arc, Mutex};
+use parking_lot::Mutex;
+use std::sync::Arc;
 
 use ring::{
     hkdf,
@@ -125,10 +126,7 @@ impl MasterKeyProvider {
     }
 
     pub fn load_master_key(&self, allow_create: bool) -> Result<[u8; KEY_BYTES], MasterKeyError> {
-        let mut cached = self
-            .cached
-            .lock()
-            .map_err(|_| MasterKeyError::StoreUnavailable)?;
+        let mut cached = self.cached.lock();
         if let Some(key) = *cached {
             return Ok(key);
         }
@@ -194,7 +192,7 @@ pub(crate) mod test_support {
         }
 
         pub fn stored_key(&self) -> Option<Vec<u8>> {
-            self.key.lock().unwrap().clone()
+            self.key.lock().clone()
         }
     }
 
@@ -204,7 +202,7 @@ pub(crate) mod test_support {
             if self.fail_get {
                 return Err(MasterKeyError::StoreUnavailable);
             }
-            Ok(self.key.lock().unwrap().clone())
+            Ok(self.key.lock().clone())
         }
 
         fn set(&self, key: &[u8]) -> Result<(), MasterKeyError> {
@@ -213,7 +211,7 @@ pub(crate) mod test_support {
                 return Err(MasterKeyError::StoreUnavailable);
             }
             if !self.drop_writes {
-                *self.key.lock().unwrap() = Some(key.to_vec());
+                *self.key.lock() = Some(key.to_vec());
             }
             Ok(())
         }

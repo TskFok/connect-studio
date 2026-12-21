@@ -6,10 +6,11 @@
 //!   由调用方在原生确认框中让用户放行后再登记。
 //!
 //! 授权只保存在内存中，应用重启后失效。
+use parking_lot::{Mutex, MutexGuard};
 use serde::Deserialize;
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+
 use tauri::{AppHandle, Runtime, State};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder, MessageDialogButtons, MessageDialogKind};
 
@@ -53,21 +54,19 @@ fn covered(dirs: &HashSet<PathBuf>, path: &Path) -> bool {
 }
 
 impl LocalPathGrants {
-    fn lock(&self) -> Result<MutexGuard<'_, Grants>, String> {
-        self.inner
-            .lock()
-            .map_err(|_| "本地路径授权状态不可用".to_owned())
+    fn lock(&self) -> MutexGuard<'_, Grants> {
+        self.inner.lock()
     }
 
     pub(crate) fn grant_read_file(&self, path: &Path) -> Result<PathBuf, String> {
         let resolved = canonical(path)?;
-        self.lock()?.read_files.insert(resolved.clone());
+        self.lock().read_files.insert(resolved.clone());
         Ok(resolved)
     }
 
     pub(crate) fn grant_save_file(&self, path: &Path) -> Result<PathBuf, String> {
         let resolved = canonical_target(path)?;
-        self.lock()?.save_files.insert(resolved.clone());
+        self.lock().save_files.insert(resolved.clone());
         Ok(resolved)
     }
 
@@ -82,7 +81,7 @@ impl LocalPathGrants {
         if !resolved.is_dir() {
             return Err(format!("不是目录：{}", resolved.display()));
         }
-        let mut grants = self.lock()?;
+        let mut grants = self.lock();
         if read {
             grants.read_dirs.insert(resolved.clone());
         }
@@ -98,14 +97,14 @@ impl LocalPathGrants {
         if !resolved.is_dir() {
             return Err(format!("不是目录：{}", resolved.display()));
         }
-        self.lock()?.write_dirs_exact.insert(resolved.clone());
+        self.lock().write_dirs_exact.insert(resolved.clone());
         Ok(resolved)
     }
 
     /// 返回规范化后的路径；调用方应使用返回值进行读取。
     pub(crate) fn require_read_file(&self, path: &str) -> Result<PathBuf, String> {
         let resolved = canonical(Path::new(path))?;
-        let grants = self.lock()?;
+        let grants = self.lock();
         if grants.read_files.contains(&resolved) || covered(&grants.read_dirs, &resolved) {
             Ok(resolved)
         } else {
@@ -116,14 +115,14 @@ impl LocalPathGrants {
     }
 
     pub(crate) fn read_file_granted(&self, path: &Path) -> Result<bool, String> {
-        let grants = self.lock()?;
+        let grants = self.lock();
         Ok(grants.read_files.contains(path) || covered(&grants.read_dirs, path))
     }
 
     /// 领取一次性保存授权；领取后同一路径需重新经对话框选择。
     pub(crate) fn take_save_file(&self, path: &str) -> Result<PathBuf, String> {
         let resolved = canonical_target(Path::new(path))?;
-        if self.lock()?.save_files.remove(&resolved) {
+        if self.lock().save_files.remove(&resolved) {
             Ok(resolved)
         } else {
             Err(format!(
@@ -141,7 +140,7 @@ impl LocalPathGrants {
     }
 
     pub(crate) fn write_dir_granted(&self, path: &Path) -> Result<bool, String> {
-        let grants = self.lock()?;
+        let grants = self.lock();
         Ok(grants.write_dirs_exact.contains(path) || covered(&grants.write_dirs, path))
     }
 }

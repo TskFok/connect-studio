@@ -1,6 +1,7 @@
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
@@ -84,7 +85,7 @@ impl QueryRegistry {
         };
         let key = execution.map(|execution| (connection.to_string(), execution.to_string()));
         if let Some(key) = &key {
-            let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+            let mut entries = self.entries.lock();
             Self::prune(&mut entries);
             match entries.get(key) {
                 Some(Entry::Running(_) | Entry::Finished(_)) => {
@@ -104,7 +105,7 @@ impl QueryRegistry {
 
     /// 未登记的取消短暂保留，覆盖 IPC 取消命令先于查询命令执行的竞态。
     pub fn cancel(&self, connection: &str, execution: &str) -> bool {
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let mut entries = self.entries.lock();
         Self::prune(&mut entries);
         let key = (connection.to_string(), execution.to_string());
         match entries.get(&key) {
@@ -158,11 +159,7 @@ impl QueryGuard {
 impl Drop for QueryGuard {
     fn drop(&mut self) {
         if let Some(key) = self.key.take() {
-            let mut entries = self
-                .registry
-                .entries
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut entries = self.registry.entries.lock();
             entries.insert(key, Entry::Finished(Instant::now()));
             QueryRegistry::prune(&mut entries);
         }

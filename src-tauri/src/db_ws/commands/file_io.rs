@@ -1,9 +1,10 @@
 use crate::db_ws::util::secure_fs::stage_file_replacement;
 use crate::db_ws::AppState;
 use crate::local_paths::LocalPathGrants;
+use parking_lot::Mutex;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::Mutex;
+
 use std::time::{Duration, Instant};
 use tauri::http::HeaderMap;
 use tauri::ipc::{InvokeBody, Request};
@@ -51,10 +52,7 @@ struct PendingBinaryExport {
 
 impl BinaryExportRegistry {
     fn prepare(&self, path: String, now: Instant) -> Result<String, String> {
-        let mut pending = self
-            .pending
-            .lock()
-            .map_err(|_| "导出任务状态不可用".to_owned())?;
+        let mut pending = self.pending.lock();
         if pending.as_ref().is_some_and(|export| {
             now.saturating_duration_since(export.created_at) >= BINARY_EXPORT_TTL
         }) {
@@ -73,10 +71,7 @@ impl BinaryExportRegistry {
     }
 
     fn take(&self, export_id: &str, now: Instant) -> Result<String, String> {
-        let mut pending = self
-            .pending
-            .lock()
-            .map_err(|_| "导出任务状态不可用".to_owned())?;
+        let mut pending = self.pending.lock();
         if pending.as_ref().is_none_or(|export| export.id != export_id) {
             return Err("导出任务不存在、已取消或已使用".to_owned());
         }

@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 fn now_millis() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .unwrap()
+        .unwrap_or_default()
         .as_millis() as i64
 }
 
@@ -332,11 +332,12 @@ mod tests {
 
     #[test]
     fn concurrent_ids_reach_one_terminal_state_each() {
-        use std::sync::{Arc, Barrier, Mutex};
+        use parking_lot::Mutex;
+        use std::sync::{Arc, Barrier};
 
         let db = Arc::new(Mutex::new(create_test_db()));
         {
-            let conn = db.lock().unwrap();
+            let conn = db.lock();
             conn.execute(
                 "INSERT INTO connections (
                     id, name, host, port, username, auth_type, created_at, updated_at
@@ -366,14 +367,14 @@ mod tests {
             let success_barrier = Arc::clone(&barrier);
             let success = scope.spawn(move || {
                 success_barrier.wait();
-                let conn = success_db.lock().unwrap();
+                let conn = success_db.lock();
                 mark_success(&conn, "completed", 20, 10, 12_800).unwrap()
             });
             let failure_db = Arc::clone(&db);
             let failure_barrier = Arc::clone(&barrier);
             let failure = scope.spawn(move || {
                 failure_barrier.wait();
-                let conn = failure_db.lock().unwrap();
+                let conn = failure_db.lock();
                 mark_failed(&conn, "cancelled", 21, 10, 0, "传输已中断").unwrap()
             });
             barrier.wait();
@@ -381,7 +382,7 @@ mod tests {
             assert!(failure.join().unwrap());
         });
 
-        let conn = db.lock().unwrap();
+        let conn = db.lock();
         assert!(!mark_failed(&conn, "completed", 30, 20, 0, "后到错误").unwrap());
         assert!(!mark_success(&conn, "cancelled", 31, 20, 1).unwrap());
         assert!(!mark_success(&conn, "completed", 32, 20, 1).unwrap());

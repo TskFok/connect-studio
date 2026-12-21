@@ -1,11 +1,12 @@
 use crate::redis_ws::domain::RedisBytes;
 use crate::redis_ws::error::AppError;
+use parking_lot::Mutex;
 use std::{
     collections::HashSet,
     future::Future,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc,
     },
 };
 
@@ -91,7 +92,8 @@ pub struct BulkTaskManager {
 }
 impl Drop for BulkTaskManager {
     fn drop(&mut self) {
-        if let Ok(tasks) = self.tasks.lock() {
+        {
+            let tasks = self.tasks.lock();
             for task in tasks.iter() {
                 task.cancelled.store(true, Ordering::Release);
             }
@@ -100,23 +102,17 @@ impl Drop for BulkTaskManager {
 }
 impl BulkTaskManager {
     pub fn list(&self) -> Result<Vec<BulkTask>, AppError> {
-        self.tasks
+        Ok(self
+            .tasks
             .lock()
-            .map_err(|_| AppError::CommandFailed)?
             .iter()
-            .map(|entry| {
-                entry
-                    .summary
-                    .lock()
-                    .map(|summary| summary.clone())
-                    .map_err(|_| AppError::CommandFailed)
-            })
-            .collect()
+            .map(|entry| entry.summary.lock().clone())
+            .collect())
     }
     pub fn cancel(&self, id: &str) -> Result<(), AppError> {
-        let tasks = self.tasks.lock().map_err(|_| AppError::CommandFailed)?;
+        let tasks = self.tasks.lock();
         for entry in tasks.iter() {
-            let mut summary = entry.summary.lock().map_err(|_| AppError::CommandFailed)?;
+            let mut summary = entry.summary.lock();
             if summary.id == id {
                 if summary.status == BulkTaskStatus::Running {
                     entry.cancelled.store(true, Ordering::Release);
@@ -137,17 +133,11 @@ impl BulkTaskManager {
         Fut: Future<Output = Result<u64, AppError>> + Send + 'static,
     {
         let input = input.normalize()?;
-        let mut tasks = self.tasks.lock().map_err(|_| AppError::CommandFailed)?;
+        let mut tasks = self.tasks.lock();
         let mut running = 0;
         let mut removable = None;
         for (index, entry) in tasks.iter().enumerate() {
-            if entry
-                .summary
-                .lock()
-                .map_err(|_| AppError::CommandFailed)?
-                .status
-                == BulkTaskStatus::Running
-            {
+            if entry.summary.lock().status == BulkTaskStatus::Running {
                 running += 1;
             } else if removable.is_none() {
                 removable = Some(index);
@@ -182,9 +172,7 @@ impl BulkTaskManager {
                     break;
                 }
                 let result = execute(key).await;
-                let Ok(mut task) = entry.summary.lock() else {
-                    return;
-                };
+                let mut task = entry.summary.lock();
                 if result == Err(AppError::OperationCancelled) {
                     entry.cancelled.store(true, Ordering::Release);
                     task.cancel_requested = true;
@@ -196,7 +184,8 @@ impl BulkTaskManager {
                     Err(_) => task.failed += 1,
                 }
             }
-            if let Ok(mut task) = entry.summary.lock() {
+            {
+                let mut task = entry.summary.lock();
                 task.status = if task.processed == task.total {
                     if task.failed == 0 {
                         BulkTaskStatus::Completed

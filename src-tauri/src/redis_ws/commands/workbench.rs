@@ -10,7 +10,7 @@ use crate::redis_ws::{
     AppState,
 };
 
-static HISTORY_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static HISTORY_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
 #[tauri::command]
 pub async fn execute_command(
@@ -48,9 +48,7 @@ pub fn list_command_history(
     }
 
     let store = history_store(state.inner());
-    let _guard = HISTORY_LOCK
-        .lock()
-        .map_err(|_| AppError::PersistenceFailed)?;
+    let _guard = HISTORY_LOCK.lock();
     let document = load_sanitized_history(&store)?;
     let mut entries = document
         .entries
@@ -69,9 +67,7 @@ pub fn save_command_history(
     input: SaveCommandHistoryInput,
 ) -> Result<(), AppError> {
     input.validate()?;
-    let _guard = HISTORY_LOCK
-        .lock()
-        .map_err(|_| AppError::PersistenceFailed)?;
+    let _guard = HISTORY_LOCK.lock();
     let store = history_store(state.inner());
     let mut document = load_sanitized_history(&store)?;
     document
@@ -94,9 +90,7 @@ pub fn delete_command_history(
     state: tauri::State<'_, AppState>,
     input: DeleteCommandHistoryInput,
 ) -> Result<(), AppError> {
-    let _guard = HISTORY_LOCK
-        .lock()
-        .map_err(|_| AppError::PersistenceFailed)?;
+    let _guard = HISTORY_LOCK.lock();
     let store = history_store(state.inner());
     let mut document = load_sanitized_history(&store)?;
     document.delete_entry(&input)?;
@@ -108,9 +102,7 @@ pub fn clear_command_history(
     state: tauri::State<'_, AppState>,
     input: ClearCommandHistoryInput,
 ) -> Result<(), AppError> {
-    let _guard = HISTORY_LOCK
-        .lock()
-        .map_err(|_| AppError::PersistenceFailed)?;
+    let _guard = HISTORY_LOCK.lock();
     let store = history_store(state.inner());
     let mut document = load_sanitized_history(&store)?;
     document.clear_connection(&input)?;

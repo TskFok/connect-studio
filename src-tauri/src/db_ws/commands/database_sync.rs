@@ -789,9 +789,10 @@ mod tests {
         DatabaseSyncPreview, DatabaseSyncRequest, DatabaseSyncRisk, DatabaseType,
         ExecuteDatabaseSyncRequest,
     };
+    use parking_lot::Mutex;
     use std::collections::{BTreeMap, HashMap};
     use std::path::{Path, PathBuf};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
     use uuid::Uuid;
 
     fn config(id: &str, database_type: DatabaseType, read_only: bool) -> ConnectionConfig {
@@ -1000,12 +1001,12 @@ mod tests {
                 }
             },
             move |current, total| {
-                progress_for_callback.lock().unwrap().push((current, total));
+                progress_for_callback.lock().push((current, total));
             },
         )
         .await;
 
-        assert_eq!(*progress.lock().unwrap(), vec![(0, 4), (1, 4), (2, 4)]);
+        assert_eq!(*progress.lock(), vec![(0, 4), (1, 4), (2, 4)]);
         assert_eq!(
             result.status,
             DatabaseSyncExecutionStatus::PartiallySucceeded
@@ -1252,7 +1253,7 @@ mod tests {
                     vec!["id", "name"]
                 );
             }
-            progress_for_sink.lock().unwrap().push(event);
+            progress_for_sink.lock().push(event);
         });
 
         let result = execute_database_sync_command_with_loader(
@@ -1264,7 +1265,6 @@ mod tests {
                 assert_eq!(
                     progress_for_load
                         .lock()
-                        .unwrap()
                         .iter()
                         .map(|event| event.phase)
                         .collect::<Vec<_>>(),
@@ -1280,7 +1280,7 @@ mod tests {
         assert_eq!(result.status, DatabaseSyncExecutionStatus::Succeeded);
         assert!(result.latest_compare_result.is_some());
         assert_eq!(
-            *progress.lock().unwrap(),
+            *progress.lock(),
             vec![
                 DatabaseSyncProgress {
                     plan_fingerprint: preview.plan_fingerprint.clone(),
@@ -1688,7 +1688,6 @@ mod tests {
                 move |config| {
                     let outcome = outcomes
                         .lock()
-                        .unwrap()
                         .remove(config.id.as_deref().unwrap())
                         .unwrap();
                     async move { outcome }
@@ -1704,7 +1703,7 @@ mod tests {
                 move |connection: FakeTemporaryConnection| {
                     let closed = closed.clone();
                     async move {
-                        closed.lock().unwrap().push(connection.side);
+                        closed.lock().push(connection.side);
                         connection
                             .cleanup_error
                             .map_or(Ok(()), |error| Err(error.to_string()))
@@ -1713,7 +1712,7 @@ mod tests {
             },
         )
         .await;
-        let mut closed = closed.lock().unwrap().clone();
+        let mut closed = closed.lock().clone();
         closed.sort_unstable();
         (result, closed)
     }
@@ -1769,7 +1768,6 @@ mod tests {
                 move |config| {
                     let outcome = outcomes
                         .lock()
-                        .unwrap()
                         .remove(config.id.as_deref().unwrap())
                         .unwrap();
                     async move { outcome }
@@ -1785,7 +1783,7 @@ mod tests {
                 move |connection: FakeTemporaryConnection| {
                     let closed = closed.clone();
                     async move {
-                        closed.lock().unwrap().push(connection.side);
+                        closed.lock().push(connection.side);
                         connection
                             .cleanup_error
                             .map_or(Ok(()), |error| Err(error.to_string()))
@@ -1794,7 +1792,7 @@ mod tests {
             },
         )
         .await;
-        let mut closed = closed.lock().unwrap().clone();
+        let mut closed = closed.lock().clone();
         closed.sort_unstable();
         (result, closed)
     }
@@ -1961,11 +1959,7 @@ mod tests {
                         let calls = calls.clone();
                         let list_barrier = list_barrier.clone();
                         async move {
-                            *calls
-                                .lock()
-                                .unwrap()
-                                .entry(format!("list-{side}"))
-                                .or_default() += 1;
+                            *calls.lock().entry(format!("list-{side}")).or_default() += 1;
                             list_barrier.wait().await;
                             Ok(vec![if side == "源端" {
                                 "app".to_string()
@@ -1982,11 +1976,7 @@ mod tests {
                         let calls = calls.clone();
                         let snapshot_barrier = snapshot_barrier.clone();
                         async move {
-                            *calls
-                                .lock()
-                                .unwrap()
-                                .entry(format!("snapshot-{side}"))
-                                .or_default() += 1;
+                            *calls.lock().entry(format!("snapshot-{side}")).or_default() += 1;
                             snapshot_barrier.wait().await;
                             let tables = if side == "源端" {
                                 Vec::new()
@@ -2024,7 +2014,7 @@ mod tests {
         assert_eq!(result.skipped_items.len(), 1);
         assert!(!result.can_execute);
         assert_eq!(
-            *calls.lock().unwrap(),
+            *calls.lock(),
             HashMap::from([
                 ("list-源端".to_string(), 1),
                 ("list-目标端".to_string(), 1),

@@ -57,7 +57,7 @@ where
     settings.terminal_charset = normalize_terminal_charset(&settings.terminal_charset).to_string();
 
     {
-        let conn = db.0.lock().map_err(|e| e.to_string())?;
+        let conn = db.0.lock();
         write_settings(&conn, &settings).map_err(|e| e.to_string())?;
     }
 
@@ -89,7 +89,7 @@ pub(crate) fn read_diagnostic_logging_enabled(conn: &Connection) -> bool {
 
 #[tauri::command]
 pub fn get_settings(db: State<'_, Database>) -> Result<AppSettings, String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
 
     let mut stmt = conn
         .prepare("SELECT key, value FROM settings")
@@ -158,8 +158,8 @@ mod scrollback_tests {
     };
     use crate::terminal::db::{create_test_db, Database};
     use crate::terminal::models::AppSettings;
+    use parking_lot::Mutex;
     use std::collections::HashMap;
-    use std::sync::Mutex;
 
     fn all_settings(conn: &rusqlite::Connection) -> HashMap<String, String> {
         let mut stmt = conn.prepare("SELECT key, value FROM settings").unwrap();
@@ -260,7 +260,7 @@ mod scrollback_tests {
         let mut capture_value = false;
         update_settings_with_capture(&db, settings, |enabled| {
             assert!(
-                db.0.try_lock().is_ok(),
+                db.0.try_lock().is_some(),
                 "database lock held during diagnostic update"
             );
             capture_value = enabled;
@@ -268,11 +268,11 @@ mod scrollback_tests {
         .unwrap();
         assert!(capture_value);
         assert_eq!(
-            all_settings(&db.0.lock().unwrap())["diagnostic_logging_enabled"],
+            all_settings(&db.0.lock())["diagnostic_logging_enabled"],
             "true"
         );
 
-        let conn = db.0.lock().unwrap();
+        let conn = db.0.lock();
         conn.execute_batch(
             "CREATE TRIGGER fail_diagnostic_update BEFORE UPDATE ON settings \
              WHEN NEW.key = 'diagnostic_logging_enabled' \
@@ -293,7 +293,7 @@ mod scrollback_tests {
     fn update_settings_persists_clamped_scrollback_and_wallpaper_opacity() {
         let db = Database(Mutex::new(create_test_db()));
         let stored_limits = || {
-            let conn = db.0.lock().unwrap();
+            let conn = db.0.lock();
             conn.query_row(
                 "SELECT \
                  (SELECT value FROM settings WHERE key = 'terminal_scrollback_lines'), \
@@ -346,7 +346,7 @@ mod scrollback_tests {
         };
         update_settings_with_capture(&db, settings, |_| {}).unwrap();
         {
-            let conn = db.0.lock().unwrap();
+            let conn = db.0.lock();
             assert_eq!(stored_terminal_charset(&conn), "gbk");
         }
 
@@ -355,7 +355,7 @@ mod scrollback_tests {
             ..AppSettings::default()
         };
         update_settings_with_capture(&db, settings, |_| {}).unwrap();
-        let conn = db.0.lock().unwrap();
+        let conn = db.0.lock();
         assert_eq!(stored_terminal_charset(&conn), "utf-8");
     }
 }

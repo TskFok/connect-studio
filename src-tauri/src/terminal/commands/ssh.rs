@@ -26,7 +26,7 @@ use tauri::{AppHandle, State};
 use tokio::sync::mpsc;
 
 fn terminal_charset_from_db(db: &Database) -> Result<String, String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
     Ok(super::settings::stored_terminal_charset(&conn))
 }
 
@@ -39,7 +39,7 @@ pub async fn ssh_connect(
     request: SshConnectRequest,
 ) -> Result<String, String> {
     let connection = {
-        let conn = db.0.lock().map_err(|e| e.to_string())?;
+        let conn = db.0.lock();
         crate::terminal::db::connection::get_by_id(&conn, &request.connection_id)
             .map_err(|e| e.to_string())?
             .ok_or_else(|| "connection not found".to_string())?

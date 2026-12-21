@@ -1,6 +1,7 @@
+use parking_lot::Mutex;
 use serde::Serialize;
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tauri::{Emitter, Manager};
 use tokio::sync::oneshot;
@@ -39,7 +40,7 @@ impl HostKeyPromptManager {
 
     pub fn pending(&self) -> Vec<HostKeyPromptPayload> {
         let (payloads, removed) = {
-            let mut pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+            let mut pending = self.pending.lock();
             let mut removed = Vec::new();
             pending.retain(|request| {
                 let expired = request.deadline <= Instant::now() || request.sender.is_closed();
@@ -63,10 +64,7 @@ impl HostKeyPromptManager {
     pub fn respond(&self, request_id: &str, accept: bool) -> Result<(), String> {
         // 消费请求与期限判断在同一次加锁内完成，重复或过期响应不会复用授权。
         let (request, expired) = {
-            let mut pending = self
-                .pending
-                .lock()
-                .map_err(|_| "主机指纹确认状态不可用".to_string())?;
+            let mut pending = self.pending.lock();
             let position = pending
                 .iter()
                 .position(|request| request.payload.request_id == request_id)
@@ -104,15 +102,12 @@ impl HostKeyPromptManager {
             algorithm: algorithm.into(),
             fingerprint: fingerprint.into(),
         };
-        self.pending
-            .lock()
-            .map_err(|_| "主机指纹确认状态不可用".to_string())?
-            .push_back(PendingPrompt {
-                payload,
-                sender,
-                deadline,
-                notify: notify.clone(),
-            });
+        self.pending.lock().push_back(PendingPrompt {
+            payload,
+            sender,
+            deadline,
+            notify: notify.clone(),
+        });
         let request = HostKeyRequest {
             receiver,
             deadline,
@@ -134,11 +129,7 @@ struct RequestCleanup {
 impl Drop for RequestCleanup {
     fn drop(&mut self) {
         let removed = {
-            let mut pending = self
-                .manager
-                .pending
-                .lock()
-                .unwrap_or_else(|e| e.into_inner());
+            let mut pending = self.manager.pending.lock();
             pending
                 .iter()
                 .position(|request| request.payload.request_id == self.request_id)

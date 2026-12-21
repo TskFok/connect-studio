@@ -1,11 +1,12 @@
 use super::{run_sql_on_client, PostgresCancelHandle, PostgresCancelTls};
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod, Runtime};
+use parking_lot::Mutex;
 use serde_json::{json, Value as JsonValue};
 use std::collections::{HashSet, VecDeque};
 use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -213,11 +214,7 @@ async fn handle_connection(mut socket: TcpStream, state: Arc<ServerState>) -> io
         let process_id = i32::from_be_bytes(startup[4..8].try_into().expect("cancel process id"));
         let secret_key = i32::from_be_bytes(startup[8..12].try_into().expect("cancel secret"));
         assert!(
-            state
-                .sessions
-                .lock()
-                .expect("lock sessions")
-                .contains(&(process_id, secret_key)),
+            state.sessions.lock().contains(&(process_id, secret_key)),
             "cancel request must target a live fake session"
         );
         state.cancel_requests.fetch_add(1, Ordering::SeqCst);
@@ -230,15 +227,10 @@ async fn handle_connection(mut socket: TcpStream, state: Arc<ServerState>) -> io
     state.normal_connection_notify.notify_waiters();
     let process_id = 10_000 + connection_number as i32;
     let secret_key = 20_000 + connection_number as i32;
-    state
-        .sessions
-        .lock()
-        .expect("lock sessions")
-        .insert((process_id, secret_key));
+    state.sessions.lock().insert((process_id, secret_key));
     let plan = state
         .plans
         .lock()
-        .expect("lock plans")
         .pop_front()
         .expect("unexpected PostgreSQL connection");
 

@@ -999,6 +999,7 @@ dependencies = [
  "native-tls",
  "nix 0.25.1",
  "objc2-foundation",
+ "parking_lot",
  "pbkdf2 0.12.2",
  "portable-pty",
  "postgres-native-tls",

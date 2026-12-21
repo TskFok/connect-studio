@@ -1,8 +1,9 @@
 //! 表浏览分页计划。游标保存在进程内，客户端只持有无业务内容的随机令牌。
 
 use crate::db_ws::models::types::{TablePageNavigation, TablePagination};
+use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 const CACHE_TTL: Duration = Duration::from_secs(300);
@@ -178,11 +179,8 @@ struct PaginationCache {
     disconnected: std::collections::HashSet<String>,
 }
 static CACHE: OnceLock<Mutex<PaginationCache>> = OnceLock::new();
-fn cache() -> std::sync::MutexGuard<'static, PaginationCache> {
-    CACHE
-        .get_or_init(Default::default)
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
+fn cache() -> parking_lot::MutexGuard<'static, PaginationCache> {
+    CACHE.get_or_init(Default::default).lock()
 }
 
 /// 元数据按表标识复用，筛选、排序、页号和导航不会改变其有效期。

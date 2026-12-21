@@ -609,11 +609,12 @@ pub async fn close_connection_if_current(
 
 #[cfg(test)]
 mod tests {
+    use parking_lot::Mutex;
     use std::{
         collections::VecDeque,
         sync::{
             atomic::{AtomicBool, Ordering},
-            Arc, Mutex,
+            Arc,
         },
     };
 
@@ -795,15 +796,15 @@ mod tests {
         }
 
         fn fail_next_saves(&self, failures: &[bool]) {
-            *self.save_failures.lock().unwrap() = failures.iter().copied().collect();
+            *self.save_failures.lock() = failures.iter().copied().collect();
         }
 
         fn current(&self) -> Vec<ConnectionProfile> {
-            self.profiles.lock().unwrap().clone()
+            self.profiles.lock().clone()
         }
 
         fn save_attempts(&self) -> Vec<Vec<ConnectionProfile>> {
-            self.save_attempts.lock().unwrap().clone()
+            self.save_attempts.lock().clone()
         }
     }
 
@@ -813,17 +814,11 @@ mod tests {
         }
 
         fn save(&self, profiles: &[ConnectionProfile]) -> Result<(), AppError> {
-            self.save_attempts.lock().unwrap().push(profiles.to_vec());
-            if self
-                .save_failures
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap_or(false)
-            {
+            self.save_attempts.lock().push(profiles.to_vec());
+            if self.save_failures.lock().pop_front().unwrap_or(false) {
                 return Err(AppError::PersistenceFailed);
             }
-            *self.profiles.lock().unwrap() = profiles.to_vec();
+            *self.profiles.lock() = profiles.to_vec();
             Ok(())
         }
     }
@@ -861,71 +856,57 @@ mod tests {
 
         fn fail_next_write_after_mutation(&self) {
             self.mutate_failed_write.store(true, Ordering::SeqCst);
-            self.write_failures.lock().unwrap().push_back(true);
+            self.write_failures.lock().push_back(true);
         }
 
         fn fail_next_delete_after_mutation(&self) {
             self.mutate_failed_delete.store(true, Ordering::SeqCst);
-            self.delete_failures.lock().unwrap().push_back(true);
+            self.delete_failures.lock().push_back(true);
         }
 
         fn current(&self) -> Option<String> {
             self.secret
                 .lock()
-                .unwrap()
                 .as_ref()
                 .and_then(|secrets| secrets.password.clone())
         }
 
         fn operations(&self) -> Vec<SecretOperation> {
-            self.operations.lock().unwrap().clone()
+            self.operations.lock().clone()
         }
     }
 
     impl SecretStore for RecordingSecretStore {
         fn read(&self, _connection_id: &str) -> Result<Option<ConnectionSecrets>, AppError> {
-            self.operations.lock().unwrap().push(SecretOperation::Read);
-            Ok(self.secret.lock().unwrap().clone())
+            self.operations.lock().push(SecretOperation::Read);
+            Ok(self.secret.lock().clone())
         }
 
         fn write(&self, _connection_id: &str, secrets: &ConnectionSecrets) -> Result<(), AppError> {
-            self.operations.lock().unwrap().push(SecretOperation::Write(
+            self.operations.lock().push(SecretOperation::Write(
                 secrets.password.clone().unwrap_or_default(),
             ));
-            let failed = self
-                .write_failures
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap_or(false);
+            let failed = self.write_failures.lock().pop_front().unwrap_or(false);
             if failed {
                 if self.mutate_failed_write.load(Ordering::SeqCst) {
-                    *self.secret.lock().unwrap() = Some(secrets.clone());
+                    *self.secret.lock() = Some(secrets.clone());
                 }
                 return Err(AppError::PersistenceFailed);
             }
-            *self.secret.lock().unwrap() = Some(secrets.clone());
+            *self.secret.lock() = Some(secrets.clone());
             Ok(())
         }
 
         fn delete(&self, _connection_id: &str) -> Result<(), AppError> {
-            self.operations
-                .lock()
-                .unwrap()
-                .push(SecretOperation::Delete);
-            let failed = self
-                .delete_failures
-                .lock()
-                .unwrap()
-                .pop_front()
-                .unwrap_or(false);
+            self.operations.lock().push(SecretOperation::Delete);
+            let failed = self.delete_failures.lock().pop_front().unwrap_or(false);
             if failed {
                 if self.mutate_failed_delete.load(Ordering::SeqCst) {
-                    *self.secret.lock().unwrap() = None;
+                    *self.secret.lock() = None;
                 }
                 return Err(AppError::PersistenceFailed);
             }
-            *self.secret.lock().unwrap() = None;
+            *self.secret.lock() = None;
             Ok(())
         }
     }
@@ -1789,7 +1770,7 @@ mod tests {
         }
 
         fn save(&self, profiles: &[ConnectionProfile]) -> Result<(), AppError> {
-            let gate = self.gate.lock().unwrap().take();
+            let gate = self.gate.lock().take();
             if let Some((entered, resume)) = gate {
                 self.inner.save(profiles)?;
                 entered.send(()).unwrap();

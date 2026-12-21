@@ -1,10 +1,11 @@
 //! macOS / Linux：系统 OpenSSH（`ssh -L`）。
 
 use crate::db_ws::models::types::SshConfig;
+use parking_lot::Mutex;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::AsyncReadExt;
 use tokio::net::TcpListener;
@@ -48,7 +49,7 @@ impl StderrCapture {
                         Ok(0) | Err(_) => break,
                         Ok(size) => size,
                     };
-                    let mut output = output.lock().unwrap_or_else(|e| e.into_inner());
+                    let mut output = output.lock();
                     let excess = (output.bytes.len() + size).saturating_sub(MAX_STDERR_BYTES);
                     if excess > 0 {
                         output.bytes.drain(..excess);
@@ -74,7 +75,7 @@ impl StderrCapture {
             }
         }
         self.reader.take();
-        let output = self.output.lock().unwrap_or_else(|e| e.into_inner());
+        let output = self.output.lock();
         let details = String::from_utf8_lossy(&output.bytes);
         if output.truncated {
             format!(
@@ -167,7 +168,7 @@ impl SshTunnel {
     }
 
     pub fn close(&self) {
-        let taken = self.process.lock().ok().and_then(|mut g| g.take());
+        let taken = self.process.lock().take();
         if let Some(mut process) = taken {
             let _ = process.child.start_kill();
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {
@@ -630,7 +631,7 @@ mod tests {
         })
         .await
         .expect("关闭隧道应回收进程并结束 stderr 任务");
-        assert!(tunnel.process.lock().unwrap().is_none());
+        assert!(tunnel.process.lock().is_none());
     }
 
     #[test]

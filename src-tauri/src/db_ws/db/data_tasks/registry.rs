@@ -1,9 +1,10 @@
 use super::{now_ms, Cancellation, ProgressUpdate};
 use crate::db_ws::models::data_tasks::*;
+use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc, Mutex,
+    Arc,
 };
 
 #[derive(Default)]
@@ -93,7 +94,7 @@ impl DataTaskRegistry {
         if task_id.trim().is_empty() || task_id.len() > 128 {
             return Err(DataTaskError::new("invalid_task_id", "任务标识无效"));
         }
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock();
         expire(&mut inner);
         if let Some(record) = inner.records.get(&task_id) {
             if record.snapshot.request != request {
@@ -157,7 +158,7 @@ impl DataTaskRegistry {
         task_id: &str,
         preview: DataTaskPreview,
     ) -> Result<DataTaskSnapshot, DataTaskError> {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock();
         let record = inner.records.get_mut(task_id).ok_or_else(missing)?;
         if record.cancel.load(Ordering::Acquire) || record.snapshot.status.is_terminal() {
             return Err(DataTaskError::new("cancelled", "预览已取消"));
@@ -181,7 +182,7 @@ impl DataTaskRegistry {
                 "执行标识必须为 UUID",
             ));
         }
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock();
         expire(&mut inner);
         if let Some(record) = inner.records.values().find(|r| {
             r.execution
@@ -260,7 +261,7 @@ impl DataTaskRegistry {
         Ok((record.snapshot.clone(), true, record.cancel.clone()))
     }
     pub fn cancel(&self, task_id: &str) -> Result<DataTaskSnapshot, DataTaskError> {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock();
         let Some(record) = inner.records.get_mut(task_id) else {
             if !task_id.is_empty()
                 && task_id.len() <= 128
@@ -293,7 +294,7 @@ impl DataTaskRegistry {
         Ok(record.snapshot.clone())
     }
     pub fn snapshot(&self, task_id: &str) -> Result<DataTaskSnapshot, DataTaskError> {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock();
         expire(&mut inner);
         inner
             .records
@@ -302,7 +303,7 @@ impl DataTaskRegistry {
             .ok_or_else(missing)
     }
     pub fn progress(&self, task_id: &str, update: ProgressUpdate) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock();
         if let Some(record) = inner.records.get_mut(task_id) {
             let s = &mut record.snapshot;
             if s.status.is_terminal()
@@ -337,7 +338,7 @@ impl DataTaskRegistry {
         if !result.status.is_terminal() {
             return Err(DataTaskError::new("invalid_state", "结果必须为终态"));
         }
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock();
         let record = inner.records.get_mut(task_id).ok_or_else(missing)?;
         if record.snapshot.status.is_terminal() {
             return Ok(record.snapshot.clone());
@@ -357,7 +358,7 @@ impl DataTaskRegistry {
         Ok(snapshot)
     }
     pub fn list(&self) -> Vec<DataTaskSnapshot> {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock();
         expire(&mut inner);
         let mut records = inner
             .records
@@ -386,7 +387,7 @@ impl DataTaskRegistry {
             .any(|s| !s.status.is_terminal() && s.status != DataTaskStatus::Ready)
     }
     pub fn restore(&self, snapshots: Vec<DataTaskSnapshot>) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock();
         for snapshot in snapshots.into_iter().take(100) {
             inner
                 .records
@@ -419,7 +420,7 @@ impl DataTaskRegistry {
         }
     }
     pub fn append_cleanup_error(&self, task_id: &str, message: &str) {
-        let mut inner = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let mut inner = self.inner.lock();
         if let Some(record) = inner.records.get_mut(task_id) {
             if record.snapshot.status.is_terminal() {
                 let result = record

@@ -1842,17 +1842,17 @@ mod table_cancellation_compatibility_tests {
 
     #[tokio::test]
     async fn unknown_close_setting_retries_once_with_the_same_query_id() {
-        let ids = std::sync::Mutex::new(Vec::new());
+        let ids = parking_lot::Mutex::new(Vec::new());
         let result = run_cancellable_table_query(
             &Client::default(), &TableQueryCancellation::default(), |client| {
-                ids.lock().unwrap().push(client.get_setting("query_id").unwrap().to_string());
+                ids.lock().push(client.get_setting("query_id").unwrap().to_string());
                 std::future::ready(if client.get_setting("cancel_http_readonly_queries_on_client_close").is_some() {
                     Err("Unknown setting cancel_http_readonly_queries_on_client_close. (UNKNOWN_SETTING)".into())
                 } else { Ok(42) })
             },
         ).await;
         assert_eq!(result, Ok(42));
-        let ids = ids.into_inner().unwrap();
+        let ids = ids.into_inner();
         assert_eq!(ids.len(), 2);
         assert_eq!(ids[0], ids[1]);
     }

@@ -136,35 +136,31 @@ impl SshSession {
                     SessionEvent::Remote(Some(russh::ChannelMsg::ExitStatus { exit_status })) => {
                         let _ = app.emit(&format!("ssh-exit-{}", sid), exit_status);
                     }
-                    SessionEvent::OutputReady(true) => {
-                        match pending_output.take().expect("pending output must exist") {
-                            PendingOutput::Data { bytes, offset } => {
-                                let end = (offset + SSH_OUTPUT_CHUNK_BYTES).min(bytes.len());
-                                let _ = app.emit(
-                                    &format!("ssh-data-{}", sid),
-                                    bytes[offset..end].to_vec(),
-                                );
-                                if end < bytes.len() {
-                                    pending_output =
-                                        Some(PendingOutput::Data { bytes, offset: end });
-                                }
-                            }
-                            PendingOutput::Close => {
-                                record_event(
-                                    Some(&app),
-                                    "ssh_session",
-                                    format!("SSH 通道结束 session_id={sid}（EOF 或对端关闭连接）"),
-                                );
-                                let _ = app.emit(
-                                    &format!("ssh-close-{}", sid),
-                                    SshClosePayload {
-                                        reason: "remote".to_string(),
-                                    },
-                                );
-                                break;
+                    SessionEvent::OutputReady(true) => match pending_output.take() {
+                        Some(PendingOutput::Data { bytes, offset }) => {
+                            let end = (offset + SSH_OUTPUT_CHUNK_BYTES).min(bytes.len());
+                            let _ =
+                                app.emit(&format!("ssh-data-{}", sid), bytes[offset..end].to_vec());
+                            if end < bytes.len() {
+                                pending_output = Some(PendingOutput::Data { bytes, offset: end });
                             }
                         }
-                    }
+                        Some(PendingOutput::Close) => {
+                            record_event(
+                                Some(&app),
+                                "ssh_session",
+                                format!("SSH 通道结束 session_id={sid}（EOF 或对端关闭连接）"),
+                            );
+                            let _ = app.emit(
+                                &format!("ssh-close-{}", sid),
+                                SshClosePayload {
+                                    reason: "remote".to_string(),
+                                },
+                            );
+                            break;
+                        }
+                        None => {}
+                    },
                     SessionEvent::Closed | SessionEvent::OutputReady(false) => break,
                     _ => {}
                 }

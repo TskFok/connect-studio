@@ -173,12 +173,12 @@ async fn tunnel_accept_loop(
                 let rp = remote_mysql_port;
                 tokio::spawn(async move {
                     if let Err(e) = ssh_forward_one_connection(cfg, socket, peer, rh, rp).await {
-                        eprintln!("SSH 转发连接结束: {}", e);
+                        log::debug!("SSH 转发连接结束: {e}");
                     }
                 });
             }
             Ok(Err(e)) => {
-                eprintln!("SSH 隧道 accept 错误: {}", e);
+                log::warn!("SSH 隧道 accept 错误: {e}");
                 break;
             }
             Err(_) => {}

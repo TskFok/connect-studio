@@ -1,6 +1,7 @@
+use parking_lot::Mutex;
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex},
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -114,7 +115,7 @@ impl TaskRegistry {
         task: RegisteredTask,
         ready: impl FnOnce(),
     ) -> Result<(), AppError> {
-        let mut tasks = self.tasks.lock().map_err(|_| AppError::CommandFailed)?;
+        let mut tasks = self.tasks.lock();
         let replaced = tasks.insert(connection_id, task);
         if let Some(replaced) = replaced {
             replaced.stop();
@@ -128,7 +129,7 @@ impl TaskRegistry {
         connection_id: &str,
         session_id: Option<&str>,
     ) -> Result<Option<RegisteredTask>, AppError> {
-        let mut tasks = self.tasks.lock().map_err(|_| AppError::CommandFailed)?;
+        let mut tasks = self.tasks.lock();
         Ok(
             if session_id.is_none_or(|session_id| {
                 tasks
@@ -148,7 +149,7 @@ impl TaskRegistry {
         session_id: &str,
         registration: &RegistrationIdentity,
     ) -> Option<RegisteredTask> {
-        let mut tasks = self.tasks.lock().ok()?;
+        let mut tasks = self.tasks.lock();
         if tasks.get(connection_id).is_some_and(|task| {
             task.session_id == session_id && task.registration.matches(registration)
         }) {
@@ -685,7 +686,7 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(registry.tasks.lock().unwrap().len(), 1);
+        assert_eq!(registry.tasks.lock().len(), 1);
 
         registry.remove("local", None).unwrap().unwrap().stop();
         tokio::time::timeout(std::time::Duration::from_secs(1), async {
@@ -700,7 +701,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn concurrent_registration_finishes_each_running_event_before_replacement() {
         let registry = Arc::new(TaskRegistry::default());
-        let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let events = Arc::new(parking_lot::Mutex::new(Vec::new()));
         let entered = Arc::new(std::sync::Barrier::new(2));
         let resume = Arc::new(std::sync::Barrier::new(2));
         let first_registry = Arc::clone(&registry);
@@ -717,11 +718,11 @@ mod tests {
                     registration: RegistrationIdentity::new(),
                     abort: worker.abort_handle(),
                     emit_stopped: Some(Box::new(move || {
-                        first_stopped_events.lock().unwrap().push("first-stopped");
+                        first_stopped_events.lock().push("first-stopped");
                     })),
                 },
                 move || {
-                    first_events.lock().unwrap().push("first-running");
+                    first_events.lock().push("first-running");
                     first_entered.wait();
                     first_resume.wait();
                 },
@@ -741,7 +742,7 @@ mod tests {
                     abort: worker.abort_handle(),
                     emit_stopped: None,
                 },
-                move || second_events.lock().unwrap().push("second-running"),
+                move || second_events.lock().push("second-running"),
             )
         });
         assert!(
@@ -754,7 +755,7 @@ mod tests {
         second.await.unwrap().unwrap();
 
         assert_eq!(
-            events.lock().unwrap().as_slice(),
+            events.lock().as_slice(),
             ["first-running", "first-stopped", "second-running"]
         );
         registry.remove("local", None).unwrap().unwrap().stop();
@@ -798,7 +799,7 @@ mod tests {
             )
             .unwrap();
 
-        let mut tasks = registry.tasks.lock().unwrap();
+        let mut tasks = registry.tasks.lock();
         start_cleanup_tx.send(()).unwrap();
         cleanup_entered_rx.await.unwrap();
 
@@ -828,7 +829,7 @@ mod tests {
 
         assert_eq!(old_stopped.load(Ordering::SeqCst), 1);
         assert_eq!(new_stopped.load(Ordering::SeqCst), 0);
-        assert_eq!(registry.tasks.lock().unwrap().len(), 1);
+        assert_eq!(registry.tasks.lock().len(), 1);
         registry
             .remove("local", Some("same-session"))
             .unwrap()

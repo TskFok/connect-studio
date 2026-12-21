@@ -1,8 +1,9 @@
+use parking_lot::Mutex;
 use std::{
     collections::BTreeMap,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -161,7 +162,7 @@ impl CredentialVault {
     }
 
     pub(crate) fn initialize(&self, legacy_keys: &dyn VaultKeyStore) -> Result<(), AppError> {
-        let mut cached = self.key.lock().map_err(|_| AppError::PersistenceFailed)?;
+        let mut cached = self.key.lock();
         let _file_lock = lock_private_file(&self.path.with_extension("lock"))
             .map_err(|_| AppError::PersistenceFailed)?;
         let Some(document) = Self::read_document(&self.path)? else {
@@ -280,7 +281,7 @@ impl SecretStore for CredentialVault {
         ids: &[String],
         include_unassigned: bool,
     ) -> Result<BTreeMap<String, ConnectionSecrets>, AppError> {
-        let mut key = self.key.lock().map_err(|_| AppError::PersistenceFailed)?;
+        let mut key = self.key.lock();
         let _file_lock = lock_private_file(&self.path.with_extension("lock"))
             .map_err(|_| AppError::PersistenceFailed)?;
         let stored = self.load(&mut key)?;
@@ -310,7 +311,7 @@ impl SecretStore for CredentialVault {
         entries: &BTreeMap<String, ConnectionSecrets>,
         replace: bool,
     ) -> Result<(), AppError> {
-        let mut key = self.key.lock().map_err(|_| AppError::PersistenceFailed)?;
+        let mut key = self.key.lock();
         let _file_lock = lock_private_file(&self.path.with_extension("lock"))
             .map_err(|_| AppError::PersistenceFailed)?;
         let mut stored = self.load(&mut key)?;
@@ -330,7 +331,7 @@ impl SecretStore for CredentialVault {
     }
 
     fn read(&self, connection_id: &str) -> Result<Option<ConnectionSecrets>, AppError> {
-        let mut key = self.key.lock().map_err(|_| AppError::PersistenceFailed)?;
+        let mut key = self.key.lock();
         let _file_lock = lock_private_file(&self.path.with_extension("lock"))
             .map_err(|_| AppError::PersistenceFailed)?;
         let mut secrets = self.load(&mut key)?;
@@ -351,7 +352,7 @@ impl SecretStore for CredentialVault {
         if secrets.is_empty() {
             return self.delete(connection_id);
         }
-        let mut key = self.key.lock().map_err(|_| AppError::PersistenceFailed)?;
+        let mut key = self.key.lock();
         let _file_lock = lock_private_file(&self.path.with_extension("lock"))
             .map_err(|_| AppError::PersistenceFailed)?;
         // Reload under the process-shared file lock; only the master key is cached.
@@ -361,7 +362,7 @@ impl SecretStore for CredentialVault {
     }
 
     fn delete(&self, connection_id: &str) -> Result<(), AppError> {
-        let mut key = self.key.lock().map_err(|_| AppError::PersistenceFailed)?;
+        let mut key = self.key.lock();
         let _file_lock = lock_private_file(&self.path.with_extension("lock"))
             .map_err(|_| AppError::PersistenceFailed)?;
         let mut stored = self.load(&mut key)?;
@@ -510,7 +511,7 @@ mod tests {
         let vault = shared_vault(path.clone(), &provider);
 
         vault.initialize(&legacy_keys).unwrap();
-        assert!(vault.key.lock().unwrap().is_some());
+        assert!(vault.key.lock().is_some());
         assert!(!path.exists());
         assert_eq!(vault.read("redis-1").unwrap(), None);
         assert!(!path.exists());
@@ -535,7 +536,7 @@ mod tests {
         let vault = shared_vault(path.clone(), &provider);
 
         vault.initialize(&legacy_keys).unwrap();
-        assert!(vault.key.lock().unwrap().is_none());
+        assert!(vault.key.lock().is_none());
         assert!(!path.exists());
         assert_eq!(legacy_keys.reads.load(Ordering::SeqCst), 0);
         assert_eq!(master_store.set_calls.load(Ordering::SeqCst), 0);
@@ -566,7 +567,7 @@ mod tests {
         let vault = shared_vault(path.clone(), &provider);
 
         vault.initialize(&legacy_keys).unwrap();
-        assert!(vault.key.lock().unwrap().is_some());
+        assert!(vault.key.lock().is_some());
         let doc: EncryptedDocument =
             serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(doc.version, VAULT_VERSION_V2);
@@ -621,7 +622,7 @@ mod tests {
         assert!(vault.initialize(&wrong_legacy_key).is_err());
         assert_eq!(wrong_legacy_key.reads.load(Ordering::SeqCst), 1);
         assert_eq!(std::fs::read(&path).unwrap(), before);
-        assert!(vault.key.lock().unwrap().is_none());
+        assert!(vault.key.lock().is_none());
 
         let reopened = shared_vault(path, &provider);
         reopened.initialize(&MemoryKeys::new(77)).unwrap();
@@ -665,7 +666,7 @@ mod tests {
             let reopened = shared_vault(path.clone(), &provider);
             let legacy_keys = MemoryKeys::new(77);
             assert!(reopened.initialize(&legacy_keys).is_err());
-            assert!(reopened.key.lock().unwrap().is_none());
+            assert!(reopened.key.lock().is_none());
             assert!(reopened.read("r1").is_err());
             assert!(reopened.write("r1", &secrets).is_err());
             assert!(reopened.delete("r1").is_err());

@@ -321,8 +321,8 @@ pub fn validate_mapping(
                     return Err("unsupported_capability: 不支持可能级联写入的外键".into());
                 }
                 dependencies
-                    .get_mut(&table.name)
-                    .unwrap()
+                    .entry(table.name.clone())
+                    .or_default()
                     .insert(fk.parent_table.clone());
             }
         }

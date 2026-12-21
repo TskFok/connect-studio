@@ -4,8 +4,9 @@ pub mod file_transfer;
 pub mod group;
 pub mod migration;
 
+use parking_lot::Mutex;
 use rusqlite::Connection;
-use std::sync::Mutex;
+
 use tauri::{AppHandle, Manager};
 
 use crate::master_key::MasterKeyProvider;

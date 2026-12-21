@@ -122,9 +122,7 @@ pub(crate) fn resolve_ssh_config(ssh: &SshConfig) -> Result<Cow<'_, SshConfig>, 
     let db = app
         .try_state::<Database>()
         .ok_or_else(|| "终端工作台主机库尚未初始化".to_string())?;
-    let conn =
-        db.0.lock()
-            .map_err(|_| "读取终端 SSH 主机库失败".to_string())?;
+    let conn = db.0.lock();
     let info = db::connection::get_by_id(&conn, trimmed)
         .map_err(|e| format!("读取终端 SSH 主机失败: {e}"))?
         .ok_or_else(|| "绑定的终端 SSH 主机不存在或已被删除，请在连接配置中重新选择".to_string())?;

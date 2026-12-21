@@ -9,6 +9,7 @@ mod http_client;
 #[cfg(target_os = "macos")]
 mod local_network;
 mod local_paths;
+mod logging;
 pub(crate) mod master_key;
 pub mod redis_ws;
 mod terminal;
@@ -43,6 +44,8 @@ fn get_app_info() -> AppInfo {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    logging::init();
+
     #[cfg(target_os = "macos")]
     {
         // WebKit 的单词复制会携带 smart-paste 标记，使粘贴自动补空格。
@@ -440,9 +443,7 @@ pub fn run() {
                 let db = app.try_state::<Database>().ok_or_else(|| {
                     Box::<dyn std::error::Error>::from("database not initialized")
                 })?;
-                let conn =
-                    db.0.lock()
-                        .map_err(|e| Box::<dyn std::error::Error>::from(e.to_string()))?;
+                let conn = db.0.lock();
                 settings::read_diagnostic_logging_enabled(&conn)
             };
             terminal::diagnostic::init(&app_handle, 2500, capture_on);

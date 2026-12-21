@@ -38,7 +38,7 @@ async fn mysql_query_finished_token_is_idempotent() {
     let current = registry.register("a", "new").unwrap();
     assert!(!current.is_cancelled());
     // 过期后可重新使用；旧 guard 不得移除新代次。
-    registry.entries.lock().unwrap().insert(
+    registry.entries.lock().insert(
         ("a".into(), "old".into()),
         Entry::Finished(Instant::now() - Duration::from_secs(61)),
     );
@@ -53,7 +53,7 @@ async fn mysql_query_tombstones_are_bounded_without_evicting_active_queries() {
     for index in 0..300 {
         registry.cancel("a", &index.to_string()).await.unwrap();
     }
-    assert_eq!(registry.entries.lock().unwrap().len(), 257);
+    assert_eq!(registry.entries.lock().len(), 257);
     assert!(registry.register("a", "active").is_err());
     assert!(!guard.is_cancelled());
 }
@@ -337,7 +337,7 @@ impl ProtocolServer {
                                 Some(1) | None => return Ok::<(), std::io::Error>(()),
                                 Some(3) => {
                                     let sql = String::from_utf8_lossy(&packet[1..]).into_owned();
-                                    queries.lock().unwrap().push((thread_id, sql.clone()));
+                                    queries.lock().push((thread_id, sql.clone()));
                                     if sql.starts_with("USE `hold`") {
                                         release.acquire().await.unwrap().forget();
                                     }
@@ -401,13 +401,7 @@ impl ProtocolServer {
     async fn wait_for_query(&self, expected: &str) {
         tokio::time::timeout(Duration::from_secs(2), async {
             loop {
-                if self
-                    .queries
-                    .lock()
-                    .unwrap()
-                    .iter()
-                    .any(|(_, sql)| sql == expected)
-                {
+                if self.queries.lock().iter().any(|(_, sql)| sql == expected) {
                     return;
                 }
                 tokio::task::yield_now().await;
@@ -438,7 +432,7 @@ async fn mysql_query_execution_uses_driver_thread_id() {
     let (result, cancelled) = tokio::join!(run, cancel);
     assert!(result.is_err());
     assert_eq!(cancelled, Ok(true));
-    let queries = server.queries.lock().unwrap().clone();
+    let queries = server.queries.lock().clone();
     let thread = queries
         .iter()
         .find(|(_, sql)| sql == "USE `hold`")
@@ -487,7 +481,7 @@ async fn mysql_query_cancel_during_wait_or_use_prevents_sql() {
     let (result, cancelled) = tokio::join!(run, cancel);
     assert!(result.is_err());
     assert_eq!(cancelled, Ok(true));
-    assert!(server.queries.lock().unwrap().is_empty());
+    assert!(server.queries.lock().is_empty());
     drop(leases);
     pool.disconnect().await.unwrap();
 }
@@ -529,7 +523,7 @@ async fn mysql_query_error_and_success_unregister() {
     )
     .await
     .is_ok());
-    let queries = server.queries.lock().unwrap().clone();
+    let queries = server.queries.lock().clone();
     let error_thread = queries
         .iter()
         .find(|(_, q)| q == "UPDATE broken SET x=1")
@@ -569,11 +563,7 @@ async fn mysql_query_dropped_execution_waiter_keeps_original_lease() {
     tokio::time::timeout(Duration::from_secs(2), async {
         loop {
             if matches!(
-                registry
-                    .entries
-                    .lock()
-                    .unwrap()
-                    .get(&("a".into(), "abort".into())),
+                registry.entries.lock().get(&("a".into(), "abort".into())),
                 Some(Entry::Finished(_))
             ) {
                 break;
@@ -586,7 +576,6 @@ async fn mysql_query_dropped_execution_waiter_keeps_original_lease() {
     assert!(!server
         .queries
         .lock()
-        .unwrap()
         .iter()
         .any(|(_, q)| q == "UPDATE test SET x=1"));
     pool.disconnect().await.unwrap();
@@ -653,7 +642,7 @@ async fn mysql_query_budget_error_discards_stalled_multi_result_connection() {
     )
     .await
     .is_ok());
-    let queries = server.queries.lock().unwrap().clone();
+    let queries = server.queries.lock().clone();
     assert_ne!(
         queries
             .iter()

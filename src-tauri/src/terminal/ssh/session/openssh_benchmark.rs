@@ -566,7 +566,7 @@ async fn benchmark_production_sftp_download_cancel() {
                         .is_ok()
                         && bytes < 64 * 1024 * 1024
                     {
-                        let mut requested = requested_for_callback.lock().unwrap();
+                        let mut requested = requested_for_callback.lock();
                         *requested = Some((
                             Instant::now(),
                             SystemTime::now()
@@ -587,7 +587,7 @@ async fn benchmark_production_sftp_download_cancel() {
             Err(_) => {
                 watchdog_timeout = true;
                 {
-                    let mut requested = cancel_requested_at.lock().unwrap();
+                    let mut requested = cancel_requested_at.lock();
                     if requested.is_none() {
                         *requested = Some((
                             Instant::now(),
@@ -610,13 +610,9 @@ async fn benchmark_production_sftp_download_cancel() {
         let cancel_requested_to_return_ms = method_result.as_ref().and_then(|_| {
             cancel_requested_at
                 .lock()
-                .unwrap()
                 .map(|(instant, _)| instant.elapsed().as_secs_f64() * 1000.0)
         });
-        let cancel_requested_at_unix_ms = cancel_requested_at
-            .lock()
-            .unwrap()
-            .map(|(_, unix_ms)| unix_ms);
+        let cancel_requested_at_unix_ms = cancel_requested_at.lock().map(|(_, unix_ms)| unix_ms);
         let observed_progress_bytes = progress_bytes.load(Ordering::Relaxed);
         let first_positive_bytes = first_positive_progress_bytes.load(Ordering::Relaxed);
         let returned_cancelled_message = matches!(
@@ -1103,7 +1099,7 @@ async fn benchmark_production_sftp_download_cancel_isolation() {
                                 .is_ok()
                                 && bytes < 64 * 1024 * 1024
                             {
-                                *cancel_requested_at.lock().unwrap() = Some((
+                                *cancel_requested_at.lock() = Some((
                                     Instant::now(),
                                     SystemTime::now()
                                         .duration_since(UNIX_EPOCH)
@@ -1122,7 +1118,6 @@ async fn benchmark_production_sftp_download_cancel_isolation() {
         let method_elapsed_ms = method_start.elapsed().as_secs_f64() * 1000.0;
         let cancel_request_to_return_ms = cancel_requested_at
             .lock()
-            .unwrap()
             .as_ref()
             .map(|(instant, _)| instant.elapsed().as_secs_f64() * 1000.0);
         (method_elapsed_ms, cancel_request_to_return_ms, result)
@@ -1182,7 +1177,7 @@ async fn benchmark_production_sftp_download_cancel_isolation() {
         .as_ref()
         .err()
         .map(|error| sanitize_error(error, &config));
-    let cancel_requested = cancel_requested_at.lock().unwrap();
+    let cancel_requested = cancel_requested_at.lock();
     let row = serde_json::json!({
         "server": "test-server-1", "platform": "macOS",
         "scope": "production-sftp-session-middle-layer-cancel-isolation-functional-only",

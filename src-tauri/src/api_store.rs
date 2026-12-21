@@ -1,12 +1,13 @@
 //! 接口工作台的本地数据层。前端只能调用这里的固定命令，不能直接对
 //! `connect-studio.db` 执行 SQL；敏感字段的加解密也只在 Rust 内完成。
 use crate::api_vault::ApiVault;
+use parking_lot::Mutex;
 use rusqlite::{params, params_from_iter, types::ValueRef, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{Map, Number, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, State};
 
@@ -75,7 +76,7 @@ impl ApiStore {
         &self,
         op: impl FnOnce(&mut Connection, &ApiVault) -> Result<T, String>,
     ) -> Result<T, String> {
-        let mut guard = self.0.conn.lock().map_err(|_| "接口数据库状态不可用")?;
+        let mut guard = self.0.conn.lock();
         if guard.is_none() {
             *guard = Some(open(&self.0.path, &self.0.vault)?);
         }

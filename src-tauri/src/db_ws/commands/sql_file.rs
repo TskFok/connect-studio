@@ -2371,7 +2371,7 @@ fn format_explicit_transaction_error(
 }
 
 struct CommitGate {
-    guard: std::sync::Mutex<Option<crate::db_ws::db::table_query::QueryGuard>>,
+    guard: parking_lot::Mutex<Option<crate::db_ws::db::table_query::QueryGuard>>,
     token: QueryCancellation,
 }
 
@@ -2379,14 +2379,14 @@ impl CommitGate {
     fn new(guard: crate::db_ws::db::table_query::QueryGuard) -> Self {
         let token = guard.cancellation.clone();
         Self {
-            guard: std::sync::Mutex::new(Some(guard)),
+            guard: parking_lot::Mutex::new(Some(guard)),
             token,
         }
     }
 
     /// 原子关闭取消窗口并检查是否已收到取消请求，避免提交与取消同时成功。
     fn close(&self) -> Result<(), String> {
-        if let Some(guard) = self.guard.lock().unwrap_or_else(|e| e.into_inner()).take() {
+        if let Some(guard) = self.guard.lock().take() {
             guard.finish()
         } else {
             self.token.check()
@@ -2558,7 +2558,7 @@ pub async fn import_sql_file<R: tauri::Runtime>(
         },
     );
     // SQLite 在阻塞线程上执行。中断时即使工作线程返回错误，也要保留已处理的统计。
-    let runtime_state = Arc::new(std::sync::Mutex::new(ImportRuntimeState::default()));
+    let runtime_state = Arc::new(parking_lot::Mutex::new(ImportRuntimeState::default()));
     let result = async {
         token.check()?;
         let pool = token
@@ -2596,7 +2596,7 @@ pub async fn import_sql_file<R: tauri::Runtime>(
             ))
             .await?;
         let bytes_total = opened.bytes_total;
-        runtime_state.lock().unwrap().bytes_total = Some(bytes_total);
+        runtime_state.lock().bytes_total = Some(bytes_total);
         let _ = app.emit(
             "sql-import-progress",
             SqlImportProgress {
@@ -2610,7 +2610,7 @@ pub async fn import_sql_file<R: tauri::Runtime>(
         let record_state = runtime_state.clone();
         let app_for_record = app.clone();
         let record = move |stmt: &StreamedSqlStatement, outcome: Result<(), String>| {
-            let mut st = record_state.lock().unwrap();
+            let mut st = record_state.lock();
             let current = st.report.statements_ok + st.report.statements_failed + 1;
             match outcome {
                 Ok(()) => st.report.statements_ok += 1,
@@ -2644,7 +2644,7 @@ pub async fn import_sql_file<R: tauri::Runtime>(
 
         let eof_state = runtime_state.clone();
         let on_eof = move || {
-            let mut st = eof_state.lock().unwrap();
+            let mut st = eof_state.lock();
             st.eof_reached = true;
             if let Some(total_bytes) = st.bytes_total {
                 st.bytes_read = total_bytes;
@@ -2696,7 +2696,7 @@ pub async fn import_sql_file<R: tauri::Runtime>(
             (true, false, None)
         }
     };
-    let runtime = std::mem::take(&mut *runtime_state.lock().unwrap());
+    let runtime = std::mem::take(&mut *runtime_state.lock());
     let mut report = runtime.report;
     let executed = report.statements_ok + report.statements_failed;
     report.statements_total = executed;
@@ -3001,7 +3001,7 @@ async fn execute_import(
                 use std::sync::atomic::{AtomicBool, Ordering};
                 let tx_started = Arc::new(AtomicBool::new(false));
                 let committed = Arc::new(AtomicBool::new(false));
-                let rollback_failed = Arc::new(std::sync::Mutex::new(None::<String>));
+                let rollback_failed = Arc::new(parking_lot::Mutex::new(None::<String>));
                 let worker_token = token.clone();
                 let worker_gate = gate;
                 let worker_tx_started = tx_started.clone();
@@ -3063,8 +3063,7 @@ async fn execute_import(
                                 if let Err(rollback_err) = conn.execute_batch("ROLLBACK") {
                                     let msg = format!("回滚事务失败: {rollback_err}");
                                     *worker_rollback_failed
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
+                                        .lock() = Some(msg.clone());
                                     return Err(msg);
                                 }
                             }
@@ -3081,11 +3080,7 @@ async fn execute_import(
                     Ok(TxRunOutcome::Committed)
                 })
                 .await;
-                if let Some(error) = rollback_failed
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .take()
-                {
+                if let Some(error) = rollback_failed.lock().take() {
                     return Ok(TxRunOutcome::RollbackFailed {
                         cancelled: false,
                         error,

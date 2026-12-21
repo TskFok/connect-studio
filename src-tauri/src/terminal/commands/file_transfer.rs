@@ -12,11 +12,12 @@ use crate::terminal::ssh::manager::SessionManager;
 use crate::terminal::ssh::path_secure::{
     join_remote_relative, validate_remote_abs_path_for_exec, validate_remote_relative,
 };
+use parking_lot::Mutex;
 use serde::Deserialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
 
@@ -77,7 +78,7 @@ impl TransferCancellationManager {
 
     pub fn register(&self, transfer_id: &str) -> Result<TransferCancellationToken, String> {
         validate_transfer_id(transfer_id)?;
-        let mut transfers = self.transfers.lock().map_err(|e| e.to_string())?;
+        let mut transfers = self.transfers.lock();
         if transfers.contains_key(transfer_id) {
             return Err("传输任务已在运行".to_string());
         }
@@ -98,7 +99,7 @@ impl TransferCancellationManager {
 
     pub fn cancel(&self, transfer_id: &str) -> Result<bool, String> {
         validate_transfer_id(transfer_id)?;
-        let transfers = self.transfers.lock().map_err(|e| e.to_string())?;
+        let transfers = self.transfers.lock();
         let Some(cancelled) = transfers.get(transfer_id) else {
             return Ok(false);
         };
@@ -107,7 +108,7 @@ impl TransferCancellationManager {
     }
 
     pub fn unregister(&self, transfer_id: &str) -> Result<(), String> {
-        let mut transfers = self.transfers.lock().map_err(|e| e.to_string())?;
+        let mut transfers = self.transfers.lock();
         transfers.remove(transfer_id);
         Ok(())
     }
@@ -508,7 +509,7 @@ pub async fn file_transfer_list_history(
     request: FileTransferListHistoryRequest,
 ) -> Result<Vec<FileTransferHistory>, String> {
     let limit = request.limit.unwrap_or(100).clamp(1, 500);
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
     file_transfer::list_for_connection(&conn, &request.connection_id, limit)
         .map_err(|e| e.to_string())
 }
@@ -517,7 +518,7 @@ fn insert_running_history(
     db: &State<'_, Database>,
     item: file_transfer::NewTransferHistory,
 ) -> Result<(), String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
     file_transfer::insert_running(&conn, &item).map_err(|e| e.to_string())
 }
 
@@ -547,7 +548,7 @@ fn finish_transfer(
     let average_speed_bps = ((total_bytes as u128 * 1000) / duration_ms.max(1) as u128) as u64;
 
     let changed = {
-        let conn = db.0.lock().map_err(|e| e.to_string())?;
+        let conn = db.0.lock();
         match &result {
             Ok(()) => file_transfer::mark_success(
                 &conn,

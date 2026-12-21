@@ -8,7 +8,7 @@ use tauri::State;
 pub fn list_connection_summaries(
     db: State<'_, Database>,
 ) -> Result<Vec<ConnectionSummary>, String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
     db::connection::list_summaries(&conn).map_err(|e| e.to_string())
 }
 
@@ -17,7 +17,7 @@ pub fn get_connection(
     db: State<'_, Database>,
     id: String,
 ) -> Result<Option<ConnectionInfo>, String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
     db::connection::get_by_id(&conn, &id).map_err(|e| e.to_string())
 }
 
@@ -26,7 +26,7 @@ pub fn create_connection(
     db: State<'_, Database>,
     request: CreateConnectionRequest,
 ) -> Result<ConnectionInfo, String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
     db::connection::create(&conn, &request).map_err(|e| e.to_string())
 }
 
@@ -35,7 +35,7 @@ pub fn update_connection(
     db: State<'_, Database>,
     request: UpdateConnectionRequest,
 ) -> Result<(), String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
     db::connection::update(&conn, &request).map_err(|e| e.to_string())
 }
 
@@ -44,7 +44,7 @@ pub fn reorder_connections(
     db: State<'_, Database>,
     request: ReorderConnectionsRequest,
 ) -> Result<(), String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
     db::connection::reorder(&conn, request.group_id.as_deref(), &request.connection_ids)
         .map_err(|e| e.to_string())
 }
@@ -117,7 +117,7 @@ where
 
 #[cfg(test)]
 fn read_export_snapshot(db: &Database) -> Result<ConnectionExportFile, String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
     db::connection::export_all(&conn).map_err(|e| e.to_string())
 }
 
@@ -134,13 +134,13 @@ fn write_export_file(
 
 #[tauri::command]
 pub fn delete_connection(db: State<'_, Database>, id: String) -> Result<(), String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
     db::connection::delete(&conn, &id).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn list_groups(db: State<'_, Database>) -> Result<Vec<ConnectionGroup>, String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
     db::group::list_all(&conn).map_err(|e| e.to_string())
 }
 
@@ -149,13 +149,13 @@ pub fn create_group(
     db: State<'_, Database>,
     request: CreateGroupRequest,
 ) -> Result<ConnectionGroup, String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
     db::group::create(&conn, &request).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn update_group(db: State<'_, Database>, request: UpdateGroupRequest) -> Result<(), String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
     db::group::update(&conn, &request).map_err(|e| e.to_string())
 }
 
@@ -164,13 +164,13 @@ pub fn reorder_groups(
     db: State<'_, Database>,
     request: ReorderGroupsRequest,
 ) -> Result<(), String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
     db::group::reorder(&conn, &request.group_ids).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn delete_group(db: State<'_, Database>, id: String) -> Result<(), String> {
-    let conn = db.0.lock().map_err(|e| e.to_string())?;
+    let conn = db.0.lock();
     db::group::delete(&conn, &id).map_err(|e| e.to_string())
 }
 
@@ -180,7 +180,8 @@ mod tests {
     use crate::terminal::models::{
         AuthType, ConnectionGroup, CreateConnectionRequest, CreateGroupRequest,
     };
-    use std::sync::{mpsc, Arc, Mutex};
+    use parking_lot::Mutex;
+    use std::sync::{mpsc, Arc};
     use std::time::Duration;
 
     fn sample_export() -> ConnectionExportFile {
@@ -249,7 +250,7 @@ mod tests {
     fn export_releases_database_lock_before_blocking_work() {
         let db = Arc::new(Database(Mutex::new(crate::terminal::db::create_test_db())));
         {
-            let conn = db.0.lock().unwrap();
+            let conn = db.0.lock();
             let group = db::group::create(
                 &conn,
                 &CreateGroupRequest {
@@ -290,7 +291,7 @@ mod tests {
             })
         });
         let snapshot_counts = entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
-        let parallel_read = db.0.try_lock().ok().map(|conn| {
+        let parallel_read = db.0.try_lock().map(|conn| {
             let count = conn
                 .query_row("SELECT COUNT(*) FROM settings", [], |row| {
                     row.get::<_, i64>(0)
@@ -315,7 +316,7 @@ mod tests {
         assert_eq!(snapshot_counts, (1, 1));
         assert_eq!(result.exported_groups, 1);
         assert_eq!(result.exported_connections, 1);
-        assert_eq!(db::group::list_all(&db.0.lock().unwrap()).unwrap().len(), 2);
+        assert_eq!(db::group::list_all(&db.0.lock()).unwrap().len(), 2);
     }
 
     #[test]
@@ -324,7 +325,7 @@ mod tests {
         let db = Database(Mutex::new(crate::terminal::db::create_test_db()));
         let snapshot = read_export_snapshot(&db).unwrap();
         assert_eq!(snapshot.groups.len(), 0);
-        assert!(db.0.try_lock().is_ok());
+        assert!(db.0.try_lock().is_some());
     }
 
     #[test]

@@ -1,6 +1,6 @@
+use parking_lot::Mutex;
 use std::{
     collections::HashSet,
-    sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -45,9 +45,7 @@ pub fn import_query_package(
 }
 
 pub fn list_connection_tags_inner(state: &AppState) -> Result<ConnectionTags, AppError> {
-    let _lock = CONNECTION_TAGS_LOCK
-        .lock()
-        .map_err(|_| AppError::PersistenceFailed)?;
+    let _lock = CONNECTION_TAGS_LOCK.lock();
     let profiles = state.profiles.load()?;
     let ids: HashSet<_> = profiles.iter().map(|profile| profile.id.as_str()).collect();
     let mut document = tags_store(state).load::<ConnectionTagsDocument>()?;
@@ -62,9 +60,7 @@ pub fn save_connection_tags_inner(
     input: SaveConnectionTagsInput,
 ) -> Result<Vec<ConnectionTag>, AppError> {
     let tags = normalize_connection_tags(input.tags)?;
-    let _lock = CONNECTION_TAGS_LOCK
-        .lock()
-        .map_err(|_| AppError::PersistenceFailed)?;
+    let _lock = CONNECTION_TAGS_LOCK.lock();
     let profiles = state.profiles.load()?;
     let ids: HashSet<_> = profiles.iter().map(|profile| profile.id.as_str()).collect();
     if !ids.contains(input.connection_id.as_str()) {
@@ -90,9 +86,7 @@ pub fn save_connection_tags_inner(
 }
 
 pub fn export_query_package_inner(state: &AppState) -> Result<QueryPackage, AppError> {
-    let _lock = QUERY_LIBRARY_LOCK
-        .lock()
-        .map_err(|_| AppError::PersistenceFailed)?;
+    let _lock = QUERY_LIBRARY_LOCK.lock();
     let document = query_store(state).load::<QueryLibraryDocument>()?;
     let package = QueryPackage {
         format: "redix-query-library".into(),
@@ -123,9 +117,7 @@ pub fn import_query_package_inner(
     content: String,
 ) -> Result<Vec<QueryLibraryItem>, AppError> {
     let package = QueryPackage::parse(&content)?;
-    let _lock = QUERY_LIBRARY_LOCK
-        .lock()
-        .map_err(|_| AppError::PersistenceFailed)?;
+    let _lock = QUERY_LIBRARY_LOCK.lock();
     let store = query_store(state);
     let mut document = store.load::<QueryLibraryDocument>()?;
     if document.items.len().saturating_add(package.items.len()) > MAX_QUERY_LIBRARY_ITEMS {

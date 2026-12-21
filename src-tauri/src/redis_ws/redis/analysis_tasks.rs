@@ -2,12 +2,13 @@ use crate::redis_ws::{
     domain::{AnalysisProgress, AnalyzeDatabaseInput, DatabaseAnalysisReport},
     error::AppError,
 };
+use parking_lot::Mutex;
 use std::{
     collections::{HashMap, HashSet},
     future::Future,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
+        Arc,
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -122,18 +123,21 @@ impl AnalysisControl {
         Ok(())
     }
     pub fn set_nodes_total(&self, total: usize) {
-        if let Ok(mut state) = self.entry.state.lock() {
+        {
+            let mut state = self.entry.state.lock();
             state.task.nodes_total = total;
         }
     }
     pub fn node_finished(&self, node: &str) {
-        if let Ok(mut state) = self.entry.state.lock() {
+        {
+            let mut state = self.entry.state.lock();
             state.finished_nodes.insert(node.to_owned());
             state.task.nodes_completed = state.finished_nodes.len();
         }
     }
     pub fn progress(&self, node: &str, progress: AnalysisProgress) {
-        if let Ok(mut state) = self.entry.state.lock() {
+        {
+            let mut state = self.entry.state.lock();
             state.nodes.insert(node.to_owned(), progress);
             state.task.progress.scanned = state
                 .nodes
@@ -153,7 +157,8 @@ pub struct AnalysisTaskManager {
 }
 impl Drop for AnalysisTaskManager {
     fn drop(&mut self) {
-        if let Ok(tasks) = self.tasks.lock() {
+        {
+            let tasks = self.tasks.lock();
             for task in tasks.iter() {
                 task.cancelled.store(true, Ordering::Release);
             }
@@ -170,10 +175,10 @@ fn validate_id(id: &str) -> Result<(), AppError> {
 impl AnalysisTaskManager {
     pub fn list(&self, scope: &AnalysisTaskScope) -> Result<Vec<AnalysisTask>, AppError> {
         validate_id(&scope.connection_id)?;
-        let tasks = self.tasks.lock().map_err(|_| AppError::CommandFailed)?;
+        let tasks = self.tasks.lock();
         let mut result = Vec::new();
         for entry in tasks.iter().rev() {
-            let state = entry.state.lock().map_err(|_| AppError::CommandFailed)?;
+            let state = entry.state.lock();
             if state.task.connection_id == scope.connection_id
                 && state.task.database == scope.database
             {
@@ -185,9 +190,9 @@ impl AnalysisTaskManager {
     fn find(&self, key: &AnalysisTaskKey) -> Result<Arc<TaskEntry>, AppError> {
         validate_id(&key.connection_id)?;
         validate_id(&key.task_id)?;
-        let tasks = self.tasks.lock().map_err(|_| AppError::CommandFailed)?;
+        let tasks = self.tasks.lock();
         for entry in tasks.iter() {
-            let state = entry.state.lock().map_err(|_| AppError::CommandFailed)?;
+            let state = entry.state.lock();
             if state.task.id == key.task_id
                 && state.task.connection_id == key.connection_id
                 && state.task.database == key.database
@@ -199,7 +204,7 @@ impl AnalysisTaskManager {
     }
     pub fn get(&self, key: &AnalysisTaskKey) -> Result<AnalysisTaskResult, AppError> {
         let entry = self.find(key)?;
-        let state = entry.state.lock().map_err(|_| AppError::CommandFailed)?;
+        let state = entry.state.lock();
         Ok(AnalysisTaskResult {
             task: state.task.clone(),
             report: state.report.clone(),
@@ -207,7 +212,7 @@ impl AnalysisTaskManager {
     }
     pub fn cancel(&self, key: &AnalysisTaskKey) -> Result<(), AppError> {
         let entry = self.find(key)?;
-        let mut state = entry.state.lock().map_err(|_| AppError::CommandFailed)?;
+        let mut state = entry.state.lock();
         if state.task.status == AnalysisTaskStatus::Running {
             entry.cancelled.store(true, Ordering::Release);
             state.task.cancel_requested = true;
@@ -225,11 +230,11 @@ impl AnalysisTaskManager {
         Fut: Future<Output = Result<DatabaseAnalysisReport, AppError>> + Send + 'static,
     {
         input.validate()?;
-        let mut tasks = self.tasks.lock().map_err(|_| AppError::CommandFailed)?;
+        let mut tasks = self.tasks.lock();
         let mut running = 0;
         let mut removable = None;
         for (index, entry) in tasks.iter().enumerate() {
-            let state = entry.state.lock().map_err(|_| AppError::CommandFailed)?;
+            let state = entry.state.lock();
             if state.task.status == AnalysisTaskStatus::Running {
                 running += 1;
                 if state.task.connection_id == input.analysis.connection_id
@@ -300,9 +305,7 @@ impl AnalysisTaskManager {
             };
             // The generation read guard covers final publication; lifecycle writers invalidate it first.
             let generations = control.generation.values.read().await;
-            let Ok(mut state) = entry.state.lock() else {
-                return;
-            };
+            let mut state = entry.state.lock();
             if entry.cancelled.load(Ordering::Acquire)
                 || generations
                     .get(&control.connection_id)

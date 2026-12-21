@@ -263,9 +263,7 @@ pub(crate) fn append_trusted_host_key(
 }
 
 fn load_terminal_connection(db: &Database, connection_id: &str) -> Result<ConnectionInfo, String> {
-    let conn =
-        db.0.lock()
-            .map_err(|_| "无法锁定终端连接数据库。".to_string())?;
+    let conn = db.0.lock();
     db::connection::get_by_id(&conn, connection_id)
         .map_err(|error| format!("读取终端 SSH 主机失败：{error}"))?
         .ok_or_else(|| "未找到对应的终端 SSH 主机，可能已在终端工作台删除。".to_string())

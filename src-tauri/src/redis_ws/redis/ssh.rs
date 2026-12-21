@@ -1,3 +1,4 @@
+use parking_lot::Mutex;
 use std::{
     collections::HashMap,
     future::Future,
@@ -6,7 +7,7 @@ use std::{
     path::Path,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
-        Arc, Mutex, OnceLock,
+        Arc, OnceLock,
     },
     time::{Duration, Instant},
 };
@@ -41,7 +42,7 @@ struct PendingConnection {
 impl PendingConnection {
     fn register(&self, socket: &TcpStream) -> Result<(), AppError> {
         let control = socket.try_clone().map_err(|_| AppError::SshTunnelFailed)?;
-        let mut pending = self.socket.lock().map_err(|_| AppError::SshTunnelFailed)?;
+        let mut pending = self.socket.lock();
         if self.cancelled.load(Ordering::SeqCst) {
             let _ = control.shutdown(Shutdown::Both);
             return Err(AppError::SshTunnelFailed);
@@ -51,14 +52,16 @@ impl PendingConnection {
     }
 
     fn disarm(&self) {
-        if let Ok(mut pending) = self.socket.lock() {
+        {
+            let mut pending = self.socket.lock();
             pending.take();
         }
     }
 
     fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
-        if let Ok(mut pending) = self.socket.lock() {
+        {
+            let mut pending = self.socket.lock();
             if let Some(socket) = pending.take() {
                 let _ = socket.shutdown(Shutdown::Both);
             }
@@ -239,7 +242,8 @@ impl SessionOwner {
             keepalive_task: Mutex::new(None),
         });
         let task = spawn_keepalive_task(Arc::downgrade(&owner), keepalive_interval);
-        if let Ok(mut keepalive_task) = owner.keepalive_task.lock() {
+        {
+            let mut keepalive_task = owner.keepalive_task.lock();
             *keepalive_task = Some(task.abort_handle());
         }
         owner
@@ -252,7 +256,8 @@ impl SessionOwner {
 
 impl Drop for SessionOwner {
     fn drop(&mut self) {
-        if let Ok(mut keepalive_task) = self.keepalive_task.lock() {
+        {
+            let mut keepalive_task = self.keepalive_task.lock();
             if let Some(task) = keepalive_task.take() {
                 task.abort();
             }
@@ -645,7 +650,7 @@ struct ForwardState {
 impl ForwardState {
     fn register(&self, socket: &TcpStream) -> Result<u64, AppError> {
         let copy = socket.try_clone().map_err(|_| AppError::SshTunnelFailed)?;
-        let mut active = self.active.lock().map_err(|_| AppError::SshTunnelFailed)?;
+        let mut active = self.active.lock();
         if self.cancelled.load(Ordering::SeqCst) {
             let _ = copy.shutdown(Shutdown::Both);
             return Err(AppError::SshTunnelFailed);
@@ -656,14 +661,16 @@ impl ForwardState {
     }
 
     fn remove(&self, id: u64) {
-        if let Ok(mut active) = self.active.lock() {
+        {
+            let mut active = self.active.lock();
             active.remove(&id);
         }
     }
 
     fn cancel_all(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
-        if let Ok(mut active) = self.active.lock() {
+        {
+            let mut active = self.active.lock();
             for socket in active.values() {
                 let _ = socket.shutdown(Shutdown::Both);
             }
@@ -715,7 +722,7 @@ pub(super) struct TestForwardingBackend {
 #[cfg(test)]
 impl TestForwardingBackend {
     pub(super) fn forwarded_targets(&self) -> Vec<ConnectionEndpoint> {
-        self.forwarded.lock().unwrap().clone()
+        self.forwarded.lock().clone()
     }
 }
 
@@ -783,10 +790,7 @@ impl SessionBackend for TestForwardingBackend {
         stream
             .set_nonblocking(true)
             .map_err(|_| AppError::SshTunnelFailed)?;
-        self.forwarded
-            .lock()
-            .map_err(|_| AppError::SshTunnelFailed)?
-            .push(target.clone());
+        self.forwarded.lock().push(target.clone());
         Ok(Box::new(TcpProxyChannel { stream, eof: false }))
     }
 
@@ -1253,7 +1257,7 @@ mod tests {
             &identities,
             Instant::now() + Duration::from_secs(1),
             |identity| {
-                attempts.lock().unwrap().push(*identity);
+                attempts.lock().push(*identity);
                 if *identity == 1 {
                     authenticated.set(true);
                     Ok(())
@@ -1265,7 +1269,7 @@ mod tests {
         );
 
         assert_eq!(result, Ok(()));
-        assert_eq!(*attempts.lock().unwrap(), vec![0, 1]);
+        assert_eq!(*attempts.lock(), vec![0, 1]);
     }
 
     #[test]
@@ -1277,14 +1281,14 @@ mod tests {
             &identities,
             Instant::now() + Duration::from_secs(1),
             |identity| {
-                attempts.lock().unwrap().push(*identity);
+                attempts.lock().push(*identity);
                 Err(AppError::SshTunnelFailed)
             },
             || false,
         );
 
         assert_eq!(result, Err(AppError::SshTunnelFailed));
-        assert_eq!(*attempts.lock().unwrap(), identities);
+        assert_eq!(*attempts.lock(), identities);
     }
 
     #[test]
@@ -1296,15 +1300,15 @@ mod tests {
             &identities,
             Instant::now() + Duration::from_secs(1),
             |identity| {
-                attempts.lock().unwrap().push(*identity);
+                attempts.lock().push(*identity);
                 Err(AppError::SshTunnelFailed)
             },
             || false,
         );
 
         assert_eq!(result, Err(AppError::SshTunnelFailed));
-        assert_eq!(attempts.lock().unwrap().len(), MAX_AGENT_IDENTITIES);
-        assert_eq!(attempts.lock().unwrap().last(), Some(&31));
+        assert_eq!(attempts.lock().len(), MAX_AGENT_IDENTITIES);
+        assert_eq!(attempts.lock().last(), Some(&31));
     }
 
     #[test]
@@ -1316,7 +1320,7 @@ mod tests {
             &identities,
             Instant::now() + Duration::from_millis(5),
             |identity| {
-                attempts.lock().unwrap().push(*identity);
+                attempts.lock().push(*identity);
                 std::thread::sleep(Duration::from_millis(20));
                 Err(AppError::SshTunnelFailed)
             },
@@ -1324,7 +1328,7 @@ mod tests {
         );
 
         assert_eq!(result, Err(AppError::SshTunnelFailed));
-        assert_eq!(*attempts.lock().unwrap(), vec![0]);
+        assert_eq!(*attempts.lock(), vec![0]);
     }
 
     #[test]
@@ -1851,7 +1855,7 @@ mod tests {
         }
 
         fn forwarded_targets(&self) -> Vec<ConnectionEndpoint> {
-            self.forwarded.lock().unwrap().clone()
+            self.forwarded.lock().clone()
         }
 
         fn new() -> Self {
@@ -1966,7 +1970,7 @@ mod tests {
                 }
                 std::thread::sleep(PROXY_IDLE_WAIT);
             }
-            self.forwarded.lock().unwrap().push(target.clone());
+            self.forwarded.lock().push(target.clone());
             self.active_proxies.fetch_add(1, Ordering::SeqCst);
             Ok(Box::new(TestChannel {
                 drops: self.channel_drops.clone(),

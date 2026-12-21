@@ -538,7 +538,9 @@ impl SqlServerSession {
             fk.parent_columns.push(text(&row, 6)?);
         }
         for ((name, _), fk) in fks {
-            tables.get_mut(&name).unwrap().foreign_keys.push(fk);
+            if let Some(table) = tables.get_mut(&name) {
+                table.foreign_keys.push(fk);
+            }
         }
         let rows=self.connection()?.query("SELECT t.name,tr.name,CAST(tr.is_disabled AS int),OBJECT_DEFINITION(tr.object_id) FROM sys.triggers tr JOIN sys.objects t ON t.object_id=tr.parent_id JOIN sys.schemas s ON s.schema_id=t.schema_id WHERE s.name=@P1 ORDER BY t.name,tr.name",&[&schema]).await.map_err(db_error)?.into_first_result().await.map_err(db_error)?;
         for row in rows {

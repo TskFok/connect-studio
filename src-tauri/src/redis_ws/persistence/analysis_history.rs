@@ -1,7 +1,7 @@
+use parking_lot::Mutex;
 use std::{
     io::Read,
     path::PathBuf,
-    sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -141,7 +141,7 @@ impl AnalysisHistoryStore {
         database: u8,
     ) -> Result<Vec<AnalysisHistorySummary>, AppError> {
         validate_connection(connection_id)?;
-        let _guard = self.lock.lock().map_err(|_| AppError::PersistenceFailed)?;
+        let _guard = self.lock.lock();
         let mut items: Vec<_> = self
             .load()?
             .items
@@ -155,7 +155,7 @@ impl AnalysisHistoryStore {
 
     pub fn save(&self, input: SaveAnalysisInput) -> Result<AnalysisHistorySummary, AppError> {
         validate_report(&input.connection_id, &input.report)?;
-        let _guard = self.lock.lock().map_err(|_| AppError::PersistenceFailed)?;
+        let _guard = self.lock.lock();
         let mut document = self.load()?;
         if document.items.len() >= MAX_HISTORY_ITEMS
             || document
@@ -201,7 +201,7 @@ impl AnalysisHistoryStore {
         id: &str,
     ) -> Result<SavedAnalysis, AppError> {
         validate_connection(connection_id)?;
-        let _guard = self.lock.lock().map_err(|_| AppError::PersistenceFailed)?;
+        let _guard = self.lock.lock();
         self.load()?
             .items
             .into_iter()
@@ -215,7 +215,7 @@ impl AnalysisHistoryStore {
 
     pub fn delete(&self, connection_id: &str, database: u8, id: &str) -> Result<(), AppError> {
         validate_connection(connection_id)?;
-        let _guard = self.lock.lock().map_err(|_| AppError::PersistenceFailed)?;
+        let _guard = self.lock.lock();
         let mut document = self.load()?;
         let index = document
             .items

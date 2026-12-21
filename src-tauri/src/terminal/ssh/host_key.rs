@@ -1,9 +1,9 @@
 use super::host_key_prompt::cancellation::HostKeyCancellation;
 use hmac::{Hmac, Mac};
+use parking_lot::Mutex;
 use russh::keys::ssh_key::known_hosts::{Entry, HostPatterns, Marker};
 use std::io::Write;
 use std::path::Path;
-use std::sync::Mutex;
 
 // 锁只覆盖读、复核和落盘，不跨用户确认的 await。
 static KNOWN_HOSTS_WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -217,9 +217,7 @@ fn save_confirmed_key(
 ) -> Result<bool, russh::Error> {
     let target = super::known_hosts::host_key_target(host, port)
         .map_err(|message| host_key_error(&message))?;
-    let _write_guard = KNOWN_HOSTS_WRITE_LOCK
-        .lock()
-        .map_err(|_| host_key_error("主机密钥保存状态不可用，已拒绝连接。"))?;
+    let _write_guard = KNOWN_HOSTS_WRITE_LOCK.lock();
     // 用户确认期间缓存路径可能被替换，落盘前仍须拒绝符号链接和目录。
     super::known_hosts::ensure_known_hosts_file(path)
         .map_err(|message| host_key_error(&message))?;

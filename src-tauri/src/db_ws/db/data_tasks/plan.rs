@@ -211,7 +211,9 @@ pub fn build_plan(
             match ordering {
                 std::cmp::Ordering::Less => {
                     let r = s.as_ref().unwrap();
-                    let c = counts.get_mut(&r.table).unwrap();
+                    let c = counts
+                        .get_mut(&r.table)
+                        .ok_or("invalid_mapping: 快照包含未选择表")?;
                     c.source += 1;
                     c.insert += 1;
                     c.expected += 1;
@@ -222,7 +224,9 @@ pub fn build_plan(
                 std::cmp::Ordering::Equal => {
                     let r = s.as_ref().unwrap();
                     let old = t.as_ref().unwrap();
-                    let c = counts.get_mut(&r.table).unwrap();
+                    let c = counts
+                        .get_mut(&r.table)
+                        .ok_or("invalid_mapping: 快照包含未选择表")?;
                     c.source += 1;
                     c.target += 1;
                     c.expected += 1;
@@ -239,7 +243,9 @@ pub fn build_plan(
                 }
                 std::cmp::Ordering::Greater => {
                     let r = t.as_ref().unwrap();
-                    let c = counts.get_mut(&r.table).unwrap();
+                    let c = counts
+                        .get_mut(&r.table)
+                        .ok_or("invalid_mapping: 快照包含未选择表")?;
                     c.target += 1;
                     if request.mode == DataTaskMode::Mirror {
                         c.delete += 1;
@@ -257,7 +263,9 @@ pub fn build_plan(
         }
     } else {
         while let Some(row) = sc.next_row()? {
-            let c = counts.get_mut(&row.table).unwrap();
+            let c = counts
+                .get_mut(&row.table)
+                .ok_or("invalid_mapping: 快照包含未选择表")?;
             c.source += 1;
             c.insert += 1;
             c.expected += 1;
@@ -266,7 +274,9 @@ pub fn build_plan(
         }
         let mut ti = 0;
         while let Some(row) = tc.next_row()? {
-            let c = counts.get_mut(&row.table).unwrap();
+            let c = counts
+                .get_mut(&row.table)
+                .ok_or("invalid_mapping: 快照包含未选择表")?;
             c.target += 1;
             if request.mode == DataTaskMode::Replace {
                 c.delete += 1;

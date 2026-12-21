@@ -105,9 +105,7 @@ pub(crate) fn migrate_legacy_wallpaper(app: &AppHandle) {
     let (Ok(dir), Some(db)) = (wallpaper_dir(app), app.try_state::<Database>()) else {
         return;
     };
-    let Ok(conn) = db.0.lock() else {
-        return;
-    };
+    let conn = db.0.lock();
     migrate(&conn, &dir);
 }
 

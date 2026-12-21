@@ -96,6 +96,7 @@ mod tests {
 }
 
 use super::{authenticate_ssh, require_ssh_trusted_key, verify_ssh_host_key, SshTunnelConfig};
+use parking_lot::Mutex;
 use ring::{
     hmac,
     rand::{SecureRandom, SystemRandom},
@@ -107,7 +108,7 @@ use std::{
     net::TcpStream,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, LazyLock, Mutex,
+        Arc, LazyLock,
     },
     time::{Duration, Instant},
 };
@@ -221,7 +222,7 @@ impl Registration {
     pub fn new(id: Option<String>) -> Result<Self, String> {
         let cancel = Arc::new(AtomicBool::new(false));
         if let Some(id) = &id {
-            let mut requests = REQUESTS.lock().unwrap();
+            let mut requests = REQUESTS.lock();
             if requests.active.contains_key(id) {
                 return Err("重复的 SSH 请求标识。".into());
             }
@@ -239,12 +240,12 @@ impl Registration {
 impl Drop for Registration {
     fn drop(&mut self) {
         if let Some(id) = &self.id {
-            REQUESTS.lock().unwrap().active.remove(id);
+            REQUESTS.lock().active.remove(id);
         }
     }
 }
 pub fn cancel(id: &str) {
-    let mut requests = REQUESTS.lock().unwrap();
+    let mut requests = REQUESTS.lock();
     if let Some(token) = requests.active.get(id) {
         token.store(true, Ordering::Release);
     } else {
@@ -505,7 +506,7 @@ impl SshLease<'_> {
 impl Drop for SshLease<'_> {
     fn drop(&mut self) {
         if self.reusable {
-            let mut state = self.pool.state.lock().unwrap();
+            let mut state = self.pool.state.lock();
             state.idle.push(Idle {
                 session: self.session.take().unwrap(),
                 key: self.key.clone(),
@@ -515,7 +516,7 @@ impl Drop for SshLease<'_> {
         } else {
             // 先在锁外释放真实连接，容量不能早于资源归还。
             drop(self.session.take());
-            self.pool.state.lock().unwrap().total -= 1;
+            self.pool.state.lock().total -= 1;
         }
     }
 }
@@ -622,7 +623,7 @@ impl SshSessionPool {
         let wait_until = stage_deadline(Instant::now(), deadline, Duration::from_secs(2));
         loop {
             check(cancel, wait_until)?;
-            let mut state = self.state.lock().unwrap();
+            let mut state = self.state.lock();
             let mut expired = Vec::new();
             let mut index = 0;
             while index < state.idle.len() {
@@ -636,7 +637,7 @@ impl SshSessionPool {
                 let count = expired.len();
                 drop(state);
                 drop(expired);
-                self.state.lock().unwrap().total -= count;
+                self.state.lock().total -= count;
                 continue;
             }
             if let Some(index) = state
@@ -660,7 +661,7 @@ impl SshSessionPool {
                 let evicted = state.idle.pop();
                 drop(state);
                 drop(evicted);
-                self.state.lock().unwrap().total -= 1;
+                self.state.lock().total -= 1;
                 continue;
             }
             if state.total < 4 {
@@ -876,7 +877,7 @@ mod pool_tests {
     #[test]
     fn full_pool_wait_is_cancellable_without_creating_connection() {
         let pool = Arc::new(SshSessionPool::default());
-        pool.state.lock().unwrap().total = 4;
+        pool.state.lock().total = 4;
         let token = Arc::new(AtomicBool::new(false));
         let token2 = token.clone();
         let pool2 = pool.clone();
@@ -891,21 +892,21 @@ mod pool_tests {
         let started = Instant::now();
         assert!(worker.join().unwrap().contains("取消"));
         assert!(started.elapsed() < Duration::from_millis(250));
-        assert_eq!(pool.state.lock().unwrap().total, 4);
+        assert_eq!(pool.state.lock().total, 4);
     }
     #[test]
     fn failed_connection_releases_reservation() {
         let pool = SshSessionPool::default();
         let token = Arc::new(AtomicBool::new(false));
         assert!(pool.checkout(&config(), Some("secret"), &token).is_err());
-        assert_eq!(pool.state.lock().unwrap().total, 0);
+        assert_eq!(pool.state.lock().total, 0);
     }
     #[test]
     fn expired_idle_session_is_discarded_before_connection() {
         let pool = SshSessionPool::default();
         let config = config();
         {
-            let mut state = pool.state.lock().unwrap();
+            let mut state = pool.state.lock();
             state.total = 1;
             state.idle.push(Idle {
                 session: Connection::fixture(Session::new().unwrap()),
@@ -917,7 +918,7 @@ mod pool_tests {
         assert!(pool
             .checkout(&config, Some("secret"), &Arc::new(AtomicBool::new(false)))
             .is_err());
-        assert_eq!(pool.state.lock().unwrap().total, 0);
+        assert_eq!(pool.state.lock().total, 0);
     }
     #[test]
     fn process_keys_produce_different_credential_tags() {
@@ -1021,7 +1022,7 @@ mod stream_tests {
     #[test]
     fn continuous_output_stops_on_cancellation_and_drops_lease() {
         let pool = SshSessionPool::default();
-        pool.state.lock().unwrap().total = 1;
+        pool.state.lock().total = 1;
         let token = Arc::new(AtomicBool::new(false));
         let mut reads = 0;
         {
@@ -1048,7 +1049,7 @@ mod stream_tests {
             assert!(result.unwrap_err().contains("取消"));
         }
         assert_eq!(reads, 6);
-        assert_eq!(pool.state.lock().unwrap().total, 0);
+        assert_eq!(pool.state.lock().total, 0);
     }
 }
 
@@ -1074,7 +1075,7 @@ mod isolation_tests {
     #[test]
     fn full_pool_expires_wait_after_two_seconds() {
         let pool = SshSessionPool::default();
-        pool.state.lock().unwrap().total = 4;
+        pool.state.lock().total = 4;
         let config: SshTunnelConfig=serde_json::from_value(serde_json::json!({"host":"localhost", "port":22,"username":"test","authMethod":"password","privateKeyPath":"","hostKeyPolicy":"strict","trustedHostKeySha256":"a"})).unwrap();
         let started = Instant::now();
         assert!(pool
@@ -1082,7 +1083,7 @@ mod isolation_tests {
             .is_err());
         assert!(started.elapsed() >= Duration::from_secs(2));
         assert!(started.elapsed() < Duration::from_secs(3));
-        assert_eq!(pool.state.lock().unwrap().total, 4);
+        assert_eq!(pool.state.lock().total, 4);
     }
 }
 
@@ -1197,7 +1198,7 @@ mod reuse_tests {
             lease.reuse();
         }
         assert_eq!(connections.get(), 4);
-        assert_eq!(pool.state.lock().unwrap().total, 4);
+        assert_eq!(pool.state.lock().total, 4);
     }
     #[test]
     fn changed_private_key_contents_change_tag_even_at_same_size() {
@@ -1246,7 +1247,7 @@ mod reuse_tests {
             )
             .is_err());
         assert_eq!(calls.get(), 1);
-        assert_eq!(pool.state.lock().unwrap().total, 0);
+        assert_eq!(pool.state.lock().total, 0);
     }
 }
 
@@ -1256,7 +1257,7 @@ mod resource_review_tests {
     #[test]
     fn file_authenticated_connection_cannot_be_returned_to_pool() {
         let pool = SshSessionPool::default();
-        pool.state.lock().unwrap().total = 1;
+        pool.state.lock().total = 1;
         let mut connection = Connection::fixture(Session::new().unwrap());
         connection.cacheable = false;
         let mut lease = SshLease {
@@ -1268,7 +1269,7 @@ mod resource_review_tests {
         };
         lease.reuse();
         drop(lease);
-        let state = pool.state.lock().unwrap();
+        let state = pool.state.lock();
         assert_eq!(state.total, 0);
         assert!(state.idle.is_empty());
     }
@@ -1345,7 +1346,7 @@ mod resource_review_tests {
     #[test]
     fn validation_obeys_same_four_session_capacity() {
         let pool = SshSessionPool::default();
-        pool.state.lock().unwrap().total = 4;
+        pool.state.lock().total = 4;
         let config: SshTunnelConfig = serde_json::from_value(serde_json::json!({
             "host":"localhost", "port":22, "username":"test", "authMethod":"password",
             "privateKeyPath":"", "hostKeyPolicy":"trustOnFirstUse"
@@ -1368,7 +1369,7 @@ mod resource_review_tests {
         );
         assert!(result.is_err());
         assert_eq!(calls.get(), 0);
-        assert_eq!(pool.state.lock().unwrap().total, 4);
+        assert_eq!(pool.state.lock().total, 4);
     }
     #[test]
     fn failed_lease_shuts_down_transport_before_drop() {
@@ -1387,7 +1388,7 @@ mod resource_review_tests {
             cacheable: true,
         };
         let pool = SshSessionPool::default();
-        pool.state.lock().unwrap().total = 1;
+        pool.state.lock().total = 1;
         let lease = SshLease {
             pool: &pool,
             session: Some(session),
@@ -1398,7 +1399,7 @@ mod resource_review_tests {
         drop(lease);
         let mut byte = [0];
         assert_eq!(peer.read(&mut byte).unwrap(), 0);
-        assert_eq!(pool.state.lock().unwrap().total, 0);
+        assert_eq!(pool.state.lock().total, 0);
         drop(observer);
     }
     #[test]

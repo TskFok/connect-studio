@@ -1,8 +1,9 @@
 use futures_util::{future::BoxFuture, FutureExt};
 use mysql_async::{prelude::Queryable, Conn, Opts, OptsBuilder};
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::future::Future;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
@@ -82,7 +83,7 @@ impl Default for MysqlQueryRegistry {
 impl MysqlQueryRegistry {
     pub fn register(&self, conn_id: &str, execution_id: &str) -> Result<MysqlQueryGuard, String> {
         let key = (conn_id.to_string(), execution_id.to_string());
-        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let mut entries = self.entries.lock();
         Self::prune(&mut entries);
         let cancelled = match entries.get(&key) {
             Some(Entry::Active(_) | Entry::Finished(_)) => {
@@ -103,7 +104,7 @@ impl MysqlQueryRegistry {
     /// 早于执行命令到达的取消保留为有界墓碑，避免开始用户 SQL。
     pub async fn cancel(&self, conn_id: &str, execution_id: &str) -> Result<bool, String> {
         let control = {
-            let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+            let mut entries = self.entries.lock();
             Self::prune(&mut entries);
             let key = (conn_id.to_string(), execution_id.to_string());
             match entries.get(&key) {
@@ -118,7 +119,7 @@ impl MysqlQueryRegistry {
             }
         };
         {
-            let mut phase = control.phase.lock().unwrap_or_else(|e| e.into_inner());
+            let mut phase = control.phase.lock();
             match &*phase {
                 Phase::Finished => return Ok(false),
                 Phase::Cancelling => {}
@@ -186,7 +187,7 @@ pub struct MysqlQueryGuard {
 
 impl MysqlQueryGuard {
     pub fn attach_connection(&self, thread_id: u64, opts: Opts) -> Result<(), String> {
-        let mut phase = self.control.phase.lock().unwrap_or_else(|e| e.into_inner());
+        let mut phase = self.control.phase.lock();
         match &*phase {
             Phase::Waiting => {
                 // 克隆真实连接的 TLS、认证和隧道端点；辅助连接不重放用户会话 SQL。
@@ -233,7 +234,7 @@ impl MysqlQueryGuard {
     /// 完成和取消在同一锁内仲裁；完成先赢后不能再发送 KILL。
     async fn settle(&self) -> Option<Result<bool, String>> {
         {
-            let mut phase = self.control.phase.lock().unwrap_or_else(|e| e.into_inner());
+            let mut phase = self.control.phase.lock();
             if !matches!(*phase, Phase::Cancelling) {
                 *phase = Phase::Finished;
                 return None;
@@ -305,22 +306,14 @@ async fn finish_connection<C, T, F: Future<Output = Result<(), String>>>(
             });
         }
     }
-    *guard
-        .control
-        .phase
-        .lock()
-        .unwrap_or_else(|e| e.into_inner()) = Phase::Finished;
+    *guard.control.phase.lock() = Phase::Finished;
     result
 }
 
 impl Drop for MysqlQueryGuard {
     fn drop(&mut self) {
-        *self.control.phase.lock().unwrap_or_else(|e| e.into_inner()) = Phase::Finished;
-        let mut entries = self
-            .registry
-            .entries
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        *self.control.phase.lock() = Phase::Finished;
+        let mut entries = self.registry.entries.lock();
         if matches!(entries.get(&self.key), Some(Entry::Active(active)) if Arc::ptr_eq(active, &self.control))
         {
             entries.insert(self.key.clone(), Entry::Finished(Instant::now()));

@@ -154,7 +154,7 @@ impl TerminalSshResolver for AppHandleTerminalSshResolver {
             .app_handle
             .try_state::<Database>()
             .ok_or(AppError::SshTunnelFailed)?;
-        let conn = db.0.lock().map_err(|_| AppError::SshTunnelFailed)?;
+        let conn = db.0.lock();
         let info = db::connection::get_by_id(&conn, trimmed)
             .map_err(|_| AppError::SshTunnelFailed)?
             .ok_or(AppError::SshTunnelFailed)?;

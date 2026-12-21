@@ -1,8 +1,8 @@
+use parking_lot::Mutex;
 use std::{
     collections::HashMap,
     io::{ErrorKind, Read},
     path::PathBuf,
-    sync::Mutex,
     time::{Duration, Instant},
 };
 
@@ -107,10 +107,7 @@ impl SshHostKeyStore {
                     }
                 }
                 let now = Instant::now();
-                let mut pending = self
-                    .pending
-                    .lock()
-                    .map_err(|_| AppError::SshHostKeyStoreFailed)?;
+                let mut pending = self.pending.lock();
                 pending.retain(|_, value| now.duration_since(value.created) < CHALLENGE_TTL);
                 if pending.len() >= MAX_PENDING_CHALLENGES {
                     if let Some(oldest) = pending
@@ -146,10 +143,7 @@ impl SshHostKeyStore {
     }
 
     pub fn get_challenge(&self, id: Uuid) -> Result<SshHostKeyChallenge, AppError> {
-        let mut pending = self
-            .pending
-            .lock()
-            .map_err(|_| AppError::SshHostKeyStoreFailed)?;
+        let mut pending = self.pending.lock();
         pending.retain(|_, value| value.created.elapsed() < CHALLENGE_TTL);
         pending
             .get(&id)
@@ -162,7 +156,6 @@ impl SshHostKeyStore {
         let value = self
             .pending
             .lock()
-            .map_err(|_| AppError::SshHostKeyStoreFailed)?
             .remove(&id)
             .filter(|value| value.created.elapsed() < CHALLENGE_TTL)
             .ok_or(AppError::SshHostKeyChallengeExpired)?;
@@ -214,10 +207,7 @@ impl SshHostKeyStore {
     pub fn clear(&self) -> Result<(), AppError> {
         let _lock = lock_private_file(&self.path.with_extension("lock"))
             .map_err(|_| AppError::SshHostKeyStoreFailed)?;
-        let mut pending = self
-            .pending
-            .lock()
-            .map_err(|_| AppError::SshHostKeyStoreFailed)?;
+        let mut pending = self.pending.lock();
         // Keep a reset generation in an OpenSSH-compatible comment so outstanding
         // challenges in other instances cannot restore trust after clearing.
         let empty_store = format!("{RESET_MARKER}{}\n", Uuid::new_v4());
@@ -228,10 +218,7 @@ impl SshHostKeyStore {
     }
 
     pub fn discard(&self, id: Uuid) -> Result<(), AppError> {
-        self.pending
-            .lock()
-            .map_err(|_| AppError::SshHostKeyStoreFailed)?
-            .remove(&id);
+        self.pending.lock().remove(&id);
         Ok(())
     }
 
@@ -463,8 +450,7 @@ mod tests {
         let path = directory.path().join("known_hosts");
         let store = SshHostKeyStore::new(path.clone());
         let id = challenge_id(&store, "example.com");
-        store.pending.lock().unwrap().get_mut(&id).unwrap().created =
-            Instant::now() - CHALLENGE_TTL;
+        store.pending.lock().get_mut(&id).unwrap().created = Instant::now() - CHALLENGE_TTL;
         assert_eq!(
             store.get_challenge(id),
             Err(AppError::SshHostKeyChallengeExpired)
@@ -485,7 +471,7 @@ mod tests {
             store.trust(oldest),
             Err(AppError::SshHostKeyChallengeExpired)
         );
-        assert_eq!(store.pending.lock().unwrap().len(), MAX_PENDING_CHALLENGES);
+        assert_eq!(store.pending.lock().len(), MAX_PENDING_CHALLENGES);
     }
 
     #[test]

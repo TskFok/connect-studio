@@ -103,8 +103,8 @@ pub fn init_db_state(
 
     let state = app_handle.state::<DbAppState>();
     let runtime = state.data_tasks.clone();
-    if runtime.initialize(app_handle).is_err() {
-        eprintln!("数据任务历史初始化失败，数据任务入口将提示目录错误");
+    if let Err(error) = runtime.initialize(app_handle) {
+        log::error!("数据任务历史初始化失败，数据任务入口将提示目录错误: {error}");
     }
     tauri::async_runtime::spawn(async move {
         loop {

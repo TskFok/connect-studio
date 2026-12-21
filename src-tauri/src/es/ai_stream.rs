@@ -1,8 +1,9 @@
 use super::{map_reqwest_error, validate_http_url, ExecuteAiHttpRequestPayload};
+use parking_lot::Mutex;
 use serde::Serialize;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
-    sync::{Arc, LazyLock, Mutex},
+    sync::{Arc, LazyLock},
     time::Duration,
 };
 use tokio::sync::{watch, Notify};
@@ -47,17 +48,18 @@ static CLIENT: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
 struct Registration(String);
 impl Drop for Registration {
     fn drop(&mut self) {
-        if let Ok(mut streams) = registry().lock() {
+        {
+            let mut streams = registry().lock();
             streams.remove(&self.0);
         }
     }
 }
 pub(crate) fn cancel(id: &str) -> Result<(), String> {
-    let streams = registry().lock().map_err(|_| "AI 流注册表不可用")?;
+    let streams = registry().lock();
     if let Some(state) = streams.get(id) {
         state.cancelled.send_replace(true);
     } else {
-        let mut early = EARLY_CANCELS.lock().map_err(|_| "AI 取消队列不可用")?;
+        let mut early = EARLY_CANCELS.lock();
         if !early.iter().any(|value| value == id) {
             if early.len() == 256 {
                 early.pop_front();
@@ -68,14 +70,9 @@ pub(crate) fn cancel(id: &str) -> Result<(), String> {
     Ok(())
 }
 pub(crate) fn ack(id: &str, sequence: u64) -> Result<(), String> {
-    let streams = registry().lock().map_err(|_| "AI 流注册表不可用")?;
+    let streams = registry().lock();
     if let Some(state) = streams.get(id) {
-        if state
-            .pending
-            .lock()
-            .map_err(|_| "AI 流窗口不可用")?
-            .remove(&sequence)
-        {
+        if state.pending.lock().remove(&sequence) {
             state.available.notify_one();
         }
     }
@@ -92,7 +89,7 @@ async fn permit(state: &StreamState, rx: &mut watch::Receiver<bool>) -> Result<(
         if *rx.borrow() {
             return Err("AI 请求已取消".into());
         }
-        if state.pending.lock().map_err(|_| "AI 流窗口不可用")?.len() < WINDOW {
+        if state.pending.lock().len() < WINDOW {
             return Ok(());
         }
         tokio::select! { biased;
@@ -129,11 +126,11 @@ where
         available: Notify::new(),
     });
     {
-        let mut streams = registry().lock().map_err(|_| "AI 流注册表不可用")?;
+        let mut streams = registry().lock();
         if streams.contains_key(&id) {
             return Err("AI 请求 ID 已存在".into());
         }
-        let mut early = EARLY_CANCELS.lock().map_err(|_| "AI 取消队列不可用")?;
+        let mut early = EARLY_CANCELS.lock();
         if let Some(index) = early.iter().position(|value| value == &id) {
             early.remove(index);
             state.cancelled.send_replace(true);
@@ -146,11 +143,7 @@ where
     let mut emit = |kind, status, status_text, text| {
         sequence += 1;
         if kind == "chunk" {
-            state
-                .pending
-                .lock()
-                .map_err(|_| "AI 流窗口不可用")?
-                .insert(sequence);
+            state.pending.lock().insert(sequence);
         }
         let result = send(AiStreamEvent {
             request_id: id.clone(),
@@ -380,7 +373,7 @@ mod tests {
         task.await.unwrap().unwrap();
         assert!(server.join().unwrap());
         assert!(cancelled.elapsed() < Duration::from_secs(1));
-        assert!(!registry().lock().unwrap().contains_key("window-test"));
+        assert!(!registry().lock().contains_key("window-test"));
     }
     #[tokio::test]
     async fn ai_stream_large_unicode_and_channel_failure_cleanup() {
@@ -414,7 +407,7 @@ mod tests {
         .await
         .is_err());
         assert_eq!(count, 1);
-        assert!(!registry().lock().unwrap().contains_key("closed-channel"));
+        assert!(!registry().lock().contains_key("closed-channel"));
         assert!(server.join().unwrap());
     }
 
@@ -455,7 +448,7 @@ mod tests {
             task.await.unwrap().unwrap();
             assert!(server.join().unwrap());
             assert!(started.elapsed() < Duration::from_secs(1));
-            assert!(!registry().lock().unwrap().contains_key(&id));
+            assert!(!registry().lock().contains_key(&id));
             eprintln!("cancel phase headers={headers}: {:?}", started.elapsed());
         }
     }
@@ -491,7 +484,7 @@ mod tests {
         assert_eq!(terminal[0].kind, "error");
         assert!(terminal[0].text.as_ref().unwrap().contains("超时"));
         assert!(started.elapsed() < Duration::from_secs(2));
-        assert!(!registry().lock().unwrap().contains_key("deadline-test"));
+        assert!(!registry().lock().contains_key("deadline-test"));
         assert!(server.join().unwrap());
     }
 

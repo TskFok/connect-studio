@@ -1,13 +1,14 @@
-use log::{Level, LevelFilter, Log, Metadata, Record};
+use log::{Level, Record};
+use parking_lot::Mutex;
 use serde::Serialize;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
-static GLOBAL: Mutex<Option<Arc<DiagnosticBuffer>>> = Mutex::new(None);
+static GLOBAL: Mutex<Option<DiagnosticSink>> = Mutex::new(None);
 /// 默认关闭：仅在为 true 时写入缓冲并转发 `diagnostic-log` 事件。
 static CAPTURE_ENABLED: AtomicBool = AtomicBool::new(false);
 
@@ -43,7 +44,7 @@ impl DiagnosticBuffer {
             message,
         };
         {
-            let mut g = self.entries.lock().expect("diagnostic mutex poisoned");
+            let mut g = self.entries.lock();
             if g.len() >= self.cap {
                 g.pop_front();
             }
@@ -55,19 +56,11 @@ impl DiagnosticBuffer {
     }
 
     pub fn snapshot(&self) -> Vec<DiagnosticLogEntry> {
-        self.entries
-            .lock()
-            .expect("diagnostic mutex poisoned")
-            .iter()
-            .cloned()
-            .collect()
+        self.entries.lock().iter().cloned().collect()
     }
 
     pub fn clear(&self) {
-        self.entries
-            .lock()
-            .expect("diagnostic mutex poisoned")
-            .clear();
+        self.entries.lock().clear();
     }
 }
 
@@ -108,34 +101,17 @@ pub fn record_event(app: Option<&AppHandle>, category: &str, message: impl Into<
 }
 
 fn global_buffer() -> Option<Arc<DiagnosticBuffer>> {
-    GLOBAL.lock().ok().and_then(|g| g.as_ref().cloned())
+    GLOBAL.lock().as_ref().map(|sink| sink.buffer.clone())
 }
 
+/// 绑定诊断缓冲与窗口事件出口。全局 logger 由 [`crate::logging::init`] 负责安装，
+/// 在此之前产生的日志只写 stderr，不进入诊断缓冲。
 pub fn init(app: &AppHandle, cap: usize, capture_on: bool) {
     CAPTURE_ENABLED.store(capture_on, Ordering::SeqCst);
-
-    let buffer = Arc::new(DiagnosticBuffer::new(cap));
-    {
-        let mut g = GLOBAL.lock().expect("diagnostic mutex poisoned");
-        *g = Some(buffer.clone());
-    }
-
-    let logger = DiagnosticLogger {
-        buffer,
+    *GLOBAL.lock() = Some(DiagnosticSink {
+        buffer: Arc::new(DiagnosticBuffer::new(cap)),
         app: app.clone(),
-    };
-    let max = if cfg!(debug_assertions) {
-        LevelFilter::Debug
-    } else {
-        LevelFilter::Info
-    };
-    match log::set_boxed_logger(Box::new(logger)) {
-        Ok(()) => log::set_max_level(max),
-        Err(_) => {
-            // 测试或其它代码已注册 logger 时仍保留缓冲供 UI 读取
-            log::set_max_level(max);
-        }
-    }
+    });
 
     if capture_on {
         record_event(Some(app), "app", "诊断日志已初始化（收集已开启）");
@@ -152,37 +128,31 @@ pub fn buffer_clear() {
     }
 }
 
-struct DiagnosticLogger {
+#[derive(Clone)]
+struct DiagnosticSink {
     buffer: Arc<DiagnosticBuffer>,
     app: AppHandle,
 }
 
-impl Log for DiagnosticLogger {
-    fn enabled(&self, metadata: &Metadata) -> bool {
-        metadata.level() <= log::max_level()
+/// 由全局 logger 调用：收集开启且 target 符合规则时写入诊断缓冲并推送给前端。
+pub(crate) fn capture_log(record: &Record) {
+    if !capture_enabled() || !should_capture(record.level(), record.target()) {
+        return;
     }
-
-    fn log(&self, record: &Record) {
-        if !capture_enabled() {
-            return;
-        }
-        if !self.enabled(record.metadata()) {
-            return;
-        }
-        let target = record.metadata().target();
-        if !should_capture(record.level(), target) {
-            return;
-        }
-        let msg = format!("{}", record.args());
-        self.buffer
-            .push(record.level(), target, msg, Some(&self.app));
-    }
-
-    fn flush(&self) {}
+    // 先克隆出 sink 再写入，推送事件时不持有全局锁。
+    let Some(sink) = GLOBAL.lock().clone() else {
+        return;
+    };
+    sink.buffer.push(
+        record.level(),
+        record.target(),
+        record.args().to_string(),
+        Some(&sink.app),
+    );
 }
 
 fn should_capture(level: Level, target: &str) -> bool {
-    if target.starts_with("sshx_lib") || target.starts_with("sshx::") {
+    if crate::logging::is_app_target(target) {
         return true;
     }
     // 依赖的详细日志可能包含认证数据，仅记录 Warn 和 Error。
@@ -213,7 +183,10 @@ mod tests {
 
     #[test]
     fn application_logs_remain_eligible_at_all_levels() {
-        for target in ["sshx_lib::commands::ssh", "sshx::commands::ssh"] {
+        for target in [
+            env!("CARGO_CRATE_NAME"),
+            concat!(env!("CARGO_CRATE_NAME"), "::terminal::commands::ssh"),
+        ] {
             for level in [
                 Level::Error,
                 Level::Warn,

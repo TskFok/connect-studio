@@ -1,6 +1,7 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
+use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, sync::Mutex, time::Duration};
+use std::{collections::HashMap, time::Duration};
 use tokio::sync::oneshot;
 
 #[derive(Deserialize)]
@@ -88,7 +89,7 @@ struct Registration<'a>(&'a HttpRequests, String);
 
 impl Drop for Registration<'_> {
     fn drop(&mut self) {
-        self.0.active.lock().unwrap().remove(&self.1);
+        self.0.active.lock().remove(&self.1);
     }
 }
 
@@ -96,7 +97,6 @@ impl HttpRequests {
     fn cancel(&self, id: &str) -> bool {
         self.active
             .lock()
-            .unwrap()
             .get_mut(id)
             .and_then(Option::take)
             .is_some_and(|sender| sender.send(()).is_ok())
@@ -130,7 +130,7 @@ impl HttpRequests {
         };
         let (sender, receiver) = oneshot::channel();
         {
-            let mut active = self.active.lock().unwrap();
+            let mut active = self.active.lock();
             if active.contains_key(&id) {
                 return Err("HTTP 请求 ID 重复".into());
             }
@@ -540,14 +540,14 @@ mod tests {
             ignore_tls_certificate_errors: false,
         };
         let result = tauri::async_runtime::block_on(execute_sse(payload, |event| {
-            events.lock().unwrap().push(match event {
+            events.lock().push(match event {
                 SseEvent::Open { status } => format!("open:{status}"),
                 SseEvent::Chunk { text } => text,
                 SseEvent::End => "end".into(),
             });
             Ok(())
         }));
-        (result, events.into_inner().unwrap())
+        (result, events.into_inner())
     }
 
     #[test]
@@ -606,7 +606,7 @@ mod tests {
         );
         assert_eq!(result.err().as_deref(), Some(CANCELLED));
         assert!(sender.is_closed());
-        assert!(requests.active.lock().unwrap().is_empty());
+        assert!(requests.active.lock().is_empty());
     }
 
     #[tokio::test]
@@ -620,7 +620,7 @@ mod tests {
             )
             .await;
         assert_eq!(result.err().as_deref(), Some("HTTP 请求超时"));
-        assert!(requests.active.lock().unwrap().is_empty());
+        assert!(requests.active.lock().is_empty());
     }
 
     #[tokio::test]
@@ -661,7 +661,7 @@ mod tests {
                 .unwrap();
             let read = read_response(response.into(), std::time::Instant::now());
             let result = requests.run(Some("test".into()), None, read).await.unwrap();
-            assert!(requests.active.lock().unwrap().is_empty());
+            assert!(requests.active.lock().is_empty());
             assert_eq!(result.truncated, extra > 0);
             assert_eq!(result.size_bytes, MAX_BODY_BYTES);
             assert_eq!(result.body.len(), MAX_BODY_BYTES);

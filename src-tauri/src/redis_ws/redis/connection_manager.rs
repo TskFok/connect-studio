@@ -4017,11 +4017,12 @@ pub(crate) fn map_json_command_error(error: ::redis::RedisError) -> AppError {
 
 #[cfg(test)]
 mod tests {
+    use parking_lot::Mutex;
     use std::{
         net::SocketAddr,
         sync::{
             atomic::{AtomicUsize, Ordering},
-            Arc, Mutex,
+            Arc,
         },
         time::Duration,
     };
@@ -4305,7 +4306,7 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
                     else {
                         return;
                     };
-                    observed.lock().unwrap().push(
+                    observed.lock().push(
                         start
                             .client_hello()
                             .server_name()
@@ -4389,7 +4390,7 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
                             stream.read_exact(&mut data).await.unwrap();
                             args.push(String::from_utf8(data[..length].to_vec()).unwrap());
                         }
-                        commands.lock().unwrap().push(args.clone());
+                        commands.lock().push(args.clone());
                         let response = match args.first().map(String::as_str) {
                             Some("AUTH") => "+OK\r\n".into(),
                             Some("SENTINEL") => discovered.as_ref().map_or_else(
@@ -4510,15 +4511,9 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
                 primary_endpoint
             ]
         );
-        assert_eq!(
-            unavailable_sni.lock().unwrap().as_slice(),
-            ["sentinel-one.internal"]
-        );
-        assert_eq!(
-            sentinel_sni.lock().unwrap().as_slice(),
-            ["sentinel-two.internal"]
-        );
-        assert_eq!(primary_sni.lock().unwrap().as_slice(), ["primary.internal"]);
+        assert_eq!(unavailable_sni.lock().as_slice(), ["sentinel-one.internal"]);
+        assert_eq!(sentinel_sni.lock().as_slice(), ["sentinel-two.internal"]);
+        assert_eq!(primary_sni.lock().as_slice(), ["primary.internal"]);
     }
 
     #[tokio::test]
@@ -4600,7 +4595,7 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
         );
 
         for commands in [&failed_seed_commands, &seed_commands] {
-            let commands = commands.lock().unwrap();
+            let commands = commands.lock();
             assert!(commands.iter().any(|command| {
                 command
                     == &[
@@ -4612,7 +4607,7 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
             assert!(!commands.iter().flatten().any(|arg| arg == "redis-pass"));
         }
         {
-            let primary_commands = primary_commands.lock().unwrap();
+            let primary_commands = primary_commands.lock();
             assert!(primary_commands.iter().any(|command| {
                 command
                     == &[
@@ -4709,11 +4704,11 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
 
     impl ProfileRepository for MutableProfiles {
         fn load(&self) -> Result<Vec<ConnectionProfile>, AppError> {
-            Ok(self.0.lock().unwrap().clone())
+            Ok(self.0.lock().clone())
         }
 
         fn save(&self, profiles: &[ConnectionProfile]) -> Result<(), AppError> {
-            *self.0.lock().unwrap() = profiles.to_vec();
+            *self.0.lock() = profiles.to_vec();
             Ok(())
         }
     }
@@ -4722,16 +4717,16 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
 
     impl SecretStore for MutableSecrets {
         fn read(&self, _: &str) -> Result<Option<ConnectionSecrets>, AppError> {
-            Ok(self.0.lock().unwrap().clone())
+            Ok(self.0.lock().clone())
         }
 
         fn write(&self, _: &str, secrets: &ConnectionSecrets) -> Result<(), AppError> {
-            *self.0.lock().unwrap() = Some(secrets.clone());
+            *self.0.lock() = Some(secrets.clone());
             Ok(())
         }
 
         fn delete(&self, _: &str) -> Result<(), AppError> {
-            *self.0.lock().unwrap() = None;
+            *self.0.lock() = None;
             Ok(())
         }
     }
@@ -5700,7 +5695,6 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
         assert_eq!(
             original_commands
                 .lock()
-                .unwrap()
                 .iter()
                 .filter(|command| command == &&forbidden)
                 .count(),
@@ -5709,7 +5703,6 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
         assert_eq!(
             replacement_commands
                 .lock()
-                .unwrap()
                 .iter()
                 .filter(|command| command == &&forbidden)
                 .count(),
@@ -5721,7 +5714,6 @@ YSJNv4U6bRWyIi73vcUurj95dMO3PFtn9OVODFRirT7MqBJM3OjttnsT
         );
         assert!(!replacement_commands
             .lock()
-            .unwrap()
             .iter()
             .any(|command| command == &forbidden));
     }

@@ -1,8 +1,9 @@
+use parking_lot::Mutex;
 use std::{
     collections::HashMap,
     io::ErrorKind,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -282,10 +283,7 @@ impl EsSecretsVault {
         &self,
         hint: &SecretsMigrationHint,
     ) -> Result<SecretsVaultStatus, String> {
-        let mut cache = self
-            .cache
-            .lock()
-            .map_err(|_| "无法锁定密钥缓存。".to_string())?;
+        let mut cache = self.cache.lock();
         let _file_lock = lock_private_file(&self.lock_path())
             .map_err(|error| format!("锁定 ES 凭据金库失败: {error}"))?;
 
@@ -370,10 +368,7 @@ impl EsSecretsVault {
     where
         F: FnOnce(&SecretsVault) -> R,
     {
-        let mut cache = self
-            .cache
-            .lock()
-            .map_err(|_| "无法锁定密钥缓存。".to_string())?;
+        let mut cache = self.cache.lock();
         self.ensure_loaded_locked(&mut cache)?;
         Ok(operation(&cache.vault))
     }
@@ -382,10 +377,7 @@ impl EsSecretsVault {
     where
         F: FnOnce(&mut SecretsVault) -> Result<(), String>,
     {
-        let mut cache = self
-            .cache
-            .lock()
-            .map_err(|_| "无法锁定密钥缓存。".to_string())?;
+        let mut cache = self.cache.lock();
         self.ensure_loaded_locked(&mut cache)?;
         let _file_lock = lock_private_file(&self.lock_path())
             .map_err(|error| format!("锁定 ES 凭据金库失败: {error}"))?;
