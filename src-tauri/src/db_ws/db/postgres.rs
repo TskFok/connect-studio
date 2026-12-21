@@ -17,6 +17,7 @@ use crate::db_ws::db::table_pagination::{
     load_table_metadata, ColumnMetadata, IntegerKind, IntegerValue, PageContext, PagePlan,
     TableMetadata,
 };
+use crate::db_ws::db::tls::{self, DbTlsMode};
 use crate::db_ws::models::types::{
     ColumnInfo, ConnectionConfig, DatabaseTableList, QueryResult, SqlExecuteResult, TableInfo,
     TablePageNavigation, TablePageResult,
@@ -24,15 +25,13 @@ use crate::db_ws::models::types::{
 use bytes::BytesMut;
 use deadpool_postgres::{Config as PgPoolConfig, Pool as PgPool, PoolConfig, Runtime, SslMode};
 use futures_util::TryStreamExt;
-use native_tls::{Certificate, Identity, TlsConnector};
-use postgres_native_tls::MakeTlsConnector;
 use serde_json::Value as JsonValue;
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 use tokio_postgres::types::{Format, IsNull, ToSql, Type};
 use tokio_postgres::{CancelToken, NoTls, SimpleQueryMessage};
+use tokio_postgres_rustls::MakeRustlsConnect;
 
 #[cfg(test)]
 #[path = "postgres_query_tests.rs"]
@@ -57,7 +56,7 @@ mod metadata_batch_tests {
 #[derive(Clone)]
 pub enum PostgresCancelTls {
     NoTls,
-    Native(TlsConnector),
+    Rustls(MakeRustlsConnect),
 }
 
 #[derive(Clone)]
@@ -94,9 +93,9 @@ impl PostgresCancelHandle {
                 .cancel_query(NoTls)
                 .await
                 .map_err(|e| format!("取消查询失败: {}", e)),
-            PostgresCancelTls::Native(connector) => self
+            PostgresCancelTls::Rustls(connector) => self
                 .token
-                .cancel_query(MakeTlsConnector::new(connector))
+                .cancel_query(connector)
                 .await
                 .map_err(|e| format!("取消查询失败: {}", e)),
         }
@@ -144,31 +143,27 @@ pub fn build_postgres_pool(
     pg.keepalives_idle = Some(Duration::from_secs(30));
     pg.pool = Some(PoolConfig::new(5));
 
-    let mode = config
-        .ssl_mode
-        .as_deref()
-        .unwrap_or("disabled")
-        .trim()
-        .to_lowercase();
-
-    let pool = if mode.is_empty() || matches!(mode.as_str(), "disabled" | "none" | "off") {
-        pg.ssl_mode = Some(SslMode::Disable);
-        let pool = pg
-            .create_pool(Some(Runtime::Tokio1), NoTls)
-            .map_err(|e| format!("构造 PostgreSQL 连接池失败: {}", e))?;
-        PostgresPoolHandle {
-            pool,
-            cancel_tls: PostgresCancelTls::NoTls,
+    let pool = match DbTlsMode::from_config(config)? {
+        None => {
+            pg.ssl_mode = Some(SslMode::Disable);
+            let pool = pg
+                .create_pool(Some(Runtime::Tokio1), NoTls)
+                .map_err(|e| format!("构造 PostgreSQL 连接池失败: {}", e))?;
+            PostgresPoolHandle {
+                pool,
+                cancel_tls: PostgresCancelTls::NoTls,
+            }
         }
-    } else {
-        pg.ssl_mode = Some(SslMode::Require);
-        apply_tls_hostname_override(&mut pg, host, config);
-        let connector = build_native_tls_connector(&mode, config)?;
-        let cancel_tls = PostgresCancelTls::Native(connector.clone());
-        let pool = pg
-            .create_pool(Some(Runtime::Tokio1), MakeTlsConnector::new(connector))
-            .map_err(|e| format!("构造 PostgreSQL TLS 连接池失败: {}", e))?;
-        PostgresPoolHandle { pool, cancel_tls }
+        Some(mode) => {
+            pg.ssl_mode = Some(SslMode::Require);
+            apply_tls_hostname_override(&mut pg, host, config);
+            let connector = MakeRustlsConnect::new(tls::build_client_config(mode, config)?);
+            let cancel_tls = PostgresCancelTls::Rustls(connector.clone());
+            let pool = pg
+                .create_pool(Some(Runtime::Tokio1), connector)
+                .map_err(|e| format!("构造 PostgreSQL TLS 连接池失败: {}", e))?;
+            PostgresPoolHandle { pool, cancel_tls }
+        }
     };
 
     Ok(pool)
@@ -191,68 +186,6 @@ fn apply_tls_hostname_override(
         pg.host = Some(tls_host.to_string());
         pg.hostaddr = Some(addr);
     }
-}
-
-fn build_native_tls_connector(
-    mode: &str,
-    config: &ConnectionConfig,
-) -> Result<TlsConnector, String> {
-    let mut builder = TlsConnector::builder();
-    match mode {
-        "required" => {}
-        "verify_ca" => {
-            let ca = config
-                .ssl_ca_path
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or("VERIFY_CA 模式需要填写 CA 证书路径（PEM）")?;
-            let bytes = fs::read(ca).map_err(|e| format!("读取 CA 证书失败: {}", e))?;
-            let cert =
-                Certificate::from_pem(&bytes).map_err(|e| format!("解析 CA 证书失败: {}", e))?;
-            builder.add_root_certificate(cert);
-            builder.danger_accept_invalid_hostnames(true);
-        }
-        "verify_identity" => {
-            let ca = config
-                .ssl_ca_path
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or("VERIFY_IDENTITY 模式需要填写 CA 证书路径（PEM）")?;
-            let bytes = fs::read(ca).map_err(|e| format!("读取 CA 证书失败: {}", e))?;
-            let cert =
-                Certificate::from_pem(&bytes).map_err(|e| format!("解析 CA 证书失败: {}", e))?;
-            builder.add_root_certificate(cert);
-        }
-        "required_insecure" => {
-            builder.danger_accept_invalid_certs(true);
-            builder.danger_accept_invalid_hostnames(true);
-        }
-        other => {
-            return Err(format!(
-                "未知的 ssl_mode: {}（支持: disabled, required, verify_ca, verify_identity, required_insecure）",
-                other
-            ));
-        }
-    }
-
-    if let Some(p12) = config
-        .ssl_pkcs12_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    {
-        let bytes = fs::read(p12).map_err(|e| format!("读取 PKCS#12 证书失败: {}", e))?;
-        let password = config.ssl_pkcs12_password.as_deref().unwrap_or("");
-        let identity = Identity::from_pkcs12(&bytes, password)
-            .map_err(|e| format!("解析 PKCS#12 证书失败: {}", e))?;
-        builder.identity(identity);
-    }
-
-    builder
-        .build()
-        .map_err(|e| format!("构造 PostgreSQL TLS 连接器失败: {}", e))
 }
 
 pub async fn get_client_with_retry(pool: &PgPool) -> Result<deadpool_postgres::Client, String> {

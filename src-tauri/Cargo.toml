@@ -17,7 +17,8 @@ tauri = { version = "2.13", features = ["protocol-asset", "specta"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 bytes = "1"
-reqwest = { version = "0.12", features = ["blocking", "json", "rustls-tls", "rustls-tls-manual-roots", "gzip", "brotli", "deflate"] }
+# 关闭 default-tls（native-tls / OpenSSL），统一走 rustls(ring)；同时加载系统信任库与 Mozilla 根，保持原有系统 CA 信任。
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "charset", "http2", "system-proxy", "rustls-tls", "rustls-tls-native-roots", "rustls-tls-manual-roots", "gzip", "brotli", "deflate"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring", "tls12"] }
 rustls-native-certs = "0.8.3"
@@ -26,15 +27,18 @@ base64 = "0.22"
 flate2 = "1.1.9"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 redis = { version = "1.5", features = ["tokio-comp", "tokio-rustls-comp", "tls-rustls-insecure", "cluster-async"] }
-mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust", "native-tls-tls"] }
+mysql_async = { version = "0.37", default-features = false, features = ["minimal-rust", "rustls-tls", "tls12", "ring"] }
 deadpool-postgres = "0.14.1"
 tokio-postgres = "0.7.18"
-postgres-native-tls = "0.5.3"
+tokio-postgres-rustls = "0.14"
 deadpool-sqlite = { version = "0.13", features = ["rt_tokio_1"] }
 bb8 = "0.9"
 bb8-tiberius = { version = "0.16.0", default-features = false, features = ["with-tokio", "tds73"] }
-clickhouse_rs = { package = "clickhouse", version = "0.15", default-features = false, features = ["rustls-tls", "lz4"] }
-native-tls = "0.2"
+tiberius = { version = "0.12.3", default-features = false, features = ["tds73", "rustls"] }
+# `rustls-tls` 会隐式启用 aws-lc-rs，这里显式选择 ring + 系统信任库。
+clickhouse_rs = { package = "clickhouse", version = "0.15", default-features = false, features = ["rustls-tls-ring", "rustls-tls-native-roots", "lz4"] }
+# 数据库客户端证书（PKCS#12）的纯 Rust 解析，替代 native-tls / OpenSSL。
+p12-keystore = "0.4"
 libc = "0.2"
 time = { version = "0.3", features = ["formatting"] }
 rand_core = { version = "0.6", features = ["getrandom"] }
@@ -59,18 +63,13 @@ hmac = "0.12"
 sha1 = "0.10"
 sha2 = "0.10"
 # 终端（非 macOS）与 DB / Redis / ES 隧道共用的 SSH 协议栈。
-russh = "0.65"
+russh = { version = "0.65", default-features = false, features = ["flate2", "ring", "rsa"] }
 parking_lot = "0.12"
 # tauri-specta 仍处于 RC 阶段，必须锁定精确版本，避免生成的绑定随依赖升级漂移。
 specta = { version = "=2.0.0-rc.29", features = ["derive", "serde_json1"] }
 specta-typescript = "=0.0.16"
 tauri-specta = { version = "=2.0.0-rc.30", features = ["typescript"] }
 
-[target.'cfg(target_vendor = "apple")'.dependencies]
-tiberius = { version = "0.12.3", default-features = false, features = ["tds73", "rustls"] }
-
-[target.'cfg(not(target_vendor = "apple"))'.dependencies]
-tiberius = { version = "0.12.3", default-features = false, features = ["tds73", "native-tls"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 portable-pty = "0.8"

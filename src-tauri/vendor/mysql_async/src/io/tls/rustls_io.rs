@@ -34,6 +34,12 @@ impl SslOpts {
     }
 
     pub(crate) async fn build_tls_connector(&self) -> Result<TlsConnector> {
+        // DB_CONNECT_PATCH: 应用提供的配置优先，避免下方依赖进程级默认 provider、
+        // 内置 webpki 根以及按错误文本判断主机名不匹配的旧逻辑。
+        if let Some(config) = self.rustls_client_config() {
+            return Ok(TlsConnector::from(config.clone()));
+        }
+
         let mut root_store = RootCertStore::empty();
         if !self.disable_built_in_roots() {
             root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().map(|x| x.to_owned()));

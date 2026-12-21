@@ -8,6 +8,7 @@ use crate::db_ws::db::sql_utils::{
     sqlserver_sql_editor_allowed_on_read_only_connection, sqlserver_str, validate_where_clause,
 };
 use crate::db_ws::db::table_query::TableQueryCancellation;
+use crate::db_ws::db::tls::{self, DbTlsMode};
 use crate::db_ws::models::types::{
     ColumnInfo, ConnectionConfig, DatabaseTableList, QueryResult, SessionInfo, SqlCompletionColumn,
     SqlCompletionMetadata, SqlCompletionTable, SqlExecuteResult, TableInfo,
@@ -18,6 +19,7 @@ use futures_util::TryStreamExt;
 use serde_json::Value as JsonValue;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tiberius::{AuthMethod, ColumnData, Config as TiberiusConfig, EncryptionLevel, Row};
 
@@ -134,42 +136,6 @@ pub(crate) fn build_tiberius_config(
         tds.readonly(true);
     }
 
-    let mode = config
-        .ssl_mode
-        .as_deref()
-        .unwrap_or("disabled")
-        .trim()
-        .to_lowercase();
-
-    match mode.as_str() {
-        "" | "disabled" | "none" | "off" => {
-            tds.encryption(EncryptionLevel::Off);
-        }
-        "required" => {
-            tds.encryption(EncryptionLevel::Required);
-        }
-        "verify_ca" | "verify_identity" => {
-            let ca = config
-                .ssl_ca_path
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .ok_or("VERIFY_CA 模式需要填写 CA 证书路径（PEM）")?;
-            tds.encryption(EncryptionLevel::Required);
-            tds.trust_cert_ca(ca);
-        }
-        "required_insecure" => {
-            tds.encryption(EncryptionLevel::Required);
-            tds.trust_cert();
-        }
-        other => {
-            return Err(format!(
-                "未知的 ssl_mode: {}（支持: disabled, required, verify_ca, verify_identity, required_insecure）",
-                other
-            ));
-        }
-    }
-
     if config
         .ssl_pkcs12_path
         .as_deref()
@@ -178,6 +144,20 @@ pub(crate) fn build_tiberius_config(
         .is_some()
     {
         return Err("SQL Server 暂不支持 PKCS#12 客户端证书".to_string());
+    }
+
+    match DbTlsMode::from_config(config)? {
+        None => tds.encryption(EncryptionLevel::Off),
+        // tiberius 的 trust_cert 在 TLS 1.2 下不校验握手签名，可兼容旧版 SQL Server
+        // 自动生成的弱密钥自签证书；该模式本就不认证服务端。
+        Some(DbTlsMode::RequiredInsecure) => {
+            tds.encryption(EncryptionLevel::Required);
+            tds.trust_cert();
+        }
+        Some(mode) => {
+            tds.encryption(EncryptionLevel::Required);
+            tds.tls_client_config(Arc::new(tls::build_client_config(mode, config)?));
+        }
     }
 
     Ok(tds)

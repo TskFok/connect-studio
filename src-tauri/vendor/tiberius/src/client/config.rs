@@ -40,6 +40,9 @@ pub(crate) enum TrustConfig {
     CaCertificateLocation(PathBuf),
     TrustAll,
     Default,
+    /// DB_CONNECT_PATCH: 应用自行构造的 rustls 客户端配置，证书校验完全由其 verifier 决定。
+    #[cfg(feature = "rustls")]
+    Custom(std::sync::Arc<tokio_rustls::rustls::ClientConfig>),
 }
 
 impl Default for Config {
@@ -155,6 +158,16 @@ impl Config {
         } else {
             self.trust = TrustConfig::CaCertificateLocation(PathBuf::from(path.to_string()))
         }
+    }
+
+    /// DB_CONNECT_PATCH: 使用应用构造的 rustls 客户端配置建立 TLS，
+    /// 覆盖此前的 `trust_cert` / `trust_cert_ca` 设置。主机名仍取自 `host`。
+    #[cfg(feature = "rustls")]
+    pub fn tls_client_config(
+        &mut self,
+        config: std::sync::Arc<tokio_rustls::rustls::ClientConfig>,
+    ) {
+        self.trust = TrustConfig::Custom(config);
     }
 
     /// Sets the authentication method.

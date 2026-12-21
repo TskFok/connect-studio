@@ -221,9 +221,61 @@ pub struct SslOpts {
     skip_domain_validation: bool,
     accept_invalid_certs: bool,
     tls_hostname_override: Option<Cow<'static, str>>,
+    // DB_CONNECT_PATCH: 应用自行构造的 rustls 配置，设置后忽略其余证书相关选项。
+    #[cfg(feature = "rustls-tls")]
+    rustls_client_config: Option<RustlsClientConfig>,
+}
+
+/// DB_CONNECT_PATCH: 以指针相等比较的 `rustls::ClientConfig` 包装，
+/// 使 `SslOpts` 保持 `Eq` / `Hash`（连接池以 `Opts` 区分）。
+#[cfg(feature = "rustls-tls")]
+#[derive(Clone)]
+pub(crate) struct RustlsClientConfig(pub(crate) Arc<rustls::ClientConfig>);
+
+#[cfg(feature = "rustls-tls")]
+impl fmt::Debug for RustlsClientConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("RustlsClientConfig(..)")
+    }
+}
+
+#[cfg(feature = "rustls-tls")]
+impl PartialEq for RustlsClientConfig {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+#[cfg(feature = "rustls-tls")]
+impl Eq for RustlsClientConfig {}
+
+#[cfg(feature = "rustls-tls")]
+impl std::hash::Hash for RustlsClientConfig {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        Arc::as_ptr(&self.0).hash(state);
+    }
 }
 
 impl SslOpts {
+    /// DB_CONNECT_PATCH: 使用应用构造的 rustls 客户端配置建立 TLS。
+    ///
+    /// 设置后 `root_certs`、`client_identity`、`disable_built_in_roots`、
+    /// `skip_domain_validation` 与 `accept_invalid_certs` 均不再生效，
+    /// 证书校验完全由该配置的 verifier 决定；`tls_hostname_override` 仍用于 SNI 与主机名校验。
+    #[cfg(feature = "rustls-tls")]
+    pub fn with_rustls_client_config(
+        mut self,
+        config: Option<Arc<rustls::ClientConfig>>,
+    ) -> Self {
+        self.rustls_client_config = config.map(RustlsClientConfig);
+        self
+    }
+
+    #[cfg(feature = "rustls-tls")]
+    pub(crate) fn rustls_client_config(&self) -> Option<&Arc<rustls::ClientConfig>> {
+        self.rustls_client_config.as_ref().map(|config| &config.0)
+    }
+
     #[cfg(any(feature = "native-tls-tls", feature = "rustls-tls"))]
     pub fn with_client_identity(mut self, identity: Option<ClientIdentity>) -> Self {
         self.client_identity = identity;

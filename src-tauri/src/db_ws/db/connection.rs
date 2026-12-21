@@ -7,74 +7,23 @@ use crate::db_ws::db::postgres::{self, PostgresCancelTls, PostgresPoolHandle};
 use crate::db_ws::db::sqlite;
 use crate::db_ws::db::sqlserver::{self, SqlServerPoolHandle};
 use crate::db_ws::db::ssh_tunnel::SshTunnel;
+use crate::db_ws::db::tls::{self, DbTlsMode};
 use crate::db_ws::models::types::{ConnectionConfig, DatabaseType};
 use mysql_async::prelude::*;
-use mysql_async::{
-    ClientIdentity, Conn, Opts, OptsBuilder, Pool, PoolConstraints, PoolOpts, SslOpts,
-};
+use mysql_async::{Conn, Opts, OptsBuilder, Pool, PoolConstraints, PoolOpts, SslOpts};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// 根据连接配置构造 SSL 选项；未启用 SSL 时返回 `None`。
+///
+/// 证书校验统一由 [`tls::build_client_config`] 构造的 rustls 配置决定。
 fn ssl_opts_from_config(config: &ConnectionConfig) -> Result<Option<SslOpts>, String> {
-    let mode_raw = config
-        .ssl_mode
-        .as_deref()
-        .unwrap_or("disabled")
-        .trim()
-        .to_lowercase();
-    if mode_raw.is_empty() || mode_raw == "disabled" || mode_raw == "none" || mode_raw == "off" {
+    let Some(mode) = DbTlsMode::from_config(config)? else {
         return Ok(None);
-    }
-
-    let mut ssl = match mode_raw.as_str() {
-        "required" => SslOpts::default(),
-        "verify_ca" => {
-            let ca = config
-                .ssl_ca_path
-                .as_ref()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .ok_or("VERIFY_CA 模式需要填写 CA 证书路径（PEM）")?;
-            SslOpts::default()
-                .with_root_certs(vec![PathBuf::from(ca).into()])
-                .with_danger_skip_domain_validation(true)
-        }
-        "verify_identity" => {
-            let ca = config
-                .ssl_ca_path
-                .as_ref()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .ok_or("VERIFY_IDENTITY 模式需要填写 CA 证书路径（PEM）")?;
-            SslOpts::default().with_root_certs(vec![PathBuf::from(ca).into()])
-        }
-        "required_insecure" => SslOpts::default()
-            .with_danger_accept_invalid_certs(true)
-            .with_danger_skip_domain_validation(true),
-        other => {
-            return Err(format!(
-                "未知的 ssl_mode: {}（支持: disabled, required, verify_ca, verify_identity, required_insecure）",
-                other
-            ));
-        }
     };
-
-    if let Some(p12) = config
-        .ssl_pkcs12_path
-        .as_ref()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-    {
-        let ident = ClientIdentity::new(PathBuf::from(p12).into());
-        let ident = if let Some(pw) = config.ssl_pkcs12_password.as_ref() {
-            ident.with_password(pw.clone())
-        } else {
-            ident
-        };
-        ssl = ssl.with_client_identity(Some(ident));
-    }
+    let client_config = tls::build_client_config(mode, config)?;
+    let mut ssl = SslOpts::default().with_rustls_client_config(Some(Arc::new(client_config)));
 
     if let Some(host) = config
         .ssl_tls_hostname

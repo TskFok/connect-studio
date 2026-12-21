@@ -15,3 +15,18 @@
 正常查询仍按原路径归还连接，原版 `disconnect()` 和会话初始化不变。表浏览取消仍经独立连接执行 `KILL CONNECTION`，随后直接丢弃原连接；SQL 编辑器取消使用独立连接执行 `KILL QUERY`，配合执行守卫完成清理；完整行回查的此调用点只覆盖结果读取/预算失败，不新增取消接口。
 
 未来上游提供同等公开能力后，可移除此目录及 `[patch.crates-io]`，切回锁定的上游实现；移除前需同步核对上述全部调用点。
+
+## 补丁二：注入应用构造的 rustls 配置
+
+应用已从 `native-tls-tls` 切换到 `rustls-tls`，与 PostgreSQL / SQL Server 共用 `src/db_ws/db/tls.rs` 的证书校验策略。
+
+源码差异：
+
+- `src/opts/mod.rs`：`SslOpts` 增加 `with_rustls_client_config(Option<Arc<rustls::ClientConfig>>)`。配置以指针相等参与 `Eq` / `Hash`，保持 `SslOpts` 原有 trait。
+- `src/io/tls/rustls_io.rs`：`build_tls_connector` 优先直接使用注入的配置；未注入时仍走上游原逻辑。
+
+原因：上游 rustls 路径存在三处与应用语义冲突的行为。它通过 `ClientConfig::builder()` 依赖进程级默认 crypto provider。它默认信任内置 webpki 根而非系统信任库，自定义 CA 也只是追加到这些根上。它还靠错误文本包含 `NotValidForName` 来跳过主机名校验，而 rustls 0.23 的 `Display` 输出为 `certificate not valid for name ...`，导致 `verify_ca` 实际仍会校验主机名并失败。
+
+注入配置后，`root_certs`、`client_identity`、`disable_built_in_roots`、`skip_domain_validation` 和 `accept_invalid_certs` 不再生效；`tls_hostname_override` 仍决定 SNI 与主机名校验使用的名称。
+
+验证：`src/db_ws/db/tls_tests.rs` 覆盖共享配置的四种模式、CA bundle、PKCS#12 双向 TLS 与 X.509 v1 证书；`db_ws::db::connection` 的 `ssl_opts_*` 测试覆盖 MySQL 选项构造。

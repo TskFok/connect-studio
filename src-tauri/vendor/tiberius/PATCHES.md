@@ -36,3 +36,16 @@ CARGO_TARGET_DIR=/tmp/db-connect-tiberius-target cargo test --manifest-path src-
 ```
 
 库测试会生成独立的本地 `Cargo.lock`，它不用于应用发布；应用始终使用 `src-tauri/Cargo.lock`。这里只覆盖 TLS 适配层，真实 SQL Server 的 TDS 协商和登录仍需要有服务端的集成环境验证。
+
+## 注入应用构造的 rustls 配置
+
+2026-12 起，应用在所有平台上都使用 `rustls` 特性（此前非 Apple 平台使用 `native-tls`），不再链接 OpenSSL。
+
+源码差异：
+
+- `src/client/config.rs`：`TrustConfig` 增加仅在 `rustls` 特性下存在的 `Custom(Arc<ClientConfig>)`，并新增 `Config::tls_client_config()`，覆盖此前的 `trust_cert` / `trust_cert_ca`。
+- `src/client/tls_stream/rustls_tls_stream.rs`：`Custom` 时直接用该配置握手，服务端名称仍取自 `host`；其余分支保持不变。
+
+应用的 `required`、`verify_ca`、`verify_identity` 模式通过该入口使用 `src/db_ws/db/tls.rs` 的统一策略，与 MySQL / PostgreSQL 一致：`verify_ca` 只校验证书链不校验主机名，自定义 CA 可为 PEM bundle 或单张 DER。`required_insecure` 仍走上游 `trust_cert()`，保留对旧版 SQL Server 弱密钥自签回退证书的兼容。
+
+`native-tls` 特性下该变体不存在，上述 native-tls 测试命令不受影响。

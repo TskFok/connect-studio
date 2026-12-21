@@ -22,6 +22,7 @@ pub mod sqlserver_objects;
 pub mod ssh_tunnel;
 pub mod table_pagination;
 pub mod table_query;
+pub mod tls;
 
 pub mod data_tasks;
 #[cfg(test)]

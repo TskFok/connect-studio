@@ -96,6 +96,15 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> TlsStream<S> {
     pub(super) async fn new(config: &Config, stream: S) -> crate::Result<Self> {
         event!(Level::INFO, "Performing a TLS handshake");
 
+        // DB_CONNECT_PATCH: application-provided config is used verbatim.
+        if let TrustConfig::Custom(client_config) = &config.trust {
+            let connector = TlsConnector::from(client_config.clone());
+            let tls_stream = connector
+                .connect(get_server_name(config)?, stream.compat())
+                .await?;
+            return Ok(TlsStream(tls_stream.compat()));
+        }
+
         // Select a provider locally: other clients may also enable aws-lc-rs,
         // and a library must not replace the application's process-wide choice.
         #[allow(deprecated)]
@@ -162,6 +171,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> TlsStream<S> {
                 event!(Level::INFO, "Using default trust configuration.");
                 builder.with_native_roots()?.with_no_client_auth()
             }
+            TrustConfig::Custom(_) => unreachable!("custom configs are handled above"),
         };
 
         let connector = TlsConnector::from(Arc::new(client_config));
