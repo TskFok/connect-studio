@@ -22,7 +22,7 @@ describe("native response modes", () => {
   it("sends Console preview limits and preserves native size and truncation", async () => {
     invokeMock.mockResolvedValue({ ...response, totalBytes: 100000, truncated: true });
     const snapshot = await executeConsoleRequest(connection, credentials, parseConsoleRequest("GET /"), null, { responsePreviewBytes: 32768 });
-    expect(invokeMock).toHaveBeenCalledWith("execute_es_http_request", { payload: expect.objectContaining({ readMode: "preview", previewBytes: 32768 }) });
+    expect(invokeMock).toHaveBeenCalledWith("execute_es_http_request", { payload: expect.objectContaining({ readMode: "preview", previewBytes: 32768 }) }, undefined);
     expect(snapshot).toMatchObject({ sizeBytes: 100000, truncated: true, bodyPreview: "{}", isJson: false, prettyPreview: undefined });
   });
 
@@ -64,7 +64,7 @@ describe("native response modes", () => {
     controller.abort(); controller.abort();
     await assertion;
     expect(invokeMock.mock.calls.filter(([command]) => command === "cancel_ssh_http_request")).toEqual([
-      ["cancel_ssh_http_request", { requestId: invokeMock.mock.calls[0][1].payload.requestId }],
+      ["cancel_ssh_http_request", { requestId: invokeMock.mock.calls[0][1].payload.requestId }, undefined],
     ]);
   });
 

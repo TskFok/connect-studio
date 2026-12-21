@@ -11,7 +11,7 @@ import {
   type FormInstance,
 } from "antd";
 import { ReloadOutlined, LinkOutlined } from "@ant-design/icons";
-import { invoke } from "@tauri-apps/api/core";
+import { commands } from "../../../../ipc/bindings";
 import { SafeInput, SafeInputPassword } from "../common/SafeInput";
 import { FilePathInput } from "../common/FilePathInput";
 import { listTerminalSshHosts } from "../../services/tauriCommands";
@@ -130,10 +130,7 @@ export function SshTunnelFields({ form, initialValues }: SshTunnelFieldsProps) {
     setClearResult(null);
     const targetLabel = formatKnownHostTarget(clearTarget);
     try {
-      const removed = await invoke<boolean>("clear_ssh_known_host", {
-        host: clearTarget.host,
-        port: clearTarget.port,
-      });
+      const removed = await commands.clearSshKnownHost(clearTarget.host, clearTarget.port);
       setClearResult({
         type: removed ? "success" : "info",
         message: removed

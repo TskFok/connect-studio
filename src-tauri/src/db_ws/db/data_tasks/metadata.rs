@@ -2,7 +2,7 @@ use crate::db_ws::models::data_tasks::*;
 use crate::db_ws::models::types::DatabaseType;
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 pub struct DataColumn {
     pub name: String,
     pub declared_type: String,
@@ -14,7 +14,7 @@ pub struct DataColumn {
     pub identity: bool,
     pub generator_safe: bool,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 pub struct DataForeignKey {
     pub from_columns: Vec<String>,
     pub parent_table: String,
@@ -22,7 +22,7 @@ pub struct DataForeignKey {
     pub on_update: String,
     pub on_delete: String,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 pub struct DataTable {
     pub name: String,
     pub create_sql: String,
@@ -31,7 +31,7 @@ pub struct DataTable {
     pub enabled_user_triggers: bool,
     pub physical: bool,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 pub struct DataMetadataSnapshot {
     pub database_type: DatabaseType,
     pub tables: Vec<DataTable>,
@@ -42,7 +42,7 @@ pub struct DataMetadataSnapshot {
     pub schema_fingerprint: String,
     pub configuration_fingerprint: String,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 pub struct ValidatedTableMapping {
     pub source_table: String,
     pub target_table: String,
@@ -50,7 +50,7 @@ pub struct ValidatedTableMapping {
     pub target_columns: Vec<String>,
     pub key_indices: Vec<usize>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
 pub struct ValidatedMapping {
     pub tables: Vec<ValidatedTableMapping>,
     pub insert_order: Vec<String>,

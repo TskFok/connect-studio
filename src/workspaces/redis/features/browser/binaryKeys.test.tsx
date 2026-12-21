@@ -64,7 +64,7 @@ describe("二进制键浏览与操作", () => {
     expect(call.mock.calls.some(([name]) => name === "rename_browser_key")).toBe(false);
     fireEvent.change(screen.getByLabelText("新键名"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "重命名" }));
-    await waitFor(() => expect(call).toHaveBeenCalledWith("rename_browser_key", { input: { connection_id: "local", key: raw, new_key: "" } }));
+    await waitFor(() => expect(call).toHaveBeenCalledWith("rename_browser_key", { input: { connection_id: "local", key: raw, new_key: "" } }, undefined));
   });
 });
 

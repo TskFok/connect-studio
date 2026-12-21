@@ -16,7 +16,7 @@ pub const MAX_SEARCH_PAGE: u32 = 200;
 pub const MAX_SEARCH_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_SEARCH_FIELD_BYTES: usize = 256 * 1024;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ListSearchIndexesInput {
     pub connection_id: String,
 }
@@ -27,24 +27,24 @@ impl ListSearchIndexesInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SearchIndexSummary {
     pub name: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ListSearchIndexesResult {
     pub indexes: Vec<SearchIndexSummary>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum SearchKeyType {
     Hash,
     Json,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum SearchFieldType {
     Text,
@@ -55,7 +55,7 @@ pub enum SearchFieldType {
     Vector,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SearchIndexFieldInput {
     pub name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -65,21 +65,21 @@ pub struct SearchIndexFieldInput {
     pub vector: Option<SearchVectorConfig>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum SearchVectorAlgorithm {
     Flat,
     Hnsw,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum SearchVectorDataType {
     Float32,
     Float64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum SearchVectorDistanceMetric {
     Cosine,
@@ -87,7 +87,7 @@ pub enum SearchVectorDistanceMetric {
     Ip,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct SearchVectorConfig {
     pub algorithm: SearchVectorAlgorithm,
@@ -170,7 +170,7 @@ impl SearchVectorConfig {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct CreateSearchIndexInput {
     pub connection_id: String,
     pub index: String,
@@ -234,7 +234,7 @@ impl CreateSearchIndexInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SearchIndexInput {
     pub connection_id: String,
     pub index: String,
@@ -247,7 +247,7 @@ impl SearchIndexInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct GetKeySearchIndexesInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -263,14 +263,14 @@ impl GetKeySearchIndexesInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct KeySearchIndexSummary {
     pub name: String,
     pub key_type: String,
     pub prefixes: Vec<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SearchIndexAttribute {
     pub identifier: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -282,14 +282,14 @@ pub struct SearchIndexAttribute {
     pub vector: Option<SearchVectorFieldInfo>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SearchVectorFieldInfo {
     pub data_type: String,
     pub dimension: u32,
     pub distance_metric: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct SearchVectorQueryInput {
     pub connection_id: String,
@@ -412,13 +412,13 @@ fn valid_vector_filter(value: &str) -> bool {
     depth == 0 && range.is_none() && !quoted && !escaped
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct SearchVectorMatch {
     pub key: RedisBytes,
     pub distance: f64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct SearchVectorQueryResult {
     pub matches: Vec<SearchVectorMatch>,
     pub returned: usize,
@@ -426,7 +426,7 @@ pub struct SearchVectorQueryResult {
     pub distance_metric: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SearchIndexInfo {
     pub index_name: String,
     pub key_type: String,
@@ -438,7 +438,7 @@ pub struct SearchIndexInfo {
     pub total_index_memory_bytes: Option<u64>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SearchQueryInput {
     pub connection_id: String,
     pub index: String,
@@ -463,7 +463,7 @@ impl SearchQueryInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SearchKeyResult {
     pub key: RedisBytes,
     pub key_type: String,
@@ -471,13 +471,13 @@ pub struct SearchKeyResult {
     pub fields: Option<Vec<SearchDocumentField>>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SearchDocumentField {
     pub name: String,
     pub value: serde_json::Value,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SearchQueryResult {
     pub total: u64,
     pub offset: u64,

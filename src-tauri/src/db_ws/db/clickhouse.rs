@@ -119,12 +119,12 @@ pub async fn ping_pool(client: &Client) -> bool {
         .is_ok_and(|r| r.is_ok())
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, specta::Type)]
 pub(crate) struct ClickHouseDatabaseRow {
     name: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, specta::Type)]
 pub(crate) struct ClickHouseTableRow {
     name: String,
     table_type: String,
@@ -136,7 +136,7 @@ pub(crate) struct ClickHouseTableRow {
     comment: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, specta::Type)]
 pub(crate) struct ClickHouseColumnRow {
     name: String,
     column_type: String,
@@ -150,19 +150,19 @@ pub(crate) struct ClickHouseColumnRow {
     position: u64,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, specta::Type)]
 pub(crate) struct ClickHouseCompletionRow {
     table_name: String,
     column_name: Option<String>,
     column_type: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, specta::Type)]
 struct ClickHousePrimaryKeyRow {
     name: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, specta::Type)]
 struct ClickHouseJsonMeta {
     name: String,
     #[allow(dead_code)]
@@ -170,14 +170,14 @@ struct ClickHouseJsonMeta {
     column_type: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, specta::Type)]
 struct ClickHouseJsonResultBody {
     meta: Vec<ClickHouseJsonMeta>,
     #[serde(default)]
     data: Vec<serde_json::Map<String, JsonValue>>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, specta::Type)]
 struct ClickHouseSessionRow {
     version: String,
     hostname: String,
@@ -187,7 +187,7 @@ struct ClickHouseSessionRow {
     current_user: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, specta::Type)]
 struct ClickHouseReadOnlySettingRow {
     readonly: u8,
 }
@@ -815,7 +815,7 @@ pub async fn list_databases(client: &Client) -> Result<Vec<String>, String> {
     Ok(rows.into_iter().map(|row| row.name).collect())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 pub(crate) struct ClickHouseBatchTableRow {
     database: String,
     #[serde(flatten)]

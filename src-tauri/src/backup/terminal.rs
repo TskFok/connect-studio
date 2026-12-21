@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use super::Mode;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, specta::Type)]
 pub(super) struct TerminalBackup {
     pub groups: Vec<ConnectionGroup>,
     pub connections: Vec<ConnectionInfo>,

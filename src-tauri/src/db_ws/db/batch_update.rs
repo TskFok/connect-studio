@@ -3,7 +3,7 @@ use serde::Deserialize;
 use serde_json::Value as JsonValue;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 pub struct RowUpdate {
     pub primary_keys: HashMap<String, JsonValue>,
     pub updates: HashMap<String, JsonValue>,

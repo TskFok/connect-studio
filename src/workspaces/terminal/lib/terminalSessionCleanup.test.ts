@@ -15,15 +15,15 @@ it("异步释放保存的旧 ID，不受当前会话切换影响", async () => {
   instance.sessionId = "new-session";
   complete();
   await cleanup;
-  expect(invoke).toHaveBeenCalledExactlyOnceWith("ssh_disconnect", { sessionId: "old-session" });
+  expect(invoke).toHaveBeenCalledExactlyOnceWith("ssh_disconnect", { sessionId: "old-session" }, undefined);
 });
 
 it("重复清理仍调用后端的幂等断开", async () => {
   await disconnectTerminalSession("closed-session");
   await disconnectTerminalSession("closed-session");
   expect(invoke.mock.calls).toEqual([
-    ["ssh_disconnect", { sessionId: "closed-session" }],
-    ["ssh_disconnect", { sessionId: "closed-session" }],
+    ["ssh_disconnect", { sessionId: "closed-session" }, undefined],
+    ["ssh_disconnect", { sessionId: "closed-session" }, undefined],
   ]);
 });
 

@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { commands } from "../../../../ipc/bindings";
 import { Loader2, Trash2 } from "lucide-react";
 
 interface HostKeyCacheControlProps {
@@ -20,7 +20,7 @@ function HostKeyCacheTargetControl({ host, port }: Pick<HostKeyCacheControlProps
     setBusy(true);
     setResult(null);
     try {
-      const removed = await invoke<number>("ssh_host_key_clear", { host, port });
+      const removed = await commands.sshHostKeyClear(host, port);
       setResult({
         ok: true,
         message: removed > 0

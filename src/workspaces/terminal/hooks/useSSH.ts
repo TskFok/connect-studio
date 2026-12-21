@@ -1,5 +1,5 @@
 import { useCallback, useRef } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { commands } from "../../../ipc/bindings";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { SshClosePayload } from "@terminal/store";
 
@@ -21,7 +21,7 @@ interface UseSSHOptions {
   onError?: (error: string) => void;
   /**
    * 服务端发起 keyboard-interactive 时触发（如 JumpServer 6 位验证码）。
-   * 在 UI 中收集答案后请调用：`invoke("ssh_auth_respond", { sessionId: payload.sessionId, responses: [...] })`。
+   * 在 UI 中收集答案后请调用：`commands.sshAuthRespond(payload.sessionId, [...])`。
    */
   onAuthPrompt?: (payload: AuthPromptPayload) => void;
 }
@@ -54,13 +54,11 @@ export function useSSH(options: UseSSHOptions = {}) {
           }
         );
 
-        const returnedId = await invoke<string>("ssh_connect", {
-          request: {
-            connectionId,
-            sessionId,
-            cols,
-            rows,
-          },
+        const returnedId = await commands.sshConnect({
+          connectionId,
+          sessionId,
+          cols,
+          rows,
         });
 
         sessionIdRef.current = returnedId;
@@ -110,17 +108,14 @@ export function useSSH(options: UseSSHOptions = {}) {
     const sessionId = sessionIdRef.current;
     if (!sessionId) return;
 
-    await invoke("ssh_write", {
-      sessionId,
-      data: Array.from(new TextEncoder().encode(data)),
-    });
+    await commands.sshWrite(sessionId, Array.from(new TextEncoder().encode(data)));
   }, []);
 
   const resize = useCallback(async (cols: number, rows: number) => {
     const sessionId = sessionIdRef.current;
     if (!sessionId) return;
 
-    await invoke("ssh_resize", { sessionId, cols, rows });
+    await commands.sshResize(sessionId, cols, rows);
   }, []);
 
   const disconnect = useCallback(async () => {
@@ -133,7 +128,7 @@ export function useSSH(options: UseSSHOptions = {}) {
     unlistenersRef.current = [];
 
     try {
-      await invoke("ssh_disconnect", { sessionId });
+      await commands.sshDisconnect(sessionId);
     } catch {
       // session may already be closed
     }

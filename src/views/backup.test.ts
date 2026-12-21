@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import type { BackupCounts } from "../ipc/bindings";
 import { backupInputError, createBackupCoordinator } from "./backup";
 
 describe("整体备份", () => {
@@ -13,12 +14,15 @@ describe("整体备份", () => {
 
   it("导出先落盘，导入先校验，并在提交后先刷新终端", async () => {
     const calls: string[] = [];
-    const run = vi.fn(async (command: string) => {
-      calls.push(command);
-      return command === "prepare_global_backup" ? "token" : {};
-    });
+    const counts = {} as BackupCounts;
+    const ipc = {
+      exportGlobalBackup: vi.fn(async () => { calls.push("export_global_backup"); return counts; }),
+      prepareGlobalBackup: vi.fn(async () => { calls.push("prepare_global_backup"); return "token"; }),
+      applyGlobalBackup: vi.fn(async () => { calls.push("apply_global_backup"); return counts; }),
+      discardGlobalBackup: vi.fn(async () => { calls.push("discard_global_backup"); }),
+    };
     const backup = createBackupCoordinator({
-      run,
+      ipc,
       flush: async () => { calls.push("flush"); },
       reloadTerminal: async () => { calls.push("terminal"); },
       reloadWorkspaces: async () => { calls.push("workspaces"); },
@@ -29,14 +33,19 @@ describe("整体备份", () => {
       "flush", "export_global_backup", "prepare_global_backup", "flush",
       "apply_global_backup", "terminal", "workspaces",
     ]);
-    expect(run).toHaveBeenCalledWith("apply_global_backup", { token: "token", mode: "merge" });
+    expect(ipc.applyGlobalBackup).toHaveBeenCalledWith("token", "merge");
   });
 
   it("备份校验失败时不保存草稿或刷新", async () => {
     const flush = vi.fn();
     const reload = vi.fn();
     const backup = createBackupCoordinator({
-      run: vi.fn().mockRejectedValue("备份密码错误或文件已损坏"),
+      ipc: {
+        exportGlobalBackup: vi.fn(),
+        prepareGlobalBackup: vi.fn().mockRejectedValue("备份密码错误或文件已损坏"),
+        applyGlobalBackup: vi.fn(),
+        discardGlobalBackup: vi.fn(),
+      },
       flush, reloadTerminal: reload, reloadWorkspaces: reload,
     });
     await expect(backup.import("backup.json", "abc", "replace")).rejects.toContain("密码错误");

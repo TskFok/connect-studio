@@ -1,4 +1,5 @@
-import { Channel, invoke } from "@tauri-apps/api/core";
+import { Channel } from "@tauri-apps/api/core";
+import { commands, type AiStreamEvent_Serialize as AiStreamEvent } from "../../../ipc/bindings";
 import type { SecretsMigrationHint, SecretsVaultStatus } from "./secrets-vault";
 import type { ConnectionAuthConfig, ConnectionTlsConfig, SshTunnelConfig } from "../types/connections";
 
@@ -6,52 +7,32 @@ import { checkRequestAbort, requestAbortError } from "./request-cancellation";
 
 const SSH_AUTH_SECRET_KEY = "ssh-auth-secret";
 
-export async function loadSecretsVault(hint: SecretsMigrationHint) {
-  return invoke<SecretsVaultStatus>("load_secrets_vault", { hint });
+export async function loadSecretsVault(hint: SecretsMigrationHint): Promise<SecretsVaultStatus> {
+  return commands.loadSecretsVault(hint);
 }
 
 export async function saveConnectionPassword(connectionId: string, username: string, password: string) {
-  await invoke("save_connection_password", {
-    connectionId,
-    username,
-    password,
-  });
+  await commands.saveConnectionPassword(connectionId, username, password);
 }
 
 export async function getConnectionPassword(connectionId: string, username: string) {
-  return invoke<string | null>("get_connection_password", {
-    connectionId,
-    username,
-  });
+  return commands.getConnectionPassword(connectionId, username);
 }
 
 export async function deleteConnectionPassword(connectionId: string, username: string) {
-  await invoke("delete_connection_password", {
-    connectionId,
-    username,
-  });
+  await commands.deleteConnectionPassword(connectionId, username);
 }
 
 export async function saveConnectionSecret(connectionId: string, secretKey: string, secret: string) {
-  await invoke("save_connection_secret", {
-    connectionId,
-    secretKey,
-    secret,
-  });
+  await commands.saveConnectionSecret(connectionId, secretKey, secret);
 }
 
 export async function getConnectionSecret(connectionId: string, secretKey: string) {
-  return invoke<string | null>("get_connection_secret", {
-    connectionId,
-    secretKey,
-  });
+  return commands.getConnectionSecret(connectionId, secretKey);
 }
 
 export async function deleteConnectionSecret(connectionId: string, secretKey: string) {
-  await invoke("delete_connection_secret", {
-    connectionId,
-    secretKey,
-  });
+  await commands.deleteConnectionSecret(connectionId, secretKey);
 }
 
 export async function saveConnectionSshSecret(connectionId: string, secret: string) {
@@ -67,15 +48,15 @@ export async function deleteConnectionSshSecret(connectionId: string) {
 }
 
 export async function saveAiApiKey(apiKey: string, baseUrl: string) {
-  await invoke("save_ai_api_key", { apiKey, baseUrl });
+  await commands.saveAiApiKey(apiKey, baseUrl);
 }
 
 export async function getAiApiKey(baseUrl: string) {
-  return invoke<string | null>("get_ai_api_key", { baseUrl });
+  return commands.getAiApiKey(baseUrl);
 }
 
 export async function deleteAiApiKey() {
-  await invoke("delete_ai_api_key");
+  await commands.deleteAiApiKey();
 }
 
 type ExecuteSshHttpRequestPayload = {
@@ -144,14 +125,14 @@ export type TauriHttpResponse = {
   bodyText: string;
   totalBytes?: number;
   truncated?: boolean;
-  errorMessage?: string;
+  errorMessage?: string | null;
   diagnostics?: string[];
 };
 
 export type TauriTunnelValidationResponse = {
   ok: boolean;
   hostKeySha256?: string | null;
-  errorMessage?: string;
+  errorMessage?: string | null;
   diagnostics?: string[];
 };
 
@@ -199,25 +180,20 @@ type ExecuteTerminalSshHttpRequestPayload = {
 };
 
 export async function listTerminalSshHosts(): Promise<TerminalSshHostSummary[]> {
-  return invoke<TerminalSshHostSummary[]>("list_connection_summaries");
+  return commands.listConnectionSummaries();
 }
 
 export async function validateTerminalSshTunnel(
   terminalSshConnectionId: string,
 ): Promise<TerminalSshValidationResponse> {
-  return invoke<TerminalSshValidationResponse>("validate_terminal_ssh_tunnel", {
-    terminalSshConnectionId,
-  });
+  return commands.validateTerminalSshTunnel(terminalSshConnectionId);
 }
 
 export async function trustTerminalSshHostKey(
   terminalSshConnectionId: string,
   expectedHostKeySha256: string,
 ): Promise<TerminalSshValidationResponse> {
-  return invoke<TerminalSshValidationResponse>("trust_terminal_ssh_host_key", {
-    terminalSshConnectionId,
-    expectedHostKeySha256,
-  });
+  return commands.trustTerminalSshHostKey(terminalSshConnectionId, expectedHostKeySha256);
 }
 
 export async function executeTerminalSshHttpRequest(
@@ -226,14 +202,12 @@ export async function executeTerminalSshHttpRequest(
 ) {
   checkRequestAbort(signal);
   const requestId = crypto.randomUUID();
-  const request = invoke<TauriHttpResponse>("execute_es_terminal_ssh_http_request", {
-    payload: { ...payload, requestId },
-  });
+  const request = commands.executeEsTerminalSshHttpRequest({ ...payload, requestId });
   if (!signal) return request;
   return new Promise<TauriHttpResponse>((resolve, reject) => {
     const onAbort = () => {
       signal.removeEventListener("abort", onAbort);
-      void invoke("cancel_ssh_http_request", { requestId }).catch(() => undefined);
+      void commands.cancelSshHttpRequest(requestId).catch(() => undefined);
       reject(requestAbortError());
     };
     signal.addEventListener("abort", onAbort, { once: true });
@@ -245,12 +219,12 @@ export async function executeTerminalSshHttpRequest(
 export async function executeSshHttpRequest(payload: ExecuteSshHttpRequestPayload, signal?: AbortSignal) {
   checkRequestAbort(signal);
   const requestId = crypto.randomUUID();
-  const request = invoke<TauriHttpResponse>("execute_ssh_http_request", { payload: { ...payload, requestId } });
+  const request = commands.executeSshHttpRequest({ ...payload, requestId });
   if (!signal) return request;
   return new Promise<TauriHttpResponse>((resolve, reject) => {
     const onAbort = () => {
       signal.removeEventListener("abort", onAbort);
-      void invoke("cancel_ssh_http_request", { requestId }).catch(() => undefined);
+      void commands.cancelSshHttpRequest(requestId).catch(() => undefined);
       reject(requestAbortError());
     };
     signal.addEventListener("abort", onAbort, { once: true });
@@ -259,30 +233,21 @@ export async function executeSshHttpRequest(payload: ExecuteSshHttpRequestPayloa
   });
 }
 
-export async function executeEsHttpRequest(payload: ExecuteEsHttpRequestPayload) {
-  return invoke<TauriHttpResponse>("execute_es_http_request", { payload });
+export async function executeEsHttpRequest(payload: ExecuteEsHttpRequestPayload): Promise<TauriHttpResponse> {
+  return commands.executeEsHttpRequest(payload);
 }
 
-export async function validateEsConnection(payload: ValidateEsConnectionPayload) {
-  return invoke<TauriHttpResponse>("validate_es_connection", { payload });
+export async function validateEsConnection(payload: ValidateEsConnectionPayload): Promise<TauriHttpResponse> {
+  return commands.validateEsConnection(payload);
 }
 
-export async function executeAiHttpRequest(payload: ExecuteAiHttpRequestPayload) {
-  return invoke<TauriHttpResponse>("execute_ai_http_request", { payload });
+export async function executeAiHttpRequest(payload: ExecuteAiHttpRequestPayload): Promise<TauriHttpResponse> {
+  return commands.executeAiHttpRequest(payload);
 }
 
-export async function validateSshTunnel(payload: ValidateSshTunnelPayload) {
-  return invoke<TauriTunnelValidationResponse>("validate_ssh_tunnel", { payload });
+export async function validateSshTunnel(payload: ValidateSshTunnelPayload): Promise<TauriTunnelValidationResponse> {
+  return commands.validateSshTunnel(payload);
 }
-
-export type AiStreamEvent = {
-  requestId: string;
-  sequence: number;
-  kind: "headers" | "chunk" | "done" | "error";
-  status?: number;
-  statusText?: string;
-  text?: string;
-};
 
 export async function openAiHttpStream(payload: ExecuteAiHttpRequestPayload, signal?: AbortSignal): Promise<Response> {
   checkRequestAbort(signal);
@@ -310,7 +275,7 @@ export async function openAiHttpStream(payload: ExecuteAiHttpRequestPayload, sig
   function cancelNative() {
     if (cancelSent) return;
     cancelSent = true;
-    void invoke("cancel_ai_http_request", { requestId }).catch(() => undefined);
+    void commands.cancelAiHttpRequest(requestId).catch(() => undefined);
   }
   function fail(reason: unknown) {
     if (closed) return;
@@ -337,7 +302,7 @@ export async function openAiHttpStream(payload: ExecuteAiHttpRequestPayload, sig
     const next = queue.shift();
     if (next) {
       controller.enqueue(next.bytes);
-      void invoke("ack_ai_stream_chunk", { requestId, sequence: next.sequence }).catch((error) => {
+      void commands.ackAiStreamChunk(requestId, next.sequence).catch((error) => {
         cancelNative(); fail(error);
       });
     } else return;
@@ -387,7 +352,7 @@ export async function openAiHttpStream(payload: ExecuteAiHttpRequestPayload, sig
       fail(new Error(event.text || "AI 流式请求失败。"));
     }
   };
-  const request = invoke<void>("execute_ai_http_request_stream", { payload, requestId, onEvent: channel });
+  const request = commands.executeAiHttpRequestStream(payload, requestId, channel);
   signal?.addEventListener("abort", onAbort, { once: true });
   if (signal?.aborted) onAbort();
   // invoke 可先于 Channel 的异步 IPC 交付完成；终态只由 Channel 事件决定。

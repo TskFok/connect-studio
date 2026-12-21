@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { commands } from "../../../../ipc/bindings";
 import { listen } from "@tauri-apps/api/event";
 import { Button } from "@terminal/components/ui/button";
 import {
@@ -133,8 +133,8 @@ export function HostKeyTrustDialog() {
   useEffect(() => {
     const controller = createHostKeyTrustController({
       listen: async (onChanged) => listen("ssh-host-key-prompts-changed", onChanged),
-      pending: () => invoke<HostKeyPrompt[]>("ssh_host_key_pending"),
-      respond: (requestId, accept) => invoke("ssh_host_key_respond", { requestId, accept }),
+      pending: (): Promise<HostKeyPrompt[]> => commands.sshHostKeyPending(),
+      respond: async (requestId, accept) => { await commands.sshHostKeyRespond(requestId, accept); },
     });
     controllerRef.current = controller;
     const unsubscribe = controller.subscribe(setState);

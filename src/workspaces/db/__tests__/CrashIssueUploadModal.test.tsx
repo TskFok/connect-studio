@@ -74,7 +74,7 @@ describe("CrashIssueUploadModal", () => {
         token: "github-token",
         title: "用户编辑标题",
         body: "用户编辑正文",
-      })
+      }, undefined)
     );
   });
 

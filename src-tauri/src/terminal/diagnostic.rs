@@ -12,7 +12,7 @@ static GLOBAL: Mutex<Option<DiagnosticSink>> = Mutex::new(None);
 /// 默认关闭：仅在为 true 时写入缓冲并转发 `diagnostic-log` 事件。
 static CAPTURE_ENABLED: AtomicBool = AtomicBool::new(false);
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DiagnosticLogEntry {
     pub id: u64,

@@ -1,7 +1,7 @@
 use crate::redis_ws::domain::RedisBytes;
 use crate::redis_ws::error::AppError;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct GetStreamEntriesInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -12,26 +12,26 @@ pub struct GetStreamEntriesInput {
     pub reverse: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct StreamEntryField {
     pub field: String,
     pub value: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct StreamEntryRecord {
     pub id: String,
     pub fields: Vec<StreamEntryField>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct StreamEntriesPage {
     pub entries: Vec<StreamEntryRecord>,
     pub next_cursor: Option<String>,
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct AddStreamEntryInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -39,7 +39,7 @@ pub struct AddStreamEntryInput {
     pub fields: Vec<StreamEntryField>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DeleteStreamEntriesInput {
     pub connection_id: String,
     pub key: RedisBytes,

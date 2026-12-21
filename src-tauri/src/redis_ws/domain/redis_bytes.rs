@@ -115,19 +115,29 @@ impl Serialize for RedisBytes {
         }
     }
 }
+#[derive(Deserialize, specta::Type)]
+#[serde(deny_unknown_fields)]
+#[serde(rename = "RedisBytesBase64")]
+struct Encoded {
+    base64: String,
+}
+
+/// IPC 线上格式：合法 UTF-8 以字符串传输，其余以 `{ base64 }` 传输。
+#[derive(Deserialize, specta::Type)]
+#[serde(untagged)]
+#[serde(rename = "RedisBytes")]
+enum Wire {
+    Text(String),
+    Encoded(Encoded),
+}
+
+impl specta::Type for RedisBytes {
+    fn definition(types: &mut specta::Types) -> specta::datatype::DataType {
+        Wire::definition(types)
+    }
+}
 impl<'de> Deserialize<'de> for RedisBytes {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Encoded {
-            base64: String,
-        }
-        #[derive(Deserialize)]
-        #[serde(untagged)]
-        enum Wire {
-            Text(String),
-            Encoded(Encoded),
-        }
         match Wire::deserialize(deserializer)? {
             Wire::Text(text) => Ok(text.into()),
             Wire::Encoded(encoded) => STANDARD

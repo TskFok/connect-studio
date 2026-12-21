@@ -20,7 +20,7 @@ const AI_ORIGIN: &str = "ai:api-key-origin";
 
 pub(super) type Secrets = BTreeMap<String, String>;
 
-#[derive(Default, Clone, Serialize, Deserialize)]
+#[derive(Default, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct EsBackup {
     pub connections: Vec<Value>,

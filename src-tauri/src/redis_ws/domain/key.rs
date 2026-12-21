@@ -2,7 +2,7 @@ use crate::redis_ws::domain::RedisBytes;
 use crate::redis_ws::error::AppError;
 use std::collections::HashSet;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, Hash, specta::Type)]
 #[serde(untagged)]
 pub enum ScanCursor {
     Standalone(u64),
@@ -21,7 +21,7 @@ impl From<u64> for ScanCursor {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct ScanKeysInput {
     pub connection_id: String,
     pub cursor: ScanCursor,
@@ -30,7 +30,7 @@ pub struct ScanKeysInput {
     pub key_type: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct ScanAllKeysInput {
     pub connection_id: String,
     pub pattern: String,
@@ -82,14 +82,14 @@ pub fn normalize_key_type(value: &str) -> Option<&'static str> {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct KeySummary {
     pub key: RedisBytes,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key_type: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct ScanPage {
     pub cursor: ScanCursor,
     pub keys: Vec<KeySummary>,
@@ -98,7 +98,7 @@ pub struct ScanPage {
     pub node_failures: Vec<crate::redis_ws::domain::NodeFailure>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct ExportKeysInput {
     pub connection_id: String,
     pub keys: Vec<RedisBytes>,
@@ -117,7 +117,7 @@ impl ExportKeysInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct ExportedKey {
     pub key: RedisBytes,
     pub ttl_ms: i64,
@@ -133,7 +133,7 @@ impl ExportedKey {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct ImportKeysInput {
     pub connection_id: String,
     pub entries: Vec<ExportedKey>,
@@ -154,7 +154,8 @@ impl ImportKeysInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename = "RedisConnectionInfo")]
 pub struct ConnectionInfo {
     pub server_version: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -163,20 +164,20 @@ pub struct ConnectionInfo {
     pub resolved_endpoint: Option<super::ConnectionEndpoint>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct GetKeyInput {
     pub connection_id: String,
     pub key: RedisBytes,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct SetKeyInput {
     pub connection_id: String,
     pub key: RedisBytes,
     pub value: RedisValue,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct CreateKeyInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -194,7 +195,7 @@ impl CreateKeyInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct RenameKeyInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -211,7 +212,7 @@ impl RenameKeyInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct DeleteKeysInput {
     pub connection_id: String,
     pub keys: Vec<RedisBytes>,
@@ -229,7 +230,7 @@ impl DeleteKeysInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct KeyInfoInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -241,26 +242,26 @@ impl KeyInfoInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct DeleteKeyInput {
     pub connection_id: String,
     pub key: RedisBytes,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct SetKeyTtlInput {
     pub connection_id: String,
     pub key: RedisBytes,
     pub ttl_ms: i64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct ExecuteCommandInput {
     pub connection_id: String,
     pub command: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub enum RedisValue {
     String {
         value: RedisBytes,
@@ -358,31 +359,31 @@ impl RedisValue {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct HashEntry {
     pub field: RedisBytes,
     pub value: RedisBytes,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct SortedSetEntry {
     pub member: RedisBytes,
     pub score: f64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct StreamEntry {
     pub id: String,
     pub fields: Vec<StreamField>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct StreamField {
     pub field: String,
     pub value: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct KeyInfo {
     pub key: RedisBytes,
     pub key_type: String,
@@ -393,7 +394,7 @@ pub struct KeyInfo {
     pub idle_seconds: Option<u64>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct KeyValue {
     pub key: RedisBytes,
     pub key_type: String,

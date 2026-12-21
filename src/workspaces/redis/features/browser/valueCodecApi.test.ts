@@ -24,7 +24,7 @@ describe("协议Worker隔离与超时", () => {
     worker.onmessage?.({ data: { ok: true, text: "[1,2]" } });
     expect(await result).toEqual({ text: "[1,2]", byte_length: 3 });
     expect(worker.terminate).toHaveBeenCalledTimes(1);
-    expect(invoke).toHaveBeenCalledWith("decode_string_value", { input: { base64: "kgEC", format: "base64", compression: "none" } });
+    expect(invoke).toHaveBeenCalledWith("decode_string_value", { input: { base64: "kgEC", format: "base64", compression: "none" } }, undefined);
   });
   it("超过2秒终止解码，并且拒绝只读协议编码", async () => {
     vi.useFakeTimers();

@@ -21,7 +21,7 @@ export interface TerminalSshHostSummary {
   host: string;
   port: number;
   username: string;
-  auth_type: "password" | "key" | "key_password" | string;
+  authType: "password" | "key" | "key_password";
 }
 
 /** 数据库类型 */

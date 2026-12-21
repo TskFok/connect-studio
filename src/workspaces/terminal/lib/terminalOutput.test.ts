@@ -98,7 +98,7 @@ describe("终端输出流量控制", () => {
     await vi.runAllTimersAsync();
 
     expect(term.buffer.active.getLine(0)?.translateToString(true)).toBe("中🙂");
-    expect(transport.invoke).toHaveBeenCalledWith("ssh_ack_output", { sessionId: "session-1", bytes: 16 });
+    expect(transport.invoke).toHaveBeenCalledWith("ssh_ack_output", { sessionId: "session-1", bytes: 16 }, undefined);
   });
 
   it("启动输出失败时移除已注册的监听", async () => {

@@ -45,7 +45,7 @@ fn format_fs_err(context: &str, e: std::io::Error) -> String {
     format!("{}{}: {}", context, hint, e)
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, specta::Type)]
 struct SqlImportProgress {
     current: u32,
     total: u32,
@@ -55,20 +55,20 @@ struct SqlImportProgress {
     bytes_total: Option<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct DangerousSqlStatementPreview {
     statement_index: u32,
     statement_preview: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct PreviewSqlFileImportResult {
     statements_total: u32,
     dangerous_statements_total: u32,
     dangerous_statements: Vec<DangerousSqlStatementPreview>,
 }
 
-#[derive(Clone, serde::Serialize)]
+#[derive(Clone, serde::Serialize, specta::Type)]
 struct SqlExportProgress {
     current: u32,
     total: u32,

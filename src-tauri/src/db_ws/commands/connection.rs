@@ -48,13 +48,13 @@ const CONNECTION_EXPORT_NONCE_SIZE: usize = 12;
 const CONNECTION_EXPORT_KEY_SIZE: usize = 32;
 
 /// 存储文件格式：版本 2 为加密格式
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, specta::Type)]
 struct StorageFile {
     version: u32,
     data: String, // version 2: base64 加密的 JSON
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub(crate) struct ConnectionStorageData {
     #[serde(default)]
     pub connections: Vec<ConnectionConfig>,
@@ -63,14 +63,14 @@ pub(crate) struct ConnectionStorageData {
 }
 
 #[cfg(test)]
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ConnectionImportResult {
     pub imported_connections: usize,
     pub imported_groups: usize,
 }
 
 #[cfg(test)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 struct ConnectionTransferFile {
     #[serde(default)]
     format: Option<String>,
@@ -83,7 +83,7 @@ struct ConnectionTransferFile {
 }
 
 #[cfg(test)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 struct EncryptedConnectionTransferFile {
     format: String,
     version: u32,

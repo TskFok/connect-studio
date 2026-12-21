@@ -163,7 +163,7 @@ describe("表结构 SQL 预览", () => {
           new_name: "user_id",
           is_primary: true,
         }),
-      })
+      }), undefined
     );
     expect(
       vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "alter_column")
@@ -185,7 +185,7 @@ describe("表结构 SQL 预览", () => {
       table: "users",
       newName: "members",
       engine: null,
-    });
+    }, undefined);
   });
 
   it("空列名先显示表单校验，不发送预览请求", async () => {

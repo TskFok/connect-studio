@@ -29,7 +29,7 @@ pub(crate) struct KnownHostPins {
     pub(crate) revoked_sha256: Vec<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ExecuteTerminalSshHttpRequestPayload {
     pub(crate) request_id: Option<String>,
@@ -49,7 +49,7 @@ pub(crate) struct ExecuteTerminalSshHttpRequestPayload {
     pub(crate) preview_bytes: Option<usize>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TerminalSshValidationResponse {
     pub(crate) ok: bool,

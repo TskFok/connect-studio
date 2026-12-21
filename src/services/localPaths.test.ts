@@ -16,9 +16,9 @@ describe("本机路径选择", () => {
     await expect(pickOpenFile({ title: "选择", filters })).resolves.toBeNull();
     await expect(pickDirectory()).resolves.toBe("/tmp");
     expect(vi.mocked(invoke).mock.calls).toEqual([
-      ["local_pick_save_path", { options: { defaultName: "a.sql", filters } }],
-      ["local_pick_open_file", { options: { title: "选择", filters } }],
-      ["local_pick_directory", { options: {} }],
+      ["local_pick_save_path", { options: { defaultName: "a.sql", filters } }, undefined],
+      ["local_pick_open_file", { options: { title: "选择", filters } }, undefined],
+      ["local_pick_directory", { options: {} }, undefined],
     ]);
   });
 });

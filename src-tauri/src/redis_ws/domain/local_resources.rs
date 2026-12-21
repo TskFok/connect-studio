@@ -2,7 +2,7 @@ use crate::redis_ws::{
     domain::is_sensitive_command, error::AppError, persistence::VersionedJsonDocument,
 };
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct QueryLibraryItem {
     pub id: String,
     pub name: String,
@@ -11,7 +11,7 @@ pub struct QueryLibraryItem {
     pub updated_at: u64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct QueryLibraryItemInput {
     pub id: Option<String>,
     pub name: String,
@@ -40,7 +40,7 @@ impl QueryLibraryItemInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct QueryLibraryDocument {
     pub version: u32,
     pub items: Vec<QueryLibraryItem>,
@@ -98,7 +98,8 @@ impl VersionedJsonDocument for QueryLibraryDocument {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename = "RedisAppSettings")]
 pub struct AppSettings {
     pub version: u32,
     pub theme: String,
@@ -184,7 +185,7 @@ pub fn normalize_query_library_item(item: QueryLibraryItem) -> Result<QueryLibra
     Ok(normalized)
 }
 
-#[derive(Debug, Default, serde::Deserialize)]
+#[derive(Debug, Default, serde::Deserialize, specta::Type)]
 struct RawQueryLibraryItem {
     id: Option<String>,
     name: Option<String>,
@@ -195,7 +196,7 @@ struct RawQueryLibraryItem {
     updated_at: u64,
 }
 
-#[derive(Debug, Default, serde::Deserialize)]
+#[derive(Debug, Default, serde::Deserialize, specta::Type)]
 struct RawAppSettings {
     theme: Option<String>,
     result_format: Option<String>,

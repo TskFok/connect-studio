@@ -127,7 +127,7 @@ describe("metadata_requests", () => {
       connId: "conn",
       database: "db",
       table: "table",
-    });
+    }, undefined);
     expect(completed).toBe(false);
     pending.resolve();
     await request;

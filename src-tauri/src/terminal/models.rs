@@ -12,7 +12,8 @@ fn default_is_important() -> bool {
     false
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename = "TerminalConnectionInfo")]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionInfo {
     pub id: String,
@@ -39,7 +40,7 @@ pub struct ConnectionInfo {
     pub sort_order: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionSummary {
     pub id: String,
@@ -57,7 +58,7 @@ pub struct ConnectionSummary {
     pub sort_order: i64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum AuthType {
     Password,
@@ -84,7 +85,8 @@ impl AuthType {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename = "TerminalConnectionGroup")]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionGroup {
     pub id: String,
@@ -94,7 +96,7 @@ pub struct ConnectionGroup {
     pub sort_order: i64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateConnectionRequest {
     pub name: String,
@@ -114,7 +116,7 @@ pub struct CreateConnectionRequest {
     pub is_important: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateConnectionRequest {
     pub id: String,
@@ -135,26 +137,26 @@ pub struct UpdateConnectionRequest {
     pub is_important: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct CreateGroupRequest {
     pub name: String,
     pub color: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct UpdateGroupRequest {
     pub id: String,
     pub name: String,
     pub color: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ReorderGroupsRequest {
     pub group_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ReorderConnectionsRequest {
     pub group_id: Option<String>,
@@ -163,7 +165,7 @@ pub struct ReorderConnectionsRequest {
 
 /// 连接备份明文载荷（仅存在于加密后的密文内）。
 #[cfg(test)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionExportFile {
     pub version: u32,
@@ -174,7 +176,7 @@ pub struct ConnectionExportFile {
 
 /// 写入磁盘的加密连接备份（version 2）。
 #[cfg(test)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ConnectionEncryptedExportFile {
     pub version: u32,
@@ -188,7 +190,7 @@ pub const CONNECTION_EXPORT_FILE_VERSION: u32 = 1;
 pub const CONNECTION_ENCRYPTED_EXPORT_FILE_VERSION: u32 = 2;
 
 #[cfg(test)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportConnectionsResult {
     pub exported_groups: usize,
@@ -196,7 +198,8 @@ pub struct ExportConnectionsResult {
 }
 
 #[cfg(test)]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename = "TerminalImportConnectionsResult")]
 #[serde(rename_all = "camelCase")]
 pub struct ImportConnectionsResult {
     pub imported_groups: usize,
@@ -213,7 +216,8 @@ fn default_terminal_charset() -> String {
     "utf-8".to_string()
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename = "TerminalAppSettings")]
 #[serde(rename_all = "camelCase")]
 pub struct AppSettings {
     pub font_size: u32,
@@ -295,7 +299,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SshConnectRequest {
     pub connection_id: String,
@@ -330,7 +334,7 @@ mod ssh_connect_request_tests {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct TestConnectionRequest {
     pub host: String,
@@ -350,7 +354,7 @@ pub struct TestConnectionRequest {
 }
 
 /// SFTP 上传/下载请求（`remote_name` 为相对于 `remote_base_dir` 的相对路径，不得含 `..`）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SftpTransferRequest {
     pub session_id: String,
@@ -359,7 +363,7 @@ pub struct SftpTransferRequest {
     pub local_path: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteFileEntry {
     pub name: String,
@@ -375,20 +379,20 @@ pub struct RemoteFileEntry {
 }
 
 /// 远程 shell 当前目录下的条目（由 `pwd` + `ls` 得到，与交互 shell 状态一致）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteDirSnapshot {
     pub cwd: String,
     pub entries: Vec<RemoteFileEntry>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SftpSessionIdRequest {
     pub session_id: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum FileTransferDirection {
     Upload,
@@ -411,7 +415,7 @@ impl FileTransferDirection {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum FileTransferStatus {
     Running,
@@ -429,7 +433,7 @@ impl FileTransferStatus {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalFileEntry {
     pub name: String,
@@ -439,7 +443,7 @@ pub struct LocalFileEntry {
     pub modified_at: Option<i64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalDirSnapshot {
     pub cwd: String,
@@ -447,20 +451,20 @@ pub struct LocalDirSnapshot {
     pub entries: Vec<LocalFileEntry>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FileTransferListLocalDirRequest {
     pub path: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FileTransferListRemoteDirRequest {
     pub session_id: String,
     pub path: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FileTransferUploadRequest {
     pub transfer_id: String,
@@ -471,7 +475,7 @@ pub struct FileTransferUploadRequest {
     pub overwrite: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FileTransferDownloadRequest {
     pub transfer_id: String,
@@ -482,20 +486,20 @@ pub struct FileTransferDownloadRequest {
     pub overwrite: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FileTransferCancelRequest {
     pub transfer_id: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FileTransferListHistoryRequest {
     pub connection_id: String,
     pub limit: Option<u32>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FileTransferHistory {
     pub id: String,
@@ -515,7 +519,7 @@ pub struct FileTransferHistory {
     pub average_speed_bps: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FileTransferProgressPayload {
     pub transfer_id: String,
@@ -529,7 +533,7 @@ pub struct FileTransferProgressPayload {
 }
 
 /// 终端 `ssh-close-*` 事件负载（前端可区分本地关标签与服务端断开）。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SshClosePayload {
     /// `remote`：对端关闭 SSH 通道、EOF 或网络中断（非用户点击断开）。

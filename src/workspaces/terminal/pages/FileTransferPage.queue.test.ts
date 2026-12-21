@@ -106,7 +106,7 @@ describe("FileTransferPage 真实队列接入", () => {
     await mountAndSelect();
     expect(calls("file_transfer_authorize_local")).toEqual([["file_transfer_authorize_local", {
       request: { direction: "download", localDir: "/local", fileNames: [] },
-    }]]);
+    }, undefined]]);
     expect(calls("file_transfer_resolve_local_targets")).toHaveLength(0);
     expect(calls("file_transfer_download")).toHaveLength(0);
     expect(transfers).toHaveLength(0);

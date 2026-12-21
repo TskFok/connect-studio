@@ -1,28 +1,17 @@
-import { invoke } from "@tauri-apps/api/core";
+import { commands, type BackupCounts } from "../ipc/bindings";
 import { pickOpenFile, pickSavePath } from "../services/localPaths";
 import { $req } from "../utils/dom";
 
 export type BackupMode = "merge" | "replace";
 type BackupTab = "export" | "import";
 
-interface BackupCounts {
-  terminal_connections: number;
-  terminal_groups: number;
-  database_connections: number;
-  database_groups: number;
-  redis_profiles: number;
-  redis_tags: number;
-  es_connections: number;
-  es_ssh_profiles: number;
-  es_requests: number;
-  api_projects: number;
-  api_modules: number;
-  api_endpoints: number;
-  api_favorites: number;
-}
+type BackupCommands = Pick<
+  typeof commands,
+  "exportGlobalBackup" | "prepareGlobalBackup" | "applyGlobalBackup" | "discardGlobalBackup"
+>;
 
 interface BackupDependencies {
-  run: (command: string, args: Record<string, string>) => Promise<unknown>;
+  ipc: BackupCommands;
   flush: () => Promise<void | (() => void)>;
   reloadTerminal: (mode: BackupMode) => Promise<void> | void;
   reloadWorkspaces: (mode: BackupMode) => Promise<void> | void;
@@ -33,17 +22,17 @@ export function createBackupCoordinator(deps: BackupDependencies) {
     async export(path: string, password: string) {
       const resume = await deps.flush();
       try {
-        return await deps.run("export_global_backup", { path, password }) as BackupCounts;
+        return await deps.ipc.exportGlobalBackup(path, password);
       } finally {
         resume?.();
       }
     },
     async import(path: string, password: string, mode: BackupMode) {
-      const token = await deps.run("prepare_global_backup", { path, password }) as string;
+      const token = await deps.ipc.prepareGlobalBackup(path, password);
       let resume: void | (() => void) = undefined;
       try {
         resume = await deps.flush();
-        const counts = await deps.run("apply_global_backup", { token, mode }) as BackupCounts;
+        const counts = await deps.ipc.applyGlobalBackup(token, mode);
         const refreshErrors: string[] = [];
         for (const reload of [deps.reloadTerminal, deps.reloadWorkspaces]) {
           try {
@@ -54,7 +43,7 @@ export function createBackupCoordinator(deps: BackupDependencies) {
         }
         return { counts, refreshErrors };
       } catch (error) {
-        await deps.run("discard_global_backup", { token }).catch(() => undefined);
+        await deps.ipc.discardGlobalBackup(token).catch(() => undefined);
         throw error;
       } finally {
         resume?.();
@@ -91,8 +80,8 @@ function countsText(counts: BackupCounts): string[] {
   ];
 }
 
-export function initGlobalBackup(deps: Omit<BackupDependencies, "run">) {
-  const coordinator = createBackupCoordinator({ ...deps, run: invoke });
+export function initGlobalBackup(deps: Omit<BackupDependencies, "ipc">) {
+  const coordinator = createBackupCoordinator({ ...deps, ipc: commands });
   const button = $req<HTMLButtonElement>("#backupBtn");
   const dialog = $req<HTMLDialogElement>("#backupDialog");
   const exportTab = $req<HTMLButtonElement>("#backupExportTab");

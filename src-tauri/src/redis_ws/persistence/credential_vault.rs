@@ -33,7 +33,7 @@ const LEGACY_REDIS_KEY_ACCOUNT: &str = "redis-vault-master-key-v1";
 // None is a durable deletion marker: old keychain entries must never resurrect.
 type Secrets = BTreeMap<String, Option<ConnectionSecrets>>;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, specta::Type)]
 #[serde(deny_unknown_fields)]
 struct EncryptedDocument {
     version: u32,

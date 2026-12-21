@@ -1,13 +1,14 @@
-import { invoke } from "@tauri-apps/api/core";
-import { isRedisBytes, keyFromBytes, keyToBytes } from "./redisBytes";
+import { commands } from "../../../ipc/bindings";
+import { isRedisBytes, keyFromBytes, keyToBytes, type RedisBytes } from "./redisBytes";
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function inputKeys(args: Record<string, unknown>): Record<string, unknown> {
-  if (!record(args.input)) return args;
-  const input = { ...args.input };
+function inputKeys(arg: unknown): unknown {
+  // 浏览器 key 只出现在 `input` 结构体的 key / new_key / keys 位置；其余对象实参不含这些字段。
+  if (!record(arg)) return arg;
+  const input = { ...arg };
   for (const name of ["key", "new_key"]) {
     if (typeof input[name] === "string") input[name] = keyToBytes(input[name]);
   }
@@ -16,7 +17,7 @@ function inputKeys(args: Record<string, unknown>): Record<string, unknown> {
   }
   // Import documents already use the wire format. Do not interpret their keys
   // as browser identities, or walk JSON values with properties named "key".
-  return { ...args, input };
+  return input;
 }
 
 function outputKey(value: unknown): unknown {
@@ -24,23 +25,50 @@ function outputKey(value: unknown): unknown {
   return { ...value, key: keyFromBytes(value.key) };
 }
 
-function outputKeys(command: string, value: unknown): unknown {
+function outputKeys(command: CommandName, value: unknown): unknown {
   // Exported documents must retain the portable string/{base64} wire format.
-  if (command === "export_keys") return value;
-  if (command === "scan_all_keys" && Array.isArray(value)) return value.map(outputKey);
+  if (command === "exportKeys") return value;
+  if (command === "scanAllKeys" && Array.isArray(value)) return value.map(outputKey);
   if (!record(value)) return value;
   const result = outputKey(value) as Record<string, unknown>;
-  if ((command === "scan_keys" || command === "search_keys") && Array.isArray(result.keys)) {
+  if ((command === "scanKeys" || command === "searchKeys") && Array.isArray(result.keys)) {
     return { ...result, keys: result.keys.map(outputKey) };
   }
-  if (command === "search_vector_index" && Array.isArray(result.matches)) {
+  if (command === "searchVectorIndex" && Array.isArray(result.matches)) {
     return { ...result, matches: result.matches.map(outputKey) };
   }
   return result;
 }
 
-/** Convert only typed key positions. Other binary values already use RedisBytes. */
-export async function invokeBinary<T>(command: string, args?: Record<string, unknown>): Promise<T> {
-  const result: unknown = args === undefined ? await invoke(command) : await invoke(command, inputKeys(args));
-  return outputKeys(command, result) as T;
-}
+type Commands = typeof commands;
+type CommandName = keyof Commands;
+type CommandResult<K extends CommandName> = Awaited<ReturnType<Commands[K]>>;
+
+/** 结果中 RedisBytes 形式的 key 被替换为浏览器 key 字符串。 */
+type BrowserKey<T> = T extends { key: RedisBytes } ? Omit<T, "key"> & { key: string } : T;
+type BrowserKeyList<T, F extends string> = T extends { [P in F]: readonly (infer U)[] }
+  ? Omit<BrowserKey<T>, F> & { [P in F]: BrowserKey<U>[] }
+  : BrowserKey<T>;
+type BrowserResult<K extends CommandName, T> =
+  K extends "exportKeys" ? T
+  : K extends "scanAllKeys" ? (T extends readonly (infer U)[] ? BrowserKey<U>[] : T)
+  : K extends "scanKeys" | "searchKeys" ? BrowserKeyList<T, "keys">
+  : K extends "searchVectorIndex" ? BrowserKeyList<T, "matches">
+  : BrowserKey<T>;
+
+export type RedisCommands = {
+  [K in CommandName]: (...args: Parameters<Commands[K]>) => Promise<BrowserResult<K, CommandResult<K>>>;
+};
+
+/**
+ * 生成的 IPC 命令，附带浏览器 key 与原始字节之间的转换。
+ * 参数与结果类型均来自 Rust 绑定；只转换 key 所在位置，其他二进制值本就使用 RedisBytes。
+ */
+export const redisCommands = new Proxy(commands, {
+  get(target, property) {
+    const command = property as CommandName;
+    const call = target[command] as (...args: unknown[]) => Promise<unknown>;
+    if (typeof call !== "function") return call;
+    return async (...args: unknown[]) => outputKeys(command, await call(...args.map(inputKeys)));
+  },
+}) as unknown as RedisCommands;

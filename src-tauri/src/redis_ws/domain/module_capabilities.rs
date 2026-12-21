@@ -4,7 +4,7 @@ use crate::redis_ws::{domain::ModuleSummary, error::AppError};
 
 use super::search::search_version_supported;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct GetModuleCapabilitiesInput {
     pub connection_id: String,
 }
@@ -19,7 +19,7 @@ impl GetModuleCapabilitiesInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ModuleCapabilities {
     pub modules: Vec<ModuleSummary>,
     pub json_supported: bool,

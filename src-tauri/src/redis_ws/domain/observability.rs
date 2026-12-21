@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use crate::redis_ws::error::AppError;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SlowLogEntry {
     pub id: u64,
     pub time: i64,
@@ -12,13 +12,13 @@ pub struct SlowLogEntry {
     pub client: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SlowLogConfig {
     pub slowlog_max_len: u64,
     pub slowlog_log_slower_than: i64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct GetSlowLogsInput {
     pub connection_id: String,
     pub count: i64,
@@ -37,7 +37,7 @@ impl GetSlowLogsInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct UpdateSlowLogConfigInput {
     pub connection_id: String,
     pub slowlog_max_len: Option<u64>,
@@ -59,7 +59,7 @@ impl UpdateSlowLogConfigInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, Hash, specta::Type)]
 pub struct PubSubTopic {
     pub name: String,
     pub pattern: bool,
@@ -74,7 +74,7 @@ impl PubSubTopic {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct StartPubSubInput {
     pub connection_id: String,
     pub session_id: String,
@@ -109,14 +109,14 @@ impl StartPubSubInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct PubSubSession {
     pub connection_id: String,
     pub session_id: String,
     pub topics: Vec<PubSubTopic>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct StopPubSubInput {
     pub connection_id: String,
     pub session_id: String,
@@ -131,7 +131,7 @@ impl StopPubSubInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct PublishPubSubInput {
     pub connection_id: String,
     pub channel: String,
@@ -150,7 +150,7 @@ impl PublishPubSubInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct PubSubMessageEvent {
     pub connection_id: String,
     pub session_id: String,
@@ -160,7 +160,7 @@ pub struct PubSubMessageEvent {
     pub received_at_ms: u64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct PubSubStatusEvent {
     pub connection_id: String,
     pub session_id: String,
@@ -168,7 +168,7 @@ pub struct PubSubStatusEvent {
     pub error_code: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct StartProfilerInput {
     pub connection_id: String,
     pub session_id: String,
@@ -183,7 +183,7 @@ impl StartProfilerInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct StopProfilerInput {
     pub connection_id: String,
     pub session_id: String,
@@ -198,13 +198,13 @@ impl StopProfilerInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ProfilerSession {
     pub connection_id: String,
     pub session_id: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct MonitorEntry {
     pub time: String,
     pub database: u8,
@@ -212,7 +212,7 @@ pub struct MonitorEntry {
     pub args: Vec<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ProfilerEvent {
     pub connection_id: String,
     pub session_id: String,
@@ -223,7 +223,7 @@ pub struct ProfilerEvent {
     pub received_at_ms: u64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ProfilerStatusEvent {
     pub connection_id: String,
     pub session_id: String,

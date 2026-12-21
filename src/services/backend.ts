@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { commands } from "../ipc/bindings";
 import type { AppInfo } from "../types";
 
 /**
@@ -10,7 +10,7 @@ export async function getAppInfo(): Promise<AppInfo | null> {
     return null;
   }
   try {
-    return await invoke<AppInfo>("get_app_info");
+    return await commands.getAppInfo();
   } catch {
     return null;
   }

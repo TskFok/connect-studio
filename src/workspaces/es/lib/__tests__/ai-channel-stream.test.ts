@@ -50,7 +50,7 @@ describe("AI Channel transport", () => {
     const reader = response.body!.getReader();
     expect(new TextDecoder().decode((await reader.read()).value)).toBe("abc");
     expect(invokeMock.mock.calls.filter(([cmd]) => cmd === "ack_ai_stream_chunk")).toEqual([
-      ["ack_ai_stream_chunk", expect.objectContaining({ sequence: 1 })],
+      ["ack_ai_stream_chunk", expect.objectContaining({ sequence: 1 }), undefined],
     ]);
     event("done", 2);
     complete();
@@ -76,7 +76,7 @@ describe("AI Channel transport", () => {
     const promise = openAiHttpStream(payload);
     event("headers", 0, { status: 200, statusText: "OK" });
     await (await promise).body!.cancel();
-    expect(invokeMock).toHaveBeenCalledWith("cancel_ai_http_request", expect.any(Object));
+    expect(invokeMock).toHaveBeenCalledWith("cancel_ai_http_request", expect.any(Object), undefined);
     complete();
   });
 
@@ -108,7 +108,7 @@ describe("AI Channel transport", () => {
     await expect(openAiHttpStream(payload, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
     expect(invokeMock).not.toHaveBeenCalled();
     await executeAiHttpRequest(payload);
-    expect(invokeMock).toHaveBeenCalledWith("execute_ai_http_request", { payload });
+    expect(invokeMock).toHaveBeenCalledWith("execute_ai_http_request", { payload }, undefined);
   });
 });
 

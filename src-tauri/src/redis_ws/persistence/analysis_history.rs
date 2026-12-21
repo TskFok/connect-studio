@@ -17,13 +17,13 @@ const MAX_HISTORY_ITEMS: usize = 50;
 const MAX_REPORT_BYTES: usize = 256 * 1024;
 const MAX_DOCUMENT_BYTES: usize = 8 * 1024 * 1024;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, specta::Type)]
 pub struct SaveAnalysisInput {
     pub connection_id: String,
     pub report: DatabaseAnalysisReport,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, specta::Type)]
 pub struct SavedAnalysis {
     pub id: String,
     pub connection_id: String,
@@ -31,7 +31,7 @@ pub struct SavedAnalysis {
     pub report: DatabaseAnalysisReport,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, specta::Type)]
 pub struct AnalysisHistorySummary {
     pub id: String,
     pub saved_at: u64,
@@ -56,7 +56,7 @@ impl SavedAnalysis {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Serialize, Deserialize, PartialEq, specta::Type)]
 struct HistoryDocument {
     version: u32,
     items: Vec<SavedAnalysis>,

@@ -33,7 +33,7 @@ const FILE_AAD: &[u8] = b"connect-studio.es-secrets-vault.v1";
 const VAULT_FILE_NAME: &str = "secrets-vault.json";
 const VAULT_LOCK_NAME: &str = "secrets-vault.lock";
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, specta::Type)]
 #[serde(deny_unknown_fields)]
 struct EncryptedEsVaultDocument {
     version: u32,

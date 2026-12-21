@@ -26,7 +26,7 @@ pub fn redact_connection_secrets(config: &mut ConnectionConfig) {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum DatabaseType {
     #[default]
@@ -37,20 +37,20 @@ pub enum DatabaseType {
     ClickHouse,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DatabaseCompareEndpointRequest {
     pub saved_connection_id: String,
     pub database: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct CompareEndpointInfo {
     pub connection_id: String,
     pub connection_name: String,
     pub database: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ColumnSnapshot {
     pub ordinal_position: u32,
     pub column_type: String,
@@ -61,7 +61,7 @@ pub struct ColumnSnapshot {
     pub comment: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum SchemaDiffStatus {
     SourceOnly,
@@ -69,7 +69,7 @@ pub enum SchemaDiffStatus {
     Changed,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ColumnDiff {
     pub name: String,
     pub status: SchemaDiffStatus,
@@ -78,14 +78,14 @@ pub struct ColumnDiff {
     pub target: Option<ColumnSnapshot>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct TableDiff {
     pub name: String,
     pub status: SchemaDiffStatus,
     pub columns: Vec<ColumnDiff>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default, specta::Type)]
 pub struct DatabaseCompareSummary {
     pub source_only_tables: usize,
     pub target_only_tables: usize,
@@ -93,7 +93,7 @@ pub struct DatabaseCompareSummary {
     pub different_columns: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DatabaseCompareResult {
     pub database_type: DatabaseType,
     pub source: CompareEndpointInfo,
@@ -103,7 +103,7 @@ pub struct DatabaseCompareResult {
     pub tables: Vec<TableDiff>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[allow(dead_code, reason = "将在后续数据库同步命令中反序列化")]
 pub struct DatabaseSyncRequest {
     pub source: DatabaseCompareEndpointRequest,
@@ -112,7 +112,7 @@ pub struct DatabaseSyncRequest {
     pub include_drops: bool,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[allow(dead_code, reason = "将在后续数据库同步命令中使用")]
 pub enum DatabaseSyncRisk {
@@ -121,7 +121,7 @@ pub enum DatabaseSyncRisk {
     Destructive,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[allow(dead_code, reason = "将在后续数据库同步命令中使用")]
 pub enum DatabaseSyncOperationKind {
@@ -134,7 +134,7 @@ pub enum DatabaseSyncOperationKind {
     UpdateComment,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[allow(dead_code, reason = "将在后续数据库同步命令中构造")]
 pub struct DatabaseSyncOperation {
     pub id: String,
@@ -145,7 +145,7 @@ pub struct DatabaseSyncOperation {
     pub sql: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[allow(dead_code, reason = "将在后续数据库同步命令中构造")]
 pub struct DatabaseSyncSkippedItem {
     pub table_name: String,
@@ -153,7 +153,7 @@ pub struct DatabaseSyncSkippedItem {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[allow(dead_code, reason = "将在后续数据库同步命令中构造")]
 pub struct DatabaseSyncBlocker {
     pub table_name: String,
@@ -161,7 +161,7 @@ pub struct DatabaseSyncBlocker {
     pub reason: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default, specta::Type)]
 #[allow(dead_code, reason = "将在后续数据库同步命令中构造")]
 pub struct DatabaseSyncPlanSummary {
     pub selected_tables: usize,
@@ -172,7 +172,7 @@ pub struct DatabaseSyncPlanSummary {
     pub blockers: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[allow(dead_code, reason = "将在后续数据库同步命令中返回")]
 pub struct DatabaseSyncPreview {
     pub plan_fingerprint: String,
@@ -183,14 +183,14 @@ pub struct DatabaseSyncPreview {
     pub can_execute: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[allow(dead_code, reason = "将在后续数据库同步命令中反序列化")]
 pub struct ExecuteDatabaseSyncRequest {
     pub request: DatabaseSyncRequest,
     pub plan_fingerprint: String,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum DatabaseSyncProgressPhase {
     Validating,
@@ -198,7 +198,7 @@ pub enum DatabaseSyncProgressPhase {
     Refreshing,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DatabaseSyncProgress {
     pub plan_fingerprint: String,
     pub phase: DatabaseSyncProgressPhase,
@@ -206,14 +206,14 @@ pub struct DatabaseSyncProgress {
     pub total: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[allow(dead_code, reason = "将在后续数据库同步命令中构造")]
 pub struct DatabaseSyncStatementSuccess {
     pub operation_id: String,
     pub statement_index: usize,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[allow(dead_code, reason = "将在后续数据库同步命令中构造")]
 pub struct DatabaseSyncFailure {
     pub operation_id: String,
@@ -221,7 +221,7 @@ pub struct DatabaseSyncFailure {
     pub error: String,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
 #[allow(dead_code, reason = "将在后续数据库同步命令中使用")]
 pub enum DatabaseSyncExecutionStatus {
@@ -230,7 +230,7 @@ pub enum DatabaseSyncExecutionStatus {
     Failed,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[allow(dead_code, reason = "将在后续数据库同步命令中返回")]
 pub struct DatabaseSyncExecutionResult {
     pub status: DatabaseSyncExecutionStatus,
@@ -242,7 +242,7 @@ pub struct DatabaseSyncExecutionResult {
 }
 
 /// 数据库连接配置
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, specta::Type)]
 pub struct ConnectionConfig {
     /// 唯一标识 (保存时自动生成)
     pub id: Option<String>,
@@ -299,7 +299,8 @@ pub struct ConnectionConfig {
 }
 
 /// 连接分组
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename = "DbConnectionGroup")]
 pub struct ConnectionGroup {
     pub id: String,
     pub name: String,
@@ -308,7 +309,8 @@ pub struct ConnectionGroup {
 }
 
 /// SSH 隧道配置
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, specta::Type)]
+#[serde(rename = "DbSshConfig")]
 pub struct SshConfig {
     /// SSH 服务器地址
     pub host: String,
@@ -381,7 +383,7 @@ impl fmt::Debug for ConnectionConfig {
 }
 
 /// 连接测试结果
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct TestResult {
     pub success: bool,
     pub message: String,
@@ -390,7 +392,7 @@ pub struct TestResult {
 }
 
 /// 数据库信息 (字符集/排序规则)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct DatabaseInfo {
     /// 数据库名称
     pub name: String,
@@ -401,14 +403,14 @@ pub struct DatabaseInfo {
 }
 
 /// 一个请求数据库/schema 的表目录，空目录也保留条目。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct DatabaseTableList {
     pub database: String,
     pub tables: Vec<TableInfo>,
 }
 
 /// 表信息
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct TableInfo {
     /// 表名
     pub name: String,
@@ -427,7 +429,7 @@ pub struct TableInfo {
 }
 
 /// 列信息
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct ColumnInfo {
     /// 列名
     pub name: String,
@@ -445,12 +447,12 @@ pub struct ColumnInfo {
     pub comment: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct SqlCompletionTable {
     pub name: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct SqlCompletionColumn {
     pub table: String,
     pub name: String,
@@ -458,7 +460,7 @@ pub struct SqlCompletionColumn {
     pub data_type: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct SqlCompletionMetadata {
     pub databases: Vec<String>,
     pub tables: Vec<SqlCompletionTable>,
@@ -466,7 +468,7 @@ pub struct SqlCompletionMetadata {
 }
 
 /// 索引信息
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct IndexInfo {
     /// 索引名称
     pub name: String,
@@ -483,7 +485,7 @@ pub struct IndexInfo {
 }
 
 /// 索引中的列信息
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct IndexColumnInfo {
     /// 列名
     pub column_name: String,
@@ -496,7 +498,7 @@ pub struct IndexColumnInfo {
 }
 
 /// 创建索引的请求参数
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct CreateIndexRequest {
     /// 索引名称
     pub index_name: String,
@@ -511,7 +513,7 @@ pub struct CreateIndexRequest {
 }
 
 /// 创建索引时的列定义
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct CreateIndexColumn {
     /// 列名
     pub column_name: String,
@@ -522,7 +524,7 @@ pub struct CreateIndexColumn {
 }
 
 /// 触发器信息
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct TriggerInfo {
     /// 触发器名称
     pub name: String,
@@ -543,7 +545,7 @@ pub struct TriggerInfo {
 }
 
 /// 外键信息（相对当前选中表的 outgoing / incoming）
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct ForeignKeyInfo {
     pub constraint_name: String,
     /// "outgoing"：当前表为子表；"incoming"：其它表引用当前表为父表
@@ -559,7 +561,7 @@ pub struct ForeignKeyInfo {
 }
 
 /// SQL 补全使用的外键快照，方向固定为子表到父表。
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SqlCompletionForeignKey {
     pub id: String,
@@ -572,14 +574,14 @@ pub struct SqlCompletionForeignKey {
     pub referenced_columns: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum SqlCompletionForeignKeyStatus {
     Ready,
     Unsupported,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SqlCompletionForeignKeyResult {
     pub status: SqlCompletionForeignKeyStatus,
@@ -603,7 +605,7 @@ impl SqlCompletionForeignKeyResult {
 }
 
 /// 通过向导添加外键的请求
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct AddForeignKeyRequest {
     pub constraint_name: String,
     pub columns: Vec<String>,
@@ -615,7 +617,7 @@ pub struct AddForeignKeyRequest {
 }
 
 /// 存储过程 / 函数摘要
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct RoutineInfo {
     pub name: String,
     /// "PROCEDURE" 或 "FUNCTION"
@@ -630,7 +632,7 @@ pub struct RoutineInfo {
 }
 
 /// 定时事件（SHOW EVENTS 一行）
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct EventInfo {
     pub name: String,
     pub definer: String,
@@ -649,7 +651,7 @@ pub struct EventInfo {
 }
 
 /// 创建触发器的请求参数
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct CreateTriggerRequest {
     /// 触发器名称
     pub name: String,
@@ -662,7 +664,7 @@ pub struct CreateTriggerRequest {
 }
 
 /// 修改列时调整物理顺序（FIRST / AFTER）
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum AlterColumnPlacement {
     First,
@@ -670,7 +672,7 @@ pub enum AlterColumnPlacement {
 }
 
 /// 修改列的请求参数
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct AlterColumnRequest {
     /// 原列名 (用于 CHANGE COLUMN)
     pub old_name: String,
@@ -695,7 +697,7 @@ pub struct AlterColumnRequest {
 }
 
 /// 新增列的请求参数
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct AddColumnRequest {
     /// 列名
     pub name: String,
@@ -714,7 +716,7 @@ pub struct AddColumnRequest {
 }
 
 /// 新建表时的列定义
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct CreateTableColumnDef {
     /// 列名
     pub name: String,
@@ -731,7 +733,7 @@ pub struct CreateTableColumnDef {
 }
 
 /// 新建表的请求参数
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct CreateTableRequest {
     /// 表名
     pub table_name: String,
@@ -749,7 +751,7 @@ pub struct CreateTableRequest {
 }
 
 /// 表数据查询结果
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct QueryResult {
     /// 列名列表
     pub columns: Vec<String>,
@@ -761,13 +763,13 @@ pub struct QueryResult {
     pub execution_time_ms: u64,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 pub struct TablePageNavigation {
     pub direction: String,
     pub cursor: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct TablePagination {
     pub mode: String,
     pub sort_column: String,
@@ -777,7 +779,7 @@ pub struct TablePagination {
 }
 
 /// 仅扩展表浏览接口，SQL 编辑器及完整行查询继续使用 QueryResult。
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct TablePageResult {
     #[serde(flatten)]
     pub result: QueryResult,
@@ -796,7 +798,7 @@ impl From<QueryResult> for TablePageResult {
 }
 
 /// 当前连接会话信息（便于排障）
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct SessionInfo {
     pub version: String,
     pub hostname: String,
@@ -812,7 +814,7 @@ pub struct SessionInfo {
 }
 
 /// SQL 执行结果
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct SqlExecuteResult {
     /// 结果类型: "select", "modify", "error"
     pub result_type: String,
@@ -829,7 +831,7 @@ pub struct SqlExecuteResult {
 }
 
 /// 单条导入失败的记录（1-based 语句序号）
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct ImportSqlStatementFailure {
     pub statement_index: u32,
     pub statement_preview: String,
@@ -837,7 +839,7 @@ pub struct ImportSqlStatementFailure {
 }
 
 /// 从文件批量执行 SQL 的结果（默认失败条目不中断后续语句；开启整体事务后失败或中断会整体回滚）
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
 pub struct ImportSqlFileResult {
     #[serde(default)]
     pub cancelled: bool,
@@ -857,7 +859,7 @@ pub struct ImportSqlFileResult {
 }
 
 /// 导出数据库为 .sql 文件的结果
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct ExportSqlFileResult {
     pub tables_exported: u32,
     pub views_exported: u32,

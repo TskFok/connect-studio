@@ -10,7 +10,7 @@ pub const MAX_AGGREGATE_OFFSET: u64 = 10_000;
 pub const MAX_AGGREGATE_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 pub const MAX_AGGREGATE_CELL_BYTES: usize = 64 * 1024;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum AggregateFunction {
     Count,
@@ -20,7 +20,7 @@ pub enum AggregateFunction {
     Avg,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct AggregateReducer {
     pub function: AggregateFunction,
@@ -28,21 +28,21 @@ pub struct AggregateReducer {
     pub alias: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "lowercase")]
 pub enum AggregateDirection {
     Asc,
     Desc,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct AggregateSort {
     pub field: String,
     pub direction: AggregateDirection,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct SearchAggregateInput {
     pub connection_id: String,
@@ -148,12 +148,12 @@ fn validate_field(value: &str) -> Result<(), AppError> {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct AggregateRow {
     pub fields: Vec<SearchDocumentField>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SearchAggregateResult {
     pub offset: u64,
     pub next_offset: Option<u64>,

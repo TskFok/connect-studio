@@ -1,7 +1,8 @@
 import { createTerminalInputQueue } from "@terminal/lib/terminalInputQueue";
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { commands } from "../../../ipc/bindings";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Terminal as XTerminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -114,8 +115,8 @@ function setupTerminalInput(inst: TerminalInstance, sessionId: string) {
   inst.inputQueue?.close();
   inst.inputQueue = createTerminalInputQueue(
     sessionId,
-    (id, bytes) => invoke("ssh_write", { sessionId: id, data: Array.from(bytes) }),
-    (id, cols, rows) => invoke("ssh_resize", { sessionId: id, cols, rows }),
+    async (id, bytes) => { await commands.sshWrite(id, Array.from(bytes)); },
+    async (id, cols, rows) => { await commands.sshResize(id, cols, rows); },
     (error) => {
       if (inst.disposed || inst.sessionId !== sessionId) return;
       inst.terminal.write(`\r\n\x1b[31m--- 终端输入失败: ${error.message} ---\x1b[0m\r\n`);
@@ -303,7 +304,7 @@ export function TerminalPage() {
 
   const refreshTerminalSessionSettings = useCallback(async () => {
     try {
-      const s = await invoke<AppSettingsPayload>("get_settings");
+      const s: AppSettingsPayload = await commands.getSettings();
       const scroll = clampTerminalScrollbackLines(
         s.terminalScrollbackLines ?? DEFAULT_TERMINAL_SCROLLBACK_LINES
       );
@@ -391,30 +392,28 @@ export function TerminalPage() {
 
   const persistTerminalColorScheme = useCallback(async (scheme: string) => {
     try {
-      const s = await invoke<AppSettingsPayload>("get_settings");
-      await invoke("update_settings", {
-        settings: {
-          fontSize: s.fontSize ?? 14,
-          fontFamily:
-            s.fontFamily ?? "Menlo, Monaco, 'Courier New', monospace",
-          theme: s.theme ?? "system",
-          terminalColorScheme: scheme,
-          terminalDynamicWallpaperPath:
-            s.terminalDynamicWallpaperPath ?? "",
-          terminalDynamicThemeJson: s.terminalDynamicThemeJson ?? "",
-          terminalDynamicWallpaperOpacity: clampTerminalWallpaperOpacity(
-            Number(
-              s.terminalDynamicWallpaperOpacity ??
-                DEFAULT_TERMINAL_WALLPAPER_OPACITY
-            )
-          ),
-          terminalCursorStyle: s.terminalCursorStyle ?? "block",
-          terminalScrollbackLines: clampTerminalScrollbackLines(
-            s.terminalScrollbackLines ?? DEFAULT_TERMINAL_SCROLLBACK_LINES
-          ),
-          terminalCharset: s.terminalCharset ?? "utf-8",
-          diagnosticLoggingEnabled: s.diagnosticLoggingEnabled ?? false,
-        },
+      const s: AppSettingsPayload = await commands.getSettings();
+      await commands.updateSettings({
+        fontSize: s.fontSize ?? 14,
+        fontFamily:
+          s.fontFamily ?? "Menlo, Monaco, 'Courier New', monospace",
+        theme: s.theme ?? "system",
+        terminalColorScheme: scheme,
+        terminalDynamicWallpaperPath:
+          s.terminalDynamicWallpaperPath ?? "",
+        terminalDynamicThemeJson: s.terminalDynamicThemeJson ?? "",
+        terminalDynamicWallpaperOpacity: clampTerminalWallpaperOpacity(
+          Number(
+            s.terminalDynamicWallpaperOpacity ??
+              DEFAULT_TERMINAL_WALLPAPER_OPACITY
+          )
+        ),
+        terminalCursorStyle: s.terminalCursorStyle ?? "block",
+        terminalScrollbackLines: clampTerminalScrollbackLines(
+          s.terminalScrollbackLines ?? DEFAULT_TERMINAL_SCROLLBACK_LINES
+        ),
+        terminalCharset: s.terminalCharset ?? "utf-8",
+        diagnosticLoggingEnabled: s.diagnosticLoggingEnabled ?? false,
       });
       terminalColorSchemeRef.current = scheme;
       terminalDynamicThemeJsonRef.current =
@@ -510,10 +509,7 @@ export function TerminalPage() {
       return;
     }
     try {
-      await invoke("ssh_auth_respond", {
-        sessionId: authPrompt.sessionId,
-        responses: authResponses.map((s) => s.trim()),
-      });
+      await commands.sshAuthRespond(authPrompt.sessionId, authResponses.map((s) => s.trim()));
       setAuthPrompt(null);
       setAuthResponses([]);
     } catch (e) {
@@ -525,7 +521,7 @@ export function TerminalPage() {
   const handleAuthCancel = useCallback(async () => {
     if (!authPrompt) return;
     try {
-      await invoke("ssh_auth_cancel", { sessionId: authPrompt.sessionId });
+      await commands.sshAuthCancel(authPrompt.sessionId);
     } catch {
       // ignore
     }
@@ -591,19 +587,17 @@ export function TerminalPage() {
           );
         }
 
-        const returnedId: string = await invoke("ssh_connect", {
-          request: {
-            connectionId: inst.connectionId,
-            sessionId: newSessionId,
-            cols: inst.terminal.cols,
-            rows: inst.terminal.rows,
-            outputFlowControl: true,
-          },
+        const returnedId: string = await commands.sshConnect({
+          connectionId: inst.connectionId,
+          sessionId: newSessionId,
+          cols: inst.terminal.cols,
+          rows: inst.terminal.rows,
+          outputFlowControl: true,
         });
 
         inst.sessionId = returnedId;
         if (inst.disposed) {
-          await invoke("ssh_disconnect", { sessionId: returnedId });
+          await commands.sshDisconnect(returnedId);
           return;
         }
         setupTerminalInput(inst, returnedId);
@@ -612,12 +606,12 @@ export function TerminalPage() {
         inst.unlistenOutput = await setupSessionOutput(inst, returnedId);
         if (inst.disposed) {
           inst.unlistenOutput();
-          await invoke("ssh_disconnect", { sessionId: returnedId });
+          await commands.sshDisconnect(returnedId);
           return;
         }
         triggerUpdate();
       } catch (err) {
-        void invoke("ssh_disconnect", { sessionId: newSessionId }).catch(() => {});
+        void commands.sshDisconnect(newSessionId).catch(() => {});
         if (inst.disposed) return;
         inst.reconnecting = false;
         inst.inputQueue?.close();
@@ -764,19 +758,17 @@ export function TerminalPage() {
             term
           );
 
-          const returnedId: string = await invoke("ssh_connect", {
-            request: {
-              connectionId,
-              sessionId,
-              cols: term.cols,
-              rows: term.rows,
-              outputFlowControl: true,
-            },
+          const returnedId: string = await commands.sshConnect({
+            connectionId,
+            sessionId,
+            cols: term.cols,
+            rows: term.rows,
+            outputFlowControl: true,
           });
 
           inst.sessionId = returnedId;
           if (inst.disposed) {
-            await invoke("ssh_disconnect", { sessionId: returnedId });
+            await commands.sshDisconnect(returnedId);
             return;
           }
           setupTerminalInput(inst, returnedId);
@@ -784,12 +776,12 @@ export function TerminalPage() {
           inst.unlistenOutput = await setupSessionOutput(inst, returnedId);
           if (inst.disposed) {
             inst.unlistenOutput();
-            await invoke("ssh_disconnect", { sessionId: returnedId });
+            await commands.sshDisconnect(returnedId);
             return;
           }
           triggerUpdate();
         } catch (err) {
-          void invoke("ssh_disconnect", { sessionId }).catch(() => {});
+          void commands.sshDisconnect(sessionId).catch(() => {});
           if (inst.disposed) return;
           const errMsg = typeof err === "string" ? err : String(err);
           term.write(`\r\n\x1b[31m--- 连接失败 ---\x1b[0m\r\n`);
@@ -904,9 +896,7 @@ export function TerminalPage() {
     setRemoteListLoading(true);
     setSftpError(null);
     try {
-      const snap = await invoke<RemoteDirSnapshot>("sftp_list_remote_dir", {
-        request: { sessionId: inst.sessionId },
-      });
+      const snap: RemoteDirSnapshot = await commands.sftpListRemoteDir({ sessionId: inst.sessionId });
       setRemoteSnapshot(snap);
     } catch (e) {
       setSftpError(typeof e === "string" ? e : String(e));
@@ -929,19 +919,15 @@ export function TerminalPage() {
     setSftpError(null);
     try {
       setSftpBusy(true);
-      const cwd = await invoke<string>("sftp_get_remote_pwd", {
-        request: { sessionId: inst.sessionId },
-      });
+      const cwd = await commands.sftpGetRemotePwd({ sessionId: inst.sessionId });
       const path = await pickOpenFile();
       if (!path) return;
       const remoteName = resolveLocalBasename(path);
-      await invoke("sftp_upload", {
-        request: {
-          sessionId: inst.sessionId,
-          remoteBaseDir: cwd,
-          remoteName,
-          localPath: path,
-        },
+      await commands.sftpUpload({
+        sessionId: inst.sessionId,
+        remoteBaseDir: cwd,
+        remoteName,
+        localPath: path,
       });
     } catch (e) {
       setSftpError(typeof e === "string" ? e : String(e));
@@ -962,13 +948,11 @@ export function TerminalPage() {
           title: "保存下载文件",
         });
         if (dest == null) return;
-        await invoke("sftp_download", {
-          request: {
-            sessionId: inst.sessionId,
-            remoteBaseDir: remoteSnapshot.cwd,
-            remoteName: name,
-            localPath: dest,
-          },
+        await commands.sftpDownload({
+          sessionId: inst.sessionId,
+          remoteBaseDir: remoteSnapshot.cwd,
+          remoteName: name,
+          localPath: dest,
         });
         setDownloadDialogOpen(false);
       } catch (e) {

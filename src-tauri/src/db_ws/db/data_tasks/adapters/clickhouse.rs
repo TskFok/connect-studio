@@ -170,7 +170,7 @@ fn snapshot_sql(
     }
     Ok(sql)
 }
-#[derive(clickhouse_rs::Row, Deserialize)]
+#[derive(clickhouse_rs::Row, Deserialize, specta::Type)]
 struct CatalogRow {
     table: String,
     table_uuid: String,

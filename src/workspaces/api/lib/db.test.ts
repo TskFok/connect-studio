@@ -16,7 +16,7 @@ describe('接口数据层命令', () => {
     await expect(db.initDb()).rejects.toBe('不支持的接口数据库版本：2');
     await db.initDb();
     await db.initDb();
-    expect(invoke.mock.calls).toEqual([['api_init'], ['api_init']]);
+    expect(invoke.mock.calls).toEqual([['api_init', undefined, undefined], ['api_init', undefined, undefined]]);
   });
 
   it('历史记录以业务明文提交给 Rust，缺省响应字段为 undefined', async () => {
@@ -27,12 +27,12 @@ describe('接口数据层命令', () => {
       ['api_add_history', { entry: {
         protocol: 'http', method: 'GET', url: '/a', headers: 'h', params: 'p', body: null,
         responseStatus: 200, responseTimeMs: 12, responseHeaders: 'rh', responseBody: 'rb', remark: 'note',
-      } }],
+      } }, undefined],
       ['api_update_history', { id: 7, entry: {
         protocol: 'sse', method: null, url: '/b', headers: 'h', params: null, body: null,
         responseStatus: undefined, responseTimeMs: undefined, responseHeaders: undefined,
         responseBody: undefined, remark: null,
-      } }],
+      } }, undefined],
     ]);
   });
 
@@ -44,8 +44,8 @@ describe('接口数据层命令', () => {
     expect(await db.listModulesByProjectIds([])).toEqual({});
     await db.reorderModules(1, []);
     expect(invoke.mock.calls).toEqual([
-      ['api_list_modules', { projectIds: [1] }],
-      ['api_list_endpoints', { moduleIds: [3] }],
+      ['api_list_modules', { projectIds: [1] }, undefined],
+      ['api_list_endpoints', { moduleIds: [3] }, undefined],
     ]);
   });
 
@@ -57,10 +57,10 @@ describe('接口数据层命令', () => {
     });
     await db.updateApiEndpoint(1, { url: undefined });
     expect(invoke.mock.calls).toEqual([
-      ['api_update_endpoint', { id: 1, patch: { url: '/x', params: null }, response: false }],
+      ['api_update_endpoint', { id: 1, patch: { url: '/x', params: null }, response: false }, undefined],
       ['api_update_endpoint', { id: 1, patch: {
         response_status: 200, response_time_ms: 1, response_headers: null, response_body: 'b',
-      }, response: true }],
+      }, response: true }, undefined],
     ]);
   });
 
@@ -71,10 +71,10 @@ describe('接口数据层命令', () => {
     await db.copyApiEndpoint(5, 4);
     await db.moveApiEndpoint(5, 4);
     expect(invoke.mock.calls).toEqual([
-      ['api_reorder', { parentId: 1, ids: [3, 2], endpoints: false }],
-      ['api_reorder', { parentId: 2, ids: [5], endpoints: true }],
-      ['api_copy_endpoint', { id: 5, targetModuleId: 4 }],
-      ['api_move_endpoint', { id: 5, targetModuleId: 4 }],
+      ['api_reorder', { parentId: 1, ids: [3, 2], endpoints: false }, undefined],
+      ['api_reorder', { parentId: 2, ids: [5], endpoints: true }, undefined],
+      ['api_copy_endpoint', { id: 5, targetModuleId: 4 }, undefined],
+      ['api_move_endpoint', { id: 5, targetModuleId: 4 }, undefined],
     ]);
   });
 
@@ -89,7 +89,7 @@ describe('接口数据层命令', () => {
       kind: 'endpoint', projectId: 1, projectName: 'P', moduleId: 2, moduleName: 'M',
       endpointId: 3, endpointName: 'E', protocol: 'http', method: 'GET', url: '/u', matchText: 'E',
     }]);
-    expect(invoke.mock.calls).toEqual([['api_search_project_tree', { keyword: 'E' }]]);
+    expect(invoke.mock.calls).toEqual([['api_search_project_tree', { keyword: 'E' }, undefined]]);
   });
 
   it('OpenAPI 导入整体交给 Rust 事务', async () => {
@@ -99,6 +99,6 @@ describe('接口数据层命令', () => {
     expect(await db.importProjectPayload(null, { name: 'P', global_config: '{}' }, modules)).toBe(42);
     expect(invoke).toHaveBeenCalledWith('api_import_project', {
       payload: { name: 'P', global_config: '{}', target: null, modules },
-    });
+    }, undefined);
   });
 });

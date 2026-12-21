@@ -1,5 +1,5 @@
-import { invoke } from "@tauri-apps/api/core";
-import { invokeBinary } from "../../lib/binaryIpc";
+import { commands } from "../../../../ipc/bindings";
+import { redisCommands } from "../../lib/binaryIpc";
 import { isStructuredFormat, type ValueFormat } from "./codecFormats";
 export type { BasicValueFormat, ValueFormat } from "./codecFormats";
 export type ValueCompression = "none" | "gzip" | "zlib" | "deflate";
@@ -7,8 +7,8 @@ export interface StringValue { base64: string; total_bytes: number; ttl_ms: numb
 export interface StringValueTarget { connection_id: string; key: string }
 export interface DecodedStringValue { text: string; byte_length: number }
 export interface StringValueSaved { byte_length: number; ttl_ms: number }
-export const getStringValue = (input: StringValueTarget) => invokeBinary<StringValue>("get_string_value", { input });
-export const setStringValue = (input: StringValueTarget & { base64: string }) => invokeBinary<StringValueSaved>("set_string_value", { input });
+export const getStringValue = (input: StringValueTarget): Promise<StringValue> => redisCommands.getStringValue(input);
+export const setStringValue = (input: StringValueTarget & { base64: string }): Promise<StringValueSaved> => redisCommands.setStringValue(input);
 let activeDecoders = 0;
 const MAX_DECODERS = 2;
 const MAX_BYTES = 4 * 1024 * 1024;
@@ -16,8 +16,8 @@ const DECODE_TIMEOUT_MS = 2000;
 const invalidCodec = () => ({ code: "INVALID_INPUT", message: "数据无效或超过解码限额" });
 
 export async function decodeStringValue(input: { base64: string; format: ValueFormat; compression: ValueCompression }): Promise<DecodedStringValue> {
-  if (!isStructuredFormat(input.format)) return invoke<DecodedStringValue>("decode_string_value", { input });
-  const raw = await invoke<DecodedStringValue>("decode_string_value", { input: { ...input, format: "base64" } });
+  if (!isStructuredFormat(input.format)) return commands.decodeStringValue({ ...input, format: input.format });
+  const raw: DecodedStringValue = await commands.decodeStringValue({ ...input, format: "base64" });
   if (raw.text.length > Math.ceil(MAX_BYTES / 3) * 4 || raw.byte_length > MAX_BYTES || activeDecoders >= MAX_DECODERS) throw invalidCodec();
   const decoded = atob(raw.text);
   const bytes = Uint8Array.from(decoded, (character) => character.charCodeAt(0));
@@ -42,5 +42,5 @@ export async function decodeStringValue(input: { base64: string; format: ValueFo
 }
 export function encodeStringValue(input: { text: string; format: ValueFormat; compression: ValueCompression }): Promise<string> {
   if (isStructuredFormat(input.format)) return Promise.reject(invalidCodec());
-  return invoke<string>("encode_string_value", { input });
+  return commands.encodeStringValue({ ...input, format: input.format });
 }

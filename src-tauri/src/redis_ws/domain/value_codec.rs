@@ -6,7 +6,7 @@ use std::io::{Read, Write};
 pub const MAX_STRING_BYTES: usize = 4 * 1024 * 1024;
 pub const MAX_CODEC_TEXT_BYTES: usize = 16 * 1024 * 1024;
 
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ValueFormat {
     Utf8,
@@ -17,7 +17,9 @@ pub enum ValueFormat {
     Base64,
 }
 
-#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum ValueCompression {
     #[default]
@@ -27,42 +29,42 @@ pub enum ValueCompression {
     Deflate,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct GetStringValueInput {
     pub connection_id: String,
     pub key: RedisBytes,
 }
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct StringValue {
     pub base64: String,
     pub total_bytes: u64,
     pub ttl_ms: i64,
     pub truncated: bool,
 }
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct SetStringValueInput {
     pub connection_id: String,
     pub key: RedisBytes,
     pub base64: String,
 }
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct StringValueSaved {
     pub byte_length: usize,
     pub ttl_ms: i64,
 }
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct DecodeStringValueInput {
     pub base64: String,
     pub format: ValueFormat,
     #[serde(default)]
     pub compression: ValueCompression,
 }
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct DecodedStringValue {
     pub text: String,
     pub byte_length: usize,
 }
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct EncodeStringValueInput {
     pub text: String,
     pub format: ValueFormat,

@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { commands } from "../../../ipc/bindings";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type { Terminal } from "@xterm/xterm";
 import type { SshClosePayload } from "@terminal/store";
@@ -32,7 +32,7 @@ export async function attachTerminalOutput(
     if (disposed || processedBytes === 0) return;
     const bytes = processedBytes;
     processedBytes = 0;
-    void invoke("ssh_ack_output", { sessionId, bytes }).catch(fail);
+    void commands.sshAckOutput(sessionId, bytes).catch(fail);
   };
 
   try {
@@ -56,7 +56,7 @@ export async function attachTerminalOutput(
       onClose(event.payload);
     }));
     // 后端在此之前暂停输出，确保首包和关闭事件都有接收者。
-    await invoke("ssh_output_ready", { sessionId });
+    await commands.sshOutputReady(sessionId);
     return dispose;
   } catch (error) {
     dispose();

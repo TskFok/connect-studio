@@ -188,7 +188,7 @@ describe("新建表切换数据类型", () => {
           }),
         ],
       }),
-    });
+    }, undefined);
     expect(onCreateTable).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: /关\s*闭/ }));
     fireEvent.click(screen.getByRole("button", { name: /创\s*建/ }));

@@ -110,7 +110,7 @@ describe("表结构新增列的类型默认值", () => {
         database: "test-db",
         table: "prices",
         request: expect.objectContaining({ name: "body", column_type: "text" }),
-      });
+      }, undefined);
     });
   });
 
@@ -134,7 +134,7 @@ describe("表结构新增列的类型默认值", () => {
           name: "price",
           column_type: "numeric(10,2)",
         }),
-      });
+      }, undefined);
     });
   });
 

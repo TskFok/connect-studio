@@ -346,7 +346,7 @@ fn ids_json(ids: &[i64]) -> String {
     serde_json::to_string(ids).unwrap_or_else(|_| "[]".into())
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HistoryInput {
     protocol: String,
@@ -405,7 +405,7 @@ fn write_history(
     trim_history(conn, &h.protocol).map_err(db_error)
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 pub(crate) struct FavoriteInput {
     name: String,
     protocol: String,
@@ -416,20 +416,20 @@ pub(crate) struct FavoriteInput {
     body: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 pub(crate) struct ProjectPatch {
     name: Option<String>,
     global_config: Option<String>,
     sort_order: Option<i64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 pub(crate) struct ModulePatch {
     name: Option<String>,
     sort_order: Option<i64>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EndpointInput {
     module_id: i64,
@@ -591,7 +591,7 @@ fn search_tree(conn: &Connection, vault: &ApiVault, keyword: &str) -> Result<Vec
     )
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 pub(crate) struct ProjectImport {
     target: Option<i64>,
     name: String,

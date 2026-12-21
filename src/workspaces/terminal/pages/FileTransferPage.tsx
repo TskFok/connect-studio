@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { commands } from "../../../ipc/bindings";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { pickDirectory } from "../../../services/localPaths";
@@ -309,9 +309,7 @@ export function FileTransferPage({
         setLocalSearch("");
       }
       try {
-        const snapshot = await invoke<LocalDirSnapshot>("file_transfer_list_local_dir", {
-          request: { path: path ?? null },
-        });
+        const snapshot: LocalDirSnapshot = await commands.fileTransferListLocalDir({ path: path ?? null });
         if (!isCurrent()) return false;
         localSnapshotRef.current = snapshot;
         setLocalSnapshot(snapshot);
@@ -343,7 +341,7 @@ export function FileTransferPage({
       const staleSessionId = sessionIdRef.current;
       transferQueueRef.current?.cancelAll();
       if (staleSessionId) {
-        invoke("ssh_disconnect", { sessionId: staleSessionId }).catch(() => {});
+        commands.sshDisconnect(staleSessionId).catch(() => {});
       }
 
       transferBatchGateRef.current.interrupt();
@@ -370,12 +368,7 @@ export function FileTransferPage({
         setRemoteSearch("");
       }
       try {
-        const snapshot = await invoke<RemoteDirSnapshot>(
-          "file_transfer_list_remote_dir",
-          {
-            request: { sessionId: targetSessionId, path },
-          }
-        );
+        const snapshot: RemoteDirSnapshot = await commands.fileTransferListRemoteDir({ sessionId: targetSessionId, path });
         if (!isCurrent()) {
           return false;
         }
@@ -423,9 +416,7 @@ export function FileTransferPage({
       transferGenerationRef.current === generation && historyRequestRef.current === requestId;
     setHistoryLoading(true);
     try {
-      const rows = await invoke<FileTransferHistory[]>("file_transfer_list_history", {
-        request: { connectionId, limit: 100 },
-      });
+      const rows: FileTransferHistory[] = await commands.fileTransferListHistory({ connectionId, limit: 100 });
       if (!isCurrent()) return null;
       setHistory(rows);
       setHistoryError(null);
@@ -465,10 +456,7 @@ export function FileTransferPage({
   const handleAuthSubmit = useCallback(async () => {
     if (!authPrompt) return;
     try {
-      await invoke("ssh_auth_respond", {
-        sessionId: authPrompt.sessionId,
-        responses: authResponses.map((item) => item.trim()),
-      });
+      await commands.sshAuthRespond(authPrompt.sessionId, authResponses.map((item) => item.trim()));
       setAuthPrompt(null);
       setAuthResponses([]);
     } catch {
@@ -479,7 +467,7 @@ export function FileTransferPage({
   const handleAuthCancel = useCallback(async () => {
     if (!authPrompt) return;
     try {
-      await invoke("ssh_auth_cancel", { sessionId: authPrompt.sessionId });
+      await commands.sshAuthCancel(authPrompt.sessionId);
     } catch {
       // ignore
     }
@@ -534,7 +522,7 @@ export function FileTransferPage({
           !resentCancellation.has(job.id)) {
         // 首个 running 确认后端已经注册 ID，覆盖取消 RPC 先到的 IPC 调度竞态。
         resentCancellation.add(job.id);
-        void invoke("file_transfer_cancel", { request: { transferId: job.id } }).catch(() => {});
+        void commands.fileTransferCancel({ transferId: job.id }).catch(() => {});
       }
       onProgress(event);
     }, (error) => {
@@ -551,7 +539,7 @@ export function FileTransferPage({
       pendingConnectionIdRef.current = null;
       const id = sessionIdRef.current;
       if (id) {
-        invoke("ssh_disconnect", { sessionId: id }).catch(() => {});
+        commands.sshDisconnect(id).catch(() => {});
         sessionIdRef.current = null;
         sessionConnectionIdRef.current = null;
       }
@@ -600,7 +588,7 @@ export function FileTransferPage({
     setProgressMap({});
     setLocalLoading(false);
     if (activeSessionId) {
-      invoke("ssh_disconnect", { sessionId: activeSessionId }).catch(() => {});
+      commands.sshDisconnect(activeSessionId).catch(() => {});
       sessionIdRef.current = null;
       sessionConnectionIdRef.current = null;
       setSessionId(null);
@@ -628,13 +616,11 @@ export function FileTransferPage({
         if (!isCurrentAttempt()) {
           return;
         }
-        const returned = await invoke<string>("ssh_connect", {
-          request: {
-            connectionId: targetConnectionId,
-            sessionId: nextSessionId,
-            cols: 80,
-            rows: 24,
-          },
+        const returned = await commands.sshConnect({
+          connectionId: targetConnectionId,
+          sessionId: nextSessionId,
+          cols: 80,
+          rows: 24,
         });
         returnedSessionId = returned;
         if (
@@ -645,7 +631,7 @@ export function FileTransferPage({
             currentAttemptId: connectionAttemptRef.current,
           })
         ) {
-          await invoke("ssh_disconnect", { sessionId: returned });
+          await commands.sshDisconnect(returned);
           return;
         }
         sessionIdRef.current = returned;
@@ -680,13 +666,11 @@ export function FileTransferPage({
         if (!isCurrentAttempt() || sessionIdRef.current !== returned) {
           unlistenClose?.();
           unlistenClose = null;
-          await invoke("ssh_disconnect", { sessionId: returned });
+          await commands.sshDisconnect(returned);
           return;
         }
 
-        const cwd = await invoke<string>("sftp_get_remote_pwd", {
-          request: { sessionId: returned },
-        });
+        const cwd = await commands.sftpGetRemotePwd({ sessionId: returned });
         if (
           !shouldAcceptConnectionResult({
             pageDisposed: pageDisposedRef.current,
@@ -696,7 +680,7 @@ export function FileTransferPage({
           }) ||
           sessionIdRef.current !== returned
         ) {
-          await invoke("ssh_disconnect", { sessionId: returned });
+          await commands.sshDisconnect(returned);
           return;
         }
 
@@ -704,13 +688,11 @@ export function FileTransferPage({
         const restored = await loadReconnectRemoteDirectory({
           previousPath: previousRemotePath,
           defaultPath: cwd,
-          load: (path) =>
-            invoke<RemoteDirSnapshot>("file_transfer_list_remote_dir", {
-              request: { sessionId: returned, path },
-            }),
+          load: (path): Promise<RemoteDirSnapshot> =>
+            commands.fileTransferListRemoteDir({ sessionId: returned, path }),
         });
         if (!isCurrentAttempt() || sessionIdRef.current !== returned) {
-          await invoke("ssh_disconnect", { sessionId: returned });
+          await commands.sshDisconnect(returned);
           return;
         }
 
@@ -767,7 +749,7 @@ export function FileTransferPage({
         cleanupSessionId &&
         sessionConnectionIdRef.current === targetConnectionId
       ) {
-        invoke("ssh_disconnect", { sessionId: cleanupSessionId }).catch(() => {});
+        commands.sshDisconnect(cleanupSessionId).catch(() => {});
         sessionIdRef.current = null;
         sessionConnectionIdRef.current = null;
         setSessionId(null);
@@ -819,17 +801,13 @@ export function FileTransferPage({
       }
       if (!approved.length) return;
       // 本地目录由前端浏览得到，Rust 只接受经原生确认放行（或经目录对话框选择）的路径。
-      const authorized = await invoke<boolean>("file_transfer_authorize_local", {
-        request: {
-          direction, localDir,
-          fileNames: direction === "upload" ? approved.map(({ file }) => file.name) : [],
-        },
+      const authorized = await commands.fileTransferAuthorizeLocal({
+        direction, localDir,
+        fileNames: direction === "upload" ? approved.map(({ file }) => file.name) : [],
       });
       if (!authorized || !canContinue()) return;
-      const targets = direction === "download"
-        ? await invoke<LocalTransferTarget[]>("file_transfer_resolve_local_targets", {
-          request: { localDir, fileNames: approved.map(({ file }) => file.name) },
-        }) : [];
+      const targets: LocalTransferTarget[] = direction === "download"
+        ? await commands.fileTransferResolveLocalTargets({ localDir, fileNames: approved.map(({ file }) => file.name) }) : [];
       if (!canContinue()) return;
       const targetByName = new Map(targets.map((target) => [target.fileName, target]));
       const jobs: TransferJob[] = approved.map(({ file, overwrite }) => {
@@ -858,15 +836,13 @@ export function FileTransferPage({
           setLocalSnapshot((snapshot) => insertTransferPlaceholder(snapshot, localDir, placeholder));
         }
         try {
-          await invoke(direction === "upload" ? "file_transfer_upload" : "file_transfer_download", {
-            request: direction === "upload" ? {
-              transferId: job.id, sessionId, connectionId, localPath: job.sourcePath,
-              remoteDir, overwrite: job.overwrite,
-            } : {
-              transferId: job.id, sessionId, connectionId, remotePath: job.sourcePath,
-              localDir, overwrite: job.overwrite,
-            },
-          });
+          await (direction === "upload" ? commands.fileTransferUpload({
+            transferId: job.id, sessionId, connectionId, localPath: job.sourcePath,
+            remoteDir, overwrite: job.overwrite,
+          }) : commands.fileTransferDownload({
+            transferId: job.id, sessionId, connectionId, remotePath: job.sourcePath,
+            localDir, overwrite: job.overwrite,
+          }));
         } catch (error) {
           if (isCurrent() && isFileTransferSessionUnavailableError(error)) {
             markSessionDisconnected(typeof error === "string" ? error : String(error), sessionId);
@@ -889,7 +865,7 @@ export function FileTransferPage({
         }
       }, async (job) => {
         try {
-          await invoke("file_transfer_cancel", { request: { transferId: job.id } });
+          await commands.fileTransferCancel({ transferId: job.id });
         } catch (error) {
           if (isCurrent()) setConnectionError(typeof error === "string" ? error : String(error));
           throw error;

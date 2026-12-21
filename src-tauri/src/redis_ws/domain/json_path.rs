@@ -5,7 +5,7 @@ const MAX_JSON_PATH_BYTES: usize = 512;
 const MAX_JSON_PAYLOAD_BYTES: usize = 5 * 1024 * 1024;
 const MAX_JSON_ARRAY_APPEND_VALUES: usize = 500;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct GetJsonPathInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -19,7 +19,7 @@ impl GetJsonPathInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct SetJsonPathInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -35,7 +35,7 @@ impl SetJsonPathInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct AppendJsonArrayInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -51,7 +51,7 @@ impl AppendJsonArrayInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DeleteJsonPathInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -65,7 +65,7 @@ impl DeleteJsonPathInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct JsonPathValue {
     pub key: RedisBytes,
     pub path: String,
@@ -74,7 +74,7 @@ pub struct JsonPathValue {
     pub ttl_ms: i64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct JsonMutationResult {
     pub key: RedisBytes,
     pub path: String,

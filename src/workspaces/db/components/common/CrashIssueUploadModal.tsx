@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Alert, Input, Modal, Typography } from "antd";
-import { invoke } from "@tauri-apps/api/core";
+import { commands } from "../../../../ipc/bindings";
 import { copyTextWithBreadcrumb } from "../../utils/crashBreadcrumbs";
 
 const { Link, Text } = Typography;
@@ -20,13 +20,7 @@ async function invokeCreateGithubIssue(
   title: string,
   body: string
 ): Promise<string> {
-  return invoke<string>("create_github_issue", {
-    owner,
-    repo,
-    token,
-    title,
-    body,
-  });
+  return commands.createGithubIssue(owner, repo, token, title, body);
 }
 
 function openGithubNewIssuePage(

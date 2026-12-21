@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { invoke, convertFileSrc } from "@tauri-apps/api/core";
+import { convertFileSrc } from "@tauri-apps/api/core";
+import { commands } from "../../../ipc/bindings";
 import { Check, ImagePlus, Monitor, Moon, Palette, Save, Sun, Terminal } from "lucide-react";
 import { Button } from "@terminal/components/ui/button";
 import { Input } from "@terminal/components/ui/input";
@@ -92,7 +93,7 @@ export function Settings() {
     setWallpaperError(null);
     try {
       // 壁纸由 Rust 校验并复制进应用数据目录，资源协议只开放该目录。
-      const path = await invoke<string | null>("pick_terminal_wallpaper");
+      const path = await commands.pickTerminalWallpaper();
       if (!path) return;
 
       const url = convertFileSrc(path);
@@ -104,22 +105,20 @@ export function Settings() {
         s.terminalScrollbackLines
       );
 
-      await invoke("update_settings", {
-        settings: {
-          fontSize: s.fontSize,
-          fontFamily: s.fontFamily,
-          theme: s.theme,
-          terminalColorScheme: DYNAMIC_TERMINAL_COLOR_SCHEME_ID,
-          terminalDynamicWallpaperPath: path,
-          terminalDynamicThemeJson: themeJson,
-          terminalDynamicWallpaperOpacity: clampTerminalWallpaperOpacity(
-            s.terminalDynamicWallpaperOpacity
-          ),
-          terminalCursorStyle: s.terminalCursorStyle,
-          terminalScrollbackLines,
-          terminalCharset: normalizeTerminalCharset(s.terminalCharset),
-          diagnosticLoggingEnabled: s.diagnosticLoggingEnabled,
-        },
+      await commands.updateSettings({
+        fontSize: s.fontSize,
+        fontFamily: s.fontFamily,
+        theme: s.theme,
+        terminalColorScheme: DYNAMIC_TERMINAL_COLOR_SCHEME_ID,
+        terminalDynamicWallpaperPath: path,
+        terminalDynamicThemeJson: themeJson,
+        terminalDynamicWallpaperOpacity: clampTerminalWallpaperOpacity(
+          s.terminalDynamicWallpaperOpacity
+        ),
+        terminalCursorStyle: s.terminalCursorStyle,
+        terminalScrollbackLines,
+        terminalCharset: normalizeTerminalCharset(s.terminalCharset),
+        diagnosticLoggingEnabled: s.diagnosticLoggingEnabled,
       });
 
       setForm((prev) => ({
@@ -142,7 +141,7 @@ export function Settings() {
   };
 
   useEffect(() => {
-    invoke<SettingsForm>("get_settings")
+    commands.getSettings()
       .then((settings) => {
         setForm({
           fontSize: settings.fontSize ?? 14,
@@ -177,22 +176,20 @@ export function Settings() {
       const terminalScrollbackLines = clampTerminalScrollbackLines(
         form.terminalScrollbackLines
       );
-      await invoke("update_settings", {
-        settings: {
-          fontSize: form.fontSize,
-          fontFamily: form.fontFamily,
-          theme: form.theme,
-          terminalColorScheme: form.terminalColorScheme,
-          terminalDynamicWallpaperPath: form.terminalDynamicWallpaperPath,
-          terminalDynamicThemeJson: form.terminalDynamicThemeJson,
-          terminalDynamicWallpaperOpacity: clampTerminalWallpaperOpacity(
-            form.terminalDynamicWallpaperOpacity
-          ),
-          terminalCursorStyle: form.terminalCursorStyle,
-          terminalScrollbackLines,
-          terminalCharset: normalizeTerminalCharset(form.terminalCharset),
-          diagnosticLoggingEnabled: form.diagnosticLoggingEnabled,
-        },
+      await commands.updateSettings({
+        fontSize: form.fontSize,
+        fontFamily: form.fontFamily,
+        theme: form.theme,
+        terminalColorScheme: form.terminalColorScheme,
+        terminalDynamicWallpaperPath: form.terminalDynamicWallpaperPath,
+        terminalDynamicThemeJson: form.terminalDynamicThemeJson,
+        terminalDynamicWallpaperOpacity: clampTerminalWallpaperOpacity(
+          form.terminalDynamicWallpaperOpacity
+        ),
+        terminalCursorStyle: form.terminalCursorStyle,
+        terminalScrollbackLines,
+        terminalCharset: normalizeTerminalCharset(form.terminalCharset),
+        diagnosticLoggingEnabled: form.diagnosticLoggingEnabled,
       });
       setForm((f) => ({ ...f, terminalScrollbackLines }));
       window.dispatchEvent(new CustomEvent(SSHX_SETTINGS_UPDATED_EVENT));
@@ -223,11 +220,9 @@ export function Settings() {
       terminalDynamicWallpaperOpacity: opacity,
     };
     try {
-      await invoke("update_settings", {
-        settings: {
-          ...current,
-          terminalScrollbackLines: clampTerminalScrollbackLines(current.terminalScrollbackLines),
-        },
+      await commands.updateSettings({
+        ...current,
+        terminalScrollbackLines: clampTerminalScrollbackLines(current.terminalScrollbackLines),
       });
       window.dispatchEvent(new CustomEvent(SSHX_SETTINGS_UPDATED_EVENT));
     } catch (err) {

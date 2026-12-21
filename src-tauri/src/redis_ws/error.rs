@@ -138,6 +138,25 @@ impl AppError {
     }
 }
 
+/// `AppError` 的 IPC 线上格式，仅用于生成前端绑定，需与下方 `Serialize` 实现保持一致。
+#[allow(dead_code)]
+#[derive(serde::Serialize, specta::Type)]
+#[serde(rename = "AppError")]
+struct AppErrorWire {
+    code: String,
+    message: String,
+    #[specta(optional)]
+    diagnostics: Option<String>,
+    #[specta(optional)]
+    challenge_id: Option<String>,
+}
+
+impl specta::Type for AppError {
+    fn definition(types: &mut specta::Types) -> specta::datatype::DataType {
+        AppErrorWire::definition(types)
+    }
+}
+
 impl Serialize for AppError {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where

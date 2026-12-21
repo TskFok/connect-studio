@@ -11,7 +11,7 @@ use tokio::sync::{watch, Notify};
 const CHUNK_BYTES: usize = 8 * 1024;
 const WINDOW: usize = 8;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AiStreamEvent {
     request_id: String,

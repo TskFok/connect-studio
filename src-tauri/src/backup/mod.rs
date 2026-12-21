@@ -43,14 +43,15 @@ const NONCE: usize = 12;
 
 type IdMap = HashMap<String, String>;
 
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename = "BackupMode")]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum Mode {
     Merge,
     Replace,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, specta::Type)]
 struct Envelope {
     format: String,
     version: u32,
@@ -58,7 +59,7 @@ struct Envelope {
     ciphertext: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, specta::Type)]
 struct Backup {
     format: String,
     version: u32,
@@ -77,7 +78,7 @@ struct Backup {
 fn read_database_backup<'de, D: serde::Deserializer<'de>>(
     de: D,
 ) -> Result<ConnectionStorageData, D::Error> {
-    #[derive(Deserialize)]
+    #[derive(Deserialize, specta::Type)]
     struct DatabaseBackup {
         connections: Vec<crate::db_ws::models::types::ConnectionConfig>,
         groups: Vec<crate::db_ws::models::types::ConnectionGroup>,
@@ -89,7 +90,7 @@ fn read_database_backup<'de, D: serde::Deserializer<'de>>(
     })
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 pub(crate) struct BackupCounts {
     terminal_groups: usize,
     terminal_connections: usize,

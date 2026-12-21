@@ -24,7 +24,7 @@ describe("CollectionDetails", () => {
     expect(screen.queryByText("first")).not.toBeInTheDocument();
     expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: {
       connection_id: "local", key: "h", kind: "hash", cursor: "18446744073709551615", count: 100, pattern: "*",
-    } });
+    } }, undefined);
   });
 
   it("切键后忽略旧分页请求，不覆盖新键内容", async () => {
@@ -49,7 +49,7 @@ describe("CollectionDetails", () => {
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("mutate_collection", { input: {
       connection_id: "local", key: "h", mutation: { operation: "hash_delete", field: "field" },
-    } }));
+    } }, undefined));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(3));
   });
 
@@ -62,7 +62,7 @@ describe("CollectionDetails", () => {
     expect(await screen.findByText("match")).toBeInTheDocument();
     expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: {
       connection_id: "local", key: "h", kind: "set", cursor: "0", count: 100, pattern: "match*",
-    } });
+    } }, undefined);
   });
 
   it("旧写入完成后不刷新已切换的新键或触发变更回调", async () => {
@@ -97,7 +97,7 @@ describe("CollectionDetails", () => {
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认添加" }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("mutate_collection", { input: {
       connection_id: "local", key: "items", mutation,
-    } }));
+    } }, undefined));
   });
 
   it.each(["键", "连接", "禁用", "编辑值", "编辑目标"])("确认期间变更%s会取消旧操作", async (change) => {

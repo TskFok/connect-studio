@@ -21,7 +21,7 @@ describe("Stream 分页与增量编辑", () => {
     await screen.findByLabelText("选择消息 1-0");
     fireEvent.change(screen.getByLabelText("消息排序"), { target: { value: "desc" } });
     await screen.findByLabelText("选择消息 9007199254740993-18446744073709551615");
-    expect(invoke).toHaveBeenLastCalledWith("get_stream_entries", { input: { connection_id: "local", key: "events", start: "-", end: "+", cursor: null, count: 100, reverse: true } });
+    expect(invoke).toHaveBeenLastCalledWith("get_stream_entries", { input: { connection_id: "local", key: "events", start: "-", end: "+", cursor: null, count: 100, reverse: true } }, undefined);
   });
   it("原生确认不可用时仍可通过应用内确认新增和删除消息，取消不发送写请求", async () => {
     render(<StreamEntries connectionId="local" streamKey="events" />);
@@ -37,13 +37,13 @@ describe("Stream 分页与增量编辑", () => {
     fireEvent.click(screen.getByRole("button", { name: "添加消息" }));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认添加" }));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("已添加消息 3-0"));
-    expect(invoke).toHaveBeenCalledWith("add_stream_entry", { input: { connection_id: "local", key: "events", id: "*", fields: [{ field: "a", value: "b" }, { field: "a", value: "" }] } });
+    expect(invoke).toHaveBeenCalledWith("add_stream_entry", { input: { connection_id: "local", key: "events", id: "*", fields: [{ field: "a", value: "b" }, { field: "a", value: "" }] } }, undefined);
     await screen.findByLabelText("选择消息 1-0");
     fireEvent.click(screen.getByLabelText("选择消息 1-0"));
     fireEvent.click(screen.getByRole("button", { name: "删除选中消息" }));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("已删除 1 条消息"));
-    expect(invoke).toHaveBeenCalledWith("delete_stream_entries", { input: { connection_id: "local", key: "events", ids: ["1-0"] } });
+    expect(invoke).toHaveBeenCalledWith("delete_stream_entries", { input: { connection_id: "local", key: "events", ids: ["1-0"] } }, undefined);
     expect(window.confirm).not.toHaveBeenCalled();
   });
   it("确认期间重复点击只显示一次提示，提交期间不重复写入", async () => {
@@ -114,7 +114,7 @@ describe("Stream 分页与增量编辑", () => {
     fireEvent.change(screen.getByLabelText("消息字段 JSON"), { target: { value: '[["a","b"]]' } });
     fireEvent.click(screen.getByRole("button", { name: "添加消息" }));
     fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认添加" }));
-    await waitFor(() => expect(invoke).toHaveBeenCalledWith("add_stream_entry", { input: { connection_id: "other", key: "events", id: "*", fields: [{ field: "a", value: "b" }] } }));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("add_stream_entry", { input: { connection_id: "other", key: "events", id: "*", fields: [{ field: "a", value: "b" }] } }, undefined));
     rerender(<StreamEntries connectionId="local" streamKey="other" onChanged={changed} />);
     await screen.findByLabelText("选择消息 1-0");
     rerender(<StreamEntries connectionId="other" streamKey="events" onChanged={changed} />);

@@ -6,14 +6,14 @@ pub const MAX_ARRAY_BATCH_ELEMENTS: usize = 500;
 pub const MAX_ARRAY_VALUE_BYTES: usize = 1024 * 1024;
 pub const MAX_ARRAY_INDEX_BYTES: usize = 20;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ArrayCreateMode {
     Contiguous,
     Sparse,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ArrayElement {
     pub index: String,
     pub value: String,
@@ -26,13 +26,13 @@ impl ArrayElement {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ArrayCell {
     pub index: String,
     pub value: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ArraySummary {
     pub key: RedisBytes,
     pub length: String,
@@ -40,7 +40,7 @@ pub struct ArraySummary {
     pub next_index: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ArrayRange {
     pub cells: Vec<ArrayCell>,
     pub start: String,
@@ -48,33 +48,33 @@ pub struct ArrayRange {
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ArrayScan {
     pub elements: Vec<ArrayElement>,
     pub next_start: Option<String>,
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ArraySearchResult {
     pub elements: Vec<ArrayElement>,
     pub total: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ArrayAggregateResult {
     pub operation: String,
     pub value: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ArrayMutationResult {
     pub affected: u64,
     pub key_exists: bool,
     pub next_index: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ArrayKeyInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -86,7 +86,7 @@ impl ArrayKeyInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct CreateArrayInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -142,7 +142,7 @@ impl CreateArrayInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ArrayRangeInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -157,7 +157,7 @@ impl ArrayRangeInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ArrayScanInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -176,7 +176,7 @@ impl ArrayScanInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ArrayElementInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -190,7 +190,7 @@ impl ArrayElementInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ArrayMultiGetInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -210,7 +210,7 @@ impl ArrayMultiGetInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SetArrayElementInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -226,7 +226,7 @@ impl SetArrayElementInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct AppendArrayInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -240,7 +240,7 @@ impl AppendArrayInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DeleteArrayElementsInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -260,7 +260,7 @@ impl DeleteArrayElementsInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DeleteArrayRangeInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -275,7 +275,7 @@ impl DeleteArrayRangeInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ArrayPredicate {
     pub criteria: String,
     pub value: String,
@@ -290,7 +290,7 @@ impl ArrayPredicate {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SearchArrayInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -326,7 +326,7 @@ impl SearchArrayInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum ArrayAggregateOperation {
     Sum,
@@ -339,7 +339,7 @@ pub enum ArrayAggregateOperation {
     Used,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct AggregateArrayInput {
     pub connection_id: String,
     pub key: RedisBytes,

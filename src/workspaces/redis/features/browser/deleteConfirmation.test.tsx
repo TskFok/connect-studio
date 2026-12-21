@@ -40,7 +40,7 @@ describe.each([
       fireEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
       await waitFor(() => expect(api).toHaveBeenCalledExactlyOnceWith(command, {
         input: { connection_id: "one", keys: ["user:1", "user:2"] },
-      }));
+      }, undefined));
       const submitting = screen.getByRole("button", { name: kind === "同步" ? "删除中…" : "启动中…" });
       expect(submitting).toBeDisabled();
       fireEvent.click(submitting);

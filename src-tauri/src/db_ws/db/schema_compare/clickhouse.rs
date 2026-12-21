@@ -21,7 +21,7 @@ pub(crate) fn snapshot_sql() -> &'static str {
      ORDER BY tables.name, columns.position, columns.name"
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, specta::Type)]
 struct ClickHouseSnapshotRow {
     table_name: String,
     column_name: String,

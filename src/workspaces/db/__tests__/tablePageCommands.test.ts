@@ -12,7 +12,7 @@ describe("表浏览分页命令", () => {
     await queryTableData("conn", "db", "users", 8, 50, undefined);
     expect(invoke).toHaveBeenCalledWith(
       "query_table_data",
-      expect.objectContaining({ page: 8, navigation: null })
+      expect.objectContaining({ page: 8, navigation: null }), undefined
     );
   });
 
@@ -51,7 +51,7 @@ describe("表浏览分页命令", () => {
     );
     expect(invoke).toHaveBeenCalledWith(
       "query_table_data",
-      expect.objectContaining({ navigation })
+      expect.objectContaining({ navigation }), undefined
     );
     expect(received).toBe(result);
   });

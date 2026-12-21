@@ -27,7 +27,7 @@ use terminal::ssh::host_key_prompt::HostKeyPromptManager;
 use terminal::ssh::manager::SessionManager;
 use terminal::ssh::prompt::AuthPromptManager;
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, specta::Type)]
 pub struct AppInfo {
     pub name: &'static str,
     pub version: &'static str,
@@ -42,51 +42,15 @@ fn get_app_info() -> AppInfo {
     }
 }
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-    logging::init();
-
-    #[cfg(target_os = "macos")]
-    {
-        // WebKit 的单词复制会携带 smart-paste 标记，使粘贴自动补空格。
-        // SQL / 数据库输入需要保留原文；此偏好会被 WebKit 缓存，必须在创建 WebView 前关闭。
-        use objc2_foundation::{NSString, NSUserDefaults};
-        NSUserDefaults::standardUserDefaults()
-            .setBool_forKey(false, &NSString::from_str("WebSmartInsertDeleteEnabled"));
-    }
-
-    let builder = tauri::Builder::default();
-
-    #[cfg(desktop)]
-    let builder = builder.plugin(
-        tauri_plugin_window_state::Builder::default()
-            .with_state_flags(
-                tauri_plugin_window_state::StateFlags::SIZE
-                    | tauri_plugin_window_state::StateFlags::MAXIMIZED,
-            )
-            .build(),
-    );
-
-    builder
-        .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_clipboard_manager::init())
-        .plugin(tauri_plugin_store::Builder::default().build())
-        .plugin(tauri_plugin_websocket::init())
-        .plugin(tauri_plugin_opener::init())
-        .manage(http_client::HttpRequests::default())
-        .manage(SessionManager::new())
-        .manage(AuthPromptManager::new())
-        .manage(HostKeyPromptManager::new())
-        .manage(file_transfer_commands::TransferCancellationManager::new())
-        .manage(db_ws::DbAppState::new())
-        .manage(backup::BackupState::default())
-        .manage(local_paths::LocalPathGrants::default())
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                db_ws::confirm_data_task_exit(window.app_handle(), || api.prevent_close());
-            }
-        })
-        .invoke_handler(tauri::generate_handler![
+/// 前端可调用的全部 IPC 命令。
+///
+/// 命令元数据同时用于运行时分发和生成 `src/ipc/bindings.ts`，
+/// 新增命令只需在此登记，再运行 `npm run bindings` 更新前端绑定。
+pub(crate) fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
+    tauri_specta::Builder::<tauri::Wry>::new()
+        // 现有前端一直以 number 处理 64 位整数（时间戳、计数、字节数等），保持该约定。
+        .dangerously_cast_bigints_to_number()
+        .commands(tauri_specta::collect_commands![
             get_app_info,
             api_store::api_init,
             api_store::api_add_history,
@@ -399,9 +363,9 @@ pub fn run() {
             db_ws::commands::data::get_session_info,
             db_ws::commands::data::explain_sql,
             db_ws::commands::sql_file::preview_sql_file_import,
-            db_ws::commands::sql_file::import_sql_file,
+            db_ws::commands::sql_file::import_sql_file::<tauri::Wry>,
             db_ws::commands::sql_file::cancel_sql_import,
-            db_ws::commands::sql_file::export_database_to_file,
+            db_ws::commands::sql_file::export_database_to_file::<tauri::Wry>,
             db_ws::commands::sql_file::cancel_sql_export,
             db_ws::commands::index_cmd::list_indexes,
             db_ws::commands::index_cmd::create_index,
@@ -424,6 +388,54 @@ pub fn run() {
             db_ws::commands::routine_event::drop_event,
             db_ws::commands::routine_event::set_event_enabled,
         ])
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    logging::init();
+
+    #[cfg(target_os = "macos")]
+    {
+        // WebKit 的单词复制会携带 smart-paste 标记，使粘贴自动补空格。
+        // SQL / 数据库输入需要保留原文；此偏好会被 WebKit 缓存，必须在创建 WebView 前关闭。
+        use objc2_foundation::{NSString, NSUserDefaults};
+        NSUserDefaults::standardUserDefaults()
+            .setBool_forKey(false, &NSString::from_str("WebSmartInsertDeleteEnabled"));
+    }
+
+    let ipc_builder = ipc_builder();
+    let builder = tauri::Builder::default();
+
+    #[cfg(desktop)]
+    let builder = builder.plugin(
+        tauri_plugin_window_state::Builder::default()
+            .with_state_flags(
+                tauri_plugin_window_state::StateFlags::SIZE
+                    | tauri_plugin_window_state::StateFlags::MAXIMIZED,
+            )
+            .build(),
+    );
+
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_store::Builder::default().build())
+        .plugin(tauri_plugin_websocket::init())
+        .plugin(tauri_plugin_opener::init())
+        .manage(http_client::HttpRequests::default())
+        .manage(SessionManager::new())
+        .manage(AuthPromptManager::new())
+        .manage(HostKeyPromptManager::new())
+        .manage(file_transfer_commands::TransferCancellationManager::new())
+        .manage(db_ws::DbAppState::new())
+        .manage(backup::BackupState::default())
+        .manage(local_paths::LocalPathGrants::default())
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                db_ws::confirm_data_task_exit(window.app_handle(), || api.prevent_close());
+            }
+        })
+        .invoke_handler(ipc_builder.invoke_handler())
         .setup(|app| -> Result<(), Box<dyn std::error::Error>> {
             let app_handle = app.handle().clone();
             let master_key = Arc::new(master_key::MasterKeyProvider::system());
@@ -460,4 +472,40 @@ pub fn run() {
                 db_ws::confirm_data_task_exit(app, || api.prevent_exit());
             }
         });
+}
+
+#[cfg(test)]
+mod ipc_bindings_tests {
+    use std::path::Path;
+
+    const BINDINGS_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/ipc/bindings.ts");
+    const HEADER: &str = "// 此文件由 `npm run bindings` 根据 Rust 命令生成，请勿手动修改。\n";
+
+    fn export_to(path: &Path) {
+        super::ipc_builder()
+            .export(
+                specta_typescript::Typescript::default().header(HEADER),
+                path,
+            )
+            .expect("导出 IPC 绑定失败");
+    }
+
+    /// 前端绑定必须与 Rust 命令签名同步；`UPDATE_IPC_BINDINGS=1` 时重新生成。
+    #[test]
+    fn ipc_bindings_are_up_to_date() {
+        let committed = Path::new(BINDINGS_PATH);
+        if std::env::var_os("UPDATE_IPC_BINDINGS").is_some() {
+            export_to(committed);
+            return;
+        }
+        let dir = tempfile::tempdir().expect("创建临时目录失败");
+        let generated = dir.path().join("bindings.ts");
+        export_to(&generated);
+        let expected = std::fs::read_to_string(&generated).expect("读取生成的绑定失败");
+        let actual = std::fs::read_to_string(committed).unwrap_or_default();
+        assert!(
+            actual == expected,
+            "src/ipc/bindings.ts 与 Rust 命令签名不一致，请运行 `npm run bindings` 重新生成"
+        );
+    }
 }

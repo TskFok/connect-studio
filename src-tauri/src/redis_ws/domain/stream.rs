@@ -19,7 +19,7 @@ fn validate_stream_name(value: &str) -> Result<(), AppError> {
     Ok(())
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct GetStreamConsumerGroupsInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -31,7 +31,7 @@ impl GetStreamConsumerGroupsInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct StreamConsumerGroup {
     pub name: String,
     pub consumers: u64,
@@ -39,7 +39,7 @@ pub struct StreamConsumerGroup {
     pub last_delivered_id: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct CreateStreamConsumerGroupInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -60,7 +60,7 @@ impl CreateStreamConsumerGroupInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DeleteStreamConsumerGroupInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -74,7 +74,7 @@ impl DeleteStreamConsumerGroupInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct GetStreamConsumersInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -88,14 +88,14 @@ impl GetStreamConsumersInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct StreamConsumer {
     pub name: String,
     pub pending: u64,
     pub idle_ms: u64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct GetStreamPendingEntriesInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -122,7 +122,7 @@ impl GetStreamPendingEntriesInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct StreamPendingEntry {
     pub id: String,
     pub consumer: String,
@@ -130,7 +130,7 @@ pub struct StreamPendingEntry {
     pub deliveries: u64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct AcknowledgeStreamPendingEntriesInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -154,7 +154,7 @@ impl AcknowledgeStreamPendingEntriesInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DeleteStreamConsumerInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -170,7 +170,7 @@ impl DeleteStreamConsumerInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ClaimStreamPendingEntriesInput {
     pub connection_id: String,
     pub key: RedisBytes,

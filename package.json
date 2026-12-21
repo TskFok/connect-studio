@@ -11,6 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "lint": "eslint src",
+    "bindings": "cd src-tauri && UPDATE_IPC_BINDINGS=1 cargo test --lib ipc_bindings_are_up_to_date",
     "tauri": "tauri",
     "test": "vitest run",
     "test:watch": "vitest",

@@ -94,7 +94,7 @@ describe("SSH 主机密钥缓存清理", () => {
     expect(mockInvoke).toHaveBeenCalledExactlyOnceWith("clear_ssh_known_host", {
       host: "jump.example.com",
       port: 2202,
-    });
+    }, undefined);
     const feedback = await screen.findByRole("alert");
     expect(feedback).toHaveTextContent(/已清除.*jump\.example\.com:2202/);
   });
@@ -196,7 +196,7 @@ describe("SSH 主机密钥缓存清理", () => {
     expect(mockInvoke).toHaveBeenCalledExactlyOnceWith("clear_ssh_known_host", {
       host: "2001:db8::1",
       port: 22,
-    });
+    }, undefined);
     expect(await screen.findByRole("alert")).toHaveTextContent(/已清除/);
   });
 });

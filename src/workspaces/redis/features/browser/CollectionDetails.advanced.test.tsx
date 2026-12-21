@@ -26,13 +26,13 @@ describe("集合高级操作", () => {
     expect(invokeMock).toHaveBeenCalledTimes(1);
     accept("确认设置");
     expect(await screen.findByText("60000 ms")).toBeInTheDocument();
-    expect(invokeMock).toHaveBeenCalledWith("mutate_collection", { input: { connection_id: "local", key: "h", mutation: { operation: "hash_expire", field: "field", ttl_ms: "60000" } } });
+    expect(invokeMock).toHaveBeenCalledWith("mutate_collection", { input: { connection_id: "local", key: "h", mutation: { operation: "hash_expire", field: "field", ttl_ms: "60000" } } }, undefined);
     invokeMock.mockResolvedValueOnce(undefined).mockResolvedValueOnce(hashPage());
     fireEvent.click(screen.getByRole("button", { name: "设置字段 TTL field" }));
     fireEvent.click(screen.getByRole("button", { name: "移除 TTL" }));
     accept("确认移除");
     expect(await screen.findByText("不过期")).toBeInTheDocument();
-    expect(invokeMock).toHaveBeenCalledWith("mutate_collection", { input: { connection_id: "local", key: "h", mutation: { operation: "hash_persist", field: "field" } } });
+    expect(invokeMock).toHaveBeenCalledWith("mutate_collection", { input: { connection_id: "local", key: "h", mutation: { operation: "hash_persist", field: "field" } } }, undefined);
   });
 
   it("字段 TTL 不可用时保持 Hash 浏览编辑可用", async () => {
@@ -82,7 +82,7 @@ describe("集合高级操作", () => {
     fireEvent.change(screen.getByLabelText("字段 TTL（毫秒）"), { target: { value: "3153600000000" } });
     fireEvent.click(screen.getByRole("button", { name: "设置 TTL" }));
     accept("确认设置");
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("mutate_collection", { input: { connection_id: "local", key: "h", mutation: { operation: "hash_expire", field: "field", ttl_ms: "3153600000000" } } }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("mutate_collection", { input: { connection_id: "local", key: "h", mutation: { operation: "hash_expire", field: "field", ttl_ms: "3153600000000" } } }, undefined));
   });
 
   it("按负索引查询，使用返回的绝对索引编辑，并在越界时清除旧结果", async () => {
@@ -92,21 +92,21 @@ describe("集合高级操作", () => {
     fireEvent.change(screen.getByLabelText("查询索引"), { target: { value: "-1" } });
     fireEvent.click(screen.getByRole("button", { name: "查询索引" }));
     expect(await screen.findByText("tail")).toBeInTheDocument();
-    expect(invokeMock).toHaveBeenLastCalledWith("get_list_entry", { input: { connection_id: "local", key: "l", index: "-1" } });
+    expect(invokeMock).toHaveBeenLastCalledWith("get_list_entry", { input: { connection_id: "local", key: "l", index: "-1" } }, undefined);
     fireEvent.click(screen.getByRole("button", { name: "编辑查询结果 249" }));
     expect(screen.getByLabelText("值")).toHaveValue("tail");
     fireEvent.change(screen.getByLabelText("值"), { target: { value: "updated" } });
     invokeMock.mockResolvedValueOnce(undefined).mockResolvedValueOnce(listPage);
     fireEvent.click(screen.getByRole("button", { name: "保存此项" }));
     accept("确认保存");
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("mutate_collection", { input: { connection_id: "local", key: "l", mutation: { operation: "list_set", index: "249", value: "updated" } } }));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("mutate_collection", { input: { connection_id: "local", key: "l", mutation: { operation: "list_set", index: "249", value: "updated" } } }, undefined));
     await waitFor(() => expect(screen.getByRole("button", { name: "查询索引" })).toBeEnabled());
     invokeMock.mockResolvedValueOnce(null);
     fireEvent.change(screen.getByLabelText("查询索引"), { target: { value: "9223372036854775807" } });
     fireEvent.click(screen.getByRole("button", { name: "查询索引" }));
     expect(await screen.findByText(/该索引不存在/)).toBeInTheDocument();
     expect(screen.queryByText("tail")).not.toBeInTheDocument();
-    expect(invokeMock).toHaveBeenLastCalledWith("get_list_entry", { input: { connection_id: "local", key: "l", index: "9223372036854775807" } });
+    expect(invokeMock).toHaveBeenLastCalledWith("get_list_entry", { input: { connection_id: "local", key: "l", index: "9223372036854775807" } }, undefined);
   });
 
   it("切换键后忽略旧索引查询结果", async () => {
@@ -141,7 +141,7 @@ describe("集合高级操作", () => {
     expect(screen.queryByText("middle")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
     expect(changed).toHaveBeenCalledOnce();
-    expect(invokeMock).toHaveBeenCalledWith("mutate_collection", { input: { connection_id: "local", key: "l", mutation: { operation: "list_trim", count: "150", from_head: fromHead } } });
+    expect(invokeMock).toHaveBeenCalledWith("mutate_collection", { input: { connection_id: "local", key: "l", mutation: { operation: "list_trim", count: "150", from_head: fromHead } } }, undefined);
   });
 
   it("拒绝无效索引和批量删除数量，清空整个 List 后显示空状态", async () => {
@@ -172,17 +172,17 @@ describe("集合高级操作", () => {
     expect(screen.queryByLabelText("成员匹配模式")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     await screen.findByText("middle");
-    expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: { connection_id: "local", key: "z", kind: "zset", cursor: "100", count: 100, pattern: "*", order: "score_asc" } });
+    expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: { connection_id: "local", key: "z", kind: "zset", cursor: "100", count: 100, pattern: "*", order: "score_asc" } }, undefined);
     fireEvent.change(screen.getByLabelText("浏览顺序"), { target: { value: "score_desc" } });
     await screen.findByText("highest");
     expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
-    expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: { connection_id: "local", key: "z", kind: "zset", cursor: "0", count: 100, pattern: "*", order: "score_desc" } });
+    expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: { connection_id: "local", key: "z", kind: "zset", cursor: "0", count: 100, pattern: "*", order: "score_desc" } }, undefined);
     fireEvent.change(screen.getByLabelText("浏览顺序"), { target: { value: "scan" } });
     await screen.findByText("scan-result");
     fireEvent.change(screen.getByLabelText("成员匹配模式"), { target: { value: "match*" } });
     fireEvent.click(screen.getByRole("button", { name: "搜索" }));
     await screen.findByText("match-result");
-    expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: { connection_id: "local", key: "z", kind: "zset", cursor: "0", count: 100, pattern: "match*", order: "scan" } });
+    expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: { connection_id: "local", key: "z", kind: "zset", cursor: "0", count: 100, pattern: "match*", order: "scan" } }, undefined);
   });
 
   it("切换排序请求失败时保留原排序与页码，写入后沿用原排序刷新", async () => {
@@ -201,6 +201,6 @@ describe("集合高级操作", () => {
     fireEvent.click(screen.getByRole("button", { name: "保存此项" }));
     accept("确认保存");
     await waitFor(() => expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled());
-    expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: { connection_id: "local", key: "z", kind: "zset", cursor: "0", count: 100, pattern: "*", order: "score_asc" } });
+    expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: { connection_id: "local", key: "z", kind: "zset", cursor: "0", count: 100, pattern: "*", order: "score_asc" } }, undefined);
   });
 });

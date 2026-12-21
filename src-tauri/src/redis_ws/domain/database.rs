@@ -2,7 +2,7 @@ use std::collections::HashMap;
 
 use crate::redis_ws::error::AppError;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct InstanceOverview {
     pub server_version: Option<String>,
     pub redis_mode: Option<String>,
@@ -17,13 +17,13 @@ pub struct InstanceOverview {
     pub modules: Vec<ModuleSummary>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ModuleSummary {
     pub name: String,
     pub version: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct InstanceDetails {
     pub overview: InstanceOverview,
     pub clients: ClientDetails,
@@ -34,7 +34,7 @@ pub struct InstanceDetails {
     pub command_stats: Vec<CommandStat>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ClientDetails {
     pub connected_clients: Option<u64>,
     pub blocked_clients: Option<u64>,
@@ -42,7 +42,7 @@ pub struct ClientDetails {
     pub max_clients: Option<u64>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct MemoryDetails {
     pub used_memory_bytes: Option<u64>,
     pub used_memory_peak_bytes: Option<u64>,
@@ -52,7 +52,7 @@ pub struct MemoryDetails {
     pub allocator_resident_bytes: Option<u64>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct StatsDetails {
     pub instantaneous_ops_per_sec: Option<u64>,
     pub expired_keys: Option<u64>,
@@ -60,7 +60,7 @@ pub struct StatsDetails {
     pub hit_rate: Option<f64>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct PersistenceDetails {
     pub loading: Option<bool>,
     pub rdb_last_save_time: Option<u64>,
@@ -69,7 +69,7 @@ pub struct PersistenceDetails {
     pub aof_rewrite_in_progress: Option<bool>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ReplicationDetails {
     pub role: Option<String>,
     pub connected_replicas: Option<u64>,
@@ -77,7 +77,7 @@ pub struct ReplicationDetails {
     pub master_repl_offset: Option<u64>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct CommandStat {
     pub command: String,
     pub calls: Option<u64>,
@@ -87,7 +87,7 @@ pub struct CommandStat {
     pub failed_calls: Option<u64>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DatabaseOverview {
     pub database: u8,
     pub key_count: Option<u64>,
@@ -95,7 +95,7 @@ pub struct DatabaseOverview {
     pub avg_ttl_ms: Option<u64>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SelectDatabaseInput {
     pub connection_id: String,
     pub database: u8,

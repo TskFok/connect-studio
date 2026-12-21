@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { commands } from "../../../../ipc/bindings";
 import type { CommandResult } from "../../lib/types";
 
 export interface CliSessionInput { connection_id: string; session_id: string }
@@ -9,6 +9,6 @@ export interface CliReply {
   session_closed: boolean;
   truncated: boolean;
 }
-export function openCliSession(input: CliSessionInput): Promise<void> { return invoke("open_cli_session", { input }); }
-export function executeCliCommand(input: CliCommandInput): Promise<CliReply> { return invoke("execute_cli_command", { input }); }
-export function closeCliSession(input: CliSessionInput): Promise<void> { return invoke("close_cli_session", { input }); }
+export async function openCliSession(input: CliSessionInput): Promise<void> { await commands.openCliSession(input); }
+export function executeCliCommand(input: CliCommandInput): Promise<CliReply> { return commands.executeCliCommand(input); }
+export async function closeCliSession(input: CliSessionInput): Promise<void> { await commands.closeCliSession(input); }

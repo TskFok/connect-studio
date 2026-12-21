@@ -38,8 +38,8 @@ describe("connection catalog", () => {
     expect(third).toBe(first);
     await first;
     expect(invoke).toHaveBeenCalledTimes(2);
-    expect(invoke).toHaveBeenCalledWith("list_connection_summaries");
-    expect(invoke).toHaveBeenCalledWith("list_groups");
+    expect(invoke).toHaveBeenCalledWith("list_connection_summaries", undefined, undefined);
+    expect(invoke).toHaveBeenCalledWith("list_groups", undefined, undefined);
     expect(useAppStore.getState().connections[0]).not.toHaveProperty("password");
   });
 
@@ -86,7 +86,7 @@ describe("connection catalog", () => {
       return undefined;
     });
     await loadConnectionCatalog();
-    await mutateConnectionCatalog(command, { request: {} });
+    await mutateConnectionCatalog(() => invoke(command, { request: {} }));
     expect(listCalls).toBe(2);
     expect(useAppStore.getState().connections[0].id).toBe("version-2");
   });
@@ -98,7 +98,7 @@ describe("connection catalog", () => {
       throw new Error("write failed");
     });
     const cached = await loadConnectionCatalog();
-    await expect(mutateConnectionCatalog("delete_connection", { id: "cached" })).rejects.toThrow("write failed");
+    await expect(mutateConnectionCatalog(() => invoke("delete_connection", { id: "cached" }))).rejects.toThrow("write failed");
     expect(await loadConnectionCatalog()).toBe(cached);
     expect(invoke).toHaveBeenCalledTimes(3);
   });
@@ -117,7 +117,7 @@ describe("connection catalog", () => {
       return "saved";
     });
     await loadConnectionCatalog();
-    await expect(mutateConnectionCatalog<string>("reorder_connections", { request: {} }))
+    await expect(mutateConnectionCatalog(() => invoke<string>("reorder_connections", { request: {} })))
       .resolves.toBe("saved");
     expect(writes).toBe(1);
     expect(useAppStore.getState().connections[0].id).toBe("before");
@@ -137,7 +137,7 @@ describe("connection catalog", () => {
       return undefined;
     });
     const preReorderLoad = loadConnectionCatalog();
-    await mutateConnectionCatalog("reorder_connections", { request: {} });
+    await mutateConnectionCatalog(() => invoke("reorder_connections", { request: {} }));
     old.resolve([summary("old-order")]);
     await preReorderLoad;
     expect(useAppStore.getState().connections.map((item) => item.id)).toEqual(["reordered"]);

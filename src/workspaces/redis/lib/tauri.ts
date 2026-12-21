@@ -1,5 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { invokeBinary as invoke } from "./binaryIpc";
+import { redisCommands } from "./binaryIpc";
 
 import type {
   AggregateArrayInput,
@@ -145,9 +145,9 @@ function normalizeError(error: unknown): IpcError {
   return { ...IPC_ERROR };
 }
 
-async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+async function call<T>(request: Promise<T>): Promise<T> {
   try {
-    return args === undefined ? await invoke<T>(command) : await invoke<T>(command, args);
+    return await request;
   } catch (error) {
     throw normalizeError(error);
   }
@@ -155,201 +155,186 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 
 export function listConnections(): Promise<ConnectionProfile[]> {
   if (isBrowserPreview()) return Promise.resolve([]);
-  return call<ConnectionProfile[]>("list_connections");
+  return call(redisCommands.listConnections());
 }
 
 export function listTerminalSshHosts(): Promise<TerminalSshHostSummary[]> {
   if (isBrowserPreview()) return Promise.resolve([]);
-  return call<TerminalSshHostSummary[]>("list_connection_summaries");
+  return call(redisCommands.listConnectionSummaries());
 }
 
 export function saveConnection(
   input: SaveConnectionInput,
 ): Promise<ConnectionProfile> {
-  return call<ConnectionProfile>("save_connection", { input });
+  return call(redisCommands.saveConnection(input));
 }
 
-export function deleteConnection(connectionId: string): Promise<void> {
-  return call<void>("redis_delete_connection", { connection_id: connectionId });
+export async function deleteConnection(connectionId: string): Promise<void> {
+  await call(redisCommands.redisDeleteConnection(connectionId));
 }
 
 export function testConnection(input: SaveConnectionInput): Promise<ConnectionInfo> {
-  return call<ConnectionInfo>("redis_test_connection", { input });
+  return call(redisCommands.redisTestConnection(input));
 }
 
 export function openConnection(connectionId: string): Promise<ConnectionInfo> {
-  return call<ConnectionInfo>("open_connection", { connection_id: connectionId });
+  return call(redisCommands.openConnection(connectionId));
 }
 
 export function getSshHostKeyChallenge(challengeId: string): Promise<SshHostKeyChallenge> {
-  return call<SshHostKeyChallenge>("get_ssh_host_key_challenge", { challenge_id: challengeId });
+  return call(redisCommands.getSshHostKeyChallenge(challengeId));
 }
 
-export function trustSshHostKey(challengeId: string): Promise<void> {
-  return call<void>("trust_ssh_host_key", { challenge_id: challengeId });
+export async function trustSshHostKey(challengeId: string): Promise<void> {
+  await call(redisCommands.trustSshHostKey(challengeId));
 }
 
-export function discardSshHostKey(challengeId: string): Promise<void> {
-  return call<void>("discard_ssh_host_key", { challenge_id: challengeId });
+export async function discardSshHostKey(challengeId: string): Promise<void> {
+  await call(redisCommands.discardSshHostKey(challengeId));
 }
 
-export function clearSshKnownHosts(): Promise<void> {
-  return call<void>("clear_ssh_known_hosts");
+export async function clearSshKnownHosts(): Promise<void> {
+  await call(redisCommands.clearSshKnownHosts());
 }
 
-export function closeConnection(connectionId: string): Promise<void> {
-  return call<void>("close_connection", { connection_id: connectionId });
+export async function closeConnection(connectionId: string): Promise<void> {
+  await call(redisCommands.closeConnection(connectionId));
 }
 
-export function closeConnectionIfCurrent(connectionId: string, connectionToken: string): Promise<void> {
-  return call<void>("close_connection_if_current", {
-    connection_id: connectionId,
-    connection_token: connectionToken,
-  });
+export async function closeConnectionIfCurrent(connectionId: string, connectionToken: string): Promise<void> {
+  await call(redisCommands.closeConnectionIfCurrent(connectionId, connectionToken));
 }
 
 export function scanKeys(input: ScanKeysInput): Promise<ScanPage> {
-  return call<ScanPage>("scan_keys", { input });
+  return call(redisCommands.scanKeys(input));
 }
 
 export function scanAllKeys(input: ScanAllKeysInput): Promise<KeySummary[]> {
-  return call<KeySummary[]>("scan_all_keys", { input });
+  return call(redisCommands.scanAllKeys(input));
 }
 
 export function getClusterTopology(connectionId: string): Promise<ClusterTopology> {
-  return call<ClusterTopology>("get_cluster_topology", { connection_id: connectionId });
+  return call(redisCommands.getClusterTopology(connectionId));
 }
 
 export function refreshClusterTopology(connectionId: string): Promise<ClusterTopology> {
-  return call<ClusterTopology>("refresh_cluster_topology", { connection_id: connectionId });
+  return call(redisCommands.refreshClusterTopology(connectionId));
 }
 
 export function exportKeys(input: ExportKeysInput): Promise<ExportedKey[]> {
-  return call<ExportedKey[]>("export_keys", { input });
+  return call(redisCommands.exportKeys(input));
 }
 
 export function importKeys(input: ImportKeysInput): Promise<number> {
-  return call<number>("import_keys", { input });
+  return call(redisCommands.importKeys(input));
 }
 
 export function getInstanceOverview(connectionId: string): Promise<InstanceOverview> {
-  return call<InstanceOverview>("get_instance_overview", {
-    connection_id: connectionId,
-  });
+  return call(redisCommands.getInstanceOverview(connectionId));
 }
 
 export function getInstanceDetails(connectionId: string): Promise<InstanceDetails> {
-  return call<InstanceDetails>("get_instance_details", {
-    connection_id: connectionId,
-  });
+  return call(redisCommands.getInstanceDetails(connectionId));
 }
 
 export function getModuleCapabilities(
   connectionId: string,
 ): Promise<ModuleCapabilities> {
-  return call<ModuleCapabilities>("get_module_capabilities", {
-    connection_id: connectionId,
-  });
+  return call(redisCommands.getModuleCapabilities(connectionId));
 }
 
 export function listSearchIndexes(
   connectionId: string,
 ): Promise<ListSearchIndexesResult> {
-  return call<ListSearchIndexesResult>("list_search_indexes", {
-    connection_id: connectionId,
-  });
+  return call(redisCommands.listSearchIndexes(connectionId));
 }
 
-export function createSearchIndex(input: CreateSearchIndexInput): Promise<void> {
-  return call<void>("create_search_index", { input });
+export async function createSearchIndex(input: CreateSearchIndexInput): Promise<void> {
+  await call(redisCommands.createSearchIndex(input));
 }
 
 export function getSearchIndex(input: SearchIndexInput): Promise<SearchIndexInfo> {
-  return call<SearchIndexInfo>("get_search_index", { input });
+  return call(redisCommands.getSearchIndex(input));
 }
 
-export function deleteSearchIndex(input: SearchIndexInput): Promise<void> {
-  return call<void>("delete_search_index", { input });
+export async function deleteSearchIndex(input: SearchIndexInput): Promise<void> {
+  await call(redisCommands.deleteSearchIndex(input));
 }
 
 export function searchKeys(input: SearchQueryInput): Promise<SearchQueryResult> {
-  return call<SearchQueryResult>("search_keys", { input });
+  return call(redisCommands.searchKeys(input));
 }
 
 export function getKeySearchIndexes(
   input: GetKeySearchIndexesInput,
 ): Promise<KeySearchIndexSummary[]> {
-  return call<KeySearchIndexSummary[]>("get_key_search_indexes", { input });
+  return call(redisCommands.getKeySearchIndexes(input));
 }
 
 export function analyzeDatabase(
   input: AnalyzeDatabaseInput,
 ): Promise<DatabaseAnalysisReport> {
-  return call<DatabaseAnalysisReport>("analyze_database", { input });
+  return call(redisCommands.analyzeDatabase(input));
 }
 
 export function getDatabaseOverview(connectionId: string): Promise<DatabaseOverview[]> {
-  return call<DatabaseOverview[]>("get_database_overview", {
-    connection_id: connectionId,
-  });
+  return call(redisCommands.getDatabaseOverview(connectionId));
 }
 
 export function selectDatabase(input: SelectDatabaseInput): Promise<ConnectionProfile> {
-  return call<ConnectionProfile>("select_database", { input });
+  return call(redisCommands.selectDatabase(input));
 }
 
 export function getSlowLogs(input: GetSlowLogsInput): Promise<SlowLogEntry[]> {
-  return call<SlowLogEntry[]>("get_slow_logs", { input });
+  return call(redisCommands.getSlowLogs(input));
 }
 
-export function clearSlowLogs(connectionId: string): Promise<void> {
-  return call<void>("clear_slow_logs", { connection_id: connectionId });
+export async function clearSlowLogs(connectionId: string): Promise<void> {
+  await call(redisCommands.clearSlowLogs(connectionId));
 }
 
 export function getSlowLogConfig(connectionId: string): Promise<SlowLogConfig> {
-  return call<SlowLogConfig>("get_slow_log_config", {
-    connection_id: connectionId,
-  });
+  return call(redisCommands.getSlowLogConfig(connectionId));
 }
 
 export function updateSlowLogConfig(
   input: UpdateSlowLogConfigInput,
 ): Promise<SlowLogConfig> {
-  return call<SlowLogConfig>("update_slow_log_config", { input });
+  return call(redisCommands.updateSlowLogConfig(input));
 }
 
 export function startPubSub(input: StartPubSubInput): Promise<PubSubSession> {
-  return call<PubSubSession>("start_pub_sub", { input });
+  return call(redisCommands.startPubSub(input));
 }
 
-export function stopPubSub(input: StopPubSubInput): Promise<void> {
-  return call<void>("stop_pub_sub", { input });
+export async function stopPubSub(input: StopPubSubInput): Promise<void> {
+  await call(redisCommands.stopPubSub(input));
 }
 
 export function publishPubSub(input: PublishPubSubInput): Promise<number> {
-  return call<number>("publish_pub_sub", { input });
+  return call(redisCommands.publishPubSub(input));
 }
 
 export function startProfiler(input: StartProfilerInput): Promise<ProfilerSession> {
-  return call<ProfilerSession>("start_profiler", { input });
+  return call(redisCommands.startProfiler(input));
 }
 
-export function stopProfiler(input: StopProfilerInput): Promise<void> {
-  return call<void>("stop_profiler", { input });
+export async function stopProfiler(input: StopProfilerInput): Promise<void> {
+  await call(redisCommands.stopProfiler(input));
 }
 
 export function listQueryLibrary(): Promise<QueryLibraryItem[]> {
-  return call<QueryLibraryItem[]>("list_query_library");
+  return call(redisCommands.listQueryLibrary());
 }
 
 export function saveQueryLibraryItem(
   input: QueryLibraryItemInput,
 ): Promise<QueryLibraryItem> {
-  return call<QueryLibraryItem>("save_query_library_item", { input });
+  return call(redisCommands.saveQueryLibraryItem(input));
 }
 
-export function deleteQueryLibraryItem(id: string): Promise<void> {
-  return call<void>("delete_query_library_item", { id });
+export async function deleteQueryLibraryItem(id: string): Promise<void> {
+  await call(redisCommands.deleteQueryLibraryItem(id));
 }
 
 export function getAppSettings(): Promise<AppSettings> {
@@ -362,236 +347,236 @@ export function getAppSettings(): Promise<AppSettings> {
       continue_on_error: false,
     });
   }
-  return call<AppSettings>("get_app_settings");
+  // theme / result_format 在 Rust 中为 String，读写时均校验为 AppSettings 声明的取值。
+  return call(redisCommands.getAppSettings()) as Promise<AppSettings>;
 }
 
 export function saveAppSettings(settings: AppSettings): Promise<AppSettings> {
-  return call<AppSettings>("save_app_settings", { settings });
+  return call(redisCommands.saveAppSettings(settings)) as Promise<AppSettings>;
 }
 
 export function getKey(input: GetKeyInput): Promise<KeyValue> {
-  return call<KeyValue>("get_key", { input });
+  return call(redisCommands.getKey(input));
 }
 
 /** Collection and Stream entries are loaded by their dedicated paginated APIs. */
 export function getBrowserKey(input: GetKeyInput): Promise<KeyValue> {
-  return call<KeyValue>("get_browser_key", { input });
+  return call(redisCommands.getBrowserKey(input));
 }
 
 export function renameBrowserKey(input: RenameKeyInput): Promise<KeyValue> {
-  return call<KeyValue>("rename_browser_key", { input });
+  return call(redisCommands.renameBrowserKey(input));
 }
 
 export function createArray(input: CreateArrayInput): Promise<KeyValue> {
-  return call<KeyValue>("create_array", { input });
+  return call(redisCommands.createArray(input));
 }
 
 export function getArraySummary(input: ArrayKeyInput): Promise<ArraySummary> {
-  return call<ArraySummary>("get_array_summary", { input });
+  return call(redisCommands.getArraySummary(input));
 }
 
 export function getArrayRange(input: ArrayRangeInput): Promise<ArrayRange> {
-  return call<ArrayRange>("get_array_range", { input });
+  return call(redisCommands.getArrayRange(input));
 }
 
 export function scanArray(input: ArrayScanInput): Promise<ArrayScan> {
-  return call<ArrayScan>("scan_array", { input });
+  return call(redisCommands.scanArray(input));
 }
 
 export function getArrayElements(input: ArrayMultiGetInput): Promise<Array<(string | null)>> {
-  return call<Array<(string | null)>>("get_array_elements", { input });
+  return call(redisCommands.getArrayElements(input));
 }
 
 export function setArrayElement(input: SetArrayElementInput): Promise<ArrayMutationResult> {
-  return call<ArrayMutationResult>("set_array_element", { input });
+  return call(redisCommands.setArrayElement(input));
 }
 
 export function appendArrayElements(input: AppendArrayInput): Promise<ArrayMutationResult> {
-  return call<ArrayMutationResult>("append_array_elements", { input });
+  return call(redisCommands.appendArrayElements(input));
 }
 
 export function deleteArrayElements(
   input: DeleteArrayElementsInput,
 ): Promise<ArrayMutationResult> {
-  return call<ArrayMutationResult>("delete_array_elements", { input });
+  return call(redisCommands.deleteArrayElements(input));
 }
 
 export function deleteArrayRange(input: DeleteArrayRangeInput): Promise<ArrayMutationResult> {
-  return call<ArrayMutationResult>("delete_array_range", { input });
+  return call(redisCommands.deleteArrayRange(input));
 }
 
 export function searchArray(input: SearchArrayInput): Promise<ArraySearchResult> {
-  return call<ArraySearchResult>("search_array", { input });
+  return call(redisCommands.searchArray(input));
 }
 
 export function aggregateArray(input: AggregateArrayInput): Promise<import("./types").ArrayAggregateResult> {
-  return call<import("./types").ArrayAggregateResult>("aggregate_array", { input });
+  return call(redisCommands.aggregateArray(input));
 }
 
 export function createVectorSet(input: CreateVectorSetInput): Promise<KeyValue> {
-  return call<KeyValue>("create_vector_set", { input });
+  return call(redisCommands.createVectorSet(input));
 }
 
-export function addVectorSetElements(input: AddVectorSetElementsInput): Promise<void> {
-  return call<void>("add_vector_set_elements", { input });
+export async function addVectorSetElements(input: AddVectorSetElementsInput): Promise<void> {
+  await call(redisCommands.addVectorSetElements(input));
 }
 
 export function getVectorSetSummary(input: VectorSetKeyInput): Promise<VectorSetSummary> {
-  return call<VectorSetSummary>("get_vector_set_summary", { input });
+  return call(redisCommands.getVectorSetSummary(input));
 }
 
 export function listVectorSetElements(input: import("./types").ListVectorSetElementsInput): Promise<VectorSetPage> {
-  return call<VectorSetPage>("list_vector_set_elements", { input });
+  return call(redisCommands.listVectorSetElements(input));
 }
 
 export function getVectorSetElement(input: VectorSetElementInput): Promise<VectorSetElement> {
-  return call<VectorSetElement>("get_vector_set_element", { input });
+  return call(redisCommands.getVectorSetElement(input));
 }
 
 export function setVectorSetAttributes(
   input: SetVectorSetAttributesInput,
 ): Promise<VectorSetElement> {
-  return call<VectorSetElement>("set_vector_set_attributes", { input });
+  return call(redisCommands.setVectorSetAttributes(input));
 }
 
-export function deleteVectorSetAttributes(input: VectorSetElementInput): Promise<void> {
-  return call<void>("delete_vector_set_attributes", { input });
+export async function deleteVectorSetAttributes(input: VectorSetElementInput): Promise<void> {
+  await call(redisCommands.deleteVectorSetAttributes(input));
 }
 
 export function deleteVectorSetElements(input: DeleteVectorSetElementsInput): Promise<number> {
-  return call<number>("delete_vector_set_elements", { input });
+  return call(redisCommands.deleteVectorSetElements(input));
 }
 
 export function searchVectorSet(input: VectorSimilarityQueryInput): Promise<VectorSimilarityResult> {
-  return call<VectorSimilarityResult>("search_vector_set", { input });
+  // 相似度分数是有限浮点数，不会出现 NaN/Infinity 序列化成的 null。
+  return call(redisCommands.searchVectorSet(input)) as Promise<VectorSimilarityResult>;
 }
 
 export function downloadVectorEmbedding(input: VectorSetElementInput): Promise<string> {
-  return call<string>("download_vector_embedding", { input });
+  return call(redisCommands.downloadVectorEmbedding(input));
 }
 
 export function getJsonPath(input: JsonPathInput): Promise<JsonPathValue> {
-  return call<JsonPathValue>("get_json_path", { input });
+  return call(redisCommands.getJsonPath(input));
 }
 
 export function setKey(input: SetKeyInput): Promise<KeyValue> {
-  return call<KeyValue>("set_key", { input });
+  return call(redisCommands.setKey(input));
 }
 
 export function setJsonPath(
   input: SetJsonPathInput,
 ): Promise<JsonMutationResult> {
-  return call<JsonMutationResult>("set_json_path", { input });
+  return call(redisCommands.setJsonPath(input));
 }
 
 export function createKey(input: CreateKeyInput): Promise<KeyValue> {
-  return call<KeyValue>("create_key", { input });
+  return call(redisCommands.createKey(input));
 }
 
 export function renameKey(input: RenameKeyInput): Promise<KeyValue> {
-  return call<KeyValue>("rename_key", { input });
+  return call(redisCommands.renameKey(input));
 }
 
-export function deleteKey(input: DeleteKeyInput): Promise<void> {
-  return call<void>("delete_key", { input });
+export async function deleteKey(input: DeleteKeyInput): Promise<void> {
+  await call(redisCommands.deleteKey(input));
 }
 
 export function deleteKeys(input: DeleteKeysInput): Promise<number> {
-  return call<number>("delete_keys", { input });
+  return call(redisCommands.deleteKeys(input));
 }
 
 export function setKeyTtl(input: SetKeyTtlInput): Promise<number> {
-  return call<number>("set_key_ttl", { input });
+  return call(redisCommands.setKeyTtl(input));
 }
 
 export function appendJsonArray(
   input: AppendJsonArrayInput,
 ): Promise<JsonMutationResult> {
-  return call<JsonMutationResult>("append_json_array", { input });
+  return call(redisCommands.appendJsonArray(input));
 }
 
 export function deleteJsonPath(
   input: JsonPathInput,
 ): Promise<JsonMutationResult> {
-  return call<JsonMutationResult>("delete_json_path", { input });
+  return call(redisCommands.deleteJsonPath(input));
 }
 
 export function getKeyInfo(input: KeyInfoInput): Promise<KeyInfo> {
-  return call<KeyInfo>("get_key_info", { input });
+  return call(redisCommands.getKeyInfo(input));
 }
 
 export function getStreamConsumerGroups(
   input: GetStreamConsumerGroupsInput,
 ): Promise<StreamConsumerGroup[]> {
-  return call<StreamConsumerGroup[]>("get_stream_consumer_groups", { input });
+  return call(redisCommands.getStreamConsumerGroups(input));
 }
 
-export function createStreamConsumerGroup(
+export async function createStreamConsumerGroup(
   input: CreateStreamConsumerGroupInput,
 ): Promise<void> {
-  return call<void>("create_stream_consumer_group", { input });
+  await call(redisCommands.createStreamConsumerGroup(input));
 }
 
 export function deleteStreamConsumerGroup(
   input: DeleteStreamConsumerGroupInput,
 ): Promise<number> {
-  return call<number>("delete_stream_consumer_group", { input });
+  return call(redisCommands.deleteStreamConsumerGroup(input));
 }
 
 export function getStreamConsumers(input: GetStreamConsumersInput): Promise<StreamConsumer[]> {
-  return call<StreamConsumer[]>("get_stream_consumers", { input });
+  return call(redisCommands.getStreamConsumers(input));
 }
 
 export function getStreamPendingEntries(
   input: GetStreamPendingEntriesInput,
 ): Promise<StreamPendingEntry[]> {
-  return call<StreamPendingEntry[]>("get_stream_pending_entries", { input });
+  return call(redisCommands.getStreamPendingEntries(input));
 }
 
 export function acknowledgeStreamPendingEntries(
   input: AcknowledgeStreamPendingEntriesInput,
 ): Promise<number> {
-  return call<number>("acknowledge_stream_pending_entries", { input });
+  return call(redisCommands.acknowledgeStreamPendingEntries(input));
 }
 
 export function deleteStreamConsumer(input: DeleteStreamConsumerInput): Promise<number> {
-  return call<number>("delete_stream_consumer", { input });
+  return call(redisCommands.deleteStreamConsumer(input));
 }
 
 export function executeCommand(input: ExecuteCommandInput): Promise<CommandResult> {
-  return call<CommandResult>("execute_command", { input });
+  return call(redisCommands.executeCommand(input));
 }
 
 export function executeCommands(
   input: ExecuteCommandsInput,
 ): Promise<CommandExecutionItem[]> {
-  return call<CommandExecutionItem[]>("execute_commands", { input });
+  return call(redisCommands.executeCommands(input));
 }
 
 export function getCommandCatalog(): Promise<CommandDefinition[]> {
-  return call<CommandDefinition[]>("get_command_catalog");
+  return call(redisCommands.getCommandCatalog());
 }
 
 export function listCommandHistory(connectionId: string): Promise<CommandHistoryEntry[]> {
-  return call<CommandHistoryEntry[]>("list_command_history", {
-    connection_id: connectionId,
-  });
+  return call(redisCommands.listCommandHistory(connectionId));
 }
 
-export function saveCommandHistory(input: SaveCommandHistoryInput): Promise<void> {
-  return call<void>("save_command_history", { input });
+export async function saveCommandHistory(input: SaveCommandHistoryInput): Promise<void> {
+  await call(redisCommands.saveCommandHistory(input));
 }
 
-export function deleteCommandHistory(input: import("./types").DeleteCommandHistoryInput): Promise<void> {
-  return call<void>("delete_command_history", { input });
+export async function deleteCommandHistory(input: import("./types").DeleteCommandHistoryInput): Promise<void> {
+  await call(redisCommands.deleteCommandHistory(input));
 }
 
-export function clearCommandHistory(input: import("./types").ClearCommandHistoryInput): Promise<void> {
-  return call<void>("clear_command_history", { input });
+export async function clearCommandHistory(input: import("./types").ClearCommandHistoryInput): Promise<void> {
+  await call(redisCommands.clearCommandHistory(input));
 }
 
 export function claimStreamPendingEntries(
   input: import("./types").ClaimStreamPendingEntriesInput,
 ): Promise<string[]> {
-  return call<string[]>("claim_stream_pending_entries", { input });
+  return call(redisCommands.claimStreamPendingEntries(input));
 }

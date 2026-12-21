@@ -29,7 +29,7 @@ describe("tauriCommands 外键与例程/事件", () => {
       expect(invoke).toHaveBeenCalledWith("get_sql_completion_foreign_keys", {
         connId: "cid",
         database: "public",
-      });
+      }, undefined);
     }
   );
 
@@ -54,7 +54,7 @@ describe("tauriCommands 外键与例程/事件", () => {
       connId: "cid",
       database: "d",
       table: "c",
-    });
+    }, undefined);
     expect(r[0].constraint_name).toBe("fk1");
   });
 
@@ -74,7 +74,7 @@ describe("tauriCommands 外键与例程/事件", () => {
       database: "d",
       table: "t",
       request: req,
-    });
+    }, undefined);
   });
 
   it("listRoutines", async () => {
@@ -96,7 +96,7 @@ describe("tauriCommands 外键与例程/事件", () => {
       connId: "cid",
       database: "d",
       routineType: "PROCEDURE",
-    });
+    }, undefined);
     expect(r[0].name).toBe("p1");
   });
 
@@ -111,7 +111,7 @@ describe("tauriCommands 外键与例程/事件", () => {
       routineName: "p1",
       routineType: "FUNCTION",
       identityArguments: "a integer",
-    });
+    }, undefined);
   });
 
   it("dropRoutine 透传 PostgreSQL identity arguments", async () => {
@@ -123,7 +123,7 @@ describe("tauriCommands 外键与例程/事件", () => {
       routineName: "p1",
       routineType: "FUNCTION",
       identityArguments: "a integer",
-    });
+    }, undefined);
   });
 
   it("listEvents", async () => {
@@ -150,7 +150,7 @@ describe("tauriCommands 外键与例程/事件", () => {
     expect(invoke).toHaveBeenCalledWith("list_events", {
       connId: "cid",
       database: "d",
-    });
+    }, undefined);
     expect(r[0].name).toBe("ev1");
   });
 
@@ -162,6 +162,6 @@ describe("tauriCommands 外键与例程/事件", () => {
       database: "d",
       eventName: "ev1",
       enabled: false,
-    });
+    }, undefined);
   });
 });

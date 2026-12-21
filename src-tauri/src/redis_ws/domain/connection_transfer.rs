@@ -6,13 +6,13 @@ use crate::redis_ws::error::AppError;
 
 pub const CONNECTION_EXPORT_VERSION: u32 = 2;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct ConnectionExportDocument {
     pub version: u32,
     pub connections: Vec<ConnectionExportProfile>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct ConnectionExportProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh: Option<SshExportConfig>,
@@ -31,7 +31,7 @@ pub struct ConnectionExportProfile {
     pub client_certificate_name: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct SshExportConfig {
     pub host: String,
     pub port: u16,
@@ -69,7 +69,7 @@ impl From<SshExportConfig> for SshConfig {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct SentinelExportConfig {
     pub master_name: String,
     pub nodes: Vec<ConnectionEndpoint>,
@@ -122,12 +122,12 @@ impl ConnectionExportDocument {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct ImportConnectionsInput {
     pub content: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct ConnectionImportFailure {
     pub index: usize,
     pub name: Option<String>,
@@ -135,7 +135,8 @@ pub struct ConnectionImportFailure {
     pub message: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename = "RedisImportConnectionsResult")]
 pub struct ImportConnectionsResult {
     pub imported: Vec<ConnectionProfile>,
     pub failed: Vec<ConnectionImportFailure>,

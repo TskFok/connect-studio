@@ -18,7 +18,7 @@ const MAX_TASKS: usize = 16;
 const MAX_RUNNING: usize = 2;
 const MAX_REPORT_BYTES: usize = 1024 * 1024;
 
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct StartAnalysisTaskInput {
     pub analysis: AnalyzeDatabaseInput,
@@ -37,20 +37,20 @@ impl StartAnalysisTaskInput {
         Ok(())
     }
 }
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct AnalysisTaskScope {
     pub connection_id: String,
     pub database: u8,
 }
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct AnalysisTaskKey {
     pub connection_id: String,
     pub database: u8,
     pub task_id: String,
 }
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum AnalysisTaskStatus {
     Running,
@@ -60,7 +60,7 @@ pub enum AnalysisTaskStatus {
     TimedOut,
     Failed,
 }
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize, specta::Type)]
 pub struct AnalysisTask {
     pub id: String,
     pub connection_id: String,
@@ -74,7 +74,7 @@ pub struct AnalysisTask {
     pub started_at: u64,
     pub cancel_requested: bool,
 }
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize, specta::Type)]
 pub struct AnalysisTaskResult {
     pub task: AnalysisTask,
     pub report: Option<DatabaseAnalysisReport>,

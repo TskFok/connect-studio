@@ -13,7 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["protocol-asset"] }
+tauri = { version = "2.13", features = ["protocol-asset", "specta"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 bytes = "1"
@@ -60,6 +60,10 @@ sha1 = "0.10"
 sha2 = "0.10"
 ssh2 = { version = "0.9.5", features = ["vendored-openssl"] }
 parking_lot = "0.12"
+# tauri-specta 仍处于 RC 阶段，必须锁定精确版本，避免生成的绑定随依赖升级漂移。
+specta = { version = "=2.0.0-rc.29", features = ["derive", "serde_json1"] }
+specta-typescript = "=0.0.16"
+tauri-specta = { version = "=2.0.0-rc.30", features = ["typescript"] }
 
 [target.'cfg(target_vendor = "apple")'.dependencies]
 tiberius = { version = "0.12.3", default-features = false, features = ["tds73", "rustls"] }
@@ -84,7 +88,7 @@ windows-sys = { version = "0.61", default-features = false, features = ["Win32_F
 
 [dev-dependencies]
 rusqlite = { version = "0.43", features = ["trace"] }
-tauri = { version = "2", features = ["protocol-asset", "test"] }
+tauri = { version = "2.13", features = ["protocol-asset", "specta", "test"] }
 
 [target.'cfg(windows)'.dev-dependencies]
 windows-sys = { version = "0.61", default-features = false, features = ["Win32_System_SystemServices"] }

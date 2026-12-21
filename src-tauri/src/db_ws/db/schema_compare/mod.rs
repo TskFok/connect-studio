@@ -24,7 +24,7 @@ pub(crate) struct SnapshotRow {
     pub details: ColumnSnapshot,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub(crate) struct TableSnapshot {
     pub name: String,
     pub columns: Vec<(String, ColumnSnapshot)>,

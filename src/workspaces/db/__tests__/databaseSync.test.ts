@@ -218,7 +218,7 @@ describe("databaseSync contract", () => {
     vi.mocked(invoke).mockResolvedValue(previewFixture);
 
     await expect(previewDatabaseSync(request)).resolves.toBe(previewFixture);
-    expect(invoke).toHaveBeenCalledWith("preview_database_sync", { request });
+    expect(invoke).toHaveBeenCalledWith("preview_database_sync", { request }, undefined);
   });
 
   it("执行调用 execute_database_sync，仅传同一请求和指纹", async () => {
@@ -229,7 +229,7 @@ describe("databaseSync contract", () => {
     vi.mocked(invoke).mockResolvedValue(executionFixture);
 
     await expect(executeDatabaseSync(input)).resolves.toBe(executionFixture);
-    expect(invoke).toHaveBeenCalledWith("execute_database_sync", { input });
+    expect(invoke).toHaveBeenCalledWith("execute_database_sync", { input }, undefined);
     expect(Object.keys(input).sort()).toEqual(["plan_fingerprint", "request"]);
     expect(JSON.stringify(input)).not.toContain('"sql"');
   });

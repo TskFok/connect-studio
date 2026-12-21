@@ -32,7 +32,8 @@ export interface TableMapping {
   columns: ColumnMapping[];
 }
 export interface DataTaskRequest {
-  protocol_version: 1;
+  /** 当前协议版本为 1，后端拒绝其他版本；历史任务按原值回传。 */
+  protocol_version: number;
   kind: DataTaskKind;
   source: DataEndpoint;
   target: DataEndpoint;

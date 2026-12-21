@@ -16,21 +16,21 @@ const MAX_NODES: usize = 128;
 const MAX_PAGE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_CONCURRENCY: usize = 8;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct NodeScanCursor {
     pub node_id: String,
     pub cursor: u64,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct ClusterScanState {
     pub generation: u64,
     pub nodes: Vec<NodeScanCursor>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(deny_unknown_fields)]
 struct VersionedClusterScanState {
     version: u8,

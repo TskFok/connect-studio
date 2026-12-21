@@ -84,7 +84,7 @@ function buildSnapshot(
     bodyText: result.bodyText,
     totalBytes: result.totalBytes,
     truncated: result.truncated,
-    errorMessage: result.errorMessage,
+    errorMessage: result.errorMessage ?? undefined,
     diagnostics: result.diagnostics ?? [],
   }, responsePreviewBytes);
 }

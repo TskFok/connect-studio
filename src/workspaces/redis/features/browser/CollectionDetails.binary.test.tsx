@@ -25,7 +25,7 @@ describe("集合二进制编辑", () => {
     expect(screen.getByLabelText("值")).toHaveValue("/wCA");
     fireEvent.change(screen.getByLabelText("值"), { target: { value: "/g==" } });
     fireEvent.click(screen.getByRole("button", { name: "保存此项" })); accept("确认保存");
-    await waitFor(() => expect(writes()).toEqual([["mutate_collection", { input: { connection_id: "local", key: binary, mutation: { operation: "hash_set", field: binary, value: { base64: "/g==" } } } }]]));
+    await waitFor(() => expect(writes()).toEqual([["mutate_collection", { input: { connection_id: "local", key: binary, mutation: { operation: "hash_set", field: binary, value: { base64: "/g==" } } } }, undefined]]));
   });
 
   it.each(["hash", "set", "zset"] as CollectionKind[])("%s 删除使用原始二进制身份", async (kind) => {
@@ -78,7 +78,7 @@ describe("集合二进制编辑", () => {
     expect(screen.getByLabelText("字段匹配模式")).toHaveValue("Kg==");
     fireEvent.change(screen.getByLabelText("字段匹配模式"), { target: { value: "/yo=" } });
     fireEvent.click(screen.getByRole("button", { name: "搜索" }));
-    await waitFor(() => expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: { connection_id: "local", key: "h", kind: "hash", cursor: "0", count: 100, pattern: { base64: "/yo=" } } }));
+    await waitFor(() => expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: { connection_id: "local", key: "h", kind: "hash", cursor: "0", count: 100, pattern: { base64: "/yo=" } } }, undefined));
     await waitFor(() => expect(screen.getByRole("button", { name: "搜索" })).toBeEnabled());
     fireEvent.change(screen.getByLabelText("字段匹配模式"), { target: { value: "%%%" } });
     fireEvent.click(screen.getByRole("button", { name: "搜索" }));
@@ -119,7 +119,7 @@ describe("集合二进制编辑", () => {
     expect(invokeMock).toHaveBeenCalledTimes(1);
     fireEvent.change(input, { target: { value: "61 0d 0a 63" } });
     fireEvent.click(screen.getByRole("button", { name: "搜索" }));
-    await waitFor(() => expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: { connection_id: "local", key: "h", kind: "hash", cursor: "0", count: 100, pattern: "a\r\nc" } }));
+    await waitFor(() => expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: { connection_id: "local", key: "h", kind: "hash", cursor: "0", count: 100, pattern: "a\r\nc" } }, undefined));
   });
 
   it.each(["hash", "list"] as CollectionKind[])("%s 多行值拒绝CRLF转UTF8，后续编辑保留CR字节", async (kind) => {

@@ -9,7 +9,7 @@ use crate::redis_ws::{
 
 const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct UpdateStreamGroupIdInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -17,7 +17,7 @@ pub struct UpdateStreamGroupIdInput {
     pub last_delivered_id: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct GetStreamPendingPageInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -29,14 +29,14 @@ pub struct GetStreamPendingPageInput {
     pub count: u32,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct StreamPendingPage {
     pub entries: Vec<StreamPendingEntry>,
     pub next_cursor: Option<String>,
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ClaimStreamPendingAdvancedInput {
     pub connection_id: String,
     pub key: RedisBytes,

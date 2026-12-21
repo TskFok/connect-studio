@@ -19,7 +19,7 @@ pub(crate) mod postgres;
 pub(crate) mod sqlite;
 pub(crate) mod sqlserver;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub(crate) enum ColumnSyncMetadata {
     MySql {
         generation_expression: String,
@@ -74,7 +74,7 @@ pub(crate) enum ColumnSyncMetadata {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 pub(crate) enum TableSyncMetadata {
     MySql {
         engine: String,
@@ -120,7 +120,7 @@ pub(crate) enum TableSyncMetadata {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
 #[allow(dead_code, reason = "将在后续方言快照加载中构造")]
 pub(crate) struct SyncSchemaSnapshot {
     pub tables: Vec<TableSnapshot>,
@@ -492,7 +492,7 @@ pub(crate) fn normalize_selected_tables(values: &[String]) -> Result<Vec<String>
     Ok(tables)
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
 #[allow(dead_code, reason = "暂仅由后续命令尚未接入的计划收口构造")]
 struct FingerprintPayload<'a> {
     request: &'a DatabaseSyncRequest,

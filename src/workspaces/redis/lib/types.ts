@@ -948,15 +948,15 @@ export type RedisValue =
   | { Hash: { fields: Array<{ field: RedisBytes; value: RedisBytes }> } }
   | { List: { items: RedisBytes[] } }
   | { Set: { members: RedisBytes[] } }
-  | { SortedSet: { members: Array<{ member: RedisBytes; score: number }> } }
+  | { SortedSet: { members: Array<{ member: RedisBytes; score: number | null }> } }
   | { Json: { value: JsonValue } }
   | { Stream: { entries: StreamEntry[] } }
   | { Array: { length: string; count: string } }
   | {
       VectorSet: {
         total: string;
-        dimension: number | null;
-        quantization: string | null;
+        dimension?: number | null;
+        quantization?: string | null;
       };
     };
 
@@ -1047,7 +1047,7 @@ export interface ExecuteCommandsInput {
 
 export interface CommandResult {
   kind: string;
-  value: unknown;
+  value: JsonValue;
 }
 
 export type WorkbenchResultFormat = CommandDisplayFormat | "tree" | "table";
@@ -1071,7 +1071,8 @@ export interface CommandExecutionItem {
 export interface CommandHistoryEntry {
   connection_id: string;
   command: string;
-  result: CommandResult | null;
+  /** 仅随保存请求发送；后端持久化后不回传。 */
+  result?: CommandResult | null;
   error_code: string | null;
   created_at: string;
 }

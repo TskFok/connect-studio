@@ -33,7 +33,7 @@ impl AuthPromptManager {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthPromptPayload {
     pub session_id: String,
@@ -42,7 +42,7 @@ pub struct AuthPromptPayload {
     pub prompts: Vec<PromptItem>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, specta::Type)]
 pub struct PromptItem {
     pub prompt: String,
     pub echo: bool,

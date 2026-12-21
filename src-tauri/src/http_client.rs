@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, time::Duration};
 use tokio::sync::oneshot;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 pub struct HttpRequestPayload {
     pub request_id: Option<String>,
     pub timeout_ms: Option<u64>,
@@ -16,7 +16,8 @@ pub struct HttpRequestPayload {
     pub ignore_tls_certificate_errors: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, specta::Type)]
+#[serde(rename = "ApiHttpResponsePayload")]
 pub struct HttpResponsePayload {
     pub status: u16,
     pub status_text: String,
@@ -164,7 +165,7 @@ pub async fn http_request(
         .await
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 pub struct SseRequestPayload {
     pub request_id: String,
     pub url: String,
@@ -173,7 +174,7 @@ pub struct SseRequestPayload {
     pub ignore_tls_certificate_errors: bool,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Serialize, specta::Type)]
 #[serde(tag = "event", rename_all = "camelCase")]
 pub enum SseEvent {
     Open { status: u16 },

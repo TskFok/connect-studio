@@ -37,7 +37,7 @@ impl TryFrom<&ConnectionProfile> for ConnectionTarget {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum NodeScope {
     Routed,
@@ -46,13 +46,13 @@ pub enum NodeScope {
     Node(String),
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct NodeFailure {
     pub node_id: String,
     pub code: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ClusterSummary {
     pub state: String,
     pub slots_assigned: u16,
@@ -64,20 +64,20 @@ pub struct ClusterSummary {
     pub known_nodes: u16,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SlotRange {
     pub start: u16,
     pub end: u16,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ClusterNodeRole {
     Primary,
     Replica,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ClusterNodeHealth {
     Online,
@@ -85,7 +85,7 @@ pub enum ClusterNodeHealth {
     Loading,
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, specta::Type)]
 pub struct ClusterNodeMetrics {
     pub server_version: Option<String>,
     pub redis_mode: Option<String>,
@@ -104,7 +104,7 @@ pub struct ClusterNodeMetrics {
     pub uptime_seconds: Option<u64>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, specta::Type)]
 pub struct ClusterNode {
     pub id: String,
     pub endpoint: crate::redis_ws::domain::ConnectionEndpoint,
@@ -117,7 +117,7 @@ pub struct ClusterNode {
     pub metrics: ClusterNodeMetrics,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, specta::Type)]
 pub struct ClusterTopology {
     pub summary: ClusterSummary,
     pub nodes: Vec<ClusterNode>,

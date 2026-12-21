@@ -168,7 +168,7 @@ describe("Connections 测试连接（堡垒机免弹窗直通）", () => {
     await waitFor(() => {
       expect(invokeMock).toHaveBeenCalledWith("ssh_auth_cancel", {
         sessionId: capturedSessionId,
-      });
+      }, undefined);
     });
 
     act(() => {

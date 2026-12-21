@@ -150,7 +150,7 @@ describe("Tauri IPC bridge", () => {
 
     await expect(clearSshKnownHosts()).resolves.toBeUndefined();
 
-    expect(invokeMock).toHaveBeenCalledExactlyOnceWith("clear_ssh_known_hosts");
+    expect(invokeMock).toHaveBeenCalledExactlyOnceWith("clear_ssh_known_hosts", undefined, undefined);
   });
 
   it("清除 SSH 主机信任记录失败保留存储错误代码", async () => {
@@ -169,7 +169,7 @@ describe("Tauri IPC bridge", () => {
     const topology = { summary: { state: "ok", slots_assigned: 16384, slots_ok: 16384, slots_pfail: 0, slots_fail: 0, current_epoch: 2, size: 1, known_nodes: 1 }, nodes: [], failures: [{ node_id: "node-a", code: "CLUSTER_NODE_UNAVAILABLE" }] };
     invokeMock.mockResolvedValue(topology);
     await expect(read("cluster-1")).resolves.toEqual(topology);
-    expect(invokeMock).toHaveBeenCalledWith(command, { connection_id: "cluster-1" });
+    expect(invokeMock).toHaveBeenCalledWith(command, { connection_id: "cluster-1" }, undefined);
   });
 
   it("透传 Cluster 不透明扫描游标和部分失败", async () => {
@@ -177,7 +177,7 @@ describe("Tauri IPC bridge", () => {
     const result = { cursor: "cluster:retry", keys: [], has_more: true, node_failures: [{ node_id: "node-a", code: "CLUSTER_NODE_UNAVAILABLE" }] };
     invokeMock.mockResolvedValue(result);
     await expect(scanKeys(input)).resolves.toEqual(result);
-    expect(invokeMock).toHaveBeenCalledWith("scan_keys", { input });
+    expect(invokeMock).toHaveBeenCalledWith("scan_keys", { input }, undefined);
   });
   it("把 Array 查询作为 typed input 传给 Tauri", async () => {
     const input = {
@@ -195,7 +195,7 @@ describe("Tauri IPC bridge", () => {
     invokeMock.mockResolvedValue(result);
 
     await expect(getArrayRange(input)).resolves.toEqual(result);
-    expect(invokeMock).toHaveBeenLastCalledWith("get_array_range", { input });
+    expect(invokeMock).toHaveBeenLastCalledWith("get_array_range", { input }, undefined);
   });
 
   it("为 VSIM 保留三种输入之一和属性开关", async () => {
@@ -212,7 +212,7 @@ describe("Tauri IPC bridge", () => {
     invokeMock.mockResolvedValue(result);
 
     await expect(searchVectorSet(input)).resolves.toEqual(result);
-    expect(invokeMock).toHaveBeenLastCalledWith("search_vector_set", { input });
+    expect(invokeMock).toHaveBeenLastCalledWith("search_vector_set", { input }, undefined);
   });
 
   it("用稳定命令名调用 scan_keys", async () => {
@@ -237,7 +237,7 @@ describe("Tauri IPC bridge", () => {
         count: 100,
         key_type: null,
       },
-    });
+    }, undefined);
   });
 
   it("全量扫描使用独立端点，扫描批大小不截断返回的键列表", async () => {
@@ -250,7 +250,7 @@ describe("Tauri IPC bridge", () => {
     invokeMock.mockResolvedValue(keys);
 
     await expect(scanAllKeys(input)).resolves.toEqual(keys);
-    expect(invokeMock).toHaveBeenCalledExactlyOnceWith("scan_all_keys", { input });
+    expect(invokeMock).toHaveBeenCalledExactlyOnceWith("scan_all_keys", { input }, undefined);
   });
 
   it("为连接命令使用 Rust 的 snake_case 名称和参数形状", async () => {
@@ -260,22 +260,22 @@ describe("Tauri IPC bridge", () => {
     await testConnection(connectionInput);
     expect(invokeMock).toHaveBeenLastCalledWith("redis_test_connection", {
       input: connectionInput,
-    });
+    }, undefined);
 
     await openConnection("local");
     expect(invokeMock).toHaveBeenLastCalledWith("open_connection", {
       connection_id: "local",
-    });
+    }, undefined);
 
     await closeConnection("local");
     expect(invokeMock).toHaveBeenLastCalledWith("close_connection", {
       connection_id: "local",
-    });
+    }, undefined);
 
     await deleteConnection("local");
     expect(invokeMock).toHaveBeenLastCalledWith("redis_delete_connection", {
       connection_id: "local",
-    });
+    }, undefined);
   });
 
   it("为 RedisJSON 模块与路径操作传递稳定 IPC 合同", async () => {
@@ -312,13 +312,13 @@ describe("Tauri IPC bridge", () => {
     await expect(getModuleCapabilities("local")).resolves.toEqual(capabilities);
     expect(invokeMock).toHaveBeenLastCalledWith("get_module_capabilities", {
       connection_id: "local",
-    });
+    }, undefined);
 
     const getInput = { connection_id: "local", key: "doc", path: "$.user" };
     await expect(getJsonPath(getInput)).resolves.toEqual(pathValue);
     expect(invokeMock).toHaveBeenLastCalledWith("get_json_path", {
       input: getInput,
-    });
+    }, undefined);
 
     const setInput = {
       connection_id: "local",
@@ -329,7 +329,7 @@ describe("Tauri IPC bridge", () => {
     await expect(setJsonPath(setInput)).resolves.toEqual(mutation);
     expect(invokeMock).toHaveBeenLastCalledWith("set_json_path", {
       input: setInput,
-    });
+    }, undefined);
 
     const appendInput = {
       connection_id: "local",
@@ -340,13 +340,13 @@ describe("Tauri IPC bridge", () => {
     await expect(appendJsonArray(appendInput)).resolves.toEqual(mutation);
     expect(invokeMock).toHaveBeenLastCalledWith("append_json_array", {
       input: appendInput,
-    });
+    }, undefined);
 
     const deleteInput = { connection_id: "local", key: "doc", path: "$.items[0]" };
     await expect(deleteJsonPath(deleteInput)).resolves.toEqual(mutation);
     expect(invokeMock).toHaveBeenLastCalledWith("delete_json_path", {
       input: deleteInput,
-    });
+    }, undefined);
   });
 
   it("为 RedisSearch 使用稳定 IPC 合同", async () => {
@@ -393,22 +393,22 @@ describe("Tauri IPC bridge", () => {
     await expect(listSearchIndexes("local")).resolves.toEqual(indexes);
     expect(invokeMock).toHaveBeenLastCalledWith("list_search_indexes", {
       connection_id: "local",
-    });
+    }, undefined);
 
     await expect(createSearchIndex(created)).resolves.toBeUndefined();
     expect(invokeMock).toHaveBeenLastCalledWith("create_search_index", {
       input: created,
-    });
+    }, undefined);
 
     await expect(getSearchIndex(indexInput)).resolves.toEqual(info);
     expect(invokeMock).toHaveBeenLastCalledWith("get_search_index", {
       input: indexInput,
-    });
+    }, undefined);
 
     await expect(deleteSearchIndex(indexInput)).resolves.toBeUndefined();
     expect(invokeMock).toHaveBeenLastCalledWith("delete_search_index", {
       input: indexInput,
-    });
+    }, undefined);
 
     const queryInput = {
       connection_id: "local",
@@ -420,13 +420,13 @@ describe("Tauri IPC bridge", () => {
     await expect(searchKeys(queryInput)).resolves.toEqual(query);
     expect(invokeMock).toHaveBeenLastCalledWith("search_keys", {
       input: queryInput,
-    });
+    }, undefined);
 
     const keyInput = { connection_id: "local", key: "user:1" };
     await expect(getKeySearchIndexes(keyInput)).resolves.toEqual(keyIndexes);
     expect(invokeMock).toHaveBeenLastCalledWith("get_key_search_indexes", {
       input: keyInput,
-    });
+    }, undefined);
   });
 
   it("为 Browser 有界预览和重命名调用独立 typed command", async () => {
@@ -437,9 +437,9 @@ describe("Tauri IPC bridge", () => {
     const renameInput = { ...input, new_key: "renamed" };
     invokeMock.mockResolvedValueOnce(value).mockResolvedValueOnce({ ...value, key: "renamed" });
     await expect(getBrowserKey(input)).resolves.toEqual(value);
-    expect(invokeMock).toHaveBeenLastCalledWith("get_browser_key", { input });
+    expect(invokeMock).toHaveBeenLastCalledWith("get_browser_key", { input }, undefined);
     await expect(renameBrowserKey(renameInput)).resolves.toEqual({ ...value, key: "renamed" });
-    expect(invokeMock).toHaveBeenLastCalledWith("rename_browser_key", { input: renameInput });
+    expect(invokeMock).toHaveBeenLastCalledWith("rename_browser_key", { input: renameInput }, undefined);
   });
 
   it("为全部数据命令传递 input 对象并保留返回值", async () => {
@@ -462,22 +462,22 @@ describe("Tauri IPC bridge", () => {
     const ttlInput = { ...getInput, ttl_ms: 60_000 };
 
     await expect(getKey(getInput)).resolves.toEqual(keyValue);
-    expect(invokeMock).toHaveBeenLastCalledWith("get_key", { input: getInput });
+    expect(invokeMock).toHaveBeenLastCalledWith("get_key", { input: getInput }, undefined);
 
     await expect(setKey(setInput)).resolves.toEqual(keyValue);
-    expect(invokeMock).toHaveBeenLastCalledWith("set_key", { input: setInput });
+    expect(invokeMock).toHaveBeenLastCalledWith("set_key", { input: setInput }, undefined);
 
     await expect(deleteKey(getInput)).resolves.toBeUndefined();
-    expect(invokeMock).toHaveBeenLastCalledWith("delete_key", { input: getInput });
+    expect(invokeMock).toHaveBeenLastCalledWith("delete_key", { input: getInput }, undefined);
 
     await expect(setKeyTtl(ttlInput)).resolves.toBe(42);
-    expect(invokeMock).toHaveBeenLastCalledWith("set_key_ttl", { input: ttlInput });
+    expect(invokeMock).toHaveBeenLastCalledWith("set_key_ttl", { input: ttlInput }, undefined);
 
     const commandInput = { connection_id: "local", command: "PING" };
     await expect(executeCommand(commandInput)).resolves.toEqual(commandResult);
     expect(invokeMock).toHaveBeenLastCalledWith("execute_command", {
       input: commandInput,
-    });
+    }, undefined);
   });
 
   it("为 Workbench 批量执行、目录和历史使用稳定 IPC 合同", async () => {
@@ -504,20 +504,20 @@ describe("Tauri IPC bridge", () => {
       .mockResolvedValueOnce(undefined);
 
     await expect(executeCommands(batchInput)).resolves.toEqual(batchResults);
-    expect(invokeMock).toHaveBeenLastCalledWith("execute_commands", { input: batchInput });
+    expect(invokeMock).toHaveBeenLastCalledWith("execute_commands", { input: batchInput }, undefined);
 
     await expect(getCommandCatalog()).resolves.toEqual(catalog);
-    expect(invokeMock).toHaveBeenLastCalledWith("get_command_catalog");
+    expect(invokeMock).toHaveBeenLastCalledWith("get_command_catalog", undefined, undefined);
 
     await expect(listCommandHistory("local")).resolves.toEqual(history);
     expect(invokeMock).toHaveBeenLastCalledWith("list_command_history", {
       connection_id: "local",
-    });
+    }, undefined);
 
     await expect(saveCommandHistory(historyInput)).resolves.toBeUndefined();
     expect(invokeMock).toHaveBeenLastCalledWith("save_command_history", {
       input: historyInput,
-    });
+    }, undefined);
   });
 
   it("为 Database 概览和数据库切换使用稳定 IPC 合同", async () => {
@@ -545,17 +545,17 @@ describe("Tauri IPC bridge", () => {
     await expect(getInstanceOverview("local")).resolves.toEqual(instance);
     expect(invokeMock).toHaveBeenLastCalledWith("get_instance_overview", {
       connection_id: "local",
-    });
+    }, undefined);
     await expect(getDatabaseOverview("local")).resolves.toEqual(databases);
     expect(invokeMock).toHaveBeenLastCalledWith("get_database_overview", {
       connection_id: "local",
-    });
+    }, undefined);
     await expect(
       selectDatabase({ connection_id: "local", database: 0 }),
     ).resolves.toEqual(profile);
     expect(invokeMock).toHaveBeenLastCalledWith("select_database", {
       input: { connection_id: "local", database: 0 },
-    });
+    }, undefined);
   });
 
   it("使用 snake_case 参数调用实例详情和数据库分析 command", async () => {
@@ -572,7 +572,7 @@ describe("Tauri IPC bridge", () => {
 
     expect(invoke).toHaveBeenNthCalledWith(1, "get_instance_details", {
       connection_id: "local",
-    });
+    }, undefined);
     expect(invoke).toHaveBeenNthCalledWith(2, "analyze_database", {
       input: {
         connection_id: "local",
@@ -580,7 +580,7 @@ describe("Tauri IPC bridge", () => {
         delimiter: ":",
         max_keys: 1000,
       },
-    });
+    }, undefined);
   });
 
   it("为 Query Library 和 Settings 使用稳定的本地资源 IPC 合同", async () => {
@@ -612,19 +612,19 @@ describe("Tauri IPC bridge", () => {
       .mockResolvedValueOnce(settings);
 
     await expect(listQueryLibrary()).resolves.toEqual([item]);
-    expect(invokeMock).toHaveBeenLastCalledWith("list_query_library");
+    expect(invokeMock).toHaveBeenLastCalledWith("list_query_library", undefined, undefined);
     await expect(saveQueryLibraryItem(itemInput)).resolves.toEqual(item);
     expect(invokeMock).toHaveBeenLastCalledWith("save_query_library_item", {
       input: itemInput,
-    });
+    }, undefined);
     await expect(deleteQueryLibraryItem(item.id)).resolves.toBeUndefined();
     expect(invokeMock).toHaveBeenLastCalledWith("delete_query_library_item", {
       id: item.id,
-    });
+    }, undefined);
     await expect(getAppSettings()).resolves.toEqual(settings);
-    expect(invokeMock).toHaveBeenLastCalledWith("get_app_settings");
+    expect(invokeMock).toHaveBeenLastCalledWith("get_app_settings", undefined, undefined);
     await expect(saveAppSettings(settings)).resolves.toEqual(settings);
-    expect(invokeMock).toHaveBeenLastCalledWith("save_app_settings", { settings });
+    expect(invokeMock).toHaveBeenLastCalledWith("save_app_settings", { settings }, undefined);
   });
 
   it("为 Slow Log 和 Pub/Sub 使用稳定的运维 IPC 合同", async () => {
@@ -663,11 +663,11 @@ describe("Tauri IPC bridge", () => {
     await expect(getSlowLogs(slowLogInput)).resolves.toEqual([entry]);
     expect(invokeMock).toHaveBeenLastCalledWith("get_slow_logs", {
       input: slowLogInput,
-    });
+    }, undefined);
     await expect(getSlowLogConfig("local")).resolves.toEqual(config);
     expect(invokeMock).toHaveBeenLastCalledWith("get_slow_log_config", {
       connection_id: "local",
-    });
+    }, undefined);
     const configInput = {
       connection_id: "local",
       slowlog_max_len: 128,
@@ -676,7 +676,7 @@ describe("Tauri IPC bridge", () => {
     await expect(updateSlowLogConfig(configInput)).resolves.toEqual(config);
     expect(invokeMock).toHaveBeenLastCalledWith("update_slow_log_config", {
       input: configInput,
-    });
+    }, undefined);
     await expect(startPubSub({
       connection_id: "local",
       session_id: "session-1",
@@ -688,7 +688,7 @@ describe("Tauri IPC bridge", () => {
         session_id: "session-1",
         topics: [{ name: "events", pattern: false }],
       },
-    });
+    }, undefined);
     const profilerInput = {
       connection_id: "local",
       session_id: "profiler-1",
@@ -699,18 +699,18 @@ describe("Tauri IPC bridge", () => {
     });
     expect(invokeMock).toHaveBeenLastCalledWith("start_profiler", {
       input: profilerInput,
-    });
+    }, undefined);
     await expect(stopProfiler(profilerInput)).resolves.toBeUndefined();
     expect(invokeMock).toHaveBeenLastCalledWith("stop_profiler", {
       input: profilerInput,
-    });
+    }, undefined);
     await expect(stopPubSub({
       connection_id: "local",
       session_id: "session-1",
     })).resolves.toBeUndefined();
     expect(invokeMock).toHaveBeenLastCalledWith("stop_pub_sub", {
       input: { connection_id: "local", session_id: "session-1" },
-    });
+    }, undefined);
     await expect(publishPubSub({
       connection_id: "local",
       channel: "events",
@@ -718,11 +718,11 @@ describe("Tauri IPC bridge", () => {
     })).resolves.toBe(1);
     expect(invokeMock).toHaveBeenLastCalledWith("publish_pub_sub", {
       input: { connection_id: "local", channel: "events", message: "hello" },
-    });
+    }, undefined);
     await expect(clearSlowLogs("local")).resolves.toBeUndefined();
     expect(invokeMock).toHaveBeenLastCalledWith("clear_slow_logs", {
       connection_id: "local",
-    });
+    }, undefined);
   });
 
   it("为 Browser 扩展命令使用稳定命令名和 input 包装", async () => {
@@ -758,7 +758,7 @@ describe("Tauri IPC bridge", () => {
       ttl_ms: null,
     };
     await expect(createKey(createInput)).resolves.toEqual(keyValue);
-    expect(invokeMock).toHaveBeenLastCalledWith("create_key", { input: createInput });
+    expect(invokeMock).toHaveBeenLastCalledWith("create_key", { input: createInput }, undefined);
 
     const renameInput = {
       connection_id: "local",
@@ -766,29 +766,29 @@ describe("Tauri IPC bridge", () => {
       new_key: "demo:renamed",
     };
     await expect(renameKey(renameInput)).resolves.toEqual(keyValue);
-    expect(invokeMock).toHaveBeenLastCalledWith("rename_key", { input: renameInput });
+    expect(invokeMock).toHaveBeenLastCalledWith("rename_key", { input: renameInput }, undefined);
 
     const deleteInput = {
       connection_id: "local",
       keys: ["demo:renamed", "other"],
     };
     await expect(deleteKeys(deleteInput)).resolves.toBe(2);
-    expect(invokeMock).toHaveBeenLastCalledWith("delete_keys", { input: deleteInput });
+    expect(invokeMock).toHaveBeenLastCalledWith("delete_keys", { input: deleteInput }, undefined);
 
     const infoInput = { connection_id: "local", key: "demo:renamed" };
     await expect(getKeyInfo(infoInput)).resolves.toEqual(keyInfo);
-    expect(invokeMock).toHaveBeenLastCalledWith("get_key_info", { input: infoInput });
+    expect(invokeMock).toHaveBeenLastCalledWith("get_key_info", { input: infoInput }, undefined);
 
     const exportInput = { connection_id: "local", keys: ["demo:renamed"] };
     const exported: ExportedKey[] = [
       { key: "demo:renamed", ttl_ms: -1, value: stringValue },
     ];
     await expect(exportKeys(exportInput)).resolves.toEqual(exported);
-    expect(invokeMock).toHaveBeenLastCalledWith("export_keys", { input: exportInput });
+    expect(invokeMock).toHaveBeenLastCalledWith("export_keys", { input: exportInput }, undefined);
 
     const importInput = { connection_id: "local", entries: exported };
     await expect(importKeys(importInput)).resolves.toBe(2);
-    expect(invokeMock).toHaveBeenLastCalledWith("import_keys", { input: importInput });
+    expect(invokeMock).toHaveBeenLastCalledWith("import_keys", { input: importInput }, undefined);
   });
 
   it("为 Stream Consumer Group 命令保持 snake_case 和 input 包装", async () => {
@@ -822,7 +822,7 @@ describe("Tauri IPC bridge", () => {
     await expect(getStreamConsumerGroups(groupQuery)).resolves.toEqual([group]);
     expect(invokeMock).toHaveBeenLastCalledWith("get_stream_consumer_groups", {
       input: groupQuery,
-    });
+    }, undefined);
 
     const createInput = {
       connection_id: "local",
@@ -833,25 +833,25 @@ describe("Tauri IPC bridge", () => {
     await expect(createStreamConsumerGroup(createInput)).resolves.toBeUndefined();
     expect(invokeMock).toHaveBeenLastCalledWith("create_stream_consumer_group", {
       input: createInput,
-    });
+    }, undefined);
 
     const deleteGroupInput = { connection_id: "local", key: "events", name: "workers" };
     await expect(deleteStreamConsumerGroup(deleteGroupInput)).resolves.toBe(1);
     expect(invokeMock).toHaveBeenLastCalledWith("delete_stream_consumer_group", {
       input: deleteGroupInput,
-    });
+    }, undefined);
 
     const consumerQuery = { ...groupQuery, group: "workers" };
     await expect(getStreamConsumers(consumerQuery)).resolves.toEqual([consumer]);
     expect(invokeMock).toHaveBeenLastCalledWith("get_stream_consumers", {
       input: consumerQuery,
-    });
+    }, undefined);
 
     const pendingQuery = { ...consumerQuery, count: 100, consumer: null };
     await expect(getStreamPendingEntries(pendingQuery)).resolves.toEqual([pending]);
     expect(invokeMock).toHaveBeenLastCalledWith("get_stream_pending_entries", {
       input: pendingQuery,
-    });
+    }, undefined);
 
     const acknowledgeInput = {
       ...consumerQuery,
@@ -860,20 +860,20 @@ describe("Tauri IPC bridge", () => {
     await expect(acknowledgeStreamPendingEntries(acknowledgeInput)).resolves.toBe(1);
     expect(invokeMock).toHaveBeenLastCalledWith("acknowledge_stream_pending_entries", {
       input: acknowledgeInput,
-    });
+    }, undefined);
 
     const deleteConsumerInput = { ...consumerQuery, consumer: consumer.name };
     await expect(deleteStreamConsumer(deleteConsumerInput)).resolves.toBe(0);
     expect(invokeMock).toHaveBeenLastCalledWith("delete_stream_consumer", {
       input: deleteConsumerInput,
-    });
+    }, undefined);
   });
 
   it("list_connections 使用无参数调用并返回 profile 列表", async () => {
     invokeMock.mockResolvedValue([profile]);
 
     await expect(listConnections()).resolves.toEqual([profile]);
-    expect(invokeMock).toHaveBeenCalledWith("list_connections");
+    expect(invokeMock).toHaveBeenCalledWith("list_connections", undefined, undefined);
   });
 
   it("save_connection 使用 input 包装并返回不含密码的 profile", async () => {
@@ -882,7 +882,7 @@ describe("Tauri IPC bridge", () => {
     await expect(saveConnection(connectionInput)).resolves.toEqual(profile);
     expect(invokeMock).toHaveBeenCalledWith("save_connection", {
       input: connectionInput,
-    });
+    }, undefined);
   });
 
   it("只把 IPC 错误归一化为 code 和 message", async () => {

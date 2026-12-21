@@ -8,7 +8,7 @@ pub const MAX_COLLECTION_VALUE_BYTES: usize = 1024 * 1024;
 // A 100-year relative limit stays safely below that bound and is exact in JS.
 pub const MAX_HASH_FIELD_TTL_MS: u64 = 3_153_600_000_000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum CollectionKind {
     Hash,
@@ -17,7 +17,9 @@ pub enum CollectionKind {
     Zset,
 }
 
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum CollectionOrder {
     #[default]
@@ -26,7 +28,7 @@ pub enum CollectionOrder {
     ScoreDesc,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct CollectionPageInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -57,7 +59,7 @@ impl CollectionPageInput {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct CollectionEntry {
     pub id: RedisBytes,
     pub value: RedisBytes,
@@ -65,7 +67,7 @@ pub struct CollectionEntry {
     pub ttl_ms: Option<i64>,
 }
 
-#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct CollectionPage {
     pub entries: Vec<CollectionEntry>,
     pub next_cursor: String,
@@ -75,7 +77,7 @@ pub struct CollectionPage {
     pub hash_field_ttl_supported: Option<bool>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(tag = "operation", rename_all = "snake_case")]
 pub enum CollectionMutation {
     HashSet {
@@ -119,7 +121,7 @@ pub enum CollectionMutation {
     },
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct ListIndexInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -133,7 +135,7 @@ impl ListIndexInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct CollectionMutationInput {
     pub connection_id: String,
     pub key: RedisBytes,

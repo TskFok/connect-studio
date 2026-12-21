@@ -12,15 +12,15 @@ describe("tauriCommands SQL 执行与取消", () => {
     vi.mocked(invoke).mockReset();
   });
 
-  it("executeSql 不传 executionId 时 executionId 为 undefined", async () => {
+  it("executeSql 不传 executionId 时 executionId 为 null", async () => {
     vi.mocked(invoke).mockResolvedValue({} as never);
     await api.executeSql("cid", "db", "SELECT 1");
     expect(invoke).toHaveBeenCalledWith("execute_sql", {
       connId: "cid",
       database: "db",
       sql: "SELECT 1",
-      executionId: undefined,
-    });
+      executionId: null,
+    }, undefined);
   });
 
   it("executeSql 透传 executionId", async () => {
@@ -31,7 +31,7 @@ describe("tauriCommands SQL 执行与取消", () => {
       database: null,
       sql: "SELECT 2",
       executionId: "exec-123",
-    });
+    }, undefined);
   });
 
   it("cancelQuery 调用 cancel_query 命令", async () => {
@@ -40,7 +40,7 @@ describe("tauriCommands SQL 执行与取消", () => {
     expect(invoke).toHaveBeenCalledWith("cancel_query", {
       connId: "cid",
       executionId: "exec-123",
-    });
+    }, undefined);
     expect(r).toBe(true);
   });
 
@@ -55,7 +55,8 @@ describe("tauriCommands SQL 执行与取消", () => {
       database: "db",
       filePath: "/tmp/test.sql",
       importId: "import-123",
-    });
+      transactional: null,
+    }, undefined);
     await api.importSqlFile("cid", "db", "/tmp/test.sql", "import-124", true);
     expect(invoke).toHaveBeenCalledWith("import_sql_file", {
       connId: "cid",
@@ -63,11 +64,11 @@ describe("tauriCommands SQL 执行与取消", () => {
       filePath: "/tmp/test.sql",
       importId: "import-124",
       transactional: true,
-    });
+    }, undefined);
     expect(await api.cancelSqlImport("import-123")).toBe(true);
     expect(invoke).toHaveBeenCalledWith("cancel_sql_import", {
       importId: "import-123",
-    });
+    }, undefined);
   });
 
   it("getSqlCompletionMetadata 调用批量补全元数据命令", async () => {
@@ -80,7 +81,7 @@ describe("tauriCommands SQL 执行与取消", () => {
     expect(invoke).toHaveBeenCalledWith("get_sql_completion_metadata", {
       connId: "cid",
       database: "public",
-    });
+    }, undefined);
     expect(r.columns[0].name).toBe("id");
   });
 
@@ -99,7 +100,7 @@ describe("tauriCommands SQL 执行与取消", () => {
     expect(invoke).toHaveBeenCalledWith("get_session_info", {
       connId: "cid",
       database: "main",
-    });
+    }, undefined);
     expect(r.hostname).toBe("local");
   });
 
@@ -118,7 +119,7 @@ describe("tauriCommands SQL 执行与取消", () => {
       database: "main",
       sql: "SELECT * FROM users",
       analyze: false,
-    });
+    }, undefined);
   });
 
   it("batchUpdateRows 调用 batch_update_rows 命令并透传行集", async () => {
@@ -136,7 +137,7 @@ describe("tauriCommands SQL 执行与取消", () => {
         { primary_keys: { id: 1 }, updates: { name: "a" } },
         { primary_keys: { id: 2 }, updates: { name: "b" } },
       ],
-    });
+    }, undefined);
     expect(r).toBe(2);
   });
 
@@ -154,7 +155,7 @@ describe("tauriCommands SQL 执行与取消", () => {
         { order_id: 1, product_id: 10 },
         { order_id: 1, product_id: 11 },
       ],
-    });
+    }, undefined);
     expect(r).toBe(2);
   });
 });

@@ -28,7 +28,7 @@ const AI_CONFIG_SCOPE: &str = "__ai_analysis__";
 const AI_API_KEY_ACCOUNT: &str = "api-key";
 const SSH_AUTH_SECRET_KEY: &str = "ssh-auth-secret";
 const VAULT_VERSION: u32 = 1;
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize, specta::Type)]
 struct SecretsVault {
     version: u32,
     values: HashMap<String, String>,
@@ -48,14 +48,14 @@ pub fn init_es_vault(
     Ok(())
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ConnectionPasswordHint {
     connection_id: String,
     username: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SecretsMigrationHint {
     connections: Vec<ConnectionPasswordHint>,
@@ -63,7 +63,7 @@ pub(crate) struct SecretsMigrationHint {
     ai_base_url: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SecretsVaultStatus {
     ai_api_key_configured: bool,
@@ -264,21 +264,22 @@ pub(crate) fn delete_ai_api_key(vault: tauri::State<'_, EsSecretsVault>) -> Resu
     })
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[serde(rename = "EsSshAuthMethod")]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum SshAuthMethod {
     Password,
     PrivateKey,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum SshHostKeyPolicy {
     TrustOnFirstUse,
     Strict,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SshTunnelConfig {
     host: String,
@@ -290,7 +291,7 @@ pub(crate) struct SshTunnelConfig {
     trusted_host_key_sha256: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ConnectionAuthType {
     Basic,
@@ -298,14 +299,14 @@ pub(crate) enum ConnectionAuthType {
     Bearer,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ConnectionAuthConfig {
     auth_type: Option<ConnectionAuthType>,
     r#type: Option<ConnectionAuthType>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ConnectionTlsMode {
     Default,
@@ -314,7 +315,7 @@ pub(crate) enum ConnectionTlsMode {
     CertificateFingerprint,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ConnectionTlsConfig {
     mode: Option<ConnectionTlsMode>,
@@ -322,7 +323,7 @@ pub(crate) struct ConnectionTlsConfig {
     fingerprint: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ExecuteEsHttpRequestPayload {
     base_url: String,
@@ -340,7 +341,7 @@ pub(crate) struct ExecuteEsHttpRequestPayload {
     preview_bytes: Option<usize>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ValidateEsConnectionPayload {
     base_url: String,
@@ -352,7 +353,7 @@ pub(crate) struct ValidateEsConnectionPayload {
     tls: Option<ConnectionTlsConfig>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ExecuteAiHttpRequestPayload {
     url: String,
@@ -363,7 +364,7 @@ pub(crate) struct ExecuteAiHttpRequestPayload {
     accept: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ExecuteSshHttpRequestPayload {
     request_id: Option<String>,
@@ -384,14 +385,15 @@ pub(crate) struct ExecuteSshHttpRequestPayload {
     preview_bytes: Option<usize>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ValidateSshTunnelPayload {
     ssh_tunnel: SshTunnelConfig,
     ssh_secret: Option<String>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, specta::Type)]
+#[serde(rename = "EsHttpResponsePayload")]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct HttpResponsePayload {
     ok: bool,
@@ -404,7 +406,7 @@ pub(crate) struct HttpResponsePayload {
     truncated: bool,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TunnelValidationResponsePayload {
     ok: bool,

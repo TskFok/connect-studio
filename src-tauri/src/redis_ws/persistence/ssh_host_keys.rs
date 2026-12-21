@@ -23,7 +23,7 @@ const MAX_STORE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_KEY_BYTES: usize = 64 * 1024;
 const RESET_MARKER: &str = "# redix-known-hosts-reset: ";
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct SshHostKeyChallenge {
     pub challenge_id: String,
     pub host: String,

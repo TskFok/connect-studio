@@ -69,7 +69,7 @@ pub struct JsonProfileRepository {
     pub path: PathBuf,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, specta::Type)]
 struct ProfileDocument {
     profiles: Vec<ConnectionProfile>,
 }

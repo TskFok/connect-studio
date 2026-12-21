@@ -145,7 +145,7 @@ impl LocalPathGrants {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 pub(crate) struct DialogFilter {
     name: String,
     extensions: Vec<String>,
@@ -193,7 +193,7 @@ pub(crate) fn confirm_native<R: Runtime>(
         .blocking_show()
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Deserialize, Default, specta::Type)]
 #[serde(rename_all = "camelCase", default)]
 pub(crate) struct PickPathOptions {
     title: Option<String>,

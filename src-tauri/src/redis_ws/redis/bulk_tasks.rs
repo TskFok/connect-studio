@@ -39,7 +39,7 @@ impl BulkDeleteTarget {
     }
 }
 
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, serde::Deserialize, specta::Type)]
 pub struct StartBulkDeleteInput {
     pub connection_id: String,
     pub keys: Vec<RedisBytes>,
@@ -61,7 +61,7 @@ impl StartBulkDeleteInput {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum BulkTaskStatus {
     Running,
@@ -70,7 +70,7 @@ pub enum BulkTaskStatus {
     Cancelled,
 }
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize, specta::Type)]
 pub struct BulkTask {
     pub id: String,
     pub connection_id: String,

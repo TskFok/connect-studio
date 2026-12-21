@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { commands } from "../../../ipc/bindings";
 import { useAppStore, type ConnectionGroup, type ConnectionSummary } from "@terminal/store";
 
 export interface ConnectionCatalog {
@@ -23,8 +23,8 @@ export function loadConnectionCatalog(force = false): Promise<ConnectionCatalog>
 
   const requestGeneration = generation;
   const request = Promise.all([
-    invoke<ConnectionSummary[]>("list_connection_summaries"),
-    invoke<ConnectionGroup[]>("list_groups"),
+    commands.listConnectionSummaries(),
+    commands.listGroups(),
   ]).then(([connections, groups]) => {
     const catalog = { connections, groups };
     if (generation === requestGeneration) {
@@ -40,11 +40,8 @@ export function loadConnectionCatalog(force = false): Promise<ConnectionCatalog>
   return request;
 }
 
-export async function mutateConnectionCatalog<T = void>(
-  command: string,
-  args?: Record<string, unknown>
-): Promise<T> {
-  const result = await invoke<T>(command, args);
+export async function mutateConnectionCatalog<T>(mutation: () => Promise<T>): Promise<T> {
+  const result = await mutation();
   invalidateConnectionCatalog();
   try {
     await loadConnectionCatalog();

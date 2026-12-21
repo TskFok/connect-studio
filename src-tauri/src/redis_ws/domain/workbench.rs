@@ -1,26 +1,26 @@
 use crate::redis_ws::{error::AppError, persistence::VersionedJsonDocument};
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct CommandResult {
     pub kind: String,
     pub value: serde_json::Value,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct CommandArgument {
     pub name: String,
     pub required: bool,
     pub hint: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct CommandDefinition {
     pub name: String,
     pub summary: String,
     pub arguments: Vec<CommandArgument>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct ExecuteCommandsInput {
     pub connection_id: String,
     pub commands: Vec<String>,
@@ -43,27 +43,27 @@ impl ExecuteCommandsInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct CommandExecutionItem {
     pub command: String,
     pub result: Option<CommandResult>,
     pub error_code: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct SaveCommandHistoryInput {
     pub connection_id: String,
     pub entries: Vec<CommandHistoryEntry>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DeleteCommandHistoryInput {
     pub connection_id: String,
     pub command: String,
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ClearCommandHistoryInput {
     pub connection_id: String,
 }
@@ -82,7 +82,7 @@ impl SaveCommandHistoryInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct CommandHistoryEntry {
     pub connection_id: String,
     pub command: String,
@@ -92,7 +92,7 @@ pub struct CommandHistoryEntry {
     pub created_at: String,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct CommandHistoryDocument {
     pub version: u32,
     pub entries: Vec<CommandHistoryEntry>,

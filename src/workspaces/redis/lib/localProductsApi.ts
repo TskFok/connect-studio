@@ -1,4 +1,5 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { isTauri } from "@tauri-apps/api/core";
+import { commands } from "../../../ipc/bindings";
 import type { QueryLibraryItem } from "./types";
 
 function isBrowserPreview(): boolean {
@@ -20,9 +21,11 @@ export interface QueryPackageDocument {
 export const listConnectionTags = () =>
   isBrowserPreview()
     ? Promise.resolve<ConnectionTags>({})
-    : invoke<ConnectionTags>("list_connection_tags");
-export const saveConnectionTags = (connectionId: string, tags: ConnectionTag[]) =>
-  invoke<ConnectionTag[]>("save_connection_tags", { input: { connection_id: connectionId, tags } });
-export const exportQueryPackage = () => invoke<QueryPackageDocument>("export_query_package");
-export const importQueryPackage = (content: string) =>
-  invoke<QueryLibraryItem[]>("import_query_package", { content });
+    : commands.listConnectionTags();
+export const saveConnectionTags = (connectionId: string, tags: ConnectionTag[]): Promise<ConnectionTag[]> =>
+  commands.saveConnectionTags({ connection_id: connectionId, tags });
+// format / version 在 Rust 中为 String / u32，导入时校验为固定取值。
+export const exportQueryPackage = (): Promise<QueryPackageDocument> =>
+  commands.exportQueryPackage() as Promise<QueryPackageDocument>;
+export const importQueryPackage = (content: string): Promise<QueryLibraryItem[]> =>
+  commands.importQueryPackage(content);

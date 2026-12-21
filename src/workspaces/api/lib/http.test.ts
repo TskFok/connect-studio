@@ -43,7 +43,7 @@ describe('sendHttpRequest', () => {
         url: 'https://expired.example.test',
         ignore_tls_certificate_errors: true,
       }),
-    });
+    }, undefined);
   });
 });
 
@@ -233,14 +233,14 @@ it('向 Rust 发送超时和请求 ID，尊重已有小写 content-type 并透�
   });
   expect(invokeMock).toHaveBeenLastCalledWith('http_request', { payload: expect.objectContaining({
     request_id: 'id', timeout_ms: 500, headers: { 'content-type': 'custom' }, body_base64: btoa('a=1&a=2'),
-  }) });
+  }) }, undefined);
   expect(result).toMatchObject({ truncated: true, sizeBytes: 3, headers: { 'set-cookie': 'a=1\nb=2' } });
 });
 
 it('按 Tauri 参数名取消指定请求', async () => {
   invokeMock.mockResolvedValueOnce(true);
   expect(await cancelHttpRequest('request-a')).toBe(true);
-  expect(invokeMock).toHaveBeenLastCalledWith('cancel_http_request', { requestId: 'request-a' });
+  expect(invokeMock).toHaveBeenLastCalledWith('cancel_http_request', { requestId: 'request-a' }, undefined);
 });
 
 it('透传按原始字节计数的二进制响应', async () => {

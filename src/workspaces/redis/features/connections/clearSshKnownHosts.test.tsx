@@ -81,7 +81,7 @@ describe("编辑连接时清除 SSH 主机信任", () => {
     expect(pickFileMock).not.toHaveBeenCalled();
 
     approveClear();
-    await waitFor(() => expect(invokeMock).toHaveBeenCalledExactlyOnceWith("clear_ssh_known_hosts"));
+    await waitFor(() => expect(invokeMock).toHaveBeenCalledExactlyOnceWith("clear_ssh_known_hosts", undefined, undefined));
     const clearing = screen.getByRole("button", { name: "清除中…" });
     for (const button of [clearing, save, test, file, screen.getByRole("button", { name: "保存并连接" })]) {
       expect(button).toBeDisabled();
@@ -97,7 +97,7 @@ describe("编辑连接时清除 SSH 主机信任", () => {
     expect(screen.getByLabelText("连接名称")).toHaveValue("未保存的连接");
     expect(screen.getByLabelText("SSH 端口")).toHaveValue(0);
     expect(onSaved).not.toHaveBeenCalled();
-    expect(invokeMock).toHaveBeenCalledExactlyOnceWith("clear_ssh_known_hosts");
+    expect(invokeMock).toHaveBeenCalledExactlyOnceWith("clear_ssh_known_hosts", undefined, undefined);
   });
 
   it.each(["取消", "Escape"])("通过%s退出确认时不清除信任记录", async (action) => {

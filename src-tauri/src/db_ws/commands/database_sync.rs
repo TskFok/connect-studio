@@ -1139,7 +1139,7 @@ mod tests {
 
     #[test]
     fn execute_command_is_registered_with_fingerprint_and_request_contract() {
-        #[derive(serde::Deserialize)]
+        #[derive(serde::Deserialize, specta::Type)]
         struct ExecuteCommandArguments {
             input: ExecuteDatabaseSyncRequest,
         }
@@ -1594,7 +1594,7 @@ mod tests {
 
     #[test]
     fn preview_command_is_registered_with_request_payload_contract() {
-        #[derive(serde::Deserialize)]
+        #[derive(serde::Deserialize, specta::Type)]
         struct PreviewCommandArguments {
             request: DatabaseSyncRequest,
         }

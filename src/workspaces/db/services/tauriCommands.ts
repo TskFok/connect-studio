@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { commands, type Value } from "../../../ipc/bindings";
 import {
   getMetadataRequestGeneration,
   invalidateMetadataRequestScope,
@@ -44,6 +44,10 @@ import type {
   TerminalSshHostSummary,
 } from "../types";
 
+/** 单元格值来自查询结果的 JSON，原样回传给后端；这里只收窄静态类型。 */
+type CellValues = Record<string, unknown>;
+const cells = (values: CellValues) => values as Record<string, Value>;
+
 function isNonTauriBrowserPreview(): boolean {
   if (typeof window === "undefined") return false;
   if (typeof process !== "undefined" && process.env?.VITEST) return false;
@@ -68,7 +72,7 @@ function sessionInfoCacheKey(connId: string, database: string | null): string {
  */
 export async function listTerminalSshHosts(): Promise<TerminalSshHostSummary[]> {
   if (isNonTauriBrowserPreview()) return [];
-  return invoke<TerminalSshHostSummary[]>("list_connection_summaries");
+  return commands.listConnectionSummaries();
 }
 
 /**
@@ -77,14 +81,14 @@ export async function listTerminalSshHosts(): Promise<TerminalSshHostSummary[]> 
 export async function testConnection(
   config: ConnectionConfig
 ): Promise<TestResult> {
-  return invoke<TestResult>("db_test_connection", { config });
+  return commands.dbTestConnection(config);
 }
 
 /**
  * 建立数据库连接，返回连接 ID
  */
 export async function connect(config: ConnectionConfig): Promise<string> {
-  return invoke<string>("connect", { config });
+  return commands.connect(config);
 }
 
 /** 将 UTF-8 文本写入用户选择的绝对路径 */
@@ -92,33 +96,33 @@ export async function writeTextFile(
   path: string,
   contents: string
 ): Promise<void> {
-  return invoke<void>("write_text_file", { path, contents });
+  await commands.writeTextFile(path, contents);
 }
 
 /** 通过 JSON 登记原始路径，返回一次性写入 ID；此时不创建文件。 */
 export function prepareBinaryExport(path: string): Promise<string> {
-  return invoke<string>("prepare_binary_export", { path });
+  return commands.prepareBinaryExport(path);
 }
 
 /** 原始二进制请求体，头部只传 ASCII ID，避免路径编码和 Base64 副本。 */
-export function writeBinaryExport(
+export async function writeBinaryExport(
   exportId: string,
   bytes: ArrayBuffer
 ): Promise<void> {
-  return invoke<void>("write_binary_export", bytes, {
+  await commands.writeBinaryExport(bytes, {
     headers: { "x-db-connect-export-id": exportId },
   });
 }
 
-export function cancelBinaryExport(exportId: string): Promise<void> {
-  return invoke<void>("cancel_binary_export", { exportId });
+export async function cancelBinaryExport(exportId: string): Promise<void> {
+  await commands.cancelBinaryExport(exportId);
 }
 
 /**
  * 断开数据库连接
  */
 export async function disconnect(connId: string): Promise<void> {
-  return invoke<void>("disconnect", { connId });
+  await commands.disconnect(connId);
 }
 
 /**
@@ -127,7 +131,7 @@ export async function disconnect(connId: string): Promise<void> {
  * @returns true 表示存活；false 表示已失效或不存在
  */
 export async function pingConnection(connId: string): Promise<boolean> {
-  return invoke<boolean>("ping_connection", { connId });
+  return commands.pingConnection(connId);
 }
 
 /**
@@ -135,7 +139,7 @@ export async function pingConnection(connId: string): Promise<boolean> {
  * 用于连接已被对端 / 中间设备 / 系统休眠掐断、常规 disconnect 可能卡住的场景。
  */
 export async function forceDisconnect(connId: string): Promise<void> {
-  return invoke<void>("force_disconnect", { connId });
+  await commands.forceDisconnect(connId);
 }
 
 /**
@@ -150,7 +154,7 @@ export async function getRuntimeInfo(): Promise<RuntimeInfo> {
       arch: "unknown",
     };
   }
-  return invoke<RuntimeInfo>("get_runtime_info");
+  return commands.getRuntimeInfo();
 }
 
 /**
@@ -161,17 +165,14 @@ export async function checkIdleDisconnect(
   connId: string,
   idleTimeoutSecs: number
 ): Promise<boolean> {
-  return invoke<boolean>("check_idle_disconnect", {
-    connId,
-    idleTimeoutSecs,
-  });
+  return commands.checkIdleDisconnect(connId, idleTimeoutSecs);
 }
 
 /**
  * 保存连接配置
  */
 export async function saveConnection(config: ConnectionConfig): Promise<void> {
-  return invoke<void>("db_save_connection", { config });
+  await commands.dbSaveConnection(config);
 }
 
 /**
@@ -179,14 +180,15 @@ export async function saveConnection(config: ConnectionConfig): Promise<void> {
  */
 export async function listSavedConnections(): Promise<ConnectionConfig[]> {
   if (isNonTauriBrowserPreview()) return [];
-  return invoke<ConnectionConfig[]>("list_saved_connections");
+  // 后端对未设置的可选字段返回 null，前端类型用可选字段表示，二者在使用处等价。
+  return (await commands.listSavedConnections()) as ConnectionConfig[];
 }
 
 /** 使用已保存连接临时加载可对比的数据库/schema */
 export async function listCompareDatabases(
   savedConnectionId: string
 ): Promise<string[]> {
-  return invoke<string[]>("list_compare_databases", { savedConnectionId });
+  return commands.listCompareDatabases(savedConnectionId);
 }
 
 /** 对比两个已保存连接的指定数据库/schema */
@@ -194,31 +196,29 @@ export async function compareDatabases(
   source: DatabaseCompareEndpointRequest,
   target: DatabaseCompareEndpointRequest
 ): Promise<DatabaseCompareResult> {
-  return invoke<DatabaseCompareResult>("compare_databases", {
-    source,
-    target,
-  });
+  // changed_fields 在 Rust 中为 String，取值固定为 ColumnChangedField。
+  return (await commands.compareDatabases(source, target)) as DatabaseCompareResult;
 }
 
 /** 生成数据库结构同步预览计划 */
-export const previewDatabaseSync = (request: DatabaseSyncRequest) =>
-  invoke<DatabaseSyncPreview>("preview_database_sync", { request });
+export const previewDatabaseSync = (request: DatabaseSyncRequest): Promise<DatabaseSyncPreview> =>
+  commands.previewDatabaseSync(request);
 
 /** 按后端重新校验后的计划执行数据库结构同步 */
-export const executeDatabaseSync = (input: ExecuteDatabaseSyncRequest) =>
-  invoke<DatabaseSyncExecutionResult>("execute_database_sync", { input });
+export const executeDatabaseSync = (input: ExecuteDatabaseSyncRequest): Promise<DatabaseSyncExecutionResult> =>
+  commands.executeDatabaseSync(input) as Promise<DatabaseSyncExecutionResult>;
 
 /** 获取连接分组 */
 export async function listConnectionGroups(): Promise<ConnectionGroup[]> {
   if (isNonTauriBrowserPreview()) return [];
-  return invoke<ConnectionGroup[]>("list_connection_groups");
+  return commands.listConnectionGroups();
 }
 
 /** 创建连接分组 */
 export async function createConnectionGroup(
   name: string
 ): Promise<ConnectionGroup> {
-  return invoke<ConnectionGroup>("create_connection_group", { name });
+  return commands.createConnectionGroup(name);
 }
 
 /** 重命名连接分组 */
@@ -226,12 +226,12 @@ export async function renameConnectionGroup(
   id: string,
   name: string
 ): Promise<void> {
-  return invoke<void>("rename_connection_group", { id, name });
+  await commands.renameConnectionGroup(id, name);
 }
 
 /** 删除连接分组；组内连接回到未分组 */
 export async function deleteConnectionGroup(id: string): Promise<void> {
-  return invoke<void>("delete_connection_group", { id });
+  await commands.deleteConnectionGroup(id);
 }
 
 /** 设置连接分组折叠状态 */
@@ -239,12 +239,12 @@ export async function setConnectionGroupCollapsed(
   id: string,
   collapsed: boolean
 ): Promise<void> {
-  return invoke<void>("set_connection_group_collapsed", { id, collapsed });
+  await commands.setConnectionGroupCollapsed(id, collapsed);
 }
 
 /** 按指定顺序重新排列连接分组 */
 export async function reorderConnectionGroups(ids: string[]): Promise<void> {
-  return invoke<void>("reorder_connection_groups", { ids });
+  await commands.reorderConnectionGroups(ids);
 }
 
 /** 移动连接到分组并保存新的全局连接顺序 */
@@ -253,11 +253,7 @@ export async function moveConnectionToGroup(
   groupId: string | null,
   orderedIds: string[]
 ): Promise<void> {
-  return invoke<void>("move_connection_to_group", {
-    connectionId,
-    groupId,
-    orderedIds,
-  });
+  await commands.moveConnectionToGroup(connectionId, groupId, orderedIds);
 }
 
 /**
@@ -266,21 +262,21 @@ export async function moveConnectionToGroup(
 export async function getDecryptedConnection(
   id: string
 ): Promise<ConnectionConfig> {
-  return invoke<ConnectionConfig>("get_decrypted_connection", { id });
+  return (await commands.getDecryptedConnection(id)) as ConnectionConfig;
 }
 
 /**
  * 删除已保存的连接配置
  */
 export async function deleteSavedConnection(id: string): Promise<void> {
-  return invoke<void>("delete_saved_connection", { id });
+  await commands.deleteSavedConnection(id);
 }
 
 /**
  * 按指定顺序重新排列连接（自定义显示顺序）
  */
 export async function reorderConnections(ids: string[]): Promise<void> {
-  return invoke<void>("db_reorder_connections", { ids });
+  await commands.dbReorderConnections(ids);
 }
 
 // ==================== 应用偏好（列设置等） ====================
@@ -290,21 +286,21 @@ export async function reorderConnections(ids: string[]): Promise<void> {
  */
 export async function getTableColumnSettings(): Promise<string | null> {
   if (isNonTauriBrowserPreview()) return null;
-  return invoke<string | null>("get_table_column_settings");
+  return commands.getTableColumnSettings();
 }
 
 /**
  * 保存表列设置
  */
 export async function saveTableColumnSettings(value: string): Promise<void> {
-  return invoke<void>("save_table_column_settings", { value });
+  await commands.saveTableColumnSettings(value);
 }
 
 /**
  * 删除表列设置（用于 clearStorage）
  */
 export async function deleteTableColumnSettings(): Promise<void> {
-  return invoke<void>("delete_table_column_settings");
+  await commands.deleteTableColumnSettings();
 }
 
 // ==================== 数据库浏览 ====================
@@ -313,7 +309,7 @@ export async function deleteTableColumnSettings(): Promise<void> {
  * 获取数据库列表
  */
 export async function listDatabases(connId: string): Promise<string[]> {
-  return invoke<string[]>("list_databases", { connId });
+  return commands.listDatabases(connId);
 }
 
 /**
@@ -323,7 +319,7 @@ export async function getDatabaseInfo(
   connId: string,
   database: string
 ): Promise<DatabaseInfo> {
-  return invoke<DatabaseInfo>("get_database_info", { connId, database });
+  return commands.getDatabaseInfo(connId, database);
 }
 
 /**
@@ -335,12 +331,7 @@ export async function alterDatabaseCharset(
   characterSet: string,
   collation: string
 ): Promise<void> {
-  return invoke<void>("alter_database_charset", {
-    connId,
-    database,
-    characterSet,
-    collation,
-  });
+  await commands.alterDatabaseCharset(connId, database, characterSet, collation);
 }
 
 /**
@@ -352,12 +343,7 @@ export async function createDatabase(
   characterSet: string,
   collation: string
 ): Promise<void> {
-  return invoke<void>("create_database", {
-    connId,
-    name,
-    characterSet,
-    collation,
-  });
+  await commands.createDatabase(connId, name, characterSet, collation);
 }
 
 /**
@@ -367,7 +353,7 @@ export async function dropDatabase(
   connId: string,
   database: string
 ): Promise<void> {
-  return invoke<void>("drop_database", { connId, database });
+  await commands.dropDatabase(connId, database);
 }
 
 /**
@@ -380,13 +366,7 @@ export async function renameDatabase(
   characterSet: string,
   collation: string
 ): Promise<void> {
-  return invoke<void>("rename_database", {
-    connId,
-    oldName,
-    newName,
-    characterSet,
-    collation,
-  });
+  await commands.renameDatabase(connId, oldName, newName, characterSet, collation);
 }
 
 /**
@@ -398,7 +378,7 @@ export async function renameTable(
   oldName: string,
   newName: string
 ): Promise<void> {
-  return invoke<void>("rename_table", { connId, database, oldName, newName });
+  await commands.renameTable(connId, database, oldName, newName);
 }
 
 /**
@@ -410,12 +390,7 @@ export async function alterTableEngine(
   table: string,
   engine: string
 ): Promise<void> {
-  return invoke<void>("alter_table_engine", {
-    connId,
-    database,
-    table,
-    engine,
-  });
+  await commands.alterTableEngine(connId, database, table, engine);
 }
 
 /**
@@ -426,7 +401,7 @@ export async function getPrimaryKeys(
   database: string,
   table: string
 ): Promise<string[]> {
-  return invoke<string[]>("get_primary_keys", { connId, database, table });
+  return commands.getPrimaryKeys(connId, database, table);
 }
 
 /**
@@ -438,7 +413,7 @@ export async function alterColumn(
   table: string,
   request: AlterColumnRequest
 ): Promise<void> {
-  return invoke<void>("alter_column", { connId, database, table, request });
+  await commands.alterColumn(connId, database, table, request);
 }
 
 /**
@@ -450,7 +425,7 @@ export async function addColumn(
   table: string,
   request: AddColumnRequest
 ): Promise<void> {
-  return invoke<void>("add_column", { connId, database, table, request });
+  await commands.addColumn(connId, database, table, request);
 }
 
 /** 仅生成新增列 SQL，不执行 DDL。 */
@@ -460,12 +435,7 @@ export async function previewAddColumn(
   table: string,
   request: AddColumnRequest
 ): Promise<string[]> {
-  return invoke<string[]>("preview_add_column", {
-    connId,
-    database,
-    table,
-    request,
-  });
+  return commands.previewAddColumn(connId, database, table, request);
 }
 
 /** 读取当前元数据，预览修改列及主键的完整 SQL。 */
@@ -475,12 +445,7 @@ export async function previewAlterColumn(
   table: string,
   request: AlterColumnRequest
 ): Promise<string[]> {
-  return invoke<string[]>("preview_alter_column", {
-    connId,
-    database,
-    table,
-    request,
-  });
+  return commands.previewAlterColumn(connId, database, table, request);
 }
 
 /** 预览表重命名与引擎调整；engine 为 null 时不修改引擎。 */
@@ -491,13 +456,7 @@ export async function previewTableProperties(
   newName: string,
   engine: string | null
 ): Promise<string[]> {
-  return invoke<string[]>("preview_table_properties", {
-    connId,
-    database,
-    table,
-    newName,
-    engine,
-  });
+  return commands.previewTableProperties(connId, database, table, newName, engine);
 }
 
 /** 仅生成新建表 SQL，不执行 DDL。 */
@@ -506,11 +465,7 @@ export async function previewCreateTable(
   database: string,
   request: CreateTableRequest
 ): Promise<string[]> {
-  return invoke<string[]>("preview_create_table", {
-    connId,
-    database,
-    request,
-  });
+  return commands.previewCreateTable(connId, database, request);
 }
 
 /**
@@ -521,7 +476,7 @@ export async function createTable(
   database: string,
   request: CreateTableRequest
 ): Promise<void> {
-  return invoke<void>("create_table", { connId, database, request });
+  await commands.createTable(connId, database, request);
 }
 
 /**
@@ -532,7 +487,7 @@ export async function dropTable(
   database: string,
   table: string
 ): Promise<void> {
-  return invoke<void>("drop_table", { connId, database, table });
+  await commands.dropTable(connId, database, table);
 }
 
 /**
@@ -543,7 +498,7 @@ export async function truncateTable(
   database: string,
   table: string
 ): Promise<void> {
-  return invoke<void>("truncate_table", { connId, database, table });
+  await commands.truncateTable(connId, database, table);
 }
 
 /**
@@ -555,7 +510,7 @@ export async function dropColumn(
   table: string,
   columnName: string
 ): Promise<void> {
-  return invoke<void>("drop_column", { connId, database, table, columnName });
+  await commands.dropColumn(connId, database, table, columnName);
 }
 
 /**
@@ -597,11 +552,7 @@ export async function invalidateTableMetadataCache(
   table?: string
 ): Promise<void> {
   invalidateMetadataRequests(connId, database);
-  await invoke<void>("invalidate_table_metadata_cache", {
-    connId,
-    database: database ?? null,
-    table: table ?? null,
-  });
+  await commands.invalidateTableMetadataCache(connId, database ?? null, table ?? null);
 }
 
 export async function listTablesBatch(
@@ -616,10 +567,7 @@ export async function listTablesBatch(
   const key = JSON.stringify([connId, normalized, generation]);
   let request = metadataRequests.get(key);
   if (!request) {
-    const promise = invoke<DatabaseTableList[]>("list_tables_batch", {
-      connId,
-      databases: normalized,
-    });
+    const promise = commands.listTablesBatch(connId, normalized);
     request = { connId, databases: normalized, promise };
     metadataRequests.set(key, request);
   }
@@ -651,11 +599,7 @@ export async function getTableStructure(
   database: string,
   table: string
 ): Promise<ColumnInfo[]> {
-  return invoke<ColumnInfo[]>("get_table_structure", {
-    connId,
-    database,
-    table,
-  });
+  return commands.getTableStructure(connId, database, table);
 }
 
 /**
@@ -665,10 +609,7 @@ export async function getSqlCompletionMetadata(
   connId: string,
   database: string | null
 ): Promise<SqlCompletionMetadata> {
-  return invoke<SqlCompletionMetadata>("get_sql_completion_metadata", {
-    connId,
-    database,
-  });
+  return commands.getSqlCompletionMetadata(connId, database);
 }
 
 /**
@@ -679,11 +620,7 @@ export async function getTableDefinition(
   database: string,
   table: string
 ): Promise<string> {
-  return invoke<string>("get_table_definition", {
-    connId,
-    database,
-    table,
-  });
+  return commands.getTableDefinition(connId, database, table);
 }
 
 // ==================== 索引管理 ====================
@@ -696,7 +633,7 @@ export async function listIndexes(
   database: string,
   table: string
 ): Promise<IndexInfo[]> {
-  return invoke<IndexInfo[]>("list_indexes", { connId, database, table });
+  return commands.listIndexes(connId, database, table);
 }
 
 /**
@@ -708,7 +645,7 @@ export async function createIndex(
   table: string,
   request: CreateIndexRequest
 ): Promise<void> {
-  await invoke<void>("create_index", { connId, database, table, request });
+  await commands.createIndex(connId, database, table, request);
   invalidateSqlCompletion({ connId, database, reason: "schema-change" });
 }
 
@@ -720,13 +657,7 @@ export async function previewIndex(
   request: CreateIndexRequest,
   originalName: string | null = null
 ): Promise<string[]> {
-  return invoke<string[]>("preview_index", {
-    connId,
-    database,
-    table,
-    request,
-    originalName,
-  });
+  return commands.previewIndex(connId, database, table, request, originalName);
 }
 
 /**
@@ -738,7 +669,7 @@ export async function deleteIndex(
   table: string,
   indexName: string
 ): Promise<void> {
-  await invoke<void>("delete_index", { connId, database, table, indexName });
+  await commands.deleteIndex(connId, database, table, indexName);
   invalidateSqlCompletion({ connId, database, reason: "schema-change" });
 }
 
@@ -752,11 +683,7 @@ export async function listTriggers(
   database: string,
   table?: string
 ): Promise<TriggerInfo[]> {
-  return invoke<TriggerInfo[]>("list_triggers", {
-    connId,
-    database,
-    table: table ?? null,
-  });
+  return commands.listTriggers(connId, database, table ?? null);
 }
 
 /**
@@ -768,12 +695,7 @@ export async function getTriggerDefinition(
   triggerName: string,
   table?: string
 ): Promise<string> {
-  return invoke<string>("get_trigger_definition", {
-    connId,
-    database,
-    triggerName,
-    table: table ?? null,
-  });
+  return commands.getTriggerDefinition(connId, database, triggerName, table ?? null);
 }
 
 /**
@@ -785,7 +707,7 @@ export async function createTrigger(
   table: string,
   request: CreateTriggerRequest
 ): Promise<void> {
-  return invoke<void>("create_trigger", { connId, database, table, request });
+  await commands.createTrigger(connId, database, table, request);
 }
 
 /** 预览新增或修改触发器的 SQL，不执行变更。 */
@@ -796,13 +718,7 @@ export async function previewTrigger(
   request: CreateTriggerRequest,
   originalName: string | null = null
 ): Promise<string[]> {
-  return invoke<string[]>("preview_trigger", {
-    connId,
-    database,
-    table,
-    request,
-    originalName,
-  });
+  return commands.previewTrigger(connId, database, table, request, originalName);
 }
 
 /**
@@ -814,12 +730,7 @@ export async function dropTrigger(
   triggerName: string,
   table?: string
 ): Promise<void> {
-  return invoke<void>("drop_trigger", {
-    connId,
-    database,
-    triggerName,
-    table: table ?? null,
-  });
+  await commands.dropTrigger(connId, database, triggerName, table ?? null);
 }
 
 // ==================== 外键 ====================
@@ -828,13 +739,8 @@ export async function getSqlCompletionForeignKeys(
   connId: string,
   database: string | null
 ): Promise<SqlCompletionForeignKeyResult> {
-  return invoke<SqlCompletionForeignKeyResult>(
-    "get_sql_completion_foreign_keys",
-    {
-      connId,
-      database,
-    }
-  );
+  // 后端保证 unsupported 时 foreignKeys 为空数组。
+  return (await commands.getSqlCompletionForeignKeys(connId, database)) as SqlCompletionForeignKeyResult;
 }
 
 export async function listForeignKeys(
@@ -842,11 +748,7 @@ export async function listForeignKeys(
   database: string,
   table: string
 ): Promise<ForeignKeyInfo[]> {
-  return invoke<ForeignKeyInfo[]>("list_foreign_keys", {
-    connId,
-    database,
-    table,
-  });
+  return commands.listForeignKeys(connId, database, table);
 }
 
 export async function addForeignKey(
@@ -855,12 +757,7 @@ export async function addForeignKey(
   table: string,
   request: AddForeignKeyRequest
 ): Promise<void> {
-  return invoke<void>("add_foreign_key", {
-    connId,
-    database,
-    table,
-    request,
-  });
+  await commands.addForeignKey(connId, database, table, request);
 }
 
 export async function dropForeignKey(
@@ -869,12 +766,7 @@ export async function dropForeignKey(
   table: string,
   constraintName: string
 ): Promise<void> {
-  return invoke<void>("drop_foreign_key", {
-    connId,
-    database,
-    table,
-    constraintName,
-  });
+  await commands.dropForeignKey(connId, database, table, constraintName);
 }
 
 // ==================== 存储过程与函数 ====================
@@ -884,11 +776,7 @@ export async function listRoutines(
   database: string,
   routineType: string | null
 ): Promise<RoutineInfo[]> {
-  return invoke<RoutineInfo[]>("list_routines", {
-    connId,
-    database,
-    routineType,
-  });
+  return commands.listRoutines(connId, database, routineType);
 }
 
 export async function getRoutineDefinition(
@@ -898,13 +786,7 @@ export async function getRoutineDefinition(
   routineType: string,
   identityArguments?: string | null
 ): Promise<string> {
-  return invoke<string>("get_routine_definition", {
-    connId,
-    database,
-    routineName,
-    routineType,
-    identityArguments: identityArguments ?? null,
-  });
+  return commands.getRoutineDefinition(connId, database, routineName, routineType, identityArguments ?? null);
 }
 
 export async function dropRoutine(
@@ -914,13 +796,7 @@ export async function dropRoutine(
   routineType: string,
   identityArguments?: string | null
 ): Promise<void> {
-  return invoke<void>("drop_routine", {
-    connId,
-    database,
-    routineName,
-    routineType,
-    identityArguments: identityArguments ?? null,
-  });
+  await commands.dropRoutine(connId, database, routineName, routineType, identityArguments ?? null);
 }
 
 // ==================== 事件 ====================
@@ -929,7 +805,7 @@ export async function listEvents(
   connId: string,
   database: string
 ): Promise<EventInfo[]> {
-  return invoke<EventInfo[]>("list_events", { connId, database });
+  return commands.listEvents(connId, database);
 }
 
 export async function getEventDefinition(
@@ -937,11 +813,7 @@ export async function getEventDefinition(
   database: string,
   eventName: string
 ): Promise<string> {
-  return invoke<string>("get_event_definition", {
-    connId,
-    database,
-    eventName,
-  });
+  return commands.getEventDefinition(connId, database, eventName);
 }
 
 export async function dropEvent(
@@ -949,7 +821,7 @@ export async function dropEvent(
   database: string,
   eventName: string
 ): Promise<void> {
-  return invoke<void>("drop_event", { connId, database, eventName });
+  await commands.dropEvent(connId, database, eventName);
 }
 
 export async function setEventEnabled(
@@ -958,12 +830,7 @@ export async function setEventEnabled(
   eventName: string,
   enabled: boolean
 ): Promise<void> {
-  return invoke<void>("set_event_enabled", {
-    connId,
-    database,
-    eventName,
-    enabled,
-  });
+  await commands.setEventEnabled(connId, database, eventName, enabled);
 }
 
 // ==================== 数据 CRUD ====================
@@ -978,13 +845,7 @@ export async function queryTableCount(
   whereClause?: string,
   executionId?: string
 ): Promise<number> {
-  return invoke<number>("query_table_count", {
-    connId,
-    database,
-    table,
-    whereClause: whereClause ?? null,
-    executionId: executionId ?? null,
-  });
+  return commands.queryTableCount(connId, database, table, whereClause ?? null, executionId ?? null);
 }
 
 /** 表数据视图排序字段（顺序即 ORDER BY 优先级） */
@@ -1012,19 +873,20 @@ export async function queryTableData(
   navigation?: TablePageNavigation,
   executionId?: string
 ): Promise<TablePageResult> {
-  return invoke<TablePageResult>("query_table_data", {
+  // pagination.mode / sort_order 在 Rust 中为 String，取值固定为前端声明的字面量。
+  return commands.queryTableData(
     connId,
     database,
     table,
     page,
     pageSize,
-    sortFields: sortFields && sortFields.length > 0 ? sortFields : null,
-    whereClause: whereClause ?? null,
-    selectColumns: selectColumns ?? null,
-    skipCount: skipCount ?? null,
-    navigation: navigation ?? null,
-    executionId: executionId ?? null,
-  });
+    sortFields && sortFields.length > 0 ? sortFields : null,
+    whereClause ?? null,
+    selectColumns ?? null,
+    skipCount ?? null,
+    navigation ?? null,
+    executionId ?? null,
+  ) as Promise<TablePageResult>;
 }
 
 /** 中断由 executionId 标识的表数据或总数查询。 */
@@ -1032,7 +894,7 @@ export async function cancelTableQuery(
   connId: string,
   executionId: string
 ): Promise<boolean> {
-  return invoke<boolean>("cancel_table_query", { connId, executionId });
+  return commands.cancelTableQuery(connId, executionId);
 }
 
 /**
@@ -1048,28 +910,15 @@ export async function queryFullRows(
   primaryKeys?: Record<string, unknown>[],
   selectColumns?: string[]
 ): Promise<QueryResult> {
-  const args: {
-    connId: string;
-    database: string;
-    table: string;
-    primaryKeyColumn: string;
-    primaryKeyValues: unknown[];
-    primaryKeys?: Record<string, unknown>[];
-    selectColumns?: string[];
-  } = {
+  return commands.queryFullRows(
     connId,
     database,
     table,
     primaryKeyColumn,
-    primaryKeyValues,
-  };
-  if (primaryKeys !== undefined) {
-    args.primaryKeys = primaryKeys;
-  }
-  if (selectColumns !== undefined) {
-    args.selectColumns = selectColumns;
-  }
-  return invoke<QueryResult>("query_full_rows", args);
+    primaryKeyValues as Value[],
+    primaryKeys?.map(cells) ?? null,
+    selectColumns ?? null,
+  );
 }
 
 /**
@@ -1081,7 +930,7 @@ export async function insertRow(
   table: string,
   values: Record<string, unknown>
 ): Promise<number> {
-  return invoke<number>("insert_row", { connId, database, table, values });
+  return commands.insertRow(connId, database, table, cells(values));
 }
 
 /**
@@ -1094,13 +943,7 @@ export async function updateRow(
   primaryKeys: Record<string, unknown>,
   updates: Record<string, unknown>
 ): Promise<number> {
-  return invoke<number>("update_row", {
-    connId,
-    database,
-    table,
-    primaryKeys,
-    updates,
-  });
+  return commands.updateRow(connId, database, table, cells(primaryKeys), cells(updates));
 }
 
 /** 批量更新的单行：主键定位 + 待更新列 */
@@ -1119,15 +962,15 @@ export async function batchUpdateRows(
   table: string,
   rows: RowUpdate[]
 ): Promise<number> {
-  return invoke<number>("batch_update_rows", {
+  return commands.batchUpdateRows(
     connId,
     database,
     table,
-    rows: rows.map(({ primaryKeys, updates }) => ({
-      primary_keys: primaryKeys,
-      updates,
+    rows.map(({ primaryKeys, updates }) => ({
+      primary_keys: cells(primaryKeys),
+      updates: cells(updates),
     })),
-  });
+  );
 }
 
 /**
@@ -1139,12 +982,7 @@ export async function deleteRows(
   table: string,
   primaryKeys: Record<string, unknown>[]
 ): Promise<number> {
-  return invoke<number>("delete_rows", {
-    connId,
-    database,
-    table,
-    primaryKeys,
-  });
+  return commands.deleteRows(connId, database, table, primaryKeys.map(cells));
 }
 
 // ==================== SQL 编辑器 ====================
@@ -1159,12 +997,7 @@ export async function executeSql(
   sql: string,
   executionId?: string
 ): Promise<SqlExecuteResult> {
-  return invoke<SqlExecuteResult>("execute_sql", {
-    connId,
-    database,
-    sql,
-    executionId,
-  });
+  return commands.executeSql(connId, database, sql, executionId ?? null);
 }
 
 /**
@@ -1175,7 +1008,7 @@ export async function cancelQuery(
   connId: string,
   executionId: string
 ): Promise<boolean> {
-  return invoke<boolean>("cancel_query", { connId, executionId });
+  return commands.cancelQuery(connId, executionId);
 }
 
 /**
@@ -1185,7 +1018,7 @@ export async function getSessionInfo(
   connId: string,
   database: string | null
 ): Promise<SessionInfo> {
-  return invoke<SessionInfo>("get_session_info", { connId, database });
+  return commands.getSessionInfo(connId, database);
 }
 
 /**
@@ -1248,12 +1081,7 @@ export async function explainSql(
   sql: string,
   analyze: boolean
 ): Promise<SqlExecuteResult> {
-  return invoke<SqlExecuteResult>("explain_sql", {
-    connId,
-    database,
-    sql,
-    analyze,
-  });
+  return commands.explainSql(connId, database, sql, analyze);
 }
 
 /**
@@ -1263,10 +1091,7 @@ export async function previewSqlFileImport(
   databaseType: string | null | undefined,
   filePath: string
 ): Promise<PreviewSqlFileImportResult> {
-  return invoke<PreviewSqlFileImportResult>("preview_sql_file_import", {
-    databaseType,
-    filePath,
-  });
+  return commands.previewSqlFileImport(databaseType ?? null, filePath);
 }
 
 /**
@@ -1280,21 +1105,12 @@ export async function importSqlFile(
   importId?: string,
   transactional?: boolean
 ): Promise<ImportSqlFileResult> {
-  const args: Record<string, unknown> = {
-    connId,
-    database,
-    filePath,
-    importId,
-  };
-  if (transactional !== undefined) {
-    args.transactional = transactional;
-  }
-  return invoke<ImportSqlFileResult>("import_sql_file", args);
+  return commands.importSqlFile(connId, database, filePath, importId ?? null, transactional ?? null);
 }
 
 /** 请求中断指定的 SQL 文件导入任务。 */
 export async function cancelSqlImport(importId: string): Promise<boolean> {
-  return invoke<boolean>("cancel_sql_import", { importId });
+  return commands.cancelSqlImport(importId);
 }
 
 /**
@@ -1309,20 +1125,20 @@ export async function exportDatabaseToFile(
   exportId?: string,
   tableName?: string
 ): Promise<ExportSqlFileResult> {
-  return invoke<ExportSqlFileResult>("export_database_to_file", {
+  return commands.exportDatabaseToFile(
     connId,
     database,
     filePath,
     includeData,
     maxRowsPerTable,
-    exportId,
-    tableName,
-  });
+    exportId ?? null,
+    tableName ?? null,
+  );
 }
 
 /**
  * 请求取消指定的整库或单表 SQL 文件导出任务。
  */
 export async function cancelSqlExport(exportId: string): Promise<boolean> {
-  return invoke<boolean>("cancel_sql_export", { exportId });
+  return commands.cancelSqlExport(exportId);
 }

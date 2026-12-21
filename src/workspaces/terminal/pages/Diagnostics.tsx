@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { commands } from "../../../ipc/bindings";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Button } from "@terminal/components/ui/button";
 import { Label } from "@terminal/components/ui/label";
@@ -46,10 +46,6 @@ function levelBadgeClass(level: string): string {
   }
 }
 
-interface AppSettingsDiag {
-  diagnosticLoggingEnabled?: boolean;
-}
-
 export function Diagnostics() {
   const [entries, setEntries] = useState<DiagnosticLogEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -63,9 +59,9 @@ export function Diagnostics() {
     setLoading(true);
     setError(null);
     try {
-      const settings = await invoke<AppSettingsDiag>("get_settings");
+      const settings = await commands.getSettings();
       setCaptureEnabled(settings.diagnosticLoggingEnabled ?? false);
-      const rows = await invoke<DiagnosticLogEntry[]>("diagnostic_logs_get");
+      const rows: DiagnosticLogEntry[] = await commands.diagnosticLogsGet();
       setEntries(rows);
     } catch (err) {
       setError(`加载诊断日志失败：${String(err)}`);
@@ -112,10 +108,8 @@ export function Diagnostics() {
     setSaving(true);
     setError(null);
     try {
-      const settings = await invoke<AppSettingsDiag>("get_settings");
-      await invoke("update_settings", {
-        settings: { ...settings, diagnosticLoggingEnabled: enabled },
-      });
+      const settings = await commands.getSettings();
+      await commands.updateSettings({ ...settings, diagnosticLoggingEnabled: enabled });
       setCaptureEnabled(enabled);
       if (enabled) await loadLogs();
       else setEntries([]);
@@ -128,7 +122,7 @@ export function Diagnostics() {
   };
 
   const clearLogs = async () => {
-    await invoke("diagnostic_logs_clear");
+    await commands.diagnosticLogsClear();
     setEntries([]);
   };
 

@@ -16,5 +16,5 @@ it("差异分页限制为 200 且不将计数转为 Number", async () => {
     tableId: "t",
     cursor: null,
     pageSize: 200,
-  });
+  }, undefined);
 });

@@ -33,7 +33,7 @@ pub(crate) fn metadata_sql() -> &'static str {
      ORDER BY tables.name, columns.position, columns.name"
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, specta::Type)]
 struct MetadataRow {
     table_name: String,
     engine: String,

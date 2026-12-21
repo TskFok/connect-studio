@@ -93,7 +93,7 @@ describe("表数据加载中断", () => {
     expect(invokeMock.mock.calls.slice(2)).toEqual(
       requests.map(({ executionId }) => [
         "cancel_table_query",
-        { connId: "conn", executionId },
+        { connId: "conn", executionId }, undefined,
       ])
     );
 

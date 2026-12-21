@@ -9,7 +9,7 @@ pub const ANALYSIS_MIN_KEYS: u64 = 1_000;
 pub const ANALYSIS_MAX_KEYS: u64 = 1_000_000;
 const TOP_ITEMS_LIMIT: usize = 15;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct AnalyzeDatabaseInput {
     pub connection_id: String,
     pub pattern: String,
@@ -31,7 +31,7 @@ impl AnalyzeDatabaseInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct AnalysisProgress {
     pub scanned: u64,
     pub processed: u64,
@@ -39,20 +39,20 @@ pub struct AnalysisProgress {
     pub truncated: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct TypeSummary {
     pub r#type: String,
     pub total: u64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct AnalysisSummary {
     pub total: u64,
     pub observed: u64,
     pub types: Vec<TypeSummary>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct AnalysisKeyMetadata {
     pub key: String,
     pub key_type: String,
@@ -61,7 +61,7 @@ pub struct AnalysisKeyMetadata {
     pub ttl_seconds: i64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct AnalysisKey {
     pub key: String,
     pub key_type: String,
@@ -70,7 +70,7 @@ pub struct AnalysisKey {
     pub ttl_seconds: Option<i64>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct NamespaceSummary {
     pub namespace: String,
     pub keys: u64,
@@ -78,14 +78,14 @@ pub struct NamespaceSummary {
     pub types: Vec<TypeSummary>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct ExpirationGroup {
     pub label: String,
     pub keys: u64,
     pub memory_bytes: u64,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct DatabaseAnalysisReport {
     pub database: u8,
     pub pattern: String,
@@ -104,7 +104,7 @@ pub struct DatabaseAnalysisReport {
     pub failed_nodes: Vec<NodeFailure>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct NodeAnalysisResult {
     pub node_id: String,
     pub endpoint: ConnectionEndpoint,

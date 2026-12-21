@@ -9,7 +9,7 @@ use crate::redis_ws::{
 pub const MAX_QUERY_PACKAGE_BYTES: usize = 10 * 1024 * 1024;
 pub const MAX_QUERY_LIBRARY_ITEMS: usize = 500;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectionTag {
     pub key: String,
@@ -18,7 +18,7 @@ pub struct ConnectionTag {
 
 pub type ConnectionTags = BTreeMap<String, Vec<ConnectionTag>>;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct ConnectionTagsDocument {
     pub version: u32,
@@ -56,7 +56,7 @@ impl VersionedJsonDocument for ConnectionTagsDocument {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct SaveConnectionTagsInput {
     pub connection_id: String,
@@ -89,7 +89,7 @@ pub fn normalize_connection_tags(tags: Vec<ConnectionTag>) -> Result<Vec<Connect
         .collect()
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct QueryPackageItem {
     pub name: String,
@@ -97,7 +97,7 @@ pub struct QueryPackageItem {
     pub tags: Vec<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct QueryPackage {
     pub format: String,

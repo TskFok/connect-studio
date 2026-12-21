@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { commands } from "../../../ipc/bindings";
 import { listen } from "@tauri-apps/api/event";
 import type {
   DataEndpoint,
@@ -11,37 +11,34 @@ import type {
 export const getDataTaskCapabilities = (
   source: DataEndpoint,
   target: DataEndpoint
-) =>
-  invoke<DataTaskCapabilities>("get_data_task_capabilities", {
-    source,
-    target,
-  });
+): Promise<DataTaskCapabilities> =>
+  commands.getDataTaskCapabilities(source, target);
 export const startDataTaskPreview = (
   taskId: string,
   request: DataTaskRequest
-) => invoke<DataTaskSnapshot>("start_data_task_preview", { taskId, request });
-export const getDataTask = (taskId: string) =>
-  invoke<DataTaskSnapshot>("get_data_task", { taskId });
+): Promise<DataTaskSnapshot> => commands.startDataTaskPreview(taskId, request);
+export const getDataTask = (taskId: string): Promise<DataTaskSnapshot> =>
+  commands.getDataTask(taskId);
 export const getDataTaskDiff = (
   planId: string,
   tableId: string,
   cursor: string | null = null,
   pageSize = 50
-) =>
-  invoke<DataDiffPage>("get_data_task_diff", {
+): Promise<DataDiffPage> =>
+  commands.getDataTaskDiff(
     planId,
     tableId,
     cursor,
-    pageSize: Math.max(1, Math.min(200, Math.floor(pageSize) || 50)),
-  });
-export const executeDataTask = (input: ExecuteDataTaskInput) =>
-  invoke<DataTaskSnapshot>("execute_data_task", { input });
-export const cancelDataTask = (taskId: string) =>
-  invoke<DataTaskSnapshot>("cancel_data_task", { taskId });
-export const listDataTasks = () =>
-  invoke<DataTaskSnapshot[]>("list_data_tasks");
+    Math.max(1, Math.min(200, Math.floor(pageSize) || 50)),
+  );
+export const executeDataTask = (input: ExecuteDataTaskInput): Promise<DataTaskSnapshot> =>
+  commands.executeDataTask(input);
+export const cancelDataTask = (taskId: string): Promise<DataTaskSnapshot> =>
+  commands.cancelDataTask(taskId);
+export const listDataTasks = (): Promise<DataTaskSnapshot[]> =>
+  commands.listDataTasks();
 export const discardDataTaskPreview = (planId: string) =>
-  invoke<void>("discard_data_task_preview", { planId });
+  commands.discardDataTaskPreview(planId);
 export const subscribeDataTasks = (
   handler: (snapshot: DataTaskSnapshot) => void
 ) =>

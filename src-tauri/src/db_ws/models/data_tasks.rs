@@ -2,21 +2,21 @@ use serde::{Deserialize, Serialize};
 
 pub const PROTOCOL_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct DataEndpoint {
     pub saved_connection_id: String,
     pub database: String,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum DataTaskKind {
     RowSync,
     Transfer,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum DataTaskMode {
     Merge,
@@ -25,14 +25,14 @@ pub enum DataTaskMode {
     Replace,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct ColumnMapping {
     pub source_column: String,
     pub target_column: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct TableMapping {
     pub source_table: String,
@@ -40,7 +40,7 @@ pub struct TableMapping {
     pub columns: Vec<ColumnMapping>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct DataTaskRequest {
     pub protocol_version: u32,
@@ -51,7 +51,7 @@ pub struct DataTaskRequest {
     pub mode: DataTaskMode,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DataTaskError {
     pub code: String,
     pub message: String,
@@ -138,14 +138,14 @@ impl DataTaskRequest {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DataTaskBlocker {
     pub code: String,
     pub message: String,
     pub table: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DataTaskCapabilities {
     pub row_sync: bool,
     pub transfer: bool,
@@ -155,20 +155,20 @@ pub struct DataTaskCapabilities {
     pub target_tables: Vec<DataTaskObject>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DataTaskObject {
     pub table: String,
     pub columns: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DataTaskRisk {
     pub id: String,
     pub message: String,
     pub required: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DataTaskCounts {
     pub source_rows: String,
     pub target_rows: String,
@@ -196,7 +196,7 @@ impl Default for DataTaskCounts {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DataTablePreview {
     pub table_id: String,
     pub source_table: String,
@@ -204,7 +204,7 @@ pub struct DataTablePreview {
     pub counts: DataTaskCounts,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DataTaskPreview {
     pub task_id: String,
     pub plan_id: String,
@@ -223,7 +223,7 @@ pub struct DataTaskPreview {
     pub sql_examples: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum DataDiffOperation {
     Insert,
@@ -232,26 +232,26 @@ pub enum DataDiffOperation {
     Retain,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DataValuePreview {
     pub value_type: String,
     pub display: String,
     pub original_bytes: String,
     pub truncated: bool,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DataColumnDiff {
     pub column: String,
     pub old: Option<DataValuePreview>,
     pub new: Option<DataValuePreview>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DataDiffItem {
     pub operation: DataDiffOperation,
     pub key: Vec<DataValuePreview>,
     pub changes: Vec<DataColumnDiff>,
 }
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DataDiffPage {
     pub plan_id: String,
     pub table_id: String,
@@ -259,7 +259,7 @@ pub struct DataDiffPage {
     pub next_cursor: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(deny_unknown_fields)]
 pub struct ExecuteDataTaskInput {
     pub plan_id: String,
@@ -268,7 +268,7 @@ pub struct ExecuteDataTaskInput {
     pub accepted_risk_ids: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum DataTaskStatus {
     Created,
@@ -303,7 +303,7 @@ impl DataTaskStatus {
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum DataCommitState {
     None,
@@ -313,7 +313,7 @@ pub enum DataCommitState {
     Partial,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DataTaskResult {
     pub status: DataTaskStatus,
     pub commit_state: DataCommitState,
@@ -323,7 +323,7 @@ pub struct DataTaskResult {
     pub requires_target_refresh: bool,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DataTaskSnapshot {
     pub task_id: String,
     pub execution_id: Option<String>,

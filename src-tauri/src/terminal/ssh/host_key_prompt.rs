@@ -11,7 +11,7 @@ const CONFIRM_TIMEOUT: Duration = Duration::from_secs(120);
 const PROMPTS_CHANGED_EVENT: &str = "ssh-host-key-prompts-changed";
 type ChangeNotifier = Arc<dyn Fn() + Send + Sync>;
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct HostKeyPromptPayload {
     pub request_id: String,

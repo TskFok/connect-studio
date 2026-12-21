@@ -57,7 +57,7 @@ describe("HostKeyCacheControl", () => {
 
     expect(invoke).toHaveBeenCalledExactlyOnceWith("ssh_host_key_clear", {
       host: "server.example.com", port: 2222,
-    });
+    }, undefined);
     expect(clearButton().disabled).toBe(true);
     await act(async () => pending.resolve(2));
 
@@ -107,7 +107,7 @@ describe("HostKeyCacheControl", () => {
     expect(container.querySelector('[role="status"]')).toBeNull();
     expect(invoke).toHaveBeenLastCalledWith("ssh_host_key_clear", {
       host: nextTarget.host, port: nextTarget.port,
-    });
+    }, undefined);
     await act(async () => newRequest.resolve(0));
     expect(container.querySelector('[role="status"]')?.textContent).toContain("未找到");
   });

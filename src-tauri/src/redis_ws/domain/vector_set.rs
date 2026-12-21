@@ -11,7 +11,7 @@ pub const MAX_VECTOR_ATTRIBUTE_BYTES: usize = 64 * 1024;
 pub const MAX_VECTOR_BINARY_BYTES: usize = 4 * 1024 * 1024;
 const MAX_VECTOR_NAME_BYTES: usize = 512;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct VectorSetElementPayload {
     pub name: String,
     pub vector_values: Option<Vec<f64>>,
@@ -52,7 +52,7 @@ impl VectorSetElementPayload {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct VectorSetElementInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -66,7 +66,7 @@ impl VectorSetElementInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct VectorSetKeyInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -78,7 +78,7 @@ impl VectorSetKeyInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct VectorSetSummary {
     pub key: RedisBytes,
     pub total: String,
@@ -86,7 +86,7 @@ pub struct VectorSetSummary {
     pub quantization: Option<String>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct VectorSetElement {
     pub name: String,
     pub score: Option<f64>,
@@ -94,27 +94,27 @@ pub struct VectorSetElement {
     pub attributes: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct VectorSetPage {
     pub elements: Vec<VectorSetElement>,
     pub cursor: Option<String>,
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct VectorSimilarityMatch {
     pub name: String,
     pub score: f64,
     pub attributes: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct VectorSimilarityResult {
     pub matches: Vec<VectorSimilarityMatch>,
     pub has_more: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct CreateVectorSetInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -140,7 +140,7 @@ impl CreateVectorSetInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct AddVectorSetElementsInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -160,7 +160,7 @@ impl AddVectorSetElementsInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ListVectorSetElementsInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -190,7 +190,7 @@ impl ListVectorSetElementsInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct SetVectorSetAttributesInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -206,7 +206,7 @@ impl SetVectorSetAttributesInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct DeleteVectorSetElementsInput {
     pub connection_id: String,
     pub key: RedisBytes,
@@ -226,7 +226,7 @@ impl DeleteVectorSetElementsInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, specta::Type)]
 pub struct VectorSimilarityQueryInput {
     pub connection_id: String,
     pub key: RedisBytes,

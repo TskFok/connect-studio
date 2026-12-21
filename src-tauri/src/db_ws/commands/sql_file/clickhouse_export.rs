@@ -37,7 +37,7 @@ pub(super) struct ClickHouseExportDataBlock {
     pub(super) row_count: u64,
 }
 
-#[derive(Debug, serde::Deserialize)]
+#[derive(Debug, serde::Deserialize, specta::Type)]
 pub(super) struct ClickHouseExportTableRow {
     pub(super) name: String,
     pub(super) object_type: String,

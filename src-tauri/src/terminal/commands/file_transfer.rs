@@ -145,7 +145,7 @@ async fn run_local_directory_task<T: Send + 'static>(
 /// 原生确认框中最多列出的文件数，其余以计数概括。
 const AUTHORIZE_LIST_LIMIT: usize = 10;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct FileTransferAuthorizeLocalRequest {
     direction: FileTransferDirection,

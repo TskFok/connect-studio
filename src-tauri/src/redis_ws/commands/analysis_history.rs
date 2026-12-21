@@ -4,13 +4,13 @@ use crate::redis_ws::{
     AppState,
 };
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, specta::Type)]
 pub struct AnalysisHistoryScope {
     pub connection_id: String,
     pub database: u8,
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, specta::Type)]
 pub struct AnalysisHistoryItemInput {
     pub connection_id: String,
     pub database: u8,

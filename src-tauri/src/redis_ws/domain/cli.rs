@@ -1,7 +1,7 @@
 use super::CommandResult;
 use crate::redis_ws::error::AppError;
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct CliSessionInput {
     pub connection_id: String,
     pub session_id: String,
@@ -17,7 +17,7 @@ impl CliSessionInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct CliCommandInput {
     pub connection_id: String,
     pub session_id: String,
@@ -66,7 +66,7 @@ impl CliCommandInput {
     }
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct CliReply {
     pub result: Option<CommandResult>,
     pub error_code: Option<String>,

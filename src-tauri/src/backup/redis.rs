@@ -13,7 +13,7 @@ use crate::redis_ws::{
 
 use super::{id_map, invalid, map_entries, map_optional_ref, IdMap, Mode};
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, specta::Type)]
 pub(super) struct RedisBackup {
     pub profiles: Vec<ConnectionProfile>,
     pub connection_tags: ConnectionTags,

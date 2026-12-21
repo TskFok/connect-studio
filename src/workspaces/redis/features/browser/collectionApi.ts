@@ -1,4 +1,4 @@
-import { invokeBinary as invoke } from "../../lib/binaryIpc";
+import { redisCommands } from "../../lib/binaryIpc";
 import type { RedisBytes } from "../../lib/redisBytes";
 
 export type CollectionKind = "hash" | "list" | "set" | "zset";
@@ -42,14 +42,14 @@ export interface CollectionMutationInput {
   mutation: CollectionMutation;
 }
 
-export function getCollectionPage(input: CollectionPageInput) {
-  return invoke<CollectionPage>("get_collection_page", { input });
+export function getCollectionPage(input: CollectionPageInput): Promise<CollectionPage> {
+  return redisCommands.getCollectionPage(input);
 }
 
 export function mutateCollection(input: CollectionMutationInput) {
-  return invoke<void>("mutate_collection", { input });
+  return redisCommands.mutateCollection(input);
 }
 
-export function getListEntry(input: { connection_id: string; key: string; index: string }) {
-  return invoke<CollectionEntry | null>("get_list_entry", { input });
+export function getListEntry(input: { connection_id: string; key: string; index: string }): Promise<CollectionEntry | null> {
+  return redisCommands.getListEntry(input);
 }

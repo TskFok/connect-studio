@@ -7,7 +7,7 @@ use super::{invalid, Mode};
 
 macro_rules! row {
     ($name:ident, $fields:ident, {$($field:ident: $type:ty),+ $(,)?}) => {
-        #[derive(Clone, Serialize, Deserialize)]
+        #[derive(Clone, Serialize, Deserialize, specta::Type)]
         struct $name { $( $field: $type ),+ }
         const $fields: &[&str] = &[$(stringify!($field)),+];
     };
@@ -31,21 +31,21 @@ row!(FavoriteRow, FAVORITE, {
     created_at: i64, updated_at: i64,
 });
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, specta::Type)]
 struct Project {
     #[serde(flatten)]
     row: ProjectRow,
     modules: Vec<Module>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, specta::Type)]
 struct Module {
     #[serde(flatten)]
     row: ModuleRow,
     endpoints: Vec<EndpointRow>,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize, specta::Type)]
 pub(super) struct ApiBackup {
     projects: Vec<Project>,
     favorites: Vec<FavoriteRow>,

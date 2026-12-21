@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub enum DataValue {
     Null,
     Bool(bool),
@@ -14,7 +14,7 @@ pub enum DataValue {
     Uuid([u8; 16]),
     Json(String),
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct CanonicalRow {
     pub table: String,
     pub key: Vec<DataValue>,

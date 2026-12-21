@@ -13,7 +13,7 @@ describe("Excel 二进制 IPC 边界", () => {
     async (path) => {
       vi.mocked(invoke).mockResolvedValue("uuid");
       expect(await prepareBinaryExport(path)).toBe("uuid");
-      expect(invoke).toHaveBeenCalledWith("prepare_binary_export", { path });
+      expect(invoke).toHaveBeenCalledWith("prepare_binary_export", { path }, undefined);
     }
   );
   it("原始 ArrayBuffer 直接作为请求体，头只含 ID", async () => {
@@ -26,6 +26,6 @@ describe("Excel 二进制 IPC 边界", () => {
     await cancelBinaryExport("ascii-id");
     expect(invoke).toHaveBeenLastCalledWith("cancel_binary_export", {
       exportId: "ascii-id",
-    });
+    }, undefined);
   });
 });

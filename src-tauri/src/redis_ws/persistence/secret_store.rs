@@ -1,6 +1,8 @@
 use crate::redis_ws::error::AppError;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type,
+)]
 pub struct ConnectionSecrets {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sentinel_password: Option<String>,

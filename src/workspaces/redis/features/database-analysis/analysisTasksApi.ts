@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { commands } from "../../../../ipc/bindings";
 import type { AnalyzeDatabaseInput, DatabaseAnalysisReport } from "../../lib/types";
 
 export interface AnalysisTask {
@@ -17,7 +17,7 @@ export interface AnalysisTask {
 export interface AnalysisTaskScope { connection_id: string; database: number }
 export interface AnalysisTaskKey extends AnalysisTaskScope { task_id: string }
 export interface AnalysisTaskResult { task: AnalysisTask; report: DatabaseAnalysisReport | null }
-export const startAnalysisTask = (input: { analysis: AnalyzeDatabaseInput; database: number; timeout_seconds: number }) => invoke<AnalysisTask>("start_analysis_task", { input });
-export const listAnalysisTasks = (input: AnalysisTaskScope) => invoke<AnalysisTask[]>("list_analysis_tasks", { input });
-export const getAnalysisTask = (input: AnalysisTaskKey) => invoke<AnalysisTaskResult>("get_analysis_task", { input });
-export const cancelAnalysisTask = (input: AnalysisTaskKey) => invoke<void>("cancel_analysis_task", { input });
+export const startAnalysisTask = (input: { analysis: AnalyzeDatabaseInput; database: number; timeout_seconds: number }): Promise<AnalysisTask> => commands.startAnalysisTask(input);
+export const listAnalysisTasks = (input: AnalysisTaskScope): Promise<AnalysisTask[]> => commands.listAnalysisTasks(input);
+export const getAnalysisTask = (input: AnalysisTaskKey): Promise<AnalysisTaskResult> => commands.getAnalysisTask(input);
+export const cancelAnalysisTask = async (input: AnalysisTaskKey): Promise<void> => { await commands.cancelAnalysisTask(input); };

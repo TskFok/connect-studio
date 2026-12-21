@@ -262,7 +262,7 @@ describe("索引和触发器 SQL 预览", () => {
         ...context,
         request,
         originalName: edit ? (kind === "index" ? "idx_old" : "trg_old") : null,
-      });
+      }, undefined);
       expectNoMutation();
       fireEvent.click(within(preview).getByRole("button", { name: /关\s*闭/ }));
       fireEvent.click(
@@ -272,7 +272,7 @@ describe("索引和触发器 SQL 预览", () => {
         expect(invoke).toHaveBeenCalledWith(`create_${kind}`, {
           ...context,
           request,
-        })
+        }, undefined)
       );
       if (edit) {
         expect(invoke).toHaveBeenCalledWith(
@@ -282,7 +282,8 @@ describe("索引和触发器 SQL 预览", () => {
             ...(kind === "index"
               ? { indexName: "idx_old" }
               : { triggerName: "trg_old" }),
-          }
+          },
+          undefined
         );
       }
     }

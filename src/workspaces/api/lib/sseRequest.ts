@@ -1,4 +1,5 @@
-import { Channel, invoke } from '@tauri-apps/api/core';
+import { Channel } from '@tauri-apps/api/core';
+import { commands } from '../../../ipc/bindings';
 
 export type SSEStreamEvent =
   | { event: 'open'; status: number }
@@ -27,14 +28,14 @@ export function openSSERequest({ requestId, url, headers, ignoreTlsCertificateEr
     onEvent(event);
     if (event.event === 'end') ended();
   };
-  const request = invoke<void>('sse_request', {
-    payload: {
+  const request = commands.sseRequest(
+    {
       request_id: requestId,
       url,
       headers,
       ignore_tls_certificate_errors: ignoreTlsCertificateErrors,
     },
-    onEvent: channel,
-  });
+    channel,
+  );
   return Promise.all([request, allReceived]).then(() => undefined);
 }

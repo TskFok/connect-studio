@@ -110,7 +110,7 @@ describe("Settings 设置交互", () => {
 
     expect(invoke).toHaveBeenCalledWith("update_settings", {
       settings: { ...storedSettings, theme: "dark" },
-    });
+    }, undefined);
     expect(updated).toHaveBeenCalledTimes(1);
     expect(buttonNamed("已保存")).toBeDefined();
   });
@@ -133,7 +133,7 @@ describe("Settings 设置交互", () => {
     await clickButton("保存设置");
     expect(invoke).toHaveBeenCalledWith("update_settings", {
       settings: { ...storedSettings, theme: "system" },
-    });
+    }, undefined);
   });
 
   it("将已存字体、字号、历史行数和终端选项回填，未修改保存不丢失字段", async () => {
@@ -149,7 +149,7 @@ describe("Settings 设置交互", () => {
     await clickButton("保存设置");
     expect(invoke).toHaveBeenCalledWith("update_settings", {
       settings: storedSettings,
-    });
+    }, undefined);
   });
 
   it("未保存字符集时按 UTF-8 回填并写回", async () => {
@@ -168,6 +168,6 @@ describe("Settings 设置交互", () => {
     await clickButton("保存设置");
     expect(invoke).toHaveBeenCalledWith("update_settings", {
       settings: { ...storedSettings, terminalCharset: "utf-8" },
-    });
+    }, undefined);
   });
 });

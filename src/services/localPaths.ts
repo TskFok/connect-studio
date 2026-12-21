@@ -1,4 +1,4 @@
-import { invoke } from "@tauri-apps/api/core";
+import { commands } from "../ipc/bindings";
 
 /**
  * 选择要由 Rust 读写的本机路径。对话框由 Rust 弹出，选中的路径登记到本次运行的授权表；
@@ -22,17 +22,17 @@ export interface PickLocalPathOptions {
 
 /** 弹出保存对话框；用户取消时为 null。 */
 export function pickSavePath(options: PickLocalPathOptions = {}): Promise<string | null> {
-  return invoke<string | null>("local_pick_save_path", { options });
+  return commands.localPickSavePath(options);
 }
 
 /** 弹出打开文件对话框；用户取消时为 null。 */
 export function pickOpenFile(
   options: Omit<PickLocalPathOptions, "defaultName"> = {},
 ): Promise<string | null> {
-  return invoke<string | null>("local_pick_open_file", { options });
+  return commands.localPickOpenFile(options);
 }
 
 /** 弹出目录对话框；用户取消时为 null。 */
 export function pickDirectory(options: { title?: string } = {}): Promise<string | null> {
-  return invoke<string | null>("local_pick_directory", { options });
+  return commands.localPickDirectory(options);
 }

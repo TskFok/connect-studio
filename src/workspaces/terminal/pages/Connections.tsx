@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from "react";
-import { invoke } from "@tauri-apps/api/core";
+import { commands } from "../../../ipc/bindings";
 import { open } from "@tauri-apps/plugin-dialog";
 import {
   Plus,
@@ -147,7 +147,7 @@ export function Connections() {
     activeTestSessionIdRef.current = null;
     setTesting(false);
     if (sessionId) {
-      void invoke("ssh_auth_cancel", { sessionId }).catch(() => {});
+      void commands.sshAuthCancel(sessionId).catch(() => {});
     }
   }, []);
 
@@ -182,36 +182,32 @@ export function Connections() {
       : buildConnectionCredentials(form);
     try {
       if (editingId) {
-        await mutateConnectionCatalog("update_connection", {
-          request: {
-            id: editingId,
-            name: form.name,
-            host: form.host,
-            port: form.port,
-            username: form.username,
-            authType: form.authType,
-            ...credentials,
-            groupId: form.groupId,
-            keepaliveIntervalSecs: form.keepaliveIntervalSecs,
-            keepaliveMax: form.keepaliveMax,
-            isImportant: form.isImportant,
-          },
-        });
+        await mutateConnectionCatalog(() => commands.updateConnection({
+          id: editingId,
+          name: form.name,
+          host: form.host,
+          port: form.port,
+          username: form.username,
+          authType: form.authType,
+          ...credentials,
+          groupId: form.groupId,
+          keepaliveIntervalSecs: form.keepaliveIntervalSecs,
+          keepaliveMax: form.keepaliveMax,
+          isImportant: form.isImportant,
+        }));
       } else {
-        await mutateConnectionCatalog("create_connection", {
-          request: {
-            name: form.name,
-            host: form.host,
-            port: form.port,
-            username: form.username,
-            authType: form.authType,
-            ...credentials,
-            groupId: form.groupId,
-            keepaliveIntervalSecs: form.keepaliveIntervalSecs,
-            keepaliveMax: form.keepaliveMax,
-            isImportant: form.isImportant,
-          },
-        });
+        await mutateConnectionCatalog(() => commands.createConnection({
+          name: form.name,
+          host: form.host,
+          port: form.port,
+          username: form.username,
+          authType: form.authType,
+          ...credentials,
+          groupId: form.groupId,
+          keepaliveIntervalSecs: form.keepaliveIntervalSecs,
+          keepaliveMax: form.keepaliveMax,
+          isImportant: form.isImportant,
+        }));
       }
       setDialogOpen(false);
       setForm(emptyForm);
@@ -234,7 +230,7 @@ export function Connections() {
   const handleEdit = async (conn: ConnectionSummary) => {
     cancelActiveTest();
     try {
-      const fullConn = await invoke<ConnectionInfo | null>("get_connection", { id: conn.id });
+      const fullConn: ConnectionInfo | null = await commands.getConnection(conn.id);
       if (!fullConn) throw new Error("连接详情不存在");
       editingDetailRef.current = fullConn;
       setEditingId(conn.id);
@@ -261,7 +257,7 @@ export function Connections() {
 
   const handleDelete = async (id: string) => {
     try {
-      await mutateConnectionCatalog("delete_connection", { id });
+      await mutateConnectionCatalog(() => commands.deleteConnection(id));
     } catch (err) {
       console.error("delete error:", err);
     }
@@ -283,7 +279,7 @@ export function Connections() {
 
   const handleToggleImportant = async (conn: ConnectionSummary) => {
     try {
-      const fullConn = await invoke<ConnectionInfo | null>("get_connection", { id: conn.id });
+      const fullConn: ConnectionInfo | null = await commands.getConnection(conn.id);
       if (!fullConn) throw new Error("连接详情不存在");
       const credentials = buildConnectionCredentials({
         authType: fullConn.authType as ConnectionAuthType,
@@ -291,21 +287,19 @@ export function Connections() {
         privateKey: fullConn.privateKey ?? "",
         privateKeyPassphrase: fullConn.privateKeyPassphrase ?? "",
       });
-      await mutateConnectionCatalog("update_connection", {
-        request: {
-          id: fullConn.id,
-          name: fullConn.name,
-          host: fullConn.host,
-          port: fullConn.port,
-          username: fullConn.username,
-          authType: fullConn.authType,
-          ...credentials,
-          groupId: fullConn.groupId,
-          keepaliveIntervalSecs: fullConn.keepaliveIntervalSecs ?? 30,
-          keepaliveMax: fullConn.keepaliveMax ?? 3,
-          isImportant: !(fullConn.isImportant ?? false),
-        },
-      });
+      await mutateConnectionCatalog(() => commands.updateConnection({
+        id: fullConn.id,
+        name: fullConn.name,
+        host: fullConn.host,
+        port: fullConn.port,
+        username: fullConn.username,
+        authType: fullConn.authType,
+        ...credentials,
+        groupId: fullConn.groupId,
+        keepaliveIntervalSecs: fullConn.keepaliveIntervalSecs ?? 30,
+        keepaliveMax: fullConn.keepaliveMax ?? 3,
+        isImportant: !(fullConn.isImportant ?? false),
+      }));
     } catch (err) {
       console.error("toggle important error:", err);
     }
@@ -342,9 +336,7 @@ export function Connections() {
     }
 
     try {
-      await mutateConnectionCatalog("reorder_groups", {
-        request: { groupIds: nextGroups.map((group) => group.id) },
-      });
+      await mutateConnectionCatalog(() => commands.reorderGroups({ groupIds: nextGroups.map((group) => group.id) }));
     } catch (err) {
       console.error("reorder groups error:", err);
     }
@@ -371,18 +363,16 @@ export function Connections() {
     }
 
     try {
-      await mutateConnectionCatalog("reorder_connections", {
-        request: {
-          groupId: targetGroupId,
-          connectionIds: nextConnections
-            .filter((connection) =>
-              targetGroupId === null
-                ? connection.groupId === null
-                : connection.groupId === targetGroupId
-            )
-            .map((connection) => connection.id),
-        },
-      });
+      await mutateConnectionCatalog(() => commands.reorderConnections({
+        groupId: targetGroupId,
+        connectionIds: nextConnections
+          .filter((connection) =>
+            targetGroupId === null
+              ? connection.groupId === null
+              : connection.groupId === targetGroupId
+          )
+          .map((connection) => connection.id),
+      }));
     } catch (err) {
       console.error("reorder connections error:", err);
     }
@@ -504,17 +494,15 @@ export function Connections() {
         : buildConnectionCredentials(form);
 
     try {
-      const msg = await invoke<string>("test_connection", {
-        request: {
-          host: form.host,
-          port: form.port,
-          username: form.username,
-          authType: form.authType,
-          ...credentials,
-          keepaliveIntervalSecs: form.keepaliveIntervalSecs,
-          keepaliveMax: form.keepaliveMax,
-          sessionId,
-        },
+      const msg = await commands.testConnection({
+        host: form.host,
+        port: form.port,
+        username: form.username,
+        authType: form.authType,
+        ...credentials,
+        keepaliveIntervalSecs: form.keepaliveIntervalSecs,
+        keepaliveMax: form.keepaliveMax,
+        sessionId,
       });
       if (activeTestAttemptRef.current === attemptId) {
         setTestResult({ ok: true, message: msg });
@@ -536,9 +524,7 @@ export function Connections() {
 
   const handleSaveGroup = async () => {
     try {
-      await mutateConnectionCatalog("create_group", {
-        request: { name: groupForm.name, color: groupForm.color },
-      });
+      await mutateConnectionCatalog(() => commands.createGroup({ name: groupForm.name, color: groupForm.color }));
       setGroupDialogOpen(false);
       setGroupForm({ name: "", color: "#3b82f6" });
     } catch (err) {

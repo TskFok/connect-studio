@@ -4,13 +4,13 @@ fn default_verify_server_cert() -> bool {
     true
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ConnectionEndpoint {
     pub host: String,
     pub port: u16,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct SentinelConfig {
     pub master_name: String,
     pub nodes: Vec<ConnectionEndpoint>,
@@ -22,14 +22,14 @@ pub struct SentinelConfig {
     pub tls: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ClusterConfig {
     pub nodes: Vec<ConnectionEndpoint>,
     #[serde(default)]
     pub read_from_replicas: bool,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
 pub struct ConnectionProfile {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh: Option<SshConfig>,
@@ -58,7 +58,10 @@ pub struct ConnectionProfile {
     pub has_client_certificate: bool,
 }
 
-#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default)]
+#[derive(
+    Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq, Eq, Default, specta::Type,
+)]
+#[serde(rename = "RedisSshAuthMethod")]
 #[serde(rename_all = "snake_case")]
 pub enum SshAuthMethod {
     #[default]
@@ -67,7 +70,8 @@ pub enum SshAuthMethod {
     PrivateKey,
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq, specta::Type)]
+#[serde(rename = "RedisSshConfig")]
 pub struct SshConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terminal_ssh_connection_id: Option<String>,
@@ -206,7 +210,7 @@ fn is_safe_endpoint_host(host: &str) -> bool {
                 .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_')))
 }
 
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct SaveConnectionInput {
     pub profile: ConnectionProfile,
     #[serde(default)]

@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { commands } from '../../../ipc/bindings';
 import { mergeHeaderRecords, type ResolvedForSend } from './projectMerge';
 import type { HttpMethod } from '../types';
 
@@ -71,16 +71,14 @@ export async function sendHttpRequest(options: HttpRequestOptions): Promise<Http
   }
 
   options.signal?.throwIfAborted();
-  const resp = await invoke<RustHttpResponse>('http_request', {
-    payload: {
-      request_id: options.requestId ?? crypto.randomUUID(),
-      timeout_ms: options.timeoutMs,
-      method,
-      url,
-      headers: cleanHeaders,
-      body_base64: bodyBase64 ?? null,
-      ignore_tls_certificate_errors: ignoreTlsCertificateErrors,
-    },
+  const resp: RustHttpResponse = await commands.httpRequest({
+    request_id: options.requestId ?? crypto.randomUUID(),
+    timeout_ms: options.timeoutMs,
+    method,
+    url,
+    headers: cleanHeaders,
+    body_base64: bodyBase64 ?? null,
+    ignore_tls_certificate_errors: ignoreTlsCertificateErrors,
   });
 
   return {
@@ -96,7 +94,7 @@ export async function sendHttpRequest(options: HttpRequestOptions): Promise<Http
 }
 
 export function cancelHttpRequest(requestId: string): Promise<boolean> {
-  return invoke('cancel_http_request', { requestId });
+  return commands.cancelHttpRequest(requestId);
 }
 
 export function buildResolvedUrl(resolved: ResolvedForSend): string {

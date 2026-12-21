@@ -182,7 +182,7 @@ fn snapshot_sql(
     }
     Ok(sql)
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, specta::Type)]
 struct WireField<'a> {
     #[serde(borrow)]
     t: &'a str,

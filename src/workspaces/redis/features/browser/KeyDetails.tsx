@@ -565,8 +565,8 @@ export function KeyDetails({
                   initialSummary={vectorSetSummary ? {
                     key: detail.key,
                     total: vectorSetSummary.total,
-                    dimension: vectorSetSummary.dimension,
-                    quantization: vectorSetSummary.quantization,
+                    dimension: vectorSetSummary.dimension ?? null,
+                    quantization: vectorSetSummary.quantization ?? null,
                   } : undefined}
                   disabled={busy}
                   onBusyChange={handleChildBusy}
