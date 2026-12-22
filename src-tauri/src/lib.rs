@@ -16,6 +16,7 @@ pub(crate) mod master_key;
 pub mod redis_ws;
 mod ssh_transport;
 mod terminal;
+mod ws_client;
 
 use serde::Serialize;
 use std::sync::Arc;
@@ -117,6 +118,9 @@ pub(crate) fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             http_client::http_request,
             http_client::cancel_http_request,
             http_client::sse_request,
+            ws_client::ws_connect,
+            ws_client::ws_send,
+            ws_client::ws_disconnect,
             diagnostic_commands::diagnostic_logs_get,
             diagnostic_commands::diagnostic_logs_clear,
             connection::list_connection_summaries,
@@ -445,9 +449,9 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_store::Builder::default().build())
-        .plugin(tauri_plugin_websocket::init())
         .plugin(tauri_plugin_opener::init())
         .manage(http_client::HttpRequests::default())
+        .manage(ws_client::WebSockets::default())
         .manage(SessionManager::new())
         .manage(AuthPromptManager::new())
         .manage(HostKeyPromptManager::new())

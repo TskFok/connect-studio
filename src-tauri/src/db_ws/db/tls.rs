@@ -92,6 +92,11 @@ pub fn build_client_config(
     build_with_roots(roots, check_hostname, identity)
 }
 
+/// 不校验证书链与主机名的客户端配置，供用户明确选择忽略证书错误的连接使用。
+pub(crate) fn insecure_client_config() -> Result<ClientConfig, String> {
+    build_with_roots(None, false, None)
+}
+
 /// 数据库 TLS 统一使用的 ring provider。
 fn ring_provider() -> Arc<CryptoProvider> {
     // rustls 0.23.48 因缺少后量子算法将该入口标为 deprecated；项目统一选择 ring，

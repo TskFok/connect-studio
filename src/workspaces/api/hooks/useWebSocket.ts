@@ -1,8 +1,9 @@
 import { useCallback } from 'react';
-import WebSocket from '@tauri-apps/plugin-websocket';
 import { useRequestStore } from '../stores/requestStore';
 import { useResponseStore } from '../stores/responseStore';
+import { useSettingsStore } from '../stores/settingsStore';
 import { buildResolvedUrl } from '../lib/http';
+import { connectWebSocket, formatBinaryMessage } from '../lib/webSocket';
 import { persistProjectEndpointIfNeeded } from '../lib/persistProjectEndpoint';
 import { appendErrorLog } from '../lib/errorLog';
 import { StreamSession } from './streamSession';
@@ -20,34 +21,39 @@ export function useWebSocket() {
     try {
       await persistProjectEndpointIfNeeded();
       if (session.signal.aborted) return;
-      const ws = Object.keys(resolved.headers).length
-        ? await WebSocket.connect(fullUrl, { headers: resolved.headers })
-        : await WebSocket.connect(fullUrl);
+      const ws = await connectWebSocket({
+        url: fullUrl,
+        headers: resolved.headers,
+        ignoreTlsCertificateErrors: useSettingsStore.getState().ignoreTlsCertificateErrors,
+      });
       if (session.signal.aborted) {
         await ws.disconnect();
         return;
       }
-      session.send = message => ws.send(message);
-      let removeListener: (() => void) | undefined;
-      let remoteClosed = false;
-      session.cleanup = async () => {
-        removeListener?.();
-        if (!remoteClosed) await ws.disconnect();
-      };
-      removeListener = ws.addListener((msg) => {
+      session.send = ws.send;
+      session.cleanup = ws.disconnect;
+      session.connected();
+      ws.listen((event) => {
         if (session.signal.aborted) return;
-        if (msg.type === 'Close') {
-          remoteClosed = true;
+        if (event.event === 'close') {
           void session.finish();
           return;
         }
+        if (event.event === 'error') {
+          appendErrorLog('ws', event.message, { originalUrl: url, resolvedUrl: fullUrl });
+          void session.finish(event.message);
+          return;
+        }
         session.touch();
+        // Ping / Pong 只用于保持连接活跃，不属于消息内容。
+        if (event.event === 'heartbeat') return;
         useResponseStore.getState().addStreamMessage({
           direction: 'in', timestamp: Date.now(),
-          content: typeof msg === 'string' ? msg : JSON.stringify(msg),
+          ...(event.event === 'binary'
+            ? { content: formatBinaryMessage(event.base64), event: 'Binary' }
+            : { content: event.text }),
         });
       });
-      session.connected();
     } catch (err) {
       if (session.signal.aborted) return;
       appendErrorLog('ws', err, { originalUrl: url, resolvedUrl: fullUrl });

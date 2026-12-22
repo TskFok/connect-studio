@@ -71,6 +71,9 @@ export const commands = {
 	cancelHttpRequest: (requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("cancel_http_request", { requestId }, options),
 	/** SSE 由 Rust 发出，前端不再持有任意地址的 HTTP 权限。流不设总超时，用 `cancel_http_request` 中止。 */
 	sseRequest: (payload: SseRequestPayload_Deserialize, onEvent: Channel<SseEvent>, options?: InvokeOptions) => __TAURI_INVOKE<null>("sse_request", { payload, onEvent }, options),
+	wsConnect: (payload: WsConnectPayload_Deserialize, onEvent: Channel<WsEvent>, options?: InvokeOptions) => __TAURI_INVOKE<number>("ws_connect", { payload, onEvent }, options),
+	wsSend: (id: number, text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("ws_send", { id, text }, options),
+	wsDisconnect: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("ws_disconnect", { id }, options),
 	diagnosticLogsGet: (options?: InvokeOptions) => __TAURI_INVOKE<DiagnosticLogEntry[]>("diagnostic_logs_get", undefined, options),
 	diagnosticLogsClear: (options?: InvokeOptions) => __TAURI_INVOKE<void>("diagnostic_logs_clear", undefined, options),
 	listConnectionSummaries: (options?: InvokeOptions) => __TAURI_INVOKE<ConnectionSummary_Serialize[]>("list_connection_summaries", undefined, options),
@@ -5334,6 +5337,24 @@ export type VectorSimilarityResult_Serialize = {
 	matches: VectorSimilarityMatch_Serialize[],
 	has_more: boolean,
 };
+
+export type WsConnectPayload = WsConnectPayload_Serialize | WsConnectPayload_Deserialize;
+
+export type WsConnectPayload_Deserialize = {
+	url: string,
+	headers: { [key in string]: string },
+	ignore_tls_certificate_errors?: boolean,
+};
+
+export type WsConnectPayload_Serialize = {
+	url: string,
+	headers: { [key in string]: string },
+	ignore_tls_certificate_errors: boolean,
+};
+
+export type WsEvent = { event: "text"; text: string } | { event: "binary"; base64: string } | 
+/**  收到 Ping / Pong：只说明连接仍然活跃，不是业务消息。 */
+{ event: "heartbeat" } | { event: "close" } | { event: "error"; message: string };
 
 /* Tauri Specta runtime */
 type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;

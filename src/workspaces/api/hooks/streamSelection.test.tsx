@@ -2,15 +2,20 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRequestStore } from '../stores/requestStore';
 import { useResponseStore } from '../stores/responseStore';
+import { useSettingsStore } from '../stores/settingsStore';
 import { useWebSocket } from './useWebSocket';
 import { useSSE } from './useSSE';
 import type { SSERequestOptions, SSEStreamEvent } from '../lib/sseRequest';
+import type { WsEvent } from '../../../ipc/bindings';
 
 const mocks = vi.hoisted(() => ({
   updateFavorite: vi.fn(), appendErrorLog: vi.fn(), cancelHttpRequest: vi.fn(),
   connect: vi.fn(), openSSERequest: vi.fn(), addHistory: vi.fn(), updateHistory: vi.fn(),
 }));
-vi.mock('@tauri-apps/plugin-websocket', () => ({ default: { connect: mocks.connect } }));
+vi.mock('../lib/webSocket', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../lib/webSocket')>(),
+  connectWebSocket: mocks.connect,
+}));
 vi.mock('../lib/sseRequest', () => ({ openSSERequest: mocks.openSSERequest }));
 vi.mock('../lib/http', async (importOriginal) => ({
   ...await importOriginal<typeof import('../lib/http')>(),
@@ -46,21 +51,22 @@ beforeEach(() => {
 });
 afterEach(() => {
   useResponseStore.getState().reset();
+  useSettingsStore.setState(useSettingsStore.getInitialState());
   vi.useRealTimers();
 });
 
 describe('流式请求切换', () => {
   it('切换到另一条 WS 历史后，旧连接不能追加消息或覆盖新记录', async () => {
     await useRequestStore.getState().loadFrom({ protocol: 'ws', url: 'wss://a.test' });
-    let receive!: (value: string) => void;
-    const disconnect = vi.fn();
-    mocks.connect.mockResolvedValue({ disconnect, addListener: (fn: typeof receive) => { receive = fn; } });
+    let receive!: (event: WsEvent) => void;
+    const disconnect = vi.fn().mockResolvedValue(undefined);
+    mocks.connect.mockResolvedValue({ disconnect, listen: (fn: typeof receive) => { receive = fn; } });
     const { result } = renderHook(useWebSocket);
     await act(() => result.current.connect());
     await act(() => useRequestStore.getState().loadFrom({
       protocol: 'ws', url: 'wss://b.test', source: { kind: 'history', id: 2 },
     }));
-    act(() => receive('old'));
+    act(() => receive({ event: 'text', text: 'old' }));
     expect(useResponseStore.getState().stream.messages).toEqual([]);
     expect(disconnect).toHaveBeenCalledOnce();
     expect(mocks.updateHistory).not.toHaveBeenCalled();
@@ -87,7 +93,7 @@ describe('流式请求切换', () => {
   });
 });
 
-it('WS 传递已解析的握手头，Close 同步清除连接、监听器和计时器并只保存一次', async () => {
+it('WS 传递已解析的握手头，Close 同步清除连接和计时器并只保存一次', async () => {
   vi.useFakeTimers();
   const headers = [{ key: 'Authorization', value: 'Bearer {{token}}', description: '' }];
   await useRequestStore.getState().loadFrom({
@@ -95,26 +101,82 @@ it('WS 传递已解析的握手头，Close 同步清除连接、监听器和计�
     source: { kind: 'project', projectId: 1, moduleId: 1, endpointId: 1,
       globalConfig: { headers: [], variables: [{ key: 'token', value: 'abc', description: '' }] } },
   });
-  let receive!: (msg: unknown) => void;
-  const unlisten = vi.fn();
+  let receive!: (event: WsEvent) => void;
   const send = vi.fn();
-  mocks.connect.mockResolvedValue({ send, addListener: (fn: typeof receive) => { receive = fn; return unlisten; } });
+  const close = vi.fn().mockResolvedValue(undefined);
+  mocks.connect.mockResolvedValue({ send, disconnect: close, listen: (fn: typeof receive) => { receive = fn; } });
   const { result } = renderHook(useWebSocket);
   const timers = vi.getTimerCount();
   await act(() => result.current.connect());
-  expect(mocks.connect).toHaveBeenCalledWith('wss://a.test', { headers: { Authorization: 'Bearer abc' } });
+  expect(mocks.connect).toHaveBeenCalledWith({
+    url: 'wss://a.test', headers: { Authorization: 'Bearer abc' }, ignoreTlsCertificateErrors: false,
+  });
   expect(vi.getTimerCount()).toBe(timers + 1);
   await act(async () => {
-    receive({ type: 'Close', data: { code: 1000 } });
-    receive({ type: 'Text', data: 'late' });
+    receive({ event: 'close' });
+    receive({ event: 'text', text: 'late' });
     await result.current.send('late');
     await result.current.disconnect();
   });
   expect(useResponseStore.getState().stream).toMatchObject({ connected: false, loading: false, messages: [] });
-  expect(unlisten).toHaveBeenCalledOnce();
   expect(send).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(timers);
   expect(mocks.addHistory).toHaveBeenCalledOnce();
+});
+
+async function openWs() {
+  await useRequestStore.getState().loadFrom({ protocol: 'ws', url: 'wss://a.test' });
+  let receive!: (event: WsEvent) => void;
+  mocks.connect.mockResolvedValue({
+    disconnect: vi.fn().mockResolvedValue(undefined), listen: (fn: typeof receive) => { receive = fn; },
+  });
+  const { result } = renderHook(useWebSocket);
+  await act(() => result.current.connect());
+  return { result, receive };
+}
+
+it('WS 按原文展示文本和二进制消息，Ping/Pong 不进入消息列表', async () => {
+  const { result, receive } = await openWs();
+  act(() => {
+    receive({ event: 'text', text: '{"a":1}' });
+    receive({ event: 'heartbeat' });
+    receive({ event: 'binary', base64: btoa('ok') });
+    receive({ event: 'binary', base64: '/wA=' });
+  });
+  expect(useResponseStore.getState().stream.messages.map(m => [m.direction, m.event, m.content])).toEqual([
+    ['in', undefined, '{"a":1}'],
+    ['in', 'Binary', 'ok'],
+    ['in', 'Binary', 'ff 00'],
+  ]);
+  await act(() => result.current.disconnect());
+});
+
+it('WS Ping/Pong 仍算连接活动，不会触发空闲超时', async () => {
+  vi.useFakeTimers();
+  useSettingsStore.setState({ idleTimeoutMs: 60_000 });
+  const { receive } = await openWs();
+  await act(() => vi.advanceTimersByTimeAsync(50_000));
+  receive({ event: 'heartbeat' });
+  await act(() => vi.advanceTimersByTimeAsync(50_000));
+  expect(useResponseStore.getState().stream.connected).toBe(true);
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(useResponseStore.getState().stream.connected).toBe(false);
+});
+
+it('WS 异常断开时结束连接并显示错误，不当作收到的消息', async () => {
+  const { receive } = await openWs();
+  await act(async () => receive({ event: 'error', message: 'connection reset' }));
+  expect(useResponseStore.getState().stream).toMatchObject({
+    connected: false, error: 'connection reset', messages: [],
+  });
+  expect(mocks.appendErrorLog).toHaveBeenCalledOnce();
+});
+
+it('WS 连接时使用当前的忽略证书设置', async () => {
+  useSettingsStore.setState({ ignoreTlsCertificateErrors: true });
+  const { result } = await openWs();
+  expect(mocks.connect).toHaveBeenCalledWith(expect.objectContaining({ ignoreTlsCertificateErrors: true }));
+  await act(() => result.current.disconnect());
 });
 
 it('WS 切换历史前冻结原历史、备注和表单，断开只回写原记录', async () => {
@@ -124,7 +186,7 @@ it('WS 切换历史前冻结原历史、备注和表单，断开只回写原记�
   });
   const { getHeadersForStorage, getParamsForStorage } = useRequestStore.getState();
   const headers = getHeadersForStorage(), params = getParamsForStorage();
-  mocks.connect.mockResolvedValue({ addListener: vi.fn(), disconnect: vi.fn() });
+  mocks.connect.mockResolvedValue({ listen: vi.fn(), disconnect: vi.fn().mockResolvedValue(undefined) });
   const { result } = renderHook(useWebSocket);
   await act(() => result.current.connect());
   await act(() => useRequestStore.getState().loadFrom({
@@ -177,17 +239,17 @@ it.each([new Error('Request cancelled'), 'Request cancelled', new DOMException('
 it('同一视图重连后，迟到的 WS 握手不能接管新连接', async () => {
   await useRequestStore.getState().loadFrom({ protocol: 'ws', url: 'wss://a.test' });
   let resolve!: (ws: unknown) => void;
-  const old = { disconnect: vi.fn(), addListener: vi.fn() };
-  const latest = { disconnect: vi.fn(), addListener: vi.fn(), send: vi.fn() };
+  const old = { disconnect: vi.fn(), listen: vi.fn() };
+  const latest = { disconnect: vi.fn().mockResolvedValue(undefined), listen: vi.fn(), send: vi.fn() };
   mocks.connect.mockReturnValueOnce(new Promise(done => { resolve = done; })).mockResolvedValueOnce(latest);
   const { result } = renderHook(useWebSocket);
   let pending!: Promise<void>;
   await act(async () => { pending = result.current.connect(); });
   await act(() => result.current.connect());
-  expect(mocks.connect).toHaveBeenLastCalledWith('wss://a.test');
+  expect(mocks.connect).toHaveBeenLastCalledWith(expect.objectContaining({ url: 'wss://a.test' }));
   await act(async () => { resolve(old); await pending; await result.current.send('ok'); });
   expect(old.disconnect).toHaveBeenCalledOnce();
-  expect(old.addListener).not.toHaveBeenCalled();
+  expect(old.listen).not.toHaveBeenCalled();
   expect(latest.send).toHaveBeenCalledWith('ok');
   await act(() => result.current.disconnect());
 });

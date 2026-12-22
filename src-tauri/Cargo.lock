@@ -1029,7 +1029,6 @@ dependencies = [
  "tauri-plugin-dialog",
  "tauri-plugin-opener",
  "tauri-plugin-store",
- "tauri-plugin-websocket",
  "tauri-plugin-window-state",
  "tauri-specta",
  "tempfile",
@@ -1040,6 +1039,7 @@ dependencies = [
  "tokio-postgres",
  "tokio-postgres-rustls",
  "tokio-rustls",
+ "tokio-tungstenite",
  "uuid",
  "windows-sys 0.61.2",
 ]
@@ -6540,26 +6540,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "tauri-plugin-websocket"
-version = "2.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0e7288861eadd88deb4e91ca3253007be9e0e6fcd70b95c49e6fc0a0fb832b0d"
-dependencies = [
- "futures-util",
- "http",
- "log",
- "rand 0.10.4",
- "rustls",
- "serde",
- "serde_json",
- "tauri",
- "tauri-plugin",
- "thiserror 2.0.21",
- "tokio",
- "tokio-tungstenite",
 ]
 
 [[package]]

@@ -395,6 +395,12 @@ describe('ApiWorkspace', () => {
     expect(tlsSwitch).toHaveAttribute('aria-checked', 'true');
   });
 
+  it.each(['http', 'ws', 'sse'] as const)('%s 协议下可以看到并切换忽略证书校验', async (protocol) => {
+    await useRequestStore.getState().loadFrom({ protocol, url: '' });
+    render(<ApiWorkspace />);
+    expect(screen.getByRole('switch', { name: '忽略证书校验' })).toBeInTheDocument();
+  });
+
   it('可在上下布局与左右并列之间切换，并列时响应在右侧', () => {
     render(<ApiWorkspace />);
 
