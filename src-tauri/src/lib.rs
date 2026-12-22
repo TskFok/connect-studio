@@ -10,6 +10,8 @@ mod http_client;
 mod local_network;
 mod local_paths;
 mod logging;
+#[cfg(target_os = "macos")]
+mod macos_menu;
 pub(crate) mod master_key;
 pub mod redis_ws;
 mod ssh_transport;
@@ -433,6 +435,11 @@ pub fn run() {
             )
             .build(),
     );
+
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(macos_menu::build)
+        .on_menu_event(macos_menu::handle_event);
 
     builder
         .plugin(tauri_plugin_dialog::init())
