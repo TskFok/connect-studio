@@ -1,11 +1,11 @@
 import { Activity, Search } from "lucide-react";
 import { useMemo, useState } from "react";
-import { Card } from "../ui/card";
-import { Input } from "../ui/input";
-import { Switch } from "../ui/switch";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { filterStatusIndices, sortStatusIndices } from "../../lib/status";
 import { paginate } from "../../lib/paginate";
-import { cn } from "../../lib/utils";
+import { cn } from "@/lib/utils";
 import type { IndexStatus, IndicesStatusSnapshot, ServerStatusSort } from "../../types/status";
 import { formatDataBytes, formatNumber, healthBadgeClasses, healthTextClasses, RiskFindingsPanel } from "./status-overview-tab";
 
@@ -100,6 +100,7 @@ export function StatusIndicesTab({ snapshot }: { snapshot: IndicesStatusSnapshot
               <label className="relative block min-w-[200px]">
                 <Search className="pointer-events-none absolute left-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
+                  size="compact"
                   className="h-8 py-1 pl-8 text-xs"
                   value={query}
                   onChange={(event) => { setQuery(event.target.value); setPage(1); }}

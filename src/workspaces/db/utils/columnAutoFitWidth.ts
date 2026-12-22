@@ -3,7 +3,7 @@ import {
   RESIZABLE_COL_MIN_WIDTH,
 } from "../components/common/ResizableTableHeaderCell";
 
-/** 表头文字测量字体（与 antd small table 表头接近） */
+/** 表头文字测量字体（与 DataTable 表头接近） */
 export const AUTO_FIT_HEADER_FONT =
   '600 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif';
 
@@ -85,7 +85,7 @@ export function computeAutoFitColumnWidth(
   return Math.round(Math.min(max, Math.max(min, maxContent)));
 }
 
-/** 从 antd 列 title 提取纯文本（复杂 ReactNode 需由调用方提供 headerLabels） */
+/** 从列 title 提取纯文本（复杂 ReactNode 需由调用方提供 headerLabels） */
 export function columnTitleToString(title: unknown, fallback = ""): string {
   if (typeof title === "string" || typeof title === "number") {
     return String(title);

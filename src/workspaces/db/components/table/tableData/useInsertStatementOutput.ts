@@ -17,11 +17,11 @@ import {
 } from "../tableDataRowKeys";
 import { isComputedTableColumn } from "../../../utils/tableSqlExamples";
 import type { ColumnInfo, DatabaseType } from "../../../types";
-import type { MessageInstance } from "antd/es/message/interface";
 import type { MutableRefObject } from "react";
 import type { TableRowSource } from "../tableRowSource";
 import { type InsertOutput } from "./constants";
 import type { LoadCompleteRowsForPage } from "./useCompleteRowsLoader";
+import { toast } from "../../../utils/toast";
 
 /**
  * 将勾选行生成 INSERT 语句：复制到剪贴板或保存为 SQL 文件（含列选择弹窗状态）。
@@ -44,7 +44,6 @@ export function useInsertStatementOutput({
   loadCompleteRowsForPage,
   fullValueMountedRef,
   exportGenerationRef,
-  messageApi,
 }: {
   pinResult: () => () => void;
   connId: string;
@@ -63,7 +62,6 @@ export function useInsertStatementOutput({
   loadCompleteRowsForPage: LoadCompleteRowsForPage;
   fullValueMountedRef: MutableRefObject<boolean>;
   exportGenerationRef: MutableRefObject<number>;
-  messageApi: MessageInstance;
 }) {
   // 生成 INSERT 时优先使用表结构，结构尚未加载时使用当前页的列。
   const tableInsertColumnNames = useMemo(
@@ -103,7 +101,7 @@ export function useInsertStatementOutput({
   const openInsertModal = useCallback(
     (output: InsertOutput) => {
       if (getSelectedIndices().length === 0) {
-        messageApi.warning("请先勾选数据行");
+        toast.warning("请先勾选数据行");
         return;
       }
       setInsertSelectedColumns(
@@ -116,7 +114,6 @@ export function useInsertStatementOutput({
       tableInsertColumnNames,
       exportSqlColumnNames,
       getSelectedIndices,
-      messageApi,
     ]
   );
 
@@ -128,11 +125,11 @@ export function useInsertStatementOutput({
     );
     const indices = getSelectedIndices();
     if (indices.length === 0) {
-      messageApi.warning("请先勾选数据行");
+      toast.warning("请先勾选数据行");
       return;
     }
     if (selectedCols.length === 0) {
-      messageApi.warning("请至少选择一列");
+      toast.warning("请至少选择一列");
       return;
     }
 
@@ -190,7 +187,7 @@ export function useInsertStatementOutput({
         insertRows
       );
       if (missingColumns.length > 0) {
-        messageApi.error(
+        toast.error(
           `字段 ${missingColumns.join("、")} 未加载，无法生成 INSERT 语句，可取消勾选这些列`
         );
         return;
@@ -214,7 +211,7 @@ export function useInsertStatementOutput({
           });
         });
         if (previewColumns.length > 0) {
-          messageApi.error(
+          toast.error(
             `字段 ${previewColumns.join("、")} 仅有二进制预览，取消勾选这些列后可导出`
           );
           return;
@@ -238,7 +235,7 @@ export function useInsertStatementOutput({
           : undefined
       );
       if (!sql) {
-        messageApi.warning("无法生成 INSERT 语句");
+        toast.warning("无法生成 INSERT 语句");
         return;
       }
       if (!stillCurrent()) return;
@@ -256,17 +253,17 @@ export function useInsertStatementOutput({
         }
       } catch (e) {
         if (!stillCurrent()) return;
-        messageApi.error(path ? `保存 SQL 文件失败：${e}` : "复制到剪贴板失败");
+        toast.error(path ? `保存 SQL 文件失败：${e}` : "复制到剪贴板失败");
         return;
       }
       if (!stillCurrent()) return;
-      messageApi.success(
+      toast.success(
         path ? `已导出 ${insertRows.length} 行为 SQL` : "已复制 INSERT 语句"
       );
       setInsertOutput(null);
     } catch (e) {
       if (!stillCurrent()) return;
-      messageApi.error(
+      toast.error(
         insertOutput === "file"
           ? `导出 SQL 失败：${e}`
           : `获取完整行数据失败: ${e}`

@@ -1,12 +1,10 @@
 // @vitest-environment happy-dom
 import { readFileSync } from "node:fs";
-import { ConfigProvider } from "antd";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FilePathInput } from "../components/common/FilePathInput";
 import { ConnectionForm } from "../components/connection/ConnectionForm";
 import { useConnectionStore } from "../stores/connectionStore";
-import { getDbAntdTheme } from "../styles/dbAntdTheme";
 
 const hostStyles = readFileSync("src/styles/main.css", "utf8")
   .replace('@import "./tokens.css";', readFileSync("src/styles/tokens.css", "utf8"))
@@ -31,58 +29,17 @@ describe("数据库连接表单样式", () => {
 
   afterEach(() => {
     style.remove();
-    document.documentElement.removeAttribute("data-theme");
   });
 
-  function renderForm(mode: "light" | "dark" = "light") {
-    document.documentElement.dataset.theme = mode;
+  function renderForm() {
     return render(
-      <ConfigProvider theme={getDbAntdTheme(mode)}>
-        <div className="db-workspace-root">
-          <div className="connection-form-page">
-            <ConnectionForm />
-          </div>
+      <div className="db-workspace-root">
+        <div className="connection-form-page">
+          <ConnectionForm />
         </div>
-      </ConfigProvider>,
+      </div>,
     );
   }
-
-  it.each(["light", "dark"] as const)("在 %s 主题下保留 AntD 控件的间距", (mode) => {
-    const stylesBeforeRender = new Set(document.head.querySelectorAll("style"));
-    // DB 测试的公共 setup 默认只保留隐藏规则，这里启用真实的 AntD 样式注入。
-    const injectStyles = vi
-      .spyOn(HTMLStyleElement.prototype, "innerHTML", "set")
-      .mockImplementation(function (this: HTMLStyleElement, css: string) {
-        this.textContent = css;
-      });
-    try {
-      const { container } = renderForm(mode);
-      fireEvent.click(screen.getByRole("checkbox", { name: "使用 SSL / TLS" }));
-      fireEvent.click(screen.getByRole("checkbox", { name: "使用 SSH 隧道" }));
-      fireEvent.click(container.querySelector(".ant-collapse-header")!);
-
-      const css = (selector: string) =>
-        getComputedStyle(container.querySelector(selector)!);
-
-      expect(css("#name").paddingLeft).toBe("11px");
-      expect(css(".ant-input-affix-wrapper:has(#password)").paddingLeft).toBe(
-        "11px",
-      );
-      expect(css("#port").paddingLeft).toBe("11px");
-      expect(css(".ant-select-selector").paddingLeft).toBe("11px");
-      expect(css(".ant-select").height).toBe("34px");
-      expect(css("#sessionInitLines").paddingLeft).toBe("11px");
-      expect(css("#sslCaPath").paddingLeft).toBe("11px");
-      expect(css("#sshKeyPath").paddingLeft).toBe("11px");
-      expect(css(".ant-space-compact .ant-btn").paddingLeft).toBe("15px");
-      expect(css(".ant-space-compact .ant-btn").height).toBe("34px");
-    } finally {
-      injectStyles.mockRestore();
-      for (const node of document.head.querySelectorAll("style")) {
-        if (!stylesBeforeRender.has(node)) node.remove();
-      }
-    }
-  });
 
   it("工作台的原生元素重置不会覆盖前置组件样式", () => {
     style.textContent = dbStyles;
@@ -130,22 +87,18 @@ describe("数据库连接表单样式", () => {
     expect(actionsInner.maxWidth).toBe("760px");
   });
 
-  it("文件路径输入框和选择按钮同步应用禁用状态与尺寸", () => {
+  it("文件路径输入框和选择按钮同步禁用", () => {
     render(
       <FilePathInput
         disabled
-        size="small"
+        value=""
+        onChange={vi.fn()}
         placeholder="证书路径"
         dialogTitle="选择证书"
-        buttonLabel="选择证书"
       />,
     );
 
-    const input = screen.getByPlaceholderText("证书路径");
-    const button = screen.getByRole("button", { name: "选择证书" });
-    expect(input).toBeDisabled();
-    expect(button).toBeDisabled();
-    expect(input).toHaveClass("ant-input-sm");
-    expect(button).toHaveClass("ant-btn-sm");
+    expect(screen.getByPlaceholderText("证书路径")).toBeDisabled();
+    expect(screen.getByRole("button", { name: "选择证书" })).toBeDisabled();
   });
 });

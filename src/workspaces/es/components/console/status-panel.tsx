@@ -1,13 +1,13 @@
 import { AlertTriangle, Loader2, PanelRightClose, RefreshCcw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Button } from "../ui/button";
-import { Card } from "../ui/card";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { buildConnectionLogContextFromProfile } from "../../lib/error-logs";
 import { extractUnknownErrorDiagnostics, extractUnknownErrorMessage } from "../../lib/errors";
 import { useStatusTabQuery, type StatusTab } from "../../lib/status-tab-query";
 import { formatShanghaiDateTime } from "../../lib/time";
-import { cn } from "../../lib/utils";
+import { cn } from "@/lib/utils";
 import { useAppActions, useAppStateField } from "../../providers/app-state";
 import type { ConnectionProfile } from "../../types/connections";
 import { healthBadgeClasses, healthLabels, StatusOverviewTab } from "./status-overview-tab";
@@ -173,23 +173,23 @@ export function StatusPanel({
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          <Button size="sm" className="px-2.5 text-xs" onClick={refreshCurrentTab} disabled={currentQuery.isFetching}>
+          <Button size="compact-sm" className="px-2.5 text-xs" onClick={refreshCurrentTab} disabled={currentQuery.isFetching}>
             {currentQuery.isFetching ? (
-              <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" />
+              <Loader2 className="animate-spin" />
             ) : (
-              <RefreshCcw className="mr-1 h-3.5 w-3.5" />
+              <RefreshCcw />
             )}
             刷新状态
           </Button>
           <Button
             variant="ghost"
-            size="sm"
+            size="compact-sm"
             className="shrink-0 px-2 text-xs"
             title={closeTitle}
             aria-label={closeTitle}
             onClick={onClose}
           >
-            <PanelRightClose className="h-4 w-4" />
+            <PanelRightClose />
           </Button>
         </div>
       </div>

@@ -1,7 +1,6 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { ComponentProps } from "react";
-import { render, act } from "@testing-library/react";
-import { Modal } from "antd";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { DragEndEvent } from "@dnd-kit/core";
 import type { ColumnInfo } from "../types";
 import { TableStructure } from "../components/table/TableStructure";
@@ -73,8 +72,6 @@ function col(name: string): ColumnInfo {
 }
 
 describe("TableStructure 列拖拽重排", () => {
-  let confirmSpy: ReturnType<typeof vi.spyOn>;
-
   beforeEach(() => {
     Object.defineProperty(window, "matchMedia", {
       writable: true,
@@ -114,20 +111,10 @@ describe("TableStructure 列拖拽重排", () => {
         comment: "",
       },
     });
-
-    confirmSpy = vi.spyOn(Modal, "confirm").mockImplementation(() => ({
-      destroy: () => {},
-      update: () => {},
-    }));
   });
 
-  afterEach(() => {
-    confirmSpy.mockRestore();
-  });
-
-  it("拖拽结束后弹出确认框，取消时不调用 alterColumn", async () => {
+  async function dragNameToFirst() {
     render(<TableStructure />);
-
     expect(capturedOnDragEnd).toBeDefined();
     await act(async () => {
       capturedOnDragEnd!({
@@ -135,31 +122,38 @@ describe("TableStructure 列拖拽重排", () => {
         over: { id: "id" },
       } as unknown as DragEndEvent);
     });
+    return screen.getByRole("dialog", { name: "确认调整列顺序？" });
+  }
 
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
-    const opts = confirmSpy.mock.calls[0]![0]!;
-    expect(opts.title).toBe("确认调整列顺序？");
-    expect(String(opts.content)).toContain("name");
-    expect(String(opts.content)).toContain("移动到第一列");
+  const columnOrder = () =>
+    screen
+      .getAllByRole("button", { name: /^编辑列/ })
+      .map((button) => button.getAttribute("aria-label")!.split(" ")[1]);
 
+  it("拖拽结束后弹出确认框，取消时不调用 alterColumn", async () => {
+    const dialog = await dragNameToFirst();
+    expect(dialog).toHaveTextContent("将列「name」移动到第一列");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(columnOrder()).toEqual(["id", "email", "name"]);
     expect(api.alterColumn).not.toHaveBeenCalled();
   });
 
-  it("在确认框点击确认后调用 alterColumn", async () => {
-    render(<TableStructure />);
+  it("在确认框点击确认后调用 alterColumn，执行期间先展示新顺序并锁定确认框", async () => {
+    let finish!: () => void;
+    vi.mocked(api.alterColumn).mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve;
+      })
+    );
+    const dialog = await dragNameToFirst();
+    const confirm = within(dialog).getByRole("button", { name: "确认" });
+    fireEvent.click(confirm);
 
-    await act(async () => {
-      capturedOnDragEnd!({
-        active: { id: "name" },
-        over: { id: "id" },
-      } as unknown as DragEndEvent);
-    });
-
-    const opts = confirmSpy.mock.calls[0]![0]!;
-    await act(async () => {
-      await opts.onOk?.();
-    });
-
+    expect(confirm).toBeDisabled();
+    expect(columnOrder()).toEqual(["name", "id", "email"]);
     expect(api.alterColumn).toHaveBeenCalledTimes(1);
     expect(api.alterColumn).toHaveBeenCalledWith(
       "conn-1",
@@ -171,5 +165,21 @@ describe("TableStructure 列拖拽重排", () => {
         column_placement: { kind: "first" },
       })
     );
+
+    await act(async () => finish());
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    );
+  });
+
+  it("执行失败时恢复原来的列顺序", async () => {
+    vi.mocked(api.alterColumn).mockRejectedValueOnce(new Error("锁等待超时"));
+    const dialog = await dragNameToFirst();
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认" }));
+
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+    );
+    expect(columnOrder()).toEqual(["id", "email", "name"]);
   });
 });

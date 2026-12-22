@@ -7,7 +7,6 @@ import {
   waitFor,
 } from "@testing-library/react";
 import type { OnMount } from "@monaco-editor/react";
-import { message } from "antd";
 import { SqlEditor } from "../components/sql/SqlEditor";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useDatabaseStore } from "../stores/databaseStore";
@@ -116,6 +115,7 @@ vi.mock("@monaco-editor/react", async () => {
 });
 
 import * as api from "../services/tauriCommands";
+import { renderToaster } from "./renderToaster";
 
 const mockActiveConnection = {
   connId: "conn-1",
@@ -165,6 +165,7 @@ function executeWithShortcut(sql?: string) {
 
 describe("SqlEditor 执行中状态跨卸载保留", () => {
   beforeEach(() => {
+    renderToaster();
     vi.clearAllMocks();
     vi.mocked(api.executeSql).mockReset();
     vi.mocked(api.cancelQuery).mockReset();
@@ -191,7 +192,6 @@ describe("SqlEditor 执行中状态跨卸载保留", () => {
   });
 
   afterEach(() => {
-    act(() => message.destroy());
     vi.restoreAllMocks();
   });
 

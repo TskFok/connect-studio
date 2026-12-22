@@ -75,7 +75,7 @@ describe("可选功能加载边界", () => {
     fireEvent.click(screen.getByText("打开功能"));
     expect(loader).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("status")).toHaveTextContent("正在加载");
-    fireEvent.click(screen.getByRole("button", { name: /关\s*闭/ }));
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     await act(async () => pending.resolve({ default: () => <p>旧功能</p> }));
     expect(screen.queryByText("旧功能")).not.toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
@@ -112,7 +112,7 @@ describe("可选功能加载边界", () => {
     fireEvent.click(screen.getByText("打开功能"));
     expect(await screen.findByRole("alert")).toHaveTextContent("功能加载失败");
     expect(screen.getByText("主界面")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: /关\s*闭/ }));
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     fireEvent.click(screen.getByText("打开功能"));
     expect(await screen.findByText("功能内容")).toBeVisible();
     expect(loader).toHaveBeenCalledTimes(2);
@@ -155,7 +155,7 @@ describe("可选功能加载边界", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent(
         "功能加载失败"
       );
-      fireEvent.click(screen.getByRole("button", { name: /关\s*闭/ }));
+      fireEvent.click(screen.getByRole("button", { name: "关闭" }));
       await waitFor(() =>
         expect(screen.queryByRole("alert")).not.toBeInTheDocument()
       );
@@ -203,7 +203,7 @@ describe("可选功能加载边界", () => {
       expect(await screen.findByRole("alert")).toHaveTextContent(
         "功能加载失败"
       );
-      fireEvent.click(screen.getByRole("button", { name: /关\s*闭/ }));
+      fireEvent.click(screen.getByRole("button", { name: "关闭" }));
       await waitFor(() =>
         expect(screen.queryByRole("alert")).not.toBeInTheDocument()
       );

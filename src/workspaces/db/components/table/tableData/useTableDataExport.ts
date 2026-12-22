@@ -15,7 +15,6 @@ import {
   exportExcelWithDialog,
 } from "../../../utils/excelExport";
 import type { DatabaseType } from "../../../types";
-import type { MessageInstance } from "antd/es/message/interface";
 import type { MutableRefObject } from "react";
 import type { TableRowSource } from "../tableRowSource";
 import type {
@@ -23,6 +22,7 @@ import type {
   TableSortField as SortField,
 } from "../../../stores/tableDataStore";
 import type { LoadCompleteRowsForPage } from "./useCompleteRowsLoader";
+import { toast } from "../../../utils/toast";
 
 /**
  * 当前页导出：复制勾选行为 JSON、导出当前页为 Excel。
@@ -52,7 +52,6 @@ export function useTableDataExport({
   pendingChangesRef,
   getSelectedIndices,
   loadCompleteRowsForPage,
-  messageApi,
 }: {
   pinResult: () => () => void;
   connId: string;
@@ -77,7 +76,6 @@ export function useTableDataExport({
   pendingChangesRef: MutableRefObject<Map<string, PendingChange>>;
   getSelectedIndices: () => number[];
   loadCompleteRowsForPage: LoadCompleteRowsForPage;
-  messageApi: MessageInstance;
 }) {
   const exportGenerationRef = useRef(0);
   const exportControllersRef = useRef(new Set<AbortController>());
@@ -116,11 +114,11 @@ export function useTableDataExport({
       visibleColNames
     );
     if (selectedRows.length === 0) {
-      messageApi.warning("请先勾选要复制的行");
+      toast.warning("请先勾选要复制的行");
       return;
     }
     if (visibleColNames.length === 0) {
-      messageApi.warning("没有可导出的列，请在列设置中至少显示一列");
+      toast.warning("没有可导出的列，请在列设置中至少显示一列");
       return;
     }
     const release = pinResult();
@@ -148,9 +146,9 @@ export function useTableDataExport({
         row_count: rowsWithPending.length,
         column_count: visibleColNames.length,
       });
-      messageApi.success("已复制 JSON 数组");
+      toast.success("已复制 JSON 数组");
     } catch (e) {
-      messageApi.error(`复制 JSON 失败: ${e}`);
+      toast.error(`复制 JSON 失败: ${e}`);
     } finally {
       release();
     }
@@ -160,7 +158,6 @@ export function useTableDataExport({
     getSelectedIndices,
     rowSource,
     loadCompleteRowsForPage,
-    messageApi,
     pendingChanges,
     primaryKeyColumns,
     table,
@@ -170,11 +167,11 @@ export function useTableDataExport({
   const handleExportPageExcel = useCallback(async () => {
     if (!database || !table) return;
     if (visibleColNames.length === 0) {
-      messageApi.warning("没有可导出的列，请在列设置中至少显示一列");
+      toast.warning("没有可导出的列，请在列设置中至少显示一列");
       return;
     }
     if (rowSource.rowCount === 0) {
-      messageApi.warning("当前页没有数据");
+      toast.warning("当前页没有数据");
       return;
     }
     const generation = exportGenerationRef.current;
@@ -263,9 +260,9 @@ export function useTableDataExport({
         controller.signal
       );
       if (ok && !controller.signal.aborted)
-        messageApi.success("已导出当前页为 Excel");
+        toast.success("已导出当前页为 Excel");
     } catch (e) {
-      if (!controller.signal.aborted) messageApi.error(String(e));
+      if (!controller.signal.aborted) toast.error(String(e));
     } finally {
       unsubscribe();
       exportControllersRef.current.delete(controller);
@@ -286,7 +283,6 @@ export function useTableDataExport({
     sortFields,
     whereClause,
     _filterTrigger,
-    messageApi,
     pendingChangesRef,
   ]);
 

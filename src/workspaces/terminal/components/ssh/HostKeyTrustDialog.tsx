@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { commands } from "../../../../ipc/bindings";
 import { listen } from "@tauri-apps/api/event";
-import { Button } from "@terminal/components/ui/button";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -9,7 +9,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@terminal/components/ui/dialog";
+} from "@/components/ui/dialog";
 import {
   createHostKeyTrustController,
   type HostKeyPrompt,

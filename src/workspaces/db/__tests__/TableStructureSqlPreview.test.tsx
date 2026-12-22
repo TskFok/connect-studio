@@ -8,29 +8,18 @@ import {
   within,
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
-import { ConfigProvider } from "antd";
 import { TableStructure } from "../components/table/TableStructure";
 import { useDatabaseStore } from "../stores/databaseStore";
 import { useConnectionStore } from "../stores/connectionStore";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
-// rc-util 在测试环境给所有弹窗同一个 aria-labelledby id，按标题定位各弹窗。
-async function getPreviewDialog() {
-  const title = await screen.findByText("SQL 预览", {
-    selector: ".ant-modal-title",
-  });
-  const dialog = title.closest('[role="dialog"]') as HTMLElement;
-  await waitFor(() => expect(dialog).toBeVisible());
-  return dialog;
+function getPreviewDialog() {
+  return screen.findByRole("dialog", { name: "SQL 预览" });
 }
 
 function renderStructure() {
-  return render(
-    <ConfigProvider theme={{ token: { motion: false } }}>
-      <TableStructure />
-    </ConfigProvider>
-  );
+  return render(<TableStructure />);
 }
 
 describe("表结构 SQL 预览", () => {
@@ -132,7 +121,7 @@ describe("表结构 SQL 预览", () => {
     expect(
       vi.mocked(invoke).mock.calls.some(([cmd]) => cmd === "add_column")
     ).toBe(false);
-    fireEvent.click(within(preview).getByRole("button", { name: /关\s*闭/ }));
+    fireEvent.click(within(preview).getByRole("button", { name: "关闭" }));
     fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
     await waitFor(() =>
       expect(
@@ -146,7 +135,7 @@ describe("表结构 SQL 预览", () => {
       "ALTER TABLE `myapp`.`users` CHANGE COLUMN `id` `user_id` int NOT NULL",
     ]);
     renderStructure();
-    fireEvent.click(screen.getByLabelText("编辑列"));
+    fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));
     fireEvent.change(screen.getByLabelText("列名"), {
       target: { value: "user_id" },
     });
@@ -195,19 +184,131 @@ describe("表结构 SQL 预览", () => {
     await waitFor(() => expect(screen.getByText("列名不能为空")).toBeVisible());
     expect(invoke).not.toHaveBeenCalled();
     expect(
-      screen.queryByText("SQL 预览", { selector: ".ant-modal-title" })
+      screen.queryByRole("dialog", { name: "SQL 预览" })
     ).not.toBeInTheDocument();
   });
 
   it("预览失败显示错误并保留可继续编辑的表单", async () => {
     vi.mocked(invoke).mockRejectedValue("连接已断开");
     renderStructure();
-    fireEvent.click(screen.getByLabelText("编辑列"));
+    fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));
     fireEvent.click(screen.getByRole("button", { name: /SQL 预览/ }));
     const preview = await getPreviewDialog();
     expect(await within(preview).findByText("连接已断开")).toBeVisible();
-    fireEvent.click(within(preview).getByRole("button", { name: /关\s*闭/ }));
+    fireEvent.click(within(preview).getByRole("button", { name: "关闭" }));
     expect(screen.getByLabelText("列名")).toHaveValue("id");
+  });
+
+  it("保留表单里不显示的类型参数，避免只改注释却丢掉长度或精度", async () => {
+    const connection = useConnectionStore.getState().activeConnection!;
+    useConnectionStore.setState({
+      activeConnection: {
+        ...connection,
+        config: { ...connection.config, database_type: "postgres" },
+      },
+    });
+    useDatabaseStore.setState({
+      tableStructure: [
+        {
+          name: "code",
+          column_type: "character varying(32)",
+          nullable: false,
+          key: "",
+          default_value: null,
+          extra: "",
+          comment: "",
+        },
+      ],
+    });
+    renderStructure();
+    fireEvent.click(screen.getByRole("button", { name: "编辑列 code" }));
+    expect(screen.queryByLabelText("长度")).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("注释"), {
+      target: { value: "编码" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "SQL 预览" }));
+    await getPreviewDialog();
+    expect(invoke).toHaveBeenCalledWith(
+      "preview_alter_column",
+      expect.objectContaining({
+        request: expect.objectContaining({
+          column_type: "character varying(32)",
+          comment: "编码",
+        }),
+      }),
+      undefined
+    );
+  });
+
+  it.each(["enum('Active','Off')", "set('A','b','It''s (X), Y unsigned')"])(
+    "只改注释时，预览与保存都原样提交 %s",
+    async (columnType) => {
+      useDatabaseStore.setState({
+        tableStructure: [
+          {
+            name: "status",
+            column_type: columnType,
+            nullable: false,
+            key: "",
+            default_value: null,
+            extra: "",
+            comment: "",
+          },
+        ],
+      });
+      renderStructure();
+      fireEvent.click(screen.getByRole("button", { name: "编辑列 status" }));
+      fireEvent.change(screen.getByLabelText("注释"), {
+        target: { value: "状态" },
+      });
+      const expectedArgs = expect.objectContaining({
+        request: expect.objectContaining({
+          column_type: columnType,
+          comment: "状态",
+        }),
+      });
+      fireEvent.click(screen.getByRole("button", { name: "SQL 预览" }));
+      const preview = await getPreviewDialog();
+      expect(invoke).toHaveBeenCalledWith(
+        "preview_alter_column",
+        expectedArgs,
+        undefined
+      );
+      fireEvent.click(within(preview).getByRole("button", { name: "关闭" }));
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+      await waitFor(() =>
+        expect(invoke).toHaveBeenCalledWith(
+          "alter_column",
+          expectedArgs,
+          undefined
+        )
+      );
+    }
+  );
+
+  it("切换到另一张表时关闭编辑弹窗和预览", async () => {
+    renderStructure();
+    fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));
+    fireEvent.click(screen.getByRole("button", { name: "SQL 预览" }));
+    await getPreviewDialog();
+    act(() => useDatabaseStore.setState({ selectedTable: "orders" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("删除列须二次确认，确认后才执行", async () => {
+    renderStructure();
+    fireEvent.click(screen.getByRole("button", { name: "删除列 id" }));
+    const dialog = screen.getByRole("dialog", { name: '确定删除列 "id" 吗?' });
+    expect(invoke).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "drop_column",
+        expect.objectContaining({ table: "users", columnName: "id" }),
+        undefined
+      )
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("关闭加载中的预览后，迟到的结果不会重新打开预览", async () => {
@@ -218,16 +319,16 @@ describe("表结构 SQL 预览", () => {
       })
     );
     renderStructure();
-    fireEvent.click(screen.getByLabelText("编辑列"));
+    fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));
     fireEvent.click(screen.getByRole("button", { name: /SQL 预览/ }));
     const preview = await getPreviewDialog();
-    fireEvent.click(within(preview).getByRole("button", { name: /关\s*闭/ }));
+    fireEvent.click(within(preview).getByRole("button", { name: "关闭" }));
     await act(async () => {
       resolvePreview(["ALTER TABLE late_result"]);
     });
     await waitFor(() =>
       expect(
-        screen.queryByText("SQL 预览", { selector: ".ant-modal-title" })
+        screen.queryByRole("dialog", { name: "SQL 预览" })
       ).not.toBeInTheDocument()
     );
   });

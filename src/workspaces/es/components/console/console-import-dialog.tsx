@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import type { RequestImportMode } from "../../lib/request-import-export";
 import type { RequestExportPayload } from "../../lib/request-import-export";
-import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
-import { Input } from "../ui/input";
+import { Button } from "@/components/ui/button";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { Input } from "@/components/ui/input";
 
 export type ConsoleImportDialogProps = {
   open: boolean;
@@ -51,7 +51,7 @@ export function ConsoleImportDialog({
   const canConfirm = Boolean(connectionId) && (!encrypted || password.trim()) && !importing;
 
   return (
-    <Dialog
+    <WorkspaceDialog
       open={open}
       title="导入请求"
       description={`文件：${fileName}`}
@@ -59,10 +59,11 @@ export function ConsoleImportDialog({
       panelClassName="max-w-xl"
       footer={
         <>
-          <Button variant="outline" onClick={onClose} disabled={importing}>
+          <Button variant="outline" size="compact" onClick={onClose} disabled={importing}>
             取消
           </Button>
           <Button
+            size="compact"
             onClick={() => onConfirm({ connectionId, mode, password })}
             disabled={!canConfirm}
           >
@@ -76,6 +77,7 @@ export function ConsoleImportDialog({
           <label className="block">
             <span className="mb-2 block font-semibold text-foreground">导出密码</span>
             <Input
+              size="compact"
               type="password"
               autoFocus
               placeholder="输入加密导出时设置的密码"
@@ -147,6 +149,6 @@ export function ConsoleImportDialog({
 
         {errorMessage ? <p className="text-sm text-destructive">{errorMessage}</p> : null}
       </div>
-    </Dialog>
+    </WorkspaceDialog>
   );
 }

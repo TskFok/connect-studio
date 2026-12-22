@@ -1,9 +1,9 @@
 import { CirclePlus, Database, ExternalLink, Loader2, Pencil, RefreshCw, ShieldAlert, Terminal, Trash2, Zap } from "lucide-react";
 import type { ConnectionEditorMode } from "../../lib/connection-form";
 import type { ConnectionFormValues, SshProfile } from "../../types/connections";
-import { Button } from "../ui/button";
-import { Card } from "../ui/card";
-import { Switch } from "../ui/switch";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Switch } from "@/components/ui/switch";
 import {
   ConnectionEditorSection,
   ConnectionEditorSegmented,
@@ -59,8 +59,8 @@ export function ConnectionEditorPanel({
         </span>
         <h2 className="section-title text-foreground">选择连接以开始工作</h2>
         <p className="section-subtitle mt-2 max-w-sm text-muted-foreground">选择左侧连接进入 Console，或新建一条连接。</p>
-        <Button className="mt-5 px-4" onClick={onCreate}>
-          <CirclePlus className="mr-1 h-4 w-4" />
+        <Button size="compact" className="mt-5 px-4" onClick={onCreate}>
+          <CirclePlus />
           新建连接
         </Button>
       </Card>

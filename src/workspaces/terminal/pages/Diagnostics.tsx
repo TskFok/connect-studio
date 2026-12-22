@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { commands } from "../../../ipc/bindings";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { Button } from "@terminal/components/ui/button";
-import { Label } from "@terminal/components/ui/label";
+import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import { SSHX_SETTINGS_UPDATED_EVENT } from "@terminal/lib/settingsEvents";
-import { cn } from "@terminal/lib/utils";
+import { cn } from "@/lib/utils";
 import {
   ArrowDownToLine,
   ClipboardCopy,
@@ -161,7 +161,7 @@ export function Diagnostics() {
             <input
               id="diagnostic-logging"
               type="checkbox"
-              className="h-4 w-4 rounded-sm border-input accent-primary terminal-focus disabled:cursor-not-allowed disabled:opacity-50"
+              className="h-4 w-4 rounded-sm border-input accent-primary ui-focus disabled:cursor-not-allowed disabled:opacity-50"
               checked={captureEnabled}
               disabled={loading || saving}
               onChange={(e) => void toggleCapture(e.target.checked)}
@@ -220,7 +220,7 @@ export function Diagnostics() {
         aria-label="诊断日志内容"
         aria-busy={loading}
         tabIndex={0}
-        className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain terminal-focus focus-visible:outline-offset-[-1px] focus-visible:ring-inset [scrollbar-gutter:stable]"
+        className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain ui-focus focus-visible:outline-offset-[-1px] focus-visible:ring-inset [scrollbar-gutter:stable]"
       >
         {loading && entries.length === 0 ? (
           <div className="flex h-full min-h-32 items-center justify-center gap-2 text-sm text-muted-foreground">

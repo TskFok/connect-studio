@@ -31,19 +31,6 @@ vi.mock("../services/tauriCommands", () => ({
 }));
 
 function setupPostgresConnection(): void {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })),
-  });
   const connection = {
     connId: "conn-pg",
     config: {
@@ -63,19 +50,6 @@ function setupPostgresConnection(): void {
 }
 
 function setupMysqlConnection(): void {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })),
-  });
   const connection = {
     connId: "conn-mysql",
     config: {
@@ -103,7 +77,6 @@ describe("DatabaseCreateModal — PostgreSQL", () => {
     setupPostgresConnection();
     render(
       <DatabaseCreateModal
-        open
         connId="conn-pg"
         onClose={() => {}}
         onSuccess={() => {}}
@@ -120,9 +93,8 @@ describe("DatabaseCreateModal — PostgreSQL", () => {
     setupPostgresConnection();
     const createDatabaseSpy = vi.spyOn(useDatabaseStore.getState(), "createDatabase");
 
-    const { container } = render(
+    render(
       <DatabaseCreateModal
-        open
         connId="conn-pg"
         onClose={() => {}}
         onSuccess={() => {}}
@@ -131,11 +103,8 @@ describe("DatabaseCreateModal — PostgreSQL", () => {
 
     const input = await screen.findByPlaceholderText("例如: app");
     fireEvent.change(input, { target: { value: "my_schema" } });
-    // Modal Portal 中 form 也会被渲染到 body；直接触发表单 submit 事件以走完成校验流程
-    const form = container.ownerDocument.querySelector("form");
-    if (!form) throw new Error("form not found in document");
     await act(async () => {
-      fireEvent.submit(form);
+      fireEvent.keyDown(input, { key: "Enter" });
     });
 
     await waitFor(() => {
@@ -153,8 +122,7 @@ describe("DatabaseCreateModal — PostgreSQL", () => {
     await act(async () => {
       render(
         <DatabaseCreateModal
-          open
-          connId="conn-mysql"
+            connId="conn-mysql"
           onClose={() => {}}
           onSuccess={() => {}}
         />

@@ -1,6 +1,6 @@
 import { PanelRightClose, Trash2 } from "lucide-react";
-import { Button } from "../ui/button";
-import { Switch } from "../ui/switch";
+import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { getErrorLogScopeLabel, getErrorLogsEmptyDescription } from "../../lib/error-log-display";
 import { formatShanghaiDateTime } from "../../lib/time";
 import { useAppActions, useAppStateField } from "../../providers/app-state";
@@ -107,13 +107,13 @@ export function ErrorLogsPanel({
         </div>
         <Button
           variant="ghost"
-          size="sm"
+          size="compact-sm"
           className="shrink-0 px-2 text-xs"
           title={closeTitle}
           aria-label={closeTitle}
           onClick={onClose}
         >
-          <PanelRightClose className="h-4 w-4" />
+          <PanelRightClose />
         </Button>
       </div>
 
@@ -136,11 +136,11 @@ export function ErrorLogsPanel({
       <div className="mt-2 flex justify-end">
         <Button
           variant="ghost"
-          size="sm"
+          size="compact-sm"
           className="px-2 text-xs text-destructive hover:bg-destructive-soft hover:text-destructive"
           onClick={clearErrorLogs}
         >
-          <Trash2 className="mr-1 h-3.5 w-3.5" />
+          <Trash2 />
           清空日志
         </Button>
       </div>

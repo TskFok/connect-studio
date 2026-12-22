@@ -49,6 +49,24 @@ describe("ErrorBoundary", () => {
     spy.mockRestore();
   });
 
+  it("GitHub 仓库配置无效时在页面内提示，不打开上传弹窗", () => {
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.stubEnv("VITE_GITHUB_ISSUE_REPO", "owner/repo/extra");
+
+    render(
+      <ErrorBoundary>
+        <ThrowingChild shouldThrow />
+      </ErrorBoundary>
+    );
+    fireEvent.click(screen.getByRole("button", { name: /上传到 GitHub/ }));
+
+    expect(screen.getByRole("alert")).toHaveTextContent("owner/repo/extra");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    vi.unstubAllEnvs();
+    spy.mockRestore();
+  });
+
   it("renders children when no error", () => {
     render(
       <ErrorBoundary>

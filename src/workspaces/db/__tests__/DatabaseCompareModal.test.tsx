@@ -5,7 +5,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { message } from "antd";
+import { toast } from "../utils/toast";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -648,7 +648,7 @@ describe("DatabaseCompareModal", () => {
 
   it("保存对话框期间更改端点后提示重新发起导出", async () => {
     const selectedPath = deferred<void>();
-    const errorSpy = vi.spyOn(message, "error");
+    const errorSpy = vi.spyOn(toast, "error");
     vi.mocked(saveDatabaseCompareWorkbook).mockImplementationOnce(
       async (_result, options) => {
         await selectedPath.promise;
@@ -694,7 +694,7 @@ describe("DatabaseCompareModal", () => {
   it("关闭后忽略旧列表失败和旧导出成功回调", async () => {
     const sourceDatabases = deferred<string[]>();
     const exportResult = deferred<boolean>();
-    const successSpy = vi.spyOn(message, "success");
+    const successSpy = vi.spyOn(toast, "success");
     vi.mocked(api.listCompareDatabases).mockReturnValueOnce(
       sourceDatabases.promise
     );
@@ -816,7 +816,7 @@ describe("DatabaseCompareModal", () => {
   });
 
   it("用当前合法选择和端点请求同步预览并打开确认弹窗", async () => {
-    const successSpy = vi.spyOn(message, "success");
+    const successSpy = vi.spyOn(toast, "success");
     vi.mocked(api.compareDatabases).mockResolvedValue(
       sampleAllStatusesResult()
     );
@@ -917,7 +917,7 @@ describe("DatabaseCompareModal", () => {
   });
 
   it("当前预览失败时反馈错误并允许重试", async () => {
-    const errorSpy = vi.spyOn(message, "error");
+    const errorSpy = vi.spyOn(toast, "error");
     vi.mocked(api.compareDatabases).mockResolvedValue(sampleCompareResult());
     vi.mocked(api.previewDatabaseSync).mockRejectedValue("目标端只读");
     render(<DatabaseCompareModal open onClose={vi.fn()} />);
@@ -936,7 +936,7 @@ describe("DatabaseCompareModal", () => {
 
   it("预览请求期间端点锁定且当前错误正常反馈", async () => {
     const preview = deferred<DatabaseSyncPreview>();
-    const errorSpy = vi.spyOn(message, "error");
+    const errorSpy = vi.spyOn(toast, "error");
     vi.mocked(api.compareDatabases).mockResolvedValue(sampleCompareResult());
     vi.mocked(api.previewDatabaseSync).mockReturnValue(preview.promise);
     render(<DatabaseCompareModal open onClose={vi.fn()} />);
@@ -959,7 +959,7 @@ describe("DatabaseCompareModal", () => {
 
   it("预览请求期间端点锁定且当前成功打开预览", async () => {
     const preview = deferred<DatabaseSyncPreview>();
-    const successSpy = vi.spyOn(message, "success");
+    const successSpy = vi.spyOn(toast, "success");
     vi.mocked(api.compareDatabases).mockResolvedValue(
       sampleAllStatusesResult()
     );
@@ -984,7 +984,7 @@ describe("DatabaseCompareModal", () => {
 
   it("关闭期间忽略旧预览成功并在重开后清空同步状态", async () => {
     const preview = deferred<DatabaseSyncPreview>();
-    const successSpy = vi.spyOn(message, "success");
+    const successSpy = vi.spyOn(toast, "success");
     const onClose = vi.fn();
     vi.mocked(api.compareDatabases).mockResolvedValue(
       sampleAllStatusesResult()
@@ -1044,7 +1044,7 @@ describe("DatabaseCompareModal", () => {
   });
 
   it("确认执行只提交原请求和计划指纹，并结构化展示成功结果", async () => {
-    const successSpy = vi.spyOn(message, "success");
+    const successSpy = vi.spyOn(toast, "success");
     render(<DatabaseCompareModal open onClose={vi.fn()} />);
     await openSafePreview();
     acknowledgeSyncPlan();
@@ -1260,7 +1260,7 @@ describe("DatabaseCompareModal", () => {
 
   it("程序关闭使尚未返回的执行成功失效并完全重置状态", async () => {
     const execution = deferred<DatabaseSyncExecutionResult>();
-    const successSpy = vi.spyOn(message, "success");
+    const successSpy = vi.spyOn(toast, "success");
     vi.mocked(api.executeDatabaseSync).mockReturnValue(execution.promise);
     const { rerender } = render(
       <DatabaseCompareModal open onClose={vi.fn()} />
@@ -1334,7 +1334,7 @@ describe("DatabaseCompareModal", () => {
 
   it("关闭后生成的新预览不受旧执行错误影响", async () => {
     const execution = deferred<DatabaseSyncExecutionResult>();
-    const errorSpy = vi.spyOn(message, "error");
+    const errorSpy = vi.spyOn(toast, "error");
     vi.mocked(api.executeDatabaseSync).mockReturnValue(execution.promise);
     const { rerender } = render(
       <DatabaseCompareModal open onClose={vi.fn()} />
@@ -1361,7 +1361,7 @@ describe("DatabaseCompareModal", () => {
   });
 
   it("结构漂移错误关闭旧计划、保留合法选择并允许重新预览", async () => {
-    const errorSpy = vi.spyOn(message, "error");
+    const errorSpy = vi.spyOn(toast, "error");
     vi.mocked(api.executeDatabaseSync).mockRejectedValue(
       new Error("数据库结构已变化，请重新对比并预览同步计划")
     );
@@ -1458,7 +1458,7 @@ describe("DatabaseCompareModal", () => {
   it("执行开始后卸载，延迟成功不更新状态、不提示并只清理一次监听", async () => {
     const execution = deferred<DatabaseSyncExecutionResult>();
     const unlisten = vi.fn();
-    const successSpy = vi.spyOn(message, "success");
+    const successSpy = vi.spyOn(toast, "success");
     const reactErrorSpy = vi
       .spyOn(console, "error")
       .mockImplementation(() => {});
@@ -1488,7 +1488,7 @@ describe("DatabaseCompareModal", () => {
   it("执行开始后卸载，延迟失败不更新状态、不提示并只清理一次监听", async () => {
     const execution = deferred<DatabaseSyncExecutionResult>();
     const unlisten = vi.fn();
-    const errorSpy = vi.spyOn(message, "error");
+    const errorSpy = vi.spyOn(toast, "error");
     const reactErrorSpy = vi
       .spyOn(console, "error")
       .mockImplementation(() => {});

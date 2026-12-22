@@ -1,7 +1,7 @@
 import type { RequestTemplate } from "../../lib/request-templates";
 import { REQUEST_TEMPLATES } from "../../lib/request-templates";
-import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
+import { Button } from "@/components/ui/button";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 
 export type ConsoleTemplateDialogProps = {
   open: boolean;
@@ -11,14 +11,14 @@ export type ConsoleTemplateDialogProps = {
 
 export function ConsoleTemplateDialog({ open, onClose, onApply }: ConsoleTemplateDialogProps) {
   return (
-    <Dialog
+    <WorkspaceDialog
       open={open}
       title="请求模板"
       description="选择内置 Elasticsearch 常用请求模板，一键插入到编辑器。"
       onClose={onClose}
       panelClassName="max-w-2xl"
       footer={
-        <Button variant="outline" onClick={onClose}>
+        <Button variant="outline" size="compact" onClick={onClose}>
           关闭
         </Button>
       }
@@ -46,6 +46,6 @@ export function ConsoleTemplateDialog({ open, onClose, onApply }: ConsoleTemplat
           </button>
         ))}
       </div>
-    </Dialog>
+    </WorkspaceDialog>
   );
 }

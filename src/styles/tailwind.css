@@ -1,0 +1,38 @@
+/*
+ * 共享组件库（src/components/ui）与各工作台共用的 Tailwind 入口。
+ * 由 main.ts 在所有工作台样式之后加载，使工具类能覆盖同特异度的工作台规则。
+ */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer components {
+  .ui-focus {
+    @apply focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-ring focus-visible:ring-[3px] focus-visible:ring-ring/[var(--focus-ring-opacity)];
+  }
+}
+
+@layer base {
+  /*
+   * 全局 Preflight 已关闭。Portal 内容挂在 body 下，继承不到工作台根节点的基础样式，
+   * 这里提供零特异度的边框兜底，让 `border-*` 工具类可用。
+   */
+  :where(.ui-portal, .ui-portal *),
+  :where(.ui-portal) ::before,
+  :where(.ui-portal) ::after,
+  :where(.ui-portal) button {
+    border-width: 0;
+    border-style: solid;
+    border-color: hsl(var(--term-border));
+  }
+
+  .ui-portal {
+    font-family: var(--sans);
+    font-size: var(--cs-font-size-base);
+    color: hsl(var(--term-foreground));
+  }
+
+  [data-radix-scroll-area-viewport] {
+    overscroll-behavior: none;
+  }
+}

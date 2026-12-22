@@ -14,6 +14,10 @@ const isVitest = Boolean(process.env.VITEST);
 
 const sharedAliases: Alias[] = [
   {
+    find: "@",
+    replacement: path.resolve(import.meta.dirname, "./src"),
+  },
+  {
     find: "@terminal",
     replacement: path.resolve(import.meta.dirname, "./src/workspaces/terminal"),
   },

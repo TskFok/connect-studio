@@ -19,6 +19,7 @@ import {
 } from "../utils/resultCacheBudget";
 import type { SqlExecuteResult } from "../types";
 import { subscribeSqlCompletionInvalidation } from "../utils/sqlCompletionInvalidation";
+import { renderToaster } from "./renderToaster";
 
 const { exportedSheets } = vi.hoisted(() => ({
   exportedSheets: [] as {
@@ -134,6 +135,7 @@ async function execute() {
 
 describe("SqlEditor 多语句结果标签", () => {
   beforeEach(() => {
+    renderToaster();
     vi.clearAllMocks();
     exportedSheets.length = 0;
     vi.mocked(excelExport.exportExcelWithDialog).mockImplementation(
@@ -275,7 +277,7 @@ describe("SqlEditor 多语句结果标签", () => {
       expect(
         vi.mocked(api.executeSql).mock.calls.map((call) => call[2])
       ).toEqual(statements);
-      fireEvent.click(screen.getByRole("tab", { name: "SQL 20" }));
+      fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 20" }));
       expect(
         screen.getByText("SELECT 19" + "x".repeat(100))
       ).toBeInTheDocument();
@@ -359,7 +361,7 @@ describe("SqlEditor 多语句结果标签", () => {
       target: { value: "SELECT 1" },
     });
     fireEvent.click(
-      screen.getByRole("img", { name: "file-search" }).closest("button")!
+      screen.getByRole("button", { name: /^EXPLAIN/ })
     );
     expect(await screen.findByText("explain-plan")).toBeInTheDocument();
     expect(cache.enforce().retainedBytes).toBeGreaterThan(0);
@@ -418,7 +420,7 @@ describe("SqlEditor 多语句结果标签", () => {
       if (embedded)
         fireEvent.change(textbox, { target: { value: "SELECT 'old'" } });
       fireEvent.click(
-        screen.getByRole("img", { name: "file-search" }).closest("button")!
+        screen.getByRole("button", { name: /^EXPLAIN/ })
       );
       await waitFor(() => expect(api.explainSql).toHaveBeenCalledTimes(1));
       fireEvent.change(textbox, {
@@ -475,7 +477,7 @@ describe("SqlEditor 多语句结果标签", () => {
     const tabId = openSqlTab("SELECT 'plan'");
     const mounted = render(<SqlEditor tabId={tabId} />);
     fireEvent.click(
-      screen.getByRole("img", { name: "file-search" }).closest("button")!
+      screen.getByRole("button", { name: /^EXPLAIN/ })
     );
     await waitFor(() => expect(api.explainSql).toHaveBeenCalledTimes(1));
     mounted.unmount();
@@ -518,7 +520,7 @@ describe("SqlEditor 多语句结果标签", () => {
           target: { value: "SELECT 'old'" },
         });
       fireEvent.click(
-        screen.getByRole("img", { name: "file-search" }).closest("button")!
+        screen.getByRole("button", { name: /^EXPLAIN/ })
       );
       await waitFor(() => expect(api.explainSql).toHaveBeenCalledTimes(1));
       if (!embedded)
@@ -571,7 +573,7 @@ describe("SqlEditor 多语句结果标签", () => {
       await execute();
       fireEvent.click(screen.getByRole("button", { name: /导出 Excel/ }));
       await waitFor(() => expect(finish).toBeDefined());
-      fireEvent.click(screen.getByRole("tab", { name: "SQL 2" }));
+      fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 2" }));
       const release = cache.pin("pressure");
       await act(async () =>
         cache.track({ key: "pressure", estimatedBytes: 1000, evict: () => {} })
@@ -679,7 +681,7 @@ describe("SqlEditor 多语句结果标签", () => {
       .mockResolvedValueOnce(firstResult)
       .mockResolvedValueOnce(selectResult("second-row", "second_column"));
     const tabId = openSqlTab("SELECT 'first-row'; SELECT 'second-row';");
-    const { container } = render(<SqlEditor tabId={tabId} />);
+    render(<SqlEditor tabId={tabId} />);
 
     await execute();
 
@@ -701,14 +703,10 @@ describe("SqlEditor 多语句结果标签", () => {
       target: { value: "SELECT 'edited';" },
     });
 
-    const nextPage = container.querySelector<HTMLButtonElement>(
-      ".ant-pagination-next button"
-    );
-    expect(nextPage).not.toBeNull();
-    fireEvent.click(nextPage!);
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     expect(await screen.findByText("first-last-page")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "SQL 2" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 2" }));
 
     expect(screen.getByRole("tab", { name: "SQL 2" })).toHaveAttribute(
       "aria-selected",
@@ -722,7 +720,7 @@ describe("SqlEditor 多语句结果标签", () => {
     ).toBeInTheDocument();
     expect(screen.queryByText("SELECT 'first-row'")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "SQL 1" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 1" }));
 
     expect(screen.getByText("first-row")).toBeInTheDocument();
     expect(screen.queryByText("first-last-page")).not.toBeInTheDocument();
@@ -740,7 +738,7 @@ describe("SqlEditor 多语句结果标签", () => {
     render(<SqlEditor tabId={tabId} />);
     await execute();
 
-    fireEvent.click(screen.getByRole("tab", { name: "SQL 2" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 2" }));
     fireEvent.click(screen.getByRole("button", { name: /导出 Excel/ }));
 
     await waitFor(() =>
@@ -757,7 +755,7 @@ describe("SqlEditor 多语句结果标签", () => {
       expect.any(AbortSignal)
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: "SQL 1" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 1" }));
     fireEvent.click(screen.getByRole("button", { name: /导出 Excel/ }));
     await waitFor(() =>
       expect(exportedSheets[1]).toEqual([
@@ -805,8 +803,8 @@ describe("SqlEditor 多语句结果标签", () => {
     await execute();
     fireEvent.click(screen.getByRole("button", { name: /导出 Excel/ }));
     await waitFor(() => expect(choosePath).toBeDefined());
-    fireEvent.click(screen.getByRole("tab", { name: "SQL 2" }));
-    fireEvent.click(screen.getByRole("tab", { name: "SQL 1" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 2" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 1" }));
     await act(async () => choosePath());
     expect(await screen.findByText(/查询结果已变化.*重新/)).toBeInTheDocument();
     expect(exportedSheets).toEqual([]);
@@ -888,7 +886,7 @@ describe("SqlEditor 多语句结果标签", () => {
       within(screen.getByRole("tabpanel")).getByText("SELECT missing_column")
     ).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "SQL 1" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 1" }));
 
     expect(screen.getByText("successful-row")).toBeInTheDocument();
     expect(screen.queryByText(/测试查询失败/)).not.toBeInTheDocument();
@@ -903,7 +901,7 @@ describe("SqlEditor 多语句结果标签", () => {
     const tabId = openSqlTab("SELECT 'old-first'; SELECT 'old-second';");
     render(<SqlEditor tabId={tabId} />);
     await execute();
-    fireEvent.click(screen.getByRole("tab", { name: "SQL 2" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 2" }));
 
     fireEvent.change(screen.getByRole("textbox", { name: "SQL 内容" }), {
       target: { value: "SELECT 'new-only';" },
@@ -929,7 +927,7 @@ describe("SqlEditor 多语句结果标签", () => {
     );
     const first = render(<SqlEditor tabId={tabId} />);
     await execute();
-    fireEvent.click(screen.getByRole("tab", { name: "SQL 2" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 2" }));
 
     first.unmount();
     render(<SqlEditor tabId={tabId} />);
@@ -941,7 +939,7 @@ describe("SqlEditor 多语句结果标签", () => {
     );
     expect(screen.getByText("persistent-second")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "SQL 1" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 1" }));
 
     expect(screen.getByText("persistent-first")).toBeInTheDocument();
     expect(api.executeSql).toHaveBeenCalledTimes(2);
@@ -966,7 +964,7 @@ describe("SqlEditor 多语句结果标签", () => {
     fireEvent.click(screen.getByRole("button", { name: "下一组结果" }));
     expect(screen.getByText("row-SELECT 51")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "下一组结果" }));
-    fireEvent.click(screen.getByRole("tab", { name: "SQL 105" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 105" }));
     expect(screen.getByText("row-SELECT 105")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "下一组结果" })).toBeDisabled();
 
@@ -1002,7 +1000,7 @@ describe("SqlEditor 多语句结果标签", () => {
     );
     expect(screen.getByText("embedded-row")).toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "SQL 2" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 2" }));
 
     expect(screen.getByText(/影响\s*3\s*行/)).toBeInTheDocument();
     expect(screen.queryByText("embedded-row")).not.toBeInTheDocument();
@@ -1010,9 +1008,70 @@ describe("SqlEditor 多语句结果标签", () => {
       screen.queryByRole("button", { name: /导出 Excel/ })
     ).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "SQL 1" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 1" }));
 
     expect(screen.getByText("embedded-row")).toBeInTheDocument();
     expect(screen.queryByText(/影响\s*3\s*行/)).not.toBeInTheDocument();
+  });
+
+  describe("高危语句确认", () => {
+    const sql = "TRUNCATE TABLE users";
+    const openConfirm = async () => {
+      const tabId = openSqlTab(sql);
+      const mounted = render(<SqlEditor tabId={tabId} />);
+      fireEvent.click(screen.getByRole("button", { name: /执\s*行$/ }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "确认执行高危语句",
+      });
+      expect(within(dialog).getByText(sql)).toBeInTheDocument();
+      expect(api.executeSql).not.toHaveBeenCalled();
+      return { dialog, mounted };
+    };
+
+    it("取消后不执行", async () => {
+      const { dialog } = await openConfirm();
+      fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+      await act(async () => {});
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(api.executeSql).not.toHaveBeenCalled();
+    });
+
+    it("确认后执行一次", async () => {
+      vi.mocked(api.executeSql).mockResolvedValue({
+        result_type: "modify",
+        columns: null,
+        rows: null,
+        affected_rows: 0,
+        message: "已清空",
+        execution_time_ms: 1,
+      });
+      const { dialog } = await openConfirm();
+      fireEvent.click(within(dialog).getByRole("button", { name: "仍要执行" }));
+      expect(await screen.findByText("已清空")).toBeInTheDocument();
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(api.executeSql).toHaveBeenCalledTimes(1);
+    });
+
+    it("确认前离开标签视为取消", async () => {
+      const { mounted } = await openConfirm();
+      mounted.unmount();
+      await act(async () => {});
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(api.executeSql).not.toHaveBeenCalled();
+    });
+  });
+
+  it("执行失败的提示可以关闭，切回标签后重新显示", async () => {
+    vi.mocked(api.executeSql)
+      .mockResolvedValueOnce(selectResult("ok"))
+      .mockRejectedValueOnce(new Error("语法错误"));
+    const tabId = openSqlTab("SELECT 1; SELECT x");
+    render(<SqlEditor tabId={tabId} />);
+    await execute();
+    fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
+    expect(screen.queryByText(/语法错误/)).not.toBeInTheDocument();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "SQL 1" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /SQL 2/ }));
+    expect(screen.getByText(/语法错误/)).toBeInTheDocument();
   });
 });

@@ -9,14 +9,14 @@ import {
   ChevronsLeft,
   ChevronsRight,
 } from "lucide-react";
-import { cn } from "@terminal/lib/utils";
+import { cn } from "@/lib/utils";
 import { useAppStore } from "@terminal/store";
-import { ScrollArea } from "@terminal/components/ui/scroll-area";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
-} from "@terminal/components/ui/tooltip";
+} from "@/components/ui/tooltip";
 import { useSidebarResize } from "../../../../hooks/useSidebarResize";
 
 const TERMINAL_SIDEBAR_STORAGE_KEY = "cs.terminal.sidebar-width";
@@ -102,7 +102,7 @@ export function Sidebar() {
                   aria-label={collapsed ? item.label : undefined}
                   className={({ isActive }) =>
                     cn(
-                      "terminal-focus terminal-side-pill cs-side-pill",
+                      "ui-focus terminal-side-pill cs-side-pill",
                       isActive && "is-on",
                       collapsed && "justify-center"
                     )
@@ -134,7 +134,7 @@ export function Sidebar() {
             type="button"
             aria-label={collapsed ? "展开侧栏" : "收起侧栏"}
             onClick={toggleSidebar}
-            className="terminal-focus cs-side-pill w-full justify-center"
+            className="ui-focus cs-side-pill w-full justify-center"
           >
             {collapsed ? (
               <ChevronsRight className="h-4 w-4" />

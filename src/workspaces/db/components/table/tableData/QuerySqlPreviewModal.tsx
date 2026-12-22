@@ -1,4 +1,6 @@
-import { Button, Space, Modal } from "antd";
+import { Button } from "@/components/ui/button";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { SqlBlock } from "../../common/SqlBlock";
 
 /** 查看当前（或筛选后）数据查询对应的 SQL。 */
 export function QuerySqlPreviewModal({
@@ -15,37 +17,21 @@ export function QuerySqlPreviewModal({
   onCopy: () => void;
 }) {
   return (
-    <Modal
+    <WorkspaceDialog
       title={filtered ? "筛选后的查询 SQL" : "当前查询 SQL"}
       open={open}
-      onCancel={onClose}
-      destroyOnHidden
-      width={720}
+      onClose={onClose}
+      panelClassName="max-w-[720px]"
       footer={
-        <Space>
-          <Button onClick={onClose}>关闭</Button>
-          <Button type="primary" onClick={onCopy}>
-            复制 SQL
+        <>
+          <Button variant="outline" onClick={onClose}>
+            关闭
           </Button>
-        </Space>
+          <Button onClick={onCopy}>复制 SQL</Button>
+        </>
       }
     >
-      <pre
-        style={{
-          margin: 0,
-          padding: 12,
-          fontSize: 12,
-          fontFamily: "monospace",
-          whiteSpace: "pre-wrap",
-          wordBreak: "break-all",
-          backgroundColor: "var(--bg-elevated)",
-          borderRadius: 6,
-          maxHeight: "min(50vh, 360px)",
-          overflow: "auto",
-        }}
-      >
-        {sql}
-      </pre>
-    </Modal>
+      <SqlBlock sql={sql} />
+    </WorkspaceDialog>
   );
 }

@@ -1,18 +1,14 @@
 import { useEffect, useState } from "react";
-import { Button, Spin, Tooltip, message } from "antd";
-import {
-  TableOutlined,
-  EyeOutlined,
-  CloseOutlined,
-  EditOutlined,
-  DownloadOutlined,
-  CopyOutlined,
-} from "../common/icons";
+import { Copy, Download, Eye, Pencil, Table2, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { ColumnInfo, IndexInfo, TableInfo } from "../../types";
 import * as api from "../../services/tauriCommands";
 import { formatBytes } from "../../utils/formatBytes";
 import { getTableTotalSize } from "../../utils/tableStorageStats";
 import { useDbWorkspaceActive } from "../../workspaceContext";
+import { toast } from "../../utils/toast";
+import { BusyOverlay } from "../common/BusyOverlay";
+import { IconButton } from "../common/IconButton";
 
 export interface TableInspectorDrawerProps {
   connId: string;
@@ -47,9 +43,15 @@ export function TableInspectorDrawer({
   const [ddl, setDdl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [messageApi, contextHolder] = message.useMessage();
 
   const isView = table.table_type === "VIEW";
+  const canExport = canExportSql && !isView;
+  const tabs: { key: InspectorTab; label: string }[] = [
+    { key: "fields", label: "字段" },
+    ...(canViewIndexes ? [{ key: "indexes" as const, label: "索引" }] : []),
+    ...(canViewDdl ? [{ key: "ddl" as const, label: "DDL" }] : []),
+    { key: "info", label: "信息" },
+  ];
 
   // 切换目标表时清空旧缓存
   useEffect(() => {
@@ -65,7 +67,8 @@ export function TableInspectorDrawer({
   useEffect(() => {
     if (!workspaceActive) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      // 弹窗、菜单等已处理的 Escape 不再连带关闭预览。
+      if (e.key === "Escape" && !e.defaultPrevented) {
         onClose();
       }
     };
@@ -140,32 +143,31 @@ export function TableInspectorDrawer({
   const handleCopyName = async () => {
     try {
       await navigator.clipboard.writeText(table.name);
-      messageApi.success(`已复制表名「${table.name}」`);
+      toast.success(`已复制表名「${table.name}」`);
     } catch {
-      messageApi.error("复制失败");
+      toast.error("复制失败");
     }
   };
 
   return (
     <aside className="inspector-drawer" aria-label="对象详情预览">
-      {contextHolder}
       <div className="inspector-head">
         <div className="inspector-top">
           <span className={`inspector-top-icon${isView ? " view" : ""}`}>
-            {isView ? <EyeOutlined /> : <TableOutlined />}
+            {isView ? (
+              <Eye className="h-4 w-4" aria-hidden="true" />
+            ) : (
+              <Table2 className="h-4 w-4" aria-hidden="true" />
+            )}
           </span>
           <h2 title={table.name}>{table.name}</h2>
-          <Tooltip title="关闭预览 (Esc)">
-            <button
-              type="button"
-              className="app-icon-btn"
-              onClick={onClose}
-              aria-label="关闭对象预览"
-              style={{ width: 24, height: 24 }}
-            >
-              <CloseOutlined style={{ fontSize: 12 }} />
-            </button>
-          </Tooltip>
+          <IconButton
+            label="关闭对象预览"
+            hint="关闭预览 (Esc)"
+            onClick={onClose}
+          >
+            <X />
+          </IconButton>
         </div>
 
         <div className="inspector-meta">
@@ -176,61 +178,45 @@ export function TableInspectorDrawer({
           )}
         </div>
 
-        <div className="inspector-btns">
+        <div className="mt-2.5 flex gap-1.5">
           <Button
-            size="small"
-            icon={<TableOutlined />}
+            variant="outline"
+            size="compact-sm"
+            className="flex-1"
             onClick={() => onOpenData(table.name)}
           >
+            <Table2 />
             查看数据
           </Button>
           <Button
-            size="small"
-            icon={<EditOutlined />}
+            variant="outline"
+            size="compact-sm"
+            className="flex-1"
             onClick={() => onOpenStructure(table.name)}
           >
+            <Pencil />
             设计表
           </Button>
         </div>
       </div>
 
       <div className="inspector-tabs" role="tablist">
-        <button
-          type="button"
-          className={activeTab === "fields" ? "active" : ""}
-          onClick={() => setActiveTab("fields")}
-        >
-          字段
-        </button>
-        {canViewIndexes && (
+        {tabs.map(({ key, label }) => (
           <button
+            key={key}
             type="button"
-            className={activeTab === "indexes" ? "active" : ""}
-            onClick={() => setActiveTab("indexes")}
+            role="tab"
+            aria-selected={activeTab === key}
+            className={activeTab === key ? "active" : ""}
+            onClick={() => setActiveTab(key)}
           >
-            索引
+            {label}
           </button>
-        )}
-        {canViewDdl && (
-          <button
-            type="button"
-            className={activeTab === "ddl" ? "active" : ""}
-            onClick={() => setActiveTab("ddl")}
-          >
-            DDL
-          </button>
-        )}
-        <button
-          type="button"
-          className={activeTab === "info" ? "active" : ""}
-          onClick={() => setActiveTab("info")}
-        >
-          信息
-        </button>
+        ))}
       </div>
 
       <div className="inspector-body">
-        <Spin spinning={loading}>
+        <BusyOverlay busy={loading}>
           {error ? (
             <pre className="inspector-code" style={{ color: "var(--warn)" }}>
               {error}
@@ -347,31 +333,40 @@ export function TableInspectorDrawer({
               </dl>
             </>
           )}
-        </Spin>
+        </BusyOverlay>
       </div>
 
       <div className="inspector-foot">
-        {canExportSql && !isView && (
+        {canExport ? (
+          <>
+            <Button
+              variant="outline"
+              size="compact-sm"
+              className="flex-1"
+              onClick={() => onExportSql(table.name)}
+            >
+              <Download />
+              导出为 SQL
+            </Button>
+            <IconButton
+              variant="outline"
+              label="复制表名"
+              onClick={() => void handleCopyName()}
+            >
+              <Copy />
+            </IconButton>
+          </>
+        ) : (
           <Button
-            size="small"
-            icon={<DownloadOutlined />}
-            style={{ flex: 1 }}
-            onClick={() => onExportSql(table.name)}
+            variant="outline"
+            size="compact-sm"
+            className="flex-1"
+            onClick={() => void handleCopyName()}
           >
-            导出为 SQL
+            <Copy />
+            复制表名
           </Button>
         )}
-        <Tooltip title="复制表名">
-          <Button
-            size="small"
-            icon={<CopyOutlined />}
-            aria-label="复制表名"
-            onClick={() => void handleCopyName()}
-            style={!canExportSql || isView ? { flex: 1 } : undefined}
-          >
-            {!canExportSql || isView ? "复制表名" : undefined}
-          </Button>
-        </Tooltip>
       </div>
     </aside>
   );

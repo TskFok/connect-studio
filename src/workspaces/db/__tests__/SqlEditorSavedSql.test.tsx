@@ -200,7 +200,7 @@ describe("PostgreSQL 已保存 SQL", () => {
     render(<SqlEditor />);
     const editor = screen.getByRole("textbox", { name: "SQL 内容" });
     fireEvent.change(editor, { target: { value: "SELECT name FROM users" } });
-    fireEvent.click(screen.getByRole("button", { name: "save" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存当前 SQL" }));
     fireEvent.change(screen.getByPlaceholderText("例如：查询用户列表"), {
       target: { value: "当前 schema 用户" },
     });

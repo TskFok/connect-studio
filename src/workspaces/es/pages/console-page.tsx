@@ -46,9 +46,9 @@ import {
   ConsoleWorkspaceRightPane,
 } from "../components/console/console-workspace-right-pane";
 import { ResponseViewer } from "../components/console/response-viewer";
-import { Button } from "../components/ui/button";
-import { Card } from "../components/ui/card";
-import { Input } from "../components/ui/input";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import {
   buildConsoleAutocompleteContextForRequest,
   buildConsoleAutocompleteStaticContext,
@@ -572,12 +572,13 @@ export function ConsolePage() {
               <div className="es-console-context">
                 <Button
                   variant="outline"
+                  size="compact"
                   className="h-8 shrink-0"
                   title="显示连接与请求 (⌘B)"
                   aria-label="显示连接与请求"
                   onClick={toggleSidebar}
                 >
-                  <PanelLeftOpen className="mr-2 h-4 w-4" />
+                  <PanelLeftOpen />
                   连接与请求
                 </Button>
                 <ConsoleContextBreadcrumb
@@ -627,7 +628,7 @@ export function ConsolePage() {
               onOpenShortcuts={() => setShortcutsOpen(true)}
             />
 
-            {runMutation.isPending ? <Button variant="outline" onClick={() => runControllerRef.current?.abort()}>取消运行</Button> : null}
+            {runMutation.isPending ? <Button variant="outline" size="compact" onClick={() => runControllerRef.current?.abort()}>取消运行</Button> : null}
             <div
               ref={splitRef}
               className={`console-workspace-split ${
@@ -648,15 +649,15 @@ export function ConsolePage() {
                     </div>
                     <Button
                       variant="ghost"
-                      size="sm"
+                      size="compact-sm"
                       className="self-end"
                       onClick={handleRefreshSearchMetadata}
                       disabled={metadataRefreshMutation.isPending}
                     >
                       {metadataRefreshMutation.isPending ? (
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        <Loader2 className="animate-spin" />
                       ) : (
-                        <Boxes className="mr-2 h-4 w-4" />
+                        <Boxes />
                       )}
                       刷新索引
                     </Button>
@@ -705,6 +706,7 @@ export function ConsolePage() {
                       <label className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
                         预览 KB
                         <Input
+                          size="compact"
                           className="w-20 px-2"
                           inputMode="numeric"
                           min={minResponsePreviewKb}
@@ -726,15 +728,15 @@ export function ConsolePage() {
                       </label>
                       <Button
                         variant="ghost"
-                        size="sm"
+                        size="compact-sm"
                         aria-controls="console-response-body"
                         aria-expanded={responseExpanded}
                         onClick={() => setResponseExpanded((current) => !current)}
                       >
                         {responseExpanded ? (
-                          <ChevronDown className="mr-2 h-4 w-4" />
+                          <ChevronDown />
                         ) : (
-                          <ChevronRight className="mr-2 h-4 w-4" />
+                          <ChevronRight />
                         )}
                         {responseExpanded ? "收起" : "展开"}
                       </Button>

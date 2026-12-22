@@ -8,11 +8,11 @@ import {
   within,
 } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
-import { ConfigProvider } from "antd";
 import { IndexEditor } from "../components/index/IndexEditor";
 import { TriggerEditor } from "../components/trigger/TriggerEditor";
 import { useConnectionStore } from "../stores/connectionStore";
 import type { ColumnInfo, IndexInfo, TriggerInfo } from "../types";
+import { selectOption } from "./selectOption";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../utils/monacoSetup", () => ({ setupMonacoEditor: vi.fn() }));
@@ -68,61 +68,27 @@ type EditorKind = "index" | "trigger";
 
 function renderEditor(kind: EditorKind, edit = false) {
   const callbacks = { onCancel: vi.fn(), onSuccess: vi.fn() };
-  const view = ({
-    open = true,
-    objectName,
-    table = context.table,
-  }: { open?: boolean; objectName?: string; table?: string } = {}) => (
-    <ConfigProvider theme={{ token: { motion: false } }}>
-      {kind === "index" ? (
-        <IndexEditor
-          {...context}
-          {...callbacks}
-          open={open}
-          table={table}
-          tableColumns={columns}
-          editingIndex={
-            edit
-              ? objectName
-                ? { ...originalIndex, name: objectName }
-                : originalIndex
-              : null
-          }
-        />
-      ) : (
-        <TriggerEditor
-          {...context}
-          {...callbacks}
-          open={open}
-          table={table}
-          editingTrigger={
-            edit
-              ? objectName
-                ? { ...originalTrigger, name: objectName }
-                : originalTrigger
-              : null
-          }
-        />
-      )}
-    </ConfigProvider>
+  const result = render(
+    kind === "index" ? (
+      <IndexEditor
+        {...context}
+        {...callbacks}
+        tableColumns={columns}
+        editingIndex={edit ? originalIndex : null}
+      />
+    ) : (
+      <TriggerEditor
+        {...context}
+        {...callbacks}
+        editingTrigger={edit ? originalTrigger : null}
+      />
+    )
   );
-  const result = render(view());
-  return {
-    ...result,
-    ...callbacks,
-    rerenderEditor: (props: Parameters<typeof view>[0]) =>
-      result.rerender(view(props)),
-  };
+  return { ...result, ...callbacks };
 }
 
-async function getPreviewDialog() {
-  // rc-util 的测试 ID 固定，按标题区分父编辑弹窗与 SQL 预览弹窗。
-  const title = await screen.findByText("SQL 预览", {
-    selector: ".ant-modal-title",
-  });
-  const dialog = title.closest('[role="dialog"]') as HTMLElement;
-  await waitFor(() => expect(dialog).toBeVisible());
-  return dialog;
+function getPreviewDialog() {
+  return screen.findByRole("dialog", { name: "SQL 预览" });
 }
 
 function previewButton() {
@@ -141,8 +107,7 @@ async function fillLatestValues(kind: EditorKind, edit: boolean) {
       target: { value: "idx_latest" },
     });
     if (!edit) {
-      fireEvent.mouseDown(screen.getAllByRole("combobox")[2]!);
-      fireEvent.click(await screen.findByText("email", { selector: "span" }));
+      await selectOption("第 1 列", "email varchar(255)");
     }
     fireEvent.change(screen.getByPlaceholderText("前缀长度"), {
       target: { value: "12" },
@@ -154,18 +119,8 @@ async function fillLatestValues(kind: EditorKind, edit: boolean) {
     fireEvent.change(screen.getByLabelText("触发器名称"), {
       target: { value: "trg_latest" },
     });
-    fireEvent.mouseDown(screen.getByLabelText("触发时机"));
-    fireEvent.click(
-      await screen.findByText("AFTER (执行后)", {
-        selector: ".ant-select-item-option-content",
-      })
-    );
-    fireEvent.mouseDown(screen.getByLabelText("触发事件"));
-    fireEvent.click(
-      await screen.findByText("UPDATE", {
-        selector: ".ant-select-item-option-content",
-      })
-    );
+    await selectOption("触发时机", "AFTER (执行后)");
+    await selectOption("触发事件", "UPDATE");
     fireEvent.change(screen.getByRole("textbox", { name: "触发器语句体" }), {
       target: { value: "BEGIN\n  SET NEW.email = LOWER(NEW.email);\nEND" },
     });
@@ -176,19 +131,6 @@ describe("索引和触发器 SQL 预览", () => {
   beforeEach(() => {
     vi.mocked(invoke).mockReset();
     vi.mocked(invoke).mockResolvedValue([]);
-    Object.defineProperty(window, "matchMedia", {
-      writable: true,
-      value: vi.fn().mockImplementation((query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      })),
-    });
     const connection = {
       connId: context.connId,
       config: {
@@ -264,7 +206,7 @@ describe("索引和触发器 SQL 预览", () => {
         originalName: edit ? (kind === "index" ? "idx_old" : "trg_old") : null,
       }, undefined);
       expectNoMutation();
-      fireEvent.click(within(preview).getByRole("button", { name: /关\s*闭/ }));
+      fireEvent.click(within(preview).getByRole("button", { name: "关闭" }));
       fireEvent.click(
         screen.getByRole("button", { name: edit ? /保\s*存/ : /创\s*建/ })
       );
@@ -303,10 +245,25 @@ describe("索引和触发器 SQL 预览", () => {
       );
       expect(invoke).not.toHaveBeenCalled();
       expect(
-        screen.queryByText("SQL 预览", { selector: ".ant-modal-title" })
+        screen.queryByRole("dialog", { name: "SQL 预览" })
       ).not.toBeInTheDocument();
     }
   );
+
+  it("在 SQL 预览中按 Esc 只关闭预览，不关闭外层编辑弹窗", async () => {
+    const { onCancel } = renderEditor("index", true);
+    fireEvent.click(previewButton());
+    fireEvent.keyDown(await getPreviewDialog(), {
+      key: "Escape",
+      keyCode: 27,
+    });
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "SQL 预览" })
+      ).not.toBeInTheDocument()
+    );
+    expect(onCancel).not.toHaveBeenCalled();
+  });
 
   it("触发器空语句体不发送预览请求", async () => {
     renderEditor("trigger", true);
@@ -330,7 +287,7 @@ describe("索引和触发器 SQL 预览", () => {
       const preview = await getPreviewDialog();
       expect(await within(preview).findByText("连接已断开")).toBeVisible();
       expectNoMutation();
-      fireEvent.click(within(preview).getByRole("button", { name: /关\s*闭/ }));
+      fireEvent.click(within(preview).getByRole("button", { name: "关闭" }));
       expect(
         screen.getByLabelText(kind === "index" ? "索引名称" : "触发器名称")
       ).toHaveValue(kind === "index" ? "idx_latest" : "trg_latest");
@@ -354,53 +311,26 @@ describe("索引和触发器 SQL 预览", () => {
       fireEvent.click(previewButton());
       const preview = await getPreviewDialog();
       await waitFor(() => expect(invoke).toHaveBeenCalled());
-      fireEvent.click(within(preview).getByRole("button", { name: /关\s*闭/ }));
+      fireEvent.click(within(preview).getByRole("button", { name: "关闭" }));
       await act(async () => {
         resolvePreview(["CREATE late_result"]);
       });
       await waitFor(() =>
         expect(
-          screen.queryByText("SQL 预览", { selector: ".ant-modal-title" })
+          screen.queryByRole("dialog", { name: "SQL 预览" })
         ).not.toBeInTheDocument()
       );
       expectNoMutation();
     }
   );
 
-  it.each([
-    ["index", "close"],
-    ["index", "object"],
-    ["index", "table"],
-    ["trigger", "close"],
-    ["trigger", "object"],
-    ["trigger", "table"],
-  ] as const)("%s 在 %s 改变后丢弃旧预览", async (kind, change) => {
-    let resolvePreview!: (sql: string[]) => void;
-    vi.mocked(invoke).mockReturnValue(
-      new Promise((resolve) => {
-        resolvePreview = resolve;
-      })
-    );
-    const editor = renderEditor(kind, true);
-    fireEvent.click(previewButton());
-    await getPreviewDialog();
-    await waitFor(() => expect(invoke).toHaveBeenCalled());
-    editor.rerenderEditor(
-      change === "close"
-        ? { open: false }
-        : change === "object"
-          ? { objectName: "another_object" }
-          : { table: "another_table" }
-    );
-    await act(async () => {
-      resolvePreview(["CREATE stale_object"]);
+  it("前缀长度不是正整数时提示错误，不发送预览请求", async () => {
+    renderEditor("index", true);
+    fireEvent.change(screen.getByPlaceholderText("前缀长度"), {
+      target: { value: "-3" },
     });
-    await waitFor(() =>
-      expect(
-        screen.queryByText("SQL 预览", { selector: ".ant-modal-title" })
-      ).not.toBeInTheDocument()
-    );
-    expect(screen.queryByText(/CREATE stale_object/)).not.toBeInTheDocument();
-    expectNoMutation();
+    fireEvent.click(previewButton());
+    expect(await screen.findByText("前缀长度须为正整数")).toBeVisible();
+    expect(invoke).not.toHaveBeenCalled();
   });
 });

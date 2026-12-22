@@ -2,10 +2,12 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { createElement } from "react";
 import { render } from "@testing-library/react";
 import { useGlobalErrorHandler } from "../hooks/useGlobalErrorHandler";
-import type { MessageInstance } from "antd/es/message/interface";
+import { toast } from "../utils/toast";
 
-function TestWrapper({ messageApi }: { messageApi: MessageInstance }) {
-  useGlobalErrorHandler(messageApi);
+vi.mock("../utils/toast", () => ({ toast: { error: vi.fn() } }));
+
+function TestWrapper() {
+  useGlobalErrorHandler();
   return null;
 }
 
@@ -14,6 +16,7 @@ describe("全局错误处理", () => {
   let rejectionHandler: (e: PromiseRejectionEvent) => void;
 
   beforeEach(() => {
+    vi.mocked(toast.error).mockClear();
     errorHandler = vi.fn();
     rejectionHandler = vi.fn();
     window.addEventListener("error", errorHandler);
@@ -92,8 +95,7 @@ describe("全局错误处理", () => {
 
   describe("useGlobalErrorHandler ResizeObserver 错误过滤", () => {
     it("应忽略 ResizeObserver loop 错误，不弹出 message", () => {
-      const messageApi = { error: vi.fn() } as unknown as MessageInstance;
-      render(createElement(TestWrapper, { messageApi }));
+      render(createElement(TestWrapper));
 
       const resizeObserverError = new ErrorEvent("error", {
         error: new Error("ResizeObserver loop completed with undelivered notifications."),
@@ -101,12 +103,11 @@ describe("全局错误处理", () => {
       });
       window.dispatchEvent(resizeObserverError);
 
-      expect(messageApi.error).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
     });
 
     it("应对普通错误正常弹出 message", () => {
-      const messageApi = { error: vi.fn() } as unknown as MessageInstance;
-      render(createElement(TestWrapper, { messageApi }));
+      render(createElement(TestWrapper));
 
       const normalError = new ErrorEvent("error", {
         error: new Error("数据库连接失败"),
@@ -114,14 +115,14 @@ describe("全局错误处理", () => {
       });
       window.dispatchEvent(normalError);
 
-      expect(messageApi.error).toHaveBeenCalledWith(
-        expect.objectContaining({ content: expect.stringContaining("数据库连接失败") })
+      expect(toast.error).toHaveBeenCalledWith(
+        expect.stringContaining("数据库连接失败"),
+        expect.anything()
       );
     });
 
     it("应将 Event 类型的 rejection 格式化为资源加载失败", () => {
-      const messageApi = { error: vi.fn() } as unknown as MessageInstance;
-      render(createElement(TestWrapper, { messageApi }));
+      render(createElement(TestWrapper));
 
       const rejectionEvent = new Event(
         "unhandledrejection"
@@ -131,14 +132,14 @@ describe("全局错误处理", () => {
       });
       window.dispatchEvent(rejectionEvent);
 
-      expect(messageApi.error).toHaveBeenCalledWith(
-        expect.objectContaining({ content: "异步错误: 资源加载失败" })
+      expect(toast.error).toHaveBeenCalledWith(
+        "异步错误: 资源加载失败",
+        expect.anything()
       );
     });
 
     it("应忽略 Monaco 加载取消的 rejection", () => {
-      const messageApi = { error: vi.fn() } as unknown as MessageInstance;
-      render(createElement(TestWrapper, { messageApi }));
+      render(createElement(TestWrapper));
 
       const rejectionEvent = new Event(
         "unhandledrejection"
@@ -148,7 +149,7 @@ describe("全局错误处理", () => {
       });
       window.dispatchEvent(rejectionEvent);
 
-      expect(messageApi.error).not.toHaveBeenCalled();
+      expect(toast.error).not.toHaveBeenCalled();
     });
   });
 });

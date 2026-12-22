@@ -1,4 +1,4 @@
-import { HolderOutlined } from "./icons";
+import { GripVertical } from "lucide-react";
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
@@ -13,8 +13,7 @@ export type SortableResizableTableHeaderCellProps =
   };
 
 /**
- * 支持列顺序拖拽 + 列宽调节的 antd 表头单元格。
- * 列定义 onHeaderCell 需返回 { columnKey, sortable: true, width, onResize }。
+ * 支持列顺序拖拽 + 列宽调节的表头单元格，须渲染在 SortableContext 内。
  */
 export function SortableResizableTableHeaderCell({
   columnKey,
@@ -53,7 +52,7 @@ export function SortableResizableTableHeaderCell({
       aria-label="拖动调整列顺序"
       onClick={(e) => e.stopPropagation()}
     >
-      <HolderOutlined style={{ fontSize: 11 }} />
+      <GripVertical size={11} aria-hidden="true" />
     </span>
   ) : null;
 

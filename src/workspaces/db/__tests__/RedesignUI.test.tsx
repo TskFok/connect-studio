@@ -149,7 +149,7 @@ describe("UI 重设计核心交互", () => {
   });
 
   it("DatabaseOverview 支持类型筛选 chips（全部 / 表 / 视图）与行高密度切换", () => {
-    const { container } = render(<DatabaseOverview />);
+    render(<DatabaseOverview />);
 
     expect(screen.getByText("accounts")).toBeInTheDocument();
     expect(screen.getByText("active_users_view")).toBeInTheDocument();
@@ -165,8 +165,10 @@ describe("UI 重设计核心交互", () => {
     expect(screen.queryByText("active_users_view")).not.toBeInTheDocument();
 
     // 切换紧凑密度
+    const row = screen.getByRole("row", { name: /accounts/ });
+    expect(row).toHaveStyle({ height: "38px" });
     fireEvent.click(screen.getByRole("button", { name: "紧凑行高" }));
-    expect(container.querySelector(".density-compact")).not.toBeNull();
+    expect(row).toHaveStyle({ height: "30px" });
   });
 
   it("DatabaseOverview 右侧快速检查抽屉可加载字段、索引、DDL 与基本信息", async () => {
@@ -181,18 +183,18 @@ describe("UI 重设计核心交互", () => {
     expect(screen.getByText("PRI")).toBeInTheDocument();
 
     // 切换到索引 tab
-    fireEvent.click(screen.getByRole("button", { name: "索引" }));
+    fireEvent.click(screen.getByRole("tab", { name: "索引" }));
     expect(await screen.findByText("PRIMARY")).toBeInTheDocument();
     expect(screen.getByText("BTREE")).toBeInTheDocument();
 
     // 切换到 DDL tab
-    fireEvent.click(screen.getByRole("button", { name: "DDL" }));
+    fireEvent.click(screen.getByRole("tab", { name: "DDL" }));
     expect(
       await screen.findByText(/CREATE TABLE `accounts`/)
     ).toBeInTheDocument();
 
     // 切换到信息 tab
-    fireEvent.click(screen.getByRole("button", { name: "信息" }));
+    fireEvent.click(screen.getByRole("tab", { name: "信息" }));
     expect(screen.getByText("所属库")).toBeInTheDocument();
 
     // 关闭预览

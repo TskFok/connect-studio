@@ -1,96 +1,56 @@
+import { useCallback, useEffect, useState } from "react";
+import { Eye, Pencil, Trash2, Zap } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { useEffect, useState, useCallback } from "react";
-import {
-  Table,
-  Button,
-  Space,
-  Typography,
-  Tag,
-  Alert,
-  Popconfirm,
-  message,
-  Tooltip,
-  Card,
-  Modal,
-} from "antd";
-import {
-  ReloadOutlined,
-  PlusOutlined,
-  DeleteOutlined,
-  EditOutlined,
-  EyeOutlined,
-  ThunderboltOutlined,
-} from "../common/icons";
-import type { ColumnsType } from "antd/es/table";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useWriteBlock } from "../../hooks/useWriteBlock";
+import * as api from "../../services/tauriCommands";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import type { TriggerInfo } from "../../types";
-import * as api from "../../services/tauriCommands";
+import { toast } from "../../utils/toast";
+import { DataTable, type DataColumn } from "../common/DataTable";
+import { DefinitionDialog } from "../common/DefinitionDialog";
+import { IconButton } from "../common/IconButton";
+import { ObjectListToolbar } from "../common/ObjectListToolbar";
 import { TriggerEditor } from "./TriggerEditor";
-import { useClientReadOnly } from "../../hooks/useClientReadOnly";
-import { useAntTableScrollY } from "../../hooks/useAntTableScrollY";
-import { normalizeDatabaseType } from "../../utils/connectionConfig";
-import { isConnectionGloballyReadOnly } from "../../utils/sqlFileIoUi";
 
-const { Text } = Typography;
-
-/** 事件类型对应的 Tag 颜色 */
-const eventColorMap: Record<string, string> = {
-  INSERT: "green",
-  UPDATE: "blue",
-  DELETE: "red",
-};
-
-/** 时机对应的 Tag 颜色 */
-const timingColorMap: Record<string, string> = {
-  BEFORE: "orange",
-  AFTER: "purple",
-};
+type DialogState =
+  /** trigger 为 null 表示新建。 */
+  | { kind: "edit"; trigger: TriggerInfo | null }
+  | { kind: "delete"; name: string }
+  | { kind: "definition"; name: string; sql: string | null };
 
 export function TriggerList() {
-  const { activeConnection } = useConnectionStore();
-  const clientReadOnly = useClientReadOnly();
-  const { selectedDatabase, selectedTable, tableContentActiveTab } = useDatabaseStore(
+  const activeConnection = useConnectionStore((s) => s.activeConnection);
+  const { selectedDatabase, selectedTable } = useDatabaseStore(
     useShallow((s) => ({
       selectedDatabase: s.selectedDatabase,
       selectedTable: s.selectedTable,
-      tableContentActiveTab: s.tableContentActiveTab,
     }))
   );
-
-  const { containerRef, scrollY } = useAntTableScrollY({
-    remeasureKey: `${tableContentActiveTab}|${selectedDatabase}|${selectedTable}`,
-  });
+  const connId = activeConnection?.connId ?? "";
+  const database = selectedDatabase ?? "";
+  const table = selectedTable ?? "";
+  const { writeBlocked, blockedHint } = useWriteBlock(
+    connId,
+    database,
+    activeConnection?.config.database_type
+  );
 
   const [triggers, setTriggers] = useState<TriggerInfo[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editingTrigger, setEditingTrigger] = useState<TriggerInfo | null>(null);
-  const [definitionModal, setDefinitionModal] = useState<{
-    open: boolean;
-    title: string;
-    content: string;
-    loading: boolean;
-  }>({ open: false, title: "", content: "", loading: false });
-  const [messageApi, contextHolder] = message.useMessage();
+  const [dialog, setDialog] = useState<DialogState | null>(null);
+  const closeDialog = () => setDialog(null);
 
-  const connId = activeConnection?.connId ?? "";
-  const database = selectedDatabase ?? "";
-  const table = selectedTable ?? "";
-  const databaseType = activeConnection?.config.database_type;
-  const isSqlite = normalizeDatabaseType(databaseType) === "sqlite";
-  const [readOnlyDb, setReadOnlyDb] = useState(false);
-  const writeBlocked = clientReadOnly || readOnlyDb;
-
-  // 加载触发器列表
   const loadTriggers = useCallback(async () => {
     if (!connId || !database || !table) return;
     try {
       setLoading(true);
       setError(null);
-      const data = await api.listTriggers(connId, database, table);
-      setTriggers(data);
+      setTriggers(await api.listTriggers(connId, database, table));
     } catch (e) {
       const msg = String(e);
       console.error("加载触发器列表失败:", msg);
@@ -100,419 +60,201 @@ export function TriggerList() {
     }
   }, [connId, database, table]);
 
-  // 表切换时加载触发器
   useEffect(() => {
     void loadTriggers();
   }, [loadTriggers]);
 
-  useEffect(() => {
-    let cancel = false;
-    if (!connId || !database || isSqlite) {
-      setReadOnlyDb(false);
-      return;
-    }
-    void (async () => {
-      try {
-        const ro = await isConnectionGloballyReadOnly(
-          connId,
-          database,
-          databaseType
-        );
-        if (!cancel) setReadOnlyDb(ro);
-      } catch {
-        if (!cancel) setReadOnlyDb(false);
-      }
-    })();
-    return () => {
-      cancel = true;
-    };
-  }, [connId, database, databaseType, isSqlite]);
+  // 命令面板可在弹窗打开时切换表，避免弹窗里的操作落到另一张表上。
+  useEffect(() => setDialog(null), [connId, database, table]);
 
-  // 查看触发器定义
-  const handleViewDefinition = async (triggerName: string) => {
-    setDefinitionModal({
-      open: true,
-      title: triggerName,
-      content: "",
-      loading: true,
-    });
+  const showDefinition = async (name: string) => {
+    setDialog({ kind: "definition", name, sql: null });
+    let sql: string;
     try {
-      const definition = await api.getTriggerDefinition(
-        connId,
-        database,
-        triggerName,
-        table
-      );
-      setDefinitionModal((prev) => ({
-        ...prev,
-        content: definition,
-        loading: false,
-      }));
+      sql = await api.getTriggerDefinition(connId, database, name, table);
     } catch (e) {
-      setDefinitionModal((prev) => ({
-        ...prev,
-        content: `获取定义失败: ${e}`,
-        loading: false,
-      }));
+      sql = `获取定义失败: ${e}`;
     }
+    // 弹窗可能已关闭或改看其他触发器。
+    setDialog((current) =>
+      current?.kind === "definition" && current.name === name
+        ? { ...current, sql }
+        : current
+    );
   };
 
-  // 删除触发器
-  const handleDelete = async (triggerName: string) => {
-    if (writeBlocked) {
-      messageApi.warning(
-        clientReadOnly
-          ? "只读连接无法删除触发器"
-          : "当前数据库只读，无法删除触发器"
-      );
+  const handleDelete = async (name: string) => {
+    closeDialog();
+    const blocked = blockedHint("删除触发器");
+    if (blocked) {
+      toast.warning(blocked);
       return;
     }
     try {
-      await api.dropTrigger(connId, database, triggerName, table);
-      messageApi.success(`触发器 "${triggerName}" 已删除`);
+      await api.dropTrigger(connId, database, name, table);
+      toast.success(`触发器 "${name}" 已删除`);
       void loadTriggers();
     } catch (e) {
-      messageApi.error(`删除失败: ${e}`);
+      toast.error(`删除失败: ${e}`);
     }
   };
 
-  // 创建/编辑触发器成功后刷新
-  const handleEditorSuccess = () => {
-    const msg = editingTrigger
-      ? `触发器 "${editingTrigger.name}" 修改成功`
-      : "触发器创建成功";
-    setEditorOpen(false);
-    setEditingTrigger(null);
-    void loadTriggers();
-    messageApi.success(msg);
-  };
-
-  // 打开新建
-  const handleOpenCreate = () => {
-    if (writeBlocked) {
-      messageApi.warning(
-        clientReadOnly
-          ? "只读连接无法新建触发器"
-          : "当前数据库只读，无法新建触发器"
-      );
-      return;
-    }
-    setEditingTrigger(null);
-    setEditorOpen(true);
-  };
-
-  // 打开编辑
-  const handleOpenEdit = (trigger: TriggerInfo) => {
-    if (writeBlocked) {
-      messageApi.warning(
-        clientReadOnly
-          ? "只读连接无法编辑触发器"
-          : "当前数据库只读，无法编辑触发器"
-      );
-      return;
-    }
-    setEditingTrigger(trigger);
-    setEditorOpen(true);
-  };
-
-  // 关闭编辑器
-  const handleEditorCancel = () => {
-    setEditorOpen(false);
-    setEditingTrigger(null);
-  };
-
-  // 表格列定义
-  const columns: ColumnsType<TriggerInfo> = [
+  const columns: DataColumn<TriggerInfo>[] = [
     {
-      title: "触发器名称",
-      dataIndex: "name",
       key: "name",
-      width: 200,
-      render: (name: string) => (
-        <Space size={4}>
-          <ThunderboltOutlined style={{ color: "#faad14", fontSize: 12 }} />
-          <Text strong style={{ color: "var(--text-primary)" }}>
-            {name}
-          </Text>
-        </Space>
+      title: "触发器名称",
+      width: 180,
+      render: ({ name }) => (
+        <span className="flex min-w-0 items-center gap-1.5 font-semibold">
+          <Zap className="h-3 w-3 shrink-0 text-warning" aria-hidden="true" />
+          <span className="break-all">{name}</span>
+        </span>
       ),
     },
     {
-      title: "时机",
-      dataIndex: "timing",
       key: "timing",
-      width: 100,
+      title: "时机",
+      width: 80,
       align: "center",
-      render: (timing: string) => (
-        <Tag color={timingColorMap[timing] || "default"}>{timing}</Tag>
-      ),
+      render: ({ timing }) => <Badge variant="secondary">{timing}</Badge>,
     },
     {
-      title: "事件",
-      dataIndex: "event",
       key: "event",
-      width: 100,
+      title: "事件",
+      width: 80,
       align: "center",
-      render: (event: string) => (
-        <Tag color={eventColorMap[event] || "default"}>{event}</Tag>
-      ),
+      render: ({ event }) => <Badge variant="accent">{event}</Badge>,
     },
     {
-      title: "语句",
-      dataIndex: "statement",
       key: "statement",
+      title: "语句",
       ellipsis: true,
-      render: (statement: string) => (
-        <Text
-          code
-          style={{
-            fontSize: 12,
-            maxWidth: "100%",
-            display: "inline-block",
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
-          }}
-        >
+      render: ({ statement }) => (
+        <code className="font-mono" title={statement}>
           {statement}
-        </Text>
+        </code>
       ),
     },
     {
-      title: "定义者",
-      dataIndex: "definer",
       key: "definer",
+      title: "定义者",
+      width: 130,
+      ellipsis: true,
+      render: ({ definer }) => definer,
+    },
+    {
+      key: "created",
+      title: "创建时间",
       width: 160,
       ellipsis: true,
-      render: (definer: string) => (
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          {definer}
-        </Text>
-      ),
+      render: ({ created }) => created ?? "-",
     },
     {
-      title: "创建时间",
-      dataIndex: "created",
-      key: "created",
-      width: 170,
-      render: (created: string | null) =>
-        created ? (
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            {created}
-          </Text>
-        ) : (
-          "-"
-        ),
-    },
-    {
-      title: "操作",
       key: "action",
-      width: 130,
+      title: "操作",
+      width: 112,
       align: "center",
-      render: (_: unknown, record: TriggerInfo) => (
-        <Space size={4}>
-          <Tooltip
-            title={
-              writeBlocked
-                ? clientReadOnly
-                  ? "只读连接无法编辑触发器"
-                  : "当前数据库只读，无法编辑触发器"
-                : "编辑触发器"
-            }
-          >
-            <Button
-              type="text"
-              size="small"
-              icon={<EditOutlined />}
-              disabled={writeBlocked}
-              onClick={() => handleOpenEdit(record)}
-            />
-          </Tooltip>
-          <Tooltip title="查看完整定义">
-            <Button
-              type="text"
-              size="small"
-              icon={<EyeOutlined />}
-              onClick={() => handleViewDefinition(record.name)}
-            />
-          </Tooltip>
-          <Popconfirm
-            title={`确定删除触发器 "${record.name}"?`}
-            description="删除后无法恢复，确认继续?"
-            onConfirm={() => handleDelete(record.name)}
-            okText="删除"
-            cancelText="取消"
-            okButtonProps={{ danger: true }}
+      render: (trigger) => (
+        <span className="inline-flex gap-1">
+          <IconButton
+            label={`编辑触发器 ${trigger.name}`}
+            hint={blockedHint("编辑触发器") ?? "编辑触发器"}
             disabled={writeBlocked}
+            onClick={() => setDialog({ kind: "edit", trigger })}
           >
-            <Button
-              type="text"
-              size="small"
-              icon={<DeleteOutlined />}
-              danger
-              disabled={writeBlocked}
-            />
-          </Popconfirm>
-        </Space>
+            <Pencil />
+          </IconButton>
+          <IconButton
+            label={`查看触发器 ${trigger.name} 的定义`}
+            hint="查看完整定义"
+            onClick={() => void showDefinition(trigger.name)}
+          >
+            <Eye />
+          </IconButton>
+          <IconButton
+            label={`删除触发器 ${trigger.name}`}
+            hint={blockedHint("删除触发器") ?? "删除触发器"}
+            danger
+            disabled={writeBlocked}
+            onClick={() => setDialog({ kind: "delete", name: trigger.name })}
+          >
+            <Trash2 />
+          </IconButton>
+        </span>
       ),
     },
   ];
 
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        height: "100%",
-        minHeight: 0,
-      }}
-    >
-      {contextHolder}
-
-      {/* 工具栏 */}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 12,
-        }}
-      >
-        <Space>
-          <Tooltip title="刷新触发器列表">
-            <Button
-              icon={<ReloadOutlined />}
-              size="small"
-              onClick={loadTriggers}
-              loading={loading}
-            />
-          </Tooltip>
-          <Tooltip
-            title={
-              writeBlocked
-                ? clientReadOnly
-                  ? "只读连接无法新建触发器"
-                  : "当前数据库只读，无法新建触发器"
-                : undefined
-            }
-          >
-            <Button
-              icon={<PlusOutlined />}
-              size="small"
-              type="primary"
-              disabled={writeBlocked}
-              onClick={handleOpenCreate}
-            >
-              新建触发器
-            </Button>
-          </Tooltip>
-        </Space>
-
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          共 {triggers.length} 个触发器
-        </Text>
-      </div>
-
-      {/* 错误提示 */}
-      {error && (
-        <Alert
-          type="error"
-          message="加载触发器列表失败"
-          description={error}
-          showIcon
-          closable
-          onClose={() => setError(null)}
-          style={{ marginBottom: 12 }}
-        />
-      )}
-
-      {/* 触发器表格 */}
-      <Card
-        style={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}
-        styles={{
-          body: {
-            flex: 1,
-            minHeight: 0,
-            padding: 0,
-            overflow: "hidden",
-            display: "flex",
-            flexDirection: "column",
-          },
-        }}
-      >
-        <div
-          ref={containerRef}
-          style={{ flex: 1, minHeight: 0, overflow: "hidden" }}
-        >
-          <Table<TriggerInfo>
-            columns={columns}
-            dataSource={triggers}
-            rowKey="name"
-            loading={loading}
-            pagination={false}
-            size="small"
-            scroll={scrollY != null ? { y: scrollY } : undefined}
-            style={{ fontSize: 13 }}
-          />
-        </div>
-      </Card>
-
-      {/* 创建/编辑触发器对话框 */}
-      <TriggerEditor
-        open={editorOpen}
-        onCancel={handleEditorCancel}
-        onSuccess={handleEditorSuccess}
-        connId={connId}
-        database={database}
-        table={table}
-        editingTrigger={editingTrigger}
+    <div className="flex h-full min-h-0 flex-col">
+      <ObjectListToolbar
+        noun="触发器"
+        loading={loading}
+        createHint={blockedHint("新建触发器")}
+        createDisabled={writeBlocked}
+        summary={`共 ${triggers.length} 个触发器`}
+        onRefresh={() => void loadTriggers()}
+        onCreate={() => setDialog({ kind: "edit", trigger: null })}
       />
 
-      {/* 查看触发器定义对话框 */}
-      <Modal
-        title={
-          <Space>
-            <ThunderboltOutlined style={{ color: "#faad14" }} />
-            <span>触发器定义 - {definitionModal.title}</span>
-          </Space>
-        }
-        open={definitionModal.open}
-        onCancel={() =>
-          setDefinitionModal((prev) => ({ ...prev, open: false }))
-        }
-        footer={[
-          <Button
-            key="close"
-            onClick={() =>
-              setDefinitionModal((prev) => ({ ...prev, open: false }))
-            }
-          >
-            关闭
-          </Button>,
-        ]}
-        width={720}
-      >
-        {definitionModal.loading ? (
-          <div style={{ textAlign: "center", padding: 24 }}>加载中...</div>
-        ) : (
-          <pre
-            style={{
-              background: "var(--bg-elevated)",
-              color: "var(--text-primary)",
-              padding: 16,
-              borderRadius: 6,
-              fontSize: 13,
-              lineHeight: 1.6,
-              overflow: "auto",
-              maxHeight: 500,
-              whiteSpace: "pre-wrap",
-              wordBreak: "break-all",
-            }}
-          >
-            {definitionModal.content}
-          </pre>
-        )}
-      </Modal>
+      {error ? (
+        <Alert
+          variant="destructive"
+          title="加载触发器列表失败"
+          className="mb-3"
+          onClose={() => setError(null)}
+        >
+          {error}
+        </Alert>
+      ) : null}
+
+      <DataTable
+        label="触发器列表"
+        className="overflow-hidden rounded-md border border-solid border-border"
+        columns={columns}
+        rows={triggers}
+        rowKey={(trigger) => trigger.name}
+        loading={loading}
+        emptyText="该表没有触发器"
+      />
+
+      {dialog?.kind === "edit" ? (
+        <TriggerEditor
+          onCancel={closeDialog}
+          onSuccess={() => {
+            closeDialog();
+            toast.success(
+              dialog.trigger
+                ? `触发器 "${dialog.trigger.name}" 修改成功`
+                : "触发器创建成功"
+            );
+            void loadTriggers();
+          }}
+          connId={connId}
+          database={database}
+          table={table}
+          editingTrigger={dialog.trigger}
+        />
+      ) : null}
+      {dialog?.kind === "definition" ? (
+        <DefinitionDialog
+          title={`触发器定义 - ${dialog.name}`}
+          sql={dialog.sql}
+          onClose={closeDialog}
+        />
+      ) : null}
+      {dialog?.kind === "delete" ? (
+        <ConfirmDialog
+          open
+          title={`确定删除触发器 "${dialog.name}"?`}
+          confirmLabel="删除"
+          destructive
+          onConfirm={() => void handleDelete(dialog.name)}
+          onCancel={closeDialog}
+        >
+          删除后无法恢复，确认继续?
+        </ConfirmDialog>
+      ) : null}
     </div>
   );
 }

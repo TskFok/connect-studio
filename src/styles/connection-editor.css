@@ -393,6 +393,17 @@
   color: var(--warn);
 }
 
+.cs-conn-error {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--danger);
+}
+
+.cs-conn-field [aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
 /* 统一分段胶囊选择器 */
 .cs-conn-seg {
   display: inline-flex;
@@ -790,58 +801,6 @@
   to {
     transform: rotate(360deg);
   }
-}
-
-/* Ant Design 表单在统一连接编辑器内的视觉对齐层（保留 AntD 控件间距与交互） */
-.db-workspace-root .cs-conn-editor .ant-form-item {
-  margin-bottom: 0;
-}
-
-.db-workspace-root .cs-conn-editor .ant-form-item-label {
-  padding-bottom: 5px;
-}
-
-.db-workspace-root .cs-conn-editor .ant-form-item-label > label {
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--text-2);
-  height: auto;
-}
-
-.db-workspace-root .cs-conn-editor .ant-form-item-explain {
-  font-size: 11.5px;
-  margin-top: 3px;
-}
-
-.db-workspace-root .cs-conn-editor .ant-collapse {
-  background: transparent;
-}
-
-.db-workspace-root .cs-conn-editor .ant-collapse-item {
-  border-bottom: 0;
-}
-
-.db-workspace-root .cs-conn-editor .ant-collapse-header {
-  padding: 13px 18px !important;
-  font-size: 13.5px;
-  font-weight: 600;
-  color: var(--text-1) !important;
-  align-items: center !important;
-}
-
-.db-workspace-root .cs-conn-editor .ant-collapse-content {
-  border-top: 1px solid var(--border);
-  background: var(--surface);
-}
-
-.db-workspace-root .cs-conn-editor .ant-collapse-content-box {
-  padding: 16px 18px !important;
-}
-
-.db-workspace-root .cs-conn-editor .cs-conn-db-safety {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
 }
 
 /* Redis 自定义 Select 在统一编辑器内对齐 34px 高度 */

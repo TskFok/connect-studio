@@ -1,10 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import { CopyPlus, GripVertical, Pencil, Trash2 } from "lucide-react";
-import { cn } from "../../lib/utils";
+import { cn } from "@/lib/utils";
 import type { SavedRequest } from "../../types/requests";
-import { Badge } from "../ui/badge";
-import { Button } from "../ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import type { ConsoleSidebarPanelProps } from "./console-sidebar-panel";
 
 export type ConsoleRequestListProps = Pick<
@@ -185,8 +185,8 @@ function ConsoleRequestListInner(props: ConsoleRequestListProps): ReactElement {
               <p className="truncate font-bold leading-snug">{request.name}</p>
               <div className="flex shrink-0 items-center gap-1">
                 {method ? (
-                  <Badge className={cn(
-                    "es-status-badge inline-block max-w-20 truncate px-1.5 py-px text-[10px] font-semibold",
+                  <Badge variant="accent" className={cn(
+                    "es-status-badge inline-block max-w-20 truncate rounded-sm px-1.5 py-px text-[10px]",
                     methodBadgeClasses[method] ?? methodBadgeClasses.OPTIONS,
                   )}>
                     {method}
@@ -210,12 +210,12 @@ function ConsoleRequestListInner(props: ConsoleRequestListProps): ReactElement {
         </div>
         {!selectionMode ? (
           <div className="mt-1.5 flex justify-end gap-0.5">
-            <Button variant="ghost" size="sm" className="w-7 px-0 text-sidebar-foreground" title="编辑请求" aria-label="编辑请求"
-              onClick={(event) => { event.stopPropagation(); onEditRequest(request); }}><Pencil className="h-3.5 w-3.5" /></Button>
-            <Button variant="ghost" size="sm" className="w-7 px-0 text-sidebar-foreground" title="复制请求" aria-label="复制请求"
-              onClick={(event) => { event.stopPropagation(); onDuplicateRequest(request.id, request.name); }}><CopyPlus className="h-3.5 w-3.5" /></Button>
-            <Button variant="ghost" size="sm" className="w-7 px-0 text-destructive hover:bg-destructive-soft hover:text-destructive" title="删除请求" aria-label="删除请求"
-              onClick={(event) => { event.stopPropagation(); onDeleteRequest(request); }}><Trash2 className="h-3.5 w-3.5" /></Button>
+            <Button variant="ghost" size="compact-sm" className="w-7 px-0 text-sidebar-foreground" title="编辑请求" aria-label="编辑请求"
+              onClick={(event) => { event.stopPropagation(); onEditRequest(request); }}><Pencil /></Button>
+            <Button variant="ghost" size="compact-sm" className="w-7 px-0 text-sidebar-foreground" title="复制请求" aria-label="复制请求"
+              onClick={(event) => { event.stopPropagation(); onDuplicateRequest(request.id, request.name); }}><CopyPlus /></Button>
+            <Button variant="ghost" size="compact-sm" className="w-7 px-0 text-destructive hover:bg-destructive-soft hover:text-destructive" title="删除请求" aria-label="删除请求"
+              onClick={(event) => { event.stopPropagation(); onDeleteRequest(request); }}><Trash2 /></Button>
           </div>
         ) : null}
       </div>

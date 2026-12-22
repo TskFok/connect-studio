@@ -1,5 +1,5 @@
 import { Suspense, lazy } from "react";
-import { Spin } from "antd";
+import { Loader2 } from "lucide-react";
 import type { SqlEditorProps } from "./SqlEditor";
 
 // 懒加载 SqlEditor：其依赖的 monaco-editor 体积较大（数 MB），
@@ -10,15 +10,11 @@ const SqlEditorInner = lazy(() =>
 
 const fallback = (
   <div
-    style={{
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "center",
-      height: "100%",
-      minHeight: 200,
-    }}
+    role="status"
+    aria-label="正在加载 SQL 编辑器"
+    className="flex h-full min-h-[200px] items-center justify-center"
   >
-    <Spin />
+    <Loader2 className="h-5 w-5 animate-spin text-primary" />
   </div>
 );
 

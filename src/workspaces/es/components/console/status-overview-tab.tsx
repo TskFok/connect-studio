@@ -1,8 +1,8 @@
 import { Activity, Boxes, Database, HardDrive, Server } from "lucide-react";
 import type { ReactNode } from "react";
-import { Card } from "../ui/card";
+import { Card } from "@/components/ui/card";
 import { buildOverviewDiagnosticActions, type DiagnosticAction } from "../../lib/status-diagnostics";
-import { cn } from "../../lib/utils";
+import { cn } from "@/lib/utils";
 import type { ClusterOverviewSnapshot, ServerHealth, ServerRiskFinding } from "../../types/status";
 
 export const healthLabels: Record<ServerHealth, string> = {

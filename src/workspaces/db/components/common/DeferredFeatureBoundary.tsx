@@ -7,7 +7,9 @@ import {
   type LazyExoticComponent,
   type ReactNode,
 } from "react";
-import { Button, Modal, Space, Spin } from "antd";
+import { Loader2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 
 type BoundaryProps = {
   children: ReactNode;
@@ -22,27 +24,35 @@ function FeatureFallback({
   modal = false,
 }: Omit<BoundaryProps, "children"> & { failed?: boolean }) {
   const content = (
-    <Space direction="vertical" role={failed ? "alert" : "status"}>
+    <div
+      role={failed ? "alert" : "status"}
+      className="flex flex-col items-start gap-2"
+    >
       {failed ? (
         "功能加载失败，请关闭后重新打开。"
       ) : (
         <>
-          <Spin />
+          <Loader2
+            className="h-5 w-5 animate-spin text-primary"
+            aria-hidden="true"
+          />
           正在加载…
         </>
       )}
-      <Button onClick={onClose}>关闭</Button>
-    </Space>
+      <Button variant="outline" onClick={onClose}>
+        关闭
+      </Button>
+    </div>
   );
   return modal ? (
-    <Modal
+    <WorkspaceDialog
       open
       title={failed ? "加载失败" : "加载中"}
-      onCancel={onClose}
-      footer={null}
+      onClose={onClose}
+      panelClassName="max-w-lg"
     >
       {content}
-    </Modal>
+    </WorkspaceDialog>
   ) : (
     content
   );

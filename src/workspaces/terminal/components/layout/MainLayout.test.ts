@@ -34,7 +34,7 @@ async function importMainLayoutForRoute(
   vi.doMock("./Sidebar", () => ({
     Sidebar: () => null,
   }));
-  vi.doMock("@terminal/components/ui/tooltip", () => ({
+  vi.doMock("@/components/ui/tooltip", () => ({
     TooltipProvider: ({ children }: { children: React.ReactNode }) => children,
   }));
   vi.doMock("@terminal/pages/TerminalPage", () => ({
@@ -75,7 +75,7 @@ describe("MainLayout scroll restoration", () => {
     vi.doUnmock("react");
     vi.doUnmock("react-router-dom");
     vi.doUnmock("./Sidebar");
-    vi.doUnmock("@terminal/components/ui/tooltip");
+    vi.doUnmock("@/components/ui/tooltip");
     vi.doUnmock("@terminal/pages/TerminalPage");
     vi.doUnmock("@terminal/pages/FileTransferWorkspace");
     vi.resetModules();

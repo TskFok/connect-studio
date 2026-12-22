@@ -1,35 +1,36 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { Input } from "@/components/ui/input";
+import { PasswordInput } from "@/components/ui/password-input";
 import {
-  Alert,
-  Button,
-  Form,
-  InputNumber,
-  Modal,
   Select,
-  Space,
-  Typography,
-  type FormInstance,
-} from "antd";
-import { ReloadOutlined, LinkOutlined } from "../common/icons";
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  ConnectionEditorBanner,
+  ConnectionEditorField,
+  SpinnerIcon,
+} from "../../../../components/connection-editor/ConnectionEditor";
 import { commands } from "../../../../ipc/bindings";
-import { SafeInput, SafeInputPassword } from "../common/SafeInput";
+import { ReloadOutlined, LinkOutlined } from "../common/icons";
 import { FilePathInput } from "../common/FilePathInput";
 import { listTerminalSshHosts } from "../../services/tauriCommands";
 import type { TerminalSshHostSummary } from "../../types";
 import { useDbWorkspaceContext } from "../../workspaceContext";
+import { bindTextField, type FormErrors } from "../../utils/formState";
+import { parsePort, type SshTunnelFormValues } from "./connectionFormState";
 
-export interface SshTunnelFormValues {
-  terminalSshConnectionId?: string;
-  sshHost: string;
-  sshPort: number;
-  sshUsername: string;
-  sshPassword?: string;
-  sshKeyPath?: string;
-}
+/** Radix Select 不允许空字符串选项，用它代表“不复用终端主机”。 */
+const MANUAL_HOST = "manual";
 
 interface SshTunnelFieldsProps {
-  form: FormInstance<SshTunnelFormValues>;
-  initialValues?: Partial<SshTunnelFormValues>;
+  values: SshTunnelFormValues;
+  errors: FormErrors<SshTunnelFormValues>;
+  onChange: (patch: Partial<SshTunnelFormValues>) => void;
 }
 
 interface KnownHostTarget {
@@ -41,19 +42,39 @@ function formatKnownHostTarget({ host, port }: KnownHostTarget): string {
   return `${host.includes(":") ? `[${host}]` : host}:${port}`;
 }
 
-export function SshTunnelFields({ form, initialValues }: SshTunnelFieldsProps) {
+function parseKnownHostTarget(
+  values: SshTunnelFormValues
+): KnownHostTarget | null {
+  const host = values.sshHost.trim();
+  const port = parsePort(values.sshPort);
+  const validHost =
+    host.length > 0 &&
+    !host.startsWith("-") &&
+    !Array.from(host).some(
+      (char) =>
+        /\s/.test(char) ||
+        char.charCodeAt(0) < 32 ||
+        (char.charCodeAt(0) >= 127 && char.charCodeAt(0) <= 159) ||
+        "\\/,[]*?!|".includes(char)
+    );
+  return validHost && port !== null ? { host, port } : null;
+}
+
+export function SshTunnelFields({
+  values,
+  errors,
+  onChange,
+}: SshTunnelFieldsProps) {
   const { onOpenTerminalSsh, terminalSshRefreshSeq } = useDbWorkspaceContext();
-  const terminalSshId = Form.useWatch("terminalSshConnectionId", form) as
-    | string
-    | undefined;
-  const sshHost = Form.useWatch("sshHost", form) as string | undefined;
-  const sshPort = Form.useWatch("sshPort", form) as number | undefined;
-  const usingTerminalHost = Boolean(terminalSshId && terminalSshId.trim().length > 0);
+  const terminalSshId = values.terminalSshConnectionId;
+  const usingTerminalHost = Boolean(terminalSshId);
 
-  const [terminalHosts, setTerminalHosts] = useState<TerminalSshHostSummary[]>([]);
+  const [terminalHosts, setTerminalHosts] = useState<TerminalSshHostSummary[]>(
+    []
+  );
   const [loadingTerminalHosts, setLoadingTerminalHosts] = useState(false);
-
   const terminalHostsLoadedRef = useRef(false);
+  const [startedWithTerminalHost] = useState(usingTerminalHost);
 
   const loadTerminalHosts = useCallback(async () => {
     setLoadingTerminalHosts(true);
@@ -69,57 +90,34 @@ export function SshTunnelFields({ form, initialValues }: SshTunnelFieldsProps) {
   }, []);
 
   useEffect(() => {
-    if (initialValues?.terminalSshConnectionId || terminalSshRefreshSeq > 0) {
+    if (startedWithTerminalHost || terminalSshRefreshSeq > 0) {
       void loadTerminalHosts();
     }
-  }, [
-    loadTerminalHosts,
-    initialValues?.terminalSshConnectionId,
-    terminalSshRefreshSeq,
-  ]);
+  }, [loadTerminalHosts, startedWithTerminalHost, terminalSshRefreshSeq]);
 
-  const handleSelectTerminalHost = (selectedId?: string) => {
-    if (!selectedId) {
-      form.setFieldsValue({ terminalSshConnectionId: undefined });
+  const handleSelectTerminalHost = (selectedId: string) => {
+    if (selectedId === MANUAL_HOST) {
+      onChange({ terminalSshConnectionId: "" });
       return;
     }
     const target = terminalHosts.find((item) => item.id === selectedId);
-    if (target) {
-      form.setFieldsValue({
-        terminalSshConnectionId: target.id,
-        sshHost: target.host,
-        sshPort: target.port,
-        sshUsername: target.username,
-        sshPassword: undefined,
-        sshKeyPath: undefined,
-      });
-    } else {
-      form.setFieldsValue({ terminalSshConnectionId: selectedId });
-    }
+    if (!target) return;
+    onChange({
+      terminalSshConnectionId: target.id,
+      sshHost: target.host,
+      sshPort: String(target.port),
+      sshUsername: target.username,
+      sshPassword: "",
+      sshKeyPath: "",
+    });
   };
 
-  const host = sshHost?.trim() ?? "";
-  const validHost =
-    host.length > 0 &&
-    !host.startsWith("-") &&
-    !Array.from(host).some(
-      (char) =>
-        /\s/.test(char) ||
-        char.charCodeAt(0) < 32 ||
-        (char.charCodeAt(0) >= 127 && char.charCodeAt(0) <= 159) ||
-        "\\/,[]*?!|".includes(char)
-    );
-  const validTarget =
-    validHost &&
-    typeof sshPort === "number" &&
-    Number.isInteger(sshPort) &&
-    sshPort >= 1 &&
-    sshPort <= 65535;
+  const target = parseKnownHostTarget(values);
   const [clearTarget, setClearTarget] = useState<KnownHostTarget | null>(null);
   const [clearing, setClearing] = useState(false);
   const clearingRef = useRef(false);
   const [clearResult, setClearResult] = useState<{
-    type: "success" | "info" | "error";
+    tone: "ok" | "info" | "danger";
     message: string;
   } | null>(null);
 
@@ -130,9 +128,12 @@ export function SshTunnelFields({ form, initialValues }: SshTunnelFieldsProps) {
     setClearResult(null);
     const targetLabel = formatKnownHostTarget(clearTarget);
     try {
-      const removed = await commands.clearSshKnownHost(clearTarget.host, clearTarget.port);
+      const removed = await commands.clearSshKnownHost(
+        clearTarget.host,
+        clearTarget.port
+      );
       setClearResult({
-        type: removed ? "success" : "info",
+        tone: removed ? "ok" : "info",
         message: removed
           ? `已清除 ${targetLabel} 的主机密钥缓存，下次连接将重新记录。`
           : `${targetLabel} 无主机密钥缓存记录，无需清理。`,
@@ -140,7 +141,7 @@ export function SshTunnelFields({ form, initialValues }: SshTunnelFieldsProps) {
     } catch (error) {
       const detail = error instanceof Error ? error.message : String(error);
       setClearResult({
-        type: "error",
+        tone: "danger",
         message: `清除 ${targetLabel} 的主机密钥缓存失败：${detail}`,
       });
     } finally {
@@ -151,177 +152,199 @@ export function SshTunnelFields({ form, initialValues }: SshTunnelFieldsProps) {
   };
 
   return (
-    <Form
-      id="ssh-configuration"
-      form={form}
-      layout="vertical"
-      initialValues={initialValues ?? { sshPort: 22 }}
-    >
-      <div className="cs-conn-grid">
-        <Form.Item
-          name="terminalSshConnectionId"
+    <div id="ssh-configuration" className="cs-conn-grid">
+      <div className="cs-conn-span-full flex flex-col gap-1">
+        <ConnectionEditorField
           label="复用终端工作台 SSH 主机（可选）"
-          className="cs-conn-span-full"
-          extra={
-            <Space size={8} style={{ marginTop: 4 }} wrap>
-              <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                选择后将直接复用终端工作台加密保存的凭据与主机密钥信任库
-              </Typography.Text>
-              <Button
-                type="link"
-                size="small"
-                icon={<ReloadOutlined />}
-                loading={loadingTerminalHosts}
-                onClick={() => void loadTerminalHosts()}
-                style={{ padding: 0, height: "auto" }}
-              >
-                刷新主机列表
-              </Button>
-              {onOpenTerminalSsh && (
-                <Button
-                  type="link"
-                  size="small"
-                  icon={<LinkOutlined />}
-                  onClick={onOpenTerminalSsh}
-                  style={{ padding: 0, height: "auto" }}
-                >
-                  前往终端管理 SSH 主机
-                </Button>
-              )}
-            </Space>
-          }
+          hint="选择后将直接复用终端工作台加密保存的凭据与主机密钥信任库"
         >
-          <Select
-            allowClear
-            loading={loadingTerminalHosts}
-            placeholder="留空则手动填写下方 SSH 连接信息"
-            onOpenChange={(open) => {
-              if (open && !terminalHostsLoadedRef.current && !loadingTerminalHosts) {
-                void loadTerminalHosts();
-              }
-            }}
-            onChange={handleSelectTerminalHost}
-            options={terminalHosts.map((item) => ({
-              value: item.id,
-              label: `${item.name} (${item.username}@${item.host}:${item.port})`,
-            }))}
-          />
-        </Form.Item>
-
-        <div className="cs-conn-grid is-host-port cs-conn-span-full">
-          <Form.Item
-            name="sshHost"
-            label="SSH 服务器"
-            rules={[{ required: true, message: "请输入 SSH 服务器地址" }]}
+          {(control) => (
+            <Select
+              value={terminalSshId || MANUAL_HOST}
+              onValueChange={handleSelectTerminalHost}
+              onOpenChange={(open) => {
+                if (
+                  open &&
+                  !terminalHostsLoadedRef.current &&
+                  !loadingTerminalHosts
+                ) {
+                  void loadTerminalHosts();
+                }
+              }}
+            >
+              <SelectTrigger {...control}>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={MANUAL_HOST}>
+                  不复用，手动填写下方 SSH 连接信息
+                </SelectItem>
+                {/* 列表未加载或主机已被删除时，仍显示连接里保存的主机。 */}
+                {usingTerminalHost &&
+                !terminalHosts.some((item) => item.id === terminalSshId) ? (
+                  <SelectItem value={terminalSshId}>
+                    {`${values.sshUsername}@${values.sshHost}:${values.sshPort}`}
+                  </SelectItem>
+                ) : null}
+                {terminalHosts.map((item) => (
+                  <SelectItem key={item.id} value={item.id}>
+                    {`${item.name} (${item.username}@${item.host}:${item.port})`}
+                  </SelectItem>
+                ))}
+                {terminalHosts.length === 0 ? (
+                  <div className="py-1.5 pl-8 pr-2 text-xs text-muted-foreground">
+                    {loadingTerminalHosts
+                      ? "正在加载终端 SSH 主机…"
+                      : "没有可复用的终端 SSH 主机"}
+                  </div>
+                ) : null}
+              </SelectContent>
+            </Select>
+          )}
+        </ConnectionEditorField>
+        <div className="flex flex-wrap gap-3">
+          <Button
+            variant="link"
+            size="compact-sm"
+            className="px-0"
+            disabled={loadingTerminalHosts}
+            onClick={() => void loadTerminalHosts()}
           >
-            <SafeInput
+            {loadingTerminalHosts ? <SpinnerIcon /> : <ReloadOutlined />}
+            刷新主机列表
+          </Button>
+          {onOpenTerminalSsh ? (
+            <Button
+              variant="link"
+              size="compact-sm"
+              className="px-0"
+              onClick={onOpenTerminalSsh}
+            >
+              <LinkOutlined />
+              前往终端管理 SSH 主机
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="cs-conn-grid is-host-port cs-conn-span-full">
+        <ConnectionEditorField
+          label="SSH 服务器"
+          required
+          error={errors.sshHost}
+        >
+          {(control) => (
+            <Input
+              {...control}
+              {...bindTextField(values, "sshHost", onChange)}
               placeholder="SSH 服务器 IP 或域名"
               disabled={usingTerminalHost}
             />
-          </Form.Item>
+          )}
+        </ConnectionEditorField>
 
-          <Form.Item
-            name="sshPort"
-            label="SSH 端口"
-            rules={[{ required: true, message: "请输入 SSH 端口" }]}
-          >
-            <InputNumber
+        <ConnectionEditorField label="SSH 端口" required error={errors.sshPort}>
+          {(control) => (
+            <Input
+              {...control}
+              {...bindTextField(values, "sshPort", onChange)}
+              type="number"
               min={1}
               max={65535}
-              style={{ width: "100%" }}
               placeholder="22"
               disabled={usingTerminalHost}
             />
-          </Form.Item>
-        </div>
+          )}
+        </ConnectionEditorField>
+      </div>
 
-        <Form.Item
-          name="sshUsername"
-          label="SSH 用户名"
-          className={usingTerminalHost ? "cs-conn-span-full" : undefined}
-          rules={[{ required: true, message: "请输入 SSH 用户名" }]}
-        >
-          <SafeInput
+      <ConnectionEditorField
+        label="SSH 用户名"
+        required
+        error={errors.sshUsername}
+        className={usingTerminalHost ? "cs-conn-span-full" : undefined}
+      >
+        {(control) => (
+          <Input
+            {...control}
+            {...bindTextField(values, "sshUsername", onChange)}
             placeholder="SSH 登录用户名"
             disabled={usingTerminalHost}
           />
-        </Form.Item>
+        )}
+      </ConnectionEditorField>
 
-        {!usingTerminalHost && (
-          <>
-            <Form.Item name="sshPassword" label="SSH 密码">
-              <SafeInputPassword placeholder="SSH 密码 (密码认证时填写)" />
-            </Form.Item>
+      {!usingTerminalHost ? (
+        <>
+          <ConnectionEditorField label="SSH 密码">
+            {(control) => (
+              <PasswordInput
+                {...control}
+                {...bindTextField(values, "sshPassword", onChange)}
+                placeholder="SSH 密码 (密码认证时填写)"
+              />
+            )}
+          </ConnectionEditorField>
 
-            <Form.Item
-              name="sshKeyPath"
-              label="SSH 私钥路径"
-              className="cs-conn-span-full"
-            >
+          <ConnectionEditorField
+            label="SSH 私钥路径"
+            className="cs-conn-span-full"
+          >
+            {(control) => (
               <FilePathInput
+                {...control}
+                value={values.sshKeyPath}
+                onChange={(sshKeyPath) => onChange({ sshKeyPath })}
                 placeholder="例如: /Users/you/.ssh/id_rsa"
                 dialogTitle="选择 SSH 私钥文件"
-                buttonLabel="选择 SSH 私钥文件"
               />
-            </Form.Item>
+            )}
+          </ConnectionEditorField>
 
-            <Form.Item className="cs-conn-span-full" style={{ marginBottom: 0 }}>
-              <Button
-                disabled={!validTarget || clearing || clearTarget !== null}
-                loading={clearing}
-                onClick={() => {
-                  if (validTarget && sshPort !== undefined && !clearingRef.current) {
-                    setClearTarget({ host, port: sshPort });
-                  }
-                }}
-              >
-                清除主机密钥缓存
-              </Button>
-            </Form.Item>
-          </>
-        )}
-
-        {clearResult && (
           <div className="cs-conn-span-full">
-            <Alert
-              type={clearResult.type}
-              showIcon
-              message={clearResult.message}
-              style={{
-                whiteSpace: "pre-wrap",
-                overflowWrap: "anywhere",
-                maxHeight: 240,
-                overflowY: "auto",
-              }}
-            />
+            <button
+              type="button"
+              className="cs-conn-btn"
+              disabled={!target || clearing || clearTarget !== null}
+              onClick={() => setClearTarget(target)}
+            >
+              {clearing ? <SpinnerIcon /> : null}
+              <span>清除主机密钥缓存</span>
+            </button>
           </div>
-        )}
-      </div>
-      <Modal
-        title="清除主机密钥缓存"
+        </>
+      ) : null}
+
+      {clearResult ? (
+        <div className="cs-conn-span-full">
+          <ConnectionEditorBanner
+            role="alert"
+            tone={clearResult.tone}
+            message={clearResult.message}
+          />
+        </div>
+      ) : null}
+
+      <ConfirmDialog
         open={clearTarget !== null}
-        okText="确认清除"
-        cancelText="取消"
-        confirmLoading={clearing}
-        okButtonProps={{ danger: true, disabled: clearing }}
-        cancelButtonProps={{ disabled: clearing, "aria-label": "取消清理" }}
-        closable={!clearing}
-        maskClosable={!clearing}
-        keyboard={!clearing}
-        onOk={() => void handleClearKnownHost()}
-        onCancel={() => {
-          if (!clearingRef.current) setClearTarget(null);
-        }}
+        title="清除主机密钥缓存"
+        confirmLabel="确认清除"
+        destructive
+        busy={clearing}
+        onConfirm={() => void handleClearKnownHost()}
+        onCancel={() => setClearTarget(null)}
       >
-        <p style={{ overflowWrap: "anywhere" }}>
-          即将清除 {clearTarget ? formatKnownHostTarget(clearTarget) : ""}
+        <p className="m-0">
+          即将清除 {clearTarget ? formatKnownHostTarget(clearTarget) : ""}{" "}
           的主机密钥缓存。
         </p>
-        <p>
+        <p className="m-0">
           仅在确认服务器身份后清理；下次连接时将重新记录该服务器的主机密钥。
         </p>
-        <p>仅清除本应用的缓存，不删除私钥或系统 known_hosts 文件。</p>
-      </Modal>
-    </Form>
+        <p className="m-0">
+          仅清除本应用的缓存，不删除私钥或系统 known_hosts 文件。
+        </p>
+      </ConfirmDialog>
+    </div>
   );
 }

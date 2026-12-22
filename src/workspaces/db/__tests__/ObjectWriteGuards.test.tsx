@@ -46,20 +46,6 @@ describe("对象写操作只读 guard", () => {
     vi.mocked(api.listTriggers).mockResolvedValue([]);
     vi.mocked(isConnectionGloballyReadOnly).mockResolvedValue(true);
 
-    Object.defineProperty(window, "matchMedia", {
-      writable: true,
-      value: vi.fn().mockImplementation((query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      })),
-    });
-
     useDatabaseStore.getState().reset();
     useConnectionStore.setState({
       activeConnections: { "mssql-1": sqlserverConnection },

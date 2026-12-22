@@ -1,14 +1,14 @@
 import { useShallow } from "zustand/react/shallow";
 import { useEffect, useState, useCallback } from "react";
-import { Button, Alert, Typography, Space, message } from "antd";
-import { ReloadOutlined, CopyOutlined } from "../common/icons";
+import { Copy, RefreshCw } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import * as api from "../../services/tauriCommands";
-import { useThemeStore } from "../../stores/themeStore";
 import { copyTextWithBreadcrumb } from "../../utils/crashBreadcrumbs";
-
-const { Text, Paragraph } = Typography;
+import { SqlBlock } from "../common/SqlBlock";
+import { toast } from "../../utils/toast";
 
 export function CreateTableSql() {
   const { activeConnection } = useConnectionStore();
@@ -18,8 +18,6 @@ export function CreateTableSql() {
       selectedTable: s.selectedTable,
     }))
   );
-  const themeMode = useThemeStore((s) => s.mode);
-  const [messageApi, contextHolder] = message.useMessage();
 
   const [sql, setSql] = useState<string>("");
   const [loading, setLoading] = useState(false);
@@ -57,99 +55,64 @@ export function CreateTableSql() {
         database,
         table,
       });
-      messageApi.success("已复制到剪贴板");
+      toast.success("已复制到剪贴板");
     } catch {
-      messageApi.error("复制失败");
+      toast.error("复制失败");
     }
   };
 
   if (!database || !table) {
     return (
-      <div style={{ padding: 24, textAlign: "center" }}>
-        <Text type="secondary">请先选择数据表</Text>
+      <div className="p-6 text-center text-muted-foreground">
+        请先选择数据表
       </div>
     );
   }
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {contextHolder}
-
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 12,
-        }}
-      >
-        <Space>
+    <div className="flex h-full flex-col">
+      <div className="mb-3 flex items-center justify-between">
+        <div className="flex gap-2">
           <Button
-            icon={<ReloadOutlined />}
-            size="small"
-            onClick={loadCreateTableSql}
-            loading={loading}
+            variant="outline"
+            size="compact-sm"
+            onClick={() => void loadCreateTableSql()}
+            disabled={loading}
           >
+            <RefreshCw className={loading ? "animate-spin" : undefined} />
             刷新
           </Button>
           <Button
-            icon={<CopyOutlined />}
-            size="small"
-            onClick={handleCopy}
+            variant="outline"
+            size="compact-sm"
+            onClick={() => void handleCopy()}
             disabled={!sql}
           >
+            <Copy />
             复制
           </Button>
-        </Space>
-        <Text type="secondary" style={{ fontSize: 12 }}>
+        </div>
+        <span className="text-xs text-muted-foreground">
           {database}.{table}
-        </Text>
+        </span>
       </div>
 
       {error && (
         <Alert
-          type="error"
-          message="获取创建表 SQL 失败"
-          description={error}
-          showIcon
-          closable
+          variant="destructive"
+          title="获取创建表 SQL 失败"
           onClose={() => setError(null)}
-          style={{ marginBottom: 12 }}
-        />
+          className="mb-3"
+        >
+          {error}
+        </Alert>
       )}
 
-      <div
-        style={{
-          flex: 1,
-          minHeight: 0,
-          border: "1px solid var(--border-color)",
-          borderRadius: 4,
-          overflow: "auto",
-          background: themeMode === "dark" ? "#111827" : "#fafafa",
-        }}
-      >
-        <Paragraph
-          style={{
-            margin: 0,
-            padding: 16,
-            fontSize: 13,
-            lineHeight: 1.6,
-            fontFamily:
-              "SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace",
-            color: "var(--text-primary)",
-          }}
-        >
-          <pre
-            style={{
-              margin: 0,
-              whiteSpace: "pre-wrap",
-              wordBreak: "break-word",
-              font: "inherit",
-            }}
-          >
-            {sql || "-- 暂无建表语句"}
-          </pre>
-        </Paragraph>
+      <div className="min-h-0 flex-1 overflow-auto rounded border border-solid border-border bg-muted">
+        <SqlBlock
+          sql={sql || "-- 暂无建表语句"}
+          className="p-4 text-[13px]"
+        />
       </div>
     </div>
   );

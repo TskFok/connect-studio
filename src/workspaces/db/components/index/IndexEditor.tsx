@@ -1,35 +1,27 @@
-import { useState, useEffect, useRef, useCallback } from "react";
-import {
-  Modal,
-  Form,
-  Select,
-  Button,
-  Space,
-  Typography,
-  InputNumber,
-  Alert,
-} from "antd";
-import { SafeInput, SafeTextArea } from "../common/SafeInput";
-import {
-  PlusOutlined,
-  MinusCircleOutlined,
-  EyeOutlined,
-} from "../common/icons";
-import { SqlPreviewModal } from "../common/SqlPreviewModal";
-import type { ColumnInfo, CreateIndexRequest, IndexInfo } from "../../types";
+import { useId, useState } from "react";
+import { CircleMinus, Eye, Loader2, Plus } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { useSqlPreview } from "../../hooks/useSqlPreview";
 import * as api from "../../services/tauriCommands";
+import { useConnectionStore } from "../../stores/connectionStore";
+import type { ColumnInfo, CreateIndexRequest, IndexInfo } from "../../types";
+import { normalizeDatabaseType } from "../../utils/connectionConfig";
+import { bindTextField, isObjectName } from "../../utils/formState";
 import {
   getIndexKind,
   getIndexMethod,
   indexColumnsToFormValues,
 } from "../../utils/indexUtils";
-import { useConnectionStore } from "../../stores/connectionStore";
-import { normalizeDatabaseType } from "../../utils/connectionConfig";
-
-const { Text } = Typography;
+import { IconButton } from "../common/IconButton";
+import { OptionSelect } from "../common/OptionSelect";
+import { SqlPreviewModal } from "../common/SqlPreviewModal";
 
 interface IndexEditorProps {
-  open: boolean;
   onCancel: () => void;
   onSuccess: () => void;
   connId: string;
@@ -37,406 +29,360 @@ interface IndexEditorProps {
   table: string;
   tableColumns: ColumnInfo[];
   /** 编辑模式时传入已有索引信息, null 为新建模式 */
-  editingIndex?: IndexInfo | null;
+  editingIndex: IndexInfo | null;
 }
 
+interface IndexColumnValues {
+  id: number;
+  column_name: string;
+  length: string;
+  order: string;
+}
+
+const toOption = (value: string) => ({ label: value, value });
+
+function indexTypeOptions(databaseType: string) {
+  return [
+    { label: "普通索引 (INDEX)", value: "INDEX" },
+    { label: "唯一索引 (UNIQUE)", value: "UNIQUE" },
+    ...(["postgres", "sqlite", "sqlserver"].includes(databaseType)
+      ? []
+      : [
+          { label: "全文索引 (FULLTEXT)", value: "FULLTEXT" },
+          { label: "空间索引 (SPATIAL)", value: "SPATIAL" },
+        ]),
+  ];
+}
+
+function indexMethodOptions(databaseType: string) {
+  if (databaseType === "postgres") {
+    return ["btree", "hash", "gin", "gist", "spgist", "brin"].map((value) => ({
+      label: value.toUpperCase(),
+      value,
+    }));
+  }
+  return (databaseType === "sqlite" ? ["BTREE"] : ["BTREE", "HASH"]).map(
+    toOption
+  );
+}
+
+function initialColumns(index: IndexInfo | null): IndexColumnValues[] {
+  if (!index) return [{ id: 0, column_name: "", length: "", order: "" }];
+  return indexColumnsToFormValues(index).map((column, id) => ({
+    id,
+    column_name: column.column_name,
+    length: column.length ? String(column.length) : "",
+    order: column.order ?? "",
+  }));
+}
+
+function columnError({
+  column_name,
+  length,
+}: IndexColumnValues): string | undefined {
+  if (!column_name) return "请选择列";
+  return length && !/^[1-9]\d*$/.test(length)
+    ? "前缀长度须为正整数"
+    : undefined;
+}
+
+/** 新建或编辑索引的弹窗。按需挂载，每次打开都从初始值开始。 */
 export function IndexEditor({
-  open,
   onCancel,
   onSuccess,
   connId,
   database,
   table,
   tableColumns,
-  editingIndex = null,
+  editingIndex,
 }: IndexEditorProps) {
-  const [form] = Form.useForm();
+  const columnsLabelId = useId();
+  const databaseType = normalizeDatabaseType(
+    useConnectionStore((s) => s.activeConnection?.config.database_type)
+  );
+  const isSqlServer = databaseType === "sqlserver";
+
+  const [values, setValues] = useState({
+    name: editingIndex?.name ?? "",
+    type: editingIndex ? getIndexKind(editingIndex) : "INDEX",
+    method: editingIndex
+      ? (getIndexMethod(editingIndex, databaseType) ?? "")
+      : "",
+    comment: editingIndex?.comment ?? "",
+    columns: initialColumns(editingIndex),
+  });
+  const [validating, setValidating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewSql, setPreviewSql] = useState<string[]>([]);
-  const [previewError, setPreviewError] = useState<string | null>(null);
-  const previewRequestId = useRef(0);
-  const closePreview = useCallback(() => {
-    previewRequestId.current += 1;
-    setPreviewOpen(false);
-    setPreviewLoading(false);
-  }, []);
-  const dbType = useConnectionStore(
-    (s) => s.activeConnection?.config.database_type
-  );
-  const normalizedDbType = normalizeDatabaseType(dbType);
-  const isPostgres = normalizedDbType === "postgres";
-  const isSqlite = normalizedDbType === "sqlite";
-  const isSqlServer = normalizedDbType === "sqlserver";
+  const preview = useSqlPreview();
 
-  const indexTypeOptions =
-    isPostgres || isSqlite || isSqlServer
-      ? [
-          { label: "普通索引 (INDEX)", value: "INDEX" },
-          { label: "唯一索引 (UNIQUE)", value: "UNIQUE" },
-        ]
-      : [
-          { label: "普通索引 (INDEX)", value: "INDEX" },
-          { label: "唯一索引 (UNIQUE)", value: "UNIQUE" },
-          { label: "全文索引 (FULLTEXT)", value: "FULLTEXT" },
-          { label: "空间索引 (SPATIAL)", value: "SPATIAL" },
-        ];
-
-  const indexMethodOptions = isPostgres
-    ? [
-        { label: "BTREE", value: "btree" },
-        { label: "HASH", value: "hash" },
-        { label: "GIN", value: "gin" },
-        { label: "GIST", value: "gist" },
-        { label: "SPGIST", value: "spgist" },
-        { label: "BRIN", value: "brin" },
-      ]
-    : isSqlite || isSqlServer
-      ? [{ label: "BTREE", value: "BTREE" }]
-      : [
-          { label: "BTREE", value: "BTREE" },
-          { label: "HASH", value: "HASH" },
-        ];
-
-  const isEdit = !!editingIndex;
-
-  useEffect(() => {
-    closePreview();
-    return () => {
-      previewRequestId.current += 1;
-    };
-  }, [open, connId, database, table, editingIndex, closePreview]);
-
-  // 编辑模式时预填充表单
-  useEffect(() => {
-    if (open && editingIndex) {
-      form.setFieldsValue({
-        index_name: editingIndex.name,
-        index_type: getIndexKind(editingIndex),
-        index_method: getIndexMethod(editingIndex, normalizedDbType),
-        columns: indexColumnsToFormValues(editingIndex),
-        comment: editingIndex.comment || "",
-      });
-    } else if (open && !editingIndex) {
-      form.resetFields();
-    }
-  }, [open, editingIndex, form, normalizedDbType]);
-
-  const buildValidatedRequest = async (): Promise<CreateIndexRequest> => {
-    const values = await form.validateFields();
-    return {
-      index_name: values.index_name,
-      index_type: values.index_type,
-      index_method: values.index_method || undefined,
-      columns: values.columns.map(
-        (col: { column_name: string; length?: number; order?: string }) => ({
-          column_name: col.column_name,
-          length: col.length || undefined,
-          order: col.order || undefined,
-        })
+  const update = (patch: Partial<typeof values>) =>
+    setValues((current) => ({ ...current, ...patch }));
+  const updateColumn = (id: number, patch: Partial<IndexColumnValues>) =>
+    update({
+      columns: values.columns.map((column) =>
+        column.id === id ? { ...column, ...patch } : column
       ),
-      comment: values.comment || undefined,
-    };
+    });
+
+  const nameError = !values.name
+    ? "请输入索引名称"
+    : isObjectName(values.name)
+      ? undefined
+      : "索引名称只能包含字母、数字和下划线";
+  const isValid = !nameError && !values.columns.some(columnError);
+
+  const request: CreateIndexRequest = {
+    index_name: values.name,
+    index_type: values.type,
+    index_method: values.method || undefined,
+    columns: values.columns.map((column) => ({
+      column_name: column.column_name,
+      length: column.length ? Number(column.length) : undefined,
+      order: column.order || undefined,
+    })),
+    comment: values.comment || undefined,
   };
 
-  const handlePreview = async () => {
-    const requestId = ++previewRequestId.current;
-    let request: CreateIndexRequest;
-    try {
-      request = await buildValidatedRequest();
-    } catch {
-      return;
-    }
-    if (requestId !== previewRequestId.current) return;
+  const handlePreview = () => {
+    setValidating(true);
+    if (!isValid) return;
     setError(null);
-    setPreviewSql([]);
-    setPreviewError(null);
-    setPreviewLoading(true);
-    setPreviewOpen(true);
-    try {
-      const sql = await api.previewIndex(
+    void preview.show(() =>
+      api.previewIndex(
         connId,
         database,
         table,
         request,
         editingIndex?.name ?? null
-      );
-      if (requestId === previewRequestId.current) setPreviewSql(sql);
-    } catch (e) {
-      if (requestId === previewRequestId.current) {
-        setPreviewError(e instanceof Error ? e.message : String(e));
-      }
-    } finally {
-      if (requestId === previewRequestId.current) setPreviewLoading(false);
-    }
+      )
+    );
   };
 
   const handleSubmit = async () => {
+    setValidating(true);
+    if (!isValid) return;
+    setSubmitting(true);
+    setError(null);
     try {
-      const request = await buildValidatedRequest();
-      setSubmitting(true);
-      setError(null);
-
       // 编辑模式: 先删除旧索引再创建新索引
-      if (isEdit && editingIndex) {
+      if (editingIndex) {
         await api.deleteIndex(connId, database, table, editingIndex.name);
       }
-
       await api.createIndex(connId, database, table, request);
-      closePreview();
-      form.resetFields();
       onSuccess();
     } catch (e) {
-      if (typeof e === "string") {
-        setError(e);
-      } else if (e instanceof Error) {
-        setError(e.message);
-      }
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleCancel = () => {
-    closePreview();
-    form.resetFields();
-    setError(null);
-    onCancel();
-  };
-
-  // 可选列名
-  const columnOptions = tableColumns.map((col) => ({
+  const columnOptions = tableColumns.map((column) => ({
+    value: column.name,
     label: (
-      <Space size={4}>
-        <span>{col.name}</span>
-        <Text type="secondary" style={{ fontSize: 11 }}>
-          {col.column_type}
-        </Text>
-      </Space>
+      <>
+        {column.name}{" "}
+        <span className="text-muted-foreground">{column.column_type}</span>
+      </>
     ),
-    value: col.name,
   }));
 
   return (
-    <Modal
-      title={isEdit ? `编辑索引 "${editingIndex?.name}"` : "新建索引"}
-      open={open}
-      onCancel={handleCancel}
-      width={640}
-      destroyOnHidden
-      footer={[
-        <Button key="cancel" onClick={handleCancel}>
-          取消
-        </Button>,
-        <Button
-          key="preview"
-          icon={<EyeOutlined />}
-          loading={previewLoading}
-          disabled={submitting}
-          onClick={handlePreview}
-        >
-          SQL 预览
-        </Button>,
-        <Button
-          key="submit"
-          type="primary"
-          loading={submitting}
-          onClick={handleSubmit}
-        >
-          {isEdit ? "保存" : "创建"}
-        </Button>,
-      ]}
-    >
-      {error && (
-        <Alert
-          type="error"
-          message={isEdit ? "保存失败" : "创建失败"}
-          description={error}
-          showIcon
-          closable
-          onClose={() => setError(null)}
-          style={{ marginBottom: 16 }}
-        />
-      )}
-
-      <Form
-        form={form}
-        layout="vertical"
-        size="small"
-        initialValues={{
-          index_type: "INDEX",
-          columns: [
-            { column_name: undefined, length: undefined, order: undefined },
-          ],
-        }}
+    <>
+      <WorkspaceDialog
+        open
+        title={editingIndex ? `编辑索引 "${editingIndex.name}"` : "新建索引"}
+        dismissible={!submitting}
+        onClose={onCancel}
+        footer={
+          <>
+            <Button variant="outline" disabled={submitting} onClick={onCancel}>
+              取消
+            </Button>
+            <Button
+              variant="outline"
+              disabled={submitting || preview.loading}
+              onClick={handlePreview}
+            >
+              <Eye />
+              SQL 预览
+            </Button>
+            <Button disabled={submitting} onClick={() => void handleSubmit()}>
+              {submitting ? <Loader2 className="animate-spin" /> : null}
+              {editingIndex ? "保存" : "创建"}
+            </Button>
+          </>
+        }
       >
-        {/* 索引名称 */}
-        <Form.Item
-          name="index_name"
-          label="索引名称"
-          rules={[
-            { required: true, message: "请输入索引名称" },
-            {
-              pattern: /^[a-zA-Z_][a-zA-Z0-9_]*$/,
-              message: "索引名称只能包含字母、数字和下划线",
-            },
-          ]}
-        >
-          <SafeInput placeholder="例如: idx_user_email" />
-        </Form.Item>
+        <div className="flex flex-col gap-4">
+          {error ? (
+            <Alert
+              variant="destructive"
+              title={editingIndex ? "保存失败" : "创建失败"}
+              onClose={() => setError(null)}
+            >
+              {error}
+            </Alert>
+          ) : null}
 
-        <Space size={16} style={{ width: "100%" }}>
-          {/* 索引类型 */}
-          <Form.Item
-            name="index_type"
-            label="索引类型"
-            rules={[{ required: true }]}
-            style={{ width: 200 }}
+          <FormField
+            label="索引名称"
+            required
+            error={validating ? nameError : undefined}
           >
-            <Select options={indexTypeOptions} />
-          </Form.Item>
-
-          {/* 索引方法 */}
-          <Form.Item
-            name="index_method"
-            label="索引方法"
-            style={{ width: 160 }}
-            hidden={isSqlServer}
-          >
-            <Select
-              allowClear
-              placeholder="默认"
-              options={indexMethodOptions}
-            />
-          </Form.Item>
-        </Space>
-
-        {/* 索引列 */}
-        <Form.Item label="索引列" required>
-          <Form.List
-            name="columns"
-            rules={[
-              {
-                validator: async (_, columns) => {
-                  if (!columns || columns.length === 0) {
-                    return Promise.reject(new Error("至少需要选择一列"));
-                  }
-                },
-              },
-            ]}
-          >
-            {(fields, { add, remove }, { errors }) => (
-              <>
-                {fields.map(({ key, name, ...restField }) => (
-                  <Space
-                    key={key}
-                    style={{
-                      display: "flex",
-                      marginBottom: 8,
-                      alignItems: "flex-start",
-                    }}
-                  >
-                    {/* 列名 */}
-                    <Form.Item
-                      {...restField}
-                      name={[name, "column_name"]}
-                      rules={[{ required: true, message: "请选择列" }]}
-                      style={{ marginBottom: 0, width: 200 }}
-                    >
-                      <Select
-                        placeholder="选择列"
-                        options={columnOptions}
-                        showSearch
-                        filterOption={(input, option) =>
-                          (option?.value as string)
-                            ?.toLowerCase()
-                            .includes(input.toLowerCase()) ?? false
-                        }
-                      />
-                    </Form.Item>
-
-                    {/* 前缀长度 */}
-                    <Form.Item
-                      {...restField}
-                      name={[name, "length"]}
-                      style={{ marginBottom: 0, width: 120 }}
-                      hidden={isSqlServer}
-                    >
-                      <InputNumber
-                        placeholder="前缀长度"
-                        min={1}
-                        style={{ width: "100%" }}
-                      />
-                    </Form.Item>
-
-                    {/* 排序 */}
-                    <Form.Item
-                      {...restField}
-                      name={[name, "order"]}
-                      style={{ marginBottom: 0, width: 100 }}
-                    >
-                      <Select
-                        allowClear
-                        placeholder="排序"
-                        options={[
-                          { label: "ASC", value: "ASC" },
-                          { label: "DESC", value: "DESC" },
-                        ]}
-                      />
-                    </Form.Item>
-
-                    {/* 删除按钮 */}
-                    {fields.length > 1 && (
-                      <MinusCircleOutlined
-                        style={{
-                          color: "#ff4d4f",
-                          fontSize: 16,
-                          cursor: "pointer",
-                          marginTop: 8,
-                        }}
-                        onClick={() => remove(name)}
-                      />
-                    )}
-                  </Space>
-                ))}
-
-                <Button
-                  type="dashed"
-                  onClick={() =>
-                    add({
-                      column_name: undefined,
-                      length: undefined,
-                      order: undefined,
-                    })
-                  }
-                  icon={<PlusOutlined />}
-                  style={{ width: "100%" }}
-                >
-                  添加列
-                </Button>
-                <Form.ErrorList errors={errors} />
-              </>
+            {(control) => (
+              <Input
+                {...control}
+                size="compact"
+                placeholder="例如: idx_user_email"
+                {...bindTextField(values, "name", update)}
+              />
             )}
-          </Form.List>
-        </Form.Item>
+          </FormField>
 
-        {/* 注释 */}
-        <Form.Item name="comment" label="注释">
-          <SafeTextArea
-            placeholder="索引注释 (可选)"
-            autoSize={{ minRows: 1, maxRows: 3 }}
-          />
-        </Form.Item>
-      </Form>
-      <SqlPreviewModal
-        open={open && previewOpen}
-        loading={previewLoading}
-        sql={previewSql}
-        error={previewError}
-        onClose={closePreview}
-      />
-    </Modal>
+          <div className="grid grid-cols-2 gap-4">
+            <FormField label="索引类型" required>
+              {(control) => (
+                <OptionSelect
+                  {...control}
+                  value={values.type}
+                  onChange={(type) => update({ type })}
+                  options={indexTypeOptions(databaseType)}
+                />
+              )}
+            </FormField>
+            {isSqlServer ? null : (
+              <FormField label="索引方法">
+                {(control) => (
+                  <OptionSelect
+                    {...control}
+                    value={values.method}
+                    onChange={(method) => update({ method })}
+                    placeholder="默认"
+                    clearLabel="默认"
+                    options={indexMethodOptions(databaseType)}
+                  />
+                )}
+              </FormField>
+            )}
+          </div>
+
+          <div
+            role="group"
+            aria-labelledby={columnsLabelId}
+            className="flex flex-col gap-2"
+          >
+            <div
+              id={columnsLabelId}
+              className="text-xs font-medium text-muted-foreground"
+            >
+              索引列<span className="ml-0.5 text-destructive">*</span>
+            </div>
+            {values.columns.map((column, index) => {
+              const error = validating ? columnError(column) : undefined;
+              return (
+                <div key={column.id} className="flex items-start gap-2">
+                  <div className="min-w-0 flex-1">
+                    <OptionSelect
+                      aria-label={`第 ${index + 1} 列`}
+                      aria-invalid={error ? true : undefined}
+                      className={error ? "border-destructive" : undefined}
+                      value={column.column_name}
+                      onChange={(column_name) =>
+                        updateColumn(column.id, { column_name })
+                      }
+                      placeholder="选择列"
+                      options={columnOptions}
+                    />
+                    {error ? (
+                      <p
+                        role="alert"
+                        className="m-0 mt-1 text-xs text-destructive"
+                      >
+                        {error}
+                      </p>
+                    ) : null}
+                  </div>
+                  {isSqlServer ? null : (
+                    <Input
+                      type="number"
+                      min={1}
+                      size="compact"
+                      className="w-28"
+                      aria-label={`第 ${index + 1} 列前缀长度`}
+                      placeholder="前缀长度"
+                      value={column.length}
+                      onChange={(event) =>
+                        updateColumn(column.id, { length: event.target.value })
+                      }
+                    />
+                  )}
+                  <OptionSelect
+                    aria-label={`第 ${index + 1} 列排序`}
+                    className="w-28"
+                    value={column.order}
+                    onChange={(order) => updateColumn(column.id, { order })}
+                    placeholder="排序"
+                    clearLabel="默认"
+                    options={["ASC", "DESC"].map(toOption)}
+                  />
+                  {values.columns.length > 1 ? (
+                    <IconButton
+                      label={`移除第 ${index + 1} 列`}
+                      danger
+                      className="mt-1"
+                      onClick={() =>
+                        update({
+                          columns: values.columns.filter(
+                            (item) => item.id !== column.id
+                          ),
+                        })
+                      }
+                    >
+                      <CircleMinus />
+                    </IconButton>
+                  ) : null}
+                </div>
+              );
+            })}
+            <Button
+              variant="outline"
+              size="compact-sm"
+              className="border-dashed"
+              onClick={() =>
+                update({
+                  columns: [
+                    ...values.columns,
+                    {
+                      id: Math.max(...values.columns.map((c) => c.id)) + 1,
+                      column_name: "",
+                      length: "",
+                      order: "",
+                    },
+                  ],
+                })
+              }
+            >
+              <Plus />
+              添加列
+            </Button>
+          </div>
+
+          <FormField label="注释">
+            {(control) => (
+              <Textarea
+                {...control}
+                rows={2}
+                className="min-h-0 text-xs"
+                placeholder="索引注释 (可选)"
+                {...bindTextField(values, "comment", update)}
+              />
+            )}
+          </FormField>
+        </div>
+      </WorkspaceDialog>
+      <SqlPreviewModal {...preview.modalProps} />
+    </>
   );
 }

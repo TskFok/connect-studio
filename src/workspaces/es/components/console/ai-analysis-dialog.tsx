@@ -1,8 +1,8 @@
 import { GitCompare, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
-import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
-import { Switch } from "../ui/switch";
+import { Button } from "@/components/ui/button";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { Switch } from "@/components/ui/switch";
 import { formatShanghaiDateTime } from "../../lib/time";
 import type { RequestAnalysisResult } from "../../lib/request-analysis";
 import {
@@ -185,7 +185,7 @@ export function AiAnalysisDialog({
   }
 
   return (
-    <Dialog
+    <WorkspaceDialog
       open={open}
       title="AI 分析"
       description="仅校验请求格式并解释含义，不会连接 Elasticsearch 或读取索引数据。"
@@ -193,19 +193,19 @@ export function AiAnalysisDialog({
       onClose={onClose}
       footer={
         <>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" size="compact" onClick={onClose}>
             关闭
           </Button>
           {!aiEnabled || !aiConfigured ? (
-            <Button variant="outline" onClick={onOpenSettings}>
+            <Button variant="outline" size="compact" onClick={onOpenSettings}>
               配置 AI
             </Button>
           ) : null}
-          <Button variant="outline" onClick={onReanalyze} disabled={isAnalyzing}>
+          <Button variant="outline" size="compact" onClick={onReanalyze} disabled={isAnalyzing}>
             重新分析
           </Button>
           {displayResult && !displayResult.valid && displayResult.suggestion && !selectedHistory && !showCompareView ? (
-            <Button onClick={onApplySuggestion}>应用建议</Button>
+            <Button size="compact" onClick={onApplySuggestion}>应用建议</Button>
           ) : null}
         </>
       }
@@ -216,7 +216,7 @@ export function AiAnalysisDialog({
             <div className="flex items-center justify-between gap-2">
               <p className="text-sm font-semibold text-foreground">分析历史</p>
               {filteredHistory.length > 0 ? (
-                <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={onClearHistory}>
+                <Button variant="ghost" size="compact-sm" className="h-7 px-2 text-xs" onClick={onClearHistory}>
                   清空
                 </Button>
               ) : null}
@@ -232,7 +232,7 @@ export function AiAnalysisDialog({
 
             <Button
               variant={compareMode ? "default" : "outline"}
-              size="sm"
+              size="compact-sm"
               className="w-full"
               onClick={() => {
                 setCompareMode((current) => !current);
@@ -240,7 +240,7 @@ export function AiAnalysisDialog({
                 onSelectHistory(null);
               }}
             >
-              <GitCompare className="mr-2 h-4 w-4" />
+              <GitCompare />
               {compareMode ? "退出对比" : "历史对比"}
             </Button>
 
@@ -349,6 +349,6 @@ export function AiAnalysisDialog({
           )}
         </div>
       </div>
-    </Dialog>
+    </WorkspaceDialog>
   );
 }

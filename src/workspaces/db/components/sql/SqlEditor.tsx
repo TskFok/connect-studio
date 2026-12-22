@@ -8,32 +8,18 @@ import {
 } from "react";
 import { useShallow } from "zustand/react/shallow";
 import {
-  Button,
-  Space,
-  Typography,
-  Table,
-  Tabs,
-  Select,
-  Alert,
-  Spin,
-  Empty,
-  Modal,
-  Input,
-  Tooltip,
-  message,
-} from "antd";
-import {
-  PlayCircleOutlined,
-  ClockCircleOutlined,
-  CheckCircleOutlined,
-  SaveOutlined,
-  FileExcelOutlined,
-  FileSearchOutlined,
-  StopOutlined,
-  AlignLeftOutlined,
-  LeftOutlined,
-  RightOutlined,
-} from "../common/icons";
+  AlignLeft,
+  Ban,
+  CirclePlay,
+  FileSearch,
+  Loader2,
+  Save,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type { editor } from "monaco-editor";
 import { useConnectionStore } from "../../stores/connectionStore";
@@ -45,7 +31,10 @@ import {
   filterSavedSqlByConnectionKey,
   savedSqlConnectionKey,
 } from "../../utils/savedSqlConnection";
+import { IconButton } from "../common/IconButton";
+import { OptionSelect } from "../common/OptionSelect";
 import { SavedSqlDropdown } from "../database/SavedSqlDropdown";
+import { SqlResultPanel } from "./SqlResultPanel";
 import * as api from "../../services/tauriCommands";
 import type { SqlExecuteResult } from "../../types";
 import { splitSqlStatements } from "../../utils/sqlUtils";
@@ -70,20 +59,12 @@ import {
 } from "../../utils/resultCacheBudget";
 import { formatSql } from "../../utils/sqlFormat";
 import { useDbWorkspaceActive } from "../../workspaceContext";
-
-const { Text } = Typography;
+import { toast } from "../../utils/toast";
 
 const EMPTY_STATEMENT_RESULTS: SqlStatementResult[] = [];
-const DEFAULT_RESULT_PAGE_SIZE = 100;
-const RESULT_TABS_PAGE_SIZE = 50;
 // EXPLAIN 只有前端归属标识，后端未登记可取消的查询令牌。
 const EXPLAIN_REQUEST_PREFIX = "explain:";
 let executionSequence = 0;
-
-interface SqlResultTableRow {
-  rowKey: number;
-  values: unknown[];
-}
 
 export interface SqlEditorProps {
   /** 独立 SQL 标签页 id，提供时从 store 读写内容 */
@@ -173,10 +154,6 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
     SqlStatementResult[]
   >([]);
   const [localActiveResultIndex, setLocalActiveResultIndex] = useState(0);
-  const [resultPage, setResultPage] = useState(1);
-  const [resultPageSize, setResultPageSize] = useState(
-    DEFAULT_RESULT_PAGE_SIZE
-  );
 
   const localExecutionCleanupRef = useRef<(() => void) | null>(null);
   const localOwnedResultsRef = useRef<SqlStatementResult[]>([]);
@@ -211,13 +188,6 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
     ? (tabResult?.activeResultIndex ?? 0)
     : localActiveResultIndex;
   const activeStatement = statementResults[activeResultIndex];
-  const resultTabStart =
-    Math.floor(activeResultIndex / RESULT_TABS_PAGE_SIZE) *
-    RESULT_TABS_PAGE_SIZE;
-  const resultTabEnd = Math.min(
-    resultTabStart + RESULT_TABS_PAGE_SIZE,
-    statementResults.length
-  );
   const result = activeStatement
     ? activeStatement.result
     : tabId
@@ -261,8 +231,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
   }, []);
 
   const handleResultTabChange = useCallback(
-    (key: string) => {
-      const index = Number(key);
+    (index: number) => {
       if (tabId && connId) {
         setSqlTabActiveResult(connId, tabId, index);
       } else {
@@ -370,29 +339,6 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
   const completionMetadataRef = useRef(completionMetadata);
   completionMetadataRef.current = completionMetadata;
 
-  // 结果区域容器 ref + 动态高度
-  const resultContainerRef = useRef<HTMLDivElement>(null);
-  const [resultHeight, setResultHeight] = useState(300);
-
-  useEffect(() => {
-    const container = resultContainerRef.current;
-    if (!container) return;
-    // 为当前 SQL 预览、结果标签、状态栏和表格分页预留空间。
-    const reserved = activeStatement ? 280 : 100;
-    const applyHeight = (contentHeight: number) => {
-      const height = Math.max(contentHeight - reserved, 150);
-      requestAnimationFrame(() => setResultHeight(height));
-    };
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      applyHeight(entry.contentRect.height);
-    });
-    observer.observe(container);
-    applyHeight(container.getBoundingClientRect().height);
-    return () => observer.disconnect();
-  }, [activeStatement]);
-
   const savedList = getSavedSqlList();
   const currentSavedSqlKey = useMemo(
     () =>
@@ -406,7 +352,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
 
   const handleSaveSql = useCallback(() => {
     if (!connId || !activeConnection) {
-      message.warning("请先建立数据库连接后再保存 SQL");
+      toast.warning("请先建立数据库连接后再保存 SQL");
       return;
     }
     const sql = editorRef.current?.getValue()?.trim() ?? "";
@@ -457,7 +403,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
       : model.getValue();
 
     if (!sql.trim()) {
-      message.warning("请先输入或选中要美化的 SQL");
+      toast.warning("请先输入或选中要美化的 SQL");
       return;
     }
 
@@ -469,7 +415,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
       ed.executeEdits("format-sql", [{ range, text: formatted }]);
       ed.focus();
     } catch (e) {
-      message.error(`SQL 格式化失败: ${String(e)}`);
+      toast.error(`SQL 格式化失败: ${String(e)}`);
     }
   }, []);
 
@@ -479,7 +425,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
       if (!cid) return;
       const sql = getEditorSqlSnippet();
       if (!sql) {
-        message.warning("请先输入或选中要解释的 SQL");
+        toast.warning("请先输入或选中要解释的 SQL");
         return;
       }
       const requestId = `${EXPLAIN_REQUEST_PREFIX}${cid}:${tabId ?? "local"}:${++executionSequence}`;
@@ -554,6 +500,35 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
     ]
   );
 
+  /** 等待用户确认的高危语句。 */
+  const [dangerousSql, setDangerousSql] = useState<string[] | null>(null);
+  const settleDangerousRef = useRef<((confirmed: boolean) => void) | null>(
+    null
+  );
+  const settleDangerousSql = useCallback((confirmed: boolean) => {
+    settleDangerousRef.current?.(confirmed);
+    settleDangerousRef.current = null;
+    setDangerousSql(null);
+  }, []);
+  const confirmDangerousSql = useCallback(
+    (statements: string[]) => {
+      // 再次触发执行时，以新的确认为准。
+      settleDangerousSql(false);
+      return new Promise<boolean>((resolve) => {
+        settleDangerousRef.current = resolve;
+        setDangerousSql(statements);
+      });
+    },
+    [settleDangerousSql]
+  );
+  // 命令面板可在弹窗打开时切换连接或标签，此时视为取消，避免在离开后执行。
+  useEffect(() => {
+    return () => {
+      settleDangerousSql(false);
+      setSaveModalOpen(false);
+    };
+  }, [connId, settleDangerousSql]);
+
   const doExecute = useCallback(
     async (context?: SqlExecutionContext) => {
       const ed = editorRef.current;
@@ -575,45 +550,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
         activeConnection?.config.skip_dangerous_sql_confirm === true;
       const dangerousStmts = listDangerousSqlStatements(statements);
       if (dangerousStmts.length > 0 && !skipDangerConfirm) {
-        const confirmed = await new Promise<boolean>((resolve) => {
-          Modal.confirm({
-            title: "确认执行高危语句",
-            width: 560,
-            content: (
-              <div>
-                <p style={{ marginBottom: 8 }}>
-                  以下语句可能造成数据或整库不可恢复地丢失，是否仍要执行？
-                </p>
-                <ul
-                  style={{
-                    paddingLeft: 20,
-                    margin: 0,
-                    maxHeight: 220,
-                    overflow: "auto",
-                  }}
-                >
-                  {dangerousStmts.map((s, i) => (
-                    <li
-                      key={i}
-                      style={{
-                        fontFamily: "monospace",
-                        fontSize: 12,
-                        wordBreak: "break-all",
-                      }}
-                    >
-                      {s.length > 500 ? `${s.slice(0, 500)}…` : s}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ),
-            okText: "仍要执行",
-            okType: "danger",
-            cancelText: "取消",
-            onOk: () => resolve(true),
-            onCancel: () => resolve(false),
-          });
-        });
+        const confirmed = await confirmDangerousSql(dangerousStmts);
         if (!confirmed) return;
       }
 
@@ -770,6 +707,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
       }
     },
     [
+      confirmDangerousSql,
       clearLocalResults,
       tabId,
       setSqlTabResult,
@@ -789,20 +727,20 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
       : currentExecutionIdRef.current;
     if (!cid || !execId || execId.startsWith(EXPLAIN_REQUEST_PREFIX)) return;
     if (databaseType === "clickhouse") {
-      message.warning("ClickHouse 暂不支持主动取消查询");
+      toast.warning("ClickHouse 暂不支持主动取消查询");
       return;
     }
     try {
       const canceled = await api.cancelQuery(cid, execId);
       if (!isCurrentExecution(cid, execId)) return;
       if (canceled) {
-        message.info("已请求取消当前查询");
+        toast.info("已请求取消当前查询");
       } else {
-        message.warning("查询可能已结束，无需取消");
+        toast.warning("查询可能已结束，无需取消");
       }
     } catch (e) {
       if (!isCurrentExecution(cid, execId)) return;
-      message.error(`取消查询失败: ${String(e)}`);
+      toast.error(`取消查询失败: ${String(e)}`);
     }
   }, [databaseType, tabId, isCurrentExecution]);
 
@@ -868,68 +806,9 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
     };
   }, []);
 
-  const resultRowCount = result?.rows?.length ?? 0;
-  const resultMaxPage = Math.max(1, Math.ceil(resultRowCount / resultPageSize));
-  const safeResultPage = Math.min(resultPage, resultMaxPage);
-
-  useEffect(() => {
-    setResultPage(1);
-  }, [result, activeResultIndex]);
-
-  useEffect(() => {
-    setResultPage((page) => Math.min(page, resultMaxPage));
-  }, [resultMaxPage]);
-
-  const handleResultPageChange = useCallback(
-    (page: number, pageSize: number) => {
-      const nextPageSize = Math.max(1, pageSize);
-      const nextMaxPage = Math.max(1, Math.ceil(resultRowCount / nextPageSize));
-      setResultPageSize(nextPageSize);
-      setResultPage(Math.min(Math.max(1, page), nextMaxPage));
-    },
-    [resultRowCount]
-  );
-
-  // 构建结果表格列；按列下标取值，避免重复列名或名为 _key 的列相互覆盖
-  const resultColumns = useMemo(
-    () =>
-      result?.columns?.map((col, colIdx) => ({
-        title: col,
-        dataIndex: ["values", colIdx],
-        key: `${colIdx}:${col}`,
-        ellipsis: true,
-        width: 160,
-        render: (val: unknown) =>
-          val === null ? (
-            <Text type="secondary" italic style={{ fontSize: 12 }}>
-              NULL
-            </Text>
-          ) : (
-            <Text style={{ fontSize: 12 }}>{String(val)}</Text>
-          ),
-      })) ?? [],
-    [result?.columns]
-  );
-
-  // 先截取当前页，再转换为表格记录，避免为不可见页面创建大量对象
-  const resultData = useMemo<SqlResultTableRow[]>(() => {
-    const rows = result?.rows;
-    if (!rows) return [];
-    const start = (safeResultPage - 1) * resultPageSize;
-    return rows.slice(start, start + resultPageSize).map((row, rowIdx) => ({
-      rowKey: start + rowIdx,
-      values: row,
-    }));
-  }, [result?.rows, safeResultPage, resultPageSize]);
-
-  const hasSelectResult =
-    result?.result_type === "select" &&
-    result.columns !== null &&
-    result.columns.length > 0;
-
   const handleExportSqlExcel = useCallback(async () => {
     if (resultEvicted || !result?.columns?.length || !result.rows?.length) {
-      message.warning("没有可导出的查询结果");
+      toast.warning("没有可导出的查询结果");
       return;
     }
     const generation = exportGenerationRef.current;
@@ -988,216 +867,83 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
         controller.signal
       );
       if (ok && !controller.signal.aborted)
-        message.success("已导出结果为 Excel");
+        toast.success("已导出结果为 Excel");
     } catch (e) {
-      if (!controller.signal.aborted) message.error(String(e));
+      if (!controller.signal.aborted) toast.error(String(e));
     } finally {
       unsubscribe();
       exportControllersRef.current.delete(controller);
     }
   }, [result, resultEvicted, activeStatement, tabId, connId, tabResult]);
 
-  // 只挂载当前标签的表格，分页与导出始终使用当前语句的结果。
-  const resultContent = (
-    <>
-      {activeStatement && (
-        <pre
-          aria-label="已执行 SQL"
-          style={{
-            margin: "0 0 8px",
-            padding: "8px 12px",
-            maxHeight: 120,
-            overflow: "auto",
-            fontSize: 12,
-            fontFamily: "monospace",
-            backgroundColor: "var(--bg-elevated)",
-            borderRadius: 6,
-            whiteSpace: "pre-wrap",
-            wordBreak: "break-word",
-          }}
-        >
-          <code>{activeStatement.sql}</code>
-        </pre>
-      )}
-      {error && (
-        <Alert
-          type="error"
-          message="执行失败"
-          description={error}
-          showIcon
-          closable
-          style={{ marginBottom: 8 }}
-        />
-      )}
-
-      {resultEvicted && (
-        <Alert
-          type="info"
-          showIcon
-          message="结果已释放，请重新执行以查看数据"
-          style={{ marginBottom: 8 }}
-        />
-      )}
-      {result && (
-        <>
-          {/* 结果头 */}
-          <div
-            style={{
-              padding: "4px 0",
-              marginBottom: 4,
-              fontSize: 12,
-              display: "flex",
-              gap: 16,
-              alignItems: "center",
-              color: "var(--text-secondary)",
-              flexShrink: 0,
-            }}
-          >
-            <span>
-              <CheckCircleOutlined
-                style={{ color: "#52c41a", marginRight: 4 }}
-              />
-              {result.message}
-            </span>
-            <span>
-              <ClockCircleOutlined style={{ marginRight: 4 }} />
-              {result.execution_time_ms}ms
-            </span>
-            {hasSelectResult && (
-              <Button
-                size="small"
-                type="link"
-                icon={<FileExcelOutlined />}
-                style={{ marginLeft: "auto", paddingInline: 4 }}
-                disabled={resultEvicted}
-                onClick={() => void handleExportSqlExcel()}
-              >
-                导出 Excel
-              </Button>
-            )}
-          </div>
-
-          {/* SELECT / EXPLAIN 结果表格 */}
-          {hasSelectResult && !resultEvicted && (
-            <Table
-              columns={resultColumns}
-              dataSource={resultData}
-              rowKey="rowKey"
-              size="small"
-              virtual
-              pagination={{
-                current: safeResultPage,
-                pageSize: resultPageSize,
-                total: resultRowCount,
-                onChange: handleResultPageChange,
-                showSizeChanger: true,
-                pageSizeOptions: ["50", "100", "200", "500"],
-                showTotal: (t) => `共 ${t} 行`,
-                size: "small",
-              }}
-              scroll={{ x: "max-content", y: resultHeight }}
-              style={{ fontSize: 12 }}
-            />
-          )}
-
-          {/* SELECT 返回 0 行 */}
-          {!resultEvicted &&
-            result.result_type === "select" &&
-            (!result.columns || result.columns.length === 0) && (
-              <Empty
-                description="查询成功，返回 0 行数据"
-                style={{ padding: 32 }}
-              />
-            )}
-
-          {/* DML 结果 */}
-          {result.result_type === "modify" && (
-            <div
-              style={{
-                padding: 16,
-                textAlign: "center",
-                color: "#52c41a",
-                fontSize: 14,
-              }}
-            >
-              影响 {result.affected_rows ?? 0} 行
-            </div>
-          )}
-        </>
-      )}
-    </>
-  );
+  const analyzeHint = prefetchedVersionLoading
+    ? "正在检测数据库版本，请稍候"
+    : explainAnalyzeSupported
+      ? databaseType === "postgres"
+        ? "EXPLAIN ANALYZE（PostgreSQL）"
+        : "EXPLAIN ANALYZE（MySQL 8.0.18+ / MariaDB 10.7+ 等）"
+      : databaseType === "clickhouse"
+        ? "ClickHouse 暂不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN"
+        : databaseType === "sqlite"
+          ? "SQLite 暂不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN"
+          : `当前版本「${prefetchedVersion ?? "未知"}」可能不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN 或升级实例`;
+  const stopHint = explainExecuting
+    ? "EXPLAIN 暂不支持取消，请等待执行结束"
+    : databaseType === "sqlite"
+      ? "停止当前查询（SQLite 暂不支持主动取消）"
+      : databaseType === "clickhouse"
+        ? "停止当前查询（ClickHouse 暂不支持主动取消）"
+        : "停止当前查询（KILL QUERY）";
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {/* 工具栏 */}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 8,
-        }}
-      >
-        <Space>
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="mb-2 flex shrink-0 flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
           <Button
-            type="primary"
-            icon={<PlayCircleOutlined />}
-            size="small"
+            size="compact-sm"
+            disabled={executing}
             onClick={() => void doExecute()}
-            loading={executing}
           >
+            {executing ? <Loader2 className="animate-spin" /> : <CirclePlay />}
             执行
           </Button>
-          {executing && (
-            <Tooltip
-              title={
-                explainExecuting
-                  ? "EXPLAIN 暂不支持取消，请等待执行结束"
-                  : databaseType === "sqlite"
-                    ? "停止当前查询（SQLite 暂不支持主动取消）"
-                    : databaseType === "clickhouse"
-                      ? "停止当前查询（ClickHouse 暂不支持主动取消）"
-                      : "停止当前查询（KILL QUERY）"
-              }
-            >
+          {executing ? (
+            <span className="inline-flex" title={stopHint}>
               <Button
-                danger
-                size="small"
-                icon={<StopOutlined />}
-                disabled={!!explainExecuting}
+                variant="outline"
+                size="compact-sm"
+                className="border-destructive text-destructive hover:text-destructive"
+                disabled={explainExecuting}
                 onClick={() => void handleStop()}
               >
+                <Ban />
                 停止
               </Button>
-            </Tooltip>
-          )}
-          <Text type="secondary" style={{ fontSize: 11 }}>
+            </span>
+          ) : null}
+          <span className="text-[11px] text-muted-foreground">
             Cmd/Ctrl + Enter
-          </Text>
-          <Tooltip
-            title={
+          </span>
+          <IconButton
+            variant="outline"
+            label="保存当前 SQL"
+            hint={
               !connId || !activeConnection
                 ? "请先建立数据库连接"
                 : "保存当前 SQL"
             }
+            onClick={handleSaveSql}
+            disabled={!connId || !activeConnection}
           >
-            <Button
-              type="default"
-              size="small"
-              icon={<SaveOutlined />}
-              onClick={handleSaveSql}
-              disabled={!connId || !activeConnection}
-            />
-          </Tooltip>
-          <Tooltip title="美化当前语句或选中内容">
-            <Button
-              type="default"
-              size="small"
-              icon={<AlignLeftOutlined />}
-              onClick={handleFormatSql}
-            />
-          </Tooltip>
+            <Save />
+          </IconButton>
+          <IconButton
+            variant="outline"
+            label="美化当前语句或选中内容"
+            onClick={handleFormatSql}
+          >
+            <AlignLeft />
+          </IconButton>
           {!tabId && (
             <SavedSqlDropdown
               variant="embedded"
@@ -1205,33 +951,18 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
               requestExecute={() => void doExecute()}
             />
           )}
-          <Tooltip title="EXPLAIN 当前语句或选中内容">
-            <Button
-              type="default"
-              size="small"
-              icon={<FileSearchOutlined />}
-              onClick={() => void doExplain(false)}
-              disabled={!connId || executing}
-            />
-          </Tooltip>
-          <Tooltip
-            title={
-              prefetchedVersionLoading
-                ? "正在检测数据库版本，请稍候"
-                : explainAnalyzeSupported
-                  ? databaseType === "postgres"
-                    ? "EXPLAIN ANALYZE（PostgreSQL）"
-                    : "EXPLAIN ANALYZE（MySQL 8.0.18+ / MariaDB 10.7+ 等）"
-                  : databaseType === "clickhouse"
-                    ? "ClickHouse 暂不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN"
-                    : databaseType === "sqlite"
-                      ? "SQLite 暂不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN"
-                      : `当前版本「${prefetchedVersion ?? "未知"}」可能不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN 或升级实例`
-            }
+          <IconButton
+            variant="outline"
+            label="EXPLAIN 当前语句或选中内容"
+            onClick={() => void doExplain(false)}
+            disabled={!connId || executing}
           >
+            <FileSearch />
+          </IconButton>
+          <span className="inline-flex" title={analyzeHint}>
             <Button
-              type="default"
-              size="small"
+              variant="outline"
+              size="compact-sm"
               onClick={() => void doExplain(true)}
               disabled={
                 !connId ||
@@ -1242,37 +973,26 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
             >
               ANALYZE
             </Button>
-          </Tooltip>
-        </Space>
+          </span>
+        </div>
 
-        <Space>
-          <Text type="secondary" style={{ fontSize: 12 }}>
+        <div className="flex items-center gap-2">
+          <span className="text-xs text-muted-foreground">
             {databaseContextNoun}:
-          </Text>
-          <Select
-            size="small"
-            value={currentDb}
-            onChange={(value: string | undefined) =>
-              setCurrentDb(value ?? null)
-            }
-            style={{ width: 180 }}
-            allowClear
+          </span>
+          <OptionSelect
+            aria-label={`执行 SQL 的${databaseContextNoun}`}
+            className="h-[var(--cs-control-sm)] w-[180px]"
+            value={currentDb ?? ""}
+            onChange={(value) => setCurrentDb(value || null)}
             placeholder={`选择${databaseContextNoun}`}
+            clearLabel={`不指定${databaseContextNoun}`}
             options={databases.map((db) => ({ value: db, label: db }))}
           />
-        </Space>
+        </div>
       </div>
 
-      {/* Monaco 编辑器 */}
-      <div
-        style={{
-          flex: "0 0 240px",
-          border: "1px solid var(--border-color)",
-          borderRadius: 4,
-          overflow: "hidden",
-          marginBottom: 8,
-        }}
-      >
+      <div className="mb-2 h-[242px] shrink-0 overflow-hidden rounded-md border border-solid border-border">
         <Editor
           height="240px"
           language="sql"
@@ -1297,137 +1017,70 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
         />
       </div>
 
-      {/* 结果区域 */}
-      <div
-        ref={resultContainerRef}
-        style={{
-          flex: 1,
-          minHeight: 0,
-          overflow: "auto",
-          display: "flex",
-          flexDirection: "column",
-        }}
-      >
-        {executing && (
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "center",
-              alignItems: "center",
-              padding: 32,
-            }}
+      <SqlResultPanel
+        executing={executing}
+        statements={statementResults}
+        activeIndex={activeResultIndex}
+        onActiveIndexChange={handleResultTabChange}
+        result={result}
+        error={error}
+        evicted={resultEvicted}
+        onExport={() => void handleExportSqlExcel()}
+      />
+
+      {saveModalOpen ? (
+        <WorkspaceDialog
+          open
+          title="保存 SQL"
+          panelClassName="max-w-[520px]"
+          onClose={() => setSaveModalOpen(false)}
+          onConfirm={handleSaveModalOk}
+          footer={
+            <>
+              <Button variant="outline" onClick={() => setSaveModalOpen(false)}>
+                取消
+              </Button>
+              <Button onClick={handleSaveModalOk}>保存</Button>
+            </>
+          }
+        >
+          <FormField
+            label="名称"
+            hint="将绑定到当前连接，避免在其他连接下误加载。"
           >
-            <Spin tip="执行中..." />
-          </div>
-        )}
+            {(control) => (
+              <Input
+                {...control}
+                autoFocus
+                size="compact"
+                placeholder="例如：查询用户列表"
+                value={saveModalName}
+                onChange={(event) => setSaveModalName(event.target.value)}
+              />
+            )}
+          </FormField>
+        </WorkspaceDialog>
+      ) : null}
 
-        {statementResults.length > 0 ? (
-          <Tabs
-            size="small"
-            type="card"
-            style={{ flexShrink: 0 }}
-            activeKey={String(activeResultIndex)}
-            onChange={handleResultTabChange}
-            destroyOnHidden
-            tabBarExtraContent={
-              statementResults.length > RESULT_TABS_PAGE_SIZE ? (
-                <Space size={4}>
-                  <Button
-                    size="small"
-                    aria-label="上一组结果"
-                    icon={<LeftOutlined />}
-                    disabled={resultTabStart === 0}
-                    onClick={() =>
-                      handleResultTabChange(
-                        String(resultTabStart - RESULT_TABS_PAGE_SIZE)
-                      )
-                    }
-                  />
-                  <Text
-                    type="secondary"
-                    style={{ fontSize: 12, whiteSpace: "nowrap" }}
-                  >
-                    {resultTabStart + 1}–{resultTabEnd} /{" "}
-                    {statementResults.length}
-                  </Text>
-                  <Button
-                    size="small"
-                    aria-label="下一组结果"
-                    icon={<RightOutlined />}
-                    disabled={resultTabEnd === statementResults.length}
-                    onClick={() => handleResultTabChange(String(resultTabEnd))}
-                  />
-                </Space>
-              ) : undefined
-            }
-            items={statementResults
-              .slice(resultTabStart, resultTabEnd)
-              .map((entry, offset) => ({
-                key: String(resultTabStart + offset),
-                label: (
-                  <span
-                    title={entry.sql}
-                    style={
-                      entry.error
-                        ? { color: "var(--ant-color-error, #ff4d4f)" }
-                        : undefined
-                    }
-                  >
-                    SQL {resultTabStart + offset + 1}
-                    {entry.error ? "（失败）" : ""}
-                  </span>
-                ),
-                children:
-                  resultTabStart + offset === activeResultIndex
-                    ? resultContent
-                    : null,
-              }))}
-          />
-        ) : (
-          resultContent
-        )}
-
-        {/* 空状态 */}
-        {!executing && !error && !result && (
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "center",
-              alignItems: "center",
-              flex: 1,
-              color: "var(--text-muted)",
-              fontSize: 13,
-            }}
-          >
-            输入 SQL 语句并按 Cmd/Ctrl+Enter 执行
-          </div>
-        )}
-      </div>
-
-      {/* 保存 SQL 弹窗 */}
-      <Modal
-        title="保存 SQL"
-        open={saveModalOpen}
-        onOk={handleSaveModalOk}
-        onCancel={() => {
-          setSaveModalOpen(false);
-          setSaveModalName("");
-        }}
-        okText="保存"
-        destroyOnHidden
+      <ConfirmDialog
+        open={dangerousSql !== null}
+        title="确认执行高危语句"
+        confirmLabel="仍要执行"
+        destructive
+        onConfirm={() => settleDangerousSql(true)}
+        onCancel={() => settleDangerousSql(false)}
       >
-        <div style={{ marginBottom: 8 }}>
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            为当前 SQL 起一个名称；将绑定到当前连接，避免在其他连接下误加载。
-          </Text>
-        </div>
-        <Input
-          placeholder="例如：查询用户列表"
-          value={saveModalName}
-          onChange={(e) => setSaveModalName(e.target.value)}
-          autoFocus
-        />
-      </Modal>
+        <p className="m-0">
+          以下语句可能造成数据或整库不可恢复地丢失，是否仍要执行？
+        </p>
+        <ul className="m-0 max-h-[220px] overflow-auto pl-5 font-mono text-xs [overflow-wrap:anywhere]">
+          {dangerousSql?.map((sql, index) => (
+            <li key={index}>
+              {sql.length > 500 ? `${sql.slice(0, 500)}…` : sql}
+            </li>
+          ))}
+        </ul>
+      </ConfirmDialog>
     </div>
   );
 }

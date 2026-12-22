@@ -271,6 +271,30 @@ describe("parseColumnType", () => {
     });
   });
 
+  it("类型名转为小写，括号内的枚举值保留大小写", () => {
+    expect(parseColumnType("ENUM('Active','Off')")).toEqual({
+      dataType: "enum",
+      length: "'Active','Off'",
+      scale: "",
+      unsigned: false,
+    });
+  });
+
+  it.each([
+    ["int(10) unsigned zerofill", "int", "10", ""],
+    ["DECIMAL(10,2) UNSIGNED ZEROFILL", "decimal", "10", "2"],
+    ["float unsigned zerofill", "float", "", ""],
+    ["int(5) zerofill", "int", "5", ""],
+  ])("解析 %s，ZEROFILL 隐含 UNSIGNED", (type, dataType, length, scale) => {
+    expect(parseColumnType(type)).toEqual({
+      dataType,
+      length,
+      scale,
+      unsigned: true,
+      zerofill: true,
+    });
+  });
+
   it("解析 json 类型", () => {
     expect(parseColumnType("json")).toEqual({
       dataType: "json",
@@ -367,6 +391,13 @@ describe("parseColumnType + buildColumnType 往返一致性", () => {
     "datetime",
     "tinyint(1)",
     "json",
+    "enum('Active','Off')",
+    "set('A','b')",
+    "enum('A,B','C')",
+    "enum('A)','(B','C()')",
+    "enum('It''s','''Q''')",
+    "enum(' Lead','Trail ','Two  Spaces','')",
+    "enum('Int unsigned','X UNSIGNED')",
   ];
 
   testCases.forEach((type) => {

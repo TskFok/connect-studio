@@ -1,6 +1,6 @@
 import { useMemo } from "react";
-import { Button, Typography, message } from "antd";
-import { CopyOutlined } from "../common/icons";
+import { Copy } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useShallow } from "zustand/react/shallow";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
@@ -10,6 +10,8 @@ import {
   buildTableSqlExamples,
   type TableSqlExample,
 } from "../../utils/tableSqlExamples";
+import { SqlBlock } from "../common/SqlBlock";
+import { toast } from "../../utils/toast";
 
 export function TableSqlExamples() {
   const { selectedDatabase, selectedTable, selectedTableInfo, tableStructure } =
@@ -24,7 +26,6 @@ export function TableSqlExamples() {
   const databaseType = useConnectionStore(
     (s) => s.activeConnection?.config.database_type
   );
-  const [messageApi, contextHolder] = message.useMessage();
   const isView = selectedTableInfo?.table_type === "VIEW";
   const examples = useMemo(
     () =>
@@ -47,80 +48,53 @@ export function TableSqlExamples() {
         table: selectedTable,
         example: example.id,
       });
-      messageApi.success("SQL 已复制");
+      toast.success("SQL 已复制");
     } catch {
-      messageApi.error("复制失败");
+      toast.error("复制失败");
     }
   };
 
   return (
-    <div style={{ height: "100%", overflow: "auto", paddingRight: 8 }}>
-      {contextHolder}
-      <div style={{ marginBottom: 16 }}>
-        <Typography.Title level={5} style={{ margin: "0 0 4px" }}>
+    <div className="h-full overflow-auto pr-2">
+      <div className="mb-4">
+        <h5 className="m-0 mb-1 text-base font-semibold text-foreground">
           SQL 示例
-        </Typography.Title>
-        <Typography.Text type="secondary">
+        </h5>
+        <p className="m-0 text-muted-foreground">
           {
             "基于当前表结构生成。复制后请将 <…> 占位符替换为实际值，字符串需加单引号。"
           }
-        </Typography.Text>
+        </p>
       </div>
       {examples.map((example) => (
         <article
           key={example.id}
           aria-label={example.title}
-          style={{
-            marginBottom: 16,
-            border: "1px solid var(--border-color)",
-            borderRadius: 6,
-            overflow: "hidden",
-          }}
+          className="mb-4 overflow-hidden rounded-md border border-solid border-border"
         >
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: 12,
-              padding: "12px 16px",
-            }}
-          >
-            <div style={{ minWidth: 0 }}>
-              <Typography.Text strong>{example.title}</Typography.Text>
-              <div style={{ marginTop: 4 }}>
-                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-                  {example.description}
-                </Typography.Text>
+          <div className="flex items-center justify-between gap-3 px-4 py-3">
+            <div className="min-w-0">
+              <div className="font-semibold text-foreground">
+                {example.title}
+              </div>
+              <div className="mt-1 text-xs text-muted-foreground">
+                {example.description}
               </div>
             </div>
             <Button
-              size="small"
-              icon={<CopyOutlined />}
+              variant="outline"
+              size="compact-sm"
               aria-label={`复制${example.title} SQL`}
               onClick={() => void handleCopy(example)}
-              style={{ flexShrink: 0 }}
             >
+              <Copy />
               复制 SQL
             </Button>
           </div>
-          <pre
-            style={{
-              margin: 0,
-              padding: "12px 16px",
-              borderTop: "1px solid var(--border-color)",
-              background: "var(--bg-elevated)",
-              color: "var(--text-primary)",
-              fontSize: 13,
-              lineHeight: 1.6,
-              fontFamily:
-                "SFMono-Regular, Consolas, 'Liberation Mono', Menlo, monospace",
-              whiteSpace: "pre-wrap",
-              overflowWrap: "anywhere",
-            }}
-          >
-            <code>{example.sql}</code>
-          </pre>
+          <SqlBlock
+            sql={example.sql}
+            className="rounded-none border-0 border-t border-solid border-border px-4 text-[13px]"
+          />
         </article>
       ))}
     </div>

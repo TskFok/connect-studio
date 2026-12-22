@@ -189,9 +189,11 @@ describe("TableStructure 表元数据", () => {
     });
 
     render(<TableStructure />);
-    fireEvent.click(screen.getByLabelText("编辑列"));
+    fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));
 
-    expect(screen.getByText(/编辑列/)).toBeInTheDocument();
+    expect(
+      screen.getByRole("dialog", { name: '编辑列 "id"' })
+    ).toBeInTheDocument();
     expect(screen.queryByText("主键")).not.toBeInTheDocument();
   });
 
@@ -257,10 +259,10 @@ describe("TableStructure 表元数据", () => {
     expect(screen.getByText("sorting key")).toBeInTheDocument();
     expect(screen.queryByLabelText("拖拽调整顺序")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: /新增列/ })).toBeDisabled();
-    screen.getAllByLabelText("编辑列").forEach((button) => {
+    screen.getAllByLabelText(/^编辑列/).forEach((button) => {
       expect(button).toBeDisabled();
     });
-    screen.getAllByLabelText("删除列").forEach((button) => {
+    screen.getAllByLabelText(/^删除列/).forEach((button) => {
       expect(button).toBeDisabled();
     });
   });

@@ -1,75 +1,124 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Modal,
-  Form,
-  Select,
-  AutoComplete,
-  Switch,
-  Button,
-  Space,
-  Typography,
-  Alert,
-  Checkbox,
-} from "antd";
-import { SafeInput } from "../common/SafeInput";
-import { PlusOutlined, MinusCircleOutlined } from "../common/icons";
-import type { CreateTableRequest, CreateTableColumnDef } from "../../types";
-import {
-  MYSQL_DATA_TYPES,
-  UNSIGNED_TYPES,
-  LENGTH_TYPES,
-  SCALE_TYPES,
-  POSTGRES_DATA_TYPES,
-  POSTGRES_LENGTH_TYPES,
-  POSTGRES_SCALE_TYPES,
-  SQLITE_DATA_TYPES,
-  SQLITE_LENGTH_TYPES,
-  SQLITE_SCALE_TYPES,
-  SQLSERVER_DATA_TYPES,
-  SQLSERVER_LENGTH_TYPES,
-  SQLSERVER_SCALE_TYPES,
-  SQLSERVER_UNSIGNED_TYPES,
-  CLICKHOUSE_DATA_TYPES,
-  CLICKHOUSE_LENGTH_TYPES,
-  CLICKHOUSE_SCALE_TYPES,
-  CLICKHOUSE_UNSIGNED_TYPES,
-  getColumnTypeChangeValues,
-} from "../../utils/columnTypeUtils";
-import { formColumnToDef } from "../../utils/createTableFormUtils";
-import { useConnectionStore } from "../../stores/connectionStore";
-import { getDatabaseCapabilities } from "../../utils/databaseCapabilities";
-import { normalizeDatabaseType } from "../../utils/connectionConfig";
+import { useId, useState } from "react";
+import { CircleMinus, Loader2, Plus } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { useSqlPreview } from "../../hooks/useSqlPreview";
 import { previewCreateTable } from "../../services/tauriCommands";
+import { useConnectionStore } from "../../stores/connectionStore";
+import type { CreateTableRequest, DatabaseType } from "../../types";
+import {
+  COLUMN_TYPE_OPTIONS,
+  getColumnTypeChangeValues,
+  type ColumnTypeOptions,
+} from "../../utils/columnTypeUtils";
+import { normalizeDatabaseType } from "../../utils/connectionConfig";
+import { formColumnToDef } from "../../utils/createTableFormUtils";
+import { bindTextField, isObjectName } from "../../utils/formState";
+import { IconButton } from "../common/IconButton";
+import { OptionSelect } from "../common/OptionSelect";
+import { OrderedMultiSelect } from "../common/OrderedMultiSelect";
 import { SqlPreviewModal } from "../common/SqlPreviewModal";
 
-const { Text } = Typography;
+type ColumnValues = {
+  /** 仅用作列表 key。 */
+  key: number;
+  name: string;
+  data_type: string;
+  length: string;
+  scale: string;
+  unsigned: boolean;
+  nullable: boolean;
+  is_primary: boolean;
+  default_value: string;
+  extra: string;
+  comment: string;
+};
 
-/** 常用 MySQL 引擎列表 */
-const ENGINE_OPTIONS = ["InnoDB", "MyISAM", "MEMORY", "CSV", "ARCHIVE"];
-const CLICKHOUSE_ENGINE_OPTIONS = [
-  "MergeTree",
-  "ReplacingMergeTree",
-  "SummingMergeTree",
-  "AggregatingMergeTree",
-  "CollapsingMergeTree",
-];
+/** 各数据库建表表单的差异；未提供的可选项对应的字段不显示。 */
+interface TableDialect extends ColumnTypeOptions {
+  /** 列的额外属性，如自增。 */
+  extras?: string[];
+  comments: boolean;
+  primaryKey: boolean;
+  engines?: string[];
+  defaultType: string;
+  idColumn: Partial<ColumnValues>;
+}
 
-/** 常用额外属性列表（MySQL） */
-const MYSQL_EXTRA_OPTIONS = [
-  { label: "(无)", value: "" },
-  { label: "auto_increment", value: "auto_increment" },
-];
+const DIALECTS: Record<DatabaseType, TableDialect> = {
+  mysql: {
+    ...COLUMN_TYPE_OPTIONS.mysql,
+    extras: ["auto_increment"],
+    comments: true,
+    primaryKey: true,
+    engines: ["InnoDB", "MyISAM", "MEMORY", "CSV", "ARCHIVE"],
+    defaultType: "varchar",
+    idColumn: { data_type: "bigint", unsigned: true, extra: "auto_increment" },
+  },
+  postgres: {
+    ...COLUMN_TYPE_OPTIONS.postgres,
+    comments: true,
+    primaryKey: true,
+    defaultType: "varchar",
+    // bigserial 隐含 NOT NULL 与自动序列，不需要额外属性。
+    idColumn: { data_type: "bigserial" },
+  },
+  sqlite: {
+    ...COLUMN_TYPE_OPTIONS.sqlite,
+    comments: false,
+    primaryKey: true,
+    defaultType: "TEXT",
+    idColumn: { data_type: "INTEGER" },
+  },
+  sqlserver: {
+    ...COLUMN_TYPE_OPTIONS.sqlserver,
+    extras: ["identity"],
+    comments: true,
+    primaryKey: true,
+    defaultType: "nvarchar",
+    idColumn: { data_type: "bigint", extra: "identity" },
+  },
+  clickhouse: {
+    ...COLUMN_TYPE_OPTIONS.clickhouse,
+    comments: false,
+    primaryKey: false,
+    engines: [
+      "MergeTree",
+      "ReplacingMergeTree",
+      "SummingMergeTree",
+      "AggregatingMergeTree",
+      "CollapsingMergeTree",
+    ],
+    defaultType: "String",
+    idColumn: { data_type: "UInt64" },
+  },
+};
 
-/** PostgreSQL 不通过 extra 字段维护自增；通过 `serial`/`bigserial` 类型实现，故仅保留"(无)"。 */
-const POSTGRES_EXTRA_OPTIONS = [{ label: "(无)", value: "" }];
+let nextColumnKey = 0;
 
-const SQLSERVER_EXTRA_OPTIONS = [
-  { label: "(无)", value: "" },
-  { label: "identity", value: "identity" },
-];
+function newColumn(values: Partial<ColumnValues>): ColumnValues {
+  return {
+    name: "",
+    data_type: "",
+    length: "",
+    scale: "",
+    unsigned: false,
+    nullable: true,
+    is_primary: false,
+    default_value: "",
+    extra: "",
+    comment: "",
+    ...values,
+    key: nextColumnKey++,
+  };
+}
 
-interface CreateTableModalProps {
-  open: boolean;
+export interface CreateTableModalProps {
   onCancel: () => void;
   onSuccess: () => void;
   connId: string;
@@ -81,699 +130,396 @@ interface CreateTableModalProps {
   ) => Promise<void>;
 }
 
+/** 新建表。由调用方按需挂载，关闭即丢弃填写内容。 */
 export function CreateTableModal({
-  open,
   onCancel,
   onSuccess,
   connId,
   database,
   onCreateTable,
 }: CreateTableModalProps) {
-  const activeConnection = useConnectionStore((s) => s.activeConnection);
-  const capabilities = useMemo(
-    () => getDatabaseCapabilities(activeConnection?.config.database_type),
-    [activeConnection?.config.database_type]
-  );
+  const engineListId = useId();
   const databaseType = normalizeDatabaseType(
-    activeConnection?.config.database_type
+    useConnectionStore((s) => s.activeConnection?.config.database_type)
   );
-  const isSqlite = databaseType === "sqlite";
-  const isSqlServer = databaseType === "sqlserver";
+  const dialect = DIALECTS[databaseType];
   const isClickHouse = databaseType === "clickhouse";
-  const showEngine = capabilities.storageEngine || isClickHouse;
-  const showMysqlEngine = capabilities.storageEngine && !isClickHouse;
-  const dataTypeOptions = isSqlite
-    ? SQLITE_DATA_TYPES
-    : isClickHouse
-      ? CLICKHOUSE_DATA_TYPES
-      : isSqlServer
-        ? SQLSERVER_DATA_TYPES
-        : showMysqlEngine
-          ? MYSQL_DATA_TYPES
-          : POSTGRES_DATA_TYPES;
-  const lengthSet = isSqlite
-    ? SQLITE_LENGTH_TYPES
-    : isClickHouse
-      ? CLICKHOUSE_LENGTH_TYPES
-      : isSqlServer
-        ? SQLSERVER_LENGTH_TYPES
-        : showMysqlEngine
-          ? LENGTH_TYPES
-          : POSTGRES_LENGTH_TYPES;
-  const scaleSet = isSqlite
-    ? SQLITE_SCALE_TYPES
-    : isClickHouse
-      ? CLICKHOUSE_SCALE_TYPES
-      : isSqlServer
-        ? SQLSERVER_SCALE_TYPES
-        : showMysqlEngine
-          ? SCALE_TYPES
-          : POSTGRES_SCALE_TYPES;
-  const unsignedSet = isSqlServer
-    ? SQLSERVER_UNSIGNED_TYPES
-    : isClickHouse
-      ? CLICKHOUSE_UNSIGNED_TYPES
-      : showMysqlEngine
-        ? UNSIGNED_TYPES
-        : new Set<string>();
-  const extraOptions = showMysqlEngine
-    ? MYSQL_EXTRA_OPTIONS
-    : isSqlServer
-      ? SQLSERVER_EXTRA_OPTIONS
-      : POSTGRES_EXTRA_OPTIONS;
-  const defaultDataType = isSqlite
-    ? "TEXT"
-    : isClickHouse
-      ? "String"
-      : isSqlServer
-        ? "nvarchar"
-        : "varchar";
-  const idDefault = showMysqlEngine
-    ? {
+  const defaultEngine = dialect.engines?.[0] ?? "";
+
+  const [values, setValues] = useState(() => ({
+    table_name: "",
+    engine: defaultEngine,
+    order_by: [] as string[],
+    comment: "",
+    columns: [
+      newColumn({
         name: "id",
-        data_type: "bigint",
-        length: "",
-        scale: "",
-        unsigned: true,
         nullable: false,
-        is_primary: true,
-        default_value: "",
-        extra: "auto_increment",
-        comment: "",
-      }
-    : isClickHouse
-      ? {
-          name: "id",
-          data_type: "UInt64",
-          length: "",
-          scale: "",
-          unsigned: false,
-          nullable: false,
-          is_primary: false,
-          default_value: "",
-          extra: "",
-          comment: "",
-        }
-      : isSqlite
-        ? {
-            name: "id",
-            data_type: "INTEGER",
-            length: "",
-            scale: "",
-            unsigned: false,
-            nullable: false,
-            is_primary: true,
-            default_value: "",
-            extra: "",
-            comment: "",
-          }
-        : isSqlServer
-          ? {
-              name: "id",
-              data_type: "bigint",
-              length: "",
-              scale: "",
-              unsigned: false,
-              nullable: false,
-              is_primary: true,
-              default_value: "",
-              extra: "identity",
-              comment: "",
-            }
-          : {
-              // PostgreSQL 默认主键使用 bigserial（隐含 NOT NULL + 自动序列）
-              name: "id",
-              data_type: "bigserial",
-              length: "",
-              scale: "",
-              unsigned: false,
-              nullable: false,
-              is_primary: true,
-              default_value: "",
-              extra: "",
-              comment: "",
-            };
-  const [form] = Form.useForm();
-  const watchedColumns = Form.useWatch("columns", form) as
-    | Record<string, unknown>[]
-    | undefined;
-  const orderByOptions = useMemo(
-    () =>
-      (watchedColumns ?? [])
-        .map((col) => ((col?.name as string) || "").trim())
-        .filter((name) => name.length > 0)
-        .map((name) => ({ label: name, value: name })),
-    [watchedColumns]
-  );
+        is_primary: dialect.primaryKey,
+        ...dialect.idColumn,
+      }),
+    ],
+  }));
+  const [validating, setValidating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewSql, setPreviewSql] = useState<string[]>([]);
-  const [previewError, setPreviewError] = useState<string | null>(null);
-  const previewSequence = useRef(0);
+  const preview = useSqlPreview();
 
-  useEffect(() => {
-    previewSequence.current += 1;
-    setPreviewOpen(false);
-    setPreviewLoading(false);
-    return () => {
-      previewSequence.current += 1;
-    };
-  }, [connId, database, databaseType, open]);
+  const update = (patch: Partial<typeof values>) =>
+    setValues((current) => ({ ...current, ...patch }));
+  const updateColumn = (key: number, patch: Partial<ColumnValues>) =>
+    update({
+      columns: values.columns.map((column) =>
+        column.key === key ? { ...column, ...patch } : column
+      ),
+    });
 
-  const buildValidatedRequest = async (): Promise<CreateTableRequest> => {
-    const values = await form.validateFields();
+  const tableName = values.table_name.trim();
+  const tableNameError = !tableName
+    ? "请输入表名"
+    : isObjectName(tableName)
+      ? undefined
+      : "表名只能包含字母、数字和下划线";
+  const isValid =
+    !tableNameError && values.columns.every((column) => column.name.trim());
 
-    const typeConfig = {
-      scaleTypes: scaleSet,
-      unsignedTypes: unsignedSet,
-    };
-    const rawColumns: CreateTableColumnDef[] = (
-      values.columns as Record<string, unknown>[]
-    ).map((col) => formColumnToDef(col, typeConfig));
-    const columns = isSqlite
-      ? rawColumns.map((col) => ({
-          ...col,
-          extra: "",
-          comment: "",
-        }))
-      : isClickHouse
-        ? rawColumns.map((col) => ({
-            ...col,
-            extra: "",
-            comment: "",
-          }))
-        : rawColumns;
+  const columnNames = [
+    ...new Set(values.columns.map(({ name }) => name.trim()).filter(Boolean)),
+  ];
+  // 列改名或删除后，已选的排序列随之失效。
+  const orderBy = values.order_by.filter((name) => columnNames.includes(name));
 
-    const primaryKeys: string[] = isClickHouse
-      ? []
-      : (values.columns || [])
-          .map((col: Record<string, unknown>) => ({
-            name: ((col.name as string) || "").trim(),
-            isPrimary: col.is_primary === true,
-          }))
-          .filter(
-            (col: { name: string; isPrimary: boolean }) =>
-              col.isPrimary && col.name.length > 0
-          )
-          .map((col: { name: string; isPrimary: boolean }) => col.name);
-    const orderBy = ((values.order_by as string[] | undefined) ?? [])
-      .map((name) => name.trim())
-      .filter((name) => name.length > 0);
+  const buildRequest = (): CreateTableRequest => ({
+    table_name: tableName,
+    columns: values.columns.map((column) =>
+      formColumnToDef(column, dialect)
+    ),
+    primary_keys: values.columns
+      .filter((column) => column.is_primary)
+      .map((column) => column.name.trim()),
+    engine: values.engine.trim() || defaultEngine,
+    order_by: isClickHouse ? orderBy : undefined,
+    comment: values.comment.trim(),
+  });
 
-    const request: CreateTableRequest = {
-      table_name: values.table_name.trim(),
-      columns,
-      primary_keys: primaryKeys,
-      // PostgreSQL/SQLite 不需要 engine，后端读取此字段在对应路径下被忽略
-      engine: isClickHouse
-        ? values.engine || "MergeTree"
-        : showMysqlEngine
-          ? values.engine || "InnoDB"
-          : "",
-      order_by: isClickHouse ? orderBy : undefined,
-      comment: isSqlite || isClickHouse ? "" : (values.comment || "").trim(),
-    };
-
-    return request;
-  };
-
-  const handleClosePreview = () => {
-    previewSequence.current += 1;
-    setPreviewOpen(false);
-    setPreviewLoading(false);
-  };
-
-  const handlePreview = async () => {
-    const sequence = ++previewSequence.current;
-    let request: CreateTableRequest;
-    try {
-      request = await buildValidatedRequest();
-    } catch {
-      return;
-    }
-
-    if (sequence !== previewSequence.current) return;
-    setPreviewOpen(true);
-    setPreviewLoading(true);
-    setPreviewSql([]);
-    setPreviewError(null);
-    try {
-      const sql = await previewCreateTable(connId, database, request);
-      if (sequence === previewSequence.current) setPreviewSql(sql);
-    } catch (e) {
-      if (sequence === previewSequence.current) {
-        setPreviewError(e instanceof Error ? e.message : String(e));
-      }
-    } finally {
-      if (sequence === previewSequence.current) setPreviewLoading(false);
-    }
+  const handlePreview = () => {
+    setValidating(true);
+    if (!isValid) return;
+    void preview.show(() =>
+      previewCreateTable(connId, database, buildRequest())
+    );
   };
 
   const handleSubmit = async () => {
+    setValidating(true);
+    if (!isValid) return;
+    setSubmitting(true);
+    setError(null);
     try {
-      const request = await buildValidatedRequest();
-      setSubmitting(true);
-      setError(null);
-      await onCreateTable(connId, database, request);
-      handleClosePreview();
-      form.resetFields();
+      await onCreateTable(connId, database, buildRequest());
       onSuccess();
     } catch (e) {
-      if (typeof e === "string") {
-        setError(e);
-      } else if (e instanceof Error) {
-        setError(e.message);
-      }
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setSubmitting(false);
     }
   };
 
-  const handleCancel = () => {
-    handleClosePreview();
-    form.resetFields();
-    setError(null);
-    onCancel();
+  const renderColumn = (column: ColumnValues, index: number) => {
+    const label = (field: string) => `第 ${index + 1} 列${field}`;
+    const change = (patch: Partial<ColumnValues>) =>
+      updateColumn(column.key, patch);
+    const hasScale = dialect.scaleTypes.has(column.data_type);
+    const hasLength = hasScale || dialect.lengthTypes.has(column.data_type);
+    const nameMissing = validating && !column.name.trim();
+    return (
+      <div key={column.key} className="flex items-start gap-1.5">
+        <div className="w-32 shrink-0">
+          <Input
+            size="compact"
+            aria-label={label("名称")}
+            aria-invalid={nameMissing || undefined}
+            className={nameMissing ? "border-destructive" : undefined}
+            placeholder="列名"
+            {...bindTextField(column, "name", change)}
+          />
+          {nameMissing ? (
+            <p role="alert" className="mb-0 mt-1 text-xs text-destructive">
+              必填
+            </p>
+          ) : null}
+        </div>
+        <OptionSelect
+          aria-label={label("类型")}
+          className="w-36 shrink-0"
+          value={column.data_type}
+          onChange={(dataType) =>
+            change(getColumnTypeChangeValues(dataType, databaseType, column))
+          }
+          options={dialect.dataTypes}
+          placeholder="类型"
+        />
+        <Input
+          size="compact"
+          aria-label={label("长度")}
+          className="w-[70px] shrink-0"
+          placeholder={hasLength ? "长度" : "-"}
+          disabled={!hasLength}
+          {...bindTextField(column, "length", change)}
+        />
+        <Input
+          size="compact"
+          aria-label={label("小数位")}
+          className="w-[70px] shrink-0"
+          placeholder={hasScale ? "精度" : "-"}
+          disabled={!hasScale}
+          {...bindTextField(column, "scale", change)}
+        />
+        {dialect.unsignedTypes ? (
+          <div className="flex h-[var(--cs-control-md)] w-16 shrink-0 items-center justify-center">
+            <Checkbox
+              aria-label={label(" UNSIGNED")}
+              disabled={!dialect.unsignedTypes.has(column.data_type)}
+              checked={column.unsigned}
+              onChange={(event) => change({ unsigned: event.target.checked })}
+            />
+          </div>
+        ) : null}
+        <div className="flex h-[var(--cs-control-md)] w-[50px] shrink-0 items-center justify-center">
+          <Switch
+            aria-label={label("可空")}
+            checked={column.nullable}
+            onChange={(event) => change({ nullable: event.target.checked })}
+          />
+        </div>
+        {dialect.primaryKey ? (
+          <div className="flex h-[var(--cs-control-md)] w-[50px] shrink-0 items-center justify-center">
+            <Switch
+              aria-label={label("主键")}
+              checked={column.is_primary}
+              onChange={(event) =>
+                change({ is_primary: event.target.checked })
+              }
+            />
+          </div>
+        ) : null}
+        <Input
+          size="compact"
+          aria-label={label("默认值")}
+          className="w-28 shrink-0"
+          placeholder="默认值"
+          {...bindTextField(column, "default_value", change)}
+        />
+        {dialect.extras ? (
+          <OptionSelect
+            aria-label={label("额外属性")}
+            className="w-36 shrink-0"
+            value={column.extra}
+            onChange={(extra) => change({ extra })}
+            options={dialect.extras.map((value) => ({ value, label: value }))}
+            placeholder="(无)"
+            clearLabel="(无)"
+          />
+        ) : null}
+        {dialect.comments ? (
+          <Input
+            size="compact"
+            aria-label={label("注释")}
+            className="w-44 flex-1"
+            placeholder="注释"
+            {...bindTextField(column, "comment", change)}
+          />
+        ) : null}
+        {values.columns.length > 1 ? (
+          <IconButton
+            label={`删除第 ${index + 1} 列`}
+            danger
+            className="h-[var(--cs-control-md)]"
+            onClick={() =>
+              update({
+                columns: values.columns.filter(({ key }) => key !== column.key),
+              })
+            }
+          >
+            <CircleMinus />
+          </IconButton>
+        ) : null}
+      </div>
+    );
   };
 
   return (
-    <Modal
-      title={`新建表 — ${database}`}
-      open={open}
-      onCancel={handleCancel}
-      width={1120}
-      style={{ top: 48, paddingBottom: 32 }}
-      styles={{
-        body: { maxHeight: "calc(100vh - 220px)", overflowY: "auto" },
-      }}
-      destroyOnHidden
-      footer={[
-        <Button key="cancel" onClick={handleCancel}>
-          取消
-        </Button>,
-        <Button
-          key="preview"
-          onClick={handlePreview}
-          loading={previewLoading}
-          disabled={submitting}
-        >
-          SQL 预览
-        </Button>,
-        <Button
-          key="submit"
-          type="primary"
-          loading={submitting}
-          disabled={previewLoading}
-          onClick={handleSubmit}
-        >
-          创建
-        </Button>,
-      ]}
-    >
-      {error && (
-        <Alert
-          type="error"
-          message="创建失败"
-          description={error}
-          showIcon
-          closable
-          onClose={() => setError(null)}
-          style={{ marginBottom: 16 }}
-        />
-      )}
-
-      <Form
-        form={form}
-        layout="vertical"
-        size="small"
-        initialValues={{
-          engine: isClickHouse ? "MergeTree" : "InnoDB",
-          order_by: [],
-          columns: [idDefault],
-        }}
-      >
-        {/* 基本信息 */}
-        <Space
-          size={16}
-          align="start"
-          style={{ width: "100%", marginBottom: 8 }}
-        >
-          <Form.Item
-            name="table_name"
-            label="表名"
-            rules={[
-              { required: true, message: "请输入表名" },
-              {
-                pattern: /^[a-zA-Z_][a-zA-Z0-9_]*$/,
-                message: "表名只能包含字母、数字和下划线",
-              },
-            ]}
-            style={{ width: 240 }}
-          >
-            <SafeInput placeholder="例如: users" />
-          </Form.Item>
-
-          {showEngine && (
-            <Form.Item
-              name="engine"
-              label={isClickHouse ? "ClickHouse 引擎" : "存储引擎"}
-              style={{ width: isClickHouse ? 220 : 160 }}
+    <>
+      <WorkspaceDialog
+        open
+        title={`新建表 — ${database}`}
+        panelClassName="max-w-[1120px]"
+        dismissible={!submitting}
+        onClose={onCancel}
+        footer={
+          <>
+            <Button variant="outline" disabled={submitting} onClick={onCancel}>
+              取消
+            </Button>
+            <Button
+              variant="outline"
+              disabled={submitting || preview.loading}
+              onClick={handlePreview}
             >
-              {isClickHouse ? (
-                <AutoComplete
-                  options={CLICKHOUSE_ENGINE_OPTIONS.map((e) => ({
-                    label: e,
-                    value: e,
-                  }))}
-                  filterOption={(input, option) =>
-                    String(option?.value ?? "")
-                      .toLowerCase()
-                      .includes(input.toLowerCase())
-                  }
-                />
-              ) : (
-                <Select
-                  options={ENGINE_OPTIONS.map((e) => ({
-                    label: e,
-                    value: e,
-                  }))}
-                  showSearch
+              SQL 预览
+            </Button>
+            <Button
+              disabled={submitting || preview.loading}
+              onClick={() => void handleSubmit()}
+            >
+              {submitting ? <Loader2 className="animate-spin" /> : null}
+              创建
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-4">
+          {error ? (
+            <Alert
+              variant="destructive"
+              title="创建失败"
+              onClose={() => setError(null)}
+            >
+              {error}
+            </Alert>
+          ) : null}
+
+          <div className="flex flex-wrap items-start gap-4">
+            <FormField
+              label="表名"
+              required
+              className="w-60"
+              error={validating ? tableNameError : undefined}
+            >
+              {(control) => (
+                <Input
+                  {...control}
+                  size="compact"
+                  placeholder="例如: users"
+                  {...bindTextField(values, "table_name", update)}
                 />
               )}
-            </Form.Item>
-          )}
+            </FormField>
+            {dialect.engines ? (
+              <FormField
+                label={isClickHouse ? "ClickHouse 引擎" : "存储引擎"}
+                className={isClickHouse ? "w-56" : "w-40"}
+              >
+                {(control) =>
+                  isClickHouse ? (
+                    // 引擎可带参数，允许自由输入。
+                    <>
+                      <Input
+                        {...control}
+                        size="compact"
+                        list={engineListId}
+                        {...bindTextField(values, "engine", update)}
+                      />
+                      <datalist id={engineListId}>
+                        {dialect.engines?.map((engine) => (
+                          <option key={engine} value={engine} />
+                        ))}
+                      </datalist>
+                    </>
+                  ) : (
+                    <OptionSelect
+                      {...control}
+                      value={values.engine}
+                      onChange={(engine) => update({ engine })}
+                      options={(dialect.engines ?? []).map((value) => ({
+                        value,
+                        label: value,
+                      }))}
+                    />
+                  )
+                }
+              </FormField>
+            ) : null}
+            {isClickHouse ? (
+              <FormField label="ORDER BY" className="w-64">
+                {(control) => (
+                  <OrderedMultiSelect
+                    {...control}
+                    values={orderBy}
+                    onChange={(next) => update({ order_by: next })}
+                    options={columnNames}
+                    placeholder="默认 tuple()"
+                  />
+                )}
+              </FormField>
+            ) : null}
+            {dialect.comments ? (
+              <FormField label="表注释" className="w-72">
+                {(control) => (
+                  <Input
+                    {...control}
+                    size="compact"
+                    placeholder="可选"
+                    {...bindTextField(values, "comment", update)}
+                  />
+                )}
+              </FormField>
+            ) : null}
+          </div>
 
-          {isClickHouse && (
-            <Form.Item name="order_by" label="ORDER BY" style={{ width: 260 }}>
-              <Select
-                mode="tags"
-                options={orderByOptions}
-                tokenSeparators={[","]}
-                placeholder="默认 tuple()"
-              />
-            </Form.Item>
-          )}
-
-          {!isSqlite && !isClickHouse && (
-            <Form.Item name="comment" label="表注释" style={{ width: 300 }}>
-              <SafeInput placeholder="可选" />
-            </Form.Item>
-          )}
-        </Space>
-
-        {/* 列定义 */}
-        <Form.Item
-          label={
-            <Text strong style={{ fontSize: 13 }}>
+          <section aria-label="列定义">
+            <h3 className="mb-2 mt-0 text-[length:var(--cs-font-size-base)] font-semibold">
               列定义
-            </Text>
-          }
-          required
-        >
-          <Form.List
-            name="columns"
-            rules={[
-              {
-                validator: async (_, cols) => {
-                  if (!cols || cols.length === 0) {
-                    return Promise.reject(new Error("至少需要定义一个列"));
-                  }
-                },
-              },
-            ]}
-          >
-            {(fields, { add, remove }, { errors }) => (
-              <>
-                {/* 表头 */}
+            </h3>
+            <div className="overflow-x-auto pb-1">
+              <div className="flex min-w-max flex-col gap-1.5 p-0.5">
                 <div
-                  style={{
-                    display: "flex",
-                    gap: 6,
-                    marginBottom: 4,
-                    paddingLeft: 2,
-                    fontSize: 11,
-                    color: "var(--text-secondary)",
-                  }}
+                  aria-hidden="true"
+                  className="flex gap-1.5 text-[11px] text-muted-foreground"
                 >
-                  <span style={{ width: 130 }}>列名 *</span>
-                  <span style={{ width: 130 }}>类型 *</span>
-                  <span style={{ width: 70 }}>长度</span>
-                  <span style={{ width: 70 }}>小数位</span>
-                  {!isSqlite && !isClickHouse && (
-                    <span style={{ width: 50 }}>UNSIGNED</span>
-                  )}
-                  <span style={{ width: 50 }}>可空</span>
-                  {!isClickHouse && <span style={{ width: 50 }}>主键</span>}
-                  <span style={{ width: 100 }}>默认值</span>
-                  {!isSqlite && !isClickHouse && (
-                    <span style={{ width: 110 }}>额外</span>
-                  )}
-                  {!isSqlite && !isClickHouse && (
-                    <span style={{ width: 260 }}>注释</span>
-                  )}
+                  <span className="w-32">列名 *</span>
+                  <span className="w-36">类型 *</span>
+                  <span className="w-[70px]">长度</span>
+                  <span className="w-[70px]">小数位</span>
+                  {dialect.unsignedTypes ? (
+                    <span className="w-16 text-center">UNSIGNED</span>
+                  ) : null}
+                  <span className="w-[50px] text-center">可空</span>
+                  {dialect.primaryKey ? (
+                    <span className="w-[50px] text-center">主键</span>
+                  ) : null}
+                  <span className="w-28">默认值</span>
+                  {dialect.extras ? <span className="w-36">额外</span> : null}
+                  {dialect.comments ? <span>注释</span> : null}
                 </div>
-
-                <div style={{ maxHeight: 320, overflow: "auto" }}>
-                  {fields.map(({ key, name, ...restField }) => {
-                    const currentDataType = form.getFieldValue([
-                      "columns",
-                      name,
-                      "data_type",
-                    ]) as string;
-                    const showLength =
-                      lengthSet.has(currentDataType) ||
-                      scaleSet.has(currentDataType);
-                    const showScale = scaleSet.has(currentDataType);
-                    const showUnsigned = unsignedSet.has(currentDataType);
-
-                    return (
-                      <div
-                        key={key}
-                        style={{
-                          display: "flex",
-                          gap: 6,
-                          marginBottom: 6,
-                          alignItems: "flex-start",
-                        }}
-                      >
-                        {/* 列名 */}
-                        <Form.Item
-                          {...restField}
-                          name={[name, "name"]}
-                          rules={[{ required: true, message: "必填" }]}
-                          style={{ marginBottom: 0, width: 130 }}
-                        >
-                          <SafeInput placeholder="列名" />
-                        </Form.Item>
-
-                        {/* 数据类型 */}
-                        <Form.Item
-                          {...restField}
-                          name={[name, "data_type"]}
-                          rules={[{ required: true, message: "必选" }]}
-                          style={{ marginBottom: 0, width: 130 }}
-                        >
-                          <Select
-                            placeholder="类型"
-                            options={dataTypeOptions}
-                            showSearch
-                            filterOption={(input, option) => {
-                              const opt = option as {
-                                value?: string;
-                                options?: { value: string; label: string }[];
-                              };
-                              if (opt.value) {
-                                return opt.value
-                                  .toLowerCase()
-                                  .includes(input.toLowerCase());
-                              }
-                              if (opt.options) {
-                                return opt.options.some(
-                                  (o) =>
-                                    o.value
-                                      .toLowerCase()
-                                      .includes(input.toLowerCase()) ||
-                                    o.label
-                                      .toLowerCase()
-                                      .includes(input.toLowerCase())
-                                );
-                              }
-                              return false;
-                            }}
-                            onChange={(dataType: string) => {
-                              const column = form.getFieldValue([
-                                "columns",
-                                name,
-                              ]);
-                              form.setFieldValue(["columns", name], {
-                                ...column,
-                                ...getColumnTypeChangeValues(
-                                  dataType,
-                                  databaseType,
-                                  column
-                                ),
-                              });
-                            }}
-                          />
-                        </Form.Item>
-
-                        {/* 长度 */}
-                        <Form.Item
-                          {...restField}
-                          name={[name, "length"]}
-                          style={{ marginBottom: 0, width: 70 }}
-                        >
-                          <SafeInput
-                            placeholder={showLength ? "长度" : "-"}
-                            disabled={!showLength}
-                          />
-                        </Form.Item>
-
-                        {/* 小数位 */}
-                        <Form.Item
-                          {...restField}
-                          name={[name, "scale"]}
-                          style={{ marginBottom: 0, width: 70 }}
-                        >
-                          <SafeInput
-                            placeholder={showScale ? "精度" : "-"}
-                            disabled={!showScale}
-                          />
-                        </Form.Item>
-
-                        {/* UNSIGNED */}
-                        {!isSqlite && !isClickHouse && (
-                          <Form.Item
-                            {...restField}
-                            name={[name, "unsigned"]}
-                            valuePropName="checked"
-                            style={{
-                              marginBottom: 0,
-                              width: 50,
-                              textAlign: "center",
-                            }}
-                          >
-                            <Checkbox disabled={!showUnsigned} />
-                          </Form.Item>
-                        )}
-
-                        {/* 可空 */}
-                        <Form.Item
-                          {...restField}
-                          name={[name, "nullable"]}
-                          valuePropName="checked"
-                          style={{
-                            marginBottom: 0,
-                            width: 50,
-                            textAlign: "center",
-                          }}
-                        >
-                          <Switch size="small" />
-                        </Form.Item>
-
-                        {/* 主键 */}
-                        {!isClickHouse && (
-                          <Form.Item
-                            {...restField}
-                            name={[name, "is_primary"]}
-                            valuePropName="checked"
-                            style={{
-                              marginBottom: 0,
-                              width: 50,
-                              textAlign: "center",
-                            }}
-                          >
-                            <Switch size="small" />
-                          </Form.Item>
-                        )}
-
-                        {/* 默认值 */}
-                        <Form.Item
-                          {...restField}
-                          name={[name, "default_value"]}
-                          style={{ marginBottom: 0, width: 100 }}
-                        >
-                          <SafeInput placeholder="默认值" />
-                        </Form.Item>
-
-                        {/* 额外属性 */}
-                        {!isSqlite && !isClickHouse && (
-                          <Form.Item
-                            {...restField}
-                            name={[name, "extra"]}
-                            style={{ marginBottom: 0, width: 110 }}
-                          >
-                            <Select
-                              placeholder="额外"
-                              options={extraOptions}
-                              allowClear
-                            />
-                          </Form.Item>
-                        )}
-
-                        {/* 注释 */}
-                        {!isSqlite && !isClickHouse && (
-                          <Form.Item
-                            {...restField}
-                            name={[name, "comment"]}
-                            style={{ marginBottom: 0, width: 260 }}
-                          >
-                            <SafeInput placeholder="注释" />
-                          </Form.Item>
-                        )}
-
-                        {/* 删除行 */}
-                        {fields.length > 1 && (
-                          <MinusCircleOutlined
-                            style={{
-                              color: "#ff4d4f",
-                              fontSize: 16,
-                              cursor: "pointer",
-                              marginTop: 8,
-                            }}
-                            onClick={() => remove(name)}
-                          />
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-
-                <Button
-                  type="dashed"
-                  onClick={() =>
-                    add({
-                      name: "",
-                      ...getColumnTypeChangeValues(
-                        defaultDataType,
+                {values.columns.map(renderColumn)}
+              </div>
+            </div>
+            <Button
+              variant="outline"
+              size="compact"
+              className="mt-2 w-full border-dashed"
+              onClick={() =>
+                update({
+                  columns: [
+                    ...values.columns,
+                    newColumn(
+                      getColumnTypeChangeValues(
+                        dialect.defaultType,
                         databaseType
-                      ),
-                      nullable: true,
-                      is_primary: false,
-                      default_value: "",
-                      comment: "",
-                    })
-                  }
-                  icon={<PlusOutlined />}
-                  style={{ width: "100%", marginTop: 4 }}
-                >
-                  添加列
-                </Button>
-                <Form.ErrorList errors={errors} />
-              </>
-            )}
-          </Form.List>
-        </Form.Item>
-      </Form>
-      <SqlPreviewModal
-        open={open && previewOpen}
-        loading={previewLoading}
-        sql={previewSql}
-        error={previewError}
-        onClose={handleClosePreview}
-      />
-    </Modal>
+                      )
+                    ),
+                  ],
+                })
+              }
+            >
+              <Plus />
+              添加列
+            </Button>
+          </section>
+        </div>
+      </WorkspaceDialog>
+      <SqlPreviewModal {...preview.modalProps} />
+    </>
   );
 }

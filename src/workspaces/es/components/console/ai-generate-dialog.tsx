@@ -1,8 +1,8 @@
 import { Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
-import { Textarea } from "../ui/textarea";
+import { Button } from "@/components/ui/button";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { Textarea } from "@/components/ui/textarea";
 
 type AiGenerateDialogProps = {
   open: boolean;
@@ -55,7 +55,7 @@ export function AiGenerateDialog({
   }
 
   return (
-    <Dialog
+    <WorkspaceDialog
       open={open}
       title="AI 生成请求"
       description="输入自然语言描述，AI 将生成可直接执行的 Elasticsearch Console 请求，不会连接集群。"
@@ -63,25 +63,25 @@ export function AiGenerateDialog({
       onClose={onClose}
       footer={
         <>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" size="compact" onClick={onClose}>
             关闭
           </Button>
           {!aiEnabled || !aiConfigured ? (
-            <Button variant="outline" onClick={onOpenSettings}>
+            <Button variant="outline" size="compact" onClick={onOpenSettings}>
               配置 AI
             </Button>
           ) : null}
-          <Button variant="outline" onClick={handleGenerate} disabled={!canGenerate}>
+          <Button variant="outline" size="compact" onClick={handleGenerate} disabled={!canGenerate}>
             {isGenerating ? (
               <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="animate-spin" />
                 生成中...
               </>
             ) : (
               "生成请求"
             )}
           </Button>
-          {generatedContent && !isGenerating ? <Button onClick={onApply}>应用到编辑器</Button> : null}
+          {generatedContent && !isGenerating ? <Button size="compact" onClick={onApply}>应用到编辑器</Button> : null}
         </>
       }
     >
@@ -101,6 +101,7 @@ export function AiGenerateDialog({
             请求描述
           </label>
           <Textarea
+            size="compact"
             id="ai-generate-description"
             className="mt-2 min-h-[120px]"
             placeholder="例如：在 users 索引中搜索 status 为 active 且 age 大于 18 的用户，返回前 10 条"
@@ -146,6 +147,6 @@ export function AiGenerateDialog({
           </div>
         ) : null}
       </div>
-    </Dialog>
+    </WorkspaceDialog>
   );
 }

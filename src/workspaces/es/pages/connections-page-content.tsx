@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { toast } from "sonner";
 import { asString } from "../lib/utils";
-import { Button } from "../components/ui/button";
+import { Button } from "@/components/ui/button";
 import { ConnectionEditorPanel } from "../components/connections/connection-editor-panel";
 import { ConnectionsSidebarPanel } from "../components/connections/connections-sidebar-panel";
 import { EsConnectionHub } from "../components/connections/es-connection-hub";
@@ -12,7 +12,7 @@ import { EsHomeSidebar } from "../components/connections/es-home-sidebar";
 import { EsResizableSidebar } from "../components/connections/es-resizable-sidebar";
 import { SshProfileDialog } from "../components/connections/ssh-profile-dialog";
 import { EsSheetNavigation, type EsWorkspaceSection } from "../components/es-sheet-navigation";
-import { Dialog } from "../components/ui/dialog";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import {
   getAuthSecretFromForm,
   getSshTunnelForProfile,
@@ -655,12 +655,12 @@ export function ConnectionsPage() {
             <header className="es-sheet-header">
               <Button
                 variant="ghost"
-                size="icon"
+                size="compact-icon"
                 aria-label="展开侧栏"
                 title="展开侧栏 (⌘B)"
                 onClick={toggleSidebar}
               >
-                <PanelLeftOpen className="h-4 w-4" />
+                <PanelLeftOpen />
               </Button>
               <EsSheetNavigation
                 current="connections"
@@ -730,7 +730,7 @@ export function ConnectionsPage() {
         onSave={() => sshSaveMutation.mutate(sshFormValues)}
       />
 
-      <Dialog
+      <WorkspaceDialog
         open={pendingLeave != null}
         title="放弃未保存的更改？"
         description="离开后，当前表单里尚未保存的修改会丢失。"
@@ -738,17 +738,17 @@ export function ConnectionsPage() {
         onConfirm={confirmPendingLeave}
         footer={
           <>
-            <Button variant="outline" onClick={() => setPendingLeave(null)}>
+            <Button variant="outline" size="compact" onClick={() => setPendingLeave(null)}>
               继续编辑
             </Button>
-            <Button onClick={confirmPendingLeave}>放弃更改</Button>
+            <Button size="compact" onClick={confirmPendingLeave}>放弃更改</Button>
           </>
         }
       >
         <div className="text-sm leading-7 text-muted-foreground">确认放弃后，会执行刚才的操作。</div>
-      </Dialog>
+      </WorkspaceDialog>
 
-      <Dialog
+      <WorkspaceDialog
         open={pendingDeleteConnection != null}
         title="确认删除"
         description={
@@ -763,20 +763,20 @@ export function ConnectionsPage() {
         confirmDisabled={deletingConnection}
         footer={
           <>
-            <Button variant="outline" disabled={deletingConnection} onClick={() => setPendingDeleteConnection(null)}>
+            <Button variant="outline" size="compact" disabled={deletingConnection} onClick={() => setPendingDeleteConnection(null)}>
               取消
             </Button>
-            <Button variant="destructive" disabled={deletingConnection} onClick={() => void submitDeleteConnectionDialog()}>
-              {deletingConnection ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
+            <Button variant="destructive" size="compact" disabled={deletingConnection} onClick={() => void submitDeleteConnectionDialog()}>
+              {deletingConnection ? <Loader2 className="animate-spin" /> : null}
               删除
             </Button>
           </>
         }
       >
         <div className="text-sm leading-7 text-muted-foreground">删除后不可恢复。</div>
-      </Dialog>
+      </WorkspaceDialog>
 
-      <Dialog
+      <WorkspaceDialog
         open={pendingDeleteSshProfile != null}
         title="确认删除"
         description={
@@ -796,20 +796,20 @@ export function ConnectionsPage() {
         confirmDisabled={deletingSshProfile}
         footer={
           <>
-            <Button variant="outline" disabled={deletingSshProfile} onClick={() => setPendingDeleteSshProfile(null)}>
+            <Button variant="outline" size="compact" disabled={deletingSshProfile} onClick={() => setPendingDeleteSshProfile(null)}>
               取消
             </Button>
-            <Button variant="destructive" disabled={deletingSshProfile} onClick={() => void submitDeleteSshProfileDialog()}>
-              {deletingSshProfile ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
+            <Button variant="destructive" size="compact" disabled={deletingSshProfile} onClick={() => void submitDeleteSshProfileDialog()}>
+              {deletingSshProfile ? <Loader2 className="animate-spin" /> : null}
               删除
             </Button>
           </>
         }
       >
         <div className="text-sm leading-7 text-muted-foreground">删除后不可恢复。</div>
-      </Dialog>
+      </WorkspaceDialog>
 
-      <Dialog
+      <WorkspaceDialog
         open={pendingHostKeyTrust != null}
         title="核验终端 SSH 主机指纹"
         description={
@@ -833,6 +833,7 @@ export function ConnectionsPage() {
           <>
             <Button
               variant="outline"
+              size="compact"
               disabled={trustingHostKey}
               onClick={() => {
                 setPendingHostKeyTrust(null);
@@ -842,10 +843,11 @@ export function ConnectionsPage() {
               取消
             </Button>
             <Button
+              size="compact"
               disabled={!hostKeyTrustChecked || trustingHostKey}
               onClick={() => void handleConfirmTrustHostKey()}
             >
-              {trustingHostKey ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
+              {trustingHostKey ? <Loader2 className="animate-spin" /> : null}
               信任并测试通道
             </Button>
           </>
@@ -869,7 +871,7 @@ export function ConnectionsPage() {
             </label>
           </div>
         ) : null}
-      </Dialog>
+      </WorkspaceDialog>
     </div>
   );
 }

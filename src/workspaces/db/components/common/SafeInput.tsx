@@ -4,7 +4,7 @@ import type { PasswordProps } from "antd/es/input/Password";
 import type { TextAreaProps } from "antd/es/input/TextArea";
 import type { TextAreaRef } from "antd/es/input/TextArea";
 import { forwardRef } from "react";
-import { sanitizeQuotes } from "../../utils/safeInputUtils";
+import { readSafeInputValue, sanitizeQuotes } from "../../utils/safeInputUtils";
 
 const SAFE_PROPS = {
   autoCapitalize: "off" as const,
@@ -18,15 +18,7 @@ const SAFE_PROPS = {
  */
 export const SafeInput = forwardRef<InputRef, InputProps>((props, ref) => {
   const handleChange: InputProps["onChange"] = (e) => {
-    const raw = e.target.value;
-    const sanitized = sanitizeQuotes(raw);
-    if (sanitized !== raw) {
-      const cursorPos = e.target.selectionStart;
-      e.target.value = sanitized;
-      if (cursorPos !== null) {
-        e.target.setSelectionRange(cursorPos, cursorPos);
-      }
-    }
+    readSafeInputValue(e.target);
     props.onChange?.(e);
   };
 
@@ -39,11 +31,7 @@ SafeInput.displayName = "SafeInput";
 export const SafeInputPassword = forwardRef<InputRef, PasswordProps>(
   (props, ref) => {
     const handleChange: PasswordProps["onChange"] = (e) => {
-      const raw = e.target.value;
-      const sanitized = sanitizeQuotes(raw);
-      if (sanitized !== raw) {
-        e.target.value = sanitized;
-      }
+      readSafeInputValue(e.target);
       props.onChange?.(e);
     };
 

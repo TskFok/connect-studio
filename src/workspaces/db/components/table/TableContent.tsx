@@ -1,4 +1,3 @@
-import { useShallow } from "zustand/react/shallow";
 import {
   lazy,
   Suspense,
@@ -7,17 +6,23 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { Alert, Button, Tabs, Spin } from "antd";
 import {
-  TableOutlined,
-  UnorderedListOutlined,
-  CodeOutlined,
-  BarChartOutlined,
-  ThunderboltOutlined,
-  LinkOutlined,
-} from "../common/icons";
+  ChartColumn,
+  Code,
+  Link,
+  List,
+  Loader2,
+  Table,
+  Zap,
+  type LucideIcon,
+} from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { useConnectionStore } from "../../stores/connectionStore";
+import { ScrollTabsList } from "../common/ScrollTabsList";
 import { TableStructure } from "./TableStructure";
 import { TableData } from "./TableData";
 import { TableSqlExamples } from "./TableSqlExamples";
@@ -43,14 +48,94 @@ const ForeignKeyList = lazy(() =>
   }))
 );
 
-const lazyTabFallback = (
-  <div style={{ display: "flex", justifyContent: "center", padding: 24 }}>
-    <Spin size="small" />
-  </div>
-);
+function LoadingIndicator({ label }: { label: string }) {
+  return (
+    <div
+      role="status"
+      className="flex items-center justify-center gap-2 p-6 text-xs text-muted-foreground"
+    >
+      <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden="true" />
+      {label}
+    </div>
+  );
+}
 
 function withLazyTab(children: ReactNode) {
-  return <Suspense fallback={lazyTabFallback}>{children}</Suspense>;
+  return (
+    <Suspense fallback={<LoadingIndicator label="正在加载" />}>
+      {children}
+    </Suspense>
+  );
+}
+
+interface ContentTab {
+  key: string;
+  label: string;
+  icon: LucideIcon;
+  children: ReactNode;
+}
+
+/**
+ * 表详情的标签与面板。打开过的面板保持挂载，切走再切回时保留未提交的编辑、筛选与滚动位置。
+ */
+function ContentTabs({
+  tabs,
+  activeKey,
+  onChange,
+  title,
+}: {
+  tabs: ContentTab[];
+  activeKey: string;
+  onChange: (key: string) => void;
+  title: string;
+}) {
+  const [visited, setVisited] = useState<readonly string[]>([activeKey]);
+  if (!visited.includes(activeKey)) setVisited([...visited, activeKey]);
+
+  return (
+    <Tabs
+      value={activeKey}
+      onValueChange={onChange}
+      activationMode="manual"
+      className="flex min-h-0 flex-1 flex-col"
+    >
+      <div className="mb-3 flex shrink-0 items-center gap-4 border-0 border-b border-solid border-border">
+        <ScrollTabsList
+          activeValue={activeKey}
+          aria-label="表详情"
+          className="gap-6"
+        >
+          {tabs.map(({ key, label, icon: Icon }) => (
+            <TabsTrigger
+              key={key}
+              value={key}
+              className="shrink-0 gap-1.5 rounded-none border-0 border-b-2 border-solid border-transparent bg-transparent px-0 py-2.5 font-normal text-foreground focus-visible:-outline-offset-2 hover:text-primary focus-visible:ring-0 data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:shadow-none"
+            >
+              <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+              {label}
+            </TabsTrigger>
+          ))}
+        </ScrollTabsList>
+        <span title={title} className="table-content-badge">
+          {title}
+        </span>
+      </div>
+      {tabs
+        .filter(({ key }) => key === activeKey || visited.includes(key))
+        .map(({ key, children }) => (
+          <TabsContent
+            key={key}
+            value={key}
+            forceMount
+            hidden={key !== activeKey}
+            // 由面板内部自行滚动，避免与外层高度叠加后滚动条闪烁。
+            className="mt-0 min-h-0 flex-1 overflow-hidden data-[state=inactive]:hidden"
+          >
+            {children}
+          </TabsContent>
+        ))}
+    </Tabs>
+  );
 }
 
 export function TableContent() {
@@ -142,91 +227,61 @@ export function TableContent() {
   );
 
   const tabItems = useMemo(() => {
-    const base: { key: string; label: ReactNode; children: ReactNode }[] = [];
+    const base: ContentTab[] = [];
     if (capabilities.tableBrowsing) {
       base.push({
         key: "data",
-        label: (
-          <span>
-            <TableOutlined />
-            数据
-          </span>
-        ),
+        label: "数据",
+        icon: Table,
         children: <TableData key={`data:${tableScopeKey}`} />,
       });
     }
     base.push({
       key: "structure",
-      label: (
-        <span>
-          <UnorderedListOutlined />
-          结构
-        </span>
-      ),
+      label: "结构",
+      icon: List,
       children: <TableStructure key={`structure:${tableScopeKey}`} />,
     });
     if (capabilities.indexManagement) {
       base.push({
         key: "indexes",
-        label: (
-          <span>
-            <BarChartOutlined />
-            索引
-          </span>
-        ),
+        label: "索引",
+        icon: ChartColumn,
         children: withLazyTab(<IndexList />),
       });
     }
     if (capabilities.triggerManagement) {
       base.push({
         key: "triggers",
-        label: (
-          <span>
-            <ThunderboltOutlined />
-            触发器
-          </span>
-        ),
+        label: "触发器",
+        icon: Zap,
         children: withLazyTab(<TriggerList />),
       });
     }
     if (!isView && capabilities.foreignKeyManagement) {
       base.push({
         key: "foreignKeys",
-        label: (
-          <span>
-            <LinkOutlined />
-            外键
-          </span>
-        ),
+        label: "外键",
+        icon: Link,
         children: withLazyTab(<ForeignKeyList />),
       });
     }
     if (capabilities.schemaManagement && databaseType !== "sqlserver") {
       base.push({
         key: "createTable",
-        label: (
-          <span>
-            <TableOutlined />
-            创建表
-          </span>
-        ),
+        label: "创建表",
+        icon: Table,
         children: withLazyTab(<CreateTableSql />),
       });
     }
     if (capabilities.sqlEditor) {
       base.push({
         key: "sql",
-        label: (
-          <span>
-            <CodeOutlined />
-            SQL
-          </span>
-        ),
+        label: "SQL",
+        icon: Code,
         children: <TableSqlExamples key={`sql:${tableScopeKey}`} />,
       });
     }
-    // selectedDatabase / selectedTable 必须参与依赖：否则顶部多表标签切换时仍复用旧 items，
-    // Ant Tabs 可能不刷新「数据」面板，出现上一张表虚拟行叠在新表上、字体重叠。
     return base;
   }, [capabilities, databaseType, isView, tableScopeKey]);
 
@@ -258,28 +313,24 @@ export function TableContent() {
     const error =
       metadataError?.scope === metadataScope ? metadataError.message : null;
     return (
-      <div style={{ padding: 24 }}>
+      <div className="p-6">
         {error ? (
-          <Alert
-            type="error"
-            showIcon
-            message={`无法加载 ${tableDisplayName}`}
-            description={error}
-            action={
-              <Button
-                onClick={() => {
-                  setMetadataError(null);
-                  setMetadataRetry((value) => value + 1);
-                }}
-              >
-                重试
-              </Button>
-            }
-          />
+          <Alert variant="destructive" title={`无法加载 ${tableDisplayName}`}>
+            <div>{error}</div>
+            <Button
+              variant="outline"
+              size="compact-sm"
+              className="my-1"
+              onClick={() => {
+                setMetadataError(null);
+                setMetadataRetry((value) => value + 1);
+              }}
+            >
+              重试
+            </Button>
+          </Alert>
         ) : (
-          <Spin tip={`正在加载 ${tableDisplayName}`}>
-            <div style={{ minHeight: 80 }} />
-          </Spin>
+          <LoadingIndicator label={`正在加载 ${tableDisplayName}`} />
         )}
       </div>
     );
@@ -287,20 +338,12 @@ export function TableContent() {
 
   return (
     <div className="table-content-shell">
-      <Tabs
-        key={`${selectedDatabase}|${selectedTable}`}
+      <ContentTabs
+        key={tableScopeKey}
+        tabs={tabItems}
         activeKey={activeTabKey}
         onChange={setTableContentActiveTab}
-        style={{ flex: 1, minHeight: 0, overflow: "hidden" }}
-        className="full-height-tabs"
-        items={tabItems}
-        tabBarExtraContent={{
-          right: (
-            <span title={tableDisplayName} className="table-content-badge">
-              {tableDisplayName}
-            </span>
-          ),
-        }}
+        title={tableDisplayName}
       />
     </div>
   );

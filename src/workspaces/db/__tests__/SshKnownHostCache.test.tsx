@@ -6,13 +6,11 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { Form, type FormInstance } from "antd";
+import { useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  SshTunnelFields,
-  type SshTunnelFormValues,
-} from "../components/connection/SshTunnelFields";
+import { SshTunnelFields } from "../components/connection/SshTunnelFields";
+import type { SshTunnelFormValues } from "../components/connection/connectionFormState";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -21,17 +19,25 @@ const mockInvoke = vi.mocked(invoke);
 function renderSshFields(
   initialValues: Partial<SshTunnelFormValues> = {
     sshHost: "jump.example.com",
-    sshPort: 2202,
+    sshPort: "2202",
   }
 ) {
-  let sshForm: FormInstance<SshTunnelFormValues>;
+  let update!: (patch: Partial<SshTunnelFormValues>) => void;
   function Harness() {
-    const [form] = Form.useForm<SshTunnelFormValues>();
-    sshForm = form;
-    return <SshTunnelFields form={form} initialValues={initialValues} />;
+    const [values, setValues] = useState<SshTunnelFormValues>({
+      terminalSshConnectionId: "",
+      sshHost: "",
+      sshPort: "",
+      sshUsername: "",
+      sshPassword: "",
+      sshKeyPath: "",
+      ...initialValues,
+    });
+    update = (patch) => setValues((current) => ({ ...current, ...patch }));
+    return <SshTunnelFields values={values} errors={{}} onChange={update} />;
   }
   render(<Harness />);
-  return () => sshForm;
+  return (patch: Partial<SshTunnelFormValues>) => update(patch);
 }
 
 function openConfirmation() {
@@ -80,14 +86,14 @@ describe("SSH 主机密钥缓存清理", () => {
 
   it("确认使用打开弹窗时的主机端口快照并显示已清理结果", async () => {
     mockInvoke.mockResolvedValue(true);
-    const getForm = renderSshFields({
+    const updateForm = renderSshFields({
       sshHost: " jump.example.com ",
-      sshPort: 2202,
+      sshPort: "2202",
     });
     const dialog = openConfirmation();
 
     act(() => {
-      getForm().setFieldsValue({ sshHost: "other.example.com", sshPort: 22 });
+      updateForm({ sshHost: "other.example.com", sshPort: "22" });
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "确认清除" }));
 
@@ -158,15 +164,15 @@ describe("SSH 主机密钥缓存清理", () => {
   });
 
   it.each([
-    { sshHost: "", sshPort: 22 },
-    { sshHost: "   ", sshPort: 22 },
-    { sshHost: "jump example.com", sshPort: 22 },
-    { sshHost: "-jump.example.com", sshPort: 22 },
-    { sshHost: "*.example.com", sshPort: 22 },
-    { sshHost: "jump.example.com", sshPort: undefined },
-    { sshHost: "jump.example.com", sshPort: 0 },
-    { sshHost: "jump.example.com", sshPort: 65536 },
-    { sshHost: "jump.example.com", sshPort: 22.5 },
+    { sshHost: "", sshPort: "22" },
+    { sshHost: "   ", sshPort: "22" },
+    { sshHost: "jump example.com", sshPort: "22" },
+    { sshHost: "-jump.example.com", sshPort: "22" },
+    { sshHost: "*.example.com", sshPort: "22" },
+    { sshHost: "jump.example.com", sshPort: "" },
+    { sshHost: "jump.example.com", sshPort: "0" },
+    { sshHost: "jump.example.com", sshPort: "65536" },
+    { sshHost: "jump.example.com", sshPort: "22.5" },
   ])("无效目标 $sshHost:$sshPort 禁止清理", (values) => {
     renderSshFields(values);
 
@@ -179,7 +185,7 @@ describe("SSH 主机密钥缓存清理", () => {
 
   it("编辑为有效 IPv6 主机和端口后可清理，并明确展示端口", async () => {
     mockInvoke.mockResolvedValue(true);
-    renderSshFields({ sshPort: 22 });
+    renderSshFields({ sshPort: "22" });
     expect(
       screen.getByRole("button", { name: "清除主机密钥缓存" })
     ).toBeDisabled();

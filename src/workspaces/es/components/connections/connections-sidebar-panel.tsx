@@ -7,7 +7,7 @@ import {
   Zap,
 } from "lucide-react";
 import type { ConnectionProfile, SshProfile } from "../../types/connections";
-import { Button } from "../ui/button";
+import { Button } from "@/components/ui/button";
 
 export type ConnectionsSidebarPanelProps = {
   connections: ConnectionProfile[];
@@ -47,34 +47,35 @@ export function ConnectionsSidebarPanel({
         {onBackToDataHome ? (
           <Button
             variant="ghost"
-            size="sm"
+            size="compact-sm"
             className="cs-side-pill mb-1 w-full justify-start"
             onClick={onBackToDataHome}
           >
-            <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+            <ArrowLeft />
             返回数据工作台
           </Button>
         ) : null}
         {onClose ? (
           <Button
             variant="ghost"
-            size="icon"
+            size="compact-icon"
             className="self-end"
             title={closeTitle}
             aria-label={closeTitle}
             onClick={onClose}
           >
-            <PanelLeftClose className="h-4 w-4" />
+            <PanelLeftClose />
           </Button>
         ) : null}
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-1">
         <Button
+          size="compact"
           className="mb-2 w-full justify-start"
           onClick={onCreateConnection}
         >
-          <CirclePlus className="mr-2 h-4 w-4" />
+          <CirclePlus />
           新建连接
         </Button>
         <p className="mt-2 px-1 text-[11px] font-semibold text-muted-foreground">已保存连接</p>
@@ -129,7 +130,7 @@ export function ConnectionsSidebarPanel({
                     <div className="mt-2 flex justify-end gap-0.5 border-t border-border pt-1.5">
                       <Button
                         variant="ghost"
-                        size="sm"
+                        size="compact-sm"
                         className="px-2 text-[10px] text-sidebar-foreground"
                         aria-label="测试"
                         disabled={isTesting}
@@ -139,12 +140,12 @@ export function ConnectionsSidebarPanel({
                           onTestConnection(connection);
                         }}
                       >
-                        <Zap className="mr-1 h-3.5 w-3.5" />
+                        <Zap />
                         {isTesting ? "测试中" : "测试"}
                       </Button>
                       <Button
                         variant="ghost"
-                        size="sm"
+                        size="compact-sm"
                         className="w-7 px-0 text-sidebar-foreground"
                         title="编辑"
                         aria-label="编辑"
@@ -154,11 +155,11 @@ export function ConnectionsSidebarPanel({
                           onEditConnection(connection);
                         }}
                       >
-                        <Pencil className="h-3.5 w-3.5" />
+                        <Pencil />
                       </Button>
                       <Button
                         variant="ghost"
-                        size="sm"
+                        size="compact-sm"
                         className="w-7 px-0 text-destructive hover:bg-destructive-soft hover:text-destructive"
                         title="删除"
                         aria-label="删除"
@@ -168,7 +169,7 @@ export function ConnectionsSidebarPanel({
                           onDeleteConnection(connection);
                         }}
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <Trash2 />
                       </Button>
                     </div>
                   </div>

@@ -1,14 +1,14 @@
 # UI 与状态管理技术栈收敛
 
-> 状态：第一阶段已落地（图标统一 + 防扩散护栏），后续阶段按工作台逐步推进。
+> 状态：阶段 1（图标统一 + 防扩散护栏）与阶段 2（共享组件库）已落地，阶段 3（db 迁出 antd）进行中，剩数据网格、数据任务与结构对比。
 
 ## 1. 现状（2026-12）
 
 | 工作台 | 组件库 | 图标 | 状态管理 |
 | --- | --- | --- | --- |
-| 终端 `terminal` | Radix + Tailwind（`components/ui`，shadcn 风格，15 个组件） | lucide | zustand（`@terminal/store`） |
-| Elasticsearch `es` | Tailwind 自写组件（`components/ui`，7 个，同名但 API 与终端不同） | lucide | react-query + 大型 Context（`providers/app-state.tsx`，约 350 行） |
-| 数据库 `db` | **antd 5**（约 90 个文件，打包约 1.2 MB，另需 `@ant-design/v5-patch-for-react-19`） | lucide（经 `components/common/icons` 适配，见下） | zustand（11 个 store） |
+| 终端 `terminal` | 共享组件库 `src/components/ui`（Radix + Tailwind） | lucide | zustand（`@terminal/store`） |
+| Elasticsearch `es` | 共享组件库 `src/components/ui`（紧凑尺寸档） | lucide | react-query + 大型 Context（`providers/app-state.tsx`，约 350 行） |
+| 数据库 `db` | **antd 5**（迁出中，打包约 1.1 MB，另需 `@ant-design/v5-patch-for-react-19`） | lucide（经 `components/common/icons` 适配，见下） | zustand（11 个 store） |
 | Redis `redis` | 手写 CSS | 内联 SVG | 组件内 state + 轻量 Context |
 | 接口 `api` | 手写 CSS | 内联 SVG | zustand（4 个 store） |
 
@@ -34,22 +34,49 @@ zustand 与 react-query 同时存在本身不是问题——两者职责不同�
 - 从 `package.json` 移除 `@ant-design/icons` 直接依赖（antd 自身仍会间接依赖它，打包体积变化很小）。
 - ESLint `no-restricted-imports`：`antd` / `@ant-design/*` 只允许在 `src/workspaces/db` 内使用；任何地方都不能再直接导入 `@ant-design/icons`。
 
-### 阶段 2：合并共享组件库
+### 阶段 2：合并共享组件库（已完成）
 
-- 以终端的 Radix 组件为基线建立 `src/components/ui`，把 `cn` 一并上移；Tailwind `content` 加入该目录。
-- ES 的 `Dialog` 是受控的“标题 + 确认/取消”封装，与终端的 Radix 原语 API 不同：在共享库中提供 Radix 原语，再在其上实现同等的 `ConfirmDialog`，ES 改用后者。
-- 两边按钮、输入框的字号/高度不同（ES 偏紧凑 `text-xs`，终端用 `--cs-font-size-base`），合并时以 size 变体区分，**需要人工逐屏核对视觉**。
-- 验证：`tsc`、现有组件测试、两个工作台人工过一遍。
+- 组件集中在 `src/components/ui`，`cn` 在 `src/lib/utils.ts`，统一用 `@/` 别名导入；终端与 ES 不再各自维护 `components/ui`。
+- Tailwind 入口从终端的 `index.css` 移到 `src/styles/tailwind.css`，由 `main.ts` 在所有工作台样式之后加载。共享焦点样式为 `.ui-focus`，Portal 内容的基础样式为 `.ui-portal`。
+- Preflight 是关闭的，因此共享组件凡用到边框都显式写 `border-solid` 和颜色，不依赖所在工作台的兜底样式。
+- 尺寸差异用变体表达：`Button` 的 `compact` / `compact-sm` / `compact-icon`，`Input`、`Textarea` 的 `size="compact"`。颜色与悬停态以终端为准。
+- 弹窗有两种，按归属选择：
+  - `Dialog`：Radix 原语，模态，挂到 body；
+  - `WorkspaceDialog`：受控的“标题 + 正文 + 底部操作”，基于 Radix 非模态模式，渲染在工作台内并随其显隐。原计划叫 `ConfirmDialog`，但多数用法是表单或说明而非确认框。不用模态是因为弹窗打开时仍可用 Cmd+K 切换工作台，焦点陷阱和 body 点击锁定会使命令面板与其他工作台无法操作。
 
 ### 阶段 3：db 工作台逐步迁出 antd
 
 按依赖从叶到根、每次一个功能域，单独提交：
 
-1. 设置类与小型弹窗（`common/*Setting.tsx`、`CrashIssueUploadModal` 等）；
-2. 连接管理（`components/connection`）；
-3. 对象列表与概览（`components/database`、`trigger`、`index`、`foreignKey`）；
-4. 表结构、SQL 编辑器周边；
-5. 最难的放最后：表数据网格（antd `Table`，依赖虚拟滚动、列宽拖拽、单元格编辑）、结构/数据对比弹窗。需要先在共享库里补齐 Table/Tree/Form/Message 等缺失件（基于 `@tanstack/react-virtual` 和 Radix）。
+1. 设置类与小型弹窗：
+   - 已迁：`IdleTimeoutSetting`、`ShortcutsHelpModal`、`CrashIssueUploadModal`、`DeferredFeatureBoundary`、`ErrorBoundary`、`SqlPreviewModal`、`QuerySqlPreviewModal`、`TableSqlExamples`、`CreateTableSql`、`SqlEditorLazy`；
+   - 待迁：`SafeInput`，仍被数据网格的单元格编辑、筛选和插入行等处引用，随最后一个使用方一起删除。新代码用共享 `Input` 加 `readSafeInputValue`（弯引号还原）；
+   - `ThemeToggle`、`WindowLaunchSetting` 已无生产代码引用，确认后直接删除，不必迁移；
+2. 连接管理（`components/connection` 与 `FilePathInput`，已迁）：
+   - 不引入表单库。表单值、校验、生成连接配置是 `connectionFormState.ts` 里的纯函数，组件只持有一份 React state；
+   - 表单项用共享的 `ConnectionEditorField`（标签、必填、错误、说明与控件的无障碍关联），二次确认用共享的 `ConfirmDialog`；
+   - 连接列表与连接首页共用 `useConnectionDialogs`（分组命名、删除分组、删除连接）；
+3. 对象列表与概览（`components/database`、`trigger`、`index`、`foreignKey`，已迁）：
+   - 列表用 `components/common/DataTable`：列宽拖拽、列排序、行内省略，传 `virtualRowHeight` 时启用虚拟滚动。例程、事件和表列表的列宽与列顺序仍由 `useListTableSettings` 持久化；
+   - 对象树是 `ObjectTree`（`@tanstack/react-virtual`），只支持“数据库 → 表”两级，不做通用树组件；
+   - 弹窗由调用方按条件挂载，不接收 `open`，打开时即为初始状态，切换连接或数据库时关闭；
+   - SQL 文件导入导出的确认、进度、结果都是状态驱动的弹窗。任务结束时若已离开概览页，结果改用消息提示；
+   - 收藏与已保存 SQL 共用 `SidebarListPopover`；
+4. 表结构、SQL 编辑器周边（`TableStructure`、`TableContent`、`TableTabsBar`、`SqlEditor`，已迁）：
+   - 标签栏用 `components/common/ScrollTabsList`（基于共享 `Tabs`）：标签过多时横向滚动，当前标签自动滚入可见，不做“更多”下拉。表详情里打开过的面板保持挂载；
+   - 分页用 `components/common/Pagination`，SQL 结果表用 `DataTable` 的虚拟滚动。结果区拆为 `SqlResultPanel`，分页状态也在其中；
+   - `DataTable` 新增 `rowComponent`（替换行元素，表结构的拖拽排序用它）和 `scrollResetKey`（换结果或翻页时回到顶部）；
+   - 新增、编辑列共用 `ColumnEditorDialog`，SQL 预览与保存用同一份请求。表单不显示的类型参数（如 PostgreSQL 的 `varchar` 长度）原样保留，不随保存丢失；
+   - 高危 SQL 确认是状态驱动的 `ConfirmDialog`，离开标签或切换连接视为取消；
+5. 最难的放最后：表数据网格（antd `Table`，依赖虚拟滚动、列宽拖拽、单元格编辑）、结构/数据对比弹窗。可在现有 `DataTable` 的虚拟滚动与列宽拖拽基础上补单元格编辑，分页复用 `Pagination`。`dataTasks/*` 与 `AppTitlebar` 也在此时一并迁完。
+
+antd 的 `message` 已在整个 db 工作台换掉，没有随组件逐个迁，否则过渡期会同时存在两种样式和位置的提示：
+
+- 显示容器是共享的 `Toaster`（`src/components/ui/toaster.tsx`，基于 sonner），ES 与 db 共用外观和位置，用 `id` 区分归属，避免串到其他工作台；
+- db 内统一调用 `utils/toast` 的 `toast.success / info / warning / error`，不再需要 `useMessage` 和逐层传递的 `messageApi`；
+- db 的容器放在错误边界之外并挂到 body，崩溃页的提示才能显示，也才能盖过 antd 弹窗。
+
+过渡期注意：`WorkspaceDialog` 就地渲染，层级低于挂在 body 上的 antd `Modal`。从 antd 弹窗里打开它时，必须写在该 `Modal` 的子节点中，否则会被遮住。
 
 每迁完一个文件，就把它的图标导入从 `components/common/icons` 改为直接 `lucide-react`。全部迁完后删除 `antd`、`@ant-design/v5-patch-for-react-19`、db 测试 setup 中的 antd 兼容代码和 `vite.config.ts` 中的 antd 分包，并把 ESLint 规则改为全局禁止。
 

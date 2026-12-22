@@ -1,5 +1,4 @@
-import { configure, getConfig } from "@testing-library/dom";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,
   fireEvent,
@@ -11,6 +10,7 @@ import { CreateTableModal } from "../components/database/CreateTableModal";
 import { useConnectionStore } from "../stores/connectionStore";
 import type { DatabaseType } from "../types";
 import { invoke } from "@tauri-apps/api/core";
+import { selectOption } from "./selectOption";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -30,7 +30,6 @@ function renderCreateTable(databaseType: DatabaseType = "mysql") {
   const onCreateTable = vi.fn().mockResolvedValue(undefined);
   const view = render(
     <CreateTableModal
-      open
       connId="test-connection"
       database="test-db"
       onCancel={() => {}}
@@ -41,47 +40,21 @@ function renderCreateTable(databaseType: DatabaseType = "mysql") {
   return { onCreateTable, ...view };
 }
 
-async function selectColumnType(value: string, row = 0) {
-  const input = document.getElementById(`columns_${row}_data_type`)!;
-  fireEvent.mouseDown(input);
-  fireEvent.change(input, { target: { value: value.replace(/\(.*/, "") } });
-  const option = await waitFor(() => {
-    const item = document.querySelector(
-      `.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option[title="${value}"]`
-    );
-    expect(item).not.toBeNull();
-    return item!;
-  });
-  fireEvent.click(option);
+function selectColumnType(label: string, row = 0) {
+  return selectOption(`第 ${row + 1} 列类型`, label);
 }
 
-function columnInput(field: string, row = 0) {
-  return document.getElementById(`columns_${row}_${field}`) as HTMLInputElement;
+const FIELD_LABELS = { name: "名称", length: "长度", scale: "小数位" };
+
+function columnInput(field: keyof typeof FIELD_LABELS, row = 0) {
+  return screen.getByRole("textbox", {
+    name: `第 ${row + 1} 列${FIELD_LABELS[field]}`,
+  });
 }
 
 describe("新建表切换数据类型", () => {
-  beforeAll(() => {
-    // 并发运行时，AntD 表单校验和后续渲染可能超过默认的 1 秒。
-    const { asyncUtilTimeout } = getConfig();
-    configure({ asyncUtilTimeout: 5_000 });
-    return () => configure({ asyncUtilTimeout });
-  });
-
   beforeEach(() => {
     vi.mocked(invoke).mockReset();
-    Object.defineProperty(window, "matchMedia", {
-      writable: true,
-      value: vi.fn().mockImplementation((query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      })),
-    });
   });
 
   it("从自增整型切换到 decimal 后填充精度，并允许手动修改后提交", async () => {
@@ -190,7 +163,7 @@ describe("新建表切换数据类型", () => {
       }),
     }, undefined);
     expect(onCreateTable).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /关\s*闭/ }));
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     fireEvent.click(screen.getByRole("button", { name: /创\s*建/ }));
     const previewRequest = vi.mocked(invoke).mock.calls[0][1] as {
       request: unknown;
@@ -211,30 +184,6 @@ describe("新建表切换数据类型", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
-  it("切换数据库时关闭旧 SQL 预览", async () => {
-    vi.mocked(invoke).mockResolvedValue(["CREATE TABLE prices (id bigint);"]);
-    const { onCreateTable, rerender } = renderCreateTable();
-    fireEvent.change(screen.getByPlaceholderText("例如: users"), {
-      target: { value: "prices" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: /SQL 预览/ }));
-    expect(await screen.findByText(/CREATE TABLE prices/)).toBeInTheDocument();
-
-    rerender(
-      <CreateTableModal
-        open
-        connId="other-connection"
-        database="other-db"
-        onCancel={() => {}}
-        onSuccess={() => {}}
-        onCreateTable={onCreateTable}
-      />
-    );
-    await waitFor(() => {
-      expect(screen.queryByText(/CREATE TABLE prices/)).not.toBeInTheDocument();
-    });
-  });
-
   it("取消后的迟到结果不会覆盖下一次 SQL 预览", async () => {
     let resolveFirst!: (sql: string[]) => void;
     vi.mocked(invoke)
@@ -251,7 +200,7 @@ describe("新建表切换数据类型", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: /SQL 预览/ }));
     await waitFor(() => expect(invoke).toHaveBeenCalledTimes(1));
-    fireEvent.click(await screen.findByRole("button", { name: /关\s*闭/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "关闭" }));
     fireEvent.change(screen.getByPlaceholderText("例如: users"), {
       target: { value: "current_prices" },
     });
@@ -278,7 +227,7 @@ describe("新建表切换数据类型", () => {
     fireEvent.click(screen.getByRole("button", { name: /SQL 预览/ }));
     expect(await screen.findByText("连接已关闭")).toBeInTheDocument();
     expect(onCreateTable).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: /关\s*闭/ }));
+    fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     expect(screen.getByPlaceholderText("例如: users")).toHaveValue("prices");
     expect(columnInput("name")).toHaveValue("id");
   });

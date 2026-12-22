@@ -1,8 +1,6 @@
 import { describe, it, expect } from "vitest";
-import type { ColumnType } from "antd/es/table";
 import {
-  buildOrderedListColumns,
-  computeListTableScrollX,
+  arrangeListColumns,
   reorderListColumnKeys,
   resolveListColumnOrder,
   resolveListColumnWidth,
@@ -60,43 +58,17 @@ describe("reorderListColumnKeys", () => {
   });
 });
 
-describe("computeListTableScrollX", () => {
-  it("应按顺序累加列宽", () => {
-    expect(
-      computeListTableScrollX(["a", "b"], (key) => (key === "a" ? 100 : 50))
-    ).toBe(150);
-  });
-});
-
-describe("buildOrderedListColumns", () => {
-  it("应按顺序注入宽度与 onHeaderCell", () => {
-    const defs: Record<string, ColumnType<{ id: number }>> = {
-      a: { title: "A", dataIndex: "id" },
-      b: { title: "B", dataIndex: "id" },
-    };
-    const resize = (key: string) => (w: number) => w + key.length;
-    const cols = buildOrderedListColumns(
-      defs,
-      ["b", "a"],
-      (key) => (key === "a" ? 120 : 80),
-      resize,
-      {
-        sortableHeaders: true,
-        getAutoFitWidth: () => 150,
-      }
+describe("arrangeListColumns", () => {
+  it("应按顺序注入 key 与宽度，忽略没有定义的列", () => {
+    const render = () => null;
+    const columns = arrangeListColumns(
+      { a: { title: "A", render }, b: { title: "B", render } },
+      ["b", "missing", "a"],
+      (key) => (key === "a" ? 120 : 80)
     );
-
-    expect(cols.map((c) => c.key)).toEqual(["b", "a"]);
-    expect(cols[0]?.width).toBe(80);
-    const headerProps = cols[0]?.onHeaderCell?.({} as never) as {
-      width?: number;
-      sortable?: boolean;
-      columnKey?: string;
-      onAutoFit?: () => void;
-    };
-    expect(headerProps.width).toBe(80);
-    expect(headerProps.sortable).toBe(true);
-    expect(headerProps.columnKey).toBe("b");
-    expect(typeof headerProps.onAutoFit).toBe("function");
+    expect(columns).toEqual([
+      { key: "b", title: "B", width: 80, render },
+      { key: "a", title: "A", width: 120, render },
+    ]);
   });
 });

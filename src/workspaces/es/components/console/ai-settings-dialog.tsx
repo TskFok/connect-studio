@@ -1,10 +1,10 @@
 import { ChevronDown, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
-import { Input } from "../ui/input";
-import { Switch } from "../ui/switch";
+import { Button } from "@/components/ui/button";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import type { AiConnectionTestResult } from "../../lib/ai-analysis-client";
 import {
   AI_PROVIDER_PRESETS,
@@ -184,18 +184,19 @@ export function AiSettingsDialog({
   const showThinkingModeSwitch = supportsKimiThinkingMode(formValues.model);
 
   return (
-    <Dialog
+    <WorkspaceDialog
       open={open}
       title="AI 分析设置"
       description="配置 OpenAI 兼容接口。API Key 会通过系统钥匙串加密保存，不会写入本地配置文件。"
       onClose={onClose}
       footer={
         <>
-          <Button variant="outline" className="shrink-0" onClick={onClose} disabled={saving || fetchingModels}>
+          <Button variant="outline" size="compact" className="shrink-0" onClick={onClose} disabled={saving || fetchingModels}>
             取消
           </Button>
           <Button
             variant="outline"
+            size="compact"
             className="min-w-[6.75rem] shrink-0"
             onClick={() => void handleTestConnection()}
             disabled={!canTest || saving || fetchingModels}
@@ -203,14 +204,14 @@ export function AiSettingsDialog({
           >
             {testing ? (
               <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                <Loader2 className="animate-spin" />
                 测试中...
               </>
             ) : (
               "测试连接"
             )}
           </Button>
-          <Button onClick={() => void handleSave()} disabled={!canSave || saving || testing || fetchingModels}>
+          <Button size="compact" onClick={() => void handleSave()} disabled={!canSave || saving || testing || fetchingModels}>
             {saving ? "保存中..." : "保存设置"}
           </Button>
         </>
@@ -255,6 +256,7 @@ export function AiSettingsDialog({
         <label className="block">
           <span className="mb-2 block text-sm font-semibold text-foreground">AI 服务地址</span>
           <Input
+            size="compact"
             placeholder="https://api.openai.com/v1"
             value={formValues.baseUrl}
             onChange={(event) => {
@@ -275,7 +277,7 @@ export function AiSettingsDialog({
               {showModelSelect ? (
                 <Button
                   variant="ghost"
-                  size="sm"
+                  size="compact-sm"
                   className="h-7 px-2 text-xs"
                   onClick={() => setManualModelInput(true)}
                 >
@@ -284,7 +286,7 @@ export function AiSettingsDialog({
               ) : null}
               <Button
                 variant="outline"
-                size="sm"
+                size="compact-sm"
                 className="h-7 min-w-[5.5rem] shrink-0 px-2 text-xs"
                 disabled={!canConnect || testing}
                 aria-busy={fetchingModels}
@@ -318,6 +320,7 @@ export function AiSettingsDialog({
             </div>
           ) : (
             <Input
+              size="compact"
               placeholder="gpt-4o-mini"
               value={formValues.model}
               onChange={(event) =>
@@ -356,6 +359,7 @@ export function AiSettingsDialog({
             API Key{formValues.apiKeyRequired ? "" : "（可选）"}
           </span>
           <Input
+            size="compact"
             type="password"
             placeholder={
               formValues.apiKeyRequired
@@ -382,6 +386,6 @@ export function AiSettingsDialog({
           ) : null}
         </label>
       </div>
-    </Dialog>
+    </WorkspaceDialog>
   );
 }

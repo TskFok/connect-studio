@@ -1,45 +1,26 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  Button,
-  Space,
-  Typography,
-  Tag,
-  message,
-  Modal,
-  Popconfirm,
-  Tooltip,
-} from "antd";
-import {
-  ReloadOutlined,
-  CodeOutlined,
-  DeleteOutlined,
-  CheckCircleOutlined,
-  StopOutlined,
-} from "../common/icons";
-import type { ColumnsType } from "antd/es/table";
+import { useCallback, useEffect, useState } from "react";
+import { CircleCheck, CircleSlash, Code, RotateCw, Trash2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useListTableSettings } from "../../hooks/useListTableSettings";
+import { useWriteBlock } from "../../hooks/useWriteBlock";
+import * as api from "../../services/tauriCommands";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import type { EventInfo } from "../../types";
-import * as api from "../../services/tauriCommands";
-import { isConnectionGloballyReadOnly } from "../../utils/sqlFileIoUi";
-import { useClientReadOnly } from "../../hooks/useClientReadOnly";
-import { SortableListTable } from "../common/SortableListTable";
-import { useListTableSettings } from "../../hooks/useListTableSettings";
-import {
-  buildOrderedListColumns,
-  LIST_TABLE_IDS,
-} from "../../utils/listTableColumns";
 import { createListColumnAutoFit } from "../../utils/columnAutoFitWidth";
-import { useAntTableScrollY } from "../../hooks/useAntTableScrollY";
+import {
+  arrangeListColumns,
+  LIST_TABLE_IDS,
+  type ListColumnDefinitions,
+} from "../../utils/listTableColumns";
+import { toast } from "../../utils/toast";
+import { DataTable } from "../common/DataTable";
+import { DefinitionDialog } from "../common/DefinitionDialog";
+import { IconButton } from "../common/IconButton";
 
-const { Text } = Typography;
-
-export interface EventListProps {
-  /** Tab 可见性变化时触发容器重测 */
-  remeasureKey?: unknown;
-}
-
-const DEFAULT_EVENT_LIST_COLUMN_WIDTHS: Record<string, number> = {
+const DEFAULT_WIDTHS: Record<string, number> = {
   name: 180,
   status: 120,
   event_type: 110,
@@ -47,31 +28,20 @@ const DEFAULT_EVENT_LIST_COLUMN_WIDTHS: Record<string, number> = {
   time_zone: 100,
   a: 168,
 };
+const DEFAULT_ORDER = Object.keys(DEFAULT_WIDTHS);
 
-const DEFAULT_EVENT_LIST_COLUMN_ORDER = [
-  "name",
-  "status",
-  "event_type",
-  "definer",
-  "time_zone",
-  "a",
-] as const;
-
-function getEventListCellText(
-  record: EventInfo,
-  columnKey: string
-): string {
+function getCellText(event: EventInfo, columnKey: string): string {
   switch (columnKey) {
     case "name":
-      return record.name;
+      return event.name;
     case "status":
-      return record.status || "-";
+      return event.status || "-";
     case "event_type":
-      return record.event_type ?? "";
+      return event.event_type ?? "";
     case "definer":
-      return record.definer ?? "";
+      return event.definer ?? "";
     case "time_zone":
-      return record.time_zone ?? "";
+      return event.time_zone ?? "";
     case "a":
       return "查看 启用 删除";
     default:
@@ -79,280 +49,184 @@ function getEventListCellText(
   }
 }
 
-export function EventList({ remeasureKey }: EventListProps = {}) {
-  const { activeConnection } = useConnectionStore();
-  const clientReadOnly = useClientReadOnly();
-  const selectedDatabase = useDatabaseStore((s) => s.selectedDatabase);
-  const { containerRef, scrollY } = useAntTableScrollY({ remeasureKey });
-  const [data, setData] = useState<EventInfo[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [ddlOpen, setDdlOpen] = useState(false);
-  const [ddlText, setDdlText] = useState("");
-  const [ddlTitle, setDdlTitle] = useState("");
-  const [readOnlyDb, setReadOnlyDb] = useState(false);
-  const [msg, ctx] = message.useMessage();
-
+export function EventList() {
+  const activeConnection = useConnectionStore((s) => s.activeConnection);
+  const database = useDatabaseStore((s) => s.selectedDatabase) ?? "";
   const connId = activeConnection?.connId ?? "";
-  const database = selectedDatabase ?? "";
-  const writeBlocked = clientReadOnly || readOnlyDb;
+  const { writeBlocked, blockedHint } = useWriteBlock(
+    connId,
+    database,
+    activeConnection?.config.database_type
+  );
+  const { columnOrder, getColumnWidth, handleColumnResize, dnd } =
+    useListTableSettings({
+      listId: LIST_TABLE_IDS.EVENT_LIST,
+      defaultWidths: DEFAULT_WIDTHS,
+      defaultOrder: DEFAULT_ORDER,
+    });
 
-  const {
-    columnOrder,
-    getColumnWidth,
-    handleColumnResize,
-    scrollX,
-    sortableColumnIds,
-    dnd,
-  } = useListTableSettings({
-    listId: LIST_TABLE_IDS.EVENT_LIST,
-    defaultWidths: DEFAULT_EVENT_LIST_COLUMN_WIDTHS,
-    defaultOrder: DEFAULT_EVENT_LIST_COLUMN_ORDER,
-  });
+  const [events, setEvents] = useState<EventInfo[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [definition, setDefinition] = useState<{
+    title: string;
+    sql: string;
+  } | null>(null);
+  const [pendingDrop, setPendingDrop] = useState<EventInfo | null>(null);
 
   const load = useCallback(async () => {
     if (!connId || !database) return;
     setLoading(true);
     try {
-      const rows = await api.listEvents(connId, database);
-      setData(rows);
+      setEvents(await api.listEvents(connId, database));
     } catch (e) {
-      msg.error(`加载事件失败: ${e}`);
+      toast.error(`加载事件失败: ${e}`);
     } finally {
       setLoading(false);
     }
-  }, [connId, database, msg]);
+  }, [connId, database]);
 
   useEffect(() => {
+    setPendingDrop(null);
     void load();
   }, [load]);
 
-  useEffect(() => {
-    let c = false;
-    if (!connId || !database) {
-      setReadOnlyDb(false);
-      return;
-    }
-    void (async () => {
-      try {
-        const ro = await isConnectionGloballyReadOnly(connId, database);
-        if (!c) setReadOnlyDb(ro);
-      } catch {
-        if (!c) setReadOnlyDb(false);
-      }
-    })();
-    return () => {
-      c = true;
-    };
-  }, [connId, database]);
-
-  const showDdl = useCallback(async (row: EventInfo) => {
-    if (!connId || !database) return;
+  const showDefinition = async ({ name }: EventInfo) => {
     try {
-      const ddl = await api.getEventDefinition(connId, database, row.name);
-      setDdlTitle(`EVENT ${row.name}`);
-      setDdlText(ddl);
-      setDdlOpen(true);
+      const sql = await api.getEventDefinition(connId, database, name);
+      setDefinition({ title: `EVENT ${name}`, sql });
     } catch (e) {
-      msg.error(`读取 DDL 失败: ${e}`);
+      toast.error(`读取 DDL 失败: ${e}`);
     }
-  }, [connId, database, msg]);
+  };
 
-  const toggleEnabled = useCallback(async (row: EventInfo, enabled: boolean) => {
-    if (!connId || !database) return;
+  const setEnabled = async ({ name }: EventInfo, enabled: boolean) => {
     try {
-      await api.setEventEnabled(connId, database, row.name, enabled);
-      msg.success(enabled ? `已启用「${row.name}」` : `已禁用「${row.name}」`);
+      await api.setEventEnabled(connId, database, name, enabled);
+      toast.success(enabled ? `已启用「${name}」` : `已禁用「${name}」`);
       void load();
     } catch (e) {
-      msg.error(`操作失败: ${e}`);
+      toast.error(`操作失败: ${e}`);
     }
-  }, [connId, database, load, msg]);
+  };
 
-  const handleDrop = useCallback(async (row: EventInfo) => {
-    if (!connId || !database) return;
+  const handleDrop = async ({ name }: EventInfo) => {
+    setPendingDrop(null);
     try {
-      await api.dropEvent(connId, database, row.name);
-      msg.success(`已删除事件「${row.name}」`);
+      await api.dropEvent(connId, database, name);
+      toast.success(`已删除事件「${name}」`);
       void load();
     } catch (e) {
-      msg.error(`删除失败: ${e}`);
+      toast.error(`删除失败: ${e}`);
     }
-  }, [connId, database, load, msg]);
+  };
 
-  const columnDefinitions = useMemo<Record<string, ColumnsType<EventInfo>[number]>>(
-    () => ({
-      name: {
-        title: "名称",
-        dataIndex: "name",
-        render: (n: string) => (
-          <Text code style={{ fontSize: 12 }}>
-            {n}
-          </Text>
-        ),
-      },
-      status: {
-        title: "状态",
-        dataIndex: "status",
-        render: (s: string) => {
-          const enabled = s === "ENABLED";
-          return (
-            <Tag color={enabled ? "success" : "default"}>{s || "-"}</Tag>
-          );
-        },
-      },
-      event_type: {
-        title: "类型",
-        dataIndex: "event_type",
-      },
-      definer: {
-        title: "DEFINER",
-        dataIndex: "definer",
-        ellipsis: true,
-      },
-      time_zone: {
-        title: "时区",
-        dataIndex: "time_zone",
-        ellipsis: true,
-      },
-      a: {
-        title: "操作",
-        render: (_: unknown, row: EventInfo) => {
-          const enabled = row.status === "ENABLED";
-          return (
-            <Space size={4}>
-              <Tooltip title="CREATE EVENT">
-                <Button
-                  type="link"
-                  size="small"
-                  icon={<CodeOutlined />}
-                  onClick={() => void showDdl(row)}
-                />
-              </Tooltip>
-              {enabled ? (
-                <Tooltip title="DISABLE">
-                  <Button
-                    type="link"
-                    size="small"
-                    icon={<StopOutlined />}
-                    disabled={writeBlocked}
-                    onClick={() => void toggleEnabled(row, false)}
-                  />
-                </Tooltip>
-              ) : (
-                <Tooltip title="ENABLE">
-                  <Button
-                    type="link"
-                    size="small"
-                    icon={<CheckCircleOutlined />}
-                    disabled={writeBlocked}
-                    onClick={() => void toggleEnabled(row, true)}
-                  />
-                </Tooltip>
-              )}
-              <Popconfirm
-                title="删除事件？"
-                okText="删除"
-                cancelText="取消"
-                okButtonProps={{ danger: true }}
-                disabled={writeBlocked}
-                onConfirm={() => void handleDrop(row)}
-              >
-                <Button
-                  type="link"
-                  size="small"
-                  danger
-                  icon={<DeleteOutlined />}
-                  disabled={writeBlocked}
-                />
-              </Popconfirm>
-            </Space>
-          );
-        },
-      },
-    }),
-    [handleDrop, showDdl, toggleEnabled, writeBlocked]
-  );
-
-  const getAutoFitWidth = useMemo(
-    () =>
-      createListColumnAutoFit(columnDefinitions, data, getEventListCellText, {
-        sortableHeaders: true,
-        minWidths: { a: DEFAULT_EVENT_LIST_COLUMN_WIDTHS.a },
-      }),
-    [columnDefinitions, data]
-  );
-
-  const columns = useMemo(
-    () =>
-      buildOrderedListColumns(
-        columnDefinitions,
-        columnOrder,
-        getColumnWidth,
-        handleColumnResize,
-        { sortableHeaders: true, getAutoFitWidth }
+  const definitions: ListColumnDefinitions<EventInfo> = {
+    name: {
+      title: "名称",
+      render: ({ name }) => <code className="break-all font-mono">{name}</code>,
+    },
+    status: {
+      title: "状态",
+      render: ({ status }) => (
+        <Badge variant={status === "ENABLED" ? "accent" : "outline"}>
+          {status || "-"}
+        </Badge>
       ),
-    [columnDefinitions, columnOrder, getColumnWidth, handleColumnResize, getAutoFitWidth]
+    },
+    event_type: { title: "类型", render: ({ event_type }) => event_type },
+    definer: {
+      title: "DEFINER",
+      ellipsis: true,
+      render: ({ definer }) => definer,
+    },
+    time_zone: {
+      title: "时区",
+      ellipsis: true,
+      render: ({ time_zone }) => time_zone,
+    },
+    a: {
+      title: "操作",
+      render: (event) => {
+        const enabled = event.status === "ENABLED";
+        const toggleLabel = enabled ? "禁用" : "启用";
+        return (
+          <span className="inline-flex gap-1">
+            <IconButton
+              label={`查看事件 ${event.name} 的定义`}
+              hint="CREATE EVENT"
+              onClick={() => void showDefinition(event)}
+            >
+              <Code />
+            </IconButton>
+            <IconButton
+              label={`${toggleLabel}事件 ${event.name}`}
+              hint={blockedHint(`${toggleLabel}事件`) ?? toggleLabel}
+              disabled={writeBlocked}
+              onClick={() => void setEnabled(event, !enabled)}
+            >
+              {enabled ? <CircleSlash /> : <CircleCheck />}
+            </IconButton>
+            <IconButton
+              label={`删除事件 ${event.name}`}
+              hint={blockedHint("删除事件") ?? "删除"}
+              danger
+              disabled={writeBlocked}
+              onClick={() => setPendingDrop(event)}
+            >
+              <Trash2 />
+            </IconButton>
+          </span>
+        );
+      },
+    },
+  };
+
+  const getAutoFitWidth = createListColumnAutoFit(
+    definitions,
+    events,
+    getCellText,
+    { sortableHeaders: true, minWidths: { a: DEFAULT_WIDTHS.a! } }
   );
 
   return (
-    <div
-      style={{
-        display: "flex",
-        flexDirection: "column",
-        height: "100%",
-        minHeight: 0,
-        flex: 1,
-      }}
-    >
-      {ctx}
-      <Space style={{ marginBottom: 12, flexShrink: 0 }}>
-        <Button icon={<ReloadOutlined />} size="small" onClick={() => void load()}>
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="mb-3 flex shrink-0 items-center gap-2">
+        <Button variant="outline" size="compact-sm" onClick={() => void load()}>
+          <RotateCw />
           刷新
         </Button>
-        <Text type="secondary" style={{ fontSize: 12 }}>
+        <span className="text-xs text-muted-foreground">
           需要 event_scheduler=ON；只读实例无法 ALTER/DROP。
-        </Text>
-      </Space>
-      <div
-        ref={containerRef}
-        style={{ flex: 1, minHeight: 0, overflow: "hidden" }}
-      >
-        <SortableListTable<EventInfo>
-          className="event-list-table"
-          columns={columns}
-          dataSource={data}
-          rowKey="name"
-          loading={loading}
-          pagination={false}
-          size="small"
-          sortableColumnIds={sortableColumnIds}
-          sensors={dnd.sensors}
-          onColumnDragEnd={dnd.onDragEnd}
-          scroll={{
-            x: scrollX,
-            ...(scrollY != null ? { y: scrollY } : {}),
-          }}
-        />
+        </span>
       </div>
-      <Modal
-        title={ddlTitle}
-        open={ddlOpen}
-        onCancel={() => setDdlOpen(false)}
-        footer={null}
-        width={800}
-      >
-        <pre
-          style={{
-            maxHeight: 480,
-            overflow: "auto",
-            fontSize: 12,
-            whiteSpace: "pre-wrap",
-            wordBreak: "break-word",
-          }}
+      <DataTable
+        label="事件列表"
+        className="overflow-hidden rounded-md border border-solid border-border"
+        columns={arrangeListColumns(definitions, columnOrder, getColumnWidth)}
+        rows={events}
+        rowKey={(event) => event.name}
+        loading={loading}
+        emptyText="没有定时事件"
+        customization={{ handleColumnResize, dnd, getAutoFitWidth }}
+      />
+      {definition ? (
+        <DefinitionDialog
+          {...definition}
+          onClose={() => setDefinition(null)}
+        />
+      ) : null}
+      {pendingDrop ? (
+        <ConfirmDialog
+          open
+          title="删除事件？"
+          confirmLabel="删除"
+          destructive
+          onConfirm={() => void handleDrop(pendingDrop)}
+          onCancel={() => setPendingDrop(null)}
         >
-          {ddlText}
-        </pre>
-      </Modal>
+          将删除事件「{pendingDrop.name}」，此操作不可恢复。
+        </ConfirmDialog>
+      ) : null}
     </div>
   );
 }

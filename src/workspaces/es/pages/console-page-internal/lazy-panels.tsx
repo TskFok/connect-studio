@@ -1,8 +1,8 @@
 // 控制台按需加载的面板/对话框，以及首次打开后才挂载的辅助 hook。
 import { useEffect, useState } from "react";
 import { createRetryableLazy } from "../../lib/retryable-lazy";
-import { Button } from "../../components/ui/button";
-import { Dialog } from "../../components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 
 export const ErrorLogsPanel = createRetryableLazy(async () => ({
   default: (await import("../../components/console/error-logs-panel")).ErrorLogsPanel,
@@ -33,10 +33,10 @@ export function useHasOpened(open: boolean) {
 
 export function LazyDialogFallback({ open, title, onClose }: { open: boolean; title: string; onClose: () => void }) {
   return (
-    <Dialog open={open} title={title} onClose={onClose}>
+    <WorkspaceDialog open={open} title={title} onClose={onClose}>
       <p role="status" aria-label={title} className="text-sm text-muted-foreground">请稍候…</p>
-      <Button variant="outline" className="mt-4" onClick={onClose}>取消加载</Button>
-    </Dialog>
+      <Button variant="outline" size="compact" className="mt-4" onClick={onClose}>取消加载</Button>
+    </WorkspaceDialog>
   );
 }
 

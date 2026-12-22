@@ -16,6 +16,8 @@ import {
   type TerminalController,
 } from "./views/terminal";
 import type { ApiWorkspaceEnvironmentSummary } from "./workspaces/api/ApiWorkspace";
+// 必须位于各工作台之后：工具类需要覆盖同特异度的工作台样式。
+import "./styles/tailwind.css";
 
 const THEME_STORAGE_KEY = "cs.theme";
 const VALID_WORKSPACES: readonly WorkspaceId[] = [

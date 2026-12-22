@@ -4,7 +4,7 @@ import { EsHomeSidebar } from "../components/connections/es-home-sidebar";
 import { EsResizableSidebar } from "../components/connections/es-resizable-sidebar";
 import { ErrorLogsPanel } from "../components/console/error-logs-panel";
 import { EsSheetNavigation, type EsWorkspaceSection } from "../components/es-sheet-navigation";
-import { Button } from "../components/ui/button";
+import { Button } from "@/components/ui/button";
 import { CONSOLE_ERROR_LOGS_PATH, CONSOLE_WORKSPACE_PATH } from "../lib/console-error-logs-panel";
 import { useEsSidebarVisibility } from "../lib/use-es-sidebar-visibility";
 import { useAppState } from "../providers/app-state";
@@ -59,12 +59,12 @@ export function ErrorLogsPage() {
             <header className="es-sheet-header">
               <Button
                 variant="ghost"
-                size="icon"
+                size="compact-icon"
                 aria-label="展开侧栏"
                 title="展开侧栏 (⌘B)"
                 onClick={toggleSidebar}
               >
-                <PanelLeftOpen className="h-4 w-4" />
+                <PanelLeftOpen />
               </Button>
               <EsSheetNavigation
                 current="error-logs"

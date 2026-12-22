@@ -7,6 +7,11 @@ const terminalStyles = readFileSync(
   "utf8",
 );
 
+const sharedStyles = readFileSync(
+  new URL("../../../styles/tailwind.css", import.meta.url),
+  "utf8",
+);
+
 describe("terminal base border fallback styles", () => {
   it("使用 :where 保持零特异度，避免覆盖共享连接列表（connection-hub.css）的边框样式", () => {
     const borderFallbackMatch = terminalStyles.match(
@@ -24,12 +29,17 @@ describe("terminal base border fallback styles", () => {
     );
     expect(rawSelectors).toContain(":where(");
     expect(rawSelectors).toContain(".terminal-workspace-root *");
-    expect(rawSelectors).toContain(".terminal-portal *");
 
     // 保留对 button 的 0,0,1 兜底，覆盖 main.css 中 `button { border: 0 }` 的 border-style: none，
     // 让 Tailwind 的 `border` 工具类在按钮上生效，同时仍低于 .cs-conn-btn (0,1,0)。
     expect(rawSelectors).toContain(
-      ":where(.terminal-workspace-root, .terminal-portal) button",
+      ":where(.terminal-workspace-root) button",
     );
+  });
+
+  it("共享组件的 Portal 内容同样只提供零特异度兜底", () => {
+    expect(sharedStyles).toContain(":where(.ui-portal, .ui-portal *)");
+    expect(sharedStyles).toContain(":where(.ui-portal) button");
+    expect(sharedStyles).not.toMatch(/(?<!:where\([^)]*)\.ui-portal\s*\*/);
   });
 });

@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { Button } from "../ui/button";
-import { Dialog } from "../ui/dialog";
-import { Input } from "../ui/input";
-import { Switch } from "../ui/switch";
+import { Button } from "@/components/ui/button";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 
 export type ConsoleExportDialogProps = {
   open: boolean;
@@ -37,7 +37,7 @@ export function ConsoleExportDialog({
   const canConfirm = requestCount > 0 && passwordsMatch && !exporting;
 
   return (
-    <Dialog
+    <WorkspaceDialog
       open={open}
       title="导出请求"
       description={`将连接“${connectionName}”下的 ${requestCount} 条请求导出为 JSON 文件。`}
@@ -45,10 +45,11 @@ export function ConsoleExportDialog({
       panelClassName="max-w-xl"
       footer={
         <>
-          <Button variant="outline" onClick={onClose} disabled={exporting}>
+          <Button variant="outline" size="compact" onClick={onClose} disabled={exporting}>
             取消
           </Button>
           <Button
+            size="compact"
             onClick={() => onConfirm({ encrypt, password: password.trim() })}
             disabled={!canConfirm}
           >
@@ -71,6 +72,7 @@ export function ConsoleExportDialog({
             <label className="block">
               <span className="mb-2 block font-semibold text-foreground">导出密码</span>
               <Input
+                size="compact"
                 type="password"
                 autoFocus
                 value={password}
@@ -80,6 +82,7 @@ export function ConsoleExportDialog({
             <label className="block">
               <span className="mb-2 block font-semibold text-foreground">确认密码</span>
               <Input
+                size="compact"
                 type="password"
                 value={confirmPassword}
                 onChange={(event) => setConfirmPassword(event.target.value)}
@@ -91,6 +94,6 @@ export function ConsoleExportDialog({
           </>
         ) : null}
       </div>
-    </Dialog>
+    </WorkspaceDialog>
   );
 }

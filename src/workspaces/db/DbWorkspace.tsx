@@ -9,7 +9,9 @@ import {
   useRef,
   useState,
 } from "react";
-import { ConfigProvider, Button, message } from "antd";
+import { createPortal } from "react-dom";
+import { Toaster } from "@/components/ui/toaster";
+import { ConfigProvider, Button } from "antd";
 import zhCN from "antd/locale/zh_CN";
 import {
   DiffOutlined,
@@ -58,6 +60,7 @@ import {
 } from "./workspaceContext";
 import { getDbAntdTheme } from "./styles/dbAntdTheme";
 import "./styles/db-workspace.css";
+import { DB_TOASTER_ID, toast } from "./utils/toast";
 
 const loadShortcutsHelp = () =>
   import("./components/common/ShortcutsHelpModal").then((module) => ({
@@ -216,7 +219,6 @@ function DbWorkspaceInner({
     onCommit: setSidebarWidth,
   });
 
-  const [messageApi, contextHolder] = message.useMessage();
   const [compareVisible, setCompareVisible] = useState(false);
   const [dataTaskKind, setDataTaskKind] = useState<"row_sync" | "transfer">(
     "row_sync"
@@ -224,7 +226,7 @@ function DbWorkspaceInner({
   const [dataTaskVisible, setDataTaskVisible] = useState(false);
   const [paletteVisible, setPaletteVisible] = useState(false);
 
-  useGlobalErrorHandler(messageApi);
+  useGlobalErrorHandler();
   const { shortcutsVisible, setShortcutsVisible } = useKeyboardShortcuts();
 
   // 容器级禁用 macOS WebKit 自动大写/纠错，不污染其他工作台
@@ -276,8 +278,8 @@ function DbWorkspaceInner({
     }
   }, [activeConnection, showConnectionForm, setSidebarMode]);
 
-  useIdleDisconnect((msg) => messageApi.info(msg));
-  useConnectionRecovery((msg) => messageApi.warning(msg));
+  useIdleDisconnect((msg) => toast.info(msg));
+  useConnectionRecovery((msg) => toast.warning(msg));
 
   useEffect(() => {
     void loadSavedConnections();
@@ -290,25 +292,12 @@ function DbWorkspaceInner({
 
   useEffect(() => {
     if (!error) return;
-    messageApi.error({
-      content: (
-        <div
-          style={{
-            display: "inline-block",
-            verticalAlign: "top",
-            textAlign: "left",
-            whiteSpace: "pre-wrap",
-            overflowWrap: "anywhere",
-            maxWidth: "min(720px, calc(100vw - 80px))",
-            maxHeight: "min(360px, 50vh)",
-            overflowY: "auto",
-          }}
-        >
-          {error}
-        </div>
-      ),
-      duration: 8,
-    });
+    toast.error(
+      <div className="max-h-[min(360px,50vh)] overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
+        {error}
+      </div>,
+      { duration: 8000 }
+    );
     if (isConnectionLostError(error)) {
       const { activeConnId, forceCleanupConnection } =
         useConnectionStore.getState();
@@ -317,7 +306,7 @@ function DbWorkspaceInner({
       }
     }
     clearError();
-  }, [error, messageApi, clearError]);
+  }, [error, clearError]);
 
   useEffect(() => {
     if (showConnectionForm) {
@@ -387,7 +376,6 @@ function DbWorkspaceInner({
       className="db-workspace-root"
       onContextMenu={(e) => e.preventDefault()}
     >
-      {contextHolder}
       <GlobalLoadingBar loading={isGlobalLoading} />
 
       <CommandPalette
@@ -791,6 +779,14 @@ export const DbWorkspace = forwardRef<DbWorkspaceHandle, DbWorkspaceProps>(
               setSidebarMode={setSidebarMode}
             />
           </ErrorBoundary>
+          {/*
+           * 放在错误边界外，崩溃页的提示才能显示；挂到 body，才能盖过 antd 弹窗，
+           * 且切到其他工作台后仍能看到断线等通知。
+           */}
+          {createPortal(
+            <Toaster id={DB_TOASTER_ID} theme={theme} />,
+            document.body
+          )}
         </ConfigProvider>
       </DbWorkspaceContext.Provider>
     );

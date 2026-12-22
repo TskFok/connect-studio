@@ -20,10 +20,10 @@ import {
 import { useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { getSshTunnelForProfile } from "../../lib/connection-security";
-import { Button } from "../ui/button";
-import { Card } from "../ui/card";
-import { Input } from "../ui/input";
-import { Textarea } from "../ui/textarea";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import {
   buildAdminRequestPreview,
   buildAliasSwitchOperation,
@@ -57,7 +57,7 @@ import { executeAdminOperation } from "../../lib/http-client";
 import { classifyRequestSafety } from "../../lib/request-safety";
 import { buildResponseSnapshot } from "../../lib/response-snapshot";
 import { formatShanghaiDateTime } from "../../lib/time";
-import { cn } from "../../lib/utils";
+import { cn } from "@/lib/utils";
 import { useAppActions, useAppStateField } from "../../providers/app-state";
 import type { AdminExecutionResult, AdminOperation, AdminOperationGroup, AdminRequestPreview, MappingDiffResult } from "../../types/admin";
 import type { ConnectionProfile } from "../../types/connections";
@@ -379,12 +379,12 @@ function RequestPreviewPanel({
           </p>
         </div>
         <div className="flex flex-wrap gap-1">
-          <Button variant="outline" size="sm" className="px-2.5 text-xs" disabled={!preview} onClick={onSendToConsole}>
-            <Send className="mr-1 h-3.5 w-3.5" />
+          <Button variant="outline" size="compact-sm" className="px-2.5 text-xs" disabled={!preview} onClick={onSendToConsole}>
+            <Send />
             发送到 Console
           </Button>
-          <Button size="sm" className="px-2.5 text-xs" disabled={!preview || executing} onClick={onExecute}>
-            {executing ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Play className="mr-1 h-3.5 w-3.5" />}
+          <Button size="compact-sm" className="px-2.5 text-xs" disabled={!preview || executing} onClick={onExecute}>
+            {executing ? <Loader2 className="animate-spin" /> : <Play />}
             直接执行
           </Button>
         </div>
@@ -768,13 +768,13 @@ export function AdminPanel({
           </div>
           <Button
             variant="ghost"
-            size="sm"
+            size="compact-sm"
             className="shrink-0 px-2 text-xs text-muted-foreground hover:bg-surface-muted hover:text-foreground"
             title={closeTitle}
             aria-label={closeTitle}
             onClick={onClose}
           >
-            <PanelRightClose className="h-4 w-4" />
+            <PanelRightClose />
           </Button>
         </div>
 
@@ -809,12 +809,12 @@ export function AdminPanel({
                   <p className="mt-0.5 text-xs leading-5 text-muted-foreground">按当前功能区筛选 index、alias、template、pipeline。</p>
                 </div>
                 <Button
-                  size="sm"
+                  size="compact-sm"
                   className="px-2.5 text-xs"
                   onClick={() => { void resourcesQuery.refetch(); }}
                   disabled={resourcesQuery.isFetching}
                 >
-                  {resourcesQuery.isFetching ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <RefreshCcw className="mr-1 h-3.5 w-3.5" />}
+                  {resourcesQuery.isFetching ? <Loader2 className="animate-spin" /> : <RefreshCcw />}
                   刷新
                 </Button>
               </div>
@@ -895,45 +895,45 @@ export function AdminPanel({
                     description="创建索引、查看/修改 settings、查看 mapping、打开/关闭/删除索引。"
                   >
                     <Field label="索引名称">
-                      <Input value={indexName} onChange={(event) => setIndexName(event.target.value)} />
+                      <Input size="compact" value={indexName} onChange={(event) => setIndexName(event.target.value)} />
                     </Field>
                     <div className="grid gap-2 md:grid-cols-2">
                       <Field label="创建 Settings JSON">
-                        <Textarea className="min-h-[150px] font-mono text-xs" value={createSettingsJson} onChange={(event) => setCreateSettingsJson(event.target.value)} />
+                        <Textarea size="compact" className="min-h-[150px] font-mono text-xs" value={createSettingsJson} onChange={(event) => setCreateSettingsJson(event.target.value)} />
                       </Field>
                       <Field label="创建 Mappings JSON">
-                        <Textarea className="min-h-[150px] font-mono text-xs" value={createMappingsJson} onChange={(event) => setCreateMappingsJson(event.target.value)} />
+                        <Textarea size="compact" className="min-h-[150px] font-mono text-xs" value={createMappingsJson} onChange={(event) => setCreateMappingsJson(event.target.value)} />
                       </Field>
                     </div>
                     <div className="flex flex-wrap gap-1">
-                      <Button className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildCreateIndexOperation({
+                      <Button size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildCreateIndexOperation({
                         indexName,
                         settingsJson: createSettingsJson,
                         mappingsJson: createMappingsJson,
                       }))}>
                         生成创建索引请求
                       </Button>
-                      <Button variant="outline" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildGetIndexSettingsOperation(effectiveIndexName))}>
+                      <Button variant="outline" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildGetIndexSettingsOperation(effectiveIndexName))}>
                         查看 Settings
                       </Button>
-                      <Button variant="outline" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildGetIndexMappingOperation(effectiveIndexName))}>
+                      <Button variant="outline" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildGetIndexMappingOperation(effectiveIndexName))}>
                         查看 Mapping
                       </Button>
-                      <Button variant="outline" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildIndexStateOperation(effectiveIndexName, "open"))}>
+                      <Button variant="outline" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildIndexStateOperation(effectiveIndexName, "open"))}>
                         打开
                       </Button>
-                      <Button variant="outline" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildIndexStateOperation(effectiveIndexName, "close"))}>
+                      <Button variant="outline" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildIndexStateOperation(effectiveIndexName, "close"))}>
                         关闭
                       </Button>
-                      <Button variant="destructive" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildIndexStateOperation(effectiveIndexName, "delete"))}>
-                        <Trash2 className="mr-1 h-3.5 w-3.5" />
+                      <Button variant="destructive" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildIndexStateOperation(effectiveIndexName, "delete"))}>
+                        <Trash2 />
                         删除
                       </Button>
                     </div>
                     <Field label="动态 Settings JSON">
-                      <Textarea className="min-h-[100px] font-mono text-xs" value={settingsJson} onChange={(event) => setSettingsJson(event.target.value)} />
+                      <Textarea size="compact" className="min-h-[100px] font-mono text-xs" value={settingsJson} onChange={(event) => setSettingsJson(event.target.value)} />
                     </Field>
-                    <Button variant="outline" className="h-8 w-fit rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildUpdateIndexSettingsOperation({
+                    <Button variant="outline" size="compact" className="h-8 w-fit rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildUpdateIndexSettingsOperation({
                       indexName: effectiveIndexName,
                       settingsJson,
                     }))}>
@@ -948,21 +948,21 @@ export function AdminPanel({
                   >
                     <div className="grid gap-2 md:grid-cols-2">
                       <Field label="Alias 名称">
-                        <Input value={aliasName} onChange={(event) => setAliasName(event.target.value)} />
+                        <Input size="compact" value={aliasName} onChange={(event) => setAliasName(event.target.value)} />
                       </Field>
                       <Field label="Write Index">
-                        <Input value={aliasWriteIndex} onChange={(event) => setAliasWriteIndex(event.target.value)} />
+                        <Input size="compact" value={aliasWriteIndex} onChange={(event) => setAliasWriteIndex(event.target.value)} />
                       </Field>
                     </div>
                     <div className="grid gap-2 md:grid-cols-2">
                       <Field label="移除 Index（逗号或换行）">
-                        <Textarea className="min-h-[90px] font-mono text-xs" value={aliasRemoveIndices} onChange={(event) => setAliasRemoveIndices(event.target.value)} />
+                        <Textarea size="compact" className="min-h-[90px] font-mono text-xs" value={aliasRemoveIndices} onChange={(event) => setAliasRemoveIndices(event.target.value)} />
                       </Field>
                       <Field label="新增 Index（逗号或换行）">
-                        <Textarea className="min-h-[90px] font-mono text-xs" value={aliasAddIndices} onChange={(event) => setAliasAddIndices(event.target.value)} />
+                        <Textarea size="compact" className="min-h-[90px] font-mono text-xs" value={aliasAddIndices} onChange={(event) => setAliasAddIndices(event.target.value)} />
                       </Field>
                     </div>
-                    <Button className="h-8 w-fit rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildAliasSwitchOperation({
+                    <Button size="compact" className="h-8 w-fit rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildAliasSwitchOperation({
                       aliasName,
                       removeIndices: parseListInput(aliasRemoveIndices),
                       addIndices: parseListInput(aliasAddIndices),
@@ -981,17 +981,17 @@ export function AdminPanel({
                   >
                     <div className="grid gap-2 md:grid-cols-2">
                       <Field label="Rollover Alias">
-                        <Input value={rolloverAlias} onChange={(event) => setRolloverAlias(event.target.value)} />
+                        <Input size="compact" value={rolloverAlias} onChange={(event) => setRolloverAlias(event.target.value)} />
                       </Field>
                       <Field label="新索引名称">
-                        <Input value={rolloverNewIndex} onChange={(event) => setRolloverNewIndex(event.target.value)} />
+                        <Input size="compact" value={rolloverNewIndex} onChange={(event) => setRolloverNewIndex(event.target.value)} />
                       </Field>
                     </div>
                     <Field label="Rollover 条件 JSON">
-                      <Textarea className="min-h-[110px] font-mono text-xs" value={rolloverConditionsJson} onChange={(event) => setRolloverConditionsJson(event.target.value)} />
+                      <Textarea size="compact" className="min-h-[110px] font-mono text-xs" value={rolloverConditionsJson} onChange={(event) => setRolloverConditionsJson(event.target.value)} />
                     </Field>
                     <div className="flex flex-wrap gap-1">
-                      <Button className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildRolloverOperation({
+                      <Button size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildRolloverOperation({
                         aliasName: rolloverAlias,
                         newIndexName: rolloverNewIndex,
                         conditionsJson: rolloverConditionsJson,
@@ -999,14 +999,14 @@ export function AdminPanel({
                       }))}>
                         生成 Rollover Dry Run
                       </Button>
-                      <Button variant="outline" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildRolloverOperation({
+                      <Button variant="outline" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildRolloverOperation({
                         aliasName: rolloverAlias,
                         newIndexName: rolloverNewIndex,
                         conditionsJson: rolloverConditionsJson,
                       }))}>
                         生成 Rollover 执行
                       </Button>
-                      <Button variant="outline" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildForceMergeOperation({
+                      <Button variant="outline" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildForceMergeOperation({
                         indexName: effectiveIndexName,
                         maxNumSegments: 1,
                       }))}>
@@ -1015,17 +1015,17 @@ export function AdminPanel({
                     </div>
                     <div className="grid gap-2 md:grid-cols-2">
                       <Field label="Reindex Source">
-                        <Input value={reindexSource} onChange={(event) => setReindexSource(event.target.value)} />
+                        <Input size="compact" value={reindexSource} onChange={(event) => setReindexSource(event.target.value)} />
                       </Field>
                       <Field label="Reindex Target">
-                        <Input value={reindexTarget} onChange={(event) => setReindexTarget(event.target.value)} />
+                        <Input size="compact" value={reindexTarget} onChange={(event) => setReindexTarget(event.target.value)} />
                       </Field>
                     </div>
                     <Field label="Reindex Query JSON（可空）">
-                      <Textarea className="min-h-[90px] font-mono text-xs" value={reindexQueryJson} onChange={(event) => setReindexQueryJson(event.target.value)} />
+                      <Textarea size="compact" className="min-h-[90px] font-mono text-xs" value={reindexQueryJson} onChange={(event) => setReindexQueryJson(event.target.value)} />
                     </Field>
                     <div className="flex flex-wrap gap-1">
-                      <Button variant="outline" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildReindexOperation({
+                      <Button variant="outline" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildReindexOperation({
                         sourceIndex: reindexSource,
                         targetIndex: reindexTarget,
                         queryJson: reindexQueryJson,
@@ -1034,8 +1034,8 @@ export function AdminPanel({
                       }))}>
                         生成异步 Reindex
                       </Button>
-                      <Input className="h-8 max-w-[260px] text-xs" value={taskId} onChange={(event) => setTaskId(event.target.value)} placeholder="task id，例如 node:123" />
-                      <Button variant="outline" className="h-8 rounded-lg px-2.5 text-xs" disabled={!taskId.trim()} onClick={() => generate(() => buildTaskLookupOperation(taskId))}>
+                      <Input size="compact" className="h-8 max-w-[260px] text-xs" value={taskId} onChange={(event) => setTaskId(event.target.value)} placeholder="task id，例如 node:123" />
+                      <Button variant="outline" size="compact" className="h-8 rounded-lg px-2.5 text-xs" disabled={!taskId.trim()} onClick={() => generate(() => buildTaskLookupOperation(taskId))}>
                         查询 Task
                       </Button>
                     </div>
@@ -1048,20 +1048,20 @@ export function AdminPanel({
                   >
                     <div className="grid gap-2 md:grid-cols-3">
                       <Field label="源索引">
-                        <Input value={indexName} onChange={(event) => setIndexName(event.target.value)} />
+                        <Input size="compact" value={indexName} onChange={(event) => setIndexName(event.target.value)} />
                       </Field>
                       <Field label="目标索引">
-                        <Input value={reindexTarget} onChange={(event) => setReindexTarget(event.target.value)} />
+                        <Input size="compact" value={reindexTarget} onChange={(event) => setReindexTarget(event.target.value)} />
                       </Field>
                       <Field label="目标分片数">
-                        <Input value={targetShards} onChange={(event) => setTargetShards(event.target.value)} />
+                        <Input size="compact" value={targetShards} onChange={(event) => setTargetShards(event.target.value)} />
                       </Field>
                     </div>
                     <div className="flex flex-wrap gap-1">
-                      <Button variant="outline" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildSetIndexWriteBlockOperation(effectiveIndexName, true))}>
+                      <Button variant="outline" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildSetIndexWriteBlockOperation(effectiveIndexName, true))}>
                         1. 开启 read_only
                       </Button>
-                      <Button variant="outline" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildShrinkSplitOperation({
+                      <Button variant="outline" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildShrinkSplitOperation({
                         type: "shrink",
                         sourceIndex: effectiveIndexName,
                         targetIndex: reindexTarget,
@@ -1069,7 +1069,7 @@ export function AdminPanel({
                       }))}>
                         2. 生成 Shrink
                       </Button>
-                      <Button variant="outline" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildShrinkSplitOperation({
+                      <Button variant="outline" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildShrinkSplitOperation({
                         type: "split",
                         sourceIndex: effectiveIndexName,
                         targetIndex: reindexTarget,
@@ -1077,7 +1077,7 @@ export function AdminPanel({
                       }))}>
                         2. 生成 Split
                       </Button>
-                      <Button variant="outline" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildSetIndexWriteBlockOperation(effectiveIndexName, false))}>
+                      <Button variant="outline" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildSetIndexWriteBlockOperation(effectiveIndexName, false))}>
                         3. 解除 read_only
                       </Button>
                     </div>
@@ -1094,12 +1094,12 @@ export function AdminPanel({
                 >
                   <div className="grid gap-2 md:grid-cols-[1fr_1fr_auto] md:items-end">
                     <Field label="左侧索引">
-                      <Input value={mappingLeftIndex} onChange={(event) => setMappingLeftIndex(event.target.value)} />
+                      <Input size="compact" value={mappingLeftIndex} onChange={(event) => setMappingLeftIndex(event.target.value)} />
                     </Field>
                     <Field label="右侧索引">
-                      <Input value={mappingRightIndex} onChange={(event) => setMappingRightIndex(event.target.value)} />
+                      <Input size="compact" value={mappingRightIndex} onChange={(event) => setMappingRightIndex(event.target.value)} />
                     </Field>
-                    <Button className="h-9 rounded-lg px-2.5 text-xs" onClick={() => void fetchMappingDiff()}>
+                    <Button size="compact" className="h-9 rounded-lg px-2.5 text-xs" onClick={() => void fetchMappingDiff()}>
                       拉取并对比 Mapping
                     </Button>
                   </div>
@@ -1154,20 +1154,20 @@ export function AdminPanel({
                   <OperationCard icon={<Layers3 className="h-4 w-4" />} title="Index Template" description="创建、更新、simulate 或删除 composable index template。">
                     <div className="grid gap-2 md:grid-cols-2">
                       <Field label="Template 名称">
-                        <Input value={indexTemplateName} onChange={(event) => setIndexTemplateName(event.target.value)} />
+                        <Input size="compact" value={indexTemplateName} onChange={(event) => setIndexTemplateName(event.target.value)} />
                       </Field>
                       <Field label="Index Patterns（逗号或换行）">
-                        <Input value={indexPatterns} onChange={(event) => setIndexPatterns(event.target.value)} />
+                        <Input size="compact" value={indexPatterns} onChange={(event) => setIndexPatterns(event.target.value)} />
                       </Field>
                     </div>
                     <Field label="Composed Of（逗号或换行，可空）">
-                      <Input value={componentTemplates} onChange={(event) => setComponentTemplates(event.target.value)} />
+                      <Input size="compact" value={componentTemplates} onChange={(event) => setComponentTemplates(event.target.value)} />
                     </Field>
                     <Field label="Template JSON">
-                      <Textarea className="min-h-[180px] font-mono text-xs" value={templateJson} onChange={(event) => setTemplateJson(event.target.value)} />
+                      <Textarea size="compact" className="min-h-[180px] font-mono text-xs" value={templateJson} onChange={(event) => setTemplateJson(event.target.value)} />
                     </Field>
                     <div className="flex flex-wrap gap-1">
-                      <Button className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildPutIndexTemplateOperation({
+                      <Button size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildPutIndexTemplateOperation({
                         name: indexTemplateName,
                         indexPatterns: parseListInput(indexPatterns),
                         priority: 100,
@@ -1176,10 +1176,10 @@ export function AdminPanel({
                       }))}>
                         生成保存 Index Template
                       </Button>
-                      <Button variant="outline" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildSimulateIndexTemplateOperation(effectiveTemplateName))}>
+                      <Button variant="outline" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildSimulateIndexTemplateOperation(effectiveTemplateName))}>
                         Simulate
                       </Button>
-                      <Button variant="destructive" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildDeleteNamedResourceOperation({
+                      <Button variant="destructive" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildDeleteNamedResourceOperation({
                         kind: "index-template",
                         name: effectiveTemplateName,
                       }))}>
@@ -1190,19 +1190,19 @@ export function AdminPanel({
 
                   <OperationCard icon={<Braces className="h-4 w-4" />} title="Component Template" description="创建、更新或删除 component template。">
                     <Field label="Component 名称">
-                      <Input value={componentTemplateName} onChange={(event) => setComponentTemplateName(event.target.value)} />
+                      <Input size="compact" value={componentTemplateName} onChange={(event) => setComponentTemplateName(event.target.value)} />
                     </Field>
                     <Field label="Template JSON">
-                      <Textarea className="min-h-[220px] font-mono text-xs" value={componentTemplateJson} onChange={(event) => setComponentTemplateJson(event.target.value)} />
+                      <Textarea size="compact" className="min-h-[220px] font-mono text-xs" value={componentTemplateJson} onChange={(event) => setComponentTemplateJson(event.target.value)} />
                     </Field>
                     <div className="flex flex-wrap gap-1">
-                      <Button className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildPutComponentTemplateOperation({
+                      <Button size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildPutComponentTemplateOperation({
                         name: componentTemplateName,
                         templateJson: componentTemplateJson,
                       }))}>
                         生成保存 Component
                       </Button>
-                      <Button variant="destructive" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildDeleteNamedResourceOperation({
+                      <Button variant="destructive" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildDeleteNamedResourceOperation({
                         kind: "component-template",
                         name: effectiveComponentName,
                       }))}>
@@ -1215,34 +1215,34 @@ export function AdminPanel({
                 <OperationCard icon={<Workflow className="h-4 w-4" />} title="Ingest Pipeline" description="创建、更新、删除 pipeline，并支持 simulate。">
                   <div className="grid gap-2 lg:grid-cols-2">
                     <Field label="Pipeline 名称">
-                      <Input value={pipelineName} onChange={(event) => setPipelineName(event.target.value)} />
+                      <Input size="compact" value={pipelineName} onChange={(event) => setPipelineName(event.target.value)} />
                     </Field>
                     <Field label="Simulate Pipeline 名称（可用所选 pipeline）">
-                      <Input value={effectivePipelineName} onChange={(event) => setPipelineName(event.target.value)} />
+                      <Input size="compact" value={effectivePipelineName} onChange={(event) => setPipelineName(event.target.value)} />
                     </Field>
                   </div>
                   <div className="grid gap-2 lg:grid-cols-2">
                     <Field label="Pipeline JSON">
-                      <Textarea className="min-h-[190px] font-mono text-xs" value={pipelineJson} onChange={(event) => setPipelineJson(event.target.value)} />
+                      <Textarea size="compact" className="min-h-[190px] font-mono text-xs" value={pipelineJson} onChange={(event) => setPipelineJson(event.target.value)} />
                     </Field>
                     <Field label="Simulate Docs JSON">
-                      <Textarea className="min-h-[190px] font-mono text-xs" value={simulateDocsJson} onChange={(event) => setSimulateDocsJson(event.target.value)} />
+                      <Textarea size="compact" className="min-h-[190px] font-mono text-xs" value={simulateDocsJson} onChange={(event) => setSimulateDocsJson(event.target.value)} />
                     </Field>
                   </div>
                   <div className="flex flex-wrap gap-1">
-                    <Button className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildPutIngestPipelineOperation({
+                    <Button size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildPutIngestPipelineOperation({
                       name: pipelineName,
                       pipelineJson,
                     }))}>
                       生成保存 Pipeline
                     </Button>
-                    <Button variant="outline" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildSimulatePipelineOperation({
+                    <Button variant="outline" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildSimulatePipelineOperation({
                       pipelineName: effectivePipelineName,
                       docsJson: simulateDocsJson,
                     }))}>
                       生成 Pipeline Simulate
                     </Button>
-                    <Button variant="destructive" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildDeleteNamedResourceOperation({
+                    <Button variant="destructive" size="compact" className="h-8 rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildDeleteNamedResourceOperation({
                       kind: "ingest-pipeline",
                       name: effectivePipelineName,
                     }))}>
@@ -1259,19 +1259,19 @@ export function AdminPanel({
                   <OperationCard icon={<Code2 className="h-4 w-4" />} title="Analyzer / Tokenizer 测试" description="调用 _analyze 并在执行结果中表格化展示 token。">
                     <div className="grid gap-2 md:grid-cols-3">
                       <Field label="索引（可空）">
-                        <Input value={analyzeIndex} onChange={(event) => setAnalyzeIndex(event.target.value)} />
+                        <Input size="compact" value={analyzeIndex} onChange={(event) => setAnalyzeIndex(event.target.value)} />
                       </Field>
                       <Field label="Analyzer">
-                        <Input value={analyzer} onChange={(event) => setAnalyzer(event.target.value)} />
+                        <Input size="compact" value={analyzer} onChange={(event) => setAnalyzer(event.target.value)} />
                       </Field>
                       <Field label="Tokenizer">
-                        <Input value={tokenizer} onChange={(event) => setTokenizer(event.target.value)} />
+                        <Input size="compact" value={tokenizer} onChange={(event) => setTokenizer(event.target.value)} />
                       </Field>
                     </div>
                     <Field label="测试文本">
-                      <Textarea className="min-h-[120px]" value={analyzeText} onChange={(event) => setAnalyzeText(event.target.value)} />
+                      <Textarea size="compact" className="min-h-[120px]" value={analyzeText} onChange={(event) => setAnalyzeText(event.target.value)} />
                     </Field>
-                    <Button className="h-8 w-fit rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildAnalyzeOperation({
+                    <Button size="compact" className="h-8 w-fit rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildAnalyzeOperation({
                       indexName: analyzeIndex,
                       analyzer,
                       tokenizer,
@@ -1283,15 +1283,15 @@ export function AdminPanel({
 
                   <OperationCard icon={<Settings2 className="h-4 w-4" />} title="Runtime Fields 设计器" description="用 runtime_mappings 临时查询验证 runtime fields。">
                     <Field label="索引名称">
-                      <Input value={runtimeIndex} onChange={(event) => setRuntimeIndex(event.target.value)} />
+                      <Input size="compact" value={runtimeIndex} onChange={(event) => setRuntimeIndex(event.target.value)} />
                     </Field>
                     <Field label="Runtime Fields JSON">
-                      <Textarea className="min-h-[160px] font-mono text-xs" value={runtimeFieldsJson} onChange={(event) => setRuntimeFieldsJson(event.target.value)} />
+                      <Textarea size="compact" className="min-h-[160px] font-mono text-xs" value={runtimeFieldsJson} onChange={(event) => setRuntimeFieldsJson(event.target.value)} />
                     </Field>
                     <Field label="Query JSON（可空）">
-                      <Textarea className="min-h-[100px] font-mono text-xs" value={runtimeQueryJson} onChange={(event) => setRuntimeQueryJson(event.target.value)} />
+                      <Textarea size="compact" className="min-h-[100px] font-mono text-xs" value={runtimeQueryJson} onChange={(event) => setRuntimeQueryJson(event.target.value)} />
                     </Field>
-                    <Button className="h-8 w-fit rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildRuntimeFieldsSearchOperation({
+                    <Button size="compact" className="h-8 w-fit rounded-lg px-2.5 text-xs" onClick={() => generate(() => buildRuntimeFieldsSearchOperation({
                       indexName: runtimeIndex,
                       runtimeFieldsJson,
                       queryJson: runtimeQueryJson,

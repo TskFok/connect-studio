@@ -1,0 +1,99 @@
+import { ChevronLeft, ChevronRight, Ellipsis } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { IconButton } from "./IconButton";
+import { OptionSelect } from "./OptionSelect";
+
+/** 当前页两侧各显示的页数。 */
+const SIBLINGS = 2;
+const JUMP = 5;
+
+export interface PaginationProps {
+  /** 从 1 开始，须在有效范围内。 */
+  page: number;
+  pageSize: number;
+  total: number;
+  pageSizeOptions: number[];
+  onChange: (page: number, pageSize: number) => void;
+  className?: string;
+}
+
+/** 分页条：总数、页码、省略处跳 5 页，以及每页行数。 */
+export function Pagination({
+  page,
+  pageSize,
+  total,
+  pageSizeOptions,
+  onChange,
+  className,
+}: PaginationProps) {
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  const goTo = (next: number) =>
+    onChange(Math.min(Math.max(1, next), pageCount), pageSize);
+
+  const start = Math.max(1, page - SIBLINGS);
+  const end = Math.min(pageCount, page + SIBLINGS);
+  const nearby = Array.from({ length: end - start + 1 }, (_, i) => start + i);
+
+  const pageButton = (value: number) => (
+    <Button
+      key={value}
+      variant={value === page ? "outline" : "ghost"}
+      size="compact-sm"
+      className={cn(
+        "h-7 min-w-7 px-1.5 font-normal",
+        value === page && "border-primary text-primary hover:text-primary"
+      )}
+      aria-label={`第 ${value} 页`}
+      aria-current={value === page ? "page" : undefined}
+      onClick={() => goTo(value)}
+    >
+      {value}
+    </Button>
+  );
+  const jumpButton = (label: string, target: number) => (
+    <IconButton label={label} onClick={() => goTo(target)}>
+      <Ellipsis />
+    </IconButton>
+  );
+
+  return (
+    <nav
+      aria-label="分页"
+      className={cn("flex flex-wrap items-center gap-0.5 text-xs", className)}
+    >
+      <span className="mr-2 text-muted-foreground">共 {total} 行</span>
+      <IconButton
+        label="上一页"
+        disabled={page <= 1}
+        onClick={() => goTo(page - 1)}
+      >
+        <ChevronLeft />
+      </IconButton>
+      {start > 1 ? pageButton(1) : null}
+      {start > 2 ? jumpButton(`向前 ${JUMP} 页`, page - JUMP) : null}
+      {nearby.map(pageButton)}
+      {end < pageCount - 1
+        ? jumpButton(`向后 ${JUMP} 页`, page + JUMP)
+        : null}
+      {end < pageCount ? pageButton(pageCount) : null}
+      <IconButton
+        label="下一页"
+        disabled={page >= pageCount}
+        onClick={() => goTo(page + 1)}
+      >
+        <ChevronRight />
+      </IconButton>
+      <OptionSelect
+        aria-label="每页行数"
+        className="ml-1 h-7 w-auto px-2"
+        value={String(pageSize)}
+        onChange={(value) => onChange(page, Number(value))}
+        options={pageSizeOptions.map((size) => ({
+          value: String(size),
+          label: `${size} 行/页`,
+        }))}
+      />
+    </nav>
+  );
+}

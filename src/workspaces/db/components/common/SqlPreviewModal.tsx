@@ -1,6 +1,10 @@
-import { Alert, Button, Modal, Spin, message } from "antd";
-import { CopyOutlined } from "./icons";
+import { Copy, Loader2 } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import { copyTextWithBreadcrumb } from "../../utils/crashBreadcrumbs";
+import { toast } from "../../utils/toast";
+import { SqlBlock } from "./SqlBlock";
 
 interface SqlPreviewModalProps {
   open: boolean;
@@ -17,82 +21,60 @@ export function SqlPreviewModal({
   error,
   onClose,
 }: SqlPreviewModalProps) {
-  const [messageApi, contextHolder] = message.useMessage();
   const sqlText = sql
     .map((statement) => `${statement.trim().replace(/;+$/, "")};`)
     .join("\n\n");
   const handleCopy = async () => {
     try {
       await copyTextWithBreadcrumb(sqlText, "schema-sql-preview");
-      messageApi.success("SQL 已复制");
+      toast.success("SQL 已复制");
     } catch {
-      messageApi.error("复制失败");
+      toast.error("复制失败");
     }
   };
 
   return (
-    <Modal
+    <WorkspaceDialog
       title="SQL 预览"
       open={open}
-      onCancel={onClose}
-      width={760}
-      style={{ top: 48, paddingBottom: 32 }}
-      styles={{
-        body: { maxHeight: "calc(100dvh - 220px)", overflowY: "auto" },
-      }}
-      destroyOnHidden
-      footer={[
-        <Button key="close" onClick={onClose}>
-          关闭
-        </Button>,
-        <Button
-          key="copy"
-          icon={<CopyOutlined />}
-          disabled={loading || !!error || !sqlText}
-          onClick={() => void handleCopy()}
-        >
-          复制 SQL
-        </Button>,
-      ]}
+      onClose={onClose}
+      panelClassName="max-w-[760px]"
+      footer={
+        <>
+          <Button variant="outline" onClick={onClose}>
+            关闭
+          </Button>
+          <Button
+            variant="outline"
+            disabled={loading || !!error || !sqlText}
+            onClick={() => void handleCopy()}
+          >
+            <Copy />
+            复制 SQL
+          </Button>
+        </>
+      }
     >
-      {contextHolder}
       {loading ? (
-        <div style={{ padding: 32, textAlign: "center" }}>
-          <Spin aria-label="正在生成 SQL" />
+        <div
+          role="status"
+          aria-label="正在生成 SQL"
+          className="flex justify-center p-8"
+        >
+          <Loader2 className="h-5 w-5 animate-spin text-primary" />
         </div>
       ) : error ? (
-        <Alert
-          type="error"
-          showIcon
-          message="SQL 预览失败"
-          description={error}
-        />
+        <Alert variant="destructive" title="SQL 预览失败">
+          {error}
+        </Alert>
       ) : sqlText ? (
-        <>
-          <Alert
-            type="info"
-            showIcon
-            message="以下 SQL 尚未执行，请返回表单保存后生效。"
-            style={{ marginBottom: 12 }}
-          />
-          <pre
-            style={{
-              margin: 0,
-              padding: 12,
-              fontSize: 12,
-              fontFamily: "monospace",
-              whiteSpace: "pre-wrap",
-              overflowWrap: "anywhere",
-              background: "var(--bg-elevated)",
-              borderRadius: 6,
-            }}
-          >
-            {sqlText}
-          </pre>
-        </>
+        <div className="space-y-3">
+          <Alert title="以下 SQL 尚未执行，请返回表单保存后生效。" />
+          <SqlBlock sql={sqlText} />
+        </div>
       ) : (
-        <Alert type="info" showIcon message="没有需要执行的 SQL" />
+        <Alert title="没有需要执行的 SQL" />
       )}
-    </Modal>
+    </WorkspaceDialog>
   );
 }

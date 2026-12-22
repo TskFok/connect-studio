@@ -20,25 +20,6 @@ function cssBlockAt(source: string, header: string, start: number): string {
   expect.fail(`样式块未闭合：${header}`);
 }
 
-function cssBlockContaining(
-  source: string,
-  header: string,
-  value: string
-): string {
-  const marker = `${header} {`;
-  let searchStart = 0;
-
-  while (searchStart < source.length) {
-    const start = source.indexOf(marker, searchStart);
-    if (start < 0) break;
-    const block = cssBlockAt(source, header, start);
-    if (block.includes(value)) return block;
-    searchStart = start + marker.length + block.length + 1;
-  }
-
-  expect.fail(`缺少包含 ${value} 的样式块：${header}`);
-}
-
 function topLevelCssBlock(source: string, header: string): string {
   const marker = `${header} {`;
   let depth = 0;
@@ -60,13 +41,8 @@ function occurrenceCount(source: string, value: string): number {
 
 describe("terminal scrollbar styles", () => {
   it("用条件标准 fallback 和无条件 WebKit 规则兼容滚动条", () => {
-    const baseLayer = cssBlockContaining(
-      terminalStyles,
-      "@layer base",
-      ".xterm .xterm-viewport"
-    );
     const standardFallback = topLevelCssBlock(
-      baseLayer,
+      terminalStyles,
       "@supports not selector(::-webkit-scrollbar)"
     );
 
@@ -99,19 +75,19 @@ describe("terminal scrollbar styles", () => {
     );
 
     const scrollbar = topLevelCssBlock(
-      baseLayer,
+      terminalStyles,
       ".xterm .xterm-viewport::-webkit-scrollbar"
     );
     expect(scrollbar).toContain("width: 8px");
 
     const track = topLevelCssBlock(
-      baseLayer,
+      terminalStyles,
       ".xterm .xterm-viewport::-webkit-scrollbar-track"
     );
     expect(track).toContain("background: transparent");
 
     const thumb = topLevelCssBlock(
-      baseLayer,
+      terminalStyles,
       ".xterm .xterm-viewport::-webkit-scrollbar-thumb"
     );
     expect(thumb).toContain("background-color: transparent");
@@ -120,13 +96,13 @@ describe("terminal scrollbar styles", () => {
     expect(thumb).toContain("border-radius: 9999px");
 
     const hoveredViewport = topLevelCssBlock(
-      baseLayer,
+      terminalStyles,
       ".xterm .xterm-viewport:hover"
     );
     expect(hoveredViewport).toContain("--sshx-scrollbar-hover-repaint: ;");
 
     const hoveredThumb = topLevelCssBlock(
-      baseLayer,
+      terminalStyles,
       ".xterm .xterm-viewport:hover::-webkit-scrollbar-thumb"
     );
     expect(hoveredThumb).toContain(
@@ -134,7 +110,7 @@ describe("terminal scrollbar styles", () => {
     );
 
     const directlyHoveredThumb = topLevelCssBlock(
-      baseLayer,
+      terminalStyles,
       ".xterm .xterm-viewport::-webkit-scrollbar-thumb:hover"
     );
     expect(directlyHoveredThumb).toContain(

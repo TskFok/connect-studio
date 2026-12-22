@@ -1,4 +1,3 @@
-import { configure, getConfig } from "@testing-library/dom";
 import {
   act,
   fireEvent,
@@ -6,11 +5,13 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
-import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectionForm } from "../components/connection/ConnectionForm";
 import { useConnectionStore } from "../stores/connectionStore";
 import * as api from "../services/tauriCommands";
 import { open } from "@tauri-apps/plugin-dialog";
+import { renderToaster } from "./renderToaster";
+import { selectOption } from "./selectOption";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: vi.fn(),
@@ -50,14 +51,8 @@ async function selectFile(name: string) {
 }
 
 describe("ConnectionForm database type defaults", () => {
-  beforeAll(() => {
-    // 并发运行时，AntD 表单校验和后续渲染可能超过默认的 1 秒。
-    const { asyncUtilTimeout } = getConfig();
-    configure({ asyncUtilTimeout: 5_000 });
-    return () => configure({ asyncUtilTimeout });
-  });
-
   beforeEach(() => {
+    renderToaster();
     vi.clearAllMocks();
     mockOpen.mockReset();
     if (!window.matchMedia) {
@@ -89,9 +84,7 @@ describe("ConnectionForm database type defaults", () => {
     render(<ConnectionForm />);
 
     expect(screen.getByText("MySQL")).toBeInTheDocument();
-    expect(screen.getByRole("spinbutton", { name: "端口" })).toHaveValue(
-      "3306"
-    );
+    expect(screen.getByRole("spinbutton", { name: "端口" })).toHaveValue(3306);
   }, 20_000);
 
   it("新建服务端连接默认通过复选框隐藏 SSL 与 SSH 配置", () => {
@@ -178,9 +171,7 @@ describe("ConnectionForm database type defaults", () => {
     expect(
       screen.getByRole("textbox", { name: "SSH 服务器" })
     ).toBeInTheDocument();
-    expect(screen.getByRole("spinbutton", { name: "SSH 端口" })).toHaveValue(
-      "22"
-    );
+    expect(screen.getByRole("spinbutton", { name: "SSH 端口" })).toHaveValue(22);
   });
 
   it("选择 SSH 私钥后回填路径且不限制文件扩展名", async () => {
@@ -313,9 +304,7 @@ describe("ConnectionForm database type defaults", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "使用 SSH 隧道" }));
 
     expect(screen.getByRole("textbox", { name: "SSH 服务器" })).toHaveValue("");
-    expect(screen.getByRole("spinbutton", { name: "SSH 端口" })).toHaveValue(
-      "22"
-    );
+    expect(screen.getByRole("spinbutton", { name: "SSH 端口" })).toHaveValue(22);
     expect(screen.getByRole("textbox", { name: "SSH 用户名" })).toHaveValue("");
     expect(screen.getByLabelText("SSH 密码")).toHaveValue("");
     expect(screen.getByRole("textbox", { name: "SSH 私钥路径" })).toHaveValue(
@@ -412,6 +401,84 @@ describe("ConnectionForm database type defaults", () => {
     });
   });
 
+  it("未展开高级设置就保存时，保留原有字符集、会话 SQL 与安全设置", async () => {
+    mockApi.saveConnection.mockResolvedValue(undefined);
+    mockApi.listSavedConnections.mockResolvedValue([]);
+    const config = {
+      id: "advanced",
+      database_type: "mysql" as const,
+      name: "生产只读",
+      host: "db.internal",
+      port: 3306,
+      username: "readonly",
+      client_charset: "latin1",
+      session_init_commands: ["SET SESSION max_execution_time = 30000"],
+      read_only: true,
+      skip_dangerous_sql_confirm: true,
+    };
+    useConnectionStore.setState({ editingConnection: config });
+    render(<ConnectionForm />);
+
+    fireEvent.click(screen.getByRole("button", { name: /保存$/ }));
+
+    await waitFor(() => {
+      expect(mockApi.saveConnection).toHaveBeenCalledWith(config);
+    });
+  });
+
+  it("提交时标出全部无效字段，改正后立即消除对应提示", () => {
+    render(<ConnectionForm />);
+    expect(screen.queryByRole("alert")).toBeNull();
+
+    fireEvent.change(screen.getByRole("spinbutton", { name: "端口" }), {
+      target: { value: "70000" },
+    });
+    fireEvent.click(screen.getByRole("checkbox", { name: "使用 SSH 隧道" }));
+    fireEvent.click(screen.getByRole("button", { name: /保存$/ }));
+
+    expect(
+      screen.getAllByRole("alert").map((item) => item.textContent)
+    ).toEqual([
+      "请输入连接名称",
+      "请输入主机地址",
+      "端口须为 1–65535 的整数",
+      "请输入用户名",
+      "请输入 SSH 服务器地址",
+      "请输入 SSH 用户名",
+    ]);
+    expect(mockApi.saveConnection).not.toHaveBeenCalled();
+
+    const nameInput = screen.getByRole("textbox", { name: "连接名称" });
+    expect(nameInput).toBeInvalid();
+    expect(nameInput).toHaveAccessibleDescription("请输入连接名称");
+    fireEvent.change(nameInput, { target: { value: "开发库" } });
+    expect(nameInput).toBeValid();
+    expect(screen.queryByText("请输入连接名称")).toBeNull();
+  });
+
+  it("切换到不需要 CA 的 SSL 模式后，不再提示缺少 CA 证书", async () => {
+    render(<ConnectionForm />);
+    fireEvent.click(screen.getByRole("checkbox", { name: "使用 SSL / TLS" }));
+    await selectOption(
+      "SSL 模式",
+      "VERIFY_CA（自定义 CA PEM，不校验证书主机名）"
+    );
+    fireEvent.click(screen.getByRole("button", { name: /保存$/ }));
+    expect(screen.getByText(/请填写 CA 证书路径/)).toBeInTheDocument();
+
+    await selectOption("SSL 模式", "加密但不校验证书（仅调试用，不安全）");
+
+    expect(screen.queryByText(/请填写 CA 证书路径/)).toBeNull();
+    expect(screen.getByText(/当前模式不校验服务端证书/)).toBeInTheDocument();
+  });
+
+  it("输入弯引号时还原为直引号", () => {
+    render(<ConnectionForm />);
+    const input = screen.getByRole("textbox", { name: "连接名称" });
+    fireEvent.change(input, { target: { value: "\u201C开发\u201D库" } });
+    expect(input).toHaveValue('"开发"库');
+  });
+
   it("编辑已分组的 PostgreSQL 连接并改名后，保存时保留分组", async () => {
     const config = {
       id: "postgres-1",
@@ -462,10 +529,7 @@ describe("ConnectionForm database type defaults", () => {
     });
     fireEvent.click(screen.getByRole("checkbox", { name: "使用 SSL / TLS" }));
 
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "SSL 模式" }));
-    fireEvent.click(
-      await screen.findByText("VERIFY_IDENTITY（自定义 CA + 校验主机名）")
-    );
+    await selectOption("SSL 模式", "VERIFY_IDENTITY（自定义 CA + 校验主机名）");
     fireEvent.change(
       screen.getByRole("textbox", { name: "CA 证书路径（PEM）" }),
       { target: { value: " /certs/ca.pem " } }
@@ -514,10 +578,7 @@ describe("ConnectionForm database type defaults", () => {
       target: { value: "root" },
     });
     fireEvent.click(screen.getByRole("checkbox", { name: "使用 SSL / TLS" }));
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "SSL 模式" }));
-    fireEvent.click(
-      await screen.findByText("VERIFY_CA（自定义 CA PEM，不校验证书主机名）")
-    );
+    await selectOption("SSL 模式", "VERIFY_CA（自定义 CA PEM，不校验证书主机名）");
     fireEvent.click(screen.getByRole("button", { name: /保存$/ }));
 
     expect(
@@ -594,34 +655,26 @@ describe("ConnectionForm database type defaults", () => {
     render(<ConnectionForm />);
 
     expect(screen.getByText("MySQL")).toBeInTheDocument();
-    expect(screen.getByRole("spinbutton", { name: "端口" })).toHaveValue(
-      "3306"
-    );
+    expect(screen.getByRole("spinbutton", { name: "端口" })).toHaveValue(3306);
   });
 
   it("新建连接可选择 PostgreSQL 并自动切换到 5432 端口", async () => {
     render(<ConnectionForm />);
 
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "数据库类型" }));
-    fireEvent.click(await screen.findByText("PostgreSQL"));
+    await selectOption("数据库类型", "PostgreSQL");
 
     await waitFor(() => {
-      expect(screen.getByRole("spinbutton", { name: "端口" })).toHaveValue(
-        "5432"
-      );
+      expect(screen.getByRole("spinbutton", { name: "端口" })).toHaveValue(5432);
     });
   });
 
   it("新建连接可选择 SQL Server，自动切换到 1433 端口并保留服务端数据库字段", async () => {
     render(<ConnectionForm />);
 
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "数据库类型" }));
-    fireEvent.click(await screen.findByText("SQL Server"));
+    await selectOption("数据库类型", "SQL Server");
 
     await waitFor(() => {
-      expect(screen.getByRole("spinbutton", { name: "端口" })).toHaveValue(
-        "1433"
-      );
+      expect(screen.getByRole("spinbutton", { name: "端口" })).toHaveValue(1433);
     });
     expect(
       screen.getByRole("textbox", { name: "主机地址" })
@@ -643,13 +696,10 @@ describe("ConnectionForm database type defaults", () => {
   it("新建连接可选择 ClickHouse，自动切换到 8123 端口并保留服务端连接字段", async () => {
     render(<ConnectionForm />);
 
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "数据库类型" }));
-    fireEvent.click(await screen.findByText("ClickHouse"));
+    await selectOption("数据库类型", "ClickHouse");
 
     await waitFor(() => {
-      expect(screen.getByRole("spinbutton", { name: "端口" })).toHaveValue(
-        "8123"
-      );
+      expect(screen.getByRole("spinbutton", { name: "端口" })).toHaveValue(8123);
     });
     expect(
       screen.getByRole("textbox", { name: "主机地址" })
@@ -673,8 +723,7 @@ describe("ConnectionForm database type defaults", () => {
     mockApi.listSavedConnections.mockResolvedValue([]);
     render(<ConnectionForm />);
 
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "数据库类型" }));
-    fireEvent.click(await screen.findByText("SQL Server"));
+    await selectOption("数据库类型", "SQL Server");
     fireEvent.change(screen.getByRole("textbox", { name: "连接名称" }), {
       target: { value: "SQL Server Dev" },
     });
@@ -710,8 +759,7 @@ describe("ConnectionForm database type defaults", () => {
     mockApi.listSavedConnections.mockResolvedValue([]);
     render(<ConnectionForm />);
 
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "数据库类型" }));
-    fireEvent.click(await screen.findByText("ClickHouse"));
+    await selectOption("数据库类型", "ClickHouse");
     fireEvent.change(screen.getByRole("textbox", { name: "连接名称" }), {
       target: { value: "ClickHouse Dev" },
     });
@@ -745,8 +793,7 @@ describe("ConnectionForm database type defaults", () => {
   it("新建连接可选择 SQLite 并仅显示文件路径和安全设置", async () => {
     render(<ConnectionForm />);
 
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "数据库类型" }));
-    fireEvent.click(await screen.findByText("SQLite"));
+    await selectOption("数据库类型", "SQLite");
 
     expect(
       await screen.findByRole("textbox", { name: "SQLite 文件" })
@@ -770,8 +817,7 @@ describe("ConnectionForm database type defaults", () => {
     mockApi.listSavedConnections.mockResolvedValue([]);
     render(<ConnectionForm />);
 
-    fireEvent.mouseDown(screen.getByRole("combobox", { name: "数据库类型" }));
-    fireEvent.click(await screen.findByText("SQLite"));
+    await selectOption("数据库类型", "SQLite");
     fireEvent.change(screen.getByRole("textbox", { name: "连接名称" }), {
       target: { value: "Local SQLite" },
     });

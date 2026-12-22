@@ -2,7 +2,7 @@ import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { HostKeyTrustContent } from "./HostKeyTrustDialog";
-import { Dialog } from "@terminal/components/ui/dialog";
+import { Dialog } from "@/components/ui/dialog";
 
 const prompt = {
   requestId: "sample",

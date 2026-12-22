@@ -3,7 +3,6 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
 } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { DatabaseOverview } from "../components/database/DatabaseOverview";
@@ -14,26 +13,13 @@ const loads = vi.hoisted(() => ({ routines: 0, events: 0 }));
 vi.mock("../services/tauriCommands");
 vi.mock("../components/database/RoutineList", () => {
   loads.routines++;
-  return {
-    RoutineList: ({ remeasureKey }: { remeasureKey: string }) => (
-      <output aria-label="例程重测">{remeasureKey}</output>
-    ),
-  };
+  return { RoutineList: () => <input aria-label="例程内容" /> };
 });
 vi.mock("../components/database/EventList", () => {
   loads.events++;
-  return {
-    EventList: ({ remeasureKey }: { remeasureKey: string }) => (
-      <output aria-label="事件重测">{remeasureKey}</output>
-    ),
-  };
+  return { EventList: () => <input aria-label="事件内容" /> };
 });
-it("仅激活例程/事件标签时加载模块，切回保留实例并更新重测键", async () => {
-  vi.stubGlobal("matchMedia", () => ({
-    matches: false,
-    addListener: vi.fn(),
-    removeListener: vi.fn(),
-  }));
+it("仅激活例程/事件标签时加载模块，切回时保留实例", async () => {
   vi.mocked(api.executeSql).mockResolvedValue({
     result_type: "select",
     columns: ["ro", "sro"],
@@ -63,22 +49,17 @@ it("仅激活例程/事件标签时加载模块，切回保留实例并更新重
   render(<DatabaseOverview />);
   await act(async () => {});
   expect(loads).toEqual({ routines: 0, events: 0 });
-  fireEvent.click(screen.getByRole("tab", { name: /例程/ }));
-  expect(await screen.findByLabelText("例程重测")).toHaveTextContent(
-    "routines|app_db"
-  );
+  const activate = (name: RegExp) =>
+    fireEvent.mouseDown(screen.getByRole("tab", { name }), { button: 0 });
+
+  activate(/例程/);
+  const routines = await screen.findByLabelText("例程内容");
+  fireEvent.change(routines, { target: { value: "已浏览" } });
   expect(loads).toEqual({ routines: 1, events: 0 });
-  fireEvent.click(screen.getByRole("tab", { name: /事件/ }));
-  expect(await screen.findByLabelText("事件重测")).toHaveTextContent(
-    "events|app_db"
-  );
+  activate(/事件/);
+  expect(await screen.findByLabelText("事件内容")).toBeInTheDocument();
   expect(loads).toEqual({ routines: 1, events: 1 });
-  fireEvent.click(screen.getByRole("tab", { name: /例程/ }));
-  await waitFor(() =>
-    expect(screen.getByLabelText("例程重测")).toHaveTextContent(
-      "routines|app_db"
-    )
-  );
+  activate(/例程/);
+  expect(screen.getByLabelText("例程内容")).toHaveValue("已浏览");
   expect(loads.routines).toBe(1);
-  vi.unstubAllGlobals();
 });

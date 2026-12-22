@@ -130,9 +130,8 @@ describe("DatabaseTree capabilities", () => {
 
     render(<DatabaseTree />);
 
-    const title = screen.getByText(connectionName).closest(".ant-typography");
-    expect(title).not.toBeNull();
-    expect(title).toHaveStyle({ flex: "1", minWidth: "0" });
+    const title = screen.getByRole("heading", { name: connectionName });
+    expect(title).toHaveClass("min-w-0", "flex-1", "truncate");
     expect(screen.queryByText("localhost:5432")).not.toBeInTheDocument();
   });
 
@@ -286,17 +285,11 @@ describe("DatabaseTree capabilities", () => {
 
     render(<DatabaseTree />);
 
-    const title = screen.getByText(tableName);
-    expect(title).toHaveStyle({
-      whiteSpace: "nowrap",
-      overflow: "hidden",
-      textOverflow: "ellipsis",
-    });
+    const node = screen.getByRole("treeitem", { name: tableName });
+    expect(screen.getByText(tableName)).toHaveClass("truncate");
     expect(screen.queryByText("1,234 行")).not.toBeInTheDocument();
     expect(screen.queryByTitle("收藏")).not.toBeInTheDocument();
-    expect(
-      title.closest(".ant-tree-treenode")?.querySelector(".ant-tree-iconEle")
-    ).toBeInTheDocument();
+    expect(node.querySelector("svg")).toBeInTheDocument();
   });
 
   it("数据库节点名称过长时应单行省略", () => {
@@ -309,13 +302,7 @@ describe("DatabaseTree capabilities", () => {
 
     render(<DatabaseTree />);
 
-    const title = screen.getByText(databaseName).closest(".ant-typography");
-    expect(title).not.toBeNull();
-    expect(title).toHaveStyle({
-      whiteSpace: "nowrap",
-      overflow: "hidden",
-      textOverflow: "ellipsis",
-    });
+    expect(screen.getByText(databaseName)).toHaveClass("truncate");
   });
 
   it("ClickHouse 显示 database/table 元数据，允许行数为空", () => {

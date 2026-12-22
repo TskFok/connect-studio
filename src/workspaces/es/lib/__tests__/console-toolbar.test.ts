@@ -4,7 +4,6 @@ import {
   CONSOLE_REQUEST_TOOLBAR_CLASS,
   CONSOLE_TOOLBAR_ACTIONS_CLASS,
   CONSOLE_TOOLBAR_BUTTON_CLASS,
-  CONSOLE_TOOLBAR_ICON_CLASS,
 } from "../console-toolbar";
 
 describe("console toolbar layout classes", () => {
@@ -16,12 +15,6 @@ describe("console toolbar layout classes", () => {
   it("keeps action buttons from shrinking and wrapping text", () => {
     expect(CONSOLE_TOOLBAR_BUTTON_CLASS).toContain("shrink-0");
     expect(CONSOLE_TOOLBAR_BUTTON_CLASS).toContain("whitespace-nowrap");
-  });
-
-  it("keeps toolbar icons fixed size", () => {
-    expect(CONSOLE_TOOLBAR_ICON_CLASS).toContain("shrink-0");
-    expect(CONSOLE_TOOLBAR_ICON_CLASS).toContain("h-4");
-    expect(CONSOLE_TOOLBAR_ICON_CLASS).toContain("w-4");
   });
 
   it("lets request name input absorb remaining width", () => {

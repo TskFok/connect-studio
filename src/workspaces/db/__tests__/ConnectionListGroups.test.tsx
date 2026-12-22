@@ -2,13 +2,12 @@ import {
   fireEvent,
   render,
   screen,
-  waitFor,
+  within,
   act,
 } from "@testing-library/react";
-import { Modal } from "antd";
-import type { ModalFuncProps } from "antd/es/modal/interface";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ConnectionList } from "../components/connection/ConnectionList";
+import { DbConnectionHub } from "../components/connection/DbConnectionHub";
 import { useConnectionStore } from "../stores/connectionStore";
 import * as api from "../services/tauriCommands";
 import { getSortableGroupSectionStyle } from "../utils/connectionGroups";
@@ -134,9 +133,9 @@ describe("ConnectionList groups", () => {
 
     render(<ConnectionList />);
 
-    const title = screen.getByText(connectionName).closest(".ant-typography");
-    expect(title).not.toBeNull();
-    expect(title).toHaveStyle({ flex: "1", minWidth: "0" });
+    const title = screen.getByText(connectionName);
+    expect(title).toHaveClass("truncate", "min-w-0", "flex-1");
+    expect(title).toHaveAttribute("title", connectionName);
   });
 
   it("为当前支持的连接类型渲染数据库类型主图标并保留 SSH 辅助图标", () => {
@@ -206,39 +205,78 @@ describe("ConnectionList groups", () => {
 
   it("删除分组需要二次确认后才调用 store action", async () => {
     const deleteConnectionGroup = vi.fn().mockResolvedValue(undefined);
-    const confirmSpy = vi.spyOn(Modal, "confirm").mockImplementation(() => {
-      return {
-        destroy: vi.fn(),
-        update: vi.fn(),
-      };
-    });
     useConnectionStore.setState({ deleteConnectionGroup });
-
     render(<ConnectionList />);
-
     await screen.findByText("开发库");
-    await act(async () => {
-      fireEvent.click(screen.getByTestId("delete-group-group-1"));
-    });
 
-    expect(deleteConnectionGroup).not.toHaveBeenCalled();
-    expect(confirmSpy).toHaveBeenCalledTimes(1);
-    const options = confirmSpy.mock.calls[0]?.[0] as ModalFuncProps | undefined;
-    if (!options) {
-      throw new Error("Modal.confirm should receive options");
-    }
-    expect(options.title).toBe("删除分组？");
-
-    options.onCancel?.(() => undefined);
+    fireEvent.click(screen.getByTestId("delete-group-group-1"));
+    let dialog = screen.getByRole("dialog", { name: "删除分组？" });
+    expect(dialog).toHaveTextContent("组内连接会回到未分组");
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
     expect(deleteConnectionGroup).not.toHaveBeenCalled();
 
-    await act(async () => {
-      await options.onOk?.(() => undefined);
-    });
+    fireEvent.click(screen.getByTestId("delete-group-group-1"));
+    dialog = screen.getByRole("dialog", { name: "删除分组？" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+    expect(deleteConnectionGroup).toHaveBeenCalledExactlyOnceWith("group-1");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
 
-    await waitFor(() => {
-      expect(deleteConnectionGroup).toHaveBeenCalledWith("group-1");
+  it.each([
+    ["连接列表", ConnectionList],
+    ["连接首页", DbConnectionHub],
+  ])("%s删除连接前二次确认，且点击按钮不会打开连接", async (_name, View) => {
+    const deleteSavedConnection = vi.fn().mockResolvedValue(undefined);
+    const connect = vi.fn().mockResolvedValue(undefined);
+    useConnectionStore.setState({ deleteSavedConnection, connect });
+    render(<View />);
+    await screen.findByText("开发库");
+
+    fireEvent.click(screen.getByRole("button", { name: "删除 Dev" }));
+    const dialog = screen.getByRole("dialog", { name: "删除连接？" });
+    expect(dialog).toHaveTextContent("“Dev”");
+    expect(deleteSavedConnection).not.toHaveBeenCalled();
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+    expect(deleteSavedConnection).toHaveBeenCalledExactlyOnceWith("conn-2");
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it("新建与重命名分组：名称去除首尾空格，保存期间不重复提交", async () => {
+    let finish!: () => void;
+    const createConnectionGroup = vi.fn(
+      () => new Promise<void>((resolve) => (finish = resolve))
+    );
+    const renameConnectionGroup = vi.fn().mockResolvedValue(undefined);
+    useConnectionStore.setState({
+      createConnectionGroup,
+      renameConnectionGroup,
     });
+    render(<ConnectionList />);
+    await screen.findByText("开发库");
+
+    fireEvent.click(screen.getByRole("button", { name: "新建分组" }));
+    const input = screen.getByRole("textbox", { name: "分组名称" });
+    expect(screen.getByRole("button", { name: "创建" })).toBeDisabled();
+    fireEvent.change(input, { target: { value: " 测试库 " } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(createConnectionGroup).toHaveBeenCalledExactlyOnceWith("测试库");
+    await act(async () => finish());
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "重命名分组 开发库" }));
+    const rename = screen.getByRole("textbox", { name: "分组名称" });
+    expect(rename).toHaveValue("开发库");
+    fireEvent.change(rename, { target: { value: "预发库" } });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    });
+    expect(renameConnectionGroup).toHaveBeenCalledExactlyOnceWith(
+      "group-1",
+      "预发库"
+    );
   });
 
   it("分组拖动时当前项不缩放且不对 transform 做兜底过渡", () => {

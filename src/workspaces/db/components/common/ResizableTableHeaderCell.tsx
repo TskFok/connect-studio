@@ -16,8 +16,8 @@ export type ResizableTableHeaderCellProps = HTMLAttributes<HTMLTableCellElement>
 };
 
 /**
- * antd Table 可拖拽调节列宽的表头单元格。
- * 通过 components.header.cell 接入，列定义中 onHeaderCell 返回 { width, onResize }。
+ * 可拖拽调节列宽的表头单元格。
+ * 手柄按单元格绝对定位，className 需提供定位上下文（如 sticky）。
  */
 export const ResizableTableHeaderCell = forwardRef<
   HTMLTableCellElement,
@@ -112,7 +112,6 @@ export const ResizableTableHeaderCell = forwardRef<
         style={{
           ...style,
           ...thStyle,
-          position: "relative",
           width,
           minWidth: width,
           maxWidth: width,

@@ -150,7 +150,7 @@ describe("CrashIssueUploadModal", () => {
       { target: { value: "github-token" } }
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "提交 Issue" }));
-    const cancel = within(dialog).getByRole("button", { name: "取 消" });
+    const cancel = within(dialog).getByRole("button", { name: "取消" });
 
     await waitFor(() => expect(cancel).toBeDisabled());
     fireEvent.click(cancel);

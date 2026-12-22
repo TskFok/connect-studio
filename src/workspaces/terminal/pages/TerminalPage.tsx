@@ -18,15 +18,15 @@ import {
   Folder,
   Star,
 } from "lucide-react";
-import { Button } from "@terminal/components/ui/button";
-import { ScrollArea } from "@terminal/components/ui/scroll-area";
+import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@terminal/components/ui/select";
+} from "@/components/ui/select";
 import {
   Dialog,
   DialogContent,
@@ -34,7 +34,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@terminal/components/ui/dialog";
+} from "@/components/ui/dialog";
 import {
   AuthPromptDialog,
   type AuthPromptData,
@@ -80,7 +80,7 @@ import {
 } from "@terminal/lib/terminalConnectionPicker";
 import { resolveWindowsTerminalClipboardKeyAction } from "@terminal/lib/windowsTerminalClipboard";
 import { attachTerminalOutput } from "@terminal/lib/terminalOutput";
-import { cn } from "@terminal/lib/utils";
+import { cn } from "@/lib/utils";
 
 interface AppSettingsPayload {
   fontSize?: number;
@@ -974,7 +974,7 @@ export function TerminalPage() {
                 key={t.id}
                 title="单击切换标签 · Shift+单击关闭"
                 className={cn(
-                  "group terminal-focus flex h-[var(--cs-control-sm)] select-none items-center gap-2 rounded-md px-3 transition-colors cursor-pointer",
+                  "group ui-focus flex h-[var(--cs-control-sm)] select-none items-center gap-2 rounded-md px-3 transition-colors cursor-pointer",
                   activeTab === t.id
                     ? "bg-accent font-medium text-foreground"
                     : "text-muted-foreground hover:bg-surface-muted hover:text-foreground"
@@ -1012,7 +1012,7 @@ export function TerminalPage() {
                 <button
                   type="button"
                   aria-label={`关闭终端 ${t.connectionName}`}
-                  className="terminal-focus ml-1 rounded-sm p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-surface-muted"
+                  className="ui-focus ml-1 rounded-sm p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-surface-muted"
                   onClick={(e) => {
                     e.stopPropagation();
                     closeTab(t.id);
@@ -1127,7 +1127,7 @@ export function TerminalPage() {
                           <button
                             key={conn.id}
                             className={cn(
-                              "terminal-focus flex min-w-0 items-center gap-3 rounded-lg p-3 text-left transition-colors",
+                              "ui-focus flex min-w-0 items-center gap-3 rounded-lg p-3 text-left transition-colors",
                               cardState.cardClassName
                             )}
                             onClick={() => connectToHost(conn.id)}
@@ -1280,7 +1280,7 @@ export function TerminalPage() {
                     }
                     onClick={() => handleDownloadRemoteFile(ent.name)}
                     className={cn(
-                      "terminal-focus flex items-center gap-2 rounded-md px-2 py-2 text-left transition-colors",
+                      "ui-focus flex items-center gap-2 rounded-md px-2 py-2 text-left transition-colors",
                       ent.isDirectory
                         ? "cursor-not-allowed opacity-60"
                         : "hover:bg-muted"

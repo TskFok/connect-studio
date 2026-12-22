@@ -1,4 +1,5 @@
 import { useState, type FormEvent, type ReactNode } from "react";
+import { useFormField, type FormFieldProps } from "@/components/ui/form-field";
 import { ChevronDownIcon } from "../connection-hub/ConnectionHub";
 
 export function BackArrowIcon({ size = 15 }: { size?: number }) {
@@ -374,6 +375,40 @@ export function ConnectionEditorBanner({
             <path d="M18 6 6 18M6 6l12 12" />
           </svg>
         </button>
+      ) : null}
+    </div>
+  );
+}
+
+/** 单个表单项，沿用连接编辑器自己的外观。 */
+export function ConnectionEditorField({
+  label,
+  required = false,
+  hint,
+  error,
+  className = "",
+  children,
+}: FormFieldProps) {
+  const { control, hintId, errorId } = useFormField({ required, hint, error });
+
+  return (
+    <div className={`cs-conn-field${className ? ` ${className}` : ""}`}>
+      <label
+        htmlFor={control.id}
+        className={`cs-conn-field-label${required ? " is-required" : ""}`}
+      >
+        {label}
+      </label>
+      {children(control)}
+      {error ? (
+        <p id={errorId} role="alert" className="cs-conn-error">
+          {error}
+        </p>
+      ) : null}
+      {hint ? (
+        <div id={hintId} className="cs-conn-hint">
+          {hint}
+        </div>
       ) : null}
     </div>
   );

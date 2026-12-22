@@ -1,7 +1,7 @@
 import { Outlet, useLocation } from "react-router-dom";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Sidebar } from "./Sidebar";
-import { TooltipProvider } from "@terminal/components/ui/tooltip";
+import { TooltipProvider } from "@/components/ui/tooltip";
 import { createLazyPage } from "./LazyPage";
 import { getVisitedWorkspaces } from "./workspaceMount";
 import { loadConnectionCatalog } from "@terminal/lib/connectionCatalog";

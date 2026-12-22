@@ -1,7 +1,7 @@
 import { AlertTriangle, Database, Gauge, RefreshCcw, Search } from "lucide-react";
-import { Card } from "../ui/card";
+import { Card } from "@/components/ui/card";
 import { buildOperationsDiagnosticActions, buildStatusTrendSummary } from "../../lib/status-diagnostics";
-import { cn } from "../../lib/utils";
+import { cn } from "@/lib/utils";
 import type { DiskWatermark, OperationsStatusSnapshot, ServerOperationStatus } from "../../types/status";
 import {
   CompactMetric,

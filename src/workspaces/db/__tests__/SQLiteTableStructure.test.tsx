@@ -104,8 +104,8 @@ describe("TableStructure — SQLite", () => {
 
     expect(screen.queryByText("引擎")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("拖拽调整顺序")).not.toBeInTheDocument();
-    expect(screen.queryAllByLabelText("编辑列")).toHaveLength(0);
+    expect(screen.queryAllByLabelText(/^编辑列/)).toHaveLength(0);
     expect(screen.getByRole("button", { name: /新增列/ })).toBeEnabled();
-    expect(screen.getAllByLabelText("删除列")).toHaveLength(2);
+    expect(screen.getAllByLabelText(/^删除列/)).toHaveLength(2);
   });
 });

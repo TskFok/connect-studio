@@ -4,9 +4,6 @@ import {
   expect,
   vi,
   beforeEach,
-  beforeAll,
-  afterAll,
-  afterEach,
 } from "vitest";
 import {
   render,
@@ -15,7 +12,6 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { Modal } from "antd";
 import { FavoriteTables } from "../components/database/FavoriteTables";
 import { useConnectionStore } from "../stores/connectionStore";
 import { emptyConnState, useDatabaseStore } from "../stores/databaseStore";
@@ -59,25 +55,6 @@ const mockActiveConnection = {
 };
 
 describe("FavoriteTables", () => {
-  let getComputedSpy: ReturnType<typeof vi.spyOn>;
-
-  beforeAll(() => {
-    getComputedSpy = vi.spyOn(window, "getComputedStyle").mockImplementation(
-      (): CSSStyleDeclaration =>
-        ({
-          getPropertyValue: () => "",
-        }) as unknown as CSSStyleDeclaration
-    );
-  });
-
-  afterAll(() => {
-    getComputedSpy.mockRestore();
-  });
-
-  afterEach(() => {
-    Modal.destroyAll();
-  });
-
   beforeEach(() => {
     useConnectionStore.setState({
       activeConnections: { "conn-1": mockActiveConnection },
@@ -225,22 +202,19 @@ describe("FavoriteTables", () => {
     fireEvent.click(screen.getByRole("button", { name: /收藏/ }));
     fireEvent.click(screen.getByRole("button", { name: "取消全部收藏" }));
 
-    await waitFor(() => {
-      expect(document.querySelector(".ant-modal-confirm")).not.toBeNull();
+    const dialog = screen.getByRole("dialog", {
+      name: "确定清空当前连接的收藏吗？",
     });
-    const dialog = screen.getByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "清空" }));
 
-    fireEvent.click(within(dialog).getByRole("button", { name: /清\s*空/ }));
-
-    await waitFor(() => {
-      expect(screen.getByText("暂无收藏")).toBeInTheDocument();
-    });
+    fireEvent.click(screen.getByRole("button", { name: /收藏/ }));
+    expect(screen.getByText("暂无收藏")).toBeInTheDocument();
     expect(useFavoriteStore.getState().favorites).toEqual([
       { connectionId: "other", database: "x", table: "y" },
     ]);
   });
 
-  it("取消全部收藏时在确认框点「保留」不应清空", async () => {
+  it("取消全部收藏时在确认框点「取消」不应清空", async () => {
     useFavoriteStore.setState({
       favorites: [
         { connectionId: "conn-1", database: "myapp", table: "users" },
@@ -250,13 +224,13 @@ describe("FavoriteTables", () => {
     fireEvent.click(screen.getByRole("button", { name: /收藏/ }));
     fireEvent.click(screen.getByRole("button", { name: "取消全部收藏" }));
 
-    const dialog = await screen.findByRole("dialog");
-    fireEvent.click(within(dialog).getByRole("button", { name: /保\s*留/ }));
-
-    await waitFor(() => {
-      expect(document.querySelector(".ant-modal-confirm")).toBeNull();
+    const dialog = screen.getByRole("dialog", {
+      name: "确定清空当前连接的收藏吗？",
     });
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+
     expect(useFavoriteStore.getState().favorites).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: /收藏/ }));
     expect(screen.getByText("myapp.users")).toBeInTheDocument();
   });
 
@@ -309,7 +283,6 @@ describe("FavoriteTables", () => {
     expect(useDatabaseStore.getState().openTabs).toEqual([
       { type: "table", database: "public", table: "users" },
     ]);
-    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("PostgreSQL 使用 schema 提示，并隔离临时连接的实际数据库", () => {

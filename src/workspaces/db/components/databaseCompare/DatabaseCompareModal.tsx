@@ -1,5 +1,5 @@
 import { EyeOutlined, LoadingOutlined, SwapOutlined } from "../common/icons";
-import { Alert, Button, Card, Form, Modal, Select, message } from "antd";
+import { Alert, Button, Card, Form, Modal, Select } from "antd";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { executeDatabaseSync } from "../../services/databaseSync";
@@ -18,6 +18,7 @@ import { normalizeSyncSelection } from "../../utils/databaseSync";
 import { DatabaseCompareResults } from "./DatabaseCompareResults";
 import { DatabaseSyncPreviewModal } from "./DatabaseSyncPreviewModal";
 import "./DatabaseCompareModal.css";
+import { toast } from "../../utils/toast";
 
 export interface DatabaseCompareModalProps {
   open: boolean;
@@ -341,11 +342,11 @@ export function DatabaseCompareModal({
         isCurrent,
       });
       if (isCurrent() && saved) {
-        message.success("数据库对比结果已导出");
+        toast.success("数据库对比结果已导出");
       }
     } catch (exportError) {
       if (isMountedRef.current && !controller.signal.aborted) {
-        message.error(`导出 Excel 失败：${errorMessage(exportError)}`);
+        toast.error(`导出 Excel 失败：${errorMessage(exportError)}`);
       }
     } finally {
       exportControllersRef.current.delete(controller);
@@ -444,12 +445,12 @@ export function DatabaseCompareModal({
       includeDrops
     );
     if (normalizedSelection.length === 0) {
-      message.warning("请至少选择一张可同步的差异表");
+      toast.warning("请至少选择一张可同步的差异表");
       return;
     }
     if (normalizedSelection.length !== new Set(selectedTableNames).size) {
       setSelectedTableNames(normalizedSelection);
-      message.warning("选择中包含不可同步的表，请重新确认");
+      toast.warning("选择中包含不可同步的表，请重新确认");
       return;
     }
 
@@ -483,11 +484,11 @@ export function DatabaseCompareModal({
           preview.plan_fingerprint
         );
         setPreviewOpen(true);
-        message.success("同步预览已生成；执行前仍需检查并确认 SQL");
+        toast.success("同步预览已生成；执行前仍需检查并确认 SQL");
       }
     } catch (previewError) {
       if (previewRequestId.current === requestId) {
-        message.error(`生成同步预览失败：${errorMessage(previewError)}`);
+        toast.error(`生成同步预览失败：${errorMessage(previewError)}`);
       }
     } finally {
       if (previewRequestId.current === requestId) setPreviewing(false);
@@ -562,7 +563,7 @@ export function DatabaseCompareModal({
         setResult(execution.latest_compare_result);
       }
       if (execution.status === "succeeded") {
-        message.success("数据库结构已同步");
+        toast.success("数据库结构已同步");
       }
     } catch (executionError) {
       if (!isCurrentExecution()) return;
@@ -571,7 +572,7 @@ export function DatabaseCompareModal({
       setSyncRequest(null);
       setExecutionResult(null);
       setPreviewOpen(false);
-      message.error(errorMessage(executionError));
+      toast.error(errorMessage(executionError));
     } finally {
       if (!isMountedRef.current) {
         stopSyncProgressListener();

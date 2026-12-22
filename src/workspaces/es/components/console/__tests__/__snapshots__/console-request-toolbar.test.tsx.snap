@@ -10,11 +10,11 @@ exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
     data-testid="console-toolbar-actions"
   >
     <button
-      class="inline-flex items-center justify-center rounded-md border text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50 border-border bg-surface text-foreground hover:bg-surface-muted h-[var(--cs-control-md)] shrink-0 whitespace-nowrap px-2.5"
+      class="inline-flex items-center justify-center rounded-md font-medium transition-colors ui-focus disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 border border-solid border-input bg-background hover:bg-accent hover:text-foreground h-[var(--cs-control-md)] gap-1.5 text-xs shrink-0 whitespace-nowrap px-2.5"
       type="button"
     >
       <svg
-        class="lucide lucide-check mr-1.5 h-4 w-4 shrink-0"
+        class="lucide lucide-check"
         fill="none"
         height="24"
         stroke="currentColor"
@@ -32,12 +32,12 @@ exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
       格式化 JSON
     </button>
     <button
-      class="inline-flex items-center justify-center rounded-md border text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50 border-border bg-surface text-foreground hover:bg-surface-muted h-[var(--cs-control-md)] shrink-0 whitespace-nowrap px-2.5"
+      class="inline-flex items-center justify-center rounded-md font-medium transition-colors ui-focus disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 border border-solid border-input bg-background hover:bg-accent hover:text-foreground h-[var(--cs-control-md)] gap-1.5 text-xs shrink-0 whitespace-nowrap px-2.5"
       title="AI 分析 (⌘⇧A)"
       type="button"
     >
       <svg
-        class="lucide lucide-sparkles mr-1.5 h-4 w-4 shrink-0"
+        class="lucide lucide-sparkles"
         fill="none"
         height="24"
         stroke="currentColor"
@@ -67,12 +67,12 @@ exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
       AI 分析
     </button>
     <button
-      class="inline-flex items-center justify-center rounded-md border text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50 border-border bg-surface text-foreground hover:bg-surface-muted h-[var(--cs-control-md)] shrink-0 whitespace-nowrap px-2.5"
+      class="inline-flex items-center justify-center rounded-md font-medium transition-colors ui-focus disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 border border-solid border-input bg-background hover:bg-accent hover:text-foreground h-[var(--cs-control-md)] gap-1.5 text-xs shrink-0 whitespace-nowrap px-2.5"
       title="AI 生成请求"
       type="button"
     >
       <svg
-        class="lucide lucide-wand-sparkles mr-1.5 h-4 w-4 shrink-0"
+        class="lucide lucide-wand-sparkles"
         fill="none"
         height="24"
         stroke="currentColor"
@@ -111,12 +111,12 @@ exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
       AI 生成
     </button>
     <button
-      class="inline-flex items-center justify-center rounded-md border text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50 border-border bg-surface text-foreground hover:bg-surface-muted h-[var(--cs-control-md)] shrink-0 whitespace-nowrap px-2.5"
+      class="inline-flex items-center justify-center rounded-md font-medium transition-colors ui-focus disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 border border-solid border-input bg-background hover:bg-accent hover:text-foreground h-[var(--cs-control-md)] gap-1.5 text-xs shrink-0 whitespace-nowrap px-2.5"
       title="请求模板"
       type="button"
     >
       <svg
-        class="lucide lucide-layout-template mr-1.5 h-4 w-4 shrink-0"
+        class="lucide lucide-layout-template"
         fill="none"
         height="24"
         stroke="currentColor"
@@ -153,12 +153,12 @@ exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
     </button>
     <button
       aria-label="AI 分析设置"
-      class="inline-flex items-center justify-center rounded-md border text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50 border-border bg-surface text-foreground hover:bg-surface-muted h-[var(--cs-control-md)] shrink-0 whitespace-nowrap px-2.5"
+      class="inline-flex items-center justify-center rounded-md font-medium transition-colors ui-focus disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 border border-solid border-input bg-background hover:bg-accent hover:text-foreground h-[var(--cs-control-md)] gap-1.5 text-xs shrink-0 whitespace-nowrap px-2.5"
       title="AI 分析设置"
       type="button"
     >
       <svg
-        class="lucide lucide-settings2 mr-1.5 h-4 w-4 shrink-0"
+        class="lucide lucide-settings2"
         fill="none"
         height="24"
         stroke="currentColor"
@@ -190,12 +190,12 @@ exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
     </button>
     <button
       aria-label="快捷键帮助"
-      class="inline-flex items-center justify-center rounded-md border text-xs font-medium transition-colors duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-surface disabled:pointer-events-none disabled:opacity-50 border-border bg-surface text-foreground hover:bg-surface-muted h-[var(--cs-control-md)] shrink-0 whitespace-nowrap px-2.5"
+      class="inline-flex items-center justify-center rounded-md font-medium transition-colors ui-focus disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 border border-solid border-input bg-background hover:bg-accent hover:text-foreground h-[var(--cs-control-md)] gap-1.5 text-xs shrink-0 whitespace-nowrap px-2.5"
       title="快捷键帮助 (? 或 ⌘/)"
       type="button"
     >
       <svg
-        class="lucide lucide-circle-help mr-1.5 h-4 w-4 shrink-0"
+        class="lucide lucide-circle-help"
         fill="none"
         height="24"
         stroke="currentColor"
@@ -231,10 +231,11 @@ exports[`ConsoleRequestToolbar > matches toolbar markup snapshot 1`] = `
       请求名称
     </label>
     <input
-      autocapitalize="off"
+      autocapitalize="none"
       autocomplete="off"
       autocorrect="off"
-      class="flex h-[var(--cs-control-md)] w-full rounded-md border border-input bg-surface px-3 text-foreground transition-colors placeholder:text-muted-foreground focus:border-primary disabled:cursor-not-allowed disabled:opacity-50 min-w-0 flex-1 text-sm"
+      class="flex h-[var(--cs-control-md)] w-full rounded-md border border-solid border-input bg-background px-3 text-foreground file:border-0 file:bg-transparent file:font-medium file:text-foreground placeholder:text-muted-foreground ui-focus disabled:cursor-not-allowed disabled:opacity-50 file:text-xs min-w-0 flex-1 text-sm"
+      data-form-type="other"
       id="console-request-name"
       placeholder="请求名称（为空时默认使用 METHOD /path，Command + Enter 运行并保存）"
       spellcheck="false"

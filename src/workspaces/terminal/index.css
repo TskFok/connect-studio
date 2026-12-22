@@ -1,14 +1,4 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
-
-/* 界面令牌和原生滚动条通过宿主的 main.css 加载。 */
-@layer components {
-  .terminal-focus {
-    @apply focus-visible:outline focus-visible:outline-1 focus-visible:outline-offset-1 focus-visible:outline-ring focus-visible:ring-[3px] focus-visible:ring-ring/[var(--focus-ring-opacity)];
-  }
-}
-
+/* 界面令牌和原生滚动条通过宿主的 main.css 加载；Tailwind 入口与 Portal 基础样式在 src/styles/tailwind.css。 */
 .terminal-workspace-root .terminal-side-pill {
   min-height: var(--cs-control-md);
 }
@@ -20,92 +10,77 @@
   user-select: none;
 }
 
-@layer base {
-  /* 关闭全局 Tailwind Preflight 后，仅在终端工作台与 Portal 内部提供零特异度基础边框兜底，避免覆盖共享组件（如 connection-hub.css）的边框声明 */
-  :where(
-    .terminal-workspace-root,
-    .terminal-workspace-root *,
-    .terminal-portal,
-    .terminal-portal *
-  ),
-  :where(.terminal-workspace-root, .terminal-portal) ::before,
-  :where(.terminal-workspace-root, .terminal-portal) ::after,
-  :where(.terminal-workspace-root, .terminal-portal) button {
-    border-width: 0;
-    border-style: solid;
-    border-color: hsl(var(--term-border));
-  }
+/* 关闭全局 Tailwind Preflight 后，仅在终端工作台内部提供零特异度基础边框兜底，避免覆盖共享组件（如 connection-hub.css）的边框声明 */
+:where(.terminal-workspace-root, .terminal-workspace-root *),
+:where(.terminal-workspace-root) ::before,
+:where(.terminal-workspace-root) ::after,
+:where(.terminal-workspace-root) button {
+  border-width: 0;
+  border-style: solid;
+  border-color: hsl(var(--term-border));
+}
 
-  .terminal-workspace-root,
-  .terminal-portal {
-    font-family: var(--sans);
-    font-size: var(--cs-font-size-base);
-    color: hsl(var(--term-foreground));
-  }
+.terminal-workspace-root {
+  font-family: var(--sans);
+  font-size: var(--cs-font-size-base);
+  color: hsl(var(--term-foreground));
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  background: transparent;
+  overscroll-behavior: none;
+}
 
-  .terminal-workspace-root {
-    flex: 1;
-    width: 100%;
-    height: 100%;
-    min-width: 0;
-    min-height: 0;
-    display: flex;
-    background: transparent;
-    overscroll-behavior: none;
-  }
+:where(.terminal-workspace-root a) {
+  color: inherit;
+  text-decoration: none;
+}
 
-  :where(.terminal-workspace-root a) {
-    color: inherit;
-    text-decoration: none;
-  }
+/** xterm.js 缓冲区滚动容器：避免触控板到头时的边界回弹 */
+.xterm .xterm-viewport {
+  overscroll-behavior: none;
+}
 
-  [data-radix-scroll-area-viewport] {
-    overscroll-behavior: none;
-  }
-
-  /** xterm.js 缓冲区滚动容器：避免触控板到头时的边界回弹 */
+@supports not selector(::-webkit-scrollbar) {
   .xterm .xterm-viewport {
-    overscroll-behavior: none;
+    scrollbar-color: transparent transparent;
+    scrollbar-width: thin;
   }
 
-  @supports not selector(::-webkit-scrollbar) {
-    .xterm .xterm-viewport {
-      scrollbar-color: transparent transparent;
-      scrollbar-width: thin;
-    }
-
-    .xterm .xterm-viewport:hover {
-      scrollbar-color: rgb(148 163 184 / 55%) transparent;
-    }
-  }
-
-  /** Safari 需要无害样式变化来重绘 WebKit 滚动条伪元素 */
   .xterm .xterm-viewport:hover {
-    --sshx-scrollbar-hover-repaint: ;
+    scrollbar-color: rgb(148 163 184 / 55%) transparent;
   }
+}
 
-  .xterm .xterm-viewport::-webkit-scrollbar {
-    width: 8px;
-  }
+/** Safari 需要无害样式变化来重绘 WebKit 滚动条伪元素 */
+.xterm .xterm-viewport:hover {
+  --sshx-scrollbar-hover-repaint: ;
+}
 
-  .xterm .xterm-viewport::-webkit-scrollbar-track {
-    background: transparent;
-  }
+.xterm .xterm-viewport::-webkit-scrollbar {
+  width: 8px;
+}
 
-  .xterm .xterm-viewport::-webkit-scrollbar-thumb {
-    background-clip: content-box;
-    background-color: transparent;
-    border: 2px solid transparent;
-    border-radius: 9999px;
-  }
+.xterm .xterm-viewport::-webkit-scrollbar-track {
+  background: transparent;
+}
 
-  .xterm .xterm-viewport:hover::-webkit-scrollbar-thumb {
-    background-color: rgb(148 163 184 / 55%);
-  }
+.xterm .xterm-viewport::-webkit-scrollbar-thumb {
+  background-clip: content-box;
+  background-color: transparent;
+  border: 2px solid transparent;
+  border-radius: 9999px;
+}
 
-  .xterm .xterm-viewport::-webkit-scrollbar-thumb:hover {
-    background-color: rgb(148 163 184 / 80%);
-  }
+.xterm .xterm-viewport:hover::-webkit-scrollbar-thumb {
+  background-color: rgb(148 163 184 / 55%);
+}
+
+.xterm .xterm-viewport::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(148 163 184 / 80%);
 }
 
 /*

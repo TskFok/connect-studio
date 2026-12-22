@@ -39,6 +39,7 @@ vi.mock("../utils/excelExport", () => ({
 
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { pickSavePath as save } from "../../../services/localPaths";
+import { renderToaster } from "./renderToaster";
 
 vi.mock("../../../services/localPaths", () => ({ pickSavePath: vi.fn() }));
 
@@ -143,6 +144,7 @@ async function selectRows(container: HTMLElement, count: number) {
 
 describe("TableData 大字段按需加载", () => {
   beforeEach(() => {
+    renderToaster();
     vi.clearAllMocks();
     localStorage.clear();
     vi.stubGlobal("matchMedia", (query: string) => ({

@@ -1,5 +1,5 @@
 import { CONSOLE_SHORTCUTS, formatConsoleShortcutKeys } from "../../lib/console-shortcuts";
-import { Dialog } from "../ui/dialog";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 
 type ConsoleShortcutsDialogProps = {
   open: boolean;
@@ -8,7 +8,7 @@ type ConsoleShortcutsDialogProps = {
 
 export function ConsoleShortcutsDialog({ open, onClose }: ConsoleShortcutsDialogProps) {
   return (
-    <Dialog open={open} title="Console 快捷键" description="在 Console 页可用的键盘操作。" onClose={onClose}>
+    <WorkspaceDialog open={open} title="Console 快捷键" description="在 Console 页可用的键盘操作。" onClose={onClose}>
       <div className="space-y-3">
         {CONSOLE_SHORTCUTS.map((shortcut) => (
           <div
@@ -25,6 +25,6 @@ export function ConsoleShortcutsDialog({ open, onClose }: ConsoleShortcutsDialog
           </div>
         ))}
       </div>
-    </Dialog>
+    </WorkspaceDialog>
   );
 }

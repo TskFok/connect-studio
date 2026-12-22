@@ -10,6 +10,7 @@ import { SqlEditor } from "../components/sql/SqlEditor";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useDatabaseStore } from "../stores/databaseStore";
 import type { SqlExecuteResult } from "../types";
+import { selectOption } from "./selectOption";
 
 vi.mock("../services/tauriCommands", () => ({
   getSessionInfoCached: vi.fn().mockResolvedValue({
@@ -116,13 +117,9 @@ describe("SqlEditor 查询结果分页", () => {
     const tabId = openSqlTabWithResult(
       selectResult(Array.from({ length: 101 }, (_, index) => [`old-${index}`]))
     );
-    const { container } = render(<SqlEditor tabId={tabId} />);
+    render(<SqlEditor tabId={tabId} />);
 
-    const nextButton = container.querySelector<HTMLButtonElement>(
-      ".ant-pagination-next button"
-    );
-    expect(nextButton).not.toBeNull();
-    fireEvent.click(nextButton!);
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     expect(await screen.findByText("old-100")).toBeInTheDocument();
 
     act(() => {
@@ -149,24 +146,17 @@ describe("SqlEditor 查询结果分页", () => {
     const tabId = openSqlTabWithResult(
       selectResult(Array.from({ length: 101 }, (_, index) => [`row-${index}`]))
     );
-    const { container } = render(<SqlEditor tabId={tabId} />);
-    const nextButton = container.querySelector<HTMLButtonElement>(
-      ".ant-pagination-next button"
-    );
-    fireEvent.click(nextButton!);
+    render(<SqlEditor tabId={tabId} />);
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     expect(await screen.findByText("row-100")).toBeInTheDocument();
 
-    const sizeChanger = container.querySelector<HTMLElement>(
-      ".ant-pagination-options-size-changer .ant-select-selector"
-    );
-    expect(sizeChanger).not.toBeNull();
-    fireEvent.mouseDown(sizeChanger!);
-    fireEvent.click(await screen.findByText(/200\s*\/\s*(页|page)/));
+    await selectOption("每页行数", "200 行/页");
 
     await waitFor(() => {
-      expect(
-        container.querySelector(".ant-pagination-item-active")
-      ).toHaveTextContent("1");
+      expect(screen.getByRole("button", { name: "第 1 页" })).toHaveAttribute(
+        "aria-current",
+        "page"
+      );
     });
     expect(screen.getByText("row-0")).toBeInTheDocument();
     expect(screen.getByText("共 101 行")).toBeInTheDocument();

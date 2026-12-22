@@ -17,9 +17,9 @@ import {
   Star,
 } from "lucide-react";
 import { useNavigate } from "react-router-dom";
-import { Button } from "@terminal/components/ui/button";
-import { Input } from "@terminal/components/ui/input";
-import { Label } from "@terminal/components/ui/label";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { HostKeyCacheControl } from "@terminal/components/ssh/HostKeyCacheControl";
 import {
   Dialog,
@@ -28,13 +28,13 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@terminal/components/ui/dialog";
+} from "@/components/ui/dialog";
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
-} from "@terminal/components/ui/dropdown-menu";
+} from "@/components/ui/dropdown-menu";
 import {
   ConnectionActiveStrip,
   ConnectionEmptyState,
@@ -63,7 +63,7 @@ import {
   reorderConnectionsWithinGroup,
   writeCollapsedGroupIds,
 } from "@terminal/lib/connectionGroups";
-import { cn } from "@terminal/lib/utils";
+import { cn } from "@/lib/utils";
 import {
   getConnectionFileTransferPath,
   getConnectionPrimaryNavigationState,

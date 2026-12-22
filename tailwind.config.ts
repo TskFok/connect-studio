@@ -4,6 +4,8 @@ import tailwindcssAnimate from "tailwindcss-animate";
 const config = {
   darkMode: ["selector", ':is([data-theme="dark"], .dark)'],
   content: [
+    "./src/components/**/*.{ts,tsx}",
+    "./src/workspaces/db/**/*.{ts,tsx}",
     "./src/workspaces/terminal/**/*.{ts,tsx}",
     "./src/workspaces/es/**/*.{ts,tsx}",
   ],

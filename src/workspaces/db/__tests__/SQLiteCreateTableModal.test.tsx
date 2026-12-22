@@ -4,20 +4,6 @@ import { CreateTableModal } from "../components/database/CreateTableModal";
 import { useConnectionStore } from "../stores/connectionStore";
 
 function setupSqliteConnection(): void {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })),
-  });
-
   const connection = {
     connId: "conn-sqlite",
     config: {
@@ -39,20 +25,6 @@ function setupSqliteConnection(): void {
 }
 
 function setupClickHouseConnection(): void {
-  Object.defineProperty(window, "matchMedia", {
-    writable: true,
-    value: vi.fn().mockImplementation((query: string) => ({
-      matches: false,
-      media: query,
-      onchange: null,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-      addEventListener: vi.fn(),
-      removeEventListener: vi.fn(),
-      dispatchEvent: vi.fn(),
-    })),
-  });
-
   const connection = {
     connId: "conn-clickhouse",
     config: {
@@ -82,7 +54,6 @@ describe("CreateTableModal — SQLite", () => {
 
     render(
       <CreateTableModal
-        open
         onCancel={() => {}}
         onSuccess={() => {}}
         connId="conn-sqlite"
@@ -135,7 +106,6 @@ describe("CreateTableModal — ClickHouse", () => {
 
     render(
       <CreateTableModal
-        open
         onCancel={() => {}}
         onSuccess={() => {}}
         connId="conn-clickhouse"

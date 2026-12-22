@@ -18,6 +18,7 @@
     "noFallthroughCasesInSwitch": true,
     "baseUrl": ".",
     "paths": {
+      "@/*": ["./src/*"],
       "@terminal/*": ["./src/workspaces/terminal/*"],
       "@db/*": ["./src/workspaces/db/*"],
       "@es/*": ["./src/workspaces/es/*"],

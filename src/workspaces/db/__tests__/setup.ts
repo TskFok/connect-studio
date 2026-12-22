@@ -4,17 +4,16 @@ import "@testing-library/jest-dom/vitest";
 import "@ant-design/v5-patch-for-react-19";
 import { configure } from "@testing-library/dom";
 import { act, cleanup } from "@testing-library/react";
-import { Modal, message, unstableSetRender } from "antd";
+import { Modal, unstableSetRender } from "antd";
 import { createRoot, type Root } from "react-dom/client";
+import { toast } from "sonner";
 import { afterAll, afterEach } from "vitest";
 
-// 全量并发执行时，AntD 弹窗、表单和消息提示在 jsdom 下的异步渲染可能超过默认 1 秒超时。
+// 全量并发执行时，AntD 弹窗、表单在 jsdom 下的异步渲染可能超过默认 1 秒超时。
 configure({ asyncUtilTimeout: 5_000 });
 
 // 覆盖 @ant-design/v5-patch-for-react-19 的 setTimeout(..., 0) 延迟卸载：
-// 1. 静态 Modal.confirm 在 Modal.destroyAll() 时同步卸载，避免残留到下一个用例或泄漏到 jsdom 销毁之后；
-// 2. 全局 message 单例在测试文件内复用，仅在 afterAll（jsdom window 销毁前）统一卸载，
-//    避免 ReferenceError: window is not defined 且不破坏后续用例的 message.* 提示。
+// 静态 Modal.confirm 在 Modal.destroyAll() 时同步卸载，避免残留到下一个用例或泄漏到 jsdom 销毁之后。
 const activeAntdRoots = new Set<{ root: Root; host: Element & { _reactRoot?: Root } }>();
 
 unstableSetRender((node, container) => {
@@ -42,7 +41,8 @@ unstableSetRender((node, container) => {
 afterEach(async () => {
   await act(async () => {
     Modal.destroyAll();
-    message.destroy();
+    // sonner 会把未关闭的提示重放给新挂载的 Toaster，不清理会泄漏到下一个用例。
+    toast.dismiss();
   });
   cleanup();
   document.querySelectorAll(".ant-modal-root").forEach((el) => {
@@ -60,7 +60,6 @@ afterEach(async () => {
 afterAll(async () => {
   await act(async () => {
     Modal.destroyAll();
-    message.destroy();
   });
   if (activeAntdRoots.size > 0) {
     act(() => {

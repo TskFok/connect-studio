@@ -13,6 +13,7 @@ import { TableContent } from "../components/table/TableContent";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useDatabaseStore } from "../stores/databaseStore";
 import type { ColumnInfo } from "../types";
+import { renderToaster } from "./renderToaster";
 
 vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -44,6 +45,7 @@ const columns: ColumnInfo[] = [
 
 describe("数据表 SQL 示例", () => {
   beforeEach(() => {
+    renderToaster();
     vi.clearAllMocks();
     vi.mocked(writeText).mockResolvedValue(undefined);
     useConnectionStore.setState({

@@ -1,14 +1,14 @@
 import { useEffect } from "react";
-import type { MessageInstance } from "antd/es/message/interface";
 import { formatAsyncRejectionReason } from "../utils/errorMessage";
 import { useDbWorkspaceActive } from "../workspaceContext";
+import { toast } from "../utils/toast";
 
 /**
  * 全局错误处理 Hook
  *
  * 仅在数据库工作台激活时监听未捕获错误，避免截取其他工作台的错误提示。
  */
-export function useGlobalErrorHandler(messageApi: MessageInstance) {
+export function useGlobalErrorHandler() {
   const workspaceActive = useDbWorkspaceActive();
 
   useEffect(() => {
@@ -21,10 +21,7 @@ export function useGlobalErrorHandler(messageApi: MessageInstance) {
         return false;
       }
       console.error("[全局错误]", event.error);
-      messageApi.error({
-        content: `错误: ${msg}`,
-        duration: 5,
-      });
+      toast.error(`错误: ${msg}`, { duration: 5000 });
     };
 
     const handleUnhandledRejection = (event: PromiseRejectionEvent) => {
@@ -34,10 +31,7 @@ export function useGlobalErrorHandler(messageApi: MessageInstance) {
         return;
       }
       console.error("[未处理的 Promise 拒绝]", event.reason);
-      messageApi.error({
-        content: `异步错误: ${msg}`,
-        duration: 5,
-      });
+      toast.error(`异步错误: ${msg}`, { duration: 5000 });
     };
 
     window.addEventListener("error", handleError);
@@ -50,5 +44,5 @@ export function useGlobalErrorHandler(messageApi: MessageInstance) {
         handleUnhandledRejection
       );
     };
-  }, [messageApi, workspaceActive]);
+  }, [workspaceActive]);
 }

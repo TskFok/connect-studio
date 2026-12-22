@@ -14,7 +14,6 @@ import {
   Form,
   Popconfirm,
   Badge,
-  message,
   Tooltip,
   Checkbox,
 } from "antd";
@@ -69,6 +68,7 @@ import { useTableDataQuery } from "./tableData/useTableDataQuery";
 import { useTableEditPermissions } from "./tableData/useTableEditPermissions";
 import { useTablePagination } from "./tableData/useTablePagination";
 import { useTableSlotHeight } from "./tableData/useTableSlotHeight";
+import { toast } from "../../utils/toast";
 
 // 主表的列宽调节由 VirtualDataTable 内部 ColumnResizer 实现，这里不再需要 ResizableTitle。
 // 表格高度持久化、slot 测量稳定化等纯函数已抽离到 ./tableDataUtils。
@@ -182,7 +182,6 @@ export function TableData() {
 
   const [insertModalOpen, setInsertModalOpen] = useState(false);
   const [insertForm] = Form.useForm();
-  const [messageApi, contextHolder] = message.useMessage();
 
   const connId = activeConnection?.connId ?? "";
   const stableConnId = activeConnection?.config.id ?? connId;
@@ -313,7 +312,6 @@ export function TableData() {
     removePendingChange,
     clearPendingChanges,
     batchUpdateCells,
-    messageApi,
   });
   const enabledFilterCount = useMemo(() => {
     const rows = filterRows ?? [];
@@ -353,7 +351,6 @@ export function TableData() {
     refreshPagination,
     switchToTable,
     clearPendingChanges,
-    messageApi,
   });
 
   // 使用 ref 保存频繁变化的数据，避免 tableColumns 的 useMemo 因 pendingChanges 变化频繁重建
@@ -424,7 +421,6 @@ export function TableData() {
       pendingChangesRef,
       getSelectedIndices,
       loadCompleteRowsForPage,
-      messageApi,
     });
 
   const tableColumns = useTableDataColumns({
@@ -449,7 +445,6 @@ export function TableData() {
     rowSelectionScopeKey,
     restoredFromCacheRef,
     pendingChangesRef,
-    messageApi,
   });
 
   useEffect(() => {
@@ -511,7 +506,7 @@ export function TableData() {
 
   const handleCopyFilterSql = useCallback(async () => {
     if (!currentDataSql.trim()) {
-      messageApi.warning("没有可复制的 SQL");
+      toast.warning("没有可复制的 SQL");
       return;
     }
     try {
@@ -519,16 +514,16 @@ export function TableData() {
         database: database ?? undefined,
         table: table ?? undefined,
       });
-      messageApi.success("已复制 SQL");
+      toast.success("已复制 SQL");
     } catch {
-      messageApi.error("复制到剪贴板失败");
+      toast.error("复制到剪贴板失败");
     }
-  }, [currentDataSql, database, table, messageApi]);
+  }, [currentDataSql, database, table]);
 
   // 插入新行
   const handleInsert = async () => {
     if (!insertAllowed) {
-      messageApi.warning(insertDisabledReason || "当前不允许新增行");
+      toast.warning(insertDisabledReason || "当前不允许新增行");
       return;
     }
     try {
@@ -541,13 +536,13 @@ export function TableData() {
         }
       }
       await insertRow(connId, database, table, cleanValues);
-      messageApi.success("插入成功");
+      toast.success("插入成功");
       setInsertModalOpen(false);
       insertForm.resetFields();
     } catch {
       // validation error or api error — handled by store
       if (dataError) {
-        messageApi.error(dataError);
+        toast.error(dataError);
       }
     }
   };
@@ -555,7 +550,7 @@ export function TableData() {
   // 批量删除（按钮已在无主键时禁用，此处仍兜底校验，避免外部触发未授权写）
   const handleDelete = async () => {
     if (!primaryKeyColumn) {
-      messageApi.warning(noPrimaryKeyDisabledReason);
+      toast.warning(noPrimaryKeyDisabledReason);
       return;
     }
     const selectedKeySet = new Set(selectedRowKeys);
@@ -577,7 +572,7 @@ export function TableData() {
 
     await deleteRows(connId, database, table, primaryKeyRows);
     setSelectedRowKeysForCurrentScope([]);
-    messageApi.success(`删除 ${primaryKeyRows.length} 行成功`);
+    toast.success(`删除 ${primaryKeyRows.length} 行成功`);
   };
 
   const insertStatement = useInsertStatementOutput({
@@ -598,13 +593,11 @@ export function TableData() {
     loadCompleteRowsForPage,
     fullValueMountedRef,
     exportGenerationRef,
-    messageApi,
   });
   const { openInsertModal } = insertStatement;
 
   return (
     <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-      {contextHolder}
 
       {/* 工具栏 */}
       <div

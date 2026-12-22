@@ -14,6 +14,7 @@ import { useTableDataStore } from "../stores/tableDataStore";
 import { useTableColumnSettingsStore } from "../stores/tableColumnSettingsStore";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import * as api from "../services/tauriCommands";
+import { renderToaster } from "./renderToaster";
 
 vi.mock("../services/tauriCommands", () => ({
   queryTableData: vi.fn(),
@@ -148,6 +149,7 @@ describe("TableData 分页栏", () => {
   const originalSetPage = useTableDataStore.getState().setPage;
 
   beforeEach(() => {
+    renderToaster();
     vi.resetAllMocks();
     vi.mocked(api.cancelTableQuery).mockResolvedValue(true);
     vi.mocked(writeText).mockResolvedValue(undefined);

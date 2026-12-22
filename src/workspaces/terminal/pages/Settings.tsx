@@ -2,25 +2,25 @@ import { useEffect, useRef, useState } from "react";
 import { convertFileSrc } from "@tauri-apps/api/core";
 import { commands } from "../../../ipc/bindings";
 import { Check, ImagePlus, Monitor, Moon, Palette, Save, Sun, Terminal } from "lucide-react";
-import { Button } from "@terminal/components/ui/button";
-import { Input } from "@terminal/components/ui/input";
-import { Label } from "@terminal/components/ui/label";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import {
   Card,
   CardContent,
   CardDescription,
   CardHeader,
-} from "@terminal/components/ui/card";
+} from "@/components/ui/card";
 import {
   Select,
   SelectContent,
   SelectItem,
   SelectTrigger,
   SelectValue,
-} from "@terminal/components/ui/select";
+} from "@/components/ui/select";
 import { useAppStore } from "@terminal/store";
 import { TerminalPreview } from "@terminal/components/settings/TerminalPreview";
-import { cn } from "@terminal/lib/utils";
+import { cn } from "@/lib/utils";
 import {
   clampTerminalScrollbackLines,
   DEFAULT_TERMINAL_SCROLLBACK_LINES,
@@ -264,7 +264,7 @@ export function Settings() {
                 type="button"
                 aria-pressed={form.theme === value}
                 className={cn(
-                  "flex min-h-[var(--cs-control-md)] min-w-0 items-center justify-center gap-2 rounded-md px-2 text-sm font-medium transition-colors terminal-focus",
+                  "flex min-h-[var(--cs-control-md)] min-w-0 items-center justify-center gap-2 rounded-md px-2 text-sm font-medium transition-colors ui-focus",
                   form.theme === value
                     ? "bg-background text-foreground shadow-sm"
                     : "text-muted-foreground hover:bg-background/60 hover:text-foreground"
@@ -458,7 +458,7 @@ export function Settings() {
                 max={MAX_TERMINAL_WALLPAPER_OPACITY}
                 value={form.terminalDynamicWallpaperOpacity}
                 aria-describedby="terminal-wallpaper-hint"
-                className="h-5 w-full cursor-pointer accent-primary terminal-focus"
+                className="h-5 w-full cursor-pointer accent-primary ui-focus"
                 onChange={(e) => setForm((f) => ({
                   ...f,
                   terminalDynamicWallpaperOpacity: clampTerminalWallpaperOpacity(parseInt(e.target.value, 10)),

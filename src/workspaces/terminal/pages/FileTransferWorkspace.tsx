@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useMatch, useNavigate } from "react-router-dom";
 import { Server, X } from "lucide-react";
-import { Button } from "@terminal/components/ui/button";
+import { Button } from "@/components/ui/button";
 import { FileTransferPage } from "./FileTransferPage";
 import { getConnectionFileTransferPath } from "@terminal/lib/connectionNavigation";
 import {
@@ -10,7 +10,7 @@ import {
   openFileTransferTab,
 } from "@terminal/lib/fileTransferTabs";
 import { shouldCloseTerminalTabOnBarClick } from "@terminal/lib/terminalTabBarClick";
-import { cn } from "@terminal/lib/utils";
+import { cn } from "@/lib/utils";
 import { type ConnectionSummary, useAppStore } from "@terminal/store";
 
 export function FileTransferTabBar({
@@ -48,7 +48,7 @@ export function FileTransferTabBar({
               tabIndex={0}
               title="单击切换标签 · Shift+单击关闭"
               className={cn(
-                "group terminal-focus flex h-[var(--cs-control-sm)] select-none items-center gap-2 rounded-md px-3 transition-colors",
+                "group ui-focus flex h-[var(--cs-control-sm)] select-none items-center gap-2 rounded-md px-3 transition-colors",
                 isActive
                   ? "bg-accent font-medium text-foreground"
                   : "cursor-pointer text-muted-foreground hover:bg-surface-muted hover:text-foreground"
@@ -79,7 +79,7 @@ export function FileTransferTabBar({
               </span>
               <button
                 type="button"
-                className="terminal-focus ml-1 rounded-sm p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-surface-muted"
+                className="ui-focus ml-1 rounded-sm p-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 hover:bg-surface-muted"
                 aria-label={`关闭文件传输 ${connectionId}`}
                 onClick={(event) => {
                   event.stopPropagation();

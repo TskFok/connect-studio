@@ -1,17 +1,14 @@
-import { Button, message, Space } from "antd";
 import { open, type DialogFilter } from "@tauri-apps/plugin-dialog";
 import { useState } from "react";
-import type { InputProps } from "antd/es/input";
-import { SafeInput } from "./SafeInput";
+import { Input, type InputProps } from "@/components/ui/input";
+import { SpinnerIcon } from "../../../../components/connection-editor/ConnectionEditor";
+import { readSafeInputValue } from "../../utils/safeInputUtils";
+import { toast } from "../../utils/toast";
 
-interface FilePathInputProps extends Omit<
-  InputProps,
-  "addonAfter" | "onChange" | "value"
-> {
-  value?: string;
-  onChange?: (value: string) => void;
+interface FilePathInputProps extends Omit<InputProps, "onChange" | "value"> {
+  value: string;
+  onChange: (value: string) => void;
   dialogTitle: string;
-  buttonLabel: string;
   filters?: DialogFilter[];
 }
 
@@ -19,15 +16,13 @@ function getErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+/** 可手动填写、也可通过系统对话框选择的文件路径。 */
 export function FilePathInput({
   value,
   onChange,
   dialogTitle,
-  buttonLabel,
   filters,
-  size,
   disabled,
-  style,
   ...inputProps
 }: FilePathInputProps) {
   const [selecting, setSelecting] = useState(false);
@@ -43,10 +38,10 @@ export function FilePathInput({
       });
       const path = Array.isArray(chosen) ? chosen[0] : chosen;
       if (typeof path === "string" && path) {
-        onChange?.(path);
+        onChange(path);
       }
     } catch (error) {
-      message.error(
+      toast.error(
         <span role="alert">
           {dialogTitle}失败：{getErrorMessage(error)}
         </span>
@@ -57,23 +52,23 @@ export function FilePathInput({
   };
 
   return (
-    <Space.Compact block size={size}>
-      <SafeInput
+    <div className="cs-conn-path-row">
+      <Input
         {...inputProps}
         disabled={disabled}
         value={value}
-        onChange={(event) => onChange?.(event.target.value)}
-        style={{ ...style, flex: 1 }}
+        onChange={(event) => onChange(readSafeInputValue(event.target))}
       />
-      <Button
-        type="default"
-        aria-label={buttonLabel}
-        disabled={disabled}
-        loading={selecting}
-        onClick={handleSelect}
+      <button
+        type="button"
+        className="cs-conn-btn"
+        aria-label={dialogTitle}
+        disabled={disabled || selecting}
+        onClick={() => void handleSelect()}
       >
-        选择文件
-      </Button>
-    </Space.Compact>
+        {selecting ? <SpinnerIcon /> : null}
+        <span>选择文件</span>
+      </button>
+    </div>
   );
 }

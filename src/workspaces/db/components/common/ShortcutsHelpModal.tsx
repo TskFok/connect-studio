@@ -1,6 +1,4 @@
-import { Modal, Typography } from "antd";
-
-const { Text } = Typography;
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 
 interface ShortcutsHelpModalProps {
   open: boolean;
@@ -42,51 +40,34 @@ const shortcuts: ShortcutItem[] = [
  */
 export function ShortcutsHelpModal({ open, onClose }: ShortcutsHelpModalProps) {
   return (
-    <Modal
+    <WorkspaceDialog
       title="键盘快捷键"
       open={open}
-      onCancel={onClose}
-      footer={null}
-      width={420}
-      centered
+      onClose={onClose}
+      panelClassName="max-w-[420px]"
     >
-      <div style={{ padding: "8px 0" }}>
-        {shortcuts.map((s, i) => (
-          <div
-            key={i}
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              alignItems: "center",
-              padding: "10px 0",
-              borderBottom:
-                i < shortcuts.length - 1
-                  ? "1px solid var(--border-color)"
-                  : "none",
-            }}
+      <ul className="list-none">
+        {shortcuts.map((shortcut) => (
+          <li
+            key={shortcut.description}
+            className="flex items-center justify-between gap-3 border-0 border-b border-solid border-border py-2.5 last:border-b-0"
           >
-            <Text>{s.description}</Text>
-            <div style={{ display: "flex", gap: 4 }}>
-              {s.keys.map((key, ki) => (
-                <span key={ki}>
-                  {ki > 0 && (
-                    <span
-                      style={{
-                        margin: "0 2px",
-                        color: "var(--text-muted)",
-                        fontSize: 11,
-                      }}
-                    >
+            <span>{shortcut.description}</span>
+            <span className="flex shrink-0 items-center gap-1">
+              {shortcut.keys.map((key, index) => (
+                <span key={key}>
+                  {index > 0 && (
+                    <span className="mx-0.5 text-[11px] text-muted-foreground">
                       +
                     </span>
                   )}
                   <span className="shortcut-key">{key}</span>
                 </span>
               ))}
-            </div>
-          </div>
+            </span>
+          </li>
         ))}
-      </div>
-    </Modal>
+      </ul>
+    </WorkspaceDialog>
   );
 }

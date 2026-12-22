@@ -13,7 +13,7 @@ export const DEFAULT_TABLE_LIST_COLUMN_WIDTHS: Record<string, number> = {
   index_length: 120,
   total_size: 120,
   comment: 240,
-  action: 152,
+  action: 164,
 };
 
 /** 数据库表列表默认列顺序 */

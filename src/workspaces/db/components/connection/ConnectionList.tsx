@@ -5,17 +5,8 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import {
-  Button,
-  Typography,
-  Popconfirm,
-  Space,
-  Tag,
-  Tooltip,
-  Spin,
-  Modal,
-  Input,
-} from "antd";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import {
   DeleteOutlined,
   EditOutlined,
@@ -51,6 +42,8 @@ import {
 } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import { useConnectionStore } from "../../stores/connectionStore";
+import { BusyOverlay } from "../common/BusyOverlay";
+import { useConnectionDialogs } from "./useConnectionDialogs";
 import type { ConnectionConfig, DatabaseType } from "../../types";
 import { normalizeDatabaseType } from "../../utils/connectionConfig";
 import {
@@ -66,8 +59,6 @@ import {
   UNGROUPED_GROUP_ID,
   type ConnectionGroupView,
 } from "../../utils/connectionGroups";
-
-const { Text, Title } = Typography;
 
 const DATABASE_TYPE_ICON_META: Record<
   DatabaseType,
@@ -109,23 +100,15 @@ function DatabaseTypeIcon({
   const meta = DATABASE_TYPE_ICON_META[normalizedType];
 
   return (
-    <Tooltip title={meta.label}>
-      <span
-        role="img"
-        aria-label={`数据库类型：${meta.label}`}
-        title={meta.label}
-        style={{
-          color: meta.color,
-          display: "inline-flex",
-          alignItems: "center",
-          flexShrink: 0,
-          fontSize: 14,
-          lineHeight: 1,
-        }}
-      >
-        {meta.icon}
-      </span>
-    </Tooltip>
+    <span
+      role="img"
+      aria-label={`数据库类型：${meta.label}`}
+      title={meta.label}
+      className="inline-flex shrink-0 items-center text-sm leading-none"
+      style={{ color: meta.color }}
+    >
+      {meta.icon}
+    </span>
   );
 }
 
@@ -139,7 +122,7 @@ interface SortableConnectionItemProps {
   onGoToDatabase: (connId: string) => void;
   onDisconnect: (connId: string) => void;
   onEdit: (id: string) => void;
-  onDelete: (id: string) => void;
+  onDelete: (connection: { id: string; name: string }) => void;
 }
 
 function SortableConnectionItem({
@@ -176,127 +159,97 @@ function SortableConnectionItem({
       className={`connection-item ${isActive ? "active" : ""}`}
       onClick={handleClick}
     >
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "flex-start",
-        }}
-      >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "flex-start",
-            flex: 1,
-            minWidth: 0,
-          }}
-        >
+      <div className="flex items-center justify-between">
+        <div className="flex min-w-0 flex-1 items-center">
           <div
             {...attributes}
             {...listeners}
             title="拖拽移动连接"
-            style={{
-              cursor: "grab",
-              padding: "4px 4px 4px 0",
-              color: "var(--text-secondary)",
-              touchAction: "none",
-            }}
+            className="cursor-grab touch-none py-1 pr-1 text-xs text-muted-foreground"
             onClick={(e) => e.stopPropagation()}
           >
-            <HolderOutlined style={{ fontSize: 12 }} />
+            <HolderOutlined />
           </div>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-              }}
+          <div className="flex min-w-0 flex-1 items-center gap-2">
+            <DatabaseTypeIcon databaseType={item.database_type} />
+            <span
+              className="min-w-0 flex-1 truncate font-semibold"
+              title={item.name}
             >
-              <DatabaseTypeIcon databaseType={item.database_type} />
-              <Text
-                strong
-                style={{ color: "var(--text-primary)", flex: 1, minWidth: 0 }}
-                ellipsis={{ tooltip: item.name }}
+              {item.name}
+            </span>
+            {item.ssh && (
+              <span
+                role="img"
+                aria-label={`SSH 隧道：${item.name}`}
+                title="SSH 隧道"
+                className="inline-flex shrink-0 text-xs text-primary"
               >
-                {item.name}
-              </Text>
-              {item.ssh && (
-                <Tooltip title="SSH 隧道">
-                  <CloudServerOutlined
-                    aria-label={`SSH 隧道：${item.name}`}
-                    style={{
-                      color: "var(--accent)",
-                      flexShrink: 0,
-                      fontSize: 12,
-                    }}
-                  />
-                </Tooltip>
-              )}
-              {isConnected && (
-                <Tag color="green" style={{ marginLeft: 4 }}>
-                  {isActive ? "当前" : "已连接"}
-                </Tag>
-              )}
-            </div>
+                <CloudServerOutlined aria-hidden />
+              </span>
+            )}
+            {isConnected && (
+              <span className="cs-conn-tag is-ok shrink-0">
+                {isActive ? "当前" : "已连接"}
+              </span>
+            )}
           </div>
         </div>
 
-        <Space size={4} onClick={(e) => e.stopPropagation()}>
+        <div
+          className="ml-1 flex shrink-0 items-center"
+          onClick={(e) => e.stopPropagation()}
+        >
           {isActive ? (
-            <Tooltip title="断开连接">
-              <Button
-                type="text"
-                size="small"
-                danger
-                icon={<DisconnectOutlined />}
-                onClick={() => connId && onDisconnect(connId)}
-              />
-            </Tooltip>
+            <button
+              type="button"
+              className="cs-conn-btn is-icon is-danger"
+              title="断开连接"
+              aria-label={`断开 ${item.name}`}
+              onClick={() => connId && onDisconnect(connId)}
+            >
+              <DisconnectOutlined aria-hidden />
+            </button>
           ) : isConnected && connId ? (
-            <Tooltip title="切换到此连接">
-              <Button
-                type="text"
-                size="small"
-                icon={<SwapOutlined />}
-                onClick={() => onSwitch(connId)}
-              />
-            </Tooltip>
+            <button
+              type="button"
+              className="cs-conn-btn is-icon"
+              title="切换到此连接"
+              aria-label={`切换到 ${item.name}`}
+              onClick={() => onSwitch(connId)}
+            >
+              <SwapOutlined aria-hidden />
+            </button>
           ) : (
-            <Tooltip title="连接">
-              <Button
-                type="text"
-                size="small"
-                icon={<LinkOutlined />}
-                onClick={() => onConnect(item)}
-              />
-            </Tooltip>
+            <button
+              type="button"
+              className="cs-conn-btn is-icon"
+              title="连接"
+              aria-label={`连接 ${item.name}`}
+              onClick={() => onConnect(item)}
+            >
+              <LinkOutlined aria-hidden />
+            </button>
           )}
-          <Tooltip title="编辑">
-            <Button
-              type="text"
-              size="small"
-              icon={<EditOutlined />}
-              onClick={() => item.id && onEdit(item.id)}
-            />
-          </Tooltip>
-          <Popconfirm
-            title="确认删除"
-            description="确定要删除这个连接配置吗？"
-            onConfirm={() => item.id && onDelete(item.id)}
-            okText="删除"
-            cancelText="取消"
+          <button
+            type="button"
+            className="cs-conn-btn is-icon"
+            title="编辑"
+            aria-label={`编辑 ${item.name}`}
+            onClick={() => item.id && onEdit(item.id)}
           >
-            <Tooltip title="删除">
-              <Button
-                type="text"
-                size="small"
-                danger
-                icon={<DeleteOutlined />}
-              />
-            </Tooltip>
-          </Popconfirm>
-        </Space>
+            <EditOutlined aria-hidden />
+          </button>
+          <button
+            type="button"
+            className="cs-conn-btn is-icon is-danger"
+            title="删除"
+            aria-label={`删除 ${item.name}`}
+            onClick={() => item.id && onDelete({ id: item.id, name: item.name })}
+          >
+            <DeleteOutlined aria-hidden />
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -328,79 +281,62 @@ function GroupSectionHeader({
   return (
     <div
       ref={setNodeRef}
-      style={{
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "space-between",
-        gap: 8,
-        padding: "6px 12px",
-        minHeight: 36,
-        background: isOver ? "var(--hover-bg)" : "transparent",
-        borderTop: "1px solid var(--border-color)",
-        transition: "background-color 160ms ease, border-color 160ms ease",
-      }}
+      className={cn(
+        "flex min-h-9 items-center justify-between gap-2 border-0 border-t border-solid border-border px-3 py-1.5 transition-colors",
+        isOver && "bg-surface-muted"
+      )}
     >
       {canDrag && (
-        <Tooltip title="拖拽排序分组">
-          <Button
-            type="text"
-            size="small"
-            icon={<HolderOutlined />}
-            {...dragAttributes}
-            {...dragListeners}
-            onClick={(event) => event.stopPropagation()}
-            style={{
-              cursor: "grab",
-              color: "var(--text-secondary)",
-              touchAction: "none",
-            }}
-          />
-        </Tooltip>
+        <button
+          type="button"
+          className="cs-conn-btn is-icon"
+          title="拖拽排序分组"
+          aria-label={`拖拽排序分组 ${group.name}`}
+          style={{ cursor: "grab", touchAction: "none" }}
+          {...dragAttributes}
+          {...dragListeners}
+        >
+          <HolderOutlined aria-hidden />
+        </button>
       )}
       <Button
-        type="text"
-        size="small"
+        variant="ghost"
+        size="compact-sm"
+        className="min-w-0 shrink flex-1 justify-start px-1"
+        aria-expanded={!collapsed}
         onClick={onToggle}
-        style={{
-          display: "flex",
-          alignItems: "center",
-          minWidth: 0,
-          flex: 1,
-          justifyContent: "flex-start",
-          padding: "0 4px",
-        }}
       >
         {collapsed ? <RightOutlined /> : <DownOutlined />}
         {collapsed ? <FolderOutlined /> : <FolderOpenOutlined />}
-        <Text strong ellipsis style={{ maxWidth: 120 }}>
+        <span className="truncate font-semibold" title={group.name}>
           {group.name}
-        </Text>
-        <Text type="secondary" style={{ fontSize: 12 }}>
+        </span>
+        <span className="text-muted-foreground">
           {group.connections.length}
-        </Text>
+        </span>
       </Button>
       {canEdit && (
-        <Space size={2}>
-          <Tooltip title="重命名分组">
-            <Button
-              aria-label={`重命名分组 ${group.name}`}
-              type="text"
-              size="small"
-              icon={<EditOutlined />}
-              onClick={onRename}
-            />
-          </Tooltip>
-          <Button
+        <div className="flex shrink-0 items-center">
+          <button
+            type="button"
+            className="cs-conn-btn is-icon"
+            title="重命名分组"
+            aria-label={`重命名分组 ${group.name}`}
+            onClick={onRename}
+          >
+            <EditOutlined aria-hidden />
+          </button>
+          <button
+            type="button"
+            className="cs-conn-btn is-icon is-danger"
+            title="删除分组"
             aria-label={`删除分组 ${group.name}`}
             data-testid={`delete-group-${group.id}`}
-            title="删除分组"
-            type="text"
-            size="small"
-            danger
-            icon={<DeleteOutlined />}
             onClick={onDelete}
-          />
-        </Space>
+          >
+            <DeleteOutlined aria-hidden />
+          </button>
+        </div>
       )}
     </div>
   );
@@ -485,10 +421,6 @@ export function ConnectionList() {
     loadConnectionGroups,
     showNewConnectionForm,
     showEditConnectionForm,
-    deleteSavedConnection,
-    createConnectionGroup,
-    renameConnectionGroup,
-    deleteConnectionGroup,
     setConnectionGroupCollapsed,
     reorderConnectionGroups,
     moveConnectionToGroup,
@@ -498,9 +430,13 @@ export function ConnectionList() {
     hideConnectionForm,
   } = useConnectionStore();
 
-  const [groupModalOpen, setGroupModalOpen] = useState(false);
-  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
-  const [groupName, setGroupName] = useState("");
+  const {
+    dialogs,
+    openCreateGroup,
+    openRenameGroup,
+    confirmDeleteGroup,
+    confirmDeleteConnection,
+  } = useConnectionDialogs();
   const [ungroupedCollapsed, setUngroupedCollapsed] = useState(false);
   useEffect(() => {
     void loadSavedConnections();
@@ -546,31 +482,6 @@ export function ConnectionList() {
       activationConstraint: { distance: 8 },
     })
   );
-
-  const handleOpenCreateGroup = () => {
-    setEditingGroupId(null);
-    setGroupName("");
-    setGroupModalOpen(true);
-  };
-
-  const handleOpenRenameGroup = (group: ConnectionGroupView) => {
-    setEditingGroupId(group.id);
-    setGroupName(group.name);
-    setGroupModalOpen(true);
-  };
-
-  const handleSaveGroup = async () => {
-    const name = groupName.trim();
-    if (!name) return;
-    if (editingGroupId) {
-      await renameConnectionGroup(editingGroupId, name);
-    } else {
-      await createConnectionGroup(name);
-    }
-    setGroupModalOpen(false);
-    setEditingGroupId(null);
-    setGroupName("");
-  };
 
   const handleToggleGroup = async (group: ConnectionGroupView) => {
     const nextCollapsed = !group.collapsed;
@@ -625,57 +536,46 @@ export function ConnectionList() {
     <div className="sidebar-panel">
       <div className="sidebar-head">
         <div className="sidebar-head-row">
-          <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
-            <Title
-              level={5}
-              style={{ margin: 0, color: "var(--text-primary)", fontSize: 13.5 }}
-            >
-              连接列表
-            </Title>
+          <div className="flex min-w-0 items-center gap-1.5">
+            <h5 className="m-0 text-[13.5px] font-semibold">连接列表</h5>
             <span className="sidebar-count-badge">{savedConnections.length}</span>
           </div>
-          <Space size={4}>
-            <Tooltip title="新建分组">
-              <Button
-                aria-label="新建分组"
-                data-testid="create-connection-group"
-                size="small"
-                icon={<FolderAddOutlined />}
-                onClick={handleOpenCreateGroup}
-              />
-            </Tooltip>
-            <Tooltip title="新建连接">
-              <Button
-                aria-label="新建连接"
-                data-testid="create-connection"
-                type="primary"
-                size="small"
-                icon={<DatabaseOutlined />}
-                onClick={showNewConnectionForm}
-              />
-            </Tooltip>
-          </Space>
+          <div className="flex shrink-0 items-center gap-1">
+            <Button
+              variant="outline"
+              size="compact-icon"
+              className="h-6 w-6"
+              title="新建分组"
+              aria-label="新建分组"
+              data-testid="create-connection-group"
+              onClick={openCreateGroup}
+            >
+              <FolderAddOutlined aria-hidden />
+            </Button>
+            <Button
+              size="compact-icon"
+              className="h-6 w-6"
+              title="新建连接"
+              aria-label="新建连接"
+              data-testid="create-connection"
+              onClick={showNewConnectionForm}
+            >
+              <DatabaseOutlined aria-hidden />
+            </Button>
+          </div>
         </div>
       </div>
 
-      <div style={{ flex: 1, overflow: "auto", padding: "8px 0" }}>
-        <Spin spinning={loading}>
+      <div className="flex-1 overflow-auto py-2">
+        <BusyOverlay busy={loading}>
           {savedConnections.length === 0 && connectionGroups.length === 0 ? (
-            <div
-              style={{
-                padding: "32px 16px",
-                textAlign: "center",
-                color: "var(--text-placeholder)",
-              }}
-            >
+            <div className="px-4 py-8 text-center text-muted-foreground">
               <CloudServerOutlined
-                style={{ fontSize: 32, marginBottom: 12, display: "block" }}
+                aria-hidden
+                className="mb-3 block text-[32px]"
               />
-              <Text type="secondary">暂无保存的连接</Text>
-              <br />
-              <Text type="secondary" style={{ fontSize: 12 }}>
-                点击 "新建" 添加连接
-              </Text>
+              <p className="m-0">暂无保存的连接</p>
+              <p className="m-0 text-xs">点击“新建连接”添加</p>
             </div>
           ) : (
             <DndContext
@@ -687,9 +587,7 @@ export function ConnectionList() {
                 items={groupSortableIds}
                 strategy={verticalListSortingStrategy}
               >
-                <div
-                  style={{ display: "flex", flexDirection: "column", gap: 4 }}
-                >
+                <div className="flex flex-col gap-1">
                   {groupedConnections.map((group) => {
                     const collapsed =
                       group.id === UNGROUPED_GROUP_ID
@@ -703,19 +601,8 @@ export function ConnectionList() {
                         onToggle={() =>
                           void handleToggleGroup({ ...group, collapsed })
                         }
-                        onRename={() => handleOpenRenameGroup(group)}
-                        onDelete={() => {
-                          Modal.confirm({
-                            title: "删除分组？",
-                            content: `删除分组“${group.name}”？组内连接会回到未分组。`,
-                            okText: "删除",
-                            cancelText: "取消",
-                            okButtonProps: { danger: true },
-                            onOk: () => {
-                              void deleteConnectionGroup(group.id);
-                            },
-                          });
-                        }}
+                        onRename={() => openRenameGroup(group)}
+                        onDelete={() => confirmDeleteGroup(group)}
                       >
                         {!collapsed && (
                           <SortableContext
@@ -725,22 +612,9 @@ export function ConnectionList() {
                               .map(connectionDropId)}
                             strategy={verticalListSortingStrategy}
                           >
-                            <div
-                              style={{
-                                display: "flex",
-                                flexDirection: "column",
-                                gap: 4,
-                                padding: "0 0 4px",
-                              }}
-                            >
+                            <div className="flex flex-col gap-1 pb-1">
                               {group.connections.length === 0 ? (
-                                <div
-                                  style={{
-                                    padding: "8px 16px 10px 36px",
-                                    color: "var(--text-placeholder)",
-                                    fontSize: 12,
-                                  }}
-                                >
+                                <div className="pb-2.5 pl-9 pr-4 pt-2 text-xs text-muted-foreground">
                                   拖动连接到此分组
                                 </div>
                               ) : (
@@ -765,7 +639,7 @@ export function ConnectionList() {
                                       onGoToDatabase={handleGoToDatabase}
                                       onDisconnect={handleDisconnect}
                                       onEdit={showEditConnectionForm}
-                                      onDelete={deleteSavedConnection}
+                                      onDelete={confirmDeleteConnection}
                                     />
                                   );
                                 })
@@ -780,28 +654,10 @@ export function ConnectionList() {
               </SortableContext>
             </DndContext>
           )}
-        </Spin>
+        </BusyOverlay>
       </div>
 
-      <Modal
-        title={editingGroupId ? "重命名分组" : "新建分组"}
-        open={groupModalOpen}
-        okText={editingGroupId ? "保存" : "创建"}
-        cancelText="取消"
-        onOk={() => void handleSaveGroup()}
-        onCancel={() => setGroupModalOpen(false)}
-        okButtonProps={{ disabled: groupName.trim().length === 0 }}
-      >
-        <Input
-          autoFocus
-          value={groupName}
-          maxLength={40}
-          placeholder="分组名称"
-          onChange={(event) => setGroupName(event.target.value)}
-          onPressEnter={() => void handleSaveGroup()}
-        />
-      </Modal>
-
+      {dialogs}
     </div>
   );
 }

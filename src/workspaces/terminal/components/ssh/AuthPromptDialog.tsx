@@ -1,4 +1,4 @@
-import { Button } from "@terminal/components/ui/button";
+import { Button } from "@/components/ui/button";
 import {
   Dialog,
   DialogContent,
@@ -6,9 +6,9 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-} from "@terminal/components/ui/dialog";
-import { Input } from "@terminal/components/ui/input";
-import { Label } from "@terminal/components/ui/label";
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 
 export interface AuthPromptData {
   sessionId: string;

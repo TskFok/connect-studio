@@ -24,7 +24,7 @@
 /* DB 布局尺寸与旧组件变量，颜色和字体继承宿主主题。 */
 .db-workspace-root,
 :where(.ant-modal-root, .ant-drawer, .ant-dropdown, .ant-select-dropdown,
-       .ant-popover, .ant-tooltip, .ant-message) {
+       .ant-popover, .ant-tooltip) {
   --row-h: 40px;
   --statusbar-h: 30px;
   --drawer-w: 328px;
@@ -70,6 +70,10 @@
 .db-workspace-root ::-webkit-scrollbar {
   width: var(--cs-scrollbar-size);
   height: var(--cs-scrollbar-size);
+}
+
+.db-workspace-root ::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 .db-workspace-root ::-webkit-scrollbar-track {
@@ -342,23 +346,6 @@
   flex: none;
 }
 
-.db-workspace-root .sidebar-search-wrap {
-  margin-top: 8px;
-}
-
-.sidebar-search-wrap .ant-input-affix-wrapper {
-  background: var(--surface);
-  border-color: var(--border);
-  border-radius: var(--radius-sm);
-  height: var(--cs-control-sm);
-  font-size: 12px;
-}
-
-.sidebar-search-wrap .ant-input-affix-wrapper:focus-within {
-  border-color: var(--accent);
-  box-shadow: var(--focus-ring);
-}
-
 .db-workspace-root .sidebar-quick-bar {
   display: flex;
   align-items: center;
@@ -402,52 +389,31 @@
   cursor: not-allowed;
 }
 
-/* 数据库树节点美化 */
-.ant-tree .ant-tree-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.db-tree-panel .ant-tree {
-  background: transparent;
-  padding: 4px 6px;
-  font-size: 12.5px;
-}
-
-.db-tree-panel .ant-tree .ant-tree-treenode {
-  padding: 1px 0;
+/* 数据库树节点（虚拟滚动，按绝对位置排布） */
+.db-workspace-root .db-tree-row {
+  position: absolute;
+  inset: 0 0 auto;
+  display: flex;
   align-items: center;
-}
-
-.db-tree-panel .ant-tree .ant-tree-node-content-wrapper {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  min-width: 0;
-  flex: 1;
+  gap: 6px;
+  height: 28px;
+  padding-right: 6px;
   border-radius: var(--radius-sm);
-  padding: 0 6px;
-  line-height: 28px;
-  min-height: 28px;
+  font-family: var(--mono);
+  font-size: 12px;
   color: var(--text-2);
-  transition: background-color 0.12s ease, color 0.12s ease;
+  cursor: pointer;
 }
 
-.db-tree-panel .ant-tree .ant-tree-node-content-wrapper:hover {
+.db-workspace-root .db-tree-row:hover {
   background: var(--side-hover);
   color: var(--text-1);
 }
 
-.db-tree-panel .ant-tree .ant-tree-node-content-wrapper.ant-tree-node-selected {
+.db-workspace-root .db-tree-row[aria-selected="true"] {
   background: var(--side-active);
   color: var(--text-1);
   box-shadow: var(--pill-shadow);
-}
-
-.db-tree-panel .ant-tree-node-content-wrapper .db-tree-node-label {
-  font-family: var(--mono);
-  font-size: 12px;
 }
 
 /* ========== 连接列表项 ========== */
@@ -484,78 +450,6 @@
   background: var(--accent-soft);
 }
 
-/* ========== 顶部工作区标签栏 TableTabsBar ========== */
-.db-workspace-root .workspace-tabs-bar {
-  flex: none;
-  display: flex;
-  align-items: center;
-  background: var(--surface-2);
-  border-bottom: 1px solid var(--border);
-  padding: 4px 12px;
-  min-height: 36px;
-}
-
-.workspace-tabs-bar .ant-tabs {
-  flex: 1;
-  min-width: 0;
-}
-
-.workspace-tabs-bar .ant-tabs-nav {
-  margin-bottom: 0 !important;
-}
-
-.workspace-tabs-bar .ant-tabs-nav::before {
-  border-bottom: 0 !important;
-}
-
-.workspace-tabs-bar .ant-tabs-tab {
-  background: transparent !important;
-  border: 1px solid transparent !important;
-  border-radius: var(--radius-sm) !important;
-  padding: 4px 10px !important;
-  margin-right: 2px !important;
-  font-size: 12px;
-  color: var(--text-2);
-  transition: background-color 0.15s ease, color 0.15s ease;
-}
-
-.workspace-tabs-bar .ant-tabs-tab:hover {
-  background: var(--surface-3) !important;
-  color: var(--text-1);
-}
-
-.workspace-tabs-bar .ant-tabs-tab-active {
-  background: var(--surface) !important;
-  border-color: var(--border) !important;
-  color: var(--text-1) !important;
-}
-
-.db-workspace-root .workspace-tab-label-mono {
-  font-family: var(--mono);
-  font-size: 12px;
-  max-width: 150px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.db-workspace-root .workspace-tab-close {
-  margin-left: 4px;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  display: inline-grid;
-  place-items: center;
-  cursor: pointer;
-  color: var(--text-3);
-  transition: background-color 0.12s ease, color 0.12s ease;
-}
-
-.db-workspace-root .workspace-tab-close:hover {
-  background: var(--surface-3);
-  color: var(--text-1);
-}
-
 /* ========== DatabaseOverview 重设计样式 ========== */
 .db-workspace-root .overview-root {
   height: 100%;
@@ -563,56 +457,6 @@
   flex-direction: column;
   min-height: 0;
   background: var(--surface);
-}
-
-/* 将概览顶部的 Ant Tabs 美化为 segmented pill tabs */
-.overview-tabs > .ant-tabs-nav {
-  margin: 0 !important;
-  padding: 8px 16px !important;
-  border-bottom: 1px solid var(--border);
-  background: var(--surface);
-}
-
-.overview-tabs > .ant-tabs-nav::before {
-  display: none !important;
-}
-
-.overview-tabs > .ant-tabs-nav .ant-tabs-nav-list {
-  background: var(--surface-3);
-  padding: 2px;
-  border-radius: 8px;
-  gap: 2px;
-}
-
-.overview-tabs > .ant-tabs-nav .ant-tabs-tab {
-  margin: 0 !important;
-  padding: 4px 12px !important;
-  border-radius: 6px !important;
-  font-size: 12.5px;
-  font-weight: 500;
-  color: var(--text-2);
-  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
-}
-
-.overview-tabs > .ant-tabs-nav .ant-tabs-tab:hover {
-  color: var(--text-1);
-}
-
-.overview-tabs > .ant-tabs-nav .ant-tabs-tab-active {
-  background: var(--surface) !important;
-  box-shadow: var(--shadow-sm);
-}
-
-.overview-tabs > .ant-tabs-nav .ant-tabs-tab-active .ant-tabs-tab-btn {
-  color: var(--text-1) !important;
-}
-
-.overview-tabs > .ant-tabs-nav .ant-tabs-tab-active .anticon {
-  color: var(--accent);
-}
-
-.overview-tabs > .ant-tabs-nav .ant-tabs-ink-bar {
-  display: none !important;
 }
 
 .db-workspace-root .overview-tab-count {
@@ -905,39 +749,6 @@
   color: var(--text-2);
 }
 
-/* 数据库表列表 Ant Table 精修 */
-.database-table-list .ant-table {
-  background: var(--surface);
-  font-size: 12.5px;
-}
-
-.database-table-list .ant-table-thead > tr > th,
-.database-table-list .ant-table-header .ant-table-cell {
-  background: var(--surface-2) !important;
-  color: var(--text-3) !important;
-  font-size: 11.5px;
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  border-bottom: 1px solid var(--border) !important;
-}
-
-.database-table-list .ant-table-tbody > tr > td,
-.database-table-list .ant-table-tbody-virtual .ant-table-cell {
-  border-bottom: 1px solid var(--border) !important;
-}
-
-.database-table-list .ant-table-row-inspected > td,
-.database-table-list .ant-table-row-inspected .ant-table-cell {
-  background: var(--accent-soft) !important;
-}
-
-.density-compact .database-table-list .ant-table-tbody > tr > td,
-.density-compact .database-table-list .ant-table-tbody-virtual .ant-table-cell {
-  padding-top: 4px !important;
-  padding-bottom: 4px !important;
-  font-size: 12px;
-}
-
 /* ========== 右侧快速检查抽屉 TableInspectorDrawer ========== */
 .inspector-drawer {
   width: var(--drawer-w);
@@ -999,16 +810,6 @@
   background: var(--surface);
   border: 1px solid var(--border);
   font-family: var(--mono);
-}
-
-.inspector-btns {
-  display: flex;
-  gap: 6px;
-  margin-top: 10px;
-}
-
-.inspector-btns .ant-btn {
-  flex: 1;
 }
 
 .inspector-tabs {
@@ -1474,12 +1275,6 @@
   background: var(--surface);
 }
 
-.db-workspace-root .cs-conn-db-form {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-
 /* SQL 编辑器外层留白 */
 .db-workspace-root .sql-editor-pane {
   flex: 1;
@@ -1501,10 +1296,6 @@
   pointer-events: none;
 }
 
-.global-loading-bar .ant-spin-dot {
-  display: none;
-}
-
 .db-workspace-root .global-loading-bar-inner {
   height: 100%;
   background: linear-gradient(90deg, transparent, var(--accent), transparent);
@@ -1521,62 +1312,6 @@
   100% {
     transform: translateX(100%);
   }
-}
-
-/* ========== ErrorBoundary 样式 ========== */
-.db-workspace-root .error-boundary-container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  height: 100vh;
-  padding: 40px;
-  text-align: center;
-  background: var(--surface);
-  color: var(--text-1);
-}
-
-.db-workspace-root .error-boundary-container h2 {
-  margin-bottom: 16px;
-  font-size: 24px;
-  font-weight: 500;
-}
-
-.db-workspace-root .error-boundary-container pre {
-  max-width: 600px;
-  max-height: 200px;
-  overflow: auto;
-  padding: 16px;
-  border-radius: 8px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  color: var(--danger);
-  font-family: var(--mono);
-  font-size: 12px;
-  text-align: left;
-  margin-top: 16px;
-}
-
-/* ========== Tabs 全高布局 ========== */
-.db-workspace-root .full-height-tabs {
-  display: flex;
-  flex-direction: column;
-}
-.full-height-tabs > .ant-tabs-content-holder {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-}
-.full-height-tabs .ant-tabs-content {
-  height: 100%;
-}
-.full-height-tabs .ant-tabs-tabpane {
-  height: 100%;
-  /* 由内部组件（如 VirtualDataTable、Card body）自行滚动，避免与外层 flex 高度叠加后出现滚动条闪烁与整体布局弹跳 */
-  overflow: hidden;
-}
-.full-height-tabs .ant-tabs-tabpane-hidden {
-  display: none;
 }
 
 /* ========== VirtualDataTable: 行+列虚拟化表格 ==========
@@ -1689,15 +1424,11 @@
   border-right-color: var(--vdt-resize-handle-hover, var(--accent));
 }
 
-/* ========== antd 表头可调节列宽（数据库表列表等） ========== */
+/* ========== 列表表头可调节列宽（数据库表列表等） ========== */
 .db-workspace-root .resizable-table-header,
 .db-workspace-root .resizable-table-header * {
   user-select: none !important;
   -webkit-user-select: none !important;
-}
-
-.ant-table-thead .resizable-table-header.ant-table-cell {
-  overflow: visible !important;
 }
 
 .db-workspace-root .resizable-table-header-content {

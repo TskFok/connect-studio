@@ -225,7 +225,7 @@ describe("TableContent 多表切换", () => {
     expect(tableTitle).toHaveAttribute("title", "mydb.users");
   });
 
-  it("切换 selectedTable 时 data 面板的 TableData 会重新渲染（避免 Ant Tabs 复用旧 items）", () => {
+  it("切换 selectedTable 时 data 面板的 TableData 会重新渲染", () => {
     render(<TableContent />);
 
     const afterFirst = tableDataMockRenderCount;
@@ -258,6 +258,23 @@ describe("TableContent 多表切换", () => {
     });
 
     expect(tableDataMockRenderCount).toBeGreaterThan(afterFirst);
+  });
+
+  it("切换标签只隐藏打开过的面板，未打开的面板不渲染", () => {
+    render(<TableContent />);
+    const data = screen.getByTestId("mock-table-data");
+    expect(screen.queryByTestId("mock-structure")).not.toBeInTheDocument();
+
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "结构" }));
+
+    expect(screen.getByRole("tabpanel")).toContainElement(
+      screen.getByTestId("mock-structure")
+    );
+    // 同一个节点仍在，未提交的编辑与筛选不会丢失。
+    expect(screen.getByTestId("mock-table-data")).toBe(data);
+    expect(data).not.toBeVisible();
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "数据" }));
+    expect(data).toBeVisible();
   });
 
   it("PostgreSQL（阶段五）表详情显示数据、结构、SQL、创建表与索引/触发器/外键标签", () => {

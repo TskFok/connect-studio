@@ -178,7 +178,7 @@ describe("App 根订阅和侧栏拖动", () => {
       useConnectionStore.setState({ error: "测试连接失败", loading: false })
     );
     expect(container.querySelector(".global-loading-bar")).toBeNull();
-    expect(document.body.textContent).toContain("测试连接失败");
+    expect(await screen.findByText("测试连接失败")).toBeInTheDocument();
     expect(useConnectionStore.getState().error).toBeNull();
   });
 
@@ -190,17 +190,15 @@ describe("App 根订阅和侧栏拖动", () => {
       "a".repeat(16_384);
 
     act(() => useConnectionStore.setState({ error }));
+    await act(async () => vi.advanceTimersByTime(0));
 
     const details = screen.getByText(error, { normalizer: (value) => value });
-    expect(details).toHaveStyle({
-      whiteSpace: "pre-wrap",
-      overflowWrap: "anywhere",
-      overflowY: "auto",
-    });
-    expect(details.style.maxHeight).not.toBe("");
-    expect(details.style.maxHeight).not.toBe("none");
-    expect(details.style.maxWidth).not.toBe("");
-    expect(details.style.maxWidth).not.toBe("none");
+    expect(details).toHaveClass(
+      "whitespace-pre-wrap",
+      "[overflow-wrap:anywhere]",
+      "overflow-y-auto",
+      "max-h-[min(360px,50vh)]"
+    );
     expect(useConnectionStore.getState().error).toBeNull();
 
     await act(async () => vi.advanceTimersByTime(5_000));

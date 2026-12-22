@@ -12,7 +12,7 @@ import {
 } from "react";
 import { Loader2 } from "lucide-react";
 import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { Toaster } from "sonner";
+import { Toaster } from "@/components/ui/toaster";
 import { logPreloadFailure, PageLoadBoundary } from "./components/page-load-boundary";
 import { createRetryableLazy } from "./lib/retryable-lazy";
 import { queryClient } from "./lib/query-client";
@@ -135,7 +135,7 @@ function EsWorkspaceInner({ active, theme, registerHandle }: InnerBridgeProps) {
           正在加载本地连接与请求...
         </div>
       )}
-      <Toaster richColors position="top-right" theme={theme} />
+      <Toaster theme={theme} />
     </>
   );
 }

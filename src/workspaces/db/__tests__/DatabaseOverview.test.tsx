@@ -21,6 +21,7 @@ import { useFavoriteStore } from "../stores/favoriteStore";
 import { useSettingsStore } from "../stores/settingsStore";
 import { LIST_TABLE_IDS } from "../utils/listTableColumns";
 import { pickSavePath as save } from "../../../services/localPaths";
+import { renderToaster } from "./renderToaster";
 
 vi.mock("../services/tauriCommands", () => ({
   executeSql: vi.fn(),
@@ -82,6 +83,7 @@ describe("resolveTableListColumnWidth", () => {
 
 describe("DatabaseOverview", () => {
   beforeEach(() => {
+    renderToaster();
     vi.clearAllMocks();
     useFavoriteStore.setState({ favorites: [] });
     vi.mocked(api.executeSql).mockResolvedValue({
@@ -102,26 +104,6 @@ describe("DatabaseOverview", () => {
       database: "app_db",
       connection_id: 42,
     });
-    if (!window.matchMedia) {
-      vi.stubGlobal("matchMedia", () => ({
-        matches: false,
-        media: "",
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      }));
-    }
-
-    vi.spyOn(window, "getComputedStyle").mockImplementation(
-      (): CSSStyleDeclaration =>
-        ({
-          getPropertyValue: () => "",
-        }) as unknown as CSSStyleDeclaration
-    );
-
     useSettingsStore.setState({
       listTableSettings: {},
       sidebarWidth: 280,
@@ -283,7 +265,7 @@ describe("DatabaseOverview", () => {
     render(<DatabaseOverview />);
 
     fireEvent.click(screen.getByRole("button", { name: "清空表 users" }));
-    fireEvent.click(await screen.findByRole("button", { name: "清 空" }));
+    fireEvent.click(await screen.findByRole("button", { name: "清空" }));
 
     await waitFor(() => {
       expect(truncateSpy).toHaveBeenCalledWith("sqlite-1", "main", "users");
@@ -301,7 +283,7 @@ describe("DatabaseOverview", () => {
     vi.mocked(api.executeSql).mockRejectedValue(new Error("连接已断开"));
 
     fireEvent.click(screen.getByRole("button", { name: "清空表 users" }));
-    fireEvent.click(await screen.findByRole("button", { name: "清 空" }));
+    fireEvent.click(await screen.findByRole("button", { name: "清空" }));
 
     expect(await screen.findByText(/连接已断开/)).toBeInTheDocument();
     expect(truncateSpy).not.toHaveBeenCalled();
@@ -410,9 +392,7 @@ describe("DatabaseOverview", () => {
   it("表名列应启用省略显示", () => {
     render(<DatabaseOverview />);
 
-    const nameCell = screen.getByText("users").closest(".ant-table-cell");
-    expect(nameCell).not.toBeNull();
-    expect(nameCell).toHaveClass("ant-table-cell-ellipsis");
+    expect(screen.getByRole("cell", { name: "users" })).toHaveClass("truncate");
   });
 
   it("双击表头边缘应触发自适应列宽", () => {
@@ -429,6 +409,41 @@ describe("DatabaseOverview", () => {
         LIST_TABLE_IDS.DATABASE_TABLE_LIST
       ]?.columnWidths ?? {};
     expect(Object.keys(stored).length).toBeGreaterThan(0);
+  });
+
+  it("切换数据库时关闭针对原数据库的新建表弹窗", () => {
+    render(<DatabaseOverview />);
+    fireEvent.click(screen.getByRole("button", { name: "新建表" }));
+    expect(
+      screen.getByRole("dialog", { name: "新建表 — app_db" })
+    ).toBeInTheDocument();
+
+    act(() => useDatabaseStore.setState({ selectedDatabase: "other_db" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("点击表头切换排序，默认按总占用从大到小", () => {
+    useDatabaseStore.setState({
+      tables: {
+        app_db: [
+          { ...mockTables[0]!, name: "small", data_length: 1, rows: 30 },
+          { ...mockTables[0]!, name: "large", data_length: 9e6, rows: 10 },
+          { ...mockTables[0]!, name: "middle", data_length: 9e5, rows: 20 },
+        ],
+      },
+    });
+    render(<DatabaseOverview />);
+    const names = () =>
+      screen
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => row.querySelector(".db-mono-name")?.textContent);
+    expect(names()).toEqual(["large", "middle", "small"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "行数" }));
+    expect(names()).toEqual(["small", "middle", "large"]);
+    fireEvent.click(screen.getByRole("button", { name: "行数" }));
+    expect(names()).toEqual(["large", "middle", "small"]);
   });
 
   it("PostgreSQL（阶段五）schema 概览展示例程 tab，但不展示 MySQL 独有的事件 tab", () => {

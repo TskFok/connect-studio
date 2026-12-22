@@ -1,4 +1,4 @@
-import { useCallback, useRef, useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { Button, Tooltip } from "antd";
 import { CopyOutlined } from "../../common/icons";
 import { type PendingChange } from "../../../stores/tableDataStore";
@@ -16,7 +16,6 @@ import { getTemporalKind } from "../../../utils/temporalValue";
 import { TAB_NAVIGATE_EDIT } from "../tableDataEditEvents";
 import { buildColumnHeaderTooltipLines } from "../tableDataColumnHints";
 import type { ColumnInfo, DatabaseType } from "../../../types";
-import type { MessageInstance } from "antd/es/message/interface";
 import type { MutableRefObject } from "react";
 import type { TableRowSource } from "../tableRowSource";
 import type {
@@ -26,6 +25,7 @@ import type {
 import { DEFAULT_COL_WIDTH } from "./constants";
 import { SortIndicator } from "./SortIndicator";
 import type { LoadCompleteRowsForPage } from "./useCompleteRowsLoader";
+import { toast } from "../../../utils/toast";
 
 /**
  * 数据表格的列定义：表头（主键标记、复制字段名、排序指示器）与可编辑单元格。
@@ -53,7 +53,6 @@ export function useTableDataColumns({
   rowSelectionScopeKey,
   restoredFromCacheRef,
   pendingChangesRef,
-  messageApi,
 }: {
   columns: string[];
   rowSource: TableRowSource;
@@ -82,10 +81,7 @@ export function useTableDataColumns({
   rowSelectionScopeKey: string;
   restoredFromCacheRef: MutableRefObject<boolean>;
   pendingChangesRef: MutableRefObject<Map<string, PendingChange>>;
-  messageApi: MessageInstance;
 }) {
-  const messageApiRef = useRef(messageApi);
-  messageApiRef.current = messageApi;
 
   // Tab 导航：根据当前 cellKey 和方向计算下一格并派发自定义事件
   const handleTabNavigate = useCallback(
@@ -113,12 +109,12 @@ export function useTableDataColumns({
         await copyTextWithBreadcrumb(name, "table-data-column-header", {
           column: name,
         });
-        messageApi.success("已复制字段名");
+        toast.success("已复制字段名");
       } catch {
-        messageApi.error("复制失败");
+        toast.error("复制失败");
       }
     },
-    [messageApi]
+    []
   );
 
   const allTableColumns = useMemo<VirtualDataTableColumn[]>(
@@ -274,7 +270,7 @@ export function useTableDataColumns({
                 }
                 onEdit={(newValue, fullOriginalValue) => {
                   if (Object.keys(pks).length === 0) {
-                    messageApiRef.current.warning(noPrimaryKeyDisabledReason);
+                    toast.warning(noPrimaryKeyDisabledReason);
                     return;
                   }
 
@@ -290,7 +286,7 @@ export function useTableDataColumns({
                       (isDeferredField(cellValue) &&
                         originalValue === undefined))
                   ) {
-                    messageApiRef.current.error("完整值尚未加载，无法保存修改");
+                    toast.error("完整值尚未加载，无法保存修改");
                     return;
                   }
                   handleCellEdit(rowKey, colName, originalValue, newValue, pks);

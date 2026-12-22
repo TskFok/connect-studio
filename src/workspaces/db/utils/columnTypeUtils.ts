@@ -255,6 +255,44 @@ export const CLICKHOUSE_LENGTH_TYPES = new Set<string>();
 export const CLICKHOUSE_SCALE_TYPES = new Set<string>();
 export const CLICKHOUSE_UNSIGNED_TYPES = new Set<string>();
 
+/** 列编辑表单中各数据库可选的类型，以及哪些类型带长度、小数位或 UNSIGNED。 */
+export interface ColumnTypeOptions {
+  dataTypes: { label: string; options: { label: string; value: string }[] }[];
+  lengthTypes: ReadonlySet<string>;
+  scaleTypes: ReadonlySet<string>;
+  /** 未提供表示该数据库没有 UNSIGNED。 */
+  unsignedTypes?: ReadonlySet<string>;
+}
+
+export const COLUMN_TYPE_OPTIONS: Record<DatabaseType, ColumnTypeOptions> = {
+  mysql: {
+    dataTypes: MYSQL_DATA_TYPES,
+    lengthTypes: LENGTH_TYPES,
+    scaleTypes: SCALE_TYPES,
+    unsignedTypes: UNSIGNED_TYPES,
+  },
+  postgres: {
+    dataTypes: POSTGRES_DATA_TYPES,
+    lengthTypes: POSTGRES_LENGTH_TYPES,
+    scaleTypes: POSTGRES_SCALE_TYPES,
+  },
+  sqlite: {
+    dataTypes: SQLITE_DATA_TYPES,
+    lengthTypes: SQLITE_LENGTH_TYPES,
+    scaleTypes: SQLITE_SCALE_TYPES,
+  },
+  sqlserver: {
+    dataTypes: SQLSERVER_DATA_TYPES,
+    lengthTypes: SQLSERVER_LENGTH_TYPES,
+    scaleTypes: SQLSERVER_SCALE_TYPES,
+  },
+  clickhouse: {
+    dataTypes: CLICKHOUSE_DATA_TYPES,
+    lengthTypes: CLICKHOUSE_LENGTH_TYPES,
+    scaleTypes: CLICKHOUSE_SCALE_TYPES,
+  },
+};
+
 /** 切换列类型时重置类型参数，保留仍然兼容的修饰符。 */
 export function getColumnTypeChangeValues(
   dataType: string,
@@ -333,6 +371,8 @@ export interface ParsedColumnType {
   scale: string;
   /** 是否为 unsigned */
   unsigned: boolean;
+  /** 仅在带 MySQL ZEROFILL 时为 true，此时必为 unsigned */
+  zerofill?: true;
 }
 
 /**
@@ -340,32 +380,35 @@ export interface ParsedColumnType {
  * 例如: "varchar(255)" -> { dataType: "varchar", length: "255", scale: "", unsigned: false }
  *       "bigint(20) unsigned" -> { dataType: "bigint", length: "20", scale: "", unsigned: true }
  *       "decimal(10,2) unsigned" -> { dataType: "decimal", length: "10", scale: "2", unsigned: true }
+ * 类型名统一为小写；括号内的参数原样保留，因为 enum/set 的取值区分大小写。
  */
 export function parseColumnType(columnType: string): ParsedColumnType {
-  const trimmed = columnType.trim().toLowerCase();
+  const trimmed = columnType.trim();
 
-  // 检查 unsigned
-  const unsigned = trimmed.endsWith(" unsigned");
-  const withoutUnsigned = unsigned
-    ? trimmed.slice(0, -" unsigned".length).trim()
-    : trimmed;
+  // 检查末尾的 unsigned / zerofill；MySQL 中 ZEROFILL 隐含 UNSIGNED。
+  const modifier = /\s+(?:unsigned|(?:unsigned\s+)?(zerofill))$/i.exec(trimmed);
+  const modifiers: Pick<ParsedColumnType, "unsigned" | "zerofill"> = {
+    unsigned: modifier !== null,
+    ...(modifier?.[1] ? { zerofill: true } : {}),
+  };
+  const baseType = modifier ? trimmed.slice(0, modifier.index) : trimmed;
 
   // 提取基础类型和长度
-  const parenStart = withoutUnsigned.indexOf("(");
+  const parenStart = baseType.indexOf("(");
   if (parenStart === -1) {
     return {
-      dataType: withoutUnsigned,
+      dataType: baseType.toLowerCase(),
       length: "",
       scale: "",
-      unsigned,
+      ...modifiers,
     };
   }
 
-  const dataType = withoutUnsigned.slice(0, parenStart).trim();
-  const parenEnd = withoutUnsigned.lastIndexOf(")");
+  const dataType = baseType.slice(0, parenStart).trim().toLowerCase();
+  const parenEnd = baseType.lastIndexOf(")");
   const rawContent =
     parenEnd > parenStart
-      ? withoutUnsigned.slice(parenStart + 1, parenEnd).trim()
+      ? baseType.slice(parenStart + 1, parenEnd).trim()
       : "";
 
   // 对精确/浮点数类型拆分精度和小数位数，包含 PostgreSQL/SQL Server 的 numeric。
@@ -378,11 +421,11 @@ export function parseColumnType(columnType: string): ParsedColumnType {
       dataType,
       length: parts[0].trim(),
       scale: parts[1].trim(),
-      unsigned,
+      ...modifiers,
     };
   }
 
-  return { dataType, length: rawContent, scale: "", unsigned };
+  return { dataType, length: rawContent, scale: "", ...modifiers };
 }
 
 /**

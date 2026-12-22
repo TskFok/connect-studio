@@ -1,43 +1,65 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  ArrowDownAZ,
+  ArrowDownZA,
+  ArrowLeft,
+  Code,
+  Database,
+  Loader2,
+  Pencil,
+  Plus,
+  RotateCw,
+  Unplug,
+} from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
-import { useEffect, useCallback, useState, useMemo, useRef } from "react";
 import {
-  Tree,
-  Button,
-  Typography,
-  Space,
-  Spin,
-  Tooltip,
-  Dropdown,
-  Tabs,
-} from "antd";
-import type { MenuProps } from "antd";
-import {
-  DatabaseOutlined,
-  TableOutlined,
-  EyeOutlined,
-  ReloadOutlined,
-  ArrowLeftOutlined,
-  DisconnectOutlined,
-  EditOutlined,
-  SortAscendingOutlined,
-  SortDescendingOutlined,
-  PlusOutlined,
-  CodeOutlined,
-  SearchOutlined,
-} from "../common/icons";
-import type { DataNode, EventDataNode } from "antd/es/tree";
-import { SafeInput } from "../common/SafeInput";
-import { useDatabaseStore } from "../../stores/databaseStore";
-import { useConnectionStore } from "../../stores/connectionStore";
-import { useTableDataStore } from "../../stores/tableDataStore";
-import { DatabaseEditModal } from "./DatabaseEditModal";
-import { DatabaseCreateModal } from "./DatabaseCreateModal";
-import { FavoriteTables } from "./FavoriteTables";
-import { SavedSqlDropdown } from "./SavedSqlDropdown";
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 import { useClientReadOnly } from "../../hooks/useClientReadOnly";
+import { useConnectionStore } from "../../stores/connectionStore";
+import { useDatabaseStore } from "../../stores/databaseStore";
+import { useTableDataStore } from "../../stores/tableDataStore";
 import { getDatabaseCapabilities } from "../../utils/databaseCapabilities";
+import { IconButton } from "../common/IconButton";
+import { SearchInput } from "../common/SearchInput";
+import { DatabaseCreateModal } from "./DatabaseCreateModal";
+import { DatabaseEditModal } from "./DatabaseEditModal";
+import { FavoriteTables } from "./FavoriteTables";
+import {
+  databaseNodeKey,
+  ObjectTree,
+  tableNodeKey,
+  type ObjectTreeNode,
+} from "./ObjectTree";
+import { SavedSqlDropdown } from "./SavedSqlDropdown";
 
-const { Text, Title } = Typography;
+function sortedByName<T>(
+  items: readonly T[],
+  nameOf: (item: T) => string,
+  order: "asc" | "desc"
+): T[] {
+  const sign = order === "asc" ? 1 : -1;
+  return [...items].sort(
+    (a, b) =>
+      sign *
+      nameOf(a).localeCompare(nameOf(b), undefined, { sensitivity: "base" })
+  );
+}
+
+function TreePlaceholder({ children }: { children: string }) {
+  return (
+    <div className="flex flex-col items-center gap-3 px-4 py-8 text-center text-muted-foreground">
+      <Database className="h-8 w-8" aria-hidden="true" />
+      {children}
+    </div>
+  );
+}
 
 export function DatabaseTree() {
   const {
@@ -102,598 +124,383 @@ export function DatabaseTree() {
     () => getDatabaseCapabilities(activeConnection?.config.database_type),
     [activeConnection?.config.database_type]
   );
-  // 树容器高度 (用于虚拟滚动)
+  const noun = capabilities.databaseObjectNoun;
+  const nounLabel = noun === "schema" ? "Schema" : "数据库";
   const treeContainerRef = useRef<HTMLDivElement>(null);
-  const [treeHeight, setTreeHeight] = useState(400);
-  // Shift+点击时用于关闭已打开的表 tab
-  const lastMouseDownShiftRef = useRef(false);
 
-  useEffect(() => {
-    const container = treeContainerRef.current;
-    if (!container) return;
-
-    const observer = new ResizeObserver((entries) => {
-      const entry = entries[0];
-      if (!entry) return;
-      const height = Math.max(entry.contentRect.height - 8, 200);
-      requestAnimationFrame(() => setTreeHeight(height));
-    });
-    observer.observe(container);
-    return () => observer.disconnect();
-  }, []);
-
-  // 右键菜单状态
-  const [contextMenuDb, setContextMenuDb] = useState<string | null>(null);
-  const [contextMenuPosition, setContextMenuPosition] = useState<{
+  const [filter, setFilter] = useState("");
+  const [contextMenu, setContextMenu] = useState<{
+    database: string;
     x: number;
     y: number;
   } | null>(null);
-  // 编辑数据库弹窗状态
-  const [editModalOpen, setEditModalOpen] = useState(false);
-  const [editingDb, setEditingDb] = useState<string | null>(null);
-  // 新建数据库弹窗状态
-  const [createModalOpen, setCreateModalOpen] = useState(false);
-  // 侧边栏快速筛选关键词
-  const [treeFilter, setTreeFilter] = useState("");
+  const [dialog, setDialog] = useState<
+    { kind: "create" } | { kind: "edit"; database: string } | null
+  >(null);
+  const closeDialog = () => setDialog(null);
+
+  // 切换连接后，针对原连接的菜单与弹窗不再适用。
+  useEffect(() => {
+    setContextMenu(null);
+    setDialog(null);
+  }, [connId]);
 
   // 连接后自动加载数据库列表（若尚无缓存）；若有默认数据库则自动选中
+  const defaultDatabase = activeConnection?.config.database ?? undefined;
   useEffect(() => {
-    if (connId && capabilities.tableBrowsing) {
-      if (!hasCachedDatabases) {
-        const defaultDb = activeConnection?.config.database ?? undefined;
-        void loadDatabases(connId, defaultDb);
-      }
+    if (connId && capabilities.tableBrowsing && !hasCachedDatabases) {
+      void loadDatabases(connId, defaultDatabase);
     }
   }, [
     connId,
     capabilities.tableBrowsing,
     loadDatabases,
-    activeConnection?.config.database,
+    defaultDatabase,
     hasCachedDatabases,
   ]);
 
-  // 构建树数据 (memoize 避免大量表时重复渲染)，应用排序与筛选
-  const treeData: DataNode[] = useMemo(() => {
-    if (!capabilities.tableBrowsing) return [];
-
-    const q = treeFilter.trim().toLowerCase();
-    const sortedDatabases = [...databases].sort((a, b) => {
-      const cmp = a.localeCompare(b, undefined, { sensitivity: "base" });
-      return databaseSortOrder === "asc" ? cmp : -cmp;
-    });
-
-    const nodes: DataNode[] = [];
-    for (const db of sortedDatabases) {
-      const dbTables = tables[db];
-      const dbMatches = !q || db.toLowerCase().includes(q);
-      const filteredTables = dbTables
-        ? dbTables.filter(
-            (t) =>
-              !q ||
-              dbMatches ||
-              t.name.toLowerCase().includes(q)
-          )
-        : undefined;
-
-      if (q && !dbMatches && (!filteredTables || filteredTables.length === 0)) {
+  // 恢复会话、打开收藏等会直接展开数据库，此时补充加载它的表列表。
+  // loadTables 失败时不会写入结果，记录已尝试的数据库以免反复请求；收起后可重试。
+  const attemptedLoadsRef = useRef(new Set<string>());
+  useEffect(() => {
+    if (!connId || !capabilities.tableBrowsing || treeLoading) return;
+    for (const database of databases) {
+      const attempt = `${connId}\n${database}`;
+      if (
+        tables[database] ||
+        !expandedKeys.includes(databaseNodeKey(database)) ||
+        attemptedLoadsRef.current.has(attempt)
+      ) {
         continue;
       }
-
-      const sortedTables = filteredTables
-        ? [...filteredTables].sort((a, b) => {
-            const cmp = a.name.localeCompare(b.name, undefined, {
-              sensitivity: "base",
-            });
-            return tableSortOrder === "asc" ? cmp : -cmp;
-          })
-        : undefined;
-      const children: DataNode[] | undefined = sortedTables
-        ? sortedTables.map((t) => {
-            return {
-              title: (
-                <Tooltip title={t.comment || "无注释"} placement="topLeft">
-                  <Text
-                    className="db-tree-node-label"
-                    style={{
-                      display: "block",
-                      minWidth: 0,
-                      fontSize: 12.5,
-                      whiteSpace: "nowrap",
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                    ellipsis={{ tooltip: t.name }}
-                  >
-                    {t.name}
-                  </Text>
-                </Tooltip>
-              ),
-              key: `table:${db}:${t.name}`,
-              icon:
-                t.table_type === "VIEW" ? (
-                  <EyeOutlined style={{ color: "var(--view-icon)" }} />
-                ) : (
-                  <TableOutlined style={{ color: "var(--table-icon)" }} />
-                ),
-              isLeaf: true,
-            };
-          })
-        : undefined;
-
-      nodes.push({
-        title: (
-          <Text
-            strong
-            className="db-tree-node-label"
-            style={{
-              display: "block",
-              minWidth: 0,
-              fontSize: 12.5,
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-            }}
-            ellipsis={{ tooltip: db }}
-          >
-            {db}
-          </Text>
-        ),
-        key: `db:${db}`,
-        icon: <DatabaseOutlined style={{ color: "var(--accent)" }} />,
-        children,
-      });
+      attemptedLoadsRef.current.add(attempt);
+      void loadTables(connId, database);
     }
-    return nodes;
   }, [
+    connId,
+    capabilities.tableBrowsing,
+    treeLoading,
     databases,
     tables,
-    databaseSortOrder,
-    tableSortOrder,
-    treeFilter,
-    capabilities.tableBrowsing,
+    expandedKeys,
+    loadTables,
   ]);
 
-  // 展开节点时懒加载表列表
-  const onLoadData = useCallback(
-    async (node: EventDataNode<DataNode>) => {
-      const key = node.key as string;
-      if (key.startsWith("db:") && connId && capabilities.tableBrowsing) {
-        const db = key.substring(3);
-        if (!tables[db]) {
-          await loadTables(connId, db);
-        }
+  const keyword = filter.trim().toLowerCase();
+  const treeDatabases = useMemo(() => {
+    const matches = (name: string) => name.toLowerCase().includes(keyword);
+    return sortedByName(databases, (name) => name, databaseSortOrder).flatMap(
+      (name) => {
+        const databaseMatches = matches(name);
+        const visible = databaseMatches
+          ? tables[name]
+          : tables[name]?.filter((table) => matches(table.name));
+        if (!databaseMatches && !visible?.length) return [];
+        return [
+          {
+            name,
+            tables:
+              visible &&
+              sortedByName(visible, (table) => table.name, tableSortOrder),
+          },
+        ];
       }
-    },
-    [connId, capabilities.tableBrowsing, tables, loadTables]
-  );
+    );
+  }, [databases, tables, databaseSortOrder, tableSortOrder, keyword]);
 
-  // 选中节点 (左键)。Shift+点击已打开的表 → 关闭该 tab
-  const onSelect = useCallback(
-    (_keys: React.Key[], info: { node: EventDataNode<DataNode> }) => {
-      const key = info.node.key as string;
-      if (!capabilities.tableBrowsing) return;
-      if (key.startsWith("db:") && connId) {
-        const db = key.substring(3);
-        void selectDatabase(connId, db);
-      } else if (key.startsWith("table:") && connId) {
-        const parts = key.split(":");
-        const db = parts[1];
-        const table = parts.slice(2).join(":"); // 表名可能含冒号
-        if (lastMouseDownShiftRef.current) {
-          const idx = openTabs.findIndex(
-            (e) => e.type === "table" && e.database === db && e.table === table
-          );
-          if (idx >= 0) {
-            closeTab(connId, idx);
-            removeTableFromCache(connId, db, table);
-            return;
-          }
-        }
-        void selectTable(connId, db, table);
-      }
-    },
-    [
-      connId,
-      capabilities.tableBrowsing,
-      openTabs,
-      selectDatabase,
-      selectTable,
-      closeTab,
-      removeTableFromCache,
-    ]
-  );
+  const handleToggle = (database: string, expanded: boolean) => {
+    const key = databaseNodeKey(database);
+    if (!expanded) attemptedLoadsRef.current.delete(`${connId}\n${database}`);
+    setExpandedKeys(
+      expanded
+        ? [...expandedKeys, key]
+        : expandedKeys.filter((item) => item !== key)
+    );
+  };
 
-  // 展开/收起
-  const onExpand = useCallback(
-    (keys: React.Key[]) => {
-      setExpandedKeys(keys as string[]);
-    },
-    [setExpandedKeys]
-  );
-
-  // 右键点击节点 (阻止浏览器默认菜单，只显示自定义菜单)
-  const onRightClick = useCallback(
-    (info: { event: React.MouseEvent; node: EventDataNode<DataNode> }) => {
-      info.event.preventDefault();
-      const key = info.node.key as string;
-      if (key.startsWith("db:")) {
-        const db = key.substring(3);
-        setContextMenuDb(db);
-        setContextMenuPosition({
-          x: info.event.clientX,
-          y: info.event.clientY,
-        });
-      }
-    },
-    []
-  );
-
-  // 关闭右键菜单
-  const closeContextMenu = useCallback(() => {
-    setContextMenuDb(null);
-    setContextMenuPosition(null);
-  }, []);
-
-  // 右键菜单项
-  const contextMenuItems: MenuProps["items"] = [
-    {
-      key: "edit-database",
-      label: `编辑${capabilities.databaseObjectNoun}`,
-      icon: <EditOutlined />,
-      disabled: clientReadOnly || !capabilities.databaseManagement,
-      onClick: () => {
-        if (contextMenuDb) {
-          setEditingDb(contextMenuDb);
-          setEditModalOpen(true);
-        }
-        closeContextMenu();
-      },
-    },
-  ];
-
-  // 断开连接
-  const handleDisconnect = useCallback(async () => {
-    if (connId) await disconnect(connId);
-  }, [connId, disconnect]);
-
-  // 编辑弹窗关闭后的回调
-  const handleEditModalClose = useCallback(() => {
-    setEditModalOpen(false);
-    setEditingDb(null);
-  }, []);
-
-  // 编辑成功后刷新
-  const handleEditSuccess = useCallback(() => {
-    if (connId) {
-      void refresh(connId);
+  const handleSelect = (
+    node: ObjectTreeNode,
+    { shiftKey }: { shiftKey: boolean }
+  ) => {
+    if (!connId) return;
+    if (node.kind === "database") {
+      void selectDatabase(connId, node.database);
+      return;
     }
-    setEditModalOpen(false);
-    setEditingDb(null);
-  }, [connId, refresh]);
+    const { database, table } = node;
+    // Shift+点击已打开的表时关闭它的标签
+    const openIndex = shiftKey
+      ? openTabs.findIndex(
+          (tab) =>
+            tab.type === "table" &&
+            tab.database === database &&
+            tab.table === table.name
+        )
+      : -1;
+    if (openIndex >= 0) {
+      closeTab(connId, openIndex);
+      removeTableFromCache(connId, database, table.name);
+      return;
+    }
+    void selectTable(connId, database, table.name);
+  };
 
-  // 选中的 key (memoize 避免每次渲染创建新数组)
-  const selectedKeys = useMemo(
-    () =>
-      selectedDatabase && selectedTable
-        ? [`table:${selectedDatabase}:${selectedTable}`]
-        : selectedDatabase && !selectedTable
-          ? [`db:${selectedDatabase}`]
-          : [],
-    [selectedDatabase, selectedTable]
-  );
-
-  const connectionEntries = Object.entries(activeConnections);
-  const hasMultipleConnections = connectionEntries.length > 1;
-  const dbNounLabel =
-    capabilities.databaseObjectNoun === "schema" ? "Schema" : "数据库";
+  const connections = Object.entries(activeConnections);
 
   return (
     <div className="sidebar-panel db-tree-panel">
-      {/* 连接切换器（多连接时显示 Tab） */}
-      {hasMultipleConnections && (
+      {/* 连接切换器（多连接时显示） */}
+      {connections.length > 1 ? (
         <div
-          style={{
-            padding: "4px 12px 0",
-            borderBottom: "1px solid var(--border)",
-          }}
+          role="group"
+          aria-label="切换连接"
+          className="flex shrink-0 gap-3 overflow-x-auto border-0 border-b border-solid border-border px-3 pt-1"
         >
-          <Tabs
-            size="small"
-            activeKey={activeConnId ?? undefined}
-            onChange={(key) => switchActive(key)}
-            items={connectionEntries.map(([cId, conn]) => ({
-              key: cId,
-              label: (
-                <span
-                  style={{
-                    maxWidth: 120,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {conn.config.name}
-                </span>
-              ),
-            }))}
-          />
+          {connections.map(([id, { config }]) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={id === activeConnId}
+              title={config.name}
+              className={cn(
+                "max-w-32 shrink-0 truncate border-0 border-b-2 border-solid border-transparent bg-transparent px-0 py-1.5 text-xs text-muted-foreground hover:text-foreground ui-focus",
+                id === activeConnId && "border-primary text-foreground"
+              )}
+              onClick={() => switchActive(id)}
+            >
+              {config.name}
+            </button>
+          ))}
         </div>
-      )}
+      ) : null}
 
       {/* 连接信息头部 */}
       <div className="sidebar-head">
         <div className="sidebar-head-row">
-          <Title
-            level={5}
-            style={{
-              margin: 0,
-              color: "var(--text-primary)",
-              fontSize: 13.5,
-              flex: 1,
-              minWidth: 0,
-            }}
-            ellipsis={{ tooltip: activeConnection?.config.name }}
+          <h2
+            className="m-0 min-w-0 flex-1 truncate text-[13.5px] font-semibold text-foreground"
+            title={activeConnection?.config.name}
           >
             {activeConnection?.config.name}
-          </Title>
-          {capabilities.tableBrowsing && (
+          </h2>
+          {capabilities.tableBrowsing ? (
             <span className="sidebar-count-badge">{databases.length}</span>
-          )}
-          <Space size={2}>
-            <Tooltip
-              title={
+          ) : null}
+          <div className="flex shrink-0 [&_button]:h-6 [&_button]:w-6">
+            <IconButton
+              label={`新建${noun}`}
+              hint={
                 !capabilities.databaseManagement
-                  ? `当前数据库类型暂不支持新建${capabilities.databaseObjectNoun}`
+                  ? `当前数据库类型暂不支持新建${noun}`
                   : clientReadOnly
-                    ? `只读连接无法新建${capabilities.databaseObjectNoun}`
-                    : `新建${capabilities.databaseObjectNoun}`
+                    ? `只读连接无法新建${noun}`
+                    : `新建${noun}`
               }
+              disabled={
+                !connId || clientReadOnly || !capabilities.databaseManagement
+              }
+              onClick={() => setDialog({ kind: "create" })}
             >
-              <Button
-                type="text"
-                size="small"
-                icon={<PlusOutlined />}
-                onClick={() => connId && setCreateModalOpen(true)}
-                disabled={
-                  !connId || clientReadOnly || !capabilities.databaseManagement
-                }
-              />
-            </Tooltip>
-            <Dropdown
-              menu={{
-                items: [
-                  {
-                    key: "db-asc",
-                    label: "数据库 A→Z",
-                    icon: <SortAscendingOutlined />,
-                    onClick: () => setDatabaseSortOrder("asc"),
-                  },
-                  {
-                    key: "db-desc",
-                    label: "数据库 Z→A",
-                    icon: <SortDescendingOutlined />,
-                    onClick: () => setDatabaseSortOrder("desc"),
-                  },
-                  { type: "divider" },
-                  {
-                    key: "table-asc",
-                    label: "表 A→Z",
-                    icon: <SortAscendingOutlined />,
-                    onClick: () => setTableSortOrder("asc"),
-                  },
-                  {
-                    key: "table-desc",
-                    label: "表 Z→A",
-                    icon: <SortDescendingOutlined />,
-                    onClick: () => setTableSortOrder("desc"),
-                  },
-                ],
-              }}
-              trigger={["click"]}
-            >
-              <Tooltip title="排序">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={
-                    databaseSortOrder === "asc" && tableSortOrder === "asc" ? (
-                      <SortAscendingOutlined />
-                    ) : (
-                      <SortDescendingOutlined />
-                    )
-                  }
-                />
-              </Tooltip>
-            </Dropdown>
-            <Tooltip
-              title={
+              <Plus />
+            </IconButton>
+            <DropdownMenu modal={false}>
+              <DropdownMenuTrigger asChild>
+                <IconButton label="排序">
+                  {databaseSortOrder === "asc" && tableSortOrder === "asc" ? (
+                    <ArrowDownAZ />
+                  ) : (
+                    <ArrowDownZA />
+                  )}
+                </IconButton>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {(["asc", "desc"] as const).map((order) => (
+                  <DropdownMenuCheckboxItem
+                    key={order}
+                    checked={databaseSortOrder === order}
+                    onSelect={() => setDatabaseSortOrder(order)}
+                  >
+                    {nounLabel} {order === "asc" ? "A→Z" : "Z→A"}
+                  </DropdownMenuCheckboxItem>
+                ))}
+                <DropdownMenuSeparator />
+                {(["asc", "desc"] as const).map((order) => (
+                  <DropdownMenuCheckboxItem
+                    key={order}
+                    checked={tableSortOrder === order}
+                    onSelect={() => setTableSortOrder(order)}
+                  >
+                    表 {order === "asc" ? "A→Z" : "Z→A"}
+                  </DropdownMenuCheckboxItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <IconButton
+              label="刷新"
+              hint={
                 capabilities.tableBrowsing
                   ? "刷新"
                   : "当前数据库类型暂不支持对象浏览"
               }
+              loading={treeLoading}
+              disabled={!connId || !capabilities.tableBrowsing}
+              onClick={() => void refresh(connId)}
             >
-              <Button
-                type="text"
-                size="small"
-                icon={<ReloadOutlined />}
-                onClick={() => connId && refresh(connId)}
-                loading={treeLoading}
-                disabled={!connId || !capabilities.tableBrowsing}
-              />
-            </Tooltip>
-            <Tooltip title="管理连接">
-              <Button
-                type="text"
-                size="small"
-                icon={<ArrowLeftOutlined />}
-                onClick={showNewConnectionForm}
-              />
-            </Tooltip>
-            <Tooltip title="断开连接">
-              <Button
-                type="text"
-                size="small"
-                danger
-                icon={<DisconnectOutlined />}
-                onClick={handleDisconnect}
-              />
-            </Tooltip>
-          </Space>
+              <RotateCw />
+            </IconButton>
+            <IconButton label="管理连接" onClick={() => showNewConnectionForm()}>
+              <ArrowLeft />
+            </IconButton>
+            <IconButton
+              label="断开连接"
+              danger
+              onClick={() => {
+                if (connId) void disconnect(connId);
+              }}
+            >
+              <Unplug />
+            </IconButton>
+          </div>
         </div>
 
-        {capabilities.tableBrowsing && (
-          <div className="sidebar-search-wrap">
-            <SafeInput
-              size="small"
-              allowClear
-              prefix={<SearchOutlined style={{ color: "var(--text-3)" }} />}
-              placeholder={`筛选${dbNounLabel} / 表`}
-              value={treeFilter}
-              onChange={(e) => setTreeFilter(e.target.value)}
-            />
-          </div>
-        )}
+        {capabilities.tableBrowsing ? (
+          <SearchInput
+            className="mt-2"
+            aria-label={`筛选${nounLabel}或表`}
+            placeholder={`筛选${nounLabel} / 表`}
+            value={filter}
+            onChange={setFilter}
+          />
+        ) : null}
 
         <div className="sidebar-quick-bar">
-          <Tooltip title="新建 SQL 标签页">
-            <span style={{ display: "inline-flex" }}>
-              <Button
-                type="default"
-                size="small"
-                icon={<CodeOutlined />}
-                aria-label="新建 SQL 标签页"
-                onClick={() => connId && openSqlTab(connId)}
-                disabled={!connId || !capabilities.sqlEditor}
-              />
-            </span>
-          </Tooltip>
-          {capabilities.favoriteTables && (
+          <IconButton
+            variant="outline"
+            label="新建 SQL 标签页"
+            disabled={!connId || !capabilities.sqlEditor}
+            onClick={() => openSqlTab(connId)}
+          >
+            <Code />
+          </IconButton>
+          {capabilities.favoriteTables ? (
             <FavoriteTables dropdownTreeEdgeRef={treeContainerRef} />
-          )}
-          {capabilities.savedSql && (
+          ) : null}
+          {capabilities.savedSql ? (
             <SavedSqlDropdown dropdownTreeEdgeRef={treeContainerRef} />
-          )}
+          ) : null}
         </div>
       </div>
 
       {/* 数据库树 */}
       <div
         ref={treeContainerRef}
-        style={{ flex: 1, overflow: "hidden", padding: "4px 0" }}
-        onMouseDown={(e) => {
-          lastMouseDownShiftRef.current = e.shiftKey;
-        }}
+        className="min-h-0 flex-1 overflow-hidden py-1"
       >
-        <Spin spinning={treeLoading && databases.length === 0}>
-          {!capabilities.tableBrowsing ? (
-            <div
-              style={{
-                padding: "32px 16px",
-                textAlign: "center",
-                color: "var(--text-placeholder)",
-              }}
-            >
-              <DatabaseOutlined
-                style={{ fontSize: 32, marginBottom: 12, display: "block" }}
-              />
-              <Text type="secondary">当前数据库类型暂不支持对象浏览</Text>
-            </div>
-          ) : treeData.length > 0 ? (
-            <>
-              <Tree
-                showIcon
-                treeData={treeData}
-                loadData={onLoadData}
-                expandedKeys={expandedKeys}
-                selectedKeys={selectedKeys}
-                onExpand={onExpand}
-                onSelect={onSelect}
-                onRightClick={onRightClick}
-                virtual
-                height={treeHeight}
-                style={{ background: "transparent" }}
-              />
-              {/* 右键上下文菜单 */}
-              {contextMenuDb && contextMenuPosition && (
-                <Dropdown
-                  menu={{ items: contextMenuItems }}
-                  open={true}
-                  onOpenChange={(open) => {
-                    if (!open) closeContextMenu();
-                  }}
-                  trigger={["contextMenu"]}
-                >
-                  <div
-                    style={{
-                      position: "fixed",
-                      left: contextMenuPosition.x,
-                      top: contextMenuPosition.y,
-                      width: 1,
-                      height: 1,
-                    }}
-                  />
-                </Dropdown>
-              )}
-            </>
-          ) : (
-            !treeLoading && (
-              <div
-                style={{
-                  padding: "32px 16px",
-                  textAlign: "center",
-                  color: "var(--text-placeholder)",
-                }}
-              >
-                <DatabaseOutlined
-                  style={{ fontSize: 32, marginBottom: 12, display: "block" }}
-                />
-                <Text type="secondary">
-                  {treeFilter.trim() ? "没有匹配的对象" : "无可用数据库"}
-                </Text>
-              </div>
-            )
-          )}
-        </Spin>
+        {!capabilities.tableBrowsing ? (
+          <TreePlaceholder>当前数据库类型暂不支持对象浏览</TreePlaceholder>
+        ) : treeDatabases.length > 0 ? (
+          <ObjectTree
+            label={`${nounLabel}与表`}
+            databases={treeDatabases}
+            expandedKeys={expandedKeys}
+            selectedKey={
+              !selectedDatabase
+                ? null
+                : selectedTable
+                  ? tableNodeKey(selectedDatabase, selectedTable)
+                  : databaseNodeKey(selectedDatabase)
+            }
+            loading={treeLoading}
+            onToggle={handleToggle}
+            onSelect={handleSelect}
+            onDatabaseContextMenu={(database, position) =>
+              setContextMenu({ database, ...position })
+            }
+          />
+        ) : treeLoading ? (
+          <div
+            role="status"
+            aria-label="正在加载"
+            className="flex justify-center p-8 text-primary"
+          >
+            <Loader2 className="h-5 w-5 animate-spin" />
+          </div>
+        ) : (
+          <TreePlaceholder>
+            {keyword ? "没有匹配的对象" : "无可用数据库"}
+          </TreePlaceholder>
+        )}
       </div>
 
+      {/* 数据库节点的右键菜单，以点击位置的占位元素定位 */}
+      {contextMenu ? (
+        <DropdownMenu
+          key={`${contextMenu.x},${contextMenu.y}`}
+          open
+          modal={false}
+          onOpenChange={(open) => {
+            if (!open) setContextMenu(null);
+          }}
+        >
+          <DropdownMenuTrigger asChild>
+            <span
+              aria-hidden="true"
+              className="pointer-events-none fixed h-px w-px"
+              style={{ left: contextMenu.x, top: contextMenu.y }}
+            />
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="start" aria-label={contextMenu.database}>
+            <DropdownMenuItem
+              disabled={clientReadOnly || !capabilities.databaseManagement}
+              onSelect={() =>
+                setDialog({ kind: "edit", database: contextMenu.database })
+              }
+            >
+              <Pencil />
+              编辑{noun}
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      ) : null}
+
       {/* 底部统计与刷新栏 */}
-      {capabilities.tableBrowsing && (
+      {capabilities.tableBrowsing ? (
         <div className="sidebar-foot">
           <span>
-            {treeFilter.trim()
-              ? `匹配 ${treeData.length} / ${databases.length}`
-              : `共 ${databases.length} 个${dbNounLabel}`}
+            {keyword
+              ? `匹配 ${treeDatabases.length} / ${databases.length}`
+              : `共 ${databases.length} 个${nounLabel}`}
           </span>
           <button
             type="button"
             className="sidebar-foot-btn"
             disabled={!connId || treeLoading}
-            onClick={() => connId && void refresh(connId)}
+            onClick={() => void refresh(connId)}
           >
-            <ReloadOutlined style={{ fontSize: 11 }} />
+            <RotateCw className="h-3 w-3" aria-hidden="true" />
             <span>刷新</span>
           </button>
         </div>
-      )}
+      ) : null}
 
-      {/* 编辑数据库弹窗 */}
-      {editingDb && (
+      {dialog?.kind === "edit" ? (
         <DatabaseEditModal
-          open={editModalOpen}
-          database={editingDb}
+          database={dialog.database}
           connId={connId}
-          onClose={handleEditModalClose}
-          onSuccess={handleEditSuccess}
+          onClose={closeDialog}
+          onSuccess={() => {
+            closeDialog();
+            void refresh(connId);
+          }}
         />
-      )}
-      {/* 新建数据库弹窗 */}
-      {capabilities.databaseManagement && (
+      ) : null}
+      {dialog?.kind === "create" ? (
         <DatabaseCreateModal
-          open={createModalOpen}
           connId={connId}
-          onClose={() => setCreateModalOpen(false)}
-          onSuccess={() => setCreateModalOpen(false)}
+          onClose={closeDialog}
+          onSuccess={closeDialog}
         />
-      )}
+      ) : null}
     </div>
   );
 }

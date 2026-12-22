@@ -5,11 +5,11 @@ import {
   useMemo,
   useLayoutEffect,
 } from "react";
-import type { MessageInstance } from "antd/es/message/interface";
 import type {
   TableDataState as TableDataStoreState,
   TableSortField as SortField,
 } from "../../../stores/tableDataStore";
+import { toast } from "../../../utils/toast";
 
 /**
  * 表数据的加载时机：切表时优先从缓存恢复，分页/排序/筛选变化时重新加载，
@@ -33,7 +33,6 @@ export function useTableDataQuery({
   refreshPagination,
   switchToTable,
   clearPendingChanges,
-  messageApi,
 }: {
   connId: string;
   database: string;
@@ -52,7 +51,6 @@ export function useTableDataQuery({
   refreshPagination: TableDataStoreState["refreshPagination"];
   switchToTable: TableDataStoreState["switchToTable"];
   clearPendingChanges: TableDataStoreState["clearPendingChanges"];
-  messageApi: MessageInstance;
 }) {
   // selectColumns ref：保证 effect 中始终使用最新值，同时不触发额外 re-render
   const selectColumnsRef = useRef(selectColumns);
@@ -215,25 +213,25 @@ export function useTableDataQuery({
     queryEffectStateRef.current = null;
     try {
       await cancelLoad();
-      messageApi.info("已中断加载");
+      toast.info("已中断加载");
     } catch (error) {
-      messageApi.warning(
+      toast.warning(
         error instanceof Error ? error.message : String(error)
       );
     }
-  }, [cancelLoad, messageApi]);
+  }, [cancelLoad]);
 
   // 刷新分页（仅重新统计总行数）
   const handleRefreshPagination = useCallback(async () => {
     if (!connId || !database || !table) return;
     try {
       if (await refreshPagination(connId, database, table)) {
-        messageApi.success("分页已刷新");
+        toast.success("分页已刷新");
       }
     } catch {
-      messageApi.error("刷新分页失败");
+      toast.error("刷新分页失败");
     }
-  }, [connId, database, table, refreshPagination, messageApi]);
+  }, [connId, database, table, refreshPagination]);
 
   return {
     restoredFromCacheRef,

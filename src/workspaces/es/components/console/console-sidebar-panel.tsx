@@ -10,8 +10,8 @@ import {
 import { filterConnectionRequests } from "../../lib/request-list";
 import { collectConnectionTags, type RequestTagFilter } from "../../lib/request-tags";
 import type { SavedRequest } from "../../types/requests";
-import { Button } from "../ui/button";
-import { Input } from "../ui/input";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { ConsoleRequestList } from "./console-request-list";
 
 export type ConsoleSidebarPanelProps = {
@@ -97,21 +97,21 @@ function ConsoleSidebarPanelInner({
         {onBackToDataHome ? (
           <Button
             variant="ghost"
-            size="sm"
+            size="compact-sm"
             className="cs-side-pill mb-1"
             onClick={onBackToDataHome}
           >
-            <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+            <ArrowLeft />
             返回数据工作台
           </Button>
         ) : null}
         <Button
           variant="ghost"
-          size="sm"
+          size="compact-sm"
           className="cs-side-pill mb-1"
           onClick={onBackToConnections}
         >
-          <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+          <ArrowLeft />
           返回连接管理
         </Button>
         <div className="flex items-center justify-between gap-2 px-2">
@@ -121,12 +121,12 @@ function ConsoleSidebarPanelInner({
           </div>
           <Button
             variant="ghost"
-            size="icon"
+            size="compact-icon"
             title={closeTitle}
             aria-label={closeTitle}
             onClick={onClose}
           >
-            <PanelLeftClose className="h-4 w-4" />
+            <PanelLeftClose />
           </Button>
         </div>
         {navigation}
@@ -139,7 +139,7 @@ function ConsoleSidebarPanelInner({
           <div className="flex gap-1">
             <Button
               variant="ghost"
-              size="sm"
+              size="compact-sm"
               className={`cs-side-pill px-2${selectionMode ? " is-on" : ""}`}
               aria-pressed={selectionMode}
               onClick={onToggleSelectionMode}
@@ -147,11 +147,11 @@ function ConsoleSidebarPanelInner({
               多选
             </Button>
             <Button
-              size="sm"
+              size="compact-sm"
               className="px-2"
               onClick={onCreateRequest}
             >
-              <CirclePlus className="mr-1 h-3.5 w-3.5" />
+              <CirclePlus />
               新建
             </Button>
           </div>
@@ -159,20 +159,20 @@ function ConsoleSidebarPanelInner({
 
         {selectionMode ? (
           <div className="mt-2 flex flex-wrap gap-1">
-            <Button variant="outline" size="sm" className="px-2 text-sidebar-foreground hover:text-foreground" onClick={() => onSelectAllVisible(visibleRequests.map((request) => request.id))}>
+            <Button variant="outline" size="compact-sm" className="px-2 text-sidebar-foreground hover:text-foreground" onClick={() => onSelectAllVisible(visibleRequests.map((request) => request.id))}>
               全选当前
             </Button>
-            <Button variant="outline" size="sm" className="px-2 text-sidebar-foreground hover:text-foreground" onClick={onClearSelection}>
+            <Button variant="outline" size="compact-sm" className="px-2 text-sidebar-foreground hover:text-foreground" onClick={onClearSelection}>
               清空
             </Button>
             <Button
               variant="outline"
-              size="sm"
+              size="compact-sm"
               className="px-2 text-sidebar-foreground hover:text-foreground"
               disabled={selectedRequestIds.length === 0}
               onClick={onOpenBulkTags}
             >
-              <Tags className="mr-1 h-3.5 w-3.5" />
+              <Tags />
               批量标签 ({selectedRequestIds.length})
             </Button>
           </div>
@@ -181,21 +181,21 @@ function ConsoleSidebarPanelInner({
         <div className="mt-2 flex flex-wrap gap-1">
           <Button
             variant="outline"
-            size="sm"
+            size="compact-sm"
             className="px-2 text-sidebar-foreground hover:text-foreground"
             onClick={onExportClick}
             disabled={requests.length === 0}
           >
-            <Download className="mr-1 h-3.5 w-3.5" />
+            <Download />
             导出
           </Button>
           <Button
             variant="outline"
-            size="sm"
+            size="compact-sm"
             className="px-2 text-sidebar-foreground hover:text-foreground"
             onClick={() => importInputRef.current?.click()}
           >
-            <Upload className="mr-1 h-3.5 w-3.5" />
+            <Upload />
             导入
           </Button>
           <input
@@ -215,6 +215,7 @@ function ConsoleSidebarPanelInner({
 
         <div className="mt-2">
           <Input
+            size="compact"
             placeholder="搜索请求名称、路径或标签"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}

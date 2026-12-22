@@ -5,6 +5,7 @@ import { TableStructure } from "../components/table/TableStructure";
 import { useDatabaseStore } from "../stores/databaseStore";
 import { useConnectionStore } from "../stores/connectionStore";
 import type { DatabaseType } from "../types";
+import { selectOption } from "./selectOption";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -49,20 +50,6 @@ function renderStructure(databaseType: DatabaseType, columnType = "bigint") {
   render(<TableStructure />);
 }
 
-async function selectColumnType(value: string) {
-  const input = screen.getByRole("combobox", { name: "数据类型" });
-  fireEvent.mouseDown(input);
-  fireEvent.change(input, { target: { value } });
-  const option = await waitFor(() => {
-    const result = document.querySelector(
-      `.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option[title="${value}"]`
-    );
-    expect(result).not.toBeNull();
-    return result!;
-  });
-  fireEvent.click(option);
-}
-
 describe("表结构新增列的类型默认值", () => {
   beforeEach(() => {
     vi.mocked(invoke).mockReset().mockResolvedValue([]);
@@ -86,7 +73,7 @@ describe("表结构新增列的类型默认值", () => {
     renderStructure("mysql");
     fireEvent.click(screen.getByRole("button", { name: /新增列/ }));
     expect(screen.getByLabelText("长度")).toHaveValue("255");
-    await selectColumnType("decimal");
+    await selectOption("数据类型", "decimal");
     expect(screen.getByLabelText("总位数 (M)")).toHaveValue("10");
     expect(screen.getByLabelText("小数位数 (D)")).toHaveValue("2");
     fireEvent.change(screen.getByLabelText("总位数 (M)"), {
@@ -95,7 +82,7 @@ describe("表结构新增列的类型默认值", () => {
     fireEvent.change(screen.getByLabelText("小数位数 (D)"), {
       target: { value: "6" },
     });
-    await selectColumnType("text");
+    await selectOption("数据类型", "text");
     expect(screen.queryByLabelText("长度")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("总位数 (M)")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("小数位数 (D)")).not.toBeInTheDocument();
@@ -117,7 +104,7 @@ describe("表结构新增列的类型默认值", () => {
   it("PostgreSQL 新增 numeric 同时显示并提交总位数与小数位", async () => {
     renderStructure("postgres");
     fireEvent.click(screen.getByRole("button", { name: /新增列/ }));
-    await selectColumnType("numeric");
+    await selectOption("数据类型", "numeric");
     expect(screen.getByLabelText("总位数 (M)")).toHaveValue("10");
     expect(screen.getByLabelText("小数位数 (D)")).toHaveValue("2");
     fireEvent.change(screen.getByPlaceholderText("请输入列名"), {
@@ -140,8 +127,58 @@ describe("表结构新增列的类型默认值", () => {
 
   it("编辑现有 PostgreSQL numeric 列保留原精度，不套用新增默认值", () => {
     renderStructure("postgres", "numeric(12,4)");
-    fireEvent.click(screen.getByLabelText("编辑列"));
+    fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));
     expect(screen.getByLabelText("总位数 (M)")).toHaveValue("12");
     expect(screen.getByLabelText("小数位数 (D)")).toHaveValue("4");
+  });
+
+  async function saveAndGetColumnType() {
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() =>
+      expect(invoke).toHaveBeenCalledWith(
+        "alter_column",
+        expect.anything(),
+        undefined
+      )
+    );
+    const args = vi
+      .mocked(invoke)
+      .mock.calls.find(([command]) => command === "alter_column")?.[1];
+    return (args as { request: { column_type: string } }).request.column_type;
+  }
+
+  it.each([
+    ["mysql", "int(10) unsigned zerofill"],
+    ["postgres", "MyStatus"],
+    ["postgres", "timestamp(6) with time zone"],
+  ] as const)("%s 未改类型时原样提交 %s", async (databaseType, columnType) => {
+    renderStructure(databaseType, columnType);
+    fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));
+    fireEvent.click(screen.getByLabelText("允许 NULL"));
+    expect(await saveAndGetColumnType()).toBe(columnType);
+  });
+
+  it("只改显示宽度时保留 UNSIGNED 与 ZEROFILL", async () => {
+    renderStructure("mysql", "int(10) unsigned zerofill");
+    fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));
+    expect(screen.getByLabelText("UNSIGNED")).toBeChecked();
+    fireEvent.change(screen.getByLabelText("长度"), {
+      target: { value: "8" },
+    });
+    expect(await saveAndGetColumnType()).toBe("int(8) unsigned zerofill");
+  });
+
+  it("关闭 UNSIGNED 时一并去掉 ZEROFILL", async () => {
+    renderStructure("mysql", "int(10) unsigned zerofill");
+    fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));
+    fireEvent.click(screen.getByLabelText("UNSIGNED"));
+    expect(await saveAndGetColumnType()).toBe("int(10)");
+  });
+
+  it("更换类型时不残留 ZEROFILL", async () => {
+    renderStructure("mysql", "int(10) unsigned zerofill");
+    fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));
+    await selectOption("数据类型", "bigint");
+    expect(await saveAndGetColumnType()).toBe("bigint unsigned");
   });
 });

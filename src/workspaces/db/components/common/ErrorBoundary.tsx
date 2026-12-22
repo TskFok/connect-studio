@@ -1,11 +1,7 @@
 import React from "react";
-import { Button, Collapse, Modal, message, Space, Typography } from "antd";
-import {
-  BugOutlined,
-  CloudUploadOutlined,
-  CopyOutlined,
-  ReloadOutlined,
-} from "./icons";
+import { Bug, CloudUpload, Copy, RotateCw } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { getAppVersion } from "../../appVersion";
 import { getCrashBreadcrumbs } from "../../utils/crashBreadcrumbs";
 import { copyTextWithBreadcrumb } from "../../utils/crashBreadcrumbs";
@@ -16,8 +12,31 @@ import {
   parseGithubOwnerRepo,
 } from "../../utils/crashReport";
 import { CrashIssueUploadModal } from "./CrashIssueUploadModal";
+import { toast } from "../../utils/toast";
 
-const { Paragraph, Text } = Typography;
+function CrashSection({
+  title,
+  defaultOpen = false,
+  children,
+}: {
+  title: string;
+  defaultOpen?: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+    <details
+      open={defaultOpen}
+      className="rounded-md border border-solid border-border bg-card"
+    >
+      <summary className="cursor-pointer select-none px-3 py-2 text-foreground">
+        {title}
+      </summary>
+      <div className="border-0 border-t border-solid border-border p-3">
+        {children}
+      </div>
+    </details>
+  );
+}
 
 interface Props {
   children: React.ReactNode;
@@ -28,6 +47,7 @@ interface State {
   error: Error | null;
   errorInfo: React.ErrorInfo | null;
   uploadOpen: boolean;
+  invalidRepo: string | null;
 }
 
 /**
@@ -42,6 +62,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
       error: null,
       errorInfo: null,
       uploadOpen: false,
+      invalidRepo: null,
     };
   }
 
@@ -64,6 +85,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
       error: null,
       errorInfo: null,
       uploadOpen: false,
+      invalidRepo: null,
     });
   };
 
@@ -95,22 +117,34 @@ export class ErrorBoundary extends React.Component<Props, State> {
     const text = `标题建议：\n${parts.title}\n\n---\n\n${parts.body}`;
     try {
       await copyTextWithBreadcrumb(text, "error-boundary-copy-report", {});
-      message.success("崩溃详情已复制到剪贴板");
+      toast.success("崩溃详情已复制到剪贴板");
     } catch {
-      message.error("复制失败，请手动选择下方文本复制");
+      toast.error("复制失败，请手动选择下方文本复制");
+    }
+  };
+
+  handleCopyMessage = async () => {
+    const err = this.state.error;
+    if (!err) return;
+    try {
+      await copyTextWithBreadcrumb(
+        err.message || String(err),
+        "error-boundary-copy-message",
+        {}
+      );
+      toast.success("错误消息已复制");
+    } catch {
+      toast.error("复制失败，请手动选择文本复制");
     }
   };
 
   handleOpenUpload = () => {
     const repo = getConfiguredGithubRepoFull();
     if (!parseGithubOwnerRepo(repo)) {
-      Modal.warning({
-        title: "未配置 GitHub 仓库",
-        content: `当前仓库字符串无效：${repo}。请在构建环境中设置 VITE_GITHUB_ISSUE_REPO（格式 owner/repo）。`,
-      });
+      this.setState({ invalidRepo: repo });
       return;
     }
-    this.setState({ uploadOpen: true });
+    this.setState({ uploadOpen: true, invalidRepo: null });
   };
 
   render() {
@@ -121,113 +155,100 @@ export class ErrorBoundary extends React.Component<Props, State> {
       const parsed = parseGithubOwnerRepo(repoFull);
 
       return (
-        <div className="error-boundary-container">
-          <BugOutlined
-            style={{ fontSize: 48, color: "#ff4d4f", marginBottom: 16 }}
-          />
-          <h2 style={{ color: "var(--text-primary)" }}>应用遇到了错误</h2>
-          <Paragraph type="secondary" style={{ marginBottom: 16 }}>
-            发生了意外渲染错误。您可复制详细日志，或选择将诊断信息上传到 GitHub
-            Issue（需确认并自行提供令牌）。
-          </Paragraph>
-          <Space wrap style={{ marginBottom: 20 }}>
-            <Button
-              type="primary"
-              icon={<ReloadOutlined />}
-              onClick={this.handleRetry}
-            >
-              重试
-            </Button>
-            <Button onClick={this.handleReload}>刷新页面</Button>
-            <Button icon={<CopyOutlined />} onClick={this.handleCopyReport}>
-              复制崩溃详情
-            </Button>
-            <Button
-              type="primary"
-              ghost
-              icon={<CloudUploadOutlined />}
-              onClick={this.handleOpenUpload}
-            >
-              上传到 GitHub…
-            </Button>
-          </Space>
-          {err && (
-            <Collapse
-              defaultActiveKey={["msg", "stack"]}
-              items={[
-                {
-                  key: "msg",
-                  label: "错误消息",
-                  children: (
-                    <Text code copyable>
+        <div className="h-full w-full overflow-auto bg-card p-10 text-foreground">
+          <div className="flex min-h-full flex-col items-center justify-center text-center">
+            <Bug
+              className="mb-4 h-12 w-12 shrink-0 text-destructive"
+              aria-hidden="true"
+            />
+            <h2 className="m-0 mb-4 text-2xl font-medium">应用遇到了错误</h2>
+            <p className="m-0 mb-4 text-muted-foreground">
+              发生了意外渲染错误。您可复制详细日志，或选择将诊断信息上传到 GitHub
+              Issue（需确认并自行提供令牌）。
+            </p>
+            <div className="mb-5 flex flex-wrap justify-center gap-2">
+              <Button onClick={this.handleRetry}>
+                <RotateCw />
+                重试
+              </Button>
+              <Button variant="outline" onClick={this.handleReload}>
+                刷新页面
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => void this.handleCopyReport()}
+              >
+                <Copy />
+                复制崩溃详情
+              </Button>
+              <Button variant="outline" onClick={this.handleOpenUpload}>
+                <CloudUpload />
+                上传到 GitHub…
+              </Button>
+            </div>
+            {this.state.invalidRepo !== null && (
+              <Alert
+                variant="destructive"
+                title="未配置 GitHub 仓库"
+                className="mb-5 max-w-[640px] text-left"
+              >
+                当前仓库字符串无效：{this.state.invalidRepo}。请在构建环境中设置
+                VITE_GITHUB_ISSUE_REPO（格式 owner/repo）。
+              </Alert>
+            )}
+            {err && (
+              <div className="w-full max-w-[640px] space-y-2 text-left">
+                <CrashSection title="错误消息" defaultOpen>
+                  <div className="flex items-start gap-2">
+                    <code className="min-w-0 flex-1 break-words font-mono text-foreground">
                       {err.message || String(err)}
-                    </Text>
-                  ),
-                },
-                ...(err.stack
-                  ? [
-                      {
-                        key: "stack",
-                        label: "堆栈",
-                        children: (
-                          <pre
-                            style={{
-                              maxHeight: 240,
-                              overflow: "auto",
-                              fontSize: 12,
-                              margin: 0,
-                            }}
-                          >
-                            {err.stack}
-                          </pre>
-                        ),
-                      },
-                    ]
-                  : []),
-                ...(this.state.errorInfo?.componentStack
-                  ? [
-                      {
-                        key: "react",
-                        label: "React 组件栈",
-                        children: (
-                          <pre
-                            style={{
-                              maxHeight: 200,
-                              overflow: "auto",
-                              fontSize: 12,
-                              margin: 0,
-                            }}
-                          >
-                            {this.state.errorInfo.componentStack}
-                          </pre>
-                        ),
-                      },
-                    ]
-                  : []),
-              ]}
-            />
-          )}
-          {parts && parsed && (
-            <CrashIssueUploadModal
-              open={this.state.uploadOpen}
-              onClose={() => this.setState({ uploadOpen: false })}
-              owner={parsed.owner}
-              repo={parsed.repo}
-              issueTitle={parts.title}
-              issueBody={parts.body}
-              onSubmitted={(url) => {
-                message.success(
-                  <span>
-                    已创建 Issue：
-                    <a href={url} target="_blank" rel="noreferrer">
-                      {url}
-                    </a>
-                  </span>,
-                  6
-                );
-              }}
-            />
-          )}
+                    </code>
+                    <Button
+                      variant="ghost"
+                      size="compact-icon"
+                      aria-label="复制错误消息"
+                      onClick={() => void this.handleCopyMessage()}
+                    >
+                      <Copy />
+                    </Button>
+                  </div>
+                </CrashSection>
+                {err.stack ? (
+                  <CrashSection title="堆栈" defaultOpen>
+                    <pre className="m-0 max-h-60 overflow-auto font-mono text-xs">{err.stack}</pre>
+                  </CrashSection>
+                ) : null}
+                {this.state.errorInfo?.componentStack ? (
+                  <CrashSection title="React 组件栈">
+                    <pre className="m-0 max-h-60 overflow-auto font-mono text-xs">
+                      {this.state.errorInfo.componentStack}
+                    </pre>
+                  </CrashSection>
+                ) : null}
+              </div>
+            )}
+            {parts && parsed && (
+              <CrashIssueUploadModal
+                open={this.state.uploadOpen}
+                onClose={() => this.setState({ uploadOpen: false })}
+                owner={parsed.owner}
+                repo={parsed.repo}
+                issueTitle={parts.title}
+                issueBody={parts.body}
+                onSubmitted={(url) => {
+                  toast.success(
+                    <span>
+                      已创建 Issue：
+                      <a href={url} target="_blank" rel="noreferrer">
+                        {url}
+                      </a>
+                    </span>,
+                    { duration: 6000 }
+                  );
+                }}
+              />
+            )}
+          </div>
         </div>
       );
     }

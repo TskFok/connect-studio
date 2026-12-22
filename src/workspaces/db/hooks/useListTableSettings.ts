@@ -7,7 +7,6 @@ import {
 } from "@dnd-kit/core";
 import { useSettingsStore } from "../stores/settingsStore";
 import {
-  computeListTableScrollX,
   reorderListColumnKeys,
   resolveListColumnOrder,
   resolveListColumnWidth,
@@ -57,11 +56,6 @@ export function useListTableSettings({
     [listId, setListTableColumnWidth]
   );
 
-  const scrollX = useMemo(
-    () => computeListTableScrollX(columnOrder, getColumnWidth),
-    [columnOrder, getColumnWidth]
-  );
-
   const sensors = useSensors(
     useSensor(PointerSensor, {
       activationConstraint: { distance: 6 },
@@ -88,8 +82,6 @@ export function useListTableSettings({
     columnOrder,
     getColumnWidth,
     handleColumnResize,
-    scrollX,
-    sortableColumnIds: columnOrder,
     dnd: {
       sensors,
       onDragEnd: handleColumnDragEnd,

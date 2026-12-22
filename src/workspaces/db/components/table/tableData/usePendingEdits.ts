@@ -4,10 +4,10 @@ import {
   primaryKeysToStableRowKey,
   buildPendingChangeKey,
 } from "../tableDataRowKeys";
-import type { MessageInstance } from "antd/es/message/interface";
 import type {
   TableDataState as TableDataStoreState,
 } from "../../../stores/tableDataStore";
+import { toast } from "../../../utils/toast";
 
 /**
  * 单元格待提交修改：编辑、撤销、在确认弹窗中修改/移除，以及整批事务提交。
@@ -21,7 +21,6 @@ export function usePendingEdits({
   removePendingChange,
   clearPendingChanges,
   batchUpdateCells,
-  messageApi,
 }: {
   connId: string;
   database: string;
@@ -31,7 +30,6 @@ export function usePendingEdits({
   removePendingChange: TableDataStoreState["removePendingChange"];
   clearPendingChanges: TableDataStoreState["clearPendingChanges"];
   batchUpdateCells: TableDataStoreState["batchUpdateCells"];
-  messageApi: MessageInstance;
 }) {
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const [submitLoading, setSubmitLoading] = useState(false);
@@ -143,7 +141,7 @@ export function usePendingEdits({
     const rows = Array.from(byRow.values());
     if (rows.length === 0) {
       setReviewModalOpen(false);
-      messageApi.warning("没有可提交的修改（缺少主键信息）");
+      toast.warning("没有可提交的修改（缺少主键信息）");
       return;
     }
 
@@ -154,15 +152,15 @@ export function usePendingEdits({
       clearPendingChanges(connId, database, table);
       setReviewModalOpen(false);
       if (skippedNoPk > 0) {
-        messageApi.warning(
+        toast.warning(
           `${rows.length} 行提交成功，${skippedNoPk} 项因缺少主键被跳过`
         );
       } else {
-        messageApi.success(`全部 ${rows.length} 行修改提交成功`);
+        toast.success(`全部 ${rows.length} 行修改提交成功`);
       }
     } catch (e) {
       // 整批回滚，保留待提交修改以便用户重试或修正
-      messageApi.error(`提交失败，已整批回滚：${String(e)}`);
+      toast.error(`提交失败，已整批回滚：${String(e)}`);
     } finally {
       setSubmitLoading(false);
     }
@@ -173,7 +171,6 @@ export function usePendingEdits({
     database,
     table,
     batchUpdateCells,
-    messageApi,
   ]);
 
   return {

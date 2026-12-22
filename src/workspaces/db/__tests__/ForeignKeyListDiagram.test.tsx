@@ -7,7 +7,6 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { Modal } from "antd";
 import { ForeignKeyList } from "../components/foreignKey/ForeignKeyList";
 import { useDatabaseStore } from "../stores/databaseStore";
 import { useConnectionStore } from "../stores/connectionStore";
@@ -15,6 +14,8 @@ import * as api from "../services/tauriCommands";
 import { isConnectionGloballyReadOnly } from "../utils/sqlFileIoUi";
 import { subscribeSqlCompletionInvalidation } from "../utils/sqlCompletionInvalidation";
 import type { SqlCompletionInvalidation } from "../utils/sqlCompletionInvalidation";
+import { renderToaster } from "./renderToaster";
+import { openMenu } from "./selectOption";
 
 vi.mock("../services/tauriCommands", () => ({
   listForeignKeys: vi.fn().mockResolvedValue([]),
@@ -67,21 +68,8 @@ describe("ForeignKeyList 关系图", () => {
   let unsubscribe: () => void;
 
   beforeEach(() => {
+    renderToaster();
     consoleErrorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
-
-    Object.defineProperty(window, "matchMedia", {
-      writable: true,
-      value: vi.fn().mockImplementation((query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      })),
-    });
 
     vi.mocked(api.listForeignKeys).mockClear();
     vi.mocked(api.listForeignKeys).mockResolvedValue([]);
@@ -149,12 +137,8 @@ describe("ForeignKeyList 关系图", () => {
     fireEvent.change(within(dialog).getByLabelText("约束名"), {
       target: { value: "fk_orders_user" },
     });
-    fireEvent.mouseDown(within(dialog).getByText("选择列"));
-    fireEvent.click(
-      await screen.findByText("id", {
-        selector: ".ant-select-item-option-content",
-      })
-    );
+    openMenu(within(dialog).getByLabelText("本表列（顺序与引用列对应）"));
+    fireEvent.click(await screen.findByRole("menuitemcheckbox", { name: "id" }));
     fireEvent.change(within(dialog).getByLabelText("被引用表"), {
       target: { value: "auth.users" },
     });
@@ -165,20 +149,21 @@ describe("ForeignKeyList 关系图", () => {
       }
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "生成并确认" }));
+    const confirm = await screen.findByRole("dialog", {
+      name: "确认执行以下 DDL？",
+    });
+    expect(confirm).toHaveTextContent("ADD CONSTRAINT");
+    expect(api.addForeignKey).not.toHaveBeenCalled();
+    await act(async () => {
+      fireEvent.click(within(confirm).getByRole("button", { name: "执行" }));
+    });
   }
 
   it("跨 schema 添加外键成功后广播整个连接的 schema 失效", async () => {
     useDatabaseStore.setState({ selectedDatabase: "sales" });
-    const confirm = vi.spyOn(Modal, "confirm").mockImplementation(() => ({
-      destroy: vi.fn(),
-      update: vi.fn(),
-    }));
     await renderLoadedForeignKeyList();
     await submitCrossSchemaForeignKeyWizard();
-    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
-    await act(async () => {
-      await confirm.mock.calls[0][0].onOk?.(() => {});
-    });
+    await screen.findByText("外键已添加");
     expect(api.addForeignKey).toHaveBeenCalledWith(
       "conn-1",
       "sales",
@@ -198,32 +183,28 @@ describe("ForeignKeyList 关系图", () => {
   it("跨 schema 添加外键失败时不广播失效", async () => {
     useDatabaseStore.setState({ selectedDatabase: "sales" });
     vi.mocked(api.addForeignKey).mockRejectedValue(new Error("denied"));
-    const confirm = vi.spyOn(Modal, "confirm").mockImplementation(() => ({
-      destroy: vi.fn(),
-      update: vi.fn(),
-    }));
     await renderLoadedForeignKeyList();
     await submitCrossSchemaForeignKeyWizard();
-    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
-    await act(async () => {
-      await expect(confirm.mock.calls[0][0].onOk?.(() => {})).rejects.toThrow(
-        "denied"
-      );
-    });
+    await screen.findByText(/执行失败: Error: denied/);
+    expect(
+      screen.getByRole("dialog", { name: "确认执行以下 DDL？" })
+    ).toBeInTheDocument();
     expect(events).toEqual([]);
   });
 
   it("跨 schema 删除外键成功后广播整个连接的 schema 失效", async () => {
     vi.mocked(api.listForeignKeys).mockResolvedValue([crossSchemaForeignKey]);
     useDatabaseStore.setState({ selectedDatabase: "sales" });
-    const { container } = render(<ForeignKeyList />);
+    await act(async () => {
+      render(<ForeignKeyList />);
+    });
     await screen.findByText("fk_orders_user");
-    const deleteButton = container.querySelector(
-      ".ant-table-cell-fix-right .ant-btn-dangerous"
+    fireEvent.click(
+      screen.getByRole("button", { name: "删除外键 fk_orders_user" })
     );
-    expect(deleteButton).not.toBeNull();
-    fireEvent.click(deleteButton!);
-    fireEvent.click(await screen.findByRole("button", { name: /删\s*除/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    });
     await waitFor(() =>
       expect(api.dropForeignKey).toHaveBeenCalledWith(
         "conn-1",
@@ -241,20 +222,24 @@ describe("ForeignKeyList 关系图", () => {
     vi.mocked(api.listForeignKeys).mockResolvedValue([crossSchemaForeignKey]);
     vi.mocked(api.dropForeignKey).mockRejectedValue(new Error("denied"));
     useDatabaseStore.setState({ selectedDatabase: "sales" });
-    const { container } = render(<ForeignKeyList />);
+    await act(async () => {
+      render(<ForeignKeyList />);
+    });
     await screen.findByText("fk_orders_user");
-    const deleteButton = container.querySelector(
-      ".ant-table-cell-fix-right .ant-btn-dangerous"
+    fireEvent.click(
+      screen.getByRole("button", { name: "删除外键 fk_orders_user" })
     );
-    expect(deleteButton).not.toBeNull();
-    fireEvent.click(deleteButton!);
-    fireEvent.click(await screen.findByRole("button", { name: /删\s*除/ }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    });
     await screen.findByText(/删除失败: Error: denied/);
     expect(events).toEqual([]);
   });
 
   async function renderLoadedForeignKeyList() {
-    render(<ForeignKeyList />);
+    await act(async () => {
+      render(<ForeignKeyList />);
+    });
     await waitFor(() => expect(api.listForeignKeys).toHaveBeenCalledTimes(1));
   }
 
@@ -324,16 +309,16 @@ describe("ForeignKeyList 关系图", () => {
       },
     ]);
 
-    const { container } = render(<ForeignKeyList />);
+    await act(async () => {
+      render(<ForeignKeyList />);
+    });
     await waitFor(() =>
       expect(screen.getByText("fk_orders_user")).toBeInTheDocument()
     );
 
-    const deleteButton = container.querySelector(
-      ".ant-table-cell-fix-right .ant-btn-dangerous"
-    ) as HTMLButtonElement | null;
-    expect(deleteButton).not.toBeNull();
-    fireEvent.click(deleteButton!);
+    fireEvent.click(
+      screen.getByRole("button", { name: "删除外键 fk_orders_user" })
+    );
 
     expect(await screen.findByText(/DROP CONSTRAINT/)).toBeInTheDocument();
     expect(screen.queryByText(/DROP FOREIGN KEY/)).not.toBeInTheDocument();

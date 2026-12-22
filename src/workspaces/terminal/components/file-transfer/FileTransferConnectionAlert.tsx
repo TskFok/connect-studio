@@ -1,5 +1,5 @@
 import { Loader2, RefreshCw, XCircle } from "lucide-react";
-import { Button } from "@terminal/components/ui/button";
+import { Button } from "@/components/ui/button";
 import type { FileTransferConnectionPhase } from "@terminal/lib/fileTransferConnection";
 
 export function FileTransferConnectionAlert({

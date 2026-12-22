@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Input, Modal, Popconfirm, Spin } from "antd";
 import {
   DeleteOutlined,
   DisconnectOutlined,
@@ -19,6 +18,8 @@ import {
   type ConnectionFilterChip,
 } from "../../../../components/connection-hub/ConnectionHub";
 import { useConnectionStore } from "../../stores/connectionStore";
+import { BusyOverlay } from "../common/BusyOverlay";
+import { useConnectionDialogs } from "./useConnectionDialogs";
 import type { ConnectionConfig, DatabaseType } from "../../types";
 import { normalizeDatabaseType } from "../../utils/connectionConfig";
 import {
@@ -98,13 +99,9 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
     connect,
     switchActive,
     disconnect,
-    deleteSavedConnection,
     showNewConnectionForm,
     showEditConnectionForm,
     hideConnectionForm,
-    createConnectionGroup,
-    renameConnectionGroup,
-    deleteConnectionGroup,
     setConnectionGroupCollapsed,
   } = useConnectionStore();
 
@@ -112,9 +109,13 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
   const [activeFilter, setActiveFilter] = useState("all");
   const [viewMode, setViewMode] = useConnectionViewMode("cs.db.connections.view");
   const [ungroupedCollapsed, setUngroupedCollapsed] = useState(false);
-  const [groupModalOpen, setGroupModalOpen] = useState(false);
-  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
-  const [groupName, setGroupName] = useState("");
+  const {
+    dialogs,
+    openCreateGroup,
+    openRenameGroup,
+    confirmDeleteGroup,
+    confirmDeleteConnection,
+  } = useConnectionDialogs();
 
   useEffect(() => {
     void loadSavedConnections();
@@ -233,44 +234,6 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
     await setConnectionGroupCollapsed(group.id, !group.collapsed);
   };
 
-  const handleOpenCreateGroup = () => {
-    setEditingGroupId(null);
-    setGroupName("");
-    setGroupModalOpen(true);
-  };
-
-  const handleOpenRenameGroup = (group: ConnectionGroupView) => {
-    setEditingGroupId(group.id);
-    setGroupName(group.name);
-    setGroupModalOpen(true);
-  };
-
-  const handleSaveGroup = async () => {
-    const trimmed = groupName.trim();
-    if (!trimmed) return;
-    if (editingGroupId) {
-      await renameConnectionGroup(editingGroupId, trimmed);
-    } else {
-      await createConnectionGroup(trimmed);
-    }
-    setGroupModalOpen(false);
-    setEditingGroupId(null);
-    setGroupName("");
-  };
-
-  const handleDeleteGroup = (group: ConnectionGroupView) => {
-    Modal.confirm({
-      title: "删除分组？",
-      content: `删除分组“${group.name}”？组内连接会回到未分组。`,
-      okText: "删除",
-      cancelText: "取消",
-      okButtonProps: { danger: true },
-      onOk: () => {
-        void deleteConnectionGroup(group.id);
-      },
-    });
-  };
-
   return (
     <div className="cs-conn-hub">
       <ConnectionHubHeader
@@ -295,7 +258,7 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
             <button
               type="button"
               className="cs-conn-btn"
-              onClick={handleOpenCreateGroup}
+              onClick={openCreateGroup}
             >
               <FolderAddOutlined aria-hidden />
               <span>新建分组</span>
@@ -324,8 +287,8 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
       />
 
       <div className="cs-conn-body">
-        <Spin spinning={loading}>
-          <div style={{ display: "flex", flexDirection: "column", gap: 20 }}>
+        <BusyOverlay busy={loading}>
+          <div className="flex flex-col gap-5">
             {activeStripItems.length > 0 && !search.trim() && effectiveFilter === "all" ? (
               <ConnectionActiveStrip label="活跃连接直达" items={activeStripItems} />
             ) : null}
@@ -389,7 +352,7 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
                             className="cs-conn-btn is-icon"
                             title="重命名分组"
                             aria-label={`重命名分组 ${group.name}`}
-                            onClick={() => handleOpenRenameGroup(group)}
+                            onClick={() => openRenameGroup(group)}
                           >
                             <EditOutlined aria-hidden />
                           </button>
@@ -398,7 +361,7 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
                             className="cs-conn-btn is-icon is-danger"
                             title="删除分组"
                             aria-label={`删除分组 ${group.name}`}
-                            onClick={() => handleDeleteGroup(group)}
+                            onClick={() => confirmDeleteGroup(group)}
                           >
                             <DeleteOutlined aria-hidden />
                           </button>
@@ -486,22 +449,18 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
                                   >
                                     <EditOutlined aria-hidden />
                                   </button>
-                                  <Popconfirm
-                                    title="确认删除"
-                                    description="确定要删除这个连接配置吗？"
-                                    onConfirm={() => item.id && void deleteSavedConnection(item.id)}
-                                    okText="删除"
-                                    cancelText="取消"
+                                  <button
+                                    type="button"
+                                    className="cs-conn-btn is-icon is-danger"
+                                    title={`删除 ${item.name}`}
+                                    aria-label={`删除 ${item.name}`}
+                                    onClick={() =>
+                                      item.id &&
+                                      confirmDeleteConnection({ id: item.id, name: item.name })
+                                    }
                                   >
-                                    <button
-                                      type="button"
-                                      className="cs-conn-btn is-icon is-danger"
-                                      title={`删除 ${item.name}`}
-                                      aria-label={`删除 ${item.name}`}
-                                    >
-                                      <DeleteOutlined aria-hidden />
-                                    </button>
-                                  </Popconfirm>
+                                    <DeleteOutlined aria-hidden />
+                                  </button>
                                   <button
                                     type="button"
                                     className={`cs-conn-btn is-sm${isConnected ? "" : " is-primary"}`}
@@ -595,22 +554,18 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
                                 >
                                   <EditOutlined aria-hidden />
                                 </button>
-                                <Popconfirm
-                                  title="确认删除"
-                                  description="确定要删除这个连接配置吗？"
-                                  onConfirm={() => item.id && void deleteSavedConnection(item.id)}
-                                  okText="删除"
-                                  cancelText="取消"
+                                <button
+                                  type="button"
+                                  className="cs-conn-btn is-icon is-danger"
+                                  title={`删除 ${item.name}`}
+                                  aria-label={`删除 ${item.name}`}
+                                  onClick={() =>
+                                    item.id &&
+                                    confirmDeleteConnection({ id: item.id, name: item.name })
+                                  }
                                 >
-                                  <button
-                                    type="button"
-                                    className="cs-conn-btn is-icon is-danger"
-                                    title={`删除 ${item.name}`}
-                                    aria-label={`删除 ${item.name}`}
-                                  >
-                                    <DeleteOutlined aria-hidden />
-                                  </button>
-                                </Popconfirm>
+                                  <DeleteOutlined aria-hidden />
+                                </button>
                                 <button
                                   type="button"
                                   className={`cs-conn-btn is-sm${isConnected ? "" : " is-primary"}`}
@@ -629,27 +584,10 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
               })
             )}
           </div>
-        </Spin>
+        </BusyOverlay>
       </div>
 
-      <Modal
-        title={editingGroupId ? "重命名分组" : "新建分组"}
-        open={groupModalOpen}
-        okText={editingGroupId ? "保存" : "创建"}
-        cancelText="取消"
-        onOk={() => void handleSaveGroup()}
-        onCancel={() => setGroupModalOpen(false)}
-        okButtonProps={{ disabled: groupName.trim().length === 0 }}
-      >
-        <Input
-          autoFocus
-          value={groupName}
-          maxLength={40}
-          placeholder="分组名称"
-          onChange={(event) => setGroupName(event.target.value)}
-          onPressEnter={() => void handleSaveGroup()}
-        />
-      </Modal>
+      {dialogs}
     </div>
   );
 }

@@ -20,11 +20,11 @@ import {
 } from "lucide-react";
 import { FileTransferConnectionAlert } from "@terminal/components/file-transfer/FileTransferConnectionAlert";
 import { AuthPromptDialog, type AuthPromptData } from "@terminal/components/ssh/AuthPromptDialog";
-import { Badge } from "@terminal/components/ui/badge";
-import { Button } from "@terminal/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@terminal/components/ui/card";
-import { Input } from "@terminal/components/ui/input";
-import { ScrollArea } from "@terminal/components/ui/scroll-area";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
 import {
   useAppStore,
   type ConnectionGroup,
@@ -74,7 +74,7 @@ import {
   getFilePanelLayoutClasses,
   getFileTransferHistoryLayoutClasses,
 } from "@terminal/lib/fileTransferPanelLayout";
-import { cn } from "@terminal/lib/utils";
+import { cn } from "@/lib/utils";
 import { getFileListWindow } from "@terminal/lib/fileListWindow";
 import { loadConnectionCatalog } from "@terminal/lib/connectionCatalog";
 
@@ -1201,7 +1201,7 @@ export function FileTransferConnectionPicker({
                   <Link
                     key={conn.id}
                     to={getConnectionFileTransferPath(conn.id)}
-                    className="block rounded-lg terminal-focus"
+                    className="block rounded-lg ui-focus"
                     aria-label={`选择 ${conn.name} 进行文件传输`}
                   >
                     <Card
@@ -1482,7 +1482,7 @@ export function FilePanel({
                   data-file-index={window.start + offset}
                   aria-pressed={entry.isDirectory ? undefined : selectedPathSet.has(entry.path)}
                   className={cn(
-                    "terminal-focus focus-visible:outline-offset-[-1px] focus-visible:ring-inset flex h-11 w-full min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
+                    "ui-focus focus-visible:outline-offset-[-1px] focus-visible:ring-inset flex h-11 w-full min-w-0 items-center gap-2 overflow-hidden whitespace-nowrap rounded-md px-2 py-2 text-left text-sm transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent",
                     selectedPathSet.has(entry.path) && "bg-accent font-medium text-foreground hover:bg-accent"
                   )}
                   aria-label={`${
