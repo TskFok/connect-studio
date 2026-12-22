@@ -124,21 +124,21 @@ fn show_main_window(app: &AppHandle) {
 }
 
 /// 若有正在执行的数据库同步/传输任务，在窗口关闭或应用退出前弹出原生确认对话框。
-/// 无活跃任务时立即返回，不拦截其他工作台（如 ES 落盘）的正常关闭流程。
-pub fn confirm_data_task_exit(app: &AppHandle, prevent_exit: impl FnOnce()) {
+/// 返回是否允许立即关闭；无活跃任务时直接允许，不拦截其他工作台（如 ES 落盘）的正常关闭流程。
+#[must_use]
+pub fn confirm_data_task_exit(app: &AppHandle) -> bool {
     let Some(state) = app.try_state::<DbAppState>() else {
-        return;
+        return true;
     };
     let runtime = state.data_tasks.clone();
     let decision =
         lifecycle::request_exit(runtime.registry.has_active(), &runtime.exit_prompt_open);
     if decision == lifecycle::ExitDecision::Allow {
-        return;
+        return true;
     }
-    prevent_exit();
     show_main_window(app);
     if decision != lifecycle::ExitDecision::Confirm {
-        return;
+        return false;
     }
     let handle = app.clone();
     let dialog = app
@@ -174,4 +174,5 @@ pub fn confirm_data_task_exit(app: &AppHandle, prevent_exit: impl FnOnce()) {
             show_main_window(&handle);
         }
     });
+    false
 }

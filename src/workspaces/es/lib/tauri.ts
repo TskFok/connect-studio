@@ -7,6 +7,11 @@ import { checkRequestAbort, requestAbortError } from "./request-cancellation";
 
 const SSH_AUTH_SECRET_KEY = "ssh-auth-secret";
 
+/** 落盘后请求关闭窗口；仍有数据任务时由 Rust 端保留窗口并返回 false。 */
+export async function finishWindowClose(): Promise<boolean> {
+  return commands.finishWindowClose();
+}
+
 export async function loadSecretsVault(hint: SecretsMigrationHint): Promise<SecretsVaultStatus> {
   return commands.loadSecretsVault(hint);
 }

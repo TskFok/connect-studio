@@ -10,6 +10,14 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 export const commands = {
 	/** Placeholder command verifying Rust <-> TypeScript IPC wiring. */
 	getAppInfo: (options?: InvokeOptions) => __TAURI_INVOKE<AppInfo>("get_app_info", undefined, options),
+	/**
+	 * 前端落盘完成后请求真正关闭窗口，返回窗口是否已关闭。
+	 * 
+	 * Tauri 会把关闭事件同时交给前端，前端无从得知 Rust 端是否已拦截，
+	 * 因此不能自行销毁窗口，须由此处重新判定数据任务后再决定。
+	 * 必须是异步命令：避免在 WebView 自身的 IPC 回调中同步销毁它。
+	 */
+	finishWindowClose: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("finish_window_close", undefined, options),
 	apiInit: (options?: InvokeOptions) => __TAURI_INVOKE<null>("api_init", undefined, options),
 	apiAddHistory: (entry: HistoryInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_add_history", { entry }, options),
 	apiUpdateHistory: (id: number, entry: HistoryInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_update_history", { id, entry }, options),

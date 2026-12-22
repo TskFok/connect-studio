@@ -43,6 +43,22 @@ fn get_app_info() -> AppInfo {
     }
 }
 
+/// 前端落盘完成后请求真正关闭窗口，返回窗口是否已关闭。
+///
+/// Tauri 会把关闭事件同时交给前端，前端无从得知 Rust 端是否已拦截，
+/// 因此不能自行销毁窗口，须由此处重新判定数据任务后再决定。
+/// 必须是异步命令：避免在 WebView 自身的 IPC 回调中同步销毁它。
+#[tauri::command]
+async fn finish_window_close(window: tauri::WebviewWindow) -> Result<bool, String> {
+    if !db_ws::confirm_data_task_exit(window.app_handle()) {
+        return Ok(false);
+    }
+    window
+        .destroy()
+        .map_err(|error| format!("关闭窗口失败: {error}"))?;
+    Ok(true)
+}
+
 /// 前端可调用的全部 IPC 命令。
 ///
 /// 命令元数据同时用于运行时分发和生成 `src/ipc/bindings.ts`，
@@ -53,6 +69,7 @@ pub(crate) fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
         .dangerously_cast_bigints_to_number()
         .commands(tauri_specta::collect_commands![
             get_app_info,
+            finish_window_close,
             api_store::api_init,
             api_store::api_add_history,
             api_store::api_update_history,
@@ -433,7 +450,9 @@ pub fn run() {
         .manage(local_paths::LocalPathGrants::default())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                db_ws::confirm_data_task_exit(window.app_handle(), || api.prevent_close());
+                if !db_ws::confirm_data_task_exit(window.app_handle()) {
+                    api.prevent_close();
+                }
             }
         })
         .invoke_handler(ipc_builder.invoke_handler())
@@ -470,7 +489,9 @@ pub fn run() {
                 tauri::async_runtime::spawn_blocking(local_network::request_access);
             }
             if let tauri::RunEvent::ExitRequested { api, .. } = event {
-                db_ws::confirm_data_task_exit(app, || api.prevent_exit());
+                if !db_ws::confirm_data_task_exit(app) {
+                    api.prevent_exit();
+                }
             }
         });
 }

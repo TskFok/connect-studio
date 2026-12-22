@@ -25,7 +25,7 @@ import {
 } from "../lib/storage";
 import { normalizeResponsePreviewBytes } from "../lib/response-snapshot";
 import { getAiCredentialScope } from "../types/ai-settings";
-import { listTerminalSshHosts, loadSecretsVault } from "../lib/tauri";
+import { finishWindowClose, listTerminalSshHosts, loadSecretsVault } from "../lib/tauri";
 import { useEsHost } from "./workspace-context";
 import { getConnectionRequests } from "../lib/request-list";
 import { isErrorLoggingEnabled } from "../lib/error-log-settings";
@@ -241,7 +241,8 @@ export function AppStateProvider({ children }: PropsWithChildren) {
       closing.current = true;
       try {
         await flushAppState();
-        await getCurrentWindow().destroy();
+        // 数据任务未结束时窗口会保留，需允许之后再次关闭。
+        if (!await finishWindowClose()) closing.current = false;
       } catch (error) {
         console.error(error);
         toast.error("关闭前保存失败，请重试关闭窗口。");

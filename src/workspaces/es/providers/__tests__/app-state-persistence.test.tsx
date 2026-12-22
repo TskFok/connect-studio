@@ -2,16 +2,16 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { readStorage, writeStorage, loadVault, onCloseRequested, destroy } = vi.hoisted(() => ({
-  readStorage: vi.fn(), writeStorage: vi.fn(), loadVault: vi.fn(), onCloseRequested: vi.fn(), destroy: vi.fn(),
+const { readStorage, writeStorage, loadVault, onCloseRequested, finishWindowClose } = vi.hoisted(() => ({
+  readStorage: vi.fn(), writeStorage: vi.fn(), loadVault: vi.fn(), onCloseRequested: vi.fn(), finishWindowClose: vi.fn(),
 }));
 vi.mock("../../lib/storage", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../lib/storage")>(),
   readAppStorage: readStorage, writeAppStorage: writeStorage,
 }));
-vi.mock("../../lib/tauri", () => ({ loadSecretsVault: loadVault }));
+vi.mock("../../lib/tauri", () => ({ loadSecretsVault: loadVault, finishWindowClose }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
-vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ onCloseRequested, destroy }) }));
+vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ onCloseRequested }) }));
 
 import { createEmptyStorage } from "../../lib/storage";
 import { AppStateProvider, useAppState } from "../app-state";
@@ -29,7 +29,7 @@ beforeEach(() => {
   writeStorage.mockResolvedValue(undefined);
   loadVault.mockResolvedValue({ aiApiKeyConfigured: false, migratedLegacyEntries: 0 });
   onCloseRequested.mockResolvedValue(() => undefined);
-  destroy.mockResolvedValue(undefined);
+  finishWindowClose.mockResolvedValue(true);
 });
 
 async function openState() {
@@ -61,7 +61,7 @@ describe("应用状态持久化", () => {
     expect(writeStorage).toHaveBeenLastCalledWith(expect.objectContaining({
       drafts: expect.objectContaining({ "conn-1": expect.objectContaining({ content: pendingContent, name: pendingName }) }),
     }), expect.any(Set));
-    expect(destroy).toHaveBeenCalledOnce();
+    expect(finishWindowClose).toHaveBeenCalledOnce();
     pendingContent = "";
     pendingName = "";
   });
@@ -72,15 +72,15 @@ describe("应用状态持久化", () => {
     act(() => hook.result.current.updateDraft("conn-1", (draft) => ({ ...draft, content: "GET /retry" })));
     const event = closeEvent();
     await act(async () => { await event.run(); });
-    expect(destroy).not.toHaveBeenCalled();
+    expect(finishWindowClose).not.toHaveBeenCalled();
     await act(async () => { await event.run(); });
     expect(writeStorage).toHaveBeenLastCalledWith(expect.objectContaining({
       drafts: expect.objectContaining({ "conn-1": expect.objectContaining({ content: "GET /retry" }) }),
     }), expect.any(Set));
-    expect(destroy).toHaveBeenCalledOnce();
+    expect(finishWindowClose).toHaveBeenCalledOnce();
   });
 
-  it("写入进行时连续关闭只保存和销毁一次", async () => {
+  it("写入进行时连续关闭只保存和请求关闭一次", async () => {
     const hook = await openState();
     const pending = deferred();
     writeStorage.mockImplementationOnce(() => pending.promise);
@@ -90,11 +90,27 @@ describe("应用状态持久化", () => {
     let second!: Promise<void>;
     act(() => { first = event.run(); second = event.run(); });
     await waitFor(() => expect(writeStorage).toHaveBeenCalledOnce());
-    expect(destroy).not.toHaveBeenCalled();
+    expect(finishWindowClose).not.toHaveBeenCalled();
     pending.resolve();
     await act(async () => { await Promise.all([first, second]); });
     expect(writeStorage).toHaveBeenCalledOnce();
-    expect(destroy).toHaveBeenCalledOnce();
+    expect(finishWindowClose).toHaveBeenCalledOnce();
+  });
+
+  it("数据任务未结束时先保存并保留窗口，任务结束后仍可再次关闭", async () => {
+    const hook = await openState();
+    finishWindowClose.mockResolvedValueOnce(false);
+    act(() => hook.result.current.updateDraft("conn-1", (draft) => ({ ...draft, content: "GET /while-task-running" })));
+    const event = closeEvent();
+    await act(async () => { await event.run(); });
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(writeStorage).toHaveBeenLastCalledWith(expect.objectContaining({
+      drafts: expect.objectContaining({ "conn-1": expect.objectContaining({ content: "GET /while-task-running" }) }),
+    }), expect.any(Set));
+    expect(finishWindowClose).toHaveBeenCalledOnce();
+    await act(async () => { await event.run(); });
+    expect(event.preventDefault).toHaveBeenCalledTimes(2);
+    expect(finishWindowClose).toHaveBeenCalledTimes(2);
   });
 
   it("显式保存紧跟状态修改时写入最新草稿", async () => {
