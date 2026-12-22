@@ -38,12 +38,14 @@ struct TemporaryCacheDir(PathBuf);
 impl TemporaryCacheDir {
     fn create(parent: &Path) -> Result<Self, String> {
         let path = parent.join(format!(".ssh-known-hosts-{}", uuid::Uuid::new_v4()));
-        let mut builder = std::fs::DirBuilder::new();
+        let builder = std::fs::DirBuilder::new();
         #[cfg(unix)]
-        {
+        let builder = {
             use std::os::unix::fs::DirBuilderExt;
+            let mut builder = builder;
             builder.mode(0o700);
-        }
+            builder
+        };
         builder
             .create(&path)
             .map_err(|e| format!("创建主机密钥缓存临时目录失败: {e}"))?;

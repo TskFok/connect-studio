@@ -262,13 +262,13 @@ impl Fixture {
             let _ = connection.await;
         });
         let host = match &pg.get_hosts()[0] {
-            tokio_postgres::config::Host::Tcp(host) => host,
-            _ => panic!("需要 TCP 夹具"),
+            tokio_postgres::config::Host::Tcp(host)
+                if matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1") =>
+            {
+                host
+            }
+            _ => panic!("故障代理只连接本机显式专属 TCP 实例"),
         };
-        assert!(
-            matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1"),
-            "故障代理只连接本机显式专属实例"
-        );
         let config = serde_json::from_value(serde_json::json!({"database_type":"postgres","name":"专属协议验收","host":host,"port":pg.get_ports().first().copied().unwrap_or(5432),"username":pg.get_user().unwrap_or("postgres"),"password":String::from_utf8_lossy(pg.get_password().unwrap_or_default()),"database":pg.get_dbname().unwrap_or("postgres"),"ssl_mode":"disabled"})).unwrap();
         let schema = format!("dbconnect_wire_{}", uuid::Uuid::new_v4().simple());
         let directory = std::env::temp_dir().join(&schema);

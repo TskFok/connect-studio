@@ -76,6 +76,8 @@ fn resolve_local_targets_with_case(
             name.clone()
         };
         // 名称键始终存在，文件从“不存在”变为“已存在”后不会更换锁身份。
+        // 非 Unix 平台没有 inode，不会追加第二个键。
+        #[cfg_attr(not(unix), allow(unused_mut))]
         let mut target_keys = vec![format!("local-name:{parent_identity}:{case_name}")];
         let mut metadata_known = true;
         match fs::metadata(parent.join(&name)) {

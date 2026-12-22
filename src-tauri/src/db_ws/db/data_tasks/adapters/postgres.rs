@@ -1035,6 +1035,7 @@ mod tests {
         client.batch_execute(&format!("CREATE SCHEMA {schema}; CREATE TABLE {schema}.t(id BIGINT PRIMARY KEY,v NUMERIC(40,10),b BYTEA); CREATE TABLE {schema}.other(label TEXT); INSERT INTO {schema}.t VALUES(9223372036854775807,12345678901234567890.1234567890,decode('00ff','hex')); INSERT INTO {schema}.other VALUES('中文');")).await.unwrap();
         let host = match &pg.get_hosts()[0] {
             tokio_postgres::config::Host::Tcp(h) => h.clone(),
+            #[cfg(unix)]
             _ => panic!("夹具必须TCP"),
         };
         let config:ConnectionConfig=serde_json::from_value(serde_json::json!({"database_type":"postgres","name":"isolated","host":host,"port":pg.get_ports().first().copied().unwrap_or(5432),"username":pg.get_user().unwrap_or("postgres"),"password":String::from_utf8_lossy(pg.get_password().unwrap_or_default()),"database":pg.get_dbname().unwrap_or("postgres")})).unwrap();
@@ -1136,6 +1137,7 @@ mod end_to_end_tests {
         client.batch_execute(&format!("CREATE SCHEMA {source};CREATE SCHEMA {target};CREATE TABLE {source}.t(id BIGINT PRIMARY KEY,v NUMERIC(40,10));CREATE TABLE {target}.t(LIKE {source}.t INCLUDING ALL);INSERT INTO {source}.t VALUES(1,12345678901234567890.1234567890),(2,2);INSERT INTO {target}.t VALUES(2,9),(3,3);")).await.unwrap();
         let host = match &pg.get_hosts()[0] {
             tokio_postgres::config::Host::Tcp(h) => h.clone(),
+            #[cfg(unix)]
             _ => panic!("需要TCP夹具"),
         };
         let config:ConnectionConfig=serde_json::from_value(serde_json::json!({"database_type":"postgres","name":"isolated","host":host,"port":pg.get_ports().first().copied().unwrap_or(5432),"username":pg.get_user().unwrap_or("postgres"),"password":String::from_utf8_lossy(pg.get_password().unwrap_or_default()),"database":pg.get_dbname().unwrap_or("postgres")})).unwrap();
@@ -1265,6 +1267,7 @@ mod atomicity_tests {
         let target = format!("{name}_t");
         let host = match &pg.get_hosts()[0] {
             tokio_postgres::config::Host::Tcp(h) => h.clone(),
+            #[cfg(unix)]
             _ => panic!("需要TCP夹具"),
         };
         let config=serde_json::from_value(serde_json::json!({"database_type":"postgres","name":"isolated","host":host,"port":pg.get_ports().first().copied().unwrap_or(5432),"username":pg.get_user().unwrap_or("postgres"),"password":String::from_utf8_lossy(pg.get_password().unwrap_or_default()),"database":pg.get_dbname().unwrap_or("postgres")})).unwrap();

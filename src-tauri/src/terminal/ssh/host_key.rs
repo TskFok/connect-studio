@@ -1,18 +1,5 @@
 use super::host_key_prompt::cancellation::HostKeyCancellation;
-use crate::ssh_transport::known_hosts::{
-    classify_server_key, save_confirmed_key, verify_trusted_key, HostKeyStatus,
-};
-use std::path::Path;
-
-/// 严格接口供无应用 UI 的调用方使用，从不自动信任或写入新记录。
-pub(crate) fn verify_server_key(
-    host: &str,
-    port: u16,
-    key: &russh::keys::PublicKey,
-    path: &Path,
-) -> Result<bool, russh::Error> {
-    verify_trusted_key(host, port, key, path).map_err(|message| host_key_error(&message))
-}
+use crate::ssh_transport::known_hosts::{classify_server_key, save_confirmed_key, HostKeyStatus};
 
 /// 只允许完全未知的主机申请确认；握手中的同一公钥被保留直至确认后保存。
 pub(crate) async fn verify_or_confirm_server_key(

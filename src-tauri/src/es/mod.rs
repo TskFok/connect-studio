@@ -1,5 +1,3 @@
-#[cfg(not(unix))]
-use std::path::Path;
 mod ai_stream;
 mod http_client_pool;
 mod http_response_reader;
