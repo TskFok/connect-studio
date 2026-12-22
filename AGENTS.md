@@ -52,7 +52,7 @@ docs: 补充发布流程说明
 
 - **master/main push**：更新 Draft Release
 - **PR 打开/更新**：按标题前缀自动打 label（`feat:`、`fix:` 等）
-- **tag 发布**（`release.yml`）：发布 Draft 为正式 Release，Tauri 仅上传安装包
+- **tag 发布**（`release.yml`）：CI 通过后，Tauri 将安装包上传到 Draft；安装包齐全后才公开为正式 Release
 
 按 type 分组：
 

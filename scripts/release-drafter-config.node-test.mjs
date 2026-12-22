@@ -9,6 +9,7 @@ const rootDir = dirname(dirname(fileURLToPath(import.meta.url)));
 const configPath = join(rootDir, ".github", "release-drafter.yml");
 const workflowPath = join(rootDir, ".github", "workflows", "release-drafter.yml");
 const releaseWorkflowPath = join(rootDir, ".github", "workflows", "release.yml");
+const ciWorkflowPath = join(rootDir, ".github", "workflows", "ci.yml");
 
 const COMMIT_TYPES = [
   "feat",
@@ -47,16 +48,37 @@ test("release-drafter workflow parses and uses v7 actions", () => {
   assert.match(workflow, /branches: \[master, main\]/);
 });
 
-test("release workflow parses and publishes notes via Release Drafter", () => {
-  const workflow = readFileSync(releaseWorkflowPath, "utf8");
-  const parsed = parseYaml(workflow);
+test("release workflow publishes only after CI and all builds succeed", () => {
+  const { jobs } = parseYaml(readFileSync(releaseWorkflowPath, "utf8"));
+  const ci = parseYaml(readFileSync(ciWorkflowPath, "utf8"));
 
-  assert.equal(parsed.name, "Release");
-  assert.match(workflow, /release-notes:/);
-  assert.match(workflow, /publish: true/);
-  assert.match(workflow, /node scripts\/release-notes\.mjs/);
-  assert.match(workflow, /gh release edit/);
-  assert.match(workflow, /Connect Studio/);
-  assert.match(workflow, /generateReleaseNotes: false/);
-  assert.doesNotMatch(workflow, /releaseBody:/);
+  assert.equal(jobs.ci.uses, "./.github/workflows/ci.yml");
+  assert.ok("workflow_call" in ci.on);
+  assert.ok(jobs.draft.needs.includes("ci"));
+  assert.ok(jobs.build.needs.includes("draft"));
+  assert.ok(jobs.publish.needs.includes("build"));
+
+  const drafter = jobs.draft.steps.find((step) => step.id === "drafter");
+  assert.equal(drafter.with.publish, false);
+  const upload = jobs.build.steps.find((step) =>
+    step.uses?.startsWith("tauri-apps/tauri-action@"),
+  );
+  assert.equal(
+    upload.with.releaseId,
+    "${{ needs.draft.outputs.release_id }}",
+  );
+
+  const publishingJobs = Object.entries(jobs)
+    .filter(([, job]) =>
+      job.steps?.some((step) => step.run?.includes("draft=false")),
+    )
+    .map(([name]) => name);
+  assert.deepEqual(publishingJobs, ["publish"]);
+  for (const job of Object.values(jobs)) assert.equal(job.if, undefined);
+});
+
+test("CI runs cargo test even when clippy fails", () => {
+  const { jobs } = parseYaml(readFileSync(ciWorkflowPath, "utf8"));
+  const cargoTest = jobs.rust.steps.find((step) => step.name === "cargo test");
+  assert.match(cargoTest.if, /!cancelled\(\)/);
 });

@@ -6,7 +6,12 @@ on:
       - v*
 
 permissions:
-  contents: write
+  contents: read
+
+# 所有版本共用同一个 Draft Release，必须逐个发布；不取消已开始的发布。
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
@@ -40,41 +45,61 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-  release-notes:
-    name: Publish release notes
+      # 公开后的版本不再改动；提前失败，避免白跑检查和构建。
+      - name: Ensure version is not published yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$RELEASE_TAG" --silent 2> error.log; then
+            echo "::error::$RELEASE_TAG 已公开发布，请发布新版本。"
+            exit 1
+          elif ! grep -q "HTTP 404" error.log; then
+            cat error.log
+            exit 1
+          fi
+
+  ci:
+    name: CI
     needs: preflight
+    uses: ./.github/workflows/ci.yml
+
+  draft:
+    name: Prepare draft release
+    needs: [preflight, ci]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: read
+    outputs:
+      release_id: ${{ steps.drafter.outputs.id }}
     steps:
-      - name: Checkout
-        uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-
-      - name: Generate commit release notes
-        run: node scripts/release-notes.mjs "${{ needs.preflight.outputs.tag }}" > release-notes.md
-
-      - name: Publish Release Drafter notes
+      - name: Prepare Release Drafter draft
+        id: drafter
         uses: release-drafter/release-drafter@v7
         with:
-          publish: true
+          publish: false
           tag: ${{ needs.preflight.outputs.tag }}
           name: Connect Studio ${{ needs.preflight.outputs.tag }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Override release notes with commit changelog
+      # 上次发布失败会留下带附件的 Draft，Release Drafter 会复用它；先清空，避免混入旧安装包。
+      - name: Remove stale assets
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ steps.drafter.outputs.id }}
         run: |
-          gh release edit "$RELEASE_TAG" \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "Connect Studio $RELEASE_TAG" \
-            --notes-file release-notes.md
+          asset_ids="$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" --jq '.[].id')"
+          for asset_id in $asset_ids; do
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$asset_id"
+          done
 
-  publish:
-    name: Build and publish (${{ matrix.platform }})
-    needs: [preflight, release-notes]
+  build:
+    name: Build (${{ matrix.platform }}${{ matrix.args && format(' {0}', matrix.args) }})
+    needs: [preflight, draft]
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -135,15 +160,59 @@ jobs:
           workspaces: src-tauri -> target
           shared-key: tauri-release-${{ matrix.platform }}-${{ matrix.args }}
 
-      - name: Publish Tauri bundles
+      # 按 ID 上传到 Draft：构建期间推送 main 会让 Release Drafter 改写草稿标签，不能按标签查找。
+      - name: Build and upload Tauri bundles
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VITE_GITHUB_ISSUE_REPO: ${{ vars.VITE_GITHUB_ISSUE_REPO }}
         with:
-          tagName: ${{ needs.preflight.outputs.tag }}
-          releaseName: Connect Studio v__VERSION__
-          releaseDraft: false
-          prerelease: false
-          generateReleaseNotes: false
+          releaseId: ${{ needs.draft.outputs.release_id }}
           args: ${{ matrix.args }}
+
+  publish:
+    name: Publish release
+    needs: [preflight, draft, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RELEASE_ID: ${{ needs.draft.outputs.release_id }}
+      RELEASE_TAG: ${{ needs.preflight.outputs.tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - name: Verify release assets
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets" \
+            --jq '.[] | select(.state == "uploaded") | .name' > assets.txt
+          node scripts/release-assets.mjs "$RELEASE_TAG" < assets.txt
+
+      # `npm run release -- --current` 会移动标签，安装包必须与标签指向同一提交。
+      - name: Verify tag still points to the built commit
+        run: |
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)"
+          head_sha="$(git rev-parse HEAD)"
+          if [[ "$tag_sha" != "$head_sha" ]]; then
+            echo "::error::$RELEASE_TAG 已指向 $tag_sha，安装包来自 $head_sha。"
+            exit 1
+          fi
+
+      - name: Generate commit release notes
+        run: node scripts/release-notes.mjs "$RELEASE_TAG" > release-notes.md
+
+      # 一次写入全部元数据并公开，覆盖构建期间 Release Drafter 可能写入的内容。
+      - name: Publish release
+        run: |
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --silent \
+            -f tag_name="$RELEASE_TAG" \
+            -f target_commitish="$(git rev-parse HEAD)" \
+            -f name="Connect Studio $RELEASE_TAG" \
+            -F body=@release-notes.md \
+            -F draft=false \
+            -F prerelease=false \
+            -f make_latest=true

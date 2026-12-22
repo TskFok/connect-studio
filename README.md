@@ -170,6 +170,8 @@ npm run release -- --current
 
 发布前会先检查工作区干净、当前分支与 `origin` 完全同步，并在本地执行 `npm test`、`npm run build`、`cargo test`；通过后同步更新 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src/workspaces/db/appVersion.ts` 与 `README.md` 中的“当前版本”，创建 `发布：vX.Y.Z` 提交并推送分支及附注标签 `vX.Y.Z`。
 
+标签推送后，`release.yml` 依次执行三平台 CI、把各平台安装包上传到 Draft Release，并在安装包齐全后才公开。任一步失败时 Release 保持 Draft：偶发错误可在 GitHub Actions 中重跑失败的任务；需要改代码时，推送修复后执行 `npm run release -- --current`。已公开的版本不能重新发布，请发布新版本。
+
 ## 后续规划
 
 - [x] 接入真实 SSH 终端会话、SFTP 文件传输、主机密钥信任与终端加密持久化（Rust 后端）
