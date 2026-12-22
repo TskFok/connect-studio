@@ -1,7 +1,11 @@
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    sync::LazyLock,
+    time::{Duration, Instant},
+};
 use tokio::sync::oneshot;
 
 #[derive(Deserialize, specta::Type)]
@@ -67,14 +71,70 @@ fn format_http_error(error: reqwest::Error) -> String {
     error.to_string()
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ClientKind {
+    Http,
+    Sse,
+}
+
 fn build_http_client(
+    kind: ClientKind,
     ignore_tls_certificate_errors: bool,
 ) -> Result<reqwest::Client, reqwest::Error> {
     reqwest::Client::builder()
         .danger_accept_invalid_certs(ignore_tls_certificate_errors)
-        .redirect(safe_redirect_policy())
+        .redirect(match kind {
+            ClientKind::Http => safe_redirect_policy(),
+            // 重定向可能把携带凭据的请求头转发到其他站点，SSE 一律拒绝跟随。
+            ClientKind::Sse => reqwest::redirect::Policy::none(),
+        })
         .referer(false)
         .build()
+}
+
+/// reqwest 只在构建时读取系统代理和系统信任库；定期重建，让这些设置的变更无需重启即可生效。
+const CLIENT_MAX_AGE: Duration = Duration::from_secs(60);
+
+/// 按用途和证书校验方式分别缓存，忽略证书错误时建立的连接不会被需要校验的请求复用。
+struct HttpClientCache {
+    max_age: Duration,
+    clients: Mutex<HashMap<(ClientKind, bool), (Instant, reqwest::Client)>>,
+}
+
+static HTTP_CLIENTS: LazyLock<HttpClientCache> =
+    LazyLock::new(|| HttpClientCache::new(CLIENT_MAX_AGE));
+
+impl HttpClientCache {
+    fn new(max_age: Duration) -> Self {
+        Self {
+            max_age,
+            clients: Mutex::default(),
+        }
+    }
+
+    async fn get(
+        &self,
+        kind: ClientKind,
+        ignore_tls_certificate_errors: bool,
+    ) -> Result<reqwest::Client, String> {
+        let key = (kind, ignore_tls_certificate_errors);
+        if let Some((built_at, client)) = self.clients.lock().get(&key) {
+            if built_at.elapsed() < self.max_age {
+                return Ok(client.clone());
+            }
+        }
+        // 加载系统信任库是同步 IO，不能占用异步线程，也不持有缓存锁。
+        let client = tauri::async_runtime::spawn_blocking(move || {
+            build_http_client(kind, ignore_tls_certificate_errors)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+        self.clients
+            .lock()
+            .insert(key, (Instant::now(), client.clone()));
+        Ok(client)
+    }
 }
 
 const DEFAULT_TIMEOUT_MS: u64 = 30_000;
@@ -203,13 +263,9 @@ async fn execute_sse(
     payload: SseRequestPayload,
     emit: impl Fn(SseEvent) -> Result<(), String>,
 ) -> Result<(), String> {
-    // 重定向可能把携带凭据的请求头转发到其他站点，SSE 一律拒绝跟随。
-    let client = reqwest::Client::builder()
-        .danger_accept_invalid_certs(payload.ignore_tls_certificate_errors)
-        .redirect(reqwest::redirect::Policy::none())
-        .referer(false)
-        .build()
-        .map_err(|e| e.to_string())?;
+    let client = HTTP_CLIENTS
+        .get(ClientKind::Sse, payload.ignore_tls_certificate_errors)
+        .await?;
     let mut req = client.get(&payload.url);
     for (k, v) in &payload.headers {
         req = req.header(k, v);
@@ -253,10 +309,11 @@ async fn execute_sse(
 }
 
 async fn execute_http(payload: HttpRequestPayload) -> Result<HttpResponsePayload, String> {
-    let start = std::time::Instant::now();
-
-    let client =
-        build_http_client(payload.ignore_tls_certificate_errors).map_err(|e| e.to_string())?;
+    let client = HTTP_CLIENTS
+        .get(ClientKind::Http, payload.ignore_tls_certificate_errors)
+        .await?;
+    // 耗时只统计请求本身，不含偶发的客户端构建。
+    let start = Instant::now();
 
     let method = payload
         .method
@@ -280,7 +337,7 @@ async fn execute_http(payload: HttpRequestPayload) -> Result<HttpResponsePayload
 
 async fn read_response(
     mut resp: reqwest::Response,
-    start: std::time::Instant,
+    start: Instant,
 ) -> Result<HttpResponsePayload, String> {
     let status = resp.status().as_u16();
     let status_text = resp.status().canonical_reason().unwrap_or("").to_string();
@@ -429,7 +486,97 @@ mod tests {
 
     #[test]
     fn builds_http_client_when_certificate_validation_is_ignored() {
-        assert!(build_http_client(true).is_ok());
+        assert!(build_http_client(ClientKind::Http, true).is_ok());
+    }
+
+    /// 每个连接持续应答，直到客户端关闭；返回已接受的连接数。
+    fn spawn_keepalive_server() -> (String, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let accepts = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = accepts.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                let mut stream = stream.unwrap();
+                thread::spawn(move || {
+                    let mut request = [0; 4096];
+                    while stream.read(&mut request).is_ok_and(|size| size > 0) {
+                        if stream
+                            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        (url, accepts)
+    }
+
+    #[tokio::test]
+    async fn cached_client_reuses_connections_until_it_expires() {
+        for (max_age, expected_accepts) in [(Duration::from_secs(600), 1), (Duration::ZERO, 3)] {
+            let (url, accepts) = spawn_keepalive_server();
+            let cache = HttpClientCache::new(max_age);
+            for _ in 0..3 {
+                let client = cache.get(ClientKind::Http, false).await.unwrap();
+                let response = client.get(&url).send().await.unwrap();
+                assert_eq!(response.text().await.unwrap(), "ok");
+            }
+            assert_eq!(
+                accepts.load(std::sync::atomic::Ordering::SeqCst),
+                expected_accepts
+            );
+            assert_eq!(cache.clients.lock().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn verifying_client_never_reuses_an_unverified_tls_connection() {
+        let (certificate, key) = crate::es::security_tests::ephemeral_certificate();
+        #[allow(deprecated)]
+        let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+        let config = std::sync::Arc::new(
+            rustls::ServerConfig::builder_with_provider(provider)
+                .with_safe_default_protocol_versions()
+                .unwrap()
+                .with_no_client_auth()
+                .with_single_cert(vec![certificate], key)
+                .unwrap(),
+        );
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("https://{}/", listener.local_addr().unwrap());
+        let served = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counter = served.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let session = rustls::ServerConnection::new(config.clone()).unwrap();
+                let mut stream = rustls::StreamOwned::new(session, stream.unwrap());
+                let counter = counter.clone();
+                thread::spawn(move || {
+                    let mut request = [0; 4096];
+                    while stream.read(&mut request).is_ok_and(|size| size > 0) {
+                        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if stream
+                            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+
+        let cache = HttpClientCache::new(Duration::from_secs(600));
+        let unverified = cache.get(ClientKind::Http, true).await.unwrap();
+        let response = unverified.get(&url).send().await.unwrap();
+        assert_eq!(response.text().await.unwrap(), "ok");
+        let verified = cache.get(ClientKind::Http, false).await.unwrap();
+        assert!(verified.get(&url).send().await.is_err());
+        assert_eq!(served.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 
     #[test]
@@ -463,7 +610,7 @@ mod tests {
                 ok_response()
             }
         });
-        let client = build_http_client(false).unwrap();
+        let client = build_http_client(ClientKind::Http, false).unwrap();
 
         let response = tauri::async_runtime::block_on(async {
             client
@@ -492,7 +639,7 @@ mod tests {
         let target_addr = target.local_addr().unwrap();
         let location = format!("http://{target_addr}/stolen?token=location-secret");
         let (source_addr, source) = spawn_http_server(1, move |_, _| redirect_response(&location));
-        let client = build_http_client(false).unwrap();
+        let client = build_http_client(ClientKind::Http, false).unwrap();
 
         let error = tauri::async_runtime::block_on(async {
             client
@@ -515,7 +662,7 @@ mod tests {
         let (addr, server) = spawn_http_server(11, |index, _| {
             redirect_response(&format!("/hop/{}", index + 1))
         });
-        let client = build_http_client(false).unwrap();
+        let client = build_http_client(ClientKind::Http, false).unwrap();
 
         let error = tauri::async_runtime::block_on(async {
             client
@@ -632,7 +779,7 @@ mod tests {
             b"\xef\xbb\xbfok".to_vec(),
         ] {
             let response = tauri::http::Response::new(original.clone());
-            let result = read_response(response.into(), std::time::Instant::now())
+            let result = read_response(response.into(), Instant::now())
                 .await
                 .unwrap();
             assert_eq!(result.size_bytes, original.len());
@@ -660,7 +807,7 @@ mod tests {
                 .header("Set-Cookie", "b=2")
                 .body(vec![b'a'; MAX_BODY_BYTES + extra])
                 .unwrap();
-            let read = read_response(response.into(), std::time::Instant::now());
+            let read = read_response(response.into(), Instant::now());
             let result = requests.run(Some("test".into()), None, read).await.unwrap();
             assert!(requests.active.lock().is_empty());
             assert_eq!(result.truncated, extra > 0);
