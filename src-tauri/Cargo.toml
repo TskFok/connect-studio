@@ -18,7 +18,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 bytes = "1"
 # 关闭 default-tls（native-tls / OpenSSL），统一走 rustls(ring)；同时加载系统信任库与 Mozilla 根，保持原有系统 CA 信任。
-reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "charset", "http2", "system-proxy", "rustls-tls", "rustls-tls-native-roots", "rustls-tls-manual-roots", "gzip", "brotli", "deflate"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "charset", "http2", "system-proxy", "rustls-tls", "rustls-tls-native-roots", "rustls-tls-manual-roots", "gzip", "brotli", "deflate"] }
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring", "tls12"] }
 rustls-native-certs = "0.8.3"

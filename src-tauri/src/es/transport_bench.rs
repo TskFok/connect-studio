@@ -22,9 +22,9 @@ fn read_request(stream: &mut BufReader<std::net::TcpStream>) -> bool {
     }
 }
 
-#[test]
+#[tokio::test]
 #[ignore = "手动性能基准，不属于默认测试"]
-fn sequential_clients() {
+async fn sequential_clients() {
     for reuse in [false, true] {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
@@ -61,7 +61,10 @@ fn sequential_clients() {
                     .build()
                     .unwrap()
             };
-            assert_eq!(client.get(&url).send().unwrap().text().unwrap(), "{}");
+            assert_eq!(
+                client.get(&url).send().await.unwrap().text().await.unwrap(),
+                "{}"
+            );
             drop(client);
             times.push(started.elapsed().as_micros());
         }
@@ -81,9 +84,9 @@ fn sequential_clients() {
     }
 }
 
-#[test]
+#[tokio::test]
 #[ignore = "手动性能基准，BENCH_MIB=1|10|100 BENCH_MODE=full|preview"]
-fn response_memory() {
+async fn response_memory() {
     let mib: usize = std::env::var("BENCH_MIB")
         .unwrap_or("1".into())
         .parse()
@@ -117,6 +120,7 @@ fn response_memory() {
         .get(url)
         .timeout(Duration::from_secs(60))
         .send()
+        .await
         .unwrap();
     let started = Instant::now();
     let result = read_response(
@@ -128,7 +132,9 @@ fn response_memory() {
                 max_bytes: 256 * 1024,
             }
         },
+        None,
     )
+    .await
     .unwrap();
     let read_us = started.elapsed().as_micros();
     assert_eq!(result.total_bytes, length as u64);

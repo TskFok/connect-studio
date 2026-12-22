@@ -1,4 +1,6 @@
-use super::{map_reqwest_error, validate_http_url, ExecuteAiHttpRequestPayload};
+use super::{
+    build_ai_http_client, map_reqwest_error, validate_http_url, ExecuteAiHttpRequestPayload,
+};
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::{
@@ -37,14 +39,6 @@ static EARLY_CANCELS: LazyLock<Mutex<VecDeque<String>>> =
 fn registry() -> &'static Mutex<HashMap<String, Arc<StreamState>>> {
     &STREAMS
 }
-static CLIENT: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
-    reqwest::Client::builder()
-        .timeout(Duration::from_secs(120))
-        .connect_timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-        .map_err(|e| format!("无法创建 AI HTTP 客户端：{e}"))
-});
 struct Registration(String);
 impl Drop for Registration {
     fn drop(&mut self) {
@@ -162,7 +156,7 @@ where
         let url = validate_http_url(&payload.url)?;
         let method = reqwest::Method::from_bytes(payload.method.as_bytes())
             .map_err(|e| format!("AI HTTP 方法无效：{e}"))?;
-        let client = CLIENT.as_ref().map_err(Clone::clone)?;
+        let client = build_ai_http_client().await?;
         let mut request = client.request(method, url).header(
             "Accept",
             payload.accept.as_deref().unwrap_or("application/json"),
@@ -300,6 +294,8 @@ mod tests {
     }
     #[tokio::test]
     async fn ai_stream_incremental_utf8_and_http_error() {
+        // 首次构建客户端需加载系统信任库，不计入流式时序。
+        build_ai_http_client().await.unwrap();
         let original = "data: 中文🙂\n\ndata: end\n\n";
         let parts = original.as_bytes().chunks(3).map(|p| p.to_vec()).collect();
         let (url, server) = self::server(parts, "429 Too Many Requests", Duration::from_millis(30));
@@ -455,6 +451,8 @@ mod tests {
 
     #[tokio::test]
     async fn ai_stream_total_deadline_includes_ack_wait() {
+        // 首次构建客户端需加载系统信任库，不计入流式时序。
+        build_ai_http_client().await.unwrap();
         let (url, server) = self::server(
             vec![vec![b'x'; 8192]; 40],
             "200 OK",

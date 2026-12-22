@@ -1,5 +1,3 @@
-#[cfg(test)]
-use std::io::{Read, Write};
 #[cfg(not(unix))]
 use std::path::Path;
 mod ai_stream;
@@ -670,7 +668,7 @@ fn build_fingerprint_tls_config(
 fn es_http_client_builder(
     tls: Option<&ConnectionTlsConfig>,
     insecure_tls: bool,
-) -> Result<reqwest::blocking::ClientBuilder, String> {
+) -> Result<reqwest::ClientBuilder, String> {
     es_http_client_builder_with_ca(tls, insecure_tls, None)
 }
 
@@ -678,9 +676,9 @@ fn es_http_client_builder_with_ca(
     tls: Option<&ConnectionTlsConfig>,
     insecure_tls: bool,
     ca_bytes: Option<&[u8]>,
-) -> Result<reqwest::blocking::ClientBuilder, String> {
+) -> Result<reqwest::ClientBuilder, String> {
     let mode = resolve_tls_mode(tls, insecure_tls);
-    let mut builder = reqwest::blocking::Client::builder()
+    let mut builder = reqwest::Client::builder()
         .timeout(Duration::from_secs(60))
         .connect_timeout(Duration::from_secs(15))
         .redirect(reqwest::redirect::Policy::none());
@@ -723,11 +721,24 @@ fn es_http_client_builder_with_ca(
     Ok(builder)
 }
 
-fn build_es_http_client(
-    tls: Option<&ConnectionTlsConfig>,
+/// 读取 CA 文件和加载系统信任库都是同步 IO，只把取客户端这一步放进阻塞线程池；
+/// 网络请求本身不占用阻塞线程。
+async fn build_es_http_client(
+    tls: Option<ConnectionTlsConfig>,
     insecure_tls: bool,
-) -> Result<reqwest::blocking::Client, String> {
-    http_client_pool::HTTP_CLIENT_POOL.es_client(tls, insecure_tls)
+) -> Result<reqwest::Client, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        http_client_pool::HTTP_CLIENT_POOL.es_client(tls.as_ref(), insecure_tls)
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// 普通 AI 请求与流式 AI 请求共用同一客户端及连接池。
+async fn build_ai_http_client() -> Result<reqwest::Client, String> {
+    tauri::async_runtime::spawn_blocking(|| http_client_pool::HTTP_CLIENT_POOL.ai_client())
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 fn map_reqwest_error(error: reqwest::Error) -> String {
@@ -954,13 +965,13 @@ fn build_remote_curl_script(payload: &ExecuteSshHttpRequestPayload) -> String {
     script
 }
 
-fn perform_es_http_request(
+async fn perform_es_http_request(
     payload: ExecuteEsHttpRequestPayload,
 ) -> Result<HttpResponsePayload, DiagnosticFailure> {
-    perform_es_http_request_with_timeout(payload, Duration::from_secs(60))
+    perform_es_http_request_with_timeout(payload, Duration::from_secs(60)).await
 }
 
-fn perform_es_http_request_with_timeout(
+async fn perform_es_http_request_with_timeout(
     payload: ExecuteEsHttpRequestPayload,
     timeout: Duration,
 ) -> Result<HttpResponsePayload, DiagnosticFailure> {
@@ -985,8 +996,9 @@ fn perform_es_http_request_with_timeout(
 
     let mode = http_response_reader::read_mode(payload.read_mode.as_deref(), payload.preview_bytes)
         .map_err(|error| DiagnosticFailure::new(error, diagnostics.clone()))?;
-    let client =
-        build_es_http_client(payload.tls.as_ref(), payload.insecure_tls).map_err(|error| {
+    let client = build_es_http_client(payload.tls.clone(), payload.insecure_tls)
+        .await
+        .map_err(|error| {
             diagnostics.push(error.clone());
             DiagnosticFailure::new(error, diagnostics.clone())
         })?;
@@ -994,7 +1006,7 @@ fn perform_es_http_request_with_timeout(
         diagnostics.push(error.to_string());
         DiagnosticFailure::new(format!("HTTP 方法无效：{error}"), diagnostics.clone())
     })?;
-    // 请求级期限也传入 reqwest 异步 body，避免逐块 Read 重置总超时。
+    // 请求级期限覆盖从连接到响应体读完的全过程，逐块读取不会重置总超时。
     let mut request = client
         .request(method, url)
         .timeout(timeout)
@@ -1021,7 +1033,7 @@ fn perform_es_http_request_with_timeout(
             .body(payload.body_text);
     }
 
-    let response = request.send().map_err(|error| {
+    let response = request.send().await.map_err(|error| {
         let message = map_reqwest_error(error);
         diagnostics.push(message.clone());
         DiagnosticFailure::new(message, diagnostics.clone())
@@ -1044,17 +1056,13 @@ fn perform_es_http_request_with_timeout(
                     .then(|| value.trim().trim_matches('"').to_owned())
             })
         });
-    let result = match charset.as_deref() {
-        Some(charset) => {
-            http_response_reader::read_response_with_charset(response, mode, Some(charset))
-        }
-        None => http_response_reader::read_response(response, mode),
-    }
-    .map_err(|error| {
-        let message = format!("读取 Elasticsearch 响应失败：{error}");
-        diagnostics.push(message.clone());
-        DiagnosticFailure::new(message, diagnostics.clone())
-    })?;
+    let result = http_response_reader::read_response(response, mode, charset.as_deref())
+        .await
+        .map_err(|error| {
+            let message = format!("读取 Elasticsearch 响应失败：{error}");
+            diagnostics.push(message.clone());
+            DiagnosticFailure::new(message, diagnostics.clone())
+        })?;
 
     diagnostics.push(format!("收到 Elasticsearch 响应，状态 {}。", status_code));
     Ok(HttpResponsePayload {
@@ -1087,7 +1095,9 @@ fn looks_like_elasticsearch_probe_response(path: &str, body_text: &str) -> bool 
     path == "/_security/_authenticate" && body_text.contains("\"username\"")
 }
 
-fn perform_es_connection_validation(payload: ValidateEsConnectionPayload) -> HttpResponsePayload {
+async fn perform_es_connection_validation(
+    payload: ValidateEsConnectionPayload,
+) -> HttpResponsePayload {
     if let Err(error) = validate_http_url(&payload.base_url) {
         return build_request_failed_payload(error, vec![]);
     }
@@ -1111,7 +1121,7 @@ fn perform_es_connection_validation(payload: ValidateEsConnectionPayload) -> Htt
             read_mode: Some("full".into()),
             preview_bytes: None,
         };
-        match perform_es_http_request(probe_payload) {
+        match perform_es_http_request(probe_payload).await {
             Ok(response) => {
                 diagnostics.push(format!(
                     "探测 {path} -> {} {}",
@@ -1145,7 +1155,7 @@ fn perform_es_connection_validation(payload: ValidateEsConnectionPayload) -> Htt
         .unwrap_or_else(|| build_request_failed_payload("连接验证失败。".into(), diagnostics))
 }
 
-fn perform_ai_http_request(
+async fn perform_ai_http_request(
     payload: ExecuteAiHttpRequestPayload,
 ) -> Result<HttpResponsePayload, DiagnosticFailure> {
     let parsed_url =
@@ -1157,15 +1167,10 @@ fn perform_ai_http_request(
         parsed_url.path()
     )];
 
-    let client = http_client_pool::HTTP_CLIENT_POOL
-        .ai_client()
-        .map_err(|error| {
-            diagnostics.push(error.to_string());
-            DiagnosticFailure::new(
-                format!("无法创建 AI HTTP 客户端：{error}"),
-                diagnostics.clone(),
-            )
-        })?;
+    let client = build_ai_http_client().await.map_err(|error| {
+        diagnostics.push(error.clone());
+        DiagnosticFailure::new(error, diagnostics.clone())
+    })?;
     let method = Method::from_bytes(payload.method.as_bytes()).map_err(|error| {
         diagnostics.push(error.to_string());
         DiagnosticFailure::new(format!("AI HTTP 方法无效：{error}"), diagnostics.clone())
@@ -1197,7 +1202,7 @@ fn perform_ai_http_request(
             .body(body_text);
     }
 
-    let response = request.send().map_err(|error| {
+    let response = request.send().await.map_err(|error| {
         let message = map_reqwest_error(error);
         diagnostics.push(message.clone());
         DiagnosticFailure::new(message, diagnostics.clone())
@@ -1208,8 +1213,8 @@ fn perform_ai_http_request(
         .canonical_reason()
         .map(|value| value.to_string())
         .unwrap_or_else(|| status.as_str().to_string());
-    let body_text = response.text().map_err(|error| {
-        let message = format!("读取 AI 服务响应失败：{error}");
+    let body_text = response.text().await.map_err(|error| {
+        let message = format!("读取 AI 服务响应失败：{}", map_reqwest_error(error));
         diagnostics.push(message.clone());
         DiagnosticFailure::new(message, diagnostics.clone())
     })?;
@@ -1346,21 +1351,17 @@ fn perform_ssh_http_request_registered(
 pub(crate) async fn execute_es_http_request(
     payload: ExecuteEsHttpRequestPayload,
 ) -> Result<HttpResponsePayload, String> {
-    tauri::async_runtime::spawn_blocking(move || match perform_es_http_request(payload) {
+    Ok(match perform_es_http_request(payload).await {
         Ok(response) => response,
         Err(error) => build_request_failed_payload(error.message, error.diagnostics),
     })
-    .await
-    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 pub(crate) async fn validate_es_connection(
     payload: ValidateEsConnectionPayload,
 ) -> Result<HttpResponsePayload, String> {
-    tauri::async_runtime::spawn_blocking(move || perform_es_connection_validation(payload))
-        .await
-        .map_err(|error| error.to_string())
+    Ok(perform_es_connection_validation(payload).await)
 }
 
 #[tauri::command]
@@ -1389,12 +1390,10 @@ pub(crate) fn ack_ai_stream_chunk(request_id: String, sequence: u64) -> Result<(
 pub(crate) async fn execute_ai_http_request(
     payload: ExecuteAiHttpRequestPayload,
 ) -> Result<HttpResponsePayload, String> {
-    tauri::async_runtime::spawn_blocking(move || match perform_ai_http_request(payload) {
+    Ok(match perform_ai_http_request(payload).await {
         Ok(response) => response,
         Err(error) => build_request_failed_payload(error.message, error.diagnostics),
     })
-    .await
-    .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -1437,7 +1436,7 @@ pub(crate) async fn validate_ssh_tunnel(
 }
 
 #[cfg(test)]
-mod security_tests;
+pub(crate) mod security_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1464,8 +1463,8 @@ mod tests {
         })).unwrap()
     }
 
-    #[test]
-    fn es_total_timeout_stops_dripping_preview_and_full_responses() {
+    #[tokio::test]
+    async fn es_total_timeout_stops_dripping_preview_and_full_responses() {
         use std::io::{Read, Write};
         for mode in ["full", "preview"] {
             let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1491,29 +1490,32 @@ mod tests {
             payload.read_mode = Some(mode.into());
             payload.preview_bytes = Some(2);
             let started = std::time::Instant::now();
-            let result = perform_es_http_request_with_timeout(payload, Duration::from_millis(180));
+            let result =
+                perform_es_http_request_with_timeout(payload, Duration::from_millis(180)).await;
             assert!(result.is_err());
             assert!(started.elapsed() < Duration::from_millis(700));
             server.join().unwrap();
         }
     }
 
-    #[test]
-    fn rejects_cross_origin_requests_before_sending_credentials() {
+    #[tokio::test]
+    async fn rejects_cross_origin_requests_before_sending_credentials() {
         let failure = perform_es_http_request(request_payload(
             "http://127.0.0.1:0/",
             "https://es.example.invalid",
         ))
+        .await
         .unwrap_err();
         assert!(failure.message.contains("同源"), "{}", failure.message);
     }
 
-    #[test]
-    fn rejects_url_credentials_without_echoing_them() {
+    #[tokio::test]
+    async fn rejects_url_credentials_without_echoing_them() {
         let failure = perform_es_http_request(request_payload(
             "http://fixture-user:fixture-password@127.0.0.1:0/",
             "http://127.0.0.1:0",
         ))
+        .await
         .unwrap_err();
         assert!(
             failure.message.contains("用户名或密码"),
@@ -1551,14 +1553,14 @@ mod tests {
         }
     }
 
-    #[test]
-    fn rejects_missing_tls_fingerprint_when_building_client() {
+    #[tokio::test]
+    async fn rejects_missing_tls_fingerprint_when_building_client() {
         let tls = ConnectionTlsConfig {
             mode: Some(ConnectionTlsMode::CertificateFingerprint),
             ca_path: None,
             fingerprint: None,
         };
-        assert!(build_es_http_client(Some(&tls), false).is_err());
+        assert!(build_es_http_client(Some(tls), false).await.is_err());
     }
 
     #[test]

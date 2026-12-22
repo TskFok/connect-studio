@@ -2,7 +2,7 @@ use super::{
     es_http_client_builder_with_ca, resolve_tls_mode, ConnectionTlsConfig, ConnectionTlsMode,
 };
 use parking_lot::Mutex;
-use reqwest::blocking::Client;
+use reqwest::Client;
 use sha2::{Digest, Sha256};
 use std::{collections::VecDeque, fs, path::PathBuf, sync::LazyLock, time::Duration};
 
@@ -217,8 +217,8 @@ mod tests {
         assert_eq!(pool.state.lock().es.len(), 8);
         assert_eq!(pool.build_count.load(Ordering::Relaxed), 9);
     }
-    #[test]
-    fn same_config_reuses_keepalive_connection() {
+    #[tokio::test]
+    async fn same_config_reuses_keepalive_connection() {
         let pool = HttpClientPool::default();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -257,14 +257,14 @@ mod tests {
             let request = client
                 .get(format!("http://{addr}/"))
                 .header("Authorization", format!("Bearer fixture-{i}"));
-            let response = request.send().unwrap();
+            let response = request.send().await.unwrap();
             assert_eq!(
                 response.status(),
                 reqwest::StatusCode::OK,
                 "{:?}",
                 response.headers()
             );
-            assert_eq!(response.text().unwrap(), "{}");
+            assert_eq!(response.text().await.unwrap(), "{}");
             times.push(started.elapsed().as_micros());
         }
         let headers = server.join().unwrap();
@@ -287,8 +287,8 @@ mod tests {
             times[9], times[18]
         );
     }
-    #[test]
-    fn non_success_es_response_uses_bounded_preview() {
+    #[tokio::test]
+    async fn non_success_es_response_uses_bounded_preview() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/", listener.local_addr().unwrap());
         let server = std::thread::spawn(move || {
@@ -313,7 +313,7 @@ mod tests {
             "readMode": "preview", "previewBytes": 5
         }))
         .unwrap();
-        let response = crate::es::perform_es_http_request(payload).unwrap();
+        let response = crate::es::perform_es_http_request(payload).await.unwrap();
         assert_eq!(response.status, 400);
         assert!(!response.ok);
         assert_eq!(response.body_text, "error");

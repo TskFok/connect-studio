@@ -8,7 +8,7 @@ use rustls::{
     server::{ClientHello, ResolvesServerCert},
     sign::CertifiedKey,
 };
-use std::io::Cursor;
+use std::io::{Cursor, Read, Write};
 
 #[test]
 fn ai_key_stays_bound_to_its_saved_origin_after_config_failure_and_restart() {
@@ -158,8 +158,8 @@ fn request_boundary_allows_only_same_origin_http_urls_without_credentials() {
     .is_err());
 }
 
-#[test]
-fn ai_rejects_url_credentials_before_request_or_diagnostics() {
+#[tokio::test]
+async fn ai_rejects_url_credentials_before_request_or_diagnostics() {
     let result = perform_ai_http_request(ExecuteAiHttpRequestPayload {
         url: "https://fixture-user:fixture-password@ai.example.invalid/".into(),
         method: "GET".into(),
@@ -168,6 +168,7 @@ fn ai_rejects_url_credentials_before_request_or_diagnostics() {
         content_type: None,
         accept: None,
     })
+    .await
     .unwrap_err();
     assert!(result.message.contains("用户名或密码"));
     assert!(!format!("{result:?}").contains("fixture-password"));
@@ -188,7 +189,7 @@ fn der(tag: u8, content: &[u8]) -> Vec<u8> {
     result
 }
 
-fn ephemeral_certificate() -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
+pub(crate) fn ephemeral_certificate() -> (CertificateDer<'static>, PrivateKeyDer<'static>) {
     let random = SystemRandom::new();
     let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_ASN1_SIGNING, &random).unwrap();
     let key =
@@ -347,10 +348,10 @@ fn pinned_tls_still_rejects_forged_handshake_signatures() {
     }
 }
 
-fn request_local_tls_fixture(
+async fn request_local_tls_fixture(
     matching_pin: bool,
     redirect: bool,
-) -> (Result<reqwest::blocking::Response, reqwest::Error>, Vec<u8>) {
+) -> (Result<reqwest::Response, reqwest::Error>, Vec<u8>) {
     let (certificate, key) = ephemeral_certificate();
     let expected = if matching_pin {
         format!(
@@ -413,18 +414,19 @@ fn request_local_tls_fixture(
     let response = client
         .get(format!("https://{address}/"))
         .header("Authorization", "Bearer fixture-credential")
-        .send();
+        .send()
+        .await;
     (response, server.join().unwrap())
 }
 
-#[test]
-fn reqwest_enforces_leaf_pin_before_sending_http_authorization() {
-    let (response, received) = request_local_tls_fixture(true, false);
+#[tokio::test]
+async fn reqwest_enforces_leaf_pin_before_sending_http_authorization() {
+    let (response, received) = request_local_tls_fixture(true, false).await;
     assert_eq!(response.unwrap().status(), StatusCode::OK);
     assert!(String::from_utf8(received)
         .unwrap()
         .contains("Bearer fixture-credential"));
-    let (response, received) = request_local_tls_fixture(false, false);
+    let (response, received) = request_local_tls_fixture(false, false).await;
     assert!(response.is_err());
     assert!(
         received.is_empty(),
@@ -432,8 +434,8 @@ fn reqwest_enforces_leaf_pin_before_sending_http_authorization() {
     );
 }
 
-#[test]
-fn es_http_client_does_not_follow_redirects() {
-    let (response, _) = request_local_tls_fixture(true, true);
+#[tokio::test]
+async fn es_http_client_does_not_follow_redirects() {
+    let (response, _) = request_local_tls_fixture(true, true).await;
     assert_eq!(response.unwrap().status(), StatusCode::TEMPORARY_REDIRECT);
 }
