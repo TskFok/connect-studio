@@ -1,5 +1,4 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
-import { readFileSync } from "node:fs";
 import { Profiler } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DatabaseSyncPreviewModal } from "../components/databaseCompare/DatabaseSyncPreviewModal";
@@ -20,11 +19,6 @@ const target: CompareEndpointInfo = {
   connection_name: "测试环境",
   database: "target_db",
 };
-
-const databaseCompareModalStyles = readFileSync(
-  "src/workspaces/db/components/databaseCompare/DatabaseCompareModal.css",
-  "utf8"
-);
 
 const safePreview: DatabaseSyncPreview = {
   plan_fingerprint:
@@ -162,26 +156,15 @@ function manyOperations(count = 1001): DatabaseSyncPreview {
 
 function nextSyncPage(name: string) {
   fireEvent.click(
-    within(screen.getByRole("navigation", { name })).getByTitle("Next Page")
+    within(screen.getByRole("navigation", { name })).getByRole("button", {
+      name: "下一页",
+    })
   );
 }
 
 describe("DatabaseSyncPreviewModal", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    Object.defineProperty(window, "matchMedia", {
-      configurable: true,
-      value: vi.fn().mockImplementation((query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      })),
-    });
   });
 
   it("固定展示同步方向、摘要、操作类型、风险和全部只读 SQL", () => {
@@ -224,28 +207,17 @@ describe("DatabaseSyncPreviewModal", () => {
   it("让弹窗正文独立纵向滚动并保留标题和页脚", () => {
     renderPreview();
 
-    const modalContent = document.querySelector(
-      ".database-sync-preview-modal .ant-modal-content"
-    ) as HTMLElement | null;
-    const modalBody = document.querySelector(
-      ".database-sync-preview-modal .ant-modal-body"
-    ) as HTMLElement | null;
-    const modalFooter = screen
-      .getByRole("button", { name: "返回对比结果" })
-      .closest(".ant-modal-footer");
-    const modalTitle = screen.getByText("同步 SQL 预览");
-
-    expect(modalContent).not.toBeNull();
-    expect(modalBody).not.toBeNull();
-    expect(modalContent?.style.display).toBe("flex");
-    expect(modalContent?.style.flexDirection).toBe("column");
-    expect(modalContent?.style.maxHeight).toBe("calc(100dvh - 48px)");
-    expect(modalBody?.style.flex).toBe("1 1 auto");
-    expect(modalBody?.style.minHeight).toMatch(/^0(px)?$/);
-    expect(modalBody?.style.overflowY).toBe("auto");
-    expect(modalBody?.style.scrollbarGutter).toBe("stable");
-    expect(modalBody?.contains(modalTitle)).toBe(false);
-    expect(modalBody?.contains(modalFooter)).toBe(false);
+    const dialog = screen.getByRole("dialog", { name: "同步 SQL 预览" });
+    const body = screen
+      .getByRole("region", { name: "同步操作" })
+      .closest(".overflow-y-auto");
+    expect(dialog).toHaveClass("flex", "flex-col", "overflow-hidden");
+    expect(dialog).toContainElement(body as HTMLElement);
+    expect(body).toHaveClass("min-h-0", "flex-1");
+    expect(body).not.toContainElement(screen.getByText("同步 SQL 预览"));
+    expect(body).not.toContainElement(
+      screen.getByRole("button", { name: "返回对比结果" })
+    );
   });
 
   it("关闭按钮名称准确说明预览态和结果态的不同副作用", () => {
@@ -360,9 +332,9 @@ describe("DatabaseSyncPreviewModal", () => {
     expect(
       screen.getByText("删除操作不可由本工具自动恢复")
     ).toBeInTheDocument();
-    expect(
-      screen.getByTestId("database-sync-destructive-warning-icon")
-    ).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "请确认目标端表或字段可以永久删除"
+    );
     const confirm = screen.getByRole("button", {
       name: "确认并执行删除同步",
     });
@@ -376,7 +348,7 @@ describe("DatabaseSyncPreviewModal", () => {
     fireEvent.click(confirm);
 
     expect(onConfirm).toHaveBeenCalledOnce();
-    expect(confirm).toHaveClass("ant-btn-dangerous");
+    expect(confirm).toHaveClass("bg-destructive");
   });
 
   it("计划指纹变化时旧确认立即失效", () => {
@@ -470,7 +442,8 @@ describe("DatabaseSyncPreviewModal", () => {
       screen.queryByRole("button", { name: "关闭同步预览" })
     ).not.toBeInTheDocument();
 
-    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    fireEvent.click(screen.getByRole("dialog").parentElement!);
     fireEvent.click(confirm);
     expect(onBack).not.toHaveBeenCalled();
     expect(onConfirm).not.toHaveBeenCalled();
@@ -531,13 +504,29 @@ describe("DatabaseSyncPreviewModal", () => {
     );
   });
 
-  it("减少动画下保留静态不确定进度并关闭所有进度动画", () => {
-    expect(databaseCompareModalStyles).toMatch(
-      /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.database-sync-progress--indeterminate \.ant-progress-bg \{[\s\S]*?width: 35% !important;[\s\S]*?animation: none;/
+  it("减少动画下未知进度显示为静态条，已知进度不做过渡", () => {
+    const { rerender } = renderPreview({ executing: true });
+    expect(screen.getByRole("progressbar").firstElementChild).toHaveClass(
+      "w-[35%]",
+      "animate-progress-indeterminate",
+      "motion-reduce:animate-none"
     );
-    expect(databaseCompareModalStyles).toMatch(
-      /@media \(prefers-reduced-motion: reduce\)[\s\S]*?\.database-sync-progress\s+\.ant-progress\.ant-progress-status-active\s+\.ant-progress-bg::before \{[\s\S]*?animation: none !important;/
+
+    rerender(
+      <DatabaseSyncPreviewModal
+        {...baseProps}
+        executing
+        progress={{
+          plan_fingerprint: safePreview.plan_fingerprint,
+          phase: "executing",
+          current: 1,
+          total: 4,
+        }}
+      />
     );
+    const bar = screen.getByRole("progressbar").firstElementChild;
+    expect(bar).toHaveStyle({ width: "25%" });
+    expect(bar).toHaveClass("motion-reduce:transition-none");
   });
 
   it("部分失败时同时展示成功、失败和未执行项", () => {
@@ -701,8 +690,8 @@ describe("DatabaseSyncPreviewModal", () => {
     });
     const blockers = screen.getByRole("region", { name: "阻塞项目" });
     const skipped = screen.getByRole("region", { name: "已跳过项目" });
-    expect(blockers.querySelectorAll(".ant-list-item")).toHaveLength(20);
-    expect(skipped.querySelectorAll(".ant-list-item")).toHaveLength(20);
+    expect(within(blockers).getAllByRole("listitem")).toHaveLength(20);
+    expect(within(skipped).getAllByRole("listitem")).toHaveLength(20);
     nextSyncPage("阻塞项目分页");
     expect(within(blockers).getByText("阻塞 21")).toBeInTheDocument();
     expect(within(skipped).getByText("跳过 blocked_1")).toBeInTheDocument();
@@ -775,8 +764,8 @@ describe("DatabaseSyncPreviewModal", () => {
     const { rerender } = renderPreview({ preview, executionResult: result });
     const completed = screen.getByRole("region", { name: "已成功执行的语句" });
     const pending = screen.getByRole("region", { name: "未执行操作" });
-    expect(completed.querySelectorAll(".ant-list-item")).toHaveLength(20);
-    expect(pending.querySelectorAll(".ant-list-item")).toHaveLength(20);
+    expect(within(completed).getAllByRole("listitem")).toHaveLength(20);
+    expect(within(pending).getAllByRole("listitem")).toHaveLength(20);
     nextSyncPage("已成功执行的语句分页");
     expect(
       within(completed).getByText("unknown-completed / 第 8 条 SQL")
@@ -800,7 +789,7 @@ describe("DatabaseSyncPreviewModal", () => {
     ).toBeInTheDocument();
     expect(within(pending).getByText("table_51 / 创建表")).toBeInTheDocument();
   });
-  it("一千个多行 SQL 操作的首屏和键盘换页均只挂载 20 张卡片", () => {
+  it("一千个多行 SQL 操作的首屏和换页均只挂载 20 张卡片", () => {
     const commits: { phase: string; duration: number }[] = [];
     render(
       <Profiler
@@ -818,10 +807,10 @@ describe("DatabaseSyncPreviewModal", () => {
     commits.length = 0;
     const next = within(
       screen.getByRole("navigation", { name: "同步操作分页" })
-    ).getByTitle("Next Page");
+    ).getByRole("button", { name: "下一页" });
     next.focus();
     expect(next).toHaveFocus();
-    fireEvent.keyDown(next, { key: "Enter", keyCode: 13 });
+    fireEvent.click(next);
     expect(screen.getAllByRole("article")[0]).toHaveAccessibleName(
       "table_21 创建表 普通"
     );

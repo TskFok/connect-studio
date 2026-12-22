@@ -14,6 +14,7 @@ import type { DataTaskRequest } from "../types/dataTasks";
 import { dataTaskModeLabels } from "../utils/dataTaskCapabilities";
 import type { ConnectionConfig } from "../types";
 import { dataSnapshot } from "./dataTaskFixtures";
+import { pickSearchable, selectOption } from "./selectOption";
 vi.mock("../services/tauriCommands", () => ({
   listCompareDatabases: vi.fn().mockResolvedValue(["src", "dest"]),
 }));
@@ -112,15 +113,6 @@ beforeEach(() => {
       { id: "a", name: "源连接" },
       { id: "b", name: "目标连接" },
     ] as ConnectionConfig[],
-  });
-  Object.defineProperty(window, "matchMedia", {
-    configurable: true,
-    writable: true,
-    value: vi.fn().mockImplementation(() => ({
-      matches: false,
-      addListener: vi.fn(),
-      removeListener: vi.fn(),
-    })),
   });
 });
 
@@ -380,8 +372,8 @@ it("关闭恢复草稿后改从传输入口打开，使用新入口的类型、�
   expect(screen.getByRole("dialog", { name: "数据传输" })).toBeInTheDocument();
   expect(screen.queryByText("dest")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "下一步" })).toBeDisabled();
-  await selectPanelOption("目标端保存连接", "目标连接");
-  await selectPanelOption("目标端数据库 / schema", "dest");
+  await selectOption("目标端保存连接", "目标连接");
+  await pickSearchable("目标端数据库 / schema", "dest");
   fireEvent.click(screen.getByRole("button", { name: "下一步" }));
   await waitFor(() =>
     expect(screen.getAllByDisplayValue("users")).toHaveLength(2)
@@ -429,8 +421,8 @@ it("关闭恢复草稿后同类型新种子覆盖旧源端和映射，后台任�
   expect(screen.queryByText("源连接")).not.toBeInTheDocument();
   expect(screen.queryByText("src")).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "下一步" })).toBeDisabled();
-  await selectPanelOption("目标端保存连接", "源连接");
-  await selectPanelOption("目标端数据库 / schema", "src");
+  await selectOption("目标端保存连接", "源连接");
+  await pickSearchable("目标端数据库 / schema", "src");
   fireEvent.click(screen.getByRole("button", { name: "下一步" }));
   await waitFor(() =>
     expect(screen.getAllByDisplayValue("users")).toHaveLength(2)
@@ -443,13 +435,49 @@ it("关闭恢复草稿后同类型新种子覆盖旧源端和映射，后台任�
   expect(api.cancelDataTask).not.toHaveBeenCalled();
 });
 
-async function selectPanelOption(label: string, option: string) {
-  fireEvent.mouseDown(screen.getByRole("combobox", { name: label }));
-  const selected = await screen.findByRole("option", { name: option });
-  await act(async () => {
-    fireEvent.click(selected);
+it("向导填写到一半时关闭再打开，保留步骤、端点和映射", async () => {
+  const panel = (open: boolean) => (
+    <DataTaskPanel open={open} kind="row_sync" onClose={() => {}} />
+  );
+  const view = await renderPanel(panel(true));
+  await selectOption("源端保存连接", "源连接");
+  await pickSearchable("源端数据库 / schema", "src");
+  await selectOption("目标端保存连接", "目标连接");
+  await pickSearchable("目标端数据库 / schema", "dest");
+  fireEvent.click(screen.getByRole("button", { name: "下一步" }));
+  await screen.findByRole("combobox", { name: "选择源表" });
+  await pickSearchable("选择源表", "users");
+  fireEvent.change(screen.getByLabelText("目标表 1"), {
+    target: { value: "people" },
   });
-}
+
+  await act(async () => view.rerender(panel(false)));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  await act(async () => view.rerender(panel(true)));
+
+  expect(screen.getByLabelText("源表 1")).toHaveValue("users");
+  expect(screen.getByLabelText("目标表 1")).toHaveValue("people");
+  fireEvent.click(screen.getByRole("button", { name: "上一步" }));
+  expect(screen.getByText("源连接")).toBeInTheDocument();
+  expect(screen.getByText("dest")).toBeInTheDocument();
+});
+
+it("新建任务会清空未提交的配置", async () => {
+  const running = {
+    ...dataSnapshot,
+    status: "executing" as const,
+    preview: null,
+  };
+  useDataTaskStore.setState({ tasks: { t: running }, selectedTaskId: null });
+  await renderPanel(<DataTaskPanel open kind="row_sync" onClose={() => {}} />);
+  await selectOption("源端保存连接", "源连接");
+  await pickSearchable("源端数据库 / schema", "src");
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "新建任务" }));
+  });
+  expect(screen.queryByText("源连接")).not.toBeInTheDocument();
+  expect(api.cancelDataTask).not.toHaveBeenCalled();
+});
 
 async function restoreSyncDraft() {
   const request = {

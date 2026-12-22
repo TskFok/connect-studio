@@ -1,15 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
-import {
-  Alert,
-  Button,
-  Card,
-  Flex,
-  Form,
-  AutoComplete,
-  Select,
-  Space,
-  Steps,
-} from "antd";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ArrowRight, Loader2 } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useDataTaskStore } from "../../stores/dataTaskStore";
 import { listCompareDatabases } from "../../services/tauriCommands";
@@ -23,6 +18,7 @@ import {
   defaultDataTaskMappings,
 } from "../../utils/dataTaskCapabilities";
 import type {
+  ColumnMapping,
   DataEndpoint,
   DataTaskCapabilities,
   DataTaskKind,
@@ -31,11 +27,31 @@ import type {
   DataTaskSeed,
   TableMapping,
 } from "../../types/dataTasks";
+import { readSafeInputValue } from "../../utils/safeInputUtils";
+import { OptionSelect } from "../common/OptionSelect";
+import { SearchableSelect } from "../common/SearchableSelect";
+import { TaskSection } from "./TaskSection";
+
+/** 向导中尚未提交的配置；面板关闭时向导会卸载，由面板保存以便重开后恢复。 */
+export interface DataTaskDraft
+  extends Omit<DataTaskRequest, "protocol_version"> {
+  step: number;
+  /** 映射所对应的源与目标；与当前端点不一致时需重新生成映射。 */
+  mappedEndpoints: string | null;
+}
+
+const MAX_MAPPINGS = 100;
+const STEPS = ["源与目标", "表与字段映射", "模式与预检"];
+
+export function endpointsKey(source: DataEndpoint, target: DataEndpoint) {
+  return JSON.stringify([source, target]);
+}
 
 export interface DataTaskWizardProps {
   kind: DataTaskKind;
   seed?: DataTaskSeed;
-  initialRequest?: DataTaskRequest;
+  initialDraft?: DataTaskDraft;
+  onDraftChange?: (draft: DataTaskDraft) => void;
   onStarted: (taskId: string) => void;
   onInvalidate?: () => void;
   disabled?: boolean;
@@ -43,7 +59,8 @@ export interface DataTaskWizardProps {
 export function DataTaskWizard({
   kind,
   seed,
-  initialRequest,
+  initialDraft,
+  onDraftChange,
   onStarted,
   onInvalidate,
   disabled = false,
@@ -51,11 +68,11 @@ export function DataTaskWizard({
   const saved = useConnectionStore((state) => state.savedConnections);
   const busy = useDataTaskStore((state) => state.busy);
   const [source, setSource] = useState<DataEndpoint>(
-    initialRequest?.source ??
+    initialDraft?.source ??
       seed?.source ?? { saved_connection_id: "", database: "" }
   );
   const [target, setTarget] = useState<DataEndpoint>(
-    initialRequest?.target ?? {
+    initialDraft?.target ?? {
       saved_connection_id: "",
       database: "",
     }
@@ -65,7 +82,7 @@ export function DataTaskWizard({
     target: string[];
   }>({ source: [], target: [] });
   const [mappings, setMappings] = useState<TableMapping[]>(
-    initialRequest?.mappings ??
+    initialDraft?.mappings ??
       (seed?.tables ?? []).map((table) => ({
         source_table: table,
         target_table: table,
@@ -73,18 +90,17 @@ export function DataTaskWizard({
       }))
   );
   const [mode, setMode] = useState<DataTaskMode>(
-    initialRequest?.mode ?? (kind === "row_sync" ? "merge" : "append")
+    initialDraft?.mode ?? (kind === "row_sync" ? "merge" : "append")
   );
   const [capabilities, setCapabilities] = useState<DataTaskCapabilities | null>(
     null
   );
   const [error, setError] = useState<string | null>(null);
-  const [step, setStep] = useState(0);
+  const [step, setStep] = useState(initialDraft?.step ?? 0);
   const mappingEndpoints = useRef<string | null>(
-    initialRequest
-      ? JSON.stringify([initialRequest.source, initialRequest.target])
-      : null
+    initialDraft?.mappedEndpoints ?? null
   );
+  const listId = useId();
   const previousConfigs = useRef("");
   const previousEndpointIds = useRef("");
   const endpointIds = JSON.stringify([
@@ -152,13 +168,13 @@ export function DataTaskWizard({
         .then((value) => {
           if (current) {
             setCapabilities(value);
-            const endpoints = JSON.stringify([source, target]);
+            const endpoints = endpointsKey(source, target);
             if (mappingEndpoints.current !== endpoints) {
               const selected = JSON.parse(selectedSeedTables) as string[];
               const defaults = selected.length
                 ? defaultDataTaskMappings(value, selected)
                 : [];
-              setMappings(defaults.length <= 100 ? defaults : []);
+              setMappings(defaults.length <= MAX_MAPPINGS ? defaults : []);
               mappingEndpoints.current = endpoints;
             }
           }
@@ -171,11 +187,22 @@ export function DataTaskWizard({
       current = false;
     };
   }, [source, target, selectedConfigs, selectedSeedTables]);
+  useEffect(() => {
+    onDraftChange?.({
+      kind,
+      source,
+      target,
+      mappings,
+      mode,
+      step,
+      mappedEndpoints: mappingEndpoints.current,
+    });
+  }, [kind, source, target, mappings, mode, step, onDraftChange]);
   const modes = availableDataTaskModes(capabilities, kind);
   const mappingValid = useMemo(
     () =>
       mappings.length > 0 &&
-      mappings.length <= 100 &&
+      mappings.length <= MAX_MAPPINGS &&
       new Set(mappings.map((m) => m.target_table)).size === mappings.length &&
       mappings.every(
         (m) =>
@@ -202,6 +229,39 @@ export function DataTaskWizard({
       items.map((m, i) => (i === index ? { ...m, ...value } : m))
     );
   };
+  const updateColumn = (
+    index: number,
+    columnIndex: number,
+    value: Partial<ColumnMapping>
+  ) =>
+    updateMapping(index, {
+      columns: mappings[index]!.columns.map((column, i) =>
+        i === columnIndex ? { ...column, ...value } : column
+      ),
+    });
+  const sourceTables = mappings
+    .map((mapping) => mapping.source_table)
+    .filter(Boolean);
+  /** 选中源表时按同名匹配目标表和字段；取消时移除它的映射。未填写源表的空行一并清掉。 */
+  const toggleSourceTable = (
+    available: DataTaskCapabilities,
+    table: string
+  ) => {
+    changed();
+    const filled = mappings.filter((mapping) => mapping.source_table);
+    setMappings(
+      sourceTables.includes(table)
+        ? filled.filter((mapping) => mapping.source_table !== table)
+        : [
+            ...filled,
+            defaultDataTaskMappings(available, [table])[0] ?? {
+              source_table: table,
+              target_table: table,
+              columns: [],
+            },
+          ]
+    );
+  };
   const start = async () => {
     setError(null);
     try {
@@ -220,122 +280,84 @@ export function DataTaskWizard({
     }
   };
   return (
-    <Space direction="vertical" style={{ width: "100%" }}>
-      <Alert
-        type="info"
-        showIcon
-        message="目标物理表必须已存在；建表和改表请使用数据库结构同步。执行使用预览冻结的源快照。"
-      />
-      <Steps
-        size="small"
-        current={step}
-        items={[
-          { title: "源与目标" },
-          { title: "表与字段映射" },
-          { title: "模式与预检" },
-        ]}
-      />
-      <Form layout="vertical" disabled={disabled || busy}>
+    <div className="flex flex-col gap-3">
+      <Alert title="目标物理表必须已存在；建表和改表请使用数据库结构同步。执行使用预览冻结的源快照。" />
+      <WizardSteps current={step} />
+      <fieldset
+        className="m-0 flex min-w-0 flex-col gap-3 border-0 p-0"
+        disabled={disabled || busy}
+      >
         {step === 0 && (
-          <Space align="start" style={{ width: "100%" }}>
+          <div className="grid gap-3 sm:grid-cols-2">
             {(["source", "target"] as const).map((side) => {
               const endpoint = side === "source" ? source : target;
               const update = side === "source" ? setSource : setTarget;
               const label = side === "source" ? "源端" : "目标端";
               return (
-                <Card
-                  key={side}
-                  size="small"
-                  title={label}
-                  style={{ minWidth: 280 }}
-                >
-                  <Form.Item
-                    label={`${label}保存连接`}
-                    htmlFor={`data-task-${side}-connection`}
-                  >
-                    <Select
-                      id={`data-task-${side}-connection`}
-                      virtual={false}
-                      value={endpoint.saved_connection_id || undefined}
-                      options={saved
-                        .filter((c) => c.id)
-                        .map((c) => ({ value: c.id!, label: c.name }))}
-                      onChange={(id) => {
-                        changed();
-                        update({ saved_connection_id: id, database: "" });
-                      }}
-                    />
-                  </Form.Item>
-                  <Form.Item
-                    label={`${label}数据库 / schema`}
-                    htmlFor={`data-task-${side}-database`}
-                  >
-                    <Select
-                      id={`data-task-${side}-database`}
-                      virtual={false}
-                      showSearch
-                      value={endpoint.database || undefined}
-                      options={databases[side].map((database) => ({
-                        value: database,
-                        label: database,
-                      }))}
-                      onChange={(database) => {
-                        changed();
-                        update({ ...endpoint, database });
-                      }}
-                    />
-                  </Form.Item>
-                </Card>
+                <TaskSection key={side} title={label}>
+                  <FormField label={`${label}保存连接`}>
+                    {(control) => (
+                      <OptionSelect
+                        {...control}
+                        value={endpoint.saved_connection_id}
+                        options={saved.flatMap(({ id, name }) =>
+                          id ? [{ value: id, label: name }] : []
+                        )}
+                        onChange={(id) => {
+                          changed();
+                          update({ saved_connection_id: id, database: "" });
+                        }}
+                      />
+                    )}
+                  </FormField>
+                  <FormField label={`${label}数据库 / schema`}>
+                    {(control) => (
+                      <SearchableSelect
+                        {...control}
+                        values={endpoint.database ? [endpoint.database] : []}
+                        options={databases[side]}
+                        onSelect={(database) => {
+                          changed();
+                          update({ ...endpoint, database });
+                        }}
+                      />
+                    )}
+                  </FormField>
+                </TaskSection>
               );
             })}
-          </Space>
+          </div>
         )}
         {step === 1 && (
-          <Space direction="vertical" style={{ width: "100%" }}>
-            <Alert
-              type="info"
-              message="请选择需要同步或传输的源表，选中后自动匹配同名目标表和字段，可继续调整表与字段映射。"
-            />
+          <>
+            <Alert title="请选择需要同步或传输的源表，选中后自动匹配同名目标表和字段，可继续调整表与字段映射。" />
             {!!capabilities?.source_tables.length && (
-              <Select
-                mode="multiple"
+              <SearchableSelect
+                multiple
                 aria-label="选择源表"
-                placeholder="选择源表（最多 100 张）"
-                maxCount={100}
-                style={{ width: "100%" }}
-                value={mappings
-                  .map((mapping) => mapping.source_table)
-                  .filter(Boolean)}
-                options={capabilities.source_tables.map((table) => ({
-                  value: table.table,
-                  label: table.table,
-                }))}
-                onChange={(selected: string[]) => {
-                  changed();
-                  setMappings(
-                    selected.map(
-                      (name) =>
-                        mappings.find(
-                          (mapping) => mapping.source_table === name
-                        ) ??
-                        defaultDataTaskMappings(capabilities, [name])[0] ?? {
-                          source_table: name,
-                          target_table: name,
-                          columns: [],
-                        }
-                    )
-                  );
-                }}
+                placeholder={`选择源表（最多 ${MAX_MAPPINGS} 张）`}
+                full={sourceTables.length >= MAX_MAPPINGS}
+                values={sourceTables}
+                options={capabilities.source_tables.map(({ table }) => table)}
+                onSelect={(table) => toggleSourceTable(capabilities, table)}
               />
             )}
+            <SuggestionList
+              id={`${listId}-source`}
+              values={capabilities?.source_tables.map(({ table }) => table)}
+            />
+            <SuggestionList
+              id={`${listId}-target`}
+              values={capabilities?.target_tables.map(({ table }) => table)}
+            />
             {mappings.map((mapping, index) => (
-              <Card
+              <TaskSection
                 key={index}
-                size="small"
                 title={`表映射 ${index + 1}`}
                 extra={
                   <Button
-                    size="small"
+                    variant="outline"
+                    size="compact-sm"
                     onClick={() => {
                       changed();
                       setMappings((items) =>
@@ -347,12 +369,25 @@ export function DataTaskWizard({
                   </Button>
                 }
               >
-                <Flex align="center" gap={8}>
-                  <AutoComplete
-                    style={{ flex: 1, minWidth: 0 }}
-                    options={capabilities?.source_tables.map((t) => ({
-                      value: t.table,
-                    }))}
+                <SuggestionList
+                  id={`${listId}-source-${index}`}
+                  values={
+                    capabilities?.source_tables.find(
+                      ({ table }) => table === mapping.source_table
+                    )?.columns
+                  }
+                />
+                <SuggestionList
+                  id={`${listId}-target-${index}`}
+                  values={
+                    capabilities?.target_tables.find(
+                      ({ table }) => table === mapping.target_table
+                    )?.columns
+                  }
+                />
+                <div className="flex items-center gap-2">
+                  <SuggestInput
+                    list={`${listId}-source`}
                     aria-label={`源表 ${index + 1}`}
                     placeholder="源表"
                     value={mapping.source_table}
@@ -360,12 +395,9 @@ export function DataTaskWizard({
                       updateMapping(index, { source_table: value })
                     }
                   />
-                  <span>→</span>
-                  <AutoComplete
-                    style={{ flex: 1, minWidth: 0 }}
-                    options={capabilities?.target_tables.map((t) => ({
-                      value: t.table,
-                    }))}
+                  <MappingArrow />
+                  <SuggestInput
+                    list={`${listId}-target`}
                     aria-label={`目标表 ${index + 1}`}
                     placeholder="已存在的目标表"
                     value={mapping.target_table}
@@ -373,57 +405,35 @@ export function DataTaskWizard({
                       updateMapping(index, { target_table: value })
                     }
                   />
-                </Flex>
+                </div>
                 {mapping.columns.map((column, columnIndex) => (
-                  <Flex
-                    key={columnIndex}
-                    align="center"
-                    gap={8}
-                    style={{ marginTop: 8 }}
-                  >
-                    <AutoComplete
-                      style={{ flex: 1, minWidth: 0 }}
-                      options={(
-                        capabilities?.source_tables.find(
-                          (t) => t.table === mapping.source_table
-                        )?.columns ?? []
-                      ).map((value) => ({ value }))}
+                  <div key={columnIndex} className="flex items-center gap-2">
+                    <SuggestInput
+                      list={`${listId}-source-${index}`}
                       aria-label={`源字段 ${index + 1}-${columnIndex + 1}`}
                       placeholder="源字段"
                       value={column.source_column}
                       onChange={(value) =>
-                        updateMapping(index, {
-                          columns: mapping.columns.map((c, i) =>
-                            i === columnIndex
-                              ? { ...c, source_column: value }
-                              : c
-                          ),
+                        updateColumn(index, columnIndex, {
+                          source_column: value,
                         })
                       }
                     />
-                    <span>→</span>
-                    <AutoComplete
-                      style={{ flex: 1, minWidth: 0 }}
-                      options={(
-                        capabilities?.target_tables.find(
-                          (t) => t.table === mapping.target_table
-                        )?.columns ?? []
-                      ).map((value) => ({ value }))}
+                    <MappingArrow />
+                    <SuggestInput
+                      list={`${listId}-target-${index}`}
                       aria-label={`目标字段 ${index + 1}-${columnIndex + 1}`}
                       placeholder="目标字段"
                       value={column.target_column}
                       onChange={(value) =>
-                        updateMapping(index, {
-                          columns: mapping.columns.map((c, i) =>
-                            i === columnIndex
-                              ? { ...c, target_column: value }
-                              : c
-                          ),
+                        updateColumn(index, columnIndex, {
+                          target_column: value,
                         })
                       }
                     />
                     <Button
-                      style={{ flexShrink: 0 }}
+                      variant="outline"
+                      size="compact"
                       onClick={() =>
                         updateMapping(index, {
                           columns: mapping.columns.filter(
@@ -434,11 +444,12 @@ export function DataTaskWizard({
                     >
                       移除
                     </Button>
-                  </Flex>
+                  </div>
                 ))}
                 <Button
-                  size="small"
-                  style={{ marginTop: 8 }}
+                  variant="outline"
+                  size="compact-sm"
+                  className="self-start"
                   onClick={() =>
                     updateMapping(index, {
                       columns: [
@@ -450,10 +461,13 @@ export function DataTaskWizard({
                 >
                   添加字段映射
                 </Button>
-              </Card>
+              </TaskSection>
             ))}
             <Button
-              disabled={mappings.length >= 100}
+              variant="outline"
+              size="compact"
+              className="self-start"
+              disabled={mappings.length >= MAX_MAPPINGS}
               onClick={() => {
                 changed();
                 setMappings((items) => [
@@ -468,43 +482,47 @@ export function DataTaskWizard({
             >
               添加表映射
             </Button>
-          </Space>
+          </>
         )}
         {step === 2 && (
-          <Form.Item label="执行模式">
-            <Select
-              aria-label="执行模式"
-              value={mode}
-              options={(kind === "row_sync"
-                ? (["merge", "mirror"] as const)
-                : (["append", "replace"] as const)
-              ).map((value) => ({
-                value,
-                label: dataTaskModeLabels[value],
-                disabled: !modes.includes(value),
-              }))}
-              onChange={(value) => {
-                changed();
-                setMode(value);
-              }}
-            />
-          </Form.Item>
+          <FormField label="执行模式" className="max-w-sm">
+            {(control) => (
+              <OptionSelect
+                {...control}
+                value={mode}
+                options={(kind === "row_sync"
+                  ? (["merge", "mirror"] as const)
+                  : (["append", "replace"] as const)
+                ).map((value) => ({
+                  value,
+                  label: dataTaskModeLabels[value],
+                  disabled: !modes.includes(value),
+                }))}
+                onChange={(value) => {
+                  changed();
+                  setMode(value as DataTaskMode);
+                }}
+              />
+            )}
+          </FormField>
         )}
         {capabilities?.blockers.map((blocker, i) => (
           <Alert
             key={i}
-            type="warning"
-            showIcon
-            message={`${blocker.table ? `${blocker.table}：` : ""}${blocker.message}`}
+            variant="warning"
+            title={`${blocker.table ? `${blocker.table}：` : ""}${blocker.message}`}
           />
         ))}
-        {error && <Alert type="error" showIcon message={error} />}
-        <Space style={{ marginTop: 12 }}>
+        {error && <Alert variant="destructive" title={error} />}
+        <div className="flex gap-2">
           {step > 0 && (
-            <Button onClick={() => setStep((s) => s - 1)}>上一步</Button>
+            <Button variant="outline" onClick={() => setStep((s) => s - 1)}>
+              上一步
+            </Button>
           )}
           {step < 2 && (
             <Button
+              variant="outline"
               disabled={
                 step === 0
                   ? !(source.database && target.database)
@@ -516,8 +534,6 @@ export function DataTaskWizard({
             </Button>
           )}
           <Button
-            type="primary"
-            loading={busy}
             disabled={
               step !== 2 ||
               !mappingValid ||
@@ -526,10 +542,82 @@ export function DataTaskWizard({
             }
             onClick={() => void start()}
           >
+            {busy ? <Loader2 className="animate-spin" /> : null}
             预检并读取快照
           </Button>
-        </Space>
-      </Form>
-    </Space>
+        </div>
+      </fieldset>
+    </div>
+  );
+}
+
+function WizardSteps({ current }: { current: number }) {
+  return (
+    <ol className="m-0 flex list-none flex-wrap items-center gap-x-6 gap-y-2 p-0">
+      {STEPS.map((title, index) => (
+        <li
+          key={title}
+          aria-current={index === current ? "step" : undefined}
+          className={cn(
+            "flex items-center gap-2",
+            index === current
+              ? "font-semibold text-foreground"
+              : "text-muted-foreground"
+          )}
+        >
+          <span
+            className={cn(
+              "inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-solid border-border text-xs",
+              index < current && "border-primary text-primary",
+              index === current &&
+                "border-primary bg-primary text-solid-foreground"
+            )}
+          >
+            {index + 1}
+          </span>
+          {title}
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+function MappingArrow() {
+  return (
+    <ArrowRight
+      className="h-4 w-4 shrink-0 text-muted-foreground"
+      aria-hidden="true"
+    />
+  );
+}
+
+function SuggestionList({ id, values }: { id: string; values?: string[] }) {
+  return (
+    <datalist id={id}>
+      {values?.map((value) => (
+        <option key={value} value={value} />
+      ))}
+    </datalist>
+  );
+}
+
+/** 可自由输入、并从 `list` 对应的候选项中选择的输入框。 */
+function SuggestInput({
+  onChange,
+  ...props
+}: {
+  list: string;
+  "aria-label": string;
+  placeholder: string;
+  value: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <Input
+      {...props}
+      size="compact"
+      className="flex-1"
+      onChange={(event) => onChange(readSafeInputValue(event.target))}
+    />
   );
 }

@@ -28,6 +28,7 @@ import type {
   DatabaseSyncProgress,
 } from "../types";
 import { saveDatabaseCompareWorkbook } from "../utils/databaseCompareExport";
+import { pickSearchable, selectOption } from "./selectOption";
 import { subscribeSqlCompletionInvalidation } from "../utils/sqlCompletionInvalidation";
 
 vi.mock("../services/tauriCommands", () => ({
@@ -226,23 +227,17 @@ function sampleFailedExecution(): DatabaseSyncExecutionResult {
   };
 }
 
-async function selectAntOption(label: string, option: string): Promise<void> {
-  const combobox = screen.getByLabelText(label);
-  fireEvent.mouseDown(combobox);
-  fireEvent.click(await screen.findByRole("option", { name: option }));
-}
-
 async function configureEndpoints(): Promise<void> {
-  await selectAntOption("源连接", "MySQL A");
+  await selectOption("源连接", "MySQL A");
   await waitFor(() => {
     expect(api.listCompareDatabases).toHaveBeenCalledWith("mysql-a");
   });
-  await selectAntOption("源数据库/schema", "app");
-  await selectAntOption("目标连接", "MySQL B");
+  await pickSearchable("源数据库/schema", "app");
+  await selectOption("目标连接", "MySQL B");
   await waitFor(() => {
     expect(api.listCompareDatabases).toHaveBeenCalledWith("mysql-b");
   });
-  await selectAntOption("目标数据库/schema", "audit");
+  await pickSearchable("目标数据库/schema", "audit");
 }
 
 async function finishCompare(
@@ -259,6 +254,14 @@ async function openSafePreview(): Promise<void> {
   fireEvent.click(screen.getByRole("checkbox", { name: "选择 users" }));
   fireEvent.click(screen.getByRole("button", { name: "预览同步（1）" }));
   await screen.findByText("同步 SQL 预览");
+}
+
+/** 点击并等界面稳定：新浮层在 effect 中才登记为最上层，过早按 Escape 会落到下层。 */
+async function clickAndSettle(element: HTMLElement): Promise<void> {
+  await act(async () => {
+    fireEvent.click(element);
+    await new Promise((resolve) => setTimeout(resolve));
+  });
 }
 
 function acknowledgeSyncPlan(): void {
@@ -290,19 +293,6 @@ describe("DatabaseCompareModal", () => {
     eventMocks.listen.mockResolvedValue(vi.fn());
     vi.mocked(saveDatabaseCompareWorkbook).mockResolvedValue(true);
     useConnectionStore.setState({ savedConnections: SAVED_CONNECTIONS });
-    Object.defineProperty(window, "matchMedia", {
-      configurable: true,
-      value: vi.fn().mockImplementation((query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      })),
-    });
   });
 
   it("按先源后目标流程过滤连接并完成对比", async () => {
@@ -310,19 +300,21 @@ describe("DatabaseCompareModal", () => {
     render(<DatabaseCompareModal open onClose={vi.fn()} />);
 
     expect(screen.getByLabelText("目标连接")).toBeDisabled();
-    await selectAntOption("源连接", "MySQL A");
-    await selectAntOption("源数据库/schema", "app");
+    await selectOption("源连接", "MySQL A");
+    await pickSearchable("源数据库/schema", "app");
 
     const targetConnection = screen.getByLabelText("目标连接");
-    fireEvent.mouseDown(targetConnection);
+    fireEvent.keyDown(targetConnection, { key: "ArrowDown" });
     expect(
       await screen.findByRole("option", { name: "MySQL B" })
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("option", { name: "PostgreSQL C" })
     ).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("option", { name: "MySQL B" }));
-    await selectAntOption("目标数据库/schema", "audit");
+    fireEvent.keyDown(screen.getByRole("option", { name: "MySQL B" }), {
+      key: "Enter",
+    });
+    await pickSearchable("目标数据库/schema", "audit");
     fireEvent.click(screen.getByRole("button", { name: "开始对比" }));
 
     expect(await screen.findByText("users")).toBeInTheDocument();
@@ -343,9 +335,7 @@ describe("DatabaseCompareModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "开始对比" }));
     expect(await screen.findByText(/目标端无权限/)).toBeInTheDocument();
     const sourceDatabase = screen.getByLabelText("源数据库/schema");
-    expect(sourceDatabase.parentElement?.parentElement).toHaveTextContent(
-      "app"
-    );
+    expect(sourceDatabase).toHaveTextContent("app");
 
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
     expect(await screen.findByText("users")).toBeInTheDocument();
@@ -361,7 +351,7 @@ describe("DatabaseCompareModal", () => {
     );
     render(<DatabaseCompareModal open onClose={vi.fn()} />);
 
-    await selectAntOption("源连接", "MySQL A");
+    await selectOption("源连接", "MySQL A");
     expect(screen.getByLabelText("目标连接")).toBeDisabled();
     expect(screen.getByRole("button", { name: "开始对比" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "导出 Excel" })).toBeDisabled();
@@ -381,17 +371,15 @@ describe("DatabaseCompareModal", () => {
       .mockResolvedValueOnce(["app"]);
     render(<DatabaseCompareModal open onClose={vi.fn()} />);
 
-    await selectAntOption("源连接", "MySQL A");
+    await selectOption("源连接", "MySQL A");
     expect(await screen.findByText(/连接超时/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "重试源端列表" }));
 
     await waitFor(() => {
       expect(api.listCompareDatabases).toHaveBeenCalledTimes(2);
     });
-    await selectAntOption("源数据库/schema", "app");
-    expect(
-      screen.getByLabelText("源数据库/schema").parentElement?.parentElement
-    ).toHaveTextContent("app");
+    await pickSearchable("源数据库/schema", "app");
+    expect(screen.getByLabelText("源数据库/schema")).toHaveTextContent("app");
   });
 
   it("选择目标连接不会清除源端列表错误及重试入口", async () => {
@@ -407,9 +395,9 @@ describe("DatabaseCompareModal", () => {
     });
     render(<DatabaseCompareModal open onClose={vi.fn()} />);
 
-    await selectAntOption("源连接", "MySQL A");
+    await selectOption("源连接", "MySQL A");
     expect(await screen.findByText(/源端连接超时/)).toBeInTheDocument();
-    await selectAntOption("目标连接", "MySQL B");
+    await selectOption("目标连接", "MySQL B");
     expect(screen.getByText(/源端连接超时/)).toBeInTheDocument();
 
     const retrySource = screen.getByRole("button", {
@@ -418,7 +406,7 @@ describe("DatabaseCompareModal", () => {
     await waitFor(() => expect(retrySource).toBeEnabled());
     fireEvent.click(retrySource);
     await waitFor(() => expect(sourceAttempts).toBe(2));
-    await selectAntOption("源数据库/schema", "app");
+    await pickSearchable("源数据库/schema", "app");
   });
 
   it("切换源数据库不会清除目标端列表错误及重试入口", async () => {
@@ -434,16 +422,16 @@ describe("DatabaseCompareModal", () => {
     });
     render(<DatabaseCompareModal open onClose={vi.fn()} />);
 
-    await selectAntOption("源连接", "MySQL A");
-    await selectAntOption("源数据库/schema", "app");
-    await selectAntOption("目标连接", "MySQL B");
+    await selectOption("源连接", "MySQL A");
+    await pickSearchable("源数据库/schema", "app");
+    await selectOption("目标连接", "MySQL B");
     expect(await screen.findByText(/目标端连接超时/)).toBeInTheDocument();
-    await selectAntOption("源数据库/schema", "audit");
+    await pickSearchable("源数据库/schema", "audit");
     expect(screen.getByText(/目标端连接超时/)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "重试目标端列表" }));
     await waitFor(() => expect(targetAttempts).toBe(2));
-    await selectAntOption("目标数据库/schema", "audit");
+    await pickSearchable("目标数据库/schema", "audit");
   });
 
   it("目标端列表加载期间禁止交换，完成后恢复", async () => {
@@ -455,9 +443,9 @@ describe("DatabaseCompareModal", () => {
     );
     render(<DatabaseCompareModal open onClose={vi.fn()} />);
 
-    await selectAntOption("源连接", "MySQL A");
-    await selectAntOption("源数据库/schema", "app");
-    await selectAntOption("目标连接", "MySQL B");
+    await selectOption("源连接", "MySQL A");
+    await pickSearchable("源数据库/schema", "app");
+    await selectOption("目标连接", "MySQL B");
     expect(
       screen.getByRole("button", { name: "交换源端和目标端" })
     ).toBeDisabled();
@@ -521,22 +509,11 @@ describe("DatabaseCompareModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "开始对比" }));
     expect(await screen.findByText("audit_logs")).toBeInTheDocument();
 
-    const sourceOnlyRow = screen.getByText("audit_logs").closest("tr");
-    const changedRow = screen.getByText("users").closest("tr");
-    const sourceOnlyExpandButton =
-      sourceOnlyRow?.querySelector<HTMLButtonElement>(
-        'button[aria-label="Expand row"]'
-      );
-    const expandButton = changedRow?.querySelector<HTMLButtonElement>(
-      'button[aria-label="Expand row"]'
-    );
-    expect(sourceOnlyExpandButton).toBeTruthy();
-    expect(expandButton).toBeTruthy();
-    fireEvent.click(sourceOnlyExpandButton as HTMLButtonElement);
+    expect(
+      screen.queryByRole("button", { name: "audit_logs 字段差异" })
+    ).not.toBeInTheDocument();
     expect(screen.queryByText("email")).not.toBeInTheDocument();
-    await act(async () => {
-      fireEvent.click(expandButton as HTMLButtonElement);
-    });
+    fireEvent.click(screen.getByRole("button", { name: "users 字段差异" }));
 
     expect(screen.getAllByText("字段名")).not.toHaveLength(0);
     expect(screen.getAllByText("变化属性")).not.toHaveLength(0);
@@ -573,16 +550,16 @@ describe("DatabaseCompareModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "开始对比" }));
     expect(await screen.findByText("audit_logs")).toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole("searchbox", { name: "搜索表名" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索表名" }), {
       target: { value: "user" },
     });
     expect(screen.getByText("users")).toBeInTheDocument();
     expect(screen.queryByText("audit_logs")).not.toBeInTheDocument();
 
-    fireEvent.change(screen.getByRole("searchbox", { name: "搜索表名" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索表名" }), {
       target: { value: "" },
     });
-    fireEvent.click(screen.getByRole("radio", { name: "仅源端" }));
+    fireEvent.click(screen.getByRole("button", { name: "仅源端" }));
     expect(screen.getByText("audit_logs")).toBeInTheDocument();
     expect(screen.queryByText("users")).not.toBeInTheDocument();
     expect(screen.queryByText("events")).not.toBeInTheDocument();
@@ -663,7 +640,7 @@ describe("DatabaseCompareModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "开始对比" }));
     await screen.findByText("users");
     fireEvent.click(screen.getByRole("button", { name: "导出 Excel" }));
-    await selectAntOption("源数据库/schema", "audit");
+    await pickSearchable("源数据库/schema", "audit");
     await act(async () => selectedPath.resolve());
     expect(errorSpy).toHaveBeenCalledWith(
       expect.stringContaining("对比结果已变化，请重新发起导出")
@@ -675,7 +652,7 @@ describe("DatabaseCompareModal", () => {
     const { rerender } = render(
       <DatabaseCompareModal open onClose={onClose} />
     );
-    await selectAntOption("源连接", "MySQL A");
+    await selectOption("源连接", "MySQL A");
     await waitFor(() => {
       expect(api.listCompareDatabases).toHaveBeenCalledWith("mysql-a");
     });
@@ -685,9 +662,7 @@ describe("DatabaseCompareModal", () => {
     rerender(<DatabaseCompareModal open={false} onClose={onClose} />);
     rerender(<DatabaseCompareModal open onClose={onClose} />);
     expect(screen.getByLabelText("目标连接")).toBeDisabled();
-    expect(
-      screen.getByLabelText("源连接").parentElement?.parentElement
-    ).not.toHaveTextContent("MySQL A");
+    expect(screen.getByLabelText("源连接")).not.toHaveTextContent("MySQL A");
     expect(screen.queryByText("users")).not.toBeInTheDocument();
   });
 
@@ -703,7 +678,7 @@ describe("DatabaseCompareModal", () => {
       <DatabaseCompareModal open onClose={onClose} />
     );
 
-    await selectAntOption("源连接", "MySQL A");
+    await selectOption("源连接", "MySQL A");
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     rerender(<DatabaseCompareModal open={false} onClose={onClose} />);
     await act(async () => {
@@ -743,16 +718,14 @@ describe("DatabaseCompareModal", () => {
     await configureEndpoints();
     fireEvent.click(screen.getByRole("button", { name: "开始对比" }));
 
-    await selectAntOption("源数据库/schema", "audit");
+    await pickSearchable("源数据库/schema", "audit");
     await act(async () => {
       resolveComparison(sampleCompareResult());
       await Promise.resolve();
     });
 
     expect(screen.queryByText("users")).not.toBeInTheDocument();
-    expect(
-      screen.getByLabelText("源数据库/schema").parentElement?.parentElement
-    ).toHaveTextContent("audit");
+    expect(screen.getByLabelText("源数据库/schema")).toHaveTextContent("audit");
   });
 
   it("端点变化后等待旧对比请求结束才允许再次开始", async () => {
@@ -764,7 +737,7 @@ describe("DatabaseCompareModal", () => {
     await configureEndpoints();
     fireEvent.click(screen.getByRole("button", { name: "开始对比" }));
 
-    await selectAntOption("源数据库/schema", "audit");
+    await pickSearchable("源数据库/schema", "audit");
     const compareButton = screen.getByRole("button", { name: "开始对比" });
     expect(compareButton).toBeDisabled();
 
@@ -1156,21 +1129,12 @@ describe("DatabaseCompareModal", () => {
           screen.getByRole("button", { name: "关闭结果并重新对比" })
         );
       } else if (dismissMethod === "遮罩") {
-        const modalWrap = document.querySelector(
-          ".database-sync-preview-modal .ant-modal-wrap"
+        fireEvent.click(
+          screen.getByRole("dialog", { name: "同步执行结果" }).parentElement!
         );
-        expect(modalWrap).not.toBeNull();
-        fireEvent.mouseDown(modalWrap as Element);
-        fireEvent.click(modalWrap as Element);
       } else {
-        const modalWrap = document.querySelector(
-          ".database-sync-preview-modal .ant-modal-wrap"
-        );
-        expect(modalWrap).not.toBeNull();
-        fireEvent.keyDown(modalWrap as Element, {
+        fireEvent.keyDown(screen.getByRole("dialog", { name: "同步执行结果" }), {
           key: "Escape",
-          code: "Escape",
-          keyCode: 27,
         });
       }
 
@@ -1179,6 +1143,58 @@ describe("DatabaseCompareModal", () => {
       expect(screen.queryByText("同步执行结果")).not.toBeInTheDocument();
     }
   );
+
+  it("预览打开时 Escape 只关闭预览，再按一次才关闭对比弹窗", async () => {
+    const onClose = vi.fn();
+    render(<DatabaseCompareModal open onClose={onClose} />);
+    await finishCompare();
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择 users" }));
+    await clickAndSettle(
+      screen.getByRole("button", { name: "预览同步（1）" })
+    );
+
+    fireEvent.keyDown(screen.getByRole("dialog", { name: "同步 SQL 预览" }), {
+      key: "Escape",
+    });
+    expect(
+      screen.queryByRole("dialog", { name: "同步 SQL 预览" })
+    ).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText("已选择 1 / 1 张表")).toBeInTheDocument();
+
+    fireEvent.keyDown(
+      screen.getByRole("dialog", { name: "数据库结构对比" }),
+      { key: "Escape" }
+    );
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("下拉展开时 Escape 只收起下拉", async () => {
+    const onClose = vi.fn();
+    render(<DatabaseCompareModal open onClose={onClose} />);
+    await configureEndpoints();
+    // 上一个下拉收起后才归还焦点；在此之前打开的下拉会因焦点移出而关闭。
+    await waitFor(() =>
+      expect(screen.getByLabelText("目标数据库/schema")).toHaveFocus()
+    );
+    await clickAndSettle(screen.getByLabelText("源数据库/schema"));
+    fireEvent.keyDown(screen.getByLabelText("搜索选项"), {
+      key: "Escape",
+    });
+    await waitFor(() =>
+      expect(screen.queryByLabelText("搜索选项")).not.toBeInTheDocument()
+    );
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("重新选中当前数据库不会清空对比结果", async () => {
+    render(<DatabaseCompareModal open onClose={vi.fn()} />);
+    await finishCompare();
+    await pickSearchable("源数据库/schema", "app");
+    expect(screen.getByText("users")).toBeInTheDocument();
+    await pickSearchable("源数据库/schema", "audit");
+    expect(screen.queryByText("users")).not.toBeInTheDocument();
+  });
 
   it("执行中锁定关闭、交换、新对比和重复确认", async () => {
     const execution = deferred<DatabaseSyncExecutionResult>();
@@ -1207,6 +1223,11 @@ describe("DatabaseCompareModal", () => {
     expect(screen.getByLabelText("目标数据库/schema")).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "正在执行同步" }));
     fireEvent.click(screen.getByRole("button", { name: "关闭" }));
+    for (const dialog of screen.getAllByRole("dialog")) {
+      fireEvent.keyDown(dialog, { key: "Escape" });
+      fireEvent.click(dialog.parentElement!);
+    }
+    expect(screen.getAllByRole("dialog")).toHaveLength(2);
     expect(api.executeDatabaseSync).toHaveBeenCalledTimes(1);
     expect(onClose).not.toHaveBeenCalled();
 
@@ -1283,9 +1304,7 @@ describe("DatabaseCompareModal", () => {
     expect(screen.queryByText("同步执行结果")).not.toBeInTheDocument();
     expect(screen.queryByText("users")).not.toBeInTheDocument();
     expect(screen.getByLabelText("目标连接")).toBeDisabled();
-    expect(
-      screen.getByLabelText("源连接").parentElement?.parentElement
-    ).not.toHaveTextContent("MySQL A");
+    expect(screen.getByLabelText("源连接")).not.toHaveTextContent("MySQL A");
     successSpy.mockRestore();
   });
 

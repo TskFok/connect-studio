@@ -1,7 +1,14 @@
 import * as React from "react";
 import { cva, type VariantProps } from "class-variance-authority";
-import { CircleAlert, Info, TriangleAlert, X } from "lucide-react";
+import { CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+
+const ALERT_ICONS = {
+  info: Info,
+  success: CircleCheck,
+  destructive: CircleAlert,
+  warning: TriangleAlert,
+};
 
 const alertVariants = cva(
   "flex items-start gap-2 rounded-md border border-solid px-3 py-2 text-[length:var(--cs-font-size-base)] leading-6 text-foreground",
@@ -11,6 +18,7 @@ const alertVariants = cva(
         info: "border-info-border bg-info-soft [&>svg]:text-info",
         destructive:
           "border-destructive-border bg-destructive-soft [&>svg]:text-destructive",
+        success: "border-success-border bg-success-soft [&>svg]:text-success",
         warning: "border-warning-border bg-warning-soft [&>svg]:text-warning",
       },
     },
@@ -35,15 +43,10 @@ function Alert({
   children,
   ...props
 }: AlertProps) {
-  const destructive = variant === "destructive";
-  const Icon = destructive
-    ? CircleAlert
-    : variant === "warning"
-      ? TriangleAlert
-      : Info;
+  const Icon = ALERT_ICONS[variant ?? "info"];
   return (
     <div
-      role={destructive ? "alert" : undefined}
+      role={variant === "destructive" ? "alert" : undefined}
       className={cn(alertVariants({ variant }), className)}
       {...props}
     >

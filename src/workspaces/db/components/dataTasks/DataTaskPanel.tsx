@@ -1,14 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
-import {
-  Alert,
-  Button,
-  Modal,
-  Progress,
-  Select,
-  Space,
-  Spin,
-  Typography,
-} from "antd";
+import { Loader2 } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Progress } from "@/components/ui/progress";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import { useDataTaskStore } from "../../stores/dataTaskStore";
 import { dataTaskErrorMessage, getDataTask } from "../../services/dataTasks";
 import {
@@ -17,12 +12,13 @@ import {
   isDataTaskTerminal,
   dataTaskPercent,
 } from "../../utils/dataTaskProgress";
-import type {
-  DataTaskKind,
-  DataTaskSeed,
-  DataTaskRequest,
-} from "../../types/dataTasks";
-import { DataTaskWizard } from "./DataTaskWizard";
+import type { DataTaskKind, DataTaskSeed } from "../../types/dataTasks";
+import { OptionSelect } from "../common/OptionSelect";
+import {
+  DataTaskWizard,
+  endpointsKey,
+  type DataTaskDraft,
+} from "./DataTaskWizard";
 import { DataSyncPreview } from "./DataSyncPreview";
 import { requiredPreviewConfirmations } from "../../utils/dataTaskCapabilities";
 import { DataTransferPreview } from "./DataTransferPreview";
@@ -49,12 +45,17 @@ export function DataTaskPanel({
   const [now, setNow] = useState(Date.now());
   const [wizardKey, setWizardKey] = useState(0);
   const wizardContext = JSON.stringify([kind, seed]);
-  const [draft, setDraft] = useState<{
+  const [savedDraft, setSavedDraft] = useState<{
     context: string;
-    request: DataTaskRequest;
+    draft: DataTaskDraft;
   }>();
-  const draftRequest =
-    draft?.context === wizardContext ? draft.request : undefined;
+  const draft =
+    savedDraft?.context === wizardContext ? savedDraft.draft : undefined;
+  const saveDraft = useCallback(
+    (next: DataTaskDraft) =>
+      setSavedDraft({ context: wizardContext, draft: next }),
+    [wizardContext]
+  );
   useEffect(() => {
     if (!open) return;
     void useDataTaskStore
@@ -106,22 +107,28 @@ export function DataTaskPanel({
     !!task && !isDataTaskTerminal(task.status) && task.status !== "ready";
   const Preview =
     task?.request.kind === "transfer" ? DataTransferPreview : DataSyncPreview;
+  const percent = task ? dataTaskPercent(task) : null;
   return (
-    <Modal
+    <WorkspaceDialog
       open={open}
       title={kind === "row_sync" ? "数据同步" : "数据传输"}
-      onCancel={onClose}
-      width={1000}
-      footer={<Button onClick={onClose}>关闭面板（任务继续运行）</Button>}
+      onClose={onClose}
+      panelClassName="max-w-[1000px]"
+      footer={
+        <Button variant="outline" onClick={onClose}>
+          关闭面板（任务继续运行）
+        </Button>
+      }
     >
-      <Space direction="vertical" style={{ width: "100%" }}>
+      <div className="flex flex-col gap-3 text-[length:var(--cs-font-size-base)] leading-6">
         {!!Object.keys(tasks).length && (
-          <Space wrap>
-            <Select
+          <div className="flex flex-wrap items-center gap-2">
+            <OptionSelect
               aria-label="数据任务历史"
               placeholder="选择任务查看进度与结果"
-              value={selectedId ?? undefined}
-              style={{ minWidth: 420 }}
+              className="w-[420px] max-w-full"
+              // 启动失败的任务没有快照，不作为选中项显示。
+              value={task?.task_id ?? ""}
               options={Object.values(tasks)
                 .sort((a, b) =>
                   BigInt(a.created_at) > BigInt(b.created_at) ? -1 : 1
@@ -135,26 +142,29 @@ export function DataTaskPanel({
               }
             />
             <Button
+              variant="outline"
+              size="compact"
               onClick={() =>
                 void act(async () => {
                   if (selectedId)
                     await useDataTaskStore.getState().discard(selectedId);
                   useDataTaskStore.setState({ selectedTaskId: null });
-                  setDraft(undefined);
+                  setSavedDraft(undefined);
                   setWizardKey((k) => k + 1);
                 })
               }
             >
               新建任务
             </Button>
-          </Space>
+          </div>
         )}
         {!task && (
           <DataTaskWizard
             key={`${wizardContext}:${wizardKey}`}
-            kind={draftRequest?.kind ?? kind}
+            kind={draft?.kind ?? kind}
             seed={seed}
-            initialRequest={draftRequest}
+            initialDraft={draft}
+            onDraftChange={saveDraft}
             onInvalidate={invalidate}
             onStarted={(id) =>
               useDataTaskStore.setState({ selectedTaskId: id })
@@ -163,32 +173,41 @@ export function DataTaskPanel({
         )}
         {task && (
           <>
-            <Typography.Text strong>
+            <strong className="font-semibold">
               {describeDataTaskProgress(task.status)}
-            </Typography.Text>
-            <Typography.Text>
+            </strong>
+            <div>
               已读取 {formatDataCount(task.read_rows)} 行 · 已写入{" "}
               {formatDataCount(task.written_rows)} 行 · 已验证{" "}
               {formatDataCount(task.verified_rows)} 行 ·{" "}
               {formatDataCount(task.bytes)} 字节 ·{" "}
               {formatDataCount(task.elapsed_ms)} 毫秒
-            </Typography.Text>
+            </div>
             {running && (
               <>
-                {dataTaskPercent(task) === null ? (
-                  <Spin size="small" />
+                {percent === null ? (
+                  <Loader2
+                    className="h-5 w-5 animate-spin text-primary"
+                    aria-hidden="true"
+                  />
                 ) : (
-                  <Progress percent={dataTaskPercent(task)!} status="active" />
+                  <Progress label="写入进度" percent={percent} />
                 )}
                 <Button
-                  loading={pending || task.status === "cancelling"}
-                  disabled={["committing", "cancelling"].includes(task.status)}
+                  variant="outline"
+                  className="self-start"
+                  disabled={
+                    pending || ["committing", "cancelling"].includes(task.status)
+                  }
                   onClick={() =>
                     void act(() =>
                       useDataTaskStore.getState().cancel(task.task_id)
                     )
                   }
                 >
+                  {pending || task.status === "cancelling" ? (
+                    <Loader2 className="animate-spin" />
+                  ) : null}
                   取消任务
                 </Button>
               </>
@@ -203,24 +222,32 @@ export function DataTaskPanel({
                 />
                 {invalidated && (
                   <Alert
-                    type="warning"
-                    message="保存连接已变更，旧预览已作废，请重新预览"
+                    variant="warning"
+                    title="保存连接已变更，旧预览已作废，请重新预览"
                   />
                 )}
                 {expired && (
                   <Alert
-                    type="warning"
-                    message="预览已过期，请新建任务重新预览"
+                    variant="warning"
+                    title="预览已过期，请新建任务重新预览"
                   />
                 )}
-                <Space>
+                <div className="flex gap-2">
                   <Button
+                    variant="outline"
                     onClick={() =>
                       void act(async () => {
                         await useDataTaskStore.getState().discard(task.task_id);
-                        setDraft({
-                          context: wizardContext,
-                          request: task.request,
+                        const { kind, source, target, mappings, mode } =
+                          task.request;
+                        saveDraft({
+                          kind,
+                          source,
+                          target,
+                          mappings,
+                          mode,
+                          step: 0,
+                          mappedEndpoints: endpointsKey(source, target),
                         });
                         setWizardKey((k) => k + 1);
                       })
@@ -229,10 +256,13 @@ export function DataTaskPanel({
                     修改配置 / 重新预览
                   </Button>
                   <Button
-                    type="primary"
-                    danger={["mirror", "replace"].includes(task.preview.mode)}
-                    loading={pending}
+                    variant={
+                      ["mirror", "replace"].includes(task.preview.mode)
+                        ? "destructive"
+                        : "default"
+                    }
                     disabled={
+                      pending ||
                       expired ||
                       invalidated ||
                       !task.preview.can_execute ||
@@ -250,32 +280,30 @@ export function DataTaskPanel({
                       )
                     }
                   >
+                    {pending ? <Loader2 className="animate-spin" /> : null}
                     确认执行
                   </Button>
-                </Space>
+                </div>
               </>
             )}
             {task.result && <DataTaskResult result={task.result} />}
           </>
         )}
         {error && (
-          <Alert
-            type="error"
-            showIcon
-            message={error}
-            action={
-              <Button
-                size="small"
-                onClick={() =>
-                  void act(() => useDataTaskStore.getState().refresh())
-                }
-              >
-                重新查询任务
-              </Button>
-            }
-          />
+          <Alert variant="destructive" title={error}>
+            <Button
+              variant="outline"
+              size="compact-sm"
+              className="mt-1"
+              onClick={() =>
+                void act(() => useDataTaskStore.getState().refresh())
+              }
+            >
+              重新查询任务
+            </Button>
+          </Alert>
         )}
-      </Space>
-    </Modal>
+      </div>
+    </WorkspaceDialog>
   );
 }

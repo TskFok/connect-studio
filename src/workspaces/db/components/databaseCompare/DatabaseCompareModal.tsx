@@ -1,7 +1,10 @@
-import { EyeOutlined, LoadingOutlined, SwapOutlined } from "../common/icons";
-import { Alert, Button, Card, Form, Modal, Select } from "antd";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { ArrowLeftRight, Eye, Loader2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import { executeDatabaseSync } from "../../services/databaseSync";
 import * as api from "../../services/tauriCommands";
 import { useConnectionStore } from "../../stores/connectionStore";
@@ -15,9 +18,11 @@ import type {
 import { normalizeDatabaseType } from "../../utils/connectionConfig";
 import { saveDatabaseCompareWorkbook } from "../../utils/databaseCompareExport";
 import { normalizeSyncSelection } from "../../utils/databaseSync";
+import { IconButton } from "../common/IconButton";
+import { OptionSelect, type SelectOption } from "../common/OptionSelect";
+import { SearchableSelect } from "../common/SearchableSelect";
 import { DatabaseCompareResults } from "./DatabaseCompareResults";
 import { DatabaseSyncPreviewModal } from "./DatabaseSyncPreviewModal";
-import "./DatabaseCompareModal.css";
 import { toast } from "../../utils/toast";
 
 export interface DatabaseCompareModalProps {
@@ -25,7 +30,8 @@ export interface DatabaseCompareModalProps {
   onClose: () => void;
 }
 
-type LoadingSide = "source" | "target" | null;
+type Side = "source" | "target";
+type LoadingSide = Side | null;
 
 function errorMessage(error: unknown): string {
   if (error instanceof Error) return error.message;
@@ -46,6 +52,69 @@ function syncPlanIdentity(
   planFingerprint: string
 ): string {
   return JSON.stringify([request, planFingerprint]);
+}
+
+/** 一端的连接与数据库选择。重新选中当前值不算变更，不会清空已有的对比结果。 */
+function EndpointSection({
+  side,
+  connectionId = "",
+  connectionOptions,
+  connectionPlaceholder,
+  connectionDisabled,
+  onConnectionChange,
+  database,
+  databases,
+  databaseDisabled,
+  loading,
+  onDatabaseChange,
+}: {
+  side: Side;
+  connectionId?: string;
+  connectionOptions: SelectOption[];
+  connectionPlaceholder: string;
+  connectionDisabled: boolean;
+  onConnectionChange: (connectionId: string) => void;
+  database?: string;
+  databases: string[];
+  databaseDisabled: boolean;
+  loading: boolean;
+  onDatabaseChange: (database: string) => void;
+}) {
+  const name = side === "source" ? "源" : "目标";
+  return (
+    <section
+      aria-label={`${name}端`}
+      className="flex min-w-0 flex-col gap-3 rounded-md border border-solid border-border p-3"
+    >
+      <div className="font-semibold">{name}端</div>
+      <FormField label={`${name}连接`}>
+        {(control) => (
+          <OptionSelect
+            {...control}
+            value={connectionId}
+            options={connectionOptions}
+            onChange={onConnectionChange}
+            disabled={connectionDisabled}
+            placeholder={connectionPlaceholder}
+          />
+        )}
+      </FormField>
+      <FormField label={`${name}数据库/schema`}>
+        {(control) => (
+          <SearchableSelect
+            {...control}
+            values={database ? [database] : []}
+            options={databases}
+            onSelect={(next) => {
+              if (next !== database) onDatabaseChange(next);
+            }}
+            disabled={databaseDisabled}
+            placeholder={loading ? "正在加载…" : "请选择数据库/schema"}
+          />
+        )}
+      </FormField>
+    </section>
+  );
 }
 
 export function DatabaseCompareModal({
@@ -84,7 +153,7 @@ export function DatabaseCompareModal({
     null
   );
   const [loadErrors, setLoadErrors] = useState<
-    Record<Exclude<LoadingSide, null>, string | null>
+    Record<Side, string | null>
   >({ source: null, target: null });
   const [compareError, setCompareError] = useState<string | null>(null);
 
@@ -219,7 +288,7 @@ export function DatabaseCompareModal({
   );
 
   const loadDatabases = useCallback(
-    async (side: Exclude<LoadingSide, null>, connectionId: string) => {
+    async (side: Side, connectionId: string) => {
       const requestRef = side === "source" ? sourceLoadId : targetLoadId;
       const requestId = ++requestRef.current;
       setLoadingSide(side);
@@ -627,253 +696,188 @@ export function DatabaseCompareModal({
     executing;
   const syncEndpointLocked = previewing || previewOpen || executing;
 
+  const hasDifferences = Boolean(result && result.tables.length > 0);
+  const previewLabel = previewing
+    ? "正在生成同步预览"
+    : `预览同步（${validSelectedTableNames.length}）`;
+
   return (
-    <Modal
-      title="数据库结构对比"
-      open={open}
-      onCancel={handleClose}
-      width={1120}
-      rootClassName="database-compare-modal"
-      destroyOnHidden
-      closable={!executing}
-      maskClosable={!executing}
-      keyboard={!executing}
-      footer={[
-        <Button
-          key="close"
-          aria-label="关闭"
-          onClick={handleClose}
-          disabled={executing}
-        >
-          关闭
-        </Button>,
-        <Button
-          key="export"
-          onClick={() => void handleExport()}
-          disabled={exportDisabled}
-          loading={exporting}
-        >
-          导出 Excel
-        </Button>,
-        ...(result && result.tables.length > 0
-          ? [
+    <>
+      <WorkspaceDialog
+        open={open}
+        title="数据库结构对比"
+        onClose={handleClose}
+        dismissible={!executing}
+        panelClassName="max-w-[1120px]"
+        footer={
+          <>
+            <Button
+              variant="outline"
+              onClick={handleClose}
+              disabled={executing}
+            >
+              关闭
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void handleExport()}
+              disabled={exportDisabled}
+              aria-busy={exporting}
+            >
+              {exporting ? (
+                <Loader2 className="animate-spin" aria-hidden="true" />
+              ) : null}
+              导出 Excel
+            </Button>
+            {hasDifferences ? (
               <Button
-                key="preview-sync"
-                className="database-sync-preview-button"
-                type="primary"
-                icon={previewing ? undefined : <EyeOutlined aria-hidden />}
-                aria-label={
-                  previewing
-                    ? "正在生成同步预览"
-                    : `预览同步（${validSelectedTableNames.length}）`
-                }
-                aria-busy={previewing}
+                className="min-w-[168px]"
                 onClick={() => void handlePreviewSync()}
                 disabled={previewDisabled}
-                loading={
-                  previewing
-                    ? {
-                        icon: (
-                          <LoadingOutlined
-                            data-testid="database-sync-preview-loading-icon"
-                            aria-hidden
-                          />
-                        ),
-                      }
-                    : false
-                }
+                aria-busy={previewing}
               >
-                {previewing
-                  ? "正在生成同步预览"
-                  : `预览同步（${validSelectedTableNames.length}）`}
-              </Button>,
-            ]
-          : []),
-        <Button
-          key="compare"
-          type={result && result.tables.length > 0 ? "default" : "primary"}
-          onClick={() => void handleCompare()}
-          disabled={startDisabled}
-          loading={comparing}
-        >
-          开始对比
-        </Button>,
-      ]}
-    >
-      <div className="database-compare-modal-body">
-        <div className="database-compare-endpoints">
-          <Card title="源端" size="small">
-            <Form layout="vertical" component="div">
-              <Form.Item label="源连接" htmlFor="compare-source-connection">
-                <Select
-                  id="compare-source-connection"
-                  value={sourceConnectionId}
-                  options={sourceConnectionOptions}
-                  onChange={handleSourceConnectionChange}
-                  disabled={syncEndpointLocked}
-                  placeholder="请选择已保存连接"
-                  showSearch
-                  optionFilterProp="label"
-                  virtual={false}
-                />
-              </Form.Item>
-              <Form.Item
-                label="源数据库/schema"
-                htmlFor="compare-source-database"
-              >
-                <Select
-                  id="compare-source-database"
-                  value={sourceDatabase}
-                  options={sourceDatabases.map((database) => ({
-                    label: database,
-                    value: database,
-                  }))}
-                  onChange={(database) => {
-                    setSourceDatabase(database);
-                    resetResult();
-                  }}
-                  disabled={!sourceConnectionId || syncEndpointLocked}
-                  loading={loadingSide === "source"}
-                  placeholder="请选择数据库/schema"
-                  showSearch
-                  virtual={false}
-                />
-              </Form.Item>
-            </Form>
-          </Card>
+                {previewing ? (
+                  <Loader2
+                    className="animate-spin"
+                    data-testid="database-sync-preview-loading-icon"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Eye aria-hidden="true" />
+                )}
+                {previewLabel}
+              </Button>
+            ) : null}
+            <Button
+              variant={hasDifferences ? "outline" : "default"}
+              onClick={() => void handleCompare()}
+              disabled={startDisabled}
+              aria-busy={comparing}
+            >
+              {comparing ? (
+                <Loader2 className="animate-spin" aria-hidden="true" />
+              ) : null}
+              开始对比
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-4 text-[length:var(--cs-font-size-base)] leading-6">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3">
+            <EndpointSection
+              side="source"
+              connectionId={sourceConnectionId}
+              connectionOptions={sourceConnectionOptions}
+              connectionPlaceholder="请选择已保存连接"
+              connectionDisabled={syncEndpointLocked}
+              onConnectionChange={handleSourceConnectionChange}
+              database={sourceDatabase}
+              databases={sourceDatabases}
+              databaseDisabled={!sourceConnectionId || syncEndpointLocked}
+              loading={loadingSide === "source"}
+              onDatabaseChange={(database) => {
+                setSourceDatabase(database);
+                resetResult();
+              }}
+            />
+            <IconButton
+              label="交换源端和目标端"
+              disabled={
+                !sourceConnectionId ||
+                !targetConnectionId ||
+                loadingSide !== null ||
+                loadErrors.source !== null ||
+                loadErrors.target !== null ||
+                comparePending ||
+                exporting ||
+                previewing ||
+                previewOpen ||
+                executing
+              }
+              onClick={handleSwap}
+            >
+              <ArrowLeftRight />
+            </IconButton>
+            <EndpointSection
+              side="target"
+              connectionId={targetConnectionId}
+              connectionOptions={targetConnectionOptions}
+              connectionPlaceholder="请选择同类型连接"
+              connectionDisabled={
+                !sourceConnectionId ||
+                loadingSide === "source" ||
+                syncEndpointLocked
+              }
+              onConnectionChange={handleTargetConnectionChange}
+              database={targetDatabase}
+              databases={targetDatabases}
+              databaseDisabled={!targetConnectionId || syncEndpointLocked}
+              loading={loadingSide === "target"}
+              onDatabaseChange={(database) => {
+                setTargetDatabase(database);
+                resetResult();
+              }}
+            />
+          </div>
 
-          <Button
-            className="database-compare-swap"
-            type="text"
-            icon={<SwapOutlined />}
-            aria-label="交换源端和目标端"
-            title="交换源端和目标端"
-            disabled={
-              !sourceConnectionId ||
-              !targetConnectionId ||
-              loadingSide !== null ||
-              loadErrors.source !== null ||
-              loadErrors.target !== null ||
-              comparePending ||
-              exporting ||
-              previewing ||
-              previewOpen ||
-              executing
-            }
-            onClick={handleSwap}
-          />
-
-          <Card title="目标端" size="small">
-            <Form layout="vertical" component="div">
-              <Form.Item label="目标连接" htmlFor="compare-target-connection">
-                <Select
-                  id="compare-target-connection"
-                  value={targetConnectionId}
-                  options={targetConnectionOptions}
-                  onChange={handleTargetConnectionChange}
-                  disabled={
-                    !sourceConnectionId ||
-                    loadingSide === "source" ||
-                    syncEndpointLocked
-                  }
-                  placeholder="请选择同类型连接"
-                  showSearch
-                  optionFilterProp="label"
-                  virtual={false}
-                />
-              </Form.Item>
-              <Form.Item
-                label="目标数据库/schema"
-                htmlFor="compare-target-database"
-              >
-                <Select
-                  id="compare-target-database"
-                  value={targetDatabase}
-                  options={targetDatabases.map((database) => ({
-                    label: database,
-                    value: database,
-                  }))}
-                  onChange={(database) => {
-                    setTargetDatabase(database);
-                    resetResult();
-                  }}
-                  disabled={!targetConnectionId || syncEndpointLocked}
-                  loading={loadingSide === "target"}
-                  placeholder="请选择数据库/schema"
-                  showSearch
-                  virtual={false}
-                />
-              </Form.Item>
-            </Form>
-          </Card>
-        </div>
-
-        {(["source", "target"] as const).map((side) => {
-          const loadError = loadErrors[side];
-          const connectionId =
-            side === "source" ? sourceConnectionId : targetConnectionId;
-          if (!loadError || !connectionId) return null;
-          const sideLabel = side === "source" ? "源端" : "目标端";
-          return (
-            <Alert
-              key={side}
-              type="error"
-              showIcon
-              message={loadError}
-              action={
+          {(["source", "target"] as const).map((side) => {
+            const loadError = loadErrors[side];
+            const connectionId =
+              side === "source" ? sourceConnectionId : targetConnectionId;
+            if (!loadError || !connectionId) return null;
+            const sideLabel = side === "source" ? "源端" : "目标端";
+            return (
+              <Alert key={side} variant="destructive" title={loadError}>
                 <Button
-                  size="small"
+                  variant="outline"
+                  size="compact-sm"
+                  className="mt-1"
                   aria-label={`重试${sideLabel}列表`}
                   onClick={() => void loadDatabases(side, connectionId)}
                   disabled={loadingSide !== null || executing}
-                  loading={loadingSide === side}
                 >
                   重试
                 </Button>
-              }
-            />
-          );
-        })}
+              </Alert>
+            );
+          })}
 
-        {compareError && (
-          <Alert
-            type="error"
-            showIcon
-            message={compareError}
-            action={
-              sourceConnectionId &&
+          {compareError ? (
+            <Alert variant="destructive" title={compareError}>
+              {sourceConnectionId &&
               sourceDatabase &&
               targetConnectionId &&
               targetDatabase ? (
                 <Button
-                  size="small"
-                  aria-label="重试"
+                  variant="outline"
+                  size="compact-sm"
+                  className="mt-1"
                   onClick={() => void handleCompare()}
-                  loading={comparing}
-                  disabled={executing}
+                  disabled={comparing || executing}
                 >
                   重试
                 </Button>
-              ) : undefined
-            }
-          />
-        )}
+              ) : null}
+            </Alert>
+          ) : null}
 
-        {result && (
-          <DatabaseCompareResults
-            result={result}
-            disabled={comparePending || exporting || previewing || executing}
-            selectedTableNames={selectedTableNames}
-            includeDrops={includeDrops}
-            onSelectionChange={handleSelectionChange}
-            onIncludeDropsChange={handleIncludeDropsChange}
-          />
-        )}
-      </div>
+          {result ? (
+            <DatabaseCompareResults
+              result={result}
+              disabled={comparePending || exporting || previewing || executing}
+              selectedTableNames={selectedTableNames}
+              includeDrops={includeDrops}
+              onSelectionChange={handleSelectionChange}
+              onIncludeDropsChange={handleIncludeDropsChange}
+            />
+          ) : null}
+        </div>
+      </WorkspaceDialog>
 
-      {result && (
+      {/* 与对比弹窗并列且写在其后，叠放在上层；Escape 只关闭后打开的这一层。 */}
+      {result ? (
         <DatabaseSyncPreviewModal
-          open={previewOpen}
+          open={open && previewOpen}
           source={result.source}
           target={result.target}
           preview={syncPreview}
@@ -885,7 +889,7 @@ export function DatabaseCompareModal({
           onConfirm={() => void handleExecuteSync()}
           onRecompare={handleRecompare}
         />
-      )}
-    </Modal>
+      ) : null}
+    </>
   );
 }

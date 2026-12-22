@@ -1,6 +1,6 @@
 # UI 与状态管理技术栈收敛
 
-> 状态：阶段 1（图标统一 + 防扩散护栏）与阶段 2（共享组件库）已落地，阶段 3（db 迁出 antd）进行中，剩数据网格、数据任务与结构对比。
+> 状态：阶段 1（图标统一 + 防扩散护栏）与阶段 2（共享组件库）已落地，阶段 3（db 迁出 antd）进行中，剩数据网格与外壳。
 
 ## 1. 现状（2026-12）
 
@@ -68,7 +68,16 @@ zustand 与 react-query 同时存在本身不是问题——两者职责不同�
    - `DataTable` 新增 `rowComponent`（替换行元素，表结构的拖拽排序用它）和 `scrollResetKey`（换结果或翻页时回到顶部）；
    - 新增、编辑列共用 `ColumnEditorDialog`，SQL 预览与保存用同一份请求。表单不显示的类型参数（如 PostgreSQL 的 `varchar` 长度）原样保留，不随保存丢失；
    - 高危 SQL 确认是状态驱动的 `ConfirmDialog`，离开标签或切换连接视为取消；
-5. 最难的放最后：表数据网格（antd `Table`，依赖虚拟滚动、列宽拖拽、单元格编辑）、结构/数据对比弹窗。可在现有 `DataTable` 的虚拟滚动与列宽拖拽基础上补单元格编辑，分页复用 `Pagination`。`dataTasks/*` 与 `AppTitlebar` 也在此时一并迁完。
+5. 数据同步与传输（`components/dataTasks`，已迁）：
+   - 数据库与源表选择用 `components/common/SearchableSelect`（可搜索、虚拟滚动，支持多选和数量上限）；表名、字段名仍可自由输入，候选项用原生 `datalist`；
+   - `WorkspaceDialog` 关闭时会卸载内容，向导未提交的配置由 `DataTaskPanel` 以 `DataTaskDraft` 保存，重开后恢复步骤、端点与映射；
+   - 共享组件新增 `Progress`（SQL 文件导入导出共用）和 `Alert` 的 `success` 样式；
+6. 结构对比（`components/databaseCompare`，已迁）：
+   - 关闭即清空端点、结果与同步计划，执行期间两层弹窗都不能关闭。这些状态在 `DatabaseCompareModal` 中，不受 `WorkspaceDialog` 卸载影响；
+   - 同步预览与对比弹窗并列渲染，靠先后顺序叠放，Escape 只关闭最上层；
+   - 差异表改为可展开的列表，展开后用 `DataTable` 显示字段差异，因此 `DataTable` 不需要支持展开行；
+   - 共享组件的补充：`Progress` 不传 `percent` 时显示未知进度，`Checkbox` 支持半选，`WorkspaceDialog` 可指定关闭按钮名称，`Pagination` 可固定每页数量并指定名称与单位，`SearchableSelect` 可禁用；
+7. 最难的放最后：表数据网格。网格主体 `VirtualDataTable` 是自行实现的，只用到 antd 的 `Checkbox`、`Empty`、`Spin` 和主题 token；antd `Table` 只剩 `ReviewChangesModal`，可换成 `DataTable`，分页复用 `Pagination`。日期时间单元格（`TemporalInput`）用到 `DatePicker`、`TimePicker`，共享组件库还没有对应组件，需先定方案。`AppTitlebar` 与 `DbWorkspace` 中的 antd 也在此时一并迁完。
 
 antd 的 `message` 已在整个 db 工作台换掉，没有随组件逐个迁，否则过渡期会同时存在两种样式和位置的提示：
 

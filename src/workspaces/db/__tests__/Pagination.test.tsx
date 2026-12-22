@@ -63,4 +63,20 @@ describe("Pagination", () => {
     await selectOption("每页行数", "50 行/页");
     expect(onChange).toHaveBeenCalledWith(3, 50);
   });
+
+  it("不提供每页行数选项时只显示页码，可指定名称与单位", () => {
+    render(
+      <Pagination
+        label="差异表分页"
+        unit="张表"
+        page={1}
+        pageSize={50}
+        total={120}
+        onChange={vi.fn()}
+      />
+    );
+    const navigation = screen.getByRole("navigation", { name: "差异表分页" });
+    expect(navigation).toHaveTextContent("共 120 张表");
+    expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+  });
 });

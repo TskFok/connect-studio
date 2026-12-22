@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { Profiler, useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { DatabaseCompareResults } from "../components/databaseCompare/DatabaseCompareResults";
 import type { DatabaseCompareResult } from "../types";
 
@@ -108,31 +108,28 @@ function manyTables(count = 1001): DatabaseCompareResult {
   };
 }
 
+function pageButton(navigation: string, name: string) {
+  return within(screen.getByRole("navigation", { name: navigation })).getByRole(
+    "button",
+    { name }
+  );
+}
+
 function nextTablePage() {
-  fireEvent.click(
-    within(screen.getByRole("navigation", { name: "差异表分页" })).getByTitle(
-      "Next Page"
-    )
+  fireEvent.click(pageButton("差异表分页", "下一页"));
+}
+
+function previousTablePage() {
+  fireEvent.click(pageButton("差异表分页", "上一页"));
+}
+
+function tableItems() {
+  return within(screen.getByRole("list", { name: "差异表" })).getAllByRole(
+    "listitem"
   );
 }
 
 describe("DatabaseCompareResults", () => {
-  beforeEach(() => {
-    Object.defineProperty(window, "matchMedia", {
-      configurable: true,
-      value: vi.fn().mockImplementation((query: string) => ({
-        matches: false,
-        media: query,
-        onchange: null,
-        addListener: vi.fn(),
-        removeListener: vi.fn(),
-        addEventListener: vi.fn(),
-        removeEventListener: vi.fn(),
-        dispatchEvent: vi.fn(),
-      })),
-    });
-  });
-
   it("筛选后点击全选仍选择全部符合条件的表", () => {
     const onSelectionChange = vi.fn();
     render(
@@ -182,9 +179,6 @@ describe("DatabaseCompareResults", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       "同步计划可能包含删除表或字段操作"
     );
-    expect(
-      screen.getByTestId("database-sync-drop-warning-icon")
-    ).toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "选择全部可同步表" }));
     expect(screen.getByText("已选择 3 / 3 张表")).toBeInTheDocument();
   });
@@ -211,7 +205,7 @@ describe("DatabaseCompareResults", () => {
     const { rerender } = render(<DatabaseCompareResults {...baseProps} />);
     const search = screen.getByPlaceholderText("搜索表名");
     fireEvent.change(search, { target: { value: "users" } });
-    fireEvent.click(screen.getByRole("radio", { name: "结构变化" }));
+    fireEvent.click(screen.getByRole("button", { name: "结构变化" }));
 
     rerender(
       <DatabaseCompareResults
@@ -221,7 +215,10 @@ describe("DatabaseCompareResults", () => {
     );
 
     expect(search).toHaveValue("");
-    expect(screen.getByRole("radio", { name: "全部" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "全部" })).toHaveAttribute(
+      "aria-pressed",
+      "true"
+    );
   });
 
   it("禁用时所有同步选择控件均不可操作", () => {
@@ -247,11 +244,7 @@ describe("DatabaseCompareResults", () => {
     ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: "选择 table_0052" }));
     expect(screen.getByText("已选择 2 / 999 张表")).toBeInTheDocument();
-    fireEvent.click(
-      within(screen.getByRole("navigation", { name: "差异表分页" })).getByTitle(
-        "Previous Page"
-      )
-    );
+    previousTablePage();
     expect(
       screen.getByRole("checkbox", { name: "选择 table_0002" })
     ).toBeChecked();
@@ -276,11 +269,7 @@ describe("DatabaseCompareResults", () => {
     expect(
       screen.getByRole("checkbox", { name: "选择 table_0051" })
     ).not.toBeChecked();
-    fireEvent.click(
-      within(screen.getByRole("navigation", { name: "差异表分页" })).getByTitle(
-        "Previous Page"
-      )
-    );
+    previousTablePage();
     expect(
       screen.getByRole("checkbox", { name: "选择 table_0001" })
     ).not.toBeChecked();
@@ -298,9 +287,9 @@ describe("DatabaseCompareResults", () => {
     fireEvent.change(search, { target: { value: "" } });
     expect(screen.getByText("table_0001")).toBeInTheDocument();
     nextTablePage();
-    fireEvent.click(screen.getByRole("radio", { name: "仅目标端" }));
+    fireEvent.click(screen.getByRole("button", { name: "仅目标端" }));
     expect(screen.getByText("table_0001")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: "全部" }));
+    fireEvent.click(screen.getByRole("button", { name: "全部" }));
     nextTablePage();
     rerender(
       <DatabaseCompareResults {...baseProps} result={compareResult()} />
@@ -319,37 +308,38 @@ describe("DatabaseCompareResults", () => {
         name: `field_${index + 1}`,
       })),
     };
-    const { container } = render(
-      <DatabaseCompareResults {...baseProps} result={result} />
-    );
-    fireEvent.click(screen.getByRole("button", { name: "Expand row" }));
+    render(<DatabaseCompareResults {...baseProps} result={result} />);
+    const toggle = () =>
+      screen.getByRole("button", { name: "table_0001 字段差异" });
+    const fieldTable = () =>
+      screen.queryByRole("table", { name: "table_0001 字段差异" });
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
     expect(
-      container.querySelectorAll(
-        ".database-compare-expanded-table .ant-table-row"
-      )
+      within(fieldTable()!).getAllByRole("cell", { name: /^field_/ })
     ).toHaveLength(50);
-    const fields = screen.getByRole("navigation", {
-      name: "table_0001 字段分页",
-    });
-    fireEvent.click(within(fields).getByTitle("Next Page"));
+    fireEvent.click(pageButton("table_0001 字段分页", "下一页"));
     expect(screen.getByText("field_51")).toBeInTheDocument();
     expect(screen.queryByText("field_1")).not.toBeInTheDocument();
     nextTablePage();
-    expect(
-      container.querySelector(".database-compare-expanded-table")
-    ).toBeNull();
-    fireEvent.click(
-      within(screen.getByRole("navigation", { name: "差异表分页" })).getByTitle(
-        "Previous Page"
-      )
-    );
-    expect(
-      container.querySelector(".database-compare-expanded-table")
-    ).toBeNull();
+    expect(fieldTable()).not.toBeInTheDocument();
+    previousTablePage();
+    expect(fieldTable()).not.toBeInTheDocument();
   });
-  it("一万张差异表首屏和键盘换页均只挂载 50 行", () => {
+
+  it("没有匹配的表时给出提示，不影响全选范围", () => {
+    render(<ControlledResults />);
+    fireEvent.change(screen.getByPlaceholderText("搜索表名"), {
+      target: { value: "不存在" },
+    });
+    expect(screen.getByText("没有匹配的差异表")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "选择全部可同步表" }));
+    expect(screen.getByText("已选择 2 / 2 张表")).toBeInTheDocument();
+  });
+
+  it("一万张差异表首屏和换页均只挂载 50 行", () => {
     const commits: { phase: string; duration: number }[] = [];
-    const { container } = render(
+    render(
       <Profiler
         id="compare-pagination"
         onRender={(_id, phase, duration) => commits.push({ phase, duration })}
@@ -357,17 +347,15 @@ describe("DatabaseCompareResults", () => {
         <DatabaseCompareResults {...baseProps} result={manyTables(10_000)} />
       </Profiler>
     );
-    expect(container.querySelectorAll(".ant-table-row")).toHaveLength(50);
+    expect(tableItems()).toHaveLength(50);
     const mount = [...commits];
     commits.length = 0;
-    const next = within(
-      screen.getByRole("navigation", { name: "差异表分页" })
-    ).getByTitle("Next Page");
+    const next = pageButton("差异表分页", "下一页");
     next.focus();
     expect(next).toHaveFocus();
-    fireEvent.keyDown(next, { key: "Enter", keyCode: 13 });
+    fireEvent.click(next);
     expect(screen.getByText("table_0051")).toBeInTheDocument();
-    expect(container.querySelectorAll(".ant-table-row")).toHaveLength(50);
+    expect(tableItems()).toHaveLength(50);
     console.info(
       "任务2 Profiler：10000表",
       JSON.stringify({ mount, page: commits })

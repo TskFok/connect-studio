@@ -1,25 +1,17 @@
 import {
-  CheckCircleOutlined,
-  CloseCircleOutlined,
-  DeleteOutlined,
-  ExclamationCircleOutlined,
-  InfoCircleOutlined,
-  LoadingOutlined,
-  StopOutlined,
-  WarningOutlined,
-} from "../common/icons";
-import {
-  Alert,
-  Button,
-  Checkbox,
-  List,
-  Modal,
-  Pagination,
-  Progress,
-  Result,
-  Statistic,
-  Tag,
-} from "antd";
+  Info,
+  Loader2,
+  Trash2,
+  TriangleAlert,
+  type LucideIcon,
+} from "lucide-react";
+import { Alert } from "@/components/ui/alert";
+import { Badge, type BadgeProps } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Progress } from "@/components/ui/progress";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { cn } from "@/lib/utils";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import type {
@@ -36,6 +28,10 @@ import {
   databaseSyncProgressPercent,
   formatDatabaseSyncProgress,
 } from "../../utils/databaseSyncProgress";
+import { Pagination } from "../common/Pagination";
+import { SqlBlock } from "../common/SqlBlock";
+import { StatusMessage } from "./StatusMessage";
+import { SummaryStats } from "./SummaryStats";
 
 export interface DatabaseSyncPreviewModalProps {
   open: boolean;
@@ -64,31 +60,34 @@ const OPERATION_KIND_LABELS: Record<DatabaseSyncOperationKind, string> = {
   update_comment: "更新注释",
 };
 
-const RISK_TAG_COLORS: Record<DatabaseSyncRisk, string> = {
-  normal: "blue",
-  high: "orange",
-  destructive: "red",
+const RISK_BADGES: Record<
+  DatabaseSyncRisk,
+  { variant: BadgeProps["variant"]; icon: LucideIcon; iconClassName: string }
+> = {
+  normal: { variant: "outline", icon: Info, iconClassName: "text-info" },
+  high: {
+    variant: "warning",
+    icon: TriangleAlert,
+    iconClassName: "text-warning",
+  },
+  destructive: {
+    variant: "destructive",
+    icon: Trash2,
+    iconClassName: "text-destructive",
+  },
 };
 
-function RiskIcon({ risk }: { risk: DatabaseSyncRisk }) {
-  if (risk === "destructive") {
-    return (
-      <DeleteOutlined
-        data-testid="database-sync-risk-destructive-icon"
-        aria-hidden
-      />
-    );
-  }
-  if (risk === "high") {
-    return (
-      <WarningOutlined data-testid="database-sync-risk-high-icon" aria-hidden />
-    );
-  }
+function RiskBadge({ risk }: { risk: DatabaseSyncRisk }) {
+  const { variant, icon: Icon, iconClassName } = RISK_BADGES[risk];
   return (
-    <InfoCircleOutlined
-      data-testid="database-sync-risk-normal-icon"
-      aria-hidden
-    />
+    <Badge variant={variant} className="gap-1">
+      <Icon
+        className={cn("h-3 w-3", iconClassName)}
+        data-testid={`database-sync-risk-${risk}-icon`}
+        aria-hidden="true"
+      />
+      {formatSyncRisk(risk)}
+    </Badge>
   );
 }
 
@@ -122,18 +121,101 @@ function PagedItems<T>({
         items.slice((current - 1) * SYNC_PAGE_SIZE, current * SYNC_PAGE_SIZE)
       )}
       {items.length > SYNC_PAGE_SIZE && (
-        <nav aria-label={`${label}分页`}>
-          <Pagination
-            size="small"
-            current={current}
-            pageSize={SYNC_PAGE_SIZE}
-            total={items.length}
-            showSizeChanger={false}
-            onChange={setPage}
-          />
-        </nav>
+        <Pagination
+          label={`${label}分页`}
+          unit="项"
+          page={current}
+          pageSize={SYNC_PAGE_SIZE}
+          total={items.length}
+          onChange={setPage}
+        />
       )}
     </>
+  );
+}
+
+/** 逐项分隔的纯列表；`bordered` 用于不在提示条内的列表。 */
+function ItemList({
+  items,
+  bordered = false,
+}: {
+  items: { key: string | number; content: ReactNode }[];
+  bordered?: boolean;
+}) {
+  return (
+    <ul
+      className={cn(
+        "m-0 list-none p-0",
+        bordered && "rounded-md border border-solid border-border"
+      )}
+    >
+      {items.map(({ key, content }) => (
+        <li
+          key={key}
+          className={cn(
+            "border-0 border-b border-solid border-border py-2 [overflow-wrap:anywhere] last:border-b-0",
+            bordered && "px-3"
+          )}
+        >
+          {content}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** 被阻塞或跳过的项目：表名、内容与原因，附恢复办法。 */
+function SkippedList({
+  items,
+  label,
+  resetKey,
+  recovery,
+}: {
+  items: { table_name: string; summary: string; reason: string }[];
+  label: string;
+  resetKey: unknown;
+  recovery: string;
+}) {
+  return (
+    <>
+      <PagedItems items={items} label={label} resetKey={resetKey}>
+        {(pageItems) => (
+          <ItemList
+            items={pageItems.map((item, index) => ({
+              key: index,
+              content: (
+                <>
+                  <strong className="font-semibold text-foreground">
+                    {item.table_name}
+                  </strong>
+                  <div className="text-foreground">{item.summary}</div>
+                  <div className="text-xs">{item.reason}</div>
+                </>
+              ),
+            }))}
+          />
+        )}
+      </PagedItems>
+      <p className="mb-0 mt-2 text-xs">{recovery}</p>
+    </>
+  );
+}
+
+/** 分区标题，右侧可附数量。 */
+function SectionHeading({
+  title,
+  extra,
+}: {
+  title: string;
+  extra?: string;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+      <h3 className="m-0 text-[length:inherit] font-semibold">{title}</h3>
+      {extra ? (
+        <span className="text-xs text-muted-foreground">{extra}</span>
+      ) : null}
+    </div>
   );
 }
 
@@ -156,186 +238,104 @@ function executionStatusMessage(result: DatabaseSyncExecutionResult): string {
 
 function OperationCard({ operation }: { operation: DatabaseSyncOperation }) {
   const kindLabel = OPERATION_KIND_LABELS[operation.kind];
-  const riskLabel = formatSyncRisk(operation.risk);
 
   return (
     <article
-      className="database-sync-operation"
-      aria-label={`${operation.table_name} ${kindLabel} ${riskLabel}`}
+      className="flex min-w-0 flex-col gap-2 rounded-md border border-solid border-border p-3"
+      aria-label={`${operation.table_name} ${kindLabel} ${formatSyncRisk(operation.risk)}`}
     >
-      <div className="database-sync-operation-heading">
-        <strong>{operation.table_name}</strong>
-        <div className="database-sync-operation-tags">
-          <Tag>{kindLabel}</Tag>
-          <Tag
-            color={RISK_TAG_COLORS[operation.risk]}
-            icon={<RiskIcon risk={operation.risk} />}
-          >
-            {riskLabel}
-          </Tag>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <strong className="min-w-0 font-semibold [overflow-wrap:anywhere]">
+          {operation.table_name}
+        </strong>
+        <div className="flex gap-1">
+          <Badge variant="outline">{kindLabel}</Badge>
+          <RiskBadge risk={operation.risk} />
         </div>
       </div>
-      <p className="database-sync-operation-summary">{operation.summary}</p>
-      <div
-        className="database-sync-sql-list"
-        aria-label={`${operation.table_name} SQL`}
-      >
-        {operation.sql.map((sql, statementIndex) => (
-          <pre key={`${operation.id}-${statementIndex}`} tabIndex={0}>
-            <code>{sql}</code>
-          </pre>
-        ))}
-      </div>
+      <p className="m-0 text-muted-foreground">{operation.summary}</p>
+      {operation.sql.map((sql, statementIndex) => (
+        <SqlBlock key={`${operation.id}-${statementIndex}`} sql={sql} />
+      ))}
     </article>
   );
 }
 
 function PreviewContent({ preview }: { preview: DatabaseSyncPreview }) {
-  const shortFingerprint = preview.plan_fingerprint.slice(0, 12);
-  const noExecutableOperations = preview.operations.length === 0;
+  const { summary } = preview;
 
   return (
     <>
-      <div className="database-sync-plan-meta">
-        <div className="database-sync-plan-summary" aria-label="同步计划摘要">
-          <Statistic title="已选择表" value={preview.summary.selected_tables} />
-          <Statistic
-            title="可执行操作"
-            value={preview.summary.executable_operations}
-          />
-          <Statistic
-            title="高风险"
-            value={preview.summary.high_risk_operations}
-          />
-          <Statistic
-            title="删除"
-            value={preview.summary.destructive_operations}
-          />
-          <Statistic title="已跳过" value={preview.summary.skipped_items} />
-          <Statistic title="阻塞" value={preview.summary.blockers} />
-        </div>
-        <Tag className="database-sync-fingerprint">计划 {shortFingerprint}</Tag>
+      <div className="flex items-start justify-between gap-3">
+        <SummaryStats
+          label="同步计划摘要"
+          items={[
+            { title: "已选择表", value: summary.selected_tables },
+            { title: "可执行操作", value: summary.executable_operations },
+            { title: "高风险", value: summary.high_risk_operations },
+            { title: "删除", value: summary.destructive_operations },
+            { title: "已跳过", value: summary.skipped_items },
+            { title: "阻塞", value: summary.blockers },
+          ]}
+        />
+        <Badge variant="outline" className="shrink-0 font-mono">
+          计划 {preview.plan_fingerprint.slice(0, 12)}
+        </Badge>
       </div>
 
-      <Alert
-        type="warning"
-        showIcon
-        message="DDL 不保证整批回滚"
-        description="执行遇到首个失败时会立即停止；此前已成功执行的 DDL 可能无法自动回滚。"
-      />
+      <Alert variant="warning" title="DDL 不保证整批回滚">
+        执行遇到首个失败时会立即停止；此前已成功执行的 DDL 可能无法自动回滚。
+      </Alert>
 
       {preview.blockers.length > 0 ? (
-        <section aria-label="阻塞项目" className="database-sync-plan-section">
-          <Alert
-            type="error"
-            showIcon
-            icon={<StopOutlined aria-hidden />}
-            message="无法自动同步"
-            description={
-              <>
-                <PagedItems
-                  items={preview.blockers}
-                  label="阻塞项目"
-                  resetKey={preview.plan_fingerprint}
-                >
-                  {(items) => (
-                    <List
-                      size="small"
-                      dataSource={items}
-                      renderItem={(blocker) => (
-                        <List.Item>
-                          <div>
-                            <strong>{blocker.table_name}</strong>
-                            <div>{blocker.summary}</div>
-                            <div className="database-sync-item-reason">
-                              {blocker.reason}
-                            </div>
-                          </div>
-                        </List.Item>
-                      )}
-                    />
-                  )}
-                </PagedItems>
-                <p className="database-sync-recovery-path">
-                  请返回对比结果，取消选择被阻塞的表，再重新生成预览。
-                </p>
-              </>
-            }
-          />
+        <section aria-label="阻塞项目">
+          <Alert variant="destructive" title="无法自动同步">
+            <SkippedList
+              items={preview.blockers}
+              label="阻塞项目"
+              resetKey={preview.plan_fingerprint}
+              recovery="请返回对比结果，取消选择被阻塞的表，再重新生成预览。"
+            />
+          </Alert>
         </section>
       ) : !preview.can_execute ? (
-        <Alert
-          type="error"
-          showIcon
-          message="当前计划不可执行"
-          description="请返回调整选择或删除设置，然后重新生成预览。"
-        />
-      ) : noExecutableOperations ? (
-        <Alert
-          type="info"
-          showIcon
-          message="没有可执行操作"
-          description="请返回调整选择或删除设置，然后重新生成预览。"
-        />
+        <Alert variant="destructive" title="当前计划不可执行">
+          请返回调整选择或删除设置，然后重新生成预览。
+        </Alert>
+      ) : preview.operations.length === 0 ? (
+        <Alert title="没有可执行操作">
+          请返回调整选择或删除设置，然后重新生成预览。
+        </Alert>
       ) : null}
 
-      {preview.skipped_items.length > 0 && (
-        <section aria-label="已跳过项目" className="database-sync-plan-section">
-          <Alert
-            type="info"
-            showIcon
-            message={`已跳过 ${preview.skipped_items.length} 项`}
-            description={
-              <>
-                <PagedItems
-                  items={preview.skipped_items}
-                  label="已跳过项目"
-                  resetKey={preview.plan_fingerprint}
-                >
-                  {(items) => (
-                    <List
-                      size="small"
-                      dataSource={items}
-                      renderItem={(item) => (
-                        <List.Item>
-                          <div>
-                            <strong>{item.table_name}</strong>
-                            <div>{item.summary}</div>
-                            <div className="database-sync-item-reason">
-                              {item.reason}
-                            </div>
-                          </div>
-                        </List.Item>
-                      )}
-                    />
-                  )}
-                </PagedItems>
-                <p className="database-sync-recovery-path">
-                  如需同步删除，请返回并开启删除操作后重新预览。
-                </p>
-              </>
-            }
-          />
+      {preview.skipped_items.length > 0 ? (
+        <section aria-label="已跳过项目">
+          <Alert title={`已跳过 ${preview.skipped_items.length} 项`}>
+            <SkippedList
+              items={preview.skipped_items}
+              label="已跳过项目"
+              resetKey={preview.plan_fingerprint}
+              recovery="如需同步删除，请返回并开启删除操作后重新预览。"
+            />
+          </Alert>
         </section>
-      )}
+      ) : null}
 
-      <section aria-label="同步操作" className="database-sync-plan-section">
-        <div className="database-sync-section-heading">
-          <h3>按执行顺序预览 SQL</h3>
-          <span>{preview.operations.length} 个操作</span>
-        </div>
+      <section aria-label="同步操作" className="flex min-w-0 flex-col gap-3">
+        <SectionHeading
+          title="按执行顺序预览 SQL"
+          extra={`${preview.operations.length} 个操作`}
+        />
         <PagedItems
           items={preview.operations}
           label="同步操作"
           resetKey={preview.plan_fingerprint}
         >
-          {(items) => (
-            <div className="database-sync-operation-list">
-              {items.map((operation) => (
-                <OperationCard key={operation.id} operation={operation} />
-              ))}
-            </div>
-          )}
+          {(items) =>
+            items.map((operation) => (
+              <OperationCard key={operation.id} operation={operation} />
+            ))
+          }
         </PagedItems>
       </section>
     </>
@@ -345,18 +345,11 @@ function PreviewContent({ preview }: { preview: DatabaseSyncPreview }) {
 function CleanupWarning({ errors }: { errors: string[] }) {
   if (errors.length === 0) return null;
   return (
-    <Alert
-      type="warning"
-      showIcon
-      message="连接清理警告"
-      description={
-        <List
-          size="small"
-          dataSource={errors}
-          renderItem={(error) => <List.Item>{error}</List.Item>}
-        />
-      }
-    />
+    <Alert variant="warning" title="连接清理警告">
+      <ItemList
+        items={errors.map((error, index) => ({ key: index, content: error }))}
+      />
+    </Alert>
   );
 }
 
@@ -393,15 +386,14 @@ function ExecutionResultContent({
 
   if (result.status === "succeeded") {
     return (
-      <div className="database-sync-execution-result">
-        <Result
-          status="success"
-          icon={<CheckCircleOutlined aria-hidden />}
+      <>
+        <StatusMessage
+          tone="success"
           title="数据库结构已同步"
-          subTitle={`已完成 ${completedOperationCount(result)} 个操作（${completedCount} 条语句）`}
+          description={`已完成 ${completedOperationCount(result)} 个操作（${completedCount} 条语句）`}
         />
         <CleanupWarning errors={result.cleanup_errors} />
-      </div>
+      </>
     );
   }
 
@@ -413,122 +405,104 @@ function ExecutionResultContent({
         (failedOperation?.sql.length ?? 0) - result.failed.statement_index - 1
       )
     : 0;
-  const resultTitle =
-    result.status === "partially_succeeded" ? "同步部分完成" : "同步执行失败";
+  const partial = result.status === "partially_succeeded";
 
   return (
-    <div className="database-sync-execution-result">
-      <Result
-        status={result.status === "partially_succeeded" ? "warning" : "error"}
-        icon={
-          result.status === "partially_succeeded" ? (
-            <ExclamationCircleOutlined aria-hidden />
-          ) : (
-            <CloseCircleOutlined aria-hidden />
-          )
-        }
-        title={resultTitle}
-        subTitle={`已执行 ${completedCount} 条语句`}
+    <>
+      <StatusMessage
+        tone={partial ? "warning" : "error"}
+        title={partial ? "同步部分完成" : "同步执行失败"}
+        description={`已执行 ${completedCount} 条语句`}
       />
 
-      {completedCount > 0 && (
+      {completedCount > 0 ? (
         <section
           aria-label="已成功执行的语句"
-          className="database-sync-plan-section"
+          className="flex min-w-0 flex-col gap-2"
         >
-          <div className="database-sync-section-heading">
-            <h3>已成功执行的语句</h3>
-          </div>
+          <SectionHeading title="已成功执行的语句" />
           <PagedItems
             items={result.completed_statements}
             label="已成功执行的语句"
             resetKey={result}
           >
             {(items) => (
-              <List
-                size="small"
+              <ItemList
                 bordered
-                dataSource={items}
-                renderItem={(statement) => {
+                items={items.map((statement, index) => {
                   const operation = operationIndex.get(statement.operation_id);
-                  return (
-                    <List.Item>
-                      {operation
-                        ? operationLabel(operation)
-                        : statement.operation_id}
-                      {` / 第 ${statement.statement_index + 1} 条 SQL`}
-                    </List.Item>
-                  );
-                }}
+                  const name = operation
+                    ? operationLabel(operation)
+                    : statement.operation_id;
+                  return {
+                    key: index,
+                    content: `${name} / 第 ${statement.statement_index + 1} 条 SQL`,
+                  };
+                })}
               />
             )}
           </PagedItems>
         </section>
-      )}
+      ) : null}
 
-      {result.failed && (
+      {result.failed ? (
         <Alert
-          type="error"
-          showIcon
-          message={`执行在第 ${failedStatementNumber} 条语句停止`}
-          description={
-            <div className="database-sync-failure-detail">
-              <strong>
-                失败操作：
-                {failedOperation
-                  ? operationLabel(failedOperation)
-                  : result.failed.operation_id}
-              </strong>
-              <span>操作内第 {failedSqlNumber} 条 SQL</span>
-              {failedOperationCompletedCount > 0 && (
-                <span>该操作已完成 {failedOperationCompletedCount} 条 SQL</span>
-              )}
-              {failedOperationRemainingCount > 0 && (
-                <span>
-                  该操作另有 {failedOperationRemainingCount} 条 SQL 未执行
-                </span>
-              )}
-              <code>{result.failed.error}</code>
-            </div>
-          }
-        />
-      )}
+          variant="destructive"
+          title={`执行在第 ${failedStatementNumber} 条语句停止`}
+        >
+          <div className="flex min-w-0 flex-col gap-1">
+            <strong className="font-semibold text-foreground">
+              失败操作：
+              {failedOperation
+                ? operationLabel(failedOperation)
+                : result.failed.operation_id}
+            </strong>
+            <span>操作内第 {failedSqlNumber} 条 SQL</span>
+            {failedOperationCompletedCount > 0 ? (
+              <span>该操作已完成 {failedOperationCompletedCount} 条 SQL</span>
+            ) : null}
+            {failedOperationRemainingCount > 0 ? (
+              <span>
+                该操作另有 {failedOperationRemainingCount} 条 SQL 未执行
+              </span>
+            ) : null}
+            <SqlBlock
+              sql={result.failed.error}
+              className="max-h-40 overflow-y-auto"
+            />
+          </div>
+        </Alert>
+      ) : null}
 
-      <section aria-label="未执行操作" className="database-sync-plan-section">
-        <div className="database-sync-section-heading">
-          <h3>未执行 {pendingOperationIds.length} 个操作</h3>
-        </div>
+      <section aria-label="未执行操作" className="flex min-w-0 flex-col gap-2">
+        <SectionHeading title={`未执行 ${pendingOperationIds.length} 个操作`} />
         <PagedItems
           items={pendingOperationIds}
           label="未执行操作"
           resetKey={result}
         >
-          {(items) => (
-            <List
-              size="small"
-              bordered
-              dataSource={items}
-              renderItem={(id) => {
-                const operation = operationIndex.get(id);
-                return (
-                  <List.Item>
-                    {operation ? operationLabel(operation) : id}
-                  </List.Item>
-                );
-              }}
-            />
-          )}
+          {(items) =>
+            items.length > 0 ? (
+              <ItemList
+                bordered
+                items={items.map((id) => {
+                  const operation = operationIndex.get(id);
+                  return {
+                    key: id,
+                    content: operation ? operationLabel(operation) : id,
+                  };
+                })}
+              />
+            ) : null
+          }
         </PagedItems>
       </section>
 
-      <Alert
-        type="info"
-        showIcon
-        message="旧计划不能直接重试"
-        description="请重新对比目标端的真实结构，再生成新的同步预览。"
-      />
+      <Alert title="旧计划不能直接重试">
+        请重新对比目标端的真实结构，再生成新的同步预览。
+      </Alert>
       <CleanupWarning errors={result.cleanup_errors} />
-    </div>
+    </>
   );
 }
 
@@ -615,169 +589,112 @@ export function DatabaseSyncPreviewModal({
     setConfirmRequestedKey(confirmationKey);
     onConfirm();
   };
+
   return (
-    <Modal
-      title={executionResult ? "同步执行结果" : "同步 SQL 预览"}
+    <WorkspaceDialog
       open={open}
-      onCancel={handleCancel}
-      width={960}
-      rootClassName="database-sync-preview-modal"
-      styles={{
-        content: {
-          display: "flex",
-          flexDirection: "column",
-          maxHeight: "calc(100dvh - 48px)",
-        },
-        body: {
-          flex: "1 1 auto",
-          minHeight: 0,
-          overflowY: "auto",
-          scrollbarGutter: "stable",
-        },
-      }}
-      destroyOnHidden
-      closable={
-        executing
-          ? false
-          : {
-              "aria-label": executionResult
-                ? "关闭结果并重新对比"
-                : "关闭同步预览",
-            }
-      }
-      maskClosable={!executing}
-      keyboard={!executing}
+      title={executionResult ? "同步执行结果" : "同步 SQL 预览"}
+      onClose={handleCancel}
+      dismissible={!executing}
+      closeLabel={executionResult ? "关闭结果并重新对比" : "关闭同步预览"}
+      panelClassName="max-w-[960px]"
       footer={
-        executionResult
-          ? [
-              <Button
-                key="recompare"
-                ref={recompareButtonRef}
-                type="primary"
-                className="database-sync-footer-action"
-                onClick={onRecompare}
-                disabled={executing}
-              >
-                重新对比
-              </Button>,
-            ]
-          : [
-              <Button
-                key="back"
-                className="database-sync-footer-action"
-                onClick={onBack}
-                disabled={executing}
-              >
-                返回对比结果
-              </Button>,
-              <Button
-                key="confirm"
-                type="primary"
-                danger={destructive}
-                className="database-sync-confirm-action"
-                aria-label={executing ? "正在执行同步" : confirmLabel}
-                aria-busy={executing}
-                onClick={handleConfirm}
-                disabled={confirmDisabled}
-                loading={
-                  executing
-                    ? {
-                        icon: (
-                          <LoadingOutlined
-                            data-testid="database-sync-execution-loading-icon"
-                            aria-hidden
-                          />
-                        ),
-                      }
-                    : false
-                }
-              >
-                {executing ? "正在执行同步" : confirmLabel}
-              </Button>,
-            ]
+        executionResult ? (
+          <Button
+            ref={recompareButtonRef}
+            onClick={onRecompare}
+            disabled={executing}
+          >
+            重新对比
+          </Button>
+        ) : (
+          <>
+            <Button variant="outline" onClick={onBack} disabled={executing}>
+              返回对比结果
+            </Button>
+            <Button
+              variant={destructive ? "destructive" : "default"}
+              className="min-w-[168px]"
+              aria-busy={executing}
+              onClick={handleConfirm}
+              disabled={confirmDisabled}
+            >
+              {executing ? (
+                <Loader2
+                  className="animate-spin"
+                  data-testid="database-sync-execution-loading-icon"
+                  aria-hidden="true"
+                />
+              ) : null}
+              {executing ? "正在执行同步" : confirmLabel}
+            </Button>
+          </>
+        )
       }
     >
-      <div className="database-sync-preview-body">
-        {!executing && (
+      <div className="relative flex min-w-0 flex-col gap-4 text-[length:var(--cs-font-size-base)] leading-6">
+        {!executing ? (
           <div
-            className="database-sync-live-status"
+            className="sr-only"
             role="status"
             aria-live="polite"
             aria-atomic="true"
           >
             {executionResult ? executionStatusMessage(executionResult) : ""}
           </div>
-        )}
-        <header className="database-sync-direction">
-          <strong>
+        ) : null}
+        <header className="sticky top-0 z-[2] flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-md border border-solid border-border bg-surface-subtle px-3 py-2">
+          <strong className="min-w-0 font-semibold [overflow-wrap:anywhere]">
             {source.connection_name} / {source.database} →{" "}
             {target.connection_name} / {target.database}
           </strong>
-          <span>目标数据库：{target.database}</span>
+          <span className="text-xs text-muted-foreground">
+            目标数据库：{target.database}
+          </span>
         </header>
 
-        {executing && (
+        {executing ? (
           <section
-            className={`database-sync-progress ${
-              progressPercent === undefined
-                ? "database-sync-progress--indeterminate"
-                : ""
-            }`}
+            className="flex flex-col gap-1 rounded-md border border-solid border-border bg-surface-subtle px-3 py-2"
             aria-label="同步执行进度"
             role="status"
             aria-live="polite"
             aria-atomic="true"
           >
-            <Progress
-              aria-label="数据库结构同步进度"
-              aria-valuenow={progressPercent}
-              percent={progressPercent}
-              showInfo={progressPercent !== undefined}
-              status="active"
-            />
-            <span>{progressMessage}</span>
+            <Progress label="数据库结构同步进度" percent={progressPercent} />
+            <span className="text-xs text-muted-foreground">
+              {progressMessage}
+            </span>
           </section>
-        )}
+        ) : null}
 
         {executionResult ? (
           <ExecutionResultContent preview={preview} result={executionResult} />
         ) : preview ? (
           <>
-            {executionLocked && !executing && (
-              <Alert
-                type="info"
-                showIcon
-                message="上一同步请求仍在处理中"
-                description="等待上一请求完成后，才能执行新的同步计划。"
-              />
-            )}
+            {executionLocked && !executing ? (
+              <Alert title="上一同步请求仍在处理中">
+                等待上一请求完成后，才能执行新的同步计划。
+              </Alert>
+            ) : null}
             <PreviewContent preview={preview} />
           </>
         ) : (
-          <Alert
-            type="info"
-            showIcon
-            message="同步预览尚未生成"
-            description="请返回对比结果并重新生成同步预览。"
-          />
+          <Alert title="同步预览尚未生成">
+            请返回对比结果并重新生成同步预览。
+          </Alert>
         )}
 
-        {canAcknowledge && (
-          <div className="database-sync-confirmation">
-            {destructive && (
+        {canAcknowledge ? (
+          <div className="flex flex-col gap-3">
+            {destructive ? (
               <Alert
-                type="error"
-                showIcon
-                icon={
-                  <DeleteOutlined
-                    data-testid="database-sync-destructive-warning-icon"
-                    aria-hidden
-                  />
-                }
-                message="删除操作不可由本工具自动恢复"
-                description="请确认目标端表或字段可以永久删除，并已自行准备必要的备份。"
-              />
-            )}
+                variant="destructive"
+                title="删除操作不可由本工具自动恢复"
+              >
+                请确认目标端表或字段可以永久删除，并已自行准备必要的备份。
+              </Alert>
+            ) : null}
             <Checkbox
               checked={acknowledged}
               disabled={executing}
@@ -790,8 +707,8 @@ export function DatabaseSyncPreviewModal({
               {ACKNOWLEDGEMENT_LABEL}
             </Checkbox>
           </div>
-        )}
+        ) : null}
       </div>
-    </Modal>
+    </WorkspaceDialog>
   );
 }

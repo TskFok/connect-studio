@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 export interface SelectOption {
   value: string;
   label: ReactNode;
+  disabled?: boolean;
 }
 
 export interface SelectOptionGroup {
@@ -37,9 +38,9 @@ export interface OptionSelectProps extends Partial<FormFieldControl> {
 // Radix Select 不允许选项值为空字符串。
 const CLEAR_VALUE = "__clear__";
 
-function renderOption({ value, label }: SelectOption) {
+function renderOption({ value, label, disabled }: SelectOption) {
   return (
-    <SelectItem key={value} value={value}>
+    <SelectItem key={value} value={value} disabled={disabled}>
       {label}
     </SelectItem>
   );

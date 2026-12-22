@@ -5,6 +5,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import type { DatabaseType, PreviewSqlFileImportResult } from "../../types";
 import {
@@ -99,24 +100,7 @@ export function SqlTaskProgressDialog({
         </div>
       ) : (
         <>
-          <div className="flex items-center gap-3">
-            <div
-              role="progressbar"
-              aria-label={title}
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={percent}
-              className="h-2 flex-1 overflow-hidden rounded-full bg-surface-muted"
-            >
-              <div
-                className="h-full rounded-full bg-primary transition-[width]"
-                style={{ width: `${percent}%` }}
-              />
-            </div>
-            <span className="w-10 text-right text-xs tabular-nums">
-              {percent}%
-            </span>
-          </div>
+          <Progress label={title} percent={percent} />
           {detail ? (
             <p className="mb-0 mt-2 text-xs text-muted-foreground">{detail}</p>
           ) : null}

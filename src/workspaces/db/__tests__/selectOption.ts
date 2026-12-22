@@ -13,6 +13,12 @@ export async function selectOption(label: string, option: string) {
   });
 }
 
+/** 在可搜索下拉（SearchableSelect）中点选一项。 */
+export async function pickSearchable(label: string, option: string) {
+  fireEvent.click(screen.getByRole("combobox", { name: label }));
+  fireEvent.click(await screen.findByRole("option", { name: option }));
+}
+
 /** 用键盘打开共享的下拉菜单（Radix 不响应合成的 click）。 */
 export function openMenu(trigger: HTMLElement) {
   fireEvent.keyDown(trigger, { key: "Enter" });

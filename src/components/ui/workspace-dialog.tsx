@@ -15,6 +15,8 @@ export interface WorkspaceDialogProps {
   confirmDisabled?: boolean;
   /** 为 false 时隐藏关闭按钮，并忽略 Escape 与遮罩点击，用于提交中的弹窗。 */
   dismissible?: boolean;
+  /** 右上角关闭按钮的读屏名称，用于说明关闭的后果。 */
+  closeLabel?: string;
   children: React.ReactNode;
   footer?: React.ReactNode;
 }
@@ -38,6 +40,7 @@ function OpenWorkspaceDialog({
   onConfirm,
   confirmDisabled = false,
   dismissible = true,
+  closeLabel = "关闭弹窗",
   children,
   footer,
 }: Omit<WorkspaceDialogProps, "open">) {
@@ -129,7 +132,7 @@ function OpenWorkspaceDialog({
               <Button
                 variant="ghost"
                 size="compact-icon"
-                aria-label="关闭弹窗"
+                aria-label={closeLabel}
                 onClick={onClose}
               >
                 <X />

@@ -13,12 +13,17 @@ export interface PaginationProps {
   page: number;
   pageSize: number;
   total: number;
-  pageSizeOptions: number[];
+  /** 不提供则每页数量固定，不显示选择框。 */
+  pageSizeOptions?: number[];
   onChange: (page: number, pageSize: number) => void;
   className?: string;
+  /** 导航区的读屏名称；同一界面有多个分页时用于区分。 */
+  label?: string;
+  /** 总数的单位。 */
+  unit?: string;
 }
 
-/** 分页条：总数、页码、省略处跳 5 页，以及每页行数。 */
+/** 分页条：总数、页码、省略处跳 5 页，以及可选的每页行数。 */
 export function Pagination({
   page,
   pageSize,
@@ -26,6 +31,8 @@ export function Pagination({
   pageSizeOptions,
   onChange,
   className,
+  label = "分页",
+  unit = "行",
 }: PaginationProps) {
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const goTo = (next: number) =>
@@ -59,10 +66,12 @@ export function Pagination({
 
   return (
     <nav
-      aria-label="分页"
+      aria-label={label}
       className={cn("flex flex-wrap items-center gap-0.5 text-xs", className)}
     >
-      <span className="mr-2 text-muted-foreground">共 {total} 行</span>
+      <span className="mr-2 text-muted-foreground">
+        共 {total} {unit}
+      </span>
       <IconButton
         label="上一页"
         disabled={page <= 1}
@@ -84,16 +93,18 @@ export function Pagination({
       >
         <ChevronRight />
       </IconButton>
-      <OptionSelect
-        aria-label="每页行数"
-        className="ml-1 h-7 w-auto px-2"
-        value={String(pageSize)}
-        onChange={(value) => onChange(page, Number(value))}
-        options={pageSizeOptions.map((size) => ({
-          value: String(size),
-          label: `${size} 行/页`,
-        }))}
-      />
+      {pageSizeOptions ? (
+        <OptionSelect
+          aria-label="每页行数"
+          className="ml-1 h-7 w-auto px-2"
+          value={String(pageSize)}
+          onChange={(value) => onChange(page, Number(value))}
+          options={pageSizeOptions.map((size) => ({
+            value: String(size),
+            label: `${size} 行/页`,
+          }))}
+        />
+      ) : null}
     </nav>
   );
 }
