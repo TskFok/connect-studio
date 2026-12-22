@@ -63,7 +63,7 @@ describe("整体备份弹窗", () => {
     document.body.innerHTML = APP_TEMPLATE;
 
     try {
-      const dialog = document.querySelector("dialog")!;
+      const dialog = document.querySelector<HTMLDialogElement>("#backupDialog")!;
       dialog.showModal = () => { dialog.open = true; };
       dialog.close = () => { dialog.open = false; };
       const controller = initGlobalBackup({

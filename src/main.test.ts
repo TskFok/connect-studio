@@ -91,6 +91,27 @@ it("可从数据库工作台的搜索胶囊打开全局 Spotlight，也可用 Cm
   expect(palette.classList.contains("is-on")).toBe(false);
 });
 
+it("功能介绍打开时屏蔽宿主快捷键，Escape 只关闭弹窗", () => {
+  const underlying = vi.fn();
+  document.addEventListener("keydown", underlying);
+  try {
+    const dialog = document.querySelector<HTMLDialogElement>("#introDialog")!;
+    dialog.showModal = () => { dialog.open = true; };
+    dialog.close = () => { dialog.open = false; };
+    const current = () => document.querySelector('#wsNav [aria-current="page"]')?.getAttribute("data-ws");
+    fireEvent.keyDown(document.body, { key: "2" });
+    fireEvent.click(document.querySelector("#introBtn")!);
+    fireEvent.keyDown(dialog, { key: "3" });
+    expect(current()).toBe("db");
+    underlying.mockClear();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(dialog.open).toBe(false);
+    expect(underlying).not.toHaveBeenCalled();
+  } finally {
+    document.removeEventListener("keydown", underlying);
+  }
+});
+
 it("宿主优先处理备份 Escape，备份结束或 ES 保存失败都释放 API 写队列", async () => {
   const underlying = vi.fn();
   document.addEventListener("keydown", underlying);

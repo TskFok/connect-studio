@@ -29,7 +29,6 @@ import { TableTabsBar } from "./components/table/TableTabsBar";
 import { SqlEditor } from "./components/sql/SqlEditorLazy";
 import { ErrorBoundary } from "./components/common/ErrorBoundary";
 import { GlobalLoadingBar } from "./components/common/GlobalLoadingBar";
-import { ProjectIntroTrigger } from "./components/common/ProjectIntroTrigger";
 import { IdleTimeoutSetting } from "./components/common/IdleTimeoutSetting";
 import { CommandPalette } from "./components/common/CommandPalette";
 import { AppTitlebar } from "./components/layout/AppTitlebar";
@@ -60,10 +59,6 @@ import {
 import { getDbAntdTheme } from "./styles/dbAntdTheme";
 import "./styles/db-workspace.css";
 
-const loadProjectIntro = () =>
-  import("./components/common/ProjectIntroModal").then((module) => ({
-    default: module.ProjectIntroModal,
-  }));
 const loadShortcutsHelp = () =>
   import("./components/common/ShortcutsHelpModal").then((module) => ({
     default: module.ShortcutsHelpModal,
@@ -222,7 +217,6 @@ function DbWorkspaceInner({
   });
 
   const [messageApi, contextHolder] = message.useMessage();
-  const [introVisible, setIntroVisible] = useState(false);
   const [compareVisible, setCompareVisible] = useState(false);
   const [dataTaskKind, setDataTaskKind] = useState<"row_sync" | "transfer">(
     "row_sync"
@@ -422,19 +416,6 @@ function DbWorkspaceInner({
           <Feature
             open={shortcutsVisible}
             onClose={() => setShortcutsVisible(false)}
-          />
-        )}
-      </DeferredFeature>
-      <DeferredFeature
-        active={introVisible}
-        loader={loadProjectIntro}
-        onClose={() => setIntroVisible(false)}
-        modal
-      >
-        {(Feature) => (
-          <Feature
-            open={introVisible}
-            onClose={() => setIntroVisible(false)}
           />
         )}
       </DeferredFeature>
@@ -697,7 +678,6 @@ function DbWorkspaceInner({
             </Button>
             <span className="app-sb-div" />
             <IdleTimeoutSetting />
-            <ProjectIntroTrigger onOpen={() => setIntroVisible(true)} />
           </div>
         </footer>
       </div>

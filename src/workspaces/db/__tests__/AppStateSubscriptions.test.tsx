@@ -38,12 +38,6 @@ vi.mock("../components/table/TableTabsBar", () => ({
   TableTabsBar: () => null,
 }));
 vi.mock("../components/sql/SqlEditorLazy", () => ({ SqlEditor: () => null }));
-vi.mock("../components/common/ProjectIntroModal", () => ({
-  ProjectIntroModal: () => null,
-}));
-vi.mock("../components/common/ProjectIntroTrigger", () => ({
-  ProjectIntroTrigger: () => null,
-}));
 vi.mock("../components/common/ShortcutsHelpModal", () => ({
   ShortcutsHelpModal: () => null,
 }));

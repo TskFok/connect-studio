@@ -8,6 +8,7 @@ import { initApiWorkspace } from "./views/api";
 import { initCommandPalette } from "./views/data";
 import { initDbWorkspace, type DbController } from "./views/db";
 import { initEsWorkspace, type EsController } from "./views/es";
+import { initFeatureIntro } from "./views/featureIntro";
 import { initRedisWorkspace, type RedisController } from "./views/redis";
 import { APP_TEMPLATE } from "./views/template";
 import {
@@ -272,6 +273,8 @@ function bootstrap(): void {
     },
   });
 
+  const hostDialogs = [backup, initFeatureIntro({ isMac })];
+
   /* ---------- 工作台切换 ---------- */
   setWs = (name: WorkspaceId): void => {
     currentWs = name;
@@ -323,17 +326,18 @@ function bootstrap(): void {
   });
 
   /* ---------- 全局键盘快捷键 ---------- */
-  // 捕获阶段先处理原生备份弹窗，防止关闭后同一次 Escape 继续传给底层工作台。
+  // 捕获阶段先处理宿主原生弹窗，防止关闭后同一次 Escape 继续传给底层工作台。
   document.addEventListener("keydown", (e) => {
-    if (!backup.isOpen() || e.key !== "Escape") return;
+    const openDialog = hostDialogs.find((dialog) => dialog.isOpen());
+    if (!openDialog || e.key !== "Escape") return;
     e.stopImmediatePropagation();
     if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     e.preventDefault();
-    backup.close();
+    openDialog.close();
   }, true);
 
   document.addEventListener("keydown", (e: KeyboardEvent) => {
-    if (backup.isOpen() || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+    if (hostDialogs.some((dialog) => dialog.isOpen()) || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     const key = e.key.toLowerCase();
     const inXterm = currentWs === "term" && isInsideXterm(e.target);
     const dbActive = currentWs === "db";

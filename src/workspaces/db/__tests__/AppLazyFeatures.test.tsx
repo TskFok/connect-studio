@@ -6,7 +6,6 @@ import { useConnectionStore } from "../stores/connectionStore";
 import { useDatabaseStore } from "../stores/databaseStore";
 
 const loads = vi.hoisted(() => ({
-  intro: 0,
   shortcuts: 0,
   compare: 0,
   tasks: 0,
@@ -46,18 +45,6 @@ vi.mock("../components/common/WindowLaunchSetting", () => ({
   WindowLaunchSetting: () => null,
 }));
 
-vi.mock("../components/common/ProjectIntroModal", () => {
-  loads.intro++;
-  return {
-    ProjectIntroModal: ({
-      open,
-      onClose,
-    }: {
-      open: boolean;
-      onClose: () => void;
-    }) => (open ? <button onClick={onClose}>关闭功能介绍</button> : null),
-  };
-});
 vi.mock("../components/common/ShortcutsHelpModal", () => {
   loads.shortcuts++;
   return {
@@ -116,19 +103,16 @@ it("启动不导入可选弹窗，实际入口首次打开才加载且再次打�
   useDatabaseStore.getState().reset();
   render(<App />);
   await act(async () => {});
-  expect(loads).toEqual({ intro: 0, shortcuts: 0, compare: 0, tasks: 0 });
-  fireEvent.click(screen.getByRole("button", { name: "功能介绍" }));
-  fireEvent.click(await screen.findByText("关闭功能介绍"));
-  expect(loads).toEqual({ intro: 1, shortcuts: 0, compare: 0, tasks: 0 });
-  fireEvent.click(screen.getByRole("button", { name: "功能介绍" }));
-  fireEvent.click(await screen.findByText("关闭功能介绍"));
-  expect(loads.intro).toBe(1);
+  expect(loads).toEqual({ shortcuts: 0, compare: 0, tasks: 0 });
   fireEvent.keyDown(window, { key: "/", ctrlKey: true });
   fireEvent.click(await screen.findByText("关闭快捷键帮助"));
-  expect(loads).toEqual({ intro: 1, shortcuts: 1, compare: 0, tasks: 0 });
+  expect(loads).toEqual({ shortcuts: 1, compare: 0, tasks: 0 });
+  fireEvent.keyDown(window, { key: "/", ctrlKey: true });
+  fireEvent.click(await screen.findByText("关闭快捷键帮助"));
+  expect(loads.shortcuts).toBe(1);
   fireEvent.click(screen.getByRole("button", { name: "数据库对比" }));
   fireEvent.click(await screen.findByText("关闭结构对比"));
-  expect(loads).toEqual({ intro: 1, shortcuts: 1, compare: 1, tasks: 0 });
+  expect(loads).toEqual({ shortcuts: 1, compare: 1, tasks: 0 });
   fireEvent.click(screen.getByRole("button", { name: "数据同步" }));
   fireEvent.click(await screen.findByText("关闭数据同步"));
   expect(loads.tasks).toBe(1);

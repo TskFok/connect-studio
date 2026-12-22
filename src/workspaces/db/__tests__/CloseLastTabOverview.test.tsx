@@ -36,9 +36,6 @@ vi.mock("../components/table/TableContent", () => ({
 vi.mock("../components/sql/SqlEditorLazy", () => ({
   SqlEditor: () => <div data-testid="sql-editor">SQL 编辑器</div>,
 }));
-vi.mock("../components/common/ProjectIntroTrigger", () => ({
-  ProjectIntroTrigger: () => null,
-}));
 vi.mock("../components/common/ThemeToggle", () => ({
   ThemeToggle: () => null,
 }));

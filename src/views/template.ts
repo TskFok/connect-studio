@@ -4,6 +4,7 @@ export const APP_TEMPLATE = `
 <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4"/><path d="M10.2 10.2L14 14"/></symbol>
 <symbol id="i-sidebar" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="11" rx="2"/><path d="M6 2.5v11"/></symbol>
 <symbol id="i-backup" viewBox="0 0 16 16"><path d="M6 11H3.5a2.5 2.5 0 0 1-.3-5A4.5 4.5 0 0 1 12 5a3 3 0 0 1 .5 6H10M8 7v7m-2-2 2 2 2-2"/></symbol>
+<symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6"/><path d="M8 7.5V11M8 5v.01"/></symbol>
 <symbol id="i-sun" viewBox="0 0 16 16"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.5M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></symbol>
 <symbol id="i-moon" viewBox="0 0 16 16"><path d="M13.2 10.1A5.6 5.6 0 0 1 5.9 2.8a5.6 5.6 0 1 0 7.3 7.3z"/></symbol>
 </defs></svg>
@@ -58,6 +59,9 @@ export const APP_TEMPLATE = `
         <span class="dot ok" aria-hidden="true"></span>
         <b>prod</b>
       </button>
+      <button type="button" class="icon-btn" id="introBtn" title="功能介绍" aria-label="功能介绍">
+        <svg class="ic" aria-hidden="true"><use href="#i-info"/></svg>
+      </button>
       <button type="button" class="icon-btn" id="backupBtn" title="整体导入 / 导出" aria-label="整体导入 / 导出">
         <svg class="ic" aria-hidden="true"><use href="#i-backup"/></svg>
       </button>
@@ -106,12 +110,22 @@ export const APP_TEMPLATE = `
   </div>
 </div>
 
-<dialog id="backupDialog" class="backup-dialog" aria-labelledby="backupTitle">
-  <header class="backup-header">
-    <h2 id="backupTitle">整体导入 / 导出</h2>
-    <button type="button" class="icon-btn" id="backupClose" aria-label="关闭整体备份">×</button>
+<dialog id="introDialog" class="app-dialog intro-dialog" aria-labelledby="introTitle">
+  <header class="app-dialog-header">
+    <h2 id="introTitle">功能介绍</h2>
+    <span id="introVersion" class="intro-version"></span>
+    <button type="button" class="icon-btn app-dialog-close" id="introClose" aria-label="关闭功能介绍">×</button>
   </header>
-  <div class="cs-segmented backup-tabs" role="tablist" aria-label="备份操作">
+  <div id="introTabs" class="cs-segmented app-dialog-tabs" role="tablist" aria-label="功能分类"></div>
+  <div id="introPanel" class="intro-panel" role="tabpanel" tabindex="0"></div>
+</dialog>
+
+<dialog id="backupDialog" class="app-dialog backup-dialog" aria-labelledby="backupTitle">
+  <header class="app-dialog-header">
+    <h2 id="backupTitle">整体导入 / 导出</h2>
+    <button type="button" class="icon-btn app-dialog-close" id="backupClose" aria-label="关闭整体备份">×</button>
+  </header>
+  <div class="cs-segmented app-dialog-tabs" role="tablist" aria-label="备份操作">
     <button type="button" role="tab" id="backupExportTab" aria-controls="backupExportPanel" aria-selected="true">导出全部</button>
     <button type="button" role="tab" id="backupImportTab" aria-controls="backupImportPanel" aria-selected="false" tabindex="-1">导入全部</button>
   </div>
