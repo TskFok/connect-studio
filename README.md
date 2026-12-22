@@ -15,23 +15,20 @@
 - **数据库工作台（Database）**
   - **五大引擎与连接管理**：原生支持 **MySQL / MariaDB**、**PostgreSQL**、**SQLite**、**SQL Server**、**ClickHouse**；支持连接分组与拖拽排序、TLS/SSL（CA PEM / PKCS#12 / 主机名覆盖）、空闲超时断开与休眠/断网恢复探测、只读连接与服务端只读感知；**SSH 隧道支持直接复用「终端」工作台已维护的 SSH 主机**（并保留手动 SSH 配置兼容）
   - **对象浏览、表数据与结构管理**：虚拟滚动对象树与表收藏、数据库/Schema 概览（搜索、新建表、修改/重命名库、例程/事件、带进度的 `.sql` 导入与导出）；多标签表内容页（数据/结构/索引/触发器/外键/创建表/SQL），支持虚拟滚动分页/排序/多条件 Where 筛选、列宽/隐藏偏好持久化、大字段按需加载、单元格行内编辑批量提交与删除、复制 INSERT/JSON、独立 Web Worker 原始二进制流式导出 Excel、外键关系图（可复制 Mermaid 源码）与结构变更 SQL 预览
-  - **Monaco SQL 编辑器**：多 SQL 标签独立状态、18 模块上下文感知 SQL 自动补全引擎、SQL 格式化、多语句执行与取消查询、EXPLAIN / EXPLAIN ANALYZE、高危语句二次确认与常用 SQL 片段收藏
+  - **Monaco SQL 编辑器**：多 SQL 标签独立状态、上下文感知 SQL 自动补全、SQL 格式化、多语句执行与取消查询、EXPLAIN / EXPLAIN ANALYZE、高危语句二次确认与常用 SQL 片段收藏
   - **数据库对比、结构同步与数据任务**：跨连接数据库表/字段结构对比（支持导出 3 表 Excel）与带 SHA-256 计划指纹漂移校验的结构同步；跨连接/跨类型事务安全数据同步（合并/镜像）与数据传输（追加/替换），支持预览冻结加密快照、后台执行进度推送、安全取消与退出拦截保护
 - **Redis 工作台（Redis）**
   - **连接与安全传输**：支持 Standalone / Sentinel / Cluster 三种拓扑、TLS / 自定义 CA PEM / 双向 mTLS，SSH 隧道直接复用「终端」工作台已维护的 SSH 主机并共享主机密钥信任库；支持连接标签与独立 `app_data_dir/redis/` AES-256-GCM 凭据金库
   - **全二进制安全 Key Browser 与多格式解码**：支持任意字节键名与集合元素、可配置分隔符键树与虚拟滚动、定时自动刷新、DB 0–15 切换、String 多格式编解码（UTF-8/ASCII/Hex/Binary/Base64/JSON + Gzip/Zlib/Deflate + 隔离 Worker 只读解码 MessagePack/PHP Serialized/无 Schema Protobuf）、Hash/List/Set/ZSet/Stream（含 Consumer Groups & Pending/XCLAIM）/RedisJSON 树/Array/VectorSet 深度读写及后台并发批量删除
   - **RediSearch / Workbench / CLI / 拓扑与运维观测**：RediSearch 索引管理、可视化查询构建、向量 KNN 与 FT.AGGREGATE 聚合查询；Workbench 批处理/命令补全/TimeSeries & Geo 可视化图表与命令历史；独立持久 CLI 会话；Cluster 槽位拓扑；实例概览趋势与可取消后台键空间分析；Slow Log / PubSub / Profiler 实时观测、Query Library 查询包导入导出与 `Ctrl/Cmd+K` 快捷操作面板
-- **数据工作台（Data）**
-  - 统一管理 MySQL、PostgreSQL、Elasticsearch 数据源，支持列表 / 卡片双视图切换与按环境、协议、状态筛选排序
-  - **Elasticsearch 完整工作台**：
-    - 多连接管理（Basic / API Key / Bearer Token 认证、4 种 TLS 校验策略、环境与只读保护、系统钥匙串统一凭据金库）
-    - **SSH 通道直接复用「终端」工作台 SSH 主机**：凭证由 Rust 后端直接从 `terminal.db` 解密并共享 `known_hosts` 主机密钥信任库，支持首次指纹核验与一键信任
-    - 基于 **Monaco Editor** 的 Kibana Dev Tools 风格 Console：自定义 `es-console` 语法高亮、浅/深双主题、12 模块智能补全与实时诊断、常用模板、危险写删确认与 `_search` 大 `size` 预警、超大响应预览/全量双读
-    - 按连接隔离的请求管理（虚拟滚动、拖拽排序、标签筛选与多选批量编辑标签、明文/AES-GCM 加密导入导出、600ms 防抖草稿与冷热双分区持久化）
-    - **集群运维治理（Admin）**：索引生命周期、Settings/Mapping 管理与 Mapping Diff、Alias 切换、Rollover/Reindex/Shrink/Split/Force Merge、模板与 Ingest Pipeline 管理及 Simulate、Analyzer 与 Runtime Fields 工具
-    - **服务器状态（Status）**：概览、运维指标与索引列表三标签按需懒加载与 30 秒缓存
-    - **AI 辅助与错误诊断**：可选 OpenAI/DeepSeek/Kimi/Ollama 兼容配置、Rust 原生流式背压 AI 分析（失败自动回退本地规则分析）与自然语言生成、开关式脱敏错误日志诊断
-  - MySQL / PostgreSQL：支持直连与 SSH 隧道原型配置、SQL 聚焦编辑、结果集详情检查器（Inspector）以及快捷命令面板
+- **Elasticsearch 工作台（Elasticsearch）**
+  - 多连接管理（Basic / API Key / Bearer Token 认证、4 种 TLS 校验策略、环境与只读保护、系统钥匙串统一凭据金库）
+  - **SSH 通道直接复用「终端」工作台 SSH 主机**：凭证由 Rust 后端直接从 `terminal.db` 解密并共享 `known_hosts` 主机密钥信任库，支持首次指纹核验与一键信任
+  - 基于 **Monaco Editor** 的 Kibana Dev Tools 风格 Console：自定义 `es-console` 语法高亮、浅/深双主题、智能补全与实时诊断、常用模板、危险写删确认与 `_search` 大 `size` 预警、超大响应预览/全量双读
+  - 按连接隔离的请求管理（虚拟滚动、拖拽排序、标签筛选与多选批量编辑标签、明文/AES-GCM 加密导入导出、600ms 防抖草稿与冷热双分区持久化）
+  - **集群运维治理（Admin）**：索引创建、打开、关闭与删除、Settings/Mapping 管理与 Mapping Diff、Alias 切换、Rollover/Reindex/Shrink/Split/Force Merge、模板与 Ingest Pipeline 管理及 Simulate、Analyzer 与 Runtime Fields 工具
+  - **服务器状态（Status）**：概览、运维指标与索引列表三标签按需懒加载与 30 秒缓存
+  - **AI 辅助与错误诊断**：可选 OpenAI/DeepSeek/Kimi/Ollama 兼容配置、Rust 原生流式背压 AI 分析（失败自动回退本地规则分析）与自然语言生成、开关式脱敏错误日志诊断
 - **接口工作台（API）**
   - 支持 **HTTP**（GET / POST / PUT / PATCH / DELETE / HEAD / OPTIONS）、**WebSocket**、**SSE** 三协议真实请求与流式调试
   - 支持 URL ↔ Query Params 双向同步、Headers / Params / Body（`form-data` 多文件、`x-www-form-urlencoded`、`raw` JSON/Text/XML、`binary`）编辑与启停
@@ -44,18 +41,20 @@
   - 支持请求区与响应区「上下堆叠 / 左右并列」一键切换、侧栏与分隔条拖拽持久化
 - **交互与效率**
   - 浅色 / 深色主题一键切换
-  - 数据工作台与接口工作台分屏比例支持鼠标拖拽并自动持久化
+  - 终端、数据库、Redis、Elasticsearch 连接管理页支持卡片 / 列表双视图、搜索与条件筛选
+  - 顶部标题栏提供全局搜索，可跨数据库、Redis、Elasticsearch 查找并打开已保存连接
+  - Elasticsearch 控制台与接口工作台的分屏比例支持鼠标拖拽并自动持久化
   - 内置全局键盘快捷键，减少鼠标切换成本
 
 ## macOS 本地网络权限
 
 Connect Studio 启动时会尝试触发系统的本地网络授权提示。启动检查不会发送数据，也不会登录已保存的服务器。需要连接局域网内的 SSH 主机、数据库或其他服务时，请选择「允许」。
 
-macOS 会记住你的选择。如果之前拒绝了访问，可在「系统设置 → 隐私与安全 → 本地网络」中打开 Connect Studio 的开关，再重试连接。
+macOS 会记住你的选择。如果之前拒绝了访问，可在「系统设置 → 隐私与安全性 → 本地网络」中打开 Connect Studio 的开关，再重试连接。
 
 ## 整体备份
 
-在主侧边栏底部、主题按钮上方打开 **整体导入 / 导出**。整体备份将终端和数据库的连接与分组、Redis 连接与标签、Elasticsearch 连接、SSH 通道与保存请求，以及接口项目、环境配置、最近响应和收藏写入一个 JSON 文件。连接凭据和跨工作台的 SSH 引用随备份保存。备份使用 Argon2id 和 AES-256-GCM 加密，恢复时需要导出密码。
+点击顶部标题栏右侧、主题按钮左边的 **整体导入 / 导出** 按钮。整体备份将终端和数据库的连接与分组、Redis 连接与标签、Elasticsearch 连接、SSH 通道与保存请求，以及接口项目、环境配置、最近响应和收藏写入一个 JSON 文件。连接凭据和跨工作台的 SSH 引用随备份保存。备份使用 Argon2id 和 AES-256-GCM 加密，恢复时需要导出密码。
 
 - **合并导入（默认）**保留五个工作台的现有配置，追加备份中的记录，并自动更新导入记录之间的 SSH 引用。
 - **覆盖替换**在密码与备份内容通过校验后清除上述现有配置，再还原备份。提交前需要勾选确认。
@@ -67,18 +66,18 @@ macOS 会记住你的选择。如果之前拒绝了访问，可在「系统设�
 | 快捷键 | 功能 |
 | --- | --- |
 | `1` / `2` / `3` / `4` / `5` | 依次切换终端、数据库、Redis、Elasticsearch、接口。输入框、终端会话或 Monaco 编辑器聚焦时及弹窗打开时不触发 |
-| `Cmd/Ctrl + B` | 折叠 / 展开当前工作台侧边栏（终端工作台在 macOS 仅响应 `Cmd + B`，保留 `Ctrl + B` 给 tmux） |
-| `Cmd/Ctrl + K` | 打开命令面板，数据库与 Redis 使用各自的面板。终端聚焦时放行 `Ctrl + K`，Monaco 内保留组合键 |
-| `Cmd/Ctrl + I` | 打开 / 关闭结果集检查器（Inspector） |
-| `Cmd/Ctrl + Enter` | 在查询视图执行当前查询。在接口工作台发送或取消 HTTP 请求，连接或断开 WebSocket / SSE |
-| `Cmd/Ctrl + F` | 在接口工作台打开或关闭响应文本搜索 |
+| `Cmd/Ctrl + B` | 折叠 / 展开当前工作台侧边栏。终端工作台在 macOS 仅响应 `Cmd + B`，其他平台在终端聚焦时放行 `Ctrl + B`（可改用 `Ctrl + Shift + B`），以便 tmux 使用 |
+| `Cmd/Ctrl + K` | 打开全局搜索，查找数据库、Redis、Elasticsearch 连接。数据库与 Redis 工作台内打开各自的面板。终端聚焦时放行 `Ctrl + K`，Monaco 内保留组合键 |
+| `Cmd/Ctrl + Enter` | 在数据库 SQL 编辑器、Redis Workbench 与 Elasticsearch 控制台执行当前内容。在接口工作台发送或取消 HTTP 请求，连接或断开 WebSocket / SSE |
+| `Cmd/Ctrl + F` | 在接口工作台打开或关闭响应文本搜索。在数据库工作台搜索表 |
 | `Cmd/Ctrl + +/-/0` | 在终端会话视图中放大 / 缩小 / 重置字号 |
-| `Esc` | 关闭当前弹窗、检查器或命令面板（终端会话内放行给 Vim / tmux） |
+| `Esc` | 关闭当前弹窗或命令面板（终端会话内放行给 Vim / tmux） |
 
 ## 技术栈
 
-- **前端**：TypeScript 5、Vite 8、React 19、原生 DOM 与 CSS 变量主题体系
-- **桌面端 / 后端**：Tauri 2、Rust (Edition 2021)、Serde
+- **前端**：TypeScript 5、Vite 8、React 19，应用外壳使用原生 DOM，五个工作台为独立挂载的 React 工作区，共用 CSS 变量主题体系
+- **主要前端依赖**：Monaco Editor、xterm.js、Ant Design（数据库工作台）、Radix UI（终端工作台）、Tailwind CSS、Zustand、TanStack Query / Virtual
+- **桌面端 / 后端**：Tauri 2、Rust (Edition 2021)、Tokio、reqwest、rustls、russh、rusqlite，IPC 类型绑定由 tauri-specta 生成
 
 ## 目录结构
 
@@ -87,29 +86,36 @@ connect-studio/
 ├── index.html                 # 前端入口 HTML
 ├── package.json               # 前端脚本与依赖配置
 ├── tsconfig.json              # TypeScript 编译配置
-├── vite.config.ts             # Vite 开发与构建配置（默认端口 1420）
+├── vite.config.ts             # Vite 开发、构建与 Vitest 配置（默认端口 1420）
+├── docs/plans/                # 各工作台迁移与 UI 收敛方案
+├── scripts/                   # 发布脚本与依赖安全补丁
 ├── src/
 │   ├── main.ts                # 应用启动、工作台切换、快捷键与 URL 调试参数
-│   ├── types/index.ts         # 公共类型定义
-│   ├── data/mock.ts           # 工作台原型 Mock 数据
-│   ├── services/backend.ts    # Tauri IPC 调用封装
-│   ├── styles/main.css        # 全局样式与浅/深色主题变量
-│   ├── utils/                 # DOM 工具与分屏拖拽逻辑
-│   ├── views/                 # 模板、工作台挂载与整体备份
+│   ├── components/            # 跨工作台共用的连接管理、连接编辑与错误边界组件
+│   ├── hooks/                 # 共用 Hook（侧边栏拖拽调宽）
+│   ├── ipc/bindings.ts        # tauri-specta 生成的 IPC 类型绑定（npm run bindings 更新）
+│   ├── services/              # 应用信息与本机文件选择封装
+│   ├── styles/                # 全局样式、设计变量与浅/深色主题
+│   ├── test/                  # 测试初始化与 Monaco 模拟
+│   ├── types/index.ts         # 外壳公共类型定义
+│   ├── utils/                 # DOM 工具与 Monaco 运行时
+│   ├── views/                 # 外壳模板、工作台挂载、全局搜索与整体备份
 │   └── workspaces/            # terminal / db / redis / es / api
 └── src-tauri/
     ├── Cargo.toml             # Rust 依赖配置
     ├── tauri.conf.json        # Tauri 应用窗口与打包配置
+    ├── Info.plist             # macOS 本地网络权限说明
     ├── capabilities/          # Tauri 2 权限配置
     ├── icons/                 # 多平台应用图标
-    └── src/                   # Rust 入口与 Tauri Commands
+    ├── src/                   # Rust 入口、Tauri Commands 与各工作台后端
+    └── vendor/                # 带本地补丁的 mysql_async / tiberius / deadpool-sqlite
 ```
 
 ## 快速开始
 
 ### 环境要求
 
-- [Node.js](https://nodejs.org/) 推荐使用与 CI 一致的 24.x（含 npm），数据库测试使用内置的 `node:sqlite`
+- [Node.js](https://nodejs.org/) 推荐使用与 CI 一致的 24.x（含 npm）
 - [Rust 工具链](https://www.rust-lang.org/tools/install)（`rustc` / `cargo`）
 - 对应操作系统的 [Tauri 2 系统构建依赖](https://v2.tauri.app/start/prerequisites/)
 
