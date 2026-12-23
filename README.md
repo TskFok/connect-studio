@@ -76,7 +76,7 @@ macOS 会记住你的选择。如果之前拒绝了访问，可在「系统设�
 ## 技术栈
 
 - **前端**：TypeScript 5、Vite 8、React 19，应用外壳使用原生 DOM，五个工作台为独立挂载的 React 工作区，共用 CSS 变量主题体系
-- **主要前端依赖**：Monaco Editor、xterm.js、Ant Design（数据库工作台）、Radix UI（共享组件库）、Tailwind CSS、Zustand、TanStack Query / Virtual
+- **主要前端依赖**：Monaco Editor、xterm.js、Radix UI（共享组件库）、Tailwind CSS、Zustand、TanStack Query / Virtual
 - **桌面端 / 后端**：Tauri 2、Rust (Edition 2021)、Tokio、reqwest、rustls、russh、rusqlite，IPC 类型绑定由 tauri-specta 生成
 
 ## 目录结构
