@@ -141,6 +141,14 @@ pub(crate) fn terminal_known_hosts_path() -> Option<std::path::PathBuf> {
 mod tests {
     use super::*;
 
+    /// 各平台上都是绝对路径的私钥路径，文件无需存在。
+    fn test_key_path() -> String {
+        std::env::temp_dir()
+            .join("test_id_ed25519")
+            .to_string_lossy()
+            .into_owned()
+    }
+
     fn sample_info(auth_type: AuthType) -> ConnectionInfo {
         ConnectionInfo {
             id: "term-ssh-1".into(),
@@ -150,7 +158,7 @@ mod tests {
             username: "ops".into(),
             auth_type,
             password: Some("secret-pw".into()),
-            private_key: Some("/tmp/test_id_ed25519".into()),
+            private_key: Some(test_key_path()),
             private_key_passphrase: Some("key-pass".into()),
             group_id: None,
             sort_order: 0,
@@ -183,7 +191,7 @@ mod tests {
         let ssh = terminal_connection_to_db_ssh(&info).unwrap();
         assert_eq!(
             ssh.private_key_path.as_deref(),
-            Some("/tmp/test_id_ed25519")
+            Some(test_key_path().as_str())
         );
         assert_eq!(ssh.password.as_deref(), Some("key-pass"));
     }
