@@ -392,7 +392,7 @@ function bootstrap(): void {
 
     const hasModalOpen = Boolean(
       document.querySelector(
-        ".mask.is-on, .modal-overlay, .file-select-overlay, [role='dialog'], [role='alertdialog'], [data-radix-popper-content-wrapper], .ant-modal-wrap:not([style*='display: none']), .ant-drawer-open",
+        ".mask.is-on, .modal-overlay, .file-select-overlay, [role='dialog'], [role='alertdialog'], [data-radix-popper-content-wrapper]",
       ),
     );
 

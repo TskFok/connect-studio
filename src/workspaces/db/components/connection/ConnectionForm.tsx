@@ -19,11 +19,7 @@ import {
   type ConnectionFormErrors,
   type ConnectionFormValues,
 } from "./connectionFormState";
-import {
-  SaveOutlined,
-  ApiOutlined,
-  ThunderboltOutlined,
-} from "../common/icons";
+import { Plug, Save, Zap } from "lucide-react";
 import { useConnectionStore } from "../../stores/connectionStore";
 import type { ConnectionConfig, DatabaseType } from "../../types";
 import { defaultPortForDatabaseType } from "../../utils/connectionConfig";
@@ -226,7 +222,7 @@ export function ConnectionForm() {
           onClick={() => void handleTest()}
           disabled={testing || loading}
         >
-          {testing ? <SpinnerIcon /> : <ApiOutlined />}
+          {testing ? <SpinnerIcon /> : <Plug size="1em" aria-hidden />}
           <span>{testing ? "测试中…" : "测试连接"}</span>
         </button>
       }
@@ -246,7 +242,7 @@ export function ConnectionForm() {
             onClick={() => void handleSave()}
             disabled={loading}
           >
-            <SaveOutlined />
+            <Save size="1em" aria-hidden />
             <span>保存</span>
           </button>
           <button
@@ -255,7 +251,7 @@ export function ConnectionForm() {
             onClick={() => void handleSaveAndConnect()}
             disabled={loading}
           >
-            {loading ? <SpinnerIcon /> : <ThunderboltOutlined />}
+            {loading ? <SpinnerIcon /> : <Zap size="1em" aria-hidden />}
             <span>保存并连接</span>
           </button>
         </>

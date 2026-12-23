@@ -15,12 +15,6 @@ export const IDLE_TIMEOUT_OPTIONS = [
   { value: 60, label: "1 小时" },
 ] as const;
 
-/** 启动窗口行为 */
-export const WINDOW_LAUNCH_OPTIONS = [
-  { value: "maximized", label: "启动时最大化" },
-  { value: "remember", label: "记住窗口大小" },
-] as const;
-
 /** 侧边栏宽度范围 */
 export const SIDEBAR_WIDTH_MIN = 200;
 export const SIDEBAR_WIDTH_MAX = 480;
@@ -44,7 +38,7 @@ interface SettingsState {
   sidebarWidth: number;
   /** 设置左侧边栏宽度 */
   setSidebarWidth: (width: number) => void;
-  /** 各 antd 列表的列宽与列顺序设置 */
+  /** 各列表的列宽与列顺序设置 */
   listTableSettings: Record<string, ListTableSettings>;
   /** 更新列表单列宽度 */
   setListTableColumnWidth: (

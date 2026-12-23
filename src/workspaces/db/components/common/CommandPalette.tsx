@@ -1,19 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  SearchOutlined,
-  TableOutlined,
-  EyeOutlined,
-  DatabaseOutlined,
-  CodeOutlined,
-  DiffOutlined,
-  SyncOutlined,
-  SwapOutlined,
-  PlusOutlined,
-  SunOutlined,
-  MoonOutlined,
-  ApiOutlined,
-  QuestionCircleOutlined,
-} from "./icons";
+  ArrowLeftRight,
+  CircleHelp,
+  Code,
+  Database,
+  Eye,
+  FileDiff,
+  Moon,
+  Plug,
+  Plus,
+  RefreshCw,
+  Search,
+  Sun,
+  Table,
+} from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
@@ -130,7 +130,7 @@ function CommandPaletteInner({
         label: query.trim(),
         hint: "在新标签运行 ↵",
         mono: true,
-        icon: <CodeOutlined style={{ color: "var(--accent)" }} />,
+        icon: <Code size="1em" aria-hidden style={{ color: "var(--accent)" }} />,
         onSelect: () => runSqlNow(query.trim()),
       });
     }
@@ -152,9 +152,9 @@ function CommandPaletteInner({
           hint: `${t.table_type}${t.rows !== null ? ` · ${t.rows.toLocaleString()} 行` : ""}`,
           mono: true,
           icon: isView ? (
-            <EyeOutlined style={{ color: "var(--view-icon)" }} />
+            <Eye size="1em" aria-hidden style={{ color: "var(--view-icon)" }} />
           ) : (
-            <TableOutlined style={{ color: "var(--table-icon)" }} />
+            <Table size="1em" aria-hidden style={{ color: "var(--table-icon)" }} />
           ),
           onSelect: () => {
             if (!selectedDatabase) return;
@@ -181,9 +181,9 @@ function CommandPaletteInner({
               hint: t.table_type,
               mono: true,
               icon: isView ? (
-                <EyeOutlined style={{ color: "var(--view-icon)" }} />
+                <Eye size="1em" aria-hidden style={{ color: "var(--view-icon)" }} />
               ) : (
-                <TableOutlined style={{ color: "var(--table-icon)" }} />
+                <Table size="1em" aria-hidden style={{ color: "var(--table-icon)" }} />
               ),
               onSelect: () => {
                 hideConnectionForm();
@@ -207,7 +207,7 @@ function CommandPaletteInner({
           label: db,
           hint: db === selectedDatabase ? "当前" : "打开概览",
           mono: true,
-          icon: <DatabaseOutlined style={{ color: "var(--accent)" }} />,
+          icon: <Database size="1em" aria-hidden style={{ color: "var(--accent)" }} />,
           onSelect: () => {
             hideConnectionForm();
             onSelectExplorer();
@@ -227,7 +227,7 @@ function CommandPaletteInner({
               group: "快捷操作",
               label: "新建 SQL 查询标签页",
               hint: "SQL 编辑器",
-              icon: <CodeOutlined style={{ color: "var(--accent)" }} />,
+              icon: <Code size="1em" aria-hidden style={{ color: "var(--accent)" }} />,
               onSelect: () => {
                 hideConnectionForm();
                 onSelectExplorer();
@@ -242,7 +242,7 @@ function CommandPaletteInner({
         group: "快捷操作",
         label: "打开数据库结构对比",
         hint: "数据库对比",
-        icon: <DiffOutlined />,
+        icon: <FileDiff size="1em" aria-hidden />,
         onSelect: () => {
           onOpenCompare();
           onClose();
@@ -253,7 +253,7 @@ function CommandPaletteInner({
         group: "快捷操作",
         label: "打开数据同步",
         hint: "数据同步",
-        icon: <SyncOutlined />,
+        icon: <RefreshCw size="1em" aria-hidden />,
         onSelect: () => {
           onOpenDataSync();
           onClose();
@@ -264,7 +264,7 @@ function CommandPaletteInner({
         group: "快捷操作",
         label: "打开数据传输",
         hint: "数据传输",
-        icon: <SwapOutlined />,
+        icon: <ArrowLeftRight size="1em" aria-hidden />,
         onSelect: () => {
           onOpenDataTransfer();
           onClose();
@@ -275,7 +275,7 @@ function CommandPaletteInner({
         group: "快捷操作",
         label: "新建数据库连接",
         hint: "⌘N",
-        icon: <PlusOutlined />,
+        icon: <Plus size="1em" aria-hidden />,
         onSelect: () => {
           showNewConnectionForm();
           onClose();
@@ -286,7 +286,7 @@ function CommandPaletteInner({
         group: "快捷操作",
         label: mode === "dark" ? "切换到浅色主题" : "切换到深色主题",
         hint: "⌘L",
-        icon: mode === "dark" ? <SunOutlined /> : <MoonOutlined />,
+        icon: mode === "dark" ? <Sun size="1em" aria-hidden /> : <Moon size="1em" aria-hidden />,
         onSelect: () => {
           toggleTheme();
           onClose();
@@ -297,7 +297,7 @@ function CommandPaletteInner({
         group: "快捷操作",
         label: "查看键盘快捷键",
         hint: "⌘/",
-        icon: <QuestionCircleOutlined />,
+        icon: <CircleHelp size="1em" aria-hidden />,
         onSelect: () => {
           onOpenShortcuts();
           onClose();
@@ -331,7 +331,7 @@ function CommandPaletteInner({
           group: "已保存的连接",
           label: cfg.name,
           hint: cfg.host ? `${cfg.host}:${cfg.port}` : cfg.sqlite_path ?? "",
-          icon: <ApiOutlined style={{ color: "var(--ok)" }} />,
+          icon: <Plug size="1em" aria-hidden style={{ color: "var(--ok)" }} />,
           onSelect: () => {
             hideConnectionForm();
             onSelectExplorer();
@@ -436,7 +436,7 @@ function CommandPaletteInner({
     >
       <div className="palette-box" onKeyDown={handleKeyDown}>
         <div className="palette-input-row">
-          <SearchOutlined style={{ fontSize: 15 }} />
+          <Search size={15} className="shrink-0" aria-hidden />
           <input
             ref={inputRef}
             type="text"

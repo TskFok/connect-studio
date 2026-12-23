@@ -1,24 +1,16 @@
 import type { BackupMode } from "../../views/backup";
-import "@ant-design/v5-patch-for-react-19";
 import {
   forwardRef,
   useCallback,
   useEffect,
   useImperativeHandle,
-  useMemo,
   useRef,
   useState,
 } from "react";
 import { createPortal } from "react-dom";
+import { ArrowLeftRight, FileDiff, RefreshCw, Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Toaster } from "@/components/ui/toaster";
-import { ConfigProvider, Button } from "antd";
-import zhCN from "antd/locale/zh_CN";
-import {
-  DiffOutlined,
-  SyncOutlined,
-  SwapOutlined,
-  SearchOutlined,
-} from "./components/common/icons";
 import { useShallow } from "zustand/react/shallow";
 import { DeferredFeature } from "./components/common/DeferredFeatureBoundary";
 import { ConnectionList } from "./components/connection/ConnectionList";
@@ -58,7 +50,6 @@ import {
   DbWorkspaceContext,
   useDbWorkspaceActive,
 } from "./workspaceContext";
-import { getDbAntdTheme } from "./styles/dbAntdTheme";
 import "./styles/db-workspace.css";
 import { DB_TOASTER_ID, toast } from "./utils/toast";
 
@@ -78,6 +69,10 @@ const loadDataTaskPanel = () =>
 const isMac =
   typeof navigator !== "undefined" && navigator.platform.includes("Mac");
 const modLabel = isMac ? "⌘" : "Ctrl";
+
+/** 状态栏只有 30px 高，操作按钮用比共享紧凑档更小的尺寸。 */
+const STATUS_ACTION_CLASS =
+  "h-[22px] gap-2 rounded-[5px] px-2 text-[11.5px] font-normal text-muted-foreground hover:bg-surface-muted [&_svg]:size-3";
 
 type SidebarPanelMode = "explorer" | "connections";
 
@@ -145,7 +140,12 @@ function ConnectedEmptyState({
       <p className="welcome-subtitle">
         点击左侧对象树中的数据库浏览表与视图，或按下快捷键快速搜索对象与执行 SQL
       </p>
-      <Button icon={<SearchOutlined />} onClick={onOpenPalette}>
+      <Button
+        variant="outline"
+        className="text-foreground"
+        onClick={onOpenPalette}
+      >
+        <Search />
         快速搜索对象 ({modLabel}K)
       </Button>
     </div>
@@ -632,36 +632,39 @@ function DbWorkspaceInner({
 
           <div className="app-sb-right">
             <Button
-              type="text"
-              size="small"
-              icon={<DiffOutlined />}
+              variant="ghost"
+              size="compact-sm"
+              className={STATUS_ACTION_CLASS}
               aria-label="数据库对比"
               onClick={() => setCompareVisible(true)}
             >
+              <FileDiff />
               数据库对比
             </Button>
             <Button
-              type="text"
-              size="small"
-              icon={<SyncOutlined />}
+              variant="ghost"
+              size="compact-sm"
+              className={STATUS_ACTION_CLASS}
               aria-label="数据同步"
               onClick={() => {
                 setDataTaskKind("row_sync");
                 setDataTaskVisible(true);
               }}
             >
+              <RefreshCw />
               数据同步
             </Button>
             <Button
-              type="text"
-              size="small"
-              icon={<SwapOutlined />}
+              variant="ghost"
+              size="compact-sm"
+              className={STATUS_ACTION_CLASS}
               aria-label="数据传输"
               onClick={() => {
                 setDataTaskKind("transfer");
                 setDataTaskVisible(true);
               }}
             >
+              <ArrowLeftRight />
               数据传输
             </Button>
             <span className="app-sb-div" />
@@ -685,7 +688,7 @@ export const DbWorkspace = forwardRef<DbWorkspaceHandle, DbWorkspaceProps>(
 
     const syncFromHost = useThemeStore((s) => s.syncFromHost);
 
-    // 同步宿主主题至内部 themeStore 与 AntD ConfigProvider
+    // 同步宿主主题至内部 themeStore
     useEffect(() => {
       syncFromHost(theme);
     }, [theme, syncFromHost]);
@@ -758,8 +761,6 @@ export const DbWorkspace = forwardRef<DbWorkspaceHandle, DbWorkspaceProps>(
       [openConnectionById]
     );
 
-    const antdTheme = useMemo(() => getDbAntdTheme(theme), [theme]);
-
     return (
       <DbWorkspaceContext.Provider
         value={{
@@ -770,24 +771,21 @@ export const DbWorkspace = forwardRef<DbWorkspaceHandle, DbWorkspaceProps>(
           terminalSshRefreshSeq,
         }}
       >
-        <ConfigProvider locale={zhCN} theme={antdTheme}>
-          <ErrorBoundary>
-            <DbWorkspaceInner
-              onConnectionsChange={onConnectionsChange}
-              sidebarCollapsed={sidebarCollapsed}
-              sidebarMode={sidebarMode}
-              setSidebarMode={setSidebarMode}
-            />
-          </ErrorBoundary>
-          {/*
-           * 放在错误边界外，崩溃页的提示才能显示；挂到 body，才能盖过 antd 弹窗，
-           * 且切到其他工作台后仍能看到断线等通知。
-           */}
-          {createPortal(
-            <Toaster id={DB_TOASTER_ID} theme={theme} />,
-            document.body
-          )}
-        </ConfigProvider>
+        <ErrorBoundary>
+          <DbWorkspaceInner
+            onConnectionsChange={onConnectionsChange}
+            sidebarCollapsed={sidebarCollapsed}
+            sidebarMode={sidebarMode}
+            setSidebarMode={setSidebarMode}
+          />
+        </ErrorBoundary>
+        {/*
+         * 放在错误边界外，崩溃页的提示才能显示；挂到 body，切到其他工作台后仍能看到断线等通知。
+         */}
+        {createPortal(
+          <Toaster id={DB_TOASTER_ID} theme={theme} />,
+          document.body
+        )}
       </DbWorkspaceContext.Provider>
     );
   }

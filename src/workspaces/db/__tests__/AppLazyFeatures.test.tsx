@@ -12,7 +12,7 @@ const loads = vi.hoisted(() => ({
 }));
 vi.mock("../services/tauriCommands");
 // 隔离 App 根订阅：子面板有各自独立的 store 订阅，不能将它们的提交计入 App。
-// 保留真实 App、事件 hook、stores、AntD 布局及全局加载条。
+// 保留真实 App、事件 hook、stores、外壳布局及全局加载条。
 vi.mock("../components/connection/ConnectionList", () => ({
   ConnectionList: () => null,
 }));
@@ -35,14 +35,8 @@ vi.mock("../components/table/TableTabsBar", () => ({
   TableTabsBar: () => null,
 }));
 vi.mock("../components/sql/SqlEditorLazy", () => ({ SqlEditor: () => null }));
-vi.mock("../components/common/ThemeToggle", () => ({
-  ThemeToggle: () => null,
-}));
 vi.mock("../components/common/IdleTimeoutSetting", () => ({
   IdleTimeoutSetting: () => null,
-}));
-vi.mock("../components/common/WindowLaunchSetting", () => ({
-  WindowLaunchSetting: () => null,
 }));
 
 vi.mock("../components/common/ShortcutsHelpModal", () => {

@@ -8,24 +8,24 @@ import {
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
-  DeleteOutlined,
-  EditOutlined,
-  LinkOutlined,
-  DisconnectOutlined,
-  SwapOutlined,
-  CloudServerOutlined,
-  DatabaseOutlined,
-  HolderOutlined,
-  FolderAddOutlined,
-  FolderOpenOutlined,
-  FolderOutlined,
-  DownOutlined,
-  RightOutlined,
-  ClusterOutlined,
-  FileTextOutlined,
-  WindowsOutlined,
-  ThunderboltOutlined,
-} from "../common/icons";
+  AppWindow,
+  ArrowLeftRight,
+  ChevronDown,
+  ChevronRight,
+  Database,
+  FileText,
+  Folder,
+  FolderOpen,
+  FolderPlus,
+  GripVertical,
+  Link,
+  Network,
+  Pencil,
+  Server,
+  Trash2,
+  Unplug,
+  Zap,
+} from "lucide-react";
 import {
   DndContext,
   closestCenter,
@@ -67,27 +67,27 @@ const DATABASE_TYPE_ICON_META: Record<
   mysql: {
     label: "MySQL",
     color: "var(--accent)",
-    icon: <DatabaseOutlined aria-hidden />,
+    icon: <Database size="1em" aria-hidden />,
   },
   postgres: {
     label: "PostgreSQL",
     color: "#0958d9",
-    icon: <ClusterOutlined aria-hidden />,
+    icon: <Network size="1em" aria-hidden />,
   },
   sqlite: {
     label: "SQLite",
     color: "#8c8c8c",
-    icon: <FileTextOutlined aria-hidden />,
+    icon: <FileText size="1em" aria-hidden />,
   },
   sqlserver: {
     label: "SQL Server",
     color: "#2f54eb",
-    icon: <WindowsOutlined aria-hidden />,
+    icon: <AppWindow size="1em" aria-hidden />,
   },
   clickhouse: {
     label: "ClickHouse",
     color: "#fa8c16",
-    icon: <ThunderboltOutlined aria-hidden />,
+    icon: <Zap size="1em" aria-hidden />,
   },
 };
 
@@ -168,7 +168,7 @@ function SortableConnectionItem({
             className="cursor-grab touch-none py-1 pr-1 text-xs text-muted-foreground"
             onClick={(e) => e.stopPropagation()}
           >
-            <HolderOutlined />
+            <GripVertical size="1em" aria-hidden className="block" />
           </div>
           <div className="flex min-w-0 flex-1 items-center gap-2">
             <DatabaseTypeIcon databaseType={item.database_type} />
@@ -185,7 +185,7 @@ function SortableConnectionItem({
                 title="SSH 隧道"
                 className="inline-flex shrink-0 text-xs text-primary"
               >
-                <CloudServerOutlined aria-hidden />
+                <Server size="1em" aria-hidden />
               </span>
             )}
             {isConnected && (
@@ -208,7 +208,7 @@ function SortableConnectionItem({
               aria-label={`断开 ${item.name}`}
               onClick={() => connId && onDisconnect(connId)}
             >
-              <DisconnectOutlined aria-hidden />
+              <Unplug size="1em" aria-hidden />
             </button>
           ) : isConnected && connId ? (
             <button
@@ -218,7 +218,7 @@ function SortableConnectionItem({
               aria-label={`切换到 ${item.name}`}
               onClick={() => onSwitch(connId)}
             >
-              <SwapOutlined aria-hidden />
+              <ArrowLeftRight size="1em" aria-hidden />
             </button>
           ) : (
             <button
@@ -228,7 +228,7 @@ function SortableConnectionItem({
               aria-label={`连接 ${item.name}`}
               onClick={() => onConnect(item)}
             >
-              <LinkOutlined aria-hidden />
+              <Link size="1em" aria-hidden />
             </button>
           )}
           <button
@@ -238,7 +238,7 @@ function SortableConnectionItem({
             aria-label={`编辑 ${item.name}`}
             onClick={() => item.id && onEdit(item.id)}
           >
-            <EditOutlined aria-hidden />
+            <Pencil size="1em" aria-hidden />
           </button>
           <button
             type="button"
@@ -247,7 +247,7 @@ function SortableConnectionItem({
             aria-label={`删除 ${item.name}`}
             onClick={() => item.id && onDelete({ id: item.id, name: item.name })}
           >
-            <DeleteOutlined aria-hidden />
+            <Trash2 size="1em" aria-hidden />
           </button>
         </div>
       </div>
@@ -296,7 +296,7 @@ function GroupSectionHeader({
           {...dragAttributes}
           {...dragListeners}
         >
-          <HolderOutlined aria-hidden />
+          <GripVertical size="1em" aria-hidden />
         </button>
       )}
       <Button
@@ -306,8 +306,8 @@ function GroupSectionHeader({
         aria-expanded={!collapsed}
         onClick={onToggle}
       >
-        {collapsed ? <RightOutlined /> : <DownOutlined />}
-        {collapsed ? <FolderOutlined /> : <FolderOpenOutlined />}
+        {collapsed ? <ChevronRight /> : <ChevronDown />}
+        {collapsed ? <Folder /> : <FolderOpen />}
         <span className="truncate font-semibold" title={group.name}>
           {group.name}
         </span>
@@ -324,7 +324,7 @@ function GroupSectionHeader({
             aria-label={`重命名分组 ${group.name}`}
             onClick={onRename}
           >
-            <EditOutlined aria-hidden />
+            <Pencil size="1em" aria-hidden />
           </button>
           <button
             type="button"
@@ -334,7 +334,7 @@ function GroupSectionHeader({
             data-testid={`delete-group-${group.id}`}
             onClick={onDelete}
           >
-            <DeleteOutlined aria-hidden />
+            <Trash2 size="1em" aria-hidden />
           </button>
         </div>
       )}
@@ -550,7 +550,7 @@ export function ConnectionList() {
               data-testid="create-connection-group"
               onClick={openCreateGroup}
             >
-              <FolderAddOutlined aria-hidden />
+              <FolderPlus />
             </Button>
             <Button
               size="compact-icon"
@@ -560,7 +560,7 @@ export function ConnectionList() {
               data-testid="create-connection"
               onClick={showNewConnectionForm}
             >
-              <DatabaseOutlined aria-hidden />
+              <Database />
             </Button>
           </div>
         </div>
@@ -570,9 +570,10 @@ export function ConnectionList() {
         <BusyOverlay busy={loading}>
           {savedConnections.length === 0 && connectionGroups.length === 0 ? (
             <div className="px-4 py-8 text-center text-muted-foreground">
-              <CloudServerOutlined
+              <Server
+                size={32}
                 aria-hidden
-                className="mb-3 block text-[32px]"
+                className="mx-auto mb-3 block"
               />
               <p className="m-0">暂无保存的连接</p>
               <p className="m-0 text-xs">点击“新建连接”添加</p>

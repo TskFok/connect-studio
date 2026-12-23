@@ -1,81 +1,22 @@
-import "./setupJsdomMotion";
 import "../../../test/setupStorage";
 import "@testing-library/jest-dom/vitest";
-import "@ant-design/v5-patch-for-react-19";
 import { configure } from "@testing-library/dom";
 import { act, cleanup } from "@testing-library/react";
-import { Modal, unstableSetRender } from "antd";
-import { createRoot, type Root } from "react-dom/client";
 import { toast } from "sonner";
-import { afterAll, afterEach } from "vitest";
+import { afterEach } from "vitest";
 
-// 全量并发执行时，AntD 弹窗、表单在 jsdom 下的异步渲染可能超过默认 1 秒超时。
+// 全量并发执行时，弹窗、表单在 jsdom 下的异步渲染可能超过默认 1 秒超时。
 configure({ asyncUtilTimeout: 5_000 });
 
-// 覆盖 @ant-design/v5-patch-for-react-19 的 setTimeout(..., 0) 延迟卸载：
-// 静态 Modal.confirm 在 Modal.destroyAll() 时同步卸载，避免残留到下一个用例或泄漏到 jsdom 销毁之后。
-const activeAntdRoots = new Set<{ root: Root; host: Element & { _reactRoot?: Root } }>();
-
-unstableSetRender((node, container) => {
-  const host = container as Element & { _reactRoot?: Root };
-  if (!host._reactRoot) {
-    host._reactRoot = createRoot(container);
-  }
-  const root = host._reactRoot;
-  const entry = { root, host };
-  activeAntdRoots.add(entry);
-  root.render(node);
-  return async () => {
-    activeAntdRoots.delete(entry);
-    if (typeof window !== "undefined") {
-      try {
-        root.unmount();
-      } catch {
-        // ignore if already unmounted
-      }
-    }
-    delete host._reactRoot;
-  };
-});
-
-afterEach(async () => {
-  await act(async () => {
-    Modal.destroyAll();
-    // sonner 会把未关闭的提示重放给新挂载的 Toaster，不清理会泄漏到下一个用例。
+afterEach(() => {
+  // sonner 会把未关闭的提示重放给新挂载的 Toaster，不清理会泄漏到下一个用例。
+  act(() => {
     toast.dismiss();
   });
   cleanup();
-  document.querySelectorAll(".ant-modal-root").forEach((el) => {
-    const parent = el.parentElement;
-    if (
-      parent &&
-      parent.parentElement === document.body &&
-      parent.children.length === 1
-    ) {
-      parent.remove();
-    }
-  });
 });
 
-afterAll(async () => {
-  await act(async () => {
-    Modal.destroyAll();
-  });
-  if (activeAntdRoots.size > 0) {
-    act(() => {
-      for (const entry of Array.from(activeAntdRoots)) {
-        activeAntdRoots.delete(entry);
-        try {
-          entry.root.unmount();
-        } catch {
-          // ignore if already unmounted
-        }
-        delete entry.host._reactRoot;
-      }
-    });
-  }
-});
-
+// jsdom 未实现 matchMedia；monaco-editor 创建编辑器时会用它检测高对比度等偏好。
 if (typeof window !== "undefined" && typeof window.matchMedia !== "function") {
   Object.defineProperty(window, "matchMedia", {
     configurable: true,
@@ -96,51 +37,6 @@ if (typeof window !== "undefined" && typeof window.matchMedia !== "function") {
 // jsdom 未实现 document.queryCommandSupported；monaco-editor 在模块加载时会调用 cut/copy/paste 探测。
 if (typeof document !== "undefined" && typeof document.queryCommandSupported !== "function") {
   document.queryCommandSupported = () => false;
-}
-
-// jsdom 28 的 CSS 引擎（@asamuzakjp/dom-selector）每次 getComputedStyle 都会全量扫描
-// @ant-design/cssinjs 注入的数千条 :where(...) 样式规则，导致 getByRole/findByRole 慢 50x。
-// 测试环境仅需保留隐藏态相关规则（display:none / visibility:hidden），其余视觉样式对 jsdom 无意义。
-if (typeof globalThis.HTMLStyleElement !== "undefined") {
-  const desc = Object.getOwnPropertyDescriptor(Element.prototype, "innerHTML");
-  if (desc?.set && desc.get) {
-    Object.defineProperty(HTMLStyleElement.prototype, "innerHTML", {
-      configurable: true,
-      get() {
-        return desc.get!.call(this);
-      },
-      set(value: string) {
-        if (
-          typeof value === "string" &&
-          (this as HTMLStyleElement).hasAttribute("data-rc-order")
-        ) {
-          const kept: string[] = [];
-          const regex = /([^{}@]+)\{([^{}]*)\}/g;
-          let match: RegExpExecArray | null;
-          while ((match = regex.exec(value)) !== null) {
-            const body = match[2];
-            if (
-              body &&
-              /(?:display\s*:\s*none|visibility\s*:\s*hidden)/i.test(body)
-            ) {
-              kept.push(`${match[1]}{${body}}`);
-            }
-          }
-          desc.set!.call(this, kept.join(""));
-          return;
-        }
-        desc.set!.call(this, value);
-      },
-    });
-  }
-}
-
-// jsdom 对 getComputedStyle(element, pseudoElt) 只会输出 not implemented 噪声。
-// AntD / rc-table 会传 pseudoElt 探测滚动条尺寸；测试里直接忽略第二参即可。
-if (typeof window !== "undefined" && typeof window.getComputedStyle === "function") {
-  const originalGetComputedStyle = window.getComputedStyle.bind(window);
-  window.getComputedStyle = (elt: Element, _pseudoElt?: string | null) =>
-    originalGetComputedStyle(elt);
 }
 
 // jsdom 默认不实现 canvas 2d context；列宽自适应只需要 measureText。

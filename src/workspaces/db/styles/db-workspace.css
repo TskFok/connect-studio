@@ -22,9 +22,7 @@
 }
 
 /* DB 布局尺寸与旧组件变量，颜色和字体继承宿主主题。 */
-.db-workspace-root,
-:where(.ant-modal-root, .ant-drawer, .ant-dropdown, .ant-select-dropdown,
-       .ant-popover, .ant-tooltip) {
+.db-workspace-root {
   --row-h: 40px;
   --statusbar-h: 30px;
   --drawer-w: 328px;
@@ -58,7 +56,7 @@
   --monaco-theme: vs-dark;
 }
 
-/* 保留原生元素重置，避免覆盖 prependQueue 插入的 AntD 控件样式。 */
+/* 重置保持零特异度，避免覆盖共享组件的 Tailwind 工具类。 */
 :where(.db-workspace-root),
 :where(.db-workspace-root) * {
   margin: 0;
@@ -1049,19 +1047,6 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.app-statusbar .ant-btn-sm {
-  height: 22px;
-  padding: 0 7px;
-  font-size: 11.5px;
-  color: var(--text-2);
-  border-radius: 5px;
-}
-
-.app-statusbar .ant-btn-sm:hover {
-  background: var(--surface-3);
-  color: var(--text-1);
 }
 
 /* ========== 命令面板 Command Palette (⌘K) ========== */

@@ -1,6 +1,6 @@
 # UI 与状态管理技术栈收敛
 
-> 状态：阶段 1（图标统一 + 防扩散护栏）与阶段 2（共享组件库）已落地，阶段 3（db 迁出 antd）进行中，只剩外壳。
+> 状态：阶段 1（图标统一 + 防扩散护栏）、阶段 2（共享组件库）与阶段 3（db 迁出 antd，antd 已从项目移除）已完成，下一步是阶段 4。
 
 ## 1. 现状（2026-12）
 
@@ -8,7 +8,7 @@
 | --- | --- | --- | --- |
 | 终端 `terminal` | 共享组件库 `src/components/ui`（Radix + Tailwind） | lucide | zustand（`@terminal/store`） |
 | Elasticsearch `es` | 共享组件库 `src/components/ui`（紧凑尺寸档） | lucide | react-query + 大型 Context（`providers/app-state.tsx`，约 350 行） |
-| 数据库 `db` | **antd 5**（迁出中，打包约 1.1 MB，另需 `@ant-design/v5-patch-for-react-19`） | lucide（经 `components/common/icons` 适配，见下） | zustand（11 个 store） |
+| 数据库 `db` | 共享组件库 `src/components/ui` | lucide | zustand（11 个 store） |
 | Redis `redis` | 手写 CSS | 内联 SVG | 组件内 state + 轻量 Context |
 | 接口 `api` | 手写 CSS | 内联 SVG | zustand（4 个 store） |
 
@@ -30,9 +30,9 @@ zustand 与 react-query 同时存在本身不是问题——两者职责不同�
 
 ### 阶段 1：图标统一 + 防扩散（已完成）
 
-- db 工作台的 71 种 antd 图标全部换成 lucide，经 `src/workspaces/db/components/common/icons.tsx` 适配：保留 antd 的 `span.anticon` 外壳、`1em` 尺寸、`spin` 和 `aria-label`，使 antd 组件内的排版和现有测试不受影响；导出名沿用 antd 命名，组件只改导入来源。
-- 从 `package.json` 移除 `@ant-design/icons` 直接依赖（antd 自身仍会间接依赖它，打包体积变化很小）。
-- ESLint `no-restricted-imports`：`antd` / `@ant-design/*` 只允许在 `src/workspaces/db` 内使用；任何地方都不能再直接导入 `@ant-design/icons`。
+- db 工作台的 71 种 antd 图标全部换成 lucide。当时用的适配层 `components/common/icons.tsx` 已随阶段 3 删除，现在直接从 `lucide-react` 导入。
+- 图标放在共享 `Button`、菜单项内时由组件统一尺寸；其他位置用 `size` 指定，要随字号缩放就写 `size="1em"`。`svg` 作为 flex 子项会被压缩到 0 宽，容器可能变窄时要加 `shrink-0`。
+- ESLint `no-restricted-imports` 全局禁止 `antd`、`antd/*`、`@ant-design/*`。
 
 ### 阶段 2：合并共享组件库（已完成）
 
@@ -44,14 +44,14 @@ zustand 与 react-query 同时存在本身不是问题——两者职责不同�
   - `Dialog`：Radix 原语，模态，挂到 body；
   - `WorkspaceDialog`：受控的“标题 + 正文 + 底部操作”，基于 Radix 非模态模式，渲染在工作台内并随其显隐。原计划叫 `ConfirmDialog`，但多数用法是表单或说明而非确认框。不用模态是因为弹窗打开时仍可用 Cmd+K 切换工作台，焦点陷阱和 body 点击锁定会使命令面板与其他工作台无法操作。
 
-### 阶段 3：db 工作台逐步迁出 antd
+### 阶段 3：db 工作台逐步迁出 antd（已完成）
 
-按依赖从叶到根、每次一个功能域，单独提交：
+按依赖从叶到根、每次一个功能域，单独提交。各功能域留下的约定：
 
 1. 设置类与小型弹窗：
    - 已迁：`IdleTimeoutSetting`、`ShortcutsHelpModal`、`CrashIssueUploadModal`、`DeferredFeatureBoundary`、`ErrorBoundary`、`SqlPreviewModal`、`QuerySqlPreviewModal`、`TableSqlExamples`、`CreateTableSql`、`SqlEditorLazy`；
    - `SafeInput` 已随最后一个使用方删除，改用共享 `Input`、`Textarea` 加 `readSafeInputValue`（弯引号还原）；
-   - `ThemeToggle`、`WindowLaunchSetting` 已无生产代码引用，确认后直接删除，不必迁移；
+   - `ThemeToggle`、`WindowLaunchSetting` 没有生产代码引用，已直接删除；
 2. 连接管理（`components/connection` 与 `FilePathInput`，已迁）：
    - 不引入表单库。表单值、校验、生成连接配置是 `connectionFormState.ts` 里的纯函数，组件只持有一份 React state；
    - 表单项用共享的 `ConnectionEditorField`（标签、必填、错误、说明与控件的无障碍关联），二次确认用共享的 `ConfirmDialog`；
@@ -84,17 +84,16 @@ zustand 与 react-query 同时存在本身不是问题——两者职责不同�
    - 筛选值编辑器 `FilterValueEditor` 改为按需挂载的弹窗，与筛选弹窗叠放，Escape 只关闭最上层；
    - 删除行用共享 `ConfirmDialog`；`ReviewChangesModal` 用 `DataTable`；`Pagination` 新增 `disabled`、`summary`，并在上一页、下一页时传出方向，供后端游标翻页；
    - 工具栏中只在加载时出现的“中断加载”放在列显示设置之后：Radix 浮层会跟随触发按钮移动，按钮被推开时浮层会从指针下移走；
-8. 外壳（待迁）：`DbWorkspace`、`AppTitlebar` 和 `styles/dbAntdTheme.ts`，连同 `ThemeToggle`、`WindowLaunchSetting` 的删除。
+8. 外壳（`DbWorkspace`、`AppTitlebar`，已迁）：
+   - 主题完全由外壳的 CSS 变量驱动，不再需要 `ConfigProvider` 和主题换算；
+   - 连接切换菜单用共享 `DropdownMenu` 的非模态模式，打开时仍可用 Cmd+K；
+   - 标题栏按钮的提示用原生 `title`。禁用的按钮不响应悬停，提示放在外层元素上。
 
-antd 的 `message` 已在整个 db 工作台换掉，没有随组件逐个迁，否则过渡期会同时存在两种样式和位置的提示：
+消息提示的约定：
 
 - 显示容器是共享的 `Toaster`（`src/components/ui/toaster.tsx`，基于 sonner），ES 与 db 共用外观和位置，用 `id` 区分归属，避免串到其他工作台；
-- db 内统一调用 `utils/toast` 的 `toast.success / info / warning / error`，不再需要 `useMessage` 和逐层传递的 `messageApi`；
-- db 的容器放在错误边界之外并挂到 body，崩溃页的提示才能显示，也才能盖过 antd 弹窗。
-
-过渡期注意：`WorkspaceDialog` 就地渲染，层级低于挂在 body 上的 antd `Modal`。从 antd 弹窗里打开它时，必须写在该 `Modal` 的子节点中，否则会被遮住。
-
-每迁完一个文件，就把它的图标导入从 `components/common/icons` 改为直接 `lucide-react`。全部迁完后删除 `antd`、`@ant-design/v5-patch-for-react-19`、db 测试 setup 中的 antd 兼容代码和 `vite.config.ts` 中的 antd 分包，并把 ESLint 规则改为全局禁止。
+- db 内统一调用 `utils/toast` 的 `toast.success / info / warning / error`；
+- db 的容器放在错误边界之外并挂到 body，崩溃页的提示才能显示，切到其他工作台后也仍能看到。
 
 ### 阶段 4：状态管理按约定收敛
 
@@ -111,5 +110,4 @@ antd 的 `message` 已在整个 db 工作台换掉，没有随组件逐个迁，
 
 ## 4. 不做什么
 
-- 不升级到 antd 6 来去掉 React 19 补丁包：这会在要移除的依赖上继续投入。
 - 不一次性重写：每个阶段、每个功能域单独提交，并在合并前完成对应的测试与人工检查。

@@ -1,6 +1,12 @@
 import { fireEvent, waitFor } from "@testing-library/dom";
+import { cleanup, render } from "@testing-library/react";
+import { createElement } from "react";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import {
+  DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 
 const mocks = vi.hoisted(() => ({
   closeApi: vi.fn(), resumeApi: vi.fn(), resumeEs: vi.fn(), flushEs: vi.fn(),
@@ -110,6 +116,25 @@ it("功能介绍打开时屏蔽宿主快捷键，Escape 只关闭弹窗", () => 
   } finally {
     document.removeEventListener("keydown", underlying);
   }
+});
+
+it.each([
+  ["工作台弹窗", () => createElement(WorkspaceDialog, { open: true, title: "弹窗", onClose: vi.fn(), children: null })],
+  ["下拉菜单", () => createElement(
+    DropdownMenu,
+    { open: true, modal: false },
+    createElement(DropdownMenuTrigger, null, "菜单"),
+    createElement(DropdownMenuContent, null, createElement(DropdownMenuItem, null, "选项")),
+  )],
+])("共享%s打开时数字键不切换工作台，关闭后恢复", (_name, element) => {
+  const current = () => document.querySelector('#wsNav [aria-current="page"]')?.getAttribute("data-ws");
+  fireEvent.keyDown(document.body, { key: "2" });
+  render(element());
+  fireEvent.keyDown(document.body, { key: "3" });
+  expect(current()).toBe("db");
+  cleanup();
+  fireEvent.keyDown(document.body, { key: "3" });
+  expect(current()).toBe("redis");
 });
 
 it("宿主优先处理备份 Escape，备份结束或 ES 保存失败都释放 API 写队列", async () => {

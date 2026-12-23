@@ -1,15 +1,23 @@
 import { useMemo } from "react";
-import { Dropdown, Tooltip } from "antd";
-import type { MenuProps } from "antd";
 import {
-  DownOutlined,
-  SearchOutlined,
-  PlusOutlined,
-  DisconnectOutlined,
-  SwapOutlined,
-  ApiOutlined,
-  QuestionCircleOutlined,
-} from "../common/icons";
+  ArrowLeftRight,
+  ChevronDown,
+  CircleHelp,
+  Plug,
+  Plus,
+  Search,
+  Unplug,
+} from "lucide-react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuGroup,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { cn } from "@/lib/utils";
 import { useShallow } from "zustand/react/shallow";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
@@ -109,172 +117,159 @@ export function AppTitlebar({
     return cfg.port ? `${cfg.host}:${cfg.port}` : cfg.host;
   }, [activeConnection]);
 
-  const menuItems = useMemo<MenuProps["items"]>(() => {
-    const items: MenuProps["items"] = [];
-    const activeList = Object.entries(activeConnections);
-
-    if (activeList.length > 0) {
-      items.push({
-        type: "group",
-        label: "已建立连接",
-        children: activeList.map(([cId, conn]) => ({
-          key: `active:${cId}`,
-          icon: <SwapOutlined />,
-          label: (
-            <span
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                justifyContent: "space-between",
-                minWidth: 160,
-              }}
-            >
-              <span style={{ fontWeight: cId === activeConnId ? 600 : 400 }}>
-                {conn.config.name}
-              </span>
-              {cId === activeConnId && (
-                <span style={{ fontSize: 11, color: "var(--ok)" }}>当前</span>
-              )}
-            </span>
-          ),
-          onClick: () => {
-            switchActive(cId);
-            hideConnectionForm();
-            onShowExplorer();
-          },
-        })),
-      });
-    }
-
-    const activeConfigIds = new Set(
-      activeList.map(([, conn]) => conn.config.id).filter(Boolean)
-    );
-    const inactiveSaved = savedConnections.filter(
-      (cfg) => !cfg.id || !activeConfigIds.has(cfg.id)
-    );
-
-    if (inactiveSaved.length > 0) {
-      items.push({
-        type: "group",
-        label: "快速连接",
-        children: inactiveSaved.slice(0, 8).map((cfg, idx) => ({
-          key: `saved:${cfg.id ?? idx}`,
-          icon: <ApiOutlined />,
-          label: cfg.name,
-          onClick: () => {
-            hideConnectionForm();
-            void connect(cfg);
-          },
-        })),
-      });
-    }
-
-    if (items.length > 0) {
-      items.push({ type: "divider" });
-    }
-
-    items.push({
-      key: "manage-connections",
-      icon: <ApiOutlined />,
-      label: "管理所有连接",
-      onClick: onShowConnections,
-    });
-
-    items.push({
-      key: "new-connection",
-      icon: <PlusOutlined />,
-      label: "新建连接",
-      onClick: showNewConnectionForm,
-    });
-
-    if (activeConnection) {
-      items.push({ type: "divider" });
-      items.push({
-        key: "disconnect-current",
-        icon: <DisconnectOutlined />,
-        danger: true,
-        label: "断开当前连接",
-        onClick: () => {
-          void disconnect(activeConnection.connId);
-        },
-      });
-    }
-
-    return items;
-  }, [
-    activeConnections,
-    activeConnId,
-    savedConnections,
-    activeConnection,
-    switchActive,
-    hideConnectionForm,
-    onShowExplorer,
-    connect,
-    onShowConnections,
-    showNewConnectionForm,
-    disconnect,
-  ]);
+  const activeList = Object.entries(activeConnections);
+  const activeConfigIds = new Set(
+    activeList.map(([, conn]) => conn.config.id).filter(Boolean)
+  );
+  const quickConnections = savedConnections
+    .filter((cfg) => !cfg.id || !activeConfigIds.has(cfg.id))
+    .slice(0, 8);
+  const sqlHint = !activeConnection
+    ? "连接数据库后打开 SQL 编辑器"
+    : sqlEditor
+      ? "SQL 编辑器"
+      : "当前数据库类型暂不支持 SQL 编辑器";
 
   return (
     <header className="app-titlebar">
-      <Dropdown menu={{ items: menuItems }} trigger={["click"]}>
-        <button
-          type="button"
-          className="app-conn-pill"
-          title="切换或管理数据库连接"
-          aria-label="切换连接"
-        >
-          <span
-            className={`app-status-dot${activeConnection ? "" : " offline"}`}
-          />
-          {activeConnection ? (
-            <>
-              <span className="app-conn-pill-name">
-                {activeConnection.config.name}
-              </span>
-              {dbTypeLabel && (
-                <>
-                  <span className="app-conn-pill-sep" />
-                  <span>{dbTypeLabel}</span>
-                </>
-              )}
-              {endpointText && (
-                <>
-                  <span className="app-conn-pill-sep" />
-                  <span className="app-conn-pill-meta">{endpointText}</span>
-                </>
-              )}
-            </>
-          ) : (
-            <span>未连接 · 选择连接</span>
-          )}
-          <DownOutlined style={{ fontSize: 10, color: "var(--text-3)" }} />
-        </button>
-      </Dropdown>
-
-      <Tooltip
-        title={
-          !activeConnection
-            ? "连接数据库后打开 SQL 编辑器"
-            : sqlEditor
-              ? "SQL 编辑器"
-              : "当前数据库类型暂不支持 SQL 编辑器"
-        }
-      >
-        <span className="app-sql-action">
+      <DropdownMenu modal={false}>
+        <DropdownMenuTrigger asChild>
           <button
             type="button"
-            className="app-sql-btn"
-            aria-label="SQL 编辑器"
-            disabled={!activeConnection || !sqlEditor}
-            onClick={handleOpenSqlEditor}
+            className="app-conn-pill"
+            title="切换或管理数据库连接"
+            aria-label="切换连接"
           >
-            <PlusOutlined />
-            新建 SQL
+            <span
+              className={`app-status-dot${activeConnection ? "" : " offline"}`}
+            />
+            {activeConnection ? (
+              <>
+                <span className="app-conn-pill-name">
+                  {activeConnection.config.name}
+                </span>
+                {dbTypeLabel && (
+                  <>
+                    <span className="app-conn-pill-sep" />
+                    <span>{dbTypeLabel}</span>
+                  </>
+                )}
+                {endpointText && (
+                  <>
+                    <span className="app-conn-pill-sep" />
+                    <span className="app-conn-pill-meta">{endpointText}</span>
+                  </>
+                )}
+              </>
+            ) : (
+              <span>未连接 · 选择连接</span>
+            )}
+            <ChevronDown
+              size={10}
+              color="var(--text-3)"
+              className="shrink-0"
+              aria-hidden
+            />
           </button>
-        </span>
-      </Tooltip>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          align="start"
+          aria-label="切换连接"
+          className="max-h-[var(--radix-dropdown-menu-content-available-height)] min-w-[max(200px,var(--radix-dropdown-menu-trigger-width))] max-w-[380px] overflow-y-auto"
+        >
+          {activeList.length > 0 && (
+            <DropdownMenuGroup aria-label="已建立连接">
+              <DropdownMenuLabel className="font-normal text-muted-foreground">
+                已建立连接
+              </DropdownMenuLabel>
+              {activeList.map(([connId, conn]) => {
+                const current = connId === activeConnId;
+                return (
+                  <DropdownMenuItem
+                    key={connId}
+                    onSelect={() => {
+                      switchActive(connId);
+                      hideConnectionForm();
+                      onShowExplorer();
+                    }}
+                  >
+                    <ArrowLeftRight />
+                    <span
+                      className={cn(
+                        "min-w-0 flex-1 truncate",
+                        current && "font-semibold"
+                      )}
+                    >
+                      {conn.config.name}
+                    </span>
+                    {current && (
+                      <span className="shrink-0 text-[11px] text-success">
+                        当前
+                      </span>
+                    )}
+                  </DropdownMenuItem>
+                );
+              })}
+            </DropdownMenuGroup>
+          )}
+          {quickConnections.length > 0 && (
+            <DropdownMenuGroup aria-label="快速连接">
+              <DropdownMenuLabel className="font-normal text-muted-foreground">
+                快速连接
+              </DropdownMenuLabel>
+              {quickConnections.map((cfg, index) => (
+                <DropdownMenuItem
+                  key={cfg.id ?? index}
+                  onSelect={() => {
+                    hideConnectionForm();
+                    void connect(cfg);
+                  }}
+                >
+                  <Plug />
+                  <span className="min-w-0 truncate">{cfg.name}</span>
+                </DropdownMenuItem>
+              ))}
+            </DropdownMenuGroup>
+          )}
+          {(activeList.length > 0 || quickConnections.length > 0) && (
+            <DropdownMenuSeparator />
+          )}
+          <DropdownMenuItem onSelect={onShowConnections}>
+            <Plug />
+            管理所有连接
+          </DropdownMenuItem>
+          <DropdownMenuItem onSelect={showNewConnectionForm}>
+            <Plus />
+            新建连接
+          </DropdownMenuItem>
+          {activeConnection && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                className="text-destructive focus:bg-destructive-soft focus:text-destructive"
+                onSelect={() => void disconnect(activeConnection.connId)}
+              >
+                <Unplug />
+                断开当前连接
+              </DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
+
+      {/* 禁用的按钮不响应悬停，提示放在外层 */}
+      <span className="app-sql-action" title={sqlHint}>
+        <button
+          type="button"
+          className="app-sql-btn"
+          aria-label="SQL 编辑器"
+          disabled={!activeConnection || !sqlEditor}
+          onClick={handleOpenSqlEditor}
+        >
+          <Plus size="1em" aria-hidden />
+          新建 SQL
+        </button>
+      </span>
 
       <button
         type="button"
@@ -282,7 +277,7 @@ export function AppTitlebar({
         onClick={onOpenPalette}
         aria-label="打开命令面板"
       >
-        <SearchOutlined style={{ fontSize: 13 }} />
+        <Search size={13} className="shrink-0" aria-hidden />
         <span className="app-cmdk-trigger-text">
           搜索表、视图、数据库，或直接运行 SQL
         </span>
@@ -290,16 +285,15 @@ export function AppTitlebar({
       </button>
 
       <div className="app-titlebar-right">
-        <Tooltip title={`键盘快捷键 (${isMac ? "⌘/" : "Ctrl+/"})`}>
-          <button
-            type="button"
-            className="app-icon-btn"
-            onClick={onOpenShortcuts}
-            aria-label="快捷键"
-          >
-            <QuestionCircleOutlined style={{ fontSize: 15 }} />
-          </button>
-        </Tooltip>
+        <button
+          type="button"
+          className="app-icon-btn"
+          title={`键盘快捷键 (${isMac ? "⌘/" : "Ctrl+/"})`}
+          onClick={onOpenShortcuts}
+          aria-label="快捷键"
+        >
+          <CircleHelp size={15} aria-hidden />
+        </button>
       </div>
     </header>
   );

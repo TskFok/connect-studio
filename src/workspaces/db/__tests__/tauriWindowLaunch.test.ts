@@ -20,19 +20,26 @@ describe("Tauri 窗口启动与剪贴板权限配置", () => {
     expect(libRs).toContain("tauri_plugin_window_state");
   });
 
-  it("capabilities 允许数据库工作台所需的剪贴板写入与文件对话框权限", () => {
+  const readPermissions = () => {
     const cap = JSON.parse(
       readFileSync(join(root, "src-tauri", "capabilities", "default.json"), "utf-8")
     ) as { permissions?: Array<string | { identifier?: string }> };
-    const permissions = (cap.permissions ?? []).map((p) =>
+    return (cap.permissions ?? []).map((p) =>
       typeof p === "string" ? p : p.identifier ?? ""
     );
-    expect(permissions).toEqual(
+  };
+
+  it("capabilities 允许数据库工作台所需的剪贴板写入与文件对话框权限", () => {
+    expect(readPermissions()).toEqual(
       expect.arrayContaining([
         "clipboard-manager:allow-write-text",
         "dialog:default",
-        "core:window:allow-destroy",
       ])
     );
+  });
+
+  it("capabilities 不允许前端直接销毁窗口，避免绕过数据任务未结束的确认", () => {
+    // 关闭窗口须走 finish_window_close 命令，由 Rust 端重新判定后再销毁。
+    expect(readPermissions()).not.toContain("core:window:allow-destroy");
   });
 });

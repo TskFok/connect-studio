@@ -68,7 +68,6 @@ const dbTestAliases: Alias[] = [
 ];
 
 const manualChunkPackages = [
-  { name: "antd", packages: ["antd", "@ant-design/icons"] },
   {
     name: "dnd",
     packages: ["@dnd-kit/core", "@dnd-kit/sortable", "@dnd-kit/utilities"],
@@ -96,7 +95,7 @@ export default defineConfig({
   },
   plugins: [react()],
   build: {
-    // 桌面端本地打包内含共享 monaco-runtime（~3.2 MB）与 antd（~1.2 MB）分包
+    // 桌面端本地打包内含共享 monaco-runtime 分包（~3.2 MB）
     chunkSizeWarningLimit: 3500,
     rollupOptions: {
       output: {

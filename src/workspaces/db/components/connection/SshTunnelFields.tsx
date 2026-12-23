@@ -16,7 +16,7 @@ import {
   SpinnerIcon,
 } from "../../../../components/connection-editor/ConnectionEditor";
 import { commands } from "../../../../ipc/bindings";
-import { ReloadOutlined, LinkOutlined } from "../common/icons";
+import { Link, RotateCw } from "lucide-react";
 import { FilePathInput } from "../common/FilePathInput";
 import { listTerminalSshHosts } from "../../services/tauriCommands";
 import type { TerminalSshHostSummary } from "../../types";
@@ -210,7 +210,7 @@ export function SshTunnelFields({
             disabled={loadingTerminalHosts}
             onClick={() => void loadTerminalHosts()}
           >
-            {loadingTerminalHosts ? <SpinnerIcon /> : <ReloadOutlined />}
+            {loadingTerminalHosts ? <SpinnerIcon /> : <RotateCw />}
             刷新主机列表
           </Button>
           {onOpenTerminalSsh ? (
@@ -220,7 +220,7 @@ export function SshTunnelFields({
               className="px-0"
               onClick={onOpenTerminalSsh}
             >
-              <LinkOutlined />
+              <Link />
               前往终端管理 SSH 主机
             </Button>
           ) : null}

@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
-  DeleteOutlined,
-  DisconnectOutlined,
-  EditOutlined,
-  FolderAddOutlined,
-  LinkOutlined,
-  PlusOutlined,
-  SwapOutlined,
-} from "../common/icons";
+  ArrowLeftRight,
+  FolderPlus,
+  Link,
+  Pencil,
+  Plus,
+  Trash2,
+  Unplug,
+} from "lucide-react";
 import {
   ConnectionActiveStrip,
   ConnectionEmptyState,
@@ -260,7 +260,7 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
               className="cs-conn-btn"
               onClick={openCreateGroup}
             >
-              <FolderAddOutlined aria-hidden />
+              <FolderPlus size="1em" aria-hidden />
               <span>新建分组</span>
             </button>
             <button
@@ -268,7 +268,7 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
               className="cs-conn-btn is-primary"
               onClick={showNewConnectionForm}
             >
-              <PlusOutlined aria-hidden />
+              <Plus size="1em" aria-hidden />
               <span>新建连接</span>
             </button>
           </>
@@ -304,7 +304,7 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
                     className="cs-conn-btn is-primary"
                     onClick={showNewConnectionForm}
                   >
-                    <PlusOutlined aria-hidden />
+                    <Plus size="1em" aria-hidden />
                     <span>新建连接</span>
                   </button>
                 }
@@ -354,7 +354,7 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
                             aria-label={`重命名分组 ${group.name}`}
                             onClick={() => openRenameGroup(group)}
                           >
-                            <EditOutlined aria-hidden />
+                            <Pencil size="1em" aria-hidden />
                           </button>
                           <button
                             type="button"
@@ -363,7 +363,7 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
                             aria-label={`删除分组 ${group.name}`}
                             onClick={() => confirmDeleteGroup(group)}
                           >
-                            <DeleteOutlined aria-hidden />
+                            <Trash2 size="1em" aria-hidden />
                           </button>
                         </>
                       ) : null
@@ -437,7 +437,7 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
                                       aria-label={`断开 ${item.name}`}
                                       onClick={() => void disconnect(connId)}
                                     >
-                                      <DisconnectOutlined aria-hidden />
+                                      <Unplug size="1em" aria-hidden />
                                     </button>
                                   ) : null}
                                   <button
@@ -447,7 +447,7 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
                                     aria-label={`编辑 ${item.name}`}
                                     onClick={() => item.id && showEditConnectionForm(item.id)}
                                   >
-                                    <EditOutlined aria-hidden />
+                                    <Pencil size="1em" aria-hidden />
                                   </button>
                                   <button
                                     type="button"
@@ -459,7 +459,7 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
                                       confirmDeleteConnection({ id: item.id, name: item.name })
                                     }
                                   >
-                                    <DeleteOutlined aria-hidden />
+                                    <Trash2 size="1em" aria-hidden />
                                   </button>
                                   <button
                                     type="button"
@@ -470,12 +470,12 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
                                       "进入工作台"
                                     ) : isConnected ? (
                                       <>
-                                        <SwapOutlined aria-hidden />
+                                        <ArrowLeftRight size="1em" aria-hidden />
                                         <span>切换</span>
                                       </>
                                     ) : (
                                       <>
-                                        <LinkOutlined aria-hidden />
+                                        <Link size="1em" aria-hidden />
                                         <span>连接</span>
                                       </>
                                     )}
@@ -542,7 +542,7 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
                                     aria-label={`断开 ${item.name}`}
                                     onClick={() => void disconnect(connId)}
                                   >
-                                    <DisconnectOutlined aria-hidden />
+                                    <Unplug size="1em" aria-hidden />
                                   </button>
                                 ) : null}
                                 <button
@@ -552,7 +552,7 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
                                   aria-label={`编辑 ${item.name}`}
                                   onClick={() => item.id && showEditConnectionForm(item.id)}
                                 >
-                                  <EditOutlined aria-hidden />
+                                  <Pencil size="1em" aria-hidden />
                                 </button>
                                 <button
                                   type="button"
@@ -564,7 +564,7 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
                                     confirmDeleteConnection({ id: item.id, name: item.name })
                                   }
                                 >
-                                  <DeleteOutlined aria-hidden />
+                                  <Trash2 size="1em" aria-hidden />
                                 </button>
                                 <button
                                   type="button"

@@ -15,7 +15,7 @@ import * as api from "../services/tauriCommands";
 
 vi.mock("../services/tauriCommands");
 // 隔离 App 根订阅：子面板有各自独立的 store 订阅，不能将它们的提交计入 App。
-// 保留真实 App、事件 hook、stores、AntD 布局及全局加载条。
+// 保留真实 App、事件 hook、stores、外壳布局及全局加载条。
 vi.mock("../components/connection/ConnectionList", () => ({
   ConnectionList: () => null,
 }));
@@ -41,14 +41,8 @@ vi.mock("../components/sql/SqlEditorLazy", () => ({ SqlEditor: () => null }));
 vi.mock("../components/common/ShortcutsHelpModal", () => ({
   ShortcutsHelpModal: () => null,
 }));
-vi.mock("../components/common/ThemeToggle", () => ({
-  ThemeToggle: () => null,
-}));
 vi.mock("../components/common/IdleTimeoutSetting", () => ({
   IdleTimeoutSetting: () => null,
-}));
-vi.mock("../components/common/WindowLaunchSetting", () => ({
-  WindowLaunchSetting: () => null,
 }));
 vi.mock("../components/databaseCompare/DatabaseCompareModal", () => ({
   DatabaseCompareModal: () => null,
@@ -312,7 +306,7 @@ describe("App 根订阅和侧栏拖动", () => {
     fireEvent.mouseUp(window, { clientX: 380 });
     expect(useSettingsStore.getState().sidebarWidth).toBe(380);
     expect(settingsWrites()).toHaveLength(1);
-    // Profiler 包含 AntD message holder 的独立提交；持久化计数才是完成拖动的契约。
+    // Profiler 也会记录其他独立提交；持久化计数才是完成拖动的契约。
     expect(onRender).toHaveBeenCalled();
   });
   it.each(["未移动", "失焦取消", "卸载取消"])(

@@ -41,11 +41,10 @@ describe("数据库连接表单样式", () => {
     );
   }
 
-  it("工作台的原生元素重置不会覆盖前置组件样式", () => {
+  it("工作台的原生元素重置不会覆盖先加载的工具类", () => {
     style.textContent = dbStyles;
     const componentStyles = document.createElement("style");
-    componentStyles.textContent =
-      ":where(.css-form).ant-form-item { margin-bottom: 24px; }";
+    componentStyles.textContent = ".mb-6 { margin-bottom: 24px; }";
     document.head.prepend(componentStyles);
 
     try {
@@ -53,13 +52,13 @@ describe("数据库连接表单样式", () => {
         <div className="db-workspace-root">
           <h2>数据库工作台</h2>
           <div className="density-seg"><button>行高</button></div>
-          <div className="css-form ant-form-item" />
+          <div className="mb-6" />
         </div>,
       );
       expect(getComputedStyle(container.querySelector("h2")!).marginTop).toBe("0px");
       expect(getComputedStyle(container.querySelector(".density-seg")!).padding).toBe("2px");
       expect(
-        getComputedStyle(container.querySelector(".ant-form-item")!).marginBottom,
+        getComputedStyle(container.querySelector(".mb-6")!).marginBottom,
       ).toBe("24px");
     } finally {
       componentStyles.remove();

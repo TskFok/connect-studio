@@ -144,4 +144,22 @@ describe("DbWorkspace Connect Studio 宿主集成", () => {
     expect(useConnectionStore.getState().showConnectionForm).toBe(true);
     expect(await screen.findByText("连接名称")).toBeInTheDocument();
   });
+
+  it("已连接但未选库时，空状态按钮打开命令面板", async () => {
+    render(<DbWorkspace active={true} theme="dark" />);
+    act(() => {
+      const connection = {
+        connId: "conn-1",
+        config: { name: "prod-orders", host: "10.0.0.10", port: 3306, username: "admin" },
+      };
+      useConnectionStore.setState({
+        activeConnection: connection,
+        activeConnections: { [connection.connId]: connection },
+        activeConnId: connection.connId,
+      });
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: /^快速搜索对象/ }));
+    expect(screen.getByRole("dialog", { name: "命令面板" })).toBeInTheDocument();
+  });
 });

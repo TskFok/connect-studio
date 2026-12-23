@@ -2,15 +2,10 @@ import globals from "globals";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
 
-const ANTD_ICON_MESSAGE =
-  "图标统一使用 lucide-react；数据库工作台的 antd 组件内请从 components/common/icons 导入。";
-const ANTD_ICON_RESTRICTIONS = [{ name: "@ant-design/icons", message: ANTD_ICON_MESSAGE }];
-const ANTD_ICON_PATTERN_RESTRICTIONS = [{ group: ["@ant-design/icons/*"], message: ANTD_ICON_MESSAGE }];
-const ANTD_PATTERN_RESTRICTIONS = [
-  ...ANTD_ICON_PATTERN_RESTRICTIONS,
+const ANTD_RESTRICTIONS = [
   {
     group: ["antd", "antd/*", "@ant-design/*"],
-    message: "antd 仅限数据库工作台过渡使用；新界面请使用 Radix + Tailwind 组件。",
+    message: "antd 已移除：组件使用 src/components/ui（Radix + Tailwind），图标使用 lucide-react。",
   },
 ];
 
@@ -52,15 +47,8 @@ export default tseslint.config(
           ],
         },
       ],
-      // UI 技术栈收敛（docs/plans/ui-stack-convergence.md）：目标组件库为 Radix + Tailwind，图标统一用 lucide。
-      "no-restricted-imports": ["error", { paths: ANTD_ICON_RESTRICTIONS, patterns: ANTD_PATTERN_RESTRICTIONS }],
-    },
-  },
-  {
-    // 数据库工作台仍在从 antd 迁出，过渡期内允许使用 antd 组件，但不得新增 antd 图标。
-    files: ["src/workspaces/db/**/*.{ts,tsx}"],
-    rules: {
-      "no-restricted-imports": ["error", { paths: ANTD_ICON_RESTRICTIONS, patterns: ANTD_ICON_PATTERN_RESTRICTIONS }],
+      // UI 技术栈收敛（docs/plans/ui-stack-convergence.md）：组件库为 Radix + Tailwind，图标统一用 lucide。
+      "no-restricted-imports": ["error", { patterns: ANTD_RESTRICTIONS }],
     },
   },
 );
