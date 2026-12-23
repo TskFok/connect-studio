@@ -4,7 +4,11 @@ import {
   emptyConnState,
   type ConnectionDatabaseState,
 } from "../databaseStoreState";
-import { syncCurrentView } from "../databaseStoreView";
+import {
+  applyOpenTabDerivedState,
+  syncCurrentView,
+} from "../databaseStoreView";
+import { useTableDataStore } from "../tableDataStore";
 import {
   getMetadataRequestGeneration,
 } from "../../utils/sqlCompletionInvalidation";
@@ -201,7 +205,10 @@ export const createDatabasesSlice: DatabaseSlice<DatabasesSliceKeys> = (
         }
         set(res);
       }
-    );
+    ).finally(() => {
+      // 数据库已删除，标签和列表是否刷新成功都要清理。
+      useTableDataStore.getState().dropDatabaseCache(connId, database);
+    });
   },
 
   editDatabase: async (
@@ -223,6 +230,14 @@ export const createDatabasesSlice: DatabaseSlice<DatabasesSliceKeys> = (
     characterSet: string,
     collation: string
   ) => {
+    // 提交结果未知时无法判断待提交修改应清除还是转到新库名。
+    if (
+      Object.keys(useTableDataStore.getState().submittingTableKeys).some(
+        (key) => key.startsWith(`${connId}|${oldName}|`)
+      )
+    ) {
+      throw new Error(`"${oldName}" 中有表正在提交修改，请等待完成后再重命名`);
+    }
     const mutation = await mutateSchema(connId, undefined, () =>
       api.renameDatabase(connId, oldName, newName, characterSet, collation)
     );
@@ -241,16 +256,34 @@ export const createDatabasesSlice: DatabaseSlice<DatabasesSliceKeys> = (
         const newExpandedKeys = state.expandedKeys.map((k) =>
           k === `db:${oldName}` ? `db:${newName}` : k
         );
+        const oldPrefix = `${oldName}|`;
+        const renameKeys = <T>(record: Record<string, T> | undefined) =>
+          Object.fromEntries(
+            Object.entries(record ?? {}).map(([key, value]) => [
+              key.startsWith(oldPrefix)
+                ? `${newName}|${key.slice(oldPrefix.length)}`
+                : key,
+              value,
+            ])
+          );
         const updated: ConnectionDatabaseState = {
           ...state,
           databases,
           tables: newTables,
           expandedKeys: newExpandedKeys,
+          openTabs: (state.openTabs ?? []).map((entry) =>
+            entry.type === "table" && entry.database === oldName
+              ? { ...entry, database: newName }
+              : entry
+          ),
+          tableStructures: renameKeys(state.tableStructures),
+          tableInfos: renameKeys(state.tableInfos),
           selectedDatabase:
             state.selectedDatabase === oldName
               ? newName
               : state.selectedDatabase,
         };
+        applyOpenTabDerivedState(updated);
         const newStates = { ...connectionStates, [connId]: updated };
         const res: Partial<DatabaseState> = { connectionStates: newStates };
         if (activeConnId === connId) {
@@ -258,6 +291,11 @@ export const createDatabasesSlice: DatabaseSlice<DatabasesSliceKeys> = (
         }
         set(res);
       }
-    );
+    ).finally(() => {
+      // 库名已变更，标签和列表是否刷新成功都要迁移，不能把修改留在旧库名下。
+      useTableDataStore
+        .getState()
+        .renameDatabaseCache(connId, oldName, newName);
+    });
   },
 });

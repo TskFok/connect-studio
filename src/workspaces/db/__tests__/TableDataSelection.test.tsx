@@ -287,6 +287,14 @@ async function leaveUsers(unmount: () => void) {
   };
 }
 
+/** 关闭 users 标签：组件卸载并清理该表缓存，与标签栏的关闭操作一致。 */
+function closeUsersTab(unmount: () => void) {
+  unmount();
+  act(() =>
+    useTableDataStore.getState().removeTableFromCache("conn-1", "mydb", "users")
+  );
+}
+
 const submitEntry = () => screen.getByRole("button", { name: /提交修改/ });
 const discardEntry = () => screen.getByRole("button", { name: /撤销全部/ });
 
@@ -998,7 +1006,7 @@ describe("TableData 行勾选隔离", () => {
 
     await act(async () => write.reject("连接超时"));
     expect(
-      await screen.findByText("提交失败，已整批回滚：连接超时")
+      await screen.findByText("mydb.users 提交失败，已整批回滚：连接超时")
     ).toBeInTheDocument();
     expect(submit).toBeEnabled();
     controls.forEach((control) => expect(control).toBeEnabled());
@@ -1083,7 +1091,7 @@ describe("TableData 行勾选隔离", () => {
 
     await act(async () => write.reject("连接超时"));
     expect(
-      await screen.findByText("提交失败，已整批回滚：连接超时")
+      await screen.findByText("mydb.users 提交失败，已整批回滚：连接超时")
     ).toBeInTheDocument();
     await returnToUsers();
 
@@ -1143,45 +1151,144 @@ describe("TableData 行勾选隔离", () => {
     await waitFor(() => expect(usersPendingChanges().size).toBe(0));
   });
 
-  it("提交期间关闭标签再重新打开并改了新值，成功后以写入值作为原始值", async () => {
+  it("提交期间关闭标签再重新打开，仍显示并锁定正在提交的项，成功后清除并显示写入值", async () => {
     const write = deferBatchUpdate();
     const { submit, unmount } = await openReviewDialog();
     fireEvent.click(submit);
-
-    // 关闭标签会解除锁定并丢弃待提交项，但已发出的请求仍在进行。
-    unmount();
-    act(() =>
-      useTableDataStore.getState().removeTableFromCache("conn-1", "mydb", "users")
-    );
+    closeUsersTab(unmount);
     render(<TableData />);
-    fireEvent.doubleClick(await screen.findByText("Alice"));
-    const cellInput = await screen.findByDisplayValue("Alice");
-    fireEvent.change(cellInput, { target: { value: "Alina" } });
-    fireEvent.blur(cellInput);
-    fireEvent.click(await screen.findByRole("button", { name: /提交修改/ }));
-    const input = await screen.findByRole("textbox", { name: "name" });
+
+    // 重新打开时读到的是提交前的行，待提交项仍覆盖显示。
+    await screen.findByText("Bob");
+    expect(screen.getByText("Alicia")).toBeInTheDocument();
+    expect(submitEntry()).toBeDisabled();
+    expect(submitEntry()).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(submitEntry());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(discardEntry()).toBeDisabled();
+    fireEvent.click(discardEntry());
+    fireEvent.doubleClick(screen.getByText("Alicia"));
+    expect(screen.queryByDisplayValue("Alicia")).not.toBeInTheDocument();
+    expect(usersPendingChanges().size).toBe(2);
+    expect(mockApi.batchUpdateRows).toHaveBeenCalledTimes(1);
+
+    mockApi.queryTableData.mockResolvedValue({
+      ...usersSnapshot,
+      rows: [
+        [1, "Alicia"],
+        [2, "Bob"],
+      ],
+    } as never);
+    await act(async () => write.resolve(1));
+    await waitFor(() => expect(usersPendingChanges().size).toBe(0));
+    expect(
+      screen.queryByRole("button", { name: /提交修改/ })
+    ).not.toBeInTheDocument();
+    expect(await screen.findByText("Alicia")).toBeInTheDocument();
+    expect(screen.queryByText("Alice")).not.toBeInTheDocument();
+    fireEvent.doubleClick(screen.getByText("Alicia"));
+    expect(screen.getByDisplayValue("Alicia")).toBeInTheDocument();
+  });
+
+  it("关闭标签后提交成功，重新打开不再有待提交项", async () => {
+    const write = deferBatchUpdate();
+    const { submit, unmount } = await openReviewDialog();
+    fireEvent.click(submit);
+    closeUsersTab(unmount);
 
     await act(async () => write.resolve(1));
-    // 原始值更新为已写入的值，否则改回 Alice 会被当成“没有修改”。
-    await waitFor(() =>
-      expect(Array.from(usersPendingChanges().values())).toEqual([
-        expect.objectContaining({
-          colName: "name",
-          oldValue: "Alicia",
-          newValue: "Alina",
-        }),
-      ])
-    );
-    expect(input).toHaveValue("Alina");
+    expect(usersPendingChanges().size).toBe(0);
+    render(<TableData />);
+    await screen.findByText("Bob");
+    expect(
+      screen.queryByRole("button", { name: /提交修改/ })
+    ).not.toBeInTheDocument();
+  });
 
-    fireEvent.change(input, { target: { value: "Alice" } });
-    fireEvent.click(screen.getByRole("button", { name: "全部提交" }));
+  it("关闭标签后提交失败，提示指明表名，重新打开后可修改并重试", async () => {
+    renderToaster();
+    const write = deferBatchUpdate();
+    const { submit, unmount } = await openReviewDialog();
+    fireEvent.click(submit);
+    closeUsersTab(unmount);
+
+    await act(async () => write.reject("连接超时"));
+    expect(
+      await screen.findByText("mydb.users 提交失败，已整批回滚：连接超时")
+    ).toBeInTheDocument();
+    render(<TableData />);
+    await screen.findByText("Bob");
+    expect(usersPendingChanges().size).toBe(2);
+    expect(discardEntry()).toBeEnabled();
+
+    fireEvent.click(submitEntry());
+    const review = within(await screen.findByRole("dialog"));
+    fireEvent.change(review.getByRole("textbox", { name: "name" }), {
+      target: { value: "Alina" },
+    });
+    fireEvent.click(review.getByRole("button", { name: "全部提交" }));
     await waitFor(() => expect(usersPendingChanges().size).toBe(0));
+    expect(mockApi.batchUpdateRows).toHaveBeenCalledTimes(2);
     expect(mockApi.batchUpdateRows).toHaveBeenLastCalledWith(
       "conn-1",
       "mydb",
       "users",
-      [{ primaryKeys: { id: 1 }, updates: { name: "Alice" } }]
+      [
+        {
+          primaryKeys: { id: 1 },
+          updates: { name: "Alina", created_at: "2026-09-22 13:14:15" },
+        },
+      ]
+    );
+  });
+
+  it("重命名已打开的表后，待提交修改在新表名下仍显示并可提交", async () => {
+    const connection = {
+      ...emptyConnState(),
+      databases: ["mydb"],
+      selectedDatabase: "mydb",
+      selectedTable: "users",
+      tableStructure: usersStructure,
+      openTabs: [
+        { type: "table" as const, database: "mydb", table: "users" },
+      ],
+    };
+    useDatabaseStore.setState({
+      activeConnId: "conn-1",
+      connectionStates: { "conn-1": connection },
+    });
+    mockApi.renameTable.mockResolvedValue(undefined);
+    mockApi.listTables.mockResolvedValue([]);
+    mockApi.getTableStructure.mockResolvedValue(usersStructure);
+    render(<TableData />);
+    fireEvent.doubleClick(await screen.findByText("Alice"));
+    const input = await screen.findByDisplayValue("Alice");
+    fireEvent.change(input, { target: { value: "Alicia" } });
+    fireEvent.blur(input);
+    await waitFor(() => expect(usersPendingChanges().size).toBe(1));
+
+    await act(() =>
+      useDatabaseStore
+        .getState()
+        .renameTable("conn-1", "mydb", "users", "members")
+    );
+    expect(useDatabaseStore.getState().selectedTable).toBe("members");
+    expect(await screen.findByText("Alicia")).toBeInTheDocument();
+    expect(usersPendingChanges().size).toBe(0);
+
+    fireEvent.click(submitEntry());
+    const review = within(await screen.findByRole("dialog"));
+    fireEvent.click(review.getByRole("button", { name: "全部提交" }));
+    await waitFor(() =>
+      expect(mockApi.batchUpdateRows).toHaveBeenCalledWith(
+        "conn-1",
+        "mydb",
+        "members",
+        [{ primaryKeys: { id: 1 }, updates: { name: "Alicia" } }]
+      )
+    );
+    await waitFor(() =>
+      expect(useTableDataStore.getState().pendingChangesCache).toEqual({})
     );
   });
 

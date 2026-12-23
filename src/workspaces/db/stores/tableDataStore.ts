@@ -84,9 +84,10 @@ export interface TableDataState {
   pendingChangesCache: Record<string, Record<string, PendingChange>>;
   /**
    * 正在提交待提交修改的表。请求发出后无法撤回，期间忽略对该表待提交项的增删改，
-   * 使显示的内容与已发出的请求一致；放在 store 中，切表重建组件后仍然有效。
+   * 使显示的内容与已发出的请求一致；放在 store 中，切表或关闭标签后仍保留到请求结束。
+   * 值标识持有锁定的那次提交，迟到的旧请求据此不会解除后来的锁定。
    */
-  submittingTableKeys: Record<string, true>;
+  submittingTableKeys: Record<string, symbol>;
   /** 按表缓存的行勾选 key，避免组件重挂载后丢失 */
   rowSelectionCache: Record<string, string[]>;
   /** 按表缓存的滚动位置，避免切换表后回到顶部 */
@@ -181,7 +182,7 @@ export interface TableDataState {
   ) => Promise<void>;
   /**
    * 在单个事务中批量更新多行（任一行失败则整批回滚）。成功后刷新当前页。
-   * 期间锁定该表的待提交修改，完成、关闭标签、断开连接或 reset 后解除。
+   * 期间锁定该表的待提交修改，请求结束、断开连接或 reset 后解除；关闭标签不解除。
    * 失败时抛出错误，由调用方决定如何提示，且不会发生部分提交。
    */
   batchUpdateCells: (
@@ -221,11 +222,31 @@ export interface TableDataState {
   ) => void;
   /** 外部数据任务完成：仅使查询结果过期，保留所有编辑草稿。 */
   markTableDataStale: (connId: string, database: string, table: string) => void;
-  /** 关闭表时从缓存移除 */
+  /** 关闭标签时移除该表的缓存；待提交修改一并丢弃，正在提交的除外（保留到请求结束） */
   removeTableFromCache: (
     connId: string,
     database: string,
     table: string
+  ) => void;
+  /**
+   * 表已删除：移除该表的缓存和全部待提交修改，以免重建同名表后重新出现。
+   * 正在提交的也丢弃；提交锁定仍在请求结束时解除。
+   */
+  dropTableCache: (connId: string, database: string, table: string) => void;
+  /** 表已重命名：待提交修改按主键和列定位，仍然有效，转到新表名；其余缓存移除 */
+  renameTableCache: (
+    connId: string,
+    database: string,
+    oldName: string,
+    newName: string
+  ) => void;
+  /** 数据库已删除：对库内所有表的处理同 dropTableCache */
+  dropDatabaseCache: (connId: string, database: string) => void;
+  /** 数据库已重命名：对库内所有表的处理同 renameTableCache，表名不变 */
+  renameDatabaseCache: (
+    connId: string,
+    oldName: string,
+    newName: string
   ) => void;
   /** 连接断开时移除该连接下所有缓存，保留其他连接标签页内容 */
   removeConnectionCache: (connId: string) => void;
@@ -278,6 +299,15 @@ function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
   const next = { ...record };
   delete next[key];
   return next;
+}
+
+function omitPrefix<T>(
+  record: Record<string, T>,
+  prefix: string
+): Record<string, T> {
+  return Object.fromEntries(
+    Object.entries(record).filter(([key]) => !key.startsWith(prefix))
+  );
 }
 
 function tableKey(connId: string, database: string, table: string): string {
@@ -451,7 +481,16 @@ async function reloadAfterMutation(
   const sourceContext = isActive
     ? get()._loadedPageContext
     : get().tableDataCache[key]?.loadedPageContext;
-  if (isActive) set({ _pendingNavigation: null });
+  // 写入完成前发起的计数可能不含这次写入，全部作废；此后发起的计数不受影响。
+  for (const request of pendingTableRequests)
+    if (request.key === key && request.kind === "count")
+      request.cancelled = true;
+  if (isActive)
+    set({
+      _pendingNavigation: null,
+      totalCountLoading: false,
+      totalCountStale: true,
+    });
   const result = await api.queryTableData(
     connId,
     database,
@@ -1034,15 +1073,30 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
   batchUpdateCells: async (connId, database, table, rows) => {
     const key = tableKey(connId, database, table);
     const finishWrite = registerTableWrite(key);
+    const lock = Symbol(key);
+    let written = false;
     set((s) => ({
       dataLoading: true,
       dataError: null,
       canCancelLoad: false,
-      submittingTableKeys: { ...s.submittingTableKeys, [key]: true },
+      submittingTableKeys: { ...s.submittingTableKeys, [key]: lock },
     }));
     try {
       await api.batchUpdateRows(connId, database, table, rows);
-      if (!finishWrite.isCurrent()) return;
+      written = true;
+      if (!finishWrite.isCurrent()) {
+        // 提交期间关闭过标签。若已重新打开，读到的可能是写入前的行，需要重新读取；
+        // 仍处于关闭状态时不读取，以免复活缓存。
+        const { activeTableKey, tableDataCache, lastSelectColumns } = get();
+        if (activeTableKey === key) {
+          void get().loadData(connId, database, table, lastSelectColumns);
+        } else if (tableDataCache[key]) {
+          set((s) => ({
+            staleTableKeys: { ...s.staleTableKeys, [key]: true },
+          }));
+        }
+        return;
+      }
       await reloadAfterMutation(
         set,
         get,
@@ -1053,7 +1107,11 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
         finishWrite.isCurrent
       );
     } catch (e) {
-      if (!finishWrite.isCurrent()) throw e;
+      if (!finishWrite.isCurrent()) {
+        // 已写入，只是标签关闭后的刷新失败：按成功结束，避免保留已写入的待提交项。
+        if (written) return;
+        throw e;
+      }
       const msg = String(e);
       console.error("批量更新数据失败:", msg);
       set((s) => {
@@ -1065,14 +1123,13 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
       // 重新抛出，让调用方区分「全成功」与「整批回滚」并据此决定是否清空待提交
       throw e;
     } finally {
-      // 已失效的写入在关闭标签等操作时就解除了锁定，现有锁定属于后来的提交。
-      const ownsLock = finishWrite.isCurrent();
       finishWrite();
       set((s) => ({
         canCancelLoad: canCancelTableLoad(s.activeTableKey),
-        submittingTableKeys: ownsLock
-          ? omitKey(s.submittingTableKeys, key)
-          : s.submittingTableKeys,
+        submittingTableKeys:
+          s.submittingTableKeys[key] === lock
+            ? omitKey(s.submittingTableKeys, key)
+            : s.submittingTableKeys,
       }));
     }
   },
@@ -1363,6 +1420,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
     const {
       tableDataCache,
       pendingChangesCache,
+      submittingTableKeys,
       rowSelectionCache,
       scrollPositionCache,
       countCache,
@@ -1373,7 +1431,8 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
     const newRowSelectionCache = { ...rowSelectionCache };
     const newScrollPositionCache = { ...scrollPositionCache };
     delete newCache[key];
-    delete newPendingChangesCache[key];
+    // 已发出的提交无法撤回，重新打开后须仍能看到这些项，失败时才能重试。
+    if (!submittingTableKeys[key]) delete newPendingChangesCache[key];
     delete newRowSelectionCache[key];
     delete newScrollPositionCache[key];
     const prefix = `${key}|`;
@@ -1383,75 +1442,70 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
     set({
       tableDataCache: newCache,
       pendingChangesCache: newPendingChangesCache,
-      submittingTableKeys: omitKey(get().submittingTableKeys, key),
       rowSelectionCache: newRowSelectionCache,
       scrollPositionCache: newScrollPositionCache,
       countCache: newCountCache,
     });
     if (activeTableKey === key) {
       ++_loadCounter;
-      set({ activeTableKey: null, ...initialSlice, dataLoading: false });
+      set({
+        activeTableKey: null,
+        ...initialSlice,
+        dataLoading: false,
+        totalCountLoading: false,
+      });
     }
+  },
+
+  dropTableCache: (connId, database, table) => {
+    get().removeTableFromCache(connId, database, table);
+    set((s) => ({
+      pendingChangesCache: omitKey(
+        s.pendingChangesCache,
+        tableKey(connId, database, table)
+      ),
+    }));
+  },
+
+  renameTableCache: (connId, database, oldName, newName) => {
+    const changes =
+      get().pendingChangesCache[tableKey(connId, database, oldName)];
+    get().dropTableCache(connId, database, oldName);
+    if (!changes) return;
+    set((s) => ({
+      pendingChangesCache: {
+        ...s.pendingChangesCache,
+        [tableKey(connId, database, newName)]: changes,
+      },
+    }));
+  },
+
+  dropDatabaseCache: (connId, database) =>
+    removeCachesByPrefix(tableKey(connId, database, "")),
+
+  renameDatabaseCache: (connId, oldName, newName) => {
+    const oldPrefix = tableKey(connId, oldName, "");
+    const newPrefix = tableKey(connId, newName, "");
+    const moved = Object.fromEntries(
+      Object.entries(get().pendingChangesCache)
+        .filter(([key]) => key.startsWith(oldPrefix))
+        .map(([key, changes]) => [
+          newPrefix + key.slice(oldPrefix.length),
+          changes,
+        ])
+    );
+    removeCachesByPrefix(oldPrefix);
+    set((s) => ({
+      pendingChangesCache: { ...s.pendingChangesCache, ...moved },
+    }));
   },
 
   removeConnectionCache: (connId: string) => {
     const prefix = `${connId}|`;
-    for (const request of pendingTableRequests)
-      if (request.connId === connId) request.cancelled = true;
-    for (const write of pendingTableWrites)
-      if (write.key.startsWith(prefix)) pendingTableWrites.delete(write);
-    const { activeTableKey } = get();
-    if (activeTableKey?.startsWith(prefix)) ++_loadCounter;
-    set((s) => {
-      const nextTableCache = Object.fromEntries(
-        Object.entries(s.tableDataCache).filter(([k]) => !k.startsWith(prefix))
-      );
-      const nextPendingChangesCache = Object.fromEntries(
-        Object.entries(s.pendingChangesCache).filter(
-          ([k]) => !k.startsWith(prefix)
-        )
-      );
-      const nextSubmittingTableKeys = Object.fromEntries(
-        Object.entries(s.submittingTableKeys).filter(
-          ([k]) => !k.startsWith(prefix)
-        )
-      );
-      const nextRowSelectionCache = Object.fromEntries(
-        Object.entries(s.rowSelectionCache).filter(
-          ([k]) => !k.startsWith(prefix)
-        )
-      );
-      const nextScrollPositionCache = Object.fromEntries(
-        Object.entries(s.scrollPositionCache).filter(
-          ([k]) => !k.startsWith(prefix)
-        )
-      );
-      const nextCountCache = Object.fromEntries(
-        Object.entries(s.countCache).filter(([k]) => !k.startsWith(prefix))
-      );
-      const activeRemoved = Boolean(activeTableKey?.startsWith(prefix));
-      return activeRemoved
-        ? {
-            activeTableKey: null,
-            tableDataCache: nextTableCache,
-            pendingChangesCache: nextPendingChangesCache,
-            submittingTableKeys: nextSubmittingTableKeys,
-            rowSelectionCache: nextRowSelectionCache,
-            scrollPositionCache: nextScrollPositionCache,
-            countCache: nextCountCache,
-            ...initialSlice,
-            dataLoading: false,
-            totalCountLoading: false,
-          }
-        : {
-            tableDataCache: nextTableCache,
-            pendingChangesCache: nextPendingChangesCache,
-            submittingTableKeys: nextSubmittingTableKeys,
-            rowSelectionCache: nextRowSelectionCache,
-            scrollPositionCache: nextScrollPositionCache,
-            countCache: nextCountCache,
-          };
-    });
+    removeCachesByPrefix(prefix);
+    set((s) => ({
+      submittingTableKeys: omitPrefix(s.submittingTableKeys, prefix),
+    }));
   },
 
   setPendingChange: (connId, database, table, changeKey, change) => {
@@ -1535,6 +1589,33 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
     });
   },
 }));
+
+/** 移除整个连接或数据库的表缓存与待提交修改；提交锁定由调用方决定是否解除。 */
+function removeCachesByPrefix(prefix: string) {
+  for (const request of pendingTableRequests)
+    if (request.key.startsWith(prefix)) request.cancelled = true;
+  for (const write of pendingTableWrites)
+    if (write.key.startsWith(prefix)) pendingTableWrites.delete(write);
+  useTableDataStore.setState((s) => {
+    const activeRemoved = s.activeTableKey?.startsWith(prefix) ?? false;
+    if (activeRemoved) ++_loadCounter;
+    return {
+      tableDataCache: omitPrefix(s.tableDataCache, prefix),
+      pendingChangesCache: omitPrefix(s.pendingChangesCache, prefix),
+      rowSelectionCache: omitPrefix(s.rowSelectionCache, prefix),
+      scrollPositionCache: omitPrefix(s.scrollPositionCache, prefix),
+      countCache: omitPrefix(s.countCache, prefix),
+      ...(activeRemoved
+        ? {
+            activeTableKey: null,
+            ...initialSlice,
+            dataLoading: false,
+            totalCountLoading: false,
+          }
+        : {}),
+    };
+  });
+}
 
 function evictTableResult(tableIdentity: string, cacheKey: string) {
   useTableDataStore.setState((state) => {

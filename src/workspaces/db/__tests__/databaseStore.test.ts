@@ -25,6 +25,7 @@ vi.mock("../services/tauriCommands", () => ({
   executeSql: vi.fn(),
   queryTableData: vi.fn(),
   queryTableCount: vi.fn(),
+  batchUpdateRows: vi.fn(),
   alterDatabaseCharset: vi.fn(),
   createDatabase: vi.fn(),
   dropDatabase: vi.fn(),
@@ -2004,6 +2005,73 @@ describe("databaseStore", () => {
       expect(state.selectedDatabase).toBe("new_db");
     });
 
+    it("已打开的标签和表元数据改到新库名，其他库和 SQL 标签不变", async () => {
+      const info = {
+        name: "t1",
+        table_type: "TABLE",
+        engine: "InnoDB",
+        rows: 10,
+        data_length: 0,
+        index_length: null,
+        comment: "",
+      };
+      const otherTab = {
+        type: "table" as const,
+        database: "old_db2",
+        table: "t1",
+      };
+      const sqlTab = { type: "sql" as const, id: "sql-1" };
+      useDatabaseStore.setState({
+        connectionStates: {
+          "conn-1": {
+            ...emptyConnState(),
+            viewMode: "overview",
+            selectedDatabase: "old_db",
+            openTabs: [
+              otherTab,
+              sqlTab,
+              { type: "table", database: "old_db", table: "t1" },
+            ],
+            activeTabIndex: 2,
+            tableStructures: { "old_db|t1": [], "old_db2|t1": [] },
+            tableInfos: { "old_db|t1": info, "old_db2|t1": info },
+          },
+        },
+      });
+      mockApi.renameDatabase.mockResolvedValue(undefined);
+      mockApi.listDatabases.mockResolvedValue(["new_db", "old_db2"]);
+
+      await useDatabaseStore
+        .getState()
+        .renameDatabase("conn-1", "old_db", "new_db", "", "");
+
+      const state = useDatabaseStore.getState();
+      const connection = state.connectionStates["conn-1"]!;
+      expect(state.openTabs).toEqual([
+        otherTab,
+        sqlTab,
+        { type: "table", database: "new_db", table: "t1" },
+      ]);
+      expect(state.openTables).toEqual([
+        { database: "old_db2", table: "t1" },
+        { database: "new_db", table: "t1" },
+      ]);
+      expect(Object.keys(connection.tableStructures).sort()).toEqual([
+        "new_db|t1",
+        "old_db2|t1",
+      ]);
+      expect(Object.keys(connection.tableInfos).sort()).toEqual([
+        "new_db|t1",
+        "old_db2|t1",
+      ]);
+      // 仍停留在数据库概览，切回标签后显示新库的表。
+      expect(state.viewMode).toBe("overview");
+      expect(state.selectedDatabase).toBe("new_db");
+      state.switchTab("conn-1", 2);
+      expect(useDatabaseStore.getState().selectedDatabase).toBe("new_db");
+      expect(useDatabaseStore.getState().selectedTableInfo).toEqual(info);
+    });
+
     it("重命名失败时应该抛出错误", async () => {
       mockApi.renameDatabase.mockRejectedValue("迁移失败");
 
@@ -2929,6 +2997,227 @@ describe("databaseStore", () => {
       await expect(
         useDatabaseStore.getState().dropTable("conn-1", "myapp", "users")
       ).rejects.toThrow("删除表失败: 权限不足");
+    });
+  });
+
+  describe("表删除或重命名后的表数据缓存", () => {
+    const data = () => useTableDataStore.getState();
+    const change = {
+      rowKey: 0,
+      colName: "name",
+      oldValue: "Alice",
+      newValue: "Alicia",
+      primaryKeys: { id: 1 },
+    };
+    const drafts = (table: string, database = "app") =>
+      Array.from(
+        data().getPendingChangesForTable("conn-1", database, table).values()
+      );
+    const drop = () =>
+      useDatabaseStore.getState().dropTable("conn-1", "app", "users");
+    const rename = () =>
+      useDatabaseStore
+        .getState()
+        .renameTable("conn-1", "app", "users", "members");
+
+    /** 提交 users 的修改，由测试决定请求何时结束。 */
+    function submitUsers() {
+      let resolve!: (affected: number) => void;
+      let reject!: (reason: unknown) => void;
+      mockApi.batchUpdateRows.mockReturnValueOnce(
+        new Promise<number>((res, rej) => {
+          resolve = res;
+          reject = rej;
+        })
+      );
+      const done = data()
+        .batchUpdateCells("conn-1", "app", "users", [
+          { primaryKeys: { id: 1 }, updates: { name: "Alicia" } },
+        ])
+        .catch(() => {});
+      return { resolve, reject, done };
+    }
+
+    beforeEach(() => {
+      mockApi.dropTable.mockResolvedValue(undefined);
+      mockApi.renameTable.mockResolvedValue(undefined);
+      mockApi.listTables.mockResolvedValue([]);
+      mockApi.getTableStructure.mockResolvedValue([]);
+      data().setPendingChange("conn-1", "app", "users", "k", change);
+      data().setPendingChange("conn-1", "app", "posts", "k", change);
+      data().setScrollPosition("conn-1", "app", "users", { top: 9, left: 0 });
+    });
+
+    it("删除表后丢弃该表的待提交修改和缓存，不影响其他表", async () => {
+      await drop();
+      expect(drafts("users")).toEqual([]);
+      expect(data().scrollPositionCache).toEqual({});
+      expect(drafts("posts")).toEqual([change]);
+    });
+
+    it("表已删除但刷新表列表失败时，仍丢弃待提交修改", async () => {
+      mockApi.listTables.mockRejectedValue("连接超时");
+      await expect(drop()).rejects.toBe("连接超时");
+      expect(drafts("users")).toEqual([]);
+    });
+
+    it("删除表失败时保留待提交修改", async () => {
+      mockApi.dropTable.mockRejectedValue("权限不足");
+      await expect(drop()).rejects.toBe("权限不足");
+      expect(drafts("users")).toEqual([change]);
+    });
+
+    it.each([
+      ["成功", (write: ReturnType<typeof submitUsers>) => write.resolve(1)],
+      ["失败", (write: ReturnType<typeof submitUsers>) => write.reject("表不存在")],
+    ])(
+      "提交期间删除表立即丢弃待提交修改，请求%s后解除锁定",
+      async (_label, finish) => {
+        const write = submitUsers();
+        await drop();
+        expect(drafts("users")).toEqual([]);
+
+        finish(write);
+        await write.done;
+        expect(drafts("users")).toEqual([]);
+        expect(data().submittingTableKeys).toEqual({});
+        expect(mockApi.queryTableData).not.toHaveBeenCalled();
+        // 重建同名表后可以正常编辑。
+        data().setPendingChange("conn-1", "app", "users", "k", change);
+        expect(drafts("users")).toEqual([change]);
+      }
+    );
+
+    it("重命名表后待提交修改随表转到新表名", async () => {
+      await rename();
+      expect(drafts("users")).toEqual([]);
+      expect(drafts("members")).toEqual([change]);
+      expect(data().scrollPositionCache).toEqual({});
+      expect(drafts("posts")).toEqual([change]);
+    });
+
+    it("没有待提交修改的表重命名后不产生空记录", async () => {
+      data().clearPendingChanges("conn-1", "app", "users");
+      await rename();
+      expect(Object.keys(data().pendingChangesCache)).toEqual([
+        "conn-1|app|posts",
+      ]);
+    });
+
+    it("表已重命名但刷新元数据失败时，待提交修改仍转到新表名", async () => {
+      mockApi.listTables.mockRejectedValue("连接超时");
+      await expect(rename()).rejects.toBe("连接超时");
+      expect(drafts("users")).toEqual([]);
+      expect(drafts("members")).toEqual([change]);
+    });
+
+    it("重命名表失败时待提交修改保留在原表名", async () => {
+      mockApi.renameTable.mockRejectedValue("权限不足");
+      await expect(rename()).rejects.toBe("权限不足");
+      expect(drafts("users")).toEqual([change]);
+      expect(drafts("members")).toEqual([]);
+    });
+
+    it("提交期间拒绝重命名，提交结束后可以重试", async () => {
+      const write = submitUsers();
+      await expect(rename()).rejects.toThrow("正在提交修改");
+      expect(mockApi.renameTable).not.toHaveBeenCalled();
+
+      write.reject("连接超时");
+      await write.done;
+      await rename();
+      expect(drafts("members")).toEqual([change]);
+    });
+
+    describe("整库删除或重命名", () => {
+      const dropDatabase = () =>
+        useDatabaseStore.getState().dropDatabase("conn-1", "app");
+      const renameDatabase = () =>
+        useDatabaseStore
+          .getState()
+          .renameDatabase("conn-1", "app", "crm", "", "");
+      const otherKeys = ["conn-1|app2|users", "conn-2|app|users"];
+
+      beforeEach(() => {
+        mockApi.dropDatabase.mockResolvedValue(undefined);
+        mockApi.renameDatabase.mockResolvedValue(undefined);
+        mockApi.listDatabases.mockResolvedValue([]);
+        // 名称前缀相同的库和其他连接的同名库都不应受影响。
+        data().setPendingChange("conn-1", "app2", "users", "k", change);
+        data().setPendingChange("conn-2", "app", "users", "k", change);
+        useTableDataStore.setState({ countCache: { "conn-1|app|users|": 2 } });
+      });
+
+      const expectOldCachesRemoved = () => {
+        expect(drafts("users")).toEqual([]);
+        expect(drafts("posts")).toEqual([]);
+        expect(data().scrollPositionCache).toEqual({});
+        expect(data().countCache).toEqual({});
+      };
+
+      it.each([
+        ["成功", () => mockApi.listDatabases.mockResolvedValue([])],
+        ["失败", () => mockApi.listDatabases.mockRejectedValue("连接超时")],
+      ])("删除数据库后刷新列表%s，都丢弃该库所有表的修改和缓存", async (_l, setup) => {
+        setup();
+        await dropDatabase().catch(() => {});
+        expectOldCachesRemoved();
+        expect(Object.keys(data().pendingChangesCache)).toEqual(otherKeys);
+      });
+
+      it("删除数据库失败时保留待提交修改", async () => {
+        mockApi.dropDatabase.mockRejectedValue("权限不足");
+        await expect(dropDatabase()).rejects.toBe("权限不足");
+        expect(drafts("users")).toEqual([change]);
+      });
+
+      it("提交期间删除数据库立即丢弃修改，请求结束后解除锁定", async () => {
+        const write = submitUsers();
+        await dropDatabase();
+        expect(drafts("users")).toEqual([]);
+        write.reject("数据库不存在");
+        await write.done;
+        expect(drafts("users")).toEqual([]);
+        expect(data().submittingTableKeys).toEqual({});
+      });
+
+      it.each([
+        ["成功", () => mockApi.listDatabases.mockResolvedValue([])],
+        ["失败", () => mockApi.listDatabases.mockRejectedValue("连接超时")],
+      ])("重命名数据库后刷新列表%s，都把各表的修改转到新库名", async (_l, setup) => {
+        setup();
+        await renameDatabase().catch(() => {});
+        expectOldCachesRemoved();
+        expect(drafts("users", "crm")).toEqual([change]);
+        expect(drafts("posts", "crm")).toEqual([change]);
+        expect(Object.keys(data().pendingChangesCache)).toEqual([
+          ...otherKeys,
+          "conn-1|crm|users",
+          "conn-1|crm|posts",
+        ]);
+      });
+
+      it("重命名数据库失败时修改保留在原库名", async () => {
+        mockApi.renameDatabase.mockRejectedValue("迁移失败");
+        await expect(renameDatabase()).rejects.toBe("迁移失败");
+        expect(drafts("users")).toEqual([change]);
+        expect(drafts("users", "crm")).toEqual([]);
+      });
+
+      it("库内有表正在提交时拒绝重命名，其他库的提交不影响", async () => {
+        const write = submitUsers();
+        await expect(renameDatabase()).rejects.toThrow("正在提交修改");
+        expect(mockApi.renameDatabase).not.toHaveBeenCalled();
+        await useDatabaseStore
+          .getState()
+          .renameDatabase("conn-1", "app2", "app3", "", "");
+        expect(drafts("users", "app3")).toEqual([change]);
+
+        write.resolve(1);
+        await write.done;
+        await renameDatabase();
+        expect(drafts("users", "crm")).toEqual([change]);
+      });
     });
   });
 

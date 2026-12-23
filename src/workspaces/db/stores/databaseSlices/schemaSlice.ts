@@ -37,6 +37,13 @@ export const createSchemaSlice: DatabaseSlice<SchemaSliceKeys> = (
     oldName: string,
     newName: string
   ) => {
+    // 提交结果未知时无法判断待提交修改应清除还是转到新表名。
+    if (
+      `${connId}|${database}|${oldName}` in
+      useTableDataStore.getState().submittingTableKeys
+    ) {
+      throw new Error(`表 "${oldName}" 正在提交修改，请等待完成后再重命名`);
+    }
     const mutation = await mutateSchema(connId, database, () =>
       api.renameTable(connId, database, oldName, newName)
     );
@@ -135,7 +142,12 @@ export const createSchemaSlice: DatabaseSlice<SchemaSliceKeys> = (
         }
         set(res);
       }
-    );
+    ).finally(() => {
+      // 表名已变更，标签和元数据是否刷新成功都要迁移，不能把修改留在旧表名下。
+      useTableDataStore
+        .getState()
+        .renameTableCache(connId, database, oldName, newName);
+    });
   },
 
   alterTableEngine: async (
@@ -426,7 +438,10 @@ export const createSchemaSlice: DatabaseSlice<SchemaSliceKeys> = (
         }
         set(res);
       }
-    );
+    ).finally(() => {
+      // 表已删除，标签和元数据是否刷新成功都要清理；放在标签关闭之后，避免触发重新加载。
+      useTableDataStore.getState().dropTableCache(connId, database, table);
+    });
   },
 
   truncateTable: async (connId: string, database: string, table: string) => {

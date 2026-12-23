@@ -1051,16 +1051,13 @@ describe("tableDataStore", () => {
     });
 
     it.each([
-      [
-        "关闭标签",
-        () => store().removeTableFromCache("conn-1", "mydb", "users"),
-      ],
       ["断开连接", () => store().removeConnectionCache("conn-1")],
       ["reset", () => store().reset()],
     ])("%s后立即解除，迟到的旧请求不解除后来的提交", async (_label, close) => {
       const first = submitUsers();
       close();
       expect(isLocked()).toBe(false);
+      expect(store().pendingChangesCache[usersKey]).toBeUndefined();
 
       store().setPendingChange("conn-1", "mydb", "users", "k", change);
       const second = submitUsers();
@@ -1071,6 +1068,81 @@ describe("tableDataStore", () => {
       second.resolve(1);
       await second.done;
       expect(isLocked()).toBe(false);
+    });
+
+    const closeUsers = () =>
+      store().removeTableFromCache("conn-1", "mydb", "users");
+
+    it("提交期间关闭标签仍保留锁定和待提交项，失败后解除并保留", async () => {
+      const write = submitUsers();
+      closeUsers();
+      expect(isLocked()).toBe(true);
+      store().clearPendingChanges("conn-1", "mydb", "users");
+      expect(store().pendingChangesCache[usersKey]).toEqual({ k: change });
+
+      write.reject("连接超时");
+      await write.done;
+      expect(isLocked()).toBe(false);
+      expect(store().pendingChangesCache[usersKey]).toEqual({ k: change });
+
+      // 请求已结束，再次关闭即按未提交处理。
+      closeUsers();
+      expect(store().pendingChangesCache[usersKey]).toBeUndefined();
+    });
+
+    it("提交期间关闭标签且未重新打开，成功后不刷新也不复活数据缓存", async () => {
+      store().switchToTable("conn-1", "mydb", "users");
+      const write = submitUsers();
+      closeUsers();
+      write.resolve(1);
+      await write.done;
+      expect(isLocked()).toBe(false);
+      expect(mockApi.queryTableData).not.toHaveBeenCalled();
+      expect(store().tableDataCache[usersKey]).toBeUndefined();
+      expect(store().staleTableKeys[usersKey]).toBeUndefined();
+      expect(store().activeTableKey).toBeNull();
+    });
+
+    it.each([
+      ["成功", () => Promise.resolve(mockQueryResult)],
+      ["失败", () => Promise.reject(new Error("连接超时"))],
+    ])("写入后刷新期间关闭标签，刷新%s仍算提交成功", async (_label, result) => {
+      let finishRefresh!: () => void;
+      mockApi.queryTableData.mockReturnValueOnce(
+        new Promise<void>((resolve) => {
+          finishRefresh = resolve;
+        }).then(result)
+      );
+      mockApi.batchUpdateRows.mockResolvedValueOnce(1);
+      const done = store().batchUpdateCells("conn-1", "mydb", "users", [
+        { primaryKeys: { id: 1 }, updates: { name: "Alicia" } },
+      ]);
+      await vi.waitFor(() => expect(mockApi.queryTableData).toHaveBeenCalled());
+      closeUsers();
+      expect(isLocked()).toBe(true);
+
+      finishRefresh();
+      await expect(done).resolves.toBeUndefined();
+      expect(isLocked()).toBe(false);
+      expect(store().tableDataCache[usersKey]).toBeUndefined();
+    });
+
+    it("重新打开后又切到其他表，提交成功后切回会重新读取", async () => {
+      mockApi.queryTableCount.mockResolvedValue(2);
+      const write = submitUsers();
+      closeUsers();
+      store().switchToTable("conn-1", "mydb", "users");
+      await store().loadData("conn-1", "mydb", "users");
+      await vi.waitFor(() =>
+        expect(store().tableDataCache[usersKey]).toBeDefined()
+      );
+      store().switchToTable("conn-1", "mydb", "posts");
+
+      write.resolve(1);
+      await write.done;
+      expect(store().activeTableKey).toBe("conn-1|mydb|posts");
+      store().clearPendingChanges("conn-1", "mydb", "users");
+      expect(store().switchToTable("conn-1", "mydb", "users")).toBe(false);
     });
 
     it("关闭其他标签或断开其他连接不解除锁定", async () => {
@@ -1177,6 +1249,139 @@ describe("tableDataStore", () => {
         .deleteRows("conn-1", "mydb", "users", [{ id: 1 }]);
 
       expect(useTableDataStore.getState().dataError).toBe("刷新失败");
+    });
+  });
+
+  describe("总数统计期间写入", () => {
+    const store = () => useTableDataStore.getState();
+    const users = ["conn-1", "mydb", "users"] as const;
+    const usersKey = "conn-1|mydb|users";
+
+    function deferCount() {
+      let resolve!: (total: number) => void;
+      mockApi.queryTableCount.mockReturnValueOnce(
+        new Promise<number>((res) => {
+          resolve = res;
+        })
+      );
+      return { resolve };
+    }
+
+    /** 等待迟到的计数回调执行完。 */
+    const flush = () => new Promise((resolve) => setTimeout(resolve));
+
+    /** 当前页已显示，总数仍在统计。 */
+    async function loadWithPendingCount() {
+      const count = deferCount();
+      await store().loadData(...users);
+      await vi.waitFor(() => expect(store().dataLoading).toBe(false));
+      expect(store().totalCountLoading).toBe(true);
+      return count;
+    }
+
+    beforeEach(() => {
+      mockApi.queryTableData.mockResolvedValue(mockQueryResult);
+      mockApi.updateRow.mockResolvedValue(1);
+      mockApi.batchUpdateRows.mockResolvedValue(1);
+      mockApi.insertRow.mockResolvedValue(1);
+      mockApi.deleteRows.mockResolvedValue(1);
+    });
+
+    it.each([
+      ["updateCell", () => store().updateCell(...users, { id: 1 }, { name: "A" })],
+      [
+        "batchUpdateCells",
+        () =>
+          store().batchUpdateCells(...users, [
+            { primaryKeys: { id: 1 }, updates: { name: "A" } },
+          ]),
+      ],
+      ["insertRow", () => store().insertRow(...users, { name: "A" })],
+      ["deleteRows", () => store().deleteRows(...users, [{ id: 1 }])],
+    ])("%s 后结束统计状态，迟到的旧总数不当作最新值", async (_label, write) => {
+      const count = await loadWithPendingCount();
+      await write();
+      expect(store().totalCountLoading).toBe(false);
+      expect(store().totalCountStale).toBe(true);
+
+      count.resolve(100);
+      await flush();
+      expect(store().totalCountLoading).toBe(false);
+      expect(store().totalCountStale).toBe(true);
+      expect(store().total).toBe(0);
+      expect(store().countCache[`${usersKey}|`]).toBeUndefined();
+    });
+
+    it("写入前发起的刷新分页，迟到的结果同样不当作最新值", async () => {
+      mockApi.queryTableCount.mockResolvedValueOnce(100);
+      await store().loadData(...users);
+      await vi.waitFor(() => expect(store().total).toBe(100));
+      const count = deferCount();
+      const refresh = store().refreshPagination(...users);
+      await store().deleteRows(...users, [{ id: 1 }]);
+      expect(store().totalCountLoading).toBe(false);
+
+      count.resolve(101);
+      await expect(refresh).resolves.toBe(false);
+      expect(store().total).toBe(100);
+      expect(store().totalCountStale).toBe(true);
+      expect(store().countCache[`${usersKey}|`]).toBeUndefined();
+    });
+
+    it("写入后发起的刷新分页不受旧统计影响，由自身结束统计状态", async () => {
+      const old = await loadWithPendingCount();
+      let finishReload!: () => void;
+      mockApi.queryTableData.mockReturnValueOnce(
+        new Promise((resolve) => {
+          finishReload = () => resolve(mockQueryResult);
+        })
+      );
+      const write = store().deleteRows(...users, [{ id: 1 }]);
+      await vi.waitFor(() =>
+        expect(mockApi.queryTableData).toHaveBeenCalledTimes(2)
+      );
+      const latest = deferCount();
+      const refresh = store().refreshPagination(...users);
+
+      finishReload();
+      await write;
+      expect(store().totalCountLoading).toBe(true);
+      old.resolve(100);
+      await flush();
+      expect(store().totalCountLoading).toBe(true);
+
+      latest.resolve(99);
+      await expect(refresh).resolves.toBe(true);
+      expect(store().totalCountLoading).toBe(false);
+      expect(store().totalCountStale).toBe(false);
+      expect(store().total).toBe(99);
+    });
+
+    it("写入成功但刷新失败，仍结束统计状态并标记总数可能过期", async () => {
+      await loadWithPendingCount();
+      mockApi.queryTableData.mockRejectedValueOnce("刷新失败");
+      await store().insertRow(...users, { name: "A" });
+      expect(store().totalCountLoading).toBe(false);
+      expect(store().totalCountStale).toBe(true);
+    });
+
+    it("写入失败时原统计继续，结果仍然有效", async () => {
+      const count = await loadWithPendingCount();
+      mockApi.insertRow.mockRejectedValueOnce("插入失败");
+      await expect(store().insertRow(...users, {})).rejects.toBe("插入失败");
+      expect(store().totalCountLoading).toBe(true);
+      count.resolve(100);
+      await vi.waitFor(() =>
+        expect(store().totalCountLoading).toBe(false)
+      );
+      expect(store().total).toBe(100);
+      expect(store().totalCountStale).toBe(false);
+    });
+
+    it("统计期间移除该表缓存，不残留统计状态", async () => {
+      await loadWithPendingCount();
+      store().removeTableFromCache(...users);
+      expect(store().totalCountLoading).toBe(false);
     });
   });
 

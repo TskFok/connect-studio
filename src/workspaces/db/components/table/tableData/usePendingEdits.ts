@@ -155,22 +155,9 @@ export function usePendingEdits({
 
     try {
       await batchUpdateCells(connId, database, table, rows);
-      // 整批成功后才清除待提交修改。提交期间关闭标签会解除锁定，重新打开后仍可改值，
-      // 因此按最新状态保留值已变的项，并以刚写入的值作为其原始值。
-      const latestChanges = useTableDataStore
-        .getState()
-        .getPendingChangesForTable(connId, database, table);
-      for (const [key, submitted] of pendingChanges) {
-        const latest = latestChanges.get(key);
-        if (!latest) continue;
-        if (latest.newValue === submitted.newValue) {
-          removePendingChange(connId, database, table, key);
-        } else {
-          setPendingChange(connId, database, table, key, {
-            ...latest,
-            oldValue: submitted.newValue,
-          });
-        }
+      // 整批成功后才清除待提交修改。提交期间这些项一直锁定，值与已写入的一致。
+      for (const key of pendingChanges.keys()) {
+        removePendingChange(connId, database, table, key);
       }
       setReviewModalOpen(false);
       if (skippedNoPk > 0) {
@@ -181,8 +168,8 @@ export function usePendingEdits({
         toast.success(`全部 ${rows.length} 行修改提交成功`);
       }
     } catch (e) {
-      // 整批回滚，保留待提交修改以便用户重试或修正
-      toast.error(`提交失败，已整批回滚：${String(e)}`);
+      // 整批回滚，保留待提交修改以便用户重试或修正。此时可能已切走或关闭该表，提示须指明表名。
+      toast.error(`${database}.${table} 提交失败，已整批回滚：${String(e)}`);
     }
   }, [
     pendingChanges,
@@ -192,7 +179,6 @@ export function usePendingEdits({
     tableKey,
     batchUpdateCells,
     removePendingChange,
-    setPendingChange,
   ]);
 
   return {
