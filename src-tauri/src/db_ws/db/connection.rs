@@ -238,10 +238,7 @@ impl ActiveDatabaseConnection {
                 conn.adapter.close();
                 Ok(())
             }
-            ActiveDatabaseConnection::Sqlite(conn) => {
-                conn.adapter.close();
-                Ok(())
-            }
+            ActiveDatabaseConnection::Sqlite(conn) => conn.adapter.close().await,
             ActiveDatabaseConnection::SqlServer(mut conn) => {
                 if let Some(tunnel) = conn.ssh_tunnel.take() {
                     tunnel.close();
@@ -449,7 +446,8 @@ impl ConnectionManager {
         let conn_id = uuid::Uuid::new_v4().to_string();
         let handle = sqlite::build_sqlite_pool(&config)?;
         if let Err(e) = sqlite::test_pool(&handle.pool).await {
-            handle.pool.close();
+            // 保留建连失败的原因，关闭结果不覆盖它。
+            let _ = sqlite::close_pool(&handle.pool).await;
             return Err(format!("连接 SQLite 失败: {}", e));
         }
 
@@ -822,8 +820,9 @@ impl ConnectionManager {
         let start = Instant::now();
         let handle = sqlite::build_sqlite_pool(config)?;
         let result = sqlite::test_pool(&handle.pool).await;
-        handle.pool.close();
+        let closed = sqlite::close_pool(&handle.pool).await;
         result?;
+        closed?;
         Ok(start.elapsed().as_millis() as u64)
     }
 
@@ -1110,6 +1109,77 @@ mod tests {
             close_after_query_finishes(DisconnectMode::Normal),
             close_after_query_finishes(DisconnectMode::Idle(0)),
         );
+    }
+
+    #[tokio::test]
+    async fn sqlite_disconnect_waits_until_every_idle_connection_is_closed() {
+        /// 随连接一起销毁：物理关闭开始时发出通知，并停住直到测试放行。
+        struct CloseGate {
+            closing: tokio::sync::mpsc::UnboundedSender<()>,
+            release: std::sync::mpsc::Receiver<()>,
+        }
+        impl Drop for CloseGate {
+            fn drop(&mut self) {
+                let _ = self.closing.send(());
+                let _ = self.release.recv();
+            }
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("db.sqlite");
+        drop(rusqlite::Connection::open(&path).unwrap());
+        let mut config = sample_config();
+        config.database_type = DatabaseType::Sqlite;
+        config.sqlite_path = Some(path.to_string_lossy().into_owned());
+        let (_, active) = ConnectionManager::prepare_connection(config).await.unwrap();
+        let DatabasePoolHandle::Sqlite(handle) = active.database.pool_handle() else {
+            panic!("应创建 SQLite 连接池");
+        };
+
+        let (closing, mut closing_started) = tokio::sync::mpsc::unbounded_channel();
+        let mut releases = Vec::new();
+        let borrowed = [
+            handle.pool.get().await.unwrap(),
+            handle.pool.get().await.unwrap(),
+        ];
+        for connection in &borrowed {
+            let (release, gate) = std::sync::mpsc::channel();
+            releases.push(release);
+            let gate = CloseGate {
+                closing: closing.clone(),
+                release: gate,
+            };
+            connection
+                .interact(move |connection| {
+                    // SQLite 关闭连接时才销毁自定义函数及其捕获的闸门。
+                    connection.create_scalar_function(
+                        "close_gate",
+                        0,
+                        rusqlite::functions::FunctionFlags::SQLITE_UTF8,
+                        move |_| {
+                            let _ = &gate;
+                            Ok(0)
+                        },
+                    )
+                })
+                .await
+                .unwrap()
+                .unwrap();
+        }
+        drop(borrowed);
+
+        let mut disconnect = std::pin::pin!(active.database.disconnect());
+        for release in releases {
+            tokio::select! {
+                biased;
+                _ = &mut disconnect => panic!("仍有连接未关闭时不能报告断开完成"),
+                _ = closing_started.recv() => {}
+            }
+            release.send(()).unwrap();
+        }
+        disconnect.await.unwrap();
+        // Windows 不允许删除仍被打开的文件。
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[tokio::test]

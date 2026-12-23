@@ -36,6 +36,15 @@ impl SqliteAsyncSession {
         endpoint: DataEndpoint,
         cancel: Cancellation,
     ) -> Result<Box<dyn DataSession>, String> {
+        let (session, _worker) = Self::start(config, endpoint, cancel).await?;
+        Ok(Box::new(session))
+    }
+    /// 会话释放后，专属线程关闭连接并退出；需要确认文件已释放时等待返回的线程句柄。
+    async fn start(
+        config: ConnectionConfig,
+        endpoint: DataEndpoint,
+        cancel: Cancellation,
+    ) -> Result<(Self, std::thread::JoinHandle<()>), String> {
         if config.database_type != DatabaseType::Sqlite || endpoint.database != "main" {
             return Err("unsupported_capability: SQLite 只支持 main 数据库".into());
         }
@@ -61,7 +70,7 @@ impl SqliteAsyncSession {
         let (jobs, mut receiver) = tokio::sync::mpsc::channel::<Job>(1);
         let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
         let worker_cancel = cancel.clone();
-        std::thread::Builder::new()
+        let worker = std::thread::Builder::new()
             .name("data-task-sqlite".into())
             .spawn(move || {
                 let connection = match sqlite::open(&canonical, writable, worker_cancel) {
@@ -83,11 +92,12 @@ impl SqliteAsyncSession {
             })
             .map_err(|_| "resource_limit: 无法建立 SQLite 专属线程")?;
         ready_rx.await.map_err(|_| "SQLite 专属线程中断")??;
-        Ok(Box::new(Self {
+        let session = Self {
             jobs,
             identity,
             cancel,
-        }))
+        };
+        Ok((session, worker))
     }
     async fn call<T: Send + 'static>(
         &self,
@@ -236,7 +246,7 @@ mod tests {
         rusqlite::Connection::open(&path).unwrap().execute_batch("CREATE TABLE t(id INTEGER PRIMARY KEY,v BLOB);INSERT INTO t VALUES(9007199254740993,X'00FF');").unwrap();
         let config:ConnectionConfig=serde_json::from_value(serde_json::json!({"id":"sqlite","database_type":"sqlite","name":"fixture","host":"","port":0,"username":"","sqlite_path":path})).unwrap();
         let cancel = Arc::new(AtomicBool::new(false));
-        let mut session = SqliteAsyncSession::open(
+        let (mut session, worker) = SqliteAsyncSession::start(
             config,
             DataEndpoint {
                 saved_connection_id: "sqlite".into(),
@@ -280,6 +290,11 @@ mod tests {
         assert_eq!(read.unwrap(), 1);
         session.rollback().await.unwrap();
         drop(session);
+        // 连接由专属线程关闭；线程退出后才能在 Windows 上删除数据库文件。
+        tokio::task::spawn_blocking(move || worker.join())
+            .await
+            .unwrap()
+            .unwrap();
         std::fs::remove_dir_all(directory).unwrap();
     }
 }

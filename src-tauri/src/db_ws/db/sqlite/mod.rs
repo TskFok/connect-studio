@@ -60,6 +60,31 @@ pub fn build_sqlite_pool(config: &ConnectionConfig) -> Result<SqlitePoolHandle, 
     Ok(SqlitePoolHandle { pool })
 }
 
+/// 关闭连接池，并等待空闲连接真正释放数据库文件。
+///
+/// deadpool 丢弃连接时只把关闭动作交给后台阻塞线程，`Pool::close` 返回时文件可能仍被打开，
+/// 此时 Windows 会拒绝删除或移动数据库文件。借出中的连接不在等待范围内，归还后由后台线程关闭。
+pub async fn close_pool(pool: &Pool) -> Result<(), String> {
+    let idle = pool.retain(|_, _| false).removed;
+    pool.close();
+    let mut result = Ok(());
+    for connection in idle {
+        let closed = connection
+            .interact(|connection| {
+                // interact 只提供可变引用：换入内存库以取得所有权，在阻塞线程内同步关闭。
+                let placeholder = rusqlite::Connection::open_in_memory()?;
+                std::mem::replace(connection, placeholder)
+                    .close()
+                    .map_err(|(_, error)| error)
+            })
+            .await
+            .map_err(|e| format!("SQLite 关闭任务失败: {}", e))
+            .and_then(|closed| closed.map_err(|e| format!("关闭 SQLite 连接失败: {}", e)));
+        result = result.and(closed);
+    }
+    result
+}
+
 pub async fn test_pool(pool: &Pool) -> Result<(), String> {
     let conn = pool
         .get()

@@ -1,4 +1,5 @@
 use crate::db_ws::db::clickhouse::ClickHousePoolHandle;
+use crate::db_ws::db::sqlite;
 use crate::db_ws::db::sqlserver::SqlServerPool;
 use crate::db_ws::models::types::DatabaseType;
 use deadpool_postgres::Pool as PgPool;
@@ -78,8 +79,8 @@ impl SqliteDatabaseAdapter {
         self.pool.clone()
     }
 
-    pub fn close(&self) {
-        self.pool.close();
+    pub async fn close(&self) -> Result<(), String> {
+        sqlite::close_pool(&self.pool).await
     }
 }
 
