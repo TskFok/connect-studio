@@ -1,6 +1,7 @@
 import type { WorkspaceId } from "../types";
 import { $req } from "../utils/dom";
 import { getAppVersion } from "../workspaces/db/appVersion";
+import { createOpenLogDirectory } from "./openLogDirectory";
 
 interface FeatureSection {
   title: string;
@@ -261,6 +262,12 @@ function createTopicContent(topic: FeatureTopic, isMac: boolean): HTMLElement[] 
       list.append(term, createElement("dd", "", description));
     }
     sections.push(createSection("常用快捷键", list));
+    const logs = createElement("div", "intro-logs");
+    logs.append(
+      createElement("p", "", "应用异常退出或启动失败时，可查看本机日志。已知格式的凭据会自动隐去，但仍可能包含主机名、用户名和路径，发送给他人前请先检查。"),
+      createOpenLogDirectory(),
+    );
+    sections.push(createSection("运行日志", logs));
   }
   return [createElement("p", "intro-summary", topic.summary), ...sections];
 }

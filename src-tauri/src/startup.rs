@@ -334,6 +334,28 @@ mod tests {
     }
 
     #[test]
+    fn startup_failure_reaches_log_file() {
+        let Some(run) = crate::logging::test_support::run_isolated(
+            "startup::tests::startup_failure_reaches_log_file",
+            || {
+                let dir = tempfile::tempdir().unwrap();
+                std::fs::write(dir.path().join("terminal.db"), vec![b'x'; 8192]).unwrap();
+                let (_, provider) = provider(MemoryMasterKeyStore::with_key(vec![5; KEY_BYTES]));
+                let (terminal, _) = open_credentials(dir.path(), &provider);
+                StartupReport::from_results([(StartupWorkspace::Term, terminal.map(|_| ()))]);
+            },
+        ) else {
+            return;
+        };
+        assert!(run.success, "{}", run.stderr);
+        assert!(
+            run.log.contains("终端工作台启动失败: ") && run.log.contains("终端数据库"),
+            "{}",
+            run.log
+        );
+    }
+
+    #[test]
     fn dialog_groups_workspaces_by_reason() {
         let ok = StartupReport::from_results([(StartupWorkspace::Term, Ok(()))]);
         assert_eq!(ok.dialog_message(), None);

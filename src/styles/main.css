@@ -188,6 +188,8 @@ html.is-mac-tauri .tb-left { padding-left: 72px; }
 .ws-error-boundary { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px; overflow: auto; text-align: center; color: var(--text-1); background: var(--surface); }
 .ws-error-boundary h2 { margin: 0; font-size: 18px; font-weight: 600; }
 .ws-error-boundary p { margin: 0; color: var(--text-2); }
+.open-logs p { margin: 8px 0 0; color: var(--danger); overflow-wrap: anywhere; }
+.open-logs p:empty { display: none; }
 .ws-error-boundary-actions { display: flex; gap: 8px; }
 .ws-error-boundary details { width: 100%; max-width: 600px; text-align: left; color: var(--text-2); font-size: 12px; }
 .ws-error-boundary summary { cursor: pointer; }
@@ -653,3 +655,5 @@ body.is-resizing, body.is-resizing * { cursor: row-resize !important; user-selec
 .intro-section ul { padding-inline-start: 18px; color: var(--text-2); line-height: 1.7; }
 .intro-shortcuts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 14px; align-items: center; color: var(--text-2); }
 .intro-shortcuts .kbd { color: var(--text-2); white-space: nowrap; }
+.intro-logs { color: var(--text-2); line-height: 1.7; }
+.intro-logs .open-logs { margin-top: 8px; }

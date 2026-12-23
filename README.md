@@ -52,6 +52,20 @@ Connect Studio 启动时会尝试触发系统的本地网络授权提示。启�
 
 macOS 会记住你的选择。如果之前拒绝了访问，可在「系统设置 → 隐私与安全性 → 本地网络」中打开 Connect Studio 的开关，再重试连接。
 
+## 运行日志
+
+应用把运行日志、启动失败原因和崩溃（Rust panic）信息写入本机文件，不会上传。可从停用工作台的提示页，或顶部「功能介绍 → 通用 → 运行日志」点击 **打开日志目录**。
+
+| 平台 | 位置 |
+| --- | --- |
+| macOS | `~/Library/Logs/com.connectstudio.desktop/` |
+| Windows | `%LOCALAPPDATA%\com.connectstudio.desktop\logs\` |
+| Linux | `~/.local/share/com.connectstudio.desktop/logs/`（设置了 `XDG_DATA_HOME` 时以其为准） |
+
+- **保留策略**：当前日志为 `connect-studio.log`，单个文件达到 2 MiB 后滚动为 `connect-studio.1.log`，最多保留 5 个文件，合计不超过 10 MiB。macOS 和 Linux 上仅当前用户可读写。
+- **脱敏**：写入前会清除 URL 中的用户信息和查询参数、认证与 Cookie 请求头、`password` / `token` / `api key` / `secret` 等键值，以及 PEM 私钥。脱敏按已知格式识别，**不能保证清除所有敏感信息**；日志仍可能包含主机名、用户名和本机路径，发送给他人前请先检查。
+- **局限**：正式版不附带调试信息，崩溃记录中的调用栈通常没有源码行号，Windows 上可能只有地址，应以错误消息和位置为准。系统强制结束、内存访问错误等非 panic 的崩溃不会留下记录。终端「诊断日志」页的内容只保存在内存中；界面脚本错误目前也不会写入日志文件。
+
 ## 整体备份
 
 点击顶部标题栏右侧、主题按钮左边的 **整体导入 / 导出** 按钮。整体备份将终端和数据库的连接与分组、Redis 连接与标签、Elasticsearch 连接、SSH 通道与保存请求，以及接口项目、环境配置、最近响应和收藏写入一个 JSON 文件。连接凭据和跨工作台的 SSH 引用随备份保存。备份使用 Argon2id 和 AES-256-GCM 加密，恢复时需要导出密码。

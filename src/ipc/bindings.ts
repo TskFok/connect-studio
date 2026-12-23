@@ -20,6 +20,8 @@ export const commands = {
 	finishWindowClose: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("finish_window_close", undefined, options),
 	/** 前端据此停用对应工作台并展示原因。 */
 	getStartupFailures: (options?: InvokeOptions) => __TAURI_INVOKE<StartupFailure[]>("get_startup_failures", undefined, options),
+	/** 在系统文件管理器中打开日志目录。目录由后端固定，不接受前端传入路径。 */
+	openLogDirectory: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_log_directory", undefined, options),
 	apiInit: (options?: InvokeOptions) => __TAURI_INVOKE<null>("api_init", undefined, options),
 	apiAddHistory: (entry: HistoryInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_add_history", { entry }, options),
 	apiUpdateHistory: (id: number, entry: HistoryInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_update_history", { id, entry }, options),

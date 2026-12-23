@@ -1,6 +1,7 @@
 import type { StartupFailure } from "../ipc/bindings";
 import type { WorkspaceId } from "../types";
 import { $req } from "../utils/dom";
+import { createOpenLogDirectory } from "./openLogDirectory";
 
 const WORKSPACE_MOUNTS: Record<WorkspaceId, { label: string; root: string }> = {
   term: { label: "终端", root: "#terminalWorkspaceRoot" },
@@ -22,7 +23,7 @@ export function showWorkspaceUnavailable({ workspace, message }: StartupFailure)
   reason.textContent = message;
   const hint = document.createElement("p");
   hint.textContent = "该工作台已暂时停用，已保存的数据不会被改动。解决问题后请重新启动应用。";
-  panel.append(title, reason, hint);
+  panel.append(title, reason, hint, createOpenLogDirectory());
   $req(root).replaceChildren(panel);
 
   const nav = $req<HTMLButtonElement>(`#wsNav [data-ws="${workspace}"]`);

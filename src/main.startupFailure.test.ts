@@ -41,6 +41,8 @@ it("只挂载可用的工作台，停用的工作台展示原因", () => {
   const panel = document.querySelector('.view[data-ws="db"] [role="alert"]')!;
   expect(panel.textContent).toContain("数据库工作台未能启动");
   expect(panel.textContent).toContain(REASON);
+  fireEvent.click(panel.querySelector("button")!);
+  expect(vi.mocked(invoke).mock.calls.map(([command]) => command)).toContain("open_log_directory");
   expect(document.querySelector('.view[data-ws="es"] [role="alert"]')).toBeNull();
   expect(Array.from(document.querySelectorAll<HTMLElement>("#wsNav [data-unavailable]"), (b) => b.dataset.ws))
     .toEqual(["term", "db", "redis", "api"]);

@@ -235,7 +235,20 @@ pub async fn ssh_connect(
                 .authenticate_keyboard_interactive_start(&connection.username, None)
                 .await
                 .map_err(|e| format!("keyboard-interactive 认证启动失败: {}", e))?;
-            log::info!("ssh keyboard-interactive start: {:?}", ki_result);
+            // 服务器下发的提示语可能包含用户信息，只进入诊断面板，不写入日志文件。
+            log::info!(
+                "ssh keyboard-interactive start: {}",
+                match &ki_result {
+                    KeyboardInteractiveAuthResponse::Success => "Success",
+                    KeyboardInteractiveAuthResponse::Failure { .. } => "Failure",
+                    KeyboardInteractiveAuthResponse::InfoRequest { .. } => "InfoRequest",
+                }
+            );
+            record_event(
+                Some(&app),
+                "ssh_ki",
+                format!("keyboard-interactive start: {ki_result:?}"),
+            );
 
             let ki_ok = handle_keyboard_interactive(
                 &mut handle,

@@ -73,6 +73,7 @@ pub(crate) fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             get_app_info,
             finish_window_close,
             startup::get_startup_failures,
+            logging::open_log_directory,
             api_store::api_init,
             api_store::api_add_history,
             api_store::api_update_history,
@@ -416,7 +417,8 @@ pub(crate) fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    logging::init();
+    let context = tauri::generate_context!();
+    logging::init(logging::app_log_dir(&context.config().identifier));
 
     #[cfg(target_os = "macos")]
     {
@@ -471,7 +473,7 @@ pub fn run() {
             startup::initialize(app.handle());
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while building Connect Studio")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Ready) {

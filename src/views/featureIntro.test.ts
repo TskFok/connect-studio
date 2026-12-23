@@ -37,6 +37,7 @@ it("切换分类时更新内容，方向键可循环切换", () => {
     }
   }
   expect(screen.getByText("⌘ K")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "打开日志目录" })).toBeInTheDocument();
   fireEvent.keyDown(screen.getByRole("tab", { name: "通用" }), { key: "ArrowRight" });
   expect(screen.getByRole("tab", { name: "终端" })).toHaveAttribute("aria-selected", "true");
   expect(screen.getByRole("tab", { name: "终端" })).toHaveFocus();

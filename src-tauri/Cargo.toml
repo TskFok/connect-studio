@@ -42,6 +42,10 @@ clickhouse_rs = { package = "clickhouse", version = "0.15", default-features = f
 p12-keystore = "0.4"
 libc = "0.2"
 time = { version = "0.3", features = ["formatting"] }
+# 日志目录需要早于 Tauri AppHandle 确定，与 Tauri 使用同一个库解析。
+dirs = "7"
+# 日志写入文件前的脱敏。
+regex = "1"
 rand_core = { version = "0.6", features = ["getrandom"] }
 pbkdf2 = "0.12"
 same-file = "1.0.6"

@@ -27,7 +27,19 @@ pub fn stage_file_replacement(path: &Path) -> io::Result<tempfile::NamedTempFile
 /// 文件创建时即使用 0o600。对于已有文件，先通过已打开的文件句柄收紧权限，
 /// 再截断内容，避免权限调整失败时已经破坏原文件。符号链接和非普通文件会被拒绝。
 pub fn create_secure_file(path: &Path) -> Result<File, String> {
-    let file = open_secure_file_without_truncating(path)?;
+    let file = open_secure_file(path, false)?;
+    file.set_len(0)
+        .map_err(|e| format!("清空安全文件失败: {}", e))?;
+    Ok(file)
+}
+
+/// 与 [`create_secure_file`] 相同，但保留已有内容并只在末尾追加。
+pub fn append_secure_file(path: &Path) -> Result<File, String> {
+    open_secure_file(path, true)
+}
+
+fn open_secure_file(path: &Path, append: bool) -> Result<File, String> {
+    let file = open_secure_file_without_truncating(path, append)?;
     let metadata = file
         .metadata()
         .map_err(|e| format!("获取安全文件元数据失败: {}", e))?;
@@ -43,18 +55,17 @@ pub fn create_secure_file(path: &Path) -> Result<File, String> {
             .map_err(|e| format!("设置安全文件权限失败: {}", e))?;
     }
 
-    file.set_len(0)
-        .map_err(|e| format!("清空安全文件失败: {}", e))?;
     Ok(file)
 }
 
 #[cfg(unix)]
-fn open_secure_file_without_truncating(path: &Path) -> Result<File, String> {
+fn open_secure_file_without_truncating(path: &Path, append: bool) -> Result<File, String> {
     use std::os::unix::fs::OpenOptionsExt;
 
     let mut options = OpenOptions::new();
     options
         .write(true)
+        .append(append)
         .create(true)
         .mode(0o600)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
@@ -65,7 +76,7 @@ fn open_secure_file_without_truncating(path: &Path) -> Result<File, String> {
 }
 
 #[cfg(windows)]
-fn open_secure_file_without_truncating(path: &Path) -> Result<File, String> {
+fn open_secure_file_without_truncating(path: &Path, append: bool) -> Result<File, String> {
     use std::os::windows::fs::OpenOptionsExt;
 
     const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
@@ -73,6 +84,7 @@ fn open_secure_file_without_truncating(path: &Path) -> Result<File, String> {
     // FILE_FLAG_OPEN_REPARSE_POINT 让句柄指向链接自身，后续普通文件检查会拒绝它。
     OpenOptions::new()
         .write(true)
+        .append(append)
         .create(true)
         .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)
@@ -80,10 +92,11 @@ fn open_secure_file_without_truncating(path: &Path) -> Result<File, String> {
 }
 
 #[cfg(not(any(unix, windows)))]
-fn open_secure_file_without_truncating(path: &Path) -> Result<File, String> {
+fn open_secure_file_without_truncating(path: &Path, append: bool) -> Result<File, String> {
     reject_symbolic_link(path)?;
     OpenOptions::new()
         .write(true)
+        .append(append)
         .create(true)
         .open(path)
         .map_err(|e| format!("打开安全文件失败 ({}): {}", path.display(), e))
