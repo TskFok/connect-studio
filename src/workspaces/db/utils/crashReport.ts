@@ -1,7 +1,7 @@
 import type { BreadcrumbEntry } from "./crashBreadcrumbs";
 
 /** 构建时可被 VITE_GITHUB_ISSUE_REPO 覆盖（格式 owner/repo） */
-const DEFAULT_GITHUB_REPO = "TskFok/db-connect";
+const DEFAULT_GITHUB_REPO = "TskFok/connect-studio";
 
 export function getConfiguredGithubRepoFull(): string {
   const fromEnv = import.meta.env.VITE_GITHUB_ISSUE_REPO;
@@ -120,7 +120,7 @@ export function buildCrashReportBody(input: CrashReportBuildInput): string {
   const lines: string[] = [
     "## 摘要",
     "",
-    "此 Issue 由 **DB Connect** 客户端崩溃上报功能自动提交。",
+    "此 Issue 由 **Connect Studio** 客户端崩溃上报功能自动提交。",
     "",
     "## 环境",
     "",

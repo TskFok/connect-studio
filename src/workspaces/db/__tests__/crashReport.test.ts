@@ -31,7 +31,12 @@ describe("getConfiguredGithubRepoFull", () => {
   });
 
   it("returns default when env unset", () => {
-    expect(getConfiguredGithubRepoFull()).toBe("TskFok/db-connect");
+    expect(getConfiguredGithubRepoFull()).toBe("TskFok/connect-studio");
+  });
+
+  it("returns default when env is empty (release workflow without the variable)", () => {
+    vi.stubEnv("VITE_GITHUB_ISSUE_REPO", "");
+    expect(getConfiguredGithubRepoFull()).toBe("TskFok/connect-studio");
   });
 
   it("prefers VITE_GITHUB_ISSUE_REPO when set", () => {
@@ -108,6 +113,7 @@ describe("buildCrashReportBody", () => {
       },
     });
     expect(body).toContain("## 摘要");
+    expect(body).toContain("**Connect Studio**");
     expect(body).toContain("## 环境");
     expect(body).toContain("`TypeError`");
     expect(body).toContain("hello");
