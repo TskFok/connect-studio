@@ -79,6 +79,8 @@ tauri-specta = { version = "=2.0.0-rc.30", features = ["typescript"] }
 portable-pty = "0.8"
 nix = { version = "0.25", default-features = false, features = ["fs", "net", "poll"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSUserDefaults"] }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFArray", "CFDictionary", "CFNumber", "CFString", "CFURL"] }
+objc2-cf-network = { version = "0.3.2", default-features = false, features = ["std", "CFProxySupport"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 russh-sftp = "2"

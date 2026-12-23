@@ -1003,6 +1003,8 @@ dependencies = [
  "log",
  "mysql_async",
  "nix 0.25.1",
+ "objc2-cf-network",
+ "objc2-core-foundation",
  "objc2-foundation",
  "p12-keystore",
  "parking_lot",
@@ -3824,6 +3826,15 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "objc2-uniform-type-identifiers",
+]
+
+[[package]]
+name = "objc2-cf-network"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4b4c9e30e636e2cd7d7414f320af2e0aa86f686adfc6f1bbe50b92366e4309c8"
+dependencies = [
+ "objc2-core-foundation",
 ]
 
 [[package]]
