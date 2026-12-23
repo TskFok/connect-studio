@@ -16,6 +16,7 @@ pub(crate) mod master_key;
 pub mod redis_ws;
 mod ssh_transport;
 mod startup;
+mod system_proxy;
 mod terminal;
 mod ws_client;
 
