@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -95,6 +96,31 @@ async function selectCalendarDate(
   if (confirmTime) {
     fireEvent.click(within(panel).getByRole("button", { name: "确定" }));
   }
+}
+
+/** 由测试决定何时完成的异步调用。 */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+/** 打开新增行弹窗并填好必填字段。 */
+async function openFilledInsertDialog() {
+  fireEvent.click(screen.getByLabelText("新增行"));
+  const dialog = await screen.findByRole("dialog", { name: "新增行" });
+  const input = within(dialog).getByRole("textbox", { name: "event_date" });
+  fireEvent.change(input, { target: { value: "2026-09-22" } });
+  return {
+    dialog,
+    input,
+    submit: within(dialog).getByRole("button", { name: "插入" }),
+    cancel: within(dialog).getByRole("button", { name: "取消" }),
+  };
 }
 
 describe("TableData 日期时间编辑", () => {
@@ -215,6 +241,104 @@ describe("TableData 日期时间编辑", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "插入" }));
     expect(await screen.findByText("插入成功")).toBeInTheDocument();
     expect(dialog).not.toBeInTheDocument();
+  });
+
+  it("重新渲染前连点两次“插入”只写入一次", async () => {
+    const write = deferred<number>();
+    mockApi.insertRow.mockReturnValue(write.promise);
+    render(<TableData />);
+    const { dialog, submit } = await openFilledInsertDialog();
+
+    // 同一个 act 内两次点击之间不会重新渲染，按钮尚未禁用。
+    act(() => {
+      submit.click();
+      submit.click();
+    });
+    expect(mockApi.insertRow).toHaveBeenCalledTimes(1);
+
+    await act(async () => write.resolve(1));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(mockApi.insertRow).toHaveBeenCalledTimes(1);
+  });
+
+  it("写入和随后的刷新期间锁定弹窗并显示进行中，完成后关闭", async () => {
+    const write = deferred<number>();
+    const reload = deferred<Awaited<ReturnType<typeof api.queryTableData>>>();
+    mockApi.insertRow.mockReturnValue(write.promise);
+    render(<TableData />);
+    const { dialog, submit, cancel } = await openFilledInsertDialog();
+    expect(submit).toHaveAttribute("aria-busy", "false");
+    mockApi.queryTableData.mockClear();
+    mockApi.queryTableData.mockReturnValue(reload.promise);
+
+    const expectLocked = () => {
+      expect(submit).toBeDisabled();
+      expect(submit).toHaveAttribute("aria-busy", "true");
+      expect(cancel).toBeDisabled();
+      expect(
+        within(dialog).queryByRole("button", { name: "关闭弹窗" })
+      ).not.toBeInTheDocument();
+      fireEvent.click(submit);
+      fireEvent.keyDown(dialog, { key: "Escape" });
+      expect(dialog).toBeInTheDocument();
+      expect(mockApi.insertRow).toHaveBeenCalledTimes(1);
+    };
+
+    fireEvent.click(submit);
+    expectLocked();
+
+    await act(async () => write.resolve(1));
+    await waitFor(() => expect(mockApi.queryTableData).toHaveBeenCalled());
+    expectLocked();
+
+    await act(async () =>
+      reload.resolve({
+        columns: snapshot.columns,
+        rows: snapshot.rows,
+        total: 1,
+        execution_time_ms: 5,
+      })
+    );
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+
+    // 再次打开是全新的弹窗，不残留进行中状态。
+    const reopened = await openFilledInsertDialog();
+    expect(reopened.submit).toBeEnabled();
+  });
+
+  it("写入失败后解除锁定，可取消也可再次提交", async () => {
+    renderToaster();
+    const write = deferred<number>();
+    mockApi.insertRow.mockReturnValueOnce(write.promise);
+    render(<TableData />);
+    const { dialog, input, submit, cancel } = await openFilledInsertDialog();
+    fireEvent.click(submit);
+    expect(submit).toBeDisabled();
+
+    await act(async () => write.reject("连接超时"));
+    expect(await screen.findByText("插入失败：连接超时")).toBeInTheDocument();
+    expect(submit).toBeEnabled();
+    expect(submit).toHaveAttribute("aria-busy", "false");
+    expect(cancel).toBeEnabled();
+    expect(input).toHaveValue("2026-09-22");
+
+    fireEvent.click(submit);
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(mockApi.insertRow).toHaveBeenCalledTimes(2);
+  });
+
+  it("已写入但刷新失败时仍视为插入成功并关闭弹窗", async () => {
+    renderToaster();
+    render(<TableData />);
+    const { dialog, submit } = await openFilledInsertDialog();
+    mockApi.queryTableData.mockRejectedValue("刷新超时");
+    fireEvent.click(submit);
+
+    expect(await screen.findByText("插入成功")).toBeInTheDocument();
+    expect(screen.queryByText(/插入失败/)).not.toBeInTheDocument();
+    expect(dialog).not.toBeInTheDocument();
+    expect(await screen.findByText("刷新超时")).toBeInTheDocument();
+    expect(mockApi.insertRow).toHaveBeenCalledTimes(1);
   });
 
   it("双击日期时间单元格打开选择器，取消后不留下待提交修改", async () => {

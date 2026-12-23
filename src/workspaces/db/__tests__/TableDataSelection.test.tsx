@@ -8,6 +8,7 @@ import {
   act,
 } from "@testing-library/react";
 import { TableData } from "../components/table/TableData";
+import { buildPendingChangeKey } from "../components/table/tableDataRowKeys";
 import { resetTableSlotHeightModuleCacheForTests } from "../components/table/tableDataUtils";
 import { TableContent } from "../components/table/TableContent";
 import { useConnectionStore } from "../stores/connectionStore";
@@ -209,6 +210,85 @@ function switchToTable(
     },
   });
 }
+
+/** 由测试决定何时完成的批量更新。 */
+function deferBatchUpdate() {
+  let resolve!: (affected: number) => void;
+  let reject!: (reason: unknown) => void;
+  mockApi.batchUpdateRows.mockReturnValueOnce(
+    new Promise<number>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    })
+  );
+  return { resolve, reject };
+}
+
+/** 准备一条普通字段和一条日期时间字段的修改，并打开“确认提交修改”弹窗。 */
+async function openReviewDialog() {
+  useDatabaseStore.setState({
+    tableStructure: [
+      ...usersStructure,
+      { ...usersStructure[1]!, name: "created_at", column_type: "datetime" },
+    ],
+  });
+  const { setPendingChange } = useTableDataStore.getState();
+  const base = { rowKey: 0, primaryKeys: { id: 1 } };
+  // 与网格编辑使用同一种键，否则单元格不会显示这些修改。
+  const changeKey = (column: string) =>
+    buildPendingChangeKey(base.primaryKeys, column);
+  setPendingChange("conn-1", "mydb", "users", changeKey("name"), {
+    ...base,
+    colName: "name",
+    oldValue: "Alice",
+    newValue: "Alicia",
+  });
+  setPendingChange("conn-1", "mydb", "users", changeKey("created_at"), {
+    ...base,
+    colName: "created_at",
+    oldValue: "2026-09-21 13:14:15",
+    newValue: "2026-09-22 13:14:15",
+  });
+  const { unmount } = render(<TableData />);
+  fireEvent.click(await screen.findByRole("button", { name: /提交修改/ }));
+  const dialog = await screen.findByRole("dialog", { name: /确认提交修改/ });
+  const review = within(dialog);
+  return {
+    unmount,
+    dialog,
+    submit: review.getByRole("button", { name: "全部提交" }),
+    /** 除“全部提交”外，提交期间不应再能操作的控件。 */
+    controls: [
+      review.getByRole("textbox", { name: "name" }),
+      review.getByRole("textbox", { name: "created_at" }),
+      review.getByRole("button", { name: /^created_at：选择/ }),
+      ...review.getAllByRole("button", { name: "移除此项修改" }),
+      review.getByRole("button", { name: "取消" }),
+    ],
+  };
+}
+
+const usersPendingChanges = () =>
+  useTableDataStore
+    .getState()
+    .getPendingChangesForTable("conn-1", "mydb", "users");
+
+/** 切到 posts 再切回 users。真实界面按表重建组件，这里用重新挂载模拟。 */
+async function leaveUsers(unmount: () => void) {
+  unmount();
+  act(() => switchToTable("posts", postsStructure));
+  const posts = render(<TableData />);
+  await screen.findByText("Post A");
+  return async () => {
+    posts.unmount();
+    act(() => switchToTable("users", usersStructure));
+    render(<TableData />);
+    await screen.findByText("Bob");
+  };
+}
+
+const submitEntry = () => screen.getByRole("button", { name: /提交修改/ });
+const discardEntry = () => screen.getByRole("button", { name: /撤销全部/ });
 
 const rowCheckboxes = () =>
   screen.getAllByRole<HTMLInputElement>("checkbox", { name: /^选择行 / });
@@ -871,6 +951,238 @@ describe("TableData 行勾选隔离", () => {
         .getState()
         .getPendingChangesForTable("conn-1", "mydb", "users").size
     ).toBe(0);
+  });
+
+  it("提交期间锁定确认弹窗，不能修改、移除或关闭，成功后关闭", async () => {
+    const write = deferBatchUpdate();
+    const { dialog, submit, controls } = await openReviewDialog();
+    controls.forEach((control) => expect(control).toBeEnabled());
+
+    fireEvent.click(submit);
+    expect(submit).toBeDisabled();
+    expect(submit).toHaveAttribute("aria-busy", "true");
+    controls.forEach((control) => expect(control).toBeDisabled());
+    expect(
+      within(dialog).queryByRole("button", { name: "关闭弹窗" })
+    ).not.toBeInTheDocument();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    expect(dialog).toBeInTheDocument();
+
+    await act(async () => write.resolve(1));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(usersPendingChanges().size).toBe(0);
+  });
+
+  it("重新渲染前连点两次“全部提交”只发出一次请求", async () => {
+    const write = deferBatchUpdate();
+    const { dialog, submit } = await openReviewDialog();
+
+    // 同一个 act 内两次点击之间不会重新渲染，按钮尚未禁用。
+    act(() => {
+      submit.click();
+      submit.click();
+    });
+    expect(mockApi.batchUpdateRows).toHaveBeenCalledTimes(1);
+
+    await act(async () => write.resolve(1));
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(mockApi.batchUpdateRows).toHaveBeenCalledTimes(1);
+  });
+
+  it("提交失败后解除锁定并保留待提交项，修改后可重试", async () => {
+    renderToaster();
+    const write = deferBatchUpdate();
+    const { dialog, submit, controls } = await openReviewDialog();
+    fireEvent.click(submit);
+    controls.forEach((control) => expect(control).toBeDisabled());
+
+    await act(async () => write.reject("连接超时"));
+    expect(
+      await screen.findByText("提交失败，已整批回滚：连接超时")
+    ).toBeInTheDocument();
+    expect(submit).toBeEnabled();
+    controls.forEach((control) => expect(control).toBeEnabled());
+    expect(usersPendingChanges().size).toBe(2);
+
+    fireEvent.change(controls[0]!, { target: { value: "Alina" } });
+    fireEvent.click(submit);
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
+    expect(mockApi.batchUpdateRows).toHaveBeenCalledTimes(2);
+    expect(mockApi.batchUpdateRows).toHaveBeenLastCalledWith(
+      "conn-1",
+      "mydb",
+      "users",
+      [
+        {
+          primaryKeys: { id: 1 },
+          updates: { name: "Alina", created_at: "2026-09-22 13:14:15" },
+        },
+      ]
+    );
+    expect(usersPendingChanges().size).toBe(0);
+  });
+
+  it("提交期间切走再切回仍锁定该表的待提交项，成功后清除并解除", async () => {
+    const write = deferBatchUpdate();
+    const { submit, unmount } = await openReviewDialog();
+    fireEvent.click(submit);
+    const returnToUsers = await leaveUsers(unmount);
+    await returnToUsers();
+
+    // 复核弹窗只能从这里打开，禁用后也就无法移除、改值或再次提交。
+    expect(submitEntry()).toBeDisabled();
+    expect(submitEntry()).toHaveAttribute("aria-busy", "true");
+    fireEvent.click(submitEntry());
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(discardEntry()).toBeDisabled();
+    fireEvent.click(discardEntry());
+    // 单元格不能进入编辑，因此也不能改回原值。
+    const cell = screen.getByText("Bob");
+    fireEvent.doubleClick(cell);
+    expect(screen.queryByDisplayValue("Bob")).not.toBeInTheDocument();
+    expect(cell.closest("[data-cell-key]")).toHaveAttribute(
+      "title",
+      "正在提交修改，完成后可继续编辑"
+    );
+    expect(usersPendingChanges().size).toBe(2);
+    expect(mockApi.batchUpdateRows).toHaveBeenCalledTimes(1);
+
+    await act(async () => write.resolve(1));
+    await waitFor(() => expect(usersPendingChanges().size).toBe(0));
+    expect(
+      screen.queryByRole("button", { name: /提交修改/ })
+    ).not.toBeInTheDocument();
+    fireEvent.doubleClick(screen.getByText("Bob"));
+    expect(screen.getByDisplayValue("Bob")).toBeInTheDocument();
+  });
+
+  it("提交期间切走再切回并刷新，不会丢弃正在提交的项", async () => {
+    const write = deferBatchUpdate();
+    const { submit, unmount } = await openReviewDialog();
+    fireEvent.click(submit);
+    const returnToUsers = await leaveUsers(unmount);
+    await returnToUsers();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "刷新数据" }));
+    });
+    expect(usersPendingChanges().size).toBe(2);
+    expect(submitEntry()).toBeDisabled();
+
+    await act(async () => write.reject("连接超时"));
+    expect(usersPendingChanges().size).toBe(2);
+    expect(submitEntry()).toBeEnabled();
+  });
+
+  it("切走期间提交失败，切回后可移除、修改并重试", async () => {
+    renderToaster();
+    const write = deferBatchUpdate();
+    const { submit, unmount } = await openReviewDialog();
+    fireEvent.click(submit);
+    const returnToUsers = await leaveUsers(unmount);
+
+    await act(async () => write.reject("连接超时"));
+    expect(
+      await screen.findByText("提交失败，已整批回滚：连接超时")
+    ).toBeInTheDocument();
+    await returnToUsers();
+
+    expect(usersPendingChanges().size).toBe(2);
+    expect(discardEntry()).toBeEnabled();
+    fireEvent.click(submitEntry());
+    const review = within(await screen.findByRole("dialog"));
+    fireEvent.click(review.getAllByRole("button", { name: "移除此项修改" })[1]!);
+    fireEvent.change(review.getByRole("textbox", { name: "name" }), {
+      target: { value: "Alina" },
+    });
+    fireEvent.click(review.getByRole("button", { name: "全部提交" }));
+    await waitFor(() => expect(usersPendingChanges().size).toBe(0));
+    expect(mockApi.batchUpdateRows).toHaveBeenCalledTimes(2);
+    expect(mockApi.batchUpdateRows).toHaveBeenLastCalledWith(
+      "conn-1",
+      "mydb",
+      "users",
+      [{ primaryKeys: { id: 1 }, updates: { name: "Alina" } }]
+    );
+  });
+
+  it("一张表提交期间，其他表仍可编辑、撤销和提交", async () => {
+    const write = deferBatchUpdate();
+    const { submit, unmount } = await openReviewDialog();
+    fireEvent.click(submit);
+    const returnToUsers = await leaveUsers(unmount);
+
+    const editPost = async (from: string, to: string) => {
+      fireEvent.doubleClick(screen.getByText(from));
+      const input = await screen.findByDisplayValue(from);
+      fireEvent.change(input, { target: { value: to } });
+      fireEvent.blur(input);
+      await screen.findByText(to);
+    };
+    await editPost("Post A", "Post C");
+    fireEvent.click(discardEntry());
+    await editPost("Post A", "Post D");
+    fireEvent.click(submitEntry());
+    fireEvent.click(await screen.findByRole("button", { name: "全部提交" }));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("button", { name: /提交修改/ })
+      ).not.toBeInTheDocument()
+    );
+    expect(mockApi.batchUpdateRows).toHaveBeenLastCalledWith(
+      "conn-1",
+      "mydb",
+      "posts",
+      [{ primaryKeys: { id: 1 }, updates: { title: "Post D" } }]
+    );
+
+    // posts 提交完成不影响仍在提交的 users。
+    await returnToUsers();
+    expect(submitEntry()).toBeDisabled();
+    await act(async () => write.resolve(1));
+    await waitFor(() => expect(usersPendingChanges().size).toBe(0));
+  });
+
+  it("提交期间关闭标签再重新打开并改了新值，成功后以写入值作为原始值", async () => {
+    const write = deferBatchUpdate();
+    const { submit, unmount } = await openReviewDialog();
+    fireEvent.click(submit);
+
+    // 关闭标签会解除锁定并丢弃待提交项，但已发出的请求仍在进行。
+    unmount();
+    act(() =>
+      useTableDataStore.getState().removeTableFromCache("conn-1", "mydb", "users")
+    );
+    render(<TableData />);
+    fireEvent.doubleClick(await screen.findByText("Alice"));
+    const cellInput = await screen.findByDisplayValue("Alice");
+    fireEvent.change(cellInput, { target: { value: "Alina" } });
+    fireEvent.blur(cellInput);
+    fireEvent.click(await screen.findByRole("button", { name: /提交修改/ }));
+    const input = await screen.findByRole("textbox", { name: "name" });
+
+    await act(async () => write.resolve(1));
+    // 原始值更新为已写入的值，否则改回 Alice 会被当成“没有修改”。
+    await waitFor(() =>
+      expect(Array.from(usersPendingChanges().values())).toEqual([
+        expect.objectContaining({
+          colName: "name",
+          oldValue: "Alicia",
+          newValue: "Alina",
+        }),
+      ])
+    );
+    expect(input).toHaveValue("Alina");
+
+    fireEvent.change(input, { target: { value: "Alice" } });
+    fireEvent.click(screen.getByRole("button", { name: "全部提交" }));
+    await waitFor(() => expect(usersPendingChanges().size).toBe(0));
+    expect(mockApi.batchUpdateRows).toHaveBeenLastCalledWith(
+      "conn-1",
+      "mydb",
+      "users",
+      [{ primaryKeys: { id: 1 }, updates: { name: "Alice" } }]
+    );
   });
 
   it("经过表C和组件重挂载后，切回表A仍应恢复原勾选", async () => {

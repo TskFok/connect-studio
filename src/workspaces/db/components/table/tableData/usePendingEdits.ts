@@ -1,5 +1,8 @@
 import { useState, useCallback, useMemo } from "react";
-import { type PendingChange } from "../../../stores/tableDataStore";
+import {
+  useTableDataStore,
+  type PendingChange,
+} from "../../../stores/tableDataStore";
 import {
   primaryKeysToStableRowKey,
   buildPendingChangeKey,
@@ -32,7 +35,10 @@ export function usePendingEdits({
   batchUpdateCells: TableDataStoreState["batchUpdateCells"];
 }) {
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
-  const [submitLoading, setSubmitLoading] = useState(false);
+  const tableKey = `${connId}|${database}|${table}`;
+  const submitLoading = useTableDataStore(
+    (s) => tableKey in s.submittingTableKeys
+  );
 
   const pendingChanges = useMemo(
     () =>
@@ -115,6 +121,8 @@ export function usePendingEdits({
   const handleSubmitAll = useCallback(async () => {
     if (pendingChanges.size === 0) return;
     if (!connId || !database || !table) return;
+    // 按钮要等重新渲染才禁用，此前的连点直接读 store 同步拦截，避免重复提交。
+    if (useTableDataStore.getState().submittingTableKeys[tableKey]) return;
 
     const byRow = new Map<
       string,
@@ -145,11 +153,25 @@ export function usePendingEdits({
       return;
     }
 
-    setSubmitLoading(true);
     try {
       await batchUpdateCells(connId, database, table, rows);
-      // 整批成功后才清空待提交修改
-      clearPendingChanges(connId, database, table);
+      // 整批成功后才清除待提交修改。提交期间关闭标签会解除锁定，重新打开后仍可改值，
+      // 因此按最新状态保留值已变的项，并以刚写入的值作为其原始值。
+      const latestChanges = useTableDataStore
+        .getState()
+        .getPendingChangesForTable(connId, database, table);
+      for (const [key, submitted] of pendingChanges) {
+        const latest = latestChanges.get(key);
+        if (!latest) continue;
+        if (latest.newValue === submitted.newValue) {
+          removePendingChange(connId, database, table, key);
+        } else {
+          setPendingChange(connId, database, table, key, {
+            ...latest,
+            oldValue: submitted.newValue,
+          });
+        }
+      }
       setReviewModalOpen(false);
       if (skippedNoPk > 0) {
         toast.warning(
@@ -161,16 +183,16 @@ export function usePendingEdits({
     } catch (e) {
       // 整批回滚，保留待提交修改以便用户重试或修正
       toast.error(`提交失败，已整批回滚：${String(e)}`);
-    } finally {
-      setSubmitLoading(false);
     }
   }, [
-    clearPendingChanges,
     pendingChanges,
     connId,
     database,
     table,
+    tableKey,
     batchUpdateCells,
+    removePendingChange,
+    setPendingChange,
   ]);
 
   return {

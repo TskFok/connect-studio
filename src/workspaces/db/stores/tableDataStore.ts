@@ -82,6 +82,11 @@ export interface TableDataState {
   staleTableKeys: Record<string, true>;
   /** 按表缓存的待提交修改，key=connId|database|table */
   pendingChangesCache: Record<string, Record<string, PendingChange>>;
+  /**
+   * 正在提交待提交修改的表。请求发出后无法撤回，期间忽略对该表待提交项的增删改，
+   * 使显示的内容与已发出的请求一致；放在 store 中，切表重建组件后仍然有效。
+   */
+  submittingTableKeys: Record<string, true>;
   /** 按表缓存的行勾选 key，避免组件重挂载后丢失 */
   rowSelectionCache: Record<string, string[]>;
   /** 按表缓存的滚动位置，避免切换表后回到顶部 */
@@ -176,6 +181,7 @@ export interface TableDataState {
   ) => Promise<void>;
   /**
    * 在单个事务中批量更新多行（任一行失败则整批回滚）。成功后刷新当前页。
+   * 期间锁定该表的待提交修改，完成、关闭标签、断开连接或 reset 后解除。
    * 失败时抛出错误，由调用方决定如何提示，且不会发生部分提交。
    */
   batchUpdateCells: (
@@ -223,7 +229,7 @@ export interface TableDataState {
   ) => void;
   /** 连接断开时移除该连接下所有缓存，保留其他连接标签页内容 */
   removeConnectionCache: (connId: string) => void;
-  /** 设置指定表的一条待提交修改 */
+  /** 设置指定表的一条待提交修改（该表提交期间忽略，下面两个方法同理） */
   setPendingChange: (
     connId: string,
     database: string,
@@ -266,6 +272,12 @@ export interface TableDataState {
     table: string,
     position: TableScrollPosition
   ) => void;
+}
+
+function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+  const next = { ...record };
+  delete next[key];
+  return next;
 }
 
 function tableKey(connId: string, database: string, table: string): string {
@@ -558,6 +570,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
   tableDataCache: {},
   staleTableKeys: {},
   pendingChangesCache: {},
+  submittingTableKeys: {},
   rowSelectionCache: {},
   scrollPositionCache: {},
   countCache: {},
@@ -1021,7 +1034,12 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
   batchUpdateCells: async (connId, database, table, rows) => {
     const key = tableKey(connId, database, table);
     const finishWrite = registerTableWrite(key);
-    set({ dataLoading: true, dataError: null, canCancelLoad: false });
+    set((s) => ({
+      dataLoading: true,
+      dataError: null,
+      canCancelLoad: false,
+      submittingTableKeys: { ...s.submittingTableKeys, [key]: true },
+    }));
     try {
       await api.batchUpdateRows(connId, database, table, rows);
       if (!finishWrite.isCurrent()) return;
@@ -1047,8 +1065,15 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
       // 重新抛出，让调用方区分「全成功」与「整批回滚」并据此决定是否清空待提交
       throw e;
     } finally {
+      // 已失效的写入在关闭标签等操作时就解除了锁定，现有锁定属于后来的提交。
+      const ownsLock = finishWrite.isCurrent();
       finishWrite();
-      set({ canCancelLoad: canCancelTableLoad(get().activeTableKey) });
+      set((s) => ({
+        canCancelLoad: canCancelTableLoad(s.activeTableKey),
+        submittingTableKeys: ownsLock
+          ? omitKey(s.submittingTableKeys, key)
+          : s.submittingTableKeys,
+      }));
     }
   },
 
@@ -1139,6 +1164,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
       tableDataCache: {},
       staleTableKeys: {},
       pendingChangesCache: {},
+      submittingTableKeys: {},
       rowSelectionCache: {},
       scrollPositionCache: {},
       countCache: {},
@@ -1357,6 +1383,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
     set({
       tableDataCache: newCache,
       pendingChangesCache: newPendingChangesCache,
+      submittingTableKeys: omitKey(get().submittingTableKeys, key),
       rowSelectionCache: newRowSelectionCache,
       scrollPositionCache: newScrollPositionCache,
       countCache: newCountCache,
@@ -1384,6 +1411,11 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
           ([k]) => !k.startsWith(prefix)
         )
       );
+      const nextSubmittingTableKeys = Object.fromEntries(
+        Object.entries(s.submittingTableKeys).filter(
+          ([k]) => !k.startsWith(prefix)
+        )
+      );
       const nextRowSelectionCache = Object.fromEntries(
         Object.entries(s.rowSelectionCache).filter(
           ([k]) => !k.startsWith(prefix)
@@ -1403,6 +1435,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
             activeTableKey: null,
             tableDataCache: nextTableCache,
             pendingChangesCache: nextPendingChangesCache,
+            submittingTableKeys: nextSubmittingTableKeys,
             rowSelectionCache: nextRowSelectionCache,
             scrollPositionCache: nextScrollPositionCache,
             countCache: nextCountCache,
@@ -1413,6 +1446,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
         : {
             tableDataCache: nextTableCache,
             pendingChangesCache: nextPendingChangesCache,
+            submittingTableKeys: nextSubmittingTableKeys,
             rowSelectionCache: nextRowSelectionCache,
             scrollPositionCache: nextScrollPositionCache,
             countCache: nextCountCache,
@@ -1422,6 +1456,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
 
   setPendingChange: (connId, database, table, changeKey, change) => {
     const key = tableKey(connId, database, table);
+    if (get().submittingTableKeys[key]) return;
     set((s) => ({
       pendingChangesCache: {
         ...s.pendingChangesCache,
@@ -1435,6 +1470,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
 
   removePendingChange: (connId, database, table, changeKey) => {
     const key = tableKey(connId, database, table);
+    if (get().submittingTableKeys[key]) return;
     set((s) => {
       const tablePending = s.pendingChangesCache[key];
       if (!tablePending || !(changeKey in tablePending)) return s;
@@ -1455,6 +1491,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
 
   clearPendingChanges: (connId, database, table) => {
     const key = tableKey(connId, database, table);
+    if (get().submittingTableKeys[key]) return;
     set((s) => {
       if (!(key in s.pendingChangesCache)) return s;
       const nextPendingChangesCache = { ...s.pendingChangesCache };

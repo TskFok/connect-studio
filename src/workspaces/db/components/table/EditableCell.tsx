@@ -33,6 +33,8 @@ export interface EditableCellProps {
   fieldLabel?: string;
   /** 为 true 时禁止进入行内/弹窗编辑（如连接级只读） */
   readOnly?: boolean;
+  /** 只读时的悬停说明，默认说明连接为只读。 */
+  readOnlyReason?: string;
   /** varchar/text 等：避免纯数字被归一成 Number 后经 JSON 精度丢失 */
   forceStringSemantics?: boolean;
   temporalKind?: TemporalKind | null;
@@ -49,6 +51,7 @@ export function EditableCell({
   onTabNavigate,
   fieldLabel,
   readOnly = false,
+  readOnlyReason = "当前为只读连接，无法编辑单元格",
   forceStringSemantics = false,
   temporalKind = null,
   loadFullValue,
@@ -427,7 +430,7 @@ export function EditableCell({
             ? "双击加载完整值并查看"
             : "双击加载完整值并编辑"
           : readOnly
-            ? "当前为只读连接，无法编辑单元格"
+            ? readOnlyReason
             : "双击编辑"
       }
     >
@@ -584,6 +587,7 @@ export const MemoEditableCell = memo(
     prev.onTabNavigate === next.onTabNavigate &&
     prev.fieldLabel === next.fieldLabel &&
     prev.readOnly === next.readOnly &&
+    prev.readOnlyReason === next.readOnlyReason &&
     prev.forceStringSemantics === next.forceStringSemantics &&
     prev.temporalKind === next.temporalKind
 );

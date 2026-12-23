@@ -978,6 +978,111 @@ describe("tableDataStore", () => {
     });
   });
 
+  describe("待提交修改的提交锁定", () => {
+    const usersKey = "conn-1|mydb|users";
+    const change = {
+      rowKey: 0,
+      colName: "name",
+      oldValue: "Alice",
+      newValue: "Alicia",
+      primaryKeys: { id: 1 },
+    };
+    const store = () => useTableDataStore.getState();
+    const isLocked = (key = usersKey) => key in store().submittingTableKeys;
+
+    /** 对 users 发起一次由测试决定何时完成的提交。 */
+    function submitUsers() {
+      let resolve!: (affected: number) => void;
+      let reject!: (reason: unknown) => void;
+      mockApi.batchUpdateRows.mockReturnValueOnce(
+        new Promise<number>((res, rej) => {
+          resolve = res;
+          reject = rej;
+        })
+      );
+      const done = store()
+        .batchUpdateCells("conn-1", "mydb", "users", [
+          { primaryKeys: { id: 1 }, updates: { name: "Alicia" } },
+        ])
+        .catch(() => {});
+      return { resolve, reject, done };
+    }
+
+    beforeEach(() => {
+      mockApi.queryTableData.mockResolvedValue(mockQueryResult);
+      store().setPendingChange("conn-1", "mydb", "users", "k", change);
+    });
+
+    it("提交期间忽略对该表待提交项的增删改，其他表不受影响", async () => {
+      const write = submitUsers();
+      expect(isLocked()).toBe(true);
+
+      store().setPendingChange("conn-1", "mydb", "users", "k", {
+        ...change,
+        newValue: "Alina",
+      });
+      store().setPendingChange("conn-1", "mydb", "users", "k2", change);
+      store().removePendingChange("conn-1", "mydb", "users", "k");
+      store().clearPendingChanges("conn-1", "mydb", "users");
+      expect(store().pendingChangesCache[usersKey]).toEqual({ k: change });
+
+      store().setPendingChange("conn-1", "mydb", "posts", "k", change);
+      expect(store().pendingChangesCache["conn-1|mydb|posts"]).toEqual({
+        k: change,
+      });
+      store().clearPendingChanges("conn-1", "mydb", "posts");
+      expect(
+        store().pendingChangesCache["conn-1|mydb|posts"]
+      ).toBeUndefined();
+
+      write.resolve(1);
+      await write.done;
+      expect(isLocked()).toBe(false);
+      store().clearPendingChanges("conn-1", "mydb", "users");
+      expect(store().pendingChangesCache[usersKey]).toBeUndefined();
+    });
+
+    it("提交失败后解除锁定并保留待提交项", async () => {
+      const write = submitUsers();
+      write.reject("连接超时");
+      await write.done;
+      expect(isLocked()).toBe(false);
+      expect(store().pendingChangesCache[usersKey]).toEqual({ k: change });
+    });
+
+    it.each([
+      [
+        "关闭标签",
+        () => store().removeTableFromCache("conn-1", "mydb", "users"),
+      ],
+      ["断开连接", () => store().removeConnectionCache("conn-1")],
+      ["reset", () => store().reset()],
+    ])("%s后立即解除，迟到的旧请求不解除后来的提交", async (_label, close) => {
+      const first = submitUsers();
+      close();
+      expect(isLocked()).toBe(false);
+
+      store().setPendingChange("conn-1", "mydb", "users", "k", change);
+      const second = submitUsers();
+      first.resolve(1);
+      await first.done;
+      expect(isLocked()).toBe(true);
+
+      second.resolve(1);
+      await second.done;
+      expect(isLocked()).toBe(false);
+    });
+
+    it("关闭其他标签或断开其他连接不解除锁定", async () => {
+      const write = submitUsers();
+      store().removeTableFromCache("conn-1", "mydb", "posts");
+      store().removeConnectionCache("conn-2");
+      expect(isLocked()).toBe(true);
+      write.resolve(1);
+      await write.done;
+    });
+  });
+
   describe("insertRow", () => {
     it("插入成功后应该重新加载数据", async () => {
       mockApi.insertRow.mockResolvedValue(1);

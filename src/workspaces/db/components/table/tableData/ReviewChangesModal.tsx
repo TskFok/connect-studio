@@ -42,6 +42,7 @@ export function ReviewChangesModal({
   open: boolean;
   pendingChanges: Map<string, PendingChange>;
   pendingCount: number;
+  /** 提交期间锁定整个弹窗，使显示的内容与已发出的请求一致。 */
   submitLoading: boolean;
   showInvisibleChars: boolean;
   columnTypesByName: Record<string, string>;
@@ -136,10 +137,11 @@ export function ReviewChangesModal({
       title={`确认提交修改 (${pendingCount} 项)`}
       open
       panelClassName="max-w-[760px]"
+      dismissible={!submitLoading}
       onClose={onCancel}
       footer={
         <>
-          <Button variant="outline" onClick={onCancel}>
+          <Button variant="outline" disabled={submitLoading} onClick={onCancel}>
             取消
           </Button>
           <Button
@@ -156,7 +158,10 @@ export function ReviewChangesModal({
       {pendingCount === 0 ? (
         <Alert title="没有待提交的修改" />
       ) : (
-        <div className="flex flex-col gap-4">
+        <fieldset
+          disabled={submitLoading}
+          className="m-0 flex min-w-0 flex-col gap-4 border-0 p-0"
+        >
           <DataTable
             label="待提交的修改"
             className="max-h-[400px] flex-none rounded-md border border-solid border-border"
@@ -183,7 +188,7 @@ export function ReviewChangesModal({
               )}
             />
           </div>
-        </div>
+        </fieldset>
       )}
     </WorkspaceDialog>
   );

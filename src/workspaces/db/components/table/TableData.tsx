@@ -16,6 +16,7 @@ import {
   FileOutput,
   FileSpreadsheet,
   Filter,
+  Loader2,
   OctagonX,
   Plus,
   RotateCw,
@@ -436,6 +437,7 @@ export function TableData() {
     loadCompleteRowsForPage,
     pinResult,
     rowOperationsAllowed,
+    submitLoading,
     noPrimaryKeyDisabledReason,
     showInvisibleChars,
     currentDatabaseType,
@@ -736,14 +738,25 @@ export function TableData() {
         {pendingCount > 0 && (
           <>
             <CountBadge count={pendingCount} className="bg-destructive">
-              <span title={rowEditDisabledReason || undefined}>
+              <span
+                title={
+                  submitLoading
+                    ? "正在提交修改"
+                    : rowEditDisabledReason || undefined
+                }
+              >
                 <Button
                   size="compact-sm"
                   className="bg-success hover:bg-success hover:opacity-90"
-                  disabled={!rowOperationsAllowed}
+                  aria-busy={submitLoading}
+                  disabled={!rowOperationsAllowed || submitLoading}
                   onClick={() => setReviewModalOpen(true)}
                 >
-                  <Check />
+                  {submitLoading ? (
+                    <Loader2 className="animate-spin" />
+                  ) : (
+                    <Check />
+                  )}
                   提交修改
                 </Button>
               </span>
@@ -752,6 +765,7 @@ export function TableData() {
               variant="outline"
               size="compact-sm"
               title="撤销全部待提交修改"
+              disabled={submitLoading}
               onClick={handleDiscardAll}
             >
               <Undo2 />
@@ -927,7 +941,7 @@ export function TableData() {
         <InsertRowModal
           tableStructure={tableStructure}
           currentDatabaseType={currentDatabaseType}
-          onSubmit={(values) => void handleInsert(values)}
+          onSubmit={handleInsert}
           onCancel={() => setInsertModalOpen(false)}
         />
       ) : null}

@@ -46,6 +46,7 @@ export function useTableDataColumns({
   loadCompleteRowsForPage,
   pinResult,
   rowOperationsAllowed,
+  submitLoading,
   noPrimaryKeyDisabledReason,
   showInvisibleChars,
   currentDatabaseType,
@@ -74,6 +75,8 @@ export function useTableDataColumns({
   loadCompleteRowsForPage: LoadCompleteRowsForPage;
   pinResult: () => () => void;
   rowOperationsAllowed: boolean;
+  /** 该表的修改正在提交，期间单元格只读。 */
+  submitLoading: boolean;
   noPrimaryKeyDisabledReason: string;
   showInvisibleChars: boolean;
   currentDatabaseType: DatabaseType;
@@ -206,7 +209,10 @@ export function useTableDataColumns({
                 hasPending={!!pending}
                 cellKey={`${rowKey}:${colName}`}
                 fieldLabel={colName}
-                readOnly={!rowOperationsAllowed}
+                readOnly={!rowOperationsAllowed || submitLoading}
+                readOnlyReason={
+                  submitLoading ? "正在提交修改，完成后可继续编辑" : undefined
+                }
                 temporalKind={getTemporalKind(
                   columnTypesByName[colName] ?? "",
                   currentDatabaseType
@@ -272,6 +278,7 @@ export function useTableDataColumns({
       loadCompleteRowsForPage,
       pinResult,
       rowOperationsAllowed,
+      submitLoading,
       noPrimaryKeyDisabledReason,
       showInvisibleChars,
       columnTypesByName,
