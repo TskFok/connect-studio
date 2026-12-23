@@ -1,0 +1,2 @@
+# 由 Rust 生成并逐字节比对的文件，固定为 LF，避免 Windows 检出时转换为 CRLF。
+src/ipc/bindings.ts text eol=lf

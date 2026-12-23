@@ -164,6 +164,25 @@ mod tests {
         }
     }
 
+    /// 直接返回通道打开失败，对应 SSH 服务端拒绝 direct-tcpip 请求。
+    /// 不用连接已关闭端口来模拟：Windows 会重试约 2 秒才报告连接被拒绝。
+    struct FailingOpener {
+        attempts: AtomicUsize,
+    }
+
+    impl ChannelOpener for FailingOpener {
+        fn open<'a>(
+            &'a self,
+            _host: &'a str,
+            _port: u16,
+        ) -> BoxFuture<'a, Result<Box<dyn ProxyStream>, SshError>> {
+            Box::pin(async move {
+                self.attempts.fetch_add(1, Ordering::SeqCst);
+                Err(SshError::Channel("administratively prohibited".into()))
+            })
+        }
+    }
+
     async fn echo_server() -> (SocketAddr, JoinHandle<()>) {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
@@ -262,12 +281,8 @@ mod tests {
 
     #[tokio::test]
     async fn channel_open_failure_closes_only_that_local_connection() {
-        let closed = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-        let target = closed.local_addr().unwrap();
-        drop(closed);
-        let opener = Arc::new(DirectOpener {
-            target,
-            opened: AtomicUsize::new(0),
+        let opener = Arc::new(FailingOpener {
+            attempts: AtomicUsize::new(0),
         });
         let forward = LocalForward::bind(opener.clone(), "db.internal".into(), 3306, 4)
             .await
@@ -283,6 +298,6 @@ mod tests {
                 .unwrap();
             assert!(read.map(|size| size == 0).unwrap_or(true));
         }
-        assert_eq!(opener.opened.load(Ordering::SeqCst), 2);
+        assert_eq!(opener.attempts.load(Ordering::SeqCst), 2);
     }
 }

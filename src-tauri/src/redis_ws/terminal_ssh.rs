@@ -170,6 +170,14 @@ pub fn app_handle_resolver(app_handle: AppHandle) -> Arc<dyn TerminalSshResolver
 mod tests {
     use super::*;
 
+    /// 各平台上都是绝对路径的私钥路径，文件无需存在。
+    fn test_key_path() -> String {
+        std::env::temp_dir()
+            .join("test_id_ed25519")
+            .to_string_lossy()
+            .into_owned()
+    }
+
     fn sample_info(auth_type: AuthType) -> ConnectionInfo {
         ConnectionInfo {
             id: "term-ssh-1".into(),
@@ -179,7 +187,7 @@ mod tests {
             username: "ops".into(),
             auth_type,
             password: Some("secret-pw".into()),
-            private_key: Some("/tmp/test_id_ed25519".into()),
+            private_key: Some(test_key_path()),
             private_key_passphrase: Some("key-pass".into()),
             group_id: None,
             sort_order: 0,
@@ -217,7 +225,7 @@ mod tests {
         assert!(config.has_passphrase);
         assert_eq!(
             secrets.ssh_identity_file.as_deref(),
-            Some("/tmp/test_id_ed25519")
+            Some(test_key_path().as_str())
         );
         assert_eq!(secrets.ssh_passphrase.as_deref(), Some("key-pass"));
     }
