@@ -15,7 +15,10 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # `npm run release` 的版本提交由标签触发的 release.yml 检查，推送分支时跳过。
+  # 标签触发时读到的是同一条提交信息，必须先判断 ref_type，否则发布流程的检查也会被跳过。
   frontend:
+    if: github.ref_type == 'tag' || !startsWith(github.event.head_commit.message, '发布：v')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -35,6 +38,7 @@ jobs:
       - run: npm run build
 
   rust:
+    if: github.ref_type == 'tag' || !startsWith(github.event.head_commit.message, '发布：v')
     strategy:
       fail-fast: false
       matrix:

@@ -77,6 +77,23 @@ test("release workflow publishes only after CI and all builds succeed", () => {
   for (const job of Object.values(jobs)) assert.equal(job.if, undefined);
 });
 
+test("CI skips the release commit on branches but not on tags", () => {
+  const { jobs } = parseYaml(readFileSync(ciWorkflowPath, "utf8"));
+  const releaseScript = readFileSync(
+    join(rootDir, "scripts", "release.mjs"),
+    "utf8",
+  );
+
+  // 跳过条件依赖发布脚本的提交信息前缀，两处必须一致。
+  assert.ok(releaseScript.includes('"commit", "-m", `发布：${tag}`'));
+  for (const job of Object.values(jobs)) {
+    assert.equal(
+      job.if,
+      "github.ref_type == 'tag' || !startsWith(github.event.head_commit.message, '发布：v')",
+    );
+  }
+});
+
 test("CI runs cargo test even when clippy fails", () => {
   const { jobs } = parseYaml(readFileSync(ciWorkflowPath, "utf8"));
   const cargoTest = jobs.rust.steps.find((step) => step.name === "cargo test");
