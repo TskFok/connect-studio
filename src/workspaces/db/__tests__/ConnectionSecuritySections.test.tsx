@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SslTlsSection } from "../components/connection/SslTlsSection";
 import { SshTunnelFields } from "../components/connection/SshTunnelFields";
@@ -63,7 +63,7 @@ describe("connection security sections", () => {
     ).toBeInTheDocument();
   });
 
-  function renderSshFields() {
+  function renderSshFields(initial: Partial<SshTunnelFormValues> = {}) {
     let current: SshTunnelFormValues | undefined;
     function Harness() {
       const [values, setValues] = useState<SshTunnelFormValues>({
@@ -73,6 +73,7 @@ describe("connection security sections", () => {
         sshUsername: "",
         sshPassword: "",
         sshKeyPath: "",
+        ...initial,
       });
       current = values;
       return (
@@ -150,5 +151,49 @@ describe("connection security sections", () => {
     await selectOption(label, "不复用，手动填写下方 SSH 连接信息");
     expect(getValues()?.terminalSshConnectionId).toBe("");
     expect(screen.getByRole("textbox", { name: "SSH 服务器" })).toBeEnabled();
+  });
+
+  it("没有终端主机时只提示列表为空", async () => {
+    vi.spyOn(api, "listTerminalSshHosts").mockResolvedValue([]);
+    renderSshFields();
+    fireEvent.keyDown(
+      screen.getByRole("combobox", { name: "复用终端工作台 SSH 主机（可选）" }),
+      { key: "ArrowDown" }
+    );
+
+    expect(
+      await screen.findByText("没有可复用的终端 SSH 主机")
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/终端工作台未能启动/)).toBeNull();
+  });
+
+  it("终端主机列表读取失败时说明原因并保留绑定，重新读取成功后恢复", async () => {
+    const reason =
+      "终端工作台未能启动，无法读取 SSH 主机。请解决启动问题并重新启动后再试。";
+    vi.spyOn(api, "listTerminalSshHosts")
+      .mockRejectedValueOnce(reason)
+      .mockResolvedValueOnce([]);
+    const getValues = renderSshFields({
+      terminalSshConnectionId: "host-1",
+      sshHost: "10.0.0.8",
+      sshPort: "2222",
+      sshUsername: "ops",
+    });
+
+    expect(
+      await screen.findByText(`${reason}当前绑定的 SSH 主机会保留。`)
+    ).toBeInTheDocument();
+    const trigger = screen.getByRole("combobox", {
+      name: "复用终端工作台 SSH 主机（可选）",
+    });
+    expect(trigger).toHaveTextContent("ops@10.0.0.8:2222");
+    expect(getValues()).toMatchObject({
+      terminalSshConnectionId: "host-1",
+      sshHost: "10.0.0.8",
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "刷新主机列表" }));
+    await waitFor(() => expect(screen.queryByText(new RegExp(reason))).toBeNull());
+    expect(getValues()?.terminalSshConnectionId).toBe("host-1");
   });
 });

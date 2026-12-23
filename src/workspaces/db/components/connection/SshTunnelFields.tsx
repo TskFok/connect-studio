@@ -16,6 +16,7 @@ import {
   SpinnerIcon,
 } from "../../../../components/connection-editor/ConnectionEditor";
 import { commands } from "../../../../ipc/bindings";
+import { terminalSshHostsErrorMessage } from "../../../../services/terminalSshHosts";
 import { Link, RotateCw } from "lucide-react";
 import { FilePathInput } from "../common/FilePathInput";
 import { listTerminalSshHosts } from "../../services/tauriCommands";
@@ -73,6 +74,9 @@ export function SshTunnelFields({
     []
   );
   const [loadingTerminalHosts, setLoadingTerminalHosts] = useState(false);
+  const [terminalHostsError, setTerminalHostsError] = useState<string | null>(
+    null
+  );
   const terminalHostsLoadedRef = useRef(false);
   const [startedWithTerminalHost] = useState(usingTerminalHost);
 
@@ -81,9 +85,10 @@ export function SshTunnelFields({
     try {
       const list = await listTerminalSshHosts();
       setTerminalHosts(Array.isArray(list) ? list : []);
+      setTerminalHostsError(null);
       terminalHostsLoadedRef.current = true;
-    } catch {
-      setTerminalHosts([]);
+    } catch (error) {
+      setTerminalHostsError(terminalSshHostsErrorMessage(error));
     } finally {
       setLoadingTerminalHosts(false);
     }
@@ -195,13 +200,21 @@ export function SshTunnelFields({
                   <div className="py-1.5 pl-8 pr-2 text-xs text-muted-foreground">
                     {loadingTerminalHosts
                       ? "正在加载终端 SSH 主机…"
-                      : "没有可复用的终端 SSH 主机"}
+                      : terminalHostsError
+                        ? "无法读取终端 SSH 主机"
+                        : "没有可复用的终端 SSH 主机"}
                   </div>
                 ) : null}
               </SelectContent>
             </Select>
           )}
         </ConnectionEditorField>
+        {terminalHostsError ? (
+          <ConnectionEditorBanner
+            tone="warn"
+            message={`${terminalHostsError}${usingTerminalHost ? "当前绑定的 SSH 主机会保留。" : ""}`}
+          />
+        ) : null}
         <div className="flex flex-wrap gap-3">
           <Button
             variant="link"

@@ -157,6 +157,7 @@ const errorMessages: Record<string, string> = {
   INVALID_CONNECTION: "连接配置无效，请检查主机、端口和数据库。",
   CONNECTION_FAILED: "无法连接到 Redis 服务器，请检查网络和凭据。",
   SSH_TUNNEL_FAILED: "SSH 隧道建立失败，请检查网络、ssh-agent、密码或私钥。",
+  TERMINAL_WORKSPACE_UNAVAILABLE: "终端工作台未能启动，无法读取 SSH 主机。请解决启动问题并重新启动后再试。",
   SSH_HOST_KEY_UNKNOWN: "SSH 主机尚未信任，请重新连接并核对主机指纹。",
   SSH_HOST_KEY_CHANGED: "SSH 主机密钥已变化，已阻止连接。请通过可信渠道核验主机身份。",
   SSH_HOST_KEY_STORE_FAILED: "无法读取或保存 Redix 的 SSH 主机信任库，请检查本地文件权限后重试。",

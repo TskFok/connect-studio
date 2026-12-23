@@ -2,14 +2,14 @@
 
 use std::sync::Arc;
 
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::redis_ws::{
     domain::{SshAuthMethod, SshConfig},
     error::AppError,
     persistence::ConnectionSecrets,
 };
-use crate::terminal::db::{self, Database};
+use crate::terminal::db;
 use crate::terminal::models::{AuthType, ConnectionInfo};
 
 pub trait TerminalSshResolver: Send + Sync {
@@ -150,10 +150,8 @@ impl TerminalSshResolver for AppHandleTerminalSshResolver {
         if trimmed.is_empty() {
             return Err(AppError::InvalidConnection);
         }
-        let db = self
-            .app_handle
-            .try_state::<Database>()
-            .ok_or(AppError::SshTunnelFailed)?;
+        let db = db::require_database(&self.app_handle)
+            .map_err(|_| AppError::TerminalWorkspaceUnavailable)?;
         let conn = db.0.lock();
         let info = db::connection::get_by_id(&conn, trimmed)
             .map_err(|_| AppError::SshTunnelFailed)?

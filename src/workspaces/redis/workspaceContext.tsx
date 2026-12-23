@@ -12,6 +12,8 @@ export interface RedisWorkspaceContextValue {
   terminalSshHosts: TerminalSshHostSummary[];
   /** Whether Terminal SSH host list is currently loading. */
   terminalSshLoading: boolean;
+  /** Why the Terminal SSH host list could not be read; null when the last read succeeded. */
+  terminalSshError: string | null;
   /** Reload maintained SSH hosts from Terminal workspace. */
   refreshTerminalSshHosts: () => Promise<void>;
   /** Navigate to Terminal workspace to create or manage SSH hosts. */
@@ -23,6 +25,7 @@ const defaultContext: RedisWorkspaceContextValue = {
   terminalSshEnabled: false,
   terminalSshHosts: [],
   terminalSshLoading: false,
+  terminalSshError: null,
   refreshTerminalSshHosts: async () => undefined,
 };
 

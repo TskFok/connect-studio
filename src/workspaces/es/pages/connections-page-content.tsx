@@ -104,6 +104,7 @@ export function ConnectionsPage() {
   const {
     connections,
     sshProfiles,
+    terminalSshError,
     currentConnection,
     errorLogs = [],
     upsertConnection,
@@ -257,6 +258,8 @@ export function ConnectionsPage() {
           environment: payload.environment,
           readonly: payload.readonly,
           insecureTls: payload.tlsMode === "insecure" || payload.insecureTls,
+          // 绑定的 SSH 主机读取不到时据此拒绝验证，避免绕过隧道直连并发送凭据。
+          sshProfileId: payload.sshProfileId.trim() || null,
         },
         getAuthSecretFromForm(payload),
         sshSecret,
@@ -395,8 +398,9 @@ export function ConnectionsPage() {
     if (!refreshTerminalSshHosts) return;
     setRefreshingTerminalSsh(true);
     try {
-      await refreshTerminalSshHosts();
-      toast.success("已刷新终端 SSH 主机列表。");
+      const error = await refreshTerminalSshHosts();
+      if (error) toast.error(error);
+      else toast.success("已刷新终端 SSH 主机列表。");
     } finally {
       setRefreshingTerminalSsh(false);
     }
@@ -620,7 +624,6 @@ export function ConnectionsPage() {
       connections={sortedConnections}
       currentConnectionId={currentConnection?.id ?? null}
       testingConnectionId={testingConnectionId}
-      getSshProfileForConnection={getSshProfileForConnection}
       onCreateConnection={openCreateConnection}
       onOpenConnection={handleOpenConnection}
       onTestConnection={(item) => {
@@ -694,6 +697,7 @@ export function ConnectionsPage() {
                 onRefreshTerminalSsh={host.onOpenTerminalSsh ? () => void handleRefreshTerminalSsh() : undefined}
                 onOpenTerminalSsh={host.onOpenTerminalSsh}
                 refreshingTerminalSsh={refreshingTerminalSsh}
+                terminalSshError={terminalSshError}
               />
             ) : (
               <EsConnectionHub

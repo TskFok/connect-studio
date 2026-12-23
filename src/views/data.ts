@@ -208,9 +208,10 @@ export function initCommandPalette(opts: {
       return {
         g: "Elasticsearch 连接",
         n: conn.name,
-        h: `Elasticsearch · ${sshProfile ? `经 ${sshProfile.name} 隧道` : "本地直连"} · ${host}:${port}`,
+        // 终端主机列表读取失败时解析不到名称，但连接仍须经隧道访问，不能标成直连。
+        h: `Elasticsearch · ${conn.sshProfileId ? `经 ${sshProfile?.name ?? "SSH"} 隧道` : "本地直连"} · ${host}:${port}`,
         p: "es",
-        t: sshProfile ? 1 : 0,
+        t: conn.sshProfileId ? 1 : 0,
         esConnectionId: conn.id,
       };
     });

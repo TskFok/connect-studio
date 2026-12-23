@@ -211,6 +211,83 @@ describe("RedisWorkspace Connect Studio integration", () => {
     expect(savedInput.profile.ssh?.port).toBe(2222);
   });
 
+  describe("终端 SSH 主机列表", () => {
+    const reason = "终端工作台未能启动，无法读取 SSH 主机。请解决启动问题并重新启动后再试。";
+    const boundProfile = {
+      id: "redis-1",
+      name: "tunnel-redis",
+      host: "10.0.0.10",
+      port: 6379,
+      username: null,
+      database: 0,
+      has_password: false,
+      tls: false,
+      verify_server_cert: true,
+      ca_certificate_name: null,
+      client_certificate_name: null,
+      has_ca_certificate: false,
+      has_client_certificate: false,
+      ssh: {
+        terminal_ssh_connection_id: "term-bastion-1",
+        host: "10.0.0.5",
+        port: 2222,
+        username: "ops",
+        auth_method: "private_key",
+        has_password: false,
+        has_private_key: false,
+        has_passphrase: false,
+        has_identity_file: false,
+        has_known_hosts_file: false,
+      },
+    };
+
+    function mockWorkspace(listHosts: () => unknown[], savedInputs: unknown[] = []) {
+      invokeMock.mockImplementation(async (cmd: string, args?: Record<string, unknown>) => {
+        if (cmd === "list_connections") return [boundProfile];
+        if (cmd === "list_connection_tags") return {};
+        if (cmd === "list_bulk_tasks") return [];
+        if (cmd === "list_connection_summaries") return listHosts();
+        if (cmd === "get_app_settings") {
+          return { theme: "light", result_format: "json", scan_count: 100, continue_on_error: false };
+        }
+        if (cmd === "save_connection") {
+          savedInputs.push(args?.input);
+          return (args?.input as { profile: unknown }).profile;
+        }
+        return null;
+      });
+    }
+
+    it("确实没有主机时引导创建", async () => {
+      mockWorkspace(() => []);
+      render(<RedisWorkspace active={true} theme="light" />);
+      fireEvent.click(await screen.findByRole("button", { name: "新增连接" }));
+      fireEvent.click(screen.getByLabelText("启用 SSH 隧道"));
+
+      expect(await screen.findByText(/终端工作台尚未配置 SSH 主机/)).toBeInTheDocument();
+      expect(screen.getByText("暂无可用终端 SSH 主机")).toBeInTheDocument();
+      expect(screen.queryByText(/终端工作台未能启动/)).not.toBeInTheDocument();
+    });
+
+    it("读取失败时说明原因，保存后仍保留原绑定", async () => {
+      const savedInputs: unknown[] = [];
+      mockWorkspace(() => { throw reason; }, savedInputs);
+      render(<RedisWorkspace active={true} theme="light" />);
+      fireEvent.click(await screen.findByRole("button", { name: /编辑/ }));
+
+      expect(await screen.findByText(`${reason}当前绑定的 SSH 主机会保留。`)).toBeInTheDocument();
+      expect(screen.queryByText(/未在列表中找到/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/尚未配置 SSH 主机/)).not.toBeInTheDocument();
+      expect(screen.getByLabelText("终端 SSH 主机")).toHaveTextContent("ops@10.0.0.5:2222");
+
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+      await waitFor(() => expect(savedInputs).toHaveLength(1));
+      expect(savedInputs[0]).toMatchObject({
+        profile: { ssh: { terminal_ssh_connection_id: "term-bastion-1", host: "10.0.0.5", port: 2222, username: "ops" } },
+      });
+    });
+  });
+
   it("supports dragging the sidebar resizer on the connection list page and persisting width", async () => {
     invokeMock.mockImplementation(async (cmd: string) => {
       if (cmd === "list_connections") return [];

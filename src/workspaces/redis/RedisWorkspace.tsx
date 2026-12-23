@@ -28,6 +28,7 @@ import SettingsPage from "./features/settings/SettingsPage";
 import WorkbenchPage from "./features/workbench/WorkbenchPage";
 import CliPage from "./features/cli/CliPage";
 import ShortcutPalette, { type ShortcutAction } from "./features/shortcuts/ShortcutPalette";
+import { terminalSshHostsErrorMessage } from "../../services/terminalSshHosts";
 import { getAppSettings, listConnections, listTerminalSshHosts } from "./lib/tauri";
 import type {
   AppSettings,
@@ -253,6 +254,7 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
     const [pendingWorkbenchCommand, setPendingWorkbenchCommand] = useState<string | null>(null);
     const [terminalSshHosts, setTerminalSshHosts] = useState<TerminalSshHostSummary[]>([]);
     const [terminalSshLoading, setTerminalSshLoading] = useState(false);
+    const [terminalSshError, setTerminalSshError] = useState<string | null>(null);
     const [newConnToken, setNewConnToken] = useState(0);
     const [openConnRequest, setOpenConnRequest] = useState<{ id: string; token: number } | null>(
       null,
@@ -285,8 +287,9 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
       try {
         const hosts = await listTerminalSshHosts();
         setTerminalSshHosts(hosts);
-      } catch {
-        setTerminalSshHosts([]);
+        setTerminalSshError(null);
+      } catch (error) {
+        setTerminalSshError(terminalSshHostsErrorMessage(error));
       } finally {
         setTerminalSshLoading(false);
       }
@@ -521,6 +524,7 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
         terminalSshEnabled: true,
         terminalSshHosts,
         terminalSshLoading,
+        terminalSshError,
         refreshTerminalSshHosts,
         onOpenTerminalSsh,
       }),
@@ -529,6 +533,7 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
         theme,
         terminalSshHosts,
         terminalSshLoading,
+        terminalSshError,
         refreshTerminalSshHosts,
         onOpenTerminalSsh,
       ],

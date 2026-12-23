@@ -78,6 +78,7 @@ export const commands = {
 	wsDisconnect: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("ws_disconnect", { id }, options),
 	diagnosticLogsGet: (options?: InvokeOptions) => __TAURI_INVOKE<DiagnosticLogEntry[]>("diagnostic_logs_get", undefined, options),
 	diagnosticLogsClear: (options?: InvokeOptions) => __TAURI_INVOKE<void>("diagnostic_logs_clear", undefined, options),
+	/** 数据库、Redis、ES 工作台也用它列出可复用的 SSH 主机，因此终端库不可用时要说明原因。 */
 	listConnectionSummaries: (options?: InvokeOptions) => __TAURI_INVOKE<ConnectionSummary_Serialize[]>("list_connection_summaries", undefined, options),
 	getConnection: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<TerminalConnectionInfo_Serialize | null>("get_connection", { id }, options),
 	createConnection: (request: CreateConnectionRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TerminalConnectionInfo_Serialize>("create_connection", { request }, options),

@@ -101,7 +101,7 @@ describe("五工作台布局与跨工作台命令面板", () => {
       updatedAt: "2026-12-09T00:00:00.000Z",
       lastUsedAt: "2026-12-09T00:00:00.000Z",
     };
-    pal.syncEsConnections([mockEsConn], []);
+    pal.syncEsConnections([mockEsConn, { ...mockEsConn, id: "es-ssh", sshProfileId: "term-1" }], []);
 
     pal.open("all");
     const dbItem = document.querySelector<HTMLElement>(
@@ -123,6 +123,9 @@ describe("五工作台布局与跨工作台命令面板", () => {
     const esItem = document.querySelector<HTMLElement>(
       '#palList .pal-item[data-es-id="es-prod-1"]',
     );
+    expect(esItem?.textContent).toContain("本地直连");
+    // 终端主机列表读取失败时解析不到主机名称，仍须标为经隧道访问。
+    expect(document.querySelector('#palList [data-es-id="es-ssh"]')?.textContent).toContain("经 SSH 隧道");
     expect(esItem).not.toBeNull();
     esItem?.click();
     expect(onSelectEs).toHaveBeenCalledWith("es-prod-1");

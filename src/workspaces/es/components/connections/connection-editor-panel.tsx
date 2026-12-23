@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Switch } from "@/components/ui/switch";
 import {
+  ConnectionEditorBanner,
   ConnectionEditorSection,
   ConnectionEditorSegmented,
   ConnectionEditorShell,
@@ -29,6 +30,7 @@ export type ConnectionEditorPanelProps = {
   onRefreshTerminalSsh?: () => void;
   onOpenTerminalSsh?: () => void;
   refreshingTerminalSsh?: boolean;
+  terminalSshError?: string | null;
 };
 
 export function ConnectionEditorPanel({
@@ -50,6 +52,7 @@ export function ConnectionEditorPanel({
   onRefreshTerminalSsh,
   onOpenTerminalSsh,
   refreshingTerminalSsh = false,
+  terminalSshError = null,
 }: ConnectionEditorPanelProps) {
   if (mode === "idle") {
     return (
@@ -273,7 +276,14 @@ export function ConnectionEditorPanel({
           </>
         }
       >
-        {sshProfiles.length === 0 ? (
+        {terminalSshError ? (
+          <ConnectionEditorBanner
+            tone="warn"
+            scrollable={false}
+            message={`${terminalSshError}${values.sshProfileId && !selectedSshProfile ? "当前绑定的 SSH 主机会保留。" : ""}`}
+          />
+        ) : null}
+        {sshProfiles.length === 0 ? terminalSshError ? null : (
           <div className="cs-conn-option-empty">
             {onOpenTerminalSsh
               ? "终端工作台还没有配置 SSH 主机。需要访问内网时，请点击“管理终端 SSH 主机”添加主机后再点击“刷新终端主机”。"

@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use tauri::{AppHandle, Manager};
 
 use crate::db_ws::models::types::SshConfig;
-use crate::terminal::db::{self, Database};
+use crate::terminal::db;
 use crate::terminal::models::{AuthType, ConnectionInfo};
 
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
@@ -119,9 +119,7 @@ pub(crate) fn resolve_ssh_config(ssh: &SshConfig) -> Result<Cow<'_, SshConfig>, 
     let app = APP_HANDLE
         .get()
         .ok_or_else(|| "数据库工作台尚未初始化，无法读取终端 SSH 主机".to_string())?;
-    let db = app
-        .try_state::<Database>()
-        .ok_or_else(|| "终端工作台主机库尚未初始化".to_string())?;
+    let db = db::require_database(app)?;
     let conn = db.0.lock();
     let info = db::connection::get_by_id(&conn, trimmed)
         .map_err(|e| format!("读取终端 SSH 主机失败: {e}"))?

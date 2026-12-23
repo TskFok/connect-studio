@@ -95,11 +95,11 @@ export function EsConnectionHub({
     if (connections.some((item) => Boolean(item.readonly))) {
       chips.push({ id: "readonly", label: "只读" });
     }
-    if (connections.some((item) => Boolean(getSshProfileForConnection(item)))) {
+    if (connections.some((item) => Boolean(item.sshProfileId))) {
       chips.push({ id: "ssh", label: "SSH 通道" });
     }
     return chips;
-  }, [connections, getSshProfileForConnection]);
+  }, [connections]);
 
   const effectiveFilter = filterChips.some((chip) => chip.id === activeFilter)
     ? activeFilter
@@ -116,7 +116,7 @@ export function EsConnectionHub({
       }
       if (effectiveFilter === "all") return true;
       if (effectiveFilter === "readonly") return Boolean(connection.readonly);
-      if (effectiveFilter === "ssh") return Boolean(sshProfile);
+      if (effectiveFilter === "ssh") return Boolean(connection.sshProfileId);
       if (effectiveFilter.startsWith("env:")) {
         return env === effectiveFilter.slice("env:".length);
       }
@@ -247,7 +247,6 @@ export function EsConnectionHub({
                   {items.map((connection) => {
                     const isCurrent = currentConnectionId === connection.id;
                     const isTesting = testingConnectionId === connection.id;
-                    const sshProfile = getSshProfileForConnection(connection);
 
                     return (
                       <article
@@ -293,7 +292,7 @@ export function EsConnectionHub({
                           {connection.insecureTls ? (
                             <span className="cs-conn-tag is-warn">自签名 TLS</span>
                           ) : null}
-                          {sshProfile ? (
+                          {connection.sshProfileId ? (
                             <span className="cs-conn-tag is-ssh">SSH 通道</span>
                           ) : null}
                         </div>
@@ -359,7 +358,6 @@ export function EsConnectionHub({
                   {items.map((connection) => {
                     const isCurrent = currentConnectionId === connection.id;
                     const isTesting = testingConnectionId === connection.id;
-                    const sshProfile = getSshProfileForConnection(connection);
 
                     return (
                       <article
@@ -395,7 +393,7 @@ export function EsConnectionHub({
                           {connection.readonly ? (
                             <span className="cs-conn-tag is-warn">只读</span>
                           ) : null}
-                          {sshProfile ? (
+                          {connection.sshProfileId ? (
                             <span className="cs-conn-tag is-ssh">SSH 通道</span>
                           ) : null}
                         </div>

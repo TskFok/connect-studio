@@ -25,6 +25,7 @@ import {
 } from "../lib/storage";
 import { normalizeResponsePreviewBytes } from "../lib/response-snapshot";
 import { getAiCredentialScope } from "../types/ai-settings";
+import { terminalSshHostsErrorMessage } from "../../../services/terminalSshHosts";
 import { finishWindowClose, listTerminalSshHosts, loadSecretsVault } from "../lib/tauri";
 import { useEsHost } from "./workspace-context";
 import { getConnectionRequests } from "../lib/request-list";
@@ -56,6 +57,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   const [storageLoaded, setStorageLoaded] = useState(false);
   const [state, setState] = useState<AppStateShape>(createEmptyStorage());
   const [terminalSshProfiles, setTerminalSshProfiles] = useState<SshProfile[]>([]);
+  const [terminalSshError, setTerminalSshError] = useState<string | null>(null);
   const [aiApiKeyConfigured, setAiApiKeyConfigured] = useState(false);
   const aiKeyScope = useRef<string | null>(null);
   const aiSettingsSaveQueue = useRef<Promise<void>>(Promise.resolve());
@@ -106,12 +108,17 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   useLayoutEffect(() => { mergedSshProfilesRef.current = mergedSshProfiles; }, [mergedSshProfiles]);
 
   const refreshTerminalSshHosts = useCallback(async () => {
-    if (!isTauri()) return;
+    if (!isTauri()) return null;
     try {
       const summaries = await listTerminalSshHosts();
       setTerminalSshProfiles(summaries.map(terminalHostToSshProfile));
+      setTerminalSshError(null);
+      return null;
     } catch (error) {
       console.warn("无法读取终端工作台 SSH 主机列表：", error);
+      const message = terminalSshHostsErrorMessage(error);
+      setTerminalSshError(message);
+      return message;
     }
   }, []);
 
@@ -297,6 +304,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         reloadBackupState,
         connections: state.connections,
         sshProfiles: mergedSshProfiles,
+        terminalSshError,
         searchMetadataByConnection: state.searchMetadata,
         currentConnection,
         currentDraft,
@@ -321,7 +329,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         ...createConnectionActions(ctx),
       };
     },
-    [aiApiKeyConfigured, currentConnection, currentDraft, flushAppState, flushBackupState, reloadBackupState, mergedSshProfiles, ready, refreshTerminalSshHosts, registerPendingDraftFlush, requestsForCurrentConnection, responsePreviewBytes, state],
+    [aiApiKeyConfigured, currentConnection, currentDraft, flushAppState, flushBackupState, reloadBackupState, mergedSshProfiles, ready, refreshTerminalSshHosts, registerPendingDraftFlush, requestsForCurrentConnection, responsePreviewBytes, state, terminalSshError],
   );
 
   const storeRef = useRef<AppStateStore | null>(null);

@@ -160,7 +160,8 @@ export function listConnections(): Promise<ConnectionProfile[]> {
 
 export function listTerminalSshHosts(): Promise<TerminalSshHostSummary[]> {
   if (isBrowserPreview()) return Promise.resolve([]);
-  return call(redisCommands.listConnectionSummaries());
+  // 终端命令以字符串说明失败原因，不经 call() 归一化，否则原因会被替换为通用 IPC 错误。
+  return redisCommands.listConnectionSummaries();
 }
 
 export function saveConnection(

@@ -2,14 +2,17 @@
 use crate::terminal::crypto;
 use crate::terminal::db::{self, Database};
 use crate::terminal::models::*;
-use tauri::State;
+use tauri::{AppHandle, State};
 
+/// 数据库、Redis、ES 工作台也用它列出可复用的 SSH 主机，因此终端库不可用时要说明原因。
 #[tauri::command]
-pub fn list_connection_summaries(
-    db: State<'_, Database>,
-) -> Result<Vec<ConnectionSummary>, String> {
+pub fn list_connection_summaries(app: AppHandle) -> Result<Vec<ConnectionSummary>, String> {
+    let db = db::require_database(&app)?;
     let conn = db.0.lock();
-    db::connection::list_summaries(&conn).map_err(|e| e.to_string())
+    db::connection::list_summaries(&conn).map_err(|error| {
+        log::error!("读取终端 SSH 主机列表失败: {error}");
+        "读取终端 SSH 主机列表失败，请稍后重试。".to_string()
+    })
 }
 
 #[tauri::command]

@@ -54,6 +54,8 @@ export type AppStateContextValue = {
   flushAppState: (commit?: () => void) => Promise<void>;
   connections: ConnectionProfile[];
   sshProfiles: SshProfile[];
+  /** 终端 SSH 主机列表读取失败的原因；为 null 时列表可信，空列表表示确实没有主机。 */
+  terminalSshError: string | null;
   searchMetadataByConnection: Record<string, ConnectionSearchMetadata>;
   currentConnection: ConnectionProfile | null;
   currentDraft: ConsoleDraft | null;
@@ -161,13 +163,14 @@ export type AppStateContextValue = {
   getPassword: (connection: ConnectionProfile) => Promise<string | null>;
   getSshSecret: (sshProfile: SshProfile | null) => Promise<string | null>;
   getSshProfileForConnection: (connection: ConnectionProfile) => SshProfile | null;
-  refreshTerminalSshHosts: () => Promise<void>;
+  /** 重新读取终端 SSH 主机列表，返回失败原因；成功时为 null。 */
+  refreshTerminalSshHosts: () => Promise<string | null>;
   flushBackupState: () => Promise<() => void>;
   reloadBackupState: () => Promise<void>;
 };
 
 export type AppStateView = Pick<AppStateContextValue,
-  | "ready" | "connections" | "sshProfiles" | "searchMetadataByConnection"
+  | "ready" | "connections" | "sshProfiles" | "terminalSshError" | "searchMetadataByConnection"
   | "currentConnection" | "currentDraft" | "requestsForCurrentConnection"
   | "errorLoggingEnabled" | "responsePreviewBytes" | "aiSettings"
   | "aiApiKeyConfigured" | "aiAnalysisHistory" | "errorLogs"
@@ -176,7 +179,7 @@ export type AppStateView = Pick<AppStateContextValue,
 export type AppStateActions = Omit<AppStateContextValue, keyof AppStateView>;
 
 export const viewKeys = [
-  "ready", "connections", "sshProfiles", "searchMetadataByConnection", "currentConnection",
+  "ready", "connections", "sshProfiles", "terminalSshError", "searchMetadataByConnection", "currentConnection",
   "currentDraft", "requestsForCurrentConnection", "errorLoggingEnabled", "responsePreviewBytes",
   "aiSettings", "aiApiKeyConfigured", "aiAnalysisHistory", "errorLogs", "statusHistoryByConnection",
 ] as const satisfies readonly (keyof AppStateView)[];

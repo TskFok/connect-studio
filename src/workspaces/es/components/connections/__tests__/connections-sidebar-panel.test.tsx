@@ -3,7 +3,7 @@
  */
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import type { ConnectionProfile, SshProfile } from "../../../types/connections";
+import type { ConnectionProfile } from "../../../types/connections";
 import { ConnectionsSidebarPanel } from "../connections-sidebar-panel";
 
 const connection: ConnectionProfile = {
@@ -30,29 +30,11 @@ const otherConnection: ConnectionProfile = {
   environment: "prod",
 };
 
-const sshProfile: SshProfile = {
-  id: "ssh-1",
-  name: "跳板机",
-  tunnel: {
-    host: "ssh.example.com",
-    port: 22,
-    username: "operator",
-    authMethod: "privateKey",
-    privateKeyPath: "~/.ssh/id_ed25519",
-  },
-  createdAt: "2026-09-01T00:00:00.000Z",
-  updatedAt: "2026-09-01T00:00:00.000Z",
-  lastVerifiedAt: "2026-09-01T00:00:00.000Z",
-  hostKeyPolicy: "strict",
-  trustedHostKeySha256: null,
-};
-
 function renderSidebar(overrides: Partial<Parameters<typeof ConnectionsSidebarPanel>[0]> = {}) {
   const props = {
     connections: [connection],
     currentConnectionId: "conn-1",
     testingConnectionId: null,
-    getSshProfileForConnection: () => null,
     onCreateConnection: vi.fn(),
     onOpenConnection: vi.fn(),
     onTestConnection: vi.fn(),
@@ -139,7 +121,6 @@ describe("ConnectionsSidebarPanel", () => {
   it("按连接配置展示自签名 TLS 和 SSH 通道标记", () => {
     renderSidebar({
       connections: [{ ...connection, insecureTls: true, sshProfileId: "ssh-1" }],
-      getSshProfileForConnection: () => sshProfile,
     });
 
     expect(screen.getByText("自签名 TLS")).toBeInTheDocument();

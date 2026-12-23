@@ -14,14 +14,22 @@ const {
   upsertSshProfileMock,
   deleteConnectionMock,
   validateSshTunnelMock,
+  upsertConnectionMock,
+  recordErrorLogMock,
+  executeHttpRequestMock,
   sshProfiles,
+  binding,
 } = vi.hoisted(() => ({
   navigateMock: vi.fn(),
   setCurrentConnectionMock: vi.fn(),
   upsertSshProfileMock: vi.fn(),
   deleteConnectionMock: vi.fn(),
   validateSshTunnelMock: vi.fn(),
+  upsertConnectionMock: vi.fn(),
+  recordErrorLogMock: vi.fn(),
+  executeHttpRequestMock: vi.fn(),
   sshProfiles: [] as SshProfile[],
+  binding: { sshProfileId: null as string | null },
 }));
 
 const connection = {
@@ -67,14 +75,15 @@ vi.mock("../../lib/tauri", () => ({
   validateSshTunnel: validateSshTunnelMock,
   validateTerminalSshTunnel: vi.fn(),
   trustTerminalSshHostKey: vi.fn(),
+  executeEsHttpRequest: executeHttpRequestMock,
 }));
 
 vi.mock("../../providers/app-state", () => ({
   useAppState: () => ({
-    connections: [connection],
+    connections: [{ ...connection, ...binding }],
     sshProfiles: [...sshProfiles],
     currentConnection: connection,
-    upsertConnection: vi.fn(),
+    upsertConnection: upsertConnectionMock,
     upsertSshProfile: upsertSshProfileMock,
     deleteConnection: deleteConnectionMock,
     deleteSshProfile: vi.fn(),
@@ -82,7 +91,7 @@ vi.mock("../../providers/app-state", () => ({
     getPassword: vi.fn(async () => "secret"),
     getSshSecret: vi.fn(async () => null),
     getSshProfileForConnection: vi.fn(() => null),
-    recordErrorLog: vi.fn(),
+    recordErrorLog: recordErrorLogMock,
   }),
 }));
 
@@ -105,6 +114,10 @@ beforeEach(() => {
   navigateMock.mockClear();
   setCurrentConnectionMock.mockClear();
   sshProfiles.splice(0, sshProfiles.length);
+  binding.sshProfileId = null;
+  upsertConnectionMock.mockReset();
+  recordErrorLogMock.mockReset();
+  executeHttpRequestMock.mockReset();
   upsertSshProfileMock.mockReset();
   deleteConnectionMock.mockReset();
   validateSshTunnelMock.mockReset();
@@ -184,6 +197,21 @@ describe("ConnectionsPage", () => {
       expect(screen.getByPlaceholderText("例如 生产 ES / 预发日志集群")).toBeInTheDocument();
     });
     expect(screen.queryByRole("heading", { level: 3, name: "编辑连接" })).not.toBeInTheDocument();
+  });
+
+  it("绑定的 SSH 主机读取不到时拒绝保存，不绕过隧道直连", async () => {
+    binding.sshProfileId = "term-1";
+    renderConnectionsPage();
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    const save = await screen.findByRole("button", { name: "验证并保存连接" });
+    await waitFor(() => expect(save).toBeEnabled());
+    fireEvent.click(save);
+
+    await waitFor(() => expect(recordErrorLogMock).toHaveBeenCalledWith(
+      expect.objectContaining({ summary: "此连接关联的 SSH 主机不可用，请在连接页检查配置。" }),
+    ));
+    expect(executeHttpRequestMock).not.toHaveBeenCalled();
+    expect(upsertConnectionMock).not.toHaveBeenCalled();
   });
 
   it("点击新建连接出现空白表单", () => {

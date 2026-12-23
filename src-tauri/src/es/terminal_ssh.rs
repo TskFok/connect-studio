@@ -7,7 +7,7 @@ use super::{
     SshHostKeyPolicy, SshTunnelConfig,
 };
 use crate::ssh_transport::{ConnectOptions, Handshake};
-use crate::terminal::db::{self, Database};
+use crate::terminal::db;
 use crate::terminal::models::{AuthType, ConnectionInfo};
 use crate::terminal::ssh::known_hosts::{
     app_known_hosts_path, ensure_known_hosts_file, host_key_target, matches_target,
@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KnownHostPins {
@@ -257,9 +257,7 @@ fn load_terminal_connection(
     app: &AppHandle,
     connection_id: &str,
 ) -> Result<ConnectionInfo, String> {
-    let db = app
-        .try_state::<Database>()
-        .ok_or("终端工作台未能启动，无法读取所选 SSH 主机。请解决启动问题并重新启动后再试。")?;
+    let db = db::require_database(app)?;
     let conn = db.0.lock();
     db::connection::get_by_id(&conn, connection_id)
         .map_err(|error| format!("读取终端 SSH 主机失败：{error}"))?

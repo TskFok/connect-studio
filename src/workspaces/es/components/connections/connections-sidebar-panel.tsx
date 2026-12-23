@@ -6,14 +6,13 @@ import {
   Trash2,
   Zap,
 } from "lucide-react";
-import type { ConnectionProfile, SshProfile } from "../../types/connections";
+import type { ConnectionProfile } from "../../types/connections";
 import { Button } from "@/components/ui/button";
 
 export type ConnectionsSidebarPanelProps = {
   connections: ConnectionProfile[];
   currentConnectionId: string | null;
   testingConnectionId: string | null;
-  getSshProfileForConnection: (connection: ConnectionProfile) => SshProfile | null;
   onCreateConnection: () => void;
   onOpenConnection: (connectionId: string) => void;
   onTestConnection: (connection: ConnectionProfile) => void;
@@ -29,7 +28,6 @@ export function ConnectionsSidebarPanel({
   connections,
   currentConnectionId,
   testingConnectionId,
-  getSshProfileForConnection,
   onCreateConnection,
   onOpenConnection,
   onTestConnection,
@@ -91,7 +89,6 @@ export function ConnectionsSidebarPanel({
               {connections.map((connection) => {
                 const isCurrent = currentConnectionId === connection.id;
                 const isTesting = testingConnectionId === connection.id;
-                const sshProfile = getSshProfileForConnection(connection);
 
                 return (
                   <div
@@ -113,14 +110,14 @@ export function ConnectionsSidebarPanel({
                     <p className="mt-1 truncate font-mono text-[10px] text-muted-foreground">
                       {connection.baseUrl}
                     </p>
-                    {connection.insecureTls || sshProfile ? (
+                    {connection.insecureTls || connection.sshProfileId ? (
                       <div className="mt-1 flex flex-wrap gap-1">
                         {connection.insecureTls ? (
                           <span className="es-status-badge rounded-sm bg-warning-soft px-1.5 py-px text-[9px] font-medium text-warning">
                             自签名 TLS
                           </span>
                         ) : null}
-                        {sshProfile ? (
+                        {connection.sshProfileId ? (
                           <span className="es-status-badge rounded-sm bg-info-soft px-1.5 py-px text-[9px] font-medium text-info">
                             SSH 通道
                           </span>

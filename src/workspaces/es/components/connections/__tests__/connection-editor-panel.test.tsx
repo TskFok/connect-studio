@@ -167,6 +167,30 @@ describe("ConnectionEditorPanel", () => {
     expect(props.onChange).toHaveBeenCalledWith({ ...defaultConnectionForm, sshProfileId: "ssh-1" });
   });
 
+  it("区分没有终端主机与主机列表读取失败，失败时说明已绑定的主机会保留", () => {
+    const reason = "终端工作台未能启动，无法读取 SSH 主机。请解决启动问题并重新启动后再试。";
+    const emptyView = renderPanel({ mode: "create", onOpenTerminalSsh: vi.fn() });
+    expect(screen.getByText(/终端工作台还没有配置 SSH 主机/)).toBeInTheDocument();
+    emptyView.unmount();
+
+    const failedView = renderPanel({ mode: "create", onOpenTerminalSsh: vi.fn(), terminalSshError: reason });
+    expect(screen.queryByText(/终端工作台还没有配置 SSH 主机/)).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(reason);
+    expect(screen.getByRole("status")).not.toHaveTextContent("当前绑定的 SSH 主机会保留");
+    failedView.unmount();
+
+    // 旧版 SSH 通道仍可用时，也要说明终端主机为何缺失。
+    renderPanel({
+      mode: "edit",
+      values: { ...defaultConnectionForm, sshProfileId: "term-1" },
+      sshProfiles: [sshProfile],
+      onOpenTerminalSsh: vi.fn(),
+      terminalSshError: reason,
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(`${reason}当前绑定的 SSH 主机会保留。`);
+    expect(screen.getByText("跳板机")).toBeInTheDocument();
+  });
+
   it("saving 时禁用取消和保存，create/edit 使用对应标题", () => {
     const createView = renderPanel({ mode: "create", saving: true, incomplete: false });
     expect(screen.getByText("新增连接")).toBeInTheDocument();

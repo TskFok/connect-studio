@@ -11,7 +11,7 @@ export function buildConnectionLogContextFromProfile(
     name: connection.name,
     baseUrl: connection.baseUrl,
     username: connection.username,
-    sshTunnelEnabled: Boolean(sshProfile),
+    sshTunnelEnabled: Boolean(connection.sshProfileId),
     sshHost: sshProfile?.tunnel.host,
     sshPort: sshProfile?.tunnel.port,
     sshUsername: sshProfile?.tunnel.username,

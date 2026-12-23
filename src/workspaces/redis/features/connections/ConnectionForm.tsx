@@ -265,6 +265,7 @@ export function ConnectionForm({
     terminalSshEnabled,
     terminalSshHosts,
     terminalSshLoading,
+    terminalSshError,
     refreshTerminalSshHosts,
     onOpenTerminalSsh,
   } = useRedisWorkspaceContext();
@@ -280,6 +281,11 @@ export function ConnectionForm({
     () => terminalSshHosts.find((item) => item.id === values.ssh_terminal_connection_id) ?? null,
     [terminalSshHosts, values.ssh_terminal_connection_id],
   );
+  const savedTerminalSsh =
+    values.ssh_terminal_connection_id &&
+    initial?.ssh?.terminal_ssh_connection_id === values.ssh_terminal_connection_id
+      ? initial.ssh
+      : null;
   const [error, setError, errorToken] = useFeedbackState<string | null>(null);
   const [failure, setFailure, failureToken] = useFeedbackState<ConnectionFailureFeedback | null>(null);
   const [testStatus, setTestStatus, testStatusToken] = useTransientFeedback();
@@ -830,10 +836,18 @@ export function ConnectionForm({
                     <option value="">
                       {terminalSshLoading
                         ? "正在加载终端 SSH 主机…"
-                        : terminalSshHosts.length === 0
-                          ? "暂无可用终端 SSH 主机"
-                          : "请选择终端 SSH 主机"}
+                        : terminalSshHosts.length > 0
+                          ? "请选择终端 SSH 主机"
+                          : terminalSshError
+                            ? "无法读取终端 SSH 主机"
+                            : "暂无可用终端 SSH 主机"}
                     </option>
+                    {/* 列表读取失败时，仍显示连接里保存的主机。 */}
+                    {terminalSshError && savedTerminalSsh && !selectedTerminalHost ? (
+                      <option value={values.ssh_terminal_connection_id}>
+                        {`${savedTerminalSsh.username}@${savedTerminalSsh.host}:${savedTerminalSsh.port}`}
+                      </option>
+                    ) : null}
                     {terminalSshHosts.map((host) => (
                       <option key={host.id} value={host.id}>
                         {`${host.name} (${host.username}@${host.host}:${host.port})`}
@@ -860,11 +874,18 @@ export function ConnectionForm({
                   ) : null}
                 </div>
               </div>
+              {terminalSshError ? (
+                <ConnectionEditorBanner
+                  tone="warn"
+                  scrollable={false}
+                  message={`${terminalSshError}${values.ssh_terminal_connection_id ? "当前绑定的 SSH 主机会保留。" : ""}`}
+                />
+              ) : null}
               {selectedTerminalHost ? (
                 <p className="cs-conn-hint">
                   {`已绑定主机：${selectedTerminalHost.name} · ${selectedTerminalHost.username}@${selectedTerminalHost.host}:${selectedTerminalHost.port}（${selectedTerminalHost.authType === "password" ? "密码认证" : selectedTerminalHost.authType === "key_password" ? "私钥 + 口令" : "私钥认证"}）`}
                 </p>
-              ) : values.ssh_terminal_connection_id ? (
+              ) : terminalSshError ? null : values.ssh_terminal_connection_id ? (
                 <ConnectionEditorBanner
                   tone="warn"
                   scrollable={false}
