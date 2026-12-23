@@ -8,31 +8,25 @@ import {
   useLayoutEffect,
 } from "react";
 import {
-  Button,
-  Space,
-  Alert,
-  Form,
-  Popconfirm,
-  Badge,
-  Tooltip,
-  Checkbox,
-} from "antd";
-import {
-  ReloadOutlined,
-  PlusOutlined,
-  DeleteOutlined,
-  ClockCircleOutlined,
-  ConsoleSqlOutlined,
-  ApiOutlined,
-  CheckOutlined,
-  UndoOutlined,
-  FileExcelOutlined,
-  FilterOutlined,
-  CodeOutlined,
-  CalculatorOutlined,
-  StopOutlined,
-  ExportOutlined,
-} from "../common/icons";
+  Braces,
+  Calculator,
+  Check,
+  Clock,
+  Code,
+  FileOutput,
+  FileSpreadsheet,
+  Filter,
+  OctagonX,
+  Plus,
+  RotateCw,
+  SquareTerminal,
+  Trash2,
+  Undo2,
+} from "lucide-react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useShallow } from "zustand/react/shallow";
 import {
   useTableDataStore,
@@ -43,11 +37,13 @@ import { useConnectionStore } from "../../stores/connectionStore";
 import { useClientReadOnly } from "../../hooks/useClientReadOnly";
 import { copyTextWithBreadcrumb } from "../../utils/crashBreadcrumbs";
 import { type WhereFilterConfig } from "../../utils/whereFilterUtils";
+import { IconButton } from "../common/IconButton";
 import { VirtualDataTable } from "./VirtualDataTable";
 import { createTableRowSource } from "./tableRowSource";
 import { sameRowSelectionKeys } from "./tableDataRowKeys";
 import { TABLE_HEIGHT_MIN } from "./tableDataUtils";
 import { ColumnVisibilityPopover } from "./tableData/ColumnVisibilityPopover";
+import { CountBadge } from "./tableData/CountBadge";
 import { InsertRowModal } from "./tableData/InsertRowModal";
 import { InsertStatementModal } from "./tableData/InsertStatementModal";
 import { QuerySqlPreviewModal } from "./tableData/QuerySqlPreviewModal";
@@ -181,7 +177,8 @@ export function TableData() {
   );
 
   const [insertModalOpen, setInsertModalOpen] = useState(false);
-  const [insertForm] = Form.useForm();
+  const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const connId = activeConnection?.connId ?? "";
   const stableConnId = activeConnection?.config.id ?? connId;
@@ -469,11 +466,7 @@ export function TableData() {
     setSelectedRowKeysForCurrentScope,
   ]);
 
-  const {
-    capturePaginationDirection,
-    handlePaginationBarChange,
-    handleCustomPageSizeChange,
-  } = useTablePagination({
+  const { handlePageChange, handlePageSizeChange } = useTablePagination({
     page,
     pageSize,
     dataLoading,
@@ -521,29 +514,18 @@ export function TableData() {
   }, [currentDataSql, database, table]);
 
   // 插入新行
-  const handleInsert = async () => {
+  const handleInsert = async (values: Record<string, string>) => {
     if (!insertAllowed) {
       toast.warning(insertDisabledReason || "当前不允许新增行");
       return;
     }
     try {
-      const values = await insertForm.validateFields();
-      // 过滤空值
-      const cleanValues: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(values)) {
-        if (v !== undefined && v !== "") {
-          cleanValues[k] = v;
-        }
-      }
-      await insertRow(connId, database, table, cleanValues);
+      await insertRow(connId, database, table, values);
       toast.success("插入成功");
       setInsertModalOpen(false);
-      insertForm.resetFields();
-    } catch {
-      // validation error or api error — handled by store
-      if (dataError) {
-        toast.error(dataError);
-      }
+    } catch (error) {
+      // 弹窗保持打开，已填写的内容可修改后重试
+      toast.error(`插入失败：${String(error)}`);
     }
   };
 
@@ -570,9 +552,25 @@ export function TableData() {
 
     if (primaryKeyRows.length === 0) return;
 
-    await deleteRows(connId, database, table, primaryKeyRows);
+    try {
+      await deleteRows(connId, database, table, primaryKeyRows);
+    } catch (error) {
+      // 保留勾选，便于重试
+      toast.error(`删除失败：${String(error)}`);
+      return;
+    }
     setSelectedRowKeysForCurrentScope([]);
     toast.success(`删除 ${primaryKeyRows.length} 行成功`);
+  };
+
+  const handleConfirmDelete = async () => {
+    setDeleting(true);
+    try {
+      await handleDelete();
+    } finally {
+      setDeleting(false);
+      setDeleteConfirmOpen(false);
+    }
   };
 
   const insertStatement = useInsertStatementOutput({
@@ -597,271 +595,208 @@ export function TableData() {
   const { openInsertModal } = insertStatement;
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", height: "100%" }}>
-
+    <div className="flex h-full flex-col" data-cell-dialog-host="">
       {/* 工具栏 */}
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 12,
-          gap: 12,
-          flexWrap: "wrap",
-        }}
-      >
-        <Space>
-          <Tooltip title="刷新数据">
-            <Button
-              icon={<ReloadOutlined />}
-              size="small"
-              aria-label="刷新数据"
-              onClick={handleRefresh}
-              loading={dataLoading}
-            />
-          </Tooltip>
-          {canCancelLoad && (
-            <Button
-              icon={<StopOutlined />}
-              size="small"
-              danger
-              aria-label="中断加载"
-              onClick={() => void handleCancelLoad()}
-            >
-              中断加载
-            </Button>
-          )}
-          <Tooltip title="刷新分页（重新统计总行数，不重新加载当前页数据，Cmd/Ctrl+Shift+R）">
-            <Button
-              icon={<CalculatorOutlined />}
-              size="small"
-              aria-label="刷新分页"
-              onClick={() => void handleRefreshPagination()}
-              loading={totalCountLoading && !dataLoading}
-            />
-          </Tooltip>
-          <Tooltip title="将当前页可见列导出为 Excel（含未提交的单元格编辑）">
-            <Button
-              icon={<FileExcelOutlined />}
-              size="small"
-              type="text"
-              disabled={resultEvicted}
-              aria-label="导出本页为 Excel"
-              onClick={() => void handleExportPageExcel()}
-            />
-          </Tooltip>
-          <ColumnVisibilityPopover
-            allColumnNames={allColumnNames}
-            hiddenColumns={hiddenColumns}
-            searchText={columnSearchText}
-            onSearchTextChange={setColumnSearchText}
-            onToggleColumn={toggleColumnVisibility}
-            onShowAll={() => {
-              const hadHidden = hiddenColumns.size > 0;
-              setStoreHiddenColumns(stableConnId, database, table, []);
-              if (hadHidden && connId && database && table) {
-                void loadData(connId, database, table, undefined);
-              }
-            }}
-            onHideAll={() =>
-              setStoreHiddenColumns(stableConnId, database, table, allColumnNames)
+      <div className="mb-3 flex flex-wrap items-center gap-2 pt-1.5">
+        <IconButton
+          variant="outline"
+          label="刷新数据"
+          loading={dataLoading}
+          onClick={handleRefresh}
+        >
+          <RotateCw />
+        </IconButton>
+        <IconButton
+          variant="outline"
+          label="刷新分页"
+          hint="刷新分页（重新统计总行数，不重新加载当前页数据，Cmd/Ctrl+Shift+R）"
+          loading={totalCountLoading && !dataLoading}
+          onClick={() => void handleRefreshPagination()}
+        >
+          <Calculator />
+        </IconButton>
+        <IconButton
+          label="导出本页为 Excel"
+          hint="将当前页可见列导出为 Excel（含未提交的单元格编辑）"
+          disabled={resultEvicted}
+          onClick={() => void handleExportPageExcel()}
+        >
+          <FileSpreadsheet />
+        </IconButton>
+        <ColumnVisibilityPopover
+          allColumnNames={allColumnNames}
+          hiddenColumns={hiddenColumns}
+          searchText={columnSearchText}
+          onSearchTextChange={setColumnSearchText}
+          onToggleColumn={toggleColumnVisibility}
+          onShowAll={() => {
+            const hadHidden = hiddenColumns.size > 0;
+            setStoreHiddenColumns(stableConnId, database, table, []);
+            if (hadHidden && connId && database && table) {
+              void loadData(connId, database, table, undefined);
             }
-          />
-          <span
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: 0,
-            }}
+          }}
+          onHideAll={() =>
+            setStoreHiddenColumns(stableConnId, database, table, allColumnNames)
+          }
+        />
+        <CountBadge count={hasActiveFilter ? enabledFilterCount : 0}>
+          <IconButton
+            label="筛选"
+            hint={
+              hasActiveFilter
+                ? `筛选（已启用 ${enabledFilterCount} 条条件）`
+                : "筛选"
+            }
+            onClick={() => setFilterModalOpen(true)}
           >
-            <Tooltip
+            <Filter />
+          </IconButton>
+        </CountBadge>
+        {/* 只在加载时出现，放在列显示设置之后：否则会推动其触发按钮，已打开的浮层随之移位。 */}
+        {canCancelLoad && (
+          <Button
+            variant="outline"
+            size="compact-sm"
+            className="text-destructive hover:text-destructive"
+            onClick={() => void handleCancelLoad()}
+          >
+            <OctagonX />
+            中断加载
+          </Button>
+        )}
+        {(whereClause?.trim() || executedSql) && currentDataSql ? (
+          <IconButton
+            label={
+              whereClause?.trim() ? "查看筛选后的查询 SQL" : "查看当前查询 SQL"
+            }
+            onClick={() => setFilterSqlPreviewOpen(true)}
+          >
+            <Code />
+          </IconButton>
+        ) : null}
+        {sortFields.length > 0 ? (
+          <SortFieldsBar
+            sortFields={sortFields}
+            onRemove={(column) => {
+              restoredFromCacheRef.current = false;
+              removeSortField(column);
+            }}
+            onShiftPriority={(index, delta) => {
+              restoredFromCacheRef.current = false;
+              shiftSortFieldPriority(index, delta);
+            }}
+            onClear={() => {
+              restoredFromCacheRef.current = false;
+              setSort(undefined, undefined);
+            }}
+          />
+        ) : null}
+        <Checkbox
+          className="text-xs"
+          checked={showInvisibleChars}
+          onChange={(e) => setShowInvisibleChars(e.target.checked)}
+        >
+          显示不可见字符
+        </Checkbox>
+        <IconButton
+          variant="default"
+          label="新增行"
+          hint={insertAllowed ? "新增行" : insertDisabledReason}
+          disabled={!insertAllowed}
+          onClick={() => setInsertModalOpen(true)}
+        >
+          <Plus />
+        </IconButton>
+        {selectedRowKeys.length > 0 && (
+          <>
+            <IconButton
+              label="复制为 INSERT 语句"
+              hint="将勾选的行复制为 INSERT 语句"
+              onClick={() => openInsertModal("clipboard")}
+            >
+              <SquareTerminal />
+            </IconButton>
+            <IconButton
+              label="导出选中行为 SQL"
+              hint="将勾选的行保存为 SQL 文件"
+              onClick={() => openInsertModal("file")}
+            >
+              <FileOutput />
+            </IconButton>
+            <IconButton
+              label="复制为 JSON 数组"
+              hint="将勾选的行按当前可见列导出为 JSON 数组并复制"
+              onClick={() => void handleCopyAsJson()}
+            >
+              <Braces />
+            </IconButton>
+          </>
+        )}
+        {pendingCount > 0 && (
+          <>
+            <CountBadge count={pendingCount} className="bg-destructive">
+              <span title={rowEditDisabledReason || undefined}>
+                <Button
+                  size="compact-sm"
+                  className="bg-success hover:bg-success hover:opacity-90"
+                  disabled={!rowOperationsAllowed}
+                  onClick={() => setReviewModalOpen(true)}
+                >
+                  <Check />
+                  提交修改
+                </Button>
+              </span>
+            </CountBadge>
+            <Button
+              variant="outline"
+              size="compact-sm"
+              title="撤销全部待提交修改"
+              onClick={handleDiscardAll}
+            >
+              <Undo2 />
+              撤销全部
+            </Button>
+          </>
+        )}
+        {!clientReadOnly &&
+          capabilities.tableDataEditing &&
+          selectedRowKeys.length > 0 && (
+            <span
               title={
-                hasActiveFilter
-                  ? `筛选（已启用 ${enabledFilterCount} 条条件）`
-                  : "筛选"
+                rowOperationsAllowed
+                  ? "删除选中的行"
+                  : rowEditDisabledReason || noPrimaryKeyDisabledReason
               }
             >
-              <Badge
-                className="table-data-filter-badge"
-                count={hasActiveFilter ? enabledFilterCount : 0}
-                size="small"
-                color="var(--color-primary)"
-                offset={[-6, 8]}
+              <Button
+                variant="outline"
+                size="compact-sm"
+                className="text-destructive hover:text-destructive"
+                disabled={!rowOperationsAllowed}
+                aria-label={`删除选中的 ${selectedRowKeys.length} 行${
+                  rowOperationsAllowed ? "" : "（禁用）"
+                }`}
+                onClick={() => setDeleteConfirmOpen(true)}
               >
-                <span style={{ display: "inline-flex", overflow: "visible" }}>
-                  <Button
-                    icon={<FilterOutlined />}
-                    size="small"
-                    type="text"
-                    aria-label="筛选"
-                    onClick={() => setFilterModalOpen(true)}
-                    style={{ overflow: "visible" }}
-                  />
-                </span>
-              </Badge>
-            </Tooltip>
-            {(whereClause?.trim() || executedSql) && currentDataSql ? (
-              <Tooltip
-                title={
-                  whereClause?.trim()
-                    ? "查看筛选后的查询 SQL"
-                    : "查看当前查询 SQL"
-                }
-              >
-                <Button
-                  icon={<CodeOutlined />}
-                  size="small"
-                  type="text"
-                  aria-label={
-                    whereClause?.trim()
-                      ? "查看筛选后的查询 SQL"
-                      : "查看当前查询 SQL"
-                  }
-                  onClick={() => setFilterSqlPreviewOpen(true)}
-                />
-              </Tooltip>
-            ) : null}
-          </span>
-          {sortFields.length > 0 ? (
-            <SortFieldsBar
-              sortFields={sortFields}
-              onRemove={(column) => {
-                restoredFromCacheRef.current = false;
-                removeSortField(column);
-              }}
-              onShiftPriority={(index, delta) => {
-                restoredFromCacheRef.current = false;
-                shiftSortFieldPriority(index, delta);
-              }}
-              onClear={() => {
-                restoredFromCacheRef.current = false;
-                setSort(undefined, undefined);
-              }}
-            />
-          ) : null}
-          <Checkbox
-            checked={showInvisibleChars}
-            onChange={(e) => setShowInvisibleChars(e.target.checked)}
-            style={{ fontSize: 12 }}
-          >
-            显示不可见字符
-          </Checkbox>
-          <Tooltip title={insertAllowed ? "新增行" : insertDisabledReason}>
-            <Button
-              icon={<PlusOutlined />}
-              size="small"
-              type="primary"
-              aria-label="新增行"
-              disabled={!insertAllowed}
-              onClick={() => {
-                insertForm.resetFields();
-                setInsertModalOpen(true);
-              }}
-            />
-          </Tooltip>
-          {selectedRowKeys.length > 0 && (
-            <>
-              <Tooltip title="将勾选的行复制为 INSERT 语句">
-                <Button
-                  type="text"
-                  icon={<ConsoleSqlOutlined />}
-                  size="small"
-                  aria-label="复制为 INSERT 语句"
-                  onClick={() => openInsertModal("clipboard")}
-                />
-              </Tooltip>
-              <Tooltip title="将勾选的行保存为 SQL 文件">
-                <Button
-                  type="text"
-                  icon={<ExportOutlined />}
-                  size="small"
-                  aria-label="导出选中行为 SQL"
-                  onClick={() => openInsertModal("file")}
-                />
-              </Tooltip>
-              <Tooltip title="将勾选的行按当前可见列导出为 JSON 数组并复制">
-                <Button
-                  type="text"
-                  icon={<ApiOutlined />}
-                  size="small"
-                  aria-label="复制为 JSON 数组"
-                  onClick={() => void handleCopyAsJson()}
-                />
-              </Tooltip>
-            </>
+                <Trash2 />
+                {selectedRowKeys.length}
+              </Button>
+            </span>
           )}
-          {pendingCount > 0 && (
-            <>
-              <Tooltip title={rowEditDisabledReason || undefined}>
-                <Badge count={pendingCount} size="small" offset={[-4, 8]}>
-                  <Button
-                    icon={<CheckOutlined />}
-                    size="small"
-                    type="primary"
-                    style={{
-                      backgroundColor: "#52c41a",
-                      borderColor: "#52c41a",
-                    }}
-                    disabled={!rowOperationsAllowed}
-                    onClick={() => setReviewModalOpen(true)}
-                  >
-                    提交修改
-                  </Button>
-                </Badge>
-              </Tooltip>
-              <Tooltip title="撤销全部待提交修改">
-                <Button
-                  icon={<UndoOutlined />}
-                  size="small"
-                  onClick={handleDiscardAll}
-                >
-                  撤销全部
-                </Button>
-              </Tooltip>
-            </>
-          )}
-          {!clientReadOnly &&
-            capabilities.tableDataEditing &&
-            selectedRowKeys.length > 0 &&
-            (rowOperationsAllowed ? (
-              <Popconfirm
-                title={`确定删除选中的 ${selectedRowKeys.length} 行?`}
-                onConfirm={handleDelete}
-                okText="删除"
-                cancelText="取消"
-                okButtonProps={{ danger: true }}
-              >
-                <Button
-                  icon={<DeleteOutlined />}
-                  size="small"
-                  danger
-                  aria-label={`删除选中的 ${selectedRowKeys.length} 行`}
-                >
-                  {selectedRowKeys.length}
-                </Button>
-              </Popconfirm>
-            ) : (
-              <Tooltip
-                title={rowEditDisabledReason || noPrimaryKeyDisabledReason}
-              >
-                {/* Tooltip 需要可聚焦的子元素来承载 disabled 状态 */}
-                <span>
-                  <Button
-                    icon={<DeleteOutlined />}
-                    size="small"
-                    danger
-                    disabled
-                    aria-label={`删除选中的 ${selectedRowKeys.length} 行（禁用）`}
-                  >
-                    {selectedRowKeys.length}
-                  </Button>
-                </span>
-              </Tooltip>
-            ))}
-        </Space>
-
-        {/* 筛选入口已移动到工具栏右侧的筛选图标按钮 */}
       </div>
+
+      <ConfirmDialog
+        open={deleteConfirmOpen}
+        title="删除行"
+        confirmLabel="删除"
+        destructive
+        busy={deleting}
+        onConfirm={() => void handleConfirmDelete()}
+        onCancel={() => setDeleteConfirmOpen(false)}
+      >
+        确定删除选中的 {selectedRowKeys.length} 行？
+      </ConfirmDialog>
 
       <TableFilterModal
         open={filterModalOpen}
@@ -892,18 +827,9 @@ export function TableData() {
 
       {/* 错误提示 */}
       {resultEvicted && (
-        <Alert type="info" showIcon message="结果已释放，请刷新以查看数据" />
+        <Alert className="mb-3" title="结果已释放，请刷新以查看数据" />
       )}
-      {dataError && (
-        <Alert
-          type="error"
-          message="操作失败"
-          description={dataError}
-          showIcon
-          closable
-          style={{ marginBottom: 12 }}
-        />
-      )}
+      {dataError ? <DataErrorAlert message={dataError} /> : null}
 
       {/* 数据表格 slot：垂直 flex 容器，把"表格区 + resize bar"包成一个可调节高度的整体。
           - 自动模式（userTableHeight === null）：表格 flex:1 撑满 slot 剩余空间。
@@ -920,7 +846,7 @@ export function TableData() {
         ref={tableSlotRef}
       >
         {/* 表格容器：基于 @tanstack/react-virtual 的行+列双向虚拟化实现，
-            通过原生 scrollLeft 驱动列窗口更新，不再依赖 antd 内部 scroll 事件钩子。 */}
+            通过原生 scrollLeft 驱动列窗口更新。 */}
         <div
           ref={tableContainerRef}
           className="table-data-container"
@@ -979,24 +905,15 @@ export function TableData() {
         dataLoading={dataLoading}
         totalCountLoading={totalCountLoading}
         totalCountStale={totalCountStale}
-        onCustomPageSizeChange={handleCustomPageSizeChange}
-        onCaptureDirection={capturePaginationDirection}
-        onPageChange={handlePaginationBarChange}
+        onPageSizeChange={handlePageSizeChange}
+        onPageChange={handlePageChange}
       />
 
       {/* 状态栏 */}
       {executionTime !== null && (
-        <div
-          style={{
-            padding: "4px 0",
-            fontSize: 11,
-            color: "var(--text-secondary)",
-            display: "flex",
-            gap: 16,
-          }}
-        >
-          <span>
-            <ClockCircleOutlined style={{ marginRight: 4 }} />
+        <div className="flex gap-4 py-1 text-[11px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1">
+            <Clock className="h-3 w-3" aria-hidden="true" />
             {executionTime}ms
           </span>
           <span>
@@ -1006,14 +923,14 @@ export function TableData() {
         </div>
       )}
 
-      <InsertRowModal
-        open={insertModalOpen}
-        form={insertForm}
-        tableStructure={tableStructure}
-        currentDatabaseType={currentDatabaseType}
-        onOk={() => void handleInsert()}
-        onCancel={() => setInsertModalOpen(false)}
-      />
+      {insertModalOpen ? (
+        <InsertRowModal
+          tableStructure={tableStructure}
+          currentDatabaseType={currentDatabaseType}
+          onSubmit={(values) => void handleInsert(values)}
+          onCancel={() => setInsertModalOpen(false)}
+        />
+      ) : null}
 
       {/* 提交修改确认 Modal */}
       <ReviewChangesModal
@@ -1035,3 +952,18 @@ export function TableData() {
   );
 }
 
+/** 关闭后不再显示，直到错误清除后再次出现。 */
+function DataErrorAlert({ message }: { message: string }) {
+  const [closed, setClosed] = useState(false);
+  if (closed) return null;
+  return (
+    <Alert
+      variant="destructive"
+      className="mb-3"
+      title="操作失败"
+      onClose={() => setClosed(true)}
+    >
+      {message}
+    </Alert>
+  );
+}

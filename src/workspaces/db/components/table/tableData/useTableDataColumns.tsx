@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { Button, Tooltip } from "antd";
-import { CopyOutlined } from "../../common/icons";
+import { Copy } from "lucide-react";
 import { type PendingChange } from "../../../stores/tableDataStore";
 import { isDeferredField } from "../deferredFields";
 import { copyTextWithBreadcrumb } from "../../../utils/crashBreadcrumbs";
@@ -126,13 +125,6 @@ export function useTableDataColumns({
           columnMeta?.column_type,
           columnMeta?.comment
         );
-        const columnTooltipTitle = columnTooltipLines.length ? (
-          <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
-            {columnTooltipLines.map((line) => (
-              <div key={line}>{line}</div>
-            ))}
-          </div>
-        ) : undefined;
         const sortIdx = sortFields.findIndex((f) => f.column === colName);
         const sortEntry = sortIdx >= 0 ? sortFields[sortIdx]! : undefined;
         const isSortActive = !!sortEntry;
@@ -140,60 +132,28 @@ export function useTableDataColumns({
           sortFields.length > 1 && sortIdx >= 0 ? sortIdx + 1 : undefined;
         const colDef: VirtualDataTableColumn = {
           title: (
-            <span
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                minWidth: 0,
-              }}
-            >
-              <Tooltip title={columnTooltipTitle}>
-                <span
-                  style={{
-                    display: "inline-flex",
-                    alignItems: "center",
-                    gap: 4,
-                    minWidth: 0,
-                    overflow: "hidden",
-                    textOverflow: "ellipsis",
-                  }}
-                >
-                  {primaryKeyColumns.includes(colName) && (
-                    <span
-                      style={{ color: "#faad14", fontSize: 10, flexShrink: 0 }}
-                    >
-                      PK
-                    </span>
-                  )}
-                  <span
-                    style={{
-                      fontSize: 12,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                    }}
-                  >
-                    {colName}
-                  </span>
-                </span>
-              </Tooltip>
-              <Tooltip title="复制字段名">
-                <Button
-                  type="text"
-                  size="small"
-                  icon={<CopyOutlined style={{ fontSize: 11 }} />}
-                  aria-label={`复制字段名 ${colName}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    void handleCopyColumnName(colName);
-                  }}
-                  style={{
-                    flexShrink: 0,
-                    paddingInline: 2,
-                    height: 22,
-                    minWidth: 22,
-                  }}
-                />
-              </Tooltip>
+            <span className="inline-flex min-w-0 items-center">
+              <span
+                className="inline-flex min-w-0 items-center gap-1 overflow-hidden"
+                title={columnTooltipLines.join("\n") || undefined}
+              >
+                {primaryKeyColumns.includes(colName) && (
+                  <span className="shrink-0 text-[10px] text-warning">PK</span>
+                )}
+                <span className="truncate">{colName}</span>
+              </span>
+              <button
+                type="button"
+                title="复制字段名"
+                aria-label={`复制字段名 ${colName}`}
+                className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-sm bg-transparent p-0 text-muted-foreground hover:bg-accent hover:text-foreground ui-focus"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleCopyColumnName(colName);
+                }}
+              >
+                <Copy className="h-3 w-3" aria-hidden="true" />
+              </button>
               <SortIndicator
                 active={isSortActive}
                 direction={sortEntry?.order}

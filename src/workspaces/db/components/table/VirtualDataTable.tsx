@@ -1,6 +1,7 @@
-import { Checkbox, Empty, Spin, theme as antdTheme } from "antd";
-import type { TableRowSource } from "./tableRowSource";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { Checkbox } from "@/components/ui/checkbox";
+import { BusyOverlay } from "../common/BusyOverlay";
+import type { TableRowSource } from "./tableRowSource";
 import {
   memo,
   useCallback,
@@ -8,16 +9,15 @@ import {
   useMemo,
   useRef,
   useState,
-  type CSSProperties,
   type ReactNode,
 } from "react";
 
-/** 行选择列默认宽度（与原 antd 实现保持一致） */
+/** 行选择列默认宽度 */
 const DEFAULT_ROW_SELECTION_WIDTH = 48;
 const MIN_COL_WIDTH = 60;
 const MAX_COL_WIDTH = 800;
 
-/** 默认行高（保持 antd small size 视觉） */
+/** 默认行高 */
 const DEFAULT_ROW_HEIGHT = 32;
 const HEADER_HEIGHT = 39;
 
@@ -226,7 +226,6 @@ function VirtualDataTableInner({
   const containerRef = useRef<HTMLDivElement>(null);
   const initialScrollPositionRef = useRef(initialScrollPosition);
   const scrollRestoredRef = useRef(false);
-  const { token } = antdTheme.useToken();
   const [resizePreview, setResizePreview] = useState<{
     columnKey: string;
     width: number;
@@ -329,27 +328,6 @@ function VirtualDataTableInner({
     [rowSelection?.selectedRowKeys]
   );
 
-  // 表头/表体共享的 cell 基础样式（仅 layout 关键属性，颜色 / border 颜色由 CSS 变量驱动）
-  const baseCellStyle: CSSProperties = useMemo(
-    () => ({
-      position: "absolute",
-      top: 0,
-      height: "100%",
-      boxSizing: "border-box",
-      display: "flex",
-      alignItems: "center",
-      paddingInline: token.paddingXS,
-      fontSize: token.fontSizeSM,
-      color: token.colorText,
-      borderRight: `1px solid var(--vdt-cell-split)`,
-      borderBottom: `1px solid var(--vdt-cell-split)`,
-      overflow: "hidden",
-      whiteSpace: "nowrap",
-      textOverflow: "ellipsis",
-    }),
-    [token.paddingXS, token.fontSizeSM, token.colorText]
-  );
-
   const visibleColumns = columnVirtualizer.getVirtualItems();
   const visibleRows = rowVirtualizer.getVirtualItems();
 
@@ -404,39 +382,8 @@ function VirtualDataTableInner({
 
   const isEmpty = !loading && rowSource.rowCount === 0;
 
-  // 把 antd token 暴露成 CSS 变量，供 App.css 中的 hover/zebra/selected 规则取用，
-  // 主题切换时（algorithm: dark <-> default）token 自动重算，CSS 变量也自动跟随。
-  // 注意：表头不能直接用 colorFillAlter（半透明 fill token）作为 background，
-  // 否则横向滚动时透过去能看到下层 cell。这里把"实色底 colorBgContainer"和
-  // "fillAlter mask"作为两个独立变量，CSS 中再用 linear-gradient 复合成不透明背景。
-  const themeVars = useMemo(
-    () =>
-      ({
-        "--vdt-bg": token.colorBgContainer,
-        "--vdt-header-fill": token.colorFillAlter,
-        "--vdt-header-color": token.colorTextHeading,
-        "--vdt-cell-split": token.colorBorderSecondary,
-        "--vdt-row-hover": token.controlItemBgHover,
-        "--vdt-row-selected": token.controlItemBgActive,
-        "--vdt-row-selected-hover": token.controlItemBgActiveHover,
-        "--vdt-row-zebra": token.colorFillQuaternary,
-        "--vdt-resize-handle-hover": token.colorPrimaryBorder,
-      }) as CSSProperties,
-    [
-      token.colorBgContainer,
-      token.colorFillAlter,
-      token.colorTextHeading,
-      token.colorBorderSecondary,
-      token.controlItemBgHover,
-      token.controlItemBgActive,
-      token.controlItemBgActiveHover,
-      token.colorFillQuaternary,
-      token.colorPrimaryBorder,
-    ]
-  );
-
   return (
-    <Spin spinning={!!loading} wrapperClassName="virtual-data-table-spin">
+    <BusyOverlay busy={!!loading}>
       <div
         ref={containerRef}
         data-testid={testId}
@@ -448,19 +395,7 @@ function VirtualDataTableInner({
             left: event.currentTarget.scrollLeft,
           });
         }}
-        style={{
-          ...themeVars,
-          position: "relative",
-          width: "100%",
-          height,
-          overflow: "auto",
-          scrollbarGutter: "stable",
-          border: `1px solid ${token.colorBorderSecondary}`,
-          borderRadius: token.borderRadiusLG,
-          background: "var(--vdt-bg)",
-          color: token.colorText,
-          fontSize: token.fontSizeSM,
-        }}
+        style={{ height }}
       >
         {/* 内容包裹层：宽度=所有列总和，高度=表头 + 所有行 */}
         <div
@@ -470,20 +405,10 @@ function VirtualDataTableInner({
             height: HEADER_HEIGHT + rowVirtualizer.getTotalSize(),
           }}
         >
-          {/* 表头：sticky top 让其跟随纵向滚动；背景由 .virtual-data-table-header CSS 类
-              使用 "实色底 + fillAlter mask" 的复合 background 注入，确保不透明。 */}
+          {/* 表头：sticky 跟随纵向滚动 */}
           <div
             className="virtual-data-table-header"
-            style={{
-              position: "sticky",
-              top: 0,
-              left: 0,
-              width: totalWidth,
-              height: HEADER_HEIGHT,
-              color: "var(--vdt-header-color)",
-              zIndex: 3,
-              borderBottom: `1px solid var(--vdt-cell-split)`,
-            }}
+            style={{ width: totalWidth, height: HEADER_HEIGHT }}
           >
             {visibleColumns.map((vCol) => {
               const col = resolvedColumns[vCol.index];
@@ -503,28 +428,9 @@ function VirtualDataTableInner({
                 <div
                   key={vCol.key}
                   className="virtual-data-table-header-cell"
-                  style={{
-                    ...baseCellStyle,
-                    left: vCol.start,
-                    width: col.width,
-                    minWidth: col.width,
-                    maxWidth: col.width,
-                    height: HEADER_HEIGHT,
-                    fontWeight: token.fontWeightStrong ?? 600,
-                    color: "var(--vdt-header-color)",
-                  }}
+                  style={{ left: vCol.start, width: col.width }}
                 >
-                  <div
-                    style={{
-                      flex: 1,
-                      minWidth: 0,
-                      overflow: "hidden",
-                      textOverflow: "ellipsis",
-                      whiteSpace: "nowrap",
-                      display: "flex",
-                      alignItems: "center",
-                    }}
-                  >
+                  <div className="virtual-data-table-header-content">
                     {headerInner}
                   </div>
                   {col.onResize && !col.isSelection ? (
@@ -564,9 +470,7 @@ function VirtualDataTableInner({
                   data-row-key={key}
                   className={rowClass}
                   style={{
-                    position: "absolute",
                     top: HEADER_HEIGHT + vRow.start,
-                    left: 0,
                     width: totalWidth,
                     height: vRow.size,
                   }}
@@ -577,16 +481,12 @@ function VirtualDataTableInner({
                     return (
                       <div
                         key={vCol.key}
-                        className="virtual-data-table-cell"
-                        style={{
-                          ...baseCellStyle,
-                          left: vCol.start,
-                          width: col.width,
-                          minWidth: col.width,
-                          maxWidth: col.width,
-                          height: vRow.size,
-                          whiteSpace: col.ellipsis ? "nowrap" : "normal",
-                        }}
+                        className={
+                          col.ellipsis
+                            ? "virtual-data-table-cell"
+                            : "virtual-data-table-cell virtual-data-table-cell--wrap"
+                        }
+                        style={{ left: vCol.start, width: col.width }}
                       >
                         {col.isSelection && rowSelection ? (
                           <Checkbox
@@ -595,15 +495,7 @@ function VirtualDataTableInner({
                             aria-label={`选择行 ${key}`}
                           />
                         ) : (
-                          <div
-                            style={{
-                              flex: 1,
-                              minWidth: 0,
-                              overflow: "hidden",
-                              textOverflow: "ellipsis",
-                              whiteSpace: col.ellipsis ? "nowrap" : "normal",
-                            }}
-                          >
+                          <div className="virtual-data-table-cell-content">
                             {col.render(vRow.index)}
                           </div>
                         )}
@@ -617,28 +509,18 @@ function VirtualDataTableInner({
           {/* 空数据占位 */}
           {isEmpty && (
             <div
+              className="virtual-data-table-empty"
               style={{
-                position: "absolute",
                 top: HEADER_HEIGHT,
-                left: 0,
-                width: "100%",
                 height: Math.max(120, height - HEADER_HEIGHT - 8),
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
               }}
             >
-              {emptyText ?? (
-                <Empty
-                  image={Empty.PRESENTED_IMAGE_SIMPLE}
-                  description="暂无数据"
-                />
-              )}
+              {emptyText ?? "暂无数据"}
             </div>
           )}
         </div>
       </div>
-    </Spin>
+    </BusyOverlay>
   );
 }
 

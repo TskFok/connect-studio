@@ -1,16 +1,9 @@
-import {
-  cloneElement,
-  isValidElement,
-  type ReactElement,
-  type MouseEvent as ReactMouseEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from "react";
-import { Space, Typography, InputNumber, Pagination } from "antd";
+import { useState, type ReactNode } from "react";
+import { Input } from "@/components/ui/input";
+import { Pagination, type PaginationProps } from "../../common/Pagination";
 import { TABLE_PAGE_SIZE_MAX } from "./constants";
 
-const { Text } = Typography;
-
-/** 底部分页条：总数过期提示、自定义每页行数与页码切换。 */
+/** 底部分页条：总数过期提示、自定义每页行数、页码切换与快速跳页。 */
 export function TablePaginationBar({
   page,
   pageSize,
@@ -18,8 +11,7 @@ export function TablePaginationBar({
   dataLoading,
   totalCountLoading,
   totalCountStale,
-  onCustomPageSizeChange,
-  onCaptureDirection,
+  onPageSizeChange,
   onPageChange,
 }: {
   page: number;
@@ -28,94 +20,125 @@ export function TablePaginationBar({
   dataLoading: boolean;
   totalCountLoading: boolean;
   totalCountStale: boolean;
-  onCustomPageSizeChange: (value: number | null) => void;
-  onCaptureDirection: (
-    event: ReactMouseEvent<HTMLDivElement> | ReactKeyboardEvent<HTMLDivElement>
-  ) => void;
-  onPageChange: (page: number, pageSize?: number) => void;
+  onPageSizeChange: (value: number) => void;
+  onPageChange: PaginationProps["onChange"];
 }) {
+  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  // 总数尚未统计出来时，实际页码可能超出按总数算出的范围。
+  const currentPage = Math.min(page, pageCount);
   return (
-    <div
-      style={{
-        display: "flex",
-        justifyContent: "space-between",
-        alignItems: "center",
-        flexWrap: "wrap",
-        gap: 12,
-        paddingTop: 8,
-      }}
-    >
-      <div style={{ flex: 1, minWidth: 0 }}>
-        {totalCountStale && !totalCountLoading && (
-          <Text type="warning" style={{ fontSize: 12 }}>
-            总数可能已变化，点击刷新分页更新
-          </Text>
-        )}
+    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs">
+      <div className="min-w-0 flex-1 text-warning">
+        {totalCountStale && !totalCountLoading
+          ? "总数可能已变化，点击刷新分页更新"
+          : null}
       </div>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          flexWrap: "wrap",
-          gap: 12,
-        }}
-      >
-        <Space size={4} align="center">
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            每页
-          </Text>
-          <InputNumber
-            min={1}
-            max={TABLE_PAGE_SIZE_MAX}
-            precision={0}
-            size="small"
-            value={pageSize}
-            aria-label="每页行数"
-            style={{ width: 88 }}
-            onChange={onCustomPageSizeChange}
-          />
-          <Text type="secondary" style={{ fontSize: 12 }}>
-            条
-          </Text>
-        </Space>
-        <div
-          onClickCapture={onCaptureDirection}
-          onKeyDownCapture={onCaptureDirection}
-        >
-          <Pagination
-            size="small"
-            current={page}
-            pageSize={pageSize}
-            total={total}
-            disabled={dataLoading}
-            itemRender={(_page, type, originalElement) => {
-              if (
-                (type === "prev" || type === "next") &&
-                isValidElement(originalElement)
-              ) {
-                return cloneElement(
-                  originalElement as ReactElement<{
-                    "data-table-page-direction"?: string;
-                  }>,
-                  {
-                    "data-table-page-direction":
-                      type === "prev" ? "previous" : "next",
-                  }
-                );
-              }
-              return originalElement;
-            }}
-            showQuickJumper
-            showSizeChanger={false}
-            showTotal={() =>
-              totalCountLoading
-                ? "正在统计行数…"
-                : `共 ${total.toLocaleString()} 行`
-            }
-            onChange={onPageChange}
-          />
-        </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <PageSizeInput value={pageSize} onChange={onPageSizeChange} />
+        <Pagination
+          label="表数据分页"
+          page={currentPage}
+          pageSize={pageSize}
+          total={total}
+          disabled={dataLoading}
+          summary={
+            totalCountLoading
+              ? "正在统计行数…"
+              : `共 ${total.toLocaleString()} 行`
+          }
+          onChange={onPageChange}
+        />
+        <PageJumper
+          pageCount={pageCount}
+          disabled={dataLoading}
+          onJump={(target) => onPageChange(target, pageSize)}
+        />
       </div>
     </div>
+  );
+}
+
+function InlineField({
+  before,
+  after,
+  children,
+}: {
+  before: string;
+  after: string;
+  children: ReactNode;
+}) {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1 text-muted-foreground">
+      {before}
+      {children}
+      {after}
+    </span>
+  );
+}
+
+function PageSizeInput({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  /** 输入过程中的文本；为空或超出范围时暂不生效。 */
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <InlineField before="每页" after="条">
+      <Input
+        type="number"
+        size="compact"
+        min={1}
+        max={TABLE_PAGE_SIZE_MAX}
+        step={1}
+        aria-label="每页行数"
+        className="h-7 w-20 px-2"
+        value={draft ?? String(value)}
+        onChange={(event) => {
+          setDraft(event.target.value);
+          const next = event.target.valueAsNumber;
+          if (next >= 1 && next <= TABLE_PAGE_SIZE_MAX) onChange(next);
+        }}
+        onBlur={(event) => {
+          // 超出范围的输入在离开时收敛到边界。
+          onChange(event.target.valueAsNumber);
+          setDraft(null);
+        }}
+      />
+    </InlineField>
+  );
+}
+
+function PageJumper({
+  pageCount,
+  disabled,
+  onJump,
+}: {
+  pageCount: number;
+  disabled: boolean;
+  onJump: (page: number) => void;
+}) {
+  const [draft, setDraft] = useState("");
+  return (
+    <InlineField before="跳至" after="页">
+      <Input
+        inputMode="numeric"
+        size="compact"
+        aria-label="跳至页码"
+        className="h-7 w-14 px-2"
+        disabled={disabled}
+        value={draft}
+        onChange={(event) =>
+          setDraft(event.target.value.replace(/\D/g, ""))
+        }
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || !draft) return;
+          setDraft("");
+          onJump(Math.min(Math.max(1, Number(draft)), pageCount));
+        }}
+      />
+    </InlineField>
   );
 }

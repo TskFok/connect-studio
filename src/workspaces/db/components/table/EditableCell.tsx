@@ -1,7 +1,11 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import type { InputRef } from "antd";
-import { Modal } from "antd";
-import { SafeInput, SafeTextArea } from "../common/SafeInput";
+import { createPortal } from "react-dom";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { readSafeInputValue } from "../../utils/safeInputUtils";
 import {
   getCellDisplayPreview,
   isLongFieldValue,
@@ -57,13 +61,14 @@ export function EditableCell({
     release?.();
   }, []);
   const [editing, setEditing] = useState(false);
-  const [modalOpen, setModalOpen] = useState(false);
+  /** 弹窗打开时的挂载位置，关闭时为 null。 */
+  const [modalHost, setModalHost] = useState<Element | null>(null);
   const [inputValue, setInputValue] = useState("");
   const [deferredLoadState, setDeferredLoadState] = useState<
     "idle" | "loading" | "loaded" | "error"
   >("idle");
   const [deferredLoadError, setDeferredLoadError] = useState("");
-  const inputRef = useRef<InputRef>(null);
+  const cellRef = useRef<HTMLDivElement>(null);
   const tabMovingRef = useRef(false);
   const startEditRef = useRef<() => void>(() => {});
   const activeEditRef = useRef(false);
@@ -229,11 +234,18 @@ export function EditableCell({
     );
   };
 
+  // 弹窗不能留在单元格内：会继承不换行、禁止选中等样式，在弹窗上滚动还可能带动
+  // 表格，使所在行被虚拟滚动卸载。挂到数据面板上，仍随面板一起显隐。
+  const openModal = () =>
+    setModalHost(
+      cellRef.current?.closest("[data-cell-dialog-host]") ?? document.body
+    );
+
   const startDeferredEdit = () => {
     if (!deferredValue) return;
     editLeaseRef.current ??= acquireEditLease?.() ?? null;
     deferredModalActiveRef.current = true;
-    setModalOpen(true);
+    openModal();
     loadDeferredValue();
   };
 
@@ -256,10 +268,9 @@ export function EditableCell({
     latestInputValueRef.current = text;
     setInputValue(text);
     if (temporalKind || isLongFieldValue(displayValue)) {
-      setModalOpen(true);
+      openModal();
     } else {
       setEditing(true);
-      setTimeout(() => inputRef.current?.focus(), 0);
     }
   };
 
@@ -296,7 +307,7 @@ export function EditableCell({
     activeEditSessionRef.current = null;
     setDeferredLoadState("idle");
     setDeferredLoadError("");
-    setModalOpen(false);
+    setModalHost(null);
     setEditing(false);
     releaseEditLease();
   }, [cellKey, deferredEnabled, deferredValue, value, releaseEditLease]);
@@ -328,6 +339,12 @@ export function EditableCell({
   };
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // 按键属于输入法：WebKit 用 Enter 上屏时 isComposing 已为 false，只能靠 229 识别。
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+    if (e.key === "Enter") {
+      finishEdit();
+      return;
+    }
     if (e.key === "Escape") {
       cancel();
       return;
@@ -349,7 +366,7 @@ export function EditableCell({
     }
     activeEditRef.current = false;
     deferredModalActiveRef.current = false;
-    setModalOpen(false);
+    setModalHost(null);
     try {
       commitInputValue(latestInputValueRef.current);
     } finally {
@@ -364,7 +381,7 @@ export function EditableCell({
     deferredModalActiveRef.current = false;
     deferredRequestGenerationRef.current += 1;
     deferredRequestRef.current = null;
-    setModalOpen(false);
+    setModalHost(null);
     releaseEditLease();
   };
 
@@ -394,6 +411,7 @@ export function EditableCell({
 
   const cellWrap = (
     <div
+      ref={cellRef}
       onDoubleClick={readOnly && !deferredValue ? undefined : startEdit}
       data-cell-key={cellKey}
       style={{
@@ -401,7 +419,7 @@ export function EditableCell({
         minHeight: 22,
         padding: "0 4px",
         borderRadius: 2,
-        backgroundColor: hasPending ? "rgba(250, 173, 20, 0.1)" : undefined,
+        backgroundColor: hasPending ? "var(--warn-soft)" : undefined,
       }}
       title={
         deferredValue
@@ -417,7 +435,7 @@ export function EditableCell({
         <span
           style={{
             fontSize: 12,
-            color: hasPending ? "#faad14" : "var(--text-secondary)",
+            color: hasPending ? "var(--warn)" : "var(--text-secondary)",
             fontStyle: "italic",
           }}
         >
@@ -427,7 +445,7 @@ export function EditableCell({
         <span
           style={{
             fontSize: 12,
-            color: hasPending ? "#faad14" : undefined,
+            color: hasPending ? "var(--warn)" : undefined,
             overflow: "hidden",
             textOverflow: "ellipsis",
             display: "block",
@@ -452,86 +470,102 @@ export function EditableCell({
 
   if (editing) {
     return (
-      <SafeInput
-        ref={inputRef}
-        size="small"
+      <Input
+        autoFocus
+        size="compact"
+        className="h-6 min-w-[60px] select-text px-1.5"
         value={inputValue}
         onChange={(e) => {
-          latestInputValueRef.current = e.target.value;
-          setInputValue(e.target.value);
+          const text = readSafeInputValue(e.target);
+          latestInputValueRef.current = text;
+          setInputValue(text);
         }}
-        onPressEnter={finishEdit}
         onBlur={handleBlur}
         onKeyDown={handleKeyDown}
-        style={{ width: "100%", minWidth: 60 }}
       />
     );
   }
 
+  const confirmDisabled = Boolean(
+    deferredValue && (deferredLoadState !== "loaded" || deferredViewOnly)
+  );
+  const dialogTitle = deferredViewOnly
+    ? fieldLabel
+      ? `查看：${fieldLabel}`
+      : "查看内容"
+    : fieldLabel
+      ? `编辑：${fieldLabel}`
+      : "编辑内容";
+
   return (
     <>
       {cellWrap}
-      {modalOpen ? (
-        <Modal
-          title={
-            deferredViewOnly
-              ? fieldLabel
-                ? `查看：${fieldLabel}`
-                : "查看内容"
-              : fieldLabel
-                ? `编辑：${fieldLabel}`
-                : "编辑内容"
-          }
-          open
-          onOk={finishModalEdit}
-          onCancel={cancelModal}
-          width={temporalKind ? 480 : 720}
-          destroyOnHidden
-          okText="确定"
-          cancelText="取消"
-          focusTriggerAfterClose={false}
-          okButtonProps={{
-            disabled: Boolean(
-              deferredValue &&
-              (deferredLoadState !== "loaded" || deferredViewOnly)
-            ),
-          }}
-        >
-          {deferredValue && deferredLoadState === "loading" ? (
-            <div role="status">正在加载完整值…</div>
-          ) : deferredValue && deferredLoadState === "error" ? (
-            <div role="alert">
-              <div>加载失败：{deferredLoadError}</div>
-              <button type="button" onClick={loadDeferredValue}>
-                重试
-              </button>
-            </div>
-          ) : temporalKind && !deferredViewOnly ? (
-            <TemporalInput
-              kind={temporalKind}
-              label={fieldLabel}
-              value={inputValue}
-              onChange={(text) => {
-                latestInputValueRef.current = text;
-                setInputValue(text);
-              }}
-              autoFocus
-            />
-          ) : (
-            <SafeTextArea
-              value={inputValue}
-              onChange={(e) => {
-                latestInputValueRef.current = e.target.value;
-                setInputValue(e.target.value);
-              }}
-              autoSize={{ minRows: 10, maxRows: 28 }}
-              style={{ fontFamily: "monospace", fontSize: 13 }}
-              autoFocus
-              readOnly={deferredViewOnly}
-            />
-          )}
-        </Modal>
-      ) : null}
+      {modalHost
+        ? createPortal(
+            <WorkspaceDialog
+              open
+              title={dialogTitle}
+              panelClassName={temporalKind ? "max-w-[480px]" : "max-w-[720px]"}
+              onClose={cancelModal}
+              footer={
+                <>
+                  <Button variant="outline" onClick={cancelModal}>
+                    取消
+                  </Button>
+                  <Button disabled={confirmDisabled} onClick={finishModalEdit}>
+                    确定
+                  </Button>
+                </>
+              }
+            >
+              {/* 正文滚动容器会裁切聚焦框，四周留出余量。 */}
+              <div className="py-1 pl-1">
+                {deferredValue && deferredLoadState === "loading" ? (
+                  <div role="status">正在加载完整值…</div>
+                ) : deferredValue && deferredLoadState === "error" ? (
+                  <Alert
+                    variant="destructive"
+                    title={`加载失败：${deferredLoadError}`}
+                  >
+                    <Button
+                      variant="outline"
+                      size="compact-sm"
+                      className="my-1"
+                      onClick={loadDeferredValue}
+                    >
+                      重试
+                    </Button>
+                  </Alert>
+                ) : temporalKind && !deferredViewOnly ? (
+                  <TemporalInput
+                    kind={temporalKind}
+                    label={fieldLabel}
+                    value={inputValue}
+                    onChange={(text) => {
+                      latestInputValueRef.current = text;
+                      setInputValue(text);
+                    }}
+                    autoFocus
+                  />
+                ) : (
+                  <Textarea
+                    aria-label={fieldLabel ?? "内容"}
+                    className="h-[min(52vh,440px)] min-h-[200px] resize-y font-mono"
+                    value={inputValue}
+                    onChange={(e) => {
+                      const text = readSafeInputValue(e.target);
+                      latestInputValueRef.current = text;
+                      setInputValue(text);
+                    }}
+                    autoFocus
+                    readOnly={deferredViewOnly}
+                  />
+                )}
+              </div>
+            </WorkspaceDialog>,
+            modalHost
+          )
+        : null}
     </>
   );
 }

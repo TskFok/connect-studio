@@ -131,11 +131,9 @@ function getPendingChanges() {
     .getPendingChangesForTable(connId, database, table);
 }
 
-async function selectRows(container: HTMLElement, count: number) {
+async function selectRows(count: number) {
   await screen.findByText(previewBody1);
-  const checkboxes = Array.from(
-    container.querySelectorAll(".virtual-data-table-row .ant-checkbox-input")
-  ) as HTMLInputElement[];
+  const checkboxes = screen.getAllByRole("checkbox", { name: /^选择行 / });
   expect(checkboxes.length).toBeGreaterThanOrEqual(count);
   for (let index = 0; index < count; index += 1) {
     fireEvent.click(checkboxes[index]!);
@@ -289,7 +287,7 @@ describe("TableData 大字段按需加载", () => {
           screen.getByRole("button", { name: "导出本页为 Excel" })
         );
       else {
-        await selectRows(mounted.container, 1);
+        await selectRows(1);
         fireEvent.click(
           screen.getByRole("button", {
             name:
@@ -300,7 +298,7 @@ describe("TableData 大字段按需加载", () => {
           fireEvent.click(
             within(
               await screen.findByRole("dialog", { name: "复制为 INSERT 语句" })
-            ).getByRole("button", { name: /^复\s*制$/ })
+            ).getByRole("button", { name: "复制" })
           );
       }
       await waitFor(() =>
@@ -356,7 +354,7 @@ describe("TableData 大字段按需加载", () => {
       else
         fireEvent.click(
           within(dialog).getByRole("button", {
-            name: outcome === "confirm" ? /确\s*定/ : /取\s*消/,
+            name: outcome === "confirm" ? "确定" : "取消",
           })
         );
       await waitFor(() =>
@@ -417,7 +415,7 @@ describe("TableData 大字段按需加载", () => {
       const mounted = render(<TableData />);
       await screen.findByText(previewBody1);
       if (outcome.startsWith("json")) {
-        await selectRows(mounted.container, 1);
+        await selectRows(1);
         fireEvent.click(
           screen.getByRole("button", { name: "复制为 JSON 数组" })
         );
@@ -464,8 +462,8 @@ describe("TableData 大字段按需加载", () => {
       execution_time_ms: 5,
     }));
     await useTableDataStore.getState().loadData(connId, database, table);
-    const mounted = render(<TableData />);
-    await selectRows(mounted.container, 1);
+    render(<TableData />);
+    await selectRows(1);
     act(() =>
       useDatabaseStore.setState({ tableContentActiveTab: "structure" })
     );
@@ -500,7 +498,7 @@ describe("TableData 大字段按需加载", () => {
     expect(input).toHaveValue(fullBody1);
 
     fireEvent.change(input, { target: { value: `${fullBody1}-已修改` } });
-    fireEvent.click(within(dialog).getByRole("button", { name: /确\s*定/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "确定" }));
 
     await waitFor(() => {
       expect(Array.from(getPendingChanges().values())).toEqual([
@@ -524,7 +522,7 @@ describe("TableData 大字段按需加载", () => {
     fireEvent.doubleClick(await screen.findByText(previewBody1));
     const dialog = await screen.findByRole("dialog", { name: "编辑：body" });
     expect(within(dialog).getByRole("textbox")).toHaveValue(fullBody1);
-    fireEvent.click(within(dialog).getByRole("button", { name: /确\s*定/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "确定" }));
 
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
@@ -539,8 +537,8 @@ describe("TableData 大字段按需加载", () => {
         [2, fullBody2],
       ])
     );
-    const { container } = render(<TableData />);
-    await selectRows(container, 2);
+    render(<TableData />);
+    await selectRows(2);
 
     fireEvent.click(screen.getByRole("button", { name: "复制为 JSON 数组" }));
 
@@ -567,8 +565,8 @@ describe("TableData 大字段按需加载", () => {
 
   it("没有隐藏列时复制 INSERT 也加载完整大字段", async () => {
     mockApi.queryFullRows.mockResolvedValue(fullRowsResult([[1, fullBody1]]));
-    const { container } = render(<TableData />);
-    await selectRows(container, 1);
+    render(<TableData />);
+    await selectRows(1);
 
     fireEvent.click(screen.getByRole("button", { name: "复制为 INSERT 语句" }));
     const dialog = await screen.findByRole("dialog", {
@@ -582,7 +580,7 @@ describe("TableData 大字段按需加载", () => {
     expect(
       within(dialog).queryByPlaceholderText("搜索列名...")
     ).not.toBeInTheDocument();
-    fireEvent.click(within(dialog).getByRole("button", { name: /复\s*制/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "复制" }));
 
     await waitFor(() => expect(mockedWriteText).toHaveBeenCalledTimes(1));
     expect(mockApi.queryFullRows).toHaveBeenCalledTimes(1);
@@ -617,11 +615,11 @@ describe("TableData 大字段按需加载", () => {
           newValue: "小明's 标题",
         }
       );
-    const { container } = render(<TableData />);
+    render(<TableData />);
     expect(
       screen.queryByRole("button", { name: "导出选中行为 SQL" })
     ).toBeNull();
-    await selectRows(container, 1);
+    await selectRows(1);
 
     fireEvent.click(screen.getByRole("button", { name: "导出选中行为 SQL" }));
     const dialog = await screen.findByRole("dialog", {
@@ -660,8 +658,8 @@ describe("TableData 大字段按需加载", () => {
         config: { ...connection.config, read_only: true },
       },
     });
-    const { container } = render(<TableData />);
-    await selectRows(container, 1);
+    render(<TableData />);
+    await selectRows(1);
     expect(screen.queryByRole("button", { name: /删除选中的/ })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "导出选中行为 SQL" }));
@@ -686,8 +684,8 @@ describe("TableData 大字段按需加载", () => {
           choosePath = resolve;
         })
     );
-    const { container } = render(<TableData />);
-    await selectRows(container, 1);
+    render(<TableData />);
+    await selectRows(1);
 
     fireEvent.click(screen.getByRole("button", { name: "导出选中行为 SQL" }));
     const dialog = await screen.findByRole("dialog", {
@@ -717,8 +715,8 @@ describe("TableData 大字段按需加载", () => {
     mockApi.queryFullRows.mockResolvedValue(
       fullRowsResult([[1, "[binary 3 bytes]"]])
     );
-    const { container } = render(<TableData />);
-    await selectRows(container, 1);
+    render(<TableData />);
+    await selectRows(1);
 
     fireEvent.click(screen.getByRole("button", { name: "导出选中行为 SQL" }));
     const dialog = await screen.findByRole("dialog", {
@@ -892,8 +890,8 @@ describe("TableData 大字段按需加载", () => {
 
   it("完整值请求失败时不把标记或预览写入剪贴板", async () => {
     mockApi.queryFullRows.mockRejectedValue(new Error("完整值读取失败"));
-    const { container } = render(<TableData />);
-    await selectRows(container, 1);
+    render(<TableData />);
+    await selectRows(1);
 
     fireEvent.click(screen.getByRole("button", { name: "复制为 JSON 数组" }));
 
@@ -915,8 +913,8 @@ describe("TableData 大字段按需加载", () => {
           resolveRows = resolve;
         })
     );
-    const { container } = render(<TableData />);
-    await selectRows(container, 1);
+    render(<TableData />);
+    await selectRows(1);
     fireEvent.click(screen.getByRole("button", { name: "复制为 JSON 数组" }));
     await waitFor(() => expect(mockApi.queryFullRows).toHaveBeenCalledTimes(1));
     act(() =>
@@ -935,16 +933,14 @@ describe("TableData 大字段按需加载", () => {
       rows: [[1, "标题一"]],
     });
     mockApi.queryFullRows.mockResolvedValue(fullRowsResult([[1, fullBody1]]));
-    const { container } = render(<TableData />);
+    render(<TableData />);
     await screen.findByText("标题一");
-    fireEvent.click(
-      container.querySelector(".virtual-data-table-row .ant-checkbox-input")!
-    );
+    fireEvent.click(screen.getAllByRole("checkbox", { name: /^选择行 / })[0]!);
     fireEvent.click(screen.getByRole("button", { name: "复制为 INSERT 语句" }));
     const dialog = await screen.findByRole("dialog", {
       name: "复制为 INSERT 语句",
     });
-    fireEvent.click(within(dialog).getByRole("button", { name: /复\s*制/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "复制" }));
     await waitFor(() => expect(mockedWriteText).toHaveBeenCalledTimes(1));
     expect(mockApi.queryFullRows.mock.calls).toEqual([
       [connId, database, table, "id", [1], undefined, ["body"]],
@@ -961,14 +957,13 @@ describe("TableData 大字段按需加载", () => {
           resolveFullRows = resolve;
         })
     );
-    const { container } = render(<TableData />);
-    await selectRows(container, 1);
+    render(<TableData />);
+    await selectRows(1);
 
     fireEvent.click(screen.getByRole("button", { name: "复制为 JSON 数组" }));
     await waitFor(() => expect(mockApi.queryFullRows).toHaveBeenCalledTimes(1));
 
-    const reloadIcon = screen.getByRole("img", { name: "reload" });
-    fireEvent.click(reloadIcon.closest("button")!);
+    fireEvent.click(screen.getByRole("button", { name: "刷新数据" }));
     await act(async () => {
       resolveFullRows(fullRowsResult([[1, fullBody1]]));
       await Promise.resolve();
@@ -997,12 +992,9 @@ describe("TableData 大字段按需加载", () => {
       activeConnections: { [connId]: postgresConnection },
       activeConnection: postgresConnection,
     });
-    const { container } = render(<TableData />);
+    render(<TableData />);
     await screen.findByText("标题一");
-    const firstCheckbox = container.querySelector(
-      ".virtual-data-table-row .ant-checkbox-input"
-    ) as HTMLInputElement;
-    fireEvent.click(firstCheckbox);
+    fireEvent.click(screen.getAllByRole("checkbox", { name: /^选择行 / })[0]!);
 
     fireEvent.click(screen.getByRole("button", { name: "复制为 JSON 数组" }));
 
@@ -1015,15 +1007,15 @@ describe("TableData 大字段按需加载", () => {
 
   it("取消勾选主键后 INSERT 不含该列", async () => {
     mockApi.queryFullRows.mockResolvedValue(fullRowsResult([[1, fullBody1]]));
-    const { container } = render(<TableData />);
-    await selectRows(container, 1);
+    render(<TableData />);
+    await selectRows(1);
 
     fireEvent.click(screen.getByRole("button", { name: "复制为 INSERT 语句" }));
     const dialog = await screen.findByRole("dialog", {
       name: "复制为 INSERT 语句",
     });
     fireEvent.click(within(dialog).getByRole("checkbox", { name: /id/ }));
-    fireEvent.click(within(dialog).getByRole("button", { name: /复\s*制/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "复制" }));
 
     await waitFor(() => expect(mockedWriteText).toHaveBeenCalledTimes(1));
     const copied = mockedWriteText.mock.calls[0]?.[0] ?? "";
@@ -1062,12 +1054,9 @@ describe("TableData 大字段按需加载", () => {
       tableDataCache: { [tableKey]: pageSnapshot },
     });
 
-    const { container } = render(<TableData />);
+    render(<TableData />);
     await screen.findByText("标题一");
-    const checkbox = container.querySelector(
-      ".virtual-data-table-row .ant-checkbox-input"
-    ) as HTMLInputElement;
-    fireEvent.click(checkbox);
+    fireEvent.click(screen.getByRole("checkbox", { name: /^选择行 / }));
 
     fireEvent.click(screen.getByRole("button", { name: "复制为 INSERT 语句" }));
     const dialog = await screen.findByRole("dialog", {
@@ -1076,7 +1065,7 @@ describe("TableData 大字段按需加载", () => {
     expect(
       within(dialog).getByRole("checkbox", { name: "secret" })
     ).toBeChecked();
-    fireEvent.click(within(dialog).getByRole("button", { name: /复\s*制/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "复制" }));
 
     await waitFor(() => {
       expect(
@@ -1090,8 +1079,8 @@ describe("TableData 大字段按需加载", () => {
   });
 
   it("全部取消勾选后不能复制，取消不写剪贴板", async () => {
-    const { container } = render(<TableData />);
-    await selectRows(container, 1);
+    render(<TableData />);
+    await selectRows(1);
 
     fireEvent.click(screen.getByRole("button", { name: "复制为 INSERT 语句" }));
     const dialog = await screen.findByRole("dialog", {
@@ -1099,9 +1088,9 @@ describe("TableData 大字段按需加载", () => {
     });
     fireEvent.click(within(dialog).getByRole("button", { name: "全不选" }));
     expect(
-      within(dialog).getByRole("button", { name: /复\s*制/ })
+      within(dialog).getByRole("button", { name: "复制" })
     ).toBeDisabled();
-    fireEvent.click(within(dialog).getByRole("button", { name: /取\s*消/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
 
     await waitFor(() =>
       expect(

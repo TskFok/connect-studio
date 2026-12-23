@@ -187,14 +187,14 @@ export interface TableDataState {
       updates: Record<string, unknown>;
     }[]
   ) => Promise<void>;
-  /** 插入新行 */
+  /** 插入新行。仅写入失败时抛出；已写入但刷新失败只记录 dataError，避免误导用户重复插入。 */
   insertRow: (
     connId: string,
     database: string,
     table: string,
     values: Record<string, unknown>
   ) => Promise<void>;
-  /** 删除多行 */
+  /** 删除多行。失败约定同 insertRow。 */
   deleteRows: (
     connId: string,
     database: string,
@@ -1055,9 +1055,11 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
   insertRow: async (connId, database, table, values) => {
     const key = tableKey(connId, database, table);
     const finishWrite = registerTableWrite(key);
+    let written = false;
     try {
       set({ dataLoading: true, dataError: null, canCancelLoad: false });
       await api.insertRow(connId, database, table, values);
+      written = true;
       if (!finishWrite.isCurrent()) return;
       await reloadAfterMutation(
         set,
@@ -1069,7 +1071,10 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
         finishWrite.isCurrent
       );
     } catch (e) {
-      if (!finishWrite.isCurrent()) return;
+      if (!finishWrite.isCurrent()) {
+        if (written) return;
+        throw e;
+      }
       const msg = String(e);
       console.error("插入数据失败:", msg);
       set((s) => {
@@ -1078,6 +1083,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
         if (navigatedAway) return {};
         return { dataLoading: false, dataError: msg };
       });
+      if (!written) throw e;
     } finally {
       finishWrite();
       set({ canCancelLoad: canCancelTableLoad(get().activeTableKey) });
@@ -1087,9 +1093,11 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
   deleteRows: async (connId, database, table, primaryKeys) => {
     const key = tableKey(connId, database, table);
     const finishWrite = registerTableWrite(key);
+    let written = false;
     try {
       set({ dataLoading: true, dataError: null, canCancelLoad: false });
       await api.deleteRows(connId, database, table, primaryKeys);
+      written = true;
       if (!finishWrite.isCurrent()) return;
       await reloadAfterMutation(
         set,
@@ -1101,7 +1109,10 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
         finishWrite.isCurrent
       );
     } catch (e) {
-      if (!finishWrite.isCurrent()) return;
+      if (!finishWrite.isCurrent()) {
+        if (written) return;
+        throw e;
+      }
       const msg = String(e);
       console.error("删除数据失败:", msg);
       set((s) => {
@@ -1110,6 +1121,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
         if (navigatedAway) return {};
         return { dataLoading: false, dataError: msg };
       });
+      if (!written) throw e;
     } finally {
       finishWrite();
       set({ canCancelLoad: canCancelTableLoad(get().activeTableKey) });

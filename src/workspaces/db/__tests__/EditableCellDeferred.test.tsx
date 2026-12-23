@@ -73,14 +73,14 @@ describe("EditableCell 延迟字段", () => {
     fireEvent.doubleClick(screen.getByTitle("双击加载完整值并编辑"));
 
     expect(screen.getByRole("dialog")).toHaveTextContent("正在加载完整值");
-    expect(screen.getByRole("button", { name: "确 定" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "确定" })).toBeDisabled();
     expect(loadFullValue).toHaveBeenCalledTimes(1);
 
     await act(async () => pendingLoad.resolve("完整原始正文"));
     const textarea = await screen.findByRole("textbox");
     expect(textarea).toHaveValue("完整原始正文");
     fireEvent.change(textarea, { target: { value: "编辑后的正文" } });
-    fireEvent.click(screen.getByRole("button", { name: "确 定" }));
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
 
     expect(onEdit).toHaveBeenCalledExactlyOnceWith(
       "编辑后的正文",
@@ -98,7 +98,7 @@ describe("EditableCell 延迟字段", () => {
     fireEvent.doubleClick(screen.getByTitle("双击加载完整值并编辑"));
 
     expect(await screen.findByText(/网络中断/)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "确 定" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "确定" })).toBeDisabled();
     expect(onEdit).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole("button", { name: "重试" }));
@@ -114,7 +114,7 @@ describe("EditableCell 延迟字段", () => {
     first.loadFullValue.mockReturnValue(firstLoad.promise);
 
     fireEvent.doubleClick(screen.getByTitle("双击加载完整值并编辑"));
-    fireEvent.click(screen.getByRole("button", { name: "取 消" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
     await act(async () => firstLoad.resolve("取消后才返回"));
     expect(first.onEdit).not.toHaveBeenCalled();
     expect(screen.queryByText("取消后才返回")).not.toBeInTheDocument();
@@ -138,8 +138,8 @@ describe("EditableCell 延迟字段", () => {
     const readonlyText = await screen.findByRole("textbox");
     expect(readonlyText).toHaveValue("只读完整值");
     expect(readonlyText).toHaveAttribute("readonly");
-    expect(screen.getByRole("button", { name: "确 定" })).toBeDisabled();
-    fireEvent.click(screen.getByRole("button", { name: "取 消" }));
+    expect(screen.getByRole("button", { name: "确定" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(readonly.onEdit).not.toHaveBeenCalled();
     readonly.unmount();
 
@@ -150,7 +150,7 @@ describe("EditableCell 延迟字段", () => {
     const binaryText = await screen.findByRole("textbox");
     expect(binaryText).toHaveValue("0x89504e470d0a");
     expect(binaryText).toHaveAttribute("readonly");
-    expect(screen.getByRole("button", { name: "确 定" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "确定" })).toBeDisabled();
     expect(binary.onEdit).not.toHaveBeenCalled();
   });
 
@@ -207,7 +207,7 @@ describe("EditableCell 延迟字段", () => {
     expect(loadFullValue).toHaveBeenCalledTimes(1);
     await act(async () => pendingLoad.resolve("完整值"));
     expect(await screen.findByRole("textbox")).toHaveValue("完整值");
-    fireEvent.click(screen.getByRole("button", { name: "取 消" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
 
     fireEvent.doubleClick(screen.getByTitle("双击加载完整值并编辑"));
     expect(await screen.findByRole("textbox")).toHaveValue("完整值");
@@ -232,7 +232,7 @@ describe("EditableCell 延迟字段", () => {
     const textarea = await screen.findByRole("textbox");
     expect(textarea).toHaveValue("上次待提交文本");
     fireEvent.change(textarea, { target: { value: "再次编辑" } });
-    fireEvent.click(screen.getByRole("button", { name: "确 定" }));
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
 
     expect(onEdit).toHaveBeenCalledExactlyOnceWith("再次编辑", "完整原值");
   });
@@ -252,7 +252,7 @@ describe("EditableCell 延迟字段", () => {
 
     fireEvent.doubleClick(screen.getByTitle("双击加载完整值并编辑"));
     expect(await screen.findByRole("textbox")).toHaveValue("");
-    fireEvent.click(screen.getByRole("button", { name: "确 定" }));
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
 
     expect(onEdit).toHaveBeenCalledExactlyOnceWith(null, null);
   });

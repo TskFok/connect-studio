@@ -236,7 +236,7 @@ describe("EditableCell", () => {
       })
     );
     fireEvent.doubleClick(screen.getByTitle("双击编辑"));
-    fireEvent.click(screen.getByRole("button", { name: "确 定" }));
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
     expect(onEdit).toHaveBeenCalledExactlyOnceWith(2026);
   });
 
@@ -254,10 +254,10 @@ describe("EditableCell", () => {
     );
     fireEvent.doubleClick(screen.getByTitle("双击编辑"));
     expect(screen.getByRole("dialog")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("textbox", { name: "birthday" }));
-    fireEvent.click(await screen.findByTitle("2026-09-25"));
+    fireEvent.click(screen.getByRole("button", { name: "birthday：选择日期" }));
+    fireEvent.click(await screen.findByRole("button", { name: "2026-09-25" }));
     expect(onEdit).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "确 定" }));
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
     await waitFor(() => expect(onEdit).toHaveBeenCalledWith("2026-09-25"));
     expect(onEdit).toHaveBeenCalledTimes(1);
   });
@@ -276,12 +276,11 @@ describe("EditableCell", () => {
       })
     );
     fireEvent.doubleClick(screen.getByTitle("双击编辑"));
-    fireEvent.click(screen.getByRole("button", { name: "手动输入" }));
     expect(screen.getByRole("textbox", { name: "created_at" })).toHaveValue(original);
     fireEvent.change(screen.getByRole("textbox", { name: "created_at" }), {
       target: { value: "2026-09-23 12:34:56.123456+08:00" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "取 消" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(onEdit).not.toHaveBeenCalled();
   });
 
@@ -299,7 +298,7 @@ describe("EditableCell", () => {
     );
     fireEvent.doubleClick(screen.getByTitle("双击编辑"));
     expect(screen.getByRole("textbox", { name: "duration" })).toHaveValue("-838:59:59.123456");
-    fireEvent.click(screen.getByRole("button", { name: "确 定" }));
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
     unmount();
     expect(onEdit).toHaveBeenCalledExactlyOnceWith("-838:59:59.123456");
   });
@@ -386,9 +385,9 @@ describe("EditableCell", () => {
     const div = screen.getByTitle("双击编辑");
     fireEvent.doubleClick(div);
     // 进入编辑后应显示 input
-    const input = document.querySelector('input[type="text"]');
-    expect(input).toBeInTheDocument();
-    expect((input as HTMLInputElement).value).toBe("hello");
+    const input = screen.getByRole("textbox");
+    expect(input).toHaveValue("hello");
+    expect(input).toHaveFocus();
   });
 
   it("极长文本双击打开弹窗 TextArea，确定后调用 onEdit", () => {
@@ -407,12 +406,11 @@ describe("EditableCell", () => {
     expect(screen.getByRole("dialog")).toBeInTheDocument();
     expect(screen.getByText("编辑：body")).toBeInTheDocument();
 
-    const ta = document.querySelector("textarea");
-    expect(ta).toBeInTheDocument();
+    const ta = screen.getByRole("textbox", { name: "body" });
     expect(ta).toHaveValue(longVal);
 
-    fireEvent.change(ta!, { target: { value: `${longVal}Z` } });
-    fireEvent.click(screen.getByRole("button", { name: "确 定" }));
+    fireEvent.change(ta, { target: { value: `${longVal}Z` } });
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
 
     expect(onEdit).toHaveBeenCalledTimes(1);
     expect(onEdit).toHaveBeenCalledWith(`${longVal}Z`);
@@ -452,10 +450,10 @@ describe("EditableCell", () => {
       })
     );
     fireEvent.doubleClick(screen.getByTitle("双击编辑"));
-    fireEvent.change(document.querySelector("textarea")!, {
+    fireEvent.change(screen.getByRole("textbox"), {
       target: { value: "changed" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "取 消" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(onEdit).not.toHaveBeenCalled();
   });
 
@@ -470,12 +468,36 @@ describe("EditableCell", () => {
       })
     );
     fireEvent.doubleClick(screen.getByTitle("双击编辑"));
-    const input = document.querySelector('input[type="text"]')!;
+    const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "world" } });
     fireEvent.keyDown(input, { key: "Enter" });
     expect(onEdit).toHaveBeenCalledWith("world");
     // 退出编辑后应显示单元格（孤立测试中 value 不变，显示原值）
     expect(screen.getByTitle("双击编辑")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["组合输入中的 Enter", { key: "Enter", isComposing: true }],
+    ["WebKit 上屏的 Enter", { key: "Enter", keyCode: 229 }],
+    ["组合输入中的 Escape", { key: "Escape", isComposing: true }],
+  ])("%s 属于输入法，不提交也不取消编辑", (_, init) => {
+    const onEdit = vi.fn();
+    render(
+      React.createElement(EditableCell, {
+        value: "hello",
+        pendingValue: undefined,
+        hasPending: false,
+        onEdit,
+      })
+    );
+    fireEvent.doubleClick(screen.getByTitle("双击编辑"));
+    const input = screen.getByRole("textbox");
+    fireEvent.change(input, { target: { value: "中文" } });
+    fireEvent.keyDown(input, init);
+    expect(onEdit).not.toHaveBeenCalled();
+    expect(input).toBeInTheDocument();
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 13 });
+    expect(onEdit).toHaveBeenCalledExactlyOnceWith("中文");
   });
 
   it("编辑后 blur 调用 onEdit", () => {
@@ -489,7 +511,7 @@ describe("EditableCell", () => {
       })
     );
     fireEvent.doubleClick(screen.getByTitle("双击编辑"));
-    const input = document.querySelector('input[type="text"]')!;
+    const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "200" } });
     fireEvent.blur(input);
     expect(onEdit).toHaveBeenCalledWith(200);
@@ -507,7 +529,7 @@ describe("EditableCell", () => {
       })
     );
     fireEvent.doubleClick(screen.getByTitle("双击编辑"));
-    const input = document.querySelector('input[type="text"]')!;
+    const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "200" } });
     fireEvent.blur(input);
     expect(onEdit).toHaveBeenCalledWith("200");
@@ -524,7 +546,7 @@ describe("EditableCell", () => {
       })
     );
     fireEvent.doubleClick(screen.getByTitle("双击编辑"));
-    const input = document.querySelector('input[type="text"]')!;
+    const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "modified" } });
     fireEvent.keyDown(input, { key: "Escape" });
     expect(onEdit).not.toHaveBeenCalled();
@@ -543,7 +565,7 @@ describe("EditableCell", () => {
       })
     );
     fireEvent.doubleClick(screen.getByTitle("双击编辑"));
-    const input = document.querySelector('input[type="text"]')!;
+    const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "" } });
     fireEvent.blur(input);
     expect(onEdit).toHaveBeenCalledWith(null);
@@ -560,7 +582,7 @@ describe("EditableCell", () => {
       })
     );
     fireEvent.doubleClick(screen.getByTitle("双击编辑"));
-    const input = document.querySelector('input[type="text"]')!;
+    const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "tabbed" } });
     fireEvent.keyDown(input, { key: "Tab" });
     expect(onEdit).toHaveBeenCalledWith("tabbed");
@@ -577,7 +599,7 @@ describe("EditableCell", () => {
       })
     );
     fireEvent.doubleClick(screen.getByTitle("双击编辑"));
-    const input = document.querySelector('input[type="text"]')!;
+    const input = screen.getByRole("textbox");
     fireEvent.change(input, { target: { value: "tabbed" } });
     fireEvent.keyDown(input, { key: "Tab" });
     fireEvent.blur(input);
@@ -597,6 +619,6 @@ describe("EditableCell", () => {
     );
     fireEvent.doubleClick(screen.getByTitle("当前为只读连接，无法编辑单元格"));
     expect(onEdit).not.toHaveBeenCalled();
-    expect(document.querySelector('input[type="text"]')).toBeNull();
+    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   });
 });

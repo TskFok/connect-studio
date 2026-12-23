@@ -1,9 +1,9 @@
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, within, waitFor } from "@testing-library/react";
-import { createRef } from "react";
-import { Modal } from "antd";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import { WhereFilterBuilder } from "../components/table/WhereFilterBuilder";
 import type { WhereFilterConfig } from "../utils/whereFilterUtils";
+import { pickSearchable, selectOption } from "./selectOption";
 
 const columns = ["id", "name", "status"];
 
@@ -15,7 +15,7 @@ function editValue(value: string, rowIndex = 0) {
   fireEvent.change(within(dialog).getByRole("textbox", { name: "值" }), {
     target: { value },
   });
-  fireEvent.click(within(dialog).getByRole("button", { name: "确 定" }));
+  fireEvent.click(within(dialog).getByRole("button", { name: "确定" }));
 }
 
 describe("WhereFilterBuilder", () => {
@@ -25,38 +25,30 @@ describe("WhereFilterBuilder", () => {
     ["鼠标", { metaKey: true }, true],
   ])("%s 确认筛选值后可从实际焦点快捷保存", async (_, modifier, clickConfirm) => {
     const onFilter = vi.fn();
-    const primaryButtonRef = createRef<HTMLButtonElement>();
     render(
-      <Modal
-        open
-        title="筛选"
-        footer={null}
-        afterOpenChange={(visible) => {
-          if (visible) primaryButtonRef.current?.focus();
-        }}
-      >
+      <WorkspaceDialog open title="筛选" onClose={vi.fn()}>
         <WhereFilterBuilder
           columns={columns}
           initialFilterRows={[{ column: "name", operator: "=", value: "原值" }]}
           primaryButtonText="保存并应用"
-          primaryButtonRef={primaryButtonRef}
+          autoFocusPrimary
           onFilter={onFilter}
         />
-      </Modal>
+      </WorkspaceDialog>
     );
     await waitFor(() => {
       expect(screen.getByRole("button", { name: /保存并应用/ })).toHaveFocus();
     });
 
     // 模拟 macOS WebKit：鼠标点击按钮不会自动将焦点放到按钮上。
-    primaryButtonRef.current?.blur();
+    screen.getByRole("button", { name: /保存并应用/ }).blur();
     const editButton = screen.getByRole("button", { name: "编辑筛选值" });
     fireEvent.click(editButton);
     const input = screen.getByRole("textbox", { name: "值" });
     await waitFor(() => expect(input).toHaveFocus());
     fireEvent.change(input, { target: { value: "已修改\n第二行" } });
     if (clickConfirm) {
-      fireEvent.click(screen.getByRole("button", { name: "确 定" }));
+      fireEvent.click(screen.getByRole("button", { name: "确定" }));
     } else {
       expect(
         fireEvent.keyDown(document.activeElement!, { key: "Enter", ...modifier })
@@ -146,7 +138,7 @@ describe("WhereFilterBuilder", () => {
     expect(screen.getByRole("dialog", { name: "编辑筛选值" })).toBeInTheDocument();
     expect(onFilter).not.toHaveBeenCalled();
 
-    fireEvent.click(screen.getByRole("button", { name: "确 定" }));
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
     fireEvent.keyDown(screen.getByRole("button", { name: /保存并应用/ }), {
       key: "Enter",
       metaKey: true,
@@ -173,7 +165,7 @@ describe("WhereFilterBuilder", () => {
     fireEvent.change(input, { target: { value } });
     fireEvent.keyDown(input, { key: "Enter", code: "Enter" });
     expect(onFilter).not.toHaveBeenCalled();
-    fireEvent.click(within(dialog).getByRole("button", { name: "确 定" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "确定" }));
     expect(onFilter).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByText("筛选"));
@@ -196,10 +188,10 @@ describe("WhereFilterBuilder", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "值" }), {
       target: { value: "未保存的草稿" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "取 消" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
     fireEvent.click(screen.getByRole("button", { name: "编辑筛选值" }));
     expect(screen.getByRole("textbox", { name: "值" })).toHaveValue("原值");
-    fireEvent.click(screen.getByRole("button", { name: "取 消" }));
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
     fireEvent.click(screen.getByText("筛选"));
     expect(onFilter.mock.calls[0][0]).toBe("`name` = '原值'");
   });
@@ -225,7 +217,7 @@ describe("WhereFilterBuilder", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "结束值" }), {
       target: { value: "99" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "确 定" }));
+    fireEvent.click(screen.getByRole("button", { name: "确定" }));
     fireEvent.click(screen.getByText("筛选"));
     expect(onFilter.mock.calls[0][0]).toBe("`id` BETWEEN 10 AND 99");
     expect(onFilter.mock.calls[0][1][0]).toMatchObject({
@@ -264,14 +256,14 @@ describe("WhereFilterBuilder", () => {
     const onFilter = vi.fn();
     const onOuterCancel = vi.fn();
     render(
-      <Modal open title="筛选" footer={null} onCancel={onOuterCancel}>
+      <WorkspaceDialog open title="筛选" onClose={onOuterCancel}>
         <WhereFilterBuilder
           columns={columns}
           initialFilterRows={[{ column: "name", operator: "=", value: "原值" }]}
           primaryButtonText="保存并应用"
           onFilter={onFilter}
         />
-      </Modal>
+      </WorkspaceDialog>
     );
     fireEvent.click(screen.getByRole("button", { name: "编辑筛选值" }));
     const input = screen.getByRole("textbox", { name: "值" });
@@ -333,7 +325,7 @@ describe("WhereFilterBuilder", () => {
     }
   );
 
-  it("点击筛选后不应因 initialFilterRows 回流而重建行（保留焦点）", () => {
+  it("点击筛选后不应因 initialFilterRows 回流而重建行（保留焦点）", async () => {
     const onFilter = vi.fn();
     const { rerender } = render(
       <WhereFilterBuilder
@@ -343,11 +335,7 @@ describe("WhereFilterBuilder", () => {
       />
     );
 
-    const selects = screen.getAllByRole("combobox");
-    // 0=组选择，1=列选择
-    fireEvent.mouseDown(selects[1]);
-    const option = screen.getByTitle("id");
-    fireEvent.click(option);
+    await pickSearchable("筛选列", "id");
 
     editValue("5");
     const valueButton = screen.getByRole("button", { name: "编辑筛选值" });
@@ -374,7 +362,7 @@ describe("WhereFilterBuilder", () => {
     expect(valueButtonAfter).toHaveTextContent("5");
   });
 
-  it("连续两次相同筛选不应重建行（_filterTrigger 机制配合 selfTriggeredRef）", () => {
+  it("连续两次相同筛选不应重建行（_filterTrigger 机制配合 selfTriggeredRef）", async () => {
     const onFilter = vi.fn();
     const { rerender } = render(
       <WhereFilterBuilder
@@ -385,10 +373,7 @@ describe("WhereFilterBuilder", () => {
     );
 
     // 通过 UI 设置筛选条件
-    const selects = screen.getAllByRole("combobox");
-    // 0=组选择，1=列选择
-    fireEvent.mouseDown(selects[1]);
-    fireEvent.click(screen.getByTitle("name"));
+    await pickSearchable("筛选列", "name");
 
     editValue("Alice");
     const valueButton = screen.getByRole("button", { name: "编辑筛选值" });
@@ -455,7 +440,7 @@ describe("WhereFilterBuilder", () => {
     ).toHaveTextContent("1");
   });
 
-  it("字符串列不填值时筛选应生成 = ''", () => {
+  it("字符串列不填值时筛选应生成 = ''", async () => {
     const onFilter = vi.fn();
     const columnTypes = { name: "varchar(50)", id: "bigint", status: "int" };
     render(
@@ -467,10 +452,7 @@ describe("WhereFilterBuilder", () => {
       />
     );
 
-    const selects = screen.getAllByRole("combobox");
-    // 0=组选择，1=列选择
-    fireEvent.mouseDown(selects[1]);
-    fireEvent.click(screen.getByTitle("name"));
+    await pickSearchable("筛选列", "name");
 
     expect(
       screen.getByRole("button", { name: "编辑筛选值" })
@@ -499,7 +481,7 @@ describe("WhereFilterBuilder", () => {
     expect(checkboxes[0]).toBeChecked();
   });
 
-  it("取消勾选后，该条件不参与筛选", () => {
+  it("取消勾选后，该条件不参与筛选", async () => {
     const onFilter = vi.fn();
     render(
       <WhereFilterBuilder
@@ -510,10 +492,7 @@ describe("WhereFilterBuilder", () => {
     );
 
     // 设置筛选条件
-    const selects = screen.getAllByRole("combobox");
-    // 0=组选择，1=列选择
-    fireEvent.mouseDown(selects[1]);
-    fireEvent.click(screen.getByTitle("id"));
+    await pickSearchable("筛选列", "id");
 
     editValue("5");
 
@@ -535,7 +514,7 @@ describe("WhereFilterBuilder", () => {
     expect(filterRows[0].column).toBe("id");
   });
 
-  it("多条件时，仅启用的条件参与筛选", () => {
+  it("多条件时，仅启用的条件参与筛选", async () => {
     const onFilter = vi.fn();
     render(
       <WhereFilterBuilder
@@ -546,21 +525,14 @@ describe("WhereFilterBuilder", () => {
     );
 
     // 设置第一个条件
-    const selects = screen.getAllByRole("combobox");
-    // 0=组选择，1=列选择
-    fireEvent.mouseDown(selects[1]);
-    fireEvent.click(screen.getByTitle("id"));
+    await pickSearchable("筛选列", "id");
 
     editValue("5");
 
     // 添加第二个条件
     fireEvent.click(screen.getByText("添加条件"));
 
-    const allSelects = screen.getAllByRole("combobox");
-    // 第 2 行的列选择：第 0 行有 3 个下拉（组/列/操作符），第 1 行从 index=3 开始，列选择是 index=4
-    fireEvent.mouseDown(allSelects[4]);
-    const nameOptions = screen.getAllByTitle("name");
-    fireEvent.click(nameOptions[nameOptions.length - 1]);
+    await pickSearchable("筛选列", "name", 1);
 
     editValue("Alice", 1);
 
@@ -632,7 +604,7 @@ describe("WhereFilterBuilder", () => {
     expect(filterRows[0].enabled).toBe(true);
   });
 
-  it("修改组后应参与 OR 分组构建", () => {
+  it("修改组后应参与 OR 分组构建", async () => {
     const onFilter = vi.fn();
     render(
       <WhereFilterBuilder
@@ -643,19 +615,13 @@ describe("WhereFilterBuilder", () => {
     );
 
     // 第 1 行：列 id = 1，保持组 1
-    const selects = screen.getAllByRole("combobox");
-    fireEvent.mouseDown(selects[1]); // 第 1 行列选择
-    fireEvent.click(screen.getByTitle("id"));
+    await pickSearchable("筛选列", "id");
     editValue("1");
 
     // 添加第 2 行并改为组 2，列 status = 2
     fireEvent.click(screen.getByText("添加条件"));
-    const allSelects = screen.getAllByRole("combobox");
-    fireEvent.mouseDown(allSelects[3]); // 第 2 行组选择
-    fireEvent.click(screen.getByTitle("组 2"));
-    fireEvent.mouseDown(allSelects[4]); // 第 2 行列选择
-    const statusOptions = screen.getAllByTitle("status");
-    fireEvent.click(statusOptions[statusOptions.length - 1]);
+    await selectOption("条件组", "组 2", 1);
+    await pickSearchable("筛选列", "status", 1);
     editValue("2", 1);
 
     fireEvent.click(screen.getByText("筛选"));

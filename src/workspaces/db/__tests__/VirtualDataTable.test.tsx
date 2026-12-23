@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-import { render, fireEvent } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import type { VirtualDataTableColumn } from "../components/table/VirtualDataTable";
 import {
   createTableRowSource,
@@ -202,7 +202,7 @@ describe("VirtualDataTable", () => {
     const onChange = vi.fn();
     const columns = makeColumns(2);
     const rowSource = makeRows(3, 2);
-    const { container, rerender } = render(
+    const { rerender } = render(
       <VirtualDataTable
         columns={columns}
         rowSource={rowSource}
@@ -211,14 +211,10 @@ describe("VirtualDataTable", () => {
       />
     );
 
-    const allInputs = Array.from(
-      container.querySelectorAll(".ant-checkbox-input")
-    ) as HTMLInputElement[];
-    expect(allInputs.length).toBeGreaterThanOrEqual(4);
-
-    const headerCheckbox = container.querySelector(
-      ".virtual-data-table-header .ant-checkbox-input"
-    ) as HTMLInputElement;
+    expect(screen.getAllByRole("checkbox")).toHaveLength(4);
+    const headerCheckbox = screen.getByRole<HTMLInputElement>("checkbox", {
+      name: "全选当前页",
+    });
     fireEvent.click(headerCheckbox);
     expect(onChange).toHaveBeenCalledWith([
       "page=1|row=0",
@@ -249,57 +245,49 @@ describe("VirtualDataTable", () => {
         rowSelection={{ selectedRowKeys: [], onChange }}
       />
     );
-    const rowInputs = Array.from(
-      container.querySelectorAll(".virtual-data-table-row .ant-checkbox-input")
-    ) as HTMLInputElement[];
-    fireEvent.click(rowInputs[1]!);
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "选择行 page=1|row=1" })
+    );
     expect(onChange).toHaveBeenCalledWith(["page=1|row=1"]);
+
+    // 部分选中时表头为半选，点击后全选。
+    onChange.mockClear();
+    rerender(
+      <VirtualDataTable
+        columns={columns}
+        rowSource={rowSource}
+        height={400}
+        rowSelection={{ selectedRowKeys: ["page=1|row=1"], onChange }}
+      />
+    );
+    expect(headerCheckbox).toBePartiallyChecked();
+    fireEvent.click(headerCheckbox);
+    expect(onChange.mock.lastCall?.[0]).toHaveLength(3);
   });
 
   it("clientReadOnly 时（不传 rowSelection）不渲染行选择列", () => {
     const columns = makeColumns(2);
     const rowSource = makeRows(2, 2);
-    const { container } = render(
+    render(
       <VirtualDataTable columns={columns} rowSource={rowSource} height={400} />
     );
-    expect(
-      container.querySelectorAll(
-        ".virtual-data-table-header .ant-checkbox-input"
-      ).length
-    ).toBe(0);
+    expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   });
 
-  it("视觉 token：容器上注入 --vdt-* CSS 变量，hover/选中等态由 CSS 驱动", () => {
-    const columns = makeColumns(2);
-    const rowSource = makeRows(2, 2);
+  it("奇偶行带有不同 className，斑马纹由样式表驱动", () => {
     const { container } = render(
-      <VirtualDataTable columns={columns} rowSource={rowSource} height={400} />
+      <VirtualDataTable
+        columns={makeColumns(2)}
+        rowSource={makeRows(2, 2)}
+        height={400}
+      />
     );
-    const root = container.querySelector(
-      ".virtual-data-table-container"
-    ) as HTMLElement;
-    expect(root).toBeTruthy();
-    const requiredVars = [
-      "--vdt-bg",
-      "--vdt-header-fill",
-      "--vdt-header-color",
-      "--vdt-cell-split",
-      "--vdt-row-hover",
-      "--vdt-row-selected",
-      "--vdt-row-selected-hover",
-      "--vdt-row-zebra",
-      "--vdt-resize-handle-hover",
-    ];
-    for (const v of requiredVars) {
-      expect(root.style.getPropertyValue(v)).not.toBe("");
-    }
-    // 斑马纹：偶数 / 奇数行有不同 className
     const rows = container.querySelectorAll(".virtual-data-table-row");
     expect(rows[0]?.className).toContain("virtual-data-table-row--even");
     expect(rows[1]?.className).toContain("virtual-data-table-row--odd");
   });
 
-  it("视觉 token：选中行带有 --selected className，未选中不带", () => {
+  it("选中行带有 --selected className，未选中不带", () => {
     const columns = makeColumns(2);
     const rowSource = makeRows(2, 2);
     const onChange = vi.fn();

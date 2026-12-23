@@ -1,9 +1,11 @@
-import { Button, Space, Typography, Modal, Checkbox, Tag } from "antd";
-import { SafeInput } from "../../common/SafeInput";
+import { Loader2 } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { SearchInput } from "../../common/SearchInput";
 import { searchColumns } from "../tableDataUtils";
 import type { useInsertStatementOutput } from "./useInsertStatementOutput";
-
-const { Text } = Typography;
 
 type InsertStatementOutput = ReturnType<typeof useInsertStatementOutput>;
 
@@ -28,105 +30,84 @@ export function InsertStatementModal({
     confirmInsertOutput,
   } = output;
   return (
-    <Modal
+    <WorkspaceDialog
       title={
         insertOutput === "file" ? "导出选中行为 SQL" : "复制为 INSERT 语句"
       }
       open={insertOutput !== null}
-      centered
-      width={420}
-      destroyOnHidden
-      closable={!savingSql}
-      maskClosable={!savingSql}
-      keyboard={!savingSql}
-      onCancel={dismissInsertModal}
+      panelClassName="max-w-[420px]"
+      dismissible={!savingSql}
+      onClose={dismissInsertModal}
       footer={
-        <Space>
-          <Button onClick={dismissInsertModal} disabled={savingSql}>
+        <>
+          <Button
+            variant="outline"
+            onClick={dismissInsertModal}
+            disabled={savingSql}
+          >
             取消
           </Button>
           <Button
-            type="primary"
-            loading={insertOutputLoading}
-            disabled={
-              insertSelectedColumns.length === 0 || insertOutputLoading
-            }
+            aria-busy={insertOutputLoading}
+            disabled={insertSelectedColumns.length === 0 || insertOutputLoading}
             onClick={() => void confirmInsertOutput()}
           >
+            {insertOutputLoading ? <Loader2 className="animate-spin" /> : null}
             {insertOutput === "file" ? "选择保存路径" : "复制"}
           </Button>
-        </Space>
+        </>
       }
     >
-      <div
-        style={{
-          display: "flex",
-          justifyContent: "flex-end",
-          marginBottom: 8,
-        }}
-      >
-        <Space size={4}>
-          <Button
-            type="link"
-            size="small"
-            onClick={() => setInsertSelectedColumns(insertColumnNames)}
-          >
-            全选
-          </Button>
-          <Button
-            type="link"
-            size="small"
-            onClick={() => setInsertSelectedColumns([])}
-          >
-            全不选
-          </Button>
-        </Space>
+      <div className="mb-2 flex items-center justify-end">
+        {insertColumnNames.length > 10 && (
+          <SearchInput
+            aria-label="搜索列名"
+            placeholder="搜索列名..."
+            value={insertColumnSearch}
+            onChange={setInsertColumnSearch}
+          />
+        )}
+        <Button
+          variant="link"
+          size="compact-sm"
+          onClick={() => setInsertSelectedColumns(insertColumnNames)}
+        >
+          全选
+        </Button>
+        <Button
+          variant="link"
+          size="compact-sm"
+          onClick={() => setInsertSelectedColumns([])}
+        >
+          全不选
+        </Button>
       </div>
-      {insertColumnNames.length > 10 && (
-        <SafeInput
-          size="small"
-          placeholder="搜索列名..."
-          value={insertColumnSearch}
-          onChange={(e) => setInsertColumnSearch(e.target.value)}
-          style={{ marginBottom: 8 }}
-          allowClear
-        />
-      )}
       {insertColumnNames.length === 0 ? (
-        <Text type="secondary" style={{ fontSize: 12 }}>
-          没有可选择的列
-        </Text>
+        <div className="text-xs text-muted-foreground">没有可选择的列</div>
       ) : null}
-      <div style={{ maxHeight: 360, overflowY: "auto" }}>
+      <div className="flex max-h-[360px] flex-col gap-1 overflow-y-auto">
         {searchColumns(insertColumnNames, insertColumnSearch).map((col) => (
-          <div key={col} style={{ padding: "2px 0" }}>
-            <Checkbox
-              checked={insertSelectedColumns.includes(col)}
-              onChange={() =>
-                setInsertSelectedColumns((prev) =>
-                  prev.includes(col)
-                    ? prev.filter((name) => name !== col)
-                    : [...prev, col]
-                )
-              }
-            >
-              <Text style={{ fontSize: 12 }}>{col}</Text>
-              {primaryKeyColumns.includes(col) && (
-                <Tag
-                  color="gold"
-                  style={{
-                    marginInlineStart: 6,
-                    fontSize: 10,
-                    lineHeight: "16px",
-                  }}
-                >
-                  主键
-                </Tag>
-              )}
-            </Checkbox>
-          </div>
+          <Checkbox
+            key={col}
+            className="py-0.5 text-xs [overflow-wrap:anywhere]"
+            checked={insertSelectedColumns.includes(col)}
+            onChange={() =>
+              setInsertSelectedColumns((prev) =>
+                prev.includes(col)
+                  ? prev.filter((name) => name !== col)
+                  : [...prev, col]
+              )
+            }
+          >
+            {col}
+            {primaryKeyColumns.includes(col) && (
+              <Badge variant="warning" className="ml-1.5 px-1.5 py-0">
+                主键
+              </Badge>
+            )}
+          </Checkbox>
         ))}
       </div>
-    </Modal>
+    </WorkspaceDialog>
   );
 }

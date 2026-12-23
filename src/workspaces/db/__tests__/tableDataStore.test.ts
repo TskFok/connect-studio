@@ -1002,6 +1002,29 @@ describe("tableDataStore", () => {
       ).toBe(true);
       expect(useTableDataStore.getState().totalCountStale).toBe(true);
     });
+
+    it("写入失败时记录错误并抛出，不重新加载", async () => {
+      mockApi.insertRow.mockRejectedValue("插入失败");
+
+      await expect(
+        useTableDataStore.getState().insertRow("conn-1", "mydb", "users", { name: "Charlie" })
+      ).rejects.toBe("插入失败");
+
+      expect(useTableDataStore.getState().dataError).toBe("插入失败");
+      expect(useTableDataStore.getState().dataLoading).toBe(false);
+      expect(mockApi.queryTableData).not.toHaveBeenCalled();
+    });
+
+    it("已写入但刷新失败时只记录错误，不视为插入失败", async () => {
+      mockApi.insertRow.mockResolvedValue(1);
+      mockApi.queryTableData.mockRejectedValue("刷新失败");
+
+      await useTableDataStore
+        .getState()
+        .insertRow("conn-1", "mydb", "users", { name: "Charlie" });
+
+      expect(useTableDataStore.getState().dataError).toBe("刷新失败");
+    });
   });
 
   describe("deleteRows", () => {
@@ -1026,6 +1049,29 @@ describe("tableDataStore", () => {
         ]![8]
       ).toBe(true);
       expect(useTableDataStore.getState().totalCountStale).toBe(true);
+    });
+
+    it("写入失败时记录错误并抛出，不重新加载", async () => {
+      mockApi.deleteRows.mockRejectedValue("删除失败");
+
+      await expect(
+        useTableDataStore.getState().deleteRows("conn-1", "mydb", "users", [{ id: 1 }])
+      ).rejects.toBe("删除失败");
+
+      expect(useTableDataStore.getState().dataError).toBe("删除失败");
+      expect(useTableDataStore.getState().dataLoading).toBe(false);
+      expect(mockApi.queryTableData).not.toHaveBeenCalled();
+    });
+
+    it("已写入但刷新失败时只记录错误，不视为删除失败", async () => {
+      mockApi.deleteRows.mockResolvedValue(1);
+      mockApi.queryTableData.mockRejectedValue("刷新失败");
+
+      await useTableDataStore
+        .getState()
+        .deleteRows("conn-1", "mydb", "users", [{ id: 1 }]);
+
+      expect(useTableDataStore.getState().dataError).toBe("刷新失败");
     });
   });
 

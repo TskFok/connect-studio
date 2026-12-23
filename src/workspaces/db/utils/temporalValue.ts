@@ -110,6 +110,11 @@ export function parseTemporalValue(
   return parsed.isValid() ? parsed : null;
 }
 
+/** 当前的本地墙上时刻，与 parseTemporalValue 一样以 UTC 作为容器。 */
+export function wallClockNow(): Dayjs {
+  return dayjs.utc(dayjs().format(TEMPORAL_FORMATS.datetime));
+}
+
 export function formatTemporalValue(
   date: Dayjs,
   kind: TemporalKind,

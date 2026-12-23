@@ -1,8 +1,10 @@
-import { describe, it, expect, vi } from "vitest";
-import React from "react";
-import { render, fireEvent } from "@testing-library/react";
-import { SafeInput, SafeInputPassword, SafeTextArea } from "../components/common/SafeInput";
-import { sanitizeQuotes } from "../utils/safeInputUtils";
+import { createElement } from "react";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { SearchInput } from "../components/common/SearchInput";
+import { readSafeInputValue, sanitizeQuotes } from "../utils/safeInputUtils";
 
 describe("sanitizeQuotes", () => {
   it("空字符串不变", () => {
@@ -46,64 +48,48 @@ describe("sanitizeQuotes", () => {
   });
 });
 
-describe("SafeInput", () => {
-  it("渲染后 input 具有 autoCapitalize / autoCorrect / spellCheck 属性", () => {
-    render(React.createElement(SafeInput, { placeholder: "test" }));
-    const input = document.querySelector("input")!;
-    expect(input).toBeInTheDocument();
-    expect(input.getAttribute("autocapitalize")).toBe("off");
-    expect(input.getAttribute("autocorrect")).toBe("off");
-    expect(input.getAttribute("spellcheck")).toBe("false");
-  });
+describe("readSafeInputValue", () => {
+  it.each(["input", "textarea"] as const)(
+    "%s 中的弯引号就地还原为直引号，并保持光标位置",
+    (tag) => {
+      const field = document.createElement(tag);
+      field.value = "a = \u201Cx\u201D and b";
+      field.setSelectionRange(5, 5);
+      expect(readSafeInputValue(field)).toBe('a = "x" and b');
+      expect(field.value).toBe('a = "x" and b');
+      expect(field.selectionStart).toBe(5);
+    }
+  );
 
-  it("onChange 中弯引号被替换为直引号", () => {
-    const onChange = vi.fn();
-    render(React.createElement(SafeInput, { onChange }));
-    const input = document.querySelector("input")!;
-    fireEvent.change(input, { target: { value: "\u201Chello\u201D" } });
-    expect(onChange).toHaveBeenCalled();
-    const event = onChange.mock.calls[0][0];
-    expect(event.target.value).toBe('"hello"');
-  });
-
-  it("无弯引号时 onChange 正常透传", () => {
-    const onChange = vi.fn();
-    render(React.createElement(SafeInput, { onChange }));
-    const input = document.querySelector("input")!;
-    fireEvent.change(input, { target: { value: "normal text" } });
-    expect(onChange).toHaveBeenCalled();
-    const event = onChange.mock.calls[0][0];
-    expect(event.target.value).toBe("normal text");
+  it("无弯引号时原样返回，不改写输入框", () => {
+    const input = document.createElement("input");
+    input.value = "normal text";
+    input.setSelectionRange(3, 6);
+    expect(readSafeInputValue(input)).toBe("normal text");
+    expect([input.selectionStart, input.selectionEnd]).toEqual([3, 6]);
   });
 });
 
-describe("SafeInputPassword", () => {
-  it("渲染后 input 具有 autoCapitalize / autoCorrect 属性", () => {
-    render(React.createElement(SafeInputPassword, { placeholder: "pwd" }));
-    const input = document.querySelector("input")!;
-    expect(input).toBeInTheDocument();
-    expect(input.getAttribute("autocapitalize")).toBe("off");
-    expect(input.getAttribute("autocorrect")).toBe("off");
-  });
-});
-
-describe("SafeTextArea", () => {
-  it("渲染后 textarea 具有 autoCapitalize / autoCorrect / spellCheck 属性", () => {
-    render(React.createElement(SafeTextArea, { placeholder: "text" }));
-    const textarea = document.querySelector("textarea")!;
-    expect(textarea).toBeInTheDocument();
-    expect(textarea.getAttribute("autocapitalize")).toBe("off");
-    expect(textarea.getAttribute("autocorrect")).toBe("off");
-    expect(textarea.getAttribute("spellcheck")).toBe("false");
+describe("输入框的自动处理", () => {
+  it.each([
+    ["Input", Input],
+    ["Textarea", Textarea],
+  ] as const)("%s 关闭自动大写、自动纠正与拼写检查", (_, Field) => {
+    render(createElement(Field as typeof Input, { "aria-label": "字段" }));
+    const field = screen.getByRole("textbox", { name: "字段" });
+    expect(field).toHaveAttribute("autocapitalize", "none");
+    expect(field).toHaveAttribute("autocorrect", "off");
+    expect(field).toHaveAttribute("spellcheck", "false");
   });
 
-  it("onChange 中弯引号被替换", () => {
+  it("搜索框的弯引号还原为直引号", () => {
     const onChange = vi.fn();
-    render(React.createElement(SafeTextArea, { onChange }));
-    const textarea = document.querySelector("textarea")!;
-    fireEvent.change(textarea, { target: { value: "\u2018test\u2019" } });
-    expect(onChange).toHaveBeenCalled();
-    const event = onChange.mock.calls[0][0];
-    expect(event.target.value).toBe("'test'");
+    render(
+      createElement(SearchInput, { "aria-label": "搜索", value: "", onChange })
+    );
+    fireEvent.change(screen.getByRole("textbox", { name: "搜索" }), {
+      target: { value: "\u201Cname\u201D" },
+    });
+    expect(onChange).toHaveBeenCalledWith('"name"');
   });
 });

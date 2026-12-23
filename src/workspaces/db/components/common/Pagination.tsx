@@ -15,12 +15,20 @@ export interface PaginationProps {
   total: number;
   /** 不提供则每页数量固定，不显示选择框。 */
   pageSizeOptions?: number[];
-  onChange: (page: number, pageSize: number) => void;
+  /** 仅“上一页/下一页”带 direction，用于区分顺序翻页与跳页。 */
+  onChange: (
+    page: number,
+    pageSize: number,
+    direction?: "next" | "previous"
+  ) => void;
+  disabled?: boolean;
   className?: string;
   /** 导航区的读屏名称；同一界面有多个分页时用于区分。 */
   label?: string;
   /** 总数的单位。 */
   unit?: string;
+  /** 替换默认的总数说明，如正在统计。 */
+  summary?: string;
 }
 
 /** 分页条：总数、页码、省略处跳 5 页，以及可选的每页行数。 */
@@ -33,6 +41,8 @@ export function Pagination({
   className,
   label = "分页",
   unit = "行",
+  summary = `共 ${total} ${unit}`,
+  disabled = false,
 }: PaginationProps) {
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
   const goTo = (next: number) =>
@@ -53,13 +63,18 @@ export function Pagination({
       )}
       aria-label={`第 ${value} 页`}
       aria-current={value === page ? "page" : undefined}
+      disabled={disabled}
       onClick={() => goTo(value)}
     >
       {value}
     </Button>
   );
   const jumpButton = (label: string, target: number) => (
-    <IconButton label={label} onClick={() => goTo(target)}>
+    <IconButton
+      label={label}
+      disabled={disabled}
+      onClick={() => goTo(target)}
+    >
       <Ellipsis />
     </IconButton>
   );
@@ -70,12 +85,12 @@ export function Pagination({
       className={cn("flex flex-wrap items-center gap-0.5 text-xs", className)}
     >
       <span className="mr-2 text-muted-foreground">
-        共 {total} {unit}
+        {summary}
       </span>
       <IconButton
         label="上一页"
-        disabled={page <= 1}
-        onClick={() => goTo(page - 1)}
+        disabled={disabled || page <= 1}
+        onClick={() => onChange(page - 1, pageSize, "previous")}
       >
         <ChevronLeft />
       </IconButton>
@@ -88,8 +103,8 @@ export function Pagination({
       {end < pageCount ? pageButton(pageCount) : null}
       <IconButton
         label="下一页"
-        disabled={page >= pageCount}
-        onClick={() => goTo(page + 1)}
+        disabled={disabled || page >= pageCount}
+        onClick={() => onChange(page + 1, pageSize, "next")}
       >
         <ChevronRight />
       </IconButton>
@@ -98,6 +113,7 @@ export function Pagination({
           aria-label="每页行数"
           className="ml-1 h-7 w-auto px-2"
           value={String(pageSize)}
+          disabled={disabled}
           onChange={(value) => onChange(page, Number(value))}
           options={pageSizeOptions.map((size) => ({
             value: String(size),

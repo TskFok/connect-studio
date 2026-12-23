@@ -1,7 +1,12 @@
-import { useState, useEffect, useRef, type Ref } from "react";
-import { Select, Button, Space, Checkbox } from "antd";
+import { useState, useEffect, useRef } from "react";
+import { CircleMinus, Pencil, Plus, Search } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { cn } from "@/lib/utils";
+import { IconButton } from "../common/IconButton";
+import { OptionSelect } from "../common/OptionSelect";
+import { SearchableSelect } from "../common/SearchableSelect";
 import { FilterValueEditor } from "./FilterValueEditor";
-import { SearchOutlined, PlusOutlined, MinusCircleOutlined } from "../common/icons";
 import {
   buildWhereClauseFromFilters,
   columnSupportsEmptyStringValue,
@@ -30,8 +35,8 @@ interface WhereFilterBuilderProps {
   onClear?: () => void;
   /** 主按钮文案（默认：筛选）。用于在弹窗场景下显示“保存并应用”等。 */
   primaryButtonText?: string;
-  /** 供外层弹窗在打开完成后聚焦保存按钮 */
-  primaryButtonRef?: Ref<HTMLButtonElement>;
+  /** 挂载后聚焦主按钮，供弹窗打开后直接用快捷键应用 */
+  autoFocusPrimary?: boolean;
   /** 清空按钮文案（默认：清空） */
   clearButtonText?: string;
 }
@@ -87,7 +92,7 @@ export function WhereFilterBuilder({
   onFilter,
   onClear,
   primaryButtonText,
-  primaryButtonRef,
+  autoFocusPrimary,
   clearButtonText,
 }: WhereFilterBuilderProps) {
   const [rows, setRows] = useState<FilterRow[]>(() =>
@@ -95,6 +100,7 @@ export function WhereFilterBuilder({
       ? configsToFilterRows(initialFilterRows)
       : [createEmptyRow()]
   );
+  const [editingRowId, setEditingRowId] = useState<string | null>(null);
   const prevInitialRef = useRef<WhereFilterConfig[] | undefined>(initialFilterRows);
   const selfTriggeredRef = useRef(false);
   const whereSqlDialect = normalizeDatabaseType(databaseType);
@@ -204,137 +210,165 @@ export function WhereFilterBuilder({
         (r.value2 ?? "").trim()
     );
 
+  // 切换表会重建全部行，此时旧行的值弹窗随之关闭。
+  const editingRow = rows.find((row) => row.id === editingRowId);
+
   return (
-    <Space
-      direction="vertical"
-      size="small"
-      wrap
-      onKeyDown={(event) => {
-        if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
-        event.stopPropagation();
-        event.preventDefault();
-        if (
-          event.nativeEvent.isComposing ||
-          event.keyCode === 229 ||
-          event.repeat
-        ) {
-          return;
-        }
-        handleSearch();
-      }}
-    >
-      {rows.map((row) => (
-        <FilterRowInput
-          key={row.id}
-          row={row}
-          columns={columns}
-          onUpdate={(updates) => updateRow(row.id, updates)}
-          onRemove={
-            rows.length > 1 ? () => removeRow(row.id) : undefined
+    <>
+      <div
+        className="flex flex-col items-start gap-2"
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey))
+            return;
+          event.stopPropagation();
+          event.preventDefault();
+          if (
+            event.nativeEvent.isComposing ||
+            event.keyCode === 229 ||
+            event.repeat
+          ) {
+            return;
           }
-        />
-      ))}
-      <Space wrap size="small">
-        <Button
-          type="dashed"
-          size="small"
-          icon={<PlusOutlined />}
-          onClick={addRow}
-        >
-          添加条件
-        </Button>
-        <Button
-          type="primary"
-          size="small"
-          ref={primaryButtonRef}
-          icon={<SearchOutlined />}
-          onClick={handleSearch}
-        >
-          {primaryButtonText ?? "筛选"}
-        </Button>
-        {hasAnyFilter && (
-          <Button size="small" onClick={handleClear}>
-            {clearButtonText ?? "清空"}
+          handleSearch();
+        }}
+      >
+        {rows.map((row) => (
+          <FilterRowInput
+            key={row.id}
+            row={row}
+            columns={columns}
+            onUpdate={(updates) => updateRow(row.id, updates)}
+            onEditValue={() => setEditingRowId(row.id)}
+            onRemove={rows.length > 1 ? () => removeRow(row.id) : undefined}
+          />
+        ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            variant="outline"
+            size="compact-sm"
+            className="border-dashed"
+            onClick={addRow}
+          >
+            <Plus />
+            添加条件
           </Button>
-        )}
-      </Space>
-    </Space>
+          <Button
+            size="compact-sm"
+            autoFocus={autoFocusPrimary}
+            onClick={handleSearch}
+          >
+            <Search />
+            {primaryButtonText ?? "筛选"}
+          </Button>
+          {hasAnyFilter && (
+            <Button variant="outline" size="compact-sm" onClick={handleClear}>
+              {clearButtonText ?? "清空"}
+            </Button>
+          )}
+        </div>
+      </div>
+      {/* 放在行外：行被禁用时会变淡；也避免弹窗内的快捷键连带应用筛选。 */}
+      {editingRow ? (
+        <FilterValueEditor
+          key={editingRow.id}
+          filter={editingRow}
+          onConfirm={(values) => {
+            updateRow(editingRow.id, values);
+            setEditingRowId(null);
+          }}
+          onClose={() => setEditingRowId(null)}
+        />
+      ) : null}
+    </>
   );
 }
+
+const GROUP_OPTIONS = Array.from({ length: 6 }, (_, i) => ({
+  value: String(i + 1),
+  label: `组 ${i + 1}`,
+}));
 
 function FilterRowInput({
   row,
   columns,
   onUpdate,
+  onEditValue,
   onRemove,
 }: {
   row: FilterRow;
   columns: string[];
   onUpdate: (updates: Partial<FilterRow>) => void;
+  onEditValue: () => void;
   onRemove?: () => void;
 }) {
-  const needsNoValue = NO_VALUE_OPERATORS.includes(row.operator as WhereOperator);
+  const needsNoValue = NO_VALUE_OPERATORS.includes(row.operator);
   const enabled = row.enabled !== false;
+  const preview = TWO_VALUE_OPERATORS.includes(row.operator)
+    ? `${row.value || "起始值"} ~ ${row.value2 || "结束值"}`
+    : row.value || "点击输入值";
 
   return (
-    <Space wrap size="small" align="center" style={enabled ? undefined : { opacity: 0.45 }}>
-      <Select
-        size="small"
-        style={{ width: 92 }}
-        value={(row.group ?? "1").trim() || "1"}
-        onChange={(v) => onUpdate({ group: v })}
-        options={Array.from({ length: 6 }, (_, i) => {
-          const v = String(i + 1);
-          return { label: `组 ${v}`, value: v };
-        })}
-        title="不同组之间用 OR 连接；同组内用 AND 连接"
-      />
+    <div
+      className={cn(
+        "flex flex-wrap items-center gap-2",
+        !enabled && "opacity-45"
+      )}
+    >
+      <span title="不同组之间用 OR 连接；同组内用 AND 连接">
+        <OptionSelect
+          aria-label="条件组"
+          className="h-7 w-[92px] px-2"
+          value={(row.group ?? "1").trim() || "1"}
+          onChange={(group) => onUpdate({ group })}
+          options={GROUP_OPTIONS}
+        />
+      </span>
       <Checkbox
         checked={enabled}
         onChange={(e) => onUpdate({ enabled: e.target.checked })}
+        aria-label="启用此条件"
         title={enabled ? "点击禁用此条件" : "点击启用此条件"}
-        style={enabled ? undefined : { opacity: 1 }}
       />
-      <Select
+      <SearchableSelect
+        aria-label="筛选列"
         placeholder="选择列"
-        size="small"
-        value={row.column || undefined}
-        onChange={(v) => onUpdate({ column: v })}
-        style={{ width: 140 }}
-        allowClear
-        showSearch
-        optionFilterProp="label"
-        filterOption={(input, option) =>
-          (option?.label ?? "")
-            .toString()
-            .toLowerCase()
-            .includes(input.toLowerCase())
-        }
-        options={columns.map((c) => ({ value: c, label: c }))}
+        className="min-h-7 w-[160px] px-2"
+        options={columns}
+        values={row.column ? [row.column] : []}
+        onSelect={(column) => onUpdate({ column })}
       />
-      <Select
+      <OptionSelect
+        aria-label="操作符"
         placeholder="操作符"
-        size="small"
+        className="h-7 w-[160px] px-2"
         value={row.operator}
-        onChange={(v) => onUpdate({ operator: v as WhereOperator })}
-        style={{ width: 160 }}
-        options={WHERE_OPERATORS.map((o) => ({
-          value: o.value,
-          label: o.label,
-        }))}
+        onChange={(operator) =>
+          onUpdate({ operator: operator as WhereOperator })
+        }
+        options={WHERE_OPERATORS}
       />
       {!needsNoValue && (
-        <FilterValueEditor filter={row} onChange={onUpdate} />
+        <Button
+          variant="outline"
+          size="compact-sm"
+          className="w-[200px] justify-start font-normal"
+          aria-label="编辑筛选值"
+          title={preview}
+          onClick={(event) => {
+            // macOS 点击按钮不会聚焦；先聚焦，弹窗关闭后才能回到这里继续使用快捷键。
+            event.currentTarget.focus();
+            onEditValue();
+          }}
+        >
+          <Pencil />
+          <span className="truncate">{preview}</span>
+        </Button>
       )}
       {onRemove && (
-        <Button
-          type="text"
-          size="small"
-          icon={<MinusCircleOutlined />}
-          onClick={onRemove}
-          title="删除该条件"
-        />
+        <IconButton label="删除该条件" onClick={onRemove}>
+          <CircleMinus />
+        </IconButton>
       )}
-    </Space>
+    </div>
   );
 }

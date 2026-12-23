@@ -1315,64 +1315,100 @@
 }
 
 /* ========== VirtualDataTable: 行+列虚拟化表格 ==========
- * 颜色全部由 VirtualDataTable 通过 antd token 写入 --vdt-* 变量后驱动，
- * 此处仅维护 hover / 斑马纹 / 选中 / resize 手柄等交互态。
+ * 位置与尺寸由组件的内联样式给出，其余样式都在这里，避免逐格计算。
  * 注意：不要在容器或 header 上加 contain: paint —— 会破坏 position: sticky。 */
 .db-workspace-root .virtual-data-table-container {
-  /* 表头/单元格内的文字默认不可选，以免拖动列宽或选行时误触发选择。
-     用户进入"编辑"态的输入框由 antd Input 自带 user-select 重置覆盖。 */
+  position: relative;
+  width: 100%;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  border: 1px solid var(--border);
+  border-radius: var(--cs-radius-lg);
+  background: var(--surface);
+  color: var(--text-1);
+  font-size: var(--cs-font-size-sm);
+  /* 避免拖动列宽或选行时误选文字；编辑框自行恢复可选。 */
   user-select: none;
   -webkit-user-select: none;
 }
 
-/* 表头不透明背景：linear-gradient(fill, fill) 把半透明 fillAlter 铺成单色 mask，
-   再叠加在 colorBgContainer 实色底上，等价于"实色底 + fillAlter 叠加"的视觉，
-   避免横向滚动时表头露出下层 cell。 */
 .db-workspace-root .virtual-data-table-header {
-  user-select: none;
-  -webkit-user-select: none;
-  background-color: var(--vdt-bg);
-  background-image: linear-gradient(
-    var(--vdt-header-fill),
-    var(--vdt-header-fill)
-  );
+  position: sticky;
+  top: 0;
+  left: 0;
+  z-index: 3;
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-2);
 }
 
-/* 每个 header cell 是绝对定位，自身需要复合背景才能不透明。 */
+.db-workspace-root .virtual-data-table-header-cell,
+.db-workspace-root .virtual-data-table-cell {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  padding-inline: 8px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+/* 背景必须不透明，否则横向滚动时会透出下层单元格。 */
 .db-workspace-root .virtual-data-table-header-cell {
-  background-color: var(--vdt-bg);
-  background-image: linear-gradient(
-    var(--vdt-header-fill),
-    var(--vdt-header-fill)
-  );
-  transition: background-color 0.15s ease;
+  background: var(--surface-2);
+  font-weight: 600;
+}
+
+.db-workspace-root .virtual-data-table-cell--wrap {
+  white-space: normal;
+}
+
+.db-workspace-root .virtual-data-table-header-content,
+.db-workspace-root .virtual-data-table-cell-content {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.db-workspace-root .virtual-data-table-header-content {
+  display: flex;
+  align-items: center;
+}
+
+.db-workspace-root .virtual-data-table-empty {
+  position: absolute;
+  left: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
 }
 
 .db-workspace-root .virtual-data-table-row {
+  position: absolute;
+  left: 0;
   transition: background-color 0.12s ease;
 }
 
-/* 斑马纹：偶数行使用更淡的 token (colorFillQuaternary)，奇数行透明（沿用容器底色） */
 .db-workspace-root .virtual-data-table-row--odd {
-  background: var(--vdt-row-zebra);
-}
-.db-workspace-root .virtual-data-table-row--even {
-  background: transparent;
+  background: var(--surface-2);
 }
 
-/* 选中：奇偶都覆盖到 controlItemBgActive */
-.db-workspace-root .virtual-data-table-row--selected,
-.db-workspace-root .virtual-data-table-row--selected.virtual-data-table-row--odd,
-.db-workspace-root .virtual-data-table-row--selected.virtual-data-table-row--even {
-  background: var(--vdt-row-selected);
+.db-workspace-root .virtual-data-table-row:hover {
+  background: var(--surface-3);
 }
 
-/* hover：未选中时使用 controlItemBgHover；已选中时叠加更深的 hover 色 */
-.db-workspace-root .virtual-data-table-row:not(.virtual-data-table-row--selected):hover {
-  background: var(--vdt-row-hover);
+.db-workspace-root .virtual-data-table-row--selected {
+  background: var(--accent-soft);
 }
+
 .db-workspace-root .virtual-data-table-row--selected:hover {
-  background: var(--vdt-row-selected-hover);
+  background: color-mix(in srgb, var(--accent-soft) 70%, var(--accent-border));
 }
 
 /* 数据表格高度调节条：位于表格底部，拖拽上下改变表格高度，双击重置为自动撑满 */
@@ -1389,22 +1425,12 @@
 }
 .db-workspace-root .table-data-resize-bar:hover,
 .db-workspace-root .table-data-resize-bar.is-active {
-  background: var(--vdt-row-hover, var(--bg-hover));
-  border-top-color: var(--vdt-resize-handle-hover, var(--accent));
-  border-bottom-color: var(--vdt-resize-handle-hover, var(--accent));
+  background: var(--surface-3);
+  border-top-color: var(--accent);
+  border-bottom-color: var(--accent);
 }
 
-/* 工具栏筛选徽标：避免被 button/tooltip 的 overflow 裁切 */
-.db-workspace-root .table-data-filter-badge.ant-badge {
-  overflow: visible;
-}
-.table-data-filter-badge .ant-badge-count {
-  box-shadow: 0 0 0 1px var(--vdt-bg, var(--surface));
-  pointer-events: none;
-}
-
-/* 列宽调节手柄：右侧竖线 + 悬停高亮（与原 antd 表头视觉一致）。
-   悬停 / 拖动态使用加宽的 border 替代背景渐变，避免依赖 color-mix。 */
+/* 列宽调节手柄：右侧竖线 + 悬停高亮。 */
 .db-workspace-root .virtual-data-table-resize-handle {
   position: absolute;
   top: 0;
@@ -1415,13 +1441,13 @@
   z-index: 2;
   pointer-events: auto;
   touch-action: none;
-  border-right: 2px solid var(--vdt-cell-split, var(--border));
+  border-right: 2px solid var(--border);
   transition: border-color 0.15s ease, border-right-width 0.15s ease;
 }
 .db-workspace-root .virtual-data-table-resize-handle:hover,
 .db-workspace-root .virtual-data-table-resize-handle:active {
   border-right-width: 3px;
-  border-right-color: var(--vdt-resize-handle-hover, var(--accent));
+  border-right-color: var(--accent-border);
 }
 
 /* ========== 列表表头可调节列宽（数据库表列表等） ========== */
@@ -1470,14 +1496,14 @@
   z-index: 2;
   pointer-events: auto;
   touch-action: none;
-  border-right: 2px solid var(--vdt-cell-split, var(--border));
+  border-right: 2px solid var(--border);
   transition: border-color 0.15s ease, border-right-width 0.15s ease;
 }
 
 .db-workspace-root .resizable-table-header-handle:hover,
 .db-workspace-root .resizable-table-header-handle:active {
   border-right-width: 3px;
-  border-right-color: var(--vdt-resize-handle-hover, var(--accent));
+  border-right-color: var(--accent);
 }
 
 /* ========== 快捷键帮助弹窗 ========== */

@@ -144,16 +144,23 @@ function seedStores(
   useTableColumnSettingsStore.setState({ settings: {} });
 }
 
+const clickButton = (name: string) =>
+  fireEvent.click(screen.getByRole("button", { name }));
+
 describe("TableData 分页栏", () => {
   const resizeObserverBeforeTest = globalThis.ResizeObserver;
-  const originalSetPage = useTableDataStore.getState().setPage;
+  const { setPage: originalSetPage, setPageSize: originalSetPageSize } =
+    useTableDataStore.getState();
 
   beforeEach(() => {
     renderToaster();
     vi.resetAllMocks();
     vi.mocked(api.cancelTableQuery).mockResolvedValue(true);
     vi.mocked(writeText).mockResolvedValue(undefined);
-    useTableDataStore.setState({ setPage: originalSetPage });
+    useTableDataStore.setState({
+      setPage: originalSetPage,
+      setPageSize: originalSetPageSize,
+    });
     localStorage.clear();
 
     globalThis.ResizeObserver = class {
@@ -187,7 +194,10 @@ describe("TableData 分页栏", () => {
   });
 
   afterEach(() => {
-    useTableDataStore.setState({ setPage: originalSetPage });
+    useTableDataStore.setState({
+      setPage: originalSetPage,
+      setPageSize: originalSetPageSize,
+    });
     globalThis.ResizeObserver = resizeObserverBeforeTest;
     resetTableSlotHeightModuleCacheForTests();
     vi.restoreAllMocks();
@@ -224,31 +234,57 @@ describe("TableData 分页栏", () => {
       setPage,
       tableDataCache: { "conn-1|mydb|users": snapshot },
     });
-    const { container } = render(<TableData />);
-    fireEvent.click(container.querySelector(".ant-pagination-next")!);
+    render(<TableData />);
+    clickButton("下一页");
     expect(setPage).toHaveBeenLastCalledWith(3, "next");
-    fireEvent.keyDown(container.querySelector(".ant-pagination-prev")!, {
-      key: "Enter",
-      keyCode: 13,
-    });
+    clickButton("上一页");
     expect(setPage).toHaveBeenLastCalledWith(1, "previous");
-    fireEvent.click(container.querySelector(".ant-pagination-item-3")!);
+    clickButton("第 3 页");
     expect(setPage).toHaveBeenLastCalledWith(3);
+    expect(setPage).toHaveBeenCalledTimes(3);
 
-    const jumpInput = container.querySelector(
-      ".ant-pagination-options-quick-jumper input"
-    )!;
-    fireEvent.change(jumpInput, { target: { value: "3" } });
-    fireEvent.keyUp(jumpInput, { key: "Enter", keyCode: 13 });
-    expect(setPage).toHaveBeenLastCalledWith(3);
+    const jumpInput = screen.getByRole("textbox", { name: "跳至页码" });
+    fireEvent.change(jumpInput, { target: { value: "4" } });
+    fireEvent.keyDown(jumpInput, { key: "Enter" });
+    expect(setPage).toHaveBeenLastCalledWith(4);
+    expect(jumpInput).toHaveValue("");
+
+    // 超出范围时跳到最后一页；空输入不跳转。
+    fireEvent.change(jumpInput, { target: { value: "999" } });
+    fireEvent.keyDown(jumpInput, { key: "Enter" });
+    expect(setPage).toHaveBeenLastCalledWith(10);
+    fireEvent.keyDown(jumpInput, { key: "Enter" });
+    expect(setPage).toHaveBeenCalledTimes(5);
+  });
+
+  it("每页行数在有效范围内即时生效，超出范围时离开输入框后收敛", () => {
+    const setPageSize = vi.fn();
+    seedStores({ setPageSize });
+    render(<TableData />);
+    const input = screen.getByRole("spinbutton", { name: "每页行数" });
+    expect(input).toHaveValue(50);
+    fireEvent.change(input, { target: { value: "200" } });
+    expect(setPageSize).toHaveBeenLastCalledWith(200);
+
+    setPageSize.mockClear();
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.change(input, { target: { value: "99999" } });
+    expect(setPageSize).not.toHaveBeenCalled();
+    fireEvent.blur(input);
+    expect(setPageSize).toHaveBeenCalledExactlyOnceWith(10000);
+    expect(input).toHaveValue(50);
   });
 
   it("加载期间禁用翻页，避免新页码使用旧边界", async () => {
     const setPage = vi.fn();
     seedStores({ setPage });
-    const { container } = render(<TableData />);
+    render(<TableData />);
     await act(async () => useTableDataStore.setState({ dataLoading: true }));
-    fireEvent.click(container.querySelector(".ant-pagination-next")!);
+    for (const name of ["上一页", "下一页", "第 2 页"]) {
+      expect(screen.getByRole("button", { name })).toBeDisabled();
+    }
+    expect(screen.getByRole("textbox", { name: "跳至页码" })).toBeDisabled();
+    clickButton("下一页");
     expect(setPage).not.toHaveBeenCalled();
   });
 
@@ -260,7 +296,7 @@ describe("TableData 分页栏", () => {
       .mockReturnValueOnce(data.promise)
       .mockResolvedValue(refreshedUsers);
     vi.mocked(api.cancelTableQuery).mockReturnValue(cancellation.promise);
-    const { container } = render(<TableData />);
+    render(<TableData />);
 
     fireEvent.click(screen.getByRole("button", { name: "刷新数据" }));
     const cancelButton = await screen.findByRole("button", {
@@ -271,9 +307,7 @@ describe("TableData 分页栏", () => {
 
     expect(useTableDataStore.getState().dataLoading).toBe(false);
     expect(screen.queryByRole("button", { name: "中断加载" })).toBeNull();
-    expect(screen.getByRole("button", { name: "刷新数据" })).not.toHaveClass(
-      "ant-btn-loading"
-    );
+    expect(screen.getByRole("button", { name: "刷新数据" })).toBeEnabled();
     await act(async () => {
       data.resolve(refreshedUsers);
       cancellation.resolve(true);
@@ -282,7 +316,7 @@ describe("TableData 分页栏", () => {
     expect(api.queryTableData).toHaveBeenCalledTimes(1);
     expect(await screen.findByText("已中断加载")).toBeInTheDocument();
 
-    fireEvent.click(container.querySelector(".ant-pagination-next")!);
+    clickButton("下一页");
     await waitFor(() =>
       expect(useTableDataStore.getState().rows).toEqual([[2]])
     );
@@ -293,9 +327,9 @@ describe("TableData 分页栏", () => {
     seedStores();
     const data = deferred<typeof refreshedUsers>();
     vi.mocked(api.queryTableData).mockReturnValue(data.promise);
-    const { container } = render(<TableData />);
+    render(<TableData />);
 
-    fireEvent.click(container.querySelector(".ant-pagination-next")!);
+    clickButton("下一页");
     fireEvent.click(await screen.findByRole("button", { name: "中断加载" }));
 
     await waitFor(() =>
@@ -303,9 +337,10 @@ describe("TableData 分页栏", () => {
     );
     expect(useTableDataStore.getState().page).toBe(1);
     expect(useTableDataStore.getState().rows).toEqual([[1]]);
-    expect(
-      container.querySelector(".ant-pagination-item-active")
-    ).toHaveTextContent("1");
+    expect(screen.getByRole("button", { name: "第 1 页" })).toHaveAttribute(
+      "aria-current",
+      "page"
+    );
     await act(async () => data.resolve(refreshedUsers));
     expect(api.queryTableData).toHaveBeenCalledTimes(1);
     expect(useTableDataStore.getState().rows).toEqual([[1]]);
@@ -456,9 +491,9 @@ describe("TableData 分页栏", () => {
     await act(async () => {
       await useTableDataStore.getState().loadData("conn-1", "mydb", "users");
     });
-    const { container } = render(<TableData />);
+    render(<TableData />);
 
-    fireEvent.click(container.querySelector(".ant-pagination-next")!);
+    clickButton("下一页");
     await waitFor(() =>
       expect(useTableDataStore.getState().rows[0]).toEqual([51])
     );
@@ -467,7 +502,7 @@ describe("TableData 分页栏", () => {
       cursor: "page1-after",
     });
 
-    fireEvent.click(container.querySelector(".ant-pagination-prev")!);
+    clickButton("上一页");
     await waitFor(() =>
       expect(useTableDataStore.getState().rows[0]).toEqual([1])
     );
@@ -476,13 +511,13 @@ describe("TableData 分页栏", () => {
       cursor: "page2-before",
     });
 
-    fireEvent.click(container.querySelector(".ant-pagination-item-2")!);
+    clickButton("第 2 页");
     await waitFor(() =>
       expect(useTableDataStore.getState().rows[0]).toEqual([51])
     );
     expect(vi.mocked(api.queryTableData).mock.lastCall?.[9]).toBeUndefined();
 
-    fireEvent.click(container.querySelector(".ant-pagination-next")!);
+    clickButton("下一页");
     await waitFor(() =>
       expect(useTableDataStore.getState().rows[0]).toEqual([101])
     );
@@ -510,7 +545,7 @@ describe("TableData 分页栏", () => {
     await waitFor(() => expect(writeText).toHaveBeenCalledWith(executedSql));
   });
 
-  it("筛选徽标应预留完整轮廓所需的纵向偏移", () => {
+  it("筛选按钮显示已启用的条件数", () => {
     const filterRows = [{ column: "id", operator: "=" as const, value: "1" }];
     const filteredSnapshot = {
       ...usersSnapshot,
@@ -523,16 +558,16 @@ describe("TableData 分页栏", () => {
       tableDataCache: { "conn-1|mydb|users": filteredSnapshot },
     });
 
-    const { container } = render(<TableData />);
-    const indicator = container.querySelector(
-      ".table-data-filter-badge .ant-badge-count"
+    render(<TableData />);
+    const filterButton = screen.getByRole("button", { name: "筛选" });
+    expect(filterButton.closest(".relative")).toHaveTextContent(/^1$/);
+    expect(filterButton.parentElement).toHaveAttribute(
+      "title",
+      "筛选（已启用 1 条条件）"
     );
-
-    expect(indicator).toBeInTheDocument();
-    expect((indicator as HTMLElement).style.marginTop).toBe("8px");
   });
 
-  it("提交修改徽标应预留完整轮廓所需的纵向偏移", () => {
+  it("提交修改按钮显示待提交数", () => {
     seedStores({
       pendingChangesCache: {
         "conn-1|mydb|users": {
@@ -548,12 +583,7 @@ describe("TableData 分页栏", () => {
     });
 
     render(<TableData />);
-    const submitButton = screen.getByRole("button", { name: /提交修改/ });
-    const indicator = submitButton
-      .closest(".ant-badge")
-      ?.querySelector(".ant-badge-count");
-
-    expect(indicator).toBeInTheDocument();
-    expect((indicator as HTMLElement).style.marginTop).toBe("8px");
+    const submitButton = screen.getByRole("button", { name: "提交修改" });
+    expect(submitButton.closest(".relative")).toHaveTextContent("提交修改1");
   });
 });

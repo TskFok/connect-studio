@@ -1,9 +1,4 @@
-import {
-  useCallback,
-  useRef,
-  type MouseEvent as ReactMouseEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
-} from "react";
+import { useCallback } from "react";
 import type { MutableRefObject } from "react";
 import type {
   TableDataState as TableDataStoreState,
@@ -26,56 +21,23 @@ export function useTablePagination({
   setPageSize: TableDataStoreState["setPageSize"];
   restoredFromCacheRef: MutableRefObject<boolean>;
 }) {
-  // 底部分页条（页码由 Pagination 控制，每页行数由 InputNumber 自定义）
-  const paginationDirectionRef = useRef<"next" | "previous" | undefined>(undefined);
-  // Pagination 的 onChange 不区分按钮与跳页。在捕获阶段记录按钮意图，
-  // 同时支持按钮内部点击和聚焦分页项后的 Enter 键。
-  const capturePaginationDirection = useCallback(
+  const handlePageChange = useCallback(
     (
-      event:
-        | ReactMouseEvent<HTMLDivElement>
-        | ReactKeyboardEvent<HTMLDivElement>
+      newPage: number,
+      _pageSize: number,
+      direction?: "next" | "previous"
     ) => {
-      const target = event.target;
-      const marker =
-        target instanceof Element
-          ? (target.closest("[data-table-page-direction]") ??
-            target.closest("li")?.querySelector("[data-table-page-direction]"))
-          : null;
-      const direction = marker?.getAttribute("data-table-page-direction");
-      paginationDirectionRef.current =
-        direction === "next" || direction === "previous"
-          ? direction
-          : undefined;
-    },
-    []
-  );
-  const handlePaginationBarChange = useCallback(
-    (newPage: number, newPageSize?: number) => {
-      const direction = paginationDirectionRef.current;
-      paginationDirectionRef.current = undefined;
-      if (dataLoading) return;
+      if (dataLoading || newPage === page) return;
       restoredFromCacheRef.current = false;
-      if (newPageSize !== undefined && newPageSize !== pageSize) {
-        setPageSize(newPageSize);
-      }
-      if (newPage !== page) {
-        if (
-          direction &&
-          (newPageSize === undefined || newPageSize === pageSize)
-        ) {
-          setPage(newPage, direction);
-        } else {
-          setPage(newPage);
-        }
-      }
+      if (direction) setPage(newPage, direction);
+      else setPage(newPage);
     },
-    [page, pageSize, dataLoading, setPage, setPageSize, restoredFromCacheRef]
+    [page, dataLoading, setPage, restoredFromCacheRef]
   );
 
-  const handleCustomPageSizeChange = useCallback(
-    (value: number | null) => {
-      if (value == null || Number.isNaN(value)) return;
+  const handlePageSizeChange = useCallback(
+    (value: number) => {
+      if (Number.isNaN(value)) return;
       const n = Math.min(TABLE_PAGE_SIZE_MAX, Math.max(1, Math.floor(value)));
       if (n === pageSize) return;
       restoredFromCacheRef.current = false;
@@ -85,8 +47,7 @@ export function useTablePagination({
   );
 
   return {
-    capturePaginationDirection,
-    handlePaginationBarChange,
-    handleCustomPageSizeChange,
+    handlePageChange,
+    handlePageSizeChange,
   };
 }

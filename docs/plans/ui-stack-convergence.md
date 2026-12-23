@@ -1,6 +1,6 @@
 # UI 与状态管理技术栈收敛
 
-> 状态：阶段 1（图标统一 + 防扩散护栏）与阶段 2（共享组件库）已落地，阶段 3（db 迁出 antd）进行中，剩数据网格与外壳。
+> 状态：阶段 1（图标统一 + 防扩散护栏）与阶段 2（共享组件库）已落地，阶段 3（db 迁出 antd）进行中，只剩外壳。
 
 ## 1. 现状（2026-12）
 
@@ -50,7 +50,7 @@ zustand 与 react-query 同时存在本身不是问题——两者职责不同�
 
 1. 设置类与小型弹窗：
    - 已迁：`IdleTimeoutSetting`、`ShortcutsHelpModal`、`CrashIssueUploadModal`、`DeferredFeatureBoundary`、`ErrorBoundary`、`SqlPreviewModal`、`QuerySqlPreviewModal`、`TableSqlExamples`、`CreateTableSql`、`SqlEditorLazy`；
-   - 待迁：`SafeInput`，仍被数据网格的单元格编辑、筛选和插入行等处引用，随最后一个使用方一起删除。新代码用共享 `Input` 加 `readSafeInputValue`（弯引号还原）；
+   - `SafeInput` 已随最后一个使用方删除，改用共享 `Input`、`Textarea` 加 `readSafeInputValue`（弯引号还原）；
    - `ThemeToggle`、`WindowLaunchSetting` 已无生产代码引用，确认后直接删除，不必迁移；
 2. 连接管理（`components/connection` 与 `FilePathInput`，已迁）：
    - 不引入表单库。表单值、校验、生成连接配置是 `connectionFormState.ts` 里的纯函数，组件只持有一份 React state；
@@ -77,7 +77,14 @@ zustand 与 react-query 同时存在本身不是问题——两者职责不同�
    - 同步预览与对比弹窗并列渲染，靠先后顺序叠放，Escape 只关闭最上层；
    - 差异表改为可展开的列表，展开后用 `DataTable` 显示字段差异，因此 `DataTable` 不需要支持展开行；
    - 共享组件的补充：`Progress` 不传 `percent` 时显示未知进度，`Checkbox` 支持半选，`WorkspaceDialog` 可指定关闭按钮名称，`Pagination` 可固定每页数量并指定名称与单位，`SearchableSelect` 可禁用；
-7. 最难的放最后：表数据网格。网格主体 `VirtualDataTable` 是自行实现的，只用到 antd 的 `Checkbox`、`Empty`、`Spin` 和主题 token；antd `Table` 只剩 `ReviewChangesModal`，可换成 `DataTable`，分页复用 `Pagination`。日期时间单元格（`TemporalInput`）用到 `DatePicker`、`TimePicker`，共享组件库还没有对应组件，需先定方案。`AppTitlebar` 与 `DbWorkspace` 中的 antd 也在此时一并迁完。
+7. 表数据网格（`components/table` 其余部分，已迁）：
+   - `VirtualDataTable` 仍是自行实现的虚拟滚动网格，样式改由 `db-workspace.css` 的类和外壳主题变量驱动。单元格内不挂 Radix 组件，提示一律用原生 `title`；
+   - 单元格编辑弹窗挂到最近的 `data-cell-dialog-host`（数据面板根节点）：留在单元格内会受虚拟滚动卸载和单元格样式影响；
+   - 日期时间用 `TemporalInput`：始终可编辑的文本框保存数据库原文，旁边的按钮打开自制的 `TemporalPanel`（日历加时分秒）。不用原生 `datetime-local`，因为它最多到毫秒、格式随系统变化；也不新增依赖，日期计算用已有的 `dayjs`；
+   - 筛选值编辑器 `FilterValueEditor` 改为按需挂载的弹窗，与筛选弹窗叠放，Escape 只关闭最上层；
+   - 删除行用共享 `ConfirmDialog`；`ReviewChangesModal` 用 `DataTable`；`Pagination` 新增 `disabled`、`summary`，并在上一页、下一页时传出方向，供后端游标翻页；
+   - 工具栏中只在加载时出现的“中断加载”放在列显示设置之后：Radix 浮层会跟随触发按钮移动，按钮被推开时浮层会从指针下移走；
+8. 外壳（待迁）：`DbWorkspace`、`AppTitlebar` 和 `styles/dbAntdTheme.ts`，连同 `ThemeToggle`、`WindowLaunchSetting` 的删除。
 
 antd 的 `message` 已在整个 db 工作台换掉，没有随组件逐个迁，否则过渡期会同时存在两种样式和位置的提示：
 

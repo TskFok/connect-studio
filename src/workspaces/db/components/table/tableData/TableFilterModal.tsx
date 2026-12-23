@@ -1,5 +1,4 @@
-import { useRef } from "react";
-import { Modal } from "antd";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import { WhereFilterBuilder } from "../WhereFilterBuilder";
 import { type WhereFilterConfig } from "../../../utils/whereFilterUtils";
 import type { ColumnInfo, DatabaseType } from "../../../types";
@@ -30,43 +29,40 @@ export function TableFilterModal({
   onFilter: (clause: string, rows?: WhereFilterConfig[]) => void;
   onClear: () => void;
 }) {
-  const filterApplyButtonRef = useRef<HTMLButtonElement>(null);
   return (
-    <Modal
+    <WorkspaceDialog
       title="筛选"
       open={open}
-      afterOpenChange={(visible) => {
-        if (visible) filterApplyButtonRef.current?.focus();
-      }}
-      onCancel={onClose}
-      footer={null}
-      width={760}
-      destroyOnHidden
+      onClose={onClose}
+      panelClassName="max-w-[800px]"
     >
-      <WhereFilterBuilder
-        key={`${connId}-${database}-${table}-${open ? "open" : "closed"}`}
-        columns={tableStructure?.map((c) => c.name) ?? columns}
-        columnTypes={
-          tableStructure
-            ? Object.fromEntries(
-                tableStructure.map((c) => [c.name, c.column_type])
-              )
-            : undefined
-        }
-        databaseType={currentDatabaseType}
-        initialFilterRows={filterRows}
-        primaryButtonText="保存并应用"
-        primaryButtonRef={filterApplyButtonRef}
-        clearButtonText="清空筛选"
-        onFilter={(clause, rows) => {
-          onFilter(clause, rows);
-          onClose();
-        }}
-        onClear={() => {
-          onClear();
-          onClose();
-        }}
-      />
-    </Modal>
+      {/* 正文滚动容器会裁切聚焦框，四周留出余量。 */}
+      <div className="py-1 pl-1">
+        <WhereFilterBuilder
+          key={`${connId}-${database}-${table}`}
+          columns={tableStructure?.map((c) => c.name) ?? columns}
+          columnTypes={
+            tableStructure
+              ? Object.fromEntries(
+                  tableStructure.map((c) => [c.name, c.column_type])
+                )
+              : undefined
+          }
+          databaseType={currentDatabaseType}
+          initialFilterRows={filterRows}
+          primaryButtonText="保存并应用"
+          autoFocusPrimary
+          clearButtonText="清空筛选"
+          onFilter={(clause, rows) => {
+            onFilter(clause, rows);
+            onClose();
+          }}
+          onClear={() => {
+            onClear();
+            onClose();
+          }}
+        />
+      </div>
+    </WorkspaceDialog>
   );
 }

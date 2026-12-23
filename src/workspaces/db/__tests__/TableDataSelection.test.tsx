@@ -4,6 +4,7 @@ import {
   screen,
   fireEvent,
   waitFor,
+  within,
   act,
 } from "@testing-library/react";
 import { TableData } from "../components/table/TableData";
@@ -13,6 +14,7 @@ import { useConnectionStore } from "../stores/connectionStore";
 import { emptyConnState, useDatabaseStore } from "../stores/databaseStore";
 import { useTableDataStore } from "../stores/tableDataStore";
 import { useTableColumnSettingsStore } from "../stores/tableColumnSettingsStore";
+import { renderToaster } from "./renderToaster";
 import * as api from "../services/tauriCommands";
 
 vi.mock("../services/tauriCommands", () => ({
@@ -208,6 +210,9 @@ function switchToTable(
   });
 }
 
+const rowCheckboxes = () =>
+  screen.getAllByRole<HTMLInputElement>("checkbox", { name: /^选择行 / });
+
 describe("TableData 行勾选隔离", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -325,11 +330,9 @@ describe("TableData 行勾选隔离", () => {
   });
 
   it("排序保留仍存在的主键选择，切页清除不存在的行", async () => {
-    const { container } = render(<TableData />);
+    render(<TableData />);
     await screen.findByText("Alice");
-    fireEvent.click(
-      container.querySelector(".virtual-data-table-row .ant-checkbox-input")!
-    );
+    fireEvent.click(rowCheckboxes()[0]!);
     act(() =>
       useTableDataStore.setState({
         rows: [
@@ -339,17 +342,11 @@ describe("TableData 行勾选隔离", () => {
         sortFields: [{ column: "id", order: "DESC" }],
       })
     );
-    const inputs = container.querySelectorAll<HTMLInputElement>(
-      ".virtual-data-table-row .ant-checkbox-input"
-    );
+    const inputs = rowCheckboxes();
     expect(inputs[0]).not.toBeChecked();
     expect(inputs[1]).toBeChecked();
     act(() => useTableDataStore.setState({ page: 2, rows: [[3, "新页"]] }));
-    await waitFor(() =>
-      expect(
-        container.querySelector(".virtual-data-table-row .ant-checkbox-input")
-      ).not.toBeChecked()
-    );
+    await waitFor(() => expect(rowCheckboxes()[0]).not.toBeChecked());
     expect(
       useTableDataStore.getState().rowSelectionCache["conn-1|mydb|users"] ?? []
     ).toEqual([]);
@@ -376,28 +373,16 @@ describe("TableData 行勾选隔离", () => {
       tableDataCache: { "conn-1|mydb|users": compoundSnapshot },
     });
     mockApi.deleteRows.mockResolvedValue(2);
-    const { container } = render(<TableData />);
+    render(<TableData />);
     await screen.findByText("Alice");
     const selectAll = screen.getByRole("checkbox", { name: "全选当前页" });
     fireEvent.click(selectAll);
-    expect(
-      Array.from(
-        container.querySelectorAll<HTMLInputElement>(
-          ".virtual-data-table-row .ant-checkbox-input"
-        )
-      ).every((input) => input.checked)
-    ).toBe(true);
+    expect(rowCheckboxes().every((input) => input.checked)).toBe(true);
     fireEvent.click(selectAll);
-    expect(
-      Array.from(
-        container.querySelectorAll<HTMLInputElement>(
-          ".virtual-data-table-row .ant-checkbox-input"
-        )
-      ).every((input) => !input.checked)
-    ).toBe(true);
+    expect(rowCheckboxes().every((input) => !input.checked)).toBe(true);
     fireEvent.click(selectAll);
     fireEvent.click(screen.getByRole("button", { name: "删除选中的 2 行" }));
-    fireEvent.click(await screen.findByRole("button", { name: /^删\s*除$/ }));
+    fireEvent.click(await screen.findByRole("button", { name: "删除" }));
     await waitFor(() =>
       expect(mockApi.deleteRows).toHaveBeenCalledWith(
         "conn-1",
@@ -411,13 +396,28 @@ describe("TableData 行勾选隔离", () => {
     );
   });
 
+  it("删除失败时提示错误并保留勾选，不提示成功", async () => {
+    renderToaster();
+    mockApi.deleteRows.mockRejectedValue("外键约束");
+    render(<TableData />);
+    await screen.findByText("Alice");
+    fireEvent.click(rowCheckboxes()[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "删除选中的 1 行" }));
+    fireEvent.click(await screen.findByRole("button", { name: "删除" }));
+
+    expect(await screen.findByText("删除失败：外键约束")).toBeInTheDocument();
+    expect(screen.queryByText(/行成功/)).not.toBeInTheDocument();
+    expect(rowCheckboxes()[0]).toBeChecked();
+  });
+
   it("Tab 编辑导航按可见列和原始行索引保存修改", async () => {
     const { container } = render(<TableData />);
     await screen.findByText("Alice");
     fireEvent.doubleClick(container.querySelector('[data-cell-key="0:id"]')!);
-    const firstInput = screen.getByRole("textbox");
+    const grid = within(screen.getByTestId("table-vdt-mydb-users"));
+    const firstInput = grid.getByRole("textbox");
     fireEvent.keyDown(firstInput, { key: "Tab" });
-    const nextInput = screen.getByRole("textbox");
+    const nextInput = grid.getByRole("textbox");
     expect(nextInput).toHaveValue("Alice");
     fireEvent.change(nextInput, { target: { value: "新名字" } });
     fireEvent.keyDown(nextInput, { key: "Tab", shiftKey: true });
@@ -434,7 +434,7 @@ describe("TableData 行勾选隔离", () => {
       }),
     ]);
     expect(useTableDataStore.getState().rows[0][1]).toBe("Alice");
-    expect(screen.getByRole("textbox")).toHaveValue("1");
+    expect(grid.getByRole("textbox")).toHaveValue("1");
   });
 
   it("切换表后恢复各表的纵向和横向滚动位置", () => {
@@ -490,24 +490,17 @@ describe("TableData 行勾选隔离", () => {
   });
 
   it("切换到其他表标签时不应保留前一个表的勾选，切回后应恢复原勾选", async () => {
-    const { container } = render(<TableData />);
+    render(<TableData />);
 
     await waitFor(() => {
       expect(screen.getByText("Alice")).toBeInTheDocument();
     });
 
-    const getBodyCheckboxes = () =>
-      Array.from(
-        container.querySelectorAll(
-          ".virtual-data-table-row .ant-checkbox-input"
-        )
-      ) as HTMLInputElement[];
-
     await waitFor(() => {
-      expect(getBodyCheckboxes().length).toBeGreaterThan(0);
+      expect(rowCheckboxes().length).toBeGreaterThan(0);
     });
 
-    fireEvent.click(getBodyCheckboxes()[0]!);
+    fireEvent.click(rowCheckboxes()[0]!);
 
     await waitFor(() => {
       expect(screen.getByLabelText("删除选中的 1 行")).toBeInTheDocument();
@@ -525,7 +518,7 @@ describe("TableData 行勾选隔离", () => {
       ).not.toBeInTheDocument();
     });
 
-    expect(getBodyCheckboxes().every((checkbox) => !checkbox.checked)).toBe(
+    expect(rowCheckboxes().every((checkbox) => !checkbox.checked)).toBe(
       true
     );
 
@@ -539,7 +532,7 @@ describe("TableData 行勾选隔离", () => {
       expect(screen.getByLabelText("删除选中的 1 行")).toBeInTheDocument();
     });
 
-    expect(getBodyCheckboxes()[0]?.checked).toBe(true);
+    expect(rowCheckboxes()[0]?.checked).toBe(true);
   });
 
   it("切换到其他表标签后再切回，应恢复原表未提交的单元格修改", async () => {
@@ -883,19 +876,12 @@ describe("TableData 行勾选隔离", () => {
   it("经过表C和组件重挂载后，切回表A仍应恢复原勾选", async () => {
     let view = render(<TableData />);
 
-    const getBodyCheckboxes = () =>
-      Array.from(
-        view.container.querySelectorAll(
-          ".virtual-data-table-row .ant-checkbox-input"
-        )
-      ) as HTMLInputElement[];
-
     await waitFor(() => {
       expect(screen.getByText("Alice")).toBeInTheDocument();
-      expect(getBodyCheckboxes().length).toBeGreaterThan(0);
+      expect(rowCheckboxes().length).toBeGreaterThan(0);
     });
 
-    fireEvent.click(getBodyCheckboxes()[0]!);
+    fireEvent.click(rowCheckboxes()[0]!);
 
     await waitFor(() => {
       expect(screen.getByLabelText("删除选中的 1 行")).toBeInTheDocument();
@@ -932,12 +918,7 @@ describe("TableData 行勾选隔离", () => {
     });
     expect(screen.queryByText("Comment A")).not.toBeInTheDocument();
 
-    const restoredCheckboxes = Array.from(
-      view.container.querySelectorAll(
-        ".virtual-data-table-row .ant-checkbox-input"
-      )
-    ) as HTMLInputElement[];
-    expect(restoredCheckboxes[0]?.checked).toBe(true);
+    expect(rowCheckboxes()[0]).toBeChecked();
   });
 
   it("数据表格高度可拖拽改变并持久化到 localStorage，双击 resize bar 重置", async () => {
@@ -1019,22 +1000,20 @@ describe("TableData 行勾选隔离", () => {
       expect(screen.getByRole("dialog")).toHaveTextContent("新增行");
     });
 
-    const dialogContent = document.querySelector(
-      ".ant-modal-content"
-    ) as HTMLElement | null;
-    const dialogBody = document.querySelector(
-      ".ant-modal-body"
-    ) as HTMLElement | null;
-
-    expect(dialogContent).not.toBeNull();
-    expect(dialogBody).not.toBeNull();
-    expect(dialogContent?.style.display).toBe("flex");
-    expect(dialogContent?.style.flexDirection).toBe("column");
-    expect(dialogContent?.style.height).toBe("calc(100vh - 48px)");
-    expect(dialogContent?.style.maxHeight).toBe("720px");
-    expect(dialogBody?.style.flex).toBe("1 1 auto");
-    expect(dialogBody?.style.minHeight).toMatch(/^0(px)?$/);
-    expect(dialogBody?.style.overflowY).toBe("auto");
+    // jsdom 不做布局：固定高度与正文滚动由类名约定，表单字段须在滚动区内。
+    const dialog = screen.getByRole("dialog");
+    expect(dialog).toHaveClass(
+      "h-[calc(100dvh-2rem)]",
+      "max-h-[720px]",
+      "flex-col"
+    );
+    const body = within(dialog)
+      .getByRole("textbox", { name: "name" })
+      .closest(".overflow-y-auto");
+    expect(dialog).toContainElement(body as HTMLElement);
+    expect(body).not.toContainElement(
+      within(dialog).getByRole("button", { name: "插入" })
+    );
   });
 
   it("无主键表不开放新增行入口", async () => {
@@ -1096,7 +1075,7 @@ describe("TableData 行勾选隔离", () => {
       },
     });
 
-    const { container } = render(<TableData />);
+    render(<TableData />);
 
     await waitFor(() => {
       expect(screen.getByText("Alice")).toBeInTheDocument();
@@ -1104,12 +1083,7 @@ describe("TableData 行勾选隔离", () => {
 
     expect(screen.getByLabelText("新增行")).not.toBeDisabled();
 
-    const bodyCheckboxes = Array.from(
-      container.querySelectorAll(".virtual-data-table-row .ant-checkbox-input")
-    ) as HTMLInputElement[];
-    expect(bodyCheckboxes.length).toBeGreaterThan(0);
-
-    fireEvent.click(bodyCheckboxes[0]!);
+    fireEvent.click(rowCheckboxes()[0]!);
 
     expect(screen.queryByLabelText(/删除选中的/)).not.toBeInTheDocument();
     expect(screen.queryByText("提交修改")).not.toBeInTheDocument();

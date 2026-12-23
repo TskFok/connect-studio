@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { TableData } from "../components/table/TableData";
 import { resetTableSlotHeightModuleCacheForTests } from "../components/table/tableDataUtils";
+import { renderToaster } from "./renderToaster";
 import * as api from "../services/tauriCommands";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useDatabaseStore } from "../stores/databaseStore";
@@ -79,15 +80,20 @@ function getPendingChanges() {
     .getPendingChangesForTable("conn-temporal", "mydb", "events");
 }
 
+/** 从弹窗中字段旁的按钮打开面板并选择日期。 */
 async function selectCalendarDate(
-  input: HTMLElement,
+  dialog: HTMLElement,
+  field: string,
   date: string,
   confirmTime = false
 ) {
-  fireEvent.click(input);
-  fireEvent.click(await screen.findByTitle(date));
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: new RegExp(`^${field}：选择`) })
+  );
+  const panel = await screen.findByRole("dialog", { name: /^选择日期/ });
+  fireEvent.click(within(panel).getByRole("button", { name: date }));
   if (confirmTime) {
-    fireEvent.click(screen.getByRole("button", { name: "OK" }));
+    fireEvent.click(within(panel).getByRole("button", { name: "确定" }));
   }
 }
 
@@ -165,10 +171,17 @@ describe("TableData 日期时间编辑", () => {
     fireEvent.click(screen.getByLabelText("新增行"));
 
     const dialog = await screen.findByRole("dialog", { name: "新增行" });
-    const input = within(dialog).getByRole("textbox", { name: "event_date" });
-    expect(input.closest(".ant-picker")).not.toBeNull();
-    await selectCalendarDate(input, "2026-09-22");
-    fireEvent.click(within(dialog).getByRole("button", { name: /插\s*入/ }));
+    // 必填字段未填时提示且不提交。
+    fireEvent.click(within(dialog).getByRole("button", { name: "插入" }));
+    expect(within(dialog).getByText("event_date 不能为空")).toBeInTheDocument();
+    expect(within(dialog).queryByText("id 不能为空")).not.toBeInTheDocument();
+    expect(mockApi.insertRow).not.toHaveBeenCalled();
+
+    await selectCalendarDate(dialog, "event_date", "2026-09-22");
+    expect(
+      within(dialog).getByRole("textbox", { name: "event_date" })
+    ).toHaveValue("2026-09-22");
+    fireEvent.click(within(dialog).getByRole("button", { name: "插入" }));
 
     await waitFor(() => {
       expect(mockApi.insertRow).toHaveBeenCalledWith(
@@ -185,6 +198,25 @@ describe("TableData 日期时间编辑", () => {
     });
   });
 
+  it("插入失败时提示错误，弹窗保持打开并保留已填内容，可直接重试", async () => {
+    renderToaster();
+    mockApi.insertRow.mockRejectedValueOnce("连接超时");
+    render(<TableData />);
+    fireEvent.click(screen.getByLabelText("新增行"));
+    const dialog = await screen.findByRole("dialog", { name: "新增行" });
+    const input = within(dialog).getByRole("textbox", { name: "event_date" });
+    fireEvent.change(input, { target: { value: "2026-09-22" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "插入" }));
+
+    expect(await screen.findByText("插入失败：连接超时")).toBeInTheDocument();
+    expect(screen.queryByText("插入成功")).not.toBeInTheDocument();
+    expect(input).toHaveValue("2026-09-22");
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "插入" }));
+    expect(await screen.findByText("插入成功")).toBeInTheDocument();
+    expect(dialog).not.toBeInTheDocument();
+  });
+
   it("双击日期时间单元格打开选择器，取消后不留下待提交修改", async () => {
     render(<TableData />);
     fireEvent.doubleClick(await screen.findByText(originalDateTime));
@@ -193,11 +225,10 @@ describe("TableData 日期时间编辑", () => {
       name: "编辑：occurred_at",
     });
     const input = within(dialog).getByRole("textbox", { name: "occurred_at" });
-    expect(input.closest(".ant-picker")).not.toBeNull();
     expect(input).toHaveValue(originalDateTime);
-    await selectCalendarDate(input, "2026-09-22", true);
+    await selectCalendarDate(dialog, "occurred_at", "2026-09-22", true);
     expect(input).toHaveValue("2026-09-22 13:14:15");
-    fireEvent.click(within(dialog).getByRole("button", { name: /取\s*消/ }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
 
     await waitFor(() =>
       expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
@@ -217,14 +248,8 @@ describe("TableData 日期时间编辑", () => {
     const editDialog = await screen.findByRole("dialog", {
       name: "编辑：occurred_at",
     });
-    await selectCalendarDate(
-      within(editDialog).getByRole("textbox", { name: "occurred_at" }),
-      "2026-09-22",
-      true
-    );
-    fireEvent.click(
-      within(editDialog).getByRole("button", { name: /确\s*定/ })
-    );
+    await selectCalendarDate(editDialog, "occurred_at", "2026-09-22", true);
+    fireEvent.click(within(editDialog).getByRole("button", { name: "确定" }));
 
     await waitFor(() => {
       expect(Array.from(getPendingChanges().values())).toEqual([
@@ -245,9 +270,8 @@ describe("TableData 日期时间编辑", () => {
     const reviewInput = within(reviewDialog).getByRole("textbox", {
       name: "occurred_at",
     });
-    expect(reviewInput.closest(".ant-picker")).not.toBeNull();
     expect(reviewInput).toHaveValue("2026-09-22 13:14:15");
-    await selectCalendarDate(reviewInput, "2026-09-23", true);
+    await selectCalendarDate(reviewDialog, "occurred_at", "2026-09-23", true);
     fireEvent.click(
       within(reviewDialog).getByRole("button", { name: "全部提交" })
     );

@@ -2,6 +2,7 @@ import { forwardRef, useImperativeHandle, useRef } from "react";
 import { Search, X } from "lucide-react";
 import { Input, type InputProps } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
+import { readSafeInputValue } from "../../utils/safeInputUtils";
 
 export interface SearchInputProps
   extends Omit<InputProps, "value" | "onChange" | "size"> {
@@ -26,7 +27,7 @@ export const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
           size="compact"
           className="h-[var(--cs-control-sm)] px-7"
           value={value}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => onChange(readSafeInputValue(event.target))}
         />
         {value ? (
           <button

@@ -1,9 +1,13 @@
-import { Button, Space, Typography, Tooltip, Checkbox, Popover } from "antd";
-import { SafeInput } from "../../common/SafeInput";
-import { SettingOutlined } from "../../common/icons";
+import { Settings } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import { SearchInput } from "../../common/SearchInput";
 import { searchColumns } from "../tableDataUtils";
-
-const { Text } = Typography;
 
 /** 工具栏「列显示设置」：搜索、勾选显示/隐藏列，全部显示/全部隐藏。 */
 export function ColumnVisibilityPopover({
@@ -23,83 +27,78 @@ export function ColumnVisibilityPopover({
   onShowAll: () => void;
   onHideAll: () => void;
 }) {
+  const total = allColumnNames.length;
+  const visible = total - hiddenColumns.size;
+  const hasHidden = hiddenColumns.size > 0;
   return (
-    <Popover
-      trigger="click"
-      title={
-        <div
-          style={{
-            display: "flex",
-            justifyContent: "space-between",
-            alignItems: "center",
-          }}
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          variant="ghost"
+          size="compact-icon"
+          className="h-7 w-7 [&_svg]:size-3.5"
+          title={
+            hasHidden
+              ? `列显示设置（已显示 ${visible}/${total} 列）`
+              : "列显示设置"
+          }
+          aria-label={
+            hasHidden
+              ? `列显示设置，已显示 ${visible} 列，共 ${total} 列`
+              : "列显示设置"
+          }
         >
-          <span>列显示设置</span>
-          <Space size={4}>
+          <Settings />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label="列显示设置"
+        collisionPadding={8}
+        className="flex w-72 flex-col gap-2 p-3"
+      >
+        <div className="flex items-center justify-between">
+          <span className="font-semibold">列显示设置</span>
+          <span className="flex">
             <Button
-              type="link"
-              size="small"
+              variant="link"
+              size="compact-sm"
+              className="px-1"
               onClick={onShowAll}
             >
               全部显示
             </Button>
             <Button
-              type="link"
-              size="small"
+              variant="link"
+              size="compact-sm"
+              className="px-1"
               onClick={onHideAll}
             >
               全部隐藏
             </Button>
-          </Space>
+          </span>
         </div>
-      }
-      content={
-        <div style={{ width: 260 }}>
-          {allColumnNames.length > 10 && (
-            <SafeInput
-              size="small"
-              placeholder="搜索列名..."
-              value={searchText}
-              onChange={(e) => onSearchTextChange(e.target.value)}
-              style={{ marginBottom: 8 }}
-              allowClear
-            />
-          )}
-          <div style={{ maxHeight: 360, overflowY: "auto" }}>
-            {searchColumns(allColumnNames, searchText).map(
-              (col) => (
-                <div key={col} style={{ padding: "2px 0" }}>
-                  <Checkbox
-                    checked={!hiddenColumns.has(col)}
-                    onChange={() => onToggleColumn(col)}
-                  >
-                    <Text style={{ fontSize: 12 }}>{col}</Text>
-                  </Checkbox>
-                </div>
-              )
-            )}
-          </div>
+        {total > 10 && (
+          <SearchInput
+            className="flex-none"
+            aria-label="搜索列名"
+            placeholder="搜索列名..."
+            value={searchText}
+            onChange={onSearchTextChange}
+          />
+        )}
+        <div className="flex max-h-[min(360px,50vh)] flex-col gap-1 overflow-y-auto">
+          {searchColumns(allColumnNames, searchText).map((col) => (
+            <Checkbox
+              key={col}
+              className="py-0.5 text-xs [overflow-wrap:anywhere]"
+              checked={!hiddenColumns.has(col)}
+              onChange={() => onToggleColumn(col)}
+            >
+              {col}
+            </Checkbox>
+          ))}
         </div>
-      }
-    >
-      <Tooltip
-        title={
-          hiddenColumns.size > 0
-            ? `列显示设置（已显示 ${allColumnNames.length - hiddenColumns.size}/${allColumnNames.length} 列）`
-            : "列显示设置"
-        }
-      >
-        <Button
-          icon={<SettingOutlined />}
-          size="small"
-          type="text"
-          aria-label={
-            hiddenColumns.size > 0
-              ? `列显示设置，已显示 ${allColumnNames.length - hiddenColumns.size} 列，共 ${allColumnNames.length} 列`
-              : "列显示设置"
-          }
-        />
-      </Tooltip>
+      </PopoverContent>
     </Popover>
   );
 }

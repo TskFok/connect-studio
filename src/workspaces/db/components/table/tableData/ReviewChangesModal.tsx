@@ -1,7 +1,13 @@
-import { Table, Button, Typography, Alert, Modal, Tooltip } from "antd";
-import { SafeInput } from "../../common/SafeInput";
-import { DeleteOutlined } from "../../common/icons";
+import { Loader2, Trash2 } from "lucide-react";
+import { Alert } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { DataTable, type DataColumn } from "../../common/DataTable";
+import { IconButton } from "../../common/IconButton";
+import { SqlBlock } from "../../common/SqlBlock";
 import { type PendingChange } from "../../../stores/tableDataStore";
+import { readSafeInputValue } from "../../../utils/safeInputUtils";
 import { generateUpdateStatements } from "../../../utils/sqlUtils";
 import { isStringColumnType } from "../../../utils/whereFilterUtils";
 import {
@@ -13,7 +19,9 @@ import { TemporalInput } from "../TemporalInput";
 import { getTemporalKind } from "../../../utils/temporalValue";
 import type { DatabaseType } from "../../../types";
 
-const { Text } = Typography;
+interface ReviewRow extends PendingChange {
+  key: string;
+}
 
 /** 提交修改前的确认弹窗：逐项查看/修改新值、移除单项，并预览即将执行的 SQL。 */
 export function ReviewChangesModal({
@@ -45,171 +53,138 @@ export function ReviewChangesModal({
   onUpdateValue: (key: string, newValue: unknown) => void;
   onRemove: (key: string) => void;
 }) {
+  if (!open) return null;
+
+  const renderNewValue = ({ key, colName, oldValue, newValue }: ReviewRow) => {
+    const columnType = columnTypesByName[colName] ?? "";
+    const temporalKind = getTemporalKind(columnType, currentDatabaseType);
+    const text = newValue == null ? "" : String(newValue);
+    if (temporalKind) {
+      return (
+        <TemporalInput
+          kind={temporalKind}
+          label={colName}
+          className="h-7"
+          value={text}
+          onChange={(next) => onUpdateValue(key, next === "" ? null : next)}
+        />
+      );
+    }
+    return (
+      <Input
+        size="compact"
+        aria-label={colName}
+        className="h-7"
+        value={text}
+        onChange={(event) =>
+          onUpdateValue(
+            key,
+            normalizeValue(readSafeInputValue(event.target), oldValue, {
+              forceString: isStringColumnType(columnType),
+            })
+          )
+        }
+      />
+    );
+  };
+
+  const columns: DataColumn<ReviewRow>[] = [
+    {
+      key: "pk",
+      title: "行标识",
+      width: 130,
+      ellipsis: true,
+      render: ({ primaryKeys }) =>
+        Object.entries(primaryKeys)
+          .map(([k, v]) => `${k}=${v}`)
+          .join(", "),
+    },
+    {
+      key: "colName",
+      title: "列名",
+      width: 120,
+      ellipsis: true,
+      render: ({ colName }) => colName,
+    },
+    {
+      key: "oldValue",
+      title: "原始值",
+      width: 160,
+      render: ({ oldValue }) => (
+        <div className="max-h-24 overflow-y-auto text-muted-foreground [overflow-wrap:anywhere]">
+          {showInvisibleChars && typeof oldValue === "string"
+            ? visualizeInvisibleChars(displayVal(oldValue))
+            : displayVal(oldValue)}
+        </div>
+      ),
+    },
+    { key: "newValue", title: "新值", render: renderNewValue },
+    {
+      key: "action",
+      title: "",
+      width: 44,
+      render: ({ key }) => (
+        <IconButton label="移除此项修改" danger onClick={() => onRemove(key)}>
+          <Trash2 />
+        </IconButton>
+      ),
+    },
+  ];
+
   return (
-    <Modal
+    <WorkspaceDialog
       title={`确认提交修改 (${pendingCount} 项)`}
-      open={open}
-      onOk={onSubmit}
-      onCancel={onCancel}
-      confirmLoading={submitLoading}
-      okText="全部提交"
-      cancelText="取消"
-      width={720}
-      destroyOnHidden={false}
+      open
+      panelClassName="max-w-[760px]"
+      onClose={onCancel}
+      footer={
+        <>
+          <Button variant="outline" onClick={onCancel}>
+            取消
+          </Button>
+          <Button
+            aria-busy={submitLoading}
+            disabled={submitLoading}
+            onClick={() => void onSubmit()}
+          >
+            {submitLoading ? <Loader2 className="animate-spin" /> : null}
+            全部提交
+          </Button>
+        </>
+      }
     >
       {pendingCount === 0 ? (
-        <Alert type="info" message="没有待提交的修改" showIcon />
+        <Alert title="没有待提交的修改" />
       ) : (
-        <>
-          <Table
-            dataSource={Array.from(pendingChanges.entries()).map(
-              ([key, change]) => ({ key, ...change })
-            )}
-            rowKey="key"
-            size="small"
-            pagination={false}
-            scroll={{ y: 400 }}
-            columns={[
-              {
-                title: "行标识",
-                dataIndex: "primaryKeys",
-                key: "pk",
-                width: 140,
-                render: (pks: Record<string, unknown>) => (
-                  <Text style={{ fontSize: 11 }}>
-                    {Object.entries(pks)
-                      .map(([k, v]) => `${k}=${v}`)
-                      .join(", ")}
-                  </Text>
-                ),
-              },
-              {
-                title: "列名",
-                dataIndex: "colName",
-                key: "colName",
-                width: 120,
-                render: (name: string) => <Text code>{name}</Text>,
-              },
-              {
-                title: "原始值",
-                dataIndex: "oldValue",
-                key: "oldValue",
-                width: 130,
-                render: (v: unknown) => (
-                  <Text type="secondary" style={{ fontSize: 12 }}>
-                    {showInvisibleChars && typeof v === "string"
-                      ? visualizeInvisibleChars(displayVal(v))
-                      : displayVal(v)}
-                  </Text>
-                ),
-              },
-              {
-                title: "新值",
-                key: "newValue",
-                width: 160,
-                render: (
-                  _: unknown,
-                  record: PendingChange & { key: string }
-                ) => {
-                  const temporalKind = getTemporalKind(
-                    columnTypesByName[record.colName] ?? "",
-                    currentDatabaseType
-                  );
-                  if (temporalKind) {
-                    return (
-                      <TemporalInput
-                        kind={temporalKind}
-                        label={record.colName}
-                        size="small"
-                        value={
-                          record.newValue == null
-                            ? ""
-                            : String(record.newValue)
-                        }
-                        onChange={(text) =>
-                          onUpdateValue(
-                            record.key,
-                            text === "" ? null : text
-                          )
-                        }
-                      />
-                    );
-                  }
-                  return (
-                    <SafeInput
-                      size="small"
-                      value={
-                        record.newValue === null
-                          ? ""
-                          : String(record.newValue)
-                      }
-                      onChange={(e) => {
-                        const raw = e.target.value;
-                        const val = normalizeValue(raw, record.oldValue, {
-                          forceString: isStringColumnType(
-                            columnTypesByName[record.colName] ?? ""
-                          ),
-                        });
-                        onUpdateValue(record.key, val);
-                      }}
-                      style={{ fontSize: 12 }}
-                    />
-                  );
-                },
-              },
-              {
-                title: "",
-                key: "action",
-                width: 50,
-                render: (_: unknown, record: { key: string }) => (
-                  <Tooltip title="移除此项修改">
-                    <Button
-                      type="link"
-                      size="small"
-                      danger
-                      icon={<DeleteOutlined />}
-                      onClick={() => onRemove(record.key)}
-                      style={{ padding: 0, minWidth: 0 }}
-                    />
-                  </Tooltip>
-                ),
-              },
-            ]}
+        <div className="flex flex-col gap-4">
+          <DataTable
+            label="待提交的修改"
+            className="max-h-[400px] flex-none rounded-md border border-solid border-border"
+            columns={columns}
+            rows={Array.from(pendingChanges, ([key, change]) => ({
+              key,
+              ...change,
+            }))}
+            rowKey={(row) => row.key}
           />
-          <div style={{ marginTop: 16 }}>
-            <Text
-              type="secondary"
-              style={{ fontSize: 12, display: "block", marginBottom: 4 }}
-            >
+          <div>
+            <div className="mb-1 text-xs text-muted-foreground">
               即将执行的 SQL：
-            </Text>
-            <pre
-              style={{
-                margin: 0,
-                padding: 12,
-                background: "var(--bg-secondary)",
-                borderRadius: 4,
-                fontSize: 12,
-                maxHeight: 120,
-                overflow: "auto",
-                whiteSpace: "pre-wrap",
-                wordBreak: "break-all",
-              }}
-            >
-              <code>
-                {generateUpdateStatements(
-                  database,
-                  table,
-                  Array.from(pendingChanges.values()).filter(
-                    (c) => Object.keys(c.primaryKeys).length > 0
-                  ),
-                  currentDatabaseType
-                )}
-              </code>
-            </pre>
+            </div>
+            <SqlBlock
+              className="max-h-[120px] overflow-auto"
+              sql={generateUpdateStatements(
+                database,
+                table,
+                Array.from(pendingChanges.values()).filter(
+                  (c) => Object.keys(c.primaryKeys).length > 0
+                ),
+                currentDatabaseType
+              )}
+            />
           </div>
-        </>
+        </div>
       )}
-    </Modal>
+    </WorkspaceDialog>
   );
 }
