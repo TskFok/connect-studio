@@ -32,6 +32,7 @@ use crate::{
         commands::local_products::CONNECTION_TAGS_LOCK,
         persistence::private_file::write_private_file, redis::RedisOperations, RedisAppState,
     },
+    startup::StartupReport,
     terminal::db::Database,
 };
 
@@ -518,6 +519,7 @@ pub(crate) async fn export_global_backup(
     path: String,
     password: String,
 ) -> Result<BackupCounts, String> {
+    app.state::<StartupReport>().require_all_workspaces()?;
     // 只接受经 `local_pick_save_path` 选择的路径，且每次选择仅可写入一次。
     let path = app.state::<LocalPathGrants>().take_save_file(&path)?;
     let state = app.state::<BackupState>();
@@ -542,6 +544,7 @@ pub(crate) async fn prepare_global_backup(
     path: String,
     password: String,
 ) -> Result<String, String> {
+    app.state::<StartupReport>().require_all_workspaces()?;
     let path = app.state::<LocalPathGrants>().require_read_file(&path)?;
     let backup = tauri::async_runtime::spawn_blocking(move || {
         let content =
@@ -576,6 +579,7 @@ pub(crate) async fn apply_global_backup(
     token: String,
     mode: Mode,
 ) -> Result<BackupCounts, String> {
+    app.state::<StartupReport>().require_all_workspaces()?;
     let state = app.state::<BackupState>();
     let _operation = state.operation.lock().await;
     let mut backup = {

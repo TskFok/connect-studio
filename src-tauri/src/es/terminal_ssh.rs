@@ -19,7 +19,7 @@ use sha2::{Digest, Sha256};
 use std::io::Write;
 use std::path::Path;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager};
 
 #[derive(Debug, Clone, Default)]
 pub(crate) struct KnownHostPins {
@@ -253,7 +253,13 @@ pub(crate) fn append_trusted_host_key(
     Ok(())
 }
 
-fn load_terminal_connection(db: &Database, connection_id: &str) -> Result<ConnectionInfo, String> {
+fn load_terminal_connection(
+    app: &AppHandle,
+    connection_id: &str,
+) -> Result<ConnectionInfo, String> {
+    let db = app
+        .try_state::<Database>()
+        .ok_or("终端工作台未能启动，无法读取所选 SSH 主机。请解决启动问题并重新启动后再试。")?;
     let conn = db.0.lock();
     db::connection::get_by_id(&conn, connection_id)
         .map_err(|error| format!("读取终端 SSH 主机失败：{error}"))?
@@ -370,10 +376,9 @@ fn read_private_key_bytes(config: &SshTunnelConfig) -> Result<Option<Vec<u8>>, S
 #[tauri::command]
 pub(crate) async fn validate_terminal_ssh_tunnel(
     app: AppHandle,
-    db: State<'_, Database>,
     terminal_ssh_connection_id: String,
 ) -> Result<TerminalSshValidationResponse, String> {
-    let info = load_terminal_connection(&db, &terminal_ssh_connection_id)?;
+    let info = load_terminal_connection(&app, &terminal_ssh_connection_id)?;
     let known_hosts_path = app_known_hosts_path(&app)?;
     let deadline = Instant::now() + ssh_transport::TOTAL_TIMEOUT;
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -572,11 +577,10 @@ pub(crate) async fn validate_terminal_ssh_tunnel(
 #[tauri::command]
 pub(crate) async fn trust_terminal_ssh_host_key(
     app: AppHandle,
-    db: State<'_, Database>,
     terminal_ssh_connection_id: String,
     expected_host_key_sha256: String,
 ) -> Result<TerminalSshValidationResponse, String> {
-    let info = load_terminal_connection(&db, &terminal_ssh_connection_id)?;
+    let info = load_terminal_connection(&app, &terminal_ssh_connection_id)?;
     let known_hosts_path = app_known_hosts_path(&app)?;
     let deadline = Instant::now() + ssh_transport::TOTAL_TIMEOUT;
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -700,10 +704,9 @@ pub(crate) async fn trust_terminal_ssh_host_key(
 #[tauri::command]
 pub(crate) async fn execute_es_terminal_ssh_http_request(
     app: AppHandle,
-    db: State<'_, Database>,
     payload: ExecuteTerminalSshHttpRequestPayload,
 ) -> Result<HttpResponsePayload, String> {
-    let info = match load_terminal_connection(&db, &payload.terminal_ssh_connection_id) {
+    let info = match load_terminal_connection(&app, &payload.terminal_ssh_connection_id) {
         Ok(info) => info,
         Err(error) => return Ok(build_request_failed_payload(error, vec![])),
     };

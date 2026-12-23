@@ -141,6 +141,9 @@ html.is-mac-tauri .tb-left { padding-left: 72px; }
   overflow: hidden; text-overflow: ellipsis;
 }
 .ws-count[data-empty] { background: transparent; color: var(--text-3); }
+.ws-segment > [data-unavailable] > .ws-dot { background: var(--danger); }
+.ws-segment > [data-unavailable] > .ws-lbl { color: var(--text-3); }
+.ws-segment > [data-unavailable] > .ws-count { display: none; }
 
 .icon-btn { width: 34px; height: 34px; border-radius: 9px; display: grid; place-items: center; color: var(--text-2); transition: background-color .14s ease, color .14s ease; }
 .icon-btn:hover { background: var(--surface-3); color: var(--text-1); }

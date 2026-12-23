@@ -18,6 +18,8 @@ export const commands = {
 	 * 必须是异步命令：避免在 WebView 自身的 IPC 回调中同步销毁它。
 	 */
 	finishWindowClose: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("finish_window_close", undefined, options),
+	/** 前端据此停用对应工作台并展示原因。 */
+	getStartupFailures: (options?: InvokeOptions) => __TAURI_INVOKE<StartupFailure[]>("get_startup_failures", undefined, options),
 	apiInit: (options?: InvokeOptions) => __TAURI_INVOKE<null>("api_init", undefined, options),
 	apiAddHistory: (entry: HistoryInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_add_history", { entry }, options),
 	apiUpdateHistory: (id: number, entry: HistoryInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_update_history", { id, entry }, options),
@@ -4680,6 +4682,14 @@ export type StartPubSubInput = {
 	session_id: string,
 	topics: PubSubTopic[],
 };
+
+export type StartupFailure = {
+	workspace: StartupWorkspace,
+	message: string,
+};
+
+/**  取值与前端 `WorkspaceId` 一致。 */
+export type StartupWorkspace = "term" | "db" | "redis" | "es" | "api";
 
 export type StatsDetails = StatsDetails_Serialize | StatsDetails_Deserialize;
 

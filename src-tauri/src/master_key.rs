@@ -110,7 +110,8 @@ pub fn derive_subkey(master_key: &[u8; KEY_BYTES], domain: KeyDomain) -> [u8; KE
 /// 并在进程内存中缓存，供各工作台派生独立子密钥。
 pub struct MasterKeyProvider {
     store: Arc<dyn MasterKeyStore>,
-    cached: Mutex<Option<[u8; KEY_BYTES]>>,
+    /// 成功读取的主密钥，或启动阶段固定下来的失败原因。
+    cached: Mutex<Option<Result<[u8; KEY_BYTES], MasterKeyError>>>,
 }
 
 impl MasterKeyProvider {
@@ -127,12 +128,12 @@ impl MasterKeyProvider {
 
     pub fn load_master_key(&self, allow_create: bool) -> Result<[u8; KEY_BYTES], MasterKeyError> {
         let mut cached = self.cached.lock();
-        if let Some(key) = *cached {
-            return Ok(key);
+        if let Some(result) = *cached {
+            return result;
         }
         if let Some(bytes) = self.store.get()? {
             let key: [u8; KEY_BYTES] = bytes.try_into().map_err(|_| MasterKeyError::InvalidKey)?;
-            *cached = Some(key);
+            *cached = Some(Ok(key));
             return Ok(key);
         }
         if !allow_create {
@@ -147,8 +148,14 @@ impl MasterKeyProvider {
         if self.store.get()?.as_deref() != Some(key.as_slice()) {
             return Err(MasterKeyError::StoreUnavailable);
         }
-        *cached = Some(key);
+        *cached = Some(Ok(key));
         Ok(key)
+    }
+
+    /// 启动阶段未能取得主密钥时调用：本次运行内固定返回该错误，
+    /// 不再访问系统凭据库，也不再创建新主密钥。
+    pub fn disable(&self, error: MasterKeyError) {
+        *self.cached.lock() = Some(Err(error));
     }
 
     pub fn derive_key(

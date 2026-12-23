@@ -42,10 +42,8 @@ fn get_or_create_key(allow_create: bool) -> Result<[u8; KEY_SIZE], String> {
 
     #[cfg(not(test))]
     {
-        let provider = MasterKeyProvider::system();
-        provider
-            .derive_key(KeyDomain::DbVault, allow_create)
-            .map_err(|e| format!("获取数据库加密密钥失败: {}", e))
+        // 工作台未启动时不能自行访问系统凭据库，否则会绕过启动阶段对主密钥的保护。
+        Err("数据库工作台未启动，无法读写加密的连接配置".to_string())
     }
 }
 

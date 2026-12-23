@@ -15,18 +15,17 @@ mod macos_menu;
 pub(crate) mod master_key;
 pub mod redis_ws;
 mod ssh_transport;
+mod startup;
 mod terminal;
 mod ws_client;
 
 use serde::Serialize;
-use std::sync::Arc;
 use tauri::Manager;
 use terminal::commands::{
     connection, diagnostic as diagnostic_commands, file_transfer as file_transfer_commands,
     host_key as host_key_commands, settings, sftp as sftp_commands, ssh as ssh_commands,
     transfer_targets, wallpaper,
 };
-use terminal::db::Database;
 use terminal::ssh::host_key_prompt::HostKeyPromptManager;
 use terminal::ssh::manager::SessionManager;
 use terminal::ssh::prompt::AuthPromptManager;
@@ -73,6 +72,7 @@ pub(crate) fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
         .commands(tauri_specta::collect_commands![
             get_app_info,
             finish_window_close,
+            startup::get_startup_failures,
             api_store::api_init,
             api_store::api_add_history,
             api_store::api_update_history,
@@ -468,33 +468,15 @@ pub fn run() {
         })
         .invoke_handler(ipc_builder.invoke_handler())
         .setup(|app| -> Result<(), Box<dyn std::error::Error>> {
-            let app_handle = app.handle().clone();
-            let master_key = Arc::new(master_key::MasterKeyProvider::system());
-            redis_ws::require_existing_master_key(&app_handle.path().app_data_dir()?, &master_key)?;
-            terminal::db::init_database(&app_handle, &master_key)?;
-            let api_vault = api_vault::ApiVault::new(&master_key)?;
-            app.manage(api_store::ApiStore::new(
-                api_store::database_path(&app_handle)?,
-                api_vault.clone(),
-            ));
-            app.manage(api_vault);
-            wallpaper::migrate_legacy_wallpaper(&app_handle);
-            db_ws::init_db_state(&app_handle, &master_key)?;
-            redis_ws::init_redis_state(&app_handle, &master_key)?;
-            es::init_es_vault(&app_handle, &master_key)?;
-            let capture_on = {
-                let db = app.try_state::<Database>().ok_or_else(|| {
-                    Box::<dyn std::error::Error>::from("database not initialized")
-                })?;
-                let conn = db.0.lock();
-                settings::read_diagnostic_logging_enabled(&conn)
-            };
-            terminal::diagnostic::init(&app_handle, 2500, capture_on);
+            startup::initialize(app.handle());
             Ok(())
         })
         .build(tauri::generate_context!())
         .expect("error while building Connect Studio")
         .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Ready) {
+                startup::show_failures(app);
+            }
             #[cfg(target_os = "macos")]
             if matches!(event, tauri::RunEvent::Ready) {
                 tauri::async_runtime::spawn_blocking(local_network::request_access);

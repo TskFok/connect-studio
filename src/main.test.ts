@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => ({
   closeApi: vi.fn(), resumeApi: vi.fn(), resumeEs: vi.fn(), flushEs: vi.fn(),
   termSidebar: vi.fn(), dbSidebar: vi.fn(), redisSidebar: vi.fn(), esSidebar: vi.fn(), apiSidebar: vi.fn(),
 }));
-vi.mock("./services/backend", () => ({ getAppInfo: vi.fn() }));
+vi.mock("./services/backend", () => ({ getAppInfo: vi.fn(), getStartupFailures: async () => [] }));
 vi.mock("./views/terminal", () => ({ initTerminalWorkspace: () => ({
   closeHostModal: vi.fn(), setActive: vi.fn(), toggleSidebar: mocks.termSidebar,
 }) }));
