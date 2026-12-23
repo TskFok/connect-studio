@@ -98,7 +98,7 @@ function ConsoleSidebarPanelInner({
           <Button
             variant="ghost"
             size="compact-sm"
-            className="cs-side-pill mb-1"
+            className="cs-side-pill mb-1 w-full justify-start"
             onClick={onBackToDataHome}
           >
             <ArrowLeft />
@@ -108,7 +108,7 @@ function ConsoleSidebarPanelInner({
         <Button
           variant="ghost"
           size="compact-sm"
-          className="cs-side-pill mb-1"
+          className="cs-side-pill mb-1 w-full justify-start"
           onClick={onBackToConnections}
         >
           <ArrowLeft />
