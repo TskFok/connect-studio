@@ -81,7 +81,11 @@ fn build_http_client(
     kind: ClientKind,
     ignore_tls_certificate_errors: bool,
 ) -> Result<reqwest::Client, reqwest::Error> {
-    reqwest::Client::builder()
+    let builder = reqwest::Client::builder();
+    // 测试只访问本机服务；reqwest 不读取 macOS 的代理例外列表，经代理转发会改变连接数等断言结果。
+    #[cfg(test)]
+    let builder = builder.no_proxy();
+    builder
         .danger_accept_invalid_certs(ignore_tls_certificate_errors)
         .redirect(match kind {
             ClientKind::Http => safe_redirect_policy(),
