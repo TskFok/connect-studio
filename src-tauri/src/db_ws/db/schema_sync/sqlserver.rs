@@ -7,7 +7,7 @@ use crate::db_ws::db::sql_utils::{sqlserver_id, sqlserver_str};
 use crate::db_ws::db::sqlserver::{
     build_sqlserver_column_extra, normalize_sqlserver_error, SqlServerPool,
 };
-use crate::db_ws::db::sqlserver_ddl::{self, DefaultConstraintName};
+use crate::db_ws::db::sqlserver_ddl::{self, strip_outer_parentheses, DefaultConstraintName};
 use crate::db_ws::models::types::{
     AddColumnRequest, AlterColumnRequest, ColumnInfo, ColumnSnapshot, CreateTableColumnDef,
     CreateTableRequest, DatabaseSyncOperationKind, DatabaseSyncRisk, DatabaseType,
@@ -542,7 +542,8 @@ fn convert_default_expression(expression: &str) -> Result<String, String> {
     if parsed.is_empty() || parsed.trim() != parsed || builder_treats_as_raw_default(&parsed) {
         return Err("字符串值会被当前 builder 去空白或解释成裸表达式".to_string());
     }
-    Ok(parsed)
+    // 传递完整字面量，避免形如 `(1)` 的字符串内容被 builder 当作表达式。
+    Ok(normalized.to_string())
 }
 
 fn builder_treats_as_raw_default(value: &str) -> bool {
@@ -559,50 +560,6 @@ fn builder_treats_as_raw_default(value: &str) -> bool {
             | "NEWSEQUENTIALID()"
     ) || value.parse::<i64>().is_ok()
         || value.parse::<f64>().is_ok()
-}
-
-fn strip_outer_parentheses(mut value: &str) -> &str {
-    value = value.trim();
-    while wrapping_parentheses_end(value) == Some(value.len() - 1) {
-        value = value[1..value.len() - 1].trim();
-    }
-    value
-}
-
-fn wrapping_parentheses_end(value: &str) -> Option<usize> {
-    let bytes = value.as_bytes();
-    if bytes.first() != Some(&b'(') || bytes.last() != Some(&b')') {
-        return None;
-    }
-    let mut depth = 0_u32;
-    let mut index = 0;
-    while index < bytes.len() {
-        match bytes[index] {
-            b'\'' => {
-                index += 1;
-                while index < bytes.len() {
-                    if bytes[index] == b'\'' {
-                        if bytes.get(index + 1) == Some(&b'\'') {
-                            index += 2;
-                            continue;
-                        }
-                        break;
-                    }
-                    index += 1;
-                }
-            }
-            b'(' => depth += 1,
-            b')' => {
-                depth = depth.checked_sub(1)?;
-                if depth == 0 {
-                    return Some(index);
-                }
-            }
-            _ => {}
-        }
-        index += 1;
-    }
-    None
 }
 
 fn parse_unicode_string_literal(value: &str) -> Option<String> {

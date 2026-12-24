@@ -109,6 +109,63 @@ fn is_raw_default(default: &str) -> bool {
     )
 }
 
+/// 去掉包住整个表达式的括号；字符串字面量内的括号不参与配对。
+pub(crate) fn strip_outer_parentheses(mut value: &str) -> &str {
+    value = value.trim();
+    while wrapping_parentheses_end(value).is_some_and(|end| end + 1 == value.len()) {
+        value = value[1..value.len() - 1].trim();
+    }
+    value
+}
+
+fn wrapping_parentheses_end(value: &str) -> Option<usize> {
+    let bytes = value.as_bytes();
+    if bytes.first() != Some(&b'(') || bytes.last() != Some(&b')') {
+        return None;
+    }
+    let mut depth = 0_u32;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\'' => {
+                index += 1;
+                while index < bytes.len() {
+                    if bytes[index] == b'\'' {
+                        if bytes.get(index + 1) == Some(&b'\'') {
+                            index += 2;
+                            continue;
+                        }
+                        break;
+                    }
+                    index += 1;
+                }
+            }
+            b'(' => depth += 1,
+            b')' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// 是否为单个完整的字符串字面量，如 `'a'`、`N'it''s'`。
+fn is_string_literal(value: &str) -> bool {
+    value
+        .strip_prefix(['N', 'n'])
+        .unwrap_or(value)
+        .strip_prefix('\'')
+        .and_then(|value| value.strip_suffix('\''))
+        .is_some_and(|inner| !inner.replace("''", "").contains('\''))
+}
+
+/// 数据库返回的定义带有外层括号，如 `(N'a')`、`((1))`，编辑后会原样传回；
+/// 其中的字面量和已知表达式直接使用，其余内容按普通文本加引号。
 fn default_sql(default_value: &Option<String>) -> Result<Option<String>, String> {
     let Some(default) = default_value
         .as_deref()
@@ -118,8 +175,9 @@ fn default_sql(default_value: &Option<String>) -> Result<Option<String>, String>
         return Ok(None);
     };
     validate_default_fragment(default)?;
-    let sql = if is_raw_default(default) {
-        default.to_string()
+    let expression = strip_outer_parentheses(default);
+    let sql = if is_raw_default(expression) || is_string_literal(expression) {
+        expression.to_string()
     } else {
         n_str(default)
     };
@@ -227,16 +285,22 @@ fn validate_sqlserver_column_type(column_type: &str) -> Result<(), String> {
     }
 }
 
+/// 用于判断默认值是否变化：忽略外层括号以及关键字、函数名的大小写，字符串内容保持原样。
 fn normalize_default(default: Option<&str>) -> String {
-    let mut s = default.unwrap_or("").trim().to_string();
-    loop {
-        let trimmed = s.trim();
-        if trimmed.len() >= 2 && trimmed.starts_with('(') && trimmed.ends_with(')') {
-            s = trimmed[1..trimmed.len() - 1].trim().to_string();
-        } else {
-            return trimmed.to_ascii_lowercase();
-        }
-    }
+    let mut in_string = false;
+    strip_outer_parentheses(default.unwrap_or(""))
+        .chars()
+        .map(|character| {
+            if character == '\'' {
+                in_string = !in_string;
+            }
+            if in_string {
+                character
+            } else {
+                character.to_ascii_lowercase()
+            }
+        })
+        .collect()
 }
 
 fn validate_extra(extra: &str) -> Result<bool, String> {
@@ -1366,6 +1430,49 @@ mod tests {
         assert!(sql[0].contains("ADD CONSTRAINT"));
         assert!(sql[0].contains("COMMIT TRANSACTION"));
         assert!(sql[0].contains("ROLLBACK TRANSACTION"));
+    }
+
+    #[test]
+    fn default_change_keeps_string_case_and_reuses_database_definitions() {
+        let alter = |current: &str, requested: &str| {
+            let current = col("value", "nvarchar(20)", false, Some(current), "", "");
+            let request = AlterColumnRequest {
+                old_name: "value".to_string(),
+                new_name: "value".to_string(),
+                column_type: "nvarchar(20)".to_string(),
+                nullable: false,
+                default_value: Some(requested.to_string()),
+                extra: String::new(),
+                comment: String::new(),
+                is_primary: None,
+                column_placement: None,
+            };
+            build_alter_column_sqls("dbo", "users", &current, &request).unwrap()
+        };
+        for (current, requested, expected) in [
+            ("(N'A')", "(N'a')", "DEFAULT N'a' FOR"),
+            ("(N'A')", "N'a'", "DEFAULT N'a' FOR"),
+            ("(N'A')", "a", "DEFAULT N'a' FOR"),
+            ("('A')", "('a')", "DEFAULT 'a' FOR"),
+            ("(N'it''s A')", "(N'it''s a')", "DEFAULT N'it''s a' FOR"),
+            ("(N'(X)')", "(N'(x)')", "DEFAULT N'(x)' FOR"),
+            ("((1))", "((2))", "DEFAULT 2 FOR"),
+            // 不是单个字面量或已知表达式的内容仍按普通文本处理。
+            ("(N'A')", "(a)", "DEFAULT N'(a)' FOR"),
+            ("(N'A')", "'a' 'b'", "DEFAULT N'''a'' ''b''' FOR"),
+        ] {
+            let sqls = alter(current, requested);
+            assert_eq!(sqls.len(), 1, "{current} -> {requested}: {sqls:?}");
+            assert!(sqls[0].contains(expected), "{requested}: {sqls:?}");
+        }
+        for (current, requested) in [
+            ("(N'A')", "N'A'"),
+            ("(getdate())", "GETDATE()"),
+            ("(NULL)", "null"),
+            ("(left(N'A',(1)))", "LEFT(N'A',(1))"),
+        ] {
+            assert!(alter(current, requested).is_empty(), "{requested}");
+        }
     }
 
     #[test]
