@@ -76,6 +76,7 @@ pub async fn list_triggers(
                 .get::<Option<String>, _>("Definer")
                 .flatten()
                 .unwrap_or_default(),
+            edit_blocked_reason: None,
         })
         .collect();
 
@@ -439,6 +440,9 @@ pub fn build_trigger_preview_sqls(
             postgres_objects::build_create_trigger_sql(database, table, request)
         }
         DatabaseType::Sqlite => sqlite::build_sqlite_create_trigger_sql(database, table, request)?,
+        DatabaseType::SqlServer if original_name.is_some() => {
+            sqlserver_objects::build_replacement_trigger_sql(database, table, request)?
+        }
         DatabaseType::SqlServer => {
             sqlserver_objects::build_create_trigger_sql(database, table, request)?
         }
@@ -519,7 +523,7 @@ mod tests {
             (DatabaseType::MySql, "SET NEW.name = 'new'", "DROP TRIGGER IF EXISTS `app`.`old``trigger`", "CREATE TRIGGER `app`.`new_trigger` AFTER INSERT ON `app`.`users` FOR EACH ROW\nSET NEW.name = 'new'"),
             (DatabaseType::Postgres, "EXECUTE FUNCTION app.log_change()", "DROP TRIGGER IF EXISTS \"old`trigger\" ON \"app\".\"users\"", "CREATE TRIGGER \"new_trigger\" AFTER INSERT ON \"app\".\"users\"\nFOR EACH ROW\nEXECUTE FUNCTION app.log_change()"),
             (DatabaseType::Sqlite, "BEGIN SELECT 1; END", "DROP TRIGGER \"app\".\"old`trigger\"", "CREATE TRIGGER \"new_trigger\"\nAFTER INSERT ON \"app\".\"users\"\nBEGIN SELECT 1; END"),
-            (DatabaseType::SqlServer, "SELECT 1;", "DROP TRIGGER [app].[old`trigger]", "CREATE TRIGGER [app].[new_trigger] ON [app].[users]\nAFTER INSERT\nAS\nBEGIN\n  SET NOCOUNT ON;\n  SELECT 1;\nEND"),
+            (DatabaseType::SqlServer, "BEGIN SELECT 1; END", "DROP TRIGGER [app].[old`trigger]", "CREATE TRIGGER [app].[new_trigger] ON [app].[users]\nAFTER INSERT\nAS\nBEGIN SELECT 1; END"),
         ];
         for (kind, body, drop_sql, create_sql) in cases {
             let request = CreateTriggerRequest {
@@ -538,6 +542,25 @@ mod tests {
                 vec![create_sql]
             );
         }
+    }
+
+    #[test]
+    fn sqlserver_trigger_body_is_wrapped_only_when_creating() {
+        use crate::db_ws::models::types::DatabaseType::SqlServer;
+        let request = CreateTriggerRequest {
+            name: "trg".into(),
+            timing: "AFTER".into(),
+            event: "INSERT".into(),
+            body: "SELECT 1;".into(),
+        };
+        let create_sql = |original_name| {
+            build_trigger_preview_sqls(SqlServer, "dbo", "users", &request, original_name)
+                .unwrap()
+                .pop()
+                .unwrap()
+        };
+        assert!(create_sql(None).ends_with("\nAS\nBEGIN\n  SET NOCOUNT ON;\n  SELECT 1;\nEND"));
+        assert!(create_sql(Some("trg")).ends_with("\nAS\nSELECT 1;"));
     }
 
     #[test]
@@ -706,6 +729,7 @@ mod tests {
             created: Some("2026-01-15 10:30:00".to_string()),
             sql_mode: "STRICT_TRANS_TABLES".to_string(),
             definer: "root@localhost".to_string(),
+            edit_blocked_reason: None,
         };
 
         let json = serde_json::to_string(&trigger).unwrap();
@@ -737,6 +761,7 @@ mod tests {
                 created: None,
                 sql_mode: "".to_string(),
                 definer: "root@localhost".to_string(),
+                edit_blocked_reason: None,
             },
             TriggerInfo {
                 name: "trg_orders_insert".to_string(),
@@ -747,6 +772,7 @@ mod tests {
                 created: None,
                 sql_mode: "".to_string(),
                 definer: "root@localhost".to_string(),
+                edit_blocked_reason: None,
             },
             TriggerInfo {
                 name: "trg_users_update".to_string(),
@@ -757,6 +783,7 @@ mod tests {
                 created: None,
                 sql_mode: "".to_string(),
                 definer: "root@localhost".to_string(),
+                edit_blocked_reason: None,
             },
         ];
 

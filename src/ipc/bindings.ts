@@ -5085,7 +5085,7 @@ export type TriggerInfo_Deserialize = {
 	timing: string,
 	/**  关联的表名 */
 	table_name: string,
-	/**  触发器语句体 */
+	/**  触发器语句体；不含 `CREATE TRIGGER` 头部，可原样用于重建 */
 	statement: string,
 	/**  创建时间 */
 	created?: string | null,
@@ -5093,6 +5093,8 @@ export type TriggerInfo_Deserialize = {
 	sql_mode: string,
 	/**  定义者 */
 	definer: string,
+	/**  不能用编辑表单修改的原因；重建会丢失表单无法表达的内容时才有值 */
+	edit_blocked_reason?: string | null,
 };
 
 /**  触发器信息 */
@@ -5105,7 +5107,7 @@ export type TriggerInfo_Serialize = {
 	timing: string,
 	/**  关联的表名 */
 	table_name: string,
-	/**  触发器语句体 */
+	/**  触发器语句体；不含 `CREATE TRIGGER` 头部，可原样用于重建 */
 	statement: string,
 	/**  创建时间 */
 	created: string | null,
@@ -5113,6 +5115,8 @@ export type TriggerInfo_Serialize = {
 	sql_mode: string,
 	/**  定义者 */
 	definer: string,
+	/**  不能用编辑表单修改的原因；重建会丢失表单无法表达的内容时才有值 */
+	edit_blocked_reason: string | null,
 };
 
 export type TunnelValidationResponsePayload = TunnelValidationResponsePayload_Serialize | TunnelValidationResponsePayload_Deserialize;

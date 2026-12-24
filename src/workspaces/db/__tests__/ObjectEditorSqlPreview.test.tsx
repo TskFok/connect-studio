@@ -67,11 +67,16 @@ const originalTrigger: TriggerInfo = {
   created: null,
   sql_mode: "",
   definer: "root@localhost",
+  edit_blocked_reason: null,
 };
 const context = { connId: "conn-mysql", database: "myapp", table: "users" };
 type EditorKind = "index" | "trigger";
 
-function renderEditor(kind: EditorKind, edit = false) {
+function renderEditor(
+  kind: EditorKind,
+  edit = false,
+  trigger: TriggerInfo = originalTrigger
+) {
   const callbacks = { onCancel: vi.fn(), onSuccess: vi.fn() };
   const result = render(
     kind === "index" ? (
@@ -85,7 +90,7 @@ function renderEditor(kind: EditorKind, edit = false) {
       <TriggerEditor
         {...context}
         {...callbacks}
-        editingTrigger={edit ? originalTrigger : null}
+        editingTrigger={edit ? trigger : null}
       />
     )
   );
@@ -353,6 +358,31 @@ describe("索引和触发器 SQL 预览", () => {
         ...context,
         originalName: "idx_old",
         request: expect.objectContaining({ comment }),
+      },
+      undefined
+    );
+  });
+
+  it("编辑触发器时不改直接保存会原样提交语句体和名称", async () => {
+    activateConnection("sqlite");
+    const { onSuccess } = renderEditor("trigger", true, {
+      ...originalTrigger,
+      name: "trg-旧",
+      statement: "WHEN NEW.id > 0 BEGIN SELECT 1; END",
+    });
+    fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    expect(invoke).toHaveBeenCalledWith(
+      "rebuild_trigger",
+      {
+        ...context,
+        originalName: "trg-旧",
+        request: {
+          name: "trg-旧",
+          timing: "BEFORE",
+          event: "INSERT",
+          body: "WHEN NEW.id > 0 BEGIN SELECT 1; END",
+        },
       },
       undefined
     );

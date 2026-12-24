@@ -521,7 +521,7 @@ pub struct TriggerInfo {
     pub timing: String,
     /// 关联的表名
     pub table_name: String,
-    /// 触发器语句体
+    /// 触发器语句体；不含 `CREATE TRIGGER` 头部，可原样用于重建
     pub statement: String,
     /// 创建时间
     pub created: Option<String>,
@@ -529,6 +529,8 @@ pub struct TriggerInfo {
     pub sql_mode: String,
     /// 定义者
     pub definer: String,
+    /// 不能用编辑表单修改的原因；重建会丢失表单无法表达的内容时才有值
+    pub edit_blocked_reason: Option<String>,
 }
 
 /// 外键信息（相对当前选中表的 outgoing / incoming）
@@ -1404,6 +1406,7 @@ mod tests {
             created: Some("2026-01-01 00:00:00".to_string()),
             sql_mode: "STRICT_TRANS_TABLES".to_string(),
             definer: "root@localhost".to_string(),
+            edit_blocked_reason: None,
         };
 
         let json = serde_json::to_string(&trigger).unwrap();
@@ -1427,6 +1430,7 @@ mod tests {
             created: None,
             sql_mode: "".to_string(),
             definer: "admin@%".to_string(),
+            edit_blocked_reason: None,
         };
 
         let json = serde_json::to_string(&trigger).unwrap();

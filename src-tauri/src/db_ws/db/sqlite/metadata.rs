@@ -1,6 +1,7 @@
 //! 库表列表、表结构与索引。
 
 use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
+use crate::db_ws::db::sql_tokens::sql_tokens;
 use crate::db_ws::db::sql_utils::sqlite_id;
 use crate::db_ws::models::types::{
     ColumnInfo, CreateIndexRequest, DatabaseTableList, IndexColumnInfo, IndexInfo, TableInfo,
@@ -330,43 +331,15 @@ pub async fn index_predicate(
 
 /// SQLite 只保存建索引原文，条件是引号、注释和括号之外的 `WHERE` 之后的全部内容。
 pub(super) fn parse_index_predicate(sql: &str) -> Option<&str> {
-    let bytes = sql.as_bytes();
-    // 从 `from` 起查找结束标记，返回其后的位置。
-    let after = |from: usize, end: &str| {
-        sql.get(from..)
-            .and_then(|rest| rest.find(end))
-            .map_or(sql.len(), |offset| from + offset + end.len())
-    };
-    let is_word = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80;
     let mut depth = 0usize;
-    let mut i = 0;
-    while i < bytes.len() {
-        i = match bytes[i] {
-            // 成对的引号转义等同于两段相邻的引用。
-            b'\'' => after(i + 1, "'"),
-            b'"' => after(i + 1, "\""),
-            b'`' => after(i + 1, "`"),
-            b'[' => after(i + 1, "]"),
-            b'-' if bytes.get(i + 1) == Some(&b'-') => after(i + 2, "\n"),
-            b'/' if bytes.get(i + 1) == Some(&b'*') => after(i + 2, "*/"),
-            b'(' => {
-                depth += 1;
-                i + 1
-            }
-            b')' => {
-                depth = depth.saturating_sub(1);
-                i + 1
-            }
-            byte if is_word(byte) => {
-                let length = bytes[i..].iter().take_while(|b| is_word(**b)).count();
-                let end = i + length;
-                if depth == 0 && sql[i..end].eq_ignore_ascii_case("WHERE") {
-                    return Some(sql[end..].trim());
-                }
-                end
-            }
-            _ => i + 1,
-        };
+    for token in sql_tokens(sql, false) {
+        if token.is("(") {
+            depth += 1;
+        } else if token.is(")") {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0 && token.is("WHERE") {
+            return Some(sql[token.end..].trim());
+        }
     }
     None
 }

@@ -6,6 +6,9 @@
 //! - 创建索引首版只支持普通/唯一索引；触发器创建首版只支持 AFTER INSERT/UPDATE/DELETE。
 //! - routine 在本阶段仅支持列表与定义查看；EVENT 明确返回不支持。
 
+use crate::db_ws::db::sql_tokens::{
+    next_qualified_name, sql_tokens, trigger_body, trigger_edit_blocked_reason, SqlTokenKind,
+};
 use crate::db_ws::db::sql_utils::{sqlserver_id, sqlserver_str};
 use crate::db_ws::db::sqlserver::{normalize_sqlserver_error, SqlServerPool};
 use crate::db_ws::db::sqlserver_ddl::run_sqls;
@@ -882,45 +885,93 @@ fn normalize_trigger_event(event: &str) -> String {
         .replace('_', " ")
 }
 
-#[derive(Debug, Clone)]
-struct SqlServerTriggerRow {
-    name: String,
-    table_name: String,
-    event: String,
-    instead_of: bool,
-    statement: String,
-    created: Option<String>,
-    definer: String,
+/// 拆出 `AS` 之后的语句体，以及头部是否带有 `WITH`、`NOT FOR REPLICATION` 等选项。
+fn parse_trigger_definition(definition: &str) -> Option<(String, bool)> {
+    let mut tokens = sql_tokens(definition, true)
+        .filter(|token| token.kind != SqlTokenKind::Comment)
+        .peekable();
+    tokens.next_if(|token| token.is("CREATE"))?;
+    tokens.next_if(|token| token.is("TRIGGER"))?;
+    next_qualified_name(&mut tokens)?;
+    tokens.next_if(|token| token.is("ON"))?;
+    next_qualified_name(&mut tokens)?;
+
+    const PLAIN: &[&str] = &[
+        "FOR", "AFTER", "INSTEAD", "OF", "INSERT", "UPDATE", "DELETE", ",",
+    ];
+    let mut has_options = false;
+    let mut after_execute = false;
+    loop {
+        let token = tokens.next()?;
+        // `WITH EXECUTE AS ...` 中的 AS 不是语句体的开头。
+        if token.is("AS") && !after_execute {
+            return Some((trigger_body(definition, token.end, true), has_options));
+        }
+        after_execute = token.is("EXECUTE") || token.is("EXEC");
+        has_options |= !PLAIN.iter().any(|text| token.is(text));
+    }
 }
 
-fn aggregate_trigger_rows(rows: Vec<SqlServerTriggerRow>) -> Vec<TriggerInfo> {
-    let mut map: BTreeMap<(String, String), TriggerInfo> = BTreeMap::new();
+/// 同一触发器的每个事件各占一行，合并为一项。
+fn aggregate_trigger_rows(rows: &[Row]) -> Vec<TriggerInfo> {
+    let mut map: BTreeMap<(String, String), (TriggerInfo, Vec<&str>)> = BTreeMap::new();
     for row in rows {
-        let event = normalize_trigger_event(&row.event);
-        let key = (row.table_name.clone(), row.name.clone());
-        map.entry(key)
-            .and_modify(|trigger| {
-                if !trigger.event.split(" OR ").any(|e| e == event) {
-                    trigger.event.push_str(" OR ");
-                    trigger.event.push_str(&event);
-                }
-            })
-            .or_insert_with(|| TriggerInfo {
-                name: row.name.clone(),
-                event,
-                timing: if row.instead_of {
-                    "INSTEAD OF".to_string()
-                } else {
-                    "AFTER".to_string()
-                },
-                table_name: row.table_name.clone(),
-                statement: row.statement.clone(),
-                created: row.created.clone(),
-                sql_mode: String::new(),
-                definer: row.definer.clone(),
+        let flag = |name: &str| row.get::<bool, _>(name).unwrap_or(false);
+        let event = normalize_trigger_event(&row_string(row, "event_name"));
+        let name = row_string(row, "trigger_name");
+        let table_name = row_string(row, "table_name");
+        let (trigger, _) = map
+            .entry((table_name.clone(), name.clone()))
+            .or_insert_with(|| {
+                let definition = row_string(row, "definition");
+                let parsed = parse_trigger_definition(&definition);
+                let has_options = parsed.as_ref().is_some_and(|(_, options)| *options);
+                let unsupported = [
+                    (definition.is_empty(), "定义已加密或无权查看"),
+                    (parsed.is_none() && !definition.is_empty(), "无法识别的定义"),
+                    (flag("is_instead_of"), "INSTEAD OF"),
+                    (has_options, "WITH 或 NOT FOR REPLICATION 选项"),
+                    (flag("is_disabled"), "已禁用状态"),
+                    (flag("has_order"), "First/Last 触发顺序"),
+                    (
+                        flag("has_legacy_settings"),
+                        "关闭的 QUOTED_IDENTIFIER 或 ANSI_NULLS",
+                    ),
+                ]
+                .into_iter()
+                .filter_map(|(present, feature)| present.then_some(feature))
+                .collect();
+                let trigger = TriggerInfo {
+                    name,
+                    event: event.clone(),
+                    timing: if flag("is_instead_of") {
+                        "INSTEAD OF".to_string()
+                    } else {
+                        "AFTER".to_string()
+                    },
+                    table_name,
+                    statement: parsed.map_or(definition, |(body, _)| body),
+                    created: row_opt_string(row, "created_at"),
+                    sql_mode: String::new(),
+                    definer: row_string(row, "definer"),
+                    edit_blocked_reason: None,
+                };
+                (trigger, unsupported)
             });
+        if trigger.event != event {
+            trigger.event.push_str(" OR ");
+            trigger.event.push_str(&event);
+        }
     }
-    map.into_values().collect()
+    map.into_values()
+        .map(|(mut trigger, mut unsupported)| {
+            if trigger.event.contains(" OR ") {
+                unsupported.push("多个触发事件");
+            }
+            trigger.edit_blocked_reason = trigger_edit_blocked_reason(&unsupported);
+            trigger
+        })
+        .collect()
 }
 
 fn list_triggers_sql(schema: &str, table: Option<&str>) -> String {
@@ -933,6 +984,10 @@ fn list_triggers_sql(schema: &str, table: Option<&str>) -> String {
                 COALESCE(ev.type_desc, N'') AS event_name, \
                 CAST(OBJECTPROPERTYEX(tr.object_id, 'ExecIsInsteadOfTrigger') AS bit) AS is_instead_of, \
                 COALESCE(m.definition, N'') AS definition, \
+                tr.is_disabled, \
+                CAST(CASE WHEN ev.is_first = 1 OR ev.is_last = 1 THEN 1 ELSE 0 END AS bit) AS has_order, \
+                CAST(CASE WHEN m.uses_quoted_identifier = 0 OR m.uses_ansi_nulls = 0 \
+                     THEN 1 ELSE 0 END AS bit) AS has_legacy_settings, \
                 CONVERT(varchar(19), tr.create_date, 120) AS created_at, \
                 COALESCE(USER_NAME(o.principal_id), N'') AS definer \
          FROM sys.triggers tr \
@@ -965,19 +1020,7 @@ pub async fn list_triggers(
         .await
         .map_err(|e| normalize_sqlserver_error("读取触发器列表失败", e.to_string()))?;
 
-    let trigger_rows = rows
-        .iter()
-        .map(|row| SqlServerTriggerRow {
-            name: row_string(row, "trigger_name"),
-            table_name: row_string(row, "table_name"),
-            event: row_string(row, "event_name"),
-            instead_of: row.get::<bool, _>("is_instead_of").unwrap_or(false),
-            statement: row_string(row, "definition"),
-            created: row_opt_string(row, "created_at"),
-            definer: row_string(row, "definer"),
-        })
-        .collect();
-    Ok(aggregate_trigger_rows(trigger_rows))
+    Ok(aggregate_trigger_rows(&rows))
 }
 
 fn trigger_definition_sql(schema: &str, table: Option<&str>, trigger_name: &str) -> String {
@@ -1023,7 +1066,28 @@ pub async fn get_trigger_definition(
         .ok_or_else(|| format!("触发器 '{}' 不存在", trigger_name.trim()))
 }
 
+/// 新建触发器。不以 `BEGIN` 开头的语句体会补上 `BEGIN SET NOCOUNT ON; ... END`。
 pub fn build_create_trigger_sql(
+    schema: &str,
+    table: &str,
+    request: &CreateTriggerRequest,
+) -> Result<String, String> {
+    let body = request.body.trim();
+    if body.is_empty() || body.to_uppercase().starts_with("BEGIN") {
+        return build_replacement_trigger_sql(schema, table, request);
+    }
+    build_replacement_trigger_sql(
+        schema,
+        table,
+        &CreateTriggerRequest {
+            body: format!("BEGIN\n  SET NOCOUNT ON;\n  {}\nEND", body),
+            ..request.clone()
+        },
+    )
+}
+
+/// 重建已有触发器。语句体来自原定义，原样写回，不补任何语句。
+pub fn build_replacement_trigger_sql(
     schema: &str,
     table: &str,
     request: &CreateTriggerRequest,
@@ -1052,13 +1116,6 @@ pub fn build_create_trigger_sql(
         _ => return Err("触发器事件必须为 INSERT、UPDATE 或 DELETE".to_string()),
     }
 
-    let body = request.body.trim();
-    let body_sql = if body.to_uppercase().starts_with("BEGIN") {
-        body.to_string()
-    } else {
-        format!("BEGIN\n  SET NOCOUNT ON;\n  {}\nEND", body)
-    };
-
     Ok(format!(
         "CREATE TRIGGER {}.{} ON {}.{}\nAFTER {}\nAS\n{}",
         sqlserver_id(schema),
@@ -1066,7 +1123,7 @@ pub fn build_create_trigger_sql(
         sqlserver_id(schema),
         sqlserver_id(table),
         event,
-        body_sql
+        request.body.trim()
     ))
 }
 

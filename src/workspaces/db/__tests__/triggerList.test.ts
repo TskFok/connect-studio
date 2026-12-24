@@ -53,6 +53,7 @@ describe("触发器管理 API 调用", () => {
           created: "2026-01-01 00:00:00",
           sql_mode: "STRICT_TRANS_TABLES",
           definer: "root@localhost",
+          edit_blocked_reason: null,
         },
         {
           name: "trg_after_update",
@@ -64,6 +65,7 @@ describe("触发器管理 API 调用", () => {
           created: "2026-01-15 10:30:00",
           sql_mode: "STRICT_TRANS_TABLES",
           definer: "admin@%",
+          edit_blocked_reason: null,
         },
       ];
 
@@ -255,6 +257,7 @@ describe("触发器类型定义", () => {
       created: "2026-01-01 00:00:00",
       sql_mode: "STRICT_TRANS_TABLES",
       definer: "root@localhost",
+      edit_blocked_reason: null,
     };
 
     expect(trigger.name).toBe("trg_test");
@@ -277,6 +280,7 @@ describe("触发器类型定义", () => {
       created: null,
       sql_mode: "",
       definer: "admin@%",
+      edit_blocked_reason: null,
     };
 
     expect(trigger.created).toBeNull();
@@ -323,6 +327,7 @@ describe("触发器类型定义", () => {
         created: null,
         sql_mode: "",
         definer: "root@localhost",
+        edit_blocked_reason: null,
       };
       expect(trigger.event).toBe(event);
     });
@@ -340,6 +345,7 @@ describe("触发器类型定义", () => {
         created: null,
         sql_mode: "",
         definer: "root@localhost",
+        edit_blocked_reason: null,
       };
       expect(trigger.timing).toBe(timing);
     });

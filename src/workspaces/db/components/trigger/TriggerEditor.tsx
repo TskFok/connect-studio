@@ -78,7 +78,7 @@ export function TriggerEditor({
     name: editingTrigger?.name ?? "",
     timing: editingTrigger?.timing ?? (isSqlServer ? "AFTER" : "BEFORE"),
     event: editingTrigger?.event ?? "INSERT",
-    body: editingTrigger?.statement || defaultBody,
+    body: editingTrigger?.statement ?? defaultBody,
   });
   const [validating, setValidating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -89,7 +89,7 @@ export function TriggerEditor({
 
   const nameError = !values.name
     ? "请输入触发器名称"
-    : isObjectName(values.name)
+    : values.name === editingTrigger?.name || isObjectName(values.name)
       ? undefined
       : "名称只能包含字母、数字和下划线，且以字母或下划线开头";
 

@@ -92,4 +92,40 @@ describe("对象写操作只读 guard", () => {
       expect(screen.getByRole("button", { name: /新建触发器/ })).toBeDisabled()
     );
   });
+
+  it("表单无法表达的触发器禁用编辑并说明原因", async () => {
+    vi.mocked(isConnectionGloballyReadOnly).mockResolvedValue(false);
+    const trigger = {
+      name: "trg_plain",
+      event: "INSERT",
+      timing: "AFTER",
+      table_name: "orders",
+      statement: "SELECT 1;",
+      created: null,
+      sql_mode: "",
+      definer: "",
+      edit_blocked_reason: null,
+    };
+    vi.mocked(api.listTriggers).mockResolvedValue([
+      trigger,
+      { ...trigger, name: "trg_multi", edit_blocked_reason: "多个触发事件" },
+    ]);
+    useDatabaseStore.setState({ tableContentActiveTab: "triggers" });
+
+    render(<TriggerList />);
+
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "编辑触发器 trg_plain" })
+      ).toBeEnabled()
+    );
+    const blocked = screen.getByRole("button", {
+      name: "编辑触发器 trg_multi",
+    });
+    expect(blocked).toBeDisabled();
+    expect(blocked.parentElement).toHaveAttribute("title", "多个触发事件");
+    expect(
+      screen.getByRole("button", { name: "删除触发器 trg_multi" })
+    ).toBeEnabled();
+  });
 });

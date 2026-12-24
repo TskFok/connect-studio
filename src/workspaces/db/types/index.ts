@@ -417,7 +417,7 @@ export interface TriggerInfo {
   timing: string;
   /** 关联的表名 */
   table_name: string;
-  /** 触发器语句体 */
+  /** 触发器语句体；不含 CREATE TRIGGER 头部，可原样用于重建 */
   statement: string;
   /** 创建时间 */
   created: string | null;
@@ -425,6 +425,8 @@ export interface TriggerInfo {
   sql_mode: string;
   /** 定义者 */
   definer: string;
+  /** 不能用编辑表单修改的原因；重建会丢失表单无法表达的内容时才有值 */
+  edit_blocked_reason: string | null;
 }
 
 /** 创建触发器的请求参数 */

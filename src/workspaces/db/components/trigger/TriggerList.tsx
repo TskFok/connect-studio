@@ -158,8 +158,12 @@ export function TriggerList() {
         <span className="inline-flex gap-1">
           <IconButton
             label={`编辑触发器 ${trigger.name}`}
-            hint={blockedHint("编辑触发器") ?? "编辑触发器"}
-            disabled={writeBlocked}
+            hint={
+              blockedHint("编辑触发器") ??
+              trigger.edit_blocked_reason ??
+              "编辑触发器"
+            }
+            disabled={writeBlocked || trigger.edit_blocked_reason !== null}
             onClick={() => setDialog({ kind: "edit", trigger })}
           >
             <Pencil />

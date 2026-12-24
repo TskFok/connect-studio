@@ -1,5 +1,8 @@
 //! 触发器的查询、创建与删除。
 
+use crate::db_ws::db::sql_tokens::{
+    next_qualified_name, sql_tokens, trigger_body, trigger_edit_blocked_reason, SqlTokenKind,
+};
 use crate::db_ws::db::sql_utils::sqlite_id;
 use crate::db_ws::models::types::{CreateTriggerRequest, TriggerInfo};
 use deadpool_sqlite::Pool;
@@ -7,23 +10,53 @@ use rusqlite::OptionalExtension;
 
 use super::*;
 
-pub fn parse_sqlite_trigger_timing_event(sql: &str) -> (String, String) {
-    let tokens = sql
-        .split(|c: char| c.is_whitespace() || c == '(' || c == ')')
-        .map(|token| token.trim_matches(|c| c == '"' || c == '`' || c == '[' || c == ']'))
-        .filter(|token| !token.is_empty())
-        .map(str::to_uppercase)
-        .collect::<Vec<_>>();
-    for pair in tokens.windows(2) {
-        let timing = pair[0].as_str();
-        let event = pair[1].as_str();
-        if (timing == "BEFORE" || timing == "AFTER")
-            && (event == "INSERT" || event == "UPDATE" || event == "DELETE")
-        {
-            return (timing.to_string(), event.to_string());
-        }
+/// 按编辑表单的字段拆开的触发器定义。
+#[derive(Debug, PartialEq)]
+pub(super) struct ParsedTrigger {
+    pub timing: &'static str,
+    pub event: &'static str,
+    /// 表名之后的全部内容，包含 `FOR EACH ROW` 和 `WHEN`。
+    pub body: String,
+    pub edit_blocked_reason: Option<String>,
+}
+
+/// 解析 `sqlite_schema` 保存的原文。SQLite 已把开头统一为 `CREATE TRIGGER 名称`，
+/// 不含 `TEMP`、`IF NOT EXISTS` 和库名。
+pub(super) fn parse_trigger_definition(sql: &str) -> Option<ParsedTrigger> {
+    let mut tokens = sql_tokens(sql, false)
+        .filter(|token| token.kind != SqlTokenKind::Comment)
+        .peekable();
+    tokens.next_if(|token| token.is("CREATE"))?;
+    tokens.next_if(|token| token.is("TRIGGER"))?;
+    next_qualified_name(&mut tokens)?;
+
+    let mut unsupported = Vec::new();
+    let timing = if tokens.next_if(|token| token.is("AFTER")).is_some() {
+        "AFTER"
+    } else if tokens.next_if(|token| token.is("INSTEAD")).is_some() {
+        tokens.next_if(|token| token.is("OF"))?;
+        unsupported.push("INSTEAD OF");
+        "INSTEAD OF"
+    } else {
+        // 省略时机等同于 BEFORE。
+        tokens.next_if(|token| token.is("BEFORE"));
+        "BEFORE"
+    };
+    let event = ["INSERT", "UPDATE", "DELETE"]
+        .into_iter()
+        .find(|event| tokens.next_if(|token| token.is(event)).is_some())?;
+    if tokens.next_if(|token| token.is("OF")).is_some() {
+        unsupported.push("UPDATE OF 列");
+        while tokens.next_if(|token| !token.is("ON")).is_some() {}
     }
-    (String::new(), String::new())
+    tokens.next_if(|token| token.is("ON"))?;
+    let table = next_qualified_name(&mut tokens)?;
+    Some(ParsedTrigger {
+        timing,
+        event,
+        body: trigger_body(sql, table.end, false),
+        edit_blocked_reason: trigger_edit_blocked_reason(&unsupported),
+    })
 }
 
 pub async fn list_triggers(
@@ -63,16 +96,22 @@ pub(super) fn list_triggers_on_conn(
             let name: String = row.get("name")?;
             let table_name: String = row.get("tbl_name")?;
             let definition: String = row.get::<_, Option<String>>("sql")?.unwrap_or_default();
-            let (timing, event) = parse_sqlite_trigger_timing_event(&definition);
+            let trigger = parse_trigger_definition(&definition).unwrap_or_else(|| ParsedTrigger {
+                timing: "",
+                event: "",
+                body: definition,
+                edit_blocked_reason: trigger_edit_blocked_reason(&["无法识别的定义"]),
+            });
             Ok(TriggerInfo {
                 name,
-                event,
-                timing,
+                event: trigger.event.to_string(),
+                timing: trigger.timing.to_string(),
                 table_name,
-                statement: definition,
+                statement: trigger.body,
                 created: None,
                 sql_mode: String::new(),
                 definer: String::new(),
+                edit_blocked_reason: trigger.edit_blocked_reason,
             })
         })
         .map_err(|e| format!("查询 SQLite 触发器失败: {}", e))?;

@@ -779,6 +779,7 @@ pub async fn list_triggers(
                 created: None,
                 sql_mode: String::new(),
                 definer: String::new(),
+                edit_blocked_reason: None,
             }
         })
         .collect())

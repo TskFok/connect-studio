@@ -483,7 +483,7 @@ async fn sqlite_triggers_list_definition_create_and_drop() {
     assert_eq!(trigger.timing, "AFTER");
     assert_eq!(trigger.event, "INSERT");
     assert_eq!(trigger.table_name, "users");
-    assert!(trigger.statement.contains("CREATE TRIGGER trg_users_ai"));
+    assert!(trigger.statement.starts_with("BEGIN"));
     assert_eq!(trigger.created, None);
     assert_eq!(trigger.sql_mode, "");
     assert_eq!(trigger.definer, "");
@@ -525,8 +525,8 @@ async fn sqlite_triggers_list_definition_create_and_drop() {
         .any(|item| item.name == "trg_users_bu"));
 
     assert_eq!(
-        parse_sqlite_trigger_timing_event("CREATE TRIGGER weird BEGIN SELECT 1; END"),
-        (String::new(), String::new())
+        triggers::parse_trigger_definition("CREATE TRIGGER weird BEGIN SELECT 1; END"),
+        None
     );
 
     let _ = fs::remove_file(path);

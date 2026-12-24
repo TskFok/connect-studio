@@ -17,6 +17,7 @@ pub mod result_budget;
 pub mod schema_compare;
 pub mod schema_sync;
 pub mod sql_script;
+pub(crate) mod sql_tokens;
 pub mod sql_utils;
 pub mod sqlite;
 pub mod sqlserver;
