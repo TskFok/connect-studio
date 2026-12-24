@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import type { VirtualDataTableColumn } from "../components/table/VirtualDataTable";
@@ -263,6 +264,86 @@ describe("VirtualDataTable", () => {
     expect(headerCheckbox).toBePartiallyChecked();
     fireEvent.click(headerCheckbox);
     expect(onChange.mock.lastCall?.[0]).toHaveLength(3);
+  });
+
+  describe("Shift 范围选择", () => {
+    // 按给定 id 顺序构建有主键的行，便于验证排序和翻页后的行为。
+    const makeIdRows = (ids: number[]) =>
+      createTableRowSource({
+        rows: ids.map((id) => [id]),
+        columns: ["id"],
+        primaryKeyColumns: ["id"],
+        scopeKey: "s",
+        page: 1,
+      });
+    const columns = makeColumns(1);
+
+    function Harness({ ids }: { ids: number[] }) {
+      const [selectedRowKeys, onChange] = useState<string[]>([]);
+      return (
+        <VirtualDataTable
+          columns={columns}
+          rowSource={makeIdRows(ids)}
+          height={400}
+          rowSelection={{ selectedRowKeys, onChange }}
+        />
+      );
+    }
+
+    const clickRow = (id: number, shiftKey = false) =>
+      fireEvent.click(
+        screen.getByRole("checkbox", { name: `选择行 s|id=${id}` }),
+        { shiftKey }
+      );
+    const checkedIds = () =>
+      screen
+        .getAllByRole<HTMLInputElement>("checkbox", { name: /^选择行/ })
+        .filter((input) => input.checked)
+        .map((input) =>
+          Number(input.getAttribute("aria-label")!.split("=")[1])
+        );
+
+    it("向下、向上均选中整段，并保留段外已选的行", () => {
+      render(<Harness ids={[1, 2, 3, 4, 5, 6, 7]} />);
+      clickRow(7);
+      clickRow(3);
+      clickRow(5, true);
+      expect(checkedIds()).toEqual([3, 4, 5, 7]);
+      clickRow(1, true);
+      expect(checkedIds()).toEqual([1, 2, 3, 4, 5, 7]);
+    });
+
+    it("目标行已选中时批量取消整段", () => {
+      render(<Harness ids={[1, 2, 3, 4, 5]} />);
+      fireEvent.click(screen.getByRole("checkbox", { name: "全选当前页" }));
+      clickRow(2);
+      clickRow(4, true);
+      expect(checkedIds()).toEqual([1, 5]);
+    });
+
+    it("没有锚点、全选操作后或锚点不在当前页时只切换单行", () => {
+      const { rerender } = render(<Harness ids={[1, 2, 3, 4]} />);
+      clickRow(3, true);
+      expect(checkedIds()).toEqual([3]);
+
+      const selectAll = screen.getByRole("checkbox", { name: "全选当前页" });
+      fireEvent.click(selectAll);
+      fireEvent.click(selectAll);
+      clickRow(1, true);
+      expect(checkedIds()).toEqual([1]);
+
+      rerender(<Harness ids={[11, 12, 13]} />);
+      clickRow(13, true);
+      expect(checkedIds()).toEqual([13]);
+    });
+
+    it("重新排序后按当前显示顺序计算范围", () => {
+      const { rerender } = render(<Harness ids={[1, 2, 3, 4, 5]} />);
+      clickRow(2);
+      rerender(<Harness ids={[5, 2, 4, 1, 3]} />);
+      clickRow(1, true);
+      expect(checkedIds()).toEqual([2, 4, 1]);
+    });
   });
 
   it("clientReadOnly 时（不传 rowSelection）不渲染行选择列", () => {

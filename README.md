@@ -84,6 +84,7 @@ macOS 会记住你的选择。如果之前拒绝了访问，可在「系统设�
 | `Cmd/Ctrl + K` | 打开全局搜索，查找数据库、Redis、Elasticsearch 连接。数据库与 Redis 工作台内打开各自的面板。终端聚焦时放行 `Ctrl + K`，Monaco 内保留组合键 |
 | `Cmd/Ctrl + Enter` | 在数据库 SQL 编辑器、Redis Workbench 与 Elasticsearch 控制台执行当前内容。在接口工作台发送或取消 HTTP 请求，连接或断开 WebSocket / SSE |
 | `Cmd/Ctrl + F` | 在接口工作台打开或关闭响应文本搜索。在数据库工作台搜索表 |
+| `Shift + 单击` 行复选框 | 在数据库表数据页批量选中或取消与上次单击行之间的所有行（限当前页） |
 | `Cmd/Ctrl + +/-/0` | 在终端会话视图中放大 / 缩小 / 重置字号 |
 | `Esc` | 关闭当前弹窗或命令面板（终端会话内放行给 Vim / tmux） |
 

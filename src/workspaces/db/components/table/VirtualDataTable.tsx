@@ -226,6 +226,8 @@ function VirtualDataTableInner({
   const containerRef = useRef<HTMLDivElement>(null);
   const initialScrollPositionRef = useRef(initialScrollPosition);
   const scrollRestoredRef = useRef(false);
+  /** Shift 范围选择的锚点：最近一次单独勾选/取消的行键（不用索引，避免排序或翻页后指向其他行） */
+  const selectionAnchorKeyRef = useRef<string | null>(null);
   const [resizePreview, setResizePreview] = useState<{
     columnKey: string;
     width: number;
@@ -355,6 +357,7 @@ function VirtualDataTableInner({
   const handleToggleAll = useCallback(
     (checked: boolean) => {
       if (!rowSelection) return;
+      selectionAnchorKeyRef.current = null;
       rowSelection.onChange(
         checked
           ? Array.from({ length: rowSource.rowCount }, (_, index) =>
@@ -367,17 +370,35 @@ function VirtualDataTableInner({
   );
 
   const handleToggleRow = useCallback(
-    (key: string) => {
+    (targetIndex: number, extendRange: boolean) => {
       if (!rowSelection) return;
+      const targetKey = rowSource.getRowKey(targetIndex);
       const next = new Set(rowSelection.selectedRowKeys);
-      if (next.has(key)) {
-        next.delete(key);
-      } else {
-        next.add(key);
+      const checked = !next.has(targetKey);
+
+      // 锚点已不在当前页时退化为单行切换。
+      let anchorIndex = targetIndex;
+      if (extendRange && selectionAnchorKeyRef.current !== null) {
+        for (let index = 0; index < rowSource.rowCount; index++) {
+          if (rowSource.getRowKey(index) === selectionAnchorKeyRef.current) {
+            anchorIndex = index;
+            break;
+          }
+        }
       }
+
+      // 整段统一为目标行切换后的状态，因此也可用 Shift 批量取消。
+      const start = Math.min(anchorIndex, targetIndex);
+      const end = Math.max(anchorIndex, targetIndex);
+      for (let index = start; index <= end; index++) {
+        const key = rowSource.getRowKey(index);
+        if (checked) next.add(key);
+        else next.delete(key);
+      }
+      selectionAnchorKeyRef.current = targetKey;
       rowSelection.onChange(Array.from(next));
     },
-    [rowSelection]
+    [rowSelection, rowSource]
   );
 
   const isEmpty = !loading && rowSource.rowCount === 0;
@@ -491,7 +512,14 @@ function VirtualDataTableInner({
                         {col.isSelection && rowSelection ? (
                           <Checkbox
                             checked={selected}
-                            onChange={() => handleToggleRow(key)}
+                            // React 的复选框 change 由原生 click 触发，可直接读取修饰键。
+                            onChange={(e) =>
+                              handleToggleRow(
+                                vRow.index,
+                                (e.nativeEvent as MouseEvent).shiftKey
+                              )
+                            }
+                            title="按住 Shift 单击可批量选择或取消一段连续的行"
                             aria-label={`选择行 ${key}`}
                           />
                         ) : (
