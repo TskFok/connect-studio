@@ -322,7 +322,11 @@ export function ColumnEditorDialog({
           </div>
           <FormField
             label="默认值"
-            hint="留空表示无默认值；可填 NULL、CURRENT_TIMESTAMP 等。"
+            hint={
+              isSqlServer
+                ? "留空表示无默认值；表达式请用括号包住，如 (dateadd(day,1,getdate()))。"
+                : "留空表示无默认值；可填 NULL、CURRENT_TIMESTAMP 等。"
+            }
           >
             {(control) => (
               <Input

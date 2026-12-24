@@ -109,7 +109,7 @@ fn is_raw_default(default: &str) -> bool {
     )
 }
 
-/// 去掉包住整个表达式的括号；字符串字面量内的括号不参与配对。
+/// 去掉包住整个表达式的括号；字符串字面量和带引号标识符内的括号不参与配对。
 pub(crate) fn strip_outer_parentheses(mut value: &str) -> &str {
     value = value.trim();
     while wrapping_parentheses_end(value).is_some_and(|end| end + 1 == value.len()) {
@@ -127,11 +127,12 @@ fn wrapping_parentheses_end(value: &str) -> Option<usize> {
     let mut index = 0;
     while index < bytes.len() {
         match bytes[index] {
-            b'\'' => {
+            quote @ (b'\'' | b'"' | b'[') => {
+                let close = if quote == b'[' { b']' } else { quote };
                 index += 1;
                 while index < bytes.len() {
-                    if bytes[index] == b'\'' {
-                        if bytes.get(index + 1) == Some(&b'\'') {
+                    if bytes[index] == close {
+                        if bytes.get(index + 1) == Some(&close) {
                             index += 2;
                             continue;
                         }
@@ -164,8 +165,23 @@ fn is_string_literal(value: &str) -> bool {
         .is_some_and(|inner| !inner.replace("''", "").contains('\''))
 }
 
+/// 外层括号内的内容是否为表达式，如 `dateadd(day,1,getdate())`、`$0.5`、`0x00`。
+/// 默认值不能引用列，因此 `a`、`24 hours` 这类只有单词的内容不可能是表达式。
+fn has_expression_syntax(inner: &str) -> bool {
+    let upper = inner.to_ascii_uppercase();
+    inner.contains(['(', '\''])
+        || upper.starts_with("0X")
+        || upper.starts_with("NEXT VALUE FOR ")
+        || matches!(
+            upper.as_str(),
+            "CURRENT_USER" | "SESSION_USER" | "SYSTEM_USER"
+        )
+        || (inner.contains(|c: char| c.is_ascii_digit()) && !inner.contains(char::is_alphabetic))
+}
+
 /// 数据库返回的定义带有外层括号，如 `(N'a')`、`((1))`，编辑后会原样传回；
-/// 其中的字面量和已知表达式直接使用，其余内容按普通文本加引号。
+/// 其中的字面量和已知表达式直接使用，带外层括号的其他表达式保留一层括号，
+/// 其余内容按普通文本加引号。
 fn default_sql(default_value: &Option<String>) -> Result<Option<String>, String> {
     let Some(default) = default_value
         .as_deref()
@@ -178,6 +194,8 @@ fn default_sql(default_value: &Option<String>) -> Result<Option<String>, String>
     let expression = strip_outer_parentheses(default);
     let sql = if is_raw_default(expression) || is_string_literal(expression) {
         expression.to_string()
+    } else if expression.len() < default.len() && has_expression_syntax(expression) {
+        format!("({expression})")
     } else {
         n_str(default)
     };
@@ -1457,8 +1475,34 @@ mod tests {
             ("(N'it''s A')", "(N'it''s a')", "DEFAULT N'it''s a' FOR"),
             ("(N'(X)')", "(N'(x)')", "DEFAULT N'(x)' FOR"),
             ("((1))", "((2))", "DEFAULT 2 FOR"),
-            // 不是单个字面量或已知表达式的内容仍按普通文本处理。
+            (
+                "(getdate())",
+                "(dateadd(day,1,getdate()))",
+                "DEFAULT (dateadd(day,1,getdate())) FOR",
+            ),
+            (
+                "(dateadd(day,(1),getdate()))",
+                "((dateadd(day,(7),getdate())))",
+                "DEFAULT (dateadd(day,(7),getdate())) FOR",
+            ),
+            ("(N'A')", "(N'a)'+N'b')", "DEFAULT (N'a)'+N'b') FOR"),
+            ("((1))", "((1)+(2))", "DEFAULT ((1)+(2)) FOR"),
+            ("(($0))", "(($0.5))", "DEFAULT ($0.5) FOR"),
+            ("(0x00)", "(0x0F)", "DEFAULT (0x0F) FOR"),
+            ("(N'A')", "([dbo].[f)]())", "DEFAULT ([dbo].[f)]()) FOR"),
+            (
+                "(N'A')",
+                "(NEXT VALUE FOR [dbo].[seq])",
+                "DEFAULT (NEXT VALUE FOR [dbo].[seq]) FOR",
+            ),
+            ("(N'A')", "(system_user)", "DEFAULT (system_user) FOR"),
+            // 没有外层括号或括号内只有单词的内容仍按普通文本处理。
             ("(N'A')", "(a)", "DEFAULT N'(a)' FOR"),
+            ("(N'A')", "(24 hours)", "DEFAULT N'(24 hours)' FOR"),
+            ("(N'A')", "(it's)", "DEFAULT N'(it''s)' FOR"),
+            ("(N'A')", "(a) or (b)", "DEFAULT N'(a) or (b)' FOR"),
+            ("(N'A')", "other(none)", "DEFAULT N'other(none)' FOR"),
+            ("(N'A')", "'(f(x))'", "DEFAULT '(f(x))' FOR"),
             ("(N'A')", "'a' 'b'", "DEFAULT N'''a'' ''b''' FOR"),
         ] {
             let sqls = alter(current, requested);
@@ -1470,6 +1514,10 @@ mod tests {
             ("(getdate())", "GETDATE()"),
             ("(NULL)", "null"),
             ("(left(N'A',(1)))", "LEFT(N'A',(1))"),
+            (
+                "(dateadd(day,(1),getdate()))",
+                "(dateadd(day,(1),getdate()))",
+            ),
         ] {
             assert!(alter(current, requested).is_empty(), "{requested}");
         }
