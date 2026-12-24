@@ -340,7 +340,7 @@ pub fn build_drop_column_sql(database: &str, table: &str, column: &str) -> Strin
     )
 }
 
-async fn run_sql(pool: &Pool, sql: String, context: &str) -> Result<(), String> {
+pub(super) async fn run_sql(pool: &Pool, sql: String, context: &str) -> Result<(), String> {
     let mut conn = get_conn_with_retry(pool).await?;
     conn.query_drop(&sql)
         .await

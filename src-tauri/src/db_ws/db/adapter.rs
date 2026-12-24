@@ -2,15 +2,20 @@ use crate::db_ws::db::clickhouse::ClickHousePoolHandle;
 use crate::db_ws::db::connection::DatabasePoolHandle;
 use crate::db_ws::db::sql_utils::{validate_column_extra, validate_column_type};
 use crate::db_ws::db::sqlserver::SqlServerPool;
-use crate::db_ws::db::{clickhouse_ddl, mysql_ddl, postgres_ddl, sqlite, sqlserver_ddl};
+use crate::db_ws::db::{
+    clickhouse_ddl, mysql_ddl, mysql_objects, postgres_ddl, postgres_objects, sqlite,
+    sqlserver_ddl, sqlserver_objects,
+};
 use crate::db_ws::models::types::{
-    AddColumnRequest, AlterColumnRequest, CreateTableRequest, DatabaseType,
+    AddColumnRequest, AddForeignKeyRequest, AlterColumnRequest, CreateIndexRequest,
+    CreateTableRequest, DatabaseType, ForeignKeyInfo, IndexInfo, SqlCompletionForeignKeyResult,
 };
 use deadpool_postgres::Pool as PgPool;
 use deadpool_sqlite::Pool as SqlitePool;
 use futures_util::future::{ready, BoxFuture};
 use mysql_async::Pool;
 
+/// 适配器异步方法的返回类型；读取元数据的方法同样使用。
 pub type DdlFuture<'a, T = ()> = BoxFuture<'a, Result<T, String>>;
 
 /// 建库/改库时指定的字符集与排序规则。只有 MySQL 使用，其他引擎忽略或拒绝。
@@ -20,7 +25,8 @@ pub struct DatabaseCharset<'a> {
     pub collation: &'a str,
 }
 
-/// 各数据库引擎的统一入口，目前覆盖库、表和列的增删改及其 SQL 预览。
+/// 各数据库引擎的统一入口，目前覆盖库、表、列、索引和外键的
+/// 增删改及其 SQL 预览，以及索引和外键的查询。
 ///
 /// 「库」在 PostgreSQL / SQL Server 下指 schema。所有引擎相关的方法都没有默认实现：
 /// 不支持的操作必须由该引擎明确返回错误，新增引擎时遗漏会直接编译失败。
@@ -130,6 +136,68 @@ pub trait DatabaseAdapter: Send + Sync {
         request: &'a AlterColumnRequest,
     ) -> DdlFuture<'a, Vec<String>>;
 
+    fn list_indexes<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<IndexInfo>>;
+
+    fn create_index<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateIndexRequest,
+    ) -> DdlFuture<'a>;
+
+    fn drop_index<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        index_name: &'a str,
+    ) -> DdlFuture<'a>;
+
+    fn create_index_sqls(
+        &self,
+        database: &str,
+        table: &str,
+        request: &CreateIndexRequest,
+    ) -> Result<Vec<String>, String>;
+
+    /// 约束对应的索引须按约束删除，因此预览可能需要读取数据库元数据，但不执行 DDL。
+    fn drop_index_sql<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        index_name: &'a str,
+    ) -> DdlFuture<'a, String>;
+
+    /// 本表作为子表 (outgoing) 或作为父表被引用 (incoming) 的外键。
+    fn list_foreign_keys<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<ForeignKeyInfo>>;
+
+    /// 与所选库相邻的全部外键，供 SQL JOIN 补全使用；不支持的引擎返回相应状态而不是错误。
+    fn sql_completion_foreign_keys<'a>(
+        &'a self,
+        namespace: &'a str,
+    ) -> DdlFuture<'a, SqlCompletionForeignKeyResult>;
+
+    fn add_foreign_key<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AddForeignKeyRequest,
+    ) -> DdlFuture<'a>;
+
+    fn drop_foreign_key<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        constraint_name: &'a str,
+    ) -> DdlFuture<'a>;
+
     /// 表属性预览：先重命名，再对新表名修改引擎。
     fn table_properties_sqls(
         &self,
@@ -150,12 +218,32 @@ pub trait DatabaseAdapter: Send + Sync {
         }
         Ok(sqls)
     }
+
+    /// 索引新增或重建预览：重建时先删除旧索引。
+    /// 先完成 CREATE 校验，再读取删除旧索引所需的元数据。
+    fn index_sqls<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateIndexRequest,
+        original_name: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            let mut sqls = self.create_index_sqls(database, table, request)?;
+            if let Some(name) = original_name {
+                sqls.insert(0, self.drop_index_sql(database, table, name).await?);
+            }
+            Ok(sqls)
+        })
+    }
 }
 
 const POSTGRES_CHARSET_UNSUPPORTED: &str =
     "PostgreSQL schema 不支持修改字符集/排序规则，请通过数据库（cluster）级别配置";
 const POSTGRES_ENGINE_UNSUPPORTED: &str = "PostgreSQL 不支持修改存储引擎";
 const SQLSERVER_CHARSET_UNSUPPORTED: &str = "SQL Server 暂不支持修改数据库字符集/排序规则";
+const SQLITE_FOREIGN_KEY_WRITE_UNSUPPORTED: &str =
+    "SQLite 暂不支持通过当前入口新增或删除外键，请通过重建表结构完成该操作";
 const CLICKHOUSE_CHARSET_UNSUPPORTED: &str = "ClickHouse 不支持修改数据库字符集/排序规则";
 const CLICKHOUSE_ENGINE_UNSUPPORTED: &str =
     "ClickHouse 暂不支持通过表结构面板修改表引擎，请使用 SQL 编辑器执行明确的 ALTER TABLE";
@@ -393,6 +481,104 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
             mysql_ddl::preview_alter_column(&self.pool, database, table, request).await
         })
     }
+
+    fn list_indexes<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<IndexInfo>> {
+        Box::pin(mysql_objects::list_indexes(&self.pool, database, table))
+    }
+
+    fn create_index<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateIndexRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(mysql_objects::create_index(
+            &self.pool, database, table, request,
+        ))
+    }
+
+    fn drop_index<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        index_name: &'a str,
+    ) -> DdlFuture<'a> {
+        Box::pin(mysql_objects::drop_index(
+            &self.pool, database, table, index_name,
+        ))
+    }
+
+    fn create_index_sqls(
+        &self,
+        database: &str,
+        table: &str,
+        request: &CreateIndexRequest,
+    ) -> Result<Vec<String>, String> {
+        Ok(vec![mysql_objects::build_create_index_sql(
+            database, table, request,
+        )?])
+    }
+
+    fn drop_index_sql<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        index_name: &'a str,
+    ) -> DdlFuture<'a, String> {
+        Box::pin(ready(mysql_objects::build_drop_index_sql(
+            database, table, index_name,
+        )))
+    }
+
+    fn list_foreign_keys<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<ForeignKeyInfo>> {
+        Box::pin(mysql_objects::list_foreign_keys(
+            &self.pool, database, table,
+        ))
+    }
+
+    fn sql_completion_foreign_keys<'a>(
+        &'a self,
+        namespace: &'a str,
+    ) -> DdlFuture<'a, SqlCompletionForeignKeyResult> {
+        Box::pin(async move {
+            mysql_objects::list_sql_completion_foreign_keys(&self.pool, namespace)
+                .await
+                .map(SqlCompletionForeignKeyResult::ready)
+        })
+    }
+
+    fn add_foreign_key<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AddForeignKeyRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(mysql_objects::add_foreign_key(
+            &self.pool, database, table, request,
+        ))
+    }
+
+    fn drop_foreign_key<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        constraint_name: &'a str,
+    ) -> DdlFuture<'a> {
+        Box::pin(mysql_objects::drop_foreign_key(
+            &self.pool,
+            database,
+            table,
+            constraint_name,
+        ))
+    }
 }
 
 impl PostgresDatabaseAdapter {
@@ -569,6 +755,102 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
             postgres_ddl::preview_alter_column(&self.pool, database, table, request).await
         })
     }
+
+    fn list_indexes<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<IndexInfo>> {
+        Box::pin(postgres_objects::list_indexes(&self.pool, database, table))
+    }
+
+    fn create_index<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateIndexRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(postgres_objects::create_index(
+            &self.pool, database, table, request,
+        ))
+    }
+
+    fn drop_index<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        index_name: &'a str,
+    ) -> DdlFuture<'a> {
+        Box::pin(postgres_objects::drop_index(
+            &self.pool, database, table, index_name,
+        ))
+    }
+
+    fn create_index_sqls(
+        &self,
+        database: &str,
+        table: &str,
+        request: &CreateIndexRequest,
+    ) -> Result<Vec<String>, String> {
+        postgres_objects::build_create_index_sqls(database, table, request)
+    }
+
+    fn drop_index_sql<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        index_name: &'a str,
+    ) -> DdlFuture<'a, String> {
+        Box::pin(postgres_objects::preview_drop_index(
+            &self.pool, database, table, index_name,
+        ))
+    }
+
+    fn list_foreign_keys<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<ForeignKeyInfo>> {
+        Box::pin(postgres_objects::list_foreign_keys(
+            &self.pool, database, table,
+        ))
+    }
+
+    fn sql_completion_foreign_keys<'a>(
+        &'a self,
+        namespace: &'a str,
+    ) -> DdlFuture<'a, SqlCompletionForeignKeyResult> {
+        Box::pin(async move {
+            postgres_objects::list_sql_completion_foreign_keys(&self.pool, namespace)
+                .await
+                .map(SqlCompletionForeignKeyResult::ready)
+        })
+    }
+
+    fn add_foreign_key<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AddForeignKeyRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(postgres_objects::add_foreign_key(
+            &self.pool, database, table, request,
+        ))
+    }
+
+    fn drop_foreign_key<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        constraint_name: &'a str,
+    ) -> DdlFuture<'a> {
+        Box::pin(postgres_objects::drop_foreign_key(
+            &self.pool,
+            database,
+            table,
+            constraint_name,
+        ))
+    }
 }
 
 impl SqliteDatabaseAdapter {
@@ -728,6 +1010,89 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
         _request: &'a AlterColumnRequest,
     ) -> DdlFuture<'a, Vec<String>> {
         unsupported(SQLITE_ALTER_COLUMN_UNSUPPORTED)
+    }
+
+    fn list_indexes<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<IndexInfo>> {
+        Box::pin(sqlite::list_indexes(&self.pool, database, table))
+    }
+
+    fn create_index<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateIndexRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(sqlite::create_index(&self.pool, database, table, request))
+    }
+
+    fn drop_index<'a>(
+        &'a self,
+        database: &'a str,
+        _table: &'a str,
+        index_name: &'a str,
+    ) -> DdlFuture<'a> {
+        Box::pin(sqlite::delete_index(&self.pool, database, index_name))
+    }
+
+    fn create_index_sqls(
+        &self,
+        database: &str,
+        table: &str,
+        request: &CreateIndexRequest,
+    ) -> Result<Vec<String>, String> {
+        Ok(vec![sqlite::build_sqlite_create_index_sql(
+            database, table, request,
+        )?])
+    }
+
+    fn drop_index_sql<'a>(
+        &'a self,
+        database: &'a str,
+        _table: &'a str,
+        index_name: &'a str,
+    ) -> DdlFuture<'a, String> {
+        Box::pin(ready(sqlite::build_drop_index_sql(database, index_name)))
+    }
+
+    fn list_foreign_keys<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<ForeignKeyInfo>> {
+        Box::pin(sqlite::list_foreign_keys(&self.pool, database, table))
+    }
+
+    fn sql_completion_foreign_keys<'a>(
+        &'a self,
+        namespace: &'a str,
+    ) -> DdlFuture<'a, SqlCompletionForeignKeyResult> {
+        Box::pin(async move {
+            sqlite::list_sql_completion_foreign_keys(&self.pool, namespace)
+                .await
+                .map(SqlCompletionForeignKeyResult::ready)
+        })
+    }
+
+    fn add_foreign_key<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _request: &'a AddForeignKeyRequest,
+    ) -> DdlFuture<'a> {
+        unsupported(SQLITE_FOREIGN_KEY_WRITE_UNSUPPORTED)
+    }
+
+    fn drop_foreign_key<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _constraint_name: &'a str,
+    ) -> DdlFuture<'a> {
+        unsupported(SQLITE_FOREIGN_KEY_WRITE_UNSUPPORTED)
     }
 }
 
@@ -901,6 +1266,104 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
             validate_column_type(&request.column_type)?;
             sqlserver_ddl::preview_alter_column(&self.pool, database, table, request).await
         })
+    }
+
+    fn list_indexes<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<IndexInfo>> {
+        Box::pin(sqlserver_objects::list_indexes(&self.pool, database, table))
+    }
+
+    fn create_index<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateIndexRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(sqlserver_objects::create_index(
+            &self.pool, database, table, request,
+        ))
+    }
+
+    fn drop_index<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        index_name: &'a str,
+    ) -> DdlFuture<'a> {
+        Box::pin(sqlserver_objects::drop_index(
+            &self.pool, database, table, index_name,
+        ))
+    }
+
+    fn create_index_sqls(
+        &self,
+        database: &str,
+        table: &str,
+        request: &CreateIndexRequest,
+    ) -> Result<Vec<String>, String> {
+        Ok(vec![sqlserver_objects::build_create_index_sql(
+            database, table, request,
+        )?])
+    }
+
+    fn drop_index_sql<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        index_name: &'a str,
+    ) -> DdlFuture<'a, String> {
+        Box::pin(sqlserver_objects::preview_drop_index(
+            &self.pool, database, table, index_name,
+        ))
+    }
+
+    fn list_foreign_keys<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<ForeignKeyInfo>> {
+        Box::pin(sqlserver_objects::list_foreign_keys(
+            &self.pool, database, table,
+        ))
+    }
+
+    fn sql_completion_foreign_keys<'a>(
+        &'a self,
+        namespace: &'a str,
+    ) -> DdlFuture<'a, SqlCompletionForeignKeyResult> {
+        Box::pin(async move {
+            sqlserver_objects::list_sql_completion_foreign_keys(&self.pool, namespace)
+                .await
+                .map(SqlCompletionForeignKeyResult::ready)
+        })
+    }
+
+    fn add_foreign_key<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AddForeignKeyRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(sqlserver_objects::add_foreign_key(
+            &self.pool, database, table, request,
+        ))
+    }
+
+    fn drop_foreign_key<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        constraint_name: &'a str,
+    ) -> DdlFuture<'a> {
+        Box::pin(sqlserver_objects::drop_foreign_key(
+            &self.pool,
+            database,
+            table,
+            constraint_name,
+        ))
     }
 }
 
@@ -1082,5 +1545,82 @@ impl DatabaseAdapter for ClickHouseDatabaseAdapter {
         _request: &'a AlterColumnRequest,
     ) -> DdlFuture<'a, Vec<String>> {
         unsupported(CLICKHOUSE_ALTER_COLUMN_UNSUPPORTED)
+    }
+
+    fn list_indexes<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+    ) -> DdlFuture<'a, Vec<IndexInfo>> {
+        unsupported(DatabasePoolHandle::clickhouse_unsupported_error())
+    }
+
+    fn create_index<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _request: &'a CreateIndexRequest,
+    ) -> DdlFuture<'a> {
+        unsupported(DatabasePoolHandle::clickhouse_write_unsupported_error())
+    }
+
+    fn drop_index<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _index_name: &'a str,
+    ) -> DdlFuture<'a> {
+        unsupported(DatabasePoolHandle::clickhouse_write_unsupported_error())
+    }
+
+    fn create_index_sqls(
+        &self,
+        _database: &str,
+        _table: &str,
+        _request: &CreateIndexRequest,
+    ) -> Result<Vec<String>, String> {
+        Err(DatabasePoolHandle::clickhouse_write_unsupported_error())
+    }
+
+    fn drop_index_sql<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _index_name: &'a str,
+    ) -> DdlFuture<'a, String> {
+        unsupported(DatabasePoolHandle::clickhouse_write_unsupported_error())
+    }
+
+    fn list_foreign_keys<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+    ) -> DdlFuture<'a, Vec<ForeignKeyInfo>> {
+        unsupported(DatabasePoolHandle::clickhouse_unsupported_error())
+    }
+
+    fn sql_completion_foreign_keys<'a>(
+        &'a self,
+        _namespace: &'a str,
+    ) -> DdlFuture<'a, SqlCompletionForeignKeyResult> {
+        Box::pin(ready(Ok(SqlCompletionForeignKeyResult::unsupported())))
+    }
+
+    fn add_foreign_key<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _request: &'a AddForeignKeyRequest,
+    ) -> DdlFuture<'a> {
+        unsupported(DatabasePoolHandle::clickhouse_write_unsupported_error())
+    }
+
+    fn drop_foreign_key<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _constraint_name: &'a str,
+    ) -> DdlFuture<'a> {
+        unsupported(DatabasePoolHandle::clickhouse_write_unsupported_error())
     }
 }

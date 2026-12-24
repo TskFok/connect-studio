@@ -8,6 +8,8 @@ pub mod file_io;
 pub mod foreign_key;
 pub mod github_issue;
 pub mod index_cmd;
+#[cfg(test)]
+mod index_foreign_key_tests;
 pub mod preferences;
 pub mod routine_event;
 pub mod runtime;

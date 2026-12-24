@@ -5,8 +5,9 @@ use super::postgres::{PostgresCancelTls, PostgresPoolHandle};
 use super::sqlite::SqlitePoolHandle;
 use super::sqlserver::build_sqlserver_pool;
 use crate::db_ws::models::types::{
-    AddColumnRequest, AlterColumnPlacement, AlterColumnRequest, ConnectionConfig,
-    CreateTableColumnDef, CreateTableRequest, DatabaseType,
+    AddColumnRequest, AddForeignKeyRequest, AlterColumnPlacement, AlterColumnRequest,
+    ConnectionConfig, CreateIndexColumn, CreateIndexRequest, CreateTableColumnDef,
+    CreateTableRequest, DatabaseType, SqlCompletionForeignKeyResult,
 };
 use std::sync::{Arc, Mutex};
 
@@ -40,12 +41,16 @@ fn mysql_adapter(url: &str) -> (mysql_async::Pool, Box<dyn DatabaseAdapter>) {
     (pool.clone(), DatabasePoolHandle::MySql(pool).into_adapter())
 }
 
-fn sqlite_adapter() -> Box<dyn DatabaseAdapter> {
+fn sqlite_pool() -> deadpool_sqlite::Pool {
     let mut config = deadpool_sqlite::Config::new(":memory:");
     config.pool = Some(deadpool_sqlite::PoolConfig::new(1));
-    let pool = config
+    config
         .create_pool(deadpool_sqlite::Runtime::Tokio1)
-        .unwrap();
+        .unwrap()
+}
+
+fn sqlite_adapter() -> Box<dyn DatabaseAdapter> {
+    let pool = sqlite_pool();
     DatabasePoolHandle::Sqlite(SqlitePoolHandle { pool }).into_adapter()
 }
 
@@ -473,6 +478,632 @@ async fn sqlite_adds_and_drops_columns() {
         &add_request("a`\"b", "TEXT"),
     )
     .await;
+}
+
+const INDEX_NAME_ERROR: &str = "索引名称不能为空";
+const INDEX_COLUMNS_ERROR: &str = "至少需要选择一列";
+const CONSTRAINT_NAME_ERROR: &str = "约束名不能为空";
+const CLICKHOUSE_READ_ERROR: &str = "ClickHouse 暂不支持该操作";
+const CLICKHOUSE_WRITE_ERROR: &str = "ClickHouse 暂不支持该写操作";
+const SQLITE_FOREIGN_KEY_ERROR: &str =
+    "SQLite 暂不支持通过当前入口新增或删除外键，请通过重建表结构完成该操作";
+
+/// `columns` 为列名与排序方式。
+fn index_request(name: &str, index_type: &str, columns: &[(&str, &str)]) -> CreateIndexRequest {
+    CreateIndexRequest {
+        index_name: name.into(),
+        index_type: index_type.into(),
+        index_method: None,
+        columns: columns
+            .iter()
+            .map(|(column, order)| CreateIndexColumn {
+                column_name: (*column).into(),
+                length: None,
+                order: Some((*order).into()),
+            })
+            .collect(),
+        comment: None,
+    }
+}
+
+fn foreign_key_request(
+    name: &str,
+    columns: &[&str],
+    referenced_table: &str,
+    referenced_columns: &[&str],
+) -> AddForeignKeyRequest {
+    AddForeignKeyRequest {
+        constraint_name: name.into(),
+        columns: columns.iter().map(|c| c.to_string()).collect(),
+        referenced_table: referenced_table.into(),
+        referenced_columns: referenced_columns.iter().map(|c| c.to_string()).collect(),
+        on_update: "NO ACTION".into(),
+        on_delete: "CASCADE".into(),
+    }
+}
+
+#[tokio::test]
+async fn index_previews_use_each_engine_dialect() {
+    let request = CreateIndexRequest {
+        comment: Some("it's".into()),
+        ..index_request("idx", "UNIQUE", &[("b", "DESC"), ("a", "ASC")])
+    };
+    let expected: [Result<&[&str], &str>; 5] = [
+        Ok(&["CREATE UNIQUE INDEX `idx` ON `app`.`t` (`b` DESC, `a` ASC) COMMENT 'it''s'"]),
+        Ok(&[
+            r#"CREATE UNIQUE INDEX "idx" ON "app"."t" USING btree ("b" DESC, "a" ASC)"#,
+            r#"COMMENT ON INDEX "app"."idx" IS 'it''s'"#,
+        ]),
+        Ok(&[r#"CREATE UNIQUE INDEX "app"."idx" ON "t" ("b" DESC, "a" ASC)"#]),
+        Ok(&["CREATE UNIQUE INDEX [idx] ON [app].[t] ([b] DESC, [a] ASC)"]),
+        Err(CLICKHOUSE_WRITE_ERROR),
+    ];
+    for ((database_type, adapter), expected) in offline_adapters().into_iter().zip(expected) {
+        let expected = expected
+            .map(|sqls| sqls.iter().map(|sql| sql.to_string()).collect::<Vec<_>>())
+            .map_err(str::to_string);
+        assert_eq!(
+            adapter.index_sqls("app", "t", &request, None).await,
+            expected
+        );
+        // 这三种引擎重建时无需读取元数据；其余引擎由真实库测试覆盖。
+        let drop_sql = match database_type {
+            DatabaseType::MySql => "ALTER TABLE `app`.`t` DROP INDEX `old`",
+            DatabaseType::Sqlite => r#"DROP INDEX "app"."old""#,
+            DatabaseType::ClickHouse => "",
+            _ => continue,
+        };
+        let rebuilt = adapter.index_sqls("app", "t", &request, Some("old")).await;
+        assert_eq!(
+            rebuilt,
+            expected.map(|mut sqls| {
+                sqls.insert(0, drop_sql.to_string());
+                sqls
+            })
+        );
+    }
+}
+
+#[tokio::test]
+async fn unsupported_index_and_foreign_key_operations_keep_engine_specific_messages() {
+    // 参数同时非法时，不支持的引擎仍直接返回不支持。
+    let index = index_request("", "INDEX", &[]);
+    let foreign_key = foreign_key_request("", &[], "", &[]);
+    for (database_type, adapter) in offline_adapters() {
+        let foreign_key_error = match database_type {
+            DatabaseType::Sqlite => SQLITE_FOREIGN_KEY_ERROR,
+            DatabaseType::ClickHouse => CLICKHOUSE_WRITE_ERROR,
+            _ => continue,
+        };
+        assert_eq!(
+            adapter.add_foreign_key("app", "t", &foreign_key).await,
+            Err(foreign_key_error.to_string())
+        );
+        assert_eq!(
+            adapter.drop_foreign_key("app", "t", "").await,
+            Err(foreign_key_error.to_string())
+        );
+        if database_type == DatabaseType::Sqlite {
+            continue;
+        }
+        assert_eq!(
+            adapter.list_indexes("app", "t").await.unwrap_err(),
+            CLICKHOUSE_READ_ERROR
+        );
+        assert_eq!(
+            adapter.list_foreign_keys("app", "t").await.unwrap_err(),
+            CLICKHOUSE_READ_ERROR
+        );
+        assert_eq!(
+            adapter.sql_completion_foreign_keys("app").await,
+            Ok(SqlCompletionForeignKeyResult::unsupported())
+        );
+        assert_eq!(
+            adapter.create_index("app", "t", &index).await,
+            Err(CLICKHOUSE_WRITE_ERROR.to_string())
+        );
+        assert_eq!(
+            adapter.drop_index("app", "t", "").await,
+            Err(CLICKHOUSE_WRITE_ERROR.to_string())
+        );
+        assert_eq!(
+            adapter.drop_index_sql("app", "t", "").await,
+            Err(CLICKHOUSE_WRITE_ERROR.to_string())
+        );
+    }
+}
+
+/// 索引和外键校验先于建立连接：这里的地址都不可达，返回的仍应是校验错误。
+#[tokio::test]
+async fn indexes_and_foreign_keys_are_validated_before_connecting() {
+    for (database_type, adapter) in offline_adapters() {
+        if database_type == DatabaseType::ClickHouse {
+            continue;
+        }
+        for (request, expected) in [
+            (
+                index_request("", "INDEX", &[("a", "ASC")]),
+                INDEX_NAME_ERROR,
+            ),
+            (index_request("idx", "INDEX", &[]), INDEX_COLUMNS_ERROR),
+        ] {
+            assert_eq!(
+                adapter.create_index("app", "t", &request).await,
+                Err(expected.to_string())
+            );
+            // 重建时先校验 CREATE，再读取旧索引的元数据。
+            assert_eq!(
+                adapter.index_sqls("app", "t", &request, Some("old")).await,
+                Err(expected.to_string())
+            );
+        }
+        // SQL Server 删除索引时先查询元数据，空名称由命令层拦截。
+        if database_type != DatabaseType::SqlServer {
+            assert_eq!(
+                adapter.drop_index("app", "t", "").await,
+                Err(INDEX_NAME_ERROR.to_string())
+            );
+        }
+        if database_type == DatabaseType::Sqlite {
+            continue;
+        }
+        let valid = || foreign_key_request("fk", &["a"], "p", &["id"]);
+        let bad_action = AddForeignKeyRequest {
+            on_delete: "DROP".into(),
+            ..valid()
+        };
+        for (request, expected) in [
+            (
+                foreign_key_request(" ", &["a"], "p", &["id"]),
+                CONSTRAINT_NAME_ERROR,
+            ),
+            (
+                foreign_key_request("fk", &[], "p", &[]),
+                "至少需要一列本地列",
+            ),
+            (
+                foreign_key_request("fk", &["a"], "p", &["x", "y"]),
+                "本地列与引用列数量必须一致",
+            ),
+            (
+                foreign_key_request("fk", &["a"], " ", &["id"]),
+                "被引用表不能为空",
+            ),
+            (
+                foreign_key_request("fk", &["a"], "other.", &["id"]),
+                "被引用表限定名格式无效",
+            ),
+            (bad_action, "无效的引用动作: DROP"),
+        ] {
+            let error = adapter
+                .add_foreign_key("app", "t", &request)
+                .await
+                .unwrap_err();
+            assert!(error.starts_with(expected), "{database_type:?}: {error}");
+        }
+        assert_eq!(
+            adapter.drop_foreign_key("app", "t", " ").await,
+            Err(CONSTRAINT_NAME_ERROR.to_string())
+        );
+    }
+}
+
+/// 每个索引一行：`名称 类型 [primary] [unique] (列 排序方向, ...) 注释`。
+async fn index_summaries(
+    adapter: &dyn DatabaseAdapter,
+    database: &str,
+    table: &str,
+) -> Vec<String> {
+    let indexes = adapter.list_indexes(database, table).await.unwrap();
+    let mut summaries: Vec<String> = indexes
+        .into_iter()
+        .map(|index| {
+            let columns: Vec<String> = index
+                .columns
+                .iter()
+                .enumerate()
+                .map(|(position, column)| {
+                    assert_eq!(column.seq_in_index as usize, position + 1);
+                    let length = column.sub_part.map(|len| format!("({len})"));
+                    format!(
+                        "{}{} {}",
+                        column.column_name,
+                        length.unwrap_or_default(),
+                        column.collation.as_deref().unwrap_or("-")
+                    )
+                })
+                .collect();
+            format!(
+                "{} {}{}{} ({}) {}",
+                index.name,
+                index.index_type,
+                if index.is_primary { " primary" } else { "" },
+                if index.unique { " unique" } else { "" },
+                columns.join(", "),
+                index.comment
+            )
+            .trim_end()
+            .to_string()
+        })
+        .collect();
+    summaries.sort();
+    summaries
+}
+
+/// 每个外键一行：`方向 约束名 子表(列) -> 父表(列) 更新动作/删除动作`，保持返回顺序。
+async fn foreign_key_summaries(
+    adapter: &dyn DatabaseAdapter,
+    database: &str,
+    table: &str,
+) -> Vec<String> {
+    let keys = adapter.list_foreign_keys(database, table).await.unwrap();
+    keys.into_iter()
+        .map(|key| {
+            format!(
+                "{} {} {}.{}({}) -> {}.{}({}) {}/{}",
+                key.direction,
+                key.constraint_name,
+                key.table_schema,
+                key.table_name,
+                key.column_names.join(","),
+                key.referenced_table_schema,
+                key.referenced_table_name,
+                key.referenced_column_names.join(","),
+                key.update_rule,
+                key.delete_rule
+            )
+        })
+        .collect()
+}
+
+/// 新建 -> 列出 -> 预览重建 -> 删除，并用重复操作确认每一步确实生效。
+async fn assert_index_lifecycle(
+    adapter: &dyn DatabaseAdapter,
+    database: &str,
+    table: &str,
+    request: &CreateIndexRequest,
+    listed: &str,
+    rebuild: &[&str],
+) {
+    let before = index_summaries(adapter, database, table).await;
+    adapter
+        .create_index(database, table, request)
+        .await
+        .unwrap();
+    let error = adapter
+        .create_index(database, table, request)
+        .await
+        .unwrap_err();
+    assert!(error.contains("创建索引"), "{error}");
+    let created = index_summaries(adapter, database, table).await;
+    let added: Vec<&String> = created.iter().filter(|i| !before.contains(i)).collect();
+    assert_eq!(added, [listed]);
+
+    let name = request.index_name.as_str();
+    assert_eq!(
+        adapter
+            .index_sqls(database, table, request, Some(name))
+            .await
+            .unwrap(),
+        rebuild
+    );
+    // 预览不改变结构。
+    assert_eq!(index_summaries(adapter, database, table).await, created);
+
+    adapter.drop_index(database, table, name).await.unwrap();
+    assert!(adapter.drop_index(database, table, name).await.is_err());
+    assert_eq!(index_summaries(adapter, database, table).await, before);
+}
+
+/// 新增 -> 从子表和父表两个方向列出 -> 删除。
+///
+/// `child` 引用 `parent` 的复合主键，两张表的列定义顺序均与外键列顺序相反。
+async fn assert_foreign_key_lifecycle(adapter: &dyn DatabaseAdapter, database: &str) {
+    let request = foreign_key_request(
+        "fk_pair",
+        &["tenant", "parent_id"],
+        "parent",
+        &["tenant", "id"],
+    );
+    adapter
+        .add_foreign_key(database, "child", &request)
+        .await
+        .unwrap();
+    let error = adapter
+        .add_foreign_key(database, "child", &request)
+        .await
+        .unwrap_err();
+    assert!(error.contains("添加外键失败"), "{error}");
+    for (table, direction) in [("child", "outgoing"), ("parent", "incoming")] {
+        assert_eq!(
+            foreign_key_summaries(adapter, database, table).await,
+            [format!(
+                "{direction} fk_pair {database}.child(tenant,parent_id) -> \
+                 {database}.parent(tenant,id) NO ACTION/CASCADE"
+            )]
+        );
+    }
+    let completion = adapter.sql_completion_foreign_keys(database).await.unwrap();
+    assert_eq!(
+        completion,
+        SqlCompletionForeignKeyResult::ready(completion.foreign_keys.clone())
+    );
+    let [key] = completion.foreign_keys.as_slice() else {
+        panic!("{completion:?}");
+    };
+    assert_eq!(key.constraint_name, "fk_pair");
+    assert_eq!(key.columns, ["tenant", "parent_id"]);
+    assert_eq!(key.referenced_columns, ["tenant", "id"]);
+
+    adapter
+        .drop_foreign_key(database, "child", "fk_pair")
+        .await
+        .unwrap();
+    let error = adapter
+        .drop_foreign_key(database, "child", "fk_pair")
+        .await
+        .unwrap_err();
+    assert!(error.contains("删除外键失败"), "{error}");
+    for table in ["child", "parent"] {
+        assert!(foreign_key_summaries(adapter, database, table)
+            .await
+            .is_empty());
+    }
+}
+
+#[tokio::test]
+async fn sqlite_index_lifecycle_and_foreign_key_listing() {
+    let pool = sqlite_pool();
+    pool.get()
+        .await
+        .unwrap()
+        .interact(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE parent (id INTEGER, tenant INTEGER, PRIMARY KEY (tenant, id));
+                 CREATE TABLE child (
+                   parent_id INTEGER, tenant INTEGER,
+                   FOREIGN KEY (tenant, parent_id) REFERENCES parent (tenant, id) ON DELETE CASCADE
+                 );",
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let adapter = DatabasePoolHandle::Sqlite(SqlitePoolHandle { pool }).into_adapter();
+    assert_eq!(
+        index_summaries(adapter.as_ref(), "main", "parent").await,
+        ["sqlite_autoindex_parent_1 BTREE primary unique (tenant A, id A)"]
+    );
+    assert_index_lifecycle(
+        adapter.as_ref(),
+        "main",
+        "child",
+        &index_request(
+            "i\"x",
+            "UNIQUE",
+            &[("tenant", "DESC"), ("parent_id", "ASC")],
+        ),
+        "i\"x BTREE unique (tenant D, parent_id A)",
+        &[
+            r#"DROP INDEX "main"."i""x""#,
+            r#"CREATE UNIQUE INDEX "main"."i""x" ON "child" ("tenant" DESC, "parent_id" ASC)"#,
+        ],
+    )
+    .await;
+    for (table, direction) in [("child", "outgoing"), ("parent", "incoming")] {
+        assert_eq!(
+            foreign_key_summaries(adapter.as_ref(), "main", table).await,
+            [format!(
+                "{direction} fk_child_0 main.child(tenant,parent_id) -> \
+                 main.parent(tenant,id) NO ACTION/CASCADE"
+            )]
+        );
+    }
+    let completion = adapter.sql_completion_foreign_keys("main").await.unwrap();
+    assert_eq!(completion.foreign_keys.len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+async fn mysql_live_index_and_foreign_key_lifecycle() {
+    use mysql_async::prelude::*;
+    let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+    let (pool, adapter) = mysql_adapter(&url);
+    let database = "adapter_objects";
+    adapter.create_database(database, CHARSET).await.unwrap();
+    let mut conn = pool.get_conn().await.unwrap();
+    for sql in [
+        "CREATE TABLE adapter_objects.parent \
+         (id int, tenant int, PRIMARY KEY (tenant, id)) ENGINE = InnoDB",
+        "CREATE TABLE adapter_objects.child \
+         (parent_id int, tenant int, name varchar(64)) ENGINE = InnoDB",
+    ] {
+        conn.query_drop(sql).await.unwrap();
+    }
+
+    let mut index = CreateIndexRequest {
+        index_method: Some("BTREE".into()),
+        comment: Some("it's".into()),
+        ..index_request("i`x", "UNIQUE", &[("name", "DESC"), ("parent_id", "ASC")])
+    };
+    index.columns[0].length = Some(8);
+    // MySQL 5.7 接受但忽略 DESC。
+    assert_index_lifecycle(
+        adapter.as_ref(),
+        database,
+        "child",
+        &index,
+        "i`x BTREE unique (name(8) A, parent_id A) it's",
+        &[
+            "ALTER TABLE `adapter_objects`.`child` DROP INDEX `i``x`",
+            "CREATE UNIQUE INDEX `i``x` ON `adapter_objects`.`child` \
+             (`name`(8) DESC, `parent_id` ASC) USING BTREE COMMENT 'it''s'",
+        ],
+    )
+    .await;
+
+    assert_foreign_key_lifecycle(adapter.as_ref(), database).await;
+
+    // 主键索引按主键删除。
+    assert_eq!(
+        index_summaries(adapter.as_ref(), database, "parent").await,
+        ["PRIMARY BTREE primary unique (tenant A, id A)"]
+    );
+    assert_eq!(
+        adapter.drop_index_sql(database, "parent", "PRIMARY").await,
+        Ok("ALTER TABLE `adapter_objects`.`parent` DROP PRIMARY KEY".to_string())
+    );
+    adapter
+        .drop_index(database, "parent", "PRIMARY")
+        .await
+        .unwrap();
+    assert!(index_summaries(adapter.as_ref(), database, "parent")
+        .await
+        .is_empty());
+    adapter.drop_database(database).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_index_and_foreign_key_lifecycle() {
+    let url = std::env::var("DB_CONNECT_TEST_POSTGRES_URL").expect("isolated PostgreSQL URL");
+    let pool = postgres_pool(&url, 2);
+    pool.get()
+        .await
+        .unwrap()
+        .batch_execute(
+            "CREATE SCHEMA adapter_objects;
+             CREATE TABLE adapter_objects.parent (
+               id int, tenant int, code int CONSTRAINT uq_code UNIQUE,
+               CONSTRAINT pk_parent PRIMARY KEY (tenant, id)
+             );
+             CREATE TABLE adapter_objects.child (parent_id int, tenant int, name text);",
+        )
+        .await
+        .unwrap();
+    let adapter = postgres_adapter(pool);
+    let schema = "adapter_objects";
+    let index = CreateIndexRequest {
+        comment: Some("it's".into()),
+        ..index_request("i\"x", "UNIQUE", &[("name", "DESC"), ("parent_id", "ASC")])
+    };
+    assert_index_lifecycle(
+        adapter.as_ref(),
+        schema,
+        "child",
+        &index,
+        "i\"x BTREE unique (name D, parent_id A) it's",
+        &[
+            r#"DROP INDEX "adapter_objects"."i""x""#,
+            r#"CREATE UNIQUE INDEX "i""x" ON "adapter_objects"."child" USING btree ("name" DESC, "parent_id" ASC)"#,
+            r#"COMMENT ON INDEX "adapter_objects"."i""x" IS 'it''s'"#,
+        ],
+    )
+    .await;
+
+    assert_foreign_key_lifecycle(adapter.as_ref(), schema).await;
+
+    // 约束对应的索引按约束删除。
+    assert_eq!(
+        index_summaries(adapter.as_ref(), schema, "parent").await,
+        [
+            "pk_parent BTREE primary unique (tenant A, id A)",
+            "uq_code BTREE unique (code A)",
+        ]
+    );
+    for name in ["pk_parent", "uq_code"] {
+        assert_eq!(
+            adapter.drop_index_sql(schema, "parent", name).await,
+            Ok(format!(
+                r#"ALTER TABLE "adapter_objects"."parent" DROP CONSTRAINT "{name}""#
+            ))
+        );
+        adapter.drop_index(schema, "parent", name).await.unwrap();
+    }
+    assert!(index_summaries(adapter.as_ref(), schema, "parent")
+        .await
+        .is_empty());
+    for table in ["child", "parent"] {
+        adapter.drop_table(schema, table).await.unwrap();
+    }
+    adapter.drop_database(schema).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_index_and_foreign_key_lifecycle() {
+    let url = std::env::var("DB_CONNECT_TEST_SQLSERVER_URL").expect("isolated SQL Server URL");
+    let url = reqwest::Url::parse(&url).unwrap();
+    let (host, port) = (url.host_str().unwrap(), url.port().unwrap());
+    let config: ConnectionConfig = serde_json::from_value(serde_json::json!({
+        "database_type": "sqlserver",
+        "name": "t",
+        "host": host,
+        "port": port,
+        "username": url.username(),
+        "password": url.password().unwrap(),
+        "database": url.path().trim_start_matches('/'),
+        "ssl_mode": "required_insecure",
+    }))
+    .unwrap();
+    let handle = build_sqlserver_pool(host, port, &config).unwrap();
+    let pool = handle.pool.clone();
+    let adapter = DatabasePoolHandle::SqlServer(handle).into_adapter();
+    let schema = "adapter_objects";
+    adapter.create_database(schema, CHARSET).await.unwrap();
+    pool.get()
+        .await
+        .unwrap()
+        .simple_query(
+            "CREATE TABLE adapter_objects.parent (\
+               id int NOT NULL, tenant int NOT NULL, code int CONSTRAINT uq_code UNIQUE, \
+               CONSTRAINT pk_parent PRIMARY KEY (tenant, id)); \
+             CREATE TABLE adapter_objects.child (parent_id int, tenant int, name nvarchar(64));",
+        )
+        .await
+        .unwrap()
+        .into_results()
+        .await
+        .unwrap();
+    assert_index_lifecycle(
+        adapter.as_ref(),
+        schema,
+        "child",
+        &index_request("i]x", "UNIQUE", &[("name", "DESC"), ("parent_id", "ASC")]),
+        "i]x NONCLUSTERED unique (name D, parent_id A)",
+        &[
+            "DROP INDEX [i]]x] ON [adapter_objects].[child]",
+            "CREATE UNIQUE INDEX [i]]x] ON [adapter_objects].[child] ([name] DESC, [parent_id] ASC)",
+        ],
+    )
+    .await;
+
+    assert_foreign_key_lifecycle(adapter.as_ref(), schema).await;
+
+    // 约束对应的索引按约束删除。
+    assert_eq!(
+        index_summaries(adapter.as_ref(), schema, "parent").await,
+        [
+            "pk_parent CLUSTERED primary unique (tenant A, id A)",
+            "uq_code NONCLUSTERED unique (code A)",
+        ]
+    );
+    for name in ["pk_parent", "uq_code"] {
+        assert_eq!(
+            adapter.drop_index_sql(schema, "parent", name).await,
+            Ok(format!(
+                "ALTER TABLE [adapter_objects].[parent] DROP CONSTRAINT [{name}]"
+            ))
+        );
+        adapter.drop_index(schema, "parent", name).await.unwrap();
+    }
+    assert!(index_summaries(adapter.as_ref(), schema, "parent")
+        .await
+        .is_empty());
+    for table in ["child", "parent"] {
+        adapter.drop_table(schema, table).await.unwrap();
+    }
+    adapter.drop_database(schema).await.unwrap();
 }
 
 #[tokio::test]

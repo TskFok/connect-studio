@@ -7,6 +7,7 @@ pub mod dialect;
 pub(crate) mod metadata_batch;
 pub mod mysql_ddl;
 pub mod mysql_deferred_fields;
+pub mod mysql_objects;
 pub mod mysql_query;
 pub mod postgres;
 pub mod postgres_ddl;
