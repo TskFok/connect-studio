@@ -11,8 +11,8 @@ use crate::db_ws::models::types::{
 };
 
 use super::{
-    add_column_risk, ColumnSyncMetadata, OperationPhase, PlanFragments, TablePlanContext,
-    TableSyncMetadata,
+    add_column_risk, last_common_source_position, ColumnSyncMetadata, OperationPhase,
+    PlanFragments, TablePlanContext, TableSyncMetadata,
 };
 
 pub(crate) fn metadata_sql(schema: &str) -> String {
@@ -562,12 +562,7 @@ fn plan_changed_table(
         return;
     }
     let differences = compare_table_columns(DatabaseType::Sqlite, source, target);
-    let max_target_position = target
-        .columns
-        .iter()
-        .map(|(_, column)| column.ordinal_position)
-        .max()
-        .unwrap_or_default();
+    let last_common_position = last_common_source_position(source, target);
     let mut add_columns = Vec::new();
     let mut add_risk = DatabaseSyncRisk::Normal;
     let mut drop_columns = Vec::new();
@@ -578,7 +573,7 @@ fn plan_changed_table(
                 let Some(column) = difference.source.as_ref() else {
                     unreachable!("源端独有字段必须包含源端定义");
                 };
-                if column.ordinal_position <= max_target_position {
+                if column.ordinal_position <= last_common_position {
                     plan.block(
                         &source.name,
                         &format!("无法新增字段 {}.{}", source.name, difference.name),

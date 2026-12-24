@@ -1788,6 +1788,92 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sqlite_sync_ignores_position_offsets_from_target_only_columns() {
+        let (source_path, target_path) = sqlite_fixture_paths();
+        rusqlite::Connection::open(&source_path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE trimmed (a INTEGER, x TEXT, b TEXT);\
+                 ALTER TABLE trimmed DROP COLUMN x;\
+                 CREATE TABLE appended (a INTEGER, b TEXT, later TEXT);\
+                 CREATE TABLE inserted (a INTEGER, later TEXT, b TEXT);\
+                 CREATE TABLE reordered (a INTEGER, b TEXT);",
+            )
+            .unwrap();
+        rusqlite::Connection::open(&target_path)
+            .unwrap()
+            .execute_batch(
+                "CREATE TABLE trimmed (a INTEGER, x TEXT, b TEXT);\
+                 CREATE TABLE appended (a INTEGER, x TEXT, b TEXT);\
+                 CREATE TABLE inserted (a INTEGER, b TEXT);\
+                 CREATE TABLE reordered (b TEXT, a INTEGER);",
+            )
+            .unwrap();
+        let saved = vec![
+            sqlite_config("source", &source_path),
+            sqlite_config("target", &target_path),
+        ];
+
+        // 未开启删除时，独有字段只会被跳过，不影响新增字段。
+        let preview = preview_database_sync_with_saved(
+            &saved,
+            &sqlite_request(vec!["trimmed", "appended"], false),
+        )
+        .await
+        .expect("preview without drops");
+        assert!(preview.blockers.is_empty(), "{:#?}", preview.blockers);
+        assert_eq!(preview.operations.len(), 1, "{:#?}", preview.operations);
+
+        let request = sqlite_request(vec!["trimmed", "appended"], true);
+        let preview = preview_database_sync_with_saved(&saved, &request)
+            .await
+            .expect("preview with drops");
+        assert!(preview.blockers.is_empty(), "{:#?}", preview.blockers);
+        let result = execute_database_sync_with_saved(
+            &saved,
+            ExecuteDatabaseSyncRequest {
+                request,
+                plan_fingerprint: preview.plan_fingerprint,
+            },
+            None,
+        )
+        .await
+        .expect("execute sync");
+        assert_eq!(result.status, DatabaseSyncExecutionStatus::Succeeded);
+        assert_eq!(sqlite_column_names(&target_path, "trimmed"), ["a", "b"]);
+        assert_eq!(
+            sqlite_column_names(&target_path, "appended"),
+            ["a", "b", "later"]
+        );
+        let latest = result.latest_compare_result.expect("latest compare");
+        let remaining = latest.tables.iter().map(|table| table.name.as_str());
+        assert_eq!(remaining.collect::<Vec<_>>(), ["inserted", "reordered"]);
+
+        // 插入到共有字段之间或真正调整顺序时仍须阻止。
+        let preview = preview_database_sync_with_saved(
+            &saved,
+            &sqlite_request(vec!["inserted", "reordered"], true),
+        )
+        .await
+        .expect("preview blocked tables");
+        assert!(preview.operations.is_empty(), "{:#?}", preview.operations);
+        let blockers = preview
+            .blockers
+            .iter()
+            .map(|blocker| blocker.summary.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            blockers,
+            [
+                "无法新增字段 inserted.later",
+                "无法修改字段 reordered.a",
+                "无法修改字段 reordered.b",
+            ]
+        );
+        remove_sqlite_fixture(source_path, target_path);
+    }
+
+    #[tokio::test]
     async fn sqlite_composite_primary_key_round_trip_keeps_native_ordinal_order() {
         let (source_path, target_path) = sqlite_fixture_paths();
         rusqlite::Connection::open(&source_path)

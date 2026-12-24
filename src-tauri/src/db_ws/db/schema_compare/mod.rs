@@ -143,8 +143,8 @@ fn default_values_equal(source: Option<&str>, target: Option<&str>) -> bool {
 }
 
 /// 两端共有、但顺序不同的字段。
-/// PostgreSQL 和 SQL Server 的列序号在删除列后留有空洞，且不能重排，因此只比较共有字段的先后顺序；
-/// 其他数据库的序号就是实际位置，直接比较。
+/// PostgreSQL、SQL Server 和 SQLite 不能重排已有字段，某一端独有的字段或删除列留下的序号空洞
+/// 不代表顺序不同，因此只比较共有字段的先后顺序；其他数据库可以调整字段位置，直接比较序号。
 fn reordered_columns(
     database_type: DatabaseType,
     source: &[(String, ColumnSnapshot)],
@@ -159,7 +159,7 @@ fn reordered_columns(
             .collect::<Vec<_>>();
         if matches!(
             database_type,
-            DatabaseType::Postgres | DatabaseType::SqlServer
+            DatabaseType::Postgres | DatabaseType::SqlServer | DatabaseType::Sqlite
         ) {
             common.sort();
             for (rank, (position, _)) in (1..).zip(&mut common) {
@@ -468,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn column_order_ignores_position_gaps_only_where_positions_are_not_contiguous() {
+    fn column_order_ignores_position_offsets_only_where_columns_cannot_be_reordered() {
         let table = |columns: &[(&str, u32)]| {
             let rows = columns
                 .iter()
@@ -483,7 +483,11 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let gapped = [("a", 1), ("b", 3)];
-        for database_type in [DatabaseType::Postgres, DatabaseType::SqlServer] {
+        for database_type in [
+            DatabaseType::Postgres,
+            DatabaseType::SqlServer,
+            DatabaseType::Sqlite,
+        ] {
             for target in [
                 &[("a", 1), ("b", 2)][..],
                 &[("a", 1), ("x", 2), ("b", 3)],
