@@ -1,3 +1,22 @@
+use tauri::Manager;
+
+use super::{error::AppError, AppState};
+
+/// 在阻塞线程池中访问 Redis 工作台的本地文件。等锁与文件读写都可能很慢，不能占用主线程或异步线程。
+async fn with_local_data<T: Send + 'static>(
+    app: tauri::AppHandle,
+    op: impl FnOnce(&AppState) -> Result<T, AppError> + Send + 'static,
+) -> Result<T, AppError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app
+            .try_state::<AppState>()
+            .ok_or(AppError::PersistenceFailed)?;
+        op(&state)
+    })
+    .await
+    .map_err(|_| AppError::PersistenceFailed)?
+}
+
 pub mod analysis_history;
 pub mod analysis_tasks;
 pub mod array;

@@ -3,16 +3,16 @@ use crate::redis_ws::{
 };
 
 #[tauri::command]
-pub fn get_app_settings(state: tauri::State<'_, AppState>) -> Result<AppSettings, AppError> {
-    get_app_settings_inner(state.inner())
+pub async fn get_app_settings(app: tauri::AppHandle) -> Result<AppSettings, AppError> {
+    super::with_local_data(app, get_app_settings_inner).await
 }
 
 #[tauri::command]
-pub fn save_app_settings(
-    state: tauri::State<'_, AppState>,
+pub async fn save_app_settings(
+    app: tauri::AppHandle,
     settings: AppSettings,
 ) -> Result<AppSettings, AppError> {
-    save_app_settings_inner(state.inner(), settings)
+    super::with_local_data(app, move |state| save_app_settings_inner(state, settings)).await
 }
 
 pub fn get_app_settings_inner(state: &AppState) -> Result<AppSettings, AppError> {

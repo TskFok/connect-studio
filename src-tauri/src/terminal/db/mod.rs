@@ -25,6 +25,19 @@ pub(crate) fn require_database<R: Runtime>(
     app.try_state().ok_or(DATABASE_UNAVAILABLE)
 }
 
+/// 在阻塞线程池中访问终端库。等锁与 SQLite 读写都可能很慢，不能占用主线程或异步线程。
+pub(crate) async fn with_database<R: Runtime, T: Send + 'static>(
+    app: AppHandle<R>,
+    op: impl FnOnce(&Database) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let db = require_database(&app)?;
+        op(&db)
+    })
+    .await
+    .map_err(|_| "终端数据库操作被中断".to_owned())?
+}
+
 pub fn open_database(
     app_dir: &Path,
     master_key: &MasterKeyProvider,
@@ -74,5 +87,32 @@ mod tests {
         app.manage(Database(Mutex::new(create_test_db())));
         let db = require_database(app.handle()).unwrap();
         assert!(connection::list_summaries(&db.0.lock()).unwrap().is_empty());
+    }
+
+    // 单线程运行时：若操作仍在调用线程上等锁，持锁的测试线程会被一并卡住。
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)] // 有意跨 await 持锁，模拟其他操作占用终端库。
+    async fn database_operations_wait_for_the_lock_off_the_calling_thread() {
+        let app = tauri::test::mock_app();
+        let handle = app.handle().clone();
+        assert_eq!(
+            with_database(handle.clone(), |_| Ok(())).await,
+            Err(DATABASE_UNAVAILABLE.to_owned())
+        );
+
+        app.manage(Database(Mutex::new(create_test_db())));
+        let db = require_database(app.handle()).unwrap();
+        let guard = db.0.lock();
+        let caller = std::thread::current().id();
+        let operation = tokio::spawn(with_database(handle, move |db| {
+            let conn = db.0.lock();
+            assert_ne!(std::thread::current().id(), caller);
+            connection::list_summaries(&conn).map_err(|error| error.to_string())
+        }));
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        assert!(!operation.is_finished());
+
+        drop(guard);
+        assert!(operation.await.unwrap().unwrap().is_empty());
     }
 }

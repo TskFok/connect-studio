@@ -1,9 +1,9 @@
-use crate::terminal::db::Database;
+use crate::terminal::db::{with_database, Database};
 use crate::terminal::diagnostic;
 use crate::terminal::models::AppSettings;
 use crate::terminal::terminal_charset::normalize_terminal_charset;
 use rusqlite::Connection;
-use tauri::{AppHandle, State};
+use tauri::AppHandle;
 
 const TERMINAL_SCROLLBACK_MIN: u32 = 1_000;
 const TERMINAL_SCROLLBACK_MAX: u32 = 500_000;
@@ -88,9 +88,11 @@ pub(crate) fn read_diagnostic_logging_enabled(conn: &Connection) -> bool {
 }
 
 #[tauri::command]
-pub fn get_settings(db: State<'_, Database>) -> Result<AppSettings, String> {
-    let conn = db.0.lock();
+pub async fn get_settings(app: AppHandle) -> Result<AppSettings, String> {
+    with_database(app, |db| read_settings(&db.0.lock())).await
+}
 
+fn read_settings(conn: &Connection) -> Result<AppSettings, String> {
     let mut stmt = conn
         .prepare("SELECT key, value FROM settings")
         .map_err(|e| e.to_string())?;
@@ -139,14 +141,14 @@ pub fn get_settings(db: State<'_, Database>) -> Result<AppSettings, String> {
 }
 
 #[tauri::command]
-pub fn update_settings(
-    app: AppHandle,
-    db: State<'_, Database>,
-    settings: AppSettings,
-) -> Result<(), String> {
-    update_settings_with_capture(&db, settings, |enabled| {
-        diagnostic::set_capture_enabled(enabled, Some(&app));
+pub async fn update_settings(app: AppHandle, settings: AppSettings) -> Result<(), String> {
+    let diagnostic_app = app.clone();
+    with_database(app, move |db| {
+        update_settings_with_capture(db, settings, |enabled| {
+            diagnostic::set_capture_enabled(enabled, Some(&diagnostic_app));
+        })
     })
+    .await
 }
 
 #[cfg(test)]

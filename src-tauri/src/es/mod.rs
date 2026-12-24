@@ -99,12 +99,28 @@ fn vault_delete(vault: &EsSecretsVault, key: &str) -> Result<(), String> {
     })
 }
 
+/// 在阻塞线程池中访问 ES 凭据金库。金库读写会加解密文件，首次加载还可能访问系统钥匙串，
+/// 不能占用主线程或异步线程。
+async fn with_vault<T: Send + 'static>(
+    app: tauri::AppHandle,
+    op: impl FnOnce(&EsSecretsVault) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let vault = app
+            .try_state::<EsSecretsVault>()
+            .ok_or("ES 凭据金库未能初始化，请解决启动问题并重新启动后再试。")?;
+        op(&vault)
+    })
+    .await
+    .map_err(|_| "ES 凭据金库操作被中断".to_owned())?
+}
+
 #[tauri::command]
-pub(crate) fn load_secrets_vault(
-    vault: tauri::State<'_, EsSecretsVault>,
+pub(crate) async fn load_secrets_vault(
+    app: tauri::AppHandle,
     hint: SecretsMigrationHint,
 ) -> Result<SecretsVaultStatus, String> {
-    vault.load_vault(&hint)
+    with_vault(app, move |vault| vault.load_vault(&hint)).await
 }
 
 fn save_secret(
@@ -133,86 +149,104 @@ fn delete_secret(vault: &EsSecretsVault, connection_id: &str, account: &str) -> 
 }
 
 #[tauri::command]
-pub(crate) fn save_connection_password(
-    vault: tauri::State<'_, EsSecretsVault>,
+pub(crate) async fn save_connection_password(
+    app: tauri::AppHandle,
     connection_id: String,
     username: String,
     password: String,
 ) -> Result<(), String> {
-    vault_set(
-        vault.inner(),
-        password_vault_key(&connection_id, &username),
-        password,
-    )
+    with_vault(app, move |vault| {
+        vault_set(
+            vault,
+            password_vault_key(&connection_id, &username),
+            password,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn get_connection_password(
-    vault: tauri::State<'_, EsSecretsVault>,
+pub(crate) async fn get_connection_password(
+    app: tauri::AppHandle,
     connection_id: String,
     username: String,
 ) -> Result<Option<String>, String> {
-    vault_get(
-        vault.inner(),
-        &password_vault_key(&connection_id, &username),
-    )
+    with_vault(app, move |vault| {
+        vault_get(vault, &password_vault_key(&connection_id, &username))
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn delete_connection_password(
-    vault: tauri::State<'_, EsSecretsVault>,
+pub(crate) async fn delete_connection_password(
+    app: tauri::AppHandle,
     connection_id: String,
     username: String,
 ) -> Result<(), String> {
-    vault_delete(
-        vault.inner(),
-        &password_vault_key(&connection_id, &username),
-    )
+    with_vault(app, move |vault| {
+        vault_delete(vault, &password_vault_key(&connection_id, &username))
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn save_connection_secret(
-    vault: tauri::State<'_, EsSecretsVault>,
+pub(crate) async fn save_connection_secret(
+    app: tauri::AppHandle,
     connection_id: String,
     secret_key: String,
     secret: String,
 ) -> Result<(), String> {
-    save_secret(vault.inner(), &connection_id, &secret_key, &secret)
+    with_vault(app, move |vault| {
+        save_secret(vault, &connection_id, &secret_key, &secret)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn get_connection_secret(
-    vault: tauri::State<'_, EsSecretsVault>,
+pub(crate) async fn get_connection_secret(
+    app: tauri::AppHandle,
     connection_id: String,
     secret_key: String,
 ) -> Result<Option<String>, String> {
-    get_secret(vault.inner(), &connection_id, &secret_key)
+    with_vault(app, move |vault| {
+        get_secret(vault, &connection_id, &secret_key)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn delete_connection_secret(
-    vault: tauri::State<'_, EsSecretsVault>,
+pub(crate) async fn delete_connection_secret(
+    app: tauri::AppHandle,
     connection_id: String,
     secret_key: String,
 ) -> Result<(), String> {
-    delete_secret(vault.inner(), &connection_id, &secret_key)
+    with_vault(app, move |vault| {
+        delete_secret(vault, &connection_id, &secret_key)
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn save_ai_api_key(
-    vault: tauri::State<'_, EsSecretsVault>,
+pub(crate) async fn save_ai_api_key(
+    app: tauri::AppHandle,
     api_key: String,
     base_url: String,
 ) -> Result<(), String> {
-    vault.with_mut(|store| set_ai_api_key_in_vault(store, api_key, &base_url))
+    with_vault(app, move |vault| {
+        vault.with_mut(|store| set_ai_api_key_in_vault(store, api_key, &base_url))
+    })
+    .await
 }
 
 #[tauri::command]
-pub(crate) fn get_ai_api_key(
-    vault: tauri::State<'_, EsSecretsVault>,
+pub(crate) async fn get_ai_api_key(
+    app: tauri::AppHandle,
     base_url: String,
 ) -> Result<Option<String>, String> {
-    vault.with_read(|store| ai_api_key_for_url(store, &base_url))?
+    with_vault(app, move |vault| {
+        vault.with_read(|store| ai_api_key_for_url(store, &base_url))?
+    })
+    .await
 }
 
 fn set_ai_api_key_in_vault(
@@ -251,12 +285,15 @@ fn bind_legacy_ai_api_key_origin(vault: &mut SecretsVault, base_url: Option<&str
 }
 
 #[tauri::command]
-pub(crate) fn delete_ai_api_key(vault: tauri::State<'_, EsSecretsVault>) -> Result<(), String> {
-    vault.with_mut(|store| {
-        store.values.remove(&ai_api_key_vault_key());
-        store.values.remove(&ai_api_key_origin_vault_key());
-        Ok(())
+pub(crate) async fn delete_ai_api_key(app: tauri::AppHandle) -> Result<(), String> {
+    with_vault(app, move |vault| {
+        vault.with_mut(|store| {
+            store.values.remove(&ai_api_key_vault_key());
+            store.values.remove(&ai_api_key_origin_vault_key());
+            Ok(())
+        })
     })
+    .await
 }
 
 #[derive(Debug, Clone, Deserialize, specta::Type)]

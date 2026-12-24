@@ -14,6 +14,9 @@ const CONN_ID = "conn-1";
 const DATABASE = "test_db";
 const TABLE = "users";
 
+/** 让已排队的写入执行到下一个等待点。 */
+const flushWrites = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
 describe("tableColumnSettingsStore", () => {
   beforeEach(() => {
     useTableColumnSettingsStore.setState({ settings: {} });
@@ -41,12 +44,35 @@ describe("tableColumnSettingsStore", () => {
   });
 
   describe("setColumnWidth / setColumnWidths", () => {
-    it("同一列重复设置相同宽度不触发持久化或状态更新", () => {
+    it("上一次写入完成后才发起下一次，保证最新快照最后落盘", async () => {
+      await flushWrites();
+      const save = vi.mocked(saveTableColumnSettings);
+      save.mockClear();
+      let finishFirst!: () => void;
+      save.mockImplementationOnce(() => new Promise<void>((resolve) => { finishFirst = resolve; }));
+      save.mockResolvedValueOnce(undefined);
+
       const store = useTableColumnSettingsStore.getState();
       store.setColumnWidth(CONN_ID, DATABASE, TABLE, "id", 100);
+      store.setColumnWidth(CONN_ID, DATABASE, TABLE, "id", 200);
+      await flushWrites();
+      expect(save).toHaveBeenCalledTimes(1);
+
+      finishFirst();
+      await flushWrites();
+      expect(save).toHaveBeenCalledTimes(2);
+      expect(save.mock.calls[0][0]).toContain('"id":100');
+      expect(save.mock.calls[1][0]).toContain('"id":200');
+    });
+
+    it("同一列重复设置相同宽度不触发持久化或状态更新", async () => {
+      const store = useTableColumnSettingsStore.getState();
+      store.setColumnWidth(CONN_ID, DATABASE, TABLE, "id", 100);
+      await flushWrites();
       const previousState = useTableColumnSettingsStore.getState();
       vi.mocked(saveTableColumnSettings).mockClear();
       store.setColumnWidth(CONN_ID, DATABASE, TABLE, "id", 100);
+      await flushWrites();
       expect(saveTableColumnSettings).not.toHaveBeenCalled();
       expect(useTableColumnSettingsStore.getState()).toBe(previousState);
     });

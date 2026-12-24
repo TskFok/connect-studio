@@ -19,29 +19,29 @@ pub(crate) static QUERY_LIBRARY_LOCK: Mutex<()> = Mutex::new(());
 pub(crate) static CONNECTION_TAGS_LOCK: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
-pub fn list_connection_tags(state: tauri::State<'_, AppState>) -> Result<ConnectionTags, AppError> {
-    list_connection_tags_inner(state.inner())
+pub async fn list_connection_tags(app: tauri::AppHandle) -> Result<ConnectionTags, AppError> {
+    super::with_local_data(app, list_connection_tags_inner).await
 }
 
 #[tauri::command]
-pub fn save_connection_tags(
-    state: tauri::State<'_, AppState>,
+pub async fn save_connection_tags(
+    app: tauri::AppHandle,
     input: SaveConnectionTagsInput,
 ) -> Result<Vec<ConnectionTag>, AppError> {
-    save_connection_tags_inner(state.inner(), input)
+    super::with_local_data(app, move |state| save_connection_tags_inner(state, input)).await
 }
 
 #[tauri::command]
-pub fn export_query_package(state: tauri::State<'_, AppState>) -> Result<QueryPackage, AppError> {
-    export_query_package_inner(state.inner())
+pub async fn export_query_package(app: tauri::AppHandle) -> Result<QueryPackage, AppError> {
+    super::with_local_data(app, export_query_package_inner).await
 }
 
 #[tauri::command]
-pub fn import_query_package(
-    state: tauri::State<'_, AppState>,
+pub async fn import_query_package(
+    app: tauri::AppHandle,
     content: String,
 ) -> Result<Vec<QueryLibraryItem>, AppError> {
-    import_query_package_inner(state.inner(), content)
+    super::with_local_data(app, move |state| import_query_package_inner(state, content)).await
 }
 
 pub fn list_connection_tags_inner(state: &AppState) -> Result<ConnectionTags, AppError> {

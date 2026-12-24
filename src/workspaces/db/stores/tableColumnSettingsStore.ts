@@ -8,6 +8,21 @@ import {
 
 const PERSIST_KEY = "db-connect-table-column-settings";
 
+// persist 不等待上一次写入，而 Rust 命令在线程池中执行、不保证先后；
+// 写入未完成时后续写入须排队，否则较早的快照可能覆盖较新的列设置。
+let activeWrite: Promise<void> | null = null;
+
+function enqueueWrite(write: () => Promise<void>): Promise<void> {
+  const task = activeWrite ? activeWrite.then(write) : write();
+  const settled = task
+    .catch(() => {})
+    .then(() => {
+      if (activeWrite === settled) activeWrite = null;
+    });
+  activeWrite = settled;
+  return task;
+}
+
 /** Tauri 文件存储 + 非 Tauri 环境回退到 localStorage */
 const tableColumnSettingsStorage = createJSONStorage<{
   settings: Record<string, TableColumnSettings>;
@@ -23,24 +38,26 @@ const tableColumnSettingsStorage = createJSONStorage<{
           : null;
       }
     },
-    setItem: async (name: string, value: string): Promise<void> => {
-      try {
-        await saveTableColumnSettings(value);
-      } catch {
-        if (typeof localStorage !== "undefined") {
-          localStorage.setItem(name, value);
+    setItem: (name: string, value: string): Promise<void> =>
+      enqueueWrite(async () => {
+        try {
+          await saveTableColumnSettings(value);
+        } catch {
+          if (typeof localStorage !== "undefined") {
+            localStorage.setItem(name, value);
+          }
         }
-      }
-    },
-    removeItem: async (name: string): Promise<void> => {
-      try {
-        await deleteTableColumnSettings();
-      } catch {
-        if (typeof localStorage !== "undefined") {
-          localStorage.removeItem(name);
+      }),
+    removeItem: (name: string): Promise<void> =>
+      enqueueWrite(async () => {
+        try {
+          await deleteTableColumnSettings();
+        } catch {
+          if (typeof localStorage !== "undefined") {
+            localStorage.removeItem(name);
+          }
         }
-      }
-    },
+      }),
   })
 );
 

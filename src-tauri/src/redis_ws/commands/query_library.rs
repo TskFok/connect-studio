@@ -15,26 +15,24 @@ use crate::redis_ws::{
 static QUERY_ID_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 #[tauri::command]
-pub fn list_query_library(
-    state: tauri::State<'_, AppState>,
-) -> Result<Vec<QueryLibraryItem>, AppError> {
-    list_query_library_inner(state.inner())
+pub async fn list_query_library(app: tauri::AppHandle) -> Result<Vec<QueryLibraryItem>, AppError> {
+    super::with_local_data(app, list_query_library_inner).await
 }
 
 #[tauri::command]
-pub fn save_query_library_item(
-    state: tauri::State<'_, AppState>,
+pub async fn save_query_library_item(
+    app: tauri::AppHandle,
     input: QueryLibraryItemInput,
 ) -> Result<QueryLibraryItem, AppError> {
-    save_query_library_item_inner(state.inner(), input)
+    super::with_local_data(app, move |state| {
+        save_query_library_item_inner(state, input)
+    })
+    .await
 }
 
 #[tauri::command(rename_all = "snake_case")]
-pub fn delete_query_library_item(
-    state: tauri::State<'_, AppState>,
-    id: String,
-) -> Result<(), AppError> {
-    delete_query_library_item_inner(state.inner(), id)
+pub async fn delete_query_library_item(app: tauri::AppHandle, id: String) -> Result<(), AppError> {
+    super::with_local_data(app, move |state| delete_query_library_item_inner(state, id)).await
 }
 
 pub fn list_query_library_inner(state: &AppState) -> Result<Vec<QueryLibraryItem>, AppError> {

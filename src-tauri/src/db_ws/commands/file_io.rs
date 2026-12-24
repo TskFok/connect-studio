@@ -112,8 +112,9 @@ async fn write_binary_export_payload(
 }
 
 /// 登记用户经 `local_pick_save_path` 选定的路径（领取其一次性保存授权）；此时不创建或截断文件。
+/// 核对授权需要解析磁盘上的真实路径，因此是异步命令，不占用主线程。
 #[tauri::command]
-pub fn prepare_binary_export(
+pub async fn prepare_binary_export(
     path: String,
     state: State<'_, AppState>,
     grants: State<'_, LocalPathGrants>,
@@ -207,7 +208,9 @@ mod tests {
             .unwrap_err();
         assert!(error.contains("未授权写入"));
         assert!(!path.exists());
-        assert!(prepare_binary_export(arg.clone(), app.state(), app.state()).is_err());
+        assert!(prepare_binary_export(arg.clone(), app.state(), app.state())
+            .await
+            .is_err());
 
         app.state::<LocalPathGrants>()
             .grant_save_file(&path)

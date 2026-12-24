@@ -337,7 +337,10 @@ export const commands = {
 	createGithubIssue: (owner: string, repo: string, token: string, title: string, body: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("create_github_issue", { owner, repo, token, title, body }, options),
 	/** 将文本写入用户经 `local_pick_save_path` 选择的路径；未经 Rust 对话框登记的路径一律拒绝。 */
 	writeTextFile: (path: string, contents: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("write_text_file", { path, contents }, options),
-	/** 登记用户经 `local_pick_save_path` 选定的路径（领取其一次性保存授权）；此时不创建或截断文件。 */
+	/**
+	 * 登记用户经 `local_pick_save_path` 选定的路径（领取其一次性保存授权）；此时不创建或截断文件。
+	 * 核对授权需要解析磁盘上的真实路径，因此是异步命令，不占用主线程。
+	 */
 	prepareBinaryExport: (path: string, options?: InvokeOptions) => __TAURI_INVOKE<string>("prepare_binary_export", { path }, options),
 	/** 领取一次性 ID 后在锁外写盘，原始请求头中仅传输 ASCII UUID。 */
 	writeBinaryExport: (request: InvokeArgs, options?: InvokeOptions) => __TAURI_INVOKE<null>("write_binary_export", Array.isArray(request) ? new Uint8Array(request) : request, options),
@@ -345,7 +348,7 @@ export const commands = {
 	cancelBinaryExport: (exportId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_binary_export", { exportId }, options),
 	/** 获取表列设置（zustand persist 格式的 JSON 字符串） */
 	getTableColumnSettings: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("get_table_column_settings", undefined, options),
-	/** 保存表列设置 */
+	/** 保存表列设置。命令在线程池中执行，不保证先后；调用方须等上一次写入完成再发起下一次。 */
 	saveTableColumnSettings: (value: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_table_column_settings", { value }, options),
 	/** 删除表列设置（用于 clearStorage） */
 	deleteTableColumnSettings: (options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_table_column_settings", undefined, options),

@@ -1,7 +1,6 @@
 use crate::redis_ws::{
     error::AppError,
     persistence::analysis_history::{AnalysisHistorySummary, SaveAnalysisInput, SavedAnalysis},
-    AppState,
 };
 
 #[derive(serde::Deserialize, specta::Type)]
@@ -18,39 +17,48 @@ pub struct AnalysisHistoryItemInput {
 }
 
 #[tauri::command]
-pub fn list_analysis_history(
-    state: tauri::State<'_, AppState>,
+pub async fn list_analysis_history(
+    app: tauri::AppHandle,
     input: AnalysisHistoryScope,
 ) -> Result<Vec<AnalysisHistorySummary>, AppError> {
-    state
-        .analysis_history
-        .list(&input.connection_id, input.database)
+    super::with_local_data(app, move |state| {
+        state
+            .analysis_history
+            .list(&input.connection_id, input.database)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn save_analysis_history(
-    state: tauri::State<'_, AppState>,
+pub async fn save_analysis_history(
+    app: tauri::AppHandle,
     input: SaveAnalysisInput,
 ) -> Result<AnalysisHistorySummary, AppError> {
-    state.analysis_history.save(input)
+    super::with_local_data(app, move |state| state.analysis_history.save(input)).await
 }
 
 #[tauri::command]
-pub fn get_analysis_history(
-    state: tauri::State<'_, AppState>,
+pub async fn get_analysis_history(
+    app: tauri::AppHandle,
     input: AnalysisHistoryItemInput,
 ) -> Result<SavedAnalysis, AppError> {
-    state
-        .analysis_history
-        .get(&input.connection_id, input.database, &input.id)
+    super::with_local_data(app, move |state| {
+        state
+            .analysis_history
+            .get(&input.connection_id, input.database, &input.id)
+    })
+    .await
 }
 
 #[tauri::command]
-pub fn delete_analysis_history(
-    state: tauri::State<'_, AppState>,
+pub async fn delete_analysis_history(
+    app: tauri::AppHandle,
     input: AnalysisHistoryItemInput,
 ) -> Result<(), AppError> {
-    state
-        .analysis_history
-        .delete(&input.connection_id, input.database, &input.id)
+    super::with_local_data(app, move |state| {
+        state
+            .analysis_history
+            .delete(&input.connection_id, input.database, &input.id)
+    })
+    .await
 }

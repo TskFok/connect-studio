@@ -9,13 +9,16 @@ pub struct RuntimeInfo {
 }
 
 #[tauri::command]
-pub fn get_runtime_info() -> RuntimeInfo {
-    RuntimeInfo {
+pub async fn get_runtime_info() -> Result<RuntimeInfo, String> {
+    // macOS 上需要启动 sw_vers 子进程并读取 WebKit 的 Info.plist。
+    tauri::async_runtime::spawn_blocking(|| RuntimeInfo {
         os_name: current_os_name(),
         os_version: current_os_version(),
         webkit_version: current_webkit_version(),
         arch: std::env::consts::ARCH.to_string(),
-    }
+    })
+    .await
+    .map_err(|_| "读取运行环境信息被中断".to_owned())
 }
 
 #[cfg(target_os = "macos")]
