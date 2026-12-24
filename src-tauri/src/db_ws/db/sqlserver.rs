@@ -734,9 +734,7 @@ pub async fn run_sql_on_pool(
     start: Instant,
 ) -> Result<SqlExecuteResult, String> {
     if read_only && !sqlserver_sql_editor_allowed_on_read_only_connection(sql) {
-        return Err(
-            "当前连接为只读模式，仅允许 SELECT/WITH SELECT/EXPLAIN/SHOWPLAN 等读操作".to_string(),
-        );
+        return Err("当前连接为只读模式，仅允许 SELECT/WITH SELECT/SHOWPLAN 等读操作".to_string());
     }
 
     let mut client = get_client_with_retry(pool).await?;

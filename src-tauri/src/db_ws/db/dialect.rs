@@ -10,6 +10,130 @@ pub struct SqliteDialect;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SqlServerDialect;
 
+/// 把 EXPLAIN 语句拆成词并忽略注释：单词转为大写，字符串和带引号的标识符保留原文，其余逐字符返回。
+/// 引号或块注释未闭合时返回 `None`，由调用方按不可判定处理。
+fn explain_tokens(sql: &str, postgres: bool) -> Option<Vec<String>> {
+    let bytes = sql.as_bytes();
+    let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while let Some(&byte) = bytes.get(i) {
+        let rest = &bytes[i..];
+        let start = i;
+        if byte.is_ascii_whitespace() {
+            i += 1;
+            continue;
+        }
+        // MySQL 的 `--` 后须有空白才是注释，`1--1` 是减负数。
+        let line_comment = if postgres {
+            rest.starts_with(b"--")
+        } else {
+            byte == b'#'
+                || (rest.starts_with(b"--") && rest.get(2).is_none_or(|b| *b <= b' ' || *b == 0x7f))
+        };
+        if line_comment {
+            i += rest
+                .iter()
+                .position(|b| matches!(b, b'\n' | b'\r'))
+                .unwrap_or(rest.len());
+            continue;
+        }
+        // MySQL `/*! */` 与 MariaDB `/*M! */` 的内容会执行，不能当注释跳过。
+        let executable = !postgres && (rest.starts_with(b"/*!") || rest.starts_with(b"/*M!"));
+        if rest.starts_with(b"/*") && !executable {
+            i = explain_block_comment_end(bytes, i, postgres)?;
+            continue;
+        }
+
+        if is_word(byte) {
+            // 标识符可以含 `$`，数字不可以，后者紧跟的 `$` 可能是美元引号。
+            let dollar = !byte.is_ascii_digit();
+            while bytes
+                .get(i)
+                .is_some_and(|b| is_word(*b) || (dollar && *b == b'$'))
+            {
+                i += 1;
+            }
+            // PostgreSQL 只有 E'' 字符串把反斜杠当转义。
+            if postgres && sql[start..i].eq_ignore_ascii_case("E") && bytes.get(i) == Some(&b'\'') {
+                i = explain_quoted_end(bytes, i, true)?;
+                tokens.push(sql[start..i].to_string());
+            } else {
+                tokens.push(sql[start..i].to_uppercase());
+            }
+            continue;
+        }
+        i = match byte {
+            b'\'' | b'"' => explain_quoted_end(bytes, i, !postgres)?,
+            b'`' if !postgres => explain_quoted_end(bytes, i, false)?,
+            b'$' if postgres => match explain_dollar_tag(&sql[i..]) {
+                Some(tag) => {
+                    let body = i + tag.len();
+                    body + sql[body..].find(tag)? + tag.len()
+                }
+                None => i + 1,
+            },
+            _ => i + 1,
+        };
+        tokens.push(sql[start..i].to_string());
+    }
+    Some(tokens)
+}
+
+fn explain_quoted_end(bytes: &[u8], start: usize, backslash_escapes: bool) -> Option<usize> {
+    let quote = bytes[start];
+    let mut i = start + 1;
+    loop {
+        match *bytes.get(i)? {
+            b'\\' if backslash_escapes => i += 2,
+            b if b == quote && bytes.get(i + 1) == Some(&quote) => i += 2,
+            b if b == quote => return Some(i + 1),
+            _ => i += 1,
+        }
+    }
+}
+
+fn explain_block_comment_end(bytes: &[u8], start: usize, nested: bool) -> Option<usize> {
+    let mut depth = 1;
+    let mut i = start + 2;
+    while depth > 0 {
+        let rest = bytes.get(i..).filter(|rest| !rest.is_empty())?;
+        if rest.starts_with(b"*/") {
+            depth -= 1;
+            i += 2;
+        } else if nested && rest.starts_with(b"/*") {
+            depth += 1;
+            i += 2;
+        } else {
+            i += 1;
+        }
+    }
+    Some(i)
+}
+
+/// `sql` 以美元引号开头时返回其标记，如 `$$`、`$tag$`；`$1` 这类参数返回 `None`。
+fn explain_dollar_tag(sql: &str) -> Option<&str> {
+    let end = sql[1..].find('$')? + 1;
+    let name = &sql.as_bytes()[1..end];
+    let valid = name
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b >= 0x80)
+        && !name.first().is_some_and(u8::is_ascii_digit);
+    valid.then(|| &sql[..=end])
+}
+
+/// 返回唯一一条语句的词；末尾分号之后还有其他语句时返回 `None`。
+fn single_explain_statement(tokens: &[String]) -> Option<&[String]> {
+    let end = tokens
+        .iter()
+        .position(|token| token == ";")
+        .unwrap_or(tokens.len());
+    tokens[end..]
+        .iter()
+        .all(|token| token == ";")
+        .then_some(&tokens[..end])
+}
+
 impl MySqlDialect {
     pub fn identifier(&self, name: &str) -> String {
         format!("`{}`", name.replace('`', "``"))
@@ -32,7 +156,17 @@ impl MySqlDialect {
     }
 
     pub fn sql_editor_allowed_on_read_only_connection(&self, sql: &str) -> bool {
+        let upper = sql.trim().to_uppercase();
+        if upper.starts_with("EXPLAIN") || upper.starts_with("DESC") {
+            return self.explain_is_read_only(sql);
+        }
         self.sql_editor_returns_result_set(sql) || self.is_use_statement(sql)
+    }
+
+    /// MySQL 的 EXPLAIN ANALYZE 不会真正写入 DML 的目标表，风险只在于同一次提交里跟在后面的语句。
+    /// DESCRIBE、DESC 是 EXPLAIN 的同义词。
+    fn explain_is_read_only(&self, sql: &str) -> bool {
+        explain_tokens(sql, false).is_some_and(|tokens| single_explain_statement(&tokens).is_some())
     }
 
     fn is_use_statement(&self, sql: &str) -> bool {
@@ -85,11 +219,82 @@ impl PostgresDialect {
         if upper.starts_with("WITH") {
             return !self.with_statement_contains_write(&upper);
         }
+        if upper.starts_with("EXPLAIN") {
+            return self.explain_is_read_only(sql);
+        }
         upper.starts_with("SELECT")
             || upper.starts_with("SHOW")
-            || upper.starts_with("EXPLAIN")
             || upper.starts_with("TABLE ")
             || upper.starts_with("VALUES")
+    }
+
+    /// 带 ANALYZE 的 EXPLAIN 会真正执行语句，此时只放行查询；不带 ANALYZE 的只生成计划，一律放行。
+    /// 一次提交多条语句时后面的语句也会执行，因此只接受单条。
+    fn explain_is_read_only(&self, sql: &str) -> bool {
+        let Some(tokens) = explain_tokens(sql, true) else {
+            return false;
+        };
+        let Some([explain, rest @ ..]) = single_explain_statement(&tokens) else {
+            return false;
+        };
+        if explain != "EXPLAIN" {
+            return false;
+        }
+        match rest.first().map(String::as_str) {
+            Some("ANALYZE" | "ANALYSE") => {
+                let verbose = rest.get(1).is_some_and(|token| token == "VERBOSE");
+                self.is_read_only_query(&rest[1 + usize::from(verbose)..])
+            }
+            Some("(") => {
+                let Some(close) = rest.iter().position(|token| token == ")") else {
+                    return false;
+                };
+                !self.explain_options_enable_analyze(&rest[1..close])
+                    || self.is_read_only_query(&rest[close + 1..])
+            }
+            _ => true,
+        }
+    }
+
+    /// 选项名和取值都可以加引号；除明确关闭的取值外一律视为启用。
+    fn explain_options_enable_analyze(&self, options: &[String]) -> bool {
+        let unquoted = |token: &String| token.trim_matches(['\'', '"']).to_uppercase();
+        options
+            .split(|token| token == ",")
+            .filter(|option| {
+                option
+                    .first()
+                    .is_some_and(|name| matches!(unquoted(name).as_str(), "ANALYZE" | "ANALYSE"))
+            })
+            .any(|option| match option {
+                [_, value] => !matches!(unquoted(value).as_str(), "FALSE" | "OFF" | "0"),
+                _ => true,
+            })
+    }
+
+    /// 查询以外的语句，以及含有写关键字的查询（可写 CTE、WITH 主语句、SELECT INTO）都不是只读。
+    /// UPDATE 等非保留字可以直接当列名，这里无法与写语句区分，按写操作处理；加引号后可正常使用。
+    fn is_read_only_query(&self, statement: &[String]) -> bool {
+        let is_query = statement
+            .iter()
+            .find(|token| *token != "(")
+            .is_some_and(|token| matches!(token.as_str(), "SELECT" | "WITH" | "TABLE" | "VALUES"));
+        is_query
+            && !statement.iter().enumerate().any(|(i, token)| {
+                let before = statement[..i]
+                    .iter()
+                    .rev()
+                    .take(3)
+                    .map(String::as_str)
+                    .collect::<Vec<_>>();
+                match token.as_str() {
+                    _ if matches!(before.first(), Some(&("." | "AS"))) => false,
+                    // SELECT ... FOR [NO KEY] UPDATE
+                    "UPDATE" => !matches!(before[..], ["FOR", ..] | ["KEY", "NO", "FOR"]),
+                    "INSERT" | "DELETE" | "MERGE" | "INTO" => true,
+                    _ => false,
+                }
+            })
     }
 
     fn with_statement_contains_write(&self, upper_sql: &str) -> bool {
@@ -423,7 +628,10 @@ impl SqlServerDialect {
     }
 
     pub fn sql_editor_allowed_on_read_only_connection(&self, sql: &str) -> bool {
-        self.sql_editor_returns_result_set(sql)
+        // SQL Server 没有 EXPLAIN 语句：它被当作存储过程调用，报“找不到存储过程”后继续执行
+        // 后面的语句，`EXPLAIN DELETE ...` 会真正删除数据。
+        let upper = self.trim_leading_statement_separators(sql).to_uppercase();
+        !self.starts_with_keyword(&upper, "EXPLAIN") && self.sql_editor_returns_result_set(sql)
     }
 
     pub fn sql_editor_returns_result_set(&self, sql: &str) -> bool {
@@ -761,6 +969,129 @@ mod tests {
                 "WITH changed AS (UPDATE users SET name = 'x' RETURNING id) SELECT * FROM changed"
             )
         );
+    }
+
+    #[test]
+    fn postgres_read_only_explain_allows_plans_and_analyzed_queries() {
+        for sql in [
+            "EXPLAIN DELETE FROM t",
+            "explain delete from t;",
+            "EXPLAIN VERBOSE UPDATE t SET a = 1",
+            "EXPLAIN (VERBOSE, FORMAT JSON) INSERT INTO t VALUES (1)",
+            "EXPLAIN (ANALYZE false) DELETE FROM t",
+            "EXPLAIN (ANALYZE OFF, VERBOSE) DELETE FROM t",
+            "EXPLAIN (ANALYZE 0) DELETE FROM t",
+            "EXPLAIN (ANALYZE 'off') DELETE FROM t",
+            "EXPLAIN ANALYZE SELECT 1",
+            "EXPLAIN ANALYZE VERBOSE SELECT * FROM t;",
+            "EXPLAIN (ANALYZE, BUFFERS) SELECT * FROM t",
+            "EXPLAIN(ANALYZE)SELECT * FROM t",
+            "EXPLAIN ANALYZE (SELECT 1) UNION (SELECT 2)",
+            "EXPLAIN (SELECT count(*) FROM t)",
+            "EXPLAIN ANALYZE TABLE t",
+            "EXPLAIN ANALYZE VALUES (1)",
+            "EXPLAIN ANALYZE WITH x AS (SELECT 1) SELECT * FROM x",
+            "EXPLAIN ANALYZE SELECT * FROM t FOR UPDATE",
+            "EXPLAIN ANALYZE SELECT * FROM t FOR NO KEY UPDATE",
+            // 字符串、带引号的标识符、注释和列名中的写关键字与分号不是写操作。
+            "EXPLAIN ANALYZE SELECT * FROM t WHERE a = 'x; delete from t'",
+            r"EXPLAIN ANALYZE SELECT E'it\'s; delete', $$; delete $$, $q$ $$ update $q$",
+            "EXPLAIN ANALYZE SELECT \"update\", t.delete, 1 AS insert FROM t",
+            "EXPLAIN ANALYZE /* a /* delete */ ; */ SELECT 1 -- ; update",
+            "EXPLAIN ANALYZE SELECT deleted_at FROM updates WHERE id = $1",
+        ] {
+            assert!(
+                POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be allowed on read-only connections"
+            );
+        }
+    }
+
+    #[test]
+    fn postgres_read_only_explain_rejects_statements_that_write() {
+        for sql in [
+            "EXPLAIN ANALYZE DELETE FROM t",
+            "explain\nanalyze\ndelete from t",
+            "EXPLAIN ANALYSE UPDATE t SET a = 1",
+            "EXPLAIN ANALYZE VERBOSE INSERT INTO t VALUES (1)",
+            "EXPLAIN/**/ANALYZE/**/DELETE FROM t",
+            "EXPLAIN (ANALYZE, BUFFERS) DELETE FROM t",
+            "EXPLAIN (BUFFERS, ANALYZE true) DELETE FROM t",
+            "EXPLAIN(ANALYSE on)DELETE FROM t",
+            "EXPLAIN (\"analyze\") DELETE FROM t",
+            "EXPLAIN (ANALYZE false, ANALYZE) DELETE FROM t",
+            "EXPLAIN ANALYZE MERGE INTO t USING s ON true WHEN MATCHED THEN DELETE",
+            "EXPLAIN ANALYZE WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x",
+            "EXPLAIN ANALYZE WITH x AS (SELECT 1) DELETE FROM t",
+            "EXPLAIN ANALYZE SELECT * INTO t2 FROM t",
+            "EXPLAIN ANALYZE CREATE TABLE t2 AS SELECT 1",
+            "EXPLAIN ANALYZE EXECUTE stmt",
+            // 后续语句会随同一次提交执行，即使 EXPLAIN 本身只读。
+            "EXPLAIN SELECT 1; DELETE FROM t",
+            "EXPLAIN DELETE FROM t; DELETE FROM t",
+            r"EXPLAIN SELECT '\'; DELETE FROM t",
+            "EXPLAIN SELECT a # 1 FROM t; DELETE FROM t",
+            "EXPLAIN SELECT a[b[1]]; DELETE FROM t",
+            // 无法判定时拒绝。
+            "EXPLAIN SELECT 'unterminated",
+            "EXPLAIN /* unterminated",
+            "EXPLAIN (ANALYZE",
+        ] {
+            assert!(
+                !POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+        }
+    }
+
+    #[test]
+    fn mysql_read_only_explain_allows_only_a_single_statement() {
+        for sql in [
+            "EXPLAIN DELETE FROM t",
+            "EXPLAIN FORMAT=JSON UPDATE t SET a = 1;",
+            "EXPLAIN ANALYZE SELECT * FROM t",
+            "DESC t",
+            "DESCRIBE t",
+            r"EXPLAIN SELECT 'it\'s; x', `a;b` FROM t -- ; tail",
+            "EXPLAIN SELECT 1 # ; tail",
+            "EXPLAIN SELECT 1 /* ; */;",
+        ] {
+            assert!(
+                MYSQL_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be allowed on read-only connections"
+            );
+        }
+        for sql in [
+            "EXPLAIN SELECT 1; DELETE FROM t",
+            "EXPLAIN ANALYZE SELECT 1; DELETE FROM t",
+            "DESC t; DELETE FROM t",
+            "EXPLAIN SELECT 1--1; DELETE FROM t",
+            "EXPLAIN SELECT 1 /*!; DELETE FROM t */",
+            "EXPLAIN SELECT 1 /* /* */; DELETE FROM t",
+        ] {
+            assert!(
+                !MYSQL_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+        }
+    }
+
+    #[test]
+    fn sqlserver_read_only_rejects_explain_because_following_statement_executes() {
+        for sql in [
+            "EXPLAIN DELETE FROM t",
+            "; EXPLAIN SELECT 1; DELETE FROM t",
+            "EXPLAIN SELECT 1",
+        ] {
+            assert!(
+                !SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+            assert!(
+                SQLSERVER_DIALECT.sql_editor_returns_result_set(sql),
+                "writable connections keep the existing execution path for {sql}"
+            );
+        }
     }
 
     #[test]

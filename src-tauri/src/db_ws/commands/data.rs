@@ -35,6 +35,10 @@ mod batch_tests;
 #[path = "data_mysql_budget_tests.rs"]
 mod mysql_budget_tests;
 
+#[cfg(test)]
+#[path = "data_read_only_tests.rs"]
+mod read_only_tests;
+
 // ─── 辅助函数 ──────────────────────────────────────────────────────────
 
 /// JavaScript Number.MAX_SAFE_INTEGER (2^53 - 1)，超出此范围的整数在 JSON 中以字符串形式保留，避免前端精度丢失
@@ -43,6 +47,11 @@ const JS_MIN_SAFE_INTEGER: i64 = -9007199254740991;
 
 /// 单条 SQL 最大长度，防止异常输入导致内存/CPU 压力
 const MAX_SQL_LENGTH: usize = 1_000_000;
+
+const MYSQL_READ_ONLY_ERROR: &str =
+    "当前连接为只读模式，仅允许 SELECT/SHOW/DESCRIBE/EXPLAIN/WITH/TABLE 及 USE 等读操作";
+const POSTGRES_READ_ONLY_ERROR: &str =
+    "当前连接为只读模式，仅允许 SELECT/SHOW/EXPLAIN/WITH/TABLE/VALUES 等读操作";
 
 fn is_use_statement(sql: &str) -> bool {
     let trimmed = sql.trim();
@@ -1645,10 +1654,7 @@ pub async fn execute_sql(
     let result = match pool_handle {
         DatabasePoolHandle::MySql(pool) => {
             if read_only && !sql_editor_allowed_on_read_only_connection(&sql) {
-                return Err(
-                    "当前连接为只读模式，仅允许 SELECT/SHOW/DESCRIBE/EXPLAIN/WITH/TABLE 及 USE 等读操作"
-                        .to_string(),
-                );
+                return Err(MYSQL_READ_ONLY_ERROR.to_string());
             }
 
             // 等待业务池前登记，早到取消与池等待期间的取消均可停止后续 SQL。
@@ -1660,10 +1666,7 @@ pub async fn execute_sql(
         }
         DatabasePoolHandle::Postgres(handle) => {
             if read_only && !postgres::sql_editor_allowed_on_read_only_connection(&sql) {
-                return Err(
-                    "当前连接为只读模式，仅允许 SELECT/SHOW/EXPLAIN/WITH/TABLE/VALUES 等读操作"
-                        .to_string(),
-                );
+                return Err(POSTGRES_READ_ONLY_ERROR.to_string());
             }
 
             let client = postgres::get_client_with_retry(&handle.pool).await?;
@@ -1917,9 +1920,11 @@ pub async fn explain_sql(
         return Err("SQL 语句不能为空".to_string());
     }
 
-    let pool_handle = {
+    // SQLite 的 EXPLAIN 不执行语句且每次只编译一条，SQL Server 在 SHOWPLAN 模式下不执行，
+    // ClickHouse 的 EXPLAIN 只能执行查询且拒绝多条语句，因此只有 MySQL 与 PostgreSQL 需要检查只读。
+    let (pool_handle, read_only) = {
         let mut manager = state.connection_manager.lock().await;
-        manager.get_database_pool_and_touch(&conn_id)?
+        manager.get_database_pool_touch_and_read_only(&conn_id)?
     };
 
     match pool_handle {
@@ -1932,6 +1937,9 @@ pub async fn explain_sql(
                 format!("EXPLAIN {}", trimmed)
             };
             validate_sql_input(&explain_stmt)?;
+            if read_only && !sql_editor_allowed_on_read_only_connection(&explain_stmt) {
+                return Err(MYSQL_READ_ONLY_ERROR.to_string());
+            }
 
             let mut conn = get_conn_with_retry(&pool).await?;
 
@@ -1954,6 +1962,9 @@ pub async fn explain_sql(
                 format!("EXPLAIN {}", trimmed)
             };
             validate_sql_input(&explain_stmt)?;
+            if read_only && !postgres::sql_editor_allowed_on_read_only_connection(&explain_stmt) {
+                return Err(POSTGRES_READ_ONLY_ERROR.to_string());
+            }
 
             let client = postgres::get_client_with_retry(&handle.pool).await?;
             postgres::set_search_path_if_set(&client, &database).await?;
