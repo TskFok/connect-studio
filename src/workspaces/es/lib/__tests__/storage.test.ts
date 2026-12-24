@@ -7,14 +7,27 @@ const disk = vi.hoisted(() => ({
   failSave: new Set<string>(),
   failOnAttempt: new Map<string, number>(),
   saves: [] as string[],
+  reads: [] as string[],
   options: new Map<string, Record<string, unknown>>(),
 }));
+
+// Rust 端的 JSON 对象按键名排序，且不含值为 undefined 的字段。
+function fromRust(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(fromRust);
+  if (typeof value !== "object" || value === null) return value;
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)
+    .sort(([left], [right]) => (left < right ? -1 : 1)).map(([key, item]) => [key, fromRust(item)]));
+}
 
 vi.mock("@tauri-apps/plugin-store", () => ({
   LazyStore: class {
     constructor(private filename: string, options: Record<string, unknown>) { disk.options.set(filename, options); }
+    async has(key: string) {
+      return key in (disk.memory.get(this.filename) ?? disk.files.get(this.filename) ?? {});
+    }
     async get(key: string) {
-      return structuredClone((disk.memory.get(this.filename) ?? disk.files.get(this.filename))?.[key]);
+      disk.reads.push(key);
+      return fromRust((disk.memory.get(this.filename) ?? disk.files.get(this.filename))?.[key]);
     }
     async set(key: string, value: unknown) {
       const current = disk.memory.get(this.filename) ?? disk.files.get(this.filename) ?? {};
@@ -60,7 +73,7 @@ function legacyState() {
 
 describe("app storage V2 partitioning", () => {
   beforeEach(() => {
-    disk.files.clear(); disk.memory.clear(); disk.failSave.clear(); disk.failOnAttempt.clear(); disk.saves.length = 0;
+    disk.files.clear(); disk.memory.clear(); disk.failSave.clear(); disk.failOnAttempt.clear(); disk.saves.length = 0; disk.reads.length = 0;
     vi.restoreAllMocks();
   });
 
@@ -133,6 +146,27 @@ describe("app storage V2 partitioning", () => {
     expect((await readAppStorage()).drafts["connection-1"].content).toBe("GET /_nodes/stats");
   });
 
+  it("saves a draft without reading stored partitions back", async () => {
+    const state = legacyState();
+    await writeAppStorage(state);
+    disk.reads.length = 0;
+    state.drafts["connection-1"] = { ...state.drafts["connection-1"], content: "GET /_nodes" };
+
+    await writeAppStorage(state, new Set(["hot"]));
+
+    expect(disk.reads).toEqual([]);
+    expect(stored(hotFile, "app-state-hot-v2")).toMatchObject({ drafts: { "connection-1": { content: "GET /_nodes" } } });
+  });
+
+  it("refuses to write V2 data when the hot partition is missing", async () => {
+    const cold = { version: 2, ...createEmptyStorage() };
+    disk.files.set(coldFile, { "app-state-v2": cold });
+
+    await expect(writeAppStorage(legacyState(), new Set(["hot"]))).rejects.toThrow("本地热数据缺失");
+    expect(disk.saves).toEqual([]);
+    expect(stored(coldFile, "app-state-v2")).toEqual(cold);
+  });
+
   it("persists cold preview eviction when only a hot draft was marked dirty", async () => {
     const state = legacyState();
     const response = (executedAt: string) => ({
@@ -198,6 +232,28 @@ describe("app storage V2 partitioning", () => {
     expect(recovered.requests[0].lastResponse?.bodyPreview).toHaveLength(1024 * 1024);
   });
 
+  it("does not rewrite the other partition once its preview eviction is saved", async () => {
+    const state = legacyState();
+    const oversized = {
+      ok: true, status: 200, statusText: "OK", durationMs: 1, sizeBytes: 1024 * 1024 + 1,
+      executedAt: "2026-01-01", bodyPreview: "x".repeat(1024 * 1024 + 1), previewBytes: 1024 * 1024 + 1,
+      truncated: false, isJson: false, diagnostics: [],
+    };
+    state.requests = [{
+      id: "request-1", connectionId: "connection-1", name: "saved", method: "GET", path: "/",
+      body: "", tags: [], sortOrder: 0, lastResponse: oversized, lastStatus: 200,
+      lastDurationMs: 1, updatedAt: "2026-01-01",
+    }];
+    state.drafts["connection-1"].response = oversized;
+    await writeAppStorage(state);
+    disk.saves.length = 0;
+
+    await writeAppStorage(state, new Set(["hot"]));
+    expect(disk.saves).toEqual([hotFile]);
+    await writeAppStorage(state, new Set(["cold"]));
+    expect(disk.saves).toEqual([hotFile, coldFile]);
+  });
+
   it("keeps newer cold requests and removes stale hot drafts after interrupted cross-partition write", async () => {
     const old = legacyState();
     old.drafts["connection-1"].activeSavedRequestId = "old-request";
@@ -245,7 +301,7 @@ describe("app storage V2 partitioning", () => {
 
 describe("app storage sensitive-data migration", () => {
   beforeEach(() => {
-    disk.files.clear(); disk.memory.clear(); disk.failSave.clear(); disk.failOnAttempt.clear(); disk.saves.length = 0;
+    disk.files.clear(); disk.memory.clear(); disk.failSave.clear(); disk.failOnAttempt.clear(); disk.saves.length = 0; disk.reads.length = 0;
     vi.restoreAllMocks();
   });
 

@@ -1,11 +1,13 @@
 import type { AppStorageState } from "./storage";
 import type { ResponseSnapshot } from "../types/requests";
-import { asString } from "./utils";
+import { asString, isRecord } from "./utils";
 
 export const MAX_SINGLE_PERSISTED_PREVIEW_BYTES = 1 * 1024 * 1024;
 export const MAX_TOTAL_PERSISTED_PREVIEW_BYTES = 32 * 1024 * 1024;
 
 const encoder = new TextEncoder();
+// 响应快照不可变，更新时总是替换整个对象，因此可按引用缓存字节数。
+const previewSizes = new WeakMap<ResponseSnapshot, number>();
 
 type PreviewSlot = {
   response: ResponseSnapshot;
@@ -14,10 +16,15 @@ type PreviewSlot = {
 };
 
 function previewSize(response: ResponseSnapshot) {
+  const cached = previewSizes.get(response);
+  if (cached !== undefined) return cached;
   const legacy = response as ResponseSnapshot & { bodyText?: string; bodyPretty?: string };
   const body = asString(response.bodyPreview, asString(legacy.bodyText));
   const pretty = asString(response.prettyPreview, asString(legacy.bodyPretty));
-  return encoder.encode(body).length + encoder.encode(pretty).length;
+  const bytes = encoder.encode(body).length + encoder.encode(pretty).length;
+  // 损坏的磁盘数据可能不是对象，不能作为 WeakMap 的键。
+  if (isRecord(response)) previewSizes.set(response, bytes);
+  return bytes;
 }
 
 function evictedResponse(response: ResponseSnapshot): ResponseSnapshot {

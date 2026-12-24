@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { createEmptyStorage } from "../storage";
 import { applyPersistedPreviewBudget } from "../response-retention";
 import type { ResponseSnapshot, SavedRequest } from "../../types/requests";
@@ -17,6 +17,8 @@ function request(id: string, executedAt: string, bodyPreview: string, prettyPrev
 }
 
 describe("persisted response preview budget", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
   it("evicts an oversized UTF-8 preview and preserves request content and response status", () => {
     const state = createEmptyStorage();
     state.requests = [request("one", "2026-01-01", "中".repeat(350_000))];
@@ -49,5 +51,26 @@ describe("persisted response preview budget", () => {
     expect(persisted.requests.slice(0, 2).map((item) => item.lastResponse?.previewEvicted)).toEqual([true, true]);
     expect(persisted.requests[2].lastResponse?.bodyPreview).toHaveLength(1024 * 1024);
     expect(persisted.requests).toHaveLength(34);
+  });
+
+  it("measures an unchanged response once and measures its replacement again", () => {
+    const state = createEmptyStorage();
+    state.requests = [request("one", "2026-01-01", "small")];
+    applyPersistedPreviewBudget(state);
+    const encode = vi.spyOn(TextEncoder.prototype, "encode");
+
+    const renamed = { ...state, requests: [{ ...state.requests[0], name: "renamed" }] };
+    expect(applyPersistedPreviewBudget(renamed)).toBe(renamed);
+    expect(encode).not.toHaveBeenCalled();
+
+    const rerun = { ...state, requests: [request("one", "2026-01-02", "x".repeat(1024 * 1024 + 1))] };
+    expect(applyPersistedPreviewBudget(rerun).requests[0].lastResponse?.previewEvicted).toBe(true);
+    expect(encode).toHaveBeenCalled();
+  });
+
+  it("tolerates a corrupted response that is not an object", () => {
+    const state = createEmptyStorage();
+    state.requests = [{ ...request("one", "2026-01-01", ""), lastResponse: "corrupted" as unknown as ResponseSnapshot }];
+    expect(applyPersistedPreviewBudget(state)).toBe(state);
   });
 });

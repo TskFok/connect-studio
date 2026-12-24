@@ -10,7 +10,7 @@ import { DEFAULT_ERROR_LOG_SETTINGS } from "./error-log-settings";
 import { sanitizeStoredConnectionUrl } from "./connection-url";
 import { redactSensitiveText, redactSensitiveValue } from "./log-redaction";
 import { applyPersistedPreviewBudget } from "./response-retention";
-import { isRecord } from "./utils";
+import { isRecord, stableStringify } from "./utils";
 
 export type AppStorageState = {
   connections: ConnectionProfile[];
@@ -194,18 +194,18 @@ export function writeAppStorage(state: AppStorageState, dirty?: ReadonlySet<Stor
   const evictedColdPreview = prepared.requests !== sanitized.requests;
   const evictedHotPreview = prepared.drafts !== sanitized.drafts;
   return enqueueSave(async () => {
-    const current = ignoreUncommittedV2 ? null : await coldStore.get<ColdState>(COLD_KEY);
-    if (!current) {
+    // get 会把整份数据经 IPC 读回前端；存在性判断只用 has，淘汰预览后需要比较时才读全文。
+    if (ignoreUncommittedV2 || !await coldStore.has(COLD_KEY)) {
       await commitInitial(prepared);
       return;
     }
     const parts = partition(prepared);
-    const savedHot = await hotStore.get<HotState>(HOT_KEY);
-    if (!savedHot) throw new Error("本地热数据缺失，无法安全写入 V2 数据，请恢复热数据文件。");
+    if (!await hotStore.has(HOT_KEY)) throw new Error("本地热数据缺失，无法安全写入 V2 数据，请恢复热数据文件。");
+    // Rust 端返回的对象键已重新排序，比较时不能依赖键顺序。
     const saveCold = !dirty || dirty.has("cold") || pendingPartitions.has("cold") || (evictedColdPreview &&
-      JSON.stringify(current.requests) !== JSON.stringify(parts.cold.requests));
+      stableStringify((await coldStore.get<ColdState>(COLD_KEY))?.requests) !== stableStringify(parts.cold.requests));
     const saveHot = !dirty || dirty.has("hot") || pendingPartitions.has("hot") || (evictedHotPreview &&
-      JSON.stringify(savedHot.drafts) !== JSON.stringify(parts.hot.drafts));
+      stableStringify((await hotStore.get<HotState>(HOT_KEY))?.drafts) !== stableStringify(parts.hot.drafts));
     if (saveCold) {
       pendingPartitions.add("cold");
       await coldStore.set(COLD_KEY, parts.cold);

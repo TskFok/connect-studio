@@ -25,6 +25,13 @@ export function serializeJson(value: unknown) {
   return JSON.stringify(value, null, 2);
 }
 
+/** 键按名称排序的 JSON 文本，用于比较键顺序可能不同的数据；值为 undefined 的字段与 JSON 一样省略。 */
+export function stableStringify(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) => isRecord(item)
+    ? Object.fromEntries(Object.keys(item).sort().map((key) => [key, item[key]]))
+    : item);
+}
+
 export function toBase64(input: string) {
   const bytes = new TextEncoder().encode(input);
   let binary = "";

@@ -13,6 +13,7 @@ const { store, editorFailure, toolbarFailure } = vi.hoisted(() => ({
 vi.mock("@tauri-apps/plugin-store", () => ({
   LazyStore: class {
     async get(key: string) { return store.get(key); }
+    async has(key: string) { return store.has(key); }
     async set(key: string, value: unknown) { store.set(key, value); }
     async save() {}
   },
