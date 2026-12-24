@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use mysql_async::{params, prelude::Queryable, Pool};
 
-use crate::db_ws::commands::database::build_column_definition;
 use crate::db_ws::db::connection::get_conn_with_retry;
+use crate::db_ws::db::mysql_ddl::build_column_definition;
 use crate::db_ws::db::schema_compare::{compare_table_columns, TableSnapshot};
 use crate::db_ws::db::sql_utils::{
     esc_id, esc_str, validate_column_extra, validate_column_type, validate_engine_name,

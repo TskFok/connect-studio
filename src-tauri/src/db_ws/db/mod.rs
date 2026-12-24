@@ -1,9 +1,11 @@
 pub mod adapter;
 pub mod batch_update;
 pub mod clickhouse;
+pub mod clickhouse_ddl;
 pub mod connection;
 pub mod dialect;
 pub(crate) mod metadata_batch;
+pub mod mysql_ddl;
 pub mod mysql_deferred_fields;
 pub mod mysql_query;
 pub mod postgres;
@@ -24,6 +26,8 @@ pub mod table_pagination;
 pub mod table_query;
 pub mod tls;
 
+#[cfg(test)]
+mod adapter_tests;
 pub mod data_tasks;
 #[cfg(test)]
 mod metadata_bench_tests;

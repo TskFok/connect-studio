@@ -4,9 +4,7 @@ use super::column_ops::{build_mysql_add_column_sql, build_mysql_alter_column_sql
 use crate::db_ws::db::connection::{get_conn_with_retry, DatabasePoolHandle};
 use crate::db_ws::db::sql_utils::{esc_str, validate_column_extra, validate_column_type};
 use crate::db_ws::db::{postgres_ddl, sqlite, sqlserver, sqlserver_ddl};
-use crate::db_ws::models::types::{
-    AddColumnRequest, AlterColumnRequest, CreateTableRequest, DatabaseType,
-};
+use crate::db_ws::models::types::{AddColumnRequest, AlterColumnRequest, CreateTableRequest};
 use crate::db_ws::AppState;
 use mysql_async::prelude::*;
 use tauri::State;
@@ -110,25 +108,12 @@ pub async fn preview_table_properties(
     new_name: String,
     engine: Option<String>,
 ) -> Result<Vec<String>, String> {
-    let pool = state
+    let adapter = state
         .connection_manager
         .lock()
         .await
-        .get_database_pool_and_touch(&conn_id)?;
-    let database_type = match pool {
-        DatabasePoolHandle::MySql(_) => DatabaseType::MySql,
-        DatabasePoolHandle::Postgres(_) => DatabaseType::Postgres,
-        DatabasePoolHandle::Sqlite(_) => DatabaseType::Sqlite,
-        DatabasePoolHandle::SqlServer(_) => DatabaseType::SqlServer,
-        DatabasePoolHandle::ClickHouse(_) => DatabaseType::ClickHouse,
-    };
-    super::build_table_properties_sqls(
-        database_type,
-        &database,
-        &table,
-        &new_name,
-        engine.as_deref(),
-    )
+        .get_adapter_and_touch(&conn_id)?;
+    adapter.table_properties_sqls(&database, &table, &new_name, engine.as_deref())
 }
 
 #[tauri::command]
@@ -138,37 +123,11 @@ pub async fn preview_create_table(
     database: String,
     request: CreateTableRequest,
 ) -> Result<Vec<String>, String> {
-    if request.columns.is_empty() {
-        return Err("至少需要定义一个列".to_string());
-    }
-    for column in &request.columns {
-        validate_column_type(&column.column_type)?;
-        validate_column_extra(&column.extra)?;
-    }
-    let pool = state
+    super::validate_create_table_request(&request)?;
+    let adapter = state
         .connection_manager
         .lock()
         .await
-        .get_database_pool_and_touch(&conn_id)?;
-    match pool {
-        DatabasePoolHandle::MySql(_) => Ok(vec![super::build_mysql_create_table_sql(
-            &database, &request,
-        )?]),
-        DatabasePoolHandle::Postgres(_) => {
-            let (create_sql, after_sqls) =
-                postgres_ddl::build_create_table_sqls(&database, &request)?;
-            Ok(std::iter::once(create_sql).chain(after_sqls).collect())
-        }
-        DatabasePoolHandle::Sqlite(_) => {
-            Ok(vec![sqlite::build_create_table_sql(&database, &request)?])
-        }
-        DatabasePoolHandle::SqlServer(_) => {
-            let (create_sql, after_sqls) =
-                sqlserver_ddl::build_create_table_sqls(&database, &request)?;
-            Ok(std::iter::once(create_sql).chain(after_sqls).collect())
-        }
-        DatabasePoolHandle::ClickHouse(_) => Ok(vec![super::build_clickhouse_create_table_sql(
-            &database, &request,
-        )?]),
-    }
+        .get_adapter_and_touch(&conn_id)?;
+    adapter.create_table_sqls(&database, &request)
 }

@@ -128,6 +128,17 @@ pub enum DatabasePoolHandle {
 }
 
 impl DatabasePoolHandle {
+    /// 按引擎选择适配器；库/表 DDL 的引擎分支只在这里出现一次。
+    pub fn into_adapter(self) -> Box<dyn DatabaseAdapter> {
+        match self {
+            Self::MySql(pool) => Box::new(MySqlDatabaseAdapter::new(pool)),
+            Self::Postgres(handle) => Box::new(PostgresDatabaseAdapter::new(handle.pool)),
+            Self::Sqlite(handle) => Box::new(SqliteDatabaseAdapter::new(handle.pool)),
+            Self::SqlServer(handle) => Box::new(SqlServerDatabaseAdapter::new(handle.pool)),
+            Self::ClickHouse(handle) => Box::new(ClickHouseDatabaseAdapter::new(handle)),
+        }
+    }
+
     pub fn sqlite_unsupported_error() -> String {
         "SQLite 暂不支持该操作".to_string()
     }
@@ -696,6 +707,24 @@ impl ConnectionManager {
         Ok(conn.database.pool_handle())
     }
 
+    /// 同 `get_database_pool_and_touch`，返回引擎适配器。
+    pub fn get_adapter_and_touch(
+        &mut self,
+        conn_id: &str,
+    ) -> Result<Box<dyn DatabaseAdapter>, String> {
+        self.get_database_pool_and_touch(conn_id)
+            .map(DatabasePoolHandle::into_adapter)
+    }
+
+    /// 同 `get_database_pool_for_write`，返回引擎适配器；只读连接同样被拒绝。
+    pub fn get_adapter_for_write(
+        &mut self,
+        conn_id: &str,
+    ) -> Result<Box<dyn DatabaseAdapter>, String> {
+        self.get_database_pool_for_write(conn_id)
+            .map(DatabasePoolHandle::into_adapter)
+    }
+
     /// 获取连接池、更新活动时间，并返回该连接是否启用客户端只读模式。
     pub fn get_pool_touch_and_read_only(&mut self, conn_id: &str) -> Result<(Pool, bool), String> {
         let conn = self
@@ -943,6 +972,26 @@ mod tests {
             config,
             last_activity,
         }
+    }
+
+    #[tokio::test]
+    async fn adapter_for_write_respects_read_only_connections() {
+        let mut manager = ConnectionManager::new();
+        let mut read_only = lazy_active(Instant::now());
+        read_only.config.read_only = Some(true);
+        manager.register("read-only".into(), read_only);
+        manager.register("writable".into(), lazy_active(Instant::now()));
+
+        assert_eq!(
+            manager.get_adapter_for_write("read-only").err().as_deref(),
+            Some("当前连接为只读模式，不允许执行写操作")
+        );
+        assert!(manager.get_adapter_and_touch("read-only").is_ok());
+        assert!(manager.get_adapter_for_write("writable").is_ok());
+        assert_eq!(
+            manager.get_adapter_for_write("missing").err().as_deref(),
+            Some("连接不存在")
+        );
     }
 
     #[tokio::test]

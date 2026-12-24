@@ -4,22 +4,19 @@ mod batch_tests;
 pub mod column_ops;
 mod mysql_catalog_access;
 pub mod structure_preview;
-// 供本模块的 create_table 与单元测试复用列定义构建逻辑
-pub use column_ops::build_column_definition;
 
+use crate::db_ws::db::adapter::DatabaseCharset;
 use crate::db_ws::db::connection::{get_conn_with_retry, DatabasePoolHandle};
 use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
-use crate::db_ws::db::sql_utils::{
-    esc_id, esc_str, validate_column_extra, validate_column_type, validate_engine_name,
-};
+use crate::db_ws::db::postgres_ddl;
+use crate::db_ws::db::sql_utils::{esc_id, esc_str, validate_column_extra, validate_column_type};
 use crate::db_ws::db::table_pagination::{
     invalidate_table_metadata, with_table_metadata_invalidation,
 };
 use crate::db_ws::db::{clickhouse, postgres, sqlite, sqlserver};
-use crate::db_ws::db::{postgres_ddl, sqlserver_ddl};
 use crate::db_ws::models::types::{
-    ColumnInfo, CreateTableColumnDef, CreateTableRequest, DatabaseInfo, DatabaseTableList,
-    SqlCompletionColumn, SqlCompletionMetadata, SqlCompletionTable, TableInfo,
+    ColumnInfo, CreateTableRequest, DatabaseInfo, DatabaseTableList, SqlCompletionColumn,
+    SqlCompletionMetadata, SqlCompletionTable, TableInfo,
 };
 use crate::db_ws::AppState;
 use mysql_async::params;
@@ -679,265 +676,22 @@ pub async fn alter_database_charset(
     collation: String,
 ) -> Result<(), String> {
     with_table_metadata_invalidation(&conn_id, &[(Some(&database), None)], async {
-        let pool_handle = {
-            let mut manager = state.connection_manager.lock().await;
-            manager.get_database_pool_for_write(&conn_id)?
-        };
-
-        let pool = match pool_handle {
-            DatabasePoolHandle::MySql(pool) => pool,
-            DatabasePoolHandle::Postgres(_handle) => {
-                return Err(
-                    "PostgreSQL schema 不支持修改字符集/排序规则，请通过数据库（cluster）级别配置"
-                        .to_string(),
-                );
-            }
-            DatabasePoolHandle::Sqlite(_) => {
-                return Err(DatabasePoolHandle::sqlite_write_unsupported_error());
-            }
-            DatabasePoolHandle::SqlServer(_) => {
-                return Err("SQL Server 暂不支持修改数据库字符集/排序规则".to_string());
-            }
-            DatabasePoolHandle::ClickHouse(_) => {
-                return Err("ClickHouse 不支持修改数据库字符集/排序规则".to_string());
-            }
-        };
-
-        let mut conn = get_conn_with_retry(&pool).await?;
-
-        let query = format!(
-            "ALTER DATABASE {} CHARACTER SET = {} COLLATE = {}",
-            esc_id(&database),
-            esc_str(&character_set),
-            esc_str(&collation)
-        );
-
-        conn.query_drop(&query)
+        let adapter = state
+            .connection_manager
+            .lock()
             .await
-            .map_err(|e| format!("修改数据库字符集失败: {}", e))?;
-
-        Ok(())
+            .get_adapter_for_write(&conn_id)?;
+        adapter
+            .alter_database_charset(
+                &database,
+                DatabaseCharset {
+                    character_set: &character_set,
+                    collation: &collation,
+                },
+            )
+            .await
     })
     .await
-}
-
-/// 校验是否允许删除该数据库（禁止系统库）
-fn validate_drop_database_name(database: &str) -> Result<(), String> {
-    let db = database.trim();
-    if db.is_empty() {
-        return Err("数据库名称不能为空".to_string());
-    }
-    let lower = db.to_lowercase();
-    if matches!(
-        lower.as_str(),
-        "mysql" | "information_schema" | "performance_schema" | "sys"
-    ) {
-        return Err(format!("禁止删除系统库 `{}`", db));
-    }
-    Ok(())
-}
-
-fn validate_clickhouse_database_name_for_drop(database: &str) -> Result<(), String> {
-    let db = database.trim();
-    if db.is_empty() {
-        return Err("数据库名称不能为空".to_string());
-    }
-    let lower = db.to_lowercase();
-    if matches!(lower.as_str(), "system" | "information_schema") {
-        return Err(format!("禁止删除系统库 `{}`", db));
-    }
-    Ok(())
-}
-
-fn build_clickhouse_create_database_sql(name: &str) -> Result<String, String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Err("数据库名称不能为空".to_string());
-    }
-    Ok(format!(
-        "CREATE DATABASE {}",
-        clickhouse::clickhouse_id(name)
-    ))
-}
-
-fn build_clickhouse_drop_database_sql(database: &str) -> Result<String, String> {
-    validate_clickhouse_database_name_for_drop(database)?;
-    Ok(format!(
-        "DROP DATABASE {}",
-        clickhouse::clickhouse_id(database.trim())
-    ))
-}
-
-fn build_clickhouse_rename_database_sql(old_name: &str, new_name: &str) -> Result<String, String> {
-    let old_name = old_name.trim();
-    let new_name = new_name.trim();
-    if old_name.is_empty() || new_name.is_empty() {
-        return Err("数据库名称不能为空".to_string());
-    }
-    Ok(format!(
-        "RENAME DATABASE {} TO {}",
-        clickhouse::clickhouse_id(old_name),
-        clickhouse::clickhouse_id(new_name)
-    ))
-}
-
-fn build_clickhouse_rename_table_sql(
-    database: &str,
-    old_name: &str,
-    new_name: &str,
-) -> Result<String, String> {
-    let old_name = old_name.trim();
-    let new_name = new_name.trim();
-    if old_name.is_empty() || new_name.is_empty() {
-        return Err("表名不能为空".to_string());
-    }
-    Ok(format!(
-        "RENAME TABLE {} TO {}",
-        clickhouse::clickhouse_table_ref(database, old_name),
-        clickhouse::clickhouse_table_ref(database, new_name)
-    ))
-}
-
-fn build_clickhouse_drop_table_sql(database: &str, table: &str) -> Result<String, String> {
-    let table = table.trim();
-    if table.is_empty() {
-        return Err("表名不能为空".to_string());
-    }
-    Ok(format!(
-        "DROP TABLE {}",
-        clickhouse::clickhouse_table_ref(database, table)
-    ))
-}
-
-fn build_clickhouse_truncate_table_sql(database: &str, table: &str) -> Result<String, String> {
-    let table = table.trim();
-    if table.is_empty() {
-        return Err("表名不能为空".to_string());
-    }
-    Ok(format!(
-        "TRUNCATE TABLE {}",
-        clickhouse::clickhouse_table_ref(database, table)
-    ))
-}
-
-fn clickhouse_nullable_column_type(column_type: &str, nullable: bool) -> String {
-    let trimmed = column_type.trim();
-    if !nullable {
-        return trimmed.to_string();
-    }
-    let compact: String = trimmed.chars().filter(|c| !c.is_whitespace()).collect();
-    if compact.starts_with("Nullable(") || compact.starts_with("LowCardinality(Nullable(") {
-        return trimmed.to_string();
-    }
-    if compact.starts_with("LowCardinality(") && trimmed.ends_with(')') {
-        let Some(open) = trimmed.find('(') else {
-            return format!("Nullable({})", trimmed);
-        };
-        let inner = &trimmed[open + 1..trimmed.len() - 1];
-        return format!("LowCardinality(Nullable({}))", inner.trim());
-    }
-    format!("Nullable({})", trimmed)
-}
-
-fn build_clickhouse_column_definition(col: &CreateTableColumnDef) -> Result<String, String> {
-    validate_column_type(&col.column_type)?;
-    if !col.extra.trim().is_empty() {
-        return Err("ClickHouse 暂不支持列 extra 属性".to_string());
-    }
-
-    let mut parts = vec![
-        clickhouse::clickhouse_id(&col.name),
-        clickhouse_nullable_column_type(&col.column_type, col.nullable),
-    ];
-
-    if let Some(default_value) = col.default_value.as_deref() {
-        let default_value = default_value.trim();
-        if !default_value.is_empty() {
-            validate_column_type(default_value).map_err(|_| "列默认值包含非法字符".to_string())?;
-            parts.push(format!("DEFAULT {}", default_value));
-        }
-    }
-
-    if !col.comment.trim().is_empty() {
-        parts.push(format!(
-            "COMMENT {}",
-            clickhouse::clickhouse_str(col.comment.trim())
-        ));
-    }
-
-    Ok(parts.join(" "))
-}
-
-fn build_clickhouse_create_table_sql(
-    database: &str,
-    request: &CreateTableRequest,
-) -> Result<String, String> {
-    if request.columns.is_empty() {
-        return Err("至少需要定义一个列".to_string());
-    }
-
-    let engine = if request.engine.trim().is_empty() {
-        "MergeTree"
-    } else {
-        request.engine.trim()
-    };
-    validate_engine_name(engine)?;
-
-    let column_defs = request
-        .columns
-        .iter()
-        .map(build_clickhouse_column_definition)
-        .collect::<Result<Vec<_>, _>>()?
-        .into_iter()
-        .map(|definition| format!("  {}", definition))
-        .collect::<Vec<_>>();
-
-    let order_by = match request.order_by.as_ref() {
-        Some(columns) if !columns.is_empty() => {
-            let cols = columns
-                .iter()
-                .map(|column| column.trim())
-                .filter(|column| !column.is_empty())
-                .map(clickhouse::clickhouse_id)
-                .collect::<Vec<_>>();
-            if cols.is_empty() {
-                "tuple()".to_string()
-            } else {
-                format!("({})", cols.join(", "))
-            }
-        }
-        _ => "tuple()".to_string(),
-    };
-
-    let comment_clause = if request.comment.trim().is_empty() {
-        String::new()
-    } else {
-        format!(
-            " COMMENT {}",
-            clickhouse::clickhouse_str(request.comment.trim())
-        )
-    };
-
-    Ok(format!(
-        "CREATE TABLE {} (\n{}\n) ENGINE = {} ORDER BY {}{}",
-        clickhouse::clickhouse_table_ref(database, &request.table_name),
-        column_defs.join(",\n"),
-        engine,
-        order_by,
-        comment_clause
-    ))
-}
-
-async fn execute_clickhouse_ddl(
-    client: &clickhouse_rs::Client,
-    sql: String,
-    context: &str,
-) -> Result<(), String> {
-    client
-        .query(&sql)
-        .execute()
-        .await
-        .map_err(|e| format!("{}: {}", context, e))
 }
 
 /// 删除数据库（DROP DATABASE）
@@ -948,38 +702,12 @@ pub async fn drop_database(
     database: String,
 ) -> Result<(), String> {
     with_table_metadata_invalidation(&conn_id, &[(Some(&database), None)], async {
-        let pool_handle = {
-            let mut manager = state.connection_manager.lock().await;
-            manager.get_database_pool_for_write(&conn_id)?
-        };
-
-        let pool = match pool_handle {
-            DatabasePoolHandle::MySql(pool) => pool,
-            DatabasePoolHandle::Postgres(handle) => {
-                return postgres_ddl::drop_schema(&handle.pool, &database).await;
-            }
-            DatabasePoolHandle::Sqlite(_) => {
-                return Err(DatabasePoolHandle::sqlite_write_unsupported_error());
-            }
-            DatabasePoolHandle::SqlServer(handle) => {
-                return sqlserver_ddl::drop_schema(&handle.pool, &database).await;
-            }
-            DatabasePoolHandle::ClickHouse(handle) => {
-                let sql = build_clickhouse_drop_database_sql(&database)?;
-                return execute_clickhouse_ddl(&handle.client, sql, "删除数据库失败").await;
-            }
-        };
-
-        validate_drop_database_name(&database)?;
-        let db = database.trim();
-        let mut conn = get_conn_with_retry(&pool).await?;
-
-        let query = format!("DROP DATABASE {}", esc_id(db));
-        conn.query_drop(&query)
+        let adapter = state
+            .connection_manager
+            .lock()
             .await
-            .map_err(|e| format!("删除数据库失败: {}", e))?;
-
-        Ok(())
+            .get_adapter_for_write(&conn_id)?;
+        adapter.drop_database(&database).await
     })
     .await
 }
@@ -994,69 +722,22 @@ pub async fn create_database(
     collation: String,
 ) -> Result<(), String> {
     with_table_metadata_invalidation(&conn_id, &[(Some(&name), None)], async {
-        let pool_handle = {
-            let mut manager = state.connection_manager.lock().await;
-            manager.get_database_pool_for_write(&conn_id)?
-        };
-
-        let pool = match pool_handle {
-            DatabasePoolHandle::MySql(pool) => pool,
-            DatabasePoolHandle::Postgres(handle) => {
-                // PostgreSQL 下 `name` 实际为 schema 名；忽略 charset/collation。
-                return postgres_ddl::create_schema(&handle.pool, &name).await;
-            }
-            DatabasePoolHandle::Sqlite(_) => {
-                return Err(DatabasePoolHandle::sqlite_write_unsupported_error());
-            }
-            DatabasePoolHandle::SqlServer(handle) => {
-                return sqlserver_ddl::create_schema(&handle.pool, &name).await;
-            }
-            DatabasePoolHandle::ClickHouse(handle) => {
-                let sql = build_clickhouse_create_database_sql(&name)?;
-                return execute_clickhouse_ddl(&handle.client, sql, "创建数据库失败").await;
-            }
-        };
-
-        let mut conn = get_conn_with_retry(&pool).await?;
-
-        let query = format!(
-            "CREATE DATABASE {} CHARACTER SET = {} COLLATE = {}",
-            esc_id(&name),
-            esc_str(&character_set),
-            esc_str(&collation),
-        );
-
-        conn.query_drop(&query)
+        let adapter = state
+            .connection_manager
+            .lock()
             .await
-            .map_err(|e| format!("创建数据库失败: {}", e))?;
-
-        Ok(())
+            .get_adapter_for_write(&conn_id)?;
+        adapter
+            .create_database(
+                &name,
+                DatabaseCharset {
+                    character_set: &character_set,
+                    collation: &collation,
+                },
+            )
+            .await
     })
     .await
-}
-
-fn build_rename_database_tables_sql(
-    old_name: &str,
-    new_name: &str,
-    table_names: &[String],
-) -> Option<String> {
-    if table_names.is_empty() {
-        return None;
-    }
-
-    let parts: Vec<String> = table_names
-        .iter()
-        .map(|table_name| {
-            format!(
-                "{}.{} TO {}.{}",
-                esc_id(old_name),
-                esc_id(table_name),
-                esc_id(new_name),
-                esc_id(table_name)
-            )
-        })
-        .collect();
-    Some(format!("RENAME TABLE {}", parts.join(", ")))
 }
 
 /// 重命名数据库 (创建新库 -> 迁移所有表 -> 删除旧库)
@@ -1073,134 +754,25 @@ pub async fn rename_database(
         &conn_id,
         &[(Some(&old_name), None), (Some(&new_name), None)],
         async {
-            let pool_handle = {
-                let mut manager = state.connection_manager.lock().await;
-                manager.get_database_pool_for_write(&conn_id)?
-            };
-
-            let pool = match pool_handle {
-                DatabasePoolHandle::MySql(pool) => pool,
-                DatabasePoolHandle::Postgres(handle) => {
-                    // PostgreSQL 重命名 schema 是原子 DDL，无需逐表迁移；忽略 charset/collation。
-                    return postgres_ddl::rename_schema(&handle.pool, &old_name, &new_name).await;
-                }
-                DatabasePoolHandle::Sqlite(_) => {
-                    return Err(DatabasePoolHandle::sqlite_write_unsupported_error());
-                }
-                DatabasePoolHandle::SqlServer(handle) => {
-                    return sqlserver_ddl::rename_schema(&handle.pool, &old_name, &new_name).await;
-                }
-                DatabasePoolHandle::ClickHouse(handle) => {
-                    let sql = build_clickhouse_rename_database_sql(&old_name, &new_name)?;
-                    return execute_clickhouse_ddl(
-                        &handle.client,
-                        sql,
-                        "重命名数据库失败，当前 ClickHouse 版本可能不支持 RENAME DATABASE",
-                    )
-                    .await;
-                }
-            };
-
-            let mut conn = get_conn_with_retry(&pool).await?;
-
-            // 1. 创建新数据库 (使用指定的字符集)
-            let create_query = format!(
-                "CREATE DATABASE {} CHARACTER SET = {} COLLATE = {}",
-                esc_id(&new_name),
-                esc_str(&character_set),
-                esc_str(&collation)
-            );
-            conn.query_drop(&create_query)
+            let adapter = state
+                .connection_manager
+                .lock()
                 .await
-                .map_err(|e| format!("创建新数据库失败: {}", e))?;
-            invalidate_table_metadata(&conn_id, Some(&new_name), None);
-
-            // 2. 获取旧库中所有表名
-            let tables_query = format!(
-                "SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = {}",
-                esc_str(&old_name)
-            );
-            let table_names: Vec<String> = conn
-                .query(&tables_query)
+                .get_adapter_for_write(&conn_id)?;
+            adapter
+                .rename_database(
+                    &old_name,
+                    &new_name,
+                    DatabaseCharset {
+                        character_set: &character_set,
+                        collation: &collation,
+                    },
+                    &|database| invalidate_table_metadata(&conn_id, Some(database), None),
+                )
                 .await
-                .map_err(|e| format!("获取表列表失败: {}", e))?;
-
-            // 3. 一次性迁移到新库，避免在循环中执行 SQL
-            if let Some(rename_query) =
-                build_rename_database_tables_sql(&old_name, &new_name, &table_names)
-            {
-                conn.query_drop(&rename_query).await.map_err(|e| {
-                    format!(
-                        "迁移 {} 张表失败: {}。新数据库 '{}' 可能已部分迁移，请手动检查。",
-                        table_names.len(),
-                        e,
-                        new_name
-                    )
-                })?;
-                // MySQL DDL 不可回滚；后续 DROP DATABASE 失败也不能保留迁移前元数据。
-                invalidate_table_metadata(&conn_id, Some(&old_name), None);
-                invalidate_table_metadata(&conn_id, Some(&new_name), None);
-            }
-
-            // 4. 删除旧库
-            let drop_query = format!("DROP DATABASE {}", esc_id(&old_name));
-            conn.query_drop(&drop_query)
-                .await
-                .map_err(|e| format!("删除旧数据库失败: {}", e))?;
-
-            Ok(())
         },
     )
     .await
-}
-
-fn build_table_properties_sqls(
-    database_type: crate::db_ws::models::types::DatabaseType,
-    database: &str,
-    table: &str,
-    new_name: &str,
-    engine: Option<&str>,
-) -> Result<Vec<String>, String> {
-    use crate::db_ws::models::types::DatabaseType;
-    if new_name.trim().is_empty() {
-        return Err("表名不能为空".to_string());
-    }
-    let mut sqls = Vec::new();
-    if table != new_name {
-        let rename_sql = match database_type {
-            DatabaseType::MySql => format!(
-                "ALTER TABLE {}.{} RENAME TO {}.{}",
-                esc_id(database),
-                esc_id(table),
-                esc_id(database),
-                esc_id(new_name),
-            ),
-            DatabaseType::Postgres => {
-                postgres_ddl::build_rename_table_sql(database, table, new_name)
-            }
-            DatabaseType::Sqlite => sqlite::build_rename_table_sql(database, table, new_name),
-            DatabaseType::SqlServer => {
-                sqlserver_ddl::build_rename_table_sql(database, table, new_name)
-            }
-            DatabaseType::ClickHouse => {
-                build_clickhouse_rename_table_sql(database, table, new_name)?
-            }
-        };
-        sqls.push(rename_sql);
-    }
-    if let Some(engine) = engine {
-        match database_type {
-            DatabaseType::MySql => {
-                validate_engine_name(engine)?;
-                sqls.push(format!("ALTER TABLE {}.{} ENGINE = {}", esc_id(database), esc_id(new_name), engine));
-            }
-            DatabaseType::Postgres => return Err("PostgreSQL 不支持修改存储引擎".to_string()),
-            DatabaseType::Sqlite => return Err(DatabasePoolHandle::sqlite_write_unsupported_error()),
-            DatabaseType::SqlServer => return Err(DatabasePoolHandle::sqlserver_write_unsupported_error()),
-            DatabaseType::ClickHouse => return Err("ClickHouse 暂不支持通过表结构面板修改表引擎，请使用 SQL 编辑器执行明确的 ALTER TABLE".to_string()),
-        }
-    }
-    Ok(sqls)
 }
 
 /// 重命名表
@@ -1219,61 +791,12 @@ pub async fn rename_table(
             (Some(&database), Some(&new_name)),
         ],
         async {
-            let pool_handle = {
-                let mut manager = state.connection_manager.lock().await;
-                manager.get_database_pool_for_write(&conn_id)?
-            };
-
-            let pool = match pool_handle {
-                DatabasePoolHandle::MySql(pool) => pool,
-                DatabasePoolHandle::Postgres(handle) => {
-                    return postgres_ddl::rename_table(
-                        &handle.pool,
-                        &database,
-                        &old_name,
-                        &new_name,
-                    )
-                    .await;
-                }
-                DatabasePoolHandle::Sqlite(handle) => {
-                    return sqlite::rename_table(&handle.pool, &database, &old_name, &new_name)
-                        .await;
-                }
-                DatabasePoolHandle::SqlServer(handle) => {
-                    return sqlserver_ddl::rename_table(
-                        &handle.pool,
-                        &database,
-                        &old_name,
-                        &new_name,
-                    )
-                    .await;
-                }
-                DatabasePoolHandle::ClickHouse(handle) => {
-                    let sql = build_clickhouse_rename_table_sql(&database, &old_name, &new_name)?;
-                    return execute_clickhouse_ddl(&handle.client, sql, "重命名表失败").await;
-                }
-            };
-
-            let mut conn = get_conn_with_retry(&pool).await?;
-
-            let query = build_table_properties_sqls(
-                crate::db_ws::models::types::DatabaseType::MySql,
-                &database,
-                &old_name,
-                &new_name,
-                None,
-            )?
-            .into_iter()
-            .next();
-            let Some(query) = query else {
-                return Ok(());
-            };
-
-            conn.query_drop(&query)
+            let adapter = state
+                .connection_manager
+                .lock()
                 .await
-                .map_err(|e| format!("重命名表失败: {}", e))?;
-
-            Ok(())
+                .get_adapter_for_write(&conn_id)?;
+            adapter.rename_table(&database, &old_name, &new_name).await
         },
     )
     .await
@@ -1289,46 +812,14 @@ pub async fn alter_table_engine(
     engine: String,
 ) -> Result<(), String> {
     with_table_metadata_invalidation(&conn_id, &[(Some(&database), Some(&table))], async {
-    let pool_handle = {
-        let mut manager = state.connection_manager.lock().await;
-        manager.get_database_pool_for_write(&conn_id)?
-    };
-
-    let pool = match pool_handle {
-        DatabasePoolHandle::MySql(pool) => pool,
-        DatabasePoolHandle::Postgres(_handle) => {
-            return Err("PostgreSQL 不支持修改存储引擎".to_string());
-        }
-        DatabasePoolHandle::Sqlite(_) => {
-            return Err(DatabasePoolHandle::sqlite_write_unsupported_error());
-        }
-        DatabasePoolHandle::SqlServer(_) => {
-            return Err(DatabasePoolHandle::sqlserver_write_unsupported_error());
-        }
-        DatabasePoolHandle::ClickHouse(_) => {
-            return Err("ClickHouse 暂不支持通过表结构面板修改表引擎，请使用 SQL 编辑器执行明确的 ALTER TABLE".to_string());
-        }
-    };
-
-    validate_engine_name(&engine)?;
-
-    let mut conn = get_conn_with_retry(&pool).await?;
-
-    let query = build_table_properties_sqls(
-        crate::db_ws::models::types::DatabaseType::MySql,
-        &database,
-        &table,
-        &table,
-        Some(&engine),
-    )?
-    .remove(0);
-
-    conn.query_drop(&query)
-        .await
-        .map_err(|e| format!("修改表引擎失败: {}", e))?;
-
-    Ok(())
-    }).await
+        let adapter = state
+            .connection_manager
+            .lock()
+            .await
+            .get_adapter_for_write(&conn_id)?;
+        adapter.alter_table_engine(&database, &table, &engine).await
+    })
+    .await
 }
 
 /// 获取表的主键列信息
@@ -1387,37 +878,12 @@ pub async fn drop_table(
     table: String,
 ) -> Result<(), String> {
     with_table_metadata_invalidation(&conn_id, &[(Some(&database), Some(&table))], async {
-        let pool_handle = {
-            let mut manager = state.connection_manager.lock().await;
-            manager.get_database_pool_for_write(&conn_id)?
-        };
-
-        let pool = match pool_handle {
-            DatabasePoolHandle::MySql(pool) => pool,
-            DatabasePoolHandle::Postgres(handle) => {
-                return postgres_ddl::drop_table(&handle.pool, &database, &table).await;
-            }
-            DatabasePoolHandle::Sqlite(handle) => {
-                return sqlite::drop_table(&handle.pool, &database, &table).await;
-            }
-            DatabasePoolHandle::SqlServer(handle) => {
-                return sqlserver_ddl::drop_table(&handle.pool, &database, &table).await;
-            }
-            DatabasePoolHandle::ClickHouse(handle) => {
-                let sql = build_clickhouse_drop_table_sql(&database, &table)?;
-                return execute_clickhouse_ddl(&handle.client, sql, "删除表失败").await;
-            }
-        };
-
-        let mut conn = get_conn_with_retry(&pool).await?;
-
-        let query = format!("DROP TABLE {}.{}", esc_id(&database), esc_id(&table));
-
-        conn.query_drop(&query)
+        let adapter = state
+            .connection_manager
+            .lock()
             .await
-            .map_err(|e| format!("删除表失败: {}", e))?;
-
-        Ok(())
+            .get_adapter_for_write(&conn_id)?;
+        adapter.drop_table(&database, &table).await
     })
     .await
 }
@@ -1431,95 +897,26 @@ pub async fn truncate_table(
     table: String,
 ) -> Result<(), String> {
     with_table_metadata_invalidation(&conn_id, &[(Some(&database), Some(&table))], async {
-        let pool_handle = {
-            let mut manager = state.connection_manager.lock().await;
-            manager.get_database_pool_for_write(&conn_id)?
-        };
-
-        let pool = match pool_handle {
-            DatabasePoolHandle::MySql(pool) => pool,
-            DatabasePoolHandle::Postgres(handle) => {
-                return postgres_ddl::truncate_table(&handle.pool, &database, &table).await;
-            }
-            DatabasePoolHandle::Sqlite(handle) => {
-                return sqlite::truncate_table(&handle.pool, &database, &table).await;
-            }
-            DatabasePoolHandle::SqlServer(handle) => {
-                return sqlserver_ddl::truncate_table(&handle.pool, &database, &table).await;
-            }
-            DatabasePoolHandle::ClickHouse(handle) => {
-                let sql = build_clickhouse_truncate_table_sql(&database, &table)?;
-                return execute_clickhouse_ddl(&handle.client, sql, "清空表失败").await;
-            }
-        };
-
-        let mut conn = get_conn_with_retry(&pool).await?;
-
-        let query = format!("TRUNCATE TABLE {}.{}", esc_id(&database), esc_id(&table));
-
-        conn.query_drop(&query)
+        let adapter = state
+            .connection_manager
+            .lock()
             .await
-            .map_err(|e| format!("清空表失败: {}", e))?;
-
-        Ok(())
+            .get_adapter_for_write(&conn_id)?;
+        adapter.truncate_table(&database, &table).await
     })
     .await
 }
 
-fn build_mysql_create_table_sql(
-    database: &str,
-    request: &CreateTableRequest,
-) -> Result<String, String> {
-    if !request.engine.is_empty() {
-        validate_engine_name(&request.engine)?;
+/// 建表请求的通用校验，预览和执行共用。
+fn validate_create_table_request(request: &CreateTableRequest) -> Result<(), String> {
+    if request.columns.is_empty() {
+        return Err("至少需要定义一个列".to_string());
     }
-
-    // 构建列定义
-    let col_defs: Vec<String> = request
-        .columns
-        .iter()
-        .map(|col| {
-            let def = build_column_definition(
-                &col.column_type,
-                col.nullable,
-                &col.default_value,
-                &col.extra,
-                &col.comment,
-            );
-            format!("  {} {}", esc_id(&col.name), def)
-        })
-        .collect();
-
-    let mut parts = col_defs;
-
-    // 添加主键
-    if !request.primary_keys.is_empty() {
-        let pk_cols: Vec<String> = request.primary_keys.iter().map(|k| esc_id(k)).collect();
-        parts.push(format!("  PRIMARY KEY ({})", pk_cols.join(", ")));
+    for column in &request.columns {
+        validate_column_type(&column.column_type)?;
+        validate_column_extra(&column.extra)?;
     }
-
-    let engine_clause = if request.engine.is_empty() {
-        String::new()
-    } else {
-        format!(" ENGINE={}", request.engine)
-    };
-
-    let comment_clause = if request.comment.is_empty() {
-        String::new()
-    } else {
-        format!(" COMMENT={}", esc_str(&request.comment))
-    };
-
-    let query = format!(
-        "CREATE TABLE {}.{} (\n{}\n){}{}",
-        esc_id(database),
-        esc_id(&request.table_name),
-        parts.join(",\n"),
-        engine_clause,
-        comment_clause
-    );
-
-    Ok(query)
+    Ok(())
 }
 
 /// 新建表
@@ -1534,44 +931,13 @@ pub async fn create_table(
         &conn_id,
         &[(Some(&database), Some(&request.table_name))],
         async {
-            if request.columns.is_empty() {
-                return Err("至少需要定义一个列".to_string());
-            }
-            for col in &request.columns {
-                validate_column_type(&col.column_type)?;
-                validate_column_extra(&col.extra)?;
-            }
-
-            let pool_handle = {
-                let mut manager = state.connection_manager.lock().await;
-                manager.get_database_pool_for_write(&conn_id)?
-            };
-
-            let pool = match pool_handle {
-                DatabasePoolHandle::MySql(pool) => pool,
-                DatabasePoolHandle::Postgres(handle) => {
-                    return postgres_ddl::create_table(&handle.pool, &database, &request).await;
-                }
-                DatabasePoolHandle::Sqlite(handle) => {
-                    return sqlite::create_table(&handle.pool, &database, &request).await;
-                }
-                DatabasePoolHandle::SqlServer(handle) => {
-                    return sqlserver_ddl::create_table(&handle.pool, &database, &request).await;
-                }
-                DatabasePoolHandle::ClickHouse(handle) => {
-                    let sql = build_clickhouse_create_table_sql(&database, &request)?;
-                    return execute_clickhouse_ddl(&handle.client, sql, "新建表失败").await;
-                }
-            };
-
-            let query = build_mysql_create_table_sql(&database, &request)?;
-            let mut conn = get_conn_with_retry(&pool).await?;
-
-            conn.query_drop(&query)
+            validate_create_table_request(&request)?;
+            let adapter = state
+                .connection_manager
+                .lock()
                 .await
-                .map_err(|e| format!("新建表失败: {}", e))?;
-
-            Ok(())
+                .get_adapter_for_write(&conn_id)?;
+            adapter.create_table(&database, &request).await
         },
     )
     .await
@@ -1580,45 +946,10 @@ pub async fn create_table(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db_ws::db::mysql_ddl::build_column_definition;
     use crate::db_ws::models::types::{
         AddColumnRequest, AlterColumnPlacement, AlterColumnRequest, CreateTableColumnDef,
     };
-
-    #[test]
-    fn preview_table_properties_applies_engine_change_after_rename() {
-        let sqls = build_table_properties_sqls(
-            crate::db_ws::models::types::DatabaseType::MySql,
-            "app",
-            "old",
-            "new",
-            Some("MyISAM"),
-        )
-        .unwrap();
-        assert_eq!(
-            sqls,
-            vec![
-                "ALTER TABLE `app`.`old` RENAME TO `app`.`new`",
-                "ALTER TABLE `app`.`new` ENGINE = MyISAM",
-            ]
-        );
-        assert!(build_table_properties_sqls(
-            crate::db_ws::models::types::DatabaseType::MySql,
-            "app",
-            "users",
-            "users",
-            None,
-        )
-        .unwrap()
-        .is_empty());
-        assert!(build_table_properties_sqls(
-            crate::db_ws::models::types::DatabaseType::Postgres,
-            "public",
-            "users",
-            "users",
-            Some("InnoDB"),
-        )
-        .is_err());
-    }
 
     // 注意: 这些测试验证的是 SQL 查询逻辑的正确性
     // 实际的数据库交互测试需要集成测试环境
@@ -1645,86 +976,6 @@ mod tests {
     }
 
     #[test]
-    fn test_alter_database_sql_format() {
-        let db = "myapp";
-        let charset = "utf8mb4";
-        let collation = "utf8mb4_general_ci";
-        let sql = format!(
-            "ALTER DATABASE `{}` CHARACTER SET = '{}' COLLATE = '{}'",
-            db, charset, collation
-        );
-        assert_eq!(
-            sql,
-            "ALTER DATABASE `myapp` CHARACTER SET = 'utf8mb4' COLLATE = 'utf8mb4_general_ci'"
-        );
-    }
-
-    #[test]
-    fn test_rename_table_sql_format() {
-        let old_db = "old_db";
-        let new_db = "new_db";
-        let table = "users";
-        let sql = format!(
-            "RENAME TABLE `{}`.`{}` TO `{}`.`{}`",
-            old_db, table, new_db, table
-        );
-        assert_eq!(sql, "RENAME TABLE `old_db`.`users` TO `new_db`.`users`");
-    }
-
-    #[test]
-    fn test_build_rename_database_tables_sql_empty() {
-        let tables: Vec<String> = vec![];
-        assert_eq!(
-            build_rename_database_tables_sql("old_db", "new_db", &tables),
-            None
-        );
-    }
-
-    #[test]
-    fn test_build_rename_database_tables_sql_batches_all_tables() {
-        let tables = vec!["users".to_string(), "orders".to_string()];
-        assert_eq!(
-            build_rename_database_tables_sql("old_db", "new_db", &tables),
-            Some(
-                "RENAME TABLE `old_db`.`users` TO `new_db`.`users`, `old_db`.`orders` TO `new_db`.`orders`"
-                    .to_string()
-            )
-        );
-    }
-
-    #[test]
-    fn test_build_rename_database_tables_sql_escapes_backticks() {
-        let tables = vec!["we`ird".to_string()];
-        assert_eq!(
-            build_rename_database_tables_sql("old`db", "new`db", &tables),
-            Some("RENAME TABLE `old``db`.`we``ird` TO `new``db`.`we``ird`".to_string())
-        );
-    }
-
-    #[test]
-    fn test_create_database_sql_format() {
-        let name = "new_db";
-        let charset = "utf8mb4";
-        let collation = "utf8mb4_unicode_ci";
-        let sql = format!(
-            "CREATE DATABASE `{}` CHARACTER SET = '{}' COLLATE = '{}'",
-            name, charset, collation
-        );
-        assert_eq!(
-            sql,
-            "CREATE DATABASE `new_db` CHARACTER SET = 'utf8mb4' COLLATE = 'utf8mb4_unicode_ci'"
-        );
-    }
-
-    #[test]
-    fn test_validate_drop_database_rejects_system() {
-        assert!(validate_drop_database_name("mysql").is_err());
-        assert!(validate_drop_database_name("INFORMATION_SCHEMA").is_err());
-        assert!(validate_drop_database_name("").is_err());
-        assert!(validate_drop_database_name("my_app").is_ok());
-    }
-
-    #[test]
     fn test_nullable_parsing() {
         let yes = "YES".to_string();
         let no = "NO".to_string();
@@ -1733,30 +984,6 @@ mod tests {
         assert!(yes == "YES");
         assert!(no != "YES");
         assert!(empty != "YES");
-    }
-
-    #[test]
-    fn test_rename_table_sql_format_alter() {
-        let db = "myapp";
-        let old_name = "old_table";
-        let new_name = "new_table";
-        let sql = format!(
-            "ALTER TABLE `{}`.`{}` RENAME TO `{}`.`{}`",
-            db, old_name, db, new_name
-        );
-        assert_eq!(
-            sql,
-            "ALTER TABLE `myapp`.`old_table` RENAME TO `myapp`.`new_table`"
-        );
-    }
-
-    #[test]
-    fn test_alter_table_engine_sql_format() {
-        let db = "myapp";
-        let table = "users";
-        let engine = "MyISAM";
-        let sql = format!("ALTER TABLE `{}`.`{}` ENGINE = {}", db, table, engine);
-        assert_eq!(sql, "ALTER TABLE `myapp`.`users` ENGINE = MyISAM");
     }
 
     #[test]
@@ -1773,88 +1000,6 @@ mod tests {
         assert!(sql.contains("TABLE_SCHEMA = 'myapp'"));
         assert!(sql.contains("TABLE_NAME = 'users'"));
         assert!(sql.contains("COLUMN_KEY = 'PRI'"));
-    }
-
-    #[test]
-    fn test_build_column_definition_basic() {
-        let def = build_column_definition("varchar(255)", true, &None, "", "");
-        assert_eq!(def, "varchar(255) NULL");
-    }
-
-    #[test]
-    fn test_build_column_definition_not_null() {
-        let def = build_column_definition("int", false, &None, "", "");
-        assert_eq!(def, "int NOT NULL");
-    }
-
-    #[test]
-    fn test_build_column_definition_with_default() {
-        let def = build_column_definition("tinyint", false, &Some("1".to_string()), "", "");
-        assert_eq!(def, "tinyint NOT NULL DEFAULT '1'");
-    }
-
-    #[test]
-    fn test_build_column_definition_with_current_timestamp() {
-        let def = build_column_definition(
-            "datetime",
-            false,
-            &Some("CURRENT_TIMESTAMP".to_string()),
-            "",
-            "",
-        );
-        assert_eq!(def, "datetime NOT NULL DEFAULT CURRENT_TIMESTAMP");
-    }
-
-    #[test]
-    fn test_build_column_definition_with_null_default() {
-        let def = build_column_definition("varchar(100)", true, &Some("NULL".to_string()), "", "");
-        assert_eq!(def, "varchar(100) NULL DEFAULT NULL");
-    }
-
-    #[test]
-    fn test_build_column_definition_with_auto_increment() {
-        let def =
-            build_column_definition("bigint unsigned", false, &None, "auto_increment", "主键");
-        assert_eq!(
-            def,
-            "bigint unsigned NOT NULL auto_increment COMMENT '主键'"
-        );
-    }
-
-    #[test]
-    fn test_build_column_definition_full() {
-        let def = build_column_definition(
-            "varchar(255)",
-            false,
-            &Some("unknown".to_string()),
-            "",
-            "用户名",
-        );
-        assert_eq!(
-            def,
-            "varchar(255) NOT NULL DEFAULT 'unknown' COMMENT '用户名'"
-        );
-    }
-
-    #[test]
-    fn test_build_column_definition_comment_with_quote() {
-        let def = build_column_definition("varchar(50)", true, &None, "", "it's a test");
-        assert_eq!(def, "varchar(50) NULL COMMENT 'it''s a test'");
-    }
-
-    #[test]
-    fn test_build_column_definition_preserves_backslash_double_quote() {
-        let def = build_column_definition(
-            "varchar(50)",
-            true,
-            &Some("default\\\"value".to_string()),
-            "",
-            "comment\\\"value",
-        );
-        assert_eq!(
-            def,
-            "varchar(50) NULL DEFAULT 'default\\\\\"value' COMMENT 'comment\\\\\"value'"
-        );
     }
 
     #[test]
@@ -2044,334 +1189,29 @@ mod tests {
     }
 
     #[test]
-    fn test_create_table_sql_basic() {
-        let database = "myapp";
-        let request = CreateTableRequest {
-            table_name: "users".to_string(),
-            columns: vec![
-                CreateTableColumnDef {
-                    name: "id".to_string(),
-                    column_type: "bigint unsigned".to_string(),
-                    nullable: false,
-                    default_value: None,
-                    extra: "auto_increment".to_string(),
-                    comment: "主键".to_string(),
-                },
-                CreateTableColumnDef {
-                    name: "name".to_string(),
-                    column_type: "varchar(100)".to_string(),
-                    nullable: false,
-                    default_value: Some("".to_string()),
-                    extra: "".to_string(),
-                    comment: "用户名".to_string(),
-                },
-            ],
-            primary_keys: vec!["id".to_string()],
-            engine: "InnoDB".to_string(),
-            order_by: None,
-            comment: "用户表".to_string(),
-        };
-
-        let col_defs: Vec<String> = request
-            .columns
-            .iter()
-            .map(|col| {
-                let def = build_column_definition(
-                    &col.column_type,
-                    col.nullable,
-                    &col.default_value,
-                    &col.extra,
-                    &col.comment,
-                );
-                format!("  {} {}", esc_id(&col.name), def)
-            })
-            .collect();
-
-        let mut parts = col_defs;
-
-        if !request.primary_keys.is_empty() {
-            let pk_cols: Vec<String> = request.primary_keys.iter().map(|k| esc_id(k)).collect();
-            parts.push(format!("  PRIMARY KEY ({})", pk_cols.join(", ")));
-        }
-
-        let engine_clause = if request.engine.is_empty() {
-            String::new()
-        } else {
-            format!(" ENGINE={}", request.engine)
-        };
-
-        let comment_clause = if request.comment.is_empty() {
-            String::new()
-        } else {
-            format!(" COMMENT={}", esc_str(&request.comment))
-        };
-
-        let query = format!(
-            "CREATE TABLE {}.{} (\n{}\n){}{}",
-            esc_id(database),
-            esc_id(&request.table_name),
-            parts.join(",\n"),
-            engine_clause,
-            comment_clause
-        );
-
-        let expected = "CREATE TABLE `myapp`.`users` (\n  `id` bigint unsigned NOT NULL auto_increment COMMENT '主键',\n  `name` varchar(100) NOT NULL DEFAULT '' COMMENT '用户名',\n  PRIMARY KEY (`id`)\n) ENGINE=InnoDB COMMENT='用户表'";
-        assert_eq!(query, expected);
-    }
-
-    #[test]
-    fn test_create_table_sql_no_pk_no_comment() {
-        let database = "testdb";
-        let request = CreateTableRequest {
-            table_name: "logs".to_string(),
-            columns: vec![CreateTableColumnDef {
-                name: "msg".to_string(),
-                column_type: "text".to_string(),
-                nullable: true,
-                default_value: None,
-                extra: "".to_string(),
-                comment: "".to_string(),
-            }],
-            primary_keys: vec![],
-            engine: "MyISAM".to_string(),
-            order_by: None,
-            comment: "".to_string(),
-        };
-
-        let col_defs: Vec<String> = request
-            .columns
-            .iter()
-            .map(|col| {
-                let def = build_column_definition(
-                    &col.column_type,
-                    col.nullable,
-                    &col.default_value,
-                    &col.extra,
-                    &col.comment,
-                );
-                format!("  `{}` {}", col.name, def)
-            })
-            .collect();
-
-        let parts = col_defs;
-
-        let engine_clause = format!(" ENGINE={}", request.engine);
-
-        let query = format!(
-            "CREATE TABLE `{}`.`{}` (\n{}\n){}",
-            database,
-            request.table_name,
-            parts.join(",\n"),
-            engine_clause
-        );
-
-        assert_eq!(
-            query,
-            "CREATE TABLE `testdb`.`logs` (\n  `msg` text NULL\n) ENGINE=MyISAM"
-        );
-    }
-
-    #[test]
-    fn test_create_table_sql_multiple_pk() {
-        let database = "myapp";
-        let request = CreateTableRequest {
-            table_name: "order_items".to_string(),
-            columns: vec![
-                CreateTableColumnDef {
-                    name: "order_id".to_string(),
-                    column_type: "bigint".to_string(),
-                    nullable: false,
-                    default_value: None,
-                    extra: "".to_string(),
-                    comment: "".to_string(),
-                },
-                CreateTableColumnDef {
-                    name: "item_id".to_string(),
-                    column_type: "bigint".to_string(),
-                    nullable: false,
-                    default_value: None,
-                    extra: "".to_string(),
-                    comment: "".to_string(),
-                },
-            ],
-            primary_keys: vec!["order_id".to_string(), "item_id".to_string()],
-            engine: "InnoDB".to_string(),
-            order_by: None,
-            comment: "".to_string(),
-        };
-
-        let col_defs: Vec<String> = request
-            .columns
-            .iter()
-            .map(|col| {
-                let def = build_column_definition(
-                    &col.column_type,
-                    col.nullable,
-                    &col.default_value,
-                    &col.extra,
-                    &col.comment,
-                );
-                format!("  `{}` {}", col.name, def)
-            })
-            .collect();
-
-        let mut parts = col_defs;
-        let pk_cols: Vec<String> = request
-            .primary_keys
-            .iter()
-            .map(|k| format!("`{}`", k))
-            .collect();
-        parts.push(format!("  PRIMARY KEY ({})", pk_cols.join(", ")));
-
-        let query = format!(
-            "CREATE TABLE `{}`.`{}` (\n{}\n) ENGINE={}",
-            database,
-            request.table_name,
-            parts.join(",\n"),
-            request.engine
-        );
-
-        assert_eq!(
-            query,
-            "CREATE TABLE `myapp`.`order_items` (\n  `order_id` bigint NOT NULL,\n  `item_id` bigint NOT NULL,\n  PRIMARY KEY (`order_id`, `item_id`)\n) ENGINE=InnoDB"
-        );
-    }
-
-    #[test]
-    fn test_create_table_empty_columns_rejected() {
-        let request = CreateTableRequest {
-            table_name: "empty".to_string(),
+    fn create_table_request_rejects_empty_columns_and_invalid_types() {
+        let mut request = CreateTableRequest {
+            table_name: "t".to_string(),
             columns: vec![],
             primary_keys: vec![],
-            engine: "InnoDB".to_string(),
+            engine: String::new(),
             order_by: None,
-            comment: "".to_string(),
+            comment: String::new(),
         };
-        assert!(request.columns.is_empty());
-    }
-
-    #[test]
-    fn test_drop_table_sql_format() {
-        let db = "myapp";
-        let table = "old_table";
-        let sql = format!("DROP TABLE `{}`.`{}`", db, table);
-        assert_eq!(sql, "DROP TABLE `myapp`.`old_table`");
-    }
-
-    #[test]
-    fn test_drop_table_sql_special_name() {
-        let db = "test_db";
-        let table = "user_logs_2024";
-        let sql = format!("DROP TABLE `{}`.`{}`", db, table);
-        assert_eq!(sql, "DROP TABLE `test_db`.`user_logs_2024`");
-    }
-
-    #[test]
-    fn test_truncate_table_sql_format() {
-        let db = "myapp";
-        let table = "logs";
-        let sql = format!("TRUNCATE TABLE `{}`.`{}`", db, table);
-        assert_eq!(sql, "TRUNCATE TABLE `myapp`.`logs`");
-    }
-
-    #[test]
-    fn test_clickhouse_database_and_table_ddl_sql_format() {
         assert_eq!(
-            build_clickhouse_create_database_sql("analytics").unwrap(),
-            "CREATE DATABASE `analytics`"
+            validate_create_table_request(&request),
+            Err("至少需要定义一个列".to_string())
         );
-        assert_eq!(
-            build_clickhouse_drop_database_sql("analytics").unwrap(),
-            "DROP DATABASE `analytics`"
-        );
-        assert!(build_clickhouse_drop_database_sql("system").is_err());
-        assert_eq!(
-            build_clickhouse_rename_database_sql("old_db", "new_db").unwrap(),
-            "RENAME DATABASE `old_db` TO `new_db`"
-        );
-        assert_eq!(
-            build_clickhouse_rename_table_sql("analytics", "old", "new").unwrap(),
-            "RENAME TABLE `analytics`.`old` TO `analytics`.`new`"
-        );
-        assert_eq!(
-            build_clickhouse_drop_table_sql("analytics", "events").unwrap(),
-            "DROP TABLE `analytics`.`events`"
-        );
-        assert_eq!(
-            build_clickhouse_truncate_table_sql("analytics", "events").unwrap(),
-            "TRUNCATE TABLE `analytics`.`events`"
-        );
-    }
-
-    #[test]
-    fn test_clickhouse_create_table_defaults_to_mergetree_tuple_order() {
-        let request = CreateTableRequest {
-            table_name: "events".to_string(),
-            columns: vec![
-                CreateTableColumnDef {
-                    name: "id".to_string(),
-                    column_type: "UInt64".to_string(),
-                    nullable: false,
-                    default_value: None,
-                    extra: "".to_string(),
-                    comment: "identifier".to_string(),
-                },
-                CreateTableColumnDef {
-                    name: "payload".to_string(),
-                    column_type: "String".to_string(),
-                    nullable: true,
-                    default_value: None,
-                    extra: "".to_string(),
-                    comment: "".to_string(),
-                },
-            ],
-            primary_keys: vec!["id".to_string()],
-            engine: "MergeTree".to_string(),
-            order_by: None,
-            comment: "event facts".to_string(),
-        };
-
-        let sql = build_clickhouse_create_table_sql("analytics", &request).unwrap();
-
-        assert_eq!(
-            sql,
-            "CREATE TABLE `analytics`.`events` (\n  `id` UInt64 COMMENT 'identifier',\n  `payload` Nullable(String)\n) ENGINE = MergeTree ORDER BY tuple() COMMENT 'event facts'"
-        );
-    }
-
-    #[test]
-    fn test_clickhouse_create_table_uses_explicit_order_by_columns() {
-        let request = CreateTableRequest {
-            table_name: "events".to_string(),
-            columns: vec![
-                CreateTableColumnDef {
-                    name: "tenant_id".to_string(),
-                    column_type: "String".to_string(),
-                    nullable: false,
-                    default_value: None,
-                    extra: "".to_string(),
-                    comment: "".to_string(),
-                },
-                CreateTableColumnDef {
-                    name: "created_at".to_string(),
-                    column_type: "DateTime".to_string(),
-                    nullable: false,
-                    default_value: Some("now()".to_string()),
-                    extra: "".to_string(),
-                    comment: "".to_string(),
-                },
-            ],
-            primary_keys: vec![],
-            engine: "ReplacingMergeTree".to_string(),
-            order_by: Some(vec!["tenant_id".to_string(), "created_at".to_string()]),
-            comment: "".to_string(),
-        };
-
-        let sql = build_clickhouse_create_table_sql("analytics", &request).unwrap();
-
-        assert_eq!(
-            sql,
-            "CREATE TABLE `analytics`.`events` (\n  `tenant_id` String,\n  `created_at` DateTime DEFAULT now()\n) ENGINE = ReplacingMergeTree ORDER BY (`tenant_id`, `created_at`)"
-        );
+        request.columns.push(CreateTableColumnDef {
+            name: "id".to_string(),
+            column_type: "int; DROP TABLE t".to_string(),
+            nullable: false,
+            default_value: None,
+            extra: String::new(),
+            comment: String::new(),
+        });
+        assert!(validate_create_table_request(&request).is_err());
+        request.columns[0].column_type = "int".to_string();
+        assert!(validate_create_table_request(&request).is_ok());
     }
 }

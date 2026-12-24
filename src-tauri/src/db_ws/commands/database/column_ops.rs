@@ -1,6 +1,7 @@
-//! 列级操作命令：新增 / 修改 / 删除列，以及列定义 SQL 片段构建。
+//! 列级操作命令：新增 / 修改 / 删除列。
 
 use crate::db_ws::db::connection::{get_conn_with_retry, DatabasePoolHandle};
+use crate::db_ws::db::mysql_ddl::build_column_definition;
 use crate::db_ws::db::sql_utils::{esc_id, esc_str, validate_column_extra, validate_column_type};
 use crate::db_ws::db::table_pagination::with_table_metadata_invalidation;
 use crate::db_ws::db::{postgres_ddl, sqlite, sqlserver_ddl};
@@ -8,44 +9,6 @@ use crate::db_ws::models::types::{AddColumnRequest, AlterColumnPlacement, AlterC
 use crate::db_ws::AppState;
 use mysql_async::prelude::*;
 use tauri::State;
-
-/// 构建列定义 SQL 片段 (不含列名)
-/// 例如: `varchar(255) NOT NULL DEFAULT '0' COMMENT '状态'`
-pub fn build_column_definition(
-    column_type: &str,
-    nullable: bool,
-    default_value: &Option<String>,
-    extra: &str,
-    comment: &str,
-) -> String {
-    let mut parts = vec![column_type.to_string()];
-
-    if nullable {
-        parts.push("NULL".to_string());
-    } else {
-        parts.push("NOT NULL".to_string());
-    }
-
-    if let Some(ref default) = default_value {
-        let upper = default.trim().to_uppercase();
-        if upper == "CURRENT_TIMESTAMP" || upper == "NULL" || upper.starts_with("CURRENT_TIMESTAMP")
-        {
-            parts.push(format!("DEFAULT {}", default));
-        } else {
-            parts.push(format!("DEFAULT {}", esc_str(default)));
-        }
-    }
-
-    if !extra.is_empty() {
-        parts.push(extra.to_string());
-    }
-
-    if !comment.is_empty() {
-        parts.push(format!("COMMENT {}", esc_str(comment)));
-    }
-
-    parts.join(" ")
-}
 
 /// MySQL 的完整修改列语句，预览和执行共用。
 pub fn build_mysql_alter_column_sqls(
