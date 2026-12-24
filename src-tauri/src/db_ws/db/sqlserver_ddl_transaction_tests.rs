@@ -862,6 +862,49 @@ async fn sqlserver_live_ddl_rebuilds_defaults_in_combined_sync_batch() {
     drop_schema(&pool, schema).await.unwrap();
 }
 
+/// schema、表和列名含单引号或右方括号时，重命名表和重命名列在真实 SQL Server 上可用。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库"]
+async fn sqlserver_live_ddl_renames_tables_and_columns_with_quoted_names() {
+    let [pool, observer] = live_pools();
+    let schema = "ddl_rename]'x";
+    execute(&observer, &build_create_schema_sql(schema)).await;
+    for table in ["ta]b'le", "col]umn's"] {
+        let create = format!(
+            "CREATE TABLE {}.{} ({} int)",
+            sqlserver_id(schema),
+            sqlserver_id(table),
+            sqlserver_id("o]l'd")
+        );
+        execute(&observer, &create).await;
+    }
+    let request = AlterColumnRequest {
+        old_name: "o]l'd".into(),
+        new_name: "n]e'w".into(),
+        column_type: "int".into(),
+        nullable: true,
+        default_value: None,
+        extra: String::new(),
+        comment: String::new(),
+        is_primary: None,
+        column_placement: None,
+    };
+    // 两种操作各用一张表，互不影响，失败时可同时看到两者的结果。
+    let results = [
+        rename_table(&pool, schema, "ta]b'le", "re]named'").await,
+        alter_column(&pool, schema, "col]umn's", &request).await,
+    ];
+    assert_eq!(results, [Ok(()), Ok(())]);
+    assert_eq!(
+        snapshot(&observer, schema).await,
+        ["col]umn's|n]e'w|int||", "re]named'|o]l'd|int||"].map(|item| format!("{schema}|{item}"))
+    );
+    for table in ["col]umn's", "re]named'"] {
+        drop_table(&pool, schema, table).await.unwrap();
+    }
+    drop_schema(&pool, schema).await.unwrap();
+}
+
 /// schema 中的全部对象（含触发器、约束）、类型和 XML 架构集合。
 async fn schema_contents(pool: &SqlServerPool, schema: &str) -> Vec<String> {
     let mut client = pool.get().await.unwrap();

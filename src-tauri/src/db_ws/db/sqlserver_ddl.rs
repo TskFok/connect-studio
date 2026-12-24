@@ -434,9 +434,8 @@ pub fn build_clear_table_sql(schema: &str, table: &str, can_truncate: bool) -> S
 
 pub fn build_rename_table_sql(schema: &str, old: &str, new: &str) -> String {
     format!(
-        "EXEC sp_rename N'{}.{}', {}",
-        sqlserver_id(schema),
-        sqlserver_id(old),
+        "EXEC sp_rename {}, {}",
+        n_str(&format!("{}.{}", sqlserver_id(schema), sqlserver_id(old))),
         n_str(new)
     )
 }
@@ -701,10 +700,13 @@ pub(crate) fn build_alter_column_sqls_with_default_constraint_name(
 
     if request.old_name != target_name {
         sqls.push(format!(
-            "EXEC sp_rename N'{}.{}.{}', {}, N'COLUMN'",
-            sqlserver_id(schema),
-            sqlserver_id(table),
-            sqlserver_id(&request.old_name),
+            "EXEC sp_rename {}, {}, N'COLUMN'",
+            n_str(&format!(
+                "{}.{}.{}",
+                sqlserver_id(schema),
+                sqlserver_id(table),
+                sqlserver_id(&request.old_name)
+            )),
             n_str(&target_name)
         ));
     }
@@ -1220,6 +1222,30 @@ mod tests {
         assert_eq!(
             build_clear_table_sql("dbo", "logs", false),
             "DELETE FROM [dbo].[logs]"
+        );
+    }
+
+    #[test]
+    fn rename_sqls_escape_quotes_in_qualified_names() {
+        assert_eq!(
+            build_rename_table_sql("d'bo", "o]l'd", "n]e'w"),
+            "EXEC sp_rename N'[d''bo].[o]]l''d]', N'n]e''w'"
+        );
+        let current = col("na'me", "int", true, None, "", "");
+        let request = AlterColumnRequest {
+            old_name: "na'me".to_string(),
+            new_name: "n]e'w".to_string(),
+            column_type: "int".to_string(),
+            nullable: true,
+            default_value: None,
+            extra: "".to_string(),
+            comment: "".to_string(),
+            is_primary: None,
+            column_placement: None,
+        };
+        assert_eq!(
+            build_alter_column_sqls("d'bo", "us]e'rs", &current, &request).unwrap(),
+            ["EXEC sp_rename N'[d''bo].[us]]e''rs].[na''me]', N'n]e''w', N'COLUMN'"]
         );
     }
 
