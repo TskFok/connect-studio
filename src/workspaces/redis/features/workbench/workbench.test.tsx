@@ -464,7 +464,7 @@ describe("Redis Workbench 工作区", () => {
     await waitFor(() => expect(openConnectionMock).toHaveBeenCalledWith("local"));
 
     fireEvent.click(screen.getByRole("button", { name: "Workbench" }));
-    expect(screen.getByRole("heading", { name: "Workbench" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { name: "Workbench" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Workbench" })).toHaveAttribute(
       "aria-current",
       "page",

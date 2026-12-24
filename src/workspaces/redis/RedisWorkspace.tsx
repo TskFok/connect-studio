@@ -14,19 +14,10 @@ import {
 
 import { useSidebarResize } from "../../hooks/useSidebarResize";
 
+import { createLazyPage } from "./components/createLazyPage";
 import BulkTaskPanel from "./features/tasks/BulkTaskPanel";
-import BrowserPage from "./features/browser/BrowserPage";
 import ConnectionPage, { type ConnectionPageHandle } from "./features/connections/ConnectionPage";
 import { connectionAddress } from "./features/connections/connectionState";
-import TopologyPage from "./features/topology/TopologyPage";
-import DatabaseAnalysisPage from "./features/database-analysis/DatabaseAnalysisPage";
-import DatabasePage from "./features/database/DatabasePage";
-import ObservabilityPage from "./features/observability/ObservabilityPage";
-import QueryLibraryPage from "./features/query-library/QueryLibraryPage";
-import SearchPage from "./features/search/SearchPage";
-import SettingsPage from "./features/settings/SettingsPage";
-import WorkbenchPage from "./features/workbench/WorkbenchPage";
-import CliPage from "./features/cli/CliPage";
 import ShortcutPalette, { type ShortcutAction } from "./features/shortcuts/ShortcutPalette";
 import { terminalSshHostsErrorMessage } from "../../services/terminalSshHosts";
 import { getAppSettings, listConnections, listTerminalSshHosts } from "./lib/tauri";
@@ -41,6 +32,18 @@ import {
   RedisWorkspaceContext,
   type RedisWorkspaceContextValue,
 } from "./workspaceContext";
+
+// 连接管理是首屏，保持静态导入；其余页面在首次打开时加载。
+const BrowserPage = createLazyPage(() => import("./features/browser/BrowserPage"), "Browser");
+const TopologyPage = createLazyPage(() => import("./features/topology/TopologyPage"), "Cluster 拓扑");
+const DatabaseAnalysisPage = createLazyPage(() => import("./features/database-analysis/DatabaseAnalysisPage"), "数据库分析");
+const DatabasePage = createLazyPage(() => import("./features/database/DatabasePage"), "Database");
+const ObservabilityPage = createLazyPage(() => import("./features/observability/ObservabilityPage"), "运维观察");
+const QueryLibraryPage = createLazyPage(() => import("./features/query-library/QueryLibraryPage"), "Query Library");
+const SearchPage = createLazyPage(() => import("./features/search/SearchPage"), "Search / Query");
+const SettingsPage = createLazyPage(() => import("./features/settings/SettingsPage"), "设置");
+const WorkbenchPage = createLazyPage(() => import("./features/workbench/WorkbenchPage"), "Workbench");
+const CliPage = createLazyPage(() => import("./features/cli/CliPage"), "CLI");
 
 type AppSection = "connections" | Workspace;
 

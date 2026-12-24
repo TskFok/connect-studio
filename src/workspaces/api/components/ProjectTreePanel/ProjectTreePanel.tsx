@@ -47,7 +47,6 @@ import {
   ProjectImportError,
   type ApixProjectExportFile,
 } from '../../lib/projectImportExport';
-import { parseOpenApiToProjectExport } from '../../lib/projectOpenApiImport';
 import { buildProjectApiDocHtml } from '../../lib/projectApiDocHtml';
 import '../Modal/Modal.css';
 
@@ -330,6 +329,8 @@ export function ProjectTreePanel({
         filters: [{ name: 'OpenAPI / Swagger', extensions: ['json', 'yaml', 'yml'] }],
       });
       if (text == null) return;
+      // 解析器带有 yaml 依赖，仅在导入时加载。
+      const { parseOpenApiToProjectExport } = await import('../../lib/projectOpenApiImport');
       setImportPayload(parseOpenApiToProjectExport(text));
       setImportMode('new');
       const st = useRequestStore.getState();
