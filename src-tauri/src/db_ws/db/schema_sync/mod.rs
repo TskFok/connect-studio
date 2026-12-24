@@ -187,6 +187,23 @@ impl PlanFragments {
     }
 }
 
+/// 共有字段在源端的最大序号。只能追加字段的数据库中，源端独有字段须排在它之后，
+/// 追加到目标端末尾才能保持与源端一致的先后顺序。
+fn last_common_source_position(source: &TableSnapshot, target: &TableSnapshot) -> u32 {
+    let target_names = target
+        .columns
+        .iter()
+        .map(|(name, _)| name)
+        .collect::<BTreeSet<_>>();
+    source
+        .columns
+        .iter()
+        .filter(|(name, _)| target_names.contains(name))
+        .map(|(_, column)| column.ordinal_position)
+        .max()
+        .unwrap_or_default()
+}
+
 pub(crate) struct TablePlanContext<'a> {
     pub target_database: &'a str,
     pub source: Option<&'a TableSnapshot>,
@@ -411,7 +428,7 @@ pub(crate) fn build_database_sync_preview(
         let target_metadata = target.metadata.get(table_name);
         let public_difference = match (source_table, target_table) {
             (Some(source_table), Some(target_table)) => {
-                !compare_table_columns(source_table, target_table).is_empty()
+                !compare_table_columns(database_type, source_table, target_table).is_empty()
             }
             _ => true,
         };

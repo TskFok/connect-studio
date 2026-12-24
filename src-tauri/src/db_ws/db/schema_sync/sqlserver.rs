@@ -7,15 +7,16 @@ use crate::db_ws::db::sql_utils::{sqlserver_id, sqlserver_str};
 use crate::db_ws::db::sqlserver::{
     build_sqlserver_column_extra, normalize_sqlserver_error, SqlServerPool,
 };
-use crate::db_ws::db::sqlserver_ddl;
+use crate::db_ws::db::sqlserver_ddl::{self, DefaultConstraintName};
 use crate::db_ws::models::types::{
     AddColumnRequest, AlterColumnRequest, ColumnInfo, ColumnSnapshot, CreateTableColumnDef,
-    CreateTableRequest, DatabaseSyncOperationKind, DatabaseSyncRisk, SchemaDiffStatus,
+    CreateTableRequest, DatabaseSyncOperationKind, DatabaseSyncRisk, DatabaseType,
+    SchemaDiffStatus,
 };
 
 use super::{
-    add_column_risk, ColumnSyncMetadata, OperationPhase, PlanFragments, TablePlanContext,
-    TableSyncMetadata,
+    add_column_risk, last_common_source_position, ColumnSyncMetadata, OperationPhase,
+    PlanFragments, TablePlanContext, TableSyncMetadata,
 };
 
 pub(crate) fn metadata_sql(schema: &str) -> String {
@@ -36,7 +37,7 @@ pub(crate) fn metadata_sql(schema: &str) -> String {
                 default_constraints.definition AS default_expression, \
                 default_constraints.name AS default_constraint_name, \
                 CAST(default_constraints.is_system_named AS bit) AS default_constraint_is_system_named, \
-                types.is_user_defined, TYPE_SCHEMA_NAME(types.schema_id) AS type_schema, \
+                types.is_user_defined, SCHEMA_NAME(types.schema_id) AS type_schema, \
                 types.name AS type_name, CAST(primary_columns.key_ordinal AS int) AS primary_key_ordinal \
          FROM sys.tables tables \
          JOIN sys.schemas schemas ON schemas.schema_id = tables.schema_id \
@@ -900,7 +901,7 @@ fn plan_changed_table(
     if !plan.blockers.is_empty() {
         return;
     }
-    let differences = compare_table_columns(source, target);
+    let differences = compare_table_columns(DatabaseType::SqlServer, source, target);
     let primary_key_definition_changed = differences.iter().any(|difference| {
         difference.status == SchemaDiffStatus::Changed
             && difference
@@ -916,6 +917,16 @@ fn plan_changed_table(
                 .iter()
                 .any(|field| field == "column_type" || field == "nullable")
     });
+    let reordered_columns = differences
+        .iter()
+        .filter(|difference| {
+            difference
+                .changed_fields
+                .iter()
+                .any(|field| field == "ordinal_position")
+        })
+        .map(|difference| difference.name.clone())
+        .collect::<BTreeSet<_>>();
     let mut blocked_columns = BTreeSet::new();
     for (name, source_column) in &source.columns {
         let Some((_, target_column)) = target
@@ -925,7 +936,7 @@ fn plan_changed_table(
         else {
             continue;
         };
-        if source_column.ordinal_position != target_column.ordinal_position {
+        if reordered_columns.contains(name) {
             plan.block(
                 &source.name,
                 &format!("无法调整字段 {}.{} 的物理顺序", source.name, name),
@@ -988,12 +999,7 @@ fn plan_changed_table(
         }
     }
 
-    let max_target_position = target
-        .columns
-        .iter()
-        .map(|(_, column)| column.ordinal_position)
-        .max()
-        .unwrap_or_default();
+    let last_common_position = last_common_source_position(source, target);
     let mut add_columns = Vec::new();
     let mut add_risk = DatabaseSyncRisk::Normal;
     let mut alter_columns = Vec::new();
@@ -1004,7 +1010,7 @@ fn plan_changed_table(
                 let Some(column) = difference.source.as_ref() else {
                     unreachable!("源端独有字段必须包含源端定义");
                 };
-                if column.ordinal_position <= max_target_position {
+                if column.ordinal_position <= last_common_position {
                     plan.block(
                         &source.name,
                         &format!("无法新增字段 {}.{}", source.name, difference.name),
@@ -1226,17 +1232,21 @@ fn plan_changed_table(
                     is_primary: None,
                     column_placement: None,
                 };
-                let explicit_default_constraint = source_native
-                    .default_constraint_is_system_named
-                    .is_some_and(|is_system_named| !is_system_named)
-                    .then_some(source_native.default_constraint_name)
-                    .flatten();
+                // 命名方式与源端保持一致，否则目标端以后会因约束名不一致而无法再次同步。
+                let default_constraint_name = match (
+                    source_native.default_constraint_is_system_named,
+                    source_native.default_constraint_name,
+                ) {
+                    (Some(true), _) => DefaultConstraintName::System,
+                    (Some(false), Some(name)) => DefaultConstraintName::Named(name),
+                    _ => DefaultConstraintName::Unspecified,
+                };
                 match sqlserver_ddl::build_alter_column_sqls_with_default_constraint_name(
                     context.target_database,
                     &source.name,
                     &current,
                     &request,
-                    explicit_default_constraint,
+                    default_constraint_name,
                 ) {
                     Ok(sql) if !sql.is_empty() => {
                         alter_columns.push((source_column.ordinal_position, difference.name, sql));
@@ -1400,7 +1410,7 @@ fn plan_changed_table(
     }
 }
 
-fn build_atomic_sqlserver_batch(statements: &[String]) -> String {
+pub(crate) fn build_atomic_sqlserver_batch(statements: &[String]) -> String {
     let body = statements
         .iter()
         .map(|statement| {
@@ -1690,40 +1700,58 @@ mod tests {
     fn identity_or_ordinal_change_is_blocked() {
         let source = table(
             "users",
-            vec![(
-                "id",
-                column(2, "bigint", false, None, false, "identity", ""),
-            )],
+            vec![
+                (
+                    "id",
+                    column(2, "bigint", false, None, false, "identity", ""),
+                ),
+                ("name", column(1, "bigint", false, None, false, "", "")),
+            ],
         );
         let target = table(
             "users",
-            vec![("id", column(1, "bigint", false, None, false, "", ""))],
+            vec![
+                ("id", column(1, "bigint", false, None, false, "", "")),
+                ("name", column(2, "bigint", false, None, false, "", "")),
+            ],
         );
         let source_metadata = metadata(
             "",
             None,
-            vec![(
-                "id",
-                native_column(
-                    true,
-                    Some("1"),
-                    Some("1"),
-                    None,
-                    None,
-                    None,
-                    None,
-                    false,
-                    None,
+            vec![
+                (
+                    "id",
+                    native_column(
+                        true,
+                        Some("1"),
+                        Some("1"),
+                        None,
+                        None,
+                        None,
+                        None,
+                        false,
+                        None,
+                    ),
                 ),
-            )],
+                (
+                    "name",
+                    native_column(false, None, None, None, None, None, None, false, None),
+                ),
+            ],
         );
         let target_metadata = metadata(
             "",
             None,
-            vec![(
-                "id",
-                native_column(false, None, None, None, None, None, None, false, None),
-            )],
+            vec![
+                (
+                    "id",
+                    native_column(false, None, None, None, None, None, None, false, None),
+                ),
+                (
+                    "name",
+                    native_column(false, None, None, None, None, None, None, false, None),
+                ),
+            ],
         );
         let plan = plan_table(TablePlanContext {
             target_database: "dbo",
@@ -1734,7 +1762,15 @@ mod tests {
             include_drops: false,
         });
         assert!(plan.operations.is_empty());
-        assert!(plan.blockers.len() >= 2);
+        let reasons = plan.blockers.iter().map(|blocker| blocker.reason.as_str());
+        assert_eq!(
+            reasons.collect::<Vec<_>>(),
+            [
+                "SQL Server 不支持安全调整字段物理顺序",
+                "SQL Server identity/computed/用户定义类型原生元数据不一致，无法安全转换",
+                "SQL Server 不支持安全调整字段物理顺序",
+            ]
+        );
     }
 
     #[test]
@@ -2676,10 +2712,7 @@ mod tests {
             sql[0].contains("WHERE s.name = N'd]bo' AND o.name = N'us]ers' AND c.name = N'val]ue'")
         );
         assert!(sql[0].contains("ALTER TABLE [d]]bo].[us]]ers] DROP CONSTRAINT"));
-        assert!(sql[0].contains(&format!(
-            "ALTER TABLE [d]]bo].[us]]ers] ADD CONSTRAINT [{}] DEFAULT 2 FOR [val]]ue]",
-            sqlserver_ddl::default_constraint_name("us]ers", "val]ue")
-        )));
+        assert!(sql[0].contains("ALTER TABLE [d]]bo].[us]]ers] ADD DEFAULT 2 FOR [val]]ue]"));
         assert!(sql[0].contains("ROLLBACK TRANSACTION"));
     }
 

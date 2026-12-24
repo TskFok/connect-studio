@@ -8,7 +8,7 @@ use crate::db_ws::db::clickhouse::{
 };
 use crate::db_ws::db::schema_compare::{compare_table_columns, TableSnapshot};
 use crate::db_ws::models::types::{
-    ColumnSnapshot, DatabaseSyncOperationKind, DatabaseSyncRisk, SchemaDiffStatus,
+    ColumnSnapshot, DatabaseSyncOperationKind, DatabaseSyncRisk, DatabaseType, SchemaDiffStatus,
 };
 
 use super::{
@@ -921,7 +921,7 @@ fn plan_changed_table(
         return;
     }
 
-    let differences = compare_table_columns(source, target);
+    let differences = compare_table_columns(DatabaseType::ClickHouse, source, target);
     let mut add_columns = Vec::new();
     let mut add_risk = DatabaseSyncRisk::Normal;
     let mut alter_columns = Vec::new();

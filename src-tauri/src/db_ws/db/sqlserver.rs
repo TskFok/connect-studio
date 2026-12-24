@@ -45,6 +45,15 @@ impl<C> SqlServerConnection<C> {
         }
         result
     }
+
+    /// 取出底层连接；归还（`restore`）之前，连接池会把当前连接视为已损坏并丢弃。
+    pub(crate) fn take(&mut self) -> C {
+        self.inner.take().expect("SQL Server 连接已关闭")
+    }
+
+    pub(crate) fn restore(&mut self, client: C) {
+        self.inner = Some(client);
+    }
 }
 
 impl<C> Deref for SqlServerConnection<C> {
@@ -62,7 +71,7 @@ impl<C> DerefMut for SqlServerConnection<C> {
 }
 
 impl SqlServerConnectionManager {
-    fn new(config: TiberiusConfig) -> Self {
+    pub(super) fn new(config: TiberiusConfig) -> Self {
         Self {
             inner: InnerSqlServerConnectionManager::new(config),
         }

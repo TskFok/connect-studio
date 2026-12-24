@@ -1,14 +1,17 @@
 use crate::db_ws::db::clickhouse::ClickHousePoolHandle;
 use crate::db_ws::db::connection::DatabasePoolHandle;
+use crate::db_ws::db::sql_utils::{validate_column_extra, validate_column_type};
 use crate::db_ws::db::sqlserver::SqlServerPool;
 use crate::db_ws::db::{clickhouse_ddl, mysql_ddl, postgres_ddl, sqlite, sqlserver_ddl};
-use crate::db_ws::models::types::{CreateTableRequest, DatabaseType};
+use crate::db_ws::models::types::{
+    AddColumnRequest, AlterColumnRequest, CreateTableRequest, DatabaseType,
+};
 use deadpool_postgres::Pool as PgPool;
 use deadpool_sqlite::Pool as SqlitePool;
 use futures_util::future::{ready, BoxFuture};
 use mysql_async::Pool;
 
-pub type DdlFuture<'a> = BoxFuture<'a, Result<(), String>>;
+pub type DdlFuture<'a, T = ()> = BoxFuture<'a, Result<T, String>>;
 
 /// 建库/改库时指定的字符集与排序规则。只有 MySQL 使用，其他引擎忽略或拒绝。
 #[derive(Clone, Copy)]
@@ -17,7 +20,7 @@ pub struct DatabaseCharset<'a> {
     pub collation: &'a str,
 }
 
-/// 各数据库引擎的统一入口，目前覆盖库和表的增删改及其 SQL 预览。
+/// 各数据库引擎的统一入口，目前覆盖库、表和列的增删改及其 SQL 预览。
 ///
 /// 「库」在 PostgreSQL / SQL Server 下指 schema。所有引擎相关的方法都没有默认实现：
 /// 不支持的操作必须由该引擎明确返回错误，新增引擎时遗漏会直接编译失败。
@@ -68,6 +71,30 @@ pub trait DatabaseAdapter: Send + Sync {
         engine: &'a str,
     ) -> DdlFuture<'a>;
 
+    fn add_column<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AddColumnRequest,
+    ) -> DdlFuture<'a>;
+
+    /// 修改列不是原子操作的引擎，在列定义提交后、执行后续语句前调用 `on_committed`，
+    /// 使调用方在后续语句失败时也能清理已过期的元数据。
+    fn alter_column<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AlterColumnRequest,
+        on_committed: &'a (dyn Fn() + Send + Sync),
+    ) -> DdlFuture<'a>;
+
+    fn drop_column<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        column: &'a str,
+    ) -> DdlFuture<'a>;
+
     fn create_table_sqls(
         &self,
         database: &str,
@@ -87,6 +114,21 @@ pub trait DatabaseAdapter: Send + Sync {
         table: &str,
         engine: &str,
     ) -> Result<String, String>;
+
+    fn add_column_sqls(
+        &self,
+        database: &str,
+        table: &str,
+        request: &AddColumnRequest,
+    ) -> Result<Vec<String>, String>;
+
+    /// 修改列的预览依赖当前列定义或主键，可能需要读取数据库元数据，但不执行 DDL。
+    fn alter_column_sqls<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AlterColumnRequest,
+    ) -> DdlFuture<'a, Vec<String>>;
 
     /// 表属性预览：先重命名，再对新表名修改引擎。
     fn table_properties_sqls(
@@ -117,9 +159,33 @@ const SQLSERVER_CHARSET_UNSUPPORTED: &str = "SQL Server 暂不支持修改数据
 const CLICKHOUSE_CHARSET_UNSUPPORTED: &str = "ClickHouse 不支持修改数据库字符集/排序规则";
 const CLICKHOUSE_ENGINE_UNSUPPORTED: &str =
     "ClickHouse 暂不支持通过表结构面板修改表引擎，请使用 SQL 编辑器执行明确的 ALTER TABLE";
+const POSTGRES_COLUMN_PLACEMENT_UNSUPPORTED: &str =
+    "PostgreSQL 不支持调整列顺序，请通过新增列后逐列迁移数据来实现";
+const SQLITE_ALTER_COLUMN_UNSUPPORTED: &str =
+    "SQLite 暂不支持修改列定义，请通过新建表迁移数据完成该操作";
+const CLICKHOUSE_ADD_COLUMN_UNSUPPORTED: &str =
+    "ClickHouse 暂不支持通过表结构面板新增列，请使用 SQL 编辑器执行明确的 ALTER TABLE";
+const CLICKHOUSE_ALTER_COLUMN_UNSUPPORTED: &str =
+    "ClickHouse 暂不支持通过表结构面板修改列定义或列顺序，请使用 SQL 编辑器执行明确的 ALTER TABLE";
+const CLICKHOUSE_DROP_COLUMN_UNSUPPORTED: &str =
+    "ClickHouse 暂不支持通过表结构面板删除列，请使用 SQL 编辑器执行明确的 ALTER TABLE";
 
-fn unsupported<'a>(message: impl Into<String>) -> DdlFuture<'a> {
+fn unsupported<'a, T: Send + 'a>(message: impl Into<String>) -> DdlFuture<'a, T> {
     Box::pin(ready(Err(message.into())))
+}
+
+fn validate_column(column_type: &str, extra: &str) -> Result<(), String> {
+    validate_column_type(column_type)?;
+    validate_column_extra(extra)
+}
+
+fn validate_postgres_alter_column(request: &AlterColumnRequest) -> Result<(), String> {
+    validate_column(&request.column_type, &request.extra)?;
+    // PostgreSQL 不支持像 MySQL 那样的 FIRST/AFTER 列重排。
+    if request.column_placement.is_some() {
+        return Err(POSTGRES_COLUMN_PLACEMENT_UNSUPPORTED.to_string());
+    }
+    Ok(())
 }
 
 pub struct MySqlDatabaseAdapter {
@@ -242,6 +308,40 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
         ))
     }
 
+    fn add_column<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AddColumnRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(async move {
+            validate_column(&request.column_type, &request.extra)?;
+            mysql_ddl::add_column(&self.pool, database, table, request).await
+        })
+    }
+
+    fn alter_column<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AlterColumnRequest,
+        on_committed: &'a (dyn Fn() + Send + Sync),
+    ) -> DdlFuture<'a> {
+        Box::pin(async move {
+            validate_column(&request.column_type, &request.extra)?;
+            mysql_ddl::alter_column(&self.pool, database, table, request, on_committed).await
+        })
+    }
+
+    fn drop_column<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        column: &'a str,
+    ) -> DdlFuture<'a> {
+        Box::pin(mysql_ddl::drop_column(&self.pool, database, table, column))
+    }
+
     fn create_table_sqls(
         &self,
         database: &str,
@@ -268,6 +368,30 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
         engine: &str,
     ) -> Result<String, String> {
         mysql_ddl::build_alter_table_engine_sql(database, table, engine)
+    }
+
+    fn add_column_sqls(
+        &self,
+        database: &str,
+        table: &str,
+        request: &AddColumnRequest,
+    ) -> Result<Vec<String>, String> {
+        validate_column(&request.column_type, &request.extra)?;
+        Ok(vec![mysql_ddl::build_add_column_sql(
+            database, table, request,
+        )])
+    }
+
+    fn alter_column_sqls<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AlterColumnRequest,
+    ) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            validate_column(&request.column_type, &request.extra)?;
+            mysql_ddl::preview_alter_column(&self.pool, database, table, request).await
+        })
     }
 }
 
@@ -356,6 +480,43 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         unsupported(POSTGRES_ENGINE_UNSUPPORTED)
     }
 
+    fn add_column<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AddColumnRequest,
+    ) -> DdlFuture<'a> {
+        // PostgreSQL 总是在末尾添加列，`after_column` 不生效。
+        Box::pin(async move {
+            validate_column(&request.column_type, &request.extra)?;
+            postgres_ddl::add_column(&self.pool, database, table, request).await
+        })
+    }
+
+    fn alter_column<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AlterColumnRequest,
+        _on_committed: &'a (dyn Fn() + Send + Sync),
+    ) -> DdlFuture<'a> {
+        Box::pin(async move {
+            validate_postgres_alter_column(request)?;
+            postgres_ddl::alter_column(&self.pool, database, table, request).await
+        })
+    }
+
+    fn drop_column<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        column: &'a str,
+    ) -> DdlFuture<'a> {
+        Box::pin(postgres_ddl::drop_column(
+            &self.pool, database, table, column,
+        ))
+    }
+
     fn create_table_sqls(
         &self,
         database: &str,
@@ -383,6 +544,30 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         _engine: &str,
     ) -> Result<String, String> {
         Err(POSTGRES_ENGINE_UNSUPPORTED.to_string())
+    }
+
+    fn add_column_sqls(
+        &self,
+        database: &str,
+        table: &str,
+        request: &AddColumnRequest,
+    ) -> Result<Vec<String>, String> {
+        validate_column(&request.column_type, &request.extra)?;
+        Ok(postgres_ddl::build_add_column_sqls(
+            database, table, request,
+        ))
+    }
+
+    fn alter_column_sqls<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AlterColumnRequest,
+    ) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            validate_postgres_alter_column(request)?;
+            postgres_ddl::preview_alter_column(&self.pool, database, table, request).await
+        })
     }
 }
 
@@ -471,6 +656,34 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
         unsupported(DatabasePoolHandle::sqlite_write_unsupported_error())
     }
 
+    fn add_column<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AddColumnRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(sqlite::add_column(&self.pool, database, table, request))
+    }
+
+    fn alter_column<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _request: &'a AlterColumnRequest,
+        _on_committed: &'a (dyn Fn() + Send + Sync),
+    ) -> DdlFuture<'a> {
+        unsupported(SQLITE_ALTER_COLUMN_UNSUPPORTED)
+    }
+
+    fn drop_column<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        column: &'a str,
+    ) -> DdlFuture<'a> {
+        Box::pin(sqlite::drop_column(&self.pool, database, table, column))
+    }
+
     fn create_table_sqls(
         &self,
         database: &str,
@@ -495,6 +708,26 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
         _engine: &str,
     ) -> Result<String, String> {
         Err(DatabasePoolHandle::sqlite_write_unsupported_error())
+    }
+
+    fn add_column_sqls(
+        &self,
+        database: &str,
+        table: &str,
+        request: &AddColumnRequest,
+    ) -> Result<Vec<String>, String> {
+        Ok(vec![sqlite::build_add_column_sql(
+            database, table, request,
+        )?])
+    }
+
+    fn alter_column_sqls<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _request: &'a AlterColumnRequest,
+    ) -> DdlFuture<'a, Vec<String>> {
+        unsupported(SQLITE_ALTER_COLUMN_UNSUPPORTED)
     }
 }
 
@@ -583,6 +816,42 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
         unsupported(DatabasePoolHandle::sqlserver_write_unsupported_error())
     }
 
+    fn add_column<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AddColumnRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(async move {
+            validate_column_type(&request.column_type)?;
+            sqlserver_ddl::add_column(&self.pool, database, table, request).await
+        })
+    }
+
+    fn alter_column<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AlterColumnRequest,
+        _on_committed: &'a (dyn Fn() + Send + Sync),
+    ) -> DdlFuture<'a> {
+        Box::pin(async move {
+            validate_column_type(&request.column_type)?;
+            sqlserver_ddl::alter_column(&self.pool, database, table, request).await
+        })
+    }
+
+    fn drop_column<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        column: &'a str,
+    ) -> DdlFuture<'a> {
+        Box::pin(sqlserver_ddl::drop_column(
+            &self.pool, database, table, column,
+        ))
+    }
+
     fn create_table_sqls(
         &self,
         database: &str,
@@ -610,6 +879,28 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
         _engine: &str,
     ) -> Result<String, String> {
         Err(DatabasePoolHandle::sqlserver_write_unsupported_error())
+    }
+
+    fn add_column_sqls(
+        &self,
+        database: &str,
+        table: &str,
+        request: &AddColumnRequest,
+    ) -> Result<Vec<String>, String> {
+        validate_column_type(&request.column_type)?;
+        sqlserver_ddl::build_add_column_sqls(database, table, request)
+    }
+
+    fn alter_column_sqls<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a AlterColumnRequest,
+    ) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            validate_column_type(&request.column_type)?;
+            sqlserver_ddl::preview_alter_column(&self.pool, database, table, request).await
+        })
     }
 }
 
@@ -717,6 +1008,34 @@ impl DatabaseAdapter for ClickHouseDatabaseAdapter {
         unsupported(CLICKHOUSE_ENGINE_UNSUPPORTED)
     }
 
+    fn add_column<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _request: &'a AddColumnRequest,
+    ) -> DdlFuture<'a> {
+        unsupported(CLICKHOUSE_ADD_COLUMN_UNSUPPORTED)
+    }
+
+    fn alter_column<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _request: &'a AlterColumnRequest,
+        _on_committed: &'a (dyn Fn() + Send + Sync),
+    ) -> DdlFuture<'a> {
+        unsupported(CLICKHOUSE_ALTER_COLUMN_UNSUPPORTED)
+    }
+
+    fn drop_column<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _column: &'a str,
+    ) -> DdlFuture<'a> {
+        unsupported(CLICKHOUSE_DROP_COLUMN_UNSUPPORTED)
+    }
+
     fn create_table_sqls(
         &self,
         database: &str,
@@ -743,5 +1062,25 @@ impl DatabaseAdapter for ClickHouseDatabaseAdapter {
         _engine: &str,
     ) -> Result<String, String> {
         Err(CLICKHOUSE_ENGINE_UNSUPPORTED.to_string())
+    }
+
+    fn add_column_sqls(
+        &self,
+        _database: &str,
+        _table: &str,
+        request: &AddColumnRequest,
+    ) -> Result<Vec<String>, String> {
+        // 预览先报告列类型错误，执行则直接提示不支持。
+        validate_column_type(&request.column_type)?;
+        Err(CLICKHOUSE_ADD_COLUMN_UNSUPPORTED.to_string())
+    }
+
+    fn alter_column_sqls<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _request: &'a AlterColumnRequest,
+    ) -> DdlFuture<'a, Vec<String>> {
+        unsupported(CLICKHOUSE_ALTER_COLUMN_UNSUPPORTED)
     }
 }

@@ -7,12 +7,13 @@ use crate::db_ws::db::postgres_ddl;
 use crate::db_ws::db::schema_compare::{compare_table_columns, TableSnapshot};
 use crate::db_ws::models::types::{
     AddColumnRequest, AlterColumnRequest, ColumnInfo, ColumnSnapshot, CreateTableColumnDef,
-    CreateTableRequest, DatabaseSyncOperationKind, DatabaseSyncRisk, SchemaDiffStatus,
+    CreateTableRequest, DatabaseSyncOperationKind, DatabaseSyncRisk, DatabaseType,
+    SchemaDiffStatus,
 };
 
 use super::{
-    add_column_risk, ColumnSyncMetadata, OperationPhase, PlanFragments, TablePlanContext,
-    TableSyncMetadata,
+    add_column_risk, last_common_source_position, ColumnSyncMetadata, OperationPhase,
+    PlanFragments, TablePlanContext, TableSyncMetadata,
 };
 
 pub(crate) fn metadata_sql() -> &'static str {
@@ -551,7 +552,17 @@ fn plan_changed_table(
         return;
     }
 
-    let differences = compare_table_columns(source, target);
+    let differences = compare_table_columns(DatabaseType::Postgres, source, target);
+    let reordered_columns = differences
+        .iter()
+        .filter(|difference| {
+            difference
+                .changed_fields
+                .iter()
+                .any(|field| field == "ordinal_position")
+        })
+        .map(|difference| difference.name.clone())
+        .collect::<BTreeSet<_>>();
     let mut blocked_columns = BTreeSet::new();
     for (name, source_column) in &source.columns {
         let Some((_, target_column)) = target
@@ -561,7 +572,7 @@ fn plan_changed_table(
         else {
             continue;
         };
-        if source_column.ordinal_position != target_column.ordinal_position {
+        if reordered_columns.contains(name) {
             plan.block(
                 &source.name,
                 &format!("无法调整字段 {}.{} 的物理顺序", source.name, name),
@@ -632,12 +643,7 @@ fn plan_changed_table(
         }
     }
 
-    let max_target_position = target
-        .columns
-        .iter()
-        .map(|(_, column)| column.ordinal_position)
-        .max()
-        .unwrap_or_default();
+    let last_common_position = last_common_source_position(source, target);
     let mut add_columns = Vec::new();
     let mut add_risk = DatabaseSyncRisk::Normal;
     let mut alter_columns = Vec::new();
@@ -648,7 +654,7 @@ fn plan_changed_table(
                 let Some(column) = difference.source.as_ref() else {
                     unreachable!("源端独有字段必须包含源端定义");
                 };
-                if column.ordinal_position <= max_target_position {
+                if column.ordinal_position <= last_common_position {
                     plan.block(
                         &source.name,
                         &format!("无法新增字段 {}.{}", source.name, difference.name),
@@ -1075,8 +1081,14 @@ mod tests {
 
     #[test]
     fn ordinal_change_is_blocked_without_rebuilding_table() {
-        let source = test_table("users", 2, "text", "");
-        let target = test_table("users", 1, "text", "");
+        let columns = |id, value| {
+            vec![
+                ("id", column(id, "text", true, None, false, "", "")),
+                ("value", column(value, "text", true, None, false, "", "")),
+            ]
+        };
+        let source = table("users", columns(2, 1));
+        let target = table("users", columns(1, 2));
         let metadata = TableSyncMetadata::Postgres {
             relkind: "r".to_string(),
             table_comment: String::new(),

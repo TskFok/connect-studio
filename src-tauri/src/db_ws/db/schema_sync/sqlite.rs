@@ -7,7 +7,7 @@ use crate::db_ws::db::sql_utils::{sqlite_id, sqlite_str};
 use crate::db_ws::db::sqlite::{build_add_column_sql, build_create_table_sql};
 use crate::db_ws::models::types::{
     AddColumnRequest, CreateTableColumnDef, CreateTableRequest, DatabaseSyncOperationKind,
-    DatabaseSyncRisk, SchemaDiffStatus,
+    DatabaseSyncRisk, DatabaseType, SchemaDiffStatus,
 };
 
 use super::{
@@ -561,7 +561,7 @@ fn plan_changed_table(
         );
         return;
     }
-    let differences = compare_table_columns(source, target);
+    let differences = compare_table_columns(DatabaseType::Sqlite, source, target);
     let max_target_position = target
         .columns
         .iter()

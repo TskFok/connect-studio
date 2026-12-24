@@ -278,20 +278,28 @@ pub fn build_drop_schema_sql(schema: &str) -> String {
     format!("DROP SCHEMA {}", sqlserver_id(schema))
 }
 
+/// 可在 schema 之间单独转移的对象。
+pub struct SchemaObject {
+    /// `ALTER SCHEMA ... TRANSFER` 的实体类前缀，如 `TYPE::`；普通对象为空。
+    class_prefix: String,
+    name: String,
+}
+
 pub fn build_rename_schema_sqls(
     old: &str,
     new: &str,
-    object_names: &[String],
+    objects: &[SchemaObject],
 ) -> Result<Vec<String>, String> {
     validate_modifiable_schema_name(old)?;
     validate_new_schema_name(new)?;
     let mut sqls = vec![build_create_schema_sql(new)];
-    sqls.extend(object_names.iter().map(|object| {
+    sqls.extend(objects.iter().map(|object| {
         format!(
-            "ALTER SCHEMA {} TRANSFER {}.{}",
+            "ALTER SCHEMA {} TRANSFER {}{}.{}",
             sqlserver_id(new),
+            object.class_prefix,
             sqlserver_id(old),
-            sqlserver_id(object)
+            sqlserver_id(&object.name)
         )
     }));
     sqls.push(build_drop_schema_sql(old));
@@ -466,41 +474,76 @@ pub fn build_add_column_sqls(
 }
 
 pub fn build_drop_column_sql(schema: &str, table: &str, column: &str) -> String {
+    build_transaction_batch(&format!(
+        "{}\nALTER TABLE {}.{} DROP COLUMN {};",
+        build_drop_default_constraint_sql(schema, table, column),
+        sqlserver_id(schema),
+        sqlserver_id(table),
+        sqlserver_id(column)
+    ))
+}
+
+/// 把多条语句包装为自带事务的批次，任一语句失败时全部回滚并抛出原始错误。
+fn build_transaction_batch(body: &str) -> String {
     format!(
         "SET XACT_ABORT ON;\n\
          BEGIN TRY\n\
            BEGIN TRANSACTION;\n\
-         {}\n\
-         ALTER TABLE {}.{} DROP COLUMN {};\n\
+         {body}\n\
            COMMIT TRANSACTION;\n\
          END TRY\n\
          BEGIN CATCH\n\
            IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;\n\
            THROW;\n\
-         END CATCH",
-        build_drop_default_constraint_sql(schema, table, column),
-        sqlserver_id(schema),
-        sqlserver_id(table),
-        sqlserver_id(column)
+         END CATCH"
+    )
+}
+
+/// 结构同步会把多列的变更合并到同一批次，变量名须按列区分，避免重复声明。
+fn column_variable_suffix(table: &str, column: &str) -> String {
+    let constraint_name = default_constraint_name(table, column);
+    constraint_name[constraint_name.len() - 12..].to_string()
+}
+
+/// 定位指定列默认值约束的 `FROM ... WHERE ...`，约束别名为 `dc`。
+fn default_constraint_source_sql(schema: &str, table: &str, column: &str) -> String {
+    format!(
+        "FROM sys.default_constraints dc\n\
+         JOIN sys.columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id\n\
+         JOIN sys.objects o ON o.object_id = dc.parent_object_id\n\
+         JOIN sys.schemas s ON s.schema_id = o.schema_id\n\
+         WHERE s.name = {} AND o.name = {} AND c.name = {}",
+        n_str(schema),
+        n_str(table),
+        n_str(column)
     )
 }
 
 pub fn build_drop_default_constraint_sql(schema: &str, table: &str, column: &str) -> String {
+    let digest = column_variable_suffix(table, column);
+    // EXEC(...) 内只能拼接字面量和变量，不能调用函数，因此先把完整语句存入变量。
     format!(
-        "DECLARE @constraintName sysname;\n\
-         SELECT @constraintName = dc.name\n\
-         FROM sys.default_constraints dc\n\
-         JOIN sys.columns c ON c.object_id = dc.parent_object_id AND c.column_id = dc.parent_column_id\n\
-         JOIN sys.objects o ON o.object_id = dc.parent_object_id\n\
-         JOIN sys.schemas s ON s.schema_id = o.schema_id\n\
-         WHERE s.name = {} AND o.name = {} AND c.name = {};\n\
-         IF @constraintName IS NOT NULL EXEC(N'ALTER TABLE {}.{} DROP CONSTRAINT ' + QUOTENAME(@constraintName));",
-        n_str(schema),
-        n_str(table),
-        n_str(column),
-        sqlserver_id(schema),
-        sqlserver_id(table)
+        "DECLARE @dropDefault_{digest} nvarchar(max);\n\
+         SELECT @dropDefault_{digest} = {} + QUOTENAME(dc.name)\n\
+         {};\n\
+         IF @dropDefault_{digest} IS NOT NULL EXEC(@dropDefault_{digest});",
+        n_str(&format!(
+            "ALTER TABLE {}.{} DROP CONSTRAINT ",
+            sqlserver_id(schema),
+            sqlserver_id(table)
+        )),
+        default_constraint_source_sql(schema, table, column)
     )
+}
+
+/// 重建默认值约束时的命名方式。
+#[derive(Clone, Copy)]
+pub(crate) enum DefaultConstraintName<'a> {
+    /// 未指定：新增约束时使用稳定的生成名，随类型变更重建时沿用原命名方式。
+    Unspecified,
+    /// 由系统命名。
+    System,
+    Named(&'a str),
 }
 
 fn build_add_default_constraint_sql(
@@ -508,24 +551,22 @@ fn build_add_default_constraint_sql(
     table: &str,
     column: &str,
     default_value: &Option<String>,
-    constraint_name: Option<&str>,
+    constraint_name: DefaultConstraintName<'_>,
 ) -> Result<Option<String>, String> {
     let Some(default) = default_sql(default_value)? else {
         return Ok(None);
     };
-    let generated_name;
-    let constraint_name = match constraint_name {
-        Some(name) => name,
-        None => {
-            generated_name = default_constraint_name(table, column);
-            &generated_name
-        }
+    let constraint = |name: &str| format!("CONSTRAINT {} ", sqlserver_id(name));
+    let constraint = match constraint_name {
+        DefaultConstraintName::Unspecified => constraint(&default_constraint_name(table, column)),
+        DefaultConstraintName::System => String::new(),
+        DefaultConstraintName::Named(name) => constraint(name),
     };
     Ok(Some(format!(
-        "ALTER TABLE {}.{} ADD CONSTRAINT {} DEFAULT {} FOR {}",
+        "ALTER TABLE {}.{} ADD {}DEFAULT {} FOR {}",
         sqlserver_id(schema),
         sqlserver_id(table),
-        sqlserver_id(constraint_name),
+        constraint,
         default,
         sqlserver_id(column)
     )))
@@ -538,21 +579,81 @@ fn build_replace_default_constraint_sql(
     add_default: Option<String>,
 ) -> String {
     let add_default = add_default.map(|sql| format!("{sql};")).unwrap_or_default();
-    format!(
-        "SET XACT_ABORT ON;\n\
-         BEGIN TRY\n\
-           BEGIN TRANSACTION;\n\
-         {}\n\
-         {}\n\
-           COMMIT TRANSACTION;\n\
-         END TRY\n\
-         BEGIN CATCH\n\
-           IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION;\n\
-           THROW;\n\
-         END CATCH",
+    build_transaction_batch(&format!(
+        "{}\n{}",
         build_drop_default_constraint_sql(schema, table, column),
         add_default
-    )
+    ))
+}
+
+/// 默认值约束会阻止更换类型，仅在同一存储类型内调整长度、精度或可空性时除外。
+/// 与 `(max)` 互换、`float` 精度跨越 24 都会改变存储类型。
+fn type_change_requires_default_rebuild(current: &str, target: &str) -> bool {
+    let storage_type = |column_type: &str| {
+        let (base, args) = parse_type_parts(column_type).ok()?;
+        let base = base.to_ascii_lowercase();
+        let precision = args.and_then(|args| args.parse::<u16>().ok());
+        if base == "float" && precision.is_some_and(|precision| precision <= 24) {
+            return Some(("real".to_string(), false));
+        }
+        let is_max = args.is_some_and(|args| args.eq_ignore_ascii_case("max"));
+        Some((base, is_max))
+    };
+    match (storage_type(current), storage_type(target)) {
+        (Some(current), Some(target)) => current != target,
+        _ => true,
+    }
+}
+
+/// 改类型后重建默认值约束时使用的定义。
+enum RebuiltDefault {
+    /// 沿用数据库中的原定义，不经过客户端转换。
+    Unchanged,
+    /// 替换为新的默认值；`None` 表示清除。
+    Changed(Option<String>),
+}
+
+/// 在同一批次内删除默认值约束、修改列类型并重建约束。
+/// 未指定命名方式时，用户命名的约束沿用原名，系统命名的约束仍由系统命名。
+fn build_alter_column_with_default_sql(
+    schema: &str,
+    table: &str,
+    column: &str,
+    alter_column: &str,
+    default: RebuiltDefault,
+    constraint_name: DefaultConstraintName<'_>,
+) -> String {
+    let drop_default = build_drop_default_constraint_sql(schema, table, column);
+    let definition = match default {
+        RebuiltDefault::Unchanged => "dc.definition".to_string(),
+        RebuiltDefault::Changed(Some(default)) => n_str(&default),
+        RebuiltDefault::Changed(None) => {
+            return build_transaction_batch(&format!("{drop_default}\n{alter_column};"))
+        }
+    };
+    let name = match constraint_name {
+        DefaultConstraintName::Named(name) => n_str(&format!("CONSTRAINT {} ", sqlserver_id(name))),
+        DefaultConstraintName::System => n_str(""),
+        DefaultConstraintName::Unspecified => "CASE dc.is_system_named WHEN 1 THEN N'' \
+                 ELSE N'CONSTRAINT ' + QUOTENAME(dc.name) + N' ' END"
+            .to_string(),
+    };
+    let variable = format!("@addDefault_{}", column_variable_suffix(table, column));
+    build_transaction_batch(&format!(
+        "DECLARE {variable} nvarchar(max);\n\
+         SELECT {variable} = {} + {name} + N'DEFAULT ' + {definition} + {}\n\
+         {};\n\
+         {drop_default}\n\
+         {alter_column};\n\
+         IF {variable} IS NOT NULL EXEC({variable});",
+        n_str(&format!(
+            "ALTER TABLE {}.{} ADD ",
+            sqlserver_id(schema),
+            sqlserver_id(table)
+        )),
+        n_str(&format!(" FOR {}", sqlserver_id(column))),
+        default_constraint_source_sql(schema, table, column)
+    ))
 }
 
 pub fn build_alter_column_sqls(
@@ -561,7 +662,13 @@ pub fn build_alter_column_sqls(
     current: &ColumnInfo,
     request: &AlterColumnRequest,
 ) -> Result<Vec<String>, String> {
-    build_alter_column_sqls_with_default_constraint_name(schema, table, current, request, None)
+    build_alter_column_sqls_with_default_constraint_name(
+        schema,
+        table,
+        current,
+        request,
+        DefaultConstraintName::Unspecified,
+    )
 }
 
 pub(crate) fn build_alter_column_sqls_with_default_constraint_name(
@@ -569,7 +676,7 @@ pub(crate) fn build_alter_column_sqls_with_default_constraint_name(
     table: &str,
     current: &ColumnInfo,
     request: &AlterColumnRequest,
-    default_constraint_name: Option<&str>,
+    default_constraint_name: DefaultConstraintName<'_>,
 ) -> Result<Vec<String>, String> {
     if request.is_primary.is_some() {
         return Err(
@@ -602,21 +709,41 @@ pub(crate) fn build_alter_column_sqls_with_default_constraint_name(
         ));
     }
 
+    let default_changed = normalize_default(request.default_value.as_deref())
+        != normalize_default(current.default_value.as_deref());
+    let mut default_rebuilt = false;
     if request.column_type.trim() != current.column_type || request.nullable != current.nullable {
         validate_sqlserver_column_type(&request.column_type)?;
-        sqls.push(format!(
+        let alter_column = format!(
             "ALTER TABLE {}.{} ALTER COLUMN {} {} {}",
             sqlserver_id(schema),
             sqlserver_id(table),
             sqlserver_id(&target_name),
             request.column_type.trim(),
             if request.nullable { "NULL" } else { "NOT NULL" }
-        ));
+        );
+        default_rebuilt = current.default_value.is_some()
+            && type_change_requires_default_rebuild(&current.column_type, &request.column_type);
+        sqls.push(if default_rebuilt {
+            let default = if default_changed {
+                RebuiltDefault::Changed(default_sql(&request.default_value)?)
+            } else {
+                RebuiltDefault::Unchanged
+            };
+            build_alter_column_with_default_sql(
+                schema,
+                table,
+                &target_name,
+                &alter_column,
+                default,
+                default_constraint_name,
+            )
+        } else {
+            alter_column
+        });
     }
 
-    let new_default = normalize_default(request.default_value.as_deref());
-    let cur_default = normalize_default(current.default_value.as_deref());
-    if new_default != cur_default {
+    if default_changed && !default_rebuilt {
         let add_default = build_add_default_constraint_sql(
             schema,
             table,
@@ -701,21 +828,51 @@ pub fn build_upsert_column_comment_sql(
     )
 }
 
+async fn execute_batch(
+    client: &mut bb8_tiberius::rt::Client,
+    sql: &str,
+) -> Result<(), tiberius::error::Error> {
+    client.simple_query(sql).await?.into_results().await?;
+    Ok(())
+}
+
+/// 依次执行 DDL；多条语句放在同一事务内，任一语句失败或执行被取消时全部回滚。
+/// 每条语句单独发送，因为 `CREATE SCHEMA` 必须是批处理的第一条语句。
 async fn run_sqls(pool: &SqlServerPool, action: &str, sqls: &[String]) -> Result<(), String> {
-    let mut client = pool
+    let mut pooled = pool
         .get()
         .await
         .map_err(|e| normalize_sqlserver_error("获取连接失败", e.to_string()))?;
-    for sql in sqls {
-        client
-            .simple_query(sql)
+    // 单条语句已是原子操作；内存优化表等 DDL 不允许在用户事务中执行，因此保持自动提交。
+    if let [sql] = sqls {
+        return execute_batch(&mut pooled, sql)
             .await
-            .map_err(|e| normalize_sqlserver_error(action, e.to_string()))?
-            .into_results()
-            .await
-            .map_err(|e| normalize_sqlserver_error(action, e.to_string()))?;
+            .map_err(|e| normalize_sqlserver_error(action, e.to_string()));
     }
-    Ok(())
+
+    // 事务正常结束后才归还连接；提前返回或被取消时连接随 client 关闭，由服务端回滚。
+    let mut client = pooled.take();
+    let result = async {
+        execute_batch(&mut client, "BEGIN TRANSACTION").await?;
+        for sql in sqls {
+            execute_batch(&mut client, sql).await?;
+        }
+        Ok(())
+    }
+    .await;
+    // 自带事务的批次失败时会连同外层事务一起回滚，因此回滚前先检查 @@TRANCOUNT。
+    let finish_sql = if result.is_ok() {
+        "COMMIT TRANSACTION"
+    } else {
+        "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION"
+    };
+    let finished = execute_batch(&mut client, finish_sql).await;
+    if finished.is_ok() {
+        pooled.restore(client);
+    }
+    result
+        .and(finished)
+        .map_err(|e| normalize_sqlserver_error(action, e.to_string()))
 }
 
 pub async fn create_schema(pool: &SqlServerPool, schema: &str) -> Result<(), String> {
@@ -728,19 +885,31 @@ pub async fn drop_schema(pool: &SqlServerPool, schema: &str) -> Result<(), Strin
     run_sqls(pool, "删除 schema 失败", &[build_drop_schema_sql(schema)]).await
 }
 
-async fn list_schema_objects(pool: &SqlServerPool, schema: &str) -> Result<Vec<String>, String> {
+async fn list_schema_objects(
+    pool: &SqlServerPool,
+    schema: &str,
+) -> Result<Vec<SchemaObject>, String> {
     let mut client = pool
         .get()
         .await
         .map_err(|e| normalize_sqlserver_error("获取连接失败", e.to_string()))?;
+    // 触发器、约束等从属对象（parent_object_id 不为 0）随所属对象转移，不能单独转移。
     let sql = format!(
-        "SELECT o.name \
+        "SELECT N'' AS class_prefix, o.name \
          FROM sys.objects o \
          JOIN sys.schemas s ON s.schema_id = o.schema_id \
-         WHERE s.name = {} \
-           AND o.is_ms_shipped = 0 \
-           AND o.type IN ('U', 'V', 'P', 'FN', 'IF', 'TF', 'TR', 'SQ') \
-         ORDER BY CASE WHEN o.type = 'TR' THEN 1 ELSE 0 END, o.name",
+         WHERE s.name = {0} AND o.is_ms_shipped = 0 AND o.parent_object_id = 0 \
+         UNION ALL \
+         SELECT N'TYPE::', t.name \
+         FROM sys.types t \
+         JOIN sys.schemas s ON s.schema_id = t.schema_id \
+         WHERE s.name = {0} AND t.is_user_defined = 1 \
+         UNION ALL \
+         SELECT N'XML SCHEMA COLLECTION::', x.name \
+         FROM sys.xml_schema_collections x \
+         JOIN sys.schemas s ON s.schema_id = x.schema_id \
+         WHERE s.name = {0} \
+         ORDER BY class_prefix, name",
         n_str(schema)
     );
     let rows = client
@@ -752,7 +921,12 @@ async fn list_schema_objects(pool: &SqlServerPool, schema: &str) -> Result<Vec<S
         .map_err(|e| normalize_sqlserver_error("读取 schema 对象失败", e.to_string()))?;
     Ok(rows
         .iter()
-        .filter_map(|row| row.get::<&str, _>("name").map(str::to_string))
+        .filter_map(|row| {
+            Some(SchemaObject {
+                class_prefix: row.get::<&str, _>("class_prefix")?.to_string(),
+                name: row.get::<&str, _>("name")?.to_string(),
+            })
+        })
         .collect())
 }
 
@@ -868,23 +1042,37 @@ pub async fn drop_column(
     .await
 }
 
+/// 只读取元数据，不执行 DDL；实际执行复用这份计划。
+pub async fn preview_alter_column(
+    pool: &SqlServerPool,
+    schema: &str,
+    table: &str,
+    request: &AlterColumnRequest,
+) -> Result<Vec<String>, String> {
+    let columns = crate::db_ws::db::sqlserver::get_table_structure(pool, schema, table).await?;
+    let current = columns
+        .into_iter()
+        .find(|c| c.name == request.old_name)
+        .ok_or_else(|| format!("列 `{}` 不存在", request.old_name))?;
+    build_alter_column_sqls(schema, table, &current, request)
+}
+
 pub async fn alter_column(
     pool: &SqlServerPool,
     schema: &str,
     table: &str,
     request: &AlterColumnRequest,
 ) -> Result<(), String> {
-    let columns = crate::db_ws::db::sqlserver::get_table_structure(pool, schema, table).await?;
-    let current = columns
-        .into_iter()
-        .find(|c| c.name == request.old_name)
-        .ok_or_else(|| format!("列 `{}` 不存在", request.old_name))?;
-    let sqls = build_alter_column_sqls(schema, table, &current, request)?;
+    let sqls = preview_alter_column(pool, schema, table, request).await?;
     if sqls.is_empty() {
         return Ok(());
     }
     run_sqls(pool, "修改列失败", &sqls).await
 }
+
+#[cfg(test)]
+#[path = "sqlserver_ddl_transaction_tests.rs"]
+mod transaction_tests;
 
 #[cfg(test)]
 mod tests {
@@ -916,10 +1104,19 @@ mod tests {
     fn schema_sql_uses_bracket_identifiers_and_system_schema_guard() {
         assert_eq!(build_create_schema_sql("app"), "CREATE SCHEMA [app]");
         assert_eq!(
-            build_rename_schema_sqls("old]name", "new", &["users".to_string()]).unwrap(),
+            build_rename_schema_sqls(
+                "old]name",
+                "new",
+                &[("", "users"), ("TYPE::", "co]de")].map(|(class_prefix, name)| SchemaObject {
+                    class_prefix: class_prefix.to_string(),
+                    name: name.to_string(),
+                })
+            )
+            .unwrap(),
             vec![
                 "CREATE SCHEMA [new]".to_string(),
                 "ALTER SCHEMA [new] TRANSFER [old]]name].[users]".to_string(),
+                "ALTER SCHEMA [new] TRANSFER TYPE::[old]]name].[co]]de]".to_string(),
                 "DROP SCHEMA [old]]name]".to_string(),
             ]
         );
@@ -1143,6 +1340,101 @@ mod tests {
         assert!(sql[0].contains("ADD CONSTRAINT"));
         assert!(sql[0].contains("COMMIT TRANSACTION"));
         assert!(sql[0].contains("ROLLBACK TRANSACTION"));
+    }
+
+    #[test]
+    fn default_constraint_is_rebuilt_only_when_the_type_change_requires_it() {
+        let alter = |from: &str, to: &str, default: Option<&str>, name: Option<&str>| {
+            let current = col("value", from, true, Some("((1))"), "", "");
+            let request = AlterColumnRequest {
+                old_name: "value".to_string(),
+                new_name: "value".to_string(),
+                column_type: to.to_string(),
+                nullable: false,
+                default_value: default.map(str::to_string),
+                extra: String::new(),
+                comment: String::new(),
+                is_primary: None,
+                column_placement: None,
+            };
+            build_alter_column_sqls_with_default_constraint_name(
+                "dbo",
+                "users",
+                &current,
+                &request,
+                name.map_or(
+                    DefaultConstraintName::Unspecified,
+                    DefaultConstraintName::Named,
+                ),
+            )
+            .unwrap()
+        };
+        let unchanged = Some("((1))");
+        for (from, to) in [
+            ("int", "int"),
+            ("int", "INT"),
+            ("varchar(10)", "varchar(20)"),
+            ("nvarchar(max)", "nvarchar(MAX)"),
+            ("decimal(10,2)", "decimal(12,4)"),
+            ("datetime2(3)", "datetime2(7)"),
+            ("real", "float(24)"),
+        ] {
+            assert_eq!(
+                alter(from, to, unchanged, None),
+                [format!(
+                    "ALTER TABLE [dbo].[users] ALTER COLUMN [value] {to} NOT NULL"
+                )]
+            );
+        }
+        for (from, to) in [
+            ("int", "bigint"),
+            ("varchar(10)", "nvarchar(10)"),
+            ("varchar(10)", "varchar(max)"),
+            ("varbinary(max)", "varbinary(10)"),
+            ("decimal(10,2)", "numeric(10,2)"),
+            ("float(53)", "float(24)"),
+            ("phone", "varchar(20)"),
+        ] {
+            let sqls = alter(from, to, unchanged, None);
+            assert_eq!(sqls.len(), 1, "{sqls:?}");
+            let positions = [
+                "BEGIN TRANSACTION",
+                "dc.definition",
+                "DROP CONSTRAINT",
+                &format!("ALTER COLUMN [value] {to} NOT NULL"),
+                "EXEC(@addDefault_",
+                "COMMIT TRANSACTION",
+            ]
+            .map(|part| {
+                sqls[0]
+                    .find(part)
+                    .unwrap_or_else(|| panic!("{part}: {sqls:?}"))
+            });
+            assert!(positions.is_sorted(), "{sqls:?}");
+        }
+
+        // 默认值同时变化时按新值重建；清除默认值时不再重建。
+        let changed = alter("int", "varchar(20)", Some("a'b"), Some("df]x"));
+        assert_eq!(changed.len(), 1, "{changed:?}");
+        assert!(changed[0].contains("N'CONSTRAINT [df]]x] '"), "{changed:?}");
+        assert!(changed[0].contains("N'N''a''''b'''"), "{changed:?}");
+        let cleared = alter("int", "bigint", None, None);
+        assert_eq!(cleared.len(), 1, "{cleared:?}");
+        assert!(cleared[0].contains("DROP CONSTRAINT"));
+        assert!(!cleared[0].contains("@addDefault_"), "{cleared:?}");
+    }
+
+    #[test]
+    fn drop_default_constraint_executes_a_prepared_statement_variable() {
+        let sql = build_drop_default_constraint_sql("d'bo", "users", "email");
+        let (declaration, _) = sql.split_once(" nvarchar(max);").unwrap();
+        let variable = declaration.strip_prefix("DECLARE ").unwrap();
+        assert!(sql.contains(&format!(
+            "SELECT {variable} = N'ALTER TABLE [d''bo].[users] DROP CONSTRAINT ' + QUOTENAME(dc.name)"
+        )));
+        assert!(sql.ends_with(&format!("IF {variable} IS NOT NULL EXEC({variable});")));
+        // 同一批次可能包含多列，变量不能重名。
+        assert!(!build_drop_default_constraint_sql("d'bo", "users", "name").contains(variable));
     }
 
     #[test]

@@ -23,7 +23,7 @@ pub(crate) fn snapshot_sql(schema: &str) -> String {
                 CAST(columns.max_length AS int) AS max_length, \
                 CAST(columns.precision AS int) AS precision_value, \
                 CAST(columns.scale AS int) AS scale_value, types.is_user_defined, \
-                TYPE_SCHEMA_NAME(types.schema_id) AS type_schema, \
+                SCHEMA_NAME(types.schema_id) AS type_schema, \
                 columns.is_nullable, defaults.definition AS default_value, \
                 CAST(CASE WHEN primary_columns.column_id IS NULL THEN 0 ELSE 1 END AS bit) AS primary_key, \
                 columns.is_identity, computed.definition AS computed_definition, \
@@ -128,7 +128,7 @@ mod tests {
         let sql = snapshot_sql("dbo");
         assert!(sql.contains("FROM sys.tables"));
         assert!(sql.contains("JOIN sys.columns"));
-        assert!(sql.contains("TYPE_SCHEMA_NAME(types.schema_id) AS type_schema"));
+        assert!(sql.contains(" SCHEMA_NAME(types.schema_id) AS type_schema"));
         assert!(sql.contains("indexes.is_primary_key = 1"));
         assert!(sql.contains("schemas.name = N'dbo'"));
         assert!(!sql.contains("sys.views"));

@@ -9,7 +9,7 @@ use crate::db_ws::db::sql_utils::{
     esc_id, esc_str, validate_column_extra, validate_column_type, validate_engine_name,
 };
 use crate::db_ws::models::types::{
-    ColumnSnapshot, DatabaseSyncOperationKind, DatabaseSyncRisk, SchemaDiffStatus,
+    ColumnSnapshot, DatabaseSyncOperationKind, DatabaseSyncRisk, DatabaseType, SchemaDiffStatus,
 };
 
 use super::{
@@ -445,7 +445,7 @@ fn plan_changed_table(
         }
     }
 
-    for difference in compare_table_columns(source, target) {
+    for difference in compare_table_columns(DatabaseType::MySql, source, target) {
         match difference.status {
             SchemaDiffStatus::SourceOnly => {
                 let Some(column) = difference.source.as_ref() else {

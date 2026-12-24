@@ -403,15 +403,20 @@ pub fn build_primary_key_change_sqls(
 // 异步执行入口（pool -> client）
 // ============================
 
+/// 在同一事务内依次执行；任一语句失败或执行被取消时全部回滚。
 async fn run_sqls(pool: &PgPool, action: &str, sqls: &[String]) -> Result<(), String> {
-    let client = get_client_with_retry(pool).await?;
+    let mut client = get_client_with_retry(pool).await?;
+    let tx = client
+        .transaction()
+        .await
+        .map_err(|e| format_pg_error(action, e))?;
     for sql in sqls {
-        client
-            .simple_query(sql)
-            .await
-            .map_err(|e| format_pg_error(action, e))?;
+        if let Err(e) = tx.simple_query(sql).await {
+            let _ = tx.rollback().await;
+            return Err(format_pg_error(action, e));
+        }
     }
-    Ok(())
+    tx.commit().await.map_err(|e| format_pg_error(action, e))
 }
 
 pub async fn create_schema(pool: &PgPool, schema: &str) -> Result<(), String> {

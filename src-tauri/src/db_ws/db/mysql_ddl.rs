@@ -1,10 +1,12 @@
-//! MySQL 库/表 DDL：语句构建供预览与执行共用。
+//! MySQL 库/表/列 DDL：语句构建供预览与执行共用。
 
 use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::sql_utils::{esc_id, esc_str, validate_engine_name};
-use crate::db_ws::models::types::CreateTableRequest;
+use crate::db_ws::models::types::{
+    AddColumnRequest, AlterColumnPlacement, AlterColumnRequest, CreateTableRequest,
+};
 use mysql_async::prelude::*;
-use mysql_async::Pool;
+use mysql_async::{Conn, Pool};
 
 /// 校验是否允许删除该数据库（禁止系统库）
 fn validate_drop_database_name(database: &str) -> Result<(), String> {
@@ -198,6 +200,146 @@ pub fn build_alter_table_engine_sql(
     ))
 }
 
+/// 完整的修改列语句：第一条改列定义，主键有变化时再加一条主键语句。预览和执行共用。
+pub fn build_alter_column_sqls(
+    database: &str,
+    table: &str,
+    request: &AlterColumnRequest,
+    current_pk_columns: &[String],
+) -> Vec<String> {
+    let col_def = build_column_definition(
+        &request.column_type,
+        request.nullable,
+        &request.default_value,
+        &request.extra,
+        &request.comment,
+    );
+
+    let position_sql = match &request.column_placement {
+        None => String::new(),
+        Some(AlterColumnPlacement::First) => " FIRST".to_string(),
+        Some(AlterColumnPlacement::After { column }) => format!(" AFTER {}", esc_id(column)),
+    };
+
+    let query = if request.old_name != request.new_name {
+        format!(
+            "ALTER TABLE {}.{} CHANGE COLUMN {} {} {}{}",
+            esc_id(database),
+            esc_id(table),
+            esc_id(&request.old_name),
+            esc_id(&request.new_name),
+            col_def,
+            position_sql
+        )
+    } else {
+        format!(
+            "ALTER TABLE {}.{} MODIFY COLUMN {} {}{}",
+            esc_id(database),
+            esc_id(table),
+            esc_id(&request.old_name),
+            col_def,
+            position_sql
+        )
+    };
+
+    let mut sqls = vec![query];
+    if let Some(is_primary) = request.is_primary {
+        let mut target_pk_columns: Vec<String> = current_pk_columns
+            .iter()
+            .map(|c| {
+                if c == &request.old_name {
+                    request.new_name.clone()
+                } else {
+                    c.clone()
+                }
+            })
+            .collect();
+
+        if is_primary {
+            if !target_pk_columns.iter().any(|c| c == &request.new_name) {
+                target_pk_columns.push(request.new_name.clone());
+            }
+        } else {
+            target_pk_columns.retain(|c| c != &request.old_name && c != &request.new_name);
+        }
+
+        let pk_changed = if is_primary {
+            !current_pk_columns.iter().any(|c| c == &request.old_name)
+        } else {
+            current_pk_columns.iter().any(|c| c == &request.old_name)
+        };
+
+        if pk_changed {
+            let pk_query = if target_pk_columns.is_empty() {
+                format!(
+                    "ALTER TABLE {}.{} DROP PRIMARY KEY",
+                    esc_id(database),
+                    esc_id(table)
+                )
+            } else if current_pk_columns.is_empty() {
+                format!(
+                    "ALTER TABLE {}.{} ADD PRIMARY KEY ({})",
+                    esc_id(database),
+                    esc_id(table),
+                    target_pk_columns
+                        .iter()
+                        .map(|c| esc_id(c))
+                        .collect::<Vec<String>>()
+                        .join(", ")
+                )
+            } else {
+                format!(
+                    "ALTER TABLE {}.{} DROP PRIMARY KEY, ADD PRIMARY KEY ({})",
+                    esc_id(database),
+                    esc_id(table),
+                    target_pk_columns
+                        .iter()
+                        .map(|c| esc_id(c))
+                        .collect::<Vec<String>>()
+                        .join(", ")
+                )
+            };
+
+            sqls.push(pk_query);
+        }
+    }
+
+    sqls
+}
+
+pub fn build_add_column_sql(database: &str, table: &str, request: &AddColumnRequest) -> String {
+    let col_def = build_column_definition(
+        &request.column_type,
+        request.nullable,
+        &request.default_value,
+        &request.extra,
+        &request.comment,
+    );
+
+    let position = match &request.after_column {
+        Some(after) => format!(" AFTER {}", esc_id(after)),
+        None => String::new(),
+    };
+
+    format!(
+        "ALTER TABLE {}.{} ADD COLUMN {} {}{}",
+        esc_id(database),
+        esc_id(table),
+        esc_id(&request.name),
+        col_def,
+        position
+    )
+}
+
+pub fn build_drop_column_sql(database: &str, table: &str, column: &str) -> String {
+    format!(
+        "ALTER TABLE {}.{} DROP COLUMN {}",
+        esc_id(database),
+        esc_id(table),
+        esc_id(column)
+    )
+}
+
 async fn run_sql(pool: &Pool, sql: String, context: &str) -> Result<(), String> {
     let mut conn = get_conn_with_retry(pool).await?;
     conn.query_drop(&sql)
@@ -337,6 +479,99 @@ pub async fn alter_table_engine(
 ) -> Result<(), String> {
     let sql = build_alter_table_engine_sql(database, table, engine)?;
     run_sql(pool, sql, "修改表引擎失败").await
+}
+
+async fn query_primary_key_columns(
+    conn: &mut Conn,
+    database: &str,
+    table: &str,
+) -> Result<Vec<String>, String> {
+    conn.query(format!(
+        "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS \
+         WHERE TABLE_SCHEMA = {} AND TABLE_NAME = {} AND COLUMN_KEY = 'PRI' \
+         ORDER BY ORDINAL_POSITION",
+        esc_str(database),
+        esc_str(table)
+    ))
+    .await
+    .map_err(|e| format!("查询主键信息失败: {}", e))
+}
+
+pub async fn add_column(
+    pool: &Pool,
+    database: &str,
+    table: &str,
+    request: &AddColumnRequest,
+) -> Result<(), String> {
+    run_sql(
+        pool,
+        build_add_column_sql(database, table, request),
+        "新增列失败",
+    )
+    .await
+}
+
+/// 只读取元数据，不执行 DDL；不调整主键时无需连接数据库。
+pub async fn preview_alter_column(
+    pool: &Pool,
+    database: &str,
+    table: &str,
+    request: &AlterColumnRequest,
+) -> Result<Vec<String>, String> {
+    let current_pk_columns = if request.is_primary.is_some() {
+        let mut conn = get_conn_with_retry(pool).await?;
+        query_primary_key_columns(&mut conn, database, table).await?
+    } else {
+        Vec::new()
+    };
+    Ok(build_alter_column_sqls(
+        database,
+        table,
+        request,
+        &current_pk_columns,
+    ))
+}
+
+/// 修改列定义，必要时再调整主键。
+///
+/// MySQL DDL 不可回滚：列定义提交后立即调用 `on_committed`，使主键语句失败时调用方也已清理
+/// 过期的元数据缓存。
+pub async fn alter_column(
+    pool: &Pool,
+    database: &str,
+    table: &str,
+    request: &AlterColumnRequest,
+    on_committed: &(dyn Fn() + Send + Sync),
+) -> Result<(), String> {
+    let mut conn = get_conn_with_retry(pool).await?;
+    let current_pk_columns = query_primary_key_columns(&mut conn, database, table).await?;
+    let sqls = build_alter_column_sqls(database, table, request, &current_pk_columns);
+
+    conn.query_drop(&sqls[0])
+        .await
+        .map_err(|e| format!("修改列失败: {}", e))?;
+    on_committed();
+
+    if let Some(pk_sql) = sqls.get(1) {
+        conn.query_drop(pk_sql)
+            .await
+            .map_err(|e| format!("修改主键失败: {}", e))?;
+    }
+    Ok(())
+}
+
+pub async fn drop_column(
+    pool: &Pool,
+    database: &str,
+    table: &str,
+    column: &str,
+) -> Result<(), String> {
+    run_sql(
+        pool,
+        build_drop_column_sql(database, table, column),
+        "删除列失败",
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -587,6 +822,154 @@ mod tests {
         assert_eq!(
             build_create_table_sql("myapp", &request).unwrap(),
             "CREATE TABLE `myapp`.`order_items` (\n  `order_id` bigint NOT NULL,\n  `item_id` bigint NOT NULL,\n  PRIMARY KEY (`order_id`, `item_id`)\n) ENGINE=InnoDB"
+        );
+    }
+
+    fn alter_request(old_name: &str, new_name: &str) -> AlterColumnRequest {
+        AlterColumnRequest {
+            old_name: old_name.into(),
+            new_name: new_name.into(),
+            column_type: "varchar(128)".into(),
+            nullable: false,
+            default_value: None,
+            extra: String::new(),
+            comment: "用户名".into(),
+            is_primary: Some(false),
+            column_placement: None,
+        }
+    }
+
+    #[test]
+    fn alter_column_sqls_modify_in_place_with_optional_position() {
+        let mut request = alter_request("name", "name");
+        let base = "ALTER TABLE `myapp`.`users` MODIFY COLUMN `name` varchar(128) NOT NULL COMMENT '用户名'";
+        for (placement, suffix) in [
+            (None, ""),
+            (Some(AlterColumnPlacement::First), " FIRST"),
+            (
+                Some(AlterColumnPlacement::After {
+                    column: "a`b".into(),
+                }),
+                " AFTER `a``b`",
+            ),
+        ] {
+            request.column_placement = placement;
+            assert_eq!(
+                build_alter_column_sqls("myapp", "users", &request, &["id".into()]),
+                [format!("{base}{suffix}")]
+            );
+        }
+    }
+
+    #[test]
+    fn alter_column_sqls_use_change_column_when_renaming() {
+        let request = AlterColumnRequest {
+            nullable: true,
+            default_value: Some("guest".into()),
+            comment: String::new(),
+            is_primary: None,
+            ..alter_request("username", "user_name")
+        };
+        assert_eq!(
+            build_alter_column_sqls("myapp", "users", &request, &[]),
+            ["ALTER TABLE `myapp`.`users` CHANGE COLUMN `username` `user_name` varchar(128) NULL DEFAULT 'guest'"]
+        );
+    }
+
+    #[test]
+    fn alter_column_sqls_add_extend_or_drop_primary_key() {
+        let mut request = alter_request("id", "id");
+        for (is_primary, current, expected) in [
+            (true, vec![], "ADD PRIMARY KEY (`id`)"),
+            (
+                true,
+                vec!["tenant".to_string()],
+                "DROP PRIMARY KEY, ADD PRIMARY KEY (`tenant`, `id`)",
+            ),
+            (false, vec!["id".to_string()], "DROP PRIMARY KEY"),
+        ] {
+            request.is_primary = Some(is_primary);
+            let sqls = build_alter_column_sqls("myapp", "users", &request, &current);
+            assert_eq!(sqls.len(), 2);
+            assert_eq!(sqls[1], format!("ALTER TABLE `myapp`.`users` {expected}"));
+        }
+    }
+
+    #[test]
+    fn add_column_sql_supports_position_and_default() {
+        let mut request = AddColumnRequest {
+            name: "email".into(),
+            column_type: "varchar(255)".into(),
+            nullable: true,
+            default_value: None,
+            extra: String::new(),
+            comment: "邮箱".into(),
+            after_column: Some("user`name".into()),
+        };
+        assert_eq!(
+            build_add_column_sql("myapp", "users", &request),
+            "ALTER TABLE `myapp`.`users` ADD COLUMN `email` varchar(255) NULL COMMENT '邮箱' AFTER `user``name`"
+        );
+        request = AddColumnRequest {
+            name: "created_at".into(),
+            column_type: "datetime".into(),
+            nullable: false,
+            default_value: Some("CURRENT_TIMESTAMP".into()),
+            extra: String::new(),
+            comment: "创建时间".into(),
+            after_column: None,
+        };
+        assert_eq!(
+            build_add_column_sql("myapp", "users", &request),
+            "ALTER TABLE `myapp`.`users` ADD COLUMN `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间'"
+        );
+    }
+
+    #[test]
+    fn drop_column_sql_escapes_names() {
+        assert_eq!(
+            build_drop_column_sql("myapp", "users", "old`field"),
+            "ALTER TABLE `myapp`.`users` DROP COLUMN `old``field`"
+        );
+    }
+
+    #[test]
+    fn alter_column_sqls_preserve_rename_default_comment_position_and_primary_key_change() {
+        let request = AlterColumnRequest {
+            old_name: "id".into(),
+            new_name: "user`id".into(),
+            column_type: "bigint".into(),
+            nullable: false,
+            default_value: Some("0".into()),
+            extra: String::new(),
+            comment: "用户编号".into(),
+            is_primary: Some(false),
+            column_placement: Some(AlterColumnPlacement::First),
+        };
+        let sqls =
+            build_alter_column_sqls("app", "users", &request, &["tenant".into(), "id".into()]);
+        assert_eq!(sqls, vec![
+            "ALTER TABLE `app`.`users` CHANGE COLUMN `id` `user``id` bigint NOT NULL DEFAULT '0' COMMENT '用户编号' FIRST",
+            "ALTER TABLE `app`.`users` DROP PRIMARY KEY, ADD PRIMARY KEY (`tenant`)",
+        ]);
+    }
+
+    #[test]
+    fn alter_column_sqls_only_rename_an_existing_primary_key_without_rebuilding_it() {
+        let request = AlterColumnRequest {
+            old_name: "id".into(),
+            new_name: "user_id".into(),
+            column_type: "bigint".into(),
+            nullable: false,
+            default_value: None,
+            extra: String::new(),
+            comment: String::new(),
+            is_primary: Some(true),
+            column_placement: None,
+        };
+        assert_eq!(
+            build_alter_column_sqls("app", "users", &request, &["id".into()]).len(),
+            1
         );
     }
 }

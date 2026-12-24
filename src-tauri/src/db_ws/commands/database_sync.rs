@@ -1232,6 +1232,434 @@ mod tests {
         remove_sqlite_fixture(source_path, target_path);
     }
 
+    /// 源端和目标端是同一测试库中的两个 schema，各用一个保存连接，与界面的用法一致。
+    fn live_fixture(
+        database_type: DatabaseType,
+        source_schema: &str,
+        target_schema: &str,
+        selected_tables: Vec<&str>,
+    ) -> (Vec<ConnectionConfig>, DatabaseSyncRequest) {
+        let (variable, ssl_mode) = match database_type {
+            DatabaseType::SqlServer => ("DB_CONNECT_TEST_SQLSERVER_URL", Some("required_insecure")),
+            DatabaseType::Postgres => ("DB_CONNECT_TEST_POSTGRES_URL", None),
+            _ => unreachable!("没有对应的真实库测试"),
+        };
+        let url = std::env::var(variable).expect(variable);
+        let url = reqwest::Url::parse(&url).unwrap();
+        let saved = ["source", "target"].map(|id| {
+            let mut config = config(id, database_type, false);
+            config.host = url.host_str().unwrap().to_string();
+            config.port = url.port().unwrap();
+            config.username = url.username().to_string();
+            config.password = url.password().map(str::to_string);
+            config.database = Some(url.path().trim_start_matches('/').to_string());
+            config.ssl_mode = ssl_mode.map(str::to_string);
+            config
+        });
+        let mut request = request(selected_tables, true);
+        request.source.database = source_schema.to_string();
+        request.target.database = target_schema.to_string();
+        (saved.to_vec(), request)
+    }
+
+    async fn live_execute(pool: &DatabasePoolHandle, statements: &[&str]) {
+        for sql in statements {
+            execute_sync_statement(pool.clone(), sql)
+                .await
+                .unwrap_or_else(|error| panic!("{sql}: {error}"));
+        }
+    }
+
+    /// 预览并执行同步，返回执行后重新对比仍有差异的表。
+    async fn live_sync(
+        saved: &[ConnectionConfig],
+        request: &DatabaseSyncRequest,
+    ) -> Vec<crate::db_ws::models::types::TableDiff> {
+        let preview = preview_database_sync_with_saved(saved, request)
+            .await
+            .expect("preview");
+        assert!(preview.can_execute, "{:#?}", preview.blockers);
+        let input = ExecuteDatabaseSyncRequest {
+            request: request.clone(),
+            plan_fingerprint: preview.plan_fingerprint,
+        };
+        let result = execute_database_sync_with_saved(saved, input, None)
+            .await
+            .expect("execute");
+        assert_eq!(
+            result.status,
+            DatabaseSyncExecutionStatus::Succeeded,
+            "{:#?}",
+            result.failed
+        );
+        assert!(
+            result.cleanup_errors.is_empty(),
+            "{:?}",
+            result.cleanup_errors
+        );
+        result.latest_compare_result.expect("latest compare").tables
+    }
+
+    /// 每列的名称、类型、可空性、默认值、是否主键、额外属性和注释。
+    async fn live_columns(pool: &DatabasePoolHandle, schema: &str, table: &str) -> Vec<String> {
+        let snapshot = load_sync_schema_snapshot(pool.clone(), schema)
+            .await
+            .unwrap();
+        let table = snapshot.tables.iter().find(|item| item.name == table);
+        table
+            .unwrap()
+            .columns
+            .iter()
+            .map(|(name, column)| {
+                format!(
+                    "{name}|{}|{}|{}|{}|{}|{}",
+                    column.column_type,
+                    if column.nullable { "null" } else { "not null" },
+                    column.default_value.as_deref().unwrap_or_default(),
+                    if column.primary_key { "pk" } else { "" },
+                    column.extra,
+                    column.comment
+                )
+            })
+            .collect()
+    }
+
+    /// 在真实 SQL Server 上对比、预览并执行同步，覆盖普通类型、用户定义类型、默认值和主键。
+    /// 运行方式见 `db/sqlserver_ddl_transaction_tests.rs` 文件头。
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库"]
+    async fn sqlserver_live_ddl_sync_round_trip_leaves_no_remaining_diff() {
+        let (saved, mut request) = live_fixture(
+            DatabaseType::SqlServer,
+            "sync_src",
+            "sync_dst",
+            vec!["created", "it]e'ms", "keyed", "obsolete", "trimmed"],
+        );
+        let connection = TemporaryDatabaseConnection::open(saved[0].clone())
+            .await
+            .unwrap();
+        let pool = connection.pool_handle();
+        live_execute(
+            &pool,
+            &[
+                "CREATE SCHEMA sync_types",
+                "CREATE SCHEMA sync_src",
+                "CREATE SCHEMA sync_dst",
+                "CREATE TYPE sync_types.[pho]]ne] FROM varchar(20) NOT NULL",
+                // 仅源端存在，主键列序与字段序不同。
+                "CREATE TABLE sync_src.created (\
+                   id int IDENTITY(1,1) NOT NULL, \
+                   code varchar(10) NOT NULL, \
+                   name nvarchar(50) NOT NULL DEFAULT N'it''s', \
+                   amount decimal(18,4) NULL DEFAULT -1.5, \
+                   total int NOT NULL DEFAULT 7, \
+                   ratio float NULL, \
+                   short_ratio real NULL, \
+                   active bit NOT NULL DEFAULT 1, \
+                   made_at datetime2(3) NOT NULL DEFAULT SYSUTCDATETIME(), \
+                   token uniqueidentifier NOT NULL DEFAULT NEWID(), \
+                   body nvarchar(max) NULL, \
+                   raw varbinary(max) NULL, \
+                   version rowversion NOT NULL, \
+                   PRIMARY KEY (code, id))",
+                "EXEC sys.sp_addextendedproperty N'MS_Description', N'表注释', \
+                   N'SCHEMA', N'sync_src', N'TABLE', N'created'",
+                "EXEC sys.sp_addextendedproperty N'MS_Description', N'编码', \
+                   N'SCHEMA', N'sync_src', N'TABLE', N'created', N'COLUMN', N'code'",
+                // 两端都有，新增字段，且共用同一个用户定义类型。
+                "CREATE TABLE sync_src.[it]]e'ms] (\
+                   id int NOT NULL PRIMARY KEY, \
+                   phone sync_types.[pho]]ne] DEFAULT 'none', \
+                   added int NOT NULL DEFAULT 3, \
+                   note nvarchar(20) NULL)",
+                "CREATE TABLE sync_dst.[it]]e'ms] (\
+                   id int NOT NULL PRIMARY KEY, \
+                   phone sync_types.[pho]]ne] DEFAULT 'none')",
+                "INSERT INTO sync_dst.[it]]e'ms] (id) VALUES (1)",
+                // 主键字段换类型，同时修改其他字段的类型、可空性、默认值和注释。
+                "CREATE TABLE sync_src.keyed (\
+                   id bigint NOT NULL PRIMARY KEY, \
+                   note nvarchar(50) NOT NULL DEFAULT N'a', \
+                   amount int NULL DEFAULT 2, \
+                   price decimal(10,2) NULL CONSTRAINT df_price DEFAULT 5, \
+                   quantity int NULL DEFAULT 2, \
+                   weight bigint NULL DEFAULT 2)",
+                "EXEC sys.sp_addextendedproperty N'MS_Description', N'备注', \
+                   N'SCHEMA', N'sync_src', N'TABLE', N'keyed', N'COLUMN', N'note'",
+                "CREATE TABLE sync_dst.keyed (\
+                   id int NOT NULL PRIMARY KEY, \
+                   note nvarchar(20) NULL DEFAULT N'a', \
+                   amount int NULL DEFAULT 1, \
+                   price int NULL, \
+                   quantity int NULL CONSTRAINT df_quantity DEFAULT 1, \
+                   weight int NULL CONSTRAINT df_weight DEFAULT 1)",
+                "INSERT INTO sync_dst.keyed (id) VALUES (1)",
+                // 目标端多出带默认值的字段。
+                "CREATE TABLE sync_src.trimmed (id int NOT NULL)",
+                "CREATE TABLE sync_dst.trimmed (\
+                   id int NOT NULL, \
+                   legacy sync_types.[pho]]ne] DEFAULT 'x')",
+                "CREATE TABLE sync_dst.obsolete (phone sync_types.[pho]]ne])",
+                // 两端一致。
+                "CREATE TABLE sync_src.same (phone sync_types.[pho]]ne] PRIMARY KEY)",
+                "CREATE TABLE sync_dst.same (phone sync_types.[pho]]ne] PRIMARY KEY)",
+            ],
+        )
+        .await;
+
+        let created = [
+            "id|int|not null||pk|identity|",
+            "code|varchar(10)|not null||pk||编码",
+            "name|nvarchar(50)|not null|(N'it''s')|||",
+            "amount|decimal(18,4)|null|((-1.5))|||",
+            "total|int|not null|((7))|||",
+            "ratio|float(53)|null||||",
+            "short_ratio|real|null||||",
+            "active|bit|not null|((1))|||",
+            "made_at|datetime2(3)|not null|(sysutcdatetime())|||",
+            "token|uniqueidentifier|not null|(newid())|||",
+            "body|nvarchar(max)|null||||",
+            "raw|varbinary(max)|null||||",
+            "version|timestamp|not null||||",
+        ];
+        assert_eq!(live_columns(&pool, "sync_src", "created").await, created);
+
+        let remaining = live_sync(&saved, &request).await;
+        assert!(remaining.is_empty(), "{remaining:#?}");
+        assert_eq!(live_columns(&pool, "sync_dst", "created").await, created);
+        assert_eq!(
+            live_columns(&pool, "sync_dst", "it]e'ms").await,
+            [
+                "id|int|not null||pk||",
+                "phone|[sync_types].[pho]]ne]|not null|('none')|||",
+                "added|int|not null|((3))|||",
+                "note|nvarchar(20)|null||||",
+            ]
+        );
+        assert_eq!(
+            live_columns(&pool, "sync_dst", "keyed").await,
+            [
+                "id|bigint|not null||pk||",
+                "note|nvarchar(50)|not null|(N'a')|||备注",
+                "amount|int|null|((2))|||",
+                "price|decimal(10,2)|null|((5))|||",
+                "quantity|int|null|((2))|||",
+                "weight|bigint|null|((2))|||",
+            ]
+        );
+
+        // 同步过的表再次变化时仍可继续同步，说明约束名、主键等原生元数据也已对齐。
+        live_execute(
+            &pool,
+            &[
+                "ALTER TABLE sync_src.created ADD later int NULL",
+                "ALTER TABLE sync_src.[it]]e'ms] ADD later int NULL",
+                "ALTER TABLE sync_src.keyed ADD later int NULL",
+            ],
+        )
+        .await;
+        request.selected_tables = ["created", "it]e'ms", "keyed"].map(str::to_string).to_vec();
+        request.include_drops = false;
+        let remaining = live_sync(&saved, &request).await;
+        assert!(remaining.is_empty(), "{remaining:#?}");
+
+        live_execute(
+            &pool,
+            &[
+                "DROP TABLE sync_src.created, sync_src.[it]]e'ms], sync_src.keyed, \
+                   sync_src.trimmed, sync_src.same",
+                "DROP TABLE sync_dst.created, sync_dst.[it]]e'ms], sync_dst.keyed, \
+                   sync_dst.trimmed, sync_dst.same",
+                "DROP TYPE sync_types.[pho]]ne]",
+                "DROP SCHEMA sync_src",
+                "DROP SCHEMA sync_dst",
+                "DROP SCHEMA sync_types",
+            ],
+        )
+        .await;
+        connection.close().await.unwrap();
+    }
+
+    /// 同名用户定义类型分属不同 schema 时视为不同类型；含用户定义类型的字段不自动创建。
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库"]
+    async fn sqlserver_live_ddl_sync_blocks_unmatched_user_defined_types() {
+        let (saved, request) = live_fixture(
+            DatabaseType::SqlServer,
+            "sync_udt_src",
+            "sync_udt_dst",
+            vec!["contacts", "created"],
+        );
+        let connection = TemporaryDatabaseConnection::open(saved[0].clone())
+            .await
+            .unwrap();
+        let pool = connection.pool_handle();
+        live_execute(
+            &pool,
+            &[
+                "CREATE SCHEMA sync_udt_src",
+                "CREATE SCHEMA sync_udt_dst",
+                "CREATE TYPE sync_udt_src.phone FROM varchar(20)",
+                "CREATE TYPE sync_udt_dst.phone FROM varchar(20)",
+                "CREATE TABLE sync_udt_src.contacts (phone sync_udt_src.phone)",
+                "CREATE TABLE sync_udt_dst.contacts (phone sync_udt_dst.phone)",
+                "CREATE TABLE sync_udt_src.created (phone sync_udt_src.phone)",
+            ],
+        )
+        .await;
+
+        let preview = preview_database_sync_with_saved(&saved, &request)
+            .await
+            .expect("preview");
+        assert!(!preview.can_execute);
+        assert!(preview.operations.is_empty(), "{:#?}", preview.operations);
+        let blockers = preview
+            .blockers
+            .iter()
+            .map(|blocker| (blocker.table_name.as_str(), blocker.reason.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            blockers,
+            [
+                (
+                    "contacts",
+                    "SQL Server identity/computed/用户定义类型原生元数据不一致，无法安全转换"
+                ),
+                (
+                    "created",
+                    "用户定义类型字段 created.phone 使用 sync_udt_src.phone，无法证明目标端类型存在"
+                ),
+            ]
+        );
+
+        live_execute(
+            &pool,
+            &[
+                "DROP TABLE sync_udt_src.contacts, sync_udt_src.created, sync_udt_dst.contacts",
+                "DROP TYPE sync_udt_src.phone",
+                "DROP TYPE sync_udt_dst.phone",
+                "DROP SCHEMA sync_udt_src",
+                "DROP SCHEMA sync_udt_dst",
+            ],
+        )
+        .await;
+        connection.close().await.unwrap();
+    }
+
+    /// 删除列后留下的序号空洞不算顺序差异，也不妨碍同步；真实的顺序差异仍会阻塞。
+    async fn assert_live_sync_ignores_dropped_column_gaps(database_type: DatabaseType) {
+        let (saved, mut request) = live_fixture(
+            database_type,
+            "sync_gap_src",
+            "sync_gap_dst",
+            vec!["appended", "trimmed"],
+        );
+        let connection = TemporaryDatabaseConnection::open(saved[0].clone())
+            .await
+            .unwrap();
+        let pool = connection.pool_handle();
+        live_execute(
+            &pool,
+            &[
+                "CREATE SCHEMA sync_gap_src",
+                "CREATE SCHEMA sync_gap_dst",
+                // 仅一端删过列，现有字段完全一致。
+                "CREATE TABLE sync_gap_src.same (a int, x int, b int)",
+                "ALTER TABLE sync_gap_src.same DROP COLUMN x",
+                "CREATE TABLE sync_gap_dst.same (a int, b int)",
+                // 源端删除中间列，目标端尚未删除。
+                "CREATE TABLE sync_gap_src.trimmed (a int, x int, b int)",
+                "ALTER TABLE sync_gap_src.trimmed DROP COLUMN x",
+                "CREATE TABLE sync_gap_dst.trimmed (a int, x int, b int)",
+                // 目标端删过列，且末尾有独有字段；源端在末尾新增字段。
+                "CREATE TABLE sync_gap_src.appended (a int, b int, later int)",
+                "CREATE TABLE sync_gap_dst.appended (x int, a int, y int, b int, legacy int)",
+                "ALTER TABLE sync_gap_dst.appended DROP COLUMN x",
+                "ALTER TABLE sync_gap_dst.appended DROP COLUMN y",
+                // 共有字段的先后顺序不同。
+                "CREATE TABLE sync_gap_src.reordered (a int, b int)",
+                "CREATE TABLE sync_gap_dst.reordered (b int, a int)",
+                // 新增字段位于共有字段之间。
+                "CREATE TABLE sync_gap_src.inserted (a int, later int, b int)",
+                "CREATE TABLE sync_gap_dst.inserted (a int, x int, y int, b int)",
+                "ALTER TABLE sync_gap_dst.inserted DROP COLUMN x",
+                "ALTER TABLE sync_gap_dst.inserted DROP COLUMN y",
+            ],
+        )
+        .await;
+
+        // 不删除目标端独有字段时，仍可新增字段，且只剩独有字段的差异。
+        request.selected_tables = vec!["appended".to_string()];
+        request.include_drops = false;
+        let remaining = live_sync(&saved, &request).await;
+        let summary = remaining
+            .iter()
+            .map(|table| {
+                let columns = table
+                    .columns
+                    .iter()
+                    .map(|column| (column.name.as_str(), column.changed_fields.join(",")))
+                    .collect::<Vec<_>>();
+                (table.name.as_str(), columns)
+            })
+            .collect::<Vec<_>>();
+        let order = || "ordinal_position".to_string();
+        assert_eq!(
+            summary,
+            [
+                ("appended", vec![("legacy", String::new())]),
+                ("inserted", vec![("later", String::new())]),
+                ("reordered", vec![("a", order()), ("b", order())]),
+                ("trimmed", vec![("x", String::new())]),
+            ]
+        );
+
+        request.selected_tables = ["appended", "trimmed"].map(str::to_string).to_vec();
+        request.include_drops = true;
+        let remaining = live_sync(&saved, &request).await;
+        let names = remaining.iter().map(|table| table.name.as_str());
+        assert_eq!(names.collect::<Vec<_>>(), ["inserted", "reordered"]);
+
+        request.selected_tables = ["inserted", "reordered"].map(str::to_string).to_vec();
+        let preview = preview_database_sync_with_saved(&saved, &request)
+            .await
+            .expect("preview");
+        assert!(preview.operations.is_empty(), "{:#?}", preview.operations);
+        let blockers = preview
+            .blockers
+            .iter()
+            .map(|blocker| blocker.summary.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            blockers,
+            [
+                "无法新增字段 inserted.later",
+                "无法调整字段 reordered.a 的物理顺序",
+                "无法调整字段 reordered.b 的物理顺序",
+            ]
+        );
+
+        for schema in ["sync_gap_src", "sync_gap_dst"] {
+            for table in ["same", "trimmed", "appended", "reordered", "inserted"] {
+                live_execute(&pool, &[&format!("DROP TABLE {schema}.{table}")]).await;
+            }
+            live_execute(&pool, &[&format!("DROP SCHEMA {schema}")]).await;
+        }
+        connection.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库"]
+    async fn sqlserver_live_ddl_sync_ignores_dropped_column_gaps() {
+        assert_live_sync_ignores_dropped_column_gaps(DatabaseType::SqlServer).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+    async fn postgres_live_ddl_sync_ignores_dropped_column_gaps() {
+        assert_live_sync_ignores_dropped_column_gaps(DatabaseType::Postgres).await;
+    }
+
     #[tokio::test]
     async fn successful_command_reports_validating_executing_and_refreshing_in_order() {
         let (saved, request, source_path, target_path) = sqlite_add_column_fixture();

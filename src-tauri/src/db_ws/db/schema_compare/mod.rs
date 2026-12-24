@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::db_ws::db::clickhouse as clickhouse_db;
 use crate::db_ws::db::connection::{get_conn_with_retry, DatabasePoolHandle};
@@ -142,12 +142,45 @@ fn default_values_equal(source: Option<&str>, target: Option<&str>) -> bool {
     }
 }
 
-fn changed_fields(source: &ColumnSnapshot, target: &ColumnSnapshot) -> Vec<String> {
+/// 两端共有、但顺序不同的字段。
+/// PostgreSQL 和 SQL Server 的列序号在删除列后留有空洞，且不能重排，因此只比较共有字段的先后顺序；
+/// 其他数据库的序号就是实际位置，直接比较。
+fn reordered_columns(
+    database_type: DatabaseType,
+    source: &[(String, ColumnSnapshot)],
+    target: &[(String, ColumnSnapshot)],
+) -> BTreeSet<String> {
+    let positions = |columns: &[(String, ColumnSnapshot)], other: &[(String, ColumnSnapshot)]| {
+        let other = other.iter().map(|(name, _)| name).collect::<BTreeSet<_>>();
+        let mut common = columns
+            .iter()
+            .filter(|(name, _)| other.contains(name))
+            .map(|(name, column)| (column.ordinal_position, name.clone()))
+            .collect::<Vec<_>>();
+        if matches!(
+            database_type,
+            DatabaseType::Postgres | DatabaseType::SqlServer
+        ) {
+            common.sort();
+            for (rank, (position, _)) in (1..).zip(&mut common) {
+                *position = rank;
+            }
+        }
+        common.into_iter().collect::<BTreeSet<_>>()
+    };
+    positions(source, target)
+        .difference(&positions(target, source))
+        .map(|(_, name)| name.clone())
+        .collect()
+}
+
+fn changed_fields(
+    source: &ColumnSnapshot,
+    target: &ColumnSnapshot,
+    reordered: bool,
+) -> Vec<String> {
     let checks = [
-        (
-            "ordinal_position",
-            source.ordinal_position != target.ordinal_position,
-        ),
+        ("ordinal_position", reordered),
         ("column_type", source.column_type != target.column_type),
         ("nullable", source.nullable != target.nullable),
         (
@@ -207,7 +240,7 @@ pub(crate) fn compare_schema_snapshots(
                 });
             }
             (Some(source_columns), Some(target_columns)) => {
-                let columns = compare_columns(&source_columns, &target_columns);
+                let columns = compare_columns(database_type, &source_columns, &target_columns);
                 if !columns.is_empty() {
                     summary.changed_tables += 1;
                     summary.different_columns += columns.len();
@@ -233,6 +266,7 @@ pub(crate) fn compare_schema_snapshots(
 }
 
 fn compare_columns(
+    database_type: DatabaseType,
     source_columns: &[(String, ColumnSnapshot)],
     target_columns: &[(String, ColumnSnapshot)],
 ) -> Vec<ColumnDiff> {
@@ -246,24 +280,30 @@ fn compare_columns(
         columns.entry(name.clone()).or_default().1 = Some(details.clone());
     }
 
-    build_column_differences(columns)
+    build_column_differences(
+        columns,
+        &reordered_columns(database_type, source_columns, target_columns),
+    )
 }
 
 pub(crate) fn compare_table_columns(
+    database_type: DatabaseType,
     source: &TableSnapshot,
     target: &TableSnapshot,
 ) -> Vec<ColumnDiff> {
-    compare_columns(&source.columns, &target.columns)
+    compare_columns(database_type, &source.columns, &target.columns)
 }
 
 fn build_column_differences(
     columns: BTreeMap<String, (Option<ColumnSnapshot>, Option<ColumnSnapshot>)>,
+    reordered: &BTreeSet<String>,
 ) -> Vec<ColumnDiff> {
     let mut differences = columns
         .into_iter()
         .filter_map(|(name, (source, target))| match (&source, &target) {
             (Some(source_details), Some(target_details)) => {
-                let changed_fields = changed_fields(source_details, target_details);
+                let changed_fields =
+                    changed_fields(source_details, target_details, reordered.contains(&name));
                 (!changed_fields.is_empty()).then_some(ColumnDiff {
                     name,
                     status: SchemaDiffStatus::Changed,
@@ -425,6 +465,47 @@ mod tests {
         assert_eq!(result.summary.different_columns, 2);
         assert_eq!(result.tables[2].columns[0].name, "email");
         assert_eq!(result.tables[2].columns[1].name, "name");
+    }
+
+    #[test]
+    fn column_order_ignores_position_gaps_only_where_positions_are_not_contiguous() {
+        let table = |columns: &[(&str, u32)]| {
+            let rows = columns
+                .iter()
+                .map(|(name, position)| row("users", name, *position, "bigint"));
+            rows_to_tables(rows.collect()).remove(0)
+        };
+        let reordered = |database_type, source: &[(&str, u32)], target: &[(&str, u32)]| {
+            compare_table_columns(database_type, &table(source), &table(target))
+                .into_iter()
+                .filter(|column| column.changed_fields == ["ordinal_position"])
+                .map(|column| column.name)
+                .collect::<Vec<_>>()
+        };
+        let gapped = [("a", 1), ("b", 3)];
+        for database_type in [DatabaseType::Postgres, DatabaseType::SqlServer] {
+            for target in [
+                &[("a", 1), ("b", 2)][..],
+                &[("a", 1), ("x", 2), ("b", 3)],
+                &[("x", 1), ("a", 2), ("b", 4), ("y", 5)],
+            ] {
+                assert!(reordered(database_type, &gapped, target).is_empty());
+                assert!(reordered(database_type, target, &gapped).is_empty());
+            }
+            assert_eq!(
+                reordered(database_type, &gapped, &[("b", 1), ("a", 3)]),
+                ["a", "b"]
+            );
+        }
+        // 可以调整字段位置的数据库按实际位置比较。
+        assert_eq!(
+            reordered(
+                DatabaseType::MySql,
+                &[("a", 1), ("b", 2)],
+                &[("a", 1), ("x", 2), ("b", 3)]
+            ),
+            ["b"]
+        );
     }
 
     #[test]
