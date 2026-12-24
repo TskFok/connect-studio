@@ -9,6 +9,8 @@ pub mod mysql_ddl;
 pub mod mysql_deferred_fields;
 pub mod mysql_objects;
 pub mod mysql_query;
+pub mod mysql_routines;
+pub mod mysql_triggers;
 pub mod postgres;
 pub mod postgres_ddl;
 pub mod postgres_error;

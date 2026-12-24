@@ -128,7 +128,7 @@ pub enum DatabasePoolHandle {
 }
 
 impl DatabasePoolHandle {
-    /// 按引擎选择适配器；库/表/列 DDL 的引擎分支只在这里出现一次。
+    /// 按引擎选择适配器；适配器已覆盖的操作只在这里出现一次引擎分支。
     pub fn into_adapter(self) -> Box<dyn DatabaseAdapter> {
         match self {
             Self::MySql(pool) => Box::new(MySqlDatabaseAdapter::new(pool)),

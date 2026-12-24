@@ -7,7 +7,7 @@ use super::sqlserver::build_sqlserver_pool;
 use crate::db_ws::models::types::{
     AddColumnRequest, AddForeignKeyRequest, AlterColumnPlacement, AlterColumnRequest,
     ConnectionConfig, CreateIndexColumn, CreateIndexRequest, CreateTableColumnDef,
-    CreateTableRequest, DatabaseType, SqlCompletionForeignKeyResult,
+    CreateTableRequest, CreateTriggerRequest, DatabaseType, SqlCompletionForeignKeyResult,
 };
 use std::sync::{Arc, Mutex};
 
@@ -698,6 +698,202 @@ async fn indexes_and_foreign_keys_are_validated_before_connecting() {
     }
 }
 
+const TRIGGER_NAME_ERROR: &str = "触发器名称不能为空";
+const EVENT_ERROR: &str = "当前数据库类型不支持 EVENT 管理";
+
+fn trigger_request(name: &str, timing: &str, body: &str) -> CreateTriggerRequest {
+    CreateTriggerRequest {
+        name: name.into(),
+        timing: timing.into(),
+        event: "INSERT".into(),
+        body: body.into(),
+    }
+}
+
+#[tokio::test]
+async fn trigger_previews_use_each_engine_dialect_and_drop_the_original_name_first() {
+    // 依次为语句体、新建语句、重建语句；MySQL 重建须读取旧触发器，由真实库测试覆盖。
+    type Case = (&'static str, &'static str, Option<[&'static str; 2]>);
+    let cases: [Case; 4] = [
+        (
+            "SET NEW.name = 'new'",
+            "CREATE TRIGGER `app`.`new_trigger` AFTER INSERT ON `app`.`users` FOR EACH ROW\nSET NEW.name = 'new'",
+            None,
+        ),
+        (
+            "EXECUTE FUNCTION app.log_change()",
+            "CREATE TRIGGER \"new_trigger\" AFTER INSERT ON \"app\".\"users\"\nFOR EACH ROW\nEXECUTE FUNCTION app.log_change()",
+            Some([
+                "DROP TRIGGER IF EXISTS \"old`trigger\" ON \"app\".\"users\"",
+                "CREATE TRIGGER \"new_trigger\" AFTER INSERT ON \"app\".\"users\"\nFOR EACH ROW\nEXECUTE FUNCTION app.log_change()",
+            ]),
+        ),
+        (
+            "BEGIN SELECT 1; END",
+            "CREATE TRIGGER \"new_trigger\"\nAFTER INSERT ON \"app\".\"users\"\nBEGIN SELECT 1; END",
+            Some([
+                "DROP TRIGGER \"app\".\"old`trigger\"",
+                "CREATE TRIGGER \"new_trigger\"\nAFTER INSERT ON \"app\".\"users\"\nBEGIN SELECT 1; END",
+            ]),
+        ),
+        // SQL Server 只在新建时把语句体包进 BEGIN ... END。
+        (
+            "SELECT 1;",
+            "CREATE TRIGGER [app].[new_trigger] ON [app].[users]\nAFTER INSERT\nAS\nBEGIN\n  SET NOCOUNT ON;\n  SELECT 1;\nEND",
+            Some([
+                "DROP TRIGGER [app].[old`trigger]",
+                "CREATE TRIGGER [app].[new_trigger] ON [app].[users]\nAFTER INSERT\nAS\nSELECT 1;",
+            ]),
+        ),
+    ];
+    for ((_, adapter), (body, created, rebuilt)) in offline_adapters().into_iter().zip(cases) {
+        let request = trigger_request("new_trigger", "AFTER", body);
+        assert_eq!(
+            adapter.trigger_sqls("app", "users", &request, None).await,
+            Ok(vec![created.to_string()])
+        );
+        if let Some(rebuilt) = rebuilt {
+            assert_eq!(
+                adapter
+                    .trigger_sqls("app", "users", &request, Some("old`trigger"))
+                    .await,
+                Ok(rebuilt.map(str::to_string).to_vec())
+            );
+        }
+    }
+}
+
+/// 触发器和例程校验先于建立连接：这里的地址都不可达，返回的仍应是校验错误。
+#[tokio::test]
+async fn triggers_and_routines_are_validated_before_connecting() {
+    for (database_type, adapter) in offline_adapters() {
+        if database_type == DatabaseType::ClickHouse {
+            continue;
+        }
+        let bad_name = trigger_request("", "AFTER", "x");
+        let bad_timing = trigger_request("t", "DURING", "x");
+        for request in [&bad_name, &bad_timing] {
+            let expected = adapter.create_trigger("app", "t", request).await;
+            let error = expected.clone().unwrap_err();
+            assert!(error.contains("触发器"), "{database_type:?}: {error}");
+            assert_eq!(
+                adapter.rebuild_trigger("app", "t", "old", request).await,
+                expected
+            );
+            for original_name in [None, Some("old")] {
+                assert_eq!(
+                    adapter
+                        .trigger_sqls("app", "t", request, original_name)
+                        .await
+                        .map(|_| ()),
+                    expected
+                );
+            }
+        }
+        let valid = trigger_request("t", "AFTER", "x");
+        assert_eq!(
+            adapter.rebuild_trigger("app", "t", "", &valid).await,
+            Err(TRIGGER_NAME_ERROR.to_string())
+        );
+        assert_eq!(
+            adapter.drop_trigger("app", None, "").await,
+            Err(TRIGGER_NAME_ERROR.to_string())
+        );
+        if database_type == DatabaseType::MySql {
+            let error = "例程类型必须为 PROCEDURE 或 FUNCTION".to_string();
+            assert_eq!(
+                adapter.routine_definition("app", "r", "VIEW", None).await,
+                Err(error.clone())
+            );
+            assert_eq!(
+                adapter.drop_routine("app", "r", "VIEW", None).await,
+                Err(error)
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn unsupported_trigger_routine_and_event_operations_keep_engine_specific_messages() {
+    // 参数同时非法时，不支持的引擎仍直接返回不支持。
+    let trigger = trigger_request("", "", "");
+    for (database_type, adapter) in offline_adapters() {
+        let event_error = match database_type {
+            DatabaseType::MySql => continue,
+            DatabaseType::SqlServer => {
+                "SQL Server 暂不支持 EVENT；请使用 SQL Server Agent 或 SQL 编辑器中的作业管理方式"
+            }
+            _ => EVENT_ERROR,
+        };
+        assert_eq!(adapter.list_events("app").await.unwrap_err(), event_error);
+        assert_eq!(
+            adapter.event_definition("app", "e").await,
+            Err(event_error.to_string())
+        );
+        assert_eq!(
+            adapter.drop_event("app", "e").await,
+            Err(event_error.to_string())
+        );
+        assert_eq!(
+            adapter.set_event_enabled("app", "e", true).await,
+            Err(event_error.to_string())
+        );
+
+        let (read_error, drop_error) = match database_type {
+            DatabaseType::Sqlite => ("SQLite 暂不支持该操作", "SQLite 暂不支持该操作"),
+            DatabaseType::ClickHouse => (CLICKHOUSE_READ_ERROR, CLICKHOUSE_WRITE_ERROR),
+            DatabaseType::SqlServer => (
+                "",
+                "SQL Server 存储过程/函数当前仅支持列表和定义查看，请使用 SQL 编辑器执行删除",
+            ),
+            _ => continue,
+        };
+        assert_eq!(
+            adapter.drop_routine("app", "r", "VIEW", None).await,
+            Err(drop_error.to_string())
+        );
+        if database_type == DatabaseType::SqlServer {
+            continue;
+        }
+        assert_eq!(
+            adapter.list_routines("app", None).await.unwrap_err(),
+            read_error
+        );
+        assert_eq!(
+            adapter.routine_definition("app", "r", "VIEW", None).await,
+            Err(read_error.to_string())
+        );
+        if database_type == DatabaseType::Sqlite {
+            continue;
+        }
+        assert_eq!(
+            adapter.list_triggers("app", None).await.unwrap_err(),
+            CLICKHOUSE_READ_ERROR
+        );
+        assert_eq!(
+            adapter.trigger_definition("app", None, "").await,
+            Err(CLICKHOUSE_READ_ERROR.to_string())
+        );
+        let write_error = Err(CLICKHOUSE_WRITE_ERROR.to_string());
+        assert_eq!(
+            adapter.create_trigger("app", "t", &trigger).await,
+            write_error
+        );
+        assert_eq!(
+            adapter.rebuild_trigger("app", "t", "", &trigger).await,
+            write_error
+        );
+        assert_eq!(adapter.drop_trigger("app", None, "").await, write_error);
+        assert_eq!(
+            adapter
+                .trigger_sqls("app", "t", &trigger, None)
+                .await
+                .map(|_| ()),
+            write_error
+        );
+    }
+}
+
 /// 每个索引一行：`名称 类型 [primary] [unique] (列 排序方向, ...) 注释`。
 async fn index_summaries(
     adapter: &dyn DatabaseAdapter,
@@ -1035,6 +1231,85 @@ async fn sqlite_index_lifecycle_and_foreign_key_listing() {
     }
     let completion = adapter.sql_completion_foreign_keys("main").await.unwrap();
     assert_eq!(completion.foreign_keys.len(), 1);
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+async fn mysql_live_routine_and_event_lifecycle() {
+    use mysql_async::prelude::*;
+    let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+    let (pool, adapter) = mysql_adapter(&url);
+    let database = "adapter_routines";
+    adapter.create_database(database, CHARSET).await.unwrap();
+    let mut conn = pool.get_conn().await.unwrap();
+    for sql in [
+        "CREATE PROCEDURE adapter_routines.`r``1`() SELECT 1",
+        "CREATE FUNCTION adapter_routines.`r``1`() RETURNS int DETERMINISTIC RETURN 2",
+        "CREATE EVENT adapter_routines.`e``1` ON SCHEDULE EVERY 1 DAY DO SELECT 3",
+    ] {
+        conn.query_drop(sql).await.unwrap();
+    }
+    drop(conn);
+
+    let routines = |routine_type: Option<&'static str>| {
+        let adapter = &adapter;
+        async move {
+            adapter
+                .list_routines(database, routine_type)
+                .await
+                .map(|routines| {
+                    routines
+                        .into_iter()
+                        .map(|routine| format!("{} {}", routine.routine_type, routine.name))
+                        .collect::<Vec<_>>()
+                })
+        }
+    };
+    assert_eq!(
+        routines(None).await.unwrap(),
+        ["FUNCTION r`1", "PROCEDURE r`1"]
+    );
+    for routine in adapter.list_routines(database, None).await.unwrap() {
+        // 形如 2026-01-02 03:04:05。
+        assert_eq!(routine.created.unwrap().len(), 19);
+        assert_eq!(routine.last_altered.unwrap().len(), 19);
+    }
+    assert_eq!(
+        routines(Some("procedure")).await.unwrap(),
+        ["PROCEDURE r`1"]
+    );
+    assert!(routines(Some("VIEW"))
+        .await
+        .unwrap_err()
+        .starts_with("routine_type 仅支持"));
+    for (routine_type, body) in [("PROCEDURE", "SELECT 1"), ("function", "RETURN 2")] {
+        let definition = adapter
+            .routine_definition(database, "r`1", routine_type, None)
+            .await
+            .unwrap();
+        assert!(definition.contains(body), "{definition}");
+    }
+    // 同名的存储过程和函数互不影响。
+    adapter
+        .drop_routine(database, "r`1", "PROCEDURE", None)
+        .await
+        .unwrap();
+    assert_eq!(routines(None).await.unwrap(), ["FUNCTION r`1"]);
+
+    let definition = adapter.event_definition(database, "e`1").await.unwrap();
+    assert!(definition.contains("SELECT 3"), "{definition}");
+    for (enabled, status) in [(false, "DISABLED"), (true, "ENABLED")] {
+        adapter
+            .set_event_enabled(database, "e`1", enabled)
+            .await
+            .unwrap();
+        let events = adapter.list_events(database).await.unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!((&*events[0].name, &*events[0].status), ("e`1", status));
+    }
+    adapter.drop_event(database, "e`1").await.unwrap();
+    assert!(adapter.list_events(database).await.unwrap().is_empty());
+    adapter.drop_database(database).await.unwrap();
 }
 
 #[tokio::test]

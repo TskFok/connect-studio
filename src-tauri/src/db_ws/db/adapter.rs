@@ -3,12 +3,13 @@ use crate::db_ws::db::connection::DatabasePoolHandle;
 use crate::db_ws::db::sql_utils::{validate_column_extra, validate_column_type};
 use crate::db_ws::db::sqlserver::SqlServerPool;
 use crate::db_ws::db::{
-    clickhouse_ddl, mysql_ddl, mysql_objects, postgres_ddl, postgres_objects, sqlite,
-    sqlserver_ddl, sqlserver_objects,
+    clickhouse_ddl, mysql_ddl, mysql_objects, mysql_routines, mysql_triggers, postgres_ddl,
+    postgres_objects, sqlite, sqlserver_ddl, sqlserver_objects,
 };
 use crate::db_ws::models::types::{
     AddColumnRequest, AddForeignKeyRequest, AlterColumnRequest, CreateIndexRequest,
-    CreateTableRequest, DatabaseType, ForeignKeyInfo, IndexInfo, SqlCompletionForeignKeyResult,
+    CreateTableRequest, CreateTriggerRequest, DatabaseType, EventInfo, ForeignKeyInfo, IndexInfo,
+    RoutineInfo, SqlCompletionForeignKeyResult, TriggerInfo,
 };
 use deadpool_postgres::Pool as PgPool;
 use deadpool_sqlite::Pool as SqlitePool;
@@ -25,8 +26,8 @@ pub struct DatabaseCharset<'a> {
     pub collation: &'a str,
 }
 
-/// 各数据库引擎的统一入口，目前覆盖库、表、列、索引和外键的
-/// 增删改及其 SQL 预览，以及索引和外键的查询。
+/// 各数据库引擎的统一入口，目前覆盖库、表、列、索引、外键和触发器的
+/// 增删改及其 SQL 预览，存储过程、函数和定时事件的管理，以及索引、外键和触发器的查询。
 ///
 /// 「库」在 PostgreSQL / SQL Server 下指 schema。所有引擎相关的方法都没有默认实现：
 /// 不支持的操作必须由该引擎明确返回错误，新增引擎时遗漏会直接编译失败。
@@ -215,6 +216,95 @@ pub trait DatabaseAdapter: Send + Sync {
         constraint_name: &'a str,
     ) -> DdlFuture<'a>;
 
+    fn list_triggers<'a>(
+        &'a self,
+        database: &'a str,
+        table: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<TriggerInfo>>;
+
+    fn trigger_definition<'a>(
+        &'a self,
+        database: &'a str,
+        table: Option<&'a str>,
+        trigger_name: &'a str,
+    ) -> DdlFuture<'a, String>;
+
+    fn create_trigger<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateTriggerRequest,
+    ) -> DdlFuture<'a>;
+
+    /// 执行 `trigger_sqls` 给出的重建语句；失败时保留旧触发器，无法放进事务的 MySQL 改为恢复旧定义。
+    fn rebuild_trigger<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        original_name: &'a str,
+        request: &'a CreateTriggerRequest,
+    ) -> DdlFuture<'a>;
+
+    /// PostgreSQL 的触发器名称只在表内唯一，未指定表时按名称查找；其他引擎忽略 `table`。
+    fn drop_trigger<'a>(
+        &'a self,
+        database: &'a str,
+        table: Option<&'a str>,
+        trigger_name: &'a str,
+    ) -> DdlFuture<'a>;
+
+    /// 触发器新增或重建预览：重建时先删除旧触发器，但先完成 CREATE 校验。
+    /// MySQL 重建须读取旧触发器的会话设置，不执行 DDL。
+    fn trigger_sqls<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateTriggerRequest,
+        original_name: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<String>>;
+
+    /// `routine_type` 为 PROCEDURE 或 FUNCTION，留空时两者都列出。
+    fn list_routines<'a>(
+        &'a self,
+        database: &'a str,
+        routine_type: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<RoutineInfo>>;
+
+    /// `identity_arguments` 只有 PostgreSQL 使用，用于区分重载。
+    fn routine_definition<'a>(
+        &'a self,
+        database: &'a str,
+        routine_name: &'a str,
+        routine_type: &'a str,
+        identity_arguments: Option<&'a str>,
+    ) -> DdlFuture<'a, String>;
+
+    fn drop_routine<'a>(
+        &'a self,
+        database: &'a str,
+        routine_name: &'a str,
+        routine_type: &'a str,
+        identity_arguments: Option<&'a str>,
+    ) -> DdlFuture<'a>;
+
+    /// 定时事件只有 MySQL 支持。
+    fn list_events<'a>(&'a self, database: &'a str) -> DdlFuture<'a, Vec<EventInfo>>;
+
+    fn event_definition<'a>(
+        &'a self,
+        database: &'a str,
+        event_name: &'a str,
+    ) -> DdlFuture<'a, String>;
+
+    fn drop_event<'a>(&'a self, database: &'a str, event_name: &'a str) -> DdlFuture<'a>;
+
+    fn set_event_enabled<'a>(
+        &'a self,
+        database: &'a str,
+        event_name: &'a str,
+        enabled: bool,
+    ) -> DdlFuture<'a>;
+
     /// 表属性预览：先重命名，再对新表名修改引擎。
     fn table_properties_sqls(
         &self,
@@ -266,6 +356,9 @@ const POSTGRES_ENGINE_UNSUPPORTED: &str = "PostgreSQL 不支持修改存储引�
 const SQLSERVER_CHARSET_UNSUPPORTED: &str = "SQL Server 暂不支持修改数据库字符集/排序规则";
 const SQLITE_FOREIGN_KEY_WRITE_UNSUPPORTED: &str =
     "SQLite 暂不支持通过当前入口新增或删除外键，请通过重建表结构完成该操作";
+const SQLSERVER_DROP_ROUTINE_UNSUPPORTED: &str =
+    "SQL Server 存储过程/函数当前仅支持列表和定义查看，请使用 SQL 编辑器执行删除";
+const EVENT_UNSUPPORTED: &str = "当前数据库类型不支持 EVENT 管理";
 const CLICKHOUSE_CHARSET_UNSUPPORTED: &str = "ClickHouse 不支持修改数据库字符集/排序规则";
 const CLICKHOUSE_ENGINE_UNSUPPORTED: &str =
     "ClickHouse 暂不支持通过表结构面板修改表引擎，请使用 SQL 编辑器执行明确的 ALTER TABLE";
@@ -640,6 +733,159 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
             constraint_name,
         ))
     }
+
+    fn list_triggers<'a>(
+        &'a self,
+        database: &'a str,
+        table: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<TriggerInfo>> {
+        Box::pin(mysql_triggers::list_triggers(&self.pool, database, table))
+    }
+
+    fn trigger_definition<'a>(
+        &'a self,
+        database: &'a str,
+        _table: Option<&'a str>,
+        trigger_name: &'a str,
+    ) -> DdlFuture<'a, String> {
+        Box::pin(mysql_triggers::get_trigger_definition(
+            &self.pool,
+            database,
+            trigger_name,
+        ))
+    }
+
+    fn create_trigger<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateTriggerRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(mysql_triggers::create_trigger(
+            &self.pool, database, table, request,
+        ))
+    }
+
+    fn rebuild_trigger<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        original_name: &'a str,
+        request: &'a CreateTriggerRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(mysql_triggers::rebuild_trigger(
+            &self.pool,
+            database,
+            table,
+            original_name,
+            request,
+        ))
+    }
+
+    fn drop_trigger<'a>(
+        &'a self,
+        database: &'a str,
+        _table: Option<&'a str>,
+        trigger_name: &'a str,
+    ) -> DdlFuture<'a> {
+        Box::pin(mysql_triggers::drop_trigger(
+            &self.pool,
+            database,
+            trigger_name,
+        ))
+    }
+
+    fn trigger_sqls<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateTriggerRequest,
+        original_name: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            match original_name {
+                None => mysql_triggers::build_create_trigger_sql(database, table, request)
+                    .map(|sql| vec![sql]),
+                Some(name) => {
+                    mysql_triggers::preview_rebuild_trigger(
+                        &self.pool, database, table, name, request,
+                    )
+                    .await
+                }
+            }
+        })
+    }
+
+    fn list_routines<'a>(
+        &'a self,
+        database: &'a str,
+        routine_type: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<RoutineInfo>> {
+        Box::pin(mysql_routines::list_routines(
+            &self.pool,
+            database,
+            routine_type,
+        ))
+    }
+
+    fn routine_definition<'a>(
+        &'a self,
+        database: &'a str,
+        routine_name: &'a str,
+        routine_type: &'a str,
+        _identity_arguments: Option<&'a str>,
+    ) -> DdlFuture<'a, String> {
+        Box::pin(mysql_routines::get_routine_definition(
+            &self.pool,
+            database,
+            routine_name,
+            routine_type,
+        ))
+    }
+
+    fn drop_routine<'a>(
+        &'a self,
+        database: &'a str,
+        routine_name: &'a str,
+        routine_type: &'a str,
+        _identity_arguments: Option<&'a str>,
+    ) -> DdlFuture<'a> {
+        Box::pin(mysql_routines::drop_routine(
+            &self.pool,
+            database,
+            routine_name,
+            routine_type,
+        ))
+    }
+
+    fn list_events<'a>(&'a self, database: &'a str) -> DdlFuture<'a, Vec<EventInfo>> {
+        Box::pin(mysql_routines::list_events(&self.pool, database))
+    }
+
+    fn event_definition<'a>(
+        &'a self,
+        database: &'a str,
+        event_name: &'a str,
+    ) -> DdlFuture<'a, String> {
+        Box::pin(mysql_routines::get_event_definition(
+            &self.pool, database, event_name,
+        ))
+    }
+
+    fn drop_event<'a>(&'a self, database: &'a str, event_name: &'a str) -> DdlFuture<'a> {
+        Box::pin(mysql_routines::drop_event(&self.pool, database, event_name))
+    }
+
+    fn set_event_enabled<'a>(
+        &'a self,
+        database: &'a str,
+        event_name: &'a str,
+        enabled: bool,
+    ) -> DdlFuture<'a> {
+        Box::pin(mysql_routines::set_event_enabled(
+            &self.pool, database, event_name, enabled,
+        ))
+    }
 }
 
 impl PostgresDatabaseAdapter {
@@ -938,6 +1184,158 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
             constraint_name,
         ))
     }
+
+    fn list_triggers<'a>(
+        &'a self,
+        database: &'a str,
+        table: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<TriggerInfo>> {
+        Box::pin(postgres_objects::list_triggers(&self.pool, database, table))
+    }
+
+    fn trigger_definition<'a>(
+        &'a self,
+        database: &'a str,
+        table: Option<&'a str>,
+        trigger_name: &'a str,
+    ) -> DdlFuture<'a, String> {
+        Box::pin(postgres_objects::get_trigger_definition(
+            &self.pool,
+            database,
+            table,
+            trigger_name,
+        ))
+    }
+
+    fn create_trigger<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateTriggerRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(postgres_objects::create_trigger(
+            &self.pool, database, table, request,
+        ))
+    }
+
+    fn rebuild_trigger<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        original_name: &'a str,
+        request: &'a CreateTriggerRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(async move {
+            let sqls = self
+                .trigger_sqls(database, table, request, Some(original_name))
+                .await?;
+            postgres_ddl::run_sqls(&self.pool, "修改触发器", &sqls).await
+        })
+    }
+
+    fn drop_trigger<'a>(
+        &'a self,
+        database: &'a str,
+        table: Option<&'a str>,
+        trigger_name: &'a str,
+    ) -> DdlFuture<'a> {
+        Box::pin(postgres_objects::drop_trigger(
+            &self.pool,
+            database,
+            table,
+            trigger_name,
+        ))
+    }
+
+    fn trigger_sqls<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateTriggerRequest,
+        original_name: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            postgres_objects::validate_trigger_params(request)?;
+            let create_sql = postgres_objects::build_create_trigger_sql(database, table, request);
+            let mut sqls = Vec::new();
+            if let Some(name) = original_name {
+                sqls.push(postgres_objects::build_drop_trigger_sql(
+                    database, table, name,
+                )?);
+            }
+            sqls.push(create_sql);
+            Ok(sqls)
+        })
+    }
+
+    fn list_routines<'a>(
+        &'a self,
+        database: &'a str,
+        routine_type: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<RoutineInfo>> {
+        Box::pin(postgres_objects::list_routines(
+            &self.pool,
+            database,
+            routine_type,
+        ))
+    }
+
+    fn routine_definition<'a>(
+        &'a self,
+        database: &'a str,
+        routine_name: &'a str,
+        routine_type: &'a str,
+        identity_arguments: Option<&'a str>,
+    ) -> DdlFuture<'a, String> {
+        Box::pin(postgres_objects::get_routine_definition(
+            &self.pool,
+            database,
+            routine_name,
+            routine_type,
+            identity_arguments,
+        ))
+    }
+
+    fn drop_routine<'a>(
+        &'a self,
+        database: &'a str,
+        routine_name: &'a str,
+        routine_type: &'a str,
+        identity_arguments: Option<&'a str>,
+    ) -> DdlFuture<'a> {
+        Box::pin(postgres_objects::drop_routine(
+            &self.pool,
+            database,
+            routine_name,
+            routine_type,
+            identity_arguments,
+        ))
+    }
+
+    fn list_events<'a>(&'a self, _database: &'a str) -> DdlFuture<'a, Vec<EventInfo>> {
+        unsupported(EVENT_UNSUPPORTED)
+    }
+
+    fn event_definition<'a>(
+        &'a self,
+        _database: &'a str,
+        _event_name: &'a str,
+    ) -> DdlFuture<'a, String> {
+        unsupported(EVENT_UNSUPPORTED)
+    }
+
+    fn drop_event<'a>(&'a self, _database: &'a str, _event_name: &'a str) -> DdlFuture<'a> {
+        unsupported(EVENT_UNSUPPORTED)
+    }
+
+    fn set_event_enabled<'a>(
+        &'a self,
+        _database: &'a str,
+        _event_name: &'a str,
+        _enabled: bool,
+    ) -> DdlFuture<'a> {
+        unsupported(EVENT_UNSUPPORTED)
+    }
 }
 
 impl SqliteDatabaseAdapter {
@@ -1204,6 +1602,132 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
         _constraint_name: &'a str,
     ) -> DdlFuture<'a> {
         unsupported(SQLITE_FOREIGN_KEY_WRITE_UNSUPPORTED)
+    }
+
+    fn list_triggers<'a>(
+        &'a self,
+        database: &'a str,
+        table: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<TriggerInfo>> {
+        Box::pin(sqlite::list_triggers(&self.pool, database, table))
+    }
+
+    fn trigger_definition<'a>(
+        &'a self,
+        database: &'a str,
+        table: Option<&'a str>,
+        trigger_name: &'a str,
+    ) -> DdlFuture<'a, String> {
+        Box::pin(sqlite::get_trigger_definition(
+            &self.pool,
+            database,
+            trigger_name,
+            table,
+        ))
+    }
+
+    fn create_trigger<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateTriggerRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(sqlite::create_trigger(&self.pool, database, table, request))
+    }
+
+    fn rebuild_trigger<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        original_name: &'a str,
+        request: &'a CreateTriggerRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(async move {
+            let sqls = self
+                .trigger_sqls(database, table, request, Some(original_name))
+                .await?;
+            sqlite::execute_ddl_transaction(&self.pool, "修改触发器", sqls).await
+        })
+    }
+
+    fn drop_trigger<'a>(
+        &'a self,
+        database: &'a str,
+        _table: Option<&'a str>,
+        trigger_name: &'a str,
+    ) -> DdlFuture<'a> {
+        Box::pin(sqlite::drop_trigger(&self.pool, database, trigger_name))
+    }
+
+    fn trigger_sqls<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateTriggerRequest,
+        original_name: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            let create_sql = sqlite::build_sqlite_create_trigger_sql(database, table, request)?;
+            let mut sqls = Vec::new();
+            if let Some(name) = original_name {
+                sqls.push(sqlite::build_drop_trigger_sql(database, name)?);
+            }
+            sqls.push(create_sql);
+            Ok(sqls)
+        })
+    }
+
+    fn list_routines<'a>(
+        &'a self,
+        _database: &'a str,
+        _routine_type: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<RoutineInfo>> {
+        unsupported(DatabasePoolHandle::sqlite_unsupported_error())
+    }
+
+    fn routine_definition<'a>(
+        &'a self,
+        _database: &'a str,
+        _routine_name: &'a str,
+        _routine_type: &'a str,
+        _identity_arguments: Option<&'a str>,
+    ) -> DdlFuture<'a, String> {
+        unsupported(DatabasePoolHandle::sqlite_unsupported_error())
+    }
+
+    fn drop_routine<'a>(
+        &'a self,
+        _database: &'a str,
+        _routine_name: &'a str,
+        _routine_type: &'a str,
+        _identity_arguments: Option<&'a str>,
+    ) -> DdlFuture<'a> {
+        unsupported(DatabasePoolHandle::sqlite_unsupported_error())
+    }
+
+    fn list_events<'a>(&'a self, _database: &'a str) -> DdlFuture<'a, Vec<EventInfo>> {
+        unsupported(EVENT_UNSUPPORTED)
+    }
+
+    fn event_definition<'a>(
+        &'a self,
+        _database: &'a str,
+        _event_name: &'a str,
+    ) -> DdlFuture<'a, String> {
+        unsupported(EVENT_UNSUPPORTED)
+    }
+
+    fn drop_event<'a>(&'a self, _database: &'a str, _event_name: &'a str) -> DdlFuture<'a> {
+        unsupported(EVENT_UNSUPPORTED)
+    }
+
+    fn set_event_enabled<'a>(
+        &'a self,
+        _database: &'a str,
+        _event_name: &'a str,
+        _enabled: bool,
+    ) -> DdlFuture<'a> {
+        unsupported(EVENT_UNSUPPORTED)
     }
 }
 
@@ -1500,6 +2024,154 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
             constraint_name,
         ))
     }
+
+    fn list_triggers<'a>(
+        &'a self,
+        database: &'a str,
+        table: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<TriggerInfo>> {
+        Box::pin(sqlserver_objects::list_triggers(
+            &self.pool, database, table,
+        ))
+    }
+
+    fn trigger_definition<'a>(
+        &'a self,
+        database: &'a str,
+        table: Option<&'a str>,
+        trigger_name: &'a str,
+    ) -> DdlFuture<'a, String> {
+        Box::pin(sqlserver_objects::get_trigger_definition(
+            &self.pool,
+            database,
+            table,
+            trigger_name,
+        ))
+    }
+
+    fn create_trigger<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateTriggerRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(sqlserver_objects::create_trigger(
+            &self.pool, database, table, request,
+        ))
+    }
+
+    fn rebuild_trigger<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        original_name: &'a str,
+        request: &'a CreateTriggerRequest,
+    ) -> DdlFuture<'a> {
+        Box::pin(async move {
+            let sqls = self
+                .trigger_sqls(database, table, request, Some(original_name))
+                .await?;
+            sqlserver_ddl::run_sqls(&self.pool, "修改触发器失败", &sqls).await
+        })
+    }
+
+    fn drop_trigger<'a>(
+        &'a self,
+        database: &'a str,
+        _table: Option<&'a str>,
+        trigger_name: &'a str,
+    ) -> DdlFuture<'a> {
+        Box::pin(sqlserver_objects::drop_trigger(
+            &self.pool,
+            database,
+            trigger_name,
+        ))
+    }
+
+    fn trigger_sqls<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        request: &'a CreateTriggerRequest,
+        original_name: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(async move {
+            let Some(name) = original_name else {
+                return Ok(vec![sqlserver_objects::build_create_trigger_sql(
+                    database, table, request,
+                )?]);
+            };
+            // 重建时语句体取自原定义，不再套用新建时的 BEGIN ... END。
+            let create_sql =
+                sqlserver_objects::build_replacement_trigger_sql(database, table, request)?;
+            Ok(vec![
+                sqlserver_objects::build_drop_trigger_sql(database, name)?,
+                create_sql,
+            ])
+        })
+    }
+
+    fn list_routines<'a>(
+        &'a self,
+        database: &'a str,
+        routine_type: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<RoutineInfo>> {
+        Box::pin(sqlserver_objects::list_routines(
+            &self.pool,
+            database,
+            routine_type,
+        ))
+    }
+
+    fn routine_definition<'a>(
+        &'a self,
+        database: &'a str,
+        routine_name: &'a str,
+        routine_type: &'a str,
+        _identity_arguments: Option<&'a str>,
+    ) -> DdlFuture<'a, String> {
+        Box::pin(sqlserver_objects::get_routine_definition(
+            &self.pool,
+            database,
+            routine_name,
+            routine_type,
+        ))
+    }
+
+    fn drop_routine<'a>(
+        &'a self,
+        _database: &'a str,
+        _routine_name: &'a str,
+        _routine_type: &'a str,
+        _identity_arguments: Option<&'a str>,
+    ) -> DdlFuture<'a> {
+        unsupported(SQLSERVER_DROP_ROUTINE_UNSUPPORTED)
+    }
+
+    fn list_events<'a>(&'a self, _database: &'a str) -> DdlFuture<'a, Vec<EventInfo>> {
+        unsupported(sqlserver_objects::sqlserver_events_unsupported())
+    }
+
+    fn event_definition<'a>(
+        &'a self,
+        _database: &'a str,
+        _event_name: &'a str,
+    ) -> DdlFuture<'a, String> {
+        unsupported(sqlserver_objects::sqlserver_events_unsupported())
+    }
+
+    fn drop_event<'a>(&'a self, _database: &'a str, _event_name: &'a str) -> DdlFuture<'a> {
+        unsupported(sqlserver_objects::sqlserver_events_unsupported())
+    }
+
+    fn set_event_enabled<'a>(
+        &'a self,
+        _database: &'a str,
+        _event_name: &'a str,
+        _enabled: bool,
+    ) -> DdlFuture<'a> {
+        unsupported(sqlserver_objects::sqlserver_events_unsupported())
+    }
 }
 
 impl ClickHouseDatabaseAdapter {
@@ -1776,5 +2448,113 @@ impl DatabaseAdapter for ClickHouseDatabaseAdapter {
         _constraint_name: &'a str,
     ) -> DdlFuture<'a> {
         unsupported(DatabasePoolHandle::clickhouse_write_unsupported_error())
+    }
+
+    fn list_triggers<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<TriggerInfo>> {
+        unsupported(DatabasePoolHandle::clickhouse_unsupported_error())
+    }
+
+    fn trigger_definition<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: Option<&'a str>,
+        _trigger_name: &'a str,
+    ) -> DdlFuture<'a, String> {
+        unsupported(DatabasePoolHandle::clickhouse_unsupported_error())
+    }
+
+    fn create_trigger<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _request: &'a CreateTriggerRequest,
+    ) -> DdlFuture<'a> {
+        unsupported(DatabasePoolHandle::clickhouse_write_unsupported_error())
+    }
+
+    fn rebuild_trigger<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _original_name: &'a str,
+        _request: &'a CreateTriggerRequest,
+    ) -> DdlFuture<'a> {
+        unsupported(DatabasePoolHandle::clickhouse_write_unsupported_error())
+    }
+
+    fn drop_trigger<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: Option<&'a str>,
+        _trigger_name: &'a str,
+    ) -> DdlFuture<'a> {
+        unsupported(DatabasePoolHandle::clickhouse_write_unsupported_error())
+    }
+
+    fn trigger_sqls<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _request: &'a CreateTriggerRequest,
+        _original_name: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<String>> {
+        unsupported(DatabasePoolHandle::clickhouse_write_unsupported_error())
+    }
+
+    fn list_routines<'a>(
+        &'a self,
+        _database: &'a str,
+        _routine_type: Option<&'a str>,
+    ) -> DdlFuture<'a, Vec<RoutineInfo>> {
+        unsupported(DatabasePoolHandle::clickhouse_unsupported_error())
+    }
+
+    fn routine_definition<'a>(
+        &'a self,
+        _database: &'a str,
+        _routine_name: &'a str,
+        _routine_type: &'a str,
+        _identity_arguments: Option<&'a str>,
+    ) -> DdlFuture<'a, String> {
+        unsupported(DatabasePoolHandle::clickhouse_unsupported_error())
+    }
+
+    fn drop_routine<'a>(
+        &'a self,
+        _database: &'a str,
+        _routine_name: &'a str,
+        _routine_type: &'a str,
+        _identity_arguments: Option<&'a str>,
+    ) -> DdlFuture<'a> {
+        unsupported(DatabasePoolHandle::clickhouse_write_unsupported_error())
+    }
+
+    fn list_events<'a>(&'a self, _database: &'a str) -> DdlFuture<'a, Vec<EventInfo>> {
+        unsupported(EVENT_UNSUPPORTED)
+    }
+
+    fn event_definition<'a>(
+        &'a self,
+        _database: &'a str,
+        _event_name: &'a str,
+    ) -> DdlFuture<'a, String> {
+        unsupported(EVENT_UNSUPPORTED)
+    }
+
+    fn drop_event<'a>(&'a self, _database: &'a str, _event_name: &'a str) -> DdlFuture<'a> {
+        unsupported(EVENT_UNSUPPORTED)
+    }
+
+    fn set_event_enabled<'a>(
+        &'a self,
+        _database: &'a str,
+        _event_name: &'a str,
+        _enabled: bool,
+    ) -> DdlFuture<'a> {
+        unsupported(EVENT_UNSUPPORTED)
     }
 }
