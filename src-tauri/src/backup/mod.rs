@@ -276,6 +276,15 @@ impl Backup {
         self.elasticsearch.remap(&terminals, mode)?;
         self.api.validate()
     }
+
+    /// 合并还原时保留本机已有的数据库与 Redis 记录，备份内容追加在其后。
+    fn append_existing(&mut self, database: &ConnectionStorageData, redis: &redis::RedisBackup) {
+        let mut merged = database.clone();
+        merged.connections.append(&mut self.database.connections);
+        merged.groups.append(&mut self.database.groups);
+        self.database = merged;
+        self.redis.append(redis);
+    }
 }
 
 fn check_format(format: &str, version: u32, expected: &str) -> Result<(), String> {
@@ -447,11 +456,7 @@ fn restore(app: &AppHandle, mut backup: Backup, mode: Mode) -> Result<Vec<String
         .collect();
     let old_database = load_connection_storage_internal(app)?;
     if mode == Mode::Merge {
-        let mut merged = old_database.clone();
-        merged.connections.append(&mut backup.database.connections);
-        merged.groups.append(&mut backup.database.groups);
-        backup.database = merged;
-        backup.redis.append(&old_redis);
+        backup.append_existing(&old_database, &old_redis);
     }
 
     with_databases(app, |conn| {

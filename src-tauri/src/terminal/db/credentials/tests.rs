@@ -450,7 +450,7 @@ fn v1_migration_with_missing_or_wrong_legacy_key_preserves_data_and_master_store
 }
 
 #[test]
-fn update_and_import_encrypt_values_using_destination_row_identity() {
+fn update_encrypts_values_using_row_identity() {
     let conn = legacy_database(":memory:");
     let store = Arc::new(MemoryMasterKeyStore::default());
     initialize_with_store(&conn, &store).unwrap();
@@ -476,30 +476,8 @@ fn update_and_import_encrypt_values_using_destination_row_identity() {
     let updated_raw = raw_credentials(&conn);
     assert!(updated_raw.0.starts_with(PREFIX));
     assert!(updated_raw.2.starts_with(PREFIX));
-    let export = connection::export_all(&conn).unwrap();
     assert_eq!(
-        export.connections[0].password.as_deref(),
+        connection::list_all(&conn).unwrap()[0].password.as_deref(),
         Some("updated-login-fixture")
     );
-
-    let destination = crate::terminal::db::create_test_db();
-    let imported = connection::import_all(&destination, &export).unwrap();
-    assert_eq!(imported.imported_connections, 1);
-    let restored = connection::list_all(&destination).unwrap();
-    assert_ne!(restored[0].id, "legacy");
-    assert_eq!(restored[0].password, export.connections[0].password);
-    assert_eq!(
-        restored[0].private_key_passphrase,
-        export.connections[0].private_key_passphrase
-    );
-    let imported_raw: (String, String, String) = destination
-        .query_row(
-            "SELECT password, private_key, private_key_passphrase FROM connections",
-            [],
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-        )
-        .unwrap();
-    assert!(imported_raw.0.starts_with(PREFIX));
-    assert!(imported_raw.1.starts_with(PREFIX));
-    assert!(imported_raw.2.starts_with(PREFIX));
 }

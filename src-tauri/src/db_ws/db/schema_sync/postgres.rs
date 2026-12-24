@@ -15,7 +15,6 @@ use super::{
     TableSyncMetadata,
 };
 
-#[allow(dead_code, reason = "将在后续统一同步元数据分发中调用")]
 pub(crate) fn metadata_sql() -> &'static str {
     "SELECT cls.relname AS table_name, cls.relkind::text AS relkind, \
             COALESCE(pg_catalog.obj_description(cls.oid, 'pg_class'), '') AS table_comment, \
@@ -91,7 +90,6 @@ fn aggregate_metadata_rows(rows: Vec<MetadataRow>) -> BTreeMap<String, TableSync
     metadata
 }
 
-#[allow(dead_code, reason = "将在后续统一同步元数据分发中调用")]
 pub(crate) async fn load_metadata(
     pool: &PgPool,
     schema: &str,
@@ -124,7 +122,6 @@ pub(crate) async fn load_metadata(
     Ok(aggregate_metadata_rows(mapped))
 }
 
-#[allow(dead_code, reason = "将在后续统一同步计划分发中调用")]
 pub(crate) fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
     let mut plan = PlanFragments::default();
     match (context.source, context.target) {

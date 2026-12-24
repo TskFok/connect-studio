@@ -1,8 +1,3 @@
-#[cfg(test)]
-use crate::redis_ws::domain::{
-    ConnectionExportDocument, ConnectionImportFailure, ImportConnectionsInput,
-    ImportConnectionsResult,
-};
 use crate::redis_ws::{
     domain::{
         validate_certificate_pem, validate_private_key_pem, ConnectionInfo, ConnectionProfile,
@@ -129,99 +124,6 @@ pub(crate) async fn delete_connection_inner(
     state.cli.close_connection(connection_id).await;
 
     Ok(())
-}
-
-#[cfg(test)]
-pub(crate) async fn export_connections_inner(
-    state: &AppState,
-) -> Result<ConnectionExportDocument, AppError> {
-    let _transaction = state.redis.profile_transaction().await;
-    let profiles = state.profiles.load()?;
-    Ok(ConnectionExportDocument::from_profiles(&profiles))
-}
-
-#[cfg(test)]
-pub(crate) async fn import_connections_inner(
-    state: &AppState,
-    input: ImportConnectionsInput,
-) -> Result<ImportConnectionsResult, AppError> {
-    const MAX_IMPORT_BYTES: usize = 10 * 1024 * 1024;
-    if input.content.len() > MAX_IMPORT_BYTES {
-        return Err(AppError::InvalidInput);
-    }
-
-    let normalized = crate::redis_ws::domain::normalize_import_document(&input.content)?;
-    let ignored_secret_fields = normalized.ignored_secret_fields;
-    let mut imported = Vec::new();
-    let mut failed = Vec::new();
-
-    for entry in normalized.entries {
-        if let Some(unsupported_type) = entry.unsupported_type.as_deref() {
-            failed.push(ConnectionImportFailure {
-                index: entry.source_index,
-                name: non_empty_name(&entry.name),
-                code: AppError::InvalidConnection.code().to_owned(),
-                message: format!("不支持的连接类型或拓扑：{unsupported_type}"),
-            });
-            continue;
-        }
-
-        let profile = ConnectionProfile {
-            ssh: entry.ssh,
-            sentinel: entry.sentinel,
-            cluster: entry.cluster,
-            id: uuid::Uuid::new_v4().to_string(),
-            name: entry.name.clone(),
-            host: entry.host,
-            port: entry.port.unwrap_or_default(),
-            username: entry.username,
-            database: entry.database.unwrap_or_default(),
-            has_password: false,
-            tls: entry.tls,
-            verify_server_cert: entry.verify_server_cert,
-            ca_certificate_name: entry.ca_certificate_name,
-            client_certificate_name: entry.client_certificate_name,
-            has_ca_certificate: false,
-            has_client_certificate: false,
-        };
-
-        if let Err(error) = profile.validate() {
-            failed.push(ConnectionImportFailure {
-                index: entry.source_index,
-                name: non_empty_name(&profile.name),
-                code: error.code().to_owned(),
-                message: error.message().to_owned(),
-            });
-        } else {
-            imported.push(profile);
-        }
-    }
-
-    if !imported.is_empty() {
-        let _transaction = state.redis.profile_transaction().await;
-        let old_profiles = state.profiles.load()?;
-        let mut profiles = old_profiles.clone();
-        profiles.extend(imported.iter().cloned());
-        if state.profiles.save(&profiles).is_err() {
-            state
-                .profiles
-                .save(&old_profiles)
-                .map_err(|_| AppError::PersistenceFailed)?;
-            return Err(AppError::PersistenceFailed);
-        }
-    }
-
-    Ok(ImportConnectionsResult {
-        imported,
-        failed,
-        ignored_secret_fields,
-    })
-}
-
-#[cfg(test)]
-fn non_empty_name(name: &str) -> Option<String> {
-    let name = name.trim();
-    (!name.is_empty()).then(|| name.to_owned())
 }
 
 fn resolve_secrets(
@@ -1003,10 +905,7 @@ mod tests {
         assert!(saved.ssh.as_ref().unwrap().has_password);
         assert!(saved.ssh.as_ref().unwrap().has_known_hosts_file);
         let profile_json = serde_json::to_value(profiles.load().unwrap()).unwrap();
-        let export_json =
-            serde_json::to_value(export_connections_inner(&state).await.unwrap()).unwrap();
         assert!(!json_contains_string(&profile_json, &known_hosts));
-        assert!(!json_contains_string(&export_json, &known_hosts));
     }
 
     #[tokio::test]
@@ -1830,7 +1729,7 @@ mod tests {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-    async fn profile_transaction_delete_rollback_preserves_a_concurrent_import() {
+    async fn profile_transaction_delete_rollback_preserves_a_concurrent_save() {
         let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
         let (resume_tx, resume_rx) = std::sync::mpsc::channel();
         let original = profile("local", "Original", false);
@@ -1848,134 +1747,22 @@ mod tests {
         entered_rx.await.unwrap();
         let second_state = Arc::clone(&state);
         let mut second = tokio::spawn(async move {
-            import_connections_inner(&second_state, ImportConnectionsInput {
-                content: serde_json::json!({"connections":[{"name":"Imported","host":"127.0.0.1","port":6379}]}).to_string(),
-            }).await
+            save_connection_inner(
+                &second_state,
+                save_input(profile("added", "Added", false), None),
+            )
+            .await
         });
 
         let early_result =
             tokio::time::timeout(std::time::Duration::from_millis(100), &mut second).await;
         resume_tx.send(()).unwrap();
         assert_eq!(first.await.unwrap(), Err(AppError::PersistenceFailed));
-        let imported = match early_result {
-            Ok(result) => result.unwrap().unwrap().imported,
-            Err(_) => second.await.unwrap().unwrap().imported,
+        let added = match early_result {
+            Ok(result) => result.unwrap().unwrap(),
+            Err(_) => second.await.unwrap().unwrap(),
         };
-        assert_eq!(
-            profiles.load().unwrap(),
-            vec![original, imported[0].clone()]
-        );
-    }
-
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn profile_transaction_import_rolls_back_a_partial_save_failure() {
-        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
-        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
-        let original = profile("local", "Original", false);
-        let profiles = Arc::new(PausedFailingProfiles {
-            inner: RecordingProfileRepository::new(vec![original.clone()]),
-            gate: Mutex::new(Some((entered_tx, resume_rx))),
-        });
-        let state = AppState::new(profiles.clone(), Arc::new(RecordingSecretStore::new(None)));
-        let import = tokio::spawn(async move {
-            import_connections_inner(&state, ImportConnectionsInput {
-                content: serde_json::json!({"connections":[{"name":"Imported","host":"127.0.0.1","port":6379}]}).to_string(),
-            }).await
-        });
-        entered_rx.await.unwrap();
-        resume_tx.send(()).unwrap();
-        assert_eq!(
-            import.await.unwrap().unwrap_err(),
-            AppError::PersistenceFailed
-        );
-        assert_eq!(profiles.load().unwrap(), vec![original]);
-    }
-
-    #[tokio::test]
-    async fn export_connections_omits_password_and_certificate_material() {
-        let mut profile = profile("tls", "TLS Redis", true);
-        profile.tls = true;
-        profile.ca_certificate_name = Some("Root CA".into());
-        profile.client_certificate_name = Some("Client cert".into());
-        profile.has_ca_certificate = true;
-        profile.has_client_certificate = true;
-        let (state, _, _) = state_with(vec![profile], Some("password"));
-
-        let document = export_connections_inner(&state).await.unwrap();
-        let raw = serde_json::to_string(&document).unwrap();
-
-        assert_eq!(document.version, 2);
-        assert!(!raw.contains("password"));
-        assert!(!raw.contains("BEGIN CERTIFICATE"));
-        assert!(!raw.contains("BEGIN PRIVATE KEY"));
-    }
-
-    #[tokio::test]
-    async fn import_appends_valid_entries_with_fresh_ids_and_reports_invalid_entries() {
-        let (state, profiles, secrets) =
-            state_with(vec![profile("existing", "Existing", false)], None);
-        let result = import_connections_inner(
-            &state,
-            ImportConnectionsInput {
-                content: serde_json::json!({
-                    "connections": [
-                        {
-                            "id": "existing",
-                            "name": "Imported",
-                            "host": "127.0.0.1",
-                            "port": 6379
-                        },
-                        {"name": "Broken", "host": "", "port": 0},
-                        {
-                            "name": "With secret",
-                            "host": "127.0.0.1",
-                            "port": 6379,
-                            "password": "do-not-store"
-                        }
-                    ]
-                })
-                .to_string(),
-            },
-        )
-        .await
-        .unwrap();
-
-        assert_eq!(result.imported.len(), 2);
-        assert_ne!(result.imported[0].id, "existing");
-        assert_eq!(result.failed.len(), 1);
-        assert_eq!(result.failed[0].name.as_deref(), Some("Broken"));
-        assert_eq!(result.ignored_secret_fields, 1);
-        assert_eq!(profiles.current().len(), 3);
-        assert!(secrets
-            .operations()
-            .iter()
-            .all(|operation| !matches!(operation, SecretOperation::Write(_))));
-        assert!(result.imported.iter().all(|profile| !profile.has_password));
-    }
-
-    #[tokio::test]
-    async fn import_returns_persistence_error_without_partial_profile_save() {
-        let (state, profiles, _) = state_with(vec![profile("existing", "Existing", false)], None);
-        profiles.fail_next_saves(&[true]);
-
-        let error = import_connections_inner(
-            &state,
-            ImportConnectionsInput {
-                content: serde_json::json!({
-                    "connections": [{
-                        "name": "Imported",
-                        "host": "127.0.0.1",
-                        "port": 6379
-                    }]
-                })
-                .to_string(),
-            },
-        )
-        .await
-        .unwrap_err();
-
-        assert_eq!(error, AppError::PersistenceFailed);
-        assert_eq!(profiles.current().len(), 1);
+        assert_eq!(profiles.load().unwrap(), vec![original, added]);
     }
 
     #[tokio::test]
@@ -2070,9 +1857,6 @@ mod tests {
         let secret = secrets.read("sentinel").unwrap().unwrap();
         assert_eq!(secret.password.as_deref(), Some("redis-only"));
         assert_eq!(secret.sentinel_password.as_deref(), Some("sentinel-only"));
-        let exported =
-            serde_json::to_string(&export_connections_inner(&state).await.unwrap()).unwrap();
-        assert!(!exported.contains("password"));
         assert!(!serde_json::to_string(&profiles.current())
             .unwrap()
             .contains("sentinel-only"));

@@ -15,6 +15,11 @@ fn encrypted_backup_rejects_wrong_password_tampering_and_versions() {
         .err()
         .unwrap()
         .contains("密码错误"));
+    assert!(encrypt(&payload, "   ")
+        .err()
+        .unwrap()
+        .contains("请输入备份密码"));
+    assert!(decrypt("", "备份密码").err().unwrap().contains("格式"));
     let mut envelope: serde_json::Value = serde_json::from_str(&encrypted).unwrap();
     envelope["version"] = 2.into();
     assert!(decrypt(&envelope.to_string(), "备份密码")
@@ -404,4 +409,165 @@ fn api_backup_transfers_plain_business_data_between_different_local_keys() {
     assert!(api::read(&target, &a).is_err());
     let recovered = serde_json::to_value(api::read(&target, &b).unwrap()).unwrap();
     assert_eq!(recovered, legacy);
+}
+
+#[test]
+fn encrypted_backup_preserves_database_types_groups_and_credentials() {
+    let mut payload = fixture();
+    for (id, kind) in [("mssql", "sqlserver"), ("ch", "clickhouse")] {
+        payload.database.connections.push(
+            serde_json::from_value(serde_json::json!({
+                "id": id, "database_type": kind, "name": id, "host": "db.example.com",
+                "port": 1433, "username": "user", "password": "plain-secret",
+                "database": "appdb", "ssl_mode": "required", "read_only": true,
+                "group_id": "db-group", "ssh": null,
+            }))
+            .unwrap(),
+        );
+    }
+    let encrypted = encrypt(&payload, "迁移密码").unwrap();
+    assert!(!encrypted.contains("plain-secret"));
+    assert!(!encrypted.contains("db.example.com"));
+
+    let restored = decrypt(&encrypted, "迁移密码").unwrap();
+    assert_eq!(
+        serde_json::to_value(&restored.database).unwrap(),
+        serde_json::to_value(&payload.database).unwrap()
+    );
+    let kinds: Vec<_> = restored
+        .database
+        .connections
+        .iter()
+        .map(|connection| serde_json::to_value(connection.database_type).unwrap())
+        .collect();
+    assert_eq!(kinds, ["mysql", "sqlserver", "clickhouse"]);
+}
+
+#[test]
+fn merge_appends_database_and_redis_entries_after_existing_ones() {
+    let existing = fixture();
+    let mut imported = fixture();
+    imported.remap(Mode::Merge).unwrap();
+    let redis_id = imported.redis.profiles[0].id.clone();
+    imported.append_existing(&existing.database, &existing.redis);
+
+    let database = &imported.database;
+    assert_eq!(database.groups.len(), 2);
+    assert_eq!(database.connections.len(), 2);
+    assert_eq!(database.groups[0].id, "db-group");
+    assert_ne!(database.groups[1].id, "db-group");
+    assert_eq!(database.connections[0].id.as_deref(), Some("db"));
+    assert_ne!(database.connections[1].id.as_deref(), Some("db"));
+    assert_eq!(
+        database.connections[0].group_id.as_deref(),
+        Some("db-group")
+    );
+    assert_eq!(
+        database.connections[1].group_id.as_deref(),
+        Some(database.groups[1].id.as_str())
+    );
+    assert_eq!(
+        database.connections[1].password.as_deref(),
+        Some("db-password")
+    );
+
+    let ids: Vec<_> = imported.redis.profiles.iter().map(|p| &p.id).collect();
+    assert_eq!(ids, ["redis", redis_id.as_str()]);
+    assert_eq!(
+        imported.redis.connection_tags["redis"],
+        imported.redis.connection_tags[&redis_id]
+    );
+}
+
+#[test]
+fn terminal_restore_preserves_fields_and_reencrypts_credentials_for_new_rows() {
+    let mut backup = fixture();
+    let connection = &mut backup.terminal.connections[0];
+    connection.keepalive_interval_secs = 45;
+    connection.keepalive_max = 4;
+    connection.is_important = true;
+    backup.remap(Mode::Merge).unwrap();
+    let conn = crate::terminal::db::create_test_db();
+    terminal::write(&conn, &backup.terminal, Mode::Merge).unwrap();
+
+    let raw: [String; 3] = conn
+        .query_row(
+            "SELECT password, private_key, private_key_passphrase FROM connections",
+            [],
+            |row| Ok([row.get(0)?, row.get(1)?, row.get(2)?]),
+        )
+        .unwrap();
+    assert!(raw.iter().all(|value| value.starts_with("sshx:v1:")));
+    assert_eq!(
+        serde_json::to_value(terminal::read(&conn).unwrap()).unwrap(),
+        serde_json::to_value(&backup.terminal).unwrap()
+    );
+}
+
+/// 首次保存写入数据后仍报错，模拟还原中途失败。
+struct FailingOnceProfiles {
+    inner: crate::redis_ws::persistence::JsonProfileRepository,
+    fail_next: std::sync::atomic::AtomicBool,
+}
+
+impl crate::redis_ws::persistence::ProfileRepository for FailingOnceProfiles {
+    fn load(
+        &self,
+    ) -> Result<Vec<crate::redis_ws::domain::ConnectionProfile>, crate::redis_ws::error::AppError>
+    {
+        self.inner.load()
+    }
+
+    fn save(
+        &self,
+        profiles: &[crate::redis_ws::domain::ConnectionProfile],
+    ) -> Result<(), crate::redis_ws::error::AppError> {
+        self.inner.save(profiles)?;
+        if self
+            .fail_next
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(crate::redis_ws::error::AppError::PersistenceFailed);
+        }
+        Ok(())
+    }
+}
+
+#[test]
+fn failed_redis_restore_rolls_back_profiles_and_credentials() {
+    use crate::redis_ws::persistence::{
+        CredentialVault, JsonProfileRepository, MemoryKeys, NoopSecretStore, SecretStore,
+    };
+    use std::sync::{atomic::Ordering, Arc};
+
+    let dir = tempfile::tempdir().unwrap();
+    let vault = Arc::new(CredentialVault::new(
+        dir.path().join("vault.json"),
+        Arc::new(MemoryKeys::new(4)),
+        Arc::new(NoopSecretStore),
+    ));
+    let profiles = Arc::new(FailingOnceProfiles {
+        inner: JsonProfileRepository::new(dir.path().join("connections.json")),
+        fail_next: false.into(),
+    });
+    let state =
+        RedisAppState::with_data_dir(profiles.clone(), vault.clone(), dir.path().to_owned());
+    fixture().redis.write(&state, &[], false).unwrap();
+    let old = redis::RedisBackup::read(&state, false).unwrap();
+
+    let mut imported = fixture();
+    imported.remap(Mode::Merge).unwrap();
+    let imported_id = imported.redis.profiles[0].id.clone();
+    imported.redis.append(&old);
+    profiles.fail_next.store(true, Ordering::SeqCst);
+    assert!(imported.redis.write(&state, &[], false).is_err());
+    assert!(vault.read(&imported_id).unwrap().is_some());
+
+    old.write(&state, std::slice::from_ref(&imported_id), false)
+        .unwrap();
+    let restored = redis::RedisBackup::read(&state, false).unwrap();
+    assert_eq!(restored.profiles, old.profiles);
+    assert_eq!(restored.connection_tags, old.connection_tags);
+    assert_eq!(restored.secrets["redis"], old.secrets["redis"]);
+    assert!(vault.read(&imported_id).unwrap().is_none());
 }

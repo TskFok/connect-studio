@@ -147,7 +147,6 @@ fn aggregate_metadata_rows(rows: Vec<MetadataRow>) -> BTreeMap<String, TableSync
     metadata
 }
 
-#[allow(dead_code, reason = "将在后续统一同步元数据分发中调用")]
 pub(crate) async fn load_metadata(
     pool: &SqlServerPool,
     schema: &str,
@@ -216,7 +215,6 @@ fn row_optional_string(row: &Row, column: &str) -> Option<String> {
     row.get::<&str, _>(column).map(str::to_string)
 }
 
-#[allow(dead_code, reason = "将在后续统一同步计划分发中调用")]
 pub(crate) fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
     let mut plan = PlanFragments::default();
     match (context.source, context.target) {

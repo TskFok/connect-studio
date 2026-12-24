@@ -62,10 +62,6 @@ pub(crate) fn validate_endpoint_configs(
     Ok(())
 }
 
-#[allow(
-    dead_code,
-    reason = "Task 8 先提供共享目标端守卫，后续数据库同步命令将直接复用"
-)]
 pub(crate) fn validate_sync_target(target: &ConnectionConfig) -> Result<(), String> {
     if target.read_only == Some(true) {
         Err("目标端保存连接配置为只读，不能执行数据库同步".to_string())

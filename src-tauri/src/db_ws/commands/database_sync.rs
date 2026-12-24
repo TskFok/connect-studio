@@ -187,18 +187,6 @@ fn validate_executable_preview(
     Ok(())
 }
 
-#[allow(dead_code, reason = "保留无进度调用方的简洁接口")]
-async fn execute_operations_with<F, Fut>(
-    operations: &[DatabaseSyncOperation],
-    execute: F,
-) -> DatabaseSyncExecutionResult
-where
-    F: FnMut(&str) -> Fut,
-    Fut: Future<Output = Result<(), String>>,
-{
-    execute_operations_with_progress(operations, execute, |_current, _total| {}).await
-}
-
 async fn execute_operations_with_progress<F, Fut, P>(
     operations: &[DatabaseSyncOperation],
     mut execute: F,
@@ -1024,18 +1012,22 @@ mod tests {
         let seen = Arc::new(tokio::sync::Mutex::new(Vec::new()));
         let seen_for_execute = seen.clone();
 
-        let result = execute_operations_with(&operations, move |sql| {
-            let seen = seen_for_execute.clone();
-            let sql = sql.to_string();
-            async move {
-                seen.lock().await.push(sql.clone());
-                if sql == "SQL 3" {
-                    Err("模拟失败".to_string())
-                } else {
-                    Ok(())
+        let result = execute_operations_with_progress(
+            &operations,
+            move |sql| {
+                let seen = seen_for_execute.clone();
+                let sql = sql.to_string();
+                async move {
+                    seen.lock().await.push(sql.clone());
+                    if sql == "SQL 3" {
+                        Err("模拟失败".to_string())
+                    } else {
+                        Ok(())
+                    }
                 }
-            }
-        })
+            },
+            |_, _| {},
+        )
         .await;
 
         assert_eq!(*seen.lock().await, vec!["SQL 1", "SQL 2", "SQL 3"]);
@@ -1057,14 +1049,18 @@ mod tests {
         let seen = Arc::new(tokio::sync::Mutex::new(Vec::new()));
         let seen_for_execute = seen.clone();
 
-        let result = execute_operations_with(&operations, move |sql| {
-            let seen = seen_for_execute.clone();
-            let sql = sql.to_string();
-            async move {
-                seen.lock().await.push(sql);
-                Err("首条失败".to_string())
-            }
-        })
+        let result = execute_operations_with_progress(
+            &operations,
+            move |sql| {
+                let seen = seen_for_execute.clone();
+                let sql = sql.to_string();
+                async move {
+                    seen.lock().await.push(sql);
+                    Err("首条失败".to_string())
+                }
+            },
+            |_, _| {},
+        )
         .await;
 
         assert_eq!(*seen.lock().await, vec!["FAIL"]);

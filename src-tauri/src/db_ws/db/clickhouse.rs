@@ -145,9 +145,6 @@ pub(crate) struct ClickHouseColumnRow {
     comment: String,
     is_in_primary_key: u8,
     is_in_sorting_key: u8,
-    #[allow(dead_code)]
-    #[serde(deserialize_with = "deserialize_u64")]
-    position: u64,
 }
 
 #[derive(Debug, Deserialize, specta::Type)]
@@ -165,9 +162,6 @@ struct ClickHousePrimaryKeyRow {
 #[derive(Debug, Deserialize, specta::Type)]
 struct ClickHouseJsonMeta {
     name: String,
-    #[allow(dead_code)]
-    #[serde(rename = "type")]
-    column_type: String,
 }
 
 #[derive(Debug, Deserialize, specta::Type)]
@@ -183,8 +177,6 @@ struct ClickHouseSessionRow {
     hostname: String,
     database: Option<String>,
     time_zone: String,
-    #[allow(dead_code)]
-    current_user: String,
 }
 
 #[derive(Debug, Deserialize, specta::Type)]
@@ -267,8 +259,7 @@ pub(crate) fn table_structure_sql() -> &'static str {
             default_expression, \
             comment, \
             is_in_primary_key, \
-            is_in_sorting_key, \
-            position \
+            is_in_sorting_key \
      FROM system.columns \
      WHERE database = ? AND table = ? \
      ORDER BY position"
@@ -403,8 +394,7 @@ pub(crate) fn session_info_sql() -> &'static str {
     "SELECT version() AS version, \
             hostName() AS hostname, \
             currentDatabase() AS database, \
-            timezone() AS time_zone, \
-            currentUser() AS current_user"
+            timezone() AS time_zone"
 }
 
 fn readonly_setting_sql() -> &'static str {
@@ -1396,9 +1386,9 @@ mod tests {
     #[test]
     fn clickhouse_column_rows_map_primary_sorting_and_defaults() {
         let json = r#"
-{"name":"id","column_type":"UInt64","default_kind":"","default_expression":"","comment":"identifier","is_in_primary_key":1,"is_in_sorting_key":1,"position":"1"}
-{"name":"name","column_type":"LowCardinality(Nullable(String))","default_kind":"DEFAULT","default_expression":"'anonymous'","comment":"","is_in_primary_key":0,"is_in_sorting_key":0,"position":"2"}
-{"name":"created_at","column_type":"DateTime","default_kind":"MATERIALIZED","default_expression":"now()","comment":"created","is_in_primary_key":0,"is_in_sorting_key":1,"position":"3"}
+{"name":"id","column_type":"UInt64","default_kind":"","default_expression":"","comment":"identifier","is_in_primary_key":1,"is_in_sorting_key":1}
+{"name":"name","column_type":"LowCardinality(Nullable(String))","default_kind":"DEFAULT","default_expression":"'anonymous'","comment":"","is_in_primary_key":0,"is_in_sorting_key":0}
+{"name":"created_at","column_type":"DateTime","default_kind":"MATERIALIZED","default_expression":"now()","comment":"created","is_in_primary_key":0,"is_in_sorting_key":1}
 "#;
 
         let rows: Vec<super::ClickHouseColumnRow> =

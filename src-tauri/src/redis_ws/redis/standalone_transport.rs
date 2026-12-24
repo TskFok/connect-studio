@@ -21,14 +21,14 @@ pub(crate) type BoxedRedisStream = Pin<Box<dyn RedisStream + Send + Sync>>;
 
 struct TunnelRoute {
     endpoint: ConnectionEndpoint,
-    forward: Option<Arc<SshForward>>,
+    forward: Arc<SshForward>,
 }
 
 impl TunnelRoute {
     fn ssh(forward: Arc<SshForward>) -> Self {
         Self {
             endpoint: forward.local_endpoint(),
-            forward: Some(forward),
+            forward,
         }
     }
 
@@ -44,7 +44,7 @@ impl TunnelRoute {
 // unrelated connections still using the previous tunnel (including TLS streams).
 struct ForwardedStream {
     stream: BoxedRedisStream,
-    _forward: Option<Arc<SshForward>>,
+    _forward: Arc<SshForward>,
 }
 
 impl AsyncRead for ForwardedStream {
@@ -191,12 +191,10 @@ pub struct TunneledClient {
     _forward: TunnelLifetime,
 }
 
-#[allow(dead_code)]
 #[derive(Clone)]
 enum TunnelLifetime {
     Ssh(Arc<SshForward>),
     Recoverable(Arc<RecoverableSshTunnel>),
-    Guard(Arc<dyn Send + Sync>),
 }
 
 type ReconnectSsh = dyn Fn() -> futures_util::future::BoxFuture<'static, Result<Arc<SshForward>, AppError>>
@@ -279,26 +277,6 @@ fn check_connection_probe(result: redis::RedisResult<redis::Value>) -> Result<()
 }
 
 impl TunneledClient {
-    pub fn new<G>(
-        redis_info: redis::RedisConnectionInfo,
-        original_endpoint: ConnectionEndpoint,
-        local_endpoint: ConnectionEndpoint,
-        tls: Option<TlsClientMaterial>,
-        forward: Arc<G>,
-    ) -> Self
-    where
-        G: Send + Sync + 'static,
-    {
-        Self {
-            redis_info,
-            original_endpoint,
-            local_endpoint,
-            tls,
-            _forward: TunnelLifetime::Guard(forward),
-        }
-    }
-
-    #[allow(dead_code)]
     pub(super) async fn from_ssh_transport(
         redis_info: redis::RedisConnectionInfo,
         original_endpoint: ConnectionEndpoint,
@@ -323,7 +301,6 @@ impl TunneledClient {
         Ok(client)
     }
 
-    #[allow(dead_code)]
     pub(super) fn from_ssh_forward(
         redis_info: redis::RedisConnectionInfo,
         original_endpoint: ConnectionEndpoint,
@@ -344,15 +321,11 @@ impl TunneledClient {
         F: Fn(TunnelRoute) -> Fut,
         Fut: std::future::Future<Output = Result<T, AppError>>,
     {
-        let TunnelLifetime::Recoverable(tunnel) = &self._forward else {
-            let route = match &self._forward {
-                TunnelLifetime::Ssh(forward) => TunnelRoute::ssh(forward.clone()),
-                _ => TunnelRoute {
-                    endpoint: self.local_endpoint.clone(),
-                    forward: None,
-                },
-            };
-            return connect(route).await;
+        let tunnel = match &self._forward {
+            TunnelLifetime::Ssh(forward) => {
+                return connect(TunnelRoute::ssh(forward.clone())).await;
+            }
+            TunnelLifetime::Recoverable(tunnel) => tunnel,
         };
         let forward = tunnel.state.lock().await.forward.clone();
         let already_recovered = !forward.is_healthy();

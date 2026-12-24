@@ -190,7 +190,7 @@ pub fn cached_table_metadata(context: &PageContext) -> Option<TableMetadata> {
     (entry.created.elapsed() < CACHE_TTL).then(|| entry.value.clone())
 }
 
-#[allow(dead_code, reason = "保留 generation API 供独立元数据读取器使用")]
+#[cfg(test)]
 pub fn metadata_generation(connection: &str) -> u64 {
     cache().generations.get(connection).copied().unwrap_or(0)
 }
@@ -412,7 +412,7 @@ fn valid_cursor<'a>(
     Some((&cursor.value, &metadata.value))
 }
 
-#[allow(dead_code, reason = "保留导航校验入口，普通查询独立复用元数据")]
+#[cfg(test)]
 pub fn cached_metadata_for_navigation(
     context: &PageContext,
     page: u32,

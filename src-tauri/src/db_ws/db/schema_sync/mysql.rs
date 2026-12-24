@@ -17,7 +17,6 @@ use super::{
     TablePlanContext, TableSyncMetadata,
 };
 
-#[allow(dead_code, reason = "将在后续统一同步元数据分发中调用")]
 pub(crate) fn metadata_sql(has_generation_expression: bool) -> String {
     let generation_expression = if has_generation_expression {
         "COALESCE(columns.GENERATION_EXPRESSION, '')"
@@ -131,7 +130,6 @@ fn mysql_primary_key_columns(
     Ok(ordered.into_iter().map(|(_, name)| name).collect())
 }
 
-#[allow(dead_code, reason = "将在后续统一同步元数据分发中调用")]
 pub(crate) async fn load_metadata(
     pool: &Pool,
     schema: &str,
@@ -204,7 +202,6 @@ fn validate_supported_table_shape(metadata: &TableSyncMetadata) -> Result<(), St
     Ok(())
 }
 
-#[allow(dead_code, reason = "将在后续统一同步计划分发中调用")]
 pub(crate) fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
     let mut plan = PlanFragments::default();
     for (table, metadata) in [

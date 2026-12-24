@@ -145,7 +145,6 @@ impl AppError {
 }
 
 /// `AppError` 的 IPC 线上格式，仅用于生成前端绑定，需与下方 `Serialize` 实现保持一致。
-#[allow(dead_code)]
 #[derive(serde::Serialize, specta::Type)]
 #[serde(rename = "AppError")]
 struct AppErrorWire {

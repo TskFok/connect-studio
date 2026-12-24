@@ -45,7 +45,7 @@ struct MetadataRow {
     sampling_key: String,
     comment: String,
     column_name: String,
-    #[allow(dead_code, reason = "用于与原始建表定义交叉校验的保留字段")]
+    /// 用于与原始建表定义交叉校验的保留字段。
     column_type: String,
     default_kind: String,
     default_expression: String,
@@ -162,7 +162,6 @@ fn aggregate_metadata_rows(
         .collect()
 }
 
-#[allow(dead_code, reason = "将在后续统一同步元数据分发中调用")]
 pub(crate) async fn load_metadata(
     client: &Client,
     database: &str,
@@ -712,7 +711,6 @@ fn column_metadata<'a>(
     })
 }
 
-#[allow(dead_code, reason = "将在后续统一同步计划分发中调用")]
 pub(crate) fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
     let mut plan = PlanFragments::default();
     match (context.source, context.target) {

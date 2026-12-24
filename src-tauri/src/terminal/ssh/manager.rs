@@ -106,8 +106,8 @@ impl SessionManager {
             .ok_or_else(|| "会话不存在或已断开".to_string())
     }
 
-    #[allow(dead_code)]
-    pub async fn session_ids(&self) -> Vec<String> {
+    #[cfg(all(test, target_os = "macos"))]
+    async fn session_ids(&self) -> Vec<String> {
         let sessions = self.sessions.lock().await;
         sessions.keys().cloned().collect()
     }

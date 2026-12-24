@@ -39,7 +39,6 @@ pub(crate) enum ColumnSyncMetadata {
         hidden: i64,
         primary_key_ordinal: Option<u32>,
     },
-    #[allow(dead_code, reason = "将在后续 SQL Server 同步方言中使用")]
     SqlServer {
         is_identity: bool,
         identity_seed: Option<String>,
@@ -93,7 +92,6 @@ pub(crate) enum TableSyncMetadata {
         create_sql: String,
         columns: BTreeMap<String, ColumnSyncMetadata>,
     },
-    #[allow(dead_code, reason = "将在后续 SQL Server 同步方言中使用")]
     SqlServer {
         table_comment: String,
         primary_key_constraint: Option<String>,
@@ -121,7 +119,6 @@ pub(crate) enum TableSyncMetadata {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-#[allow(dead_code, reason = "将在后续方言快照加载中构造")]
 pub(crate) struct SyncSchemaSnapshot {
     pub tables: Vec<TableSnapshot>,
     pub metadata: BTreeMap<String, TableSyncMetadata>,
@@ -199,7 +196,6 @@ pub(crate) struct TablePlanContext<'a> {
     pub include_drops: bool,
 }
 
-#[allow(dead_code, reason = "将在后续数据库同步命令中调用")]
 pub(crate) async fn load_sync_schema_snapshot(
     pool: DatabasePoolHandle,
     database: &str,
@@ -383,7 +379,6 @@ fn block_unhandled_table_metadata_differences(
     }
 }
 
-#[allow(dead_code, reason = "将在后续数据库同步命令中调用")]
 pub(crate) fn build_database_sync_preview(
     database_type: DatabaseType,
     request: &DatabaseSyncRequest,
@@ -493,7 +488,6 @@ pub(crate) fn normalize_selected_tables(values: &[String]) -> Result<Vec<String>
 }
 
 #[derive(Serialize, specta::Type)]
-#[allow(dead_code, reason = "暂仅由后续命令尚未接入的计划收口构造")]
 struct FingerprintPayload<'a> {
     request: &'a DatabaseSyncRequest,
     source_tables: BTreeMap<&'a str, (TableSnapshot, Option<&'a TableSyncMetadata>)>,
@@ -503,7 +497,6 @@ struct FingerprintPayload<'a> {
     blockers: &'a [DatabaseSyncBlocker],
 }
 
-#[allow(dead_code, reason = "暂仅由后续命令尚未接入的计划收口调用")]
 fn fingerprint_tables<'a>(
     snapshot: &'a SyncSchemaSnapshot,
     selected: &[String],
@@ -528,7 +521,6 @@ fn fingerprint_tables<'a>(
         .collect()
 }
 
-#[allow(dead_code, reason = "将在后续数据库同步命令中调用")]
 pub(crate) fn finalize_preview(
     request: &DatabaseSyncRequest,
     source: &SyncSchemaSnapshot,
@@ -640,7 +632,6 @@ pub(crate) fn finalize_preview(
     })
 }
 
-#[allow(dead_code, reason = "暂仅由后续命令尚未接入的计划收口调用")]
 fn operation_kind_key(kind: DatabaseSyncOperationKind) -> &'static str {
     match kind {
         DatabaseSyncOperationKind::CreateTable => "create_table",
@@ -653,7 +644,6 @@ fn operation_kind_key(kind: DatabaseSyncOperationKind) -> &'static str {
     }
 }
 
-#[allow(dead_code, reason = "暂仅由后续命令尚未接入的计划收口调用")]
 fn operation_risk_key(risk: DatabaseSyncRisk) -> u8 {
     match risk {
         DatabaseSyncRisk::Normal => 0,
