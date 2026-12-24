@@ -19,6 +19,16 @@ pub async fn list_indexes(
     adapter.list_indexes(&database, &table).await
 }
 
+fn validate_request(request: &CreateIndexRequest) -> Result<(), String> {
+    if request.index_name.is_empty() {
+        return Err("索引名称不能为空".to_string());
+    }
+    if request.columns.is_empty() {
+        return Err("至少需要选择一列".to_string());
+    }
+    Ok(())
+}
+
 /// 创建索引
 #[tauri::command]
 pub async fn create_index(
@@ -28,13 +38,7 @@ pub async fn create_index(
     table: String,
     request: CreateIndexRequest,
 ) -> Result<(), String> {
-    // 验证参数
-    if request.index_name.is_empty() {
-        return Err("索引名称不能为空".to_string());
-    }
-    if request.columns.is_empty() {
-        return Err("至少需要选择一列".to_string());
-    }
+    validate_request(&request)?;
 
     let adapter = state
         .connection_manager
@@ -45,6 +49,34 @@ pub async fn create_index(
         &conn_id,
         &[(Some(&database), Some(&table))],
         adapter.create_index(&database, &table, &request),
+    )
+    .await
+}
+
+/// 用新定义替换已有索引；失败时保留旧索引。
+#[tauri::command]
+pub async fn rebuild_index(
+    state: State<'_, AppState>,
+    conn_id: String,
+    database: String,
+    table: String,
+    original_name: String,
+    request: CreateIndexRequest,
+) -> Result<(), String> {
+    if original_name.is_empty() {
+        return Err("索引名称不能为空".to_string());
+    }
+    validate_request(&request)?;
+
+    let adapter = state
+        .connection_manager
+        .lock()
+        .await
+        .get_adapter_for_write(&conn_id)?;
+    with_table_metadata_invalidation(
+        &conn_id,
+        &[(Some(&database), Some(&table))],
+        adapter.rebuild_index(&database, &table, &original_name, &request),
     )
     .await
 }

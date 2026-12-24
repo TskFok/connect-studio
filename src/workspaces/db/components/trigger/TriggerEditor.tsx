@@ -127,11 +127,17 @@ export function TriggerEditor({
     if (!validate()) return;
     setSubmitting(true);
     try {
-      // 编辑模式: 先删除旧触发器再创建新触发器
       if (editingTrigger) {
-        await api.dropTrigger(connId, database, editingTrigger.name, table);
+        await api.rebuildTrigger(
+          connId,
+          database,
+          table,
+          editingTrigger.name,
+          values
+        );
+      } else {
+        await api.createTrigger(connId, database, table, values);
       }
-      await api.createTrigger(connId, database, table, values);
       onSuccess();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));

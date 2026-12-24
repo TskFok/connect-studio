@@ -88,12 +88,8 @@ pub async fn list_indexes(
     Ok(indexes)
 }
 
-/// 创建索引 SQL，供预览和执行共用。
-pub fn build_create_index_sql(
-    database: &str,
-    table: &str,
-    request: &CreateIndexRequest,
-) -> Result<String, String> {
+/// 校验请求并返回索引种类（如 `UNIQUE INDEX`），以及名称之后的列、方法和注释。
+fn build_index_definition(request: &CreateIndexRequest) -> Result<(&'static str, String), String> {
     if request.index_name.is_empty() {
         return Err("索引名称不能为空".to_string());
     }
@@ -103,7 +99,6 @@ pub fn build_create_index_sql(
     // 构建列定义部分（与单测共用同一实现，避免逻辑漂移）
     let columns_sql = build_columns_sql(&request.columns);
 
-    // 构建 CREATE INDEX SQL
     let index_kind = match request.index_type.to_uppercase().as_str() {
         "UNIQUE" => "UNIQUE INDEX",
         "FULLTEXT" => "FULLTEXT INDEX",
@@ -111,14 +106,7 @@ pub fn build_create_index_sql(
         _ => "INDEX",
     };
 
-    let mut sql = format!(
-        "CREATE {} {} ON {}.{} ({})",
-        index_kind,
-        esc_id(&request.index_name),
-        esc_id(database),
-        esc_id(table),
-        columns_sql.join(", ")
-    );
+    let mut sql = format!("({})", columns_sql.join(", "));
 
     // 添加索引方法 (USING BTREE/HASH)
     if let Some(ref method) = request.index_method {
@@ -135,7 +123,41 @@ pub fn build_create_index_sql(
         }
     }
 
-    Ok(sql)
+    Ok((index_kind, sql))
+}
+
+/// 创建索引 SQL，供预览和执行共用。
+pub fn build_create_index_sql(
+    database: &str,
+    table: &str,
+    request: &CreateIndexRequest,
+) -> Result<String, String> {
+    let (kind, definition) = build_index_definition(request)?;
+    Ok(format!(
+        "CREATE {} {} ON {}.{} {}",
+        kind,
+        esc_id(&request.index_name),
+        esc_id(database),
+        esc_id(table),
+        definition
+    ))
+}
+
+/// 重建索引 SQL。MySQL 的 DDL 会隐式提交，只有合并为一条 `ALTER TABLE` 才能在失败时保留旧索引。
+pub fn build_rebuild_index_sql(
+    database: &str,
+    table: &str,
+    original_name: &str,
+    request: &CreateIndexRequest,
+) -> Result<String, String> {
+    let (kind, definition) = build_index_definition(request)?;
+    Ok(format!(
+        "{}, ADD {} {} {}",
+        build_drop_index_sql(database, table, original_name)?,
+        kind,
+        esc_id(&request.index_name),
+        definition
+    ))
 }
 
 pub fn build_drop_index_sql(

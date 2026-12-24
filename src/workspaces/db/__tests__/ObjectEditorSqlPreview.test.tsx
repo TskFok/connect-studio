@@ -11,7 +11,12 @@ import { invoke } from "@tauri-apps/api/core";
 import { IndexEditor } from "../components/index/IndexEditor";
 import { TriggerEditor } from "../components/trigger/TriggerEditor";
 import { useConnectionStore } from "../stores/connectionStore";
-import type { ColumnInfo, IndexInfo, TriggerInfo } from "../types";
+import type {
+  ColumnInfo,
+  DatabaseType,
+  IndexInfo,
+  TriggerInfo,
+} from "../types";
 import { selectOption } from "./selectOption";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
@@ -127,26 +132,30 @@ async function fillLatestValues(kind: EditorKind, edit: boolean) {
   }
 }
 
+function activateConnection(database_type: DatabaseType) {
+  const connection = {
+    connId: context.connId,
+    config: {
+      id: context.connId,
+      name: "测试",
+      host: "localhost",
+      port: 3306,
+      username: "u",
+      database_type,
+    },
+  };
+  useConnectionStore.setState({
+    activeConnections: { [context.connId]: connection },
+    activeConnId: context.connId,
+    activeConnection: connection,
+  });
+}
+
 describe("索引和触发器 SQL 预览", () => {
   beforeEach(() => {
     vi.mocked(invoke).mockReset();
     vi.mocked(invoke).mockResolvedValue([]);
-    const connection = {
-      connId: context.connId,
-      config: {
-        id: context.connId,
-        name: "测试",
-        host: "localhost",
-        port: 3306,
-        username: "u",
-        database_type: "mysql" as const,
-      },
-    };
-    useConnectionStore.setState({
-      activeConnections: { [context.connId]: connection },
-      activeConnId: context.connId,
-      activeConnection: connection,
-    });
+    activateConnection("mysql");
   });
 
   it.each([
@@ -210,24 +219,28 @@ describe("索引和触发器 SQL 预览", () => {
       fireEvent.click(
         screen.getByRole("button", { name: edit ? /保\s*存/ : /创\s*建/ })
       );
+      if (edit) {
+        // 重建由后端一次完成，前端不能先单独删除旧对象。
+        await waitFor(() =>
+          expect(invoke).toHaveBeenCalledWith(
+            `rebuild_${kind}`,
+            {
+              ...context,
+              originalName: kind === "index" ? "idx_old" : "trg_old",
+              request,
+            },
+            undefined
+          )
+        );
+        expectNoMutation();
+        return;
+      }
       await waitFor(() =>
         expect(invoke).toHaveBeenCalledWith(`create_${kind}`, {
           ...context,
           request,
         }, undefined)
       );
-      if (edit) {
-        expect(invoke).toHaveBeenCalledWith(
-          kind === "index" ? "delete_index" : "drop_trigger",
-          {
-            ...context,
-            ...(kind === "index"
-              ? { indexName: "idx_old" }
-              : { triggerName: "trg_old" }),
-          },
-          undefined
-        );
-      }
     }
   );
 
@@ -323,6 +336,27 @@ describe("索引和触发器 SQL 预览", () => {
       expectNoMutation();
     }
   );
+
+  it.each([
+    ["postgres", "原注释"],
+    ["sqlserver", "原注释"],
+    ["sqlite", undefined],
+  ] as const)("%s 编辑索引时提交的注释为 %s", async (databaseType, comment) => {
+    activateConnection(databaseType);
+    const { onSuccess } = renderEditor("index", true);
+    expect(screen.queryAllByLabelText("注释")).toHaveLength(comment ? 1 : 0);
+    fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    expect(invoke).toHaveBeenCalledWith(
+      "rebuild_index",
+      {
+        ...context,
+        originalName: "idx_old",
+        request: expect.objectContaining({ comment }),
+      },
+      undefined
+    );
+  });
 
   it("前缀长度不是正整数时提示错误，不发送预览请求", async () => {
     renderEditor("index", true);

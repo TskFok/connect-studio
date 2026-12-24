@@ -16,3 +16,5 @@ pub mod runtime;
 pub mod sql_file;
 pub mod temporary_database;
 pub mod trigger;
+#[cfg(test)]
+mod trigger_rebuild_tests;

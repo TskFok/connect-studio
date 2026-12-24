@@ -404,7 +404,11 @@ pub fn build_primary_key_change_sqls(
 // ============================
 
 /// 在同一事务内依次执行；任一语句失败或执行被取消时全部回滚。
-async fn run_sqls(pool: &PgPool, action: &str, sqls: &[String]) -> Result<(), String> {
+pub(in crate::db_ws) async fn run_sqls(
+    pool: &PgPool,
+    action: &str,
+    sqls: &[String],
+) -> Result<(), String> {
     let mut client = get_client_with_retry(pool).await?;
     let tx = client
         .transaction()

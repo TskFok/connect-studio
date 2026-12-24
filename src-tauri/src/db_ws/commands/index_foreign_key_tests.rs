@@ -126,12 +126,27 @@ async fn metadata_cache_index_ddl_invalidates_on_success_and_preserves_on_failur
             "idx_value".into(),
         )
     };
+    let rebuild = |original: &str| {
+        remember_metadata(&ctx, TableMetadata::new(vec![], false));
+        rebuild_index(
+            state(),
+            conn_id.clone(),
+            "main".into(),
+            "items".into(),
+            original.into(),
+            index_request("idx_value", &["id", "value"]),
+        )
+    };
     create().await.unwrap();
     assert!(
         cached_table_metadata(&ctx).is_none(),
         "成功创建索引后必须废弃旧主键证据"
     );
     assert!(create().await.is_err());
+    assert!(cached_table_metadata(&ctx).is_some());
+    rebuild("idx_value").await.unwrap();
+    assert!(cached_table_metadata(&ctx).is_none());
+    assert!(rebuild("missing").await.is_err());
     assert!(cached_table_metadata(&ctx).is_some());
     delete().await.unwrap();
     assert!(cached_table_metadata(&ctx).is_none());
@@ -153,10 +168,19 @@ async fn empty_parameters_are_reported_before_connection_errors() {
             (index_request("idx", &["value"]), connection_error),
         ] {
             assert_eq!(
-                create_index(state(), id(), main(), items(), request).await,
+                create_index(state(), id(), main(), items(), request.clone()).await,
+                Err(expected.to_string())
+            );
+            assert_eq!(
+                rebuild_index(state(), id(), main(), items(), "old".into(), request).await,
                 Err(expected.to_string())
             );
         }
+        let request = index_request("idx", &["value"]);
+        assert_eq!(
+            rebuild_index(state(), id(), main(), items(), String::new(), request).await,
+            Err("索引名称不能为空".to_string())
+        );
         for (name, expected) in [("", "索引名称不能为空"), ("idx", connection_error)] {
             assert_eq!(
                 delete_index(state(), id(), main(), items(), name.into()).await,

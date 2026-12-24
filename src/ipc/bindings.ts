@@ -459,6 +459,8 @@ export const commands = {
 	listIndexes: (connId: string, database: string, table: string, options?: InvokeOptions) => __TAURI_INVOKE<IndexInfo_Serialize[]>("list_indexes", { connId, database, table }, options),
 	/** 创建索引 */
 	createIndex: (connId: string, database: string, table: string, request: CreateIndexRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("create_index", { connId, database, table, request }, options),
+	/** 用新定义替换已有索引；失败时保留旧索引。 */
+	rebuildIndex: (connId: string, database: string, table: string, originalName: string, request: CreateIndexRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("rebuild_index", { connId, database, table, originalName, request }, options),
 	/** 只读预览索引新增或重建；仅约束索引的删除方式需要读取元数据。 */
 	previewIndex: (connId: string, database: string, table: string, request: CreateIndexRequest_Deserialize, originalName: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("preview_index", { connId, database, table, request, originalName }, options),
 	/** 删除索引 */
@@ -469,6 +471,8 @@ export const commands = {
 	getTriggerDefinition: (connId: string, database: string, triggerName: string, table: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string>("get_trigger_definition", { connId, database, triggerName, table }, options),
 	/** 创建触发器 */
 	createTrigger: (connId: string, database: string, table: string, request: CreateTriggerRequest, options?: InvokeOptions) => __TAURI_INVOKE<null>("create_trigger", { connId, database, table, request }, options),
+	/** 用新定义替换已有触发器，执行的语句与预览一致；失败时保留旧触发器。 */
+	rebuildTrigger: (connId: string, database: string, table: string, originalName: string, request: CreateTriggerRequest, options?: InvokeOptions) => __TAURI_INVOKE<null>("rebuild_trigger", { connId, database, table, originalName, request }, options),
 	/** 只读预览触发器新增或重建，复用执行使用的校验与 SQL 构建器。 */
 	previewTrigger: (connId: string, database: string, table: string, request: CreateTriggerRequest, originalName: string | null, options?: InvokeOptions) => __TAURI_INVOKE<string[]>("preview_trigger", { connId, database, table, request, originalName }, options),
 	/** 删除触发器 */

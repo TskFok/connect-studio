@@ -2328,3 +2328,26 @@ fn sqlite_value_to_json_preserves_large_integers_and_binary_display() {
         JsonValue::String("[binary 4 bytes]".to_string())
     );
 }
+
+#[test]
+fn index_predicate_ignores_quotes_comments_and_parentheses() {
+    for (sql, expected) in [
+        ("CREATE INDEX i ON t (a)", None),
+        ("CREATE INDEX i ON t (a) WHERE a > 0", Some("a > 0")),
+        ("create index i on t(a)where(a) ", Some("(a)")),
+        (
+            "CREATE INDEX \"x \"\" where\" ON [t where] (`where`, '(') WHERE a = 'where'",
+            Some("a = 'where'"),
+        ),
+        (
+            "CREATE INDEX i ON t (a /* ) where */) -- where\n WHERE 列 IS NULL -- 备注",
+            Some("列 IS NULL -- 备注"),
+        ),
+        (
+            "CREATE INDEX nowhere ON where_t (CASE WHEN a THEN b END)",
+            None,
+        ),
+    ] {
+        assert_eq!(metadata::parse_index_predicate(sql), expected, "{sql}");
+    }
+}

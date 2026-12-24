@@ -8,6 +8,7 @@
 
 use crate::db_ws::db::sql_utils::{sqlserver_id, sqlserver_str};
 use crate::db_ws::db::sqlserver::{normalize_sqlserver_error, SqlServerPool};
+use crate::db_ws::db::sqlserver_ddl::run_sqls;
 use crate::db_ws::models::types::{
     AddForeignKeyRequest, CreateIndexRequest, CreateTriggerRequest, ForeignKeyInfo,
     IndexColumnInfo, IndexInfo, RoutineInfo, SqlCompletionForeignKey, TriggerInfo,
@@ -95,11 +96,12 @@ fn validate_index_request(request: &CreateIndexRequest) -> Result<bool, String> 
     Ok(unique)
 }
 
-pub fn build_create_index_sql(
+/// 构建创建索引语句；有注释时追加写入 `MS_Description` 扩展属性的语句。
+pub fn build_create_index_sqls(
     schema: &str,
     table: &str,
     request: &CreateIndexRequest,
-) -> Result<String, String> {
+) -> Result<Vec<String>, String> {
     let unique = validate_index_request(request)?;
     let columns: Result<Vec<String>, String> = request
         .columns
@@ -120,14 +122,28 @@ pub fn build_create_index_sql(
         })
         .collect();
 
-    Ok(format!(
+    let index_name = request.index_name.trim();
+    let mut sqls = vec![format!(
         "CREATE {}INDEX {} ON {}.{} ({})",
         if unique { "UNIQUE " } else { "" },
-        sqlserver_id(request.index_name.trim()),
+        sqlserver_id(index_name),
         sqlserver_id(schema),
         sqlserver_id(table),
         columns?.join(", ")
-    ))
+    )];
+    let comment = request.comment.as_deref().unwrap_or_default().trim();
+    if !comment.is_empty() {
+        sqls.push(format!(
+            "EXEC sys.sp_addextendedproperty @name=N'MS_Description', @value={}, \
+             @level0type=N'SCHEMA', @level0name={}, @level1type=N'TABLE', @level1name={}, \
+             @level2type=N'INDEX', @level2name={}",
+            n_str(comment),
+            n_str(schema),
+            n_str(table),
+            n_str(index_name)
+        ));
+    }
+    Ok(sqls)
 }
 
 pub fn build_drop_index_sql(
@@ -299,14 +315,15 @@ pub async fn list_indexes(
     Ok(aggregate_index_rows(index_rows))
 }
 
+/// 创建索引；注释写入失败时索引一并回滚。
 pub async fn create_index(
     pool: &SqlServerPool,
     schema: &str,
     table: &str,
     request: &CreateIndexRequest,
 ) -> Result<(), String> {
-    let sql = build_create_index_sql(schema, table, request)?;
-    run_sql(pool, "创建索引失败", &sql).await
+    let sqls = build_create_index_sqls(schema, table, request)?;
+    run_sqls(pool, "创建索引失败", &sqls).await
 }
 
 async fn index_is_constraint_backed(
@@ -350,6 +367,36 @@ pub async fn drop_index(
 ) -> Result<(), String> {
     let sql = preview_drop_index(pool, schema, table, index_name).await?;
     run_sql(pool, "删除索引失败", &sql).await
+}
+
+/// 筛选索引的 `WHERE` 条件；普通索引或索引不存在时返回 `None`。
+pub async fn index_predicate(
+    pool: &SqlServerPool,
+    schema: &str,
+    table: &str,
+    index_name: &str,
+) -> Result<Option<String>, String> {
+    let mut client = pool
+        .get()
+        .await
+        .map_err(|e| normalize_sqlserver_error("获取连接失败", e.to_string()))?;
+    let row = client
+        .simple_query(format!(
+            "SELECT i.filter_definition AS predicate \
+             FROM sys.indexes i \
+             JOIN sys.tables t ON t.object_id = i.object_id \
+             JOIN sys.schemas s ON s.schema_id = t.schema_id \
+             WHERE s.name = {} AND t.name = {} AND i.name = {}",
+            n_str(schema),
+            n_str(table),
+            n_str(index_name)
+        ))
+        .await
+        .map_err(|e| normalize_sqlserver_error("查询索引条件失败", e.to_string()))?
+        .into_row()
+        .await
+        .map_err(|e| normalize_sqlserver_error("读取索引条件失败", e.to_string()))?;
+    Ok(row.and_then(|row| row_opt_string(&row, "predicate")))
 }
 
 pub async fn preview_drop_index(
@@ -887,8 +934,9 @@ fn list_triggers_sql(schema: &str, table: Option<&str>) -> String {
                 CAST(OBJECTPROPERTYEX(tr.object_id, 'ExecIsInsteadOfTrigger') AS bit) AS is_instead_of, \
                 COALESCE(m.definition, N'') AS definition, \
                 CONVERT(varchar(19), tr.create_date, 120) AS created_at, \
-                COALESCE(USER_NAME(tr.principal_id), N'') AS definer \
+                COALESCE(USER_NAME(o.principal_id), N'') AS definer \
          FROM sys.triggers tr \
+         JOIN sys.objects o ON o.object_id = tr.object_id \
          JOIN sys.tables parent ON parent.object_id = tr.parent_id \
          JOIN sys.schemas s ON s.schema_id = parent.schema_id \
          LEFT JOIN sys.trigger_events ev ON ev.object_id = tr.object_id \
@@ -1283,7 +1331,7 @@ mod tests {
     }
 
     #[test]
-    fn build_create_index_sql_supports_normal_unique_and_order() {
+    fn build_create_index_sqls_supports_normal_unique_and_order() {
         let req = CreateIndexRequest {
             index_name: "idx_orders_user".to_string(),
             index_type: "UNIQUE".to_string(),
@@ -1300,19 +1348,33 @@ mod tests {
                     order: Some("ASC".to_string()),
                 },
             ],
-            comment: Some("ignored".to_string()),
+            comment: Some(" it's ".to_string()),
         };
 
-        let sql = build_create_index_sql("dbo", "orders", &req).unwrap();
+        let sqls = build_create_index_sqls("dbo", "orders", &req).unwrap();
 
         assert_eq!(
-            sql,
-            "CREATE UNIQUE INDEX [idx_orders_user] ON [dbo].[orders] ([user_id] DESC, [created_at] ASC)"
+            sqls,
+            [
+                "CREATE UNIQUE INDEX [idx_orders_user] ON [dbo].[orders] ([user_id] DESC, [created_at] ASC)",
+                "EXEC sys.sp_addextendedproperty @name=N'MS_Description', @value=N'it''s', \
+                 @level0type=N'SCHEMA', @level0name=N'dbo', @level1type=N'TABLE', @level1name=N'orders', \
+                 @level2type=N'INDEX', @level2name=N'idx_orders_user'",
+            ]
+        );
+
+        let blank = CreateIndexRequest {
+            comment: Some(" ".to_string()),
+            ..req
+        };
+        assert_eq!(
+            build_create_index_sqls("dbo", "orders", &blank).unwrap(),
+            sqls[..1]
         );
     }
 
     #[test]
-    fn build_create_index_sql_rejects_unsupported_sqlserver_types() {
+    fn build_create_index_sqls_rejects_unsupported_sqlserver_types() {
         let req = CreateIndexRequest {
             index_name: "idx_body".to_string(),
             index_type: "FULLTEXT".to_string(),
@@ -1325,7 +1387,7 @@ mod tests {
             comment: None,
         };
 
-        let err = build_create_index_sql("dbo", "docs", &req).unwrap_err();
+        let err = build_create_index_sqls("dbo", "docs", &req).unwrap_err();
         assert!(err.contains("SQL Server 暂不支持"));
     }
 

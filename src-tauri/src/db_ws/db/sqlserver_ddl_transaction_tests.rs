@@ -5,7 +5,8 @@
 use super::*;
 use crate::db_ws::db::schema_sync::sqlserver::build_atomic_sqlserver_batch;
 use crate::db_ws::db::sqlserver::SqlServerConnectionManager;
-use crate::db_ws::models::types::CreateTableColumnDef;
+use crate::db_ws::db::sqlserver_objects::create_index;
+use crate::db_ws::models::types::{CreateIndexColumn, CreateIndexRequest, CreateTableColumnDef};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -290,6 +291,19 @@ async fn failed_later_statement_rolls_back_earlier_statements() {
     assert_rolled_back(&pool, &state, result, "新增列失败").await;
     let result = run_sqls(&pool, "修改列失败", &alter_sqls()).await;
     assert_rolled_back(&pool, &state, result, "修改列失败").await;
+    let index = CreateIndexRequest {
+        index_name: "idx".into(),
+        index_type: "INDEX".into(),
+        index_method: None,
+        columns: vec![CreateIndexColumn {
+            column_name: "id".into(),
+            length: None,
+            order: None,
+        }],
+        comment: Some("note".into()),
+    };
+    let result = create_index(&pool, "dbo", "items", &index).await;
+    assert_rolled_back(&pool, &state, result, "创建索引失败").await;
 
     let (pool, state) = server(|state| state.reject = Some("DROP SCHEMA")).await;
     let result = rename_schema(&pool, "old", "new").await;

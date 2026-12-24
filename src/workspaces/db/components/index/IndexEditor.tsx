@@ -101,6 +101,8 @@ export function IndexEditor({
     useConnectionStore((s) => s.activeConnection?.config.database_type)
   );
   const isSqlServer = databaseType === "sqlserver";
+  // SQLite 无法保存索引注释；列表中的 "partial" 只是部分索引的标记，不能当作注释提交。
+  const supportsComment = databaseType !== "sqlite";
 
   const [values, setValues] = useState({
     name: editingIndex?.name ?? "",
@@ -141,7 +143,7 @@ export function IndexEditor({
       length: column.length ? Number(column.length) : undefined,
       order: column.order || undefined,
     })),
-    comment: values.comment || undefined,
+    comment: (supportsComment && values.comment) || undefined,
   };
 
   const handlePreview = () => {
@@ -165,11 +167,17 @@ export function IndexEditor({
     setSubmitting(true);
     setError(null);
     try {
-      // 编辑模式: 先删除旧索引再创建新索引
       if (editingIndex) {
-        await api.deleteIndex(connId, database, table, editingIndex.name);
+        await api.rebuildIndex(
+          connId,
+          database,
+          table,
+          editingIndex.name,
+          request
+        );
+      } else {
+        await api.createIndex(connId, database, table, request);
       }
-      await api.createIndex(connId, database, table, request);
       onSuccess();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -369,17 +377,19 @@ export function IndexEditor({
             </Button>
           </div>
 
-          <FormField label="注释">
-            {(control) => (
-              <Textarea
-                {...control}
-                rows={2}
-                className="min-h-0 text-xs"
-                placeholder="索引注释 (可选)"
-                {...bindTextField(values, "comment", update)}
-              />
-            )}
-          </FormField>
+          {supportsComment ? (
+            <FormField label="注释">
+              {(control) => (
+                <Textarea
+                  {...control}
+                  rows={2}
+                  className="min-h-0 text-xs"
+                  placeholder="索引注释 (可选)"
+                  {...bindTextField(values, "comment", update)}
+                />
+              )}
+            </FormField>
+          ) : null}
         </div>
       </WorkspaceDialog>
       <SqlPreviewModal {...preview.modalProps} />

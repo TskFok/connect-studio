@@ -136,7 +136,7 @@ describe("metadata_requests", () => {
 });
 
 describe("索引修改失效", () => {
-  it.each(["create", "delete"])(
+  it.each(["create", "rebuild", "delete"])(
     "索引 %s 仅在成功后使目标目录失效",
     async (action) => {
       const events = vi.fn();
@@ -144,7 +144,9 @@ describe("索引修改失效", () => {
       const change = () =>
         action === "create"
           ? api.createIndex("index-conn", "app", "users", {} as never)
-          : api.deleteIndex("index-conn", "app", "users", "PRIMARY");
+          : action === "rebuild"
+            ? api.rebuildIndex("index-conn", "app", "users", "idx", {} as never)
+            : api.deleteIndex("index-conn", "app", "users", "PRIMARY");
       try {
         mockInvoke.mockRejectedValueOnce(new Error("DDL denied"));
         await expect(change()).rejects.toThrow("DDL denied");

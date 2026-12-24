@@ -180,6 +180,31 @@ pub(super) async fn execute_ddl(pool: &Pool, action: &str, sql: String) -> Resul
     .map_err(|e| format!("SQLite DDL 任务失败: {}", e))?
 }
 
+/// 在同一事务内依次执行；任一语句失败时全部回滚。
+pub(in crate::db_ws) async fn execute_ddl_transaction(
+    pool: &Pool,
+    action: &str,
+    sqls: Vec<String>,
+) -> Result<(), String> {
+    let action = action.to_string();
+    let conn = pool
+        .get()
+        .await
+        .map_err(|e| format!("获取 SQLite 连接失败: {}", e))?;
+    conn.interact(move |conn| {
+        let mut run = || {
+            let tx = conn.transaction()?;
+            for sql in &sqls {
+                tx.execute(sql, [])?;
+            }
+            tx.commit()
+        };
+        run().map_err(|e: rusqlite::Error| format!("{}失败: {}", action, e))
+    })
+    .await
+    .map_err(|e| format!("SQLite DDL 任务失败: {}", e))?
+}
+
 pub(super) async fn execute_table_ddl(
     pool: &Pool,
     action: &str,

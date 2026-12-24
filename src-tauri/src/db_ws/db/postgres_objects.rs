@@ -8,7 +8,7 @@
 //! - 错误信息走 `format_pg_error` 转中文，常见 SQLState 给出场景化提示。
 
 use crate::db_ws::db::postgres::{esc_pg_str_external, get_client_with_retry};
-use crate::db_ws::db::postgres_ddl::format_pg_error;
+use crate::db_ws::db::postgres_ddl::{format_pg_error, run_sqls};
 use crate::db_ws::db::sql_utils::pg_id;
 use crate::db_ws::models::types::{
     AddForeignKeyRequest, CreateIndexRequest, CreateTriggerRequest, ForeignKeyInfo,
@@ -225,7 +225,7 @@ pub async fn list_indexes(
     Ok(indexes)
 }
 
-/// 创建索引。
+/// 创建索引；注释写入失败时索引一并回滚。
 pub async fn create_index(
     pool: &PgPool,
     schema: &str,
@@ -233,14 +233,7 @@ pub async fn create_index(
     request: &CreateIndexRequest,
 ) -> Result<(), String> {
     let sqls = build_create_index_sqls(schema, table, request)?;
-    let client = get_client_with_retry(pool).await?;
-    for sql in &sqls {
-        client
-            .simple_query(sql)
-            .await
-            .map_err(|e| format_pg_error("创建索引", e))?;
-    }
-    Ok(())
+    run_sqls(pool, "创建索引", &sqls).await
 }
 
 /// 删除索引。若索引对应唯一/主键约束，需通过 `ALTER TABLE ... DROP CONSTRAINT`。
@@ -257,6 +250,29 @@ pub async fn drop_index(
         .await
         .map_err(|e| format_pg_error("删除索引", e))?;
     Ok(())
+}
+
+/// 部分索引的 `WHERE` 条件；普通索引或索引不存在时返回 `None`。
+pub async fn index_predicate(
+    pool: &PgPool,
+    schema: &str,
+    table: &str,
+    index_name: &str,
+) -> Result<Option<String>, String> {
+    let client = get_client_with_retry(pool).await?;
+    let row = client
+        .query_opt(
+            "SELECT pg_catalog.pg_get_expr(ix.indpred, ix.indrelid) AS predicate \
+             FROM pg_catalog.pg_index ix \
+             JOIN pg_catalog.pg_class i ON i.oid = ix.indexrelid \
+             JOIN pg_catalog.pg_class t ON t.oid = ix.indrelid \
+             JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace \
+             WHERE n.nspname = $1 AND t.relname = $2 AND i.relname = $3",
+            &[&schema, &table, &index_name],
+        )
+        .await
+        .map_err(|e| format_pg_error("查询索引条件", e))?;
+    Ok(row.and_then(|row| row.get("predicate")))
 }
 
 pub async fn preview_drop_index(

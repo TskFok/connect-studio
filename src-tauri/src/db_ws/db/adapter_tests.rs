@@ -535,7 +535,12 @@ async fn index_previews_use_each_engine_dialect() {
             r#"COMMENT ON INDEX "app"."idx" IS 'it''s'"#,
         ]),
         Ok(&[r#"CREATE UNIQUE INDEX "app"."idx" ON "t" ("b" DESC, "a" ASC)"#]),
-        Ok(&["CREATE UNIQUE INDEX [idx] ON [app].[t] ([b] DESC, [a] ASC)"]),
+        Ok(&[
+            "CREATE UNIQUE INDEX [idx] ON [app].[t] ([b] DESC, [a] ASC)",
+            "EXEC sys.sp_addextendedproperty @name=N'MS_Description', @value=N'it''s', \
+             @level0type=N'SCHEMA', @level0name=N'app', @level1type=N'TABLE', @level1name=N't', \
+             @level2type=N'INDEX', @level2name=N'idx'",
+        ]),
         Err(CLICKHOUSE_WRITE_ERROR),
     ];
     for ((database_type, adapter), expected) in offline_adapters().into_iter().zip(expected) {
@@ -546,20 +551,17 @@ async fn index_previews_use_each_engine_dialect() {
             adapter.index_sqls("app", "t", &request, None).await,
             expected
         );
-        // 这三种引擎重建时无需读取元数据；其余引擎由真实库测试覆盖。
-        let drop_sql = match database_type {
-            DatabaseType::MySql => "ALTER TABLE `app`.`t` DROP INDEX `old`",
-            DatabaseType::Sqlite => r#"DROP INDEX "app"."old""#,
-            DatabaseType::ClickHouse => "",
+        // 其余引擎重建时要读取旧索引的元数据，由各自的生命周期测试覆盖。
+        let rebuilt = match database_type {
+            DatabaseType::MySql => Ok(vec!["ALTER TABLE `app`.`t` DROP INDEX `old`, \
+                 ADD UNIQUE INDEX `idx` (`b` DESC, `a` ASC) COMMENT 'it''s'"
+                .to_string()]),
+            DatabaseType::ClickHouse => expected,
             _ => continue,
         };
-        let rebuilt = adapter.index_sqls("app", "t", &request, Some("old")).await;
         assert_eq!(
-            rebuilt,
-            expected.map(|mut sqls| {
-                sqls.insert(0, drop_sql.to_string());
-                sqls
-            })
+            adapter.index_sqls("app", "t", &request, Some("old")).await,
+            rebuilt
         );
     }
 }
@@ -603,6 +605,10 @@ async fn unsupported_index_and_foreign_key_operations_keep_engine_specific_messa
             Err(CLICKHOUSE_WRITE_ERROR.to_string())
         );
         assert_eq!(
+            adapter.rebuild_index("app", "t", "", &index).await,
+            Err(CLICKHOUSE_WRITE_ERROR.to_string())
+        );
+        assert_eq!(
             adapter.drop_index("app", "t", "").await,
             Err(CLICKHOUSE_WRITE_ERROR.to_string())
         );
@@ -634,6 +640,10 @@ async fn indexes_and_foreign_keys_are_validated_before_connecting() {
             // 重建时先校验 CREATE，再读取旧索引的元数据。
             assert_eq!(
                 adapter.index_sqls("app", "t", &request, Some("old")).await,
+                Err(expected.to_string())
+            );
+            assert_eq!(
+                adapter.rebuild_index("app", "t", "old", &request).await,
                 Err(expected.to_string())
             );
         }
@@ -795,6 +805,119 @@ async fn assert_index_lifecycle(
     assert_eq!(index_summaries(adapter, database, table).await, before);
 }
 
+/// 新定义无法创建时保留旧索引；改正后可以沿用原名或改名重建。
+async fn assert_index_rebuild_keeps_original_on_failure(
+    adapter: &dyn DatabaseAdapter,
+    database: &str,
+    table: &str,
+) {
+    let initial = index_summaries(adapter, database, table).await;
+    let index = |name, columns| index_request(name, "INDEX", columns);
+    for name in ["idx_old", "idx_taken"] {
+        adapter
+            .create_index(database, table, &index(name, &[("parent_id", "ASC")]))
+            .await
+            .unwrap();
+    }
+    let before = index_summaries(adapter, database, table).await;
+    // 新名称已被同表的另一个索引占用，因此删除旧索引之后才会失败。
+    let error = adapter
+        .rebuild_index(
+            database,
+            table,
+            "idx_old",
+            &index("idx_taken", &[("tenant", "ASC")]),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.contains("修改索引失败"), "{error}");
+    assert_eq!(index_summaries(adapter, database, table).await, before);
+
+    for (original, name) in [("idx_old", "idx_old"), ("idx_old", "idx_new")] {
+        adapter
+            .rebuild_index(
+                database,
+                table,
+                original,
+                &index(name, &[("tenant", "ASC"), ("parent_id", "ASC")]),
+            )
+            .await
+            .unwrap();
+        let summaries = index_summaries(adapter, database, table).await;
+        assert_eq!(summaries.len(), before.len(), "{summaries:?}");
+        let rebuilt = summaries.iter().find(|i| i.starts_with(name)).unwrap();
+        assert!(rebuilt.contains("(tenant A, parent_id A)"), "{rebuilt}");
+    }
+    for name in ["idx_new", "idx_taken"] {
+        adapter.drop_index(database, table, name).await.unwrap();
+    }
+    assert_eq!(index_summaries(adapter, database, table).await, initial);
+}
+
+/// 编辑请求不含 `WHERE` 条件，重建后仍须保留；预览同样包含该条件。
+async fn assert_index_rebuild_keeps_predicate(
+    adapter: &dyn DatabaseAdapter,
+    database: &str,
+    table: &str,
+    name: &str,
+    predicate: &str,
+) {
+    let request = index_request(name, "INDEX", &[("tenant", "ASC")]);
+    let suffix = format!(" WHERE {predicate}");
+    // 第二次重建验证条件确实写入了数据库。
+    for _ in 0..2 {
+        let sqls = adapter
+            .index_sqls(database, table, &request, Some(name))
+            .await
+            .unwrap();
+        assert!(sqls[1].ends_with(&suffix), "{sqls:?}");
+        adapter
+            .rebuild_index(database, table, name, &request)
+            .await
+            .unwrap();
+    }
+    let summaries = index_summaries(adapter, database, table).await;
+    assert!(
+        summaries
+            .iter()
+            .any(|i| i.starts_with(name) && i.contains("(tenant A)")),
+        "{summaries:?}"
+    );
+    adapter.drop_index(database, table, name).await.unwrap();
+}
+
+/// 注释写入失败时索引一并回滚，改用有效注释后可以用同名重试。
+async fn assert_index_rolls_back_when_comment_fails(
+    adapter: &dyn DatabaseAdapter,
+    database: &str,
+    table: &str,
+    invalid_comment: String,
+) {
+    let before = index_summaries(adapter, database, table).await;
+    let mut request = CreateIndexRequest {
+        comment: Some(invalid_comment),
+        ..index_request("idx_retry", "INDEX", &[("name", "ASC")])
+    };
+    let error = adapter
+        .create_index(database, table, &request)
+        .await
+        .unwrap_err();
+    assert!(error.contains("创建索引失败"), "{error}");
+    assert_eq!(index_summaries(adapter, database, table).await, before);
+
+    request.comment = Some("note".into());
+    adapter
+        .create_index(database, table, &request)
+        .await
+        .unwrap();
+    let created = index_summaries(adapter, database, table).await;
+    assert!(created.iter().any(|i| i.ends_with(" note")), "{created:?}");
+    adapter
+        .drop_index(database, table, "idx_retry")
+        .await
+        .unwrap();
+}
+
 /// 新增 -> 从子表和父表两个方向列出 -> 删除。
 ///
 /// `child` 引用 `parent` 的复合主键，两张表的列定义顺序均与外键列顺序相反。
@@ -863,7 +986,8 @@ async fn sqlite_index_lifecycle_and_foreign_key_listing() {
                  CREATE TABLE child (
                    parent_id INTEGER, tenant INTEGER,
                    FOREIGN KEY (tenant, parent_id) REFERENCES parent (tenant, id) ON DELETE CASCADE
-                 );",
+                 );
+                 CREATE INDEX idx_partial ON child (parent_id) WHERE parent_id > 0;",
             )
         })
         .await
@@ -874,6 +998,15 @@ async fn sqlite_index_lifecycle_and_foreign_key_listing() {
         index_summaries(adapter.as_ref(), "main", "parent").await,
         ["sqlite_autoindex_parent_1 BTREE primary unique (tenant A, id A)"]
     );
+    let predicate = "parent_id > 0";
+    assert_index_rebuild_keeps_predicate(
+        adapter.as_ref(),
+        "main",
+        "child",
+        "idx_partial",
+        predicate,
+    )
+    .await;
     assert_index_lifecycle(
         adapter.as_ref(),
         "main",
@@ -890,6 +1023,7 @@ async fn sqlite_index_lifecycle_and_foreign_key_listing() {
         ],
     )
     .await;
+    assert_index_rebuild_keeps_original_on_failure(adapter.as_ref(), "main", "child").await;
     for (table, direction) in [("child", "outgoing"), ("parent", "incoming")] {
         assert_eq!(
             foreign_key_summaries(adapter.as_ref(), "main", table).await,
@@ -935,13 +1069,13 @@ async fn mysql_live_index_and_foreign_key_lifecycle() {
         &index,
         "i`x BTREE unique (name(8) A, parent_id A) it's",
         &[
-            "ALTER TABLE `adapter_objects`.`child` DROP INDEX `i``x`",
-            "CREATE UNIQUE INDEX `i``x` ON `adapter_objects`.`child` \
+            "ALTER TABLE `adapter_objects`.`child` DROP INDEX `i``x`, ADD UNIQUE INDEX `i``x` \
              (`name`(8) DESC, `parent_id` ASC) USING BTREE COMMENT 'it''s'",
         ],
     )
     .await;
 
+    assert_index_rebuild_keeps_original_on_failure(adapter.as_ref(), database, "child").await;
     assert_foreign_key_lifecycle(adapter.as_ref(), database).await;
 
     // 主键索引按主键删除。
@@ -977,12 +1111,22 @@ async fn postgres_live_index_and_foreign_key_lifecycle() {
                id int, tenant int, code int CONSTRAINT uq_code UNIQUE,
                CONSTRAINT pk_parent PRIMARY KEY (tenant, id)
              );
-             CREATE TABLE adapter_objects.child (parent_id int, tenant int, name text);",
+             CREATE TABLE adapter_objects.child (parent_id int, tenant int, name text);
+             CREATE INDEX idx_partial ON adapter_objects.child (parent_id)
+               WHERE parent_id > 0 AND name <> 'a''b';",
         )
         .await
         .unwrap();
     let adapter = postgres_adapter(pool);
     let schema = "adapter_objects";
+    assert_index_rebuild_keeps_predicate(
+        adapter.as_ref(),
+        schema,
+        "child",
+        "idx_partial",
+        "((parent_id > 0) AND (name <> 'a''b'::text))",
+    )
+    .await;
     let index = CreateIndexRequest {
         comment: Some("it's".into()),
         ..index_request("i\"x", "UNIQUE", &[("name", "DESC"), ("parent_id", "ASC")])
@@ -1000,7 +1144,11 @@ async fn postgres_live_index_and_foreign_key_lifecycle() {
         ],
     )
     .await;
+    // NUL 在客户端编码时失败，此时 CREATE INDEX 已经执行。
+    let invalid = "nul\0comment".to_string();
+    assert_index_rolls_back_when_comment_fails(adapter.as_ref(), schema, "child", invalid).await;
 
+    assert_index_rebuild_keeps_original_on_failure(adapter.as_ref(), schema, "child").await;
     assert_foreign_key_lifecycle(adapter.as_ref(), schema).await;
 
     // 约束对应的索引按约束删除。
@@ -1058,26 +1206,46 @@ async fn sqlserver_live_index_and_foreign_key_lifecycle() {
             "CREATE TABLE adapter_objects.parent (\
                id int NOT NULL, tenant int NOT NULL, code int CONSTRAINT uq_code UNIQUE, \
                CONSTRAINT pk_parent PRIMARY KEY (tenant, id)); \
-             CREATE TABLE adapter_objects.child (parent_id int, tenant int, name nvarchar(64));",
+             CREATE TABLE adapter_objects.child (parent_id int, tenant int, name nvarchar(64)); \
+             CREATE INDEX idx_partial ON adapter_objects.child (parent_id) WHERE parent_id > 0;",
         )
         .await
         .unwrap()
         .into_results()
         .await
         .unwrap();
+    assert_index_rebuild_keeps_predicate(
+        adapter.as_ref(),
+        schema,
+        "child",
+        "idx_partial",
+        "([parent_id]>(0))",
+    )
+    .await;
     assert_index_lifecycle(
         adapter.as_ref(),
         schema,
         "child",
-        &index_request("i]x", "UNIQUE", &[("name", "DESC"), ("parent_id", "ASC")]),
-        "i]x NONCLUSTERED unique (name D, parent_id A)",
+        &CreateIndexRequest {
+            comment: Some("it's".into()),
+            ..index_request("i]x", "UNIQUE", &[("name", "DESC"), ("parent_id", "ASC")])
+        },
+        "i]x NONCLUSTERED unique (name D, parent_id A) it's",
         &[
             "DROP INDEX [i]]x] ON [adapter_objects].[child]",
             "CREATE UNIQUE INDEX [i]]x] ON [adapter_objects].[child] ([name] DESC, [parent_id] ASC)",
+            "EXEC sys.sp_addextendedproperty @name=N'MS_Description', @value=N'it''s', \
+             @level0type=N'SCHEMA', @level0name=N'adapter_objects', \
+             @level1type=N'TABLE', @level1name=N'child', \
+             @level2type=N'INDEX', @level2name=N'i]x'",
         ],
     )
     .await;
+    // 扩展属性的值上限为 7500 字节。
+    let invalid = "x".repeat(4000);
+    assert_index_rolls_back_when_comment_fails(adapter.as_ref(), schema, "child", invalid).await;
 
+    assert_index_rebuild_keeps_original_on_failure(adapter.as_ref(), schema, "child").await;
     assert_foreign_key_lifecycle(adapter.as_ref(), schema).await;
 
     // 约束对应的索引按约束删除。

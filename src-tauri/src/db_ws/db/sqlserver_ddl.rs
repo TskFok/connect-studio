@@ -922,7 +922,11 @@ async fn execute_batch(
 
 /// 依次执行 DDL；多条语句放在同一事务内，任一语句失败或执行被取消时全部回滚。
 /// 每条语句单独发送，因为 `CREATE SCHEMA` 必须是批处理的第一条语句。
-async fn run_sqls(pool: &SqlServerPool, action: &str, sqls: &[String]) -> Result<(), String> {
+pub(in crate::db_ws) async fn run_sqls(
+    pool: &SqlServerPool,
+    action: &str,
+    sqls: &[String],
+) -> Result<(), String> {
     let mut pooled = pool
         .get()
         .await

@@ -1,8 +1,6 @@
 use crate::db_ws::db::connection::{get_conn_with_retry, DatabasePoolHandle};
-use crate::db_ws::db::postgres_objects;
-use crate::db_ws::db::sql_utils::esc_id;
-use crate::db_ws::db::sqlite;
-use crate::db_ws::db::sqlserver_objects;
+use crate::db_ws::db::sql_utils::{esc_id, esc_str};
+use crate::db_ws::db::{postgres_ddl, postgres_objects, sqlite, sqlserver_ddl, sqlserver_objects};
 use crate::db_ws::models::types::{CreateTriggerRequest, DatabaseType, TriggerInfo};
 use crate::db_ws::AppState;
 use mysql_async::prelude::*;
@@ -209,6 +207,126 @@ pub async fn create_trigger(
     Ok(())
 }
 
+/// 用新定义替换已有触发器，执行的语句与预览一致；失败时保留旧触发器。
+#[tauri::command]
+pub async fn rebuild_trigger(
+    state: State<'_, AppState>,
+    conn_id: String,
+    database: String,
+    table: String,
+    original_name: String,
+    request: CreateTriggerRequest,
+) -> Result<(), String> {
+    let pool = state
+        .connection_manager
+        .lock()
+        .await
+        .get_database_pool_for_write(&conn_id)?;
+    let sqls = build_trigger_preview_sqls(
+        database_type(&pool),
+        &database,
+        &table,
+        &request,
+        Some(&original_name),
+    )?;
+    match pool {
+        DatabasePoolHandle::MySql(pool) => {
+            rebuild_mysql_trigger(&pool, &database, &original_name, [&sqls[0], &sqls[1]]).await
+        }
+        DatabasePoolHandle::Postgres(handle) => {
+            postgres_ddl::run_sqls(&handle.pool, "修改触发器", &sqls).await
+        }
+        DatabasePoolHandle::Sqlite(handle) => {
+            sqlite::execute_ddl_transaction(&handle.pool, "修改触发器", sqls).await
+        }
+        DatabasePoolHandle::SqlServer(handle) => {
+            sqlserver_ddl::run_sqls(&handle.pool, "修改触发器失败", &sqls).await
+        }
+        DatabasePoolHandle::ClickHouse(_) => {
+            Err(DatabasePoolHandle::clickhouse_write_unsupported_error())
+        }
+    }
+}
+
+/// `SHOW CREATE TRIGGER` 的结果；重建时须沿用原来的 `sql_mode` 和排序规则。
+struct MysqlTriggerDefinition {
+    sql: String,
+    sql_mode: String,
+    collation: String,
+}
+
+/// MySQL 的 DDL 会隐式提交，也不能原子替换触发器，因此先记下旧定义，新建失败后再恢复。
+async fn rebuild_mysql_trigger(
+    pool: &mysql_async::Pool,
+    database: &str,
+    original_name: &str,
+    sqls: [&str; 2],
+) -> Result<(), String> {
+    let mut conn = get_conn_with_retry(pool).await?;
+    let row: Option<mysql_async::Row> = conn
+        .query_first(format!(
+            "SHOW CREATE TRIGGER {}.{}",
+            esc_id(database),
+            esc_id(original_name)
+        ))
+        .await
+        .map_err(|e| format!("查询触发器定义失败: {}", e))?;
+    let field = |name: &str| {
+        row.as_ref()
+            .and_then(|row| row.get::<Option<String>, _>(name).flatten())
+            .ok_or_else(|| format!("无法读取触发器 '{original_name}' 的定义，未做修改"))
+    };
+    let original = MysqlTriggerDefinition {
+        sql: field("SQL Original Statement")?,
+        sql_mode: field("sql_mode")?,
+        collation: field("collation_connection")?,
+    };
+
+    let [drop_sql, create_sql] = sqls;
+    conn.query_drop(drop_sql)
+        .await
+        .map_err(|e| format!("修改触发器失败: {e}"))?;
+    let Err(error) = conn.query_drop(create_sql).await else {
+        return Ok(());
+    };
+    // 先归还连接，连接数上限为 1 时恢复操作才能取得连接。
+    drop(conn);
+    match restore_mysql_trigger(pool, database, &original).await {
+        Ok(()) => Err(format!("修改触发器失败，已恢复原触发器: {error}")),
+        Err(restore_error) => Err(format!(
+            "修改触发器失败: {error}\n原触发器已删除且未能恢复（{restore_error}），请手动执行以下定义:\n{}",
+            original.sql
+        )),
+    }
+}
+
+async fn restore_mysql_trigger(
+    pool: &mysql_async::Pool,
+    database: &str,
+    original: &MysqlTriggerDefinition,
+) -> Result<(), String> {
+    let mut conn = get_conn_with_retry(pool).await?;
+    let mut result = Ok(());
+    for sql in [
+        // 原定义中的表名可能不带库名。
+        format!("USE {}", esc_id(database)),
+        format!(
+            "SET SESSION collation_connection = {}, sql_mode = {}",
+            esc_str(&original.collation),
+            esc_str(&original.sql_mode)
+        ),
+        original.sql.clone(),
+    ] {
+        result = conn.query_drop(sql).await.map_err(|e| e.to_string());
+        if result.is_err() {
+            break;
+        }
+    }
+    // 会话设置已改变，关闭连接而不还回连接池。
+    let _ = conn.disconnect().await;
+    result
+}
+
 /// 删除触发器
 #[tauri::command]
 pub async fn drop_trigger(
@@ -285,20 +403,23 @@ pub async fn preview_trigger(
         .lock()
         .await
         .get_database_pool_and_touch(&conn_id)?;
-    let database_type = match pool {
-        DatabasePoolHandle::MySql(_) => DatabaseType::MySql,
-        DatabasePoolHandle::Postgres(_) => DatabaseType::Postgres,
-        DatabasePoolHandle::Sqlite(_) => DatabaseType::Sqlite,
-        DatabasePoolHandle::SqlServer(_) => DatabaseType::SqlServer,
-        DatabasePoolHandle::ClickHouse(_) => DatabaseType::ClickHouse,
-    };
     build_trigger_preview_sqls(
-        database_type,
+        database_type(&pool),
         &database,
         &table,
         &request,
         original_name.as_deref(),
     )
+}
+
+fn database_type(pool: &DatabasePoolHandle) -> DatabaseType {
+    match pool {
+        DatabasePoolHandle::MySql(_) => DatabaseType::MySql,
+        DatabasePoolHandle::Postgres(_) => DatabaseType::Postgres,
+        DatabasePoolHandle::Sqlite(_) => DatabaseType::Sqlite,
+        DatabasePoolHandle::SqlServer(_) => DatabaseType::SqlServer,
+        DatabasePoolHandle::ClickHouse(_) => DatabaseType::ClickHouse,
+    }
 }
 
 pub fn build_trigger_preview_sqls(

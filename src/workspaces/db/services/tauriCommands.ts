@@ -649,6 +649,18 @@ export async function createIndex(
   invalidateSqlCompletion({ connId, database, reason: "schema-change" });
 }
 
+/** 用新定义替换已有索引；失败时保留旧索引。 */
+export async function rebuildIndex(
+  connId: string,
+  database: string,
+  table: string,
+  originalName: string,
+  request: CreateIndexRequest
+): Promise<void> {
+  await commands.rebuildIndex(connId, database, table, originalName, request);
+  invalidateSqlCompletion({ connId, database, reason: "schema-change" });
+}
+
 /** 预览新增或修改索引的 SQL，不执行变更。 */
 export async function previewIndex(
   connId: string,
@@ -708,6 +720,17 @@ export async function createTrigger(
   request: CreateTriggerRequest
 ): Promise<void> {
   await commands.createTrigger(connId, database, table, request);
+}
+
+/** 用新定义替换已有触发器；失败时保留旧触发器。 */
+export async function rebuildTrigger(
+  connId: string,
+  database: string,
+  table: string,
+  originalName: string,
+  request: CreateTriggerRequest
+): Promise<void> {
+  await commands.rebuildTrigger(connId, database, table, originalName, request);
 }
 
 /** 预览新增或修改触发器的 SQL，不执行变更。 */
