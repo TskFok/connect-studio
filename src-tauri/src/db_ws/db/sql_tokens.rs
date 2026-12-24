@@ -1,4 +1,4 @@
-//! 最小的 SQL 词法扫描，用于解析 SQLite 和 SQL Server 按原文保存的对象定义。
+//! 最小的 SQL 词法扫描，用于解析 SQLite、SQL Server 和 MySQL 按原文保存的对象定义。
 
 use std::iter::Peekable;
 
@@ -31,7 +31,7 @@ impl SqlToken<'_> {
     }
 }
 
-/// 逐个返回 `sql` 中的词。SQL Server 的块注释可以嵌套，SQLite 的不可以。
+/// 逐个返回 `sql` 中的词。SQL Server 的块注释可以嵌套，SQLite 和 MySQL 的不可以。
 pub fn sql_tokens(sql: &str, nested_comments: bool) -> impl Iterator<Item = SqlToken<'_>> {
     let mut position = 0;
     std::iter::from_fn(move || {

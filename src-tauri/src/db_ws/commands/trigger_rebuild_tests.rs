@@ -20,6 +20,8 @@ struct Fixture {
     app: App<MockRuntime>,
     conn_id: String,
     database: &'static str,
+    /// SQLite 和 SQL Server 保存执行的原文；MySQL 会补上定义者，PostgreSQL 由目录生成定义。
+    stores_sql_verbatim: bool,
 }
 
 impl Fixture {
@@ -28,6 +30,10 @@ impl Fixture {
         connection: ActiveDatabaseConnection,
         read_only: bool,
     ) -> Self {
+        let stores_sql_verbatim = matches!(
+            connection,
+            ActiveDatabaseConnection::Sqlite(_) | ActiveDatabaseConnection::SqlServer(_)
+        );
         let state = DbAppState::new();
         let conn_id = uuid::Uuid::new_v4().to_string();
         let config = serde_json::from_value(serde_json::json!({
@@ -55,6 +61,7 @@ impl Fixture {
             app,
             conn_id,
             database,
+            stores_sql_verbatim,
         }
     }
 
@@ -132,7 +139,9 @@ impl Fixture {
         let definition = get_trigger_definition(self.state(), id, database, name, Some(table))
             .await
             .unwrap();
-        assert_eq!(definition, preview[1]);
+        if self.stores_sql_verbatim {
+            assert_eq!(definition, preview[1]);
+        }
         definition
     }
 
@@ -339,23 +348,26 @@ async fn trigger_rebuild_is_rejected_on_read_only_connections() {
     );
 }
 
-#[tokio::test]
-#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
-async fn postgres_live_trigger_rebuild_keeps_original_on_failure() {
+/// 在新建的架构 `schema` 中准备 `items`、`logs` 表和写日志的触发器函数 `f`。连接池只有一个连接。
+async fn postgres_fixture(schema: &'static str) -> (Fixture, deadpool_postgres::Pool) {
     let mut config = deadpool_postgres::Config::new();
     config.url = Some(std::env::var("DB_CONNECT_TEST_POSTGRES_URL").unwrap());
     config.pool = Some(deadpool_postgres::PoolConfig::new(1));
     let runtime = Some(deadpool_postgres::Runtime::Tokio1);
     let pool = config.create_pool(runtime, tokio_postgres::NoTls).unwrap();
-    let execute = |sql: &'static str| {
-        let pool = pool.clone();
-        async move { pool.get().await.unwrap().batch_execute(sql).await.unwrap() }
-    };
-    execute(
-        "CREATE SCHEMA trigger_rebuild;
-         CREATE TABLE trigger_rebuild.items (id int);
-         CREATE FUNCTION trigger_rebuild.f() RETURNS trigger LANGUAGE plpgsql
-         AS $$ BEGIN RETURN NULL; END $$;",
+    postgres_execute(
+        &pool,
+        &format!(
+            "CREATE SCHEMA {schema};
+             CREATE TABLE {schema}.items (id int, name text);
+             CREATE TABLE {schema}.logs (position serial, message text);
+             CREATE FUNCTION {schema}.f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+               INSERT INTO {schema}.logs (message)
+               VALUES (concat_ws(' ', TG_NAME, TG_WHEN, TG_OP, TG_LEVEL, TG_ARGV::text));
+               IF TG_OP = 'DELETE' THEN RETURN OLD; END IF;
+               RETURN NEW;
+             END $$;"
+        ),
     )
     .await;
     let connection = ActiveDatabaseConnection::Postgres(PostgresActiveConnection {
@@ -363,7 +375,28 @@ async fn postgres_live_trigger_rebuild_keeps_original_on_failure() {
         ssh_tunnel: None,
         cancel_tls: PostgresCancelTls::NoTls,
     });
-    let fixture = Fixture::new("trigger_rebuild", connection, false).await;
+    (Fixture::new(schema, connection, false).await, pool)
+}
+
+async fn postgres_execute(pool: &deadpool_postgres::Pool, sql: &str) {
+    let client = pool.get().await.unwrap();
+    client
+        .batch_execute(sql)
+        .await
+        .unwrap_or_else(|error| panic!("{error:?}: {sql}"));
+}
+
+/// 返回第一列。
+async fn postgres_query(pool: &deadpool_postgres::Pool, sql: &str) -> Vec<String> {
+    let client = pool.get().await.unwrap();
+    let rows = client.query(sql, &[]).await.unwrap();
+    rows.iter().map(|row| row.get(0)).collect()
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_trigger_rebuild_keeps_original_on_failure() {
+    let (fixture, pool) = postgres_fixture("trigger_rebuild").await;
     let original = "EXECUTE FUNCTION trigger_rebuild.f('old')";
     fixture.create("trg_old", original).await.unwrap();
     fixture
@@ -372,7 +405,182 @@ async fn postgres_live_trigger_rebuild_keeps_original_on_failure() {
             "EXECUTE FUNCTION trigger_rebuild.missing()",
         )
         .await;
-    execute("DROP SCHEMA trigger_rebuild CASCADE").await;
+    postgres_execute(&pool, "DROP SCHEMA trigger_rebuild CASCADE").await;
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_unedited_trigger_rebuild_is_equivalent() {
+    let (fixture, pool) = postgres_fixture("trigger_edit").await;
+    postgres_execute(
+        &pool,
+        r#"CREATE FUNCTION trigger_edit."EXECUTE FUNCTION g"() RETURNS trigger LANGUAGE plpgsql
+           AS $$ BEGIN INSERT INTO trigger_edit.logs (message) VALUES ('g'); RETURN NULL; END $$;
+           CREATE TRIGGER "a EXECUTE ""x""" BEFORE INSERT ON trigger_edit.items FOR EACH ROW
+             EXECUTE FUNCTION trigger_edit.f('it''s \ EXECUTE ', '', '中文', E'换\n行', 10);
+           CREATE TRIGGER b AFTER UPDATE ON trigger_edit.items FOR EACH ROW
+             EXECUTE FUNCTION trigger_edit."EXECUTE FUNCTION g"();
+           CREATE TRIGGER c BEFORE DELETE ON trigger_edit.items FOR EACH ROW
+             EXECUTE PROCEDURE trigger_edit.f('');
+           CREATE TRIGGER d AFTER TRUNCATE ON trigger_edit.items
+             EXECUTE FUNCTION trigger_edit.f();"#,
+    )
+    .await;
+    let definitions = "SELECT pg_get_triggerdef(oid) FROM pg_trigger
+         WHERE tgrelid = 'trigger_edit.items'::regclass ORDER BY tgname";
+    let fire = || async {
+        postgres_execute(
+            &pool,
+            "TRUNCATE trigger_edit.logs RESTART IDENTITY;
+             INSERT INTO trigger_edit.items VALUES (1), (2);
+             UPDATE trigger_edit.items SET id = id + 1;
+             DELETE FROM trigger_edit.items WHERE id = 2;
+             TRUNCATE trigger_edit.items;",
+        )
+        .await;
+        let logs = "SELECT message FROM trigger_edit.logs ORDER BY position";
+        postgres_query(&pool, logs).await
+    };
+    let logs = fire().await;
+    assert_eq!(logs.len(), 6, "{logs:?}");
+    let before = postgres_query(&pool, definitions).await;
+    // 函数在 search_path 中时，pg_get_triggerdef 会省略架构；保存的语句不能依赖它。
+    postgres_execute(&pool, "SET search_path TO trigger_edit").await;
+    for trigger in fixture.triggers().await {
+        let prefix = "EXECUTE FUNCTION trigger_edit.";
+        assert!(trigger.statement.starts_with(prefix), "{trigger:?}");
+    }
+    postgres_execute(&pool, "RESET search_path").await;
+    fixture.assert_unedited_rebuild_is_stable().await;
+    assert_eq!(postgres_query(&pool, definitions).await, before);
+    assert_eq!(fire().await, logs);
+    postgres_execute(&pool, "DROP SCHEMA trigger_edit CASCADE").await;
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_triggers_beyond_the_form_cannot_be_edited() {
+    let (fixture, pool) = postgres_fixture("trigger_blocked").await;
+    let state = "已禁用、REPLICA 或 ALWAYS 状态";
+    // 依次为名称之后到执行动作之前的定义、建好后执行的语句和拒绝原因。
+    let cases = [
+        ("AFTER INSERT ON items FOR EACH ROW", "", None),
+        (
+            "AFTER INSERT OR DELETE ON items FOR EACH ROW",
+            "",
+            Some("多个触发事件"),
+        ),
+        (
+            "AFTER INSERT ON items FOR EACH STATEMENT",
+            "",
+            Some("FOR EACH STATEMENT"),
+        ),
+        (
+            "AFTER UPDATE OF id, name ON items FOR EACH ROW",
+            "",
+            Some("UPDATE OF 列"),
+        ),
+        (
+            "AFTER UPDATE ON items FOR EACH ROW WHEN (NEW.name <> 'EXECUTE FUNCTION x()')",
+            "",
+            Some("WHEN 条件"),
+        ),
+        (
+            "AFTER INSERT ON items REFERENCING NEW TABLE AS added FOR EACH ROW",
+            "",
+            Some("REFERENCING 过渡表"),
+        ),
+        (
+            "AFTER DELETE ON items REFERENCING OLD TABLE AS removed FOR EACH ROW",
+            "",
+            Some("REFERENCING 过渡表"),
+        ),
+        (
+            "AFTER INSERT ON items DEFERRABLE INITIALLY DEFERRED FOR EACH ROW",
+            "",
+            Some("CONSTRAINT 触发器"),
+        ),
+        (
+            "AFTER INSERT ON items FOR EACH ROW",
+            "ALTER TABLE items DISABLE TRIGGER",
+            Some(state),
+        ),
+        (
+            "AFTER INSERT ON items FOR EACH ROW",
+            "ALTER TABLE items ENABLE REPLICA TRIGGER",
+            Some(state),
+        ),
+        (
+            "AFTER INSERT ON items FOR EACH ROW",
+            "ALTER TABLE items ENABLE ALWAYS TRIGGER",
+            Some(state),
+        ),
+        (
+            "AFTER INSERT ON items FOR EACH ROW",
+            "COMMENT",
+            Some("触发器注释"),
+        ),
+    ];
+    let mut script = String::from("SET search_path TO trigger_blocked;");
+    for (index, (definition, after, feature)) in cases.iter().enumerate() {
+        let constraint = match feature {
+            Some("CONSTRAINT 触发器") => "CONSTRAINT",
+            _ => "",
+        };
+        script += &format!(
+            "CREATE {constraint} TRIGGER t{index:02} {definition} EXECUTE FUNCTION f('EXECUTE ');"
+        );
+        script += &match *after {
+            "" => String::new(),
+            "COMMENT" => format!("COMMENT ON TRIGGER t{index:02} ON items IS '说明';"),
+            alter => format!("{alter} t{index:02};"),
+        };
+    }
+    // 分区表：`own_state` 在下层分区上单独禁用。
+    script += "CREATE TABLE parts (id int) PARTITION BY RANGE (id);
+        CREATE TABLE parts_1 PARTITION OF parts FOR VALUES FROM (0) TO (10) PARTITION BY RANGE (id);
+        CREATE TABLE parts_1_1 PARTITION OF parts_1 FOR VALUES FROM (0) TO (5);
+        CREATE TRIGGER own_state AFTER INSERT ON parts FOR EACH ROW EXECUTE FUNCTION f();
+        CREATE TRIGGER plain AFTER INSERT ON parts FOR EACH ROW EXECUTE FUNCTION f();
+        ALTER TABLE parts_1_1 DISABLE TRIGGER own_state;
+        CREATE VIEW v AS SELECT 1 AS id;
+        CREATE TRIGGER instead INSTEAD OF INSERT ON v FOR EACH ROW EXECUTE FUNCTION f();
+        RESET search_path;";
+    postgres_execute(&pool, &script).await;
+
+    let triggers = fixture.triggers().await;
+    assert_eq!(triggers.len(), cases.len());
+    for (trigger, (_, _, feature)) in triggers.iter().zip(cases) {
+        assert_edit_blocked_by(trigger, feature);
+        assert_eq!(
+            trigger.statement,
+            "EXECUTE FUNCTION trigger_blocked.f('EXECUTE ')"
+        );
+    }
+    let (id, database) = (fixture.conn_id.clone(), fixture.database.into());
+    let triggers = list_triggers(fixture.state(), id, database, None)
+        .await
+        .unwrap();
+    let find = |table: &str, name: &str| {
+        let mut triggers = triggers.iter();
+        triggers
+            .find(|t| t.table_name == table && t.name == name)
+            .unwrap()
+    };
+    let inherited = Some("继承自分区父表");
+    for (table, name, feature) in [
+        ("parts", "own_state", Some("分区上单独设置的启用状态")),
+        ("parts", "plain", None),
+        ("parts_1", "plain", inherited),
+        ("parts_1_1", "plain", inherited),
+        ("v", "instead", None),
+    ] {
+        assert_edit_blocked_by(find(table, name), feature);
+    }
+    for (table, name) in [("parts", "plain"), ("v", "instead")] {
+        fixture.rebuild_unedited(find(table, name)).await;
+    }
+    postgres_execute(&pool, "DROP SCHEMA trigger_blocked CASCADE").await;
 }
 
 /// 在新建的架构 `schema` 中准备 `items` 和 `logs` 表。
@@ -568,6 +776,160 @@ async fn sqlserver_live_triggers_beyond_the_form_cannot_be_edited() {
     sqlserver_drop_schema(&pool, "trigger_blocked").await;
 }
 
+async fn mysql_fixture(database: &'static str, opts: mysql_async::OptsBuilder) -> Fixture {
+    // 只有一个连接：重建时改变的会话设置若被还回连接池，后续操作必然受影响。
+    let constraints = mysql_async::PoolConstraints::new(0, 1).unwrap();
+    let pool_opts = mysql_async::PoolOpts::default().with_constraints(constraints);
+    let pool = mysql_async::Pool::new(opts.pool_opts(pool_opts));
+    let connection = ActiveDatabaseConnection::MySql(MySqlActiveConnection {
+        adapter: MySqlDatabaseAdapter::new(pool),
+        ssh_tunnel: None,
+    });
+    Fixture::new(database, connection, false).await
+}
+
+/// 新建 `database` 和 `items`、`logs` 表，返回 root 连接和被测连接。
+async fn mysql_database(database: &'static str) -> (mysql_async::Conn, Fixture) {
+    let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").unwrap();
+    let opts = mysql_async::Opts::from_url(&url).unwrap();
+    let mut root = mysql_async::Conn::new(opts.clone()).await.unwrap();
+    mysql_execute(
+        &mut root,
+        &[
+            &format!("CREATE DATABASE {database} CHARACTER SET utf8mb4 COLLATE utf8mb4_bin"),
+            &format!("USE {database}"),
+            "CREATE TABLE items (id int, name varchar(20))",
+            "CREATE TABLE logs (id int AUTO_INCREMENT PRIMARY KEY, message varchar(200))",
+        ],
+    )
+    .await;
+    let opts = mysql_async::OptsBuilder::from_opts(opts);
+    (root, mysql_fixture(database, opts).await)
+}
+
+async fn mysql_execute(conn: &mut mysql_async::Conn, sqls: &[&str]) {
+    for sql in sqls {
+        conn.query_drop(*sql)
+            .await
+            .unwrap_or_else(|error| panic!("{error}: {sql}"));
+    }
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库（需 root）"]
+async fn mysql_live_unedited_trigger_rebuild_is_equivalent() {
+    let (mut root, fixture) = mysql_database("trigger_edit").await;
+    mysql_execute(
+        &mut root,
+        &[
+            "SET SESSION sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT', \
+             collation_connection = 'utf8mb4_bin'",
+            r#"CREATE TRIGGER `a FOR EACH ROW` /* FOR EACH ROW */ BEFORE INSERT ON "items" -- it's
+               FOR EACH ROW BEGIN
+                 DECLARE v varchar(10) DEFAULT 'x';
+                 INSERT INTO "logs" (message) VALUES
+                   ('it''s \\ "q" \n中' || NEW.id), (concat('A' = 'a', collation(v))),
+                   (collation(_latin1'x')), (hex(_binary'\'')), (current_user()); # 结尾 '
+               END"#,
+            "SET SESSION sql_mode = 'NO_BACKSLASH_ESCAPES', \
+             collation_connection = 'latin1_swedish_ci'",
+            r"CREATE TRIGGER b AFTER UPDATE ON trigger_edit.items FOR EACH ROW
+              INSERT INTO logs (message) VALUES ('\'), (concat('A' = 'a', collation('x'))), ('1' || 0)",
+        ],
+    )
+    .await;
+    // 由本应用新建，使用服务器默认设置。
+    fixture
+        .create("c", "INSERT INTO logs (message) VALUES ('c')")
+        .await
+        .unwrap();
+
+    async fn fire(root: &mut mysql_async::Conn) -> Vec<String> {
+        mysql_execute(
+            root,
+            &[
+                "TRUNCATE logs",
+                "INSERT INTO items VALUES (1, 'x')",
+                "UPDATE items SET id = 2",
+                "DELETE FROM items",
+            ],
+        )
+        .await;
+        let sql = "SELECT message FROM logs ORDER BY id";
+        root.query(sql).await.unwrap()
+    }
+    // 名称、sql_mode、字符集、排序规则和定义者等，不含完整定义和创建时间。
+    async fn attributes(root: &mut mysql_async::Conn) -> Vec<Vec<String>> {
+        let mut result = Vec::new();
+        for name in ["a FOR EACH ROW", "b", "c"] {
+            let sql = format!("SHOW CREATE TRIGGER trigger_edit.`{name}`");
+            let row: mysql_async::Row = root.query_first(sql).await.unwrap().unwrap();
+            let mut fields: Vec<String> = [0, 1, 3, 4, 5].map(|i| row.get(i).unwrap()).into();
+            let sql: String = row.get(2).unwrap();
+            fields.push(sql.split_whitespace().nth(1).unwrap().to_string());
+            result.push(fields);
+        }
+        result
+    }
+    let logs = fire(&mut root).await;
+    assert_eq!(logs[0], "it's \\ \"q\" \n中1");
+    assert_eq!(logs[1], "0utf8mb4_bin");
+    assert_eq!(logs[6], "\\");
+    assert_eq!(logs[7], "1latin1_swedish_ci");
+    let before = attributes(&mut root).await;
+    fixture.assert_unedited_rebuild_is_stable().await;
+    assert_eq!(attributes(&mut root).await, before);
+    assert_eq!(fire(&mut root).await, logs);
+    mysql_execute(&mut root, &["DROP DATABASE trigger_edit"]).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库（需 root）"]
+async fn mysql_live_triggers_beyond_the_form_cannot_be_edited() {
+    let (mut root, fixture) = mysql_database("trigger_blocked").await;
+    mysql_execute(
+        &mut root,
+        &[
+            "CREATE TRIGGER last BEFORE INSERT ON items FOR EACH ROW SET @x = 1",
+            "CREATE TRIGGER first BEFORE INSERT ON items FOR EACH ROW PRECEDES last SET @x = 2",
+            "CREATE TRIGGER plain AFTER INSERT ON items FOR EACH ROW SET @x = 3",
+            "CREATE DEFINER = 'someone'@'%' TRIGGER definer AFTER UPDATE ON items \
+             FOR EACH ROW SET @x = 4",
+            "CREATE TRIGGER comment AFTER DELETE ON items # for each row\n FOR EACH ROW SET @x = 5",
+        ],
+    )
+    .await;
+    let assert_blocked = |expected: Vec<(&'static str, Option<&'static str>)>| async {
+        let triggers = fixture.triggers().await;
+        assert_eq!(triggers.len(), expected.len());
+        for (name, feature) in expected {
+            let trigger = triggers.iter().find(|t| t.name == name).unwrap();
+            assert_edit_blocked_by(trigger, feature);
+        }
+    };
+    assert_blocked(vec![
+        ("first", Some("先于其他触发器执行的顺序")),
+        ("last", None),
+        ("plain", None),
+        ("definer", Some("定义者不是当前用户")),
+        ("comment", Some("无法识别的定义")),
+    ])
+    .await;
+    mysql_execute(
+        &mut root,
+        &[
+            "DROP TRIGGER first",
+            "DROP TRIGGER definer",
+            "DROP TRIGGER comment",
+            "ALTER DATABASE trigger_blocked COLLATE utf8mb4_general_ci",
+        ],
+    )
+    .await;
+    let collation = Some("与数据库当前设置不同的默认排序规则");
+    assert_blocked(vec![("last", collation), ("plain", collation)]).await;
+    mysql_execute(&mut root, &["DROP DATABASE trigger_blocked"]).await;
+}
+
 #[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库（需 root）"]
 async fn mysql_live_trigger_rebuild_restores_original_on_failure() {
@@ -586,17 +948,7 @@ async fn mysql_live_trigger_rebuild_restores_original_on_failure() {
     ] {
         root.query_drop(sql).await.unwrap();
     }
-    let fixture = |opts: mysql_async::OptsBuilder| {
-        // 只有一个连接：恢复时改变的会话设置若被还回连接池，后续操作必然受影响。
-        let constraints = mysql_async::PoolConstraints::new(0, 1).unwrap();
-        let pool_opts = mysql_async::PoolOpts::default().with_constraints(constraints);
-        let pool = mysql_async::Pool::new(opts.pool_opts(pool_opts));
-        let connection = ActiveDatabaseConnection::MySql(MySqlActiveConnection {
-            adapter: MySqlDatabaseAdapter::new(pool),
-            ssh_tunnel: None,
-        });
-        Fixture::new("trigger_rebuild", connection, false)
-    };
+    let fixture = |opts| mysql_fixture("trigger_rebuild", opts);
     let base = || mysql_async::OptsBuilder::from_opts(opts.clone());
     let invalid = "INSERT INTO";
     let admin = fixture(base()).await;

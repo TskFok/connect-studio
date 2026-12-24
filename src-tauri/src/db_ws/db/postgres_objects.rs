@@ -9,6 +9,7 @@
 
 use crate::db_ws::db::postgres::{esc_pg_str_external, get_client_with_retry};
 use crate::db_ws::db::postgres_ddl::{format_pg_error, run_sqls};
+use crate::db_ws::db::sql_tokens::trigger_edit_blocked_reason;
 use crate::db_ws::db::sql_utils::pg_id;
 use crate::db_ws::models::types::{
     AddForeignKeyRequest, CreateIndexRequest, CreateTriggerRequest, ForeignKeyInfo,
@@ -678,31 +679,30 @@ pub fn trigger_events_from_tgtype(tgtype: i16) -> String {
     events.join(" OR ")
 }
 
-/// 从 `pg_get_triggerdef` 文本中提取 `EXECUTE FUNCTION/PROCEDURE ...` 片段作为语句体展示。
-pub fn extract_trigger_action(def: &str) -> String {
-    if let Some(idx) = def.to_uppercase().find("EXECUTE ") {
-        def[idx..].trim().trim_end_matches(';').to_string()
-    } else {
-        def.trim().to_string()
-    }
-}
-
 /// 构建 PostgreSQL 创建触发器语句。
 ///
 /// PostgreSQL 触发器必须调用已存在的触发器函数，因此 `body` 应包含
 /// `EXECUTE FUNCTION fn()`（或兼容旧语法 `EXECUTE PROCEDURE fn()`）。
+/// `TRUNCATE` 只支持语句级触发器，其他事件一律为行级。
 pub fn build_create_trigger_sql(
     schema: &str,
     table: &str,
     request: &CreateTriggerRequest,
 ) -> String {
+    let event = request.event.trim().to_uppercase();
+    let level = if event == "TRUNCATE" {
+        "STATEMENT"
+    } else {
+        "ROW"
+    };
     format!(
-        "CREATE TRIGGER {} {} {} ON {}.{}\nFOR EACH ROW\n{}",
+        "CREATE TRIGGER {} {} {} ON {}.{}\nFOR EACH {}\n{}",
         pg_id(&request.name),
         request.timing.trim().to_uppercase(),
-        request.event.trim().to_uppercase(),
+        event,
         pg_id(schema),
         pg_id(table),
+        level,
         request.body.trim()
     )
 }
@@ -726,60 +726,101 @@ pub fn validate_trigger_params(request: &CreateTriggerRequest) -> Result<(), Str
     Ok(())
 }
 
+/// `$1` 为架构，`$2` 为表名或 NULL。
+///
+/// - 执行动作由目录字段拼出，函数名始终带架构：连接池中各会话的 `search_path` 可能不同，
+///   `pg_get_triggerdef` 省略架构的函数名在重建时可能指向另一个函数。
+/// - `tgargs` 中每个参数以 `\0` 结尾，按字节切分后再转码。
+/// - 过渡表和 `tgparentid` 字段分别从 10 和 13 版起才有，经 `to_jsonb` 读取以兼容旧版本。
+const LIST_TRIGGERS_SQL: &str = r"
+SELECT t.tgname AS name, c.relname AS table_name, t.tgtype::int AS tgtype,
+       format('EXECUTE %s %I.%I(%s)',
+              CASE WHEN current_setting('server_version_num')::int >= 110000
+                   THEN 'FUNCTION' ELSE 'PROCEDURE' END,
+              fn.nspname, p.proname,
+              (SELECT string_agg(
+                          quote_literal(convert_from(decode(a.hex, 'hex'), getdatabaseencoding())),
+                          ', ' ORDER BY a.position)
+               FROM unnest(string_to_array(
+                        regexp_replace(encode(t.tgargs, 'hex'), '(..)', '\1 ', 'g'), '00 '))
+                    WITH ORDINALITY AS a(hex, position)
+               WHERE a.position <= t.tgnargs)) AS statement,
+       t.tgconstraint <> 0 AS is_constraint,
+       t.tgattr::text <> '' AS has_columns,
+       t.tgqual IS NOT NULL AS has_condition,
+       COALESCE(to_jsonb(t) ->> 'tgoldtable', to_jsonb(t) ->> 'tgnewtable') IS NOT NULL
+           AS has_transition_table,
+       t.tgenabled <> 'O' AS has_enabled_state,
+       COALESCE(to_jsonb(t) ->> 'tgparentid', '0') <> '0' AS is_inherited,
+       c.relkind = 'p' AND EXISTS (
+           WITH RECURSIVE parts AS (
+               SELECT i.inhrelid FROM pg_catalog.pg_inherits i WHERE i.inhparent = c.oid
+               UNION ALL
+               SELECT i.inhrelid FROM pg_catalog.pg_inherits i
+               JOIN parts ON i.inhparent = parts.inhrelid
+           )
+           SELECT 1 FROM parts
+           JOIN pg_catalog.pg_trigger pt ON pt.tgrelid = parts.inhrelid AND pt.tgname = t.tgname
+           WHERE pt.tgenabled <> t.tgenabled
+       ) AS has_partition_state,
+       obj_description(t.oid, 'pg_trigger') IS NOT NULL AS has_comment
+FROM pg_catalog.pg_trigger t
+JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_catalog.pg_proc p ON p.oid = t.tgfoid
+JOIN pg_catalog.pg_namespace fn ON fn.oid = p.pronamespace
+WHERE NOT t.tgisinternal AND n.nspname = $1 AND ($2::text IS NULL OR c.relname = $2)
+ORDER BY c.relname, t.tgname";
+
 /// 列出触发器，可按表名筛选。
 pub async fn list_triggers(
     pool: &PgPool,
     schema: &str,
     table: Option<&str>,
 ) -> Result<Vec<TriggerInfo>, String> {
+    const ROW: i16 = 1;
     let client = get_client_with_retry(pool).await?;
-    let rows = match table {
-        Some(t) => {
-            client
-                .query(
-                    "SELECT t.tgname AS name, c.relname AS table_name, \
-                            t.tgtype::int AS tgtype, pg_get_triggerdef(t.oid, true) AS definition \
-                     FROM pg_catalog.pg_trigger t \
-                     JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid \
-                     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-                     WHERE NOT t.tgisinternal AND n.nspname = $1 AND c.relname = $2 \
-                     ORDER BY c.relname, t.tgname",
-                    &[&schema, &t],
-                )
-                .await
-        }
-        None => {
-            client
-                .query(
-                    "SELECT t.tgname AS name, c.relname AS table_name, \
-                            t.tgtype::int AS tgtype, pg_get_triggerdef(t.oid, true) AS definition \
-                     FROM pg_catalog.pg_trigger t \
-                     JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid \
-                     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-                     WHERE NOT t.tgisinternal AND n.nspname = $1 \
-                     ORDER BY c.relname, t.tgname",
-                    &[&schema],
-                )
-                .await
-        }
-    }
-    .map_err(|e| format!("查询触发器列表失败: {}", e))?;
+    let rows = client
+        .query(LIST_TRIGGERS_SQL, &[&schema, &table])
+        .await
+        .map_err(|e| format!("查询触发器列表失败: {}", e))?;
 
     Ok(rows
         .iter()
         .map(|row| {
             let tgtype = row.get::<_, i32>("tgtype") as i16;
-            let definition: String = row.get("definition");
+            let event = trigger_events_from_tgtype(tgtype);
+            let unsupported: Vec<_> = [
+                (event.contains(" OR "), "多个触发事件"),
+                (
+                    tgtype & ROW == 0 && event != "TRUNCATE",
+                    "FOR EACH STATEMENT",
+                ),
+                (row.get("has_columns"), "UPDATE OF 列"),
+                (row.get("has_condition"), "WHEN 条件"),
+                (row.get("has_transition_table"), "REFERENCING 过渡表"),
+                (row.get("is_constraint"), "CONSTRAINT 触发器"),
+                (
+                    row.get("has_enabled_state"),
+                    "已禁用、REPLICA 或 ALWAYS 状态",
+                ),
+                (row.get("has_partition_state"), "分区上单独设置的启用状态"),
+                (row.get("is_inherited"), "继承自分区父表"),
+                (row.get("has_comment"), "触发器注释"),
+            ]
+            .into_iter()
+            .filter_map(|(present, feature)| present.then_some(feature))
+            .collect();
             TriggerInfo {
                 name: row.get("name"),
-                event: trigger_events_from_tgtype(tgtype),
+                event,
                 timing: trigger_timing_from_tgtype(tgtype),
                 table_name: row.get("table_name"),
-                statement: extract_trigger_action(&definition),
+                statement: row.get("statement"),
                 created: None,
                 sql_mode: String::new(),
                 definer: String::new(),
-                edit_blocked_reason: None,
+                edit_blocked_reason: trigger_edit_blocked_reason(&unsupported),
             }
         })
         .collect())
@@ -1344,12 +1385,6 @@ mod tests {
     }
 
     #[test]
-    fn extract_trigger_action_picks_execute_clause() {
-        let def = "CREATE TRIGGER audit AFTER INSERT ON public.users FOR EACH ROW EXECUTE FUNCTION log_change();";
-        assert_eq!(extract_trigger_action(def), "EXECUTE FUNCTION log_change()");
-    }
-
-    #[test]
     fn build_create_trigger_sql_shape() {
         let req = CreateTriggerRequest {
             name: "trg_audit".to_string(),
@@ -1361,6 +1396,14 @@ mod tests {
         assert!(sql.contains("CREATE TRIGGER \"trg_audit\" AFTER INSERT ON \"public\".\"users\""));
         assert!(sql.contains("FOR EACH ROW"));
         assert!(sql.contains("EXECUTE FUNCTION log_change()"));
+
+        let truncate = CreateTriggerRequest {
+            event: "truncate".to_string(),
+            ..req
+        };
+        let sql = build_create_trigger_sql("public", "users", &truncate);
+        assert!(sql.contains("AFTER TRUNCATE"));
+        assert!(sql.contains("FOR EACH STATEMENT"));
     }
 
     #[test]
