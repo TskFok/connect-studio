@@ -192,7 +192,7 @@ async fn admit_with(
         }
     }
 }
-fn stage_deadline(now: Instant, total_deadline: Instant, limit: Duration) -> Instant {
+pub(super) fn stage_deadline(now: Instant, total_deadline: Instant, limit: Duration) -> Instant {
     total_deadline.min(now + limit)
 }
 fn blocking_timeout(now: Instant, total_deadline: Instant) -> Duration {
@@ -322,7 +322,7 @@ pub struct Connection {
     host_key_sha256: Vec<u8>,
 }
 impl Connection {
-    fn client(&self) -> Result<&SshClient, String> {
+    pub(super) fn client(&self) -> Result<&SshClient, String> {
         self.client
             .as_ref()
             .ok_or_else(|| "SSH 会话不可用。".to_string())

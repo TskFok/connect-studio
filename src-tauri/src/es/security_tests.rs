@@ -238,6 +238,21 @@ pub(crate) fn ephemeral_certificate() -> (CertificateDer<'static>, PrivateKeyDer
             ),
             name,
             public_key,
+            // subjectAltName: DNS:localhost，供校验主机名的 CA 模式测试使用。
+            der(
+                0xa3,
+                &der(
+                    0x30,
+                    &der(
+                        0x30,
+                        &[
+                            vec![0x06, 0x03, 0x55, 0x1d, 0x11],
+                            der(0x04, &der(0x30, &der(0x82, b"localhost"))),
+                        ]
+                        .concat(),
+                    ),
+                ),
+            ),
         ]
         .concat(),
     );

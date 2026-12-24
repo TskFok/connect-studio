@@ -1,7 +1,7 @@
 use parking_lot::Mutex;
 use russh::client::{self, Handle};
 use russh::keys::{Algorithm, HashAlg, PublicKey, PublicKeyOrCertificate};
-use russh::Disconnect;
+use russh::{ChannelOpenFailure, Disconnect};
 use std::borrow::Cow;
 use std::net::SocketAddr;
 use std::str::FromStr;
@@ -29,6 +29,9 @@ pub(crate) enum SshError {
     Auth(String),
     #[error("打开 SSH 通道失败：{0}")]
     Channel(String),
+    /// 服务端策略禁止或不支持 direct-tcpip；不同于目标地址本身连接失败。
+    #[error("SSH 服务器不允许端口转发")]
+    ForwardingRefused,
     #[error("SSH 连接已断开")]
     Closed,
 }
@@ -265,7 +268,13 @@ impl SshClient {
             .channel_open_direct_tcpip(host, u32::from(port), "127.0.0.1", 0)
             .await
             .map(|channel| channel.into_stream())
-            .map_err(|error| SshError::Channel(error.to_string()))
+            .map_err(|error| match error {
+                russh::Error::ChannelOpenFailure(
+                    ChannelOpenFailure::AdministrativelyProhibited
+                    | ChannelOpenFailure::UnknownChannelType,
+                ) => SshError::ForwardingRefused,
+                error => SshError::Channel(error.to_string()),
+            })
     }
 
     pub async fn open_session(&self) -> Result<russh::Channel<client::Msg>, SshError> {

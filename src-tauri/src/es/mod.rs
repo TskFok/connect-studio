@@ -2,6 +2,7 @@ mod ai_stream;
 mod http_client_pool;
 mod http_response_reader;
 mod secrets_vault;
+mod ssh_forward;
 mod ssh_transport;
 pub mod terminal_ssh;
 use std::{collections::HashMap, fs, sync::Arc, time::Duration};
@@ -23,6 +24,7 @@ const AI_CONFIG_SCOPE: &str = "__ai_analysis__";
 const AI_API_KEY_ACCOUNT: &str = "api-key";
 const SSH_AUTH_SECRET_KEY: &str = "ssh-auth-secret";
 const VAULT_VERSION: u32 = 1;
+const FINGERPRINT_REQUIRES_HTTPS: &str = "证书指纹 TLS 模式仅支持 HTTPS Elasticsearch 地址。";
 #[derive(Clone, Default, Serialize, Deserialize, specta::Type)]
 struct SecretsVault {
     version: u32,
@@ -1024,7 +1026,7 @@ async fn perform_es_http_request_with_timeout(
     ) && url.scheme() != "https"
     {
         return Err(DiagnosticFailure::new(
-            "证书指纹 TLS 模式仅支持 HTTPS Elasticsearch 地址。",
+            FINGERPRINT_REQUIRES_HTTPS,
             diagnostics,
         ));
     }
@@ -1073,12 +1075,35 @@ async fn perform_es_http_request_with_timeout(
         diagnostics.push(message.clone());
         DiagnosticFailure::new(message, diagnostics.clone())
     })?;
-    let status = response.status();
+    let (status, result) = read_es_response(response, mode).await.map_err(|message| {
+        diagnostics.push(message.clone());
+        DiagnosticFailure::new(message, diagnostics.clone())
+    })?;
     let status_code = status.as_u16();
     let status_text = status
         .canonical_reason()
         .map(|value| value.to_string())
         .unwrap_or_else(|| status.as_str().to_string());
+
+    diagnostics.push(format!("收到 Elasticsearch 响应，状态 {}。", status_code));
+    Ok(HttpResponsePayload {
+        ok: status.is_success(),
+        status: status_code,
+        status_text,
+        body_text: result.body_text,
+        total_bytes: result.total_bytes,
+        truncated: result.truncated,
+        error_message: None,
+        diagnostics,
+    })
+}
+
+/// 直连与 SSH 端口转发共用：按响应声明的字符集读取正文。
+async fn read_es_response(
+    response: reqwest::Response,
+    mode: http_response_reader::ReadMode,
+) -> Result<(StatusCode, http_response_reader::ReadResult), String> {
+    let status = response.status();
     let charset = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)
@@ -1093,23 +1118,8 @@ async fn perform_es_http_request_with_timeout(
         });
     let result = http_response_reader::read_response(response, mode, charset.as_deref())
         .await
-        .map_err(|error| {
-            let message = format!("读取 Elasticsearch 响应失败：{error}");
-            diagnostics.push(message.clone());
-            DiagnosticFailure::new(message, diagnostics.clone())
-        })?;
-
-    diagnostics.push(format!("收到 Elasticsearch 响应，状态 {}。", status_code));
-    Ok(HttpResponsePayload {
-        ok: status.is_success(),
-        status: status_code,
-        status_text,
-        body_text: result.body_text,
-        total_bytes: result.total_bytes,
-        truncated: result.truncated,
-        error_message: None,
-        diagnostics,
-    })
+        .map_err(|error| format!("读取 Elasticsearch 响应失败：{error}"))?;
+    Ok((status, result))
 }
 
 fn resolve_es_request_url(base_url: &str, path: &str) -> String {
@@ -1287,14 +1297,9 @@ fn perform_ssh_http_request_registered(
 ) -> Result<HttpResponsePayload, DiagnosticFailure> {
     let url = validate_es_request_url(&payload.base_url, &payload.url)
         .map_err(|error| DiagnosticFailure::new(error, vec![]))?;
-    if matches!(
-        resolve_tls_mode(payload.tls.as_ref(), payload.insecure_tls),
-        ConnectionTlsMode::CaCertificate | ConnectionTlsMode::CertificateFingerprint
-    ) {
-        return Err(DiagnosticFailure::new(
-            "SSH 远程请求暂不支持 CA 证书或证书指纹 TLS 模式，请使用直连。",
-            vec![],
-        ));
+    let tls_mode = resolve_tls_mode(payload.tls.as_ref(), payload.insecure_tls);
+    if matches!(tls_mode, ConnectionTlsMode::CertificateFingerprint) && url.scheme() != "https" {
+        return Err(DiagnosticFailure::new(FINGERPRINT_REQUIRES_HTTPS, vec![]));
     }
     require_ssh_trusted_key(&payload.ssh_tunnel, false)
         .map_err(|error| DiagnosticFailure::new(error, vec![]))?;
@@ -1336,6 +1341,18 @@ fn perform_ssh_http_request_registered(
         http_response_reader::ReadMode::Full => None,
         http_response_reader::ReadMode::Preview { max_bytes } => Some(max_bytes),
     };
+    // 证书配置与请求内容的错误在连接 SSH 之前返回。
+    let tls_config = (url.scheme() == "https")
+        .then(|| ssh_forward::build_tls_config(payload.tls.as_ref(), payload.insecure_tls))
+        .transpose()
+        .map_err(|error| DiagnosticFailure::new(error, diagnostics.clone()))?;
+    let requires_local_tls = tls_config.is_some()
+        && matches!(
+            tls_mode,
+            ConnectionTlsMode::CaCertificate | ConnectionTlsMode::CertificateFingerprint
+        );
+    let request = ssh_forward::build_request(&url, &payload)
+        .map_err(|error| DiagnosticFailure::new(error, diagnostics.clone()))?;
     let mut lease = ssh_transport::POOL
         .checkout_until(
             &payload.ssh_tunnel,
@@ -1344,15 +1361,46 @@ fn perform_ssh_http_request_registered(
             deadline,
         )
         .map_err(|error| DiagnosticFailure::new(error, diagnostics.clone()))?;
-    let response = ssh_transport::execute(
+    let forwarded = ssh_forward::execute(
         lease.session(),
-        &build_remote_curl_command(&payload),
-        &build_remote_curl_script(&payload),
-        limit,
+        &host,
+        target_port,
+        tls_config,
+        request,
+        mode,
         &registration.cancel,
         deadline,
-    )
-    .map_err(|error| DiagnosticFailure::new(error, diagnostics.clone()))?;
+    );
+    let response = match forwarded {
+        Ok(response) => {
+            diagnostics.push("请求已通过 SSH 端口转发发送。".into());
+            response
+        }
+        Err(ssh_forward::ForwardError::Failed(error)) => {
+            return Err(DiagnosticFailure::new(error, diagnostics))
+        }
+        // 远程 curl 无法执行这两种校验；宁可失败，也不能降级为更弱的校验后发送认证信息。
+        Err(ssh_forward::ForwardError::Refused) if requires_local_tls => {
+            return Err(DiagnosticFailure::new(
+                format!(
+                    "SSH 服务器不允许端口转发，无法使用 CA 证书或证书指纹校验。请在 SSH 服务器上允许转发到 {host}:{target_port}（AllowTcpForwarding、PermitOpen），或改用默认校验。"
+                ),
+                diagnostics,
+            ))
+        }
+        Err(ssh_forward::ForwardError::Refused) => {
+            diagnostics.push("SSH 服务器不允许端口转发，改由 SSH 主机上的 curl 发送请求。".into());
+            ssh_transport::execute(
+                lease.session(),
+                &build_remote_curl_command(&payload),
+                &build_remote_curl_script(&payload),
+                limit,
+                &registration.cancel,
+                deadline,
+            )
+            .map_err(|error| DiagnosticFailure::new(error, diagnostics.clone()))?
+        }
+    };
     lease.reuse();
     if !response.stderr.is_empty() {
         diagnostics.push(format!("远程 curl stderr：{}", response.stderr));
@@ -1486,16 +1534,16 @@ mod tests {
         .unwrap()
     }
 
-    fn ssh_payload(tls_mode: Option<&str>) -> ExecuteSshHttpRequestPayload {
+    fn ssh_payload() -> ExecuteSshHttpRequestPayload {
         serde_json::from_value(serde_json::json!({
             "url": "https://es.example.invalid/", "baseUrl": "https://es.example.invalid",
             "method": "GET", "username": "fixture-user", "password": "fixture-password",
             "bodyText": "", "insecureTls": false,
-            "tls": tls_mode.map(|mode| serde_json::json!({ "mode": mode, "fingerprint": "00".repeat(32), "caPath": "/fixture/ca.pem" })),
             "sshTunnel": { "host": "127.0.0.1", "port": 0, "username": "fixture-user",
                 "authMethod": "password", "privateKeyPath": "", "hostKeyPolicy": "strict" },
             "sshSecret": "fixture-password"
-        })).unwrap()
+        }))
+        .unwrap()
     }
 
     #[tokio::test]
@@ -1562,30 +1610,18 @@ mod tests {
 
     #[test]
     fn rejects_missing_ssh_pin_before_connecting() {
-        let failure = perform_ssh_http_request(ssh_payload(None)).unwrap_err();
+        let failure = perform_ssh_http_request(ssh_payload()).unwrap_err();
         assert!(failure.message.contains("可信指纹"), "{}", failure.message);
     }
 
     #[test]
     fn rejects_strict_ssh_validation_without_pin_before_connecting() {
-        let payload = ssh_payload(None);
+        let payload = ssh_payload();
         let result = perform_ssh_validation(ValidateSshTunnelPayload {
             ssh_tunnel: payload.ssh_tunnel,
             ssh_secret: payload.ssh_secret,
         });
         assert!(result.error_message.unwrap().contains("可信指纹"));
-    }
-
-    #[test]
-    fn rejects_unsupported_ssh_tls_modes_before_connecting() {
-        for mode in ["caCertificate", "certificateFingerprint"] {
-            let failure = perform_ssh_http_request(ssh_payload(Some(mode))).unwrap_err();
-            assert!(
-                failure.message.contains("SSH") && failure.message.contains("TLS"),
-                "{}",
-                failure.message
-            );
-        }
     }
 
     #[tokio::test]

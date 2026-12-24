@@ -998,6 +998,8 @@ dependencies = [
  "flate2",
  "futures-util",
  "hmac 0.12.1",
+ "hyper",
+ "hyper-util",
  "keyring",
  "libc",
  "log",
@@ -1044,6 +1046,7 @@ dependencies = [
  "tokio-rustls",
  "tokio-tungstenite",
  "uuid",
+ "webpki-roots 1.0.12",
  "windows-sys 0.61.2",
 ]
 
