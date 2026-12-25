@@ -856,7 +856,10 @@ const SQLSERVER: Engine = Engine {
     drop: &[
         "DROP VIEW IF EXISTS sql_file_it.parent_names",
         "DROP PROCEDURE IF EXISTS sql_file_it.touch",
-        "DROP TABLE IF EXISTS sql_file_it.child, sql_file_it.parent, sql_file_it.zz_items, sql_file_it.types",
+        "DROP TABLE IF EXISTS sql_file_it.member, sql_file_it.account, sql_file_it.child, sql_file_it.parent, \
+         sql_file_it.zz_items, sql_file_it.types",
+        "DROP FUNCTION IF EXISTS sql_file_it.is_known",
+        "DROP TYPE IF EXISTS dbo.sql_file_it_alias",
         "DROP SCHEMA IF EXISTS sql_file_it",
     ],
     create: &[
@@ -920,7 +923,8 @@ const SQLSERVER: Engine = Engine {
                  dto datetimeoffset(7), c char(5), vc varchar(max) COLLATE Latin1_General_BIN, \
                  nvc nvarchar(max) COLLATE Chinese_PRC_CI_AS, sys sysname NULL, txt text, ntxt ntext, x xml, \
                  u uniqueidentifier, b binary(4), vb varbinary(max), img image, ver rowversion, \
-                 h hierarchyid, geo geography, geom geometry, twice AS (tiny * 2) PERSISTED)",
+                 h hierarchyid, geo geography, geom geometry, twice AS (tiny * 2) PERSISTED, \
+                 CONSTRAINT types_big UNIQUE (big, id DESC), CONSTRAINT types_tiny CHECK (tiny > 0))",
                 "INSERT INTO sql_file_it.types (flag, tiny, big, dec, cash, small_cash, r, f, d, t, dt, dt2, \
                  sdt, dto, c, vc, nvc, sys, txt, ntxt, x, u, b, vb, img, h, geo, geom) VALUES \
                  (1, 255, -9223372036854775808, 1234567890123456789012345678.0123456789, \
@@ -931,9 +935,39 @@ const SQLSERVER: Engine = Engine {
                  N'<a b=\"1\">''</a>', '6F9619FF-8B86-D011-B42D-00C04FC964FF', 0x01, 0x00FF, 0x, \
                  '/1/2/', geography::Point(1.5, 2.5, 4326), geometry::STGeomFromText('POINT(1 2)', 5))",
                 "INSERT INTO sql_file_it.types (nvc) VALUES (N''), (NULL)",
+                "CREATE TYPE dbo.sql_file_it_alias FROM varchar(10)",
+                // 主键把聚集索引让给普通索引；按二进制区分大小写的唯一约束依赖列排序规则。
+                "CREATE TABLE sql_file_it.account (id int CONSTRAINT account_pk PRIMARY KEY NONCLUSTERED, \
+                 code varchar(10) COLLATE Latin1_General_BIN NOT NULL CONSTRAINT account_code UNIQUE, \
+                 name varchar(10) COLLATE Chinese_PRC_CI_AS, region int, \
+                 alias sql_file_it_alias)",
+                "CREATE CLUSTERED INDEX account_region ON sql_file_it.account (region)",
+                "INSERT INTO sql_file_it.account VALUES (1, 'a', N'中文', 2, 'x'), (2, 'A', NULL, 1, NULL)",
+                // 聚集索引属于唯一约束，外键引用的也是唯一约束。
+                "CREATE TABLE sql_file_it.member (id int CONSTRAINT member_pk PRIMARY KEY NONCLUSTERED, \
+                 account_code varchar(10) COLLATE Latin1_General_BIN \
+                 CONSTRAINT member_account REFERENCES sql_file_it.account (code), \
+                 seat int CONSTRAINT member_seat CHECK (seat > 0), note nvarchar(20), \
+                 CONSTRAINT member_seat_account UNIQUE CLUSTERED (seat DESC, account_code), \
+                 CONSTRAINT member_note CHECK (note <> N'it''s; 中文' OR seat < 10))",
+                "INSERT INTO sql_file_it.member VALUES (1, 'a', 1, N'x'), (2, 'A', 1, NULL), (3, 'a', 2, N'bad')",
+                // 引用函数的约束；以及已有数据不满足的未受信任约束和已停用约束。
+                "EXEC(N'CREATE FUNCTION sql_file_it.is_known (@id int) RETURNS bit AS BEGIN \
+                 RETURN IIF(EXISTS (SELECT 1 FROM sql_file_it.member WHERE id = @id), 1, 0) END')",
+                "ALTER TABLE sql_file_it.member ADD CONSTRAINT member_known \
+                 CHECK (sql_file_it.is_known(id) = 1)",
+                "ALTER TABLE sql_file_it.member WITH NOCHECK ADD CONSTRAINT member_untrusted CHECK (note <> N'bad')",
+                "ALTER TABLE sql_file_it.member WITH NOCHECK ADD CONSTRAINT member_disabled CHECK (id > 100)",
+                "ALTER TABLE sql_file_it.member NOCHECK CONSTRAINT member_disabled",
+                // 外键同样有未受信任和已停用两种状态；member 的 3 在 account 中不存在。
+                "ALTER TABLE sql_file_it.member WITH NOCHECK ADD CONSTRAINT member_fk_untrusted \
+                 FOREIGN KEY (id) REFERENCES sql_file_it.account (id) ON DELETE CASCADE",
+                "ALTER TABLE sql_file_it.member ADD CONSTRAINT member_fk_disabled \
+                 FOREIGN KEY (seat) REFERENCES sql_file_it.parent (id)",
+                "ALTER TABLE sql_file_it.member NOCHECK CONSTRAINT member_fk_disabled",
             ],
             target: "sql_file_it",
-            create_target: &[],
+            create_target: &["CREATE TYPE dbo.sql_file_it_alias FROM varchar(10)"],
             exercise: &["INSERT INTO {}.parent (name) VALUES (N'next')"],
             table: &[
                 "SELECT CONCAT_WS('|', id, flag, tiny, big, dec, CONVERT(varchar(40), cash, 2), \
@@ -947,6 +981,14 @@ const SQLSERVER: Engine = Engine {
                  CONVERT(varchar(max), CAST(img AS varbinary(max)), 1), h.ToString(), geo.STSrid, \
                  geo.ToString(), geom.STSrid, geom.ToString()) FROM {}.types ORDER BY id",
                 "SELECT CONVERT(varchar(20), IDENT_CURRENT('{}.types'))",
+                "SELECT CONCAT_WS('|', name, collation_name) FROM sys.columns \
+                 WHERE object_id = OBJECT_ID('{}.types') ORDER BY column_id",
+                "SELECT CONCAT_WS('|', i.name, i.type_desc COLLATE DATABASE_DEFAULT, i.is_primary_key, i.is_unique_constraint, \
+                 ic.key_ordinal, ic.is_descending_key, COL_NAME(ic.object_id, ic.column_id)) FROM sys.indexes i \
+                 JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
+                 WHERE i.object_id = OBJECT_ID('{}.types') ORDER BY i.name, ic.key_ordinal",
+                "SELECT CONCAT_WS('|', name, definition, is_disabled, is_not_trusted) \
+                 FROM sys.check_constraints WHERE parent_object_id = OBJECT_ID('{}.types')",
             ],
             whole: &[
                 "SELECT CONCAT_WS('|', id, name, CONVERT(varchar(20), raw, 1), amount, created, doubled) \
@@ -954,7 +996,22 @@ const SQLSERVER: Engine = Engine {
                 "SELECT CONCAT_WS('|', id, parent_id) FROM {}.child",
                 "SELECT name FROM {}.parent_names ORDER BY name",
                 "SELECT name FROM sys.objects WHERE schema_id = SCHEMA_ID('{}') ORDER BY name",
-                "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID('{}.child') ORDER BY name",
+                "SELECT CONCAT_WS('|', id, code COLLATE DATABASE_DEFAULT, \
+                 CAST(name AS nvarchar(10)) COLLATE DATABASE_DEFAULT, region, alias) FROM {}.account ORDER BY id",
+                "SELECT CONCAT_WS('|', id, account_code COLLATE DATABASE_DEFAULT, seat, note) FROM {}.member ORDER BY id",
+                "SELECT CONCAT_WS('|', t.name, c.name, c.collation_name) FROM sys.tables t \
+                 JOIN sys.columns c ON c.object_id = t.object_id \
+                 WHERE t.schema_id = SCHEMA_ID('{}') ORDER BY t.name, c.column_id",
+                "SELECT CONCAT_WS('|', t.name, i.name, i.type_desc COLLATE DATABASE_DEFAULT, i.is_primary_key, i.is_unique_constraint, \
+                 ic.key_ordinal, ic.is_descending_key, COL_NAME(ic.object_id, ic.column_id)) FROM sys.tables t \
+                 JOIN sys.indexes i ON i.object_id = t.object_id \
+                 JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
+                 WHERE t.schema_id = SCHEMA_ID('{}') ORDER BY t.name, i.name, ic.key_ordinal",
+                "SELECT CONCAT_WS('|', OBJECT_NAME(parent_object_id), name, definition, is_disabled, is_not_trusted) \
+                 FROM sys.check_constraints WHERE schema_id = SCHEMA_ID('{}') ORDER BY name",
+                "SELECT CONCAT_WS('|', OBJECT_NAME(parent_object_id), name, OBJECT_NAME(referenced_object_id), \
+                 delete_referential_action, update_referential_action, is_disabled, is_not_trusted) \
+                 FROM sys.foreign_keys WHERE schema_id = SCHEMA_ID('{}') ORDER BY name",
             ],
         },
     }),

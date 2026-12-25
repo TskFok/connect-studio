@@ -267,6 +267,11 @@ fn sqlserver_export_script_includes_schema_objects_insert_data_and_go_batches() 
                 ddl: "CREATE UNIQUE NONCLUSTERED INDEX [IX_users_name] ON [dbo].[users] ([name] ASC)"
                     .to_string(),
             }],
+            checks: vec![SqlServerExportObject {
+                name: "CK_users_id".to_string(),
+                ddl: "ALTER TABLE [dbo].[users] WITH CHECK ADD CONSTRAINT [CK_users_id] CHECK ([id]>(0))"
+                    .to_string(),
+            }],
             foreign_keys: vec![SqlServerExportObject {
                 name: "FK_users_org".to_string(),
                 ddl: "ALTER TABLE [dbo].[users] WITH CHECK ADD CONSTRAINT [FK_users_org] FOREIGN KEY ([org_id]) REFERENCES [dbo].[orgs] ([id])"
@@ -316,9 +321,117 @@ fn sqlserver_export_script_includes_schema_objects_insert_data_and_go_batches() 
     assert!(script
         .contains("INSERT INTO [dbo].[users] ([id], [name]) VALUES (1, N'Ada'), (2, N'Bob');"));
     assert!(script.contains("SET IDENTITY_INSERT [dbo].[users] OFF;"));
+    let position = |fragment: &str| script.find(fragment).expect(fragment);
+    let check = position("ADD CONSTRAINT [CK_users_id] CHECK ([id]>(0));");
+    assert!(check > position("CREATE PROCEDURE [dbo].[touch_user]"));
+    assert!(check > position("SET IDENTITY_INSERT [dbo].[users] OFF;"));
     assert!(script.matches("\nGO\n").count() >= 5, "{}", script);
     assert!(!script.contains("FOREIGN_KEY_CHECKS"));
     assert!(!script.contains("SET search_path"));
+}
+
+#[test]
+fn sqlserver_table_ddl_keeps_key_kinds_and_collation() {
+    let column = |name: &str, data_type: &str, collation: Option<&str>| SqlServerColumnMeta {
+        name: name.to_string(),
+        data_type: data_type.to_string(),
+        base_type: data_type.to_string(),
+        collation: collation.map(str::to_string),
+        nullable: false,
+        default_constraint: None,
+        default_expr: None,
+        is_identity: false,
+        identity_seed: None,
+        identity_increment: None,
+        computed_expr: None,
+        computed_persisted: false,
+    };
+    let key = |name: &str, primary, index_type: &str, columns: &[(&str, bool)]| {
+        SqlServerKeyConstraintMeta {
+            name: name.to_string(),
+            primary,
+            index_type: index_type.to_string(),
+            columns: columns
+                .iter()
+                .map(|(name, desc)| (name.to_string(), *desc))
+                .collect(),
+        }
+    };
+    let columns = [
+        column("id", "int", None),
+        column("code", "varchar(10)", Some("Chinese_PRC_CI_AS")),
+    ];
+    let keys = [
+        key("PK_t", true, "NONCLUSTERED", &[("id", false)]),
+        key("UQ_t", false, "CLUSTERED", &[("code", true), ("id", false)]),
+    ];
+
+    assert_eq!(
+        build_sqlserver_table_ddl("dbo", "t", &columns, &keys),
+        "CREATE TABLE [dbo].[t] (\n  \
+         [id] int NOT NULL,\n  \
+         [code] varchar(10) COLLATE Chinese_PRC_CI_AS NOT NULL,\n  \
+         CONSTRAINT [PK_t] PRIMARY KEY NONCLUSTERED ([id] ASC),\n  \
+         CONSTRAINT [UQ_t] UNIQUE CLUSTERED ([code] DESC, [id] ASC)\n)"
+    );
+}
+
+#[test]
+fn sqlserver_check_ddl_keeps_trust_and_disabled_state() {
+    let ddl = |trusted, disabled| {
+        build_sqlserver_check_ddl(
+            "dbo",
+            &SqlServerCheckMeta {
+                name: "CK]t".to_string(),
+                table_name: "t".to_string(),
+                definition: "([id]>(0))".to_string(),
+                state: SqlServerConstraintState { disabled, trusted },
+            },
+        )
+    };
+
+    assert_eq!(
+        ddl(true, false),
+        "ALTER TABLE [dbo].[t] WITH CHECK ADD CONSTRAINT [CK]]t] CHECK ([id]>(0))"
+    );
+    let untrusted = "ALTER TABLE [dbo].[t] WITH NOCHECK ADD CONSTRAINT [CK]]t] CHECK ([id]>(0))";
+    assert_eq!(ddl(false, false), untrusted);
+    assert_eq!(
+        ddl(false, true),
+        format!("{untrusted};\nALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [CK]]t]")
+    );
+}
+
+#[test]
+fn sqlserver_foreign_key_ddl_keeps_trust_and_disabled_state() {
+    let ddl = |trusted, disabled| {
+        build_sqlserver_foreign_key_ddl(
+            "dbo",
+            &SqlServerForeignKeyMeta {
+                name: "FK_t".to_string(),
+                table_name: "t".to_string(),
+                referenced_schema: "ref".to_string(),
+                referenced_table: "p".to_string(),
+                delete_action: "SET_NULL".to_string(),
+                update_action: "NO_ACTION".to_string(),
+                state: SqlServerConstraintState { disabled, trusted },
+                columns: vec![("p_id".to_string(), "id".to_string())],
+            },
+        )
+    };
+
+    let body = "ADD CONSTRAINT [FK_t] FOREIGN KEY ([p_id]) REFERENCES [ref].[p] ([id]) \
+                ON DELETE SET NULL";
+    assert_eq!(
+        ddl(true, false),
+        format!("ALTER TABLE [dbo].[t] WITH CHECK {body}")
+    );
+    let untrusted = format!("ALTER TABLE [dbo].[t] WITH NOCHECK {body}");
+    assert_eq!(ddl(false, false), untrusted);
+    assert_eq!(
+        ddl(false, true),
+        format!("{untrusted};\nALTER TABLE [dbo].[t] NOCHECK CONSTRAINT [FK_t]")
+    );
 }
 
 #[test]

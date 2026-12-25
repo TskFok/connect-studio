@@ -34,6 +34,7 @@ pub(super) struct SqlServerExportMetadata {
     pub(super) tables: Vec<SqlServerExportRelation>,
     pub(super) views: Vec<SqlServerExportObject>,
     pub(super) indexes: Vec<SqlServerExportObject>,
+    pub(super) checks: Vec<SqlServerExportObject>,
     pub(super) foreign_keys: Vec<SqlServerExportObject>,
     pub(super) triggers: Vec<SqlServerExportObject>,
     pub(super) routines: Vec<SqlServerExportObject>,
@@ -52,6 +53,7 @@ pub(super) struct SqlServerColumnMeta {
     pub(super) data_type: String,
     /// 不带长度的系统类型；别名类型（如 `sysname`）在此还原为其底层类型。
     pub(super) base_type: String,
+    pub(super) collation: Option<String>,
     pub(super) nullable: bool,
     pub(super) default_constraint: Option<String>,
     pub(super) default_expr: Option<String>,
@@ -63,8 +65,10 @@ pub(super) struct SqlServerColumnMeta {
 }
 
 #[derive(Debug, Clone)]
-pub(super) struct SqlServerPrimaryKeyMeta {
+pub(super) struct SqlServerKeyConstraintMeta {
     pub(super) name: String,
+    pub(super) primary: bool,
+    pub(super) index_type: String,
     pub(super) columns: Vec<(String, bool)>,
 }
 
@@ -79,6 +83,22 @@ pub(super) struct SqlServerIndexMeta {
     pub(super) included_columns: Vec<String>,
 }
 
+/// CHECK 与外键约束的生效状态。
+#[derive(Debug, Clone, Copy)]
+pub(super) struct SqlServerConstraintState {
+    pub(super) disabled: bool,
+    /// 未受信任的约束没有校验过已有数据，数据可能并不满足它。
+    pub(super) trusted: bool,
+}
+
+#[derive(Debug, Clone)]
+pub(super) struct SqlServerCheckMeta {
+    pub(super) name: String,
+    pub(super) table_name: String,
+    pub(super) definition: String,
+    pub(super) state: SqlServerConstraintState,
+}
+
 #[derive(Debug, Clone)]
 pub(super) struct SqlServerForeignKeyMeta {
     pub(super) name: String,
@@ -87,6 +107,7 @@ pub(super) struct SqlServerForeignKeyMeta {
     pub(super) referenced_table: String,
     pub(super) delete_action: String,
     pub(super) update_action: String,
+    pub(super) state: SqlServerConstraintState,
     pub(super) columns: Vec<(String, String)>,
 }
 
@@ -165,6 +186,10 @@ pub(super) fn sqlserver_column_definition(col: &SqlServerColumnMeta) -> String {
     }
 
     let mut parts = vec![format!("  {} {}", sqlserver_id(&col.name), col.data_type)];
+    // 省略时会套用目标库的默认规则：唯一性判断可能改变，varchar 还可能因代码页不同丢失字符。
+    if let Some(collation) = &col.collation {
+        parts.push(format!("COLLATE {collation}"));
+    }
     if col.is_identity {
         let seed = col.identity_seed.as_deref().unwrap_or("1");
         let increment = col.identity_increment.as_deref().unwrap_or("1");
@@ -195,37 +220,48 @@ pub(super) fn sqlserver_column_definition(col: &SqlServerColumnMeta) -> String {
     parts.join(" ")
 }
 
+/// 未注明时主键默认建成聚集索引、唯一约束默认建成非聚集索引，因此两者都要写明。
+pub(super) fn sqlserver_index_type(index_type: &str) -> &'static str {
+    if index_type.eq_ignore_ascii_case("CLUSTERED") {
+        "CLUSTERED"
+    } else {
+        "NONCLUSTERED"
+    }
+}
+
+fn sqlserver_key_columns(columns: &[(String, bool)]) -> String {
+    columns
+        .iter()
+        .map(|(name, desc)| {
+            format!(
+                "{} {}",
+                sqlserver_id(name),
+                if *desc { "DESC" } else { "ASC" }
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 pub(super) fn build_sqlserver_table_ddl(
     schema: &str,
     table: &str,
     columns: &[SqlServerColumnMeta],
-    primary_key: Option<&SqlServerPrimaryKeyMeta>,
+    keys: &[SqlServerKeyConstraintMeta],
 ) -> String {
     let mut lines = columns
         .iter()
         .map(sqlserver_column_definition)
         .collect::<Vec<_>>();
-    if let Some(pk) = primary_key {
-        if !pk.columns.is_empty() {
-            let columns = pk
-                .columns
-                .iter()
-                .map(|(name, desc)| {
-                    format!(
-                        "{} {}",
-                        sqlserver_id(name),
-                        if *desc { "DESC" } else { "ASC" }
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(", ");
-            lines.push(format!(
-                "  CONSTRAINT {} PRIMARY KEY ({})",
-                sqlserver_id(&pk.name),
-                columns
-            ));
-        }
-    }
+    lines.extend(keys.iter().map(|key| {
+        format!(
+            "  CONSTRAINT {} {} {} ({})",
+            sqlserver_id(&key.name),
+            if key.primary { "PRIMARY KEY" } else { "UNIQUE" },
+            sqlserver_index_type(&key.index_type),
+            sqlserver_key_columns(&key.columns)
+        )
+    }));
     format!(
         "CREATE TABLE {}.{} (\n{}\n)",
         sqlserver_id(schema),
@@ -241,23 +277,6 @@ pub(super) fn build_sqlserver_index_ddl(
     if index.key_columns.is_empty() {
         return None;
     }
-    let index_type = match index.index_type.to_ascii_uppercase().as_str() {
-        "CLUSTERED" => "CLUSTERED",
-        "NONCLUSTERED" => "NONCLUSTERED",
-        _ => "NONCLUSTERED",
-    };
-    let keys = index
-        .key_columns
-        .iter()
-        .map(|(name, desc)| {
-            format!(
-                "{} {}",
-                sqlserver_id(name),
-                if *desc { "DESC" } else { "ASC" }
-            )
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
     let include = if index.included_columns.is_empty() {
         String::new()
     } else {
@@ -281,14 +300,43 @@ pub(super) fn build_sqlserver_index_ddl(
     Some(format!(
         "CREATE {}{} INDEX {} ON {}.{} ({}){}{}",
         if index.unique { "UNIQUE " } else { "" },
-        index_type,
+        sqlserver_index_type(&index.index_type),
         sqlserver_id(&index.index_name),
         sqlserver_id(schema),
         sqlserver_id(&index.table_name),
-        keys,
+        sqlserver_key_columns(&index.key_columns),
         include,
         filter
     ))
+}
+
+fn sqlserver_add_constraint_ddl(
+    schema: &str,
+    table: &str,
+    name: &str,
+    body: &str,
+    state: SqlServerConstraintState,
+) -> String {
+    let table = format!("{}.{}", sqlserver_id(schema), sqlserver_id(table));
+    let name = sqlserver_id(name);
+    let mut sql = format!(
+        "ALTER TABLE {table} WITH {} ADD CONSTRAINT {name} {body}",
+        if state.trusted { "CHECK" } else { "NOCHECK" }
+    );
+    if state.disabled {
+        sql.push_str(&format!(";\nALTER TABLE {table} NOCHECK CONSTRAINT {name}"));
+    }
+    sql
+}
+
+pub(super) fn build_sqlserver_check_ddl(schema: &str, check: &SqlServerCheckMeta) -> String {
+    sqlserver_add_constraint_ddl(
+        schema,
+        &check.table_name,
+        &check.name,
+        &format!("CHECK {}", check.definition),
+        check.state,
+    )
 }
 
 pub(super) fn sqlserver_referential_action(action: &str) -> Option<String> {
@@ -312,23 +360,20 @@ pub(super) fn build_sqlserver_foreign_key_ddl(
         .map(|(_, column)| sqlserver_id(column))
         .collect::<Vec<_>>()
         .join(", ");
-    let mut sql = format!(
-        "ALTER TABLE {}.{} WITH CHECK ADD CONSTRAINT {} FOREIGN KEY ({}) REFERENCES {}.{} ({})",
-        sqlserver_id(schema),
-        sqlserver_id(&fk.table_name),
-        sqlserver_id(&fk.name),
+    let mut body = format!(
+        "FOREIGN KEY ({}) REFERENCES {}.{} ({})",
         columns,
         sqlserver_id(&fk.referenced_schema),
         sqlserver_id(&fk.referenced_table),
         ref_columns
     );
     if let Some(action) = sqlserver_referential_action(&fk.delete_action) {
-        sql.push_str(&format!(" ON DELETE {}", action));
+        body.push_str(&format!(" ON DELETE {}", action));
     }
     if let Some(action) = sqlserver_referential_action(&fk.update_action) {
-        sql.push_str(&format!(" ON UPDATE {}", action));
+        body.push_str(&format!(" ON UPDATE {}", action));
     }
-    sql
+    sqlserver_add_constraint_ddl(schema, &fk.table_name, &fk.name, &body, fk.state)
 }
 
 pub(super) fn append_sqlserver_batch(out: &mut String, ddl: &str) {
@@ -444,6 +489,20 @@ pub(super) fn build_sqlserver_export_script(
         out.push('\n');
     }
 
+    // 放在函数与数据之后：约束可以调用函数，未受信任的约束也不能拦截已有数据。
+    if !metadata.checks.is_empty() {
+        out.push_str("/* Check constraints */\n");
+        for check in &metadata.checks {
+            token.check()?;
+            out.push_str(&format!(
+                "/* check constraint {} */\n",
+                sqlserver_id(&check.name)
+            ));
+            append_sqlserver_batch(&mut out, &check.ddl);
+        }
+        out.push('\n');
+    }
+
     if !metadata.foreign_keys.is_empty() {
         out.push_str("/* Foreign keys */\n");
         for fk in &metadata.foreign_keys {
@@ -478,6 +537,13 @@ pub(super) fn sqlserver_row_opt_string(row: &tiberius::Row, column: &str) -> Opt
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string)
+}
+
+fn sqlserver_constraint_state(row: &tiberius::Row) -> SqlServerConstraintState {
+    SqlServerConstraintState {
+        disabled: row.get::<bool, _>("is_disabled").unwrap_or(false),
+        trusted: !row.get::<bool, _>("is_not_trusted").unwrap_or(false),
+    }
 }
 
 pub(super) async fn query_sqlserver_rows(
@@ -548,7 +614,7 @@ pub(super) async fn load_sqlserver_export_metadata(
                     dc.name AS default_constraint, dc.definition AS default_definition, \
                     comp.definition AS computed_definition, \
                     CAST(COALESCE(comp.is_persisted, 0) AS bit) AS computed_persisted, \
-                    CAST(ty.is_user_defined AS bit) AS is_user_defined \
+                    CAST(ty.is_user_defined AS bit) AS is_user_defined, c.collation_name \
              FROM sys.tables t \
              JOIN sys.schemas s ON s.schema_id = t.schema_id \
              JOIN sys.columns c ON c.object_id = t.object_id \
@@ -570,12 +636,13 @@ pub(super) async fn load_sqlserver_export_metadata(
             continue;
         }
         let type_name = sqlserver_row_string(row, "type_name");
+        let is_user_defined = row.get::<bool, _>("is_user_defined").unwrap_or(false);
         let data_type = sqlserver::format_sqlserver_column_type(
             &type_name,
             row.get::<i32, _>("max_length"),
             row.get::<i32, _>("precision_value"),
             row.get::<i32, _>("scale_value"),
-            row.get::<bool, _>("is_user_defined").unwrap_or(false),
+            is_user_defined,
         );
         columns_by_object
             .entry(object_id)
@@ -584,6 +651,9 @@ pub(super) async fn load_sqlserver_export_metadata(
                 name: sqlserver_row_string(row, "column_name"),
                 data_type,
                 base_type: sqlserver_row_string(row, "base_type"),
+                // 用户定义的别名类型不接受 COLLATE 子句。
+                collation: sqlserver_row_opt_string(row, "collation_name")
+                    .filter(|_| !is_user_defined),
                 nullable: row.get::<bool, _>("is_nullable").unwrap_or(false),
                 default_constraint: sqlserver_row_opt_string(row, "default_constraint"),
                 default_expr: sqlserver_row_opt_string(row, "default_definition"),
@@ -595,42 +665,48 @@ pub(super) async fn load_sqlserver_export_metadata(
             });
     }
 
-    let primary_key_rows = query_sqlserver_rows(
+    let key_rows = query_sqlserver_rows(
         client,
-        "查询 SQL Server 主键",
+        "查询 SQL Server 主键与唯一约束",
         format!(
-            "SELECT CAST(t.object_id AS int) AS object_id, kc.name AS constraint_name, \
-                    c.name AS column_name, CAST(ic.is_descending_key AS bit) AS is_descending_key, \
-                    CAST(ic.key_ordinal AS int) AS key_ordinal \
-             FROM sys.key_constraints kc \
-             JOIN sys.tables t ON t.object_id = kc.parent_object_id \
+            "SELECT CAST(t.object_id AS int) AS object_id, i.name AS constraint_name, \
+                    CAST(i.is_primary_key AS bit) AS is_primary_key, i.type_desc AS index_type, \
+                    c.name AS column_name, CAST(ic.is_descending_key AS bit) AS is_descending_key \
+             FROM sys.indexes i \
+             JOIN sys.tables t ON t.object_id = i.object_id \
              JOIN sys.schemas s ON s.schema_id = t.schema_id \
-             JOIN sys.index_columns ic ON ic.object_id = t.object_id AND ic.index_id = kc.unique_index_id \
+             JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
              JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id \
-             WHERE s.name = {schema_lit} AND kc.type = 'PK' \
+             WHERE s.name = {schema_lit} AND (i.is_primary_key = 1 OR i.is_unique_constraint = 1) \
                AND ({table_lit} IS NULL OR t.name = {table_lit}) \
-             ORDER BY t.name, ic.key_ordinal"
+             ORDER BY t.name, i.is_primary_key DESC, i.name, ic.key_ordinal"
         ),
     )
     .await?;
 
-    let mut primary_keys: BTreeMap<i32, SqlServerPrimaryKeyMeta> = BTreeMap::new();
-    for row in &primary_key_rows {
+    let mut keys_by_object: BTreeMap<i32, Vec<SqlServerKeyConstraintMeta>> = BTreeMap::new();
+    for row in &key_rows {
         let object_id = row.get::<i32, _>("object_id").unwrap_or(0);
         if object_id == 0 {
             continue;
         }
-        primary_keys
-            .entry(object_id)
-            .or_insert_with(|| SqlServerPrimaryKeyMeta {
-                name: sqlserver_row_string(row, "constraint_name"),
+        let keys = keys_by_object.entry(object_id).or_default();
+        let name = sqlserver_row_string(row, "constraint_name");
+        // 结果按约束排序，名称变化即为下一个约束。
+        if keys.last().is_none_or(|key| key.name != name) {
+            keys.push(SqlServerKeyConstraintMeta {
+                name,
+                primary: row.get::<bool, _>("is_primary_key").unwrap_or(false),
+                index_type: sqlserver_row_string(row, "index_type"),
                 columns: Vec::new(),
-            })
-            .columns
-            .push((
+            });
+        }
+        if let Some(key) = keys.last_mut() {
+            key.columns.push((
                 sqlserver_row_string(row, "column_name"),
                 row.get::<bool, _>("is_descending_key").unwrap_or(false),
             ));
+        }
     }
 
     let mut tables = Vec::new();
@@ -648,8 +724,8 @@ pub(super) async fn load_sqlserver_export_metadata(
                     is_identity: column.is_identity,
                 })
                 .collect::<Vec<_>>();
-            let ddl =
-                build_sqlserver_table_ddl(schema, name, &columns, primary_keys.get(object_id));
+            let keys = keys_by_object.remove(object_id).unwrap_or_default();
+            let ddl = build_sqlserver_table_ddl(schema, name, &columns, &keys);
             tables.push(SqlServerExportRelation {
                 name: name.clone(),
                 ddl,
@@ -727,6 +803,38 @@ pub(super) async fn load_sqlserver_export_metadata(
         })
         .collect::<Vec<_>>();
 
+    let check_rows = query_sqlserver_rows(
+        client,
+        "查询 SQL Server 检查约束",
+        format!(
+            "SELECT cc.name, t.name AS table_name, cc.definition, \
+                    CAST(cc.is_disabled AS bit) AS is_disabled, \
+                    CAST(cc.is_not_trusted AS bit) AS is_not_trusted \
+             FROM sys.check_constraints cc \
+             JOIN sys.tables t ON t.object_id = cc.parent_object_id \
+             JOIN sys.schemas s ON s.schema_id = t.schema_id \
+             WHERE s.name = {schema_lit} AND t.is_ms_shipped = 0 \
+               AND ({table_lit} IS NULL OR t.name = {table_lit}) \
+             ORDER BY t.name, cc.name"
+        ),
+    )
+    .await?;
+    let checks = check_rows
+        .iter()
+        .filter_map(|row| {
+            let check = SqlServerCheckMeta {
+                name: sqlserver_row_string(row, "name"),
+                table_name: sqlserver_row_string(row, "table_name"),
+                definition: sqlserver_row_opt_string(row, "definition")?,
+                state: sqlserver_constraint_state(row),
+            };
+            Some(SqlServerExportObject {
+                ddl: build_sqlserver_check_ddl(schema, &check),
+                name: check.name,
+            })
+        })
+        .collect::<Vec<_>>();
+
     let fk_rows = query_sqlserver_rows(
         client,
         "查询 SQL Server 外键",
@@ -734,7 +842,9 @@ pub(super) async fn load_sqlserver_export_metadata(
             "SELECT fk.name AS fk_name, t.name AS table_name, rs.name AS referenced_schema, \
                     rt.name AS referenced_table, fk.delete_referential_action_desc AS delete_action, \
                     fk.update_referential_action_desc AS update_action, pc.name AS column_name, \
-                    rc.name AS referenced_column, CAST(fkc.constraint_column_id AS int) AS ordinal \
+                    rc.name AS referenced_column, CAST(fkc.constraint_column_id AS int) AS ordinal, \
+                    CAST(fk.is_disabled AS bit) AS is_disabled, \
+                    CAST(fk.is_not_trusted AS bit) AS is_not_trusted \
              FROM sys.foreign_keys fk \
              JOIN sys.tables t ON t.object_id = fk.parent_object_id \
              JOIN sys.schemas s ON s.schema_id = t.schema_id \
@@ -766,6 +876,7 @@ pub(super) async fn load_sqlserver_export_metadata(
                 referenced_table: sqlserver_row_string(row, "referenced_table"),
                 delete_action: sqlserver_row_string(row, "delete_action"),
                 update_action: sqlserver_row_string(row, "update_action"),
+                state: sqlserver_constraint_state(row),
                 columns: Vec::new(),
             })
             .columns
@@ -838,6 +949,7 @@ pub(super) async fn load_sqlserver_export_metadata(
         tables,
         views,
         indexes,
+        checks,
         foreign_keys,
         triggers,
         routines,
@@ -967,6 +1079,7 @@ async fn export_on_client(
     let metadata_steps = metadata.tables.len()
         + metadata.views.len()
         + metadata.indexes.len()
+        + metadata.checks.len()
         + metadata.foreign_keys.len()
         + metadata.triggers.len()
         + metadata.routines.len();
