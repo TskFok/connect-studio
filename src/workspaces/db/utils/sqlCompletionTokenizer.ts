@@ -32,6 +32,27 @@ export function startsSqlLineComment(
   );
 }
 
+/**
+ * `index` 处的引号所包内容里，反斜杠是否为转义符。切分与高危检查共用此规则，
+ * 与后端 `SqlImportDialect::backslash_escapes` 一致，修改时需同步。
+ */
+export function quoteUsesBackslashEscapes(
+  sql: string,
+  index: number,
+  dialect: SqlDialect
+): boolean {
+  if (dialect === "mysql") return sql[index] !== "`";
+  if (dialect === "clickhouse") return true;
+  // PostgreSQL 只有 E'...'；`date'...'` 里的 e 属于前一个单词。
+  return (
+    dialect === "postgres" &&
+    sql[index] === "'" &&
+    /(?:^|[^\w$\u0080-\uffff])[eE]$/.test(
+      sql.slice(Math.max(0, index - 2), index)
+    )
+  );
+}
+
 /** Raw text and offsets deliberately retain UTF-16 coordinates used by Monaco. */
 export function tokenizeSql(sql: string, dialect: SqlDialect): SqlToken[] {
   const tokens: SqlToken[] = [];
@@ -106,6 +127,7 @@ export function scanSqlTokens(
     if (ch === "'" || ch === '"' || bracket || backtick) {
       const closing = bracket ? "]" : ch;
       const string = ch === "'" || (ch === '"' && dialect === "mysql");
+      const escapes = quoteUsesBackslashEscapes(sql, start, dialect);
       i++;
       while (i < sql.length) {
         if (sql[i] === closing) {
@@ -116,15 +138,7 @@ export function scanSqlTokens(
           }
           break;
         }
-        if (
-          sql[i] === "\\" &&
-          (dialect === "mysql" ||
-            dialect === "clickhouse" ||
-            (dialect === "postgres" &&
-              string &&
-              /[eE]/.test(sql[start - 1] ?? "")))
-        )
-          i += Math.min(2, sql.length - i);
+        if (sql[i] === "\\" && escapes) i += Math.min(2, sql.length - i);
         else i++;
       }
       if (push(start, string ? "string" : "identifier", true) === false) return;

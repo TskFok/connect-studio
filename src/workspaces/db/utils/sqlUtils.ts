@@ -1,6 +1,9 @@
 import type { DatabaseType } from "../types";
 import { quoteIdentifier } from "./sqlCompletion";
-import { startsSqlLineComment } from "./sqlCompletionTokenizer";
+import {
+  quoteUsesBackslashEscapes,
+  startsSqlLineComment,
+} from "./sqlCompletionTokenizer";
 
 /** `DELIMITER` 命令占一整行；其后必须有空白，`DELIMITER;` 不是命令。 */
 const DELIMITER_COMMAND = /DELIMITER(?=\s)([^\n]*)(?:\n|$)/iy;
@@ -20,9 +23,11 @@ export function splitSqlStatements(
   const result: string[] = [];
   let current = "";
   let i = 0;
-  let inSingle = false;
-  let inDouble = false;
-  let inBacktick = false;
+  /** 当前所在引号；空字符串表示不在引号内 */
+  let quote = "";
+  let backslashEscapes = false;
+  /** 刚结束、与当前位置之间只有空白或注释的引号 */
+  let closedQuote = "";
   let inLineComment = false;
   let inBlockComment = false;
   let escaped = false;
@@ -55,18 +60,19 @@ export function splitSqlStatements(
       i++;
       continue;
     }
-    if (c === "\\" && (inSingle || inDouble)) {
+    if (c === "\\" && quote && backslashEscapes) {
       escaped = true;
       current += c;
       i++;
       continue;
     }
-    if (!inSingle && !inDouble && !inBacktick) {
+    if (!quote) {
       if (trimmed.startsWith(delimiter, i)) {
         const stmt = current.trim();
         if (stmt) result.push(stmt);
         current = "";
         hasCode = false;
+        closedQuote = "";
         i += delimiter.length;
         continue;
       }
@@ -103,28 +109,16 @@ export function splitSqlStatements(
         }
       }
       if (c.trim()) hasCode = true;
-      if (c === "'") {
-        inSingle = true;
-        current += c;
-        i++;
-        continue;
+      if (c === "'" || c === '"' || c === "`") {
+        quote = c;
+        // 双写引号与 PostgreSQL 换行续写都属于同一个字符串，沿用开头的规则。
+        if (c !== closedQuote)
+          backslashEscapes = quoteUsesBackslashEscapes(trimmed, i, dialect);
       }
-      if (c === '"') {
-        inDouble = true;
-        current += c;
-        i++;
-        continue;
-      }
-      if (c === "`") {
-        inBacktick = true;
-        current += c;
-        i++;
-        continue;
-      }
-    } else {
-      if (c === "'" && inSingle) inSingle = false;
-      if (c === '"' && inDouble) inDouble = false;
-      if (c === "`" && inBacktick) inBacktick = false;
+      if (c.trim()) closedQuote = "";
+    } else if (c === quote) {
+      closedQuote = quote;
+      quote = "";
     }
     current += c;
     i++;

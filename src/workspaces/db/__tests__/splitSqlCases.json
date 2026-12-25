@@ -330,5 +330,198 @@
       "SELECT 2 #"
     ],
     "dangerous": []
+  },
+  {
+    "name": "字符串里的反斜杠不是转义符",
+    "dialects": [
+      "postgres",
+      "sqlite",
+      "sqlserver"
+    ],
+    "sql": "SELECT 'C:\\'; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 'C:\\'",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "双引号标识符里的反斜杠不是转义符",
+    "dialects": [
+      "postgres",
+      "sqlite",
+      "sqlserver"
+    ],
+    "sql": "SELECT 1 AS \"a\\\"; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 1 AS \"a\\\"",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "反引号标识符里的反斜杠不是转义符",
+    "dialects": [
+      "mysql",
+      "sqlite"
+    ],
+    "sql": "SELECT `a\\`; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT `a\\`",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "成对的反斜杠",
+    "dialects": [
+      "mysql",
+      "clickhouse",
+      "postgres",
+      "sqlite",
+      "sqlserver"
+    ],
+    "sql": "SELECT 'a\\\\', 'b;c'; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 'a\\\\', 'b;c'",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "反斜杠转义引号",
+    "dialects": [
+      "mysql",
+      "clickhouse"
+    ],
+    "sql": "SELECT 'it\\'s; a', \"b\\\"; c\"; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 'it\\'s; a', \"b\\\"; c\"",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "ClickHouse 反引号标识符里的反斜杠",
+    "dialects": [
+      "clickhouse"
+    ],
+    "sql": "SELECT `a\\`; b`; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT `a\\`; b`",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "PostgreSQL E 字符串",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "SELECT E'it\\'s; a', e'\\\\'; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT E'it\\'s; a', e'\\\\'",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "PostgreSQL E 字符串里的双写引号",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "SELECT E'a''b\\'; c'; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT E'a''b\\'; c'",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "PostgreSQL E 字符串换行续写",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "SELECT E'a' -- it's\n  'b\\'; c'; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT E'a' -- it's\n  'b\\'; c'",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "PostgreSQL E 字符串之后的普通字符串",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "SELECT E'a', -- '\n'b\\'; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT E'a', -- '\n'b\\'",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "PostgreSQL E 字符串之后的双引号标识符",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "SELECT E'a'\"b\\\"; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT E'a'\"b\\\"",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "PostgreSQL 以 e 结尾的单词不是 E 前缀",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "SELECT date'C:\\', U&'\\'; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT date'C:\\', U&'\\'",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "其他方言没有 E 字符串",
+    "dialects": [
+      "sqlite",
+      "sqlserver"
+    ],
+    "sql": "SELECT E'a\\'; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT E'a\\'",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
   }
 ]

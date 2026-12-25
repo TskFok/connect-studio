@@ -4,7 +4,8 @@
 //! 前端不识别 dollar-quote、`GO` 和 `INSERT ... FORMAT` 数据体，这些规则只在此处实现：
 //! - 标准方言（PostgreSQL / SQLite）：按分号拆分，尊重单引号/双引号/反引号、
 //!   PostgreSQL dollar-quote（`$$` / `$tag$`）、行注释与 `/* */` 块注释。
-//! - 各方言的行注释规则见 [`SqlImportDialect::starts_line_comment`]。
+//! - 各方言的行注释与反斜杠规则见 [`SqlImportDialect::starts_line_comment`] 和
+//!   [`SqlImportDialect::backslash_escapes`]。
 //! - MySQL：在标准分号规则基础上，支持客户端命令 `DELIMITER`。含 `BEGIN ... END` 的触发器、
 //!   事件和例程依靠它保持完整，切分器不解析复合语句。
 //! - SQL Server：按独立行 `GO [count]` 批处理分隔符拆分，尊重引号、方括号标识符与注释。
@@ -22,7 +23,9 @@ const STATEMENT_BUFFER_SHRINK_THRESHOLD: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SqlImportDialect {
+    /// PostgreSQL，也用于未知类型。
     Standard,
+    Sqlite,
     MySql,
     SqlServer,
     ClickHouse,
@@ -37,6 +40,8 @@ impl SqlImportDialect {
             Self::SqlServer
         } else if trimmed.eq_ignore_ascii_case("clickhouse") {
             Self::ClickHouse
+        } else if trimmed.eq_ignore_ascii_case("sqlite") {
+            Self::Sqlite
         } else {
             Self::Standard
         }
@@ -47,7 +52,7 @@ impl SqlImportDialect {
     /// ClickHouse 的 `//` 不在此列：切分器不识别。
     pub fn starts_line_comment(self, rest: &str) -> bool {
         match self {
-            Self::Standard | Self::SqlServer => rest.starts_with("--"),
+            Self::Standard | Self::Sqlite | Self::SqlServer => rest.starts_with("--"),
             // `--` 后只认 ASCII 空白与控制字符。
             Self::MySql => {
                 rest.starts_with('#')
@@ -57,6 +62,25 @@ impl SqlImportDialect {
                     })
             }
             Self::ClickHouse => ["--", "# ", "#!"].iter().any(|p| rest.starts_with(p)),
+        }
+    }
+
+    /// 紧跟在 `before` 之后的 `quote` 所包内容里，反斜杠是否为转义符。切分与高危检查共用此规则，
+    /// 与前端 `quoteUsesBackslashEscapes` 一致，修改时需同步。
+    pub fn backslash_escapes(self, before: &str, quote: char) -> bool {
+        match self {
+            // PostgreSQL 只有 E'...'；`date'...'` 里的 e 属于前一个单词。
+            Self::Standard => {
+                quote == '\''
+                    && before.strip_suffix(['e', 'E']).is_some_and(|head| {
+                        !head.ends_with(|c: char| {
+                            c.is_ascii_alphanumeric() || matches!(c, '_' | '$') || !c.is_ascii()
+                        })
+                    })
+            }
+            Self::MySql => matches!(quote, '\'' | '"'),
+            Self::ClickHouse => matches!(quote, '\'' | '"' | '`'),
+            Self::Sqlite | Self::SqlServer => false,
         }
     }
 }
@@ -309,9 +333,11 @@ struct SemicolonSplitter {
     delimiter: Option<String>,
     max_statement_bytes: usize,
     current: String,
-    in_single: bool,
-    in_double: bool,
-    in_backtick: bool,
+    /// 当前所在的引号。
+    quote: Option<char>,
+    backslash_escapes: bool,
+    /// 最近一个引号在 `current` 中的结束位置。
+    quote_end: Option<usize>,
     dollar_quote_tag: Option<(String, usize)>,
     in_line_comment: bool,
     in_block_comment: bool,
@@ -328,9 +354,9 @@ impl SemicolonSplitter {
             delimiter: None,
             max_statement_bytes,
             current: String::new(),
-            in_single: false,
-            in_double: false,
-            in_backtick: false,
+            quote: None,
+            backslash_escapes: false,
+            quote_end: None,
             dollar_quote_tag: None,
             in_line_comment: false,
             in_block_comment: false,
@@ -343,6 +369,7 @@ impl SemicolonSplitter {
 
     fn reset_statement_state(&mut self) {
         clear_and_maybe_shrink(&mut self.current);
+        self.quote_end = None;
         self.clickhouse_format_state = ClickHouseFormatState::Unknown;
         self.clickhouse_format_scanned_len = 0;
     }
@@ -367,6 +394,14 @@ impl SemicolonSplitter {
     fn push_str(&mut self, s: &str) -> Result<(), String> {
         self.current.push_str(s);
         check_statement_size_limit(self.current.len(), self.max_statement_bytes)
+    }
+
+    /// 双写引号与 PostgreSQL 换行续写（中间只有空白或注释）都属于同一个字符串，沿用开头的规则。
+    fn continues_quote(&self, quote: char) -> bool {
+        self.quote_end.is_some_and(|end| {
+            self.current[..end].ends_with(quote)
+                && strip_leading_sql_comments(self.dialect, &self.current[end..]).is_empty()
+        })
     }
 
     /// 当前语句除注释外只有 `DELIMITER` 一词。
@@ -631,23 +666,19 @@ impl SemicolonSplitter {
             return Ok(());
         }
 
-        if c == '\\' && (self.in_single || self.in_double) {
+        if c == '\\' && self.quote.is_some() && self.backslash_escapes {
             self.escaped = true;
             self.push_char(c)?;
             return Ok(());
         }
 
-        if self.in_single || self.in_double || self.in_backtick {
-            if c == '\'' && self.in_single {
-                self.in_single = false;
+        if let Some(quote) = self.quote {
+            self.push_char(c)?;
+            if c == quote {
+                self.quote = None;
+                self.quote_end = Some(self.current.len());
             }
-            if c == '"' && self.in_double {
-                self.in_double = false;
-            }
-            if c == '`' && self.in_backtick {
-                self.in_backtick = false;
-            }
-            return self.push_char(c);
+            return Ok(());
         }
 
         if let Some(delimiter) = &self.delimiter {
@@ -697,20 +728,12 @@ impl SemicolonSplitter {
             self.pending = SemicolonPending::Slash;
             return Ok(());
         }
-        if c == '\'' {
-            self.in_single = true;
-            self.push_char(c)?;
-            return Ok(());
-        }
-        if c == '"' {
-            self.in_double = true;
-            self.push_char(c)?;
-            return Ok(());
-        }
-        if c == '`' {
-            self.in_backtick = true;
-            self.push_char(c)?;
-            return Ok(());
+        if matches!(c, '\'' | '"' | '`') {
+            if !self.continues_quote(c) {
+                self.backslash_escapes = self.dialect.backslash_escapes(&self.current, c);
+            }
+            self.quote = Some(c);
+            return self.push_char(c);
         }
         // 分隔符含 `$`（如 `$$`）时，`$` 不再表示 dollar-quote。
         if c == '$' && !self.delimiter.as_ref().is_some_and(|d| d.contains('$')) {
@@ -951,7 +974,10 @@ enum DialectSplitter {
 impl DialectSplitter {
     fn new(dialect: SqlImportDialect, max_statement_bytes: usize) -> Self {
         match dialect {
-            SqlImportDialect::Standard | SqlImportDialect::MySql | SqlImportDialect::ClickHouse => {
+            SqlImportDialect::Standard
+            | SqlImportDialect::Sqlite
+            | SqlImportDialect::MySql
+            | SqlImportDialect::ClickHouse => {
                 Self::Semicolon(SemicolonSplitter::new(dialect, max_statement_bytes))
             }
             SqlImportDialect::SqlServer => {
@@ -1081,7 +1107,7 @@ mod tests {
 
     /// 与前端 `sqlUtils.test.ts` 共用用例。SQL Server 导入按 `GO` 分批，不按分号切分。
     #[test]
-    fn line_comment_rules_match_shared_split_cases_across_chunk_sizes() {
+    fn shared_split_cases_match_across_chunk_sizes() {
         #[derive(serde::Deserialize)]
         struct Case {
             name: String,
@@ -1233,7 +1259,7 @@ FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
     fn streaming_standard_matches_across_arbitrary_chunk_sizes_and_utf8_bom() {
         let sql = concat!(
             "\u{FEFF}-- 中文注释; 忽略分号\n",
-            "INSERT INTO t VALUES ('你好;世界', 'escaped\\';quote', '🚀;emoji');\n",
+            "INSERT INTO t VALUES ('你好;世界', E'escaped\\';quote', '🚀;emoji');\n",
             "SELECT 1 - 2 / 3 /***/ /* ; */;\n",
             "CREATE FUNCTION f() RETURNS void AS $tag_1$\n",
             "BEGIN\n",
@@ -1245,7 +1271,7 @@ FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
         );
 
         let expected = vec![
-            "-- 中文注释; 忽略分号\nINSERT INTO t VALUES ('你好;世界', 'escaped\\';quote', '🚀;emoji')",
+            "-- 中文注释; 忽略分号\nINSERT INTO t VALUES ('你好;世界', E'escaped\\';quote', '🚀;emoji')",
             "SELECT 1 - 2 / 3 /***/ /* ; */",
             "CREATE FUNCTION f() RETURNS void AS $tag_1$\nBEGIN\n  PERFORM '$other$';\n  PERFORM 1;\nEND;\n$tag_1$ LANGUAGE plpgsql",
             "SELECT $1, $not_a_tag",

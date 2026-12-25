@@ -57,10 +57,10 @@ fn read_pg_dollar_quote_tag_str(s: &str) -> Option<&str> {
     valid.then_some(&s[..=end])
 }
 
-/// 各方言的注释规则。
+/// 各方言的注释与引号规则。
 #[derive(Debug, Clone, Copy)]
 struct CommentRules {
-    /// 决定行注释规则，与切分器共用。
+    /// 决定行注释与反斜杠规则，与切分器共用。
     dialect: SqlImportDialect,
     /// 块注释可以嵌套。
     nested: bool,
@@ -152,7 +152,8 @@ impl<'a> SqlLexer<'a> {
     }
 
     fn quoted_len(&self, rest: &str, close: char) -> usize {
-        let backslash_escapes = self.rules.dialect == SqlImportDialect::MySql && close == '\'';
+        let before = &self.sql[..self.sql.len() - rest.len()];
+        let backslash_escapes = self.rules.dialect.backslash_escapes(before, close);
         let mut chars = rest.char_indices().skip(1).peekable();
         while let Some((index, c)) = chars.next() {
             if backslash_escapes && c == '\\' {
