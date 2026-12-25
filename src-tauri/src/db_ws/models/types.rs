@@ -752,6 +752,13 @@ pub struct QueryResult {
     pub execution_time_ms: u64,
 }
 
+/// 表数据排序字段（与前端 `TableSortField` 对应，顺序为 ORDER BY 优先级）
+#[derive(Debug, Clone, Deserialize, specta::Type)]
+pub struct TableSortField {
+    pub column: String,
+    pub order: String,
+}
+
 #[derive(Debug, Clone, Deserialize, specta::Type)]
 pub struct TablePageNavigation {
     pub direction: String,

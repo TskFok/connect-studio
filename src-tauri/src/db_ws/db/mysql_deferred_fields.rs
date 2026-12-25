@@ -435,6 +435,26 @@ mod tests {
         assert!(full_rows_query("db", "items", &cols(), &pk, false, &valid, None).is_err());
     }
     #[test]
+    fn sort_normalizes_direction_and_skips_blank_columns() {
+        for (fields, expected) in [
+            (&[][..], ""),
+            (&[("  ", "DESC")], ""),
+            (&[("name", "DESC")], " ORDER BY `items`.`name` DESC"),
+            (&[("x", "ANY")], " ORDER BY `items`.`x` ASC"),
+            (
+                &[("created_at", "desc"), ("   ", "DESC"), ("id", "ASC")],
+                " ORDER BY `items`.`created_at` DESC, `items`.`id` ASC",
+            ),
+        ] {
+            let fields: Vec<_> = fields
+                .iter()
+                .map(|(column, order)| (column.to_string(), order.to_string()))
+                .collect();
+            assert_eq!(order_by(&fields, "items"), expected);
+        }
+    }
+
+    #[test]
     fn sort_uses_original_table_column_instead_of_preview_alias() {
         assert_eq!(
             order_by(&[("body".into(), "DESC".into())], "items"),
@@ -460,7 +480,7 @@ mod tests {
     #[tokio::test]
     #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
     async fn mysql_deferred_live_bounds_wire_payload_and_reloads_composite_rows() {
-        use crate::db_ws::commands::data::mysql_value_to_json_typed;
+        use crate::db_ws::db::mysql_value::mysql_value_to_json_typed;
         use mysql_async::prelude::*;
         let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
         let pool = mysql_async::Pool::new(mysql_async::Opts::from_url(&url).unwrap());

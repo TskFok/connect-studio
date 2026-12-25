@@ -680,7 +680,7 @@ pub(super) async fn execute_import(
                     Ok(outcome)
                 }
                 Ok(TxRunOutcome::InterruptedInFlight) => {
-                    let _ = crate::db_ws::commands::data::finish_mysql_table_query(
+                    let _ = crate::db_ws::db::mysql_table_data::finish_mysql_table_query(
                         conn,
                         Err::<(), String>("导入已中断".to_string()),
                         token,
@@ -697,8 +697,12 @@ pub(super) async fn execute_import(
                 }
                 Ok(TxRunOutcome::NonTransactional) => Ok(TxRunOutcome::NonTransactional),
                 Err(err) => {
-                    crate::db_ws::commands::data::finish_mysql_table_query(conn, Err(err), token)
-                        .await
+                    crate::db_ws::db::mysql_table_data::finish_mysql_table_query(
+                        conn,
+                        Err(err),
+                        token,
+                    )
+                    .await
                 }
             }
         }
@@ -709,7 +713,10 @@ pub(super) async fn execute_import(
             let mut source = ChannelStatementSource::spawn(opened, token.clone());
             let result = async {
                 token
-                    .run(postgres::set_search_path_if_set(&client, &database))
+                    .run(postgres::set_search_path_if_set(
+                        &client,
+                        database.as_deref(),
+                    ))
                     .await?;
                 if transactional {
                     run_transactional_import_statements(

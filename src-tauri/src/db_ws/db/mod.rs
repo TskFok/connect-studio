@@ -12,7 +12,10 @@ pub mod mysql_objects;
 pub mod mysql_query;
 pub mod mysql_routines;
 pub mod mysql_rows;
+pub mod mysql_sql;
+pub mod mysql_table_data;
 pub mod mysql_triggers;
+pub mod mysql_value;
 pub mod postgres;
 pub mod postgres_ddl;
 pub mod postgres_error;
@@ -21,6 +24,7 @@ pub mod result_budget;
 pub mod row_locator;
 pub mod schema_compare;
 pub mod schema_sync;
+pub mod sql_execution;
 pub mod sql_script;
 pub(crate) mod sql_tokens;
 pub mod sql_utils;
@@ -31,6 +35,7 @@ pub mod sqlserver_objects;
 pub mod ssh_tunnel;
 pub mod table_pagination;
 pub mod table_query;
+pub mod table_request;
 pub mod tls;
 
 #[cfg(test)]

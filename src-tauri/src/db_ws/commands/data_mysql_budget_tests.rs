@@ -3,6 +3,7 @@
 use super::*;
 use crate::db_ws::db::connection::ConnectionManager;
 use crate::db_ws::models::types::ConnectionConfig;
+use mysql_async::prelude::Queryable;
 use serde_json::json;
 use std::path::PathBuf;
 use tauri::Manager;

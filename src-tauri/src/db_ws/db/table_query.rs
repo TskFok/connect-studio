@@ -148,6 +148,11 @@ pub struct QueryGuard {
 }
 
 impl QueryGuard {
+    /// 是否带有执行标识；没有标识的查询无法被取消。
+    pub fn is_registered(&self) -> bool {
+        self.key.is_some()
+    }
+
     /// 先在注册表中关闭取消窗口，再检查最后一次请求，避免取消与文件替换同时成功。
     pub(crate) fn finish(self) -> Result<(), String> {
         let cancellation = self.cancellation.clone();

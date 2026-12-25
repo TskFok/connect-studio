@@ -8,7 +8,7 @@ use crate::db_ws::db::connection::{
     ActiveConnection, ActiveDatabaseConnection, MySqlActiveConnection, PostgresActiveConnection,
     SqlServerActiveConnection, SqliteActiveConnection,
 };
-use crate::db_ws::db::postgres::PostgresCancelTls;
+use crate::db_ws::db::postgres::{PostgresCancelTls, PostgresPoolHandle};
 use crate::db_ws::db::sqlserver::{build_sqlserver_pool, SqlServerPool};
 use crate::db_ws::models::types::{CreateTriggerRequest, TriggerInfo};
 use crate::db_ws::DbAppState;
@@ -371,9 +371,11 @@ async fn postgres_fixture(schema: &'static str) -> (Fixture, deadpool_postgres::
     )
     .await;
     let connection = ActiveDatabaseConnection::Postgres(PostgresActiveConnection {
-        adapter: PostgresDatabaseAdapter::new(pool.clone()),
+        adapter: PostgresDatabaseAdapter::new(PostgresPoolHandle {
+            pool: pool.clone(),
+            cancel_tls: PostgresCancelTls::NoTls,
+        }),
         ssh_tunnel: None,
-        cancel_tls: PostgresCancelTls::NoTls,
     });
     (Fixture::new(schema, connection, false).await, pool)
 }

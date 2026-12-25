@@ -3,7 +3,7 @@ use crate::db_ws::db::adapter::{
     SqlServerDatabaseAdapter, SqliteDatabaseAdapter,
 };
 use crate::db_ws::db::clickhouse::{self, ClickHousePoolHandle};
-use crate::db_ws::db::postgres::{self, PostgresCancelTls, PostgresPoolHandle};
+use crate::db_ws::db::postgres::{self, PostgresPoolHandle};
 use crate::db_ws::db::sqlite;
 use crate::db_ws::db::sqlserver::{self, SqlServerPoolHandle};
 use crate::db_ws::db::ssh_tunnel::SshTunnel;
@@ -101,7 +101,6 @@ pub struct MySqlActiveConnection {
 pub struct PostgresActiveConnection {
     pub adapter: PostgresDatabaseAdapter,
     pub ssh_tunnel: Option<SshTunnel>,
-    pub cancel_tls: PostgresCancelTls,
 }
 
 pub struct SqliteActiveConnection {
@@ -132,7 +131,7 @@ impl DatabasePoolHandle {
     pub fn into_adapter(self) -> Box<dyn DatabaseAdapter> {
         match self {
             Self::MySql(pool) => Box::new(MySqlDatabaseAdapter::new(pool)),
-            Self::Postgres(handle) => Box::new(PostgresDatabaseAdapter::new(handle.pool)),
+            Self::Postgres(handle) => Box::new(PostgresDatabaseAdapter::new(handle)),
             Self::Sqlite(handle) => Box::new(SqliteDatabaseAdapter::new(handle.pool)),
             Self::SqlServer(handle) => Box::new(SqlServerDatabaseAdapter::new(handle.pool)),
             Self::ClickHouse(handle) => Box::new(ClickHouseDatabaseAdapter::new(handle)),
@@ -199,10 +198,7 @@ impl ActiveDatabaseConnection {
                 DatabasePoolHandle::MySql(conn.adapter.pool_clone())
             }
             ActiveDatabaseConnection::Postgres(conn) => {
-                DatabasePoolHandle::Postgres(PostgresPoolHandle {
-                    pool: conn.adapter.pool_clone(),
-                    cancel_tls: conn.cancel_tls.clone(),
-                })
+                DatabasePoolHandle::Postgres(conn.adapter.pool_clone())
             }
             ActiveDatabaseConnection::Sqlite(conn) => {
                 DatabasePoolHandle::Sqlite(sqlite::SqlitePoolHandle {
@@ -436,9 +432,8 @@ impl ConnectionManager {
 
         let active = ActiveConnection {
             database: ActiveDatabaseConnection::Postgres(PostgresActiveConnection {
-                adapter: PostgresDatabaseAdapter::new(handle.pool),
+                adapter: PostgresDatabaseAdapter::new(handle),
                 ssh_tunnel: tunnel,
-                cancel_tls: handle.cancel_tls,
             }),
             config,
             last_activity: Instant::now(),
@@ -722,17 +717,19 @@ impl ConnectionManager {
         Ok((conn.database.mysql_pool()?, read_only))
     }
 
-    pub fn get_database_pool_touch_and_read_only(
+    /// 同 `get_adapter_and_touch`，并返回该连接是否启用客户端只读模式；两者取自同一次查找。
+    /// 只读连接不会被拒绝，由引擎按语句判断能否执行。
+    pub fn get_adapter_touch_and_read_only(
         &mut self,
         conn_id: &str,
-    ) -> Result<(DatabasePoolHandle, bool), String> {
+    ) -> Result<(Box<dyn DatabaseAdapter>, bool), String> {
         let conn = self
             .connections
             .get_mut(conn_id)
             .ok_or_else(|| "连接不存在".to_string())?;
         conn.last_activity = Instant::now();
         let read_only = conn.config.read_only.unwrap_or(false);
-        Ok((conn.database.pool_handle(), read_only))
+        Ok((conn.database.pool_handle().into_adapter(), read_only))
     }
 
     /// 非共享管理器的空闲关闭兼容入口；共享调用方须使用 `disconnect_managed`。

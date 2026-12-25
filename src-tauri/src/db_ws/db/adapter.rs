@@ -1,27 +1,34 @@
 use crate::db_ws::db::batch_update::RowUpdate;
 use crate::db_ws::db::clickhouse::{self, ClickHousePoolHandle};
 use crate::db_ws::db::connection::DatabasePoolHandle;
+use crate::db_ws::db::postgres::PostgresPoolHandle;
 use crate::db_ws::db::schema_compare::TableSnapshot;
 use crate::db_ws::db::schema_sync::TableSyncMetadata;
-use crate::db_ws::db::sql_utils::{validate_column_extra, validate_column_type};
+use crate::db_ws::db::sql_execution::SqlExecution;
+use crate::db_ws::db::sql_utils::{
+    validate_column_extra, validate_column_type, validate_sql_input,
+};
 use crate::db_ws::db::sqlserver::{self, SqlServerPool};
+use crate::db_ws::db::table_query::TableQueryGuard;
+use crate::db_ws::db::table_request::{FullRowsRequest, TableDataRequest};
 use crate::db_ws::db::{
     clickhouse_ddl, mysql_ddl, mysql_metadata, mysql_objects, mysql_routines, mysql_rows,
-    mysql_triggers, postgres, postgres_ddl, postgres_objects, schema_compare, schema_sync, sqlite,
-    sqlserver_ddl, sqlserver_objects,
+    mysql_sql, mysql_table_data, mysql_triggers, postgres, postgres_ddl, postgres_objects,
+    schema_compare, schema_sync, sqlite, sqlserver_ddl, sqlserver_objects,
 };
 use crate::db_ws::models::types::{
     AddColumnRequest, AddForeignKeyRequest, AlterColumnRequest, ColumnInfo, CreateIndexRequest,
     CreateTableRequest, CreateTriggerRequest, DatabaseInfo, DatabaseTableList, DatabaseType,
-    EventInfo, ForeignKeyInfo, IndexInfo, RoutineInfo, SqlCompletionForeignKeyResult,
-    SqlCompletionMetadata, TableInfo, TriggerInfo,
+    EventInfo, ForeignKeyInfo, IndexInfo, QueryResult, RoutineInfo, SessionInfo,
+    SqlCompletionForeignKeyResult, SqlCompletionMetadata, SqlExecuteResult, TableInfo,
+    TablePageResult, TriggerInfo,
 };
-use deadpool_postgres::Pool as PgPool;
 use deadpool_sqlite::Pool as SqlitePool;
 use futures_util::future::{ready, BoxFuture};
 use mysql_async::Pool;
 use serde_json::Value as JsonValue;
 use std::collections::{BTreeMap, HashMap};
+use std::time::Instant;
 
 /// 适配器异步方法的返回类型；读取元数据的方法同样使用。
 pub type DdlFuture<'a, T = ()> = BoxFuture<'a, Result<T, String>>;
@@ -35,7 +42,8 @@ pub struct DatabaseCharset<'a> {
 
 /// 各数据库引擎的统一入口，目前覆盖连接探活，库、表、列等目录信息的读取，
 /// 库、表、列、索引、外键和触发器的增删改及其 SQL 预览，索引、外键和触发器的查询，
-/// 存储过程、函数和定时事件的管理，结构对比与同步，以及表数据的增删改。
+/// 存储过程、函数和定时事件的管理，结构对比与同步，表数据的读取与增删改，
+/// 以及 SQL 编辑器的执行、取消、执行计划和会话信息。
 ///
 /// 「库」在 PostgreSQL / SQL Server 下指 schema。所有引擎相关的方法都没有默认实现：
 /// 不支持的操作必须由该引擎明确返回错误，新增引擎时遗漏会直接编译失败。
@@ -366,6 +374,58 @@ pub trait DatabaseAdapter: Send + Sync {
         enabled: bool,
     ) -> DdlFuture<'a>;
 
+    /// 满足条件的总行数，`where_clause` 不含 `WHERE` 关键字。
+    fn query_table_count<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        where_clause: Option<String>,
+        query: &'a TableQueryGuard,
+    ) -> DdlFuture<'a, u64>;
+
+    /// 一页表数据。只有 MySQL 与 PostgreSQL 返回游标和实际执行的语句，其他引擎按页号取数。
+    fn query_table_data<'a>(
+        &'a self,
+        request: &'a TableDataRequest,
+        query: &'a TableQueryGuard,
+    ) -> DdlFuture<'a, TablePageResult>;
+
+    /// 按主键读取完整行，不经过分页预览。
+    fn query_full_rows<'a>(&'a self, request: FullRowsRequest) -> DdlFuture<'a, QueryResult>;
+
+    /// 执行 SQL 编辑器中的语句。`read_only` 为真时由引擎拒绝写语句。
+    /// `execution` 是可取消执行的登记入口，何时登记由引擎决定，结束后登记项必须失效。
+    /// SQLite 与 SQL Server 忽略 `database`。
+    fn execute_sql<'a>(
+        &'a self,
+        database: Option<&'a str>,
+        sql: &'a str,
+        read_only: bool,
+        execution: Option<SqlExecution<'a>>,
+    ) -> DdlFuture<'a, SqlExecuteResult>;
+
+    /// 取消由 `execute_sql` 登记的执行。没有登记时，MySQL 会保留这次取消并返回 `true`，
+    /// SQL Server 报告不支持，其他引擎返回 `false`。
+    fn cancel_query<'a>(&'a self, execution: SqlExecution<'a>) -> DdlFuture<'a, bool>;
+
+    /// 执行计划。SQLite 的 EXPLAIN 不执行语句且每次只编译一条，SQL Server 在 SHOWPLAN 模式下
+    /// 不执行，ClickHouse 的 EXPLAIN 只能执行查询且拒绝多条语句，因此只有 MySQL 与 PostgreSQL
+    /// 需要检查 `read_only`。
+    fn explain_sql<'a>(
+        &'a self,
+        database: Option<&'a str>,
+        sql: &'a str,
+        analyze: bool,
+        read_only: bool,
+    ) -> DdlFuture<'a, SqlExecuteResult>;
+
+    /// 会话与服务器信息。`read_only` 是客户端的只读设置，MySQL 与 PostgreSQL 只报告服务器状态。
+    fn session_info<'a>(
+        &'a self,
+        database: Option<&'a str>,
+        read_only: bool,
+    ) -> DdlFuture<'a, SessionInfo>;
+
     /// 新增一行，返回影响行数；ClickHouse 不报告影响行数，成功时固定返回 1。
     fn insert_row<'a>(
         &'a self,
@@ -500,7 +560,7 @@ pub struct MySqlDatabaseAdapter {
 }
 
 pub struct PostgresDatabaseAdapter {
-    pool: PgPool,
+    handle: PostgresPoolHandle,
 }
 
 pub struct SqliteDatabaseAdapter {
@@ -1057,6 +1117,78 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
         ))
     }
 
+    fn query_table_count<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        where_clause: Option<String>,
+        query: &'a TableQueryGuard,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(mysql_table_data::query_table_count(
+            &self.pool,
+            database,
+            table,
+            where_clause,
+            &query.cancellation,
+        ))
+    }
+
+    fn query_table_data<'a>(
+        &'a self,
+        request: &'a TableDataRequest,
+        query: &'a TableQueryGuard,
+    ) -> DdlFuture<'a, TablePageResult> {
+        Box::pin(mysql_table_data::query_table_data(
+            &self.pool,
+            request,
+            &query.cancellation,
+        ))
+    }
+
+    fn query_full_rows<'a>(&'a self, request: FullRowsRequest) -> DdlFuture<'a, QueryResult> {
+        Box::pin(mysql_table_data::query_full_rows(&self.pool, request))
+    }
+
+    fn execute_sql<'a>(
+        &'a self,
+        database: Option<&'a str>,
+        sql: &'a str,
+        read_only: bool,
+        execution: Option<SqlExecution<'a>>,
+    ) -> DdlFuture<'a, SqlExecuteResult> {
+        Box::pin(mysql_sql::execute_sql(
+            &self.pool, database, sql, read_only, execution,
+        ))
+    }
+
+    fn cancel_query<'a>(&'a self, execution: SqlExecution<'a>) -> DdlFuture<'a, bool> {
+        Box::pin(
+            execution
+                .mysql_queries
+                .cancel(execution.connection, execution.id),
+        )
+    }
+
+    fn explain_sql<'a>(
+        &'a self,
+        database: Option<&'a str>,
+        sql: &'a str,
+        analyze: bool,
+        read_only: bool,
+    ) -> DdlFuture<'a, SqlExecuteResult> {
+        Box::pin(mysql_sql::explain_sql(
+            &self.pool, database, sql, analyze, read_only,
+        ))
+    }
+
+    fn session_info<'a>(
+        &'a self,
+        database: Option<&'a str>,
+        _read_only: bool,
+    ) -> DdlFuture<'a, SessionInfo> {
+        Box::pin(mysql_sql::get_session_info(&self.pool, database))
+    }
+
     fn insert_row<'a>(
         &'a self,
         database: &'a str,
@@ -1109,16 +1241,16 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
 }
 
 impl PostgresDatabaseAdapter {
-    pub fn new(pool: PgPool) -> Self {
-        Self { pool }
+    pub fn new(handle: PostgresPoolHandle) -> Self {
+        Self { handle }
     }
 
-    pub fn pool_clone(&self) -> PgPool {
-        self.pool.clone()
+    pub fn pool_clone(&self) -> PostgresPoolHandle {
+        self.handle.clone()
     }
 
     pub fn close(&self) {
-        self.pool.close();
+        self.handle.pool.close();
     }
 }
 
@@ -1128,18 +1260,18 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
     }
 
     fn ping(&self) -> BoxFuture<'_, bool> {
-        Box::pin(postgres::ping_pool(&self.pool))
+        Box::pin(postgres::ping_pool(&self.handle.pool))
     }
 
     fn list_databases<'a>(&'a self) -> DdlFuture<'a, Vec<String>> {
-        Box::pin(postgres::list_schemas(&self.pool))
+        Box::pin(postgres::list_schemas(&self.handle.pool))
     }
 
     fn list_tables_batch<'a>(
         &'a self,
         databases: &'a [String],
     ) -> DdlFuture<'a, Vec<DatabaseTableList>> {
-        Box::pin(postgres::list_tables_batch(&self.pool, databases))
+        Box::pin(postgres::list_tables_batch(&self.handle.pool, databases))
     }
 
     fn table_structure<'a>(
@@ -1147,7 +1279,11 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         database: &'a str,
         table: &'a str,
     ) -> DdlFuture<'a, Vec<ColumnInfo>> {
-        Box::pin(postgres::get_table_structure(&self.pool, database, table))
+        Box::pin(postgres::get_table_structure(
+            &self.handle.pool,
+            database,
+            table,
+        ))
     }
 
     fn sql_completion_metadata<'a>(
@@ -1155,14 +1291,16 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         database: Option<&'a str>,
     ) -> DdlFuture<'a, SqlCompletionMetadata> {
         Box::pin(postgres::get_sql_completion_metadata(
-            &self.pool,
+            &self.handle.pool,
             database.map(str::to_string),
         ))
     }
 
     fn table_definition<'a>(&'a self, database: &'a str, table: &'a str) -> DdlFuture<'a, String> {
         Box::pin(postgres_ddl::get_table_definition(
-            &self.pool, database, table,
+            &self.handle.pool,
+            database,
+            table,
         ))
     }
 
@@ -1171,12 +1309,17 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
     }
 
     fn primary_keys<'a>(&'a self, database: &'a str, table: &'a str) -> DdlFuture<'a, Vec<String>> {
-        Box::pin(postgres::fetch_primary_keys(&self.pool, database, table))
+        Box::pin(postgres::fetch_primary_keys(
+            &self.handle.pool,
+            database,
+            table,
+        ))
     }
 
     fn schema_snapshot<'a>(&'a self, database: &'a str) -> DdlFuture<'a, Vec<TableSnapshot>> {
         Box::pin(schema_compare::postgres::load_snapshot(
-            &self.pool, database,
+            &self.handle.pool,
+            database,
         ))
     }
 
@@ -1184,11 +1327,17 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         &'a self,
         database: &'a str,
     ) -> DdlFuture<'a, BTreeMap<String, TableSyncMetadata>> {
-        Box::pin(schema_sync::postgres::load_metadata(&self.pool, database))
+        Box::pin(schema_sync::postgres::load_metadata(
+            &self.handle.pool,
+            database,
+        ))
     }
 
     fn execute_sync_statement<'a>(&'a self, sql: &'a str) -> DdlFuture<'a> {
-        Box::pin(schema_sync::postgres::execute_statement(&self.pool, sql))
+        Box::pin(schema_sync::postgres::execute_statement(
+            &self.handle.pool,
+            sql,
+        ))
     }
 
     fn create_database<'a>(
@@ -1196,11 +1345,11 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         name: &'a str,
         _charset: DatabaseCharset<'a>,
     ) -> DdlFuture<'a> {
-        Box::pin(postgres_ddl::create_schema(&self.pool, name))
+        Box::pin(postgres_ddl::create_schema(&self.handle.pool, name))
     }
 
     fn drop_database<'a>(&'a self, database: &'a str) -> DdlFuture<'a> {
-        Box::pin(postgres_ddl::drop_schema(&self.pool, database))
+        Box::pin(postgres_ddl::drop_schema(&self.handle.pool, database))
     }
 
     fn rename_database<'a>(
@@ -1210,7 +1359,11 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         _charset: DatabaseCharset<'a>,
         _on_committed: &'a (dyn Fn(&str) + Send + Sync),
     ) -> DdlFuture<'a> {
-        Box::pin(postgres_ddl::rename_schema(&self.pool, old_name, new_name))
+        Box::pin(postgres_ddl::rename_schema(
+            &self.handle.pool,
+            old_name,
+            new_name,
+        ))
     }
 
     fn alter_database_charset<'a>(
@@ -1226,15 +1379,23 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         database: &'a str,
         request: &'a CreateTableRequest,
     ) -> DdlFuture<'a> {
-        Box::pin(postgres_ddl::create_table(&self.pool, database, request))
+        Box::pin(postgres_ddl::create_table(
+            &self.handle.pool,
+            database,
+            request,
+        ))
     }
 
     fn drop_table<'a>(&'a self, database: &'a str, table: &'a str) -> DdlFuture<'a> {
-        Box::pin(postgres_ddl::drop_table(&self.pool, database, table))
+        Box::pin(postgres_ddl::drop_table(&self.handle.pool, database, table))
     }
 
     fn truncate_table<'a>(&'a self, database: &'a str, table: &'a str) -> DdlFuture<'a> {
-        Box::pin(postgres_ddl::truncate_table(&self.pool, database, table))
+        Box::pin(postgres_ddl::truncate_table(
+            &self.handle.pool,
+            database,
+            table,
+        ))
     }
 
     fn rename_table<'a>(
@@ -1244,7 +1405,10 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         new_name: &'a str,
     ) -> DdlFuture<'a> {
         Box::pin(postgres_ddl::rename_table(
-            &self.pool, database, old_name, new_name,
+            &self.handle.pool,
+            database,
+            old_name,
+            new_name,
         ))
     }
 
@@ -1266,7 +1430,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         // PostgreSQL 总是在末尾添加列，`after_column` 不生效。
         Box::pin(async move {
             validate_column(&request.column_type, &request.extra)?;
-            postgres_ddl::add_column(&self.pool, database, table, request).await
+            postgres_ddl::add_column(&self.handle.pool, database, table, request).await
         })
     }
 
@@ -1279,7 +1443,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
     ) -> DdlFuture<'a> {
         Box::pin(async move {
             validate_postgres_alter_column(request)?;
-            postgres_ddl::alter_column(&self.pool, database, table, request).await
+            postgres_ddl::alter_column(&self.handle.pool, database, table, request).await
         })
     }
 
@@ -1290,7 +1454,10 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         column: &'a str,
     ) -> DdlFuture<'a> {
         Box::pin(postgres_ddl::drop_column(
-            &self.pool, database, table, column,
+            &self.handle.pool,
+            database,
+            table,
+            column,
         ))
     }
 
@@ -1343,7 +1510,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
     ) -> DdlFuture<'a, Vec<String>> {
         Box::pin(async move {
             validate_postgres_alter_column(request)?;
-            postgres_ddl::preview_alter_column(&self.pool, database, table, request).await
+            postgres_ddl::preview_alter_column(&self.handle.pool, database, table, request).await
         })
     }
 
@@ -1352,7 +1519,11 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         database: &'a str,
         table: &'a str,
     ) -> DdlFuture<'a, Vec<IndexInfo>> {
-        Box::pin(postgres_objects::list_indexes(&self.pool, database, table))
+        Box::pin(postgres_objects::list_indexes(
+            &self.handle.pool,
+            database,
+            table,
+        ))
     }
 
     fn create_index<'a>(
@@ -1362,7 +1533,10 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         request: &'a CreateIndexRequest,
     ) -> DdlFuture<'a> {
         Box::pin(postgres_objects::create_index(
-            &self.pool, database, table, request,
+            &self.handle.pool,
+            database,
+            table,
+            request,
         ))
     }
 
@@ -1377,7 +1551,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
             let sqls = self
                 .index_sqls(database, table, request, Some(original_name))
                 .await?;
-            postgres_ddl::run_sqls(&self.pool, "修改索引", &sqls).await
+            postgres_ddl::run_sqls(&self.handle.pool, "修改索引", &sqls).await
         })
     }
 
@@ -1388,7 +1562,10 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         index_name: &'a str,
     ) -> DdlFuture<'a> {
         Box::pin(postgres_objects::drop_index(
-            &self.pool, database, table, index_name,
+            &self.handle.pool,
+            database,
+            table,
+            index_name,
         ))
     }
 
@@ -1408,7 +1585,10 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         index_name: &'a str,
     ) -> DdlFuture<'a, String> {
         Box::pin(postgres_objects::preview_drop_index(
-            &self.pool, database, table, index_name,
+            &self.handle.pool,
+            database,
+            table,
+            index_name,
         ))
     }
 
@@ -1419,7 +1599,10 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         index_name: &'a str,
     ) -> DdlFuture<'a, Option<String>> {
         Box::pin(postgres_objects::index_predicate(
-            &self.pool, database, table, index_name,
+            &self.handle.pool,
+            database,
+            table,
+            index_name,
         ))
     }
 
@@ -1429,7 +1612,9 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         table: &'a str,
     ) -> DdlFuture<'a, Vec<ForeignKeyInfo>> {
         Box::pin(postgres_objects::list_foreign_keys(
-            &self.pool, database, table,
+            &self.handle.pool,
+            database,
+            table,
         ))
     }
 
@@ -1438,7 +1623,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         namespace: &'a str,
     ) -> DdlFuture<'a, SqlCompletionForeignKeyResult> {
         Box::pin(async move {
-            postgres_objects::list_sql_completion_foreign_keys(&self.pool, namespace)
+            postgres_objects::list_sql_completion_foreign_keys(&self.handle.pool, namespace)
                 .await
                 .map(SqlCompletionForeignKeyResult::ready)
         })
@@ -1451,7 +1636,10 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         request: &'a AddForeignKeyRequest,
     ) -> DdlFuture<'a> {
         Box::pin(postgres_objects::add_foreign_key(
-            &self.pool, database, table, request,
+            &self.handle.pool,
+            database,
+            table,
+            request,
         ))
     }
 
@@ -1462,7 +1650,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         constraint_name: &'a str,
     ) -> DdlFuture<'a> {
         Box::pin(postgres_objects::drop_foreign_key(
-            &self.pool,
+            &self.handle.pool,
             database,
             table,
             constraint_name,
@@ -1474,7 +1662,11 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         database: &'a str,
         table: Option<&'a str>,
     ) -> DdlFuture<'a, Vec<TriggerInfo>> {
-        Box::pin(postgres_objects::list_triggers(&self.pool, database, table))
+        Box::pin(postgres_objects::list_triggers(
+            &self.handle.pool,
+            database,
+            table,
+        ))
     }
 
     fn trigger_definition<'a>(
@@ -1484,7 +1676,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         trigger_name: &'a str,
     ) -> DdlFuture<'a, String> {
         Box::pin(postgres_objects::get_trigger_definition(
-            &self.pool,
+            &self.handle.pool,
             database,
             table,
             trigger_name,
@@ -1498,7 +1690,10 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         request: &'a CreateTriggerRequest,
     ) -> DdlFuture<'a> {
         Box::pin(postgres_objects::create_trigger(
-            &self.pool, database, table, request,
+            &self.handle.pool,
+            database,
+            table,
+            request,
         ))
     }
 
@@ -1513,7 +1708,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
             let sqls = self
                 .trigger_sqls(database, table, request, Some(original_name))
                 .await?;
-            postgres_ddl::run_sqls(&self.pool, "修改触发器", &sqls).await
+            postgres_ddl::run_sqls(&self.handle.pool, "修改触发器", &sqls).await
         })
     }
 
@@ -1524,7 +1719,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         trigger_name: &'a str,
     ) -> DdlFuture<'a> {
         Box::pin(postgres_objects::drop_trigger(
-            &self.pool,
+            &self.handle.pool,
             database,
             table,
             trigger_name,
@@ -1558,7 +1753,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         routine_type: Option<&'a str>,
     ) -> DdlFuture<'a, Vec<RoutineInfo>> {
         Box::pin(postgres_objects::list_routines(
-            &self.pool,
+            &self.handle.pool,
             database,
             routine_type,
         ))
@@ -1572,7 +1767,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         identity_arguments: Option<&'a str>,
     ) -> DdlFuture<'a, String> {
         Box::pin(postgres_objects::get_routine_definition(
-            &self.pool,
+            &self.handle.pool,
             database,
             routine_name,
             routine_type,
@@ -1588,7 +1783,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         identity_arguments: Option<&'a str>,
     ) -> DdlFuture<'a> {
         Box::pin(postgres_objects::drop_routine(
-            &self.pool,
+            &self.handle.pool,
             database,
             routine_name,
             routine_type,
@@ -1621,13 +1816,103 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         unsupported(EVENT_UNSUPPORTED)
     }
 
+    fn query_table_count<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        where_clause: Option<String>,
+        query: &'a TableQueryGuard,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(postgres::query_table_count(
+            &self.handle,
+            database,
+            table,
+            where_clause,
+            &query.cancellation,
+        ))
+    }
+
+    fn query_table_data<'a>(
+        &'a self,
+        request: &'a TableDataRequest,
+        query: &'a TableQueryGuard,
+    ) -> DdlFuture<'a, TablePageResult> {
+        Box::pin(postgres::query_table_data(
+            &self.handle,
+            request,
+            &query.cancellation,
+        ))
+    }
+
+    fn query_full_rows<'a>(&'a self, request: FullRowsRequest) -> DdlFuture<'a, QueryResult> {
+        Box::pin(async move {
+            postgres::query_full_rows(
+                &self.handle.pool,
+                &request.database,
+                &request.table,
+                &request.primary_key_column,
+                request.primary_key_values,
+            )
+            .await
+        })
+    }
+
+    fn execute_sql<'a>(
+        &'a self,
+        database: Option<&'a str>,
+        sql: &'a str,
+        read_only: bool,
+        execution: Option<SqlExecution<'a>>,
+    ) -> DdlFuture<'a, SqlExecuteResult> {
+        Box::pin(postgres::execute_sql(
+            &self.handle,
+            database,
+            sql,
+            read_only,
+            execution,
+        ))
+    }
+
+    fn cancel_query<'a>(&'a self, execution: SqlExecution<'a>) -> DdlFuture<'a, bool> {
+        Box::pin(execution.cancel_running())
+    }
+
+    fn explain_sql<'a>(
+        &'a self,
+        database: Option<&'a str>,
+        sql: &'a str,
+        analyze: bool,
+        read_only: bool,
+    ) -> DdlFuture<'a, SqlExecuteResult> {
+        Box::pin(postgres::explain_sql(
+            &self.handle,
+            database,
+            sql,
+            analyze,
+            read_only,
+        ))
+    }
+
+    fn session_info<'a>(
+        &'a self,
+        database: Option<&'a str>,
+        _read_only: bool,
+    ) -> DdlFuture<'a, SessionInfo> {
+        Box::pin(postgres::get_session_info(&self.handle.pool, database))
+    }
+
     fn insert_row<'a>(
         &'a self,
         database: &'a str,
         table: &'a str,
         values: HashMap<String, JsonValue>,
     ) -> DdlFuture<'a, u64> {
-        Box::pin(postgres::insert_row(&self.pool, database, table, values))
+        Box::pin(postgres::insert_row(
+            &self.handle.pool,
+            database,
+            table,
+            values,
+        ))
     }
 
     fn update_row<'a>(
@@ -1638,7 +1923,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         updates: HashMap<String, JsonValue>,
     ) -> DdlFuture<'a, u64> {
         Box::pin(postgres::update_row(
-            &self.pool,
+            &self.handle.pool,
             database,
             table,
             primary_keys,
@@ -1653,7 +1938,10 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         rows: Vec<RowUpdate>,
     ) -> DdlFuture<'a, u64> {
         Box::pin(postgres::batch_update_rows(
-            &self.pool, database, table, rows,
+            &self.handle.pool,
+            database,
+            table,
+            rows,
         ))
     }
 
@@ -1664,7 +1952,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         primary_keys: Vec<HashMap<String, JsonValue>>,
     ) -> DdlFuture<'a, u64> {
         Box::pin(postgres::delete_rows(
-            &self.pool,
+            &self.handle.pool,
             database,
             table,
             primary_keys,
@@ -2126,6 +2414,108 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
         _enabled: bool,
     ) -> DdlFuture<'a> {
         unsupported(EVENT_UNSUPPORTED)
+    }
+
+    fn query_table_count<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        where_clause: Option<String>,
+        query: &'a TableQueryGuard,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(sqlite::query_table_count(
+            &self.pool,
+            database,
+            table,
+            where_clause,
+            &query.cancellation,
+        ))
+    }
+
+    fn query_table_data<'a>(
+        &'a self,
+        request: &'a TableDataRequest,
+        query: &'a TableQueryGuard,
+    ) -> DdlFuture<'a, TablePageResult> {
+        Box::pin(async move {
+            sqlite::query_table_data(&self.pool, request, &query.cancellation)
+                .await
+                .map(Into::into)
+        })
+    }
+
+    fn query_full_rows<'a>(&'a self, request: FullRowsRequest) -> DdlFuture<'a, QueryResult> {
+        Box::pin(async move {
+            let FullRowsRequest {
+                database,
+                table,
+                primary_key_column,
+                primary_key_values,
+                primary_keys,
+                ..
+            } = request;
+            match primary_keys {
+                Some(keys) => {
+                    sqlite::query_full_rows_by_primary_keys(&self.pool, &database, &table, keys)
+                        .await
+                }
+                None => {
+                    sqlite::query_full_rows(
+                        &self.pool,
+                        &database,
+                        &table,
+                        &primary_key_column,
+                        primary_key_values,
+                    )
+                    .await
+                }
+            }
+        })
+    }
+
+    fn execute_sql<'a>(
+        &'a self,
+        _database: Option<&'a str>,
+        sql: &'a str,
+        read_only: bool,
+        _execution: Option<SqlExecution<'a>>,
+    ) -> DdlFuture<'a, SqlExecuteResult> {
+        Box::pin(sqlite::run_sql_on_pool(
+            &self.pool,
+            sql,
+            read_only,
+            Instant::now(),
+        ))
+    }
+
+    fn cancel_query<'a>(&'a self, execution: SqlExecution<'a>) -> DdlFuture<'a, bool> {
+        Box::pin(execution.cancel_running())
+    }
+
+    fn explain_sql<'a>(
+        &'a self,
+        _database: Option<&'a str>,
+        sql: &'a str,
+        analyze: bool,
+        _read_only: bool,
+    ) -> DdlFuture<'a, SqlExecuteResult> {
+        Box::pin(async move {
+            validate_sql_input(sql)?;
+            sqlite::explain_sql_on_pool(&self.pool, sql, analyze, Instant::now()).await
+        })
+    }
+
+    fn session_info<'a>(
+        &'a self,
+        database: Option<&'a str>,
+        read_only: bool,
+    ) -> DdlFuture<'a, SessionInfo> {
+        Box::pin(sqlite::get_session_info(
+            &self.pool,
+            database.map(str::to_string),
+            None,
+            read_only,
+        ))
     }
 
     fn insert_row<'a>(
@@ -2685,6 +3075,109 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
         unsupported(sqlserver_objects::sqlserver_events_unsupported())
     }
 
+    fn query_table_count<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        where_clause: Option<String>,
+        query: &'a TableQueryGuard,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(sqlserver::query_table_count(
+            &self.pool,
+            database,
+            table,
+            where_clause,
+            &query.cancellation,
+        ))
+    }
+
+    fn query_table_data<'a>(
+        &'a self,
+        request: &'a TableDataRequest,
+        query: &'a TableQueryGuard,
+    ) -> DdlFuture<'a, TablePageResult> {
+        Box::pin(async move {
+            sqlserver::query_table_data(&self.pool, request, &query.cancellation)
+                .await
+                .map(Into::into)
+        })
+    }
+
+    fn query_full_rows<'a>(&'a self, request: FullRowsRequest) -> DdlFuture<'a, QueryResult> {
+        Box::pin(async move {
+            let FullRowsRequest {
+                database,
+                table,
+                primary_key_column,
+                primary_key_values,
+                primary_keys,
+                ..
+            } = request;
+            match primary_keys {
+                Some(keys) => {
+                    sqlserver::query_full_rows_by_primary_keys(&self.pool, &database, &table, keys)
+                        .await
+                }
+                None => {
+                    sqlserver::query_full_rows(
+                        &self.pool,
+                        &database,
+                        &table,
+                        &primary_key_column,
+                        primary_key_values,
+                    )
+                    .await
+                }
+            }
+        })
+    }
+
+    fn execute_sql<'a>(
+        &'a self,
+        _database: Option<&'a str>,
+        sql: &'a str,
+        read_only: bool,
+        execution: Option<SqlExecution<'a>>,
+    ) -> DdlFuture<'a, SqlExecuteResult> {
+        Box::pin(sqlserver::execute_sql(
+            &self.pool, sql, read_only, execution,
+        ))
+    }
+
+    fn cancel_query<'a>(&'a self, execution: SqlExecution<'a>) -> DdlFuture<'a, bool> {
+        Box::pin(async move {
+            if execution.cancel_running().await? {
+                return Ok(true);
+            }
+            Err(sqlserver::CANCEL_UNSUPPORTED.to_string())
+        })
+    }
+
+    fn explain_sql<'a>(
+        &'a self,
+        _database: Option<&'a str>,
+        sql: &'a str,
+        analyze: bool,
+        _read_only: bool,
+    ) -> DdlFuture<'a, SqlExecuteResult> {
+        Box::pin(async move {
+            validate_sql_input(sql)?;
+            sqlserver::explain_sql_on_pool(&self.pool, sql, analyze, Instant::now()).await
+        })
+    }
+
+    fn session_info<'a>(
+        &'a self,
+        database: Option<&'a str>,
+        read_only: bool,
+    ) -> DdlFuture<'a, SessionInfo> {
+        Box::pin(sqlserver::get_session_info(
+            &self.pool,
+            database.map(str::to_string),
+            read_only,
+        ))
+    }
+
     fn insert_row<'a>(
         &'a self,
         database: &'a str,
@@ -3202,6 +3695,104 @@ impl DatabaseAdapter for ClickHouseDatabaseAdapter {
         _enabled: bool,
     ) -> DdlFuture<'a> {
         unsupported(EVENT_UNSUPPORTED)
+    }
+
+    fn query_table_count<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        where_clause: Option<String>,
+        query: &'a TableQueryGuard,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(async move {
+            let client = &self.handle.client;
+            let where_clause = where_clause.as_deref();
+            // 能被取消的查询才附加 query_id，以便取消时终止服务器上的查询。
+            if query.is_registered() {
+                clickhouse::query_table_count_cancellable(
+                    client,
+                    database,
+                    table,
+                    where_clause,
+                    &query.cancellation,
+                )
+                .await
+            } else {
+                clickhouse::query_table_count(client, database, table, where_clause).await
+            }
+        })
+    }
+
+    fn query_table_data<'a>(
+        &'a self,
+        request: &'a TableDataRequest,
+        query: &'a TableQueryGuard,
+    ) -> DdlFuture<'a, TablePageResult> {
+        Box::pin(async move {
+            let client = &self.handle.client;
+            let result = if query.is_registered() {
+                clickhouse::query_table_data_cancellable(client, request, &query.cancellation).await
+            } else {
+                clickhouse::query_table_data(client, request).await
+            };
+            result.map(Into::into)
+        })
+    }
+
+    fn query_full_rows<'a>(&'a self, request: FullRowsRequest) -> DdlFuture<'a, QueryResult> {
+        Box::pin(async move {
+            clickhouse::query_full_rows(
+                &self.handle.client,
+                &request.database,
+                &request.table,
+                &request.primary_key_column,
+                request.primary_key_values,
+                request.primary_keys,
+            )
+            .await
+        })
+    }
+
+    fn execute_sql<'a>(
+        &'a self,
+        database: Option<&'a str>,
+        sql: &'a str,
+        read_only: bool,
+        execution: Option<SqlExecution<'a>>,
+    ) -> DdlFuture<'a, SqlExecuteResult> {
+        Box::pin(clickhouse::execute_sql(
+            &self.handle.client,
+            database,
+            sql,
+            read_only,
+            execution,
+        ))
+    }
+
+    fn cancel_query<'a>(&'a self, execution: SqlExecution<'a>) -> DdlFuture<'a, bool> {
+        Box::pin(execution.cancel_running())
+    }
+
+    fn explain_sql<'a>(
+        &'a self,
+        database: Option<&'a str>,
+        sql: &'a str,
+        _analyze: bool,
+        _read_only: bool,
+    ) -> DdlFuture<'a, SqlExecuteResult> {
+        Box::pin(clickhouse::explain_sql(&self.handle.client, database, sql))
+    }
+
+    fn session_info<'a>(
+        &'a self,
+        database: Option<&'a str>,
+        read_only: bool,
+    ) -> DdlFuture<'a, SessionInfo> {
+        Box::pin(clickhouse::get_session_info(
+            &self.handle.client,
+            database,
+            read_only,
+        ))
     }
 
     fn insert_row<'a>(

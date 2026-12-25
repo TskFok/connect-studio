@@ -1,9 +1,6 @@
 //! 只读连接：通过真实的命令验证 SQL 编辑器里的写语句和表格的增删改都不会执行。
 
-use super::{
-    batch_update_rows, delete_rows, execute_sql, explain_sql, insert_row, update_row,
-    MYSQL_READ_ONLY_ERROR, POSTGRES_READ_ONLY_ERROR,
-};
+use super::{batch_update_rows, delete_rows, execute_sql, explain_sql, insert_row, update_row};
 use crate::db_ws::db::adapter::{
     MySqlDatabaseAdapter, PostgresDatabaseAdapter, SqlServerDatabaseAdapter, SqliteDatabaseAdapter,
 };
@@ -11,7 +8,8 @@ use crate::db_ws::db::connection::{
     ActiveConnection, ActiveDatabaseConnection, MySqlActiveConnection, PostgresActiveConnection,
     SqlServerActiveConnection, SqliteActiveConnection,
 };
-use crate::db_ws::db::postgres::PostgresCancelTls;
+use crate::db_ws::db::mysql_sql::MYSQL_READ_ONLY_ERROR;
+use crate::db_ws::db::postgres::{PostgresCancelTls, PostgresPoolHandle, POSTGRES_READ_ONLY_ERROR};
 use crate::db_ws::db::sqlserver::build_sqlserver_pool;
 use crate::db_ws::models::types::SqlExecuteResult;
 use crate::db_ws::DbAppState;
@@ -21,10 +19,19 @@ use tauri::{App, Manager};
 /// 端口 1 无人监听：能走到建立连接的语句会得到连接错误，而不是只读错误。
 const UNREACHABLE_POSTGRES: &str = "postgres://u@127.0.0.1:1/d?connect_timeout=1";
 
-struct Fixture(App<MockRuntime>);
+pub(super) struct Fixture {
+    pub(super) app: App<MockRuntime>,
+    /// 分页元数据缓存是进程级的，每个连接使用独立标识以免测试互相清理。
+    pub(super) id: String,
+}
 
 impl Fixture {
-    async fn new(kind: &str, database: ActiveDatabaseConnection, read_only: bool) -> Self {
+    pub(super) async fn new(
+        kind: &str,
+        database: ActiveDatabaseConnection,
+        read_only: bool,
+    ) -> Self {
+        let id = uuid::Uuid::new_v4().to_string();
         let state = DbAppState::new();
         let config = serde_json::from_value(serde_json::json!({
             "database_type": kind,
@@ -36,7 +43,7 @@ impl Fixture {
         }))
         .unwrap();
         state.connection_manager.lock().await.register(
-            "c".into(),
+            id.clone(),
             ActiveConnection {
                 database,
                 config,
@@ -47,19 +54,23 @@ impl Fixture {
             .manage(state)
             .build(tauri::test::mock_context(tauri::test::noop_assets()))
             .unwrap();
-        Self(app)
+        Self { app, id }
     }
 
-    async fn execute(&self, sql: &str) -> Result<SqlExecuteResult, String> {
-        execute_sql(self.0.state(), "c".into(), None, sql.into(), None).await
+    pub(super) async fn execute(&self, sql: &str) -> Result<SqlExecuteResult, String> {
+        execute_sql(self.app.state(), self.id.clone(), None, sql.into(), None).await
     }
 
-    async fn explain(&self, sql: &str, analyze: bool) -> Result<SqlExecuteResult, String> {
-        explain_sql(self.0.state(), "c".into(), None, sql.into(), analyze).await
+    pub(super) async fn explain(
+        &self,
+        sql: &str,
+        analyze: bool,
+    ) -> Result<SqlExecuteResult, String> {
+        explain_sql(self.app.state(), self.id.clone(), None, sql.into(), analyze).await
     }
 }
 
-fn postgres_pool(url: &str) -> deadpool_postgres::Pool {
+pub(super) fn postgres_pool(url: &str) -> deadpool_postgres::Pool {
     let mut config = deadpool_postgres::Config::new();
     config.url = Some(url.to_string());
     config
@@ -70,17 +81,58 @@ fn postgres_pool(url: &str) -> deadpool_postgres::Pool {
         .unwrap()
 }
 
-fn postgres(pool: deadpool_postgres::Pool) -> ActiveDatabaseConnection {
+pub(super) fn postgres(pool: deadpool_postgres::Pool) -> ActiveDatabaseConnection {
     ActiveDatabaseConnection::Postgres(PostgresActiveConnection {
-        adapter: PostgresDatabaseAdapter::new(pool),
+        adapter: PostgresDatabaseAdapter::new(PostgresPoolHandle {
+            pool,
+            cancel_tls: PostgresCancelTls::NoTls,
+        }),
         ssh_tunnel: None,
-        cancel_tls: PostgresCancelTls::NoTls,
     })
 }
 
-fn mysql(opts: mysql_async::Opts) -> ActiveDatabaseConnection {
+pub(super) fn mysql(opts: mysql_async::Opts) -> ActiveDatabaseConnection {
     ActiveDatabaseConnection::MySql(MySqlActiveConnection {
         adapter: MySqlDatabaseAdapter::new(mysql_async::Pool::new(opts)),
+        ssh_tunnel: None,
+    })
+}
+
+/// 只有一个连接的内存库，并执行初始化脚本。
+pub(super) async fn sqlite(script: &'static str) -> ActiveDatabaseConnection {
+    let mut config = deadpool_sqlite::Config::new(":memory:");
+    config.pool = Some(deadpool_sqlite::PoolConfig::new(1));
+    let pool = config
+        .create_pool(deadpool_sqlite::Runtime::Tokio1)
+        .unwrap();
+    let conn = pool.get().await.unwrap();
+    conn.interact(move |c| c.execute_batch(script))
+        .await
+        .unwrap()
+        .unwrap();
+    drop(conn);
+    ActiveDatabaseConnection::Sqlite(SqliteActiveConnection {
+        adapter: SqliteDatabaseAdapter::new(pool),
+    })
+}
+
+pub(super) fn sqlserver(url: &str) -> ActiveDatabaseConnection {
+    let url = reqwest::Url::parse(url).unwrap();
+    let (host, port) = (url.host_str().unwrap(), url.port().unwrap());
+    let config = serde_json::from_value(serde_json::json!({
+        "database_type": "sqlserver",
+        "name": "t",
+        "host": host,
+        "port": port,
+        "username": url.username(),
+        "password": url.password().unwrap(),
+        "database": url.path().trim_start_matches('/'),
+        "ssl_mode": "required_insecure",
+    }))
+    .unwrap();
+    let handle = build_sqlserver_pool(host, port, &config).unwrap();
+    ActiveDatabaseConnection::SqlServer(SqlServerActiveConnection {
+        adapter: SqlServerDatabaseAdapter::new(handle.pool),
         ssh_tunnel: None,
     })
 }
@@ -120,10 +172,9 @@ async fn read_only_commands_reject_writing_explain_before_connecting() {
 /// 参数全部为空：只读检查先于参数校验，也先于建立连接。
 #[tokio::test]
 async fn read_only_commands_reject_row_edits_before_validation() {
-    let app = Fixture::new("mysql", mysql(mysql_async::Opts::default()), true)
-        .await
-        .0;
-    let target = || ("c".to_string(), "d".to_string(), "t".to_string());
+    let Fixture { app, id } =
+        Fixture::new("mysql", mysql(mysql_async::Opts::default()), true).await;
+    let target = || (id.clone(), "d".to_string(), "t".to_string());
     let (id, db, table) = target();
     let inserted = insert_row(app.state(), id, db, table, Default::default()).await;
     let (id, db, table) = target();
@@ -151,23 +202,8 @@ async fn read_only_commands_reject_row_edits_before_validation() {
 /// SQLite 的 EXPLAIN 不需要只读检查：不执行语句，也不会执行同一次提交里的后续语句。
 #[tokio::test]
 async fn sqlite_explain_never_executes_statements() {
-    let mut pool = deadpool_sqlite::Config::new(":memory:");
-    pool.pool = Some(deadpool_sqlite::PoolConfig::new(1));
-    let pool = pool.create_pool(deadpool_sqlite::Runtime::Tokio1).unwrap();
-    let conn = pool.get().await.unwrap();
-    conn.interact(|c| c.execute_batch("CREATE TABLE t (id); INSERT INTO t VALUES (1);"))
-        .await
-        .unwrap()
-        .unwrap();
-    drop(conn);
-    let sqlite = Fixture::new(
-        "sqlite",
-        ActiveDatabaseConnection::Sqlite(SqliteActiveConnection {
-            adapter: SqliteDatabaseAdapter::new(pool),
-        }),
-        true,
-    )
-    .await;
+    let database = sqlite("CREATE TABLE t (id); INSERT INTO t VALUES (1);").await;
+    let sqlite = Fixture::new("sqlite", database, true).await;
 
     assert!(sqlite.explain("DELETE FROM t", false).await.is_ok());
     // 多条语句可能报错也可能只处理第一条，两种结果都不得写入。
@@ -309,28 +345,9 @@ async fn mysql_live_read_only_rejects_writes() {
 #[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库"]
 async fn sqlserver_live_read_only_rejects_writes() {
     let url = std::env::var("DB_CONNECT_TEST_SQLSERVER_URL").expect("isolated SQL Server URL");
-    let url = reqwest::Url::parse(&url).unwrap();
-    let (host, port) = (url.host_str().unwrap(), url.port().unwrap());
-    let config = serde_json::from_value(serde_json::json!({
-        "database_type": "sqlserver",
-        "name": "t",
-        "host": host,
-        "port": port,
-        "username": url.username(),
-        "password": url.password().unwrap(),
-        "database": url.path().trim_start_matches('/'),
-        "ssl_mode": "required_insecure",
-    }))
-    .unwrap();
     assert_writes_rejected(
         "sqlserver",
-        || {
-            let handle = build_sqlserver_pool(host, port, &config).unwrap();
-            ActiveDatabaseConnection::SqlServer(SqlServerActiveConnection {
-                adapter: SqlServerDatabaseAdapter::new(handle.pool),
-                ssh_tunnel: None,
-            })
-        },
+        || sqlserver(&url),
         &[
             "SELECT 1 DELETE FROM read_only_guard",
             "SELECT 1; DELETE FROM read_only_guard",

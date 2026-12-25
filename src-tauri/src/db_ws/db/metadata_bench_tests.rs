@@ -214,7 +214,7 @@ async fn metadata_access_isolated_permissions() {
 #[tokio::test]
 #[ignore = "独立 MySQL 夹具；元数据缓存冷读和无导航热读"]
 async fn metadata_access_isolated_pagination() {
-    use crate::db_ws::commands::data::fetch_table_page_metadata;
+    use crate::db_ws::db::mysql_table_data::fetch_table_page_metadata;
     use crate::db_ws::db::table_pagination::{
         invalidate_table_metadata, load_table_metadata, Engine, PageContext,
     };

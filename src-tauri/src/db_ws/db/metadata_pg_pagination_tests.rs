@@ -7,6 +7,7 @@ use super::table_pagination::{
     PageContext,
 };
 use super::table_query::TableQueryCancellation;
+use super::table_request::TableDataRequest;
 use crate::db_ws::models::types::{TablePageNavigation, TablePageResult};
 use serde_json::{json, Value};
 use std::time::{Duration, Instant};
@@ -54,16 +55,16 @@ async fn page(
     let result = checked(
         query_table_data(
             handle,
-            &context.database,
-            &context.table,
-            number,
-            context.page_size,
-            String::new(),
-            None,
-            None,
-            Some(true),
-            context.clone(),
-            navigation,
+            &TableDataRequest {
+                connection: context.connection.clone(),
+                database: context.database.clone(),
+                table: context.table.clone(),
+                page: number,
+                page_size: context.page_size,
+                skip_count: Some(true),
+                navigation,
+                ..TableDataRequest::default()
+            },
             &cancellation,
         )
         .await,

@@ -1,7 +1,8 @@
 use super::*;
+use crate::db_ws::db::table_request::TableDataRequest;
 use crate::db_ws::models::types::{
     AddColumnRequest, CreateIndexColumn, CreateIndexRequest, CreateTableColumnDef,
-    CreateTableRequest, CreateTriggerRequest,
+    CreateTableRequest, CreateTriggerRequest, TableSortField,
 };
 use rusqlite::types::Value as SqliteValue;
 use serde_json::Value as JsonValue;
@@ -166,14 +167,14 @@ async fn table_and_full_rows_result_budget_reject_oversized_payload_and_pool_rec
     drop(conn);
     let page = query_table_data(
         &pool,
-        "main",
-        "payloads",
-        1,
-        10,
-        String::new(),
-        None,
-        None,
-        Some(true),
+        &TableDataRequest {
+            database: "main".into(),
+            table: "payloads".into(),
+            page: 1,
+            page_size: 10,
+            skip_count: Some(true),
+            ..TableDataRequest::default()
+        },
         &TableQueryCancellation::default(),
     )
     .await;
@@ -184,14 +185,14 @@ async fn table_and_full_rows_result_budget_reject_oversized_payload_and_pool_rec
     assert!(full.unwrap_err().contains("最大字节数"));
     let empty = query_table_data(
         &pool,
-        "main",
-        "empty_no_key",
-        1,
-        10,
-        String::new(),
-        None,
-        None,
-        Some(true),
+        &TableDataRequest {
+            database: "main".into(),
+            table: "empty_no_key".into(),
+            page: 1,
+            page_size: 10,
+            skip_count: Some(true),
+            ..TableDataRequest::default()
+        },
         &TableQueryCancellation::default(),
     )
     .await
@@ -845,23 +846,31 @@ async fn sqlite_data_queries_count_page_sort_and_convert_values() {
     .expect("query count");
     assert_eq!(count, 2);
 
-    let order_sql = build_order_by_sql(&[("age", "DESC"), ("name", "invalid")]);
+    let sort = [("age", "DESC"), ("name", "invalid")];
+    let order_sql = build_order_by_sql(&sort);
     assert_eq!(order_sql, " ORDER BY \"age\" DESC, \"name\" ASC");
+    let sort_fields = sort.map(|(column, order)| TableSortField {
+        column: column.into(),
+        order: order.into(),
+    });
 
     let result = query_table_data(
         &pool,
-        "main",
-        "users",
-        1,
-        1,
-        order_sql,
-        Some("\"age\" >= 20".to_string()),
-        Some(vec![
-            "name".to_string(),
-            "big".to_string(),
-            "payload".to_string(),
-        ]),
-        Some(false),
+        &TableDataRequest {
+            database: "main".into(),
+            table: "users".into(),
+            page: 1,
+            page_size: 1,
+            sort_fields: sort_fields.into(),
+            where_clause: Some("\"age\" >= 20".to_string()),
+            select_columns: Some(vec![
+                "name".to_string(),
+                "big".to_string(),
+                "payload".to_string(),
+            ]),
+            skip_count: Some(false),
+            ..TableDataRequest::default()
+        },
         &TableQueryCancellation::default(),
     )
     .await
@@ -933,14 +942,14 @@ async fn assert_query_cancellation(kind: SlowQuery) {
         match kind {
             SlowQuery::Data => query_table_data(
                 &query_pool,
-                "main",
-                "slow_query",
-                1,
-                1,
-                String::new(),
-                None,
-                None,
-                Some(true),
+                &TableDataRequest {
+                    database: "main".into(),
+                    table: "slow_query".into(),
+                    page: 1,
+                    page_size: 1,
+                    skip_count: Some(true),
+                    ..TableDataRequest::default()
+                },
                 &cancellation,
             )
             .await

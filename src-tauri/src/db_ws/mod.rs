@@ -8,7 +8,6 @@ pub mod util;
 
 use crate::master_key::MasterKeyProvider;
 use db::connection::ConnectionManager;
-use db::postgres::PostgresCancelHandle;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
@@ -18,18 +17,11 @@ use tokio::sync::Mutex;
 
 static DB_DATA_DIR: OnceLock<PathBuf> = OnceLock::new();
 
-#[derive(Clone)]
-pub enum RunningQuery {
-    Postgres(Box<PostgresCancelHandle>),
-    SqlServerUnsupported,
-    ClickHouseUnsupported,
-}
-
 pub struct DbAppState {
     pub data_tasks: Arc<commands::data_tasks::DataTaskRuntime>,
     pub connection_manager: Arc<Mutex<ConnectionManager>>,
     /// 正在执行的查询：执行令牌（execution_id）-> 数据库特定取消句柄。
-    pub running_queries: Arc<Mutex<HashMap<String, RunningQuery>>>,
+    pub running_queries: Arc<db::sql_execution::RunningQueries>,
     /// 表数据/行数查询的取消状态，按连接和执行标识隔离。
     pub table_queries: db::table_query::TableQueryRegistry,
     /// SQL 编辑器 MySQL 查询生命周期，按连接和执行标识隔离。

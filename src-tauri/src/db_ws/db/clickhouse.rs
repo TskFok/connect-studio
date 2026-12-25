@@ -2,7 +2,10 @@ use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 use crate::db_ws::db::result_budget::{
     result_bytes_exceeded, ResultBudget, MAX_RESULT_BYTES, MAX_RESULT_ROWS,
 };
+use crate::db_ws::db::sql_execution::{run_registered, RunningQuery, SqlExecution};
+use crate::db_ws::db::sql_utils::{explain_statement, validate_sql_input, validate_where_clause};
 use crate::db_ws::db::table_query::TableQueryCancellation;
+use crate::db_ws::db::table_request::TableDataRequest;
 use crate::db_ws::models::types::{
     ColumnInfo, ConnectionConfig, DatabaseTableList, QueryResult, SessionInfo, SqlCompletionColumn,
     SqlCompletionMetadata, SqlCompletionTable, SqlExecuteResult, TableInfo,
@@ -295,18 +298,6 @@ pub(crate) struct ClickHouseSelectPage<'a> {
     pub(crate) order_sql: &'a str,
     pub(crate) limit: u64,
     pub(crate) offset: u64,
-}
-
-#[derive(Debug, Clone)]
-pub struct ClickHouseTableDataQuery<'a> {
-    pub database: &'a str,
-    pub table: &'a str,
-    pub page: u32,
-    pub page_size: u32,
-    pub sort_fields: Vec<(&'a str, &'a str)>,
-    pub where_clause: Option<String>,
-    pub select_columns: Option<Vec<String>>,
-    pub skip_count: Option<bool>,
 }
 
 impl ClickHouseDialect {
@@ -896,10 +887,10 @@ pub async fn fetch_primary_keys(
     Ok(rows.into_iter().map(|row| row.name).collect())
 }
 
-fn where_sql_from_clause(where_clause: Option<String>) -> Result<String, String> {
+fn where_sql_from_clause(where_clause: Option<&str>) -> Result<String, String> {
     match where_clause {
         Some(w) if !w.trim().is_empty() => {
-            crate::db_ws::db::sql_utils::validate_where_clause(&w)?;
+            validate_where_clause(w)?;
             Ok(format!(" WHERE {}", w))
         }
         _ => Ok(String::new()),
@@ -933,24 +924,22 @@ pub async fn query_table_count_cancellable(
     client: &Client,
     database: &str,
     table: &str,
-    where_clause: Option<String>,
+    where_clause: Option<&str>,
     cancellation: &TableQueryCancellation,
 ) -> Result<u64, String> {
-    run_cancellable_table_query(client, cancellation, |query_client| {
-        let where_clause = where_clause.clone();
-        async move { query_table_count(&query_client, database, table, where_clause).await }
+    run_cancellable_table_query(client, cancellation, |query_client| async move {
+        query_table_count(&query_client, database, table, where_clause).await
     })
     .await
 }
 
 pub async fn query_table_data_cancellable(
     client: &Client,
-    request: ClickHouseTableDataQuery<'_>,
+    request: &TableDataRequest,
     cancellation: &TableQueryCancellation,
 ) -> Result<QueryResult, String> {
-    run_cancellable_table_query(client, cancellation, |query_client| {
-        let request = request.clone();
-        async move { query_table_data(&query_client, request).await }
+    run_cancellable_table_query(client, cancellation, |query_client| async move {
+        query_table_data(&query_client, request).await
     })
     .await
 }
@@ -1011,7 +1000,7 @@ pub async fn query_table_count(
     client: &Client,
     database: &str,
     table: &str,
-    where_clause: Option<String>,
+    where_clause: Option<&str>,
 ) -> Result<u64, String> {
     let where_sql = where_sql_from_clause(where_clause)?;
     let sql = clickhouse_count_query(database, table, &where_sql);
@@ -1021,22 +1010,13 @@ pub async fn query_table_count(
 
 pub async fn query_table_data(
     client: &Client,
-    request: ClickHouseTableDataQuery<'_>,
+    request: &TableDataRequest,
 ) -> Result<QueryResult, String> {
     let start = Instant::now();
-    let ClickHouseTableDataQuery {
-        database,
-        table,
-        page,
-        page_size,
-        sort_fields,
-        where_clause,
-        select_columns,
-        skip_count,
-    } = request;
-    let where_sql = where_sql_from_clause(where_clause)?;
+    let (database, table) = (request.database.as_str(), request.table.as_str());
+    let where_sql = where_sql_from_clause(request.where_clause.as_deref())?;
 
-    let total = if skip_count == Some(true) {
+    let total = if request.skip_count == Some(true) {
         0
     } else {
         let sql = clickhouse_count_query(database, table, &where_sql);
@@ -1044,10 +1024,10 @@ pub async fn query_table_data(
         clickhouse_count_from_json(&body)?
     };
 
-    let select_part = match select_columns {
+    let select_part = match &request.select_columns {
         Some(cols) if !cols.is_empty() => {
             let pk_cols = fetch_primary_keys(client, database, table).await?;
-            let mut merged = cols;
+            let mut merged = cols.clone();
             for pk in pk_cols {
                 if !merged.iter().any(|column| column == &pk) {
                     merged.push(pk);
@@ -1062,15 +1042,15 @@ pub async fn query_table_data(
         _ => "*".to_string(),
     };
 
-    let order_sql = clickhouse_order_by(&sort_fields);
-    let offset = page.saturating_sub(1) as u64 * page_size as u64;
+    let order_sql = clickhouse_order_by(&request.sort_pairs());
+    let offset = request.page.saturating_sub(1) as u64 * request.page_size as u64;
     let sql = clickhouse_paginated_json_sql(ClickHouseSelectPage {
         columns_sql: &select_part,
         database,
         table,
         where_sql: &where_sql,
         order_sql: &order_sql,
-        limit: page_size as u64,
+        limit: request.page_size as u64,
         offset,
     });
     let body = fetch_json_result(client, &sql, "查询数据失败").await?;
@@ -1188,6 +1168,42 @@ async fn fetch_grant_write_capable(client: &Client) -> bool {
     })
 }
 
+/// 指定了非空库名时返回以它为默认库的客户端。
+fn client_for_database(client: &Client, database: Option<&str>) -> Client {
+    match database.map(str::trim).filter(|db| !db.is_empty()) {
+        Some(db) => client.clone().with_database(db.to_string()),
+        None => client.clone(),
+    }
+}
+
+/// 执行前登记，使执行中的取消得到明确的不支持提示。
+pub async fn execute_sql(
+    client: &Client,
+    database: Option<&str>,
+    sql: &str,
+    read_only: bool,
+    execution: Option<SqlExecution<'_>>,
+) -> Result<SqlExecuteResult, String> {
+    let client = client_for_database(client, database);
+    run_registered(
+        execution,
+        RunningQuery::Unsupported("ClickHouse 暂不支持主动取消查询"),
+        run_sql_on_client(&client, sql, read_only, Instant::now()),
+    )
+    .await
+}
+
+pub async fn explain_sql(
+    client: &Client,
+    database: Option<&str>,
+    sql: &str,
+) -> Result<SqlExecuteResult, String> {
+    let explain_stmt = explain_statement(sql, false);
+    validate_sql_input(&explain_stmt)?;
+    let client = client_for_database(client, database);
+    run_sql_on_client(&client, &explain_stmt, false, Instant::now()).await
+}
+
 pub async fn run_sql_on_client(
     client: &Client,
     sql: &str,
@@ -1223,7 +1239,12 @@ pub async fn run_sql_on_client(
     })
 }
 
-pub async fn get_session_info(client: &Client, read_only: bool) -> Result<SessionInfo, String> {
+pub async fn get_session_info(
+    client: &Client,
+    database: Option<&str>,
+    read_only: bool,
+) -> Result<SessionInfo, String> {
+    let client = &client_for_database(client, database);
     let rows: Vec<ClickHouseSessionRow> = fetch_json_each_rows(
         client.query(session_info_sql()),
         "读取 ClickHouse 会话信息失败",

@@ -1,0 +1,987 @@
+//! 查询与执行命令：通过真实的命令验证各引擎的结果、只读防护、登记时机与取消行为。
+
+use super::read_only_tests::{mysql, postgres, postgres_pool, sqlite, sqlserver, Fixture};
+use super::{
+    cancel_query, cancel_table_query, execute_sql, explain_sql, get_session_info, query_full_rows,
+    query_table_count, query_table_data, TableSortField,
+};
+use crate::db_ws::db::adapter::ClickHouseDatabaseAdapter;
+use crate::db_ws::db::clickhouse::build_clickhouse_client;
+use crate::db_ws::db::connection::{ActiveDatabaseConnection, ClickHouseActiveConnection};
+use crate::db_ws::db::sql_utils::MAX_SQL_LENGTH;
+use crate::db_ws::models::types::{
+    QueryResult, SessionInfo, SqlExecuteResult, TablePageNavigation, TablePageResult,
+};
+use crate::db_ws::DbAppState;
+use serde_json::{json, Value as JsonValue};
+use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
+use std::time::{Duration, Instant};
+use tauri::{Manager, State};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+const TABLE: &str = "adapter_query";
+const TABLE_CANCELLED: &str = "表数据加载已中断";
+const SQLSERVER_CANCEL_UNSUPPORTED: &str = "SQL Server 暂不支持取消当前查询";
+const CLICKHOUSE_CANCEL_UNSUPPORTED: &str = "ClickHouse 暂不支持主动取消查询";
+const MYSQL_READ_ONLY: &str =
+    "当前连接为只读模式，仅允许 SELECT/SHOW/DESCRIBE/EXPLAIN/WITH/TABLE 及 USE 等读操作";
+const POSTGRES_READ_ONLY: &str =
+    "当前连接为只读模式，仅允许 SELECT/SHOW/EXPLAIN/WITH/TABLE/VALUES 等读操作";
+const SQLITE_READ_ONLY: &str = "当前连接为只读模式，仅允许 SELECT/EXPLAIN/安全 PRAGMA 等读操作";
+const SQLSERVER_READ_ONLY: &str = "当前连接为只读模式，仅允许 SELECT/WITH SELECT/SHOWPLAN 等读操作";
+const CLICKHOUSE_READ_ONLY: &str =
+    "当前连接为只读模式，仅允许 SELECT/SHOW/DESCRIBE/EXPLAIN/WITH 等读操作";
+
+fn clickhouse(url: &str) -> ActiveDatabaseConnection {
+    let url = reqwest::Url::parse(url).unwrap();
+    let config = serde_json::from_value(json!({
+        "database_type": "clickhouse",
+        "name": "t",
+        "host": url.host_str().unwrap(),
+        "port": url.port().unwrap(),
+        "username": url.username(),
+        "password": url.password(),
+        "database": url.path().trim_start_matches('/'),
+    }))
+    .unwrap();
+    let handle =
+        build_clickhouse_client(url.host_str().unwrap(), url.port().unwrap(), &config).unwrap();
+    ActiveDatabaseConnection::ClickHouse(ClickHouseActiveConnection {
+        adapter: ClickHouseDatabaseAdapter::new(handle),
+        ssh_tunnel: None,
+    })
+}
+
+#[derive(Default)]
+struct Page {
+    page: u32,
+    sort: Vec<(&'static str, &'static str)>,
+    filter: Option<&'static str>,
+    columns: Option<Vec<String>>,
+    skip_count: bool,
+    navigation: Option<TablePageNavigation>,
+    execution: Option<&'static str>,
+}
+
+impl Fixture {
+    fn state(&self) -> State<'_, DbAppState> {
+        self.app.state()
+    }
+
+    async fn count(
+        &self,
+        database: &str,
+        filter: Option<&str>,
+        execution: Option<&str>,
+    ) -> Result<u64, String> {
+        query_table_count(
+            self.state(),
+            self.id.clone(),
+            database.into(),
+            TABLE.into(),
+            filter.map(Into::into),
+            execution.map(Into::into),
+        )
+        .await
+    }
+
+    async fn page(&self, database: &str, page: Page) -> Result<TablePageResult, String> {
+        let sort = page.sort.iter().map(|(column, order)| TableSortField {
+            column: column.to_string(),
+            order: order.to_string(),
+        });
+        query_table_data(
+            self.state(),
+            self.id.clone(),
+            database.into(),
+            TABLE.into(),
+            page.page,
+            10,
+            Some(sort.collect()),
+            page.filter.map(Into::into),
+            page.columns,
+            Some(page.skip_count),
+            page.navigation,
+            page.execution.map(Into::into),
+        )
+        .await
+    }
+
+    async fn full(
+        &self,
+        database: &str,
+        values: Vec<JsonValue>,
+        keys: Option<Vec<HashMap<String, JsonValue>>>,
+        columns: Option<Vec<String>>,
+    ) -> Result<QueryResult, String> {
+        query_full_rows(
+            self.state(),
+            self.id.clone(),
+            database.into(),
+            TABLE.into(),
+            "id".into(),
+            values,
+            keys,
+            columns,
+        )
+        .await
+    }
+
+    async fn run(
+        &self,
+        database: Option<&str>,
+        sql: &str,
+        execution: Option<&str>,
+    ) -> Result<SqlExecuteResult, String> {
+        execute_sql(
+            self.state(),
+            self.id.clone(),
+            database.map(Into::into),
+            sql.into(),
+            execution.map(Into::into),
+        )
+        .await
+    }
+
+    async fn session(&self, database: Option<&str>) -> Result<SessionInfo, String> {
+        get_session_info(self.state(), self.id.clone(), database.map(Into::into)).await
+    }
+
+    async fn cancel(&self, execution: &str) -> Result<bool, String> {
+        cancel_query(self.state(), self.id.clone(), execution.into()).await
+    }
+
+    async fn registered(&self, execution: &str) -> bool {
+        let queries = self.state().running_queries.clone();
+        let queries = queries.lock().await;
+        queries.contains_key(execution)
+    }
+}
+
+/// PostgreSQL 的文本协议和 ClickHouse 的 64 位整数以字符串返回，比较时统一成文本。
+fn text(value: &JsonValue) -> String {
+    value
+        .as_str()
+        .map_or_else(|| value.to_string(), str::to_string)
+}
+
+fn ids(result: &QueryResult) -> Vec<i64> {
+    let index = result.columns.iter().position(|c| c == "id").unwrap();
+    let rows = result.rows.iter();
+    rows.map(|row| text(&row[index]).parse().unwrap()).collect()
+}
+
+fn single(result: Result<SqlExecuteResult, String>) -> String {
+    let result = result.unwrap();
+    assert_eq!(result.result_type, "select");
+    text(&result.rows.unwrap()[0][0])
+}
+
+fn error<T>(result: Result<T, String>) -> String {
+    result.map(|_| ()).unwrap_err()
+}
+
+struct Engine {
+    kind: &'static str,
+    /// 测试表所在的库；PostgreSQL 与 SQL Server 为 schema。
+    database: &'static str,
+    create_table: &'static str,
+    /// 游标翻页只有 MySQL 与 PostgreSQL 支持。
+    cursor: bool,
+    /// 只请求 `name` 时实际返回的列：除 SQLite 外都会补上主键。
+    selected: &'static [&'static str],
+    read_only_error: &'static str,
+    /// 只能在此引擎上执行的读语句和期望值，证明 `database` 参数的效果。
+    current_database: Option<(&'static str, &'static str, &'static str)>,
+}
+
+const MYSQL: Engine = Engine {
+    kind: "mysql",
+    database: "t",
+    create_table: "CREATE TABLE t.adapter_query (id int PRIMARY KEY, name varchar(32), grp int)",
+    cursor: true,
+    selected: &["name", "id"],
+    read_only_error: MYSQL_READ_ONLY,
+    current_database: Some((
+        "information_schema",
+        "SELECT DATABASE()",
+        "information_schema",
+    )),
+};
+const POSTGRES: Engine = Engine {
+    kind: "postgres",
+    database: "public",
+    create_table: "CREATE TABLE adapter_query (id int PRIMARY KEY, name varchar(32), grp int)",
+    cursor: true,
+    selected: &["name", "id"],
+    read_only_error: POSTGRES_READ_ONLY,
+    current_database: Some((" pg_catalog ", "SELECT current_schema()", "pg_catalog")),
+};
+const SQLITE: Engine = Engine {
+    kind: "sqlite",
+    database: "main",
+    create_table: "CREATE TABLE adapter_query (id INTEGER PRIMARY KEY, name TEXT, grp INTEGER)",
+    cursor: false,
+    selected: &["name"],
+    read_only_error: SQLITE_READ_ONLY,
+    current_database: None,
+};
+const SQLSERVER: Engine = Engine {
+    kind: "sqlserver",
+    database: "dbo",
+    create_table: "CREATE TABLE adapter_query (id int PRIMARY KEY, name nvarchar(32), grp int)",
+    cursor: false,
+    selected: &["name", "id"],
+    read_only_error: SQLSERVER_READ_ONLY,
+    current_database: None,
+};
+const CLICKHOUSE: Engine = Engine {
+    kind: "clickhouse",
+    database: "default",
+    create_table: "CREATE TABLE adapter_query (id Int32, name String, grp Int32) \
+                   ENGINE = MergeTree ORDER BY id",
+    cursor: false,
+    selected: &["name", "id"],
+    read_only_error: CLICKHOUSE_READ_ONLY,
+    current_database: Some((" system ", "SELECT currentDatabase()", "system")),
+};
+
+impl Engine {
+    async fn create(&self, live: &Fixture) {
+        let _ = self
+            .exec(live, "DROP TABLE IF EXISTS adapter_query", None)
+            .await;
+        self.exec(live, self.create_table, None).await.unwrap();
+        // id 为 1..=25，grp 为 id 除以 5 的余数。
+        let rows = (1..=25).map(|id| format!("({id}, 'n{id}', {})", id % 5));
+        let rows = rows.collect::<Vec<_>>().join(", ");
+        let insert = format!("INSERT INTO adapter_query (id, name, grp) VALUES {rows}");
+        let inserted = self.exec(live, &insert, Some("insert")).await.unwrap();
+        assert_eq!(
+            (inserted.result_type.as_str(), inserted.affected_rows),
+            ("modify", Some(self.affected(25)))
+        );
+        assert_eq!((inserted.columns, inserted.rows), (None, None));
+    }
+
+    async fn exec(
+        &self,
+        live: &Fixture,
+        sql: &str,
+        execution: Option<&str>,
+    ) -> Result<SqlExecuteResult, String> {
+        live.run(Some(self.database), sql, execution).await
+    }
+
+    /// ClickHouse 不报告影响行数，固定为 0。
+    fn affected(&self, rows: u64) -> u64 {
+        if self.kind == "clickhouse" {
+            0
+        } else {
+            rows
+        }
+    }
+
+    async fn assert_table_reads(&self, live: &Fixture) {
+        let db = self.database;
+        assert_eq!(live.count(db, None, None).await, Ok(25));
+        assert_eq!(live.count(db, Some("id > 20"), Some("c1")).await, Ok(5));
+        assert_eq!(live.count(db, Some("  "), None).await, Ok(25));
+        for execution in [None, Some("c2")] {
+            let rejected = live.count(db, Some("id = 1; SELECT 1"), execution).await;
+            assert_eq!(rejected, Err("WHERE 子句包含非法字符".to_string()));
+        }
+
+        // 排序、筛选、翻页和总数；ClickHouse 按有没有执行标识走两条路径，结果必须相同。
+        for execution in [None, Some("p1")] {
+            let page = Page {
+                page: 2,
+                sort: vec![("grp", "desc"), ("id", "ASC")],
+                filter: Some("id > 10"),
+                execution,
+                ..Page::default()
+            };
+            let page = live.page(db, page).await.unwrap();
+            assert_eq!(page.result.columns, ["id", "name", "grp"]);
+            assert_eq!(ids(&page.result), [16, 21, 15, 20, 25], "{execution:?}");
+            assert_eq!(text(&page.result.rows[0][1]), "n16");
+            assert_eq!(page.result.total, 15);
+            assert_eq!(page.executed_sql.is_some(), self.cursor);
+            assert!(page.pagination.is_none(), "多列排序不能使用游标");
+        }
+        let rejected = Page {
+            page: 1,
+            filter: Some("1=1 -- x"),
+            ..Page::default()
+        };
+        assert_eq!(
+            error(live.page(db, rejected).await),
+            "WHERE 子句包含非法注释"
+        );
+
+        let selected = Page {
+            page: 1,
+            sort: vec![("id", "DESC")],
+            columns: Some(vec!["name".into()]),
+            skip_count: true,
+            ..Page::default()
+        };
+        let selected = live.page(db, selected).await.unwrap().result;
+        assert_eq!(selected.columns, self.selected);
+        assert_eq!(text(&selected.rows[0][0]), "n25");
+        assert_eq!((selected.rows.len(), selected.total), (10, 0));
+        let empty = Page {
+            page: 1,
+            filter: Some("id < 0"),
+            ..Page::default()
+        };
+        let empty = live.page(db, empty).await.unwrap().result;
+        assert_eq!((empty.rows.len(), empty.total), (0, 0));
+        assert_eq!(empty.columns, ["id", "name", "grp"]);
+
+        self.assert_cursor(live).await;
+    }
+
+    async fn assert_cursor(&self, live: &Fixture) {
+        let go = |page, navigation| {
+            live.page(
+                self.database,
+                Page {
+                    page,
+                    sort: vec![("id", "ASC")],
+                    filter: Some("id > 2"),
+                    skip_count: true,
+                    navigation,
+                    ..Page::default()
+                },
+            )
+        };
+        let cursor = |direction: &str, token: Option<String>| {
+            Some(TablePageNavigation {
+                direction: direction.into(),
+                cursor: token.expect("应提供游标"),
+            })
+        };
+        let first = go(1, None).await.unwrap();
+        assert_eq!(ids(&first.result), (3..=12).collect::<Vec<_>>());
+        if !self.cursor {
+            assert!(first.pagination.is_none());
+            // 不支持游标的引擎忽略导航参数，仍按页号取数。
+            let ignored = go(2, cursor("next", Some("unknown".into()))).await.unwrap();
+            assert_eq!(ids(&ignored.result), (13..=22).collect::<Vec<_>>());
+            return;
+        }
+        let uses_offset = |page: &TablePageResult| {
+            let sql = page.executed_sql.as_deref().unwrap();
+            sql.contains("OFFSET 10") || sql.contains("LIMIT 10, 10")
+        };
+        let next = first.pagination.unwrap().next_cursor;
+        let second = go(2, cursor("next", next.clone())).await.unwrap();
+        assert_eq!(ids(&second.result), (13..=22).collect::<Vec<_>>());
+        assert!(!uses_offset(&second), "{:?}", second.executed_sql);
+        let previous = second.pagination.unwrap().previous_cursor;
+        let back = go(1, cursor("previous", previous)).await.unwrap();
+        assert_eq!(ids(&back.result), (3..=12).collect::<Vec<_>>());
+
+        // 查询不影响游标；写语句成功后游标随元数据一起失效，退回按页号取数。
+        self.exec(live, "SELECT 1", None).await.unwrap();
+        let kept = go(2, cursor("next", next.clone())).await.unwrap();
+        assert!(!uses_offset(&kept));
+        let write = "UPDATE adapter_query SET name = 'n1' WHERE id = 1";
+        self.exec(live, write, None).await.unwrap();
+        let reset = go(2, cursor("next", next)).await.unwrap();
+        assert!(uses_offset(&reset), "{:?}", reset.executed_sql);
+        assert_eq!(ids(&reset.result), (13..=22).collect::<Vec<_>>());
+    }
+
+    async fn assert_full_rows(&self, live: &Fixture) {
+        let db = self.database;
+        let all = live.full(db, vec![json!(3), json!(7)], None, None).await;
+        let all = all.unwrap();
+        assert_eq!(all.columns, ["id", "name", "grp"]);
+        assert_eq!((ids(&all), all.total), (vec![3, 7], 2));
+
+        // 只有 MySQL 按 `select_columns` 取列，其余引擎返回整行。
+        let selected = Some(vec!["name".to_string()]);
+        let partial = live.full(db, vec![json!(3)], None, selected).await.unwrap();
+        let expected: &[&str] = if self.kind == "mysql" {
+            &["name", "id"]
+        } else {
+            &["id", "name", "grp"]
+        };
+        assert_eq!(partial.columns, expected);
+
+        // `primary_keys` 优先于单列主键值；PostgreSQL 忽略它。
+        let keys = Some(vec![HashMap::from([("id".to_string(), json!(9))])]);
+        let by_keys = live.full(db, vec![json!(3)], keys.clone(), None).await;
+        let expected = if self.kind == "postgres" { 3 } else { 9 };
+        assert_eq!(ids(&by_keys.unwrap()), [expected]);
+        let only_keys = live.full(db, vec![], keys, None).await;
+        if self.kind == "postgres" {
+            assert_eq!(error(only_keys), "没有提供主键值");
+        } else {
+            assert_eq!(ids(&only_keys.unwrap()), [9]);
+        }
+        assert!(live.full(db, vec![], None, None).await.is_err());
+    }
+
+    async fn assert_execution(&self, live: &Fixture) {
+        let query = "SELECT id, name FROM adapter_query WHERE id <= 2 ORDER BY id";
+        let rows = self.exec(live, query, Some("e1")).await.unwrap();
+        assert_eq!(rows.result_type, "select");
+        assert_eq!(rows.columns.unwrap(), ["id", "name"]);
+        let values = rows.rows.unwrap();
+        let values = values.iter().map(|row| (text(&row[0]), text(&row[1])));
+        assert_eq!(
+            values.collect::<Vec<_>>(),
+            [("1".into(), "n1".into()), ("2".into(), "n2".into())]
+        );
+        assert_eq!(rows.affected_rows, None);
+        assert!(rows.message.starts_with("返回 2 行"), "{}", rows.message);
+
+        let failed = self.exec(live, "SELECT * FROM adapter_missing", Some("e2"));
+        assert!(failed.await.is_err());
+        for finished in ["insert", "e1", "e2"] {
+            assert!(!live.registered(finished).await, "{finished} 应已移除");
+        }
+        if let Some((database, sql, expected)) = self.current_database {
+            assert_eq!(single(live.run(Some(database), sql, None).await), expected);
+        }
+
+        if self.kind != "clickhouse" {
+            let write = "UPDATE adapter_query SET grp = 9 WHERE id > 23";
+            let updated = self.exec(live, write, None).await.unwrap();
+            assert_eq!(updated.affected_rows, Some(2));
+            assert!(updated.message.contains("影响 2 行"));
+            let write = "DELETE FROM adapter_query WHERE id = 25";
+            let deleted = self.exec(live, write, Some("e3")).await.unwrap();
+            assert_eq!(deleted.affected_rows, Some(1));
+        }
+    }
+
+    /// 读语句可用，写语句被拒绝且没有登记残留。
+    async fn assert_read_only(&self, read_only: &Fixture) {
+        let count = "SELECT count(*) FROM adapter_query";
+        let before = single(self.exec(read_only, count, Some("r1")).await);
+        for (sql, execution) in [
+            ("INSERT INTO adapter_query (id) VALUES (99)", None),
+            ("DROP TABLE adapter_query", Some("r2")),
+        ] {
+            assert_eq!(
+                error(self.exec(read_only, sql, execution).await),
+                self.read_only_error
+            );
+        }
+        assert!(!read_only.registered("r2").await);
+        assert_eq!(single(self.exec(read_only, count, None).await), before);
+        assert!(read_only.count(self.database, None, None).await.is_ok());
+    }
+
+    async fn assert_explain(&self, live: &Fixture) {
+        let explain = |sql: &str, analyze| {
+            explain_sql(
+                live.state(),
+                live.id.clone(),
+                Some(self.database.into()),
+                sql.into(),
+                analyze,
+            )
+        };
+        let sql = " SELECT * FROM adapter_query WHERE id = 1 ";
+        let plan = explain(sql, false).await.unwrap();
+        assert_eq!(plan.result_type, "select");
+        assert!(!plan.rows.unwrap().is_empty());
+        if !matches!(self.kind, "sqlserver") {
+            let prefixed = explain("explain SELECT * FROM adapter_query", false).await;
+            assert!(!prefixed.unwrap().rows.unwrap().is_empty());
+        }
+        // MySQL 5.7 没有 EXPLAIN ANALYZE，因此只断言语句确实带上了 ANALYZE。
+        let analyzed = explain(sql, true).await;
+        match self.kind {
+            "mysql" => {
+                if let Err(error) = analyzed {
+                    assert!(error.starts_with("执行查询失败"), "{error}");
+                }
+            }
+            "postgres" => {
+                let rows = analyzed.unwrap().rows.unwrap();
+                assert!(rows.iter().any(|row| text(&row[0]).contains("actual time")));
+            }
+            "sqlite" => assert_eq!(error(analyzed), "SQLite 暂不支持 EXPLAIN ANALYZE"),
+            "sqlserver" => assert_eq!(error(analyzed), "SQL Server 暂不支持 EXPLAIN ANALYZE"),
+            _ => assert!(analyzed.is_ok(), "ClickHouse 忽略 analyze"),
+        }
+        assert!(explain("SELECT * FROM adapter_missing", false)
+            .await
+            .is_err());
+    }
+
+    async fn assert_session(&self, live: &Fixture, read_only: &Fixture) {
+        for (fixture, client_read_only) in [(live, false), (read_only, true)] {
+            let info = fixture.session(Some(self.database)).await.unwrap();
+            assert!(!info.version.is_empty());
+            let expected = match self.kind {
+                // SQL Server 报告连接所在的数据库，而不是 schema。
+                "sqlserver" => single(fixture.execute("SELECT DB_NAME()").await),
+                _ => self.database.to_string(),
+            };
+            assert_eq!(info.database, Some(expected));
+            // MySQL 与 PostgreSQL 只报告服务器状态，SQLite 与 SQL Server 把客户端只读也算进去，
+            // ClickHouse 只影响写权限。
+            let (server_read_only, writable) = match self.kind {
+                "mysql" | "postgres" => (false, true),
+                "clickhouse" => (false, !client_read_only),
+                _ => (client_read_only, !client_read_only),
+            };
+            assert_eq!(
+                (info.server_read_only, info.grant_write_capable),
+                (server_read_only, writable)
+            );
+            let has_connection_id = !matches!(self.kind, "sqlite" | "clickhouse");
+            assert_eq!(info.connection_id > 0, has_connection_id);
+        }
+    }
+
+    async fn assert_all(&self, connect: impl Fn() -> ActiveDatabaseConnection) {
+        let live = Fixture::new(self.kind, connect(), false).await;
+        let read_only = Fixture::new(self.kind, connect(), true).await;
+        self.assert_commands(&live, &read_only).await;
+    }
+
+    async fn assert_commands(&self, live: &Fixture, read_only: &Fixture) {
+        self.create(live).await;
+        self.assert_table_reads(live).await;
+        self.assert_full_rows(live).await;
+        self.assert_execution(live).await;
+        self.assert_read_only(read_only).await;
+        self.assert_explain(live).await;
+        self.assert_session(live, read_only).await;
+        self.exec(live, "DROP TABLE adapter_query", None)
+            .await
+            .unwrap();
+    }
+}
+
+fn live_url(name: &str) -> String {
+    std::env::var(name).expect("需要隔离测试数据库")
+}
+
+#[tokio::test]
+async fn sqlite_query_commands() {
+    let live = Fixture::new("sqlite", sqlite("").await, false).await;
+    SQLITE.create(&live).await;
+    SQLITE.assert_table_reads(&live).await;
+    SQLITE.assert_full_rows(&live).await;
+    SQLITE.assert_execution(&live).await;
+    SQLITE.assert_explain(&live).await;
+
+    let read_only = sqlite("CREATE TABLE adapter_query (id INTEGER PRIMARY KEY)").await;
+    let read_only = Fixture::new("sqlite", read_only, true).await;
+    SQLITE.assert_read_only(&read_only).await;
+    SQLITE.assert_session(&live, &read_only).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库 t"]
+async fn mysql_live_query_commands() {
+    let url = live_url("DB_CONNECT_TEST_MYSQL_URL");
+    let opts = mysql_async::Opts::from_url(&url).unwrap();
+    MYSQL.assert_all(|| mysql(opts.clone())).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_query_commands() {
+    let url = live_url("DB_CONNECT_TEST_POSTGRES_URL");
+    POSTGRES.assert_all(|| postgres(postgres_pool(&url))).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_query_commands() {
+    let url = live_url("DB_CONNECT_TEST_SQLSERVER_URL");
+    SQLSERVER.assert_all(|| sqlserver(&url)).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD 指向隔离测试实例"]
+async fn clickhouse_live_query_commands() {
+    let url = clickhouse_live_url();
+    CLICKHOUSE.assert_all(|| clickhouse(&url)).await;
+}
+
+fn clickhouse_live_url() -> String {
+    let mut url = reqwest::Url::parse(&live_url("CLICKHOUSE_URL")).unwrap();
+    let user = std::env::var("CLICKHOUSE_USER").unwrap_or_else(|_| "default".into());
+    url.set_username(&user).unwrap();
+    let password = std::env::var("CLICKHOUSE_PASSWORD").unwrap_or_default();
+    url.set_password(Some(&password)).unwrap();
+    url.set_path("default");
+    url.into()
+}
+
+async fn eventually(what: &str, condition: impl AsyncFn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !condition().await {
+        assert!(Instant::now() < deadline, "等待超时：{what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库 t"]
+async fn mysql_live_cancel_query() {
+    let url = live_url("DB_CONNECT_TEST_MYSQL_URL");
+    let opts = mysql_async::Opts::from_url(&url).unwrap();
+    let live = Fixture::new("mysql", mysql(opts), false).await;
+    let create = "CREATE TABLE IF NOT EXISTS t.adapter_cancel (id int)";
+    live.execute(create).await.unwrap();
+
+    // 早到的取消：语句不会执行。
+    assert_eq!(live.cancel("early").await, Ok(true));
+    let write = "INSERT INTO t.adapter_cancel VALUES (1)";
+    let early = live.run(None, write, Some("early")).await;
+    assert_eq!(error(early), "已请求取消查询");
+    let rows = single(live.execute("SELECT count(*) FROM t.adapter_cancel").await);
+    assert_eq!(rows, "0");
+
+    let started = Instant::now();
+    let query = live.run(
+        None,
+        "SELECT SLEEP(20), 'adapter_cancel_probe'",
+        Some("late"),
+    );
+    let cancel = async {
+        eventually("查询开始执行", async || {
+            let running = "SELECT count(*) FROM information_schema.processlist \
+                           WHERE info LIKE 'SELECT SLEEP(20), ''adapter_cancel_probe%'";
+            single(live.execute(running).await) == "1"
+        })
+        .await;
+        live.cancel("late").await
+    };
+    let (query, cancelled) = tokio::join!(query, cancel);
+    assert_eq!(cancelled, Ok(true));
+    assert!(query.is_err());
+    assert!(started.elapsed() < Duration::from_secs(15));
+    assert_eq!(live.cancel("late").await, Ok(false), "已完成");
+    let reused = live.run(None, "SELECT 1", Some("late")).await;
+    assert_eq!(error(reused), "MySQL 查询执行标识已使用");
+
+    live.execute("DROP TABLE t.adapter_cancel").await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_cancel_query() {
+    let url = live_url("DB_CONNECT_TEST_POSTGRES_URL");
+    let live = Fixture::new("postgres", postgres(postgres_pool(&url)), false).await;
+    let started = Instant::now();
+    let query = live.run(Some("public"), "SELECT pg_sleep(20)", Some("late"));
+    let cancel = async {
+        eventually("登记取消句柄", async || live.registered("late").await).await;
+        live.cancel("late").await
+    };
+    let (query, cancelled) = tokio::join!(query, cancel);
+    assert_eq!(cancelled, Ok(true));
+    assert_eq!(error(query), "查询已取消");
+    assert!(started.elapsed() < Duration::from_secs(15));
+    assert_eq!(live.cancel("late").await, Ok(false), "登记项应已移除");
+    // 服务器上的查询也已停止，连接池仍可用。
+    let running = "SELECT count(*) FROM pg_stat_activity \
+                   WHERE state = 'active' AND query = 'SELECT pg_sleep(20)'";
+    eventually("服务器停止查询", async || {
+        single(live.execute(running).await) == "0"
+    })
+    .await;
+}
+
+/// 不支持取消的引擎：执行中取消报错，查询照常完成并移除登记项。
+async fn assert_cancel_unsupported(live: Fixture, sql: &str, message: &str) {
+    let query = live.run(None, sql, Some("late"));
+    let cancel = async {
+        eventually("登记查询", async || live.registered("late").await).await;
+        live.cancel("late").await
+    };
+    let (query, cancelled) = tokio::join!(query, cancel);
+    assert_eq!(cancelled, Err(message.to_string()));
+    query.unwrap();
+    assert!(!live.registered("late").await);
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_cancel_query_is_unsupported() {
+    let url = live_url("DB_CONNECT_TEST_SQLSERVER_URL");
+    let live = Fixture::new("sqlserver", sqlserver(&url), false).await;
+    let sql = "WAITFOR DELAY '00:00:01'";
+    assert_cancel_unsupported(live, sql, SQLSERVER_CANCEL_UNSUPPORTED).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD 指向隔离测试实例"]
+async fn clickhouse_live_cancel_query_is_unsupported() {
+    let url = clickhouse_live_url();
+    let live = Fixture::new("clickhouse", clickhouse(&url), false).await;
+    assert_cancel_unsupported(live, "SELECT sleep(1)", CLICKHOUSE_CANCEL_UNSUPPORTED).await;
+}
+
+// ─── 离线：登记时机与取消 ───────────────────────────────────────────────
+
+/// 接受连接但从不应答的服务器：命令会一直停在建立连接或等待响应的阶段。
+async fn silent_server() -> (u16, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let accept = async move {
+        let mut open = Vec::new();
+        while let Ok((stream, _)) = listener.accept().await {
+            open.push(stream);
+        }
+    };
+    (port, tokio::spawn(accept))
+}
+
+fn network_database(kind: &str, port: u16) -> ActiveDatabaseConnection {
+    match kind {
+        "mysql" => {
+            let url = format!("mysql://u@127.0.0.1:{port}/");
+            mysql(mysql_async::Opts::from_url(&url).unwrap())
+        }
+        "postgres" => postgres(postgres_pool(&format!("postgres://u@127.0.0.1:{port}/d"))),
+        "sqlserver" => sqlserver(&format!("mssql://u:p@127.0.0.1:{port}/d")),
+        _ => clickhouse(&format!("http://u:p@127.0.0.1:{port}/d")),
+    }
+}
+
+type Pending<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + 'a>>;
+
+/// 推进命令一段时间，确认它仍在等待服务器。
+async fn assert_waiting<T>(query: &mut Pending<'_, T>) {
+    let waited = tokio::time::timeout(Duration::from_millis(100), query).await;
+    assert!(waited.is_err(), "静默服务器不应让命令完成");
+}
+
+async fn finish<T>(query: Pending<'_, T>) -> Result<T, String> {
+    tokio::time::timeout(Duration::from_secs(5), query)
+        .await
+        .expect("取消后应尽快结束")
+}
+
+#[tokio::test]
+async fn table_queries_can_be_cancelled_before_and_while_waiting() {
+    let (port, server) = silent_server().await;
+    for engine in [MYSQL, POSTGRES, SQLSERVER, CLICKHOUSE] {
+        let kind = engine.kind;
+        let fixture = Fixture::new(kind, network_database(kind, port), true).await;
+        let cancel = |execution: &str| {
+            cancel_table_query(fixture.state(), fixture.id.clone(), execution.into())
+        };
+        assert_eq!(cancel("early").await, Ok(true));
+        assert_eq!(
+            fixture.count("d", None, Some("early")).await,
+            Err(TABLE_CANCELLED.to_string())
+        );
+
+        let mut count: Pending<_> = Box::pin(fixture.count("d", None, Some("count")));
+        assert_waiting(&mut count).await;
+        assert_eq!(cancel("count").await, Ok(true));
+        assert_eq!(
+            finish(count).await,
+            Err(TABLE_CANCELLED.to_string()),
+            "{kind}"
+        );
+        assert_eq!(cancel("count").await, Ok(false), "{kind} 已完成");
+
+        let page = Page {
+            page: 1,
+            execution: Some("page"),
+            ..Page::default()
+        };
+        let mut page: Pending<_> = Box::pin(fixture.page("d", page));
+        assert_waiting(&mut page).await;
+        assert_eq!(cancel("page").await, Ok(true));
+        assert_eq!(error(finish(page).await), TABLE_CANCELLED, "{kind}");
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn cancel_query_without_registration_depends_on_the_engine() {
+    for (kind, expected) in [
+        ("mysql", Ok(true)),
+        ("postgres", Ok(false)),
+        ("sqlserver", Err(SQLSERVER_CANCEL_UNSUPPORTED.to_string())),
+        ("clickhouse", Ok(false)),
+    ] {
+        let fixture = Fixture::new(kind, network_database(kind, 1), false).await;
+        assert_eq!(fixture.cancel("missing").await, expected, "{kind}");
+        let unknown = cancel_query(fixture.state(), "unknown".into(), "missing".into());
+        assert_eq!(unknown.await, Ok(false), "{kind}");
+    }
+    let fixture = Fixture::new("sqlite", sqlite("").await, false).await;
+    assert_eq!(fixture.cancel("missing").await, Ok(false));
+}
+
+/// 取消不能刷新活跃时间，否则空闲连接不会被断开。
+#[tokio::test]
+async fn cancel_query_does_not_touch_the_connection() {
+    for kind in ["mysql", "postgres", "sqlserver", "clickhouse"] {
+        let fixture = Fixture::new(kind, network_database(kind, 1), false).await;
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        let _ = fixture.cancel("missing").await;
+        let state = fixture.state();
+        let mut manager = state.connection_manager.lock().await;
+        let closed = manager.check_idle_and_disconnect(&fixture.id, 1).await;
+        assert_eq!(closed, Ok(true), "{kind}");
+    }
+}
+
+/// MySQL 在等待连接之前登记，早到的取消和等待期间的取消都能生效。
+#[tokio::test]
+async fn mysql_execution_registers_before_connecting() {
+    let (port, server) = silent_server().await;
+    let fixture = Fixture::new("mysql", network_database("mysql", port), true).await;
+    assert_eq!(fixture.cancel("early").await, Ok(true));
+    let early: Pending<_> = Box::pin(fixture.run(None, "SELECT 1", Some("early")));
+    assert_eq!(error(finish(early).await), "已请求取消查询");
+
+    let mut query: Pending<_> = Box::pin(fixture.run(None, "SELECT 1", Some("late")));
+    assert_waiting(&mut query).await;
+    assert_eq!(fixture.cancel("late").await, Ok(true));
+    assert_eq!(error(finish(query).await), "已请求取消查询");
+    assert_eq!(fixture.cancel("late").await, Ok(false));
+
+    // 只读拒绝发生在登记之前，执行标识没有被占用。
+    let rejected = fixture.run(None, "DELETE FROM x", Some("rejected")).await;
+    assert_eq!(error(rejected), MYSQL_READ_ONLY);
+    assert_eq!(fixture.cancel("rejected").await, Ok(true));
+    server.abort();
+}
+
+/// PostgreSQL 拿到连接之后才有取消句柄；SQL Server 与 ClickHouse 在执行前就已登记。
+#[tokio::test]
+async fn other_engines_register_at_their_own_stage() {
+    let (port, server) = silent_server().await;
+    for (kind, registered, cancelled) in [
+        ("postgres", false, Ok(false)),
+        (
+            "sqlserver",
+            true,
+            Err(SQLSERVER_CANCEL_UNSUPPORTED.to_string()),
+        ),
+        (
+            "clickhouse",
+            true,
+            Err(CLICKHOUSE_CANCEL_UNSUPPORTED.to_string()),
+        ),
+    ] {
+        let fixture = Fixture::new(kind, network_database(kind, port), false).await;
+        let mut query: Pending<_> = Box::pin(fixture.run(None, "SELECT 1", Some("q")));
+        assert_waiting(&mut query).await;
+        assert_eq!(fixture.registered("q").await, registered, "{kind}");
+        assert_eq!(fixture.cancel("q").await, cancelled, "{kind}");
+        // 执行期间连接被移除时仍按登记项判断。
+        let unknown = cancel_query(fixture.state(), "unknown".into(), "q".into());
+        assert_eq!(unknown.await, cancelled, "{kind}");
+        assert_waiting(&mut query).await;
+    }
+    server.abort();
+
+    // 执行失败同样移除登记项；两个引擎的只读检查都在登记之后。
+    for kind in ["sqlserver", "clickhouse"] {
+        let fixture = Fixture::new(kind, network_database(kind, 1), true).await;
+        let rejected = fixture.run(None, "DROP TABLE x", Some("q")).await;
+        assert!(error(rejected).contains("只读模式"), "{kind}");
+        assert!(!fixture.registered("q").await, "{kind}");
+    }
+}
+
+/// ClickHouse 只有带执行标识时才附加 `query_id`，以便取消时终止服务器上的查询。
+#[tokio::test]
+async fn clickhouse_table_queries_are_tagged_only_when_cancellable() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let requests = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let seen = requests.clone();
+    let server = tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let mut buffer = vec![0; 8192];
+            let read = stream.read(&mut buffer).await.unwrap();
+            let request = String::from_utf8_lossy(&buffer[..read]).to_string();
+            seen.lock().push(request.lines().next().unwrap().into());
+            let response = "HTTP/1.1 500 X\r\ncontent-length: 1\r\nconnection: close\r\n\r\nx";
+            stream.write_all(response.as_bytes()).await.unwrap();
+        }
+    });
+    let database = network_database("clickhouse", port);
+    let fixture = Fixture::new("clickhouse", database, false).await;
+    for execution in [None, Some("tagged")] {
+        assert!(fixture.count("d", None, execution).await.is_err());
+        let page = Page {
+            page: 1,
+            execution: execution.map(|_| "tagged-page"),
+            ..Page::default()
+        };
+        assert!(fixture.page("d", page).await.is_err());
+        let requests = std::mem::take(&mut *requests.lock());
+        assert_eq!(requests.len(), 2, "{requests:?}");
+        for request in requests {
+            assert_eq!(
+                request.contains("query_id=table-"),
+                execution.is_some(),
+                "{request}"
+            );
+        }
+    }
+    server.abort();
+}
+
+/// 语句校验：长度按各引擎实际发送的语句计算，且先于建立连接。
+#[tokio::test]
+async fn sql_text_is_validated_before_connecting() {
+    let blank = "SQL 语句不能为空";
+    let too_long = format!("SQL 语句过长，超过最大限制 {MAX_SQL_LENGTH} 字节");
+    let at_limit = "x".repeat(MAX_SQL_LENGTH);
+    for (kind, prefixed) in [
+        ("mysql", true),
+        ("postgres", true),
+        ("sqlserver", false),
+        ("clickhouse", true),
+    ] {
+        let fixture = Fixture::new(kind, network_database(kind, 1), false).await;
+        assert_eq!(error(fixture.execute("  ").await), blank);
+        assert_eq!(error(fixture.explain("  ", false).await), blank);
+        let over_limit = format!("{at_limit}x");
+        assert_eq!(error(fixture.execute(&over_limit).await), too_long);
+        assert_eq!(error(fixture.explain(&over_limit, false).await), too_long);
+        // 加上 EXPLAIN 前缀后才超限；SQL Server 随后因不支持 ANALYZE 报错，不会去连接。
+        let error = error(fixture.explain(&at_limit, true).await);
+        assert_eq!(error == too_long, prefixed, "{kind}: {error}");
+    }
+}
+
+#[tokio::test]
+async fn query_commands_report_missing_connections() {
+    let fixture = Fixture::new("sqlite", sqlite("").await, false).await;
+    let fixture = Fixture {
+        id: "missing".into(),
+        ..fixture
+    };
+    let page = Page {
+        page: 1,
+        ..Page::default()
+    };
+    for error in [
+        error(fixture.count("d", None, None).await),
+        error(fixture.page("d", page).await),
+        error(fixture.full("d", vec![], None, None).await),
+        error(fixture.execute("SELECT 1").await),
+        error(fixture.explain("SELECT 1", false).await),
+        error(fixture.session(None).await),
+    ] {
+        assert_eq!(error, "连接不存在");
+    }
+}

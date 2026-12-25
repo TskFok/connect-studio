@@ -3,9 +3,10 @@ use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 use crate::db_ws::db::postgres_error::format_pg_error;
 use crate::db_ws::db::result_budget::{collect_rows, ResultBudget};
 use crate::db_ws::db::row_locator::{primary_key_entries, primary_key_rows};
+use crate::db_ws::db::sql_execution::{run_registered, RunningQuery, SqlExecution};
 use crate::db_ws::db::sql_utils::{
-    pg_id, pg_str, postgres_count_query, postgres_sql_editor_allowed_on_read_only_connection,
-    validate_where_clause,
+    explain_statement, pg_id, pg_str, postgres_count_query,
+    postgres_sql_editor_allowed_on_read_only_connection, validate_sql_input, validate_where_clause,
 };
 use crate::db_ws::db::table_query::TableQueryCancellation;
 
@@ -15,14 +16,13 @@ pub fn esc_pg_str_external(value: &str) -> String {
     pg_str(value)
 }
 use crate::db_ws::db::table_pagination::{
-    load_table_metadata, ColumnMetadata, IntegerKind, IntegerValue, PageContext, PagePlan,
-    TableMetadata,
+    load_table_metadata, ColumnMetadata, Engine, IntegerKind, IntegerValue, PagePlan, TableMetadata,
 };
+use crate::db_ws::db::table_request::TableDataRequest;
 use crate::db_ws::db::tls::{self, DbTlsMode};
 use crate::db_ws::models::types::{
-    ColumnInfo, ConnectionConfig, DatabaseTableList, QueryResult, SqlCompletionColumn,
-    SqlCompletionMetadata, SqlCompletionTable, SqlExecuteResult, TableInfo, TablePageNavigation,
-    TablePageResult,
+    ColumnInfo, ConnectionConfig, DatabaseTableList, QueryResult, SessionInfo, SqlCompletionColumn,
+    SqlCompletionMetadata, SqlCompletionTable, SqlExecuteResult, TableInfo, TablePageResult,
 };
 use bytes::BytesMut;
 use deadpool_postgres::{Config as PgPoolConfig, Pool as PgPool, PoolConfig, Runtime, SslMode};
@@ -422,19 +422,9 @@ async fn fetch_table_page_metadata(
     Ok(TableMetadata::new(columns, trusted))
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn query_table_data(
     handle: &PostgresPoolHandle,
-    schema: &str,
-    table: &str,
-    page: u32,
-    _page_size: u32,
-    order_sql: String,
-    where_clause: Option<String>,
-    select_columns: Option<Vec<String>>,
-    skip_count: Option<bool>,
-    context: PageContext,
-    navigation: Option<TablePageNavigation>,
+    request: &TableDataRequest,
     cancellation: &TableQueryCancellation,
 ) -> Result<TablePageResult, String> {
     let start = Instant::now();
@@ -443,7 +433,8 @@ pub async fn query_table_data(
         .await?;
     let result = cancellation
         .run(async {
-            let where_sql = build_where_sql(&where_clause)?;
+            let where_sql = build_where_sql(&request.where_clause)?;
+            let context = request.page_context(Engine::Postgres);
             let metadata = load_table_metadata(&context, &mut client, |client, context| {
                 Box::pin(fetch_table_page_metadata(
                     client,
@@ -452,28 +443,33 @@ pub async fn query_table_data(
                 ))
             })
             .await?;
-            let total = if skip_count == Some(true) {
+            let total = if request.skip_count == Some(true) {
                 0
             } else {
-                let count_sql = postgres_count_query(schema, table, &where_sql);
+                let count_sql = postgres_count_query(&request.database, &request.table, &where_sql);
                 let row = client
                     .query_one(&count_sql, &[])
                     .await
                     .map_err(|e| format!("查询总数失败: {}", e))?;
                 i64_to_u64(Some(row.get::<_, i64>(0))).unwrap_or(0)
             };
-            let selected_columns = metadata.selected_columns(&select_columns);
+            let selected_columns = metadata.selected_columns(&request.select_columns);
             let select_part = selected_columns
                 .as_ref()
                 .map(|cols| cols.iter().map(|c| pg_id(c)).collect::<Vec<_>>().join(", "))
                 .unwrap_or_else(|| "*".into());
-            let plan = PagePlan::new(context, metadata.clone(), page, navigation.as_ref());
+            let plan = PagePlan::new(
+                context,
+                metadata.clone(),
+                request.page,
+                request.navigation.as_ref(),
+            );
             let quoted_key = plan.key_column.as_deref().map(pg_id).unwrap_or_default();
             let data_sql = plan.sql(
                 &select_part,
-                &format!("{}.{}", pg_id(schema), pg_id(table)),
+                &format!("{}.{}", pg_id(&request.database), pg_id(&request.table)),
                 &quoted_key,
-                &order_sql,
+                &build_order_by_sql(&request.sort_pairs()),
             );
             // 保留 simple_query 的任意 PostgreSQL 类型文本展示；边界只能来自严格解析后的 i64，
             // 再输出标准十进制整数，绝不将客户端游标或未经校验的文本拼入 SQL。
@@ -547,9 +543,9 @@ pub async fn query_table_data(
 
 pub async fn set_search_path_if_set(
     client: &deadpool_postgres::Client,
-    schema: &Option<String>,
+    schema: Option<&str>,
 ) -> Result<(), String> {
-    if let Some(schema) = schema.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(schema) = schema.map(str::trim).filter(|s| !s.is_empty()) {
         client
             .simple_query(&format!("SET search_path TO {}", pg_id(schema)))
             .await
@@ -564,6 +560,88 @@ pub fn sql_editor_allowed_on_read_only_connection(sql: &str) -> bool {
 
 pub fn sql_editor_returns_result_set(sql: &str) -> bool {
     sql_editor_allowed_on_read_only_connection(sql)
+}
+
+pub(crate) const POSTGRES_READ_ONLY_ERROR: &str =
+    "当前连接为只读模式，仅允许 SELECT/SHOW/EXPLAIN/WITH/TABLE/VALUES 等读操作";
+
+/// 取得连接后才有取消句柄，因此登记晚于建立连接和切换 schema。
+pub async fn execute_sql(
+    handle: &PostgresPoolHandle,
+    schema: Option<&str>,
+    sql: &str,
+    read_only: bool,
+    execution: Option<SqlExecution<'_>>,
+) -> Result<SqlExecuteResult, String> {
+    if read_only && !sql_editor_allowed_on_read_only_connection(sql) {
+        return Err(POSTGRES_READ_ONLY_ERROR.to_string());
+    }
+
+    let client = get_client_with_retry(&handle.pool).await?;
+    set_search_path_if_set(&client, schema).await?;
+
+    let cancel = PostgresCancelHandle::new(client.cancel_token(), handle.cancel_tls.clone());
+    run_registered(
+        execution,
+        RunningQuery::Postgres(Box::new(cancel.clone())),
+        run_sql_on_client(client, sql, read_only, Instant::now(), &cancel),
+    )
+    .await
+}
+
+/// `EXPLAIN ANALYZE` 会真正执行语句，因此只读检查针对拼好的 EXPLAIN 语句。
+pub async fn explain_sql(
+    handle: &PostgresPoolHandle,
+    schema: Option<&str>,
+    sql: &str,
+    analyze: bool,
+    read_only: bool,
+) -> Result<SqlExecuteResult, String> {
+    let explain_stmt = explain_statement(sql, analyze);
+    validate_sql_input(&explain_stmt)?;
+    if read_only && !sql_editor_allowed_on_read_only_connection(&explain_stmt) {
+        return Err(POSTGRES_READ_ONLY_ERROR.to_string());
+    }
+
+    let client = get_client_with_retry(&handle.pool).await?;
+    set_search_path_if_set(&client, schema).await?;
+    let start = Instant::now();
+    let cancel = PostgresCancelHandle::new(client.cancel_token(), handle.cancel_tls.clone());
+    run_sql_on_client(client, &explain_stmt, false, start, &cancel).await
+}
+
+pub async fn get_session_info(pool: &PgPool, schema: Option<&str>) -> Result<SessionInfo, String> {
+    let client = get_client_with_retry(pool).await?;
+    set_search_path_if_set(&client, schema).await?;
+    let row = client
+        .query_one(
+            "SELECT version(), \
+                    COALESCE(inet_server_addr()::text, '') AS host, \
+                    current_setting('transaction_read_only') = 'on' AS ro, \
+                    current_setting('TimeZone') AS tz, \
+                    current_schema() AS schema_name, \
+                    pg_backend_pid() AS pid",
+            &[],
+        )
+        .await
+        .map_err(|e| format!("读取会话信息失败: {}", e))?;
+    let server_read_only: bool = row.get(2);
+    let pid: i32 = row.get(5);
+    let grant_write_capable = if server_read_only {
+        false
+    } else {
+        fetch_grant_write_capable(&client).await
+    };
+    Ok(SessionInfo {
+        version: row.get::<_, String>(0),
+        hostname: row.get::<_, String>(1),
+        server_read_only,
+        max_execution_time_ms: 0,
+        time_zone: row.get::<_, String>(3),
+        database: row.get::<_, Option<String>>(4),
+        connection_id: if pid >= 0 { pid as u64 } else { 0 },
+        grant_write_capable,
+    })
 }
 
 pub async fn run_sql_on_client(
@@ -804,7 +882,7 @@ pub fn postgres_grant_write_capable_sql() -> &'static str {
 }
 
 /// 粗粒度写权限探测。失败时返回 true，避免权限元数据查询异常导致误灰显。
-pub async fn fetch_grant_write_capable(client: &deadpool_postgres::Client) -> bool {
+async fn fetch_grant_write_capable(client: &deadpool_postgres::Client) -> bool {
     match client
         .query_one(postgres_grant_write_capable_sql(), &[])
         .await

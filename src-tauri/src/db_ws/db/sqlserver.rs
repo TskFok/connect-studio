@@ -3,11 +3,13 @@ use crate::db_ws::db::batch_update::{build_batch_update_statements, BatchDialect
 use crate::db_ws::db::dialect::SQLSERVER_DIALECT;
 use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 use crate::db_ws::db::result_budget::{collect_rows, ResultBudget};
+use crate::db_ws::db::sql_execution::{run_registered, RunningQuery, SqlExecution};
 use crate::db_ws::db::sql_utils::{
     sqlserver_count_query, sqlserver_id, sqlserver_paginated_select,
     sqlserver_sql_editor_allowed_on_read_only_connection, sqlserver_str, validate_where_clause,
 };
 use crate::db_ws::db::table_query::TableQueryCancellation;
+use crate::db_ws::db::table_request::TableDataRequest;
 use crate::db_ws::db::tls::{self, DbTlsMode};
 use crate::db_ws::models::types::{
     ColumnInfo, ConnectionConfig, DatabaseTableList, QueryResult, SessionInfo, SqlCompletionColumn,
@@ -540,6 +542,7 @@ struct SqlServerRowLocator {
 
 const SQLSERVER_NO_ROW_LOCATOR_EDIT_ERROR: &str =
     "SQL Server 表没有主键或非过滤唯一索引，无法安全定位要修改的行";
+pub(crate) const CANCEL_UNSUPPORTED: &str = "SQL Server 暂不支持取消当前查询";
 const SQLSERVER_VIEW_EDIT_ERROR: &str = "SQL Server 视图暂不支持通过当前入口编辑";
 
 pub fn build_order_by_sql(fields: &[(&str, &str)]) -> String {
@@ -594,25 +597,19 @@ pub async fn query_table_count(
     client.discard_on_error(result)
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn query_table_data(
     pool: &SqlServerPool,
-    schema: &str,
-    table: &str,
-    page: u32,
-    page_size: u32,
-    order_sql: String,
-    where_clause: Option<String>,
-    select_columns: Option<Vec<String>>,
-    skip_count: Option<bool>,
+    request: &TableDataRequest,
     cancellation: &TableQueryCancellation,
 ) -> Result<QueryResult, String> {
     let start = Instant::now();
-    let where_sql = build_where_sql(&where_clause)?;
+    let (schema, table) = (request.database.as_str(), request.table.as_str());
+    let order_sql = build_order_by_sql(&request.sort_pairs());
+    let where_sql = build_where_sql(&request.where_clause)?;
     let mut client = cancellation.run(get_client_with_retry(pool)).await?;
     let result = cancellation
         .run(async {
-            let total = if skip_count == Some(true) {
+            let total = if request.skip_count == Some(true) {
                 0
             } else {
                 let count_sql = sqlserver_count_query(schema, table, &where_sql);
@@ -629,7 +626,7 @@ pub async fn query_table_data(
 
             let mut pk_cols: Option<Vec<String>> = None;
             let mut selected_columns_for_empty_result: Option<Vec<String>> = None;
-            let select_part = match &select_columns {
+            let select_part = match &request.select_columns {
                 Some(cols) if !cols.is_empty() => {
                     let fetched_pk =
                         fetch_row_locator_columns_on_client(&mut client, schema, table).await?;
@@ -686,14 +683,14 @@ pub async fn query_table_data(
                 order_sql
             };
 
-            let offset = page.saturating_sub(1) as u64 * page_size as u64;
+            let offset = request.page.saturating_sub(1) as u64 * request.page_size as u64;
             let data_sql = sqlserver_paginated_select(
                 &select_part,
                 schema,
                 table,
                 &where_sql,
                 &order_sql,
-                page_size as u64,
+                request.page_size as u64,
                 offset,
             );
 
@@ -720,6 +717,21 @@ pub async fn query_table_data(
         })
         .await;
     client.discard_on_error(result)
+}
+
+/// 执行前登记，使执行中的取消得到明确的不支持提示。
+pub async fn execute_sql(
+    pool: &SqlServerPool,
+    sql: &str,
+    read_only: bool,
+    execution: Option<SqlExecution<'_>>,
+) -> Result<SqlExecuteResult, String> {
+    run_registered(
+        execution,
+        RunningQuery::Unsupported(CANCEL_UNSUPPORTED),
+        run_sql_on_pool(pool, sql, read_only, Instant::now()),
+    )
+    .await
 }
 
 pub async fn run_sql_on_pool(
@@ -1024,10 +1036,6 @@ async fn drain_simple_query(
         .await
         .map_err(|e| normalize_sqlserver_error(context, e.to_string()))?;
     Ok(())
-}
-
-pub async fn cancel_query() -> Result<bool, String> {
-    Err("SQL Server 暂不支持取消当前查询".to_string())
 }
 
 fn build_where_sql(where_clause: &Option<String>) -> Result<String, String> {

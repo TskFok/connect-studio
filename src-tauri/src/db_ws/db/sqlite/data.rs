@@ -7,6 +7,7 @@ use crate::db_ws::db::batch_update::{
 use crate::db_ws::db::result_budget::ResultBudget;
 use crate::db_ws::db::sql_utils::{sqlite_count_query, sqlite_id, sqlite_paginated_select};
 use crate::db_ws::db::table_query::TableQueryCancellation;
+use crate::db_ws::db::table_request::TableDataRequest;
 use crate::db_ws::models::types::QueryResult;
 use deadpool_sqlite::Pool;
 use rusqlite::params_from_iter;
@@ -35,36 +36,29 @@ pub async fn query_table_count(
     .await
 }
 
-#[allow(clippy::too_many_arguments)]
 pub async fn query_table_data(
     pool: &Pool,
-    database: &str,
-    table: &str,
-    page: u32,
-    page_size: u32,
-    order_sql: String,
-    where_clause: Option<String>,
-    select_columns: Option<Vec<String>>,
-    skip_count: Option<bool>,
+    request: &TableDataRequest,
     cancellation: &TableQueryCancellation,
 ) -> Result<QueryResult, String> {
     let start = Instant::now();
-    let where_sql = build_where_sql(&where_clause)?;
-    let select_part = build_select_part(&select_columns);
-    let offset = (page.saturating_sub(1) as u64) * page_size as u64;
-    let count_sql = sqlite_count_query(database, table, &where_sql);
+    let where_sql = build_where_sql(&request.where_clause)?;
+    let select_part = build_select_part(&request.select_columns);
+    let offset = (request.page.saturating_sub(1) as u64) * request.page_size as u64;
+    let count_sql = sqlite_count_query(&request.database, &request.table, &where_sql);
     let data_sql = sqlite_paginated_select(
         &select_part,
-        database,
-        table,
+        &request.database,
+        &request.table,
         &where_sql,
-        &order_sql,
-        page_size as u64,
+        &build_order_by_sql(&request.sort_pairs()),
+        request.page_size as u64,
         offset,
     );
 
+    let skip_count = request.skip_count == Some(true);
     let (columns, rows, total) = interact_cancellable(pool, cancellation, move |conn| {
-        let total = if skip_count == Some(true) {
+        let total = if skip_count {
             0
         } else {
             let count = conn

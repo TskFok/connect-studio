@@ -430,9 +430,13 @@ pub async fn open(
         .await
         .map_err(|_| DB_ERROR)?;
     let client = match &active.database {
-        ActiveDatabaseConnection::Postgres(pg) => {
-            pg.adapter.pool_clone().get().await.map_err(|_| DB_ERROR)?
-        }
+        ActiveDatabaseConnection::Postgres(pg) => pg
+            .adapter
+            .pool_clone()
+            .pool
+            .get()
+            .await
+            .map_err(|_| DB_ERROR)?,
         _ => return Err(DB_ERROR.into()),
     };
     client.batch_execute("SET TIME ZONE 'UTC'; SET datestyle='ISO, YMD'; SET extra_float_digits=3; SET lock_timeout='10s'; SET statement_timeout='0'").await.map_err(db_error)?;
@@ -458,7 +462,7 @@ impl PgSession {
         match self.active.as_ref().map(|active| &active.database) {
             Some(ActiveDatabaseConnection::Postgres(pg)) => Ok(PostgresCancelHandle::new(
                 self.client()?.cancel_token(),
-                pg.cancel_tls.clone(),
+                pg.adapter.pool_clone().cancel_tls,
             )),
             _ => Err(DB_ERROR.into()),
         }

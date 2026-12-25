@@ -181,7 +181,7 @@ pub(super) async fn run_sql_export(
                     app, &mut conn, options, file_path, file,
                 ))
                 .await;
-            crate::db_ws::commands::data::finish_mysql_table_query(conn, result, token).await
+            crate::db_ws::db::mysql_table_data::finish_mysql_table_query(conn, result, token).await
         }
         DatabasePoolHandle::Postgres(handle) => {
             let client = token

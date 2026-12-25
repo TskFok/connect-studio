@@ -197,6 +197,35 @@ pub fn validate_where_clause(clause: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// 单条 SQL 最大长度，防止异常输入导致内存/CPU 压力
+pub const MAX_SQL_LENGTH: usize = 1_000_000;
+
+/// 校验 SQL 编辑器提交的 SQL 文本，避免空语句或异常超长输入。
+pub fn validate_sql_input(sql: &str) -> Result<(), String> {
+    let trimmed = sql.trim();
+    if trimmed.is_empty() {
+        return Err("SQL 语句不能为空".to_string());
+    }
+    if trimmed.len() > MAX_SQL_LENGTH {
+        return Err(format!(
+            "SQL 语句过长，超过最大限制 {} 字节",
+            MAX_SQL_LENGTH
+        ));
+    }
+    Ok(())
+}
+
+/// 拼出 MySQL、PostgreSQL 与 ClickHouse 实际执行的 EXPLAIN 语句；已经是 EXPLAIN 的原样使用。
+pub fn explain_statement(sql: &str, analyze: bool) -> String {
+    if sql.to_uppercase().starts_with("EXPLAIN") {
+        sql.to_string()
+    } else if analyze {
+        format!("EXPLAIN ANALYZE {}", sql)
+    } else {
+        format!("EXPLAIN {}", sql)
+    }
+}
+
 /// 校验存储引擎名（防御深度）：仅允许字母、数字、下划线（如 InnoDB / MyISAM / MEMORY）。
 /// engine 无法用 esc_id/esc_str（它是裸 SQL 片段），故用白名单拒绝注入字符。
 pub fn validate_engine_name(engine: &str) -> Result<(), String> {
@@ -424,6 +453,34 @@ mod tests {
         assert!(validate_where_clause("1=1 UNION\tSELECT 1").is_err());
         assert!(validate_where_clause("1=1 UNION\nSELECT 1").is_err());
         assert!(validate_where_clause("1=1\tUNION SELECT 1").is_err());
+    }
+
+    #[test]
+    fn test_validate_sql_input_empty() {
+        assert!(validate_sql_input("").is_err());
+        assert!(validate_sql_input("   ").is_err());
+    }
+
+    #[test]
+    fn test_validate_sql_input_length_limit() {
+        // 恰好等于上限时应允许
+        let ok_sql = "A".repeat(MAX_SQL_LENGTH);
+        assert!(validate_sql_input(&ok_sql).is_ok());
+
+        // 超过上限时应拒绝
+        let long_sql = "A".repeat(MAX_SQL_LENGTH + 1);
+        assert!(validate_sql_input(&long_sql).is_err());
+    }
+
+    #[test]
+    fn explain_statement_keeps_existing_prefix() {
+        for (sql, analyze, expected) in [
+            ("SELECT 1", false, "EXPLAIN SELECT 1"),
+            ("SELECT 1", true, "EXPLAIN ANALYZE SELECT 1"),
+            ("explain SELECT 1", true, "explain SELECT 1"),
+        ] {
+            assert_eq!(explain_statement(sql, analyze), expected);
+        }
     }
 
     #[test]
