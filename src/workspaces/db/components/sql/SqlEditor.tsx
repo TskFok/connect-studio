@@ -549,12 +549,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
       const statements = splitSqlStatements(sql, dialect);
       const skipDangerConfirm =
         activeConnection?.config.skip_dangerous_sql_confirm === true;
-      // 自定义 DELIMITER 下一条语句可含多个分号，服务器会依次执行，需逐段检查。
-      const dangerousStmts = listDangerousSqlStatements(
-        statements.flatMap((statement) =>
-          splitSqlStatements(statement, dialect)
-        )
-      );
+      const dangerousStmts = listDangerousSqlStatements(statements, dialect);
       if (dangerousStmts.length > 0 && !skipDangerConfirm) {
         const confirmed = await confirmDangerousSql(dangerousStmts);
         if (!confirmed) return;

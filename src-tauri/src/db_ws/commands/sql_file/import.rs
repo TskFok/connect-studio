@@ -1,8 +1,8 @@
 //! SQL 文件导入命令：危险语句预览、任务登记与取消、路径授权、进度事件与统计汇总。
 
 use crate::db_ws::db::sql_import::statements::{
-    format_explicit_transaction_error, import_statement_parts, is_explicit_transaction_statement,
-    starts_with_ignore_ascii_case, summarize_import_statement,
+    find_dangerous_statements, format_explicit_transaction_error,
+    is_explicit_transaction_statement, summarize_import_statement,
 };
 use crate::db_ws::db::sql_import::{
     CommitGate, OpenedImportStream, SqlImportRequest, TxRunOutcome,
@@ -46,13 +46,6 @@ pub(super) fn open_sql_import_file(file_path: &Path) -> Result<(std::fs::File, u
     Ok((file, meta.len()))
 }
 
-pub(super) fn is_dangerous_import_statement(stmt: &str) -> bool {
-    let trimmed = stmt.trim_start();
-    starts_with_ignore_ascii_case(trimmed, "TRUNCATE")
-        || starts_with_ignore_ascii_case(trimmed, "DROP DATABASE")
-        || starts_with_ignore_ascii_case(trimmed, "DROP SCHEMA")
-}
-
 pub(super) fn preview_sql_file_dangerous_statements_from_reader<R: std::io::Read>(
     database_type: &str,
     reader: R,
@@ -65,15 +58,12 @@ pub(super) fn preview_sql_file_dangerous_statements_from_reader<R: std::io::Read
 
     while let Some(stmt) = stream.next_statement()? {
         statements_total = statements_total.saturating_add(1);
-        for part in import_statement_parts(database_type.trim(), &stmt.sql) {
-            if !is_dangerous_import_statement(&part) {
-                continue;
-            }
+        for dangerous in find_dangerous_statements(database_type.trim(), &stmt.sql) {
             dangerous_statements_total = dangerous_statements_total.saturating_add(1);
             if dangerous_statements.len() < MAX_RECORDED_IMPORT_FAILURES {
                 dangerous_statements.push(DangerousSqlStatementPreview {
                     statement_index: statements_total,
-                    statement_preview: summarize_import_statement(&part),
+                    statement_preview: summarize_import_statement(&dangerous),
                 });
             }
         }

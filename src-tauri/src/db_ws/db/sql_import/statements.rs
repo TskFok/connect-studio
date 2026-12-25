@@ -57,98 +57,174 @@ fn read_pg_dollar_quote_tag_str(s: &str) -> Option<&str> {
     valid.then_some(&s[..=end])
 }
 
-/// 从 SQL 语句中按顺序提取顶层关键字/标识符（跳过空白、注释、引号字符串和方括号标识符）。
-fn extract_sql_keyword_tokens(sql: &str, limit: Option<usize>, hash_comments: bool) -> Vec<String> {
-    let mut tokens = Vec::new();
-    let mut rest = sql;
-    while !rest.is_empty() {
-        if let Some(max) = limit {
-            if tokens.len() >= max {
-                break;
-            }
+/// 各方言的注释规则。默认值只识别 `--` 与不嵌套的块注释。
+#[derive(Debug, Clone, Copy, Default)]
+struct CommentRules {
+    /// MySQL：`#` 开始行注释，字符串用反斜杠转义。
+    mysql: bool,
+    /// ClickHouse：`# `、`#!` 与 `//` 开始行注释。
+    clickhouse: bool,
+    /// MySQL 的 `--` 后须有空白才是注释。
+    dash_needs_space: bool,
+    /// 块注释可以嵌套。
+    nested: bool,
+    /// 把 MySQL 条件注释 `/*!50003 ... */` 的内容当作代码。
+    run_conditional: bool,
+}
+
+impl CommentRules {
+    fn for_dialect(dialect: &str) -> Self {
+        let is = |name: &str| dialect.eq_ignore_ascii_case(name);
+        Self {
+            mysql: is("mysql"),
+            clickhouse: is("clickhouse"),
+            dash_needs_space: is("mysql"),
+            nested: is("postgres") || is("sqlserver") || is("clickhouse"),
+            run_conditional: is("mysql"),
         }
-        rest = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ';');
-        if rest.is_empty() {
-            break;
-        }
+    }
+
+    fn starts_line_comment(self, rest: &str) -> bool {
         if let Some(after) = rest.strip_prefix("--") {
-            rest = after.split_once('\n').map_or("", |(_, tail)| tail);
-            continue;
+            return !self.dash_needs_space
+                || after.is_empty()
+                || after.starts_with(char::is_whitespace);
         }
-        if hash_comments {
-            if let Some(after) = rest.strip_prefix('#') {
-                rest = after.split_once('\n').map_or("", |(_, tail)| tail);
-                continue;
-            }
-        }
-        if let Some(after) = rest.strip_prefix("/*") {
-            rest = after.split_once("*/").map_or("", |(_, tail)| tail);
-            continue;
-        }
-        let first = rest.as_bytes()[0];
-        if first == b'\'' {
-            let mut inner = &rest[1..];
-            while !inner.is_empty() {
-                let b = inner.as_bytes()[0];
-                if hash_comments && b == b'\\' {
-                    inner = &inner[1..];
-                    if let Some(ch) = inner.chars().next() {
-                        inner = &inner[ch.len_utf8()..];
-                    }
-                    continue;
+        (self.mysql && rest.starts_with('#'))
+            || (self.clickhouse && ["# ", "#!", "//"].iter().any(|p| rest.starts_with(p)))
+    }
+
+    /// `rest` 以 `/*` 开头，返回整段注释的长度；未闭合时直到末尾。
+    fn block_comment_len(self, rest: &str) -> usize {
+        let mut depth = 1usize;
+        let mut pos = 2;
+        while let Some(found) = rest[pos..].find(['*', '/']) {
+            pos += found;
+            if rest[pos..].starts_with("*/") {
+                pos += 2;
+                depth -= 1;
+                if depth == 0 {
+                    return pos;
                 }
-                if b == b'\'' {
-                    if inner.as_bytes().get(1) == Some(&b'\'') {
-                        inner = &inner[2..];
-                        continue;
-                    }
-                    inner = &inner[1..];
-                    break;
-                }
-                let ch = inner.chars().next().unwrap();
-                inner = &inner[ch.len_utf8()..];
-            }
-            rest = inner;
-            continue;
-        }
-        if first == b'"' || first == b'`' || first == b'[' {
-            let close = if first == b'[' { b']' } else { first };
-            let mut inner = &rest[1..];
-            while !inner.is_empty() {
-                let b = inner.as_bytes()[0];
-                if b == close {
-                    if inner.as_bytes().get(1) == Some(&close) {
-                        inner = &inner[2..];
-                        continue;
-                    }
-                    inner = &inner[1..];
-                    break;
-                }
-                let ch = inner.chars().next().unwrap();
-                inner = &inner[ch.len_utf8()..];
-            }
-            rest = inner;
-            continue;
-        }
-        if first == b'$' {
-            if let Some(tag) = read_pg_dollar_quote_tag_str(rest) {
-                let after = &rest[tag.len()..];
-                rest = after.split_once(tag).map_or("", |(_, tail)| tail);
-                continue;
+            } else if self.nested && rest[pos..].starts_with("/*") {
+                pos += 2;
+                depth += 1;
+            } else {
+                pos += 1;
             }
         }
-        if first.is_ascii_alphabetic() || first == b'_' || first == b'@' {
-            let end = rest
+        rest.len()
+    }
+}
+
+/// `/*!50003 ` 或 MariaDB `/*M!100100 ` 开头标记的长度。
+fn conditional_comment_marker_len(rest: &str) -> Option<usize> {
+    let after = rest
+        .strip_prefix("/*!")
+        .or_else(|| rest.strip_prefix("/*M!"))?;
+    Some(rest.len() - after.trim_start_matches(|c: char| c.is_ascii_digit()).len())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LexemeKind {
+    Comment,
+    /// 引号字符串、带引号的标识符与 dollar-quote。
+    Quoted,
+    Word,
+    Symbol,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Lexeme<'a> {
+    kind: LexemeKind,
+    text: &'a str,
+    start: usize,
+}
+
+/// 逐个产出 `sql` 中的词素，跳过空白。
+struct SqlLexer<'a> {
+    sql: &'a str,
+    pos: usize,
+    rules: CommentRules,
+}
+
+impl<'a> SqlLexer<'a> {
+    fn new(sql: &'a str, rules: CommentRules) -> Self {
+        Self { sql, pos: 0, rules }
+    }
+
+    fn quoted_len(&self, rest: &str, close: char) -> usize {
+        let backslash_escapes = self.rules.mysql && close == '\'';
+        let mut chars = rest.char_indices().skip(1).peekable();
+        while let Some((index, c)) = chars.next() {
+            if backslash_escapes && c == '\\' {
+                chars.next();
+            } else if c == close && chars.next_if(|&(_, next)| next == close).is_none() {
+                return index + c.len_utf8();
+            }
+        }
+        rest.len()
+    }
+
+    fn lexeme_at(&self, rest: &str, first: char) -> (LexemeKind, usize) {
+        if self.rules.starts_line_comment(rest) {
+            return (LexemeKind::Comment, rest.find('\n').unwrap_or(rest.len()));
+        }
+        if self.rules.run_conditional {
+            if let Some(len) = conditional_comment_marker_len(rest) {
+                return (LexemeKind::Comment, len);
+            }
+            if rest.starts_with("*/") {
+                return (LexemeKind::Comment, 2);
+            }
+        }
+        if rest.starts_with("/*") {
+            return (LexemeKind::Comment, self.rules.block_comment_len(rest));
+        }
+        match first {
+            '\'' | '"' | '`' => return (LexemeKind::Quoted, self.quoted_len(rest, first)),
+            '[' => return (LexemeKind::Quoted, self.quoted_len(rest, ']')),
+            _ => {}
+        }
+        if let Some(tag) = read_pg_dollar_quote_tag_str(rest) {
+            let body = &rest[tag.len()..];
+            let len = body.find(tag).map_or(rest.len(), |end| end + 2 * tag.len());
+            return (LexemeKind::Quoted, len);
+        }
+        if first.is_ascii_alphabetic() || first == '_' || first == '@' {
+            let len = rest
                 .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '@' || c == '.'))
                 .unwrap_or(rest.len());
-            tokens.push(rest[..end].to_ascii_uppercase());
-            rest = &rest[end..];
-            continue;
+            return (LexemeKind::Word, len);
         }
-        let ch = rest.chars().next().unwrap();
-        rest = &rest[ch.len_utf8()..];
+        (LexemeKind::Symbol, first.len_utf8())
     }
-    tokens
+}
+
+impl<'a> Iterator for SqlLexer<'a> {
+    type Item = Lexeme<'a>;
+
+    fn next(&mut self) -> Option<Lexeme<'a>> {
+        let rest = self.sql[self.pos..].trim_start();
+        let first = rest.chars().next()?;
+        let start = self.sql.len() - rest.len();
+        let (kind, len) = self.lexeme_at(rest, first);
+        self.pos = start + len;
+        Some(Lexeme {
+            kind,
+            text: &rest[..len],
+            start,
+        })
+    }
+}
+
+/// 从 SQL 语句中按顺序提取顶层关键字/标识符（跳过空白、注释、引号字符串和方括号标识符）。
+fn extract_sql_keyword_tokens(sql: &str, limit: Option<usize>, rules: CommentRules) -> Vec<String> {
+    SqlLexer::new(sql, rules)
+        .filter(|lexeme| lexeme.kind == LexemeKind::Word)
+        .take(limit.unwrap_or(usize::MAX))
+        .map(|word| word.text.to_ascii_uppercase())
+        .collect()
 }
 
 fn is_sqlserver_routine_definition(tokens: &[String]) -> bool {
@@ -171,7 +247,7 @@ fn is_sqlserver_routine_definition(tokens: &[String]) -> bool {
 
 /// MySQL 自定义分隔符之间可以有多条以分号隔开的语句，服务器会依次执行，因此安全检查要逐条进行。
 /// 其他方言的语句已按各自规则拆开，原样返回。
-pub fn import_statement_parts(dialect: &str, stmt: &str) -> Vec<String> {
+fn import_statement_parts(dialect: &str, stmt: &str) -> Vec<String> {
     if dialect.eq_ignore_ascii_case("mysql") && stmt.contains(';') {
         split_sql_statements(stmt)
     } else {
@@ -180,8 +256,8 @@ pub fn import_statement_parts(dialect: &str, stmt: &str) -> Vec<String> {
 }
 
 /// 语句体内的 `BEGIN`、`COMMIT` 与 `END` 不在导入时执行。
-fn is_mysql_stored_program_definition(stmt: &str) -> bool {
-    let tokens = extract_sql_keyword_tokens(stmt, Some(8), true);
+fn is_mysql_stored_program_definition(stmt: &str, rules: CommentRules) -> bool {
+    let tokens = extract_sql_keyword_tokens(stmt, Some(8), rules);
     tokens.first().is_some_and(|token| token == "CREATE")
         && tokens.iter().any(|token| {
             matches!(
@@ -193,7 +269,7 @@ fn is_mysql_stored_program_definition(stmt: &str) -> bool {
 
 pub fn is_explicit_transaction_statement(dialect: &str, stmt: &str) -> bool {
     if dialect.eq_ignore_ascii_case("sqlserver") {
-        let tokens = extract_sql_keyword_tokens(stmt, None, false);
+        let tokens = extract_sql_keyword_tokens(stmt, None, CommentRules::default());
         if is_sqlserver_routine_definition(&tokens) {
             return false;
         }
@@ -221,16 +297,20 @@ pub fn is_explicit_transaction_statement(dialect: &str, stmt: &str) -> bool {
     }
 
     let is_mysql = dialect.eq_ignore_ascii_case("mysql");
+    let rules = CommentRules {
+        mysql: is_mysql,
+        ..CommentRules::default()
+    };
     if is_mysql {
         let parts = import_statement_parts(dialect, stmt);
         if parts.len() > 1 {
-            return !is_mysql_stored_program_definition(stmt)
+            return !is_mysql_stored_program_definition(stmt, rules)
                 && parts
                     .iter()
                     .any(|part| is_explicit_transaction_statement(dialect, part));
         }
     }
-    let tokens = extract_sql_keyword_tokens(stmt, Some(4), is_mysql);
+    let tokens = extract_sql_keyword_tokens(stmt, Some(4), rules);
     match tokens.first().map(String::as_str) {
         Some("BEGIN") => true,
         Some("START") => tokens.get(1).map(String::as_str) == Some("TRANSACTION"),
@@ -259,6 +339,98 @@ pub fn is_explicit_transaction_statement(dialect: &str, stmt: &str) -> bool {
         }
         _ => false,
     }
+}
+
+/// 找出一条导入语句（或批次）中需要用户确认的高危语句，返回去掉注释的原文，供确认框展示。
+/// 规则与前端 `dangerousSql.ts` 一致，修改时需同步。
+pub fn find_dangerous_statements(dialect: &str, stmt: &str) -> Vec<String> {
+    let rules = CommentRules::for_dialect(dialect);
+    let parts = import_statement_parts(dialect, stmt);
+    // 定义体不在导入时执行，这里只按原文开头匹配，不因注释或空白增加提示。
+    if parts.len() > 1 && is_mysql_stored_program_definition(stmt, rules) {
+        return parts
+            .into_iter()
+            .filter(|part| {
+                ["TRUNCATE", "DROP DATABASE", "DROP SCHEMA"]
+                    .iter()
+                    .any(|prefix| starts_with_ignore_ascii_case(part, prefix))
+            })
+            .collect();
+    }
+    parts
+        .iter()
+        .flat_map(|part| {
+            let found = dangerous_statements_in_part(dialect, part, rules);
+            if !found.is_empty() || !rules.run_conditional {
+                return found;
+            }
+            // 服务器版本低于条件注释的要求时会跳过其内容，因此也按普通注释检查一次。
+            let skipped = CommentRules {
+                run_conditional: false,
+                ..rules
+            };
+            dangerous_statements_in_part(dialect, part, skipped)
+        })
+        .collect()
+}
+
+fn dangerous_statements_in_part(dialect: &str, part: &str, rules: CommentRules) -> Vec<String> {
+    // SQL Server 批次内的语句可以不用分号隔开。相关关键字都是保留字，不会是未加引号的标识符，因此检查整个批次。
+    let whole_batch = dialect.eq_ignore_ascii_case("sqlserver");
+    if whole_batch
+        && is_sqlserver_routine_definition(&extract_sql_keyword_tokens(part, Some(4), rules))
+    {
+        return Vec::new();
+    }
+    let mut words = SqlLexer::new(part, rules)
+        .filter(|lexeme| lexeme.kind == LexemeKind::Word)
+        .peekable();
+    let mut starts = Vec::new();
+    let mut at_start = true;
+    while let Some(word) = words.next() {
+        let next = words
+            .peek()
+            .map(|next| next.text.to_ascii_uppercase())
+            .unwrap_or_default();
+        let dangerous = match word.text.to_ascii_uppercase().as_str() {
+            "TRUNCATE" => at_start || next == "TABLE",
+            "DROP" => next == "DATABASE" || next == "SCHEMA",
+            _ => false,
+        };
+        if dangerous {
+            starts.push(word.start);
+        }
+        if !whole_batch {
+            break;
+        }
+        at_start = false;
+    }
+    starts
+        .iter()
+        .enumerate()
+        .map(|(i, &start)| {
+            let end = starts.get(i + 1).copied().unwrap_or(part.len());
+            first_statement_without_comments(&part[start..end], rules)
+        })
+        .collect()
+}
+
+/// 截取到第一个分号为止，注释换成空格。
+fn first_statement_without_comments(sql: &str, rules: CommentRules) -> String {
+    let mut out = String::new();
+    let mut copied = 0;
+    for lexeme in SqlLexer::new(sql, rules) {
+        if lexeme.text == ";" {
+            break;
+        }
+        out.push_str(&sql[copied..lexeme.start]);
+        out.push_str(match lexeme.kind {
+            LexemeKind::Comment => " ",
+            _ => lexeme.text,
+        });
+        copied = lexeme.start + lexeme.text.len();
+    }
+    out.trim_end().to_string()
 }
 
 pub fn format_explicit_transaction_error(

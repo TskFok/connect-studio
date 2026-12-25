@@ -42,7 +42,9 @@ export function scanSqlTokens(
         (dialect !== "mysql" ||
           i + 2 === sql.length ||
           /\s/.test(sql[i + 2]))) ||
-      (ch === "#" && dialect === "mysql")
+      (ch === "#" && dialect === "mysql") ||
+      (dialect === "clickhouse" &&
+        /^(?:#[ !]|\/\/)/.test(sql.slice(i, i + 2)))
     ) {
       while (i < sql.length && sql[i] !== "\n" && sql[i] !== "\r") i++;
       if (push(start, "comment") === false) return;
@@ -56,7 +58,9 @@ export function scanSqlTokens(
           depth--;
           i += 2;
         } else if (
-          (dialect === "postgres" || dialect === "sqlserver") &&
+          (dialect === "postgres" ||
+            dialect === "sqlserver" ||
+            dialect === "clickhouse") &&
           sql.startsWith("/*", i)
         ) {
           depth++;

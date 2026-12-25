@@ -1,0 +1,248 @@
+[
+  {
+    "name": "开头块注释",
+    "dialects": ["mysql", "postgres", "sqlite", "sqlserver", "clickhouse"],
+    "sql": "/* 说明 */ DROP DATABASE x",
+    "dangerous": ["DROP DATABASE x"]
+  },
+  {
+    "name": "开头行注释",
+    "dialects": ["mysql", "postgres", "sqlite", "sqlserver", "clickhouse"],
+    "sql": "-- 清理\nTRUNCATE TABLE t",
+    "dangerous": ["TRUNCATE TABLE t"]
+  },
+  {
+    "name": "多条注释与小写",
+    "dialects": ["mysql", "postgres", "sqlite", "sqlserver", "clickhouse"],
+    "sql": "/* a */\n-- b\r\n  /* c */ drop schema s",
+    "dangerous": ["drop schema s"]
+  },
+  {
+    "name": "关键字之间有多个空白",
+    "dialects": ["mysql", "postgres", "sqlite", "sqlserver", "clickhouse"],
+    "sql": "DROP \n\t DATABASE x",
+    "dangerous": ["DROP DATABASE x"]
+  },
+  {
+    "name": "关键字之间有注释",
+    "dialects": ["mysql", "postgres", "sqlite", "sqlserver", "clickhouse"],
+    "sql": "DROP /* x */ DATABASE -- y\n z",
+    "dangerous": ["DROP DATABASE z"]
+  },
+  {
+    "name": "注释很长时仍显示语句",
+    "dialects": ["mysql", "postgres", "sqlite", "sqlserver", "clickhouse"],
+    "sql": "/* 说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明 */ DROP /* 说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明说明 */ DATABASE x",
+    "dangerous": ["DROP DATABASE x"]
+  },
+  {
+    "name": "字符串里的关键字",
+    "dialects": ["mysql", "postgres", "sqlite", "sqlserver", "clickhouse"],
+    "sql": "SELECT 'DROP DATABASE x'",
+    "dangerous": []
+  },
+  {
+    "name": "行注释里的关键字",
+    "dialects": ["mysql", "postgres", "sqlite", "sqlserver", "clickhouse"],
+    "sql": "-- DROP DATABASE x\nSELECT 1",
+    "dangerous": []
+  },
+  {
+    "name": "块注释里的关键字",
+    "dialects": ["mysql", "postgres", "sqlite", "sqlserver", "clickhouse"],
+    "sql": "/* TRUNCATE TABLE t */ SELECT 1",
+    "dangerous": []
+  },
+  {
+    "name": "只有注释",
+    "dialects": ["mysql", "postgres", "sqlite", "sqlserver", "clickhouse"],
+    "sql": "/* DROP DATABASE x */",
+    "dangerous": []
+  },
+  {
+    "name": "未闭合的注释",
+    "dialects": ["mysql", "postgres", "sqlite", "sqlserver", "clickhouse"],
+    "sql": "/* DROP DATABASE x",
+    "dangerous": []
+  },
+  {
+    "name": "其他 DROP 语句",
+    "dialects": ["mysql", "postgres", "sqlite", "sqlserver", "clickhouse"],
+    "sql": "/* 说明 */ DROP TABLE t",
+    "dangerous": []
+  },
+  {
+    "name": "关键字只是标识符的一部分",
+    "dialects": ["mysql", "postgres", "sqlite", "sqlserver", "clickhouse"],
+    "sql": "/* 说明 */ DROP DATABASE_LOG",
+    "dangerous": []
+  },
+  {
+    "name": "不嵌套的块注释在第一个结束符处结束",
+    "dialects": ["mysql", "sqlite"],
+    "sql": "/* a /* b */ DROP DATABASE x",
+    "dangerous": ["DROP DATABASE x"]
+  },
+  {
+    "name": "嵌套块注释之后的语句",
+    "dialects": ["postgres", "sqlserver", "clickhouse"],
+    "sql": "/* a /* b */ SELECT 1 */ DROP DATABASE x",
+    "dangerous": ["DROP DATABASE x"]
+  },
+  {
+    "name": "嵌套块注释里的关键字",
+    "dialects": ["postgres", "sqlserver", "clickhouse"],
+    "sql": "/* a /* b */ DROP DATABASE x */ SELECT 1",
+    "dangerous": []
+  },
+  {
+    "name": "MySQL 井号注释",
+    "dialects": ["mysql"],
+    "sql": "#清理\nDROP DATABASE x",
+    "dangerous": ["DROP DATABASE x"]
+  },
+  {
+    "name": "MySQL 井号注释里的关键字",
+    "dialects": ["mysql"],
+    "sql": "# DROP DATABASE x\nSELECT 1",
+    "dangerous": []
+  },
+  {
+    "name": "ClickHouse 井号与双斜杠注释",
+    "dialects": ["clickhouse"],
+    "sql": "#! a\n# b\n// c\nDROP DATABASE x",
+    "dangerous": ["DROP DATABASE x"]
+  },
+  {
+    "name": "井号不是注释的方言",
+    "dialects": ["postgres", "sqlite", "sqlserver"],
+    "sql": "# DROP DATABASE x",
+    "dangerous": ["DROP DATABASE x"]
+  },
+  {
+    "name": "MySQL 双横线后没有空白时不是注释",
+    "dialects": ["mysql"],
+    "sql": "--DROP DATABASE x",
+    "dangerous": ["DROP DATABASE x"]
+  },
+  {
+    "name": "MySQL 条件注释",
+    "dialects": ["mysql"],
+    "sql": "/*!50003 DROP DATABASE x */",
+    "dangerous": ["DROP DATABASE x"]
+  },
+  {
+    "name": "MySQL 无版本号的条件注释",
+    "dialects": ["mysql"],
+    "sql": "/*! TRUNCATE t */",
+    "dangerous": ["TRUNCATE t"]
+  },
+  {
+    "name": "MariaDB 条件注释",
+    "dialects": ["mysql"],
+    "sql": "/*M!100100 DROP DATABASE x */",
+    "dangerous": ["DROP DATABASE x"]
+  },
+  {
+    "name": "条件注释只包住部分关键字",
+    "dialects": ["mysql"],
+    "sql": "DROP /*!50003 DATABASE */ x",
+    "dangerous": ["DROP DATABASE x"]
+  },
+  {
+    "name": "条件注释内嵌普通注释",
+    "dialects": ["mysql"],
+    "sql": "/*!50003 /* a */ DROP DATABASE x */",
+    "dangerous": ["DROP DATABASE x"]
+  },
+  {
+    "name": "版本不满足而被跳过的条件注释",
+    "dialects": ["mysql"],
+    "sql": "/*!999999\\- enable the sandbox mode */ DROP DATABASE x",
+    "dangerous": ["DROP DATABASE x"]
+  },
+  {
+    "name": "条件注释里的普通语句",
+    "dialects": ["mysql"],
+    "sql": "/*!40101 SET NAMES utf8 */",
+    "dangerous": []
+  },
+  {
+    "name": "条件注释里的字符串",
+    "dialects": ["mysql"],
+    "sql": "/*!40101 SELECT 'DROP DATABASE x' */",
+    "dangerous": []
+  },
+  {
+    "name": "其他方言的条件注释是普通注释",
+    "dialects": ["postgres", "sqlite", "sqlserver", "clickhouse"],
+    "sql": "/*!50003 DROP DATABASE x */ SELECT 1",
+    "dangerous": []
+  },
+  {
+    "name": "MySQL 批次逐条检查",
+    "dialects": ["mysql"],
+    "sql": "SELECT 'DROP DATABASE a;'; /* c */ DROP DATABASE b; -- d\nTRUNCATE c",
+    "dangerous": ["DROP DATABASE b", "TRUNCATE c"]
+  },
+  {
+    "name": "MySQL 存储过程体内沿用原有判断",
+    "dialects": ["mysql"],
+    "sql": "CREATE DEFINER=`a`@`%` PROCEDURE p()\nBEGIN\nSELECT 1;\n/* c */ TRUNCATE a;\nDROP  DATABASE b;\nTRUNCATE c;\nEND",
+    "dangerous": ["TRUNCATE c"]
+  },
+  {
+    "name": "条件注释中的 MySQL 触发器定义",
+    "dialects": ["mysql"],
+    "sql": "/*!50003 CREATE*/ /*!50003 TRIGGER t AFTER INSERT ON a FOR EACH ROW BEGIN /* c */ SELECT 1;\n-- d\nTRUNCATE b;\nEND */",
+    "dangerous": []
+  },
+  {
+    "name": "SQL Server 批次中间的语句",
+    "dialects": ["sqlserver"],
+    "sql": "USE master;\nTRUNCATE TABLE [a;b]; -- c\nIF DB_ID('x') IS NOT NULL\n  DROP DATABASE x\nDROP SCHEMA s",
+    "dangerous": ["TRUNCATE TABLE [a;b]", "DROP DATABASE x", "DROP SCHEMA s"]
+  },
+  {
+    "name": "SQL Server 批次中的字符串、标识符与变量",
+    "dialects": ["sqlserver"],
+    "sql": "DECLARE @truncate TABLE (id int); EXEC('DROP DATABASE x'); SELECT [DROP DATABASE], \"TRUNCATE TABLE\" FROM t -- DROP SCHEMA s",
+    "dangerous": []
+  },
+  {
+    "name": "SQL Server 定义体：CREATE PROCEDURE p AS",
+    "dialects": ["sqlserver"],
+    "sql": "CREATE PROCEDURE p AS BEGIN SELECT 1 TRUNCATE TABLE a DROP SCHEMA s END",
+    "dangerous": []
+  },
+  {
+    "name": "SQL Server 定义体：/* c */ CREATE OR ALTER PROC p AS",
+    "dialects": ["sqlserver"],
+    "sql": "/* c */ CREATE OR ALTER PROC p AS BEGIN SELECT 1 TRUNCATE TABLE a DROP SCHEMA s END",
+    "dangerous": []
+  },
+  {
+    "name": "SQL Server 定义体：ALTER TRIGGER t ON a AFTER INSERT AS",
+    "dialects": ["sqlserver"],
+    "sql": "ALTER TRIGGER t ON a AFTER INSERT AS BEGIN SELECT 1 TRUNCATE TABLE a DROP SCHEMA s END",
+    "dangerous": []
+  },
+  {
+    "name": "SQL Server 定义体：CREATE FUNCTION f() RETURNS int AS",
+    "dialects": ["sqlserver"],
+    "sql": "CREATE FUNCTION f() RETURNS int AS BEGIN SELECT 1 TRUNCATE TABLE a DROP SCHEMA s END",
+    "dangerous": []
+  },
+  {
+    "name": "PostgreSQL 函数体与 DO 块",
+    "dialects": ["postgres"],
+    "sql": "/* c */ DO $$ BEGIN TRUNCATE t; END $$",
+    "dangerous": []
+  },
+  {
+    "name": "其他方言只看语句开头",
+    "dialects": ["mysql", "postgres", "sqlite", "clickhouse"],
+    "sql": "SELECT 1 AS truncate TABLE t",
+    "dangerous": []
+  }
+]

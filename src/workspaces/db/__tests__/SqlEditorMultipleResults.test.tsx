@@ -1093,6 +1093,19 @@ describe("SqlEditor 多语句结果标签", () => {
       return { dialog, mounted };
     };
 
+    it("语句前有很长的注释时仍提示并显示语句本身", async () => {
+      const tabId = openSqlTab(
+        `SELECT 1;\n/* ${"说明".repeat(400)} */\nDROP DATABASE legacy;`
+      );
+      render(<SqlEditor tabId={tabId} />);
+      fireEvent.click(screen.getByRole("button", { name: /执\s*行$/ }));
+      const dialog = await screen.findByRole("dialog", {
+        name: "确认执行高危语句",
+      });
+      expect(within(dialog).getByText("DROP DATABASE legacy")).toBeVisible();
+      expect(api.executeSql).not.toHaveBeenCalled();
+    });
+
     it("取消后不执行", async () => {
       const { dialog } = await openConfirm();
       fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));

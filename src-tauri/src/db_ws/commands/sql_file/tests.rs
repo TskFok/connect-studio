@@ -162,6 +162,72 @@ fn mysql_import_preview_looks_inside_custom_delimiter_batches() {
     assert_eq!(preview.dangerous_statements_total, 3);
 }
 
+/// 与前端 `dangerousSql.test.ts` 共用用例，保证导入预检与 SQL 编辑器规则一致。
+#[test]
+fn import_preview_matches_shared_dangerous_sql_cases() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        name: String,
+        dialects: Vec<String>,
+        sql: String,
+        dangerous: Vec<String>,
+    }
+    let cases: Vec<Case> = serde_json::from_str(include_str!(
+        "../../../../../src/workspaces/db/__tests__/dangerousSqlCases.json"
+    ))
+    .unwrap();
+
+    let mut mismatches = Vec::new();
+    for case in &cases {
+        for dialect in &case.dialects {
+            // MySQL 用例可含多个分号，用自定义分隔符保持为一条。
+            let sql = if dialect == "mysql" {
+                format!("DELIMITER $$\n{}", case.sql)
+            } else {
+                case.sql.clone()
+            };
+            let preview = preview_sql_file_dangerous_statements(dialect, &sql);
+            let actual: Vec<_> = preview
+                .dangerous_statements
+                .into_iter()
+                .map(|s| s.statement_preview)
+                .collect();
+            if actual != case.dangerous
+                || preview.dangerous_statements_total as usize != case.dangerous.len()
+            {
+                mismatches.push(format!("{dialect} {}: {actual:?}", case.name));
+            }
+        }
+    }
+    assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
+#[test]
+fn import_preview_keeps_statement_index_and_total_with_comments() {
+    let sql =
+        "SELECT 1;\n/* a; b */ DROP DATABASE x;\n-- DROP DATABASE y;\nSELECT 2;\n-- c\nTRUNCATE t;";
+    let preview = preview_sql_file_dangerous_statements("mysql", sql);
+    assert_eq!(preview.statements_total, 4);
+    assert_eq!(preview.dangerous_statements_total, 2);
+    let dangerous: Vec<_> = preview
+        .dangerous_statements
+        .iter()
+        .map(|s| (s.statement_index, s.statement_preview.as_str()))
+        .collect();
+    assert_eq!(dangerous, [(2, "DROP DATABASE x"), (4, "TRUNCATE t")]);
+
+    let sql = "SELECT 1\nGO\nPRINT 'x'; TRUNCATE TABLE a\nDROP SCHEMA s\nGO 2\nSELECT 2\n";
+    let preview = preview_sql_file_dangerous_statements("sqlserver", sql);
+    assert_eq!(preview.statements_total, 4);
+    assert_eq!(preview.dangerous_statements_total, 4);
+    let indexes: Vec<_> = preview
+        .dangerous_statements
+        .iter()
+        .map(|s| s.statement_index)
+        .collect();
+    assert_eq!(indexes, [2, 2, 3, 3]);
+}
+
 #[test]
 fn sql_export_cancel_token_reports_cancelled() {
     let registry = crate::db_ws::db::table_query::QueryRegistry::default();

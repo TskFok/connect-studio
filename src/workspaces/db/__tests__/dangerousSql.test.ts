@@ -1,29 +1,46 @@
 import { describe, it, expect } from "vitest";
-import {
-  isDangerousSqlStatement,
-  listDangerousSqlStatements,
-} from "../utils/dangerousSql";
+import type { DatabaseType } from "../types";
+import { listDangerousSqlStatements } from "../utils/dangerousSql";
+import cases from "./dangerousSqlCases.json";
+
+const collapse = (sql: string) => sql.replace(/\s+/g, " ").trim();
 
 describe("dangerousSql", () => {
   it("识别 TRUNCATE / DROP DATABASE / DROP SCHEMA", () => {
-    expect(isDangerousSqlStatement("truncate table t")).toBe(true);
-    expect(isDangerousSqlStatement("  DROP DATABASE `x`")).toBe(true);
-    expect(isDangerousSqlStatement("drop schema db1")).toBe(true);
+    for (const sql of [
+      "truncate table t",
+      "DROP DATABASE `x`",
+      "drop schema db1",
+    ])
+      expect(listDangerousSqlStatements([sql], "mysql")).toEqual([sql]);
   });
 
   it("普通 DML/DDL 不误报", () => {
-    expect(isDangerousSqlStatement("select * from t")).toBe(false);
-    expect(isDangerousSqlStatement("drop table t")).toBe(false);
-    expect(isDangerousSqlStatement("delete from t where id=1")).toBe(false);
+    expect(
+      listDangerousSqlStatements(
+        ["select * from t", "drop table t", "delete from t where id=1"],
+        "mysql"
+      )
+    ).toEqual([]);
   });
 
-  it("listDangerousSqlStatements 过滤多条", () => {
+  it("过滤多条", () => {
     expect(
-      listDangerousSqlStatements([
-        "select 1",
-        "truncate a",
-        "drop database x",
-      ])
-    ).toHaveLength(2);
+      listDangerousSqlStatements(
+        ["select 1", "truncate a", "-- 清理\ndrop database x"],
+        "mysql"
+      )
+    ).toEqual(["truncate a", "drop database x"]);
+  });
+
+  // 后端 sql_file/tests.rs 使用同一份用例，保证导入预检与编辑器规则一致。
+  it.each(
+    cases.flatMap(({ name, dialects, sql, dangerous }) =>
+      dialects.map((dialect) => ({ name, dialect, sql, dangerous }))
+    )
+  )("$dialect：$name", ({ dialect, sql, dangerous }) => {
+    expect(
+      listDangerousSqlStatements([sql], dialect as DatabaseType).map(collapse)
+    ).toEqual(dangerous);
   });
 });

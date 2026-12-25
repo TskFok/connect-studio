@@ -44,6 +44,11 @@ describe("SQL completion tokenizer", () => {
     ).toEqual(["# y"]);
     expect(tokenizeSql("-- x\r\nSELECT 1", "mysql")[0].kind).toBe("comment");
     expect(tokenizeSql("# x", "postgres")[0].kind).not.toBe("comment");
+    for (const comment of ["# x", "#!x", "//x", "/* a /* b */ c */"])
+      expect(tokenizeSql(comment, "clickhouse")).toMatchObject([
+        { kind: "comment", text: comment },
+      ]);
+    expect(tokenizeSql("#x", "clickhouse")[0].kind).not.toBe("comment");
     expect(
       tokenizeSql("$tag$a;😀$tag$;", "postgres").map((t) => t.kind)
     ).toEqual(["string", "punctuation"]);
