@@ -2196,12 +2196,103 @@ async fn assert_row_lifecycle<F: Future<Output = String>>(
     assert!(error.contains("已回滚"), "{error}");
     assert_eq!(read().await, expected);
 
+    // 联合主键缺列时整次拒绝，不能退化成按部分列匹配多行。
+    let partial = || row(json!({"tenant": 1}));
+    let updated = adapter.update_row(database, "items", partial(), row(json!({"name": "x"})));
+    assert_eq!(
+        (updated.await, read().await),
+        (
+            Err("存在缺少主键信息的行".to_string()),
+            expected.to_string()
+        )
+    );
+    for keys in [vec![partial()], vec![row(key(1)), partial()]] {
+        let deleted = adapter.delete_rows(database, "items", keys).await;
+        assert_eq!(
+            (deleted, read().await),
+            (
+                Err("存在主键信息不完整的行".to_string()),
+                expected.to_string()
+            )
+        );
+    }
+
     let keys = vec![row(key(1)), row(key(3))];
     let deleted = adapter.delete_rows(database, "items", keys).await;
     assert_eq!(deleted, Ok(2));
     assert_eq!(read().await, "1/2:b3");
     let empty = adapter.delete_rows(database, "items", vec![]).await;
     assert_eq!(empty, Err("没有提供要删除的行".to_string()));
+}
+
+/// 库中须有以下空表，`note` 均为文本列：
+/// - `single`：主键 `id`；
+/// - `reordered`：列顺序为 (a, b)，主键为 (b, a)；
+/// - `quoted`：主键为 (`order`, `we"ir`d`)；
+/// - `bare`：没有主键，列为 (id, note)。
+///
+/// `read` 不经过适配器，按 note 排序读出指定表的全部 note，以 `,` 连接。
+async fn assert_row_locators<F: Future<Output = String>>(
+    adapter: &dyn DatabaseAdapter,
+    database: &str,
+    read: impl Fn(&'static str) -> F,
+) {
+    let with_note = |mut key: serde_json::Value, note: &str| {
+        key["note"] = json!(note);
+        row(key)
+    };
+    let weird = "we\"ir`d";
+    for (table, first, second) in [
+        ("single", json!({"id": 1}), json!({"id": 2})),
+        (
+            "reordered",
+            json!({"a": 1, "b": 2}),
+            json!({"a": 2, "b": 1}),
+        ),
+        (
+            "quoted",
+            json!({"order": 1, weird: 1}),
+            json!({"order": 1, weird: 2}),
+        ),
+    ] {
+        for (key, note) in [(&first, "a"), (&second, "b")] {
+            let inserted = adapter.insert_row(database, table, with_note(key.clone(), note));
+            assert_eq!(inserted.await, Ok(1), "{table}");
+        }
+        let note = |note: &str| row(json!({ "note": note }));
+        let updated = adapter.update_row(database, table, row(first.clone()), note("a2"));
+        assert_eq!(updated.await, Ok(1), "{table}");
+        assert_eq!(read(table).await, "a2,b", "{table}");
+        // 主键之外的列不参与定位，与 SQLite、SQL Server 和批量更新一致。
+        let extra = with_note(first.clone(), "不匹配");
+        let updated = adapter.update_row(database, table, extra, note("a3"));
+        assert_eq!(updated.await, Ok(1), "{table}");
+        assert_eq!(read(table).await, "a3,b", "{table}");
+        let keys = vec![with_note(second.clone(), "不匹配")];
+        assert_eq!(adapter.delete_rows(database, table, keys).await, Ok(1));
+        assert_eq!(read(table).await, "a3", "{table}");
+        let keys = vec![row(first)];
+        assert_eq!(adapter.delete_rows(database, table, keys).await, Ok(1));
+    }
+
+    for id in [1, 1] {
+        let values = row(json!({"id": id, "note": "same"}));
+        assert_eq!(adapter.insert_row(database, "bare", values).await, Ok(1));
+    }
+    let key = || row(json!({"id": 1}));
+    for result in [
+        adapter
+            .update_row(database, "bare", key(), row(json!({"note": "x"})))
+            .await,
+        adapter.delete_rows(database, "bare", vec![key()]).await,
+    ] {
+        let error = result.unwrap_err();
+        assert!(
+            error.contains("表没有主键，无法安全定位要修改的行"),
+            "{error}"
+        );
+    }
+    assert_eq!(read("bare").await, "same,same");
 }
 
 #[tokio::test]
@@ -2286,6 +2377,105 @@ async fn postgres_live_row_lifecycle() {
     assert_row_lifecycle(adapter.as_ref(), "adapter_rows", read).await;
     adapter
         .execute_sync_statement("DROP SCHEMA adapter_rows CASCADE")
+        .await
+        .unwrap();
+}
+
+/// 连接池只有一条连接：读取主键与写入若各借一条会一直等待。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+async fn mysql_live_row_locators() {
+    use mysql_async::prelude::*;
+    let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+    let one = mysql_async::PoolConstraints::new(1, 1).unwrap();
+    let opts = mysql_async::OptsBuilder::from_opts(mysql_async::Opts::from_url(&url).unwrap())
+        .pool_opts(mysql_async::PoolOpts::default().with_constraints(one));
+    let pool = mysql_async::Pool::new(opts);
+    let adapter = DatabasePoolHandle::MySql(pool.clone()).into_adapter();
+    let database = "adapter_locators";
+    adapter.create_database(database, CHARSET).await.unwrap();
+    for columns in [
+        "single (id int PRIMARY KEY, note varchar(20))",
+        "reordered (a int, b int, note varchar(20), PRIMARY KEY (b, a))",
+        "quoted (`order` int, `we\"ir``d` int, note varchar(20), PRIMARY KEY (`order`, `we\"ir``d`))",
+        "bare (id int, note varchar(20))",
+        "uniq (a int NOT NULL, b int NOT NULL, note varchar(20), UNIQUE KEY (a, b))",
+    ] {
+        let sql = format!("CREATE TABLE adapter_locators.{columns} ENGINE = InnoDB");
+        adapter.execute_sync_statement(&sql).await.unwrap();
+    }
+    let read = |table: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let mut conn = pool.get_conn().await.unwrap();
+            conn.query_first::<String, _>(format!(
+                "SELECT GROUP_CONCAT(note ORDER BY note) FROM adapter_locators.{table}"
+            ))
+            .await
+            .unwrap()
+            .unwrap()
+        }
+    };
+    assert_row_locators(adapter.as_ref(), database, read).await;
+
+    // 没有主键时，MySQL 把首个非空唯一索引的列标为 PRI，界面据此允许编辑，后端也须接受。
+    let columns = adapter.table_structure(database, "uniq").await.unwrap();
+    let keys: Vec<_> = columns.iter().map(|c| c.key.as_str()).collect();
+    assert_eq!(keys, ["PRI", "PRI", ""]);
+    let key = |b: i32| json!({"a": 1, "b": b});
+    for b in [1, 2] {
+        let values = row(json!({"a": 1, "b": b, "note": "n"}));
+        assert_eq!(adapter.insert_row(database, "uniq", values).await, Ok(1));
+    }
+    let note = || row(json!({"note": "u"}));
+    let updated = adapter.update_row(database, "uniq", row(key(1)), note());
+    assert_eq!(updated.await, Ok(1));
+    let partial = || row(json!({"a": 1}));
+    let updated = adapter.update_row(database, "uniq", partial(), note());
+    assert!(updated.await.is_err());
+    let deleted = adapter.delete_rows(database, "uniq", vec![partial()]);
+    assert!(deleted.await.is_err());
+    assert_eq!(read("uniq").await, "n,u");
+    let deleted = adapter.delete_rows(database, "uniq", vec![row(key(2))]);
+    assert_eq!(deleted.await, Ok(1));
+    assert_eq!(read("uniq").await, "u");
+
+    adapter.drop_database(database).await.unwrap();
+}
+
+/// 连接池只有一条连接：读取主键与写入若各借一条会一直等待。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_row_locators() {
+    let url = std::env::var("DB_CONNECT_TEST_POSTGRES_URL").expect("isolated PostgreSQL URL");
+    let pool = postgres_pool(&url, 1);
+    let adapter = postgres_adapter(pool.clone());
+    for sql in [
+        "CREATE SCHEMA adapter_locators",
+        "CREATE TABLE adapter_locators.single (id int PRIMARY KEY, note text)",
+        "CREATE TABLE adapter_locators.reordered (a int, b int, note text, PRIMARY KEY (b, a))",
+        "CREATE TABLE adapter_locators.quoted (\"order\" int, \"we\"\"ir`d\" int, note text, \
+         PRIMARY KEY (\"order\", \"we\"\"ir`d\"))",
+        "CREATE TABLE adapter_locators.bare (id int, note text)",
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
+    let read = |table: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let client = pool.get().await.unwrap();
+            let sql =
+                format!("SELECT string_agg(note, ',' ORDER BY note) FROM adapter_locators.{table}");
+            client
+                .query_one(&sql, &[])
+                .await
+                .unwrap()
+                .get::<_, String>(0)
+        }
+    };
+    assert_row_locators(adapter.as_ref(), "adapter_locators", read).await;
+    adapter
+        .execute_sync_statement("DROP SCHEMA adapter_locators CASCADE")
         .await
         .unwrap();
 }

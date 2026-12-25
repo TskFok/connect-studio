@@ -2,6 +2,7 @@ use crate::db_ws::db::batch_update::{build_batch_update_statements, BatchDialect
 use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 use crate::db_ws::db::postgres_error::format_pg_error;
 use crate::db_ws::db::result_budget::{collect_rows, ResultBudget};
+use crate::db_ws::db::row_locator::{primary_key_entries, primary_key_rows};
 use crate::db_ws::db::sql_utils::{
     pg_id, pg_str, postgres_count_query, postgres_sql_editor_allowed_on_read_only_connection,
     validate_where_clause,
@@ -1074,38 +1075,6 @@ fn map_entries(values: &HashMap<String, JsonValue>) -> Vec<(String, PgInputValue
         .collect()
 }
 
-fn map_primary_key_rows(
-    rows: &[HashMap<String, JsonValue>],
-) -> Result<Vec<Vec<(String, PgInputValue)>>, String> {
-    if rows.is_empty() {
-        return Err("没有提供要删除的行".to_string());
-    }
-    let mut columns: Vec<String> = rows[0].keys().cloned().collect();
-    columns.sort();
-    if columns.is_empty() {
-        return Err("存在缺少主键信息的行".to_string());
-    }
-    for row in rows {
-        if row.len() != columns.len() || columns.iter().any(|c| !row.contains_key(c)) {
-            return Err("存在主键信息不完整的行".to_string());
-        }
-    }
-    Ok(rows
-        .iter()
-        .map(|row| {
-            columns
-                .iter()
-                .map(|column| {
-                    (
-                        column.clone(),
-                        PgInputValue::from_json(row.get(column).expect("primary key checked")),
-                    )
-                })
-                .collect()
-        })
-        .collect())
-}
-
 pub async fn insert_row(
     pool: &PgPool,
     schema: &str,
@@ -1134,10 +1103,16 @@ pub async fn update_row(
     if primary_keys.is_empty() {
         return Err("没有提供主键信息".to_string());
     }
-    let pk_entries = map_entries(&primary_keys);
+    let client = get_client_with_retry(pool).await?;
+    let primary_key_columns = fetch_primary_keys_on_client(&client, schema, table).await?;
+    let pk_entries = primary_key_entries(
+        &primary_key_columns,
+        &primary_keys,
+        "存在缺少主键信息的行",
+        PgInputValue::from_json,
+    )?;
     let upd_entries = map_entries(&updates);
     let (sql, params) = build_update_statement(schema, table, &pk_entries, &upd_entries);
-    let client = get_client_with_retry(pool).await?;
     execute_with_text_params(&client, &sql, &params).await
 }
 
@@ -1229,9 +1204,13 @@ pub async fn delete_rows(
     table: &str,
     primary_keys: Vec<HashMap<String, JsonValue>>,
 ) -> Result<u64, String> {
-    let rows = map_primary_key_rows(&primary_keys)?;
-    let (sql, params) = build_delete_statement(schema, table, &rows);
+    if primary_keys.is_empty() {
+        return Err("没有提供要删除的行".to_string());
+    }
     let client = get_client_with_retry(pool).await?;
+    let primary_key_columns = fetch_primary_keys_on_client(&client, schema, table).await?;
+    let rows = primary_key_rows(&primary_key_columns, &primary_keys, PgInputValue::from_json)?;
+    let (sql, params) = build_delete_statement(schema, table, &rows);
     execute_with_text_params(&client, &sql, &params).await
 }
 

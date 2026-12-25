@@ -3,6 +3,7 @@
 use crate::db_ws::db::batch_update::{build_batch_update_statements, BatchDialect, RowUpdate};
 use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::mysql_metadata::fetch_primary_keys_on_conn;
+use crate::db_ws::db::row_locator::{primary_key_entries, primary_key_rows};
 use crate::db_ws::db::sql_utils::esc_id;
 use mysql_async::prelude::*;
 use mysql_async::Pool;
@@ -44,7 +45,7 @@ pub fn json_to_mysql_value(v: &JsonValue) -> MyValue {
 fn build_update_statement(
     database: &str,
     table: &str,
-    primary_keys: &HashMap<String, JsonValue>,
+    primary_keys: &[(String, MyValue)],
     updates: &HashMap<String, JsonValue>,
 ) -> (String, Vec<MyValue>) {
     // SET 子句（HashMap 的 keys()/values() 迭代顺序一致，故下标对应）
@@ -56,11 +57,10 @@ fn build_update_statement(
 
     // WHERE 子句
     let where_parts: Vec<String> = primary_keys
-        .keys()
-        .map(|k| format!("{} = ?", esc_id(k)))
+        .iter()
+        .map(|(column, _)| format!("{} = ?", esc_id(column)))
         .collect();
-    let pk_params: Vec<MyValue> = primary_keys.values().map(json_to_mysql_value).collect();
-    params.extend(pk_params);
+    params.extend(primary_keys.iter().map(|(_, value)| value.clone()));
 
     let sql = format!(
         "UPDATE {}.{} SET {} WHERE {}",
@@ -70,38 +70,6 @@ fn build_update_statement(
         where_parts.join(" AND ")
     );
     (sql, params)
-}
-
-fn map_primary_key_rows(
-    rows: &[HashMap<String, JsonValue>],
-) -> Result<Vec<Vec<(String, MyValue)>>, String> {
-    if rows.is_empty() {
-        return Err("没有提供要删除的行".to_string());
-    }
-    let mut columns: Vec<String> = rows[0].keys().cloned().collect();
-    columns.sort();
-    if columns.is_empty() {
-        return Err("存在缺少主键信息的行".to_string());
-    }
-    for row in rows {
-        if row.len() != columns.len() || columns.iter().any(|c| !row.contains_key(c)) {
-            return Err("存在主键信息不完整的行".to_string());
-        }
-    }
-    Ok(rows
-        .iter()
-        .map(|row| {
-            columns
-                .iter()
-                .map(|column| {
-                    (
-                        column.clone(),
-                        json_to_mysql_value(row.get(column).expect("primary key checked")),
-                    )
-                })
-                .collect()
-        })
-        .collect())
 }
 
 fn build_delete_statement(
@@ -197,9 +165,15 @@ pub async fn update_row(
         return Err("没有提供主键信息".to_string());
     }
 
-    let (sql, params) = build_update_statement(database, table, &primary_keys, &updates);
-
     let mut conn = get_conn_with_retry(pool).await?;
+    let primary_key_columns = fetch_primary_keys_on_conn(&mut conn, database, table).await?;
+    let key = primary_key_entries(
+        &primary_key_columns,
+        &primary_keys,
+        "存在缺少主键信息的行",
+        json_to_mysql_value,
+    )?;
+    let (sql, params) = build_update_statement(database, table, &key, &updates);
 
     conn.exec_drop(&sql, mysql_async::Params::Positional(params))
         .await
@@ -304,10 +278,14 @@ pub async fn delete_rows(
     table: &str,
     primary_keys: Vec<HashMap<String, JsonValue>>,
 ) -> Result<u64, String> {
-    let rows = map_primary_key_rows(&primary_keys)?;
-    let (sql, params) = build_delete_statement(database, table, &rows);
+    if primary_keys.is_empty() {
+        return Err("没有提供要删除的行".to_string());
+    }
 
     let mut conn = get_conn_with_retry(pool).await?;
+    let primary_key_columns = fetch_primary_keys_on_conn(&mut conn, database, table).await?;
+    let rows = primary_key_rows(&primary_key_columns, &primary_keys, json_to_mysql_value)?;
+    let (sql, params) = build_delete_statement(database, table, &rows);
 
     conn.exec_drop(&sql, mysql_async::Params::Positional(params))
         .await
@@ -379,8 +357,7 @@ mod tests {
 
     #[test]
     fn test_build_update_statement_single_pk_single_update() {
-        let mut pk = HashMap::new();
-        pk.insert("id".to_string(), serde_json::json!(7));
+        let pk = [("id".to_string(), MyValue::Int(7))];
         let mut updates = HashMap::new();
         updates.insert("name".to_string(), serde_json::json!("alice"));
 
@@ -394,8 +371,7 @@ mod tests {
 
     #[test]
     fn test_build_update_statement_escapes_identifiers() {
-        let mut pk = HashMap::new();
-        pk.insert("we`ird".to_string(), serde_json::json!(1));
+        let pk = [("we`ird".to_string(), MyValue::Int(1))];
         let mut updates = HashMap::new();
         updates.insert("col`x".to_string(), serde_json::json!("v"));
 
@@ -405,8 +381,7 @@ mod tests {
 
     #[test]
     fn test_build_update_statement_multi_update_placeholder_count() {
-        let mut pk = HashMap::new();
-        pk.insert("id".to_string(), serde_json::json!(1));
+        let pk = [("id".to_string(), MyValue::Int(1))];
         let mut updates = HashMap::new();
         updates.insert("a".to_string(), serde_json::json!(1));
         updates.insert("b".to_string(), serde_json::json!(2));
