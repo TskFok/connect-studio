@@ -2391,6 +2391,31 @@ fn sqlite_value_to_json_preserves_large_integers_and_binary_display() {
 }
 
 #[test]
+fn index_keys_are_split_outside_quotes_comments_and_parentheses() {
+    let sql =
+        "CREATE INDEX \"i(\" ON [t,(] (a, max(b, ')') DESC, [c,d] COLLATE nocase /* , ) */ ASC,\n\
+               lower(e) -- 备注 ,\n) WHERE a IN (1, 2)";
+    let keys = metadata::index_key_definitions(sql);
+    let stripped: Vec<&str> = keys
+        .iter()
+        .zip([false, true, false, false])
+        .map(|(key, descending)| metadata::strip_key_order(key, descending))
+        .collect();
+    assert_eq!(
+        stripped,
+        ["a", "max(b, ')')", "[c,d] COLLATE nocase", "lower(e)"]
+    );
+    // `desc` 是列名而不是排序方向。
+    for (key, descending, expected) in [
+        ("desc", false, "desc"),
+        ("desc DESC", true, "desc"),
+        ("a || desc", false, "a || desc"),
+    ] {
+        assert_eq!(metadata::strip_key_order(key, descending), expected);
+    }
+}
+
+#[test]
 fn index_predicate_ignores_quotes_comments_and_parentheses() {
     for (sql, expected) in [
         ("CREATE INDEX i ON t (a)", None),

@@ -9,11 +9,11 @@
 
 use crate::db_ws::db::postgres::{esc_pg_str_external, get_client_with_retry};
 use crate::db_ws::db::postgres_ddl::{format_pg_error, run_sqls};
-use crate::db_ws::db::sql_tokens::trigger_edit_blocked_reason;
+use crate::db_ws::db::sql_tokens::{next_qualified_name, sql_tokens, trigger_edit_blocked_reason};
 use crate::db_ws::db::sql_utils::pg_id;
 use crate::db_ws::models::types::{
-    AddForeignKeyRequest, CreateIndexColumn, CreateIndexRequest, CreateTriggerRequest,
-    ForeignKeyInfo, IndexColumnInfo, IndexInfo, RoutineInfo, SqlCompletionForeignKey, TriggerInfo,
+    AddForeignKeyRequest, CreateIndexRequest, CreateTriggerRequest, ForeignKeyInfo,
+    IndexColumnInfo, IndexInfo, RoutineInfo, SqlCompletionForeignKey, TriggerInfo,
 };
 use deadpool_postgres::Pool as PgPool;
 use std::collections::BTreeMap;
@@ -78,6 +78,131 @@ pub fn build_create_index_sqls(
     table: &str,
     request: &CreateIndexRequest,
 ) -> Result<Vec<String>, String> {
+    build_index_sqls(schema, table, request, &OriginalIndex::default())
+}
+
+/// 原索引的一个键列。
+#[derive(Debug, Clone, PartialEq)]
+struct OriginalKey {
+    /// `list_indexes` 返回的列名；表达式列为表达式本身。
+    name: String,
+    is_expression: bool,
+    /// `COLLATE ...`；以下各项没有时为空。
+    collation: String,
+    /// 非默认的操作符类及其参数。
+    operator_class: String,
+    /// 非默认的 `NULLS FIRST` 或 `NULLS LAST`。
+    nulls: String,
+}
+
+/// 编辑请求无法完整表达、重建时须从原索引保留的内容。
+#[derive(Debug, Default, PartialEq)]
+struct OriginalIndex {
+    method: String,
+    keys: Vec<OriginalKey>,
+    /// `INCLUDE` 的列名。
+    included: Vec<String>,
+    /// `NULLS NOT DISTINCT` 与 `WITH (...)`。
+    options: String,
+    /// `WHERE ...`。
+    predicate: String,
+}
+
+/// 目录中的一个索引列，按索引内的顺序排列。
+struct IndexAttribute {
+    name: String,
+    /// `pg_get_indexdef` 单列形式的输出，与完整定义中该列开头的文本相同。
+    sql: String,
+    is_key: bool,
+    is_expression: bool,
+}
+
+/// 解析完整的 `pg_get_indexdef`。
+///
+/// 表达式按 `attributes` 中的原文整段跳过，因此只需识别其后由名称和关键字组成的部分。
+fn parse_index_definition(
+    method: &str,
+    definition: &str,
+    attributes: &[IndexAttribute],
+) -> Option<OriginalIndex> {
+    let keys_start = sql_tokens(definition, false)
+        .find(|token| token.is("("))?
+        .end;
+    let mut rest = &definition[keys_start..];
+    let mut keys = Vec::new();
+    for attribute in attributes.iter().filter(|attribute| attribute.is_key) {
+        let (key, length) = parse_key(attribute, rest.strip_prefix(&attribute.sql)?)?;
+        keys.push(key);
+        // 跳过 `, ` 或键列末尾的 `)`。
+        rest = rest[attribute.sql.len() + length..].get(1..)?.trim_start();
+    }
+
+    let included: Vec<&IndexAttribute> = attributes.iter().filter(|a| !a.is_key).collect();
+    if !included.is_empty() {
+        let columns: Vec<&str> = included.iter().map(|a| a.sql.as_str()).collect();
+        rest = rest.strip_prefix(&format!("INCLUDE ({})", columns.join(", ")))?;
+    }
+    let (options, predicate) = rest.split_at(
+        sql_tokens(rest, false)
+            .find(|token| token.is("WHERE"))
+            .map_or(rest.len(), |token| token.end - token.text.len()),
+    );
+    Some(OriginalIndex {
+        method: method.to_string(),
+        keys,
+        included: included.iter().map(|a| a.name.clone()).collect(),
+        options: options.trim().to_string(),
+        predicate: predicate.trim().to_string(),
+    })
+}
+
+/// 解析键列之后的 `[COLLATE 名称] [操作符类 [(参数)]] [DESC] [NULLS ...]`，返回键列和这部分的长度。
+fn parse_key(attribute: &IndexAttribute, suffix: &str) -> Option<(OriginalKey, usize)> {
+    let mut tokens = sql_tokens(suffix, false).peekable();
+    let mut collation_end = 0;
+    if tokens.next_if(|token| token.is("COLLATE")).is_some() {
+        collation_end = next_qualified_name(&mut tokens)?.end;
+    }
+
+    let mut class_end = collation_end;
+    let starts_order = |text: &str| matches!(text, "DESC" | "NULLS");
+    if !tokens.peek().is_some_and(|token| starts_order(token.text)) {
+        if let Some(name) = next_qualified_name(&mut tokens) {
+            class_end = name.end;
+            if tokens.next_if(|token| token.is("(")).is_some() {
+                class_end = tokens.find(|token| token.is(")"))?.end;
+            }
+        }
+    }
+
+    let mut nulls_start = None;
+    let end = loop {
+        let token = tokens.next()?;
+        let start = token.end - token.text.len();
+        match token.text {
+            "," | ")" => break start,
+            "NULLS" => nulls_start = Some(start),
+            _ => {}
+        }
+    };
+    let key = OriginalKey {
+        name: attribute.name.clone(),
+        is_expression: attribute.is_expression,
+        collation: suffix[..collation_end].trim().to_string(),
+        operator_class: suffix[collation_end..class_end].trim().to_string(),
+        nulls: nulls_start
+            .map_or("", |start| suffix[start..end].trim())
+            .to_string(),
+    };
+    Some((key, end))
+}
+
+fn build_index_sqls(
+    schema: &str,
+    table: &str,
+    request: &CreateIndexRequest,
+    original: &OriginalIndex,
+) -> Result<Vec<String>, String> {
     if request.index_name.trim().is_empty() {
         return Err("索引名称不能为空".to_string());
     }
@@ -104,23 +229,45 @@ pub fn build_create_index_sqls(
         _ => "btree".to_string(),
     };
 
+    // 操作符类、空值顺序和存储参数都取决于索引方法，换方法后不再适用。
+    let same_method = original.method == method;
+    // 同一列可以用不同的操作符类多次出现，依次对应。
+    let mut original_keys: Vec<&OriginalKey> = original.keys.iter().collect();
     let cols: Vec<String> = request
         .columns
         .iter()
         .map(|c| {
-            let mut s = pg_id(c.column_name.trim());
+            let name = c.column_name.trim();
+            let key = original_keys
+                .iter()
+                .position(|key| key.name == name)
+                .map(|position| original_keys.remove(position));
+            let mut parts = vec![match key {
+                Some(key) if key.is_expression => name.to_string(),
+                _ => pg_id(name),
+            }];
+            if let Some(key) = key {
+                parts.push(key.collation.clone());
+                if same_method {
+                    parts.push(key.operator_class.clone());
+                }
+            }
             // PostgreSQL 普通列索引不支持 MySQL 的前缀长度（length 被忽略）。
             if let Some(order) = c.order.as_ref() {
                 let upper = order.trim().to_uppercase();
                 if upper == "ASC" || upper == "DESC" {
-                    s.push_str(&format!(" {}", upper));
+                    parts.push(upper);
                 }
             }
-            s
+            if let Some(key) = key.filter(|_| same_method) {
+                parts.push(key.nulls.clone());
+            }
+            parts.retain(|part| !part.is_empty());
+            parts.join(" ")
         })
         .collect();
 
-    let create_sql = format!(
+    let mut create_sql = format!(
         "CREATE {}INDEX {} ON {}.{} USING {} ({})",
         if unique { "UNIQUE " } else { "" },
         pg_id(request.index_name.trim()),
@@ -129,6 +276,27 @@ pub fn build_create_index_sqls(
         method,
         cols.join(", ")
     );
+    // 已改为键列的 `INCLUDE` 列不再重复列出。
+    let included: Vec<String> = original
+        .included
+        .iter()
+        .filter(|name| {
+            request
+                .columns
+                .iter()
+                .all(|key| key.column_name.trim() != *name)
+        })
+        .map(|name| pg_id(name))
+        .collect();
+    if !included.is_empty() {
+        create_sql.push_str(&format!(" INCLUDE ({})", included.join(", ")));
+    }
+    if same_method && !original.options.is_empty() {
+        create_sql.push_str(&format!(" {}", original.options));
+    }
+    if !original.predicate.is_empty() {
+        create_sql.push_str(&format!(" {}", original.predicate));
+    }
 
     let mut sqls = vec![create_sql];
 
@@ -162,7 +330,8 @@ pub async fn list_indexes(
                 ix.indisunique AS is_unique, \
                 ix.indisprimary AS is_primary, \
                 am.amname AS index_type, \
-                COALESCE(a.attname, '(expression)') AS column_name, \
+                COALESCE(a.attname::text, pg_catalog.pg_get_indexdef(i.oid, k.ord::int, false)) \
+                  AS column_name, \
                 k.ord::int AS seq, \
                 COALESCE(pg_catalog.obj_description(i.oid, 'pg_class'), '') AS comment, \
                 (k.opt & 1) = 1 AS is_desc \
@@ -200,11 +369,8 @@ pub async fn list_indexes(
             column_name,
             seq_in_index: seq.max(0) as u32,
             // 复用 MySQL collation 字段表达排序方向（A=升序 D=降序），前端据此回填顺序。
-            collation: Some(if is_desc {
-                "D".to_string()
-            } else {
-                "A".to_string()
-            }),
+            // 只有 btree 支持排序，其他方法写出 ASC 也会报错。
+            collation: (index_type == "BTREE").then(|| if is_desc { "D" } else { "A" }.to_string()),
             sub_part: None,
         };
 
@@ -255,67 +421,72 @@ pub async fn drop_index(
     Ok(())
 }
 
-/// 部分索引的 `WHERE` 条件；普通索引或索引不存在时返回 `None`。
-pub async fn index_predicate(
+/// 重建索引的语句。请求无法表达的属性取自原索引，见 [`OriginalIndex`]。
+pub async fn rebuild_index_sqls(
     pool: &PgPool,
     schema: &str,
     table: &str,
-    index_name: &str,
-) -> Result<Option<String>, String> {
-    let client = get_client_with_retry(pool).await?;
-    let row = client
-        .query_opt(
-            "SELECT pg_catalog.pg_get_expr(ix.indpred, ix.indrelid) AS predicate \
-             FROM pg_catalog.pg_index ix \
-             JOIN pg_catalog.pg_class i ON i.oid = ix.indexrelid \
-             JOIN pg_catalog.pg_class t ON t.oid = ix.indrelid \
-             JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace \
-             WHERE n.nspname = $1 AND t.relname = $2 AND i.relname = $3",
-            &[&schema, &table, &index_name],
-        )
-        .await
-        .map_err(|e| format_pg_error("查询索引条件", e))?;
-    Ok(row.and_then(|row| row.get("predicate")))
+    original_name: &str,
+    request: &CreateIndexRequest,
+) -> Result<Vec<String>, String> {
+    build_create_index_sqls(schema, table, request)?;
+    let mut sqls = vec![preview_drop_index(pool, schema, table, original_name).await?];
+    let original = load_original_index(pool, schema, table, original_name).await?;
+    sqls.extend(build_index_sqls(schema, table, request, &original)?);
+    Ok(sqls)
 }
 
-/// 索引的 `INCLUDE (...)` 子句，不含已列入 `key_columns` 的列；没有剩余列或索引不存在时返回 `None`。
-pub async fn index_include_clause(
+async fn load_original_index(
     pool: &PgPool,
     schema: &str,
     table: &str,
     index_name: &str,
-    key_columns: &[CreateIndexColumn],
-) -> Result<Option<String>, String> {
+) -> Result<OriginalIndex, String> {
     let client = get_client_with_retry(pool).await?;
     let rows = client
         .query(
-            "SELECT a.attname \
+            "SELECT am.amname AS method, \
+                pg_catalog.pg_get_indexdef(i.oid) AS definition, \
+                pg_catalog.pg_get_indexdef(i.oid, k.ord::int, false) AS column_sql, \
+                a.attname AS column_name, \
+                k.opt IS NOT NULL AS is_key \
              FROM pg_catalog.pg_index ix \
              JOIN pg_catalog.pg_class i ON i.oid = ix.indexrelid \
+             JOIN pg_catalog.pg_am am ON am.oid = i.relam \
              JOIN pg_catalog.pg_class t ON t.oid = ix.indrelid \
              JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace \
              JOIN LATERAL unnest( \
                     string_to_array(ix.indkey::text, ' ')::int[], \
                     string_to_array(ix.indoption::text, ' ')::int[] \
-                  ) WITH ORDINALITY AS k(attnum, opt, ord) ON k.opt IS NULL \
-             JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum \
+                  ) WITH ORDINALITY AS k(attnum, opt, ord) ON true \
+             LEFT JOIN pg_catalog.pg_attribute a \
+                    ON a.attrelid = t.oid AND a.attnum = k.attnum \
              WHERE n.nspname = $1 AND t.relname = $2 AND i.relname = $3 \
              ORDER BY k.ord",
             &[&schema, &table, &index_name],
         )
         .await
-        .map_err(|e| format_pg_error("查询索引 INCLUDE 列", e))?;
-    let columns: Vec<String> = rows
+        .map_err(|e| format_pg_error("查询原索引定义", e))?;
+    let first = rows
+        .first()
+        .ok_or_else(|| format!("索引 '{}' 不存在", index_name))?;
+    let attributes: Vec<IndexAttribute> = rows
         .iter()
-        .map(|row| row.get::<_, &str>("attname"))
-        .filter(|name| {
-            key_columns
-                .iter()
-                .all(|key| key.column_name.trim() != *name)
+        .map(|row| {
+            let sql: String = row.get("column_sql");
+            let column: Option<String> = row.get("column_name");
+            IndexAttribute {
+                is_expression: column.is_none(),
+                name: column.unwrap_or_else(|| sql.clone()),
+                sql,
+                is_key: row.get("is_key"),
+            }
         })
-        .map(pg_id)
         .collect();
-    Ok((!columns.is_empty()).then(|| format!("INCLUDE ({})", columns.join(", "))))
+    let definition: &str = first.get("definition");
+    // 解析不了时宁可拒绝修改，也不能悄悄丢掉原有属性。
+    parse_index_definition(first.get("method"), definition, &attributes)
+        .ok_or_else(|| format!("无法解析索引 '{}' 的原定义：{}", index_name, definition))
 }
 
 pub async fn preview_drop_index(
@@ -1167,6 +1338,7 @@ pub async fn drop_routine(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db_ws::models::types::CreateIndexColumn;
 
     #[test]
     fn sql_completion_foreign_keys_postgres_preserves_case_schema_and_order() {
@@ -1315,6 +1487,93 @@ mod tests {
             sqls[1],
             "COMMENT ON INDEX \"app\".\"idx_email\" IS '邮箱唯一索引'"
         );
+    }
+
+    fn attribute(sql: &str, is_key: bool, is_expression: bool) -> IndexAttribute {
+        IndexAttribute {
+            name: sql.trim_matches('"').to_string(),
+            sql: sql.to_string(),
+            is_key,
+            is_expression,
+        }
+    }
+
+    #[test]
+    fn index_definition_attributes_survive_rebuild() {
+        // 表达式中的括号、逗号和 `]` 不能被当作键列的分隔。
+        let expression = "((ARRAY['a]'::text, name])[1])";
+        let definition = format!(
+            "CREATE UNIQUE INDEX i ON ONLY app.\"t (x)\" USING btree (name COLLATE \"C\" \
+             text_pattern_ops DESC NULLS LAST, {expression} public.\"my ops\" (siglen='3,2)'), \
+             \"nulls\" NULLS FIRST, id) INCLUDE (note, \"B\") NULLS NOT DISTINCT \
+             WITH (fillfactor='70') WHERE (note <> ' WHERE '::text)"
+        );
+        let attributes = [
+            attribute("name", true, false),
+            attribute(expression, true, true),
+            attribute("\"nulls\"", true, false),
+            attribute("id", true, false),
+            attribute("note", false, false),
+            attribute("\"B\"", false, false),
+        ];
+        // 参数中的 `)` 位于字符串内，不结束参数列表。
+        let original = parse_index_definition("btree", &definition, &attributes).unwrap();
+
+        let column = |name: &str, order: &str| CreateIndexColumn {
+            column_name: name.into(),
+            length: None,
+            order: Some(order.into()),
+        };
+        let mut request = CreateIndexRequest {
+            index_name: "i".into(),
+            index_type: "UNIQUE".into(),
+            index_method: Some("BTREE".into()),
+            columns: vec![
+                column("name", "DESC"),
+                column(expression, "ASC"),
+                column("nulls", "ASC"),
+                column("id", "ASC"),
+            ],
+            comment: None,
+        };
+        assert_eq!(
+            build_index_sqls("app", "t", &request, &original).unwrap(),
+            [format!(
+                "CREATE UNIQUE INDEX \"i\" ON \"app\".\"t\" USING btree (\"name\" COLLATE \"C\" \
+                 text_pattern_ops DESC NULLS LAST, {expression} public.\"my ops\" (siglen='3,2)') ASC, \
+                 \"nulls\" ASC NULLS FIRST, \"id\" ASC) INCLUDE (\"note\", \"B\") NULLS NOT DISTINCT \
+                 WITH (fillfactor='70') WHERE (note <> ' WHERE '::text)"
+            )]
+        );
+
+        // 换方法后只保留与方法无关的属性；新选的列没有可保留的属性。
+        request.index_type = "INDEX".into();
+        request.index_method = Some("gist".into());
+        request.columns = vec![column("note", ""), column("name", "")];
+        assert_eq!(
+            build_index_sqls("app", "t", &request, &original).unwrap(),
+            [
+                "CREATE INDEX \"i\" ON \"app\".\"t\" USING gist (\"note\", \"name\" COLLATE \"C\") \
+              INCLUDE (\"B\") WHERE (note <> ' WHERE '::text)"
+            ]
+        );
+    }
+
+    #[test]
+    fn index_definition_that_does_not_match_catalog_is_rejected() {
+        let definition = "CREATE INDEX i ON app.t USING btree (name) INCLUDE (note)";
+        for attributes in [
+            vec![attribute("other", true, false)],
+            vec![
+                attribute("name", true, false),
+                attribute("other", false, false),
+            ],
+        ] {
+            assert_eq!(
+                parse_index_definition("btree", definition, &attributes),
+                None
+            );
+        }
     }
 
     #[test]

@@ -1,7 +1,9 @@
 //! MySQL 索引与外键：元数据查询和 DDL 构建、执行；语句构建供预览与执行共用。
 
 use crate::db_ws::db::connection::get_conn_with_retry;
+use crate::db_ws::db::mysql_column_definition::find_fulltext_parser;
 use crate::db_ws::db::mysql_ddl::run_sql;
+use crate::db_ws::db::mysql_metadata::get_table_definition;
 use crate::db_ws::db::sql_utils::{esc_id, esc_str};
 use crate::db_ws::models::types::{
     AddForeignKeyRequest, CreateIndexColumn, CreateIndexRequest, ForeignKeyInfo, IndexColumnInfo,
@@ -143,8 +145,63 @@ pub fn build_create_index_sql(
     ))
 }
 
-/// 重建索引 SQL。MySQL 的 DDL 会隐式提交，只有合并为一条 `ALTER TABLE` 才能在失败时保留旧索引。
-pub fn build_rebuild_index_sql(
+/// 重建索引 SQL。请求不含全文解析器和索引的可见性，须从原索引保留。
+pub async fn rebuild_index_sql(
+    pool: &Pool,
+    database: &str,
+    table: &str,
+    original_name: &str,
+    request: &CreateIndexRequest,
+) -> Result<String, String> {
+    let mut sql = build_rebuild_index_sql(database, table, original_name, request)?;
+    // `SHOW INDEX` 不含解析器；改成其他类型后解析器不再适用。
+    if request.index_type.eq_ignore_ascii_case("FULLTEXT") {
+        let create_table = get_table_definition(pool, database, table).await?;
+        if let Some(parser) = find_fulltext_parser(&create_table, original_name) {
+            sql.push_str(&format!(" {parser}"));
+        }
+    }
+    if let Some(visibility) = hidden_index_option(pool, database, table, original_name).await? {
+        sql.push_str(&format!(" {visibility}"));
+    }
+    Ok(sql)
+}
+
+/// 对优化器隐藏的索引返回建索引时的对应选项：MySQL 8.0 为 `INVISIBLE`，MariaDB 10.6 为 `IGNORED`。
+/// 更早的版本没有这些列，也没有隐藏索引。
+async fn hidden_index_option(
+    pool: &Pool,
+    database: &str,
+    table: &str,
+    index_name: &str,
+) -> Result<Option<&'static str>, String> {
+    let mut conn = get_conn_with_retry(pool).await?;
+    let row: Option<mysql_async::Row> = conn
+        .query_first(format!(
+            "SHOW INDEX FROM {}.{} WHERE Key_name = {}",
+            esc_id(database),
+            esc_id(table),
+            esc_str(index_name)
+        ))
+        .await
+        .map_err(|e| format!("查询索引可见性失败: {}", e))?;
+    Ok(row.and_then(|row| {
+        [
+            ("Visible", "NO", "INVISIBLE"),
+            ("Ignored", "YES", "IGNORED"),
+        ]
+        .into_iter()
+        .find(|(column, hidden, _)| {
+            row.get::<Option<String>, _>(*column)
+                .flatten()
+                .is_some_and(|value| value.eq_ignore_ascii_case(hidden))
+        })
+        .map(|(_, _, option)| option)
+    }))
+}
+
+/// MySQL 的 DDL 会隐式提交，只有合并为一条 `ALTER TABLE` 才能在失败时保留旧索引。
+fn build_rebuild_index_sql(
     database: &str,
     table: &str,
     original_name: &str,
@@ -681,6 +738,11 @@ mod tests {
         };
         assert_eq!(build_create_index_sql("app", "users", &request).unwrap(),
             "CREATE UNIQUE INDEX `idx``new` ON `app`.`users` (`user``name`(12) DESC) USING HASH COMMENT 'owner''s index'");
+        assert_eq!(
+            build_rebuild_index_sql("app", "users", "idx`old", &request).unwrap(),
+            "ALTER TABLE `app`.`users` DROP INDEX `idx``old`, ADD UNIQUE INDEX `idx``new` \
+             (`user``name`(12) DESC) USING HASH COMMENT 'owner''s index'"
+        );
         assert_eq!(
             build_drop_index_sql("app", "users", "idx`old").unwrap(),
             "ALTER TABLE `app`.`users` DROP INDEX `idx``old`"

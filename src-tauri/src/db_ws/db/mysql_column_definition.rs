@@ -1,4 +1,4 @@
-//! 修改 MySQL 列时使用的完整列定义。
+//! 从 `SHOW CREATE TABLE` 读取列和索引的原定义，供修改时保留请求无法表达的属性。
 //!
 //! `MODIFY COLUMN` 和 `CHANGE COLUMN` 用给出的定义替换整列，没写出的属性都会丢失，而字符集、生成列
 //! 表达式等属性不在请求里。因此以 `SHOW CREATE TABLE` 中的原定义为底，只替换请求能表达的部分。
@@ -61,26 +61,52 @@ fn tokens(sql: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
     })
 }
 
-/// 在 `SHOW CREATE TABLE` 的结果中找到该列，返回列名之后的定义。
-fn find_column<'a>(create_table: &'a str, column: &str) -> Option<&'a str> {
-    let (start, end) =
-        tokens(create_table).find(|(start, _)| create_table[*start..].starts_with('('))?;
-    let body = &create_table[start + 1..end - 1];
-    let separators = tokens(body)
+/// `SHOW CREATE TABLE` 括号内的各项：列、索引和约束。
+fn table_items(create_table: &str) -> impl Iterator<Item = &str> {
+    let body = tokens(create_table)
+        .find(|(start, _)| create_table[*start..].starts_with('('))
+        .map_or("", |(start, end)| &create_table[start + 1..end - 1]);
+    let mut item_start = 0;
+    tokens(body)
         .filter(|(start, end)| &body[*start..*end] == ",")
         .map(|(start, _)| start)
-        .chain([body.len()]);
-    let mut item_start = 0;
-    for separator in separators {
-        let item = body[item_start..separator].trim();
-        item_start = separator + 1;
-        let name = &item[..token_end(item, 0)];
-        // `sql_quote_show_create=0` 时列名不带引号，`ANSI_QUOTES` 时用双引号。
-        if name == column || name == esc_id(column) || name == ansi_id(column) {
-            return Some(item[name.len()..].trim());
+        .chain([body.len()])
+        .map(move |separator| {
+            let item = body[item_start..separator].trim();
+            item_start = separator + 1;
+            item
+        })
+}
+
+/// `sql_quote_show_create=0` 时名称不带引号，`ANSI_QUOTES` 时用双引号。
+fn is_name(word: &str, name: &str) -> bool {
+    word == name || word == esc_id(name) || word == ansi_id(name)
+}
+
+/// 在 `SHOW CREATE TABLE` 的结果中找到该列，返回列名之后的定义。
+fn find_column<'a>(create_table: &'a str, column: &str) -> Option<&'a str> {
+    table_items(create_table).find_map(|item| {
+        let end = token_end(item, 0);
+        is_name(&item[..end], column).then(|| item[end..].trim())
+    })
+}
+
+/// 全文索引的 `WITH PARSER ...`；使用内置解析器时返回 `None`。
+pub fn find_fulltext_parser<'a>(create_table: &'a str, index: &str) -> Option<&'a str> {
+    table_items(create_table).find_map(|item| {
+        let mut words = tokens(item).map(|(start, end)| &item[start..end]);
+        if words.next()? != "FULLTEXT" || words.next()? != "KEY" || !is_name(words.next()?, index) {
+            return None;
         }
-    }
-    None
+        // 输出为 `/*!50100 WITH PARSER `ngram` */`。
+        words.find_map(|word| {
+            let option = word.strip_prefix("/*!")?.strip_suffix("*/")?;
+            let option = option
+                .trim_start_matches(|c: char| c.is_ascii_digit())
+                .trim();
+            option.starts_with("WITH PARSER ").then_some(option)
+        })
+    })
 }
 
 fn ansi_id(name: &str) -> String {
@@ -275,6 +301,35 @@ mod tests {
         let mut request = comment_request(column);
         edit(&mut request);
         merge_column_definition(CREATE_TABLE, column, &request).unwrap()
+    }
+
+    #[test]
+    fn fulltext_parser_is_read_from_its_own_index() {
+        let create_table = r#"CREATE TABLE `t` (
+  `body` text COMMENT 'FULLTEXT KEY `plain` /*!50100 WITH PARSER `x` */',
+  KEY `k` (`id`) COMMENT '/*!50100 WITH PARSER `x` */',
+  FULLTEXT KEY `plain` (`body`) COMMENT '/*!50100 WITH PARSER `x` */',
+  FULLTEXT KEY `f``t` (`a`,`body`) COMMENT 'x, y' /*!80000 INVISIBLE */ /*!50100 WITH PARSER `ngram` */ 
+) ENGINE=InnoDB"#;
+        for (index, expected) in [
+            ("k", None),
+            ("plain", None),
+            ("f`t", Some("WITH PARSER `ngram`")),
+            ("missing", None),
+        ] {
+            assert_eq!(
+                find_fulltext_parser(create_table, index),
+                expected,
+                "{index}"
+            );
+        }
+        assert_eq!(
+            find_fulltext_parser(
+                "CREATE TABLE \"t\" (\n  FULLTEXT KEY \"i\" (\"a\") /*!50100 WITH PARSER \"ngram\" */ \n)",
+                "i"
+            ),
+            Some("WITH PARSER \"ngram\"")
+        );
     }
 
     #[test]

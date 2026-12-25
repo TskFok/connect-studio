@@ -19,9 +19,9 @@ use crate::db_ws::db::{
     schema_compare, schema_sync, sqlite, sqlserver_ddl, sqlserver_objects,
 };
 use crate::db_ws::models::types::{
-    AddColumnRequest, AddForeignKeyRequest, AlterColumnRequest, ColumnInfo, CreateIndexColumn,
-    CreateIndexRequest, CreateTableRequest, CreateTriggerRequest, DatabaseInfo, DatabaseTableList,
-    DatabaseType, EventInfo, ForeignKeyInfo, IndexInfo, QueryResult, RoutineInfo, SessionInfo,
+    AddColumnRequest, AddForeignKeyRequest, AlterColumnRequest, ColumnInfo, CreateIndexRequest,
+    CreateTableRequest, CreateTriggerRequest, DatabaseInfo, DatabaseTableList, DatabaseType,
+    EventInfo, ForeignKeyInfo, IndexInfo, QueryResult, RoutineInfo, SessionInfo,
     SqlCompletionForeignKeyResult, SqlCompletionMetadata, SqlExecuteResult, TableInfo,
     TablePageResult, TriggerInfo,
 };
@@ -230,7 +230,7 @@ pub trait DatabaseAdapter: Send + Sync {
         request: &'a CreateIndexRequest,
     ) -> DdlFuture<'a>;
 
-    /// 执行 `index_sqls` 给出的重建语句；任一步失败时保留旧索引。
+    /// 执行 `rebuild_index_sqls` 给出的语句；任一步失败时保留旧索引。
     fn rebuild_index<'a>(
         &'a self,
         database: &'a str,
@@ -261,25 +261,17 @@ pub trait DatabaseAdapter: Send + Sync {
         index_name: &'a str,
     ) -> DdlFuture<'a, String>;
 
-    /// 部分（筛选）索引的 `WHERE` 条件；编辑请求不含该条件，重建时须原样保留。
-    fn index_predicate<'a>(
+    /// 用 `request` 替换索引 `original_name` 的全部语句，包括删除旧索引。
+    ///
+    /// 编辑表单只能表达名称、类型、方法、列、排序和注释，原索引的其他属性须从数据库读出并保留。
+    /// 先校验请求，再读取元数据；执行时须整体成功或失败。
+    fn rebuild_index_sqls<'a>(
         &'a self,
         database: &'a str,
         table: &'a str,
-        index_name: &'a str,
-    ) -> DdlFuture<'a, Option<String>>;
-
-    /// 索引的 `INCLUDE (...)` 子句；与 `WHERE` 条件一样不在编辑请求中，重建时须原样保留。
-    /// 已改为键列的列不再列出。默认返回 `None`，适用于没有 `INCLUDE` 列的引擎。
-    fn index_include_clause<'a>(
-        &'a self,
-        _database: &'a str,
-        _table: &'a str,
-        _index_name: &'a str,
-        _key_columns: &'a [CreateIndexColumn],
-    ) -> DdlFuture<'a, Option<String>> {
-        Box::pin(ready(Ok(None)))
-    }
+        original_name: &'a str,
+        request: &'a CreateIndexRequest,
+    ) -> DdlFuture<'a, Vec<String>>;
 
     /// 本表作为子表 (outgoing) 或作为父表被引用 (incoming) 的外键。
     fn list_foreign_keys<'a>(
@@ -549,9 +541,7 @@ pub trait DatabaseAdapter: Send + Sync {
         Ok(sqls)
     }
 
-    /// 索引新增或重建预览：重建时先删除旧索引。
-    /// 先完成 CREATE 校验，再读取删除旧索引所需的元数据。
-    /// 执行时须整体成功或失败，因此无法把多条 DDL 放进事务的 MySQL 改用单条语句。
+    /// 索引新增或重建预览。
     fn index_sqls<'a>(
         &'a self,
         database: &'a str,
@@ -559,23 +549,10 @@ pub trait DatabaseAdapter: Send + Sync {
         request: &'a CreateIndexRequest,
         original_name: Option<&'a str>,
     ) -> DdlFuture<'a, Vec<String>> {
-        Box::pin(async move {
-            let mut sqls = self.create_index_sqls(database, table, request)?;
-            if let Some(name) = original_name {
-                let drop_sql = self.drop_index_sql(database, table, name).await?;
-                if let Some(include) = self
-                    .index_include_clause(database, table, name, &request.columns)
-                    .await?
-                {
-                    sqls[0].push_str(&format!(" {include}"));
-                }
-                if let Some(predicate) = self.index_predicate(database, table, name).await? {
-                    sqls[0].push_str(&format!(" WHERE {predicate}"));
-                }
-                sqls.insert(0, drop_sql);
-            }
-            Ok(sqls)
-        })
+        match original_name {
+            None => Box::pin(ready(self.create_index_sqls(database, table, request))),
+            Some(name) => self.rebuild_index_sqls(database, table, name, request),
+        }
     }
 }
 
@@ -936,9 +913,14 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
         request: &'a CreateIndexRequest,
     ) -> DdlFuture<'a> {
         Box::pin(async move {
-            // MySQL 的 DDL 会隐式提交，因此重建只有一条语句。
-            let sql =
-                mysql_objects::build_rebuild_index_sql(database, table, original_name, request)?;
+            let sql = mysql_objects::rebuild_index_sql(
+                &self.pool,
+                database,
+                table,
+                original_name,
+                request,
+            )
+            .await?;
             mysql_ddl::run_sql(&self.pool, sql, "修改索引失败").await
         })
     }
@@ -976,28 +958,25 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
         )))
     }
 
-    fn index_sqls<'a>(
+    fn rebuild_index_sqls<'a>(
         &'a self,
         database: &'a str,
         table: &'a str,
+        original_name: &'a str,
         request: &'a CreateIndexRequest,
-        original_name: Option<&'a str>,
     ) -> DdlFuture<'a, Vec<String>> {
-        Box::pin(ready(match original_name {
-            None => self.create_index_sqls(database, table, request),
-            Some(name) => mysql_objects::build_rebuild_index_sql(database, table, name, request)
-                .map(|sql| vec![sql]),
-        }))
-    }
-
-    fn index_predicate<'a>(
-        &'a self,
-        _database: &'a str,
-        _table: &'a str,
-        _index_name: &'a str,
-    ) -> DdlFuture<'a, Option<String>> {
-        // MySQL 没有部分索引。
-        Box::pin(ready(Ok(None)))
+        Box::pin(async move {
+            // MySQL 的 DDL 会隐式提交，因此重建只有一条语句。
+            let sql = mysql_objects::rebuild_index_sql(
+                &self.pool,
+                database,
+                table,
+                original_name,
+                request,
+            )
+            .await?;
+            Ok(vec![sql])
+        })
     }
 
     fn list_foreign_keys<'a>(
@@ -1646,7 +1625,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
     ) -> DdlFuture<'a> {
         Box::pin(async move {
             let sqls = self
-                .index_sqls(database, table, request, Some(original_name))
+                .rebuild_index_sqls(database, table, original_name, request)
                 .await?;
             postgres_ddl::run_sqls(&self.handle.pool, "修改索引", &sqls).await
         })
@@ -1689,33 +1668,19 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         ))
     }
 
-    fn index_predicate<'a>(
+    fn rebuild_index_sqls<'a>(
         &'a self,
         database: &'a str,
         table: &'a str,
-        index_name: &'a str,
-    ) -> DdlFuture<'a, Option<String>> {
-        Box::pin(postgres_objects::index_predicate(
+        original_name: &'a str,
+        request: &'a CreateIndexRequest,
+    ) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(postgres_objects::rebuild_index_sqls(
             &self.handle.pool,
             database,
             table,
-            index_name,
-        ))
-    }
-
-    fn index_include_clause<'a>(
-        &'a self,
-        database: &'a str,
-        table: &'a str,
-        index_name: &'a str,
-        key_columns: &'a [CreateIndexColumn],
-    ) -> DdlFuture<'a, Option<String>> {
-        Box::pin(postgres_objects::index_include_clause(
-            &self.handle.pool,
-            database,
-            table,
-            index_name,
-            key_columns,
+            original_name,
+            request,
         ))
     }
 
@@ -2346,7 +2311,7 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
     ) -> DdlFuture<'a> {
         Box::pin(async move {
             let sqls = self
-                .index_sqls(database, table, request, Some(original_name))
+                .rebuild_index_sqls(database, table, original_name, request)
                 .await?;
             sqlite::execute_ddl_transaction(&self.pool, "修改索引", sqls).await
         })
@@ -2381,13 +2346,20 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
         Box::pin(ready(sqlite::build_drop_index_sql(database, index_name)))
     }
 
-    fn index_predicate<'a>(
+    fn rebuild_index_sqls<'a>(
         &'a self,
         database: &'a str,
-        _table: &'a str,
-        index_name: &'a str,
-    ) -> DdlFuture<'a, Option<String>> {
-        Box::pin(sqlite::index_predicate(&self.pool, database, index_name))
+        table: &'a str,
+        original_name: &'a str,
+        request: &'a CreateIndexRequest,
+    ) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(sqlite::rebuild_index_sqls(
+            &self.pool,
+            database,
+            table,
+            original_name,
+            request,
+        ))
     }
 
     fn list_foreign_keys<'a>(
@@ -2979,7 +2951,7 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
     ) -> DdlFuture<'a> {
         Box::pin(async move {
             let sqls = self
-                .index_sqls(database, table, request, Some(original_name))
+                .rebuild_index_sqls(database, table, original_name, request)
                 .await?;
             sqlserver_ddl::run_sqls(&self.pool, "修改索引失败", &sqls).await
         })
@@ -3016,30 +2988,19 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
         ))
     }
 
-    fn index_predicate<'a>(
+    fn rebuild_index_sqls<'a>(
         &'a self,
         database: &'a str,
         table: &'a str,
-        index_name: &'a str,
-    ) -> DdlFuture<'a, Option<String>> {
-        Box::pin(sqlserver_objects::index_predicate(
-            &self.pool, database, table, index_name,
-        ))
-    }
-
-    fn index_include_clause<'a>(
-        &'a self,
-        database: &'a str,
-        table: &'a str,
-        index_name: &'a str,
-        key_columns: &'a [CreateIndexColumn],
-    ) -> DdlFuture<'a, Option<String>> {
-        Box::pin(sqlserver_objects::index_include_clause(
+        original_name: &'a str,
+        request: &'a CreateIndexRequest,
+    ) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(sqlserver_objects::rebuild_index_sqls(
             &self.pool,
             database,
             table,
-            index_name,
-            key_columns,
+            original_name,
+            request,
         ))
     }
 
@@ -3721,13 +3682,14 @@ impl DatabaseAdapter for ClickHouseDatabaseAdapter {
         unsupported(DatabasePoolHandle::clickhouse_write_unsupported_error())
     }
 
-    fn index_predicate<'a>(
+    fn rebuild_index_sqls<'a>(
         &'a self,
         _database: &'a str,
         _table: &'a str,
-        _index_name: &'a str,
-    ) -> DdlFuture<'a, Option<String>> {
-        unsupported(DatabasePoolHandle::clickhouse_unsupported_error())
+        _original_name: &'a str,
+        _request: &'a CreateIndexRequest,
+    ) -> DdlFuture<'a, Vec<String>> {
+        unsupported(DatabasePoolHandle::clickhouse_write_unsupported_error())
     }
 
     fn list_foreign_keys<'a>(

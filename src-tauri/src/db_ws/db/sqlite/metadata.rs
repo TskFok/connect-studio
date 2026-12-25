@@ -1,7 +1,7 @@
 //! 库表列表、表结构与索引。
 
 use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
-use crate::db_ws::db::sql_tokens::sql_tokens;
+use crate::db_ws::db::sql_tokens::{sql_tokens, SqlToken, SqlTokenKind};
 use crate::db_ws::db::sql_utils::sqlite_id;
 use crate::db_ws::models::types::{
     ColumnInfo, CreateIndexRequest, DatabaseTableList, IndexColumnInfo, IndexInfo, TableInfo,
@@ -159,21 +159,24 @@ pub(super) fn list_indexes_on_conn(
     database: &str,
     table: &str,
 ) -> Result<Vec<IndexInfo>, String> {
+    // `key = 0` 的是 SQLite 自动附加的 rowid 或主键列，不是键列。
     let mut stmt = conn
-        .prepare(
+        .prepare(&format!(
             "SELECT il.name AS index_name,
                     il.\"unique\" AS unique_flag,
                     il.origin,
                     il.partial,
                     ix.seqno,
-                    ix.cid,
                     ix.name AS column_name,
                     ix.\"desc\" AS desc_flag,
-                    ix.coll
+                    schema.sql AS definition
              FROM pragma_index_list(?1, ?2) AS il
-             LEFT JOIN pragma_index_xinfo(il.name, ?2) AS ix
+             LEFT JOIN pragma_index_xinfo(il.name, ?2) AS ix ON ix.key = 1
+             LEFT JOIN {}.sqlite_schema AS schema
+                    ON schema.type = 'index' AND schema.name = il.name
              ORDER BY il.seq, ix.seqno",
-        )
+            sqlite_id(database)
+        ))
         .map_err(|e| format!("查询 SQLite 索引失败: {}", e))?;
     let mut rows = stmt
         .query([table, database])
@@ -211,24 +214,27 @@ pub(super) fn list_indexes_on_conn(
             pos
         };
 
-        let cid: Option<i64> = row.get("cid").unwrap_or(None);
-        let column_name: Option<String> = row.get("column_name").unwrap_or(None);
-        if cid.unwrap_or(-1) < 0 {
-            continue;
-        }
-        let Some(column_name) = column_name else {
+        let seqno: Option<i64> = row.get("seqno").unwrap_or(None);
+        let Some(seqno) = seqno else {
             continue;
         };
-        let seqno: Option<i64> = row.get("seqno").unwrap_or(None);
-        let desc_flag: Option<i64> = row.get("desc_flag").unwrap_or(None);
+        let descending = row.get::<_, i64>("desc_flag").unwrap_or(0) != 0;
+        let column_name: Option<String> = row.get("column_name").unwrap_or(None);
+        let column_name = match column_name {
+            Some(column_name) => column_name,
+            None => {
+                let definition: Option<String> = row.get("definition").unwrap_or(None);
+                definition
+                    .as_deref()
+                    .and_then(|sql| index_key_expression(sql, seqno as usize, descending))
+                    .ok_or_else(|| format!("无法读取 SQLite 索引 '{}' 的表达式", name))?
+                    .to_string()
+            }
+        };
         indexes[pos].columns.push(IndexColumnInfo {
             column_name,
-            seq_in_index: seqno.unwrap_or(0).saturating_add(1) as u32,
-            collation: Some(if desc_flag.unwrap_or(0) != 0 {
-                "D".to_string()
-            } else {
-                "A".to_string()
-            }),
+            seq_in_index: seqno.saturating_add(1) as u32,
+            collation: Some(if descending { "D" } else { "A" }.to_string()),
             sub_part: None,
         });
     }
@@ -246,10 +252,37 @@ pub(super) fn validate_sqlite_object_name(kind: &str, value: &str) -> Result<(),
     Ok(())
 }
 
+/// 编辑请求无法完整表达、重建时须从原索引保留的内容。
+#[derive(Debug, Default)]
+struct OriginalIndex {
+    keys: Vec<OriginalKey>,
+    /// 部分索引的 `WHERE` 条件。
+    predicate: Option<String>,
+}
+
+/// 原索引的一个键列。
+#[derive(Debug)]
+struct OriginalKey {
+    /// `list_indexes` 返回的列名；表达式列为表达式本身。
+    name: String,
+    is_expression: bool,
+    /// 显式指定的排序规则；表达式的排序规则已包含在表达式中。
+    collation: Option<String>,
+}
+
 pub fn build_sqlite_create_index_sql(
     database: &str,
     table: &str,
     request: &CreateIndexRequest,
+) -> Result<String, String> {
+    build_index_sql(database, table, request, &OriginalIndex::default())
+}
+
+fn build_index_sql(
+    database: &str,
+    table: &str,
+    request: &CreateIndexRequest,
+    original: &OriginalIndex,
 ) -> Result<String, String> {
     validate_sqlite_object_name("数据库名", database)?;
     validate_sqlite_object_name("表名", table)?;
@@ -265,6 +298,8 @@ pub fn build_sqlite_create_index_sql(
         }
         _ => "CREATE INDEX",
     };
+    // 同一列可以用不同的排序规则多次出现，依次对应。
+    let mut original_keys: Vec<&OriginalKey> = original.keys.iter().collect();
     let columns = request
         .columns
         .iter()
@@ -274,17 +309,32 @@ pub fn build_sqlite_create_index_sql(
                 Some(order) if order == "DESC" => "DESC",
                 _ => "ASC",
             };
-            Ok(format!("{} {}", sqlite_id(&column.column_name), order))
+            let key = original_keys
+                .iter()
+                .position(|key| key.name == column.column_name)
+                .map(|position| original_keys.remove(position));
+            let mut sql = match key {
+                Some(key) if key.is_expression => key.name.clone(),
+                _ => sqlite_id(&column.column_name),
+            };
+            if let Some(collation) = key.and_then(|key| key.collation.as_deref()) {
+                sql.push_str(&format!(" COLLATE {}", sqlite_id(collation)));
+            }
+            Ok(format!("{} {}", sql, order))
         })
         .collect::<Result<Vec<_>, String>>()?;
 
-    Ok(format!(
+    let mut sql = format!(
         "{} {} ON {} ({})",
         index_kind,
         sqlite_qualified_id(database, &request.index_name),
         sqlite_id(table),
         columns.join(", ")
-    ))
+    );
+    if let Some(predicate) = &original.predicate {
+        sql.push_str(&format!(" WHERE {predicate}"));
+    }
+    Ok(sql)
 }
 
 pub async fn create_index(
@@ -297,31 +347,115 @@ pub async fn create_index(
     execute_table_ddl(pool, "创建索引", database, table, sql).await
 }
 
-/// 部分索引的 `WHERE` 条件；普通索引或索引不存在时返回 `None`。
-pub async fn index_predicate(
+/// 约束维护的索引没有定义原文，也没有需要保留的内容。
+async fn load_original_index(
     pool: &Pool,
     database: &str,
     index_name: &str,
-) -> Result<Option<String>, String> {
-    let sql = format!(
-        "SELECT sql FROM {}.sqlite_schema WHERE type = 'index' AND name = ?1",
-        sqlite_id(database)
-    );
+) -> Result<OriginalIndex, String> {
+    let database = database.to_string();
     let index_name = index_name.to_string();
     let conn = pool
         .get()
         .await
         .map_err(|e| format!("获取 SQLite 连接失败: {}", e))?;
-    let definition = conn
-        .interact(move |conn| {
-            conn.query_row(&sql, [&index_name], |row| row.get::<_, Option<String>>(0))
-                .optional()
+    conn.interact(move |conn| {
+        let definition = conn
+            .query_row(
+                &format!(
+                    "SELECT sql FROM {}.sqlite_schema WHERE type = 'index' AND name = ?1",
+                    sqlite_id(&database)
+                ),
+                [&index_name],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()?
+            .flatten();
+        let Some(definition) = definition else {
+            return Ok(OriginalIndex::default());
+        };
+        let mut stmt = conn.prepare(
+            "SELECT name, \"desc\", coll FROM pragma_index_xinfo(?1, ?2)
+             WHERE key = 1 ORDER BY seqno",
+        )?;
+        let columns = stmt
+            .query_map([&index_name, &database], |row| {
+                Ok((row.get(0)?, row.get::<_, i64>(1)? != 0, row.get(2)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(OriginalIndex {
+            keys: parse_original_keys(&definition, columns),
+            predicate: parse_index_predicate(&definition).map(str::to_string),
         })
-        .await
-        .map_err(|e| format!("SQLite 索引定义任务失败: {}", e))?
-        .map_err(|e| format!("查询 SQLite 索引定义失败: {}", e))?
-        .flatten();
-    Ok(definition.and_then(|sql| parse_index_predicate(&sql).map(str::to_string)))
+    })
+    .await
+    .map_err(|e| format!("SQLite 索引定义任务失败: {}", e))?
+    .map_err(|e: rusqlite::Error| format!("查询 SQLite 索引定义失败: {}", e))
+}
+
+/// `columns` 为各键列的列名（表达式列没有）、是否降序和实际排序规则。
+fn parse_original_keys(
+    definition: &str,
+    columns: Vec<(Option<String>, bool, String)>,
+) -> Vec<OriginalKey> {
+    index_key_definitions(definition)
+        .into_iter()
+        .zip(columns)
+        .map(|(key, (column, descending, collation))| OriginalKey {
+            is_expression: column.is_none(),
+            collation: (column.is_some() && sql_tokens(key, false).any(|t| t.is("COLLATE")))
+                .then_some(collation),
+            name: column.unwrap_or_else(|| strip_key_order(key, descending).to_string()),
+        })
+        .collect()
+}
+
+/// 第 `position` 个键列的表达式原文，不含排序方向。
+fn index_key_expression(definition: &str, position: usize, descending: bool) -> Option<&str> {
+    let key = *index_key_definitions(definition).get(position)?;
+    Some(strip_key_order(key, descending))
+}
+
+/// 建索引原文中各键列的定义。
+pub(super) fn index_key_definitions(sql: &str) -> Vec<&str> {
+    let mut tokens = sql_tokens(sql, false);
+    let mut keys = Vec::new();
+    let Some(open) = tokens.find(|token| token.is("(")) else {
+        return keys;
+    };
+    let mut start = open.end;
+    let mut depth = 0usize;
+    for token in tokens {
+        match token.text {
+            "(" => depth += 1,
+            ")" if depth > 0 => depth -= 1,
+            "," | ")" if depth == 0 => {
+                keys.push(&sql[start..token.end - 1]);
+                start = token.end;
+                if token.is(")") {
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    keys
+}
+
+/// 去掉键列定义末尾的排序方向和首尾注释；行注释留在末尾会吞掉后面的语句。
+pub(super) fn strip_key_order(key: &str, descending: bool) -> &str {
+    let mut tokens: Vec<SqlToken> = sql_tokens(key, false)
+        .filter(|token| token.kind != SqlTokenKind::Comment)
+        .collect();
+    // `desc` 和 `asc` 也可以是列名，因此至少留下一个词。
+    let order = if descending { "DESC" } else { "ASC" };
+    if tokens.len() > 1 {
+        tokens.pop_if(|token| token.is(order));
+    }
+    match (tokens.first(), tokens.last()) {
+        (Some(first), Some(last)) => &key[first.end - first.text.len()..last.end],
+        _ => key,
+    }
 }
 
 /// SQLite 只保存建索引原文，条件是引号、注释和括号之外的 `WHERE` 之后的全部内容。
@@ -337,6 +471,21 @@ pub(super) fn parse_index_predicate(sql: &str) -> Option<&str> {
         }
     }
     None
+}
+
+/// 重建索引的语句。请求无法表达的内容取自原索引，见 [`OriginalIndex`]。
+pub async fn rebuild_index_sqls(
+    pool: &Pool,
+    database: &str,
+    table: &str,
+    original_name: &str,
+    request: &CreateIndexRequest,
+) -> Result<Vec<String>, String> {
+    build_sqlite_create_index_sql(database, table, request)?;
+    let drop_sql = build_drop_index_sql(database, original_name)?;
+    let original = load_original_index(pool, database, original_name).await?;
+    let create_sql = build_index_sql(database, table, request, &original)?;
+    Ok(vec![drop_sql, create_sql])
 }
 
 pub async fn delete_index(pool: &Pool, database: &str, index_name: &str) -> Result<(), String> {

@@ -13,8 +13,8 @@ use crate::db_ws::db::sql_utils::{sqlserver_id, sqlserver_str};
 use crate::db_ws::db::sqlserver::{normalize_sqlserver_error, SqlServerPool};
 use crate::db_ws::db::sqlserver_ddl::run_sqls;
 use crate::db_ws::models::types::{
-    AddForeignKeyRequest, CreateIndexColumn, CreateIndexRequest, CreateTriggerRequest,
-    ForeignKeyInfo, IndexColumnInfo, IndexInfo, RoutineInfo, SqlCompletionForeignKey, TriggerInfo,
+    AddForeignKeyRequest, CreateIndexRequest, CreateTriggerRequest, ForeignKeyInfo,
+    IndexColumnInfo, IndexInfo, RoutineInfo, SqlCompletionForeignKey, TriggerInfo,
 };
 use std::collections::BTreeMap;
 use tiberius::Row;
@@ -99,11 +99,30 @@ fn validate_index_request(request: &CreateIndexRequest) -> Result<bool, String> 
     Ok(unique)
 }
 
+/// 编辑请求无法表达、重建时须从原索引保留的属性。
+#[derive(Debug, Default)]
+struct PreservedIndexAttributes {
+    clustered: bool,
+    /// `INCLUDE` 的列名。
+    included: Vec<String>,
+    /// 筛选索引的 `WHERE` 条件。
+    predicate: Option<String>,
+}
+
 /// 构建创建索引语句；有注释时追加写入 `MS_Description` 扩展属性的语句。
 pub fn build_create_index_sqls(
     schema: &str,
     table: &str,
     request: &CreateIndexRequest,
+) -> Result<Vec<String>, String> {
+    build_index_sqls(schema, table, request, &PreservedIndexAttributes::default())
+}
+
+fn build_index_sqls(
+    schema: &str,
+    table: &str,
+    request: &CreateIndexRequest,
+    preserved: &PreservedIndexAttributes,
 ) -> Result<Vec<String>, String> {
     let unique = validate_index_request(request)?;
     let columns: Result<Vec<String>, String> = request
@@ -126,14 +145,38 @@ pub fn build_create_index_sqls(
         .collect();
 
     let index_name = request.index_name.trim();
-    let mut sqls = vec![format!(
-        "CREATE {}INDEX {} ON {}.{} ({})",
+    let mut create_sql = format!(
+        "CREATE {}{}INDEX {} ON {}.{} ({})",
         if unique { "UNIQUE " } else { "" },
+        if preserved.clustered {
+            "CLUSTERED "
+        } else {
+            ""
+        },
         sqlserver_id(index_name),
         sqlserver_id(schema),
         sqlserver_id(table),
         columns?.join(", ")
-    )];
+    );
+    // 已改为键列的 `INCLUDE` 列不能重复列出。
+    let included: Vec<String> = preserved
+        .included
+        .iter()
+        .filter(|name| {
+            request
+                .columns
+                .iter()
+                .all(|key| key.column_name.trim() != *name)
+        })
+        .map(|name| sqlserver_id(name))
+        .collect();
+    if !included.is_empty() {
+        create_sql.push_str(&format!(" INCLUDE ({})", included.join(", ")));
+    }
+    if let Some(predicate) = &preserved.predicate {
+        create_sql.push_str(&format!(" WHERE {predicate}"));
+    }
+    let mut sqls = vec![create_sql];
     let comment = request.comment.as_deref().unwrap_or_default().trim();
     if !comment.is_empty() {
         sqls.push(format!(
@@ -372,77 +415,68 @@ pub async fn drop_index(
     run_sql(pool, "删除索引失败", &sql).await
 }
 
-/// 筛选索引的 `WHERE` 条件；普通索引或索引不存在时返回 `None`。
-pub async fn index_predicate(
+/// 重建索引的语句：保留原索引的聚集属性、`INCLUDE` 列和筛选条件。
+pub async fn rebuild_index_sqls(
     pool: &SqlServerPool,
     schema: &str,
     table: &str,
-    index_name: &str,
-) -> Result<Option<String>, String> {
-    let mut client = pool
-        .get()
-        .await
-        .map_err(|e| normalize_sqlserver_error("获取连接失败", e.to_string()))?;
-    let row = client
-        .simple_query(format!(
-            "SELECT i.filter_definition AS predicate \
-             FROM sys.indexes i \
-             JOIN sys.tables t ON t.object_id = i.object_id \
-             JOIN sys.schemas s ON s.schema_id = t.schema_id \
-             WHERE s.name = {} AND t.name = {} AND i.name = {}",
-            n_str(schema),
-            n_str(table),
-            n_str(index_name)
-        ))
-        .await
-        .map_err(|e| normalize_sqlserver_error("查询索引条件失败", e.to_string()))?
-        .into_row()
-        .await
-        .map_err(|e| normalize_sqlserver_error("读取索引条件失败", e.to_string()))?;
-    Ok(row.and_then(|row| row_opt_string(&row, "predicate")))
+    original_name: &str,
+    request: &CreateIndexRequest,
+) -> Result<Vec<String>, String> {
+    build_create_index_sqls(schema, table, request)?;
+    let mut sqls = vec![preview_drop_index(pool, schema, table, original_name).await?];
+    let preserved = load_preserved_attributes(pool, schema, table, original_name).await?;
+    sqls.extend(build_index_sqls(schema, table, request, &preserved)?);
+    Ok(sqls)
 }
 
-/// 索引的 `INCLUDE (...)` 子句，不含已列入 `key_columns` 的列；没有剩余列或索引不存在时返回 `None`。
-///
-/// 列存储索引的列在目录中也标为 `is_included_column`，因此只查询行存储非聚集索引。
-pub async fn index_include_clause(
+/// 列存储索引的列在目录中也标为 `is_included_column`，因此只取行存储非聚集索引的 `INCLUDE` 列。
+async fn load_preserved_attributes(
     pool: &SqlServerPool,
     schema: &str,
     table: &str,
     index_name: &str,
-    key_columns: &[CreateIndexColumn],
-) -> Result<Option<String>, String> {
+) -> Result<PreservedIndexAttributes, String> {
     let mut client = pool
         .get()
         .await
         .map_err(|e| normalize_sqlserver_error("获取连接失败", e.to_string()))?;
     let rows = client
         .simple_query(format!(
-            "SELECT c.name AS column_name \
+            "SELECT CAST(CASE WHEN i.type = 1 THEN 1 ELSE 0 END AS bit) AS is_clustered, \
+                    i.filter_definition AS predicate, \
+                    c.name AS included_column \
              FROM sys.indexes i \
              JOIN sys.tables t ON t.object_id = i.object_id \
              JOIN sys.schemas s ON s.schema_id = t.schema_id \
-             JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
-             JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id \
+             LEFT JOIN sys.index_columns ic \
+               ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
+              AND i.type = 2 AND ic.is_included_column = 1 \
+             LEFT JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id \
              WHERE s.name = {} AND t.name = {} AND i.name = {} \
-               AND i.type = 2 AND ic.is_included_column = 1 \
              ORDER BY ic.index_column_id",
             n_str(schema),
             n_str(table),
             n_str(index_name)
         ))
         .await
-        .map_err(|e| normalize_sqlserver_error("查询索引 INCLUDE 列失败", e.to_string()))?
+        .map_err(|e| normalize_sqlserver_error("查询索引属性失败", e.to_string()))?
         .into_first_result()
         .await
-        .map_err(|e| normalize_sqlserver_error("读取索引 INCLUDE 列失败", e.to_string()))?;
-    let columns: Vec<String> = rows
-        .iter()
-        .map(|row| row_string(row, "column_name"))
-        .filter(|name| key_columns.iter().all(|key| key.column_name.trim() != name))
-        .map(|name| sqlserver_id(&name))
-        .collect();
-    Ok((!columns.is_empty()).then(|| format!("INCLUDE ({})", columns.join(", "))))
+        .map_err(|e| normalize_sqlserver_error("读取索引属性失败", e.to_string()))?;
+    Ok(PreservedIndexAttributes {
+        clustered: rows
+            .first()
+            .and_then(|row| row.get::<bool, _>("is_clustered"))
+            .unwrap_or(false),
+        included: rows
+            .iter()
+            .filter_map(|row| row_opt_string(row, "included_column"))
+            .collect(),
+        predicate: rows
+            .first()
+            .and_then(|row| row_opt_string(row, "predicate")),
+    })
 }
 
 pub async fn preview_drop_index(
@@ -1470,6 +1504,40 @@ mod tests {
         assert_eq!(
             build_create_index_sqls("dbo", "orders", &blank).unwrap(),
             sqls[..1]
+        );
+    }
+
+    #[test]
+    fn build_index_sqls_keeps_attributes_missing_from_request() {
+        let mut request = CreateIndexRequest {
+            index_name: "i".to_string(),
+            index_type: "UNIQUE".to_string(),
+            index_method: None,
+            columns: vec![CreateIndexColumn {
+                column_name: "a".to_string(),
+                length: None,
+                order: Some("ASC".to_string()),
+            }],
+            comment: None,
+        };
+        let clustered = PreservedIndexAttributes {
+            clustered: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            build_index_sqls("dbo", "t", &request, &clustered).unwrap(),
+            ["CREATE UNIQUE CLUSTERED INDEX [i] ON [dbo].[t] ([a] ASC)"]
+        );
+
+        request.index_type = "INDEX".to_string();
+        let covering = PreservedIndexAttributes {
+            included: vec!["a".to_string(), "b]".to_string()],
+            predicate: Some("([a]>(0))".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(
+            build_index_sqls("dbo", "t", &request, &covering).unwrap(),
+            ["CREATE INDEX [i] ON [dbo].[t] ([a] ASC) INCLUDE ([b]]]) WHERE ([a]>(0))"]
         );
     }
 

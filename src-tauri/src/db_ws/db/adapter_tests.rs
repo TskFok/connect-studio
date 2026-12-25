@@ -602,17 +602,13 @@ async fn index_previews_use_each_engine_dialect() {
             adapter.index_sqls("app", "t", &request, None).await,
             expected
         );
-        // 其余引擎重建时要读取旧索引的元数据，由各自的生命周期测试覆盖。
-        let rebuilt = match database_type {
-            DatabaseType::MySql => Ok(vec!["ALTER TABLE `app`.`t` DROP INDEX `old`, \
-                 ADD UNIQUE INDEX `idx` (`b` DESC, `a` ASC) COMMENT 'it''s'"
-                .to_string()]),
-            DatabaseType::ClickHouse => expected,
-            _ => continue,
-        };
+        // 重建时要读取旧索引的元数据，由各自的生命周期测试覆盖。
+        if database_type != DatabaseType::ClickHouse {
+            continue;
+        }
         assert_eq!(
             adapter.index_sqls("app", "t", &request, Some("old")).await,
-            rebuilt
+            expected
         );
     }
 }
@@ -1133,6 +1129,34 @@ async fn assert_index_rebuild_keeps_clauses(
     adapter.drop_index(database, table, name).await.unwrap();
 }
 
+/// 与编辑表单相同：从索引列表回填请求，不做任何改动。
+async fn unchanged_index_request(
+    adapter: &dyn DatabaseAdapter,
+    database: &str,
+    table: &str,
+    name: &str,
+) -> CreateIndexRequest {
+    let indexes = adapter.list_indexes(database, table).await.unwrap();
+    let index = indexes.into_iter().find(|i| i.name == name).unwrap();
+    CreateIndexRequest {
+        index_name: index.name,
+        index_type: if index.unique { "UNIQUE" } else { "INDEX" }.into(),
+        index_method: Some(index.index_type),
+        columns: index
+            .columns
+            .into_iter()
+            .map(|column| CreateIndexColumn {
+                column_name: column.column_name,
+                length: column.sub_part.map(|length| length as u32),
+                order: column
+                    .collation
+                    .map(|c| if c == "D" { "DESC" } else { "ASC" }.into()),
+            })
+            .collect(),
+        comment: Some(index.comment).filter(|comment| !comment.is_empty()),
+    }
+}
+
 /// 把索引改为只以 `column` 为键列时预览的 `CREATE INDEX` 语句。
 async fn index_rebuild_preview(
     adapter: &dyn DatabaseAdapter,
@@ -1295,6 +1319,121 @@ async fn sqlite_index_lifecycle_and_foreign_key_listing() {
     assert_eq!(completion.foreign_keys.len(), 1);
 }
 
+/// 不做改动直接保存时，表达式列、排序规则、排序方向和条件都不变。
+#[tokio::test]
+async fn sqlite_unchanged_index_rebuild_keeps_definition() {
+    let pool = sqlite_pool();
+    let execute = |sql: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let conn = pool.get().await.unwrap();
+            conn.interact(move |conn| conn.execute_batch(sql))
+                .await
+                .unwrap()
+                .unwrap();
+        }
+    };
+    execute(
+        "CREATE TABLE t (a TEXT, \"b\"\"c\" TEXT COLLATE NOCASE, desc INTEGER);
+         CREATE INDEX i_collate ON t (a COLLATE NOCASE DESC, a, \"b\"\"c\", (\"b\"\"c\" COLLATE rtrim));
+         CREATE INDEX i_expression ON t (lower(a) COLLATE NOCASE DESC, desc, a || ',)' -- 备注
+           ) WHERE a <> 'x';
+         CREATE UNIQUE INDEX i_only_expression ON t (abs(desc));
+         CREATE TABLE w (id TEXT PRIMARY KEY, v TEXT) WITHOUT ROWID;
+         CREATE INDEX i_without_rowid ON w (v);",
+    )
+    .await;
+    let catalog = || async {
+        let conn = pool.get().await.unwrap();
+        conn.interact(|conn| {
+            conn.prepare(
+                "SELECT s.name, l.\"unique\", l.partial, x.cid, x.name, x.\"desc\", x.coll, x.key
+                 FROM sqlite_schema s
+                 JOIN pragma_index_list(s.tbl_name) l ON l.name = s.name
+                 JOIN pragma_index_xinfo(s.name) x
+                 WHERE s.type = 'index' ORDER BY s.name, x.seqno",
+            )
+            .unwrap()
+            .query_map([], |row| {
+                (0..8)
+                    .map(|column| row.get::<_, rusqlite::types::Value>(column))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .unwrap()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+        })
+        .await
+        .unwrap()
+    };
+    let adapter =
+        DatabasePoolHandle::Sqlite(SqlitePoolHandle { pool: pool.clone() }).into_adapter();
+    assert_eq!(
+        index_summaries(adapter.as_ref(), "main", "t").await,
+        [
+            r#"i_collate BTREE (a D, a A, b"c A, b"c A)"#,
+            "i_expression BTREE (lower(a) COLLATE NOCASE D, desc A, a || ',)' A) partial",
+            "i_only_expression BTREE unique (abs(desc) A)",
+        ]
+    );
+    // 自动附加的主键列不是键列。
+    assert!(index_summaries(adapter.as_ref(), "main", "w")
+        .await
+        .contains(&"i_without_rowid BTREE (v A)".to_string()));
+
+    let before = catalog().await;
+    // 第二次重建验证改写后的定义仍能完整读回。
+    for _ in 0..2 {
+        for (table, name, create) in [
+            (
+                "t",
+                "i_collate",
+                r#"CREATE INDEX "main"."i_collate" ON "t" ("a" COLLATE "NOCASE" DESC, "a" ASC, "b""c" ASC, "b""c" COLLATE "rtrim" ASC)"#,
+            ),
+            (
+                "t",
+                "i_expression",
+                r#"CREATE INDEX "main"."i_expression" ON "t" (lower(a) COLLATE NOCASE DESC, "desc" ASC, a || ',)' ASC) WHERE a <> 'x'"#,
+            ),
+            (
+                "t",
+                "i_only_expression",
+                r#"CREATE UNIQUE INDEX "main"."i_only_expression" ON "t" (abs(desc) ASC)"#,
+            ),
+            (
+                "w",
+                "i_without_rowid",
+                r#"CREATE INDEX "main"."i_without_rowid" ON "w" ("v" ASC)"#,
+            ),
+        ] {
+            let request = unchanged_index_request(adapter.as_ref(), "main", table, name).await;
+            let sqls = adapter
+                .index_sqls("main", table, &request, Some(name))
+                .await
+                .unwrap();
+            assert_eq!(sqls[1..], [create]);
+            adapter
+                .rebuild_index("main", table, name, &request)
+                .await
+                .unwrap();
+        }
+        assert_eq!(catalog().await, before);
+    }
+
+    // 只保留仍在使用的键列的属性。
+    let mut request = unchanged_index_request(adapter.as_ref(), "main", "t", "i_expression").await;
+    request.columns.remove(1);
+    request.columns[1].column_name = "a".into();
+    let sqls = adapter
+        .index_sqls("main", "t", &request, Some("i_expression"))
+        .await
+        .unwrap();
+    assert_eq!(
+        sqls[1],
+        r#"CREATE INDEX "main"."i_expression" ON "t" (lower(a) COLLATE NOCASE DESC, "a" ASC) WHERE a <> 'x'"#
+    );
+}
+
 #[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
 async fn mysql_live_routine_and_event_lifecycle() {
@@ -1432,6 +1571,209 @@ async fn mysql_live_index_and_foreign_key_lifecycle() {
         .await
         .is_empty());
     adapter.drop_database(database).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向 MySQL 8.0 或 MariaDB 10.6 以上的隔离测试数据库"]
+async fn mysql_live_index_rebuild_keeps_hidden_index() {
+    use mysql_async::prelude::*;
+    let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+    let (pool, adapter) = mysql_adapter(&url);
+    let database = "adapter_hidden_index";
+    adapter.create_database(database, CHARSET).await.unwrap();
+    let mut conn = pool.get_conn().await.unwrap();
+    let version: String = conn.query_first("SELECT VERSION()").await.unwrap().unwrap();
+    let option = if version.contains("MariaDB") {
+        "IGNORED"
+    } else {
+        "INVISIBLE"
+    };
+    conn.query_drop(format!(
+        "CREATE TABLE adapter_hidden_index.t (a int, b int, INDEX `i'x` (a) {option}, INDEX shown (b))"
+    ))
+    .await
+    .unwrap();
+    // 第二次重建验证隐藏状态确实写入了数据库。
+    for _ in 0..2 {
+        for (name, suffix) in [("i'x", format!(" {option}")), ("shown", String::new())] {
+            let request = unchanged_index_request(adapter.as_ref(), database, "t", name).await;
+            let column = &request.columns[0].column_name;
+            assert_eq!(
+                adapter
+                    .index_sqls(database, "t", &request, Some(name))
+                    .await
+                    .unwrap(),
+                [format!(
+                    "ALTER TABLE `{database}`.`t` DROP INDEX `{name}`, \
+                     ADD INDEX `{name}` (`{column}` ASC) USING BTREE{suffix}"
+                )]
+            );
+            adapter
+                .rebuild_index(database, "t", name, &request)
+                .await
+                .unwrap();
+        }
+    }
+    adapter.drop_database(database).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向 MySQL 5.7 以上的隔离测试数据库；MariaDB 没有 ngram 解析器"]
+async fn mysql_live_index_rebuild_keeps_fulltext_parser() {
+    use mysql_async::prelude::*;
+    let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+    let (pool, adapter) = mysql_adapter(&url);
+    let database = "adapter_fulltext_parser";
+    adapter.create_database(database, CHARSET).await.unwrap();
+    let mut conn = pool.get_conn().await.unwrap();
+    conn.query_drop(
+        "CREATE TABLE adapter_fulltext_parser.t (id int PRIMARY KEY, a varchar(64), b varchar(64), \
+         FULLTEXT INDEX `f``t` (a, b) WITH PARSER ngram COMMENT 'x, y', FULLTEXT INDEX plain (a))",
+    )
+    .await
+    .unwrap();
+    let show_create = "SHOW CREATE TABLE adapter_fulltext_parser.t";
+    let mut request = unchanged_index_request(adapter.as_ref(), database, "t", "f`t").await;
+    // 全文索引的种类和方法与表单一致。
+    request.index_type = "FULLTEXT".into();
+    request.index_method = None;
+    let (_, before): (String, String) = conn.query_first(show_create).await.unwrap().unwrap();
+    assert_eq!(
+        adapter
+            .index_sqls(database, "t", &request, Some("f`t"))
+            .await
+            .unwrap(),
+        [
+            "ALTER TABLE `adapter_fulltext_parser`.`t` DROP INDEX `f``t`, \
+             ADD FULLTEXT INDEX `f``t` (`a`, `b`) COMMENT 'x, y' WITH PARSER `ngram`"
+        ]
+    );
+    adapter
+        .rebuild_index(database, "t", "f`t", &request)
+        .await
+        .unwrap();
+    let (_, after): (String, String) = conn.query_first(show_create).await.unwrap().unwrap();
+    let sorted = |sql: &str| {
+        let mut lines: Vec<String> = sql
+            .lines()
+            .map(|line| line.trim().trim_end_matches(',').trim_end().to_string())
+            .collect();
+        lines.sort();
+        lines
+    };
+    assert_eq!(sorted(&after), sorted(&before));
+    // ngram 按两个字切分，内置解析器匹配不到词中间的内容。
+    conn.query_drop("INSERT INTO adapter_fulltext_parser.t VALUES (1, '数据库管理', '')")
+        .await
+        .unwrap();
+    let matched: Option<i32> = conn
+        .query_first(
+            "SELECT id FROM adapter_fulltext_parser.t WHERE MATCH (a, b) AGAINST ('据库' IN BOOLEAN MODE)",
+        )
+        .await
+        .unwrap();
+    assert_eq!(matched, Some(1));
+
+    // 使用内置解析器的索引，以及改成普通索引时，都不带解析器。
+    request.index_name = "plain".into();
+    request.comment = None;
+    request.columns.truncate(1);
+    let plain = adapter
+        .index_sqls(database, "t", &request, Some("plain"))
+        .await
+        .unwrap();
+    request.index_type = "INDEX".into();
+    let normal = adapter
+        .index_sqls(database, "t", &request, Some("f`t"))
+        .await
+        .unwrap();
+    for sql in [&plain[0], &normal[0]] {
+        assert!(!sql.contains("PARSER"), "{sql}");
+    }
+    adapter.drop_database(database).await.unwrap();
+}
+
+/// 不做改动直接保存时，重建前后的索引定义完全相同。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向 PostgreSQL 15 以上的隔离测试数据库"]
+async fn postgres_live_unchanged_index_rebuild_keeps_definition() {
+    let url = std::env::var("DB_CONNECT_TEST_POSTGRES_URL").expect("isolated PostgreSQL URL");
+    let pool = postgres_pool(&url, 2);
+    let client = pool.get().await.unwrap();
+    client
+        .batch_execute(
+            "CREATE SCHEMA adapter_index_attributes;
+             SET search_path = adapter_index_attributes;
+             CREATE EXTENSION pg_trgm;
+             CREATE TABLE t (id int, \"Na\"\"me\" text, name varchar(64), note text);
+             CREATE INDEX i_class ON t (name varchar_pattern_ops, name, note text_pattern_ops DESC NULLS LAST);
+             CREATE INDEX i_collate ON t (\"Na\"\"me\" COLLATE \"C\" text_pattern_ops, id NULLS FIRST);
+             CREATE INDEX i_expression ON t (lower(name) text_pattern_ops, (id + 1) DESC, id, \
+               (id * 2), ((ARRAY['a],)', note])[1]) COLLATE \"C\");
+             CREATE INDEX i_gin ON t USING gin (note gin_trgm_ops, lower(name) gin_trgm_ops);
+             CREATE INDEX i_gist ON t USING gist (note gist_trgm_ops (siglen = 32)) INCLUDE (id);
+             CREATE INDEX i_hash ON t USING hash (note text_pattern_ops) WITH (fillfactor = 60);
+             CREATE UNIQUE INDEX i_unique ON t (id, lower(note)) INCLUDE (name, \"Na\"\"me\") \
+               NULLS NOT DISTINCT WITH (fillfactor = 70) WHERE note <> ' WHERE ';
+             COMMENT ON INDEX i_gin IS 'it''s';
+             RESET search_path;",
+        )
+        .await
+        .unwrap();
+    let definitions = || async {
+        client
+            .query(
+                "SELECT i.relname::text, pg_get_indexdef(i.oid), obj_description(i.oid, 'pg_class'), \
+                        i.oid \
+                 FROM pg_index ix JOIN pg_class i ON i.oid = ix.indexrelid \
+                 WHERE ix.indrelid = 'adapter_index_attributes.t'::regclass ORDER BY 1",
+                &[],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| {
+                let definition: (String, String, Option<String>) =
+                    (row.get(0), row.get(1), row.get(2));
+                (definition, row.get::<_, u32>(3))
+            })
+            .unzip::<_, _, Vec<_>, Vec<_>>()
+    };
+    let adapter = postgres_adapter(pool.clone());
+    let schema = "adapter_index_attributes";
+    let (before, old_oids) = definitions().await;
+    assert_eq!(before.len(), 7);
+    for (name, _, _) in &before {
+        let request = unchanged_index_request(adapter.as_ref(), schema, "t", name).await;
+        adapter
+            .rebuild_index(schema, "t", name, &request)
+            .await
+            .unwrap_or_else(|error| panic!("{name}: {error}"));
+    }
+    let (after, new_oids) = definitions().await;
+    assert_eq!(after, before);
+    assert!(old_oids.iter().all(|oid| !new_oids.contains(oid)));
+
+    // 改动其他部分时，未改动的表达式列和操作符类仍然保留。
+    let mut request = unchanged_index_request(adapter.as_ref(), schema, "t", "i_expression").await;
+    assert_eq!(request.columns[0].column_name, "lower((name)::text)");
+    request.columns.truncate(2);
+    request.columns.swap(0, 1);
+    adapter
+        .rebuild_index(schema, "t", "i_expression", &request)
+        .await
+        .unwrap();
+    let (after, _) = definitions().await;
+    assert!(
+        after[2]
+            .1
+            .ends_with("USING btree (((id + 1)) DESC, lower((name)::text) text_pattern_ops)"),
+        "{after:?}"
+    );
+    client
+        .batch_execute("DROP SCHEMA adapter_index_attributes CASCADE")
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -1594,6 +1936,45 @@ async fn sqlserver_live_index_and_foreign_key_lifecycle() {
         "CREATE INDEX [idx_columnar] ON [adapter_objects].[columnar] ([a] ASC)"
     );
     adapter.drop_table(schema, "columnar").await.unwrap();
+    // 聚集属性不在请求中，第二次重建验证它确实写入了数据库。
+    for unique in ["", "UNIQUE "] {
+        let create = format!(
+            "CREATE {unique}CLUSTERED INDEX idx_clustered ON adapter_objects.child (tenant)"
+        );
+        pool.get()
+            .await
+            .unwrap()
+            .simple_query(create)
+            .await
+            .unwrap()
+            .into_results()
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            let mut request =
+                unchanged_index_request(adapter.as_ref(), schema, "child", "idx_clustered").await;
+            // SQL Server 表单不提交索引方法。
+            request.index_method = None;
+            assert_eq!(
+                adapter
+                    .index_sqls(schema, "child", &request, Some("idx_clustered"))
+                    .await
+                    .unwrap()[1],
+                format!(
+                    "CREATE {unique}CLUSTERED INDEX [idx_clustered] \
+                     ON [adapter_objects].[child] ([tenant] ASC)"
+                )
+            );
+            adapter
+                .rebuild_index(schema, "child", "idx_clustered", &request)
+                .await
+                .unwrap();
+        }
+        adapter
+            .drop_index(schema, "child", "idx_clustered")
+            .await
+            .unwrap();
+    }
     assert_index_rebuild_keeps_clauses(
         adapter.as_ref(),
         schema,

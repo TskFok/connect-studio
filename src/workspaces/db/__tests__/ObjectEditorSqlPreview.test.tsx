@@ -363,6 +363,48 @@ describe("索引和触发器 SQL 预览", () => {
     );
   });
 
+  it("编辑 PostgreSQL 表达式索引时不改直接保存会原样提交表达式，且不附加排序", async () => {
+    activateConnection("postgres");
+    const onSuccess = vi.fn();
+    const expression = "lower((name)::text)";
+    render(
+      <IndexEditor
+        {...context}
+        onCancel={vi.fn()}
+        onSuccess={onSuccess}
+        tableColumns={columns}
+        editingIndex={{
+          ...originalIndex,
+          index_type: "GIN",
+          columns: [
+            {
+              column_name: expression,
+              seq_in_index: 1,
+              collation: null,
+              sub_part: null,
+            },
+          ],
+        }}
+      />
+    );
+    expect(screen.getByLabelText("第 1 列")).toHaveTextContent(expression);
+    fireEvent.click(screen.getByRole("button", { name: /保\s*存/ }));
+    await waitFor(() => expect(onSuccess).toHaveBeenCalled());
+    expect(invoke).toHaveBeenCalledWith(
+      "rebuild_index",
+      {
+        ...context,
+        originalName: "idx_old",
+        request: expect.objectContaining({
+          columns: [
+            { column_name: expression, length: undefined, order: undefined },
+          ],
+        }),
+      },
+      undefined
+    );
+  });
+
   it("编辑触发器时不改直接保存会原样提交语句体和名称", async () => {
     activateConnection("sqlite");
     const { onSuccess } = renderEditor("trigger", true, {
