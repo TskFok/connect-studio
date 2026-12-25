@@ -270,14 +270,67 @@ pub fn strip_export_schema_qualifiers(ddl: &str, schema: &str) -> String {
     out
 }
 
+/// 跳过单引号字符串的剩余部分；没有闭合或可能以 `\'` 结束时返回 `None`。
+///
+/// `\'` 是否结束字符串取决于引擎和 `NO_BACKSLASH_ESCAPES`；其余内容在各种规则下都不会越过结束引号。
+fn skip_string_literal(chars: &mut std::str::Chars) -> Option<()> {
+    loop {
+        match chars.next()? {
+            '\'' => return Some(()),
+            '\\' if chars.next()? == '\'' => return None,
+            _ => {}
+        }
+    }
+}
+
+/// WHERE 子句中字符串以外的文本，每个字符串替换为一个空格。
+///
+/// 各引擎对字符串起止的判断可能不同时返回 `None`：带引号的标识符含单引号或反斜杠、
+/// 美元引号，以及 MySQL 的 `#` 注释。
+fn where_text_outside_strings(clause: &str) -> Option<String> {
+    let mut outside = String::new();
+    let mut chars = clause.chars();
+    while let Some(c) = chars.next() {
+        let close = match c {
+            '\'' => {
+                skip_string_literal(&mut chars)?;
+                outside.push(' ');
+                continue;
+            }
+            '"' | '`' => c,
+            '[' => ']',
+            '#' | '$' => return None,
+            _ => {
+                outside.push(c);
+                continue;
+            }
+        };
+        outside.push(c);
+        loop {
+            let inner = chars.next()?;
+            if matches!(inner, '\'' | '\\') {
+                return None;
+            }
+            outside.push(inner);
+            if inner == close {
+                break;
+            }
+        }
+    }
+    Some(outside)
+}
+
 /// 校验客户端传入的 where_clause，拒绝可能导致 SQL 注入的模式（防御深度加固）。
 /// 前端通过 WhereFilterBuilder 生成的子句应已安全，此校验防止绕过前端直接调用时的注入。
+/// 筛选值写在字符串里，不会被当作 SQL，不受限制；无法确定字符串的起止时检查全文。
 /// 返回 Ok(()) 表示通过，Err(msg) 表示拒绝。
 pub fn validate_where_clause(clause: &str) -> Result<(), String> {
     let clause = clause.trim();
     if clause.is_empty() {
         return Ok(());
     }
+    let outside = where_text_outside_strings(clause);
+    let clause = outside.as_deref().unwrap_or(clause);
     if clause.contains(';') {
         return Err("WHERE 子句包含非法字符".to_string());
     }
@@ -369,9 +422,7 @@ pub fn validate_engine_name(engine: &str) -> Result<(), String> {
 }
 
 /// 去掉单引号字符串后剩余的文本；引号没有闭合时返回 `None`。
-///
-/// `\'` 是否结束字符串取决于引擎和 `NO_BACKSLASH_ESCAPES`，同样返回 `None`；其余内容在各种规则下
-/// 都不会越过结束引号。双写的引号相当于两个相邻的字符串，不需要特殊处理。
+/// 双写的引号相当于两个相邻的字符串，不需要特殊处理。
 fn strip_string_literals(sql: &str) -> Option<String> {
     let mut outside = String::new();
     let mut chars = sql.chars();
@@ -380,13 +431,7 @@ fn strip_string_literals(sql: &str) -> Option<String> {
             outside.push(c);
             continue;
         }
-        loop {
-            match chars.next()? {
-                '\'' => break,
-                '\\' if chars.next()? == '\'' => return None,
-                _ => {}
-            }
-        }
+        skip_string_literal(&mut chars)?;
     }
     Some(outside)
 }
@@ -616,6 +661,37 @@ mod tests {
         assert!(validate_where_clause("`id` > 1 AND `status` = 'active'").is_ok());
         assert!(validate_where_clause("`col` IS NULL").is_ok());
         assert!(validate_where_clause("`col` LIKE '%search%'").is_ok());
+    }
+
+    #[test]
+    fn where_clause_allows_any_text_inside_string_values() {
+        for clause in [
+            "`a` = 'x; y'",
+            "`a` = 'it''s -- /* ok */'",
+            r"`a` = 'C:\\' AND `b` LIKE '% UNION SELECT %'",
+            "[a] IN (N'EXECUTE ;', N'中文; ')",
+            "\"a\" = 'sleep(1); drop' OR \"b\" = 1",
+            r"[path] = 'C:\'",
+        ] {
+            assert_eq!(validate_where_clause(clause), Ok(()), "{clause}");
+        }
+        for clause in [
+            "`a` = 'x'; DROP TABLE t",
+            "`a` = 'x' UNION SELECT 1",
+            "`a` = 'x'UNION SELECT 1",
+            "`a` = 'x' -- '",
+            "`a` = 'x' /* '*/ OR 1=1 -- '",
+            // 以下各例中字符串的起止因引擎而异，不能据此跳过检查。
+            r"`a` = 'x\'; DROP TABLE t; -- '",
+            "\"x'\" = 1; DROP TABLE t; --'",
+            "`x'` = 1; DROP TABLE t; --'",
+            "[x'] = 1; DROP TABLE t; --'",
+            "1 = 1 # '\n; DROP TABLE t; -- '",
+            "a = $$'$$; DROP TABLE t; --'",
+            "`a` = 'x; DROP TABLE t",
+        ] {
+            assert!(validate_where_clause(clause).is_err(), "{clause}");
+        }
     }
 
     #[test]
