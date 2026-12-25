@@ -1073,8 +1073,9 @@ async fn ensure_editable_table_on_client(
     schema: &str,
     table: &str,
 ) -> Result<SqlServerRowLocator, String> {
+    // type 是 char(2)，不去掉补齐的空格会得到 "U "。
     let object_sql = format!(
-        "SELECT o.type \
+        "SELECT RTRIM(o.type) AS type \
          FROM sys.objects o \
          JOIN sys.schemas s ON s.schema_id = o.schema_id \
          WHERE s.name = N{} AND o.name = N{} AND o.type IN ('U', 'V')",

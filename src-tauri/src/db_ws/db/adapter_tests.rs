@@ -1452,7 +1452,8 @@ async fn postgres_live_index_and_foreign_key_lifecycle() {
     adapter.drop_database(schema).await.unwrap();
 }
 
-fn sqlserver_live_adapter() -> (super::sqlserver::SqlServerPool, Box<dyn DatabaseAdapter>) {
+pub(super) fn sqlserver_live_adapter() -> (super::sqlserver::SqlServerPool, Box<dyn DatabaseAdapter>)
+{
     let url = std::env::var("DB_CONNECT_TEST_SQLSERVER_URL").expect("isolated SQL Server URL");
     let url = reqwest::Url::parse(&url).unwrap();
     let (host, port) = (url.host_str().unwrap(), url.port().unwrap());
@@ -1932,6 +1933,10 @@ async fn assert_metadata_reads(adapter: &dyn DatabaseAdapter, database: &str) {
     let columns = adapter.table_structure(database, "items").await.unwrap();
     let names = columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>();
     assert_eq!(names, ["id", "name"]);
+    assert_eq!(
+        adapter.primary_keys(database, "items").await.unwrap(),
+        ["id"]
+    );
 
     let completion = adapter.sql_completion_metadata(None).await.unwrap();
     assert_eq!(completion.databases, databases);
@@ -1969,7 +1974,6 @@ async fn sqlite_metadata_reads() {
         .unwrap();
     let adapter = DatabasePoolHandle::Sqlite(SqlitePoolHandle { pool }).into_adapter();
     assert_metadata_reads(adapter.as_ref(), "main").await;
-    assert_eq!(adapter.primary_keys("main", "items").await.unwrap(), ["id"]);
 }
 
 #[tokio::test]
@@ -1990,10 +1994,6 @@ async fn mysql_live_metadata_reads() {
     drop(conn);
 
     assert_metadata_reads(adapter.as_ref(), database).await;
-    assert_eq!(
-        adapter.primary_keys(database, "items").await.unwrap(),
-        ["id"]
-    );
     let info = adapter.database_info(database).await.unwrap();
     assert_eq!(info.name, database);
     assert_eq!(info.character_set, CHARSET.character_set);
@@ -2027,10 +2027,6 @@ async fn postgres_live_metadata_reads() {
         .unwrap();
     let adapter = postgres_adapter(pool.clone());
     assert_metadata_reads(adapter.as_ref(), "adapter_meta").await;
-    assert_eq!(
-        adapter.primary_keys("adapter_meta", "items").await.unwrap(),
-        ["id"]
-    );
     let definition = adapter.table_definition("adapter_meta", "items").await;
     assert!(definition.unwrap().contains("CREATE TABLE"));
     assert!(adapter.list_tables("missing").await.unwrap().is_empty());
@@ -2087,10 +2083,6 @@ async fn clickhouse_live_metadata_reads() {
         client.query(sql).execute().await.unwrap();
     }
     assert_metadata_reads(adapter.as_ref(), "adapter_meta").await;
-    assert_eq!(
-        adapter.primary_keys("adapter_meta", "items").await.unwrap(),
-        ["id"]
-    );
     assert!(adapter.list_tables("missing").await.unwrap().is_empty());
     adapter.drop_database("adapter_meta").await.unwrap();
 }

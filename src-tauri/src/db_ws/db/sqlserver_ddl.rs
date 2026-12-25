@@ -1048,8 +1048,9 @@ async fn table_can_truncate(
         .get()
         .await
         .map_err(|e| normalize_sqlserver_error("获取连接失败", e.to_string()))?;
+    // type 是 char(2)，不去掉补齐的空格会得到 "U "。
     let sql = format!(
-        "SELECT o.type AS object_type, \
+        "SELECT RTRIM(o.type) AS object_type, \
                 CAST(CASE WHEN EXISTS ( \
                   SELECT 1 FROM sys.foreign_keys fk \
                   WHERE fk.referenced_object_id = o.object_id \

@@ -46,3 +46,5 @@ mod metadata_pg_pagination_tests;
 mod metadata_pg_tests;
 #[cfg(test)]
 mod metadata_sqlserver_tests;
+#[cfg(test)]
+mod sqlserver_edit_tests;
