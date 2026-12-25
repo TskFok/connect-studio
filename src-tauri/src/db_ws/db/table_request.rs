@@ -61,7 +61,7 @@ pub struct FullRowsRequest {
     pub table: String,
     pub primary_key_column: String,
     pub primary_key_values: Vec<JsonValue>,
-    /// 复合主键的定位值，优先于上面的单列主键；PostgreSQL 忽略它。
+    /// 复合主键的定位值，优先于上面的单列主键。
     pub primary_keys: Option<Vec<HashMap<String, JsonValue>>>,
     /// 只有 MySQL 使用，其他引擎总是返回整行。
     pub select_columns: Option<Vec<String>>,

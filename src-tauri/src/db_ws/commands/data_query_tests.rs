@@ -451,17 +451,12 @@ impl Engine {
         };
         assert_eq!(partial.columns, expected);
 
-        // `primary_keys` 优先于单列主键值；PostgreSQL 忽略它。
+        // `primary_keys` 优先于单列主键值。
         let keys = Some(vec![HashMap::from([("id".to_string(), json!(9))])]);
         let by_keys = live.full(db, vec![json!(3)], keys.clone(), None).await;
-        let expected = if self.kind == "postgres" { 3 } else { 9 };
-        assert_eq!(ids(&by_keys.unwrap()), [expected]);
+        assert_eq!(ids(&by_keys.unwrap()), [9]);
         let only_keys = live.full(db, vec![], keys, None).await;
-        if self.kind == "postgres" {
-            assert_eq!(error(only_keys), "没有提供主键值");
-        } else {
-            assert_eq!(ids(&only_keys.unwrap()), [9]);
-        }
+        assert_eq!(ids(&only_keys.unwrap()), [9]);
         assert!(live.full(db, vec![], None, None).await.is_err());
     }
 
@@ -634,6 +629,74 @@ async fn mysql_live_query_commands() {
 async fn postgres_live_query_commands() {
     let url = live_url("DB_CONNECT_TEST_POSTGRES_URL");
     POSTGRES.assert_all(|| postgres(postgres_pool(&url))).await;
+}
+
+/// 补读的整行必须与表浏览逐值一致：前端用主键值匹配两者，并直接用补读的值生成 INSERT。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_full_rows_match_table_page() {
+    let url = live_url("DB_CONNECT_TEST_POSTGRES_URL");
+    let live = Fixture::new("postgres", postgres(postgres_pool(&url)), false).await;
+    let schema = "full_rows_types";
+    let drop_schema = "DROP SCHEMA IF EXISTS full_rows_types CASCADE";
+    live.execute(drop_schema).await.unwrap();
+    for sql in [
+        "CREATE SCHEMA full_rows_types",
+        "CREATE TYPE full_rows_types.mood AS ENUM ('ok', 'bad')",
+        "CREATE TABLE full_rows_types.adapter_query (\
+         code char(6), at timestamptz, ref uuid, amount numeric(30,10), flag bool, \
+         note text, big int8, ratio float8, doc jsonb, raw json, tags text[], nums int[], \
+         day date, ts timestamp, span interval, bin bytea, ip inet, feel full_rows_types.mood, \
+         missing numeric, PRIMARY KEY (note, code, at, ref, amount, flag))",
+        r#"INSERT INTO full_rows_types.adapter_query
+           SELECT 'ab', '2026-01-02 03:04:05.678+00', 'a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11',
+                  12345678901234567890.0000000001, true, note, 9007199254740993, 0.1,
+                  '{"a": [1, null]}', '{"b":1}', ARRAY['x,y', NULL, 'q"'], ARRAY[1, 2],
+                  '2026-01-02', '2026-01-02 03:04:05', '1 day 02:00:00', '\x00ff', '10.0.0.1',
+                  'ok', NULL
+           FROM unnest(ARRAY['1.10', 'o''k', 'a\'' OR true --']) AS note"#,
+    ] {
+        live.execute(sql).await.unwrap();
+    }
+
+    let page = query_table_data(
+        live.state(),
+        live.id.clone(),
+        schema.into(),
+        TABLE.into(),
+        1,
+        10,
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+    );
+    let page = page.await.unwrap().result;
+    assert_eq!(page.rows.len(), 3);
+    let missing = page.columns.iter().position(|c| c == "missing").unwrap();
+    let key_columns = ["note", "code", "at", "ref", "amount", "flag"];
+    for row in &page.rows {
+        for (index, value) in row.iter().enumerate() {
+            let column = &page.columns[index];
+            assert_eq!(value.is_null(), index == missing, "{column}");
+        }
+        let values = page.columns.iter().cloned().zip(row.iter().cloned());
+        let key: HashMap<_, _> = values
+            .filter(|(column, _)| key_columns.contains(&column.as_str()))
+            .collect();
+        let full = live.full(schema, vec![], Some(vec![key.clone()]), None);
+        let full = full.await.unwrap();
+        assert_eq!(full.columns, page.columns);
+        assert_eq!(full.rows, std::slice::from_ref(row));
+
+        let mut partial = key;
+        partial.remove("code");
+        let partial = live.full(schema, vec![], Some(vec![partial]), None).await;
+        assert_eq!(error(partial), "存在主键信息不完整的行");
+    }
+    live.execute(drop_schema).await.unwrap();
 }
 
 #[tokio::test]

@@ -1925,14 +1925,30 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
 
     fn query_full_rows<'a>(&'a self, request: FullRowsRequest) -> DdlFuture<'a, QueryResult> {
         Box::pin(async move {
-            postgres::query_full_rows(
-                &self.handle.pool,
-                &request.database,
-                &request.table,
-                &request.primary_key_column,
-                request.primary_key_values,
-            )
-            .await
+            let FullRowsRequest {
+                database,
+                table,
+                primary_key_column,
+                primary_key_values,
+                primary_keys,
+                ..
+            } = request;
+            let pool = &self.handle.pool;
+            match primary_keys {
+                Some(keys) => {
+                    postgres::query_full_rows_by_primary_keys(pool, &database, &table, keys).await
+                }
+                None => {
+                    postgres::query_full_rows(
+                        pool,
+                        &database,
+                        &table,
+                        &primary_key_column,
+                        primary_key_values,
+                    )
+                    .await
+                }
+            }
         })
     }
 

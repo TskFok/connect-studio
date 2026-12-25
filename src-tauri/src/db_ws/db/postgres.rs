@@ -1,7 +1,7 @@
 use crate::db_ws::db::batch_update::{build_batch_update_statements, BatchDialect};
 use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 use crate::db_ws::db::postgres_error::format_pg_error;
-use crate::db_ws::db::result_budget::{collect_rows, ResultBudget};
+use crate::db_ws::db::result_budget::ResultBudget;
 use crate::db_ws::db::row_locator::{primary_key_entries, primary_key_rows};
 use crate::db_ws::db::sql_execution::{
     run_registered, RunningQuery, ScriptOutcome, SqlExecution, SqlScript, TransactionEnd,
@@ -1405,7 +1405,7 @@ pub async fn delete_rows(
     execute_with_text_params(&client, &sql, &params).await
 }
 
-/// 按单列主键批量回查整行：`SELECT * FROM s.t WHERE pk IN ($1, ...)`，用于「复制为 INSERT」等需要全量列的场景。
+/// 按单列主键回查整行，用于「复制为 INSERT」等需要当前页之外的列的场景。
 pub async fn query_full_rows(
     pool: &PgPool,
     schema: &str,
@@ -1416,66 +1416,31 @@ pub async fn query_full_rows(
     if primary_key_values.is_empty() {
         return Err("没有提供主键值".to_string());
     }
+    let primary_keys = primary_key_values
+        .into_iter()
+        .map(|value| HashMap::from([(primary_key_column.to_string(), value)]))
+        .collect();
+    query_full_rows_by_primary_keys(pool, schema, table, primary_keys).await
+}
+
+/// 按完整主键（单列或复合）回查整行。
+///
+/// 与表浏览一样使用 simple_query：扩展协议在 tokio-postgres 中只返回二进制结果，
+/// 无法覆盖任意类型；同时调用方要用返回的主键值匹配当前页的行，两处的取值格式必须一致。
+pub async fn query_full_rows_by_primary_keys(
+    pool: &PgPool,
+    schema: &str,
+    table: &str,
+    primary_keys: Vec<HashMap<String, JsonValue>>,
+) -> Result<QueryResult, String> {
+    if primary_keys.is_empty() {
+        return Err("没有提供主键信息".to_string());
+    }
     let start = Instant::now();
     let client = get_client_with_retry(pool).await?;
-
-    let placeholders = (1..=primary_key_values.len())
-        .map(|i| format!("${}", i))
-        .collect::<Vec<_>>()
-        .join(", ");
-    let sql = format!(
-        "SELECT * FROM {}.{} WHERE {} IN ({})",
-        pg_id(schema),
-        pg_id(table),
-        pg_id(primary_key_column),
-        placeholders
-    );
-
-    let values: Vec<PgInputValue> = primary_key_values
-        .iter()
-        .map(PgInputValue::from_json)
-        .collect();
-    let param_types: Vec<Type> = vec![Type::UNKNOWN; values.len()];
-    let stmt = client
-        .prepare_typed(&sql, &param_types)
-        .await
-        .map_err(|e| format_pg_error("准备 SQL", e))?;
-    let params: Vec<&(dyn ToSql + Sync)> = values
-        .iter()
-        .map(|value| value as &(dyn ToSql + Sync))
-        .collect();
-
-    let result = async {
-        let columns: Vec<String> = stmt
-            .columns()
-            .iter()
-            .map(|c| c.name().to_string())
-            .collect();
-        let mut budget = ResultBudget::default();
-        budget.add_columns(&columns)?;
-        let stream = client
-            .query_raw(&stmt, params)
-            .await
-            .map_err(|e| format_pg_error("查询完整行数据", e))?;
-        let rows = collect_rows(
-            stream
-                .map_ok(|row| {
-                    (0..columns.len())
-                        .map(|i| pg_row_value_to_json(&row, i))
-                        .collect::<Vec<_>>()
-                })
-                .map_err(|e| format_pg_error("查询完整行数据", e)),
-            &mut budget,
-        )
-        .await?;
-        Ok(QueryResult {
-            total: rows.len() as u64,
-            columns,
-            rows,
-            execution_time_ms: start.elapsed().as_millis() as u64,
-        })
-    }
-    .await;
+    let primary_key_columns = fetch_primary_keys_on_client(&client, schema, table).await?;
+    let keys = primary_key_rows(&primary_key_columns, &primary_keys, PgInputValue::from_json)?;
+    let result = read_full_rows(&client, schema, table, &keys, start).await;
     if result.is_err() {
         // 不复用仍可能有未读结果的池连接；关闭连接会结束原会话。
         drop(deadpool_postgres::Client::take(client));
@@ -1483,46 +1448,74 @@ pub async fn query_full_rows(
     result
 }
 
-/// 把 binary 协议返回的列值统一转换为 JSON：尽量保留可读字面，未支持类型回退为 `null`。
-fn pg_row_value_to_json(row: &tokio_postgres::Row, idx: usize) -> JsonValue {
-    use tokio_postgres::types::Type;
-    let col_type = row.columns()[idx].type_().clone();
-    macro_rules! try_get {
-        ($t:ty) => {
-            row.try_get::<_, Option<$t>>(idx).ok().flatten()
-        };
-    }
-    match col_type {
-        Type::BOOL => try_get!(bool)
-            .map(JsonValue::Bool)
-            .unwrap_or(JsonValue::Null),
-        Type::INT2 => try_get!(i16)
-            .map(|v| serde_json::json!(v))
-            .unwrap_or(JsonValue::Null),
-        Type::INT4 => try_get!(i32)
-            .map(|v| serde_json::json!(v))
-            .unwrap_or(JsonValue::Null),
-        Type::INT8 => try_get!(i64)
-            .map(|v| {
-                if (-9_007_199_254_740_991..=9_007_199_254_740_991).contains(&v) {
-                    serde_json::json!(v)
-                } else {
-                    JsonValue::String(v.to_string())
+async fn read_full_rows(
+    client: &tokio_postgres::Client,
+    schema: &str,
+    table: &str,
+    keys: &[Vec<(String, PgInputValue)>],
+    start: Instant,
+) -> Result<QueryResult, String> {
+    let select = format!("SELECT * FROM {}.{}", pg_id(schema), pg_id(table));
+    let types = describe_column_types(client, &select).await;
+    let stream = client
+        .simple_query_raw(&format!("{select} WHERE {}", full_rows_condition(keys)))
+        .await
+        .map_err(|e| format_pg_error("查询完整行数据", e))?;
+    futures_util::pin_mut!(stream);
+    let mut budget = ResultBudget::default();
+    let mut columns = Vec::new();
+    let mut rows = Vec::new();
+    while let Some(message) = stream
+        .try_next()
+        .await
+        .map_err(|e| format_pg_error("查询完整行数据", e))?
+    {
+        match message {
+            SimpleQueryMessage::RowDescription(cols) => {
+                columns = cols.iter().map(|c| c.name().to_string()).collect();
+                budget.add_columns(&columns)?;
+            }
+            SimpleQueryMessage::Row(row) => {
+                let values = (0..row.len())
+                    .map(|i| pg_text_to_json(row.get(i), types.get(i)))
+                    .collect::<Vec<_>>();
+                budget.add_row(&values)?;
+                rows.push(values);
+                if rows.len() % 256 == 0 {
+                    tokio::task::yield_now().await;
                 }
-            })
-            .unwrap_or(JsonValue::Null),
-        Type::FLOAT4 => try_get!(f32)
-            .map(|v| serde_json::json!(v))
-            .unwrap_or(JsonValue::Null),
-        Type::FLOAT8 => try_get!(f64)
-            .map(|v| serde_json::json!(v))
-            .unwrap_or(JsonValue::Null),
-        Type::JSON | Type::JSONB => try_get!(String)
-            .and_then(|s| serde_json::from_str(&s).ok().or(Some(JsonValue::String(s))))
-            .unwrap_or(JsonValue::Null),
-        _ => try_get!(String)
-            .map(JsonValue::String)
-            .unwrap_or(JsonValue::Null),
+            }
+            _ => {}
+        }
+    }
+    Ok(QueryResult {
+        total: rows.len() as u64,
+        columns,
+        rows,
+        execution_time_ms: start.elapsed().as_millis() as u64,
+    })
+}
+
+/// simple_query 不支持绑定参数，主键值以字面量写入；字面量类型由服务器按比较的列推断。
+fn full_rows_condition(keys: &[Vec<(String, PgInputValue)>]) -> String {
+    let conditions = keys.iter().map(|key| {
+        let parts = key
+            .iter()
+            .map(|(column, value)| format!("{} = {}", pg_id(column), pg_input_literal(value)))
+            .collect::<Vec<_>>();
+        format!("({})", parts.join(" AND "))
+    });
+    conditions.collect::<Vec<_>>().join(" OR ")
+}
+
+/// 含反斜杠时使用 E 字符串，使结果不受 `standard_conforming_strings` 影响。
+fn pg_input_literal(value: &PgInputValue) -> String {
+    match value {
+        PgInputValue::Null => "NULL".to_string(),
+        PgInputValue::Text(text) if text.contains('\\') => {
+            format!("E{}", pg_str(&text.replace('\\', "\\\\")))
+        }
+        PgInputValue::Text(text) => pg_str(text),
     }
 }
 
@@ -1657,6 +1650,30 @@ mod tests {
         let tiny = format!("0.{}1", "0".repeat(400));
         assert_eq!(text(Some(&Type::NUMERIC), &tiny), serde_json::json!(tiny));
         assert_eq!(pg_text_to_json(None, Some(&Type::INT4)), JsonValue::Null);
+    }
+
+    #[test]
+    fn full_rows_condition_matches_complete_keys_with_escaped_literals() {
+        let key = |entries: &[(&str, JsonValue)]| -> Vec<(String, PgInputValue)> {
+            entries
+                .iter()
+                .map(|(column, value)| (column.to_string(), PgInputValue::from_json(value)))
+                .collect()
+        };
+        let keys = [
+            key(&[
+                ("ten\"ant", serde_json::json!("o'k")),
+                ("id", serde_json::json!(1)),
+            ]),
+            key(&[
+                ("ten\"ant", serde_json::json!(r"a\' OR 1=1 --")),
+                ("id", JsonValue::Null),
+            ]),
+        ];
+        assert_eq!(
+            full_rows_condition(&keys),
+            r#"("ten""ant" = 'o''k' AND "id" = '1') OR ("ten""ant" = E'a\\'' OR 1=1 --' AND "id" = NULL)"#
+        );
     }
 
     #[test]
