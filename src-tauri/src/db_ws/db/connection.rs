@@ -43,7 +43,7 @@ fn is_safe_mysql_charset_name(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// 每条新物理连接建立后由 mysql_async 依次执行的初始化 SQL（`SET NAMES` + 用户自定义会话语句）。
+/// 每次从连接池取得的会话都应已依次执行的初始化 SQL（`SET NAMES` + 用户自定义会话语句）。
 pub(crate) fn session_init_from_config(config: &ConnectionConfig) -> Vec<String> {
     let raw = config
         .client_charset
@@ -65,22 +65,23 @@ pub(crate) fn session_init_from_config(config: &ConnectionConfig) -> Vec<String>
     out
 }
 
-fn build_opts(
+pub(super) fn build_opts(
     host: &str,
     port: u16,
     config: &ConnectionConfig,
     pool_opts: Option<PoolOpts>,
 ) -> Result<Opts, String> {
-    let init = session_init_from_config(config);
+    // 归还连接池会重置会话，只有 `setup` 会在重置后重放；`init` 仅在新建物理连接时执行。
+    // mysql_async 从末尾开始执行，反转后才是声明的顺序。
+    let mut setup = session_init_from_config(config);
+    setup.reverse();
     let mut builder = OptsBuilder::default()
         .ip_or_hostname(host)
         .tcp_port(port)
         .user(Some(config.username.as_str()))
         .pass(config.password.as_deref())
-        .db_name(config.database.as_deref());
-    if !init.is_empty() {
-        builder = builder.init(init);
-    }
+        .db_name(config.database.as_deref())
+        .setup(setup);
     if let Some(po) = pool_opts {
         builder = builder.pool_opts(po);
     }
@@ -1420,6 +1421,45 @@ mod tests {
         c.client_charset = Some("utf8mb4; DROP".into());
         let v = session_init_from_config(&c);
         assert_eq!(v[0], "SET NAMES utf8mb4");
+    }
+
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+    async fn mysql_live_session_init_survives_connection_reuse() {
+        let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+        let target = Opts::from_url(&url).unwrap();
+        let mut config = sample_config();
+        config.username = target.user().unwrap().into();
+        config.password = target.pass().map(Into::into);
+        config.database = target.db_name().map(Into::into);
+        config.session_init_commands = Some(vec![
+            "SET SESSION sql_mode = 'ANSI_QUOTES'".into(),
+            "SET SESSION collation_connection = 'utf8mb4_bin'".into(),
+        ]);
+        // 池中始终只保留一条连接，第二次取到的必然是归还后重置过的同一连接。
+        let one = PoolOpts::default().with_constraints(PoolConstraints::new(1, 1).unwrap());
+        let host = target.ip_or_hostname();
+        let pool = Pool::new(build_opts(host, target.tcp_port(), &config, Some(one)).unwrap());
+
+        let mut thread_ids = Vec::new();
+        let mut sessions = Vec::new();
+        for _ in ["新建", "复用"] {
+            let mut conn = pool.get_conn().await.unwrap();
+            thread_ids.push(conn.id());
+            let session: Option<(String, String, String, String, String, u8)> = conn
+                .query_first(
+                    "SELECT @@character_set_client, @@character_set_connection, \
+                     @@character_set_results, @@collation_connection, @@sql_mode, \
+                     CHAR_LENGTH('乙😀')",
+                )
+                .await
+                .unwrap();
+            sessions.push(format!("{:?}", session.unwrap()));
+        }
+        assert_eq!(thread_ids[0], thread_ids[1]);
+        let expected = r#"("utf8mb4", "utf8mb4", "utf8mb4", "utf8mb4_bin", "ANSI_QUOTES", 2)"#;
+        assert_eq!(sessions, [expected; 2]);
+        pool.disconnect().await.unwrap();
     }
 
     #[test]

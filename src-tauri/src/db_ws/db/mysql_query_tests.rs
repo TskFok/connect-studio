@@ -413,6 +413,43 @@ impl ProtocolServer {
 }
 
 #[tokio::test]
+async fn mysql_session_init_runs_in_order_on_new_and_reused_connections() {
+    let server = ProtocolServer::start().await;
+    let config = serde_json::from_value(serde_json::json!({
+        "database_type": "mysql",
+        "name": "t",
+        "host": "127.0.0.1",
+        "port": server.opts.tcp_port(),
+        "username": "synthetic",
+        "client_charset": "gbk",
+        "session_init_commands": ["SET @first = 1", "SET @second = @first"],
+    }))
+    .unwrap();
+    let one = mysql_async::PoolConstraints::new(1, 1).unwrap();
+    let one = mysql_async::PoolOpts::default().with_constraints(one);
+    let port = server.opts.tcp_port();
+    let opts = crate::db_ws::db::connection::build_opts("127.0.0.1", port, &config, Some(one));
+    // 协议替身不返回结果集，因此跳过驱动建连时读取服务器设置的查询。
+    let opts = OptsBuilder::from_opts(opts.unwrap())
+        .prefer_socket(false)
+        .max_allowed_packet(server.opts.max_allowed_packet())
+        .wait_timeout(server.opts.wait_timeout());
+    let pool = mysql_async::Pool::new(opts);
+    let new = pool.get_conn().await.unwrap();
+    let thread_id = new.id();
+    drop(new);
+    let reused = pool.get_conn().await.unwrap();
+    assert_eq!(reused.id(), thread_id);
+    let init = ["SET NAMES gbk", "SET @first = 1", "SET @second = @first"];
+    let expected: Vec<_> = [init, init]
+        .concat()
+        .into_iter()
+        .map(|sql| (thread_id, sql.to_string()))
+        .collect();
+    assert_eq!(*server.queries.lock(), expected);
+}
+
+#[tokio::test]
 async fn mysql_query_execution_uses_driver_thread_id() {
     let server = ProtocolServer::start().await;
     let pool = mysql_async::Pool::new(server.opts.clone());

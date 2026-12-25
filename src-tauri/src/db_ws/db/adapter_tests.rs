@@ -42,7 +42,10 @@ fn postgres_adapter(pool: deadpool_postgres::Pool) -> Box<dyn DatabaseAdapter> {
 }
 
 fn mysql_adapter(url: &str) -> (mysql_async::Pool, Box<dyn DatabaseAdapter>) {
-    let pool = mysql_async::Pool::new(mysql_async::Opts::from_url(url).unwrap());
+    // 归还的连接会重置为服务器默认字符集，与产品一样在重置后重新设置。
+    let opts = mysql_async::OptsBuilder::from_opts(mysql_async::Opts::from_url(url).unwrap())
+        .setup(vec!["SET NAMES utf8mb4"]);
+    let pool = mysql_async::Pool::new(opts);
     (pool.clone(), DatabasePoolHandle::MySql(pool).into_adapter())
 }
 
