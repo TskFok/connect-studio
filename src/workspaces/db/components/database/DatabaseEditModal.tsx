@@ -117,7 +117,7 @@ export function DatabaseEditModal({
           <Alert
             variant="warning"
             className="mb-4"
-            title="重命名数据库会通过迁移所有表来实现，大型数据库可能需要较长时间"
+            title="重命名数据库会通过迁移所有表来实现，大型数据库可能需要较长时间；含有视图、触发器、存储过程、函数或事件的数据库不能重命名"
           />
         ) : null}
         <DatabaseFormFields

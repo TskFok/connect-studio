@@ -1755,20 +1755,130 @@ async fn mysql_live_ddl_reports_each_committed_rename_step() {
         .is_err());
     assert!(committed.lock().unwrap().is_empty());
 
-    // 视图不能跨库迁移：新库已创建但迁移失败，只上报新库。
+    // 重命名不能迁移的对象：动手之前就拒绝，对象保留且不留下新库。
     let mut conn = pool.get_conn().await.unwrap();
-    conn.query_drop(format!("CREATE VIEW {target}.v AS SELECT 1"))
+    let blocked_exists = format!("SHOW DATABASES LIKE '{blocked}'");
+    for (create, drop, expected) in [
+        ("VIEW {db}.v AS SELECT 1", "VIEW {db}.v", "1 个视图"),
+        (
+            "TRIGGER {db}.tr BEFORE INSERT ON {db}.items FOR EACH ROW SET NEW.id = NEW.id",
+            "TRIGGER {db}.tr",
+            "1 个触发器",
+        ),
+        (
+            "PROCEDURE {db}.p() SELECT 1",
+            "PROCEDURE {db}.p",
+            "1 个存储过程或函数",
+        ),
+        (
+            "FUNCTION {db}.f() RETURNS INT DETERMINISTIC RETURN 1",
+            "FUNCTION {db}.f",
+            "1 个存储过程或函数",
+        ),
+        (
+            "EVENT {db}.e ON SCHEDULE EVERY 1 DAY DO SELECT 1",
+            "EVENT {db}.e",
+            "1 个事件",
+        ),
+    ] {
+        conn.query_drop(format!("CREATE {}", create.replace("{db}", &target)))
+            .await
+            .unwrap();
+        let error = adapter
+            .rename_database(&target, &blocked, CHARSET, &on_committed)
+            .await
+            .unwrap_err();
+        assert!(error.contains(expected), "{error}");
+        assert!(committed.lock().unwrap().is_empty());
+        let leftover: Option<String> = conn.query_first(&blocked_exists).await.unwrap();
+        assert_eq!(leftover, None);
+        // DROP 不带 IF EXISTS：对象已丢失时会在这里失败。
+        conn.query_drop(format!("DROP {}", drop.replace("{db}", &target)))
+            .await
+            .unwrap();
+    }
+
+    // 迁移被服务器拒绝：删除刚建的空库，创建和删除各上报一次。
+    // `RENAME TABLE` 需要新表的 INSERT 权限，用缺少该权限的账号触发。
+    let user = "'adapter_rename'@'%'";
+    conn.query_drop(format!("DROP USER IF EXISTS {user}"))
         .await
         .unwrap();
-    let error = adapter
-        .rename_database(&target, &blocked, CHARSET, &on_committed)
+    conn.query_drop(format!("CREATE USER {user} IDENTIFIED BY 'adapter_rename'"))
         .await
-        .unwrap_err();
-    assert!(error.contains("迁移 2 张表失败"), "{error}");
-    assert_eq!(*committed.lock().unwrap(), [blocked.as_str()]);
+        .unwrap();
+    let limited_opts =
+        mysql_async::OptsBuilder::from_opts(mysql_async::Opts::from_url(&url).unwrap())
+            .user(Some("adapter_rename"))
+            .pass(Some("adapter_rename"))
+            .db_name(None::<String>);
+    let rename_as_limited = || async {
+        let limited = mysql_async::Pool::new(limited_opts.clone());
+        let adapter = DatabasePoolHandle::MySql(limited.clone()).into_adapter();
+        let result = adapter
+            .rename_database(&target, &blocked, CHARSET, &on_committed)
+            .await;
+        limited.disconnect().await.unwrap();
+        result
+    };
+    let grant = |privileges: &str| format!("GRANT {privileges} ON *.* TO {user}");
+    conn.query_drop(grant("CREATE, DROP, ALTER, EVENT, EXECUTE"))
+        .await
+        .unwrap();
+    let error = rename_as_limited().await.unwrap_err();
+    assert!(error.contains("迁移 1 张表失败"), "{error}");
+    assert!(error.contains("新建的数据库已删除"), "{error}");
+    assert_eq!(
+        std::mem::take(&mut *committed.lock().unwrap()),
+        [blocked.as_str(), blocked.as_str()]
+    );
+    let leftover: Option<String> = conn.query_first(&blocked_exists).await.unwrap();
+    assert_eq!(leftover, None);
 
-    adapter.drop_database(&target).await.unwrap();
+    // 账号看不到例程或事件时不能当作没有，否则会随旧库被静默删除。
+    conn.query_drop(format!("CREATE PROCEDURE {target}.p() SELECT 1"))
+        .await
+        .unwrap();
+    for (missing, kind) in [("EXECUTE", "存储过程或函数"), ("EVENT", "事件")] {
+        conn.query_drop(format!("REVOKE ALL PRIVILEGES, GRANT OPTION FROM {user}"))
+            .await
+            .unwrap();
+        // 库级授权：全局 SELECT 会让例程可见。
+        let privileges = [
+            "CREATE", "DROP", "ALTER", "INSERT", "SELECT", "EVENT", "EXECUTE",
+        ]
+        .into_iter()
+        .filter(|privilege| *privilege != missing)
+        .collect::<Vec<_>>()
+        .join(", ");
+        for database in [&target, &blocked] {
+            conn.query_drop(format!("GRANT {privileges} ON {database}.* TO {user}"))
+                .await
+                .unwrap();
+        }
+        let error = rename_as_limited().await.unwrap_err();
+        assert!(
+            error.contains(&format!("无法确认数据库 '{target}' 中是否有{kind}")),
+            "{error}"
+        );
+        assert!(committed.lock().unwrap().is_empty());
+    }
+    conn.query_drop(format!("DROP PROCEDURE {target}.p"))
+        .await
+        .unwrap();
+
+    // 权限足够且只有表时，普通账号仍可重命名。
+    conn.query_drop(format!("GRANT ALL ON {target}.* TO {user}"))
+        .await
+        .unwrap();
+    conn.query_drop(format!("GRANT ALL ON {blocked}.* TO {user}"))
+        .await
+        .unwrap();
+    rename_as_limited().await.unwrap();
+    conn.query_drop(format!("DROP USER {user}")).await.unwrap();
+
     adapter.drop_database(&blocked).await.unwrap();
+    assert!(adapter.drop_database(&target).await.is_err());
     assert!(adapter.drop_database(&source).await.is_err());
 }
 

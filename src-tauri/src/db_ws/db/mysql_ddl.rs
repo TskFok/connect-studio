@@ -8,6 +8,8 @@ use crate::db_ws::models::types::{
 use mysql_async::prelude::*;
 use mysql_async::{Conn, Pool};
 
+const ER_SP_DOES_NOT_EXIST: u16 = 1305;
+
 /// 校验是否允许删除该数据库（禁止系统库）
 fn validate_drop_database_name(database: &str) -> Result<(), String> {
     let db = database.trim();
@@ -377,7 +379,89 @@ pub async fn drop_database(pool: &Pool, database: &str) -> Result<(), String> {
     .await
 }
 
-/// 重命名数据库：创建新库 -> 迁移所有表 -> 删除旧库。
+/// 列出重命名无法迁移的对象，如 `1 个视图`。`RENAME TABLE` 不能跨库移动视图和带触发器的表，
+/// 存储过程、函数和事件则会随旧库一起被删除。
+fn describe_unmovable_objects(counts: [(u64, &str); 4]) -> Option<String> {
+    let found: Vec<String> = counts
+        .into_iter()
+        .filter(|(count, _)| *count > 0)
+        .map(|(count, kind)| format!("{count} 个{kind}"))
+        .collect();
+    (!found.is_empty()).then(|| found.join("、"))
+}
+
+/// 确认库中只有表。权限不足而看不到的对象同样会被删除，因此无法确认时也返回错误。
+async fn ensure_only_tables(conn: &mut Conn, database: &str) -> Result<(), String> {
+    let unconfirmed = |kind: &str, e: mysql_async::Error| {
+        format!("无法确认数据库 '{database}' 中是否有{kind}，已取消重命名，未做任何修改: {e}")
+    };
+    let schema = esc_str(database);
+    let (views, triggers, routines): (u64, u64, u64) = conn
+        .query_first(format!(
+            "SELECT \
+             (SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES \
+              WHERE TABLE_SCHEMA = {schema} AND TABLE_TYPE = 'VIEW'), \
+             (SELECT COUNT(*) FROM INFORMATION_SCHEMA.TRIGGERS WHERE TRIGGER_SCHEMA = {schema}), \
+             (SELECT COUNT(*) FROM INFORMATION_SCHEMA.ROUTINES WHERE ROUTINE_SCHEMA = {schema})"
+        ))
+        .await
+        .map_err(|e| unconfirmed("视图、触发器或例程", e))?
+        .unwrap_or_default();
+    // 缺少 EVENT 权限时 `SHOW EVENTS` 会报错，而 INFORMATION_SCHEMA 只会返回空结果。
+    let events: Vec<mysql_async::Row> = conn
+        .query(format!("SHOW EVENTS FROM {}", esc_id(database)))
+        .await
+        .map_err(|e| unconfirmed("事件", e))?;
+
+    if let Some(objects) = describe_unmovable_objects([
+        (views, "视图"),
+        (triggers, "触发器"),
+        (routines, "存储过程或函数"),
+        (events.len() as u64, "事件"),
+    ]) {
+        return Err(format!(
+            "数据库 '{database}' 中有{objects}，重命名只能迁移表，已取消且未做任何修改。\
+             请先备份并删除这些对象，重命名后再在新库中重建。"
+        ));
+    }
+
+    // 没有例程权限时上面的数量也是 0。调用不存在的函数可以区分：有权限报“不存在”，否则报拒绝执行。
+    match conn
+        .query_drop(format!("SELECT {}.`rename_probe`()", esc_id(database)))
+        .await
+    {
+        Err(mysql_async::Error::Server(e)) if e.code == ER_SP_DOES_NOT_EXIST => Ok(()),
+        Err(e) => Err(unconfirmed("存储过程或函数", e)),
+        Ok(()) => Err(format!(
+            "数据库 '{database}' 中有存储函数，已取消重命名，未做任何修改。"
+        )),
+    }
+}
+
+/// 迁移表失败后删除本次新建的库，返回是否已删除。仅在服务器明确报错且新库中没有表时删除：
+/// 连接中断时迁移可能仍在服务器上执行，旧版本回退部分迁移也可能失败。
+async fn drop_new_database_if_empty(
+    conn: &mut Conn,
+    new_name: &str,
+    error: &mysql_async::Error,
+) -> bool {
+    if !matches!(error, mysql_async::Error::Server(_)) {
+        return false;
+    }
+    let tables: Result<Option<u64>, _> = conn
+        .query_first(format!(
+            "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = {}",
+            esc_str(new_name)
+        ))
+        .await;
+    matches!(tables, Ok(Some(0)))
+        && conn
+            .query_drop(build_drop_database_sql(new_name))
+            .await
+            .is_ok()
+}
+
+/// 重命名数据库：确认库中只有表 -> 创建新库 -> 迁移所有表 -> 删除旧库。
 ///
 /// MySQL DDL 不可回滚，后续步骤失败时已提交的步骤仍然生效；每一步提交后都会用受影响的库名调用
 /// `on_committed`，由调用方据此清理元数据缓存。
@@ -390,6 +474,7 @@ pub async fn rename_database(
     on_committed: &(dyn Fn(&str) + Send + Sync),
 ) -> Result<(), String> {
     let mut conn = get_conn_with_retry(pool).await?;
+    ensure_only_tables(&mut conn, old_name).await?;
 
     // 1. 创建新数据库 (使用指定的字符集)
     conn.query_drop(build_create_database_sql(
@@ -412,14 +497,18 @@ pub async fn rename_database(
 
     // 3. 一次性迁移到新库，避免在循环中执行 SQL
     if let Some(sql) = build_rename_database_tables_sql(old_name, new_name, &table_names) {
-        conn.query_drop(&sql).await.map_err(|e| {
-            format!(
-                "迁移 {} 张表失败: {}。新数据库 '{}' 可能已部分迁移，请手动检查。",
-                table_names.len(),
-                e,
-                new_name
-            )
-        })?;
+        if let Err(e) = conn.query_drop(&sql).await {
+            let outcome = if drop_new_database_if_empty(&mut conn, new_name, &e).await {
+                on_committed(new_name);
+                "原数据库未改变，新建的数据库已删除。".to_string()
+            } else {
+                format!("新数据库 '{new_name}' 可能已部分迁移，请手动检查。")
+            };
+            return Err(format!(
+                "迁移 {} 张表失败: {e}。{outcome}",
+                table_names.len()
+            ));
+        }
         on_committed(old_name);
         on_committed(new_name);
     }
@@ -641,6 +730,21 @@ mod tests {
             build_rename_database_tables_sql("old`db", "new`db", &tables),
             Some("RENAME TABLE `old``db`.`we``ird` TO `new``db`.`we``ird`".to_string())
         );
+    }
+
+    #[test]
+    fn unmovable_objects_list_only_kinds_that_exist() {
+        let counts = |views, triggers, routines, events| {
+            describe_unmovable_objects([
+                (views, "视图"),
+                (triggers, "触发器"),
+                (routines, "存储过程或函数"),
+                (events, "事件"),
+            ])
+        };
+        assert_eq!(counts(0, 0, 0, 0), None);
+        assert_eq!(counts(0, 0, 2, 0).as_deref(), Some("2 个存储过程或函数"));
+        assert_eq!(counts(1, 0, 0, 3).as_deref(), Some("1 个视图、3 个事件"));
     }
 
     #[test]

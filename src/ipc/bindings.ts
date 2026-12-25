@@ -374,7 +374,7 @@ export const commands = {
 	createDatabase: (connId: string, name: string, characterSet: string, collation: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("create_database", { connId, name, characterSet, collation }, options),
 	/** 删除数据库（DROP DATABASE） */
 	dropDatabase: (connId: string, database: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("drop_database", { connId, database }, options),
-	/** 重命名数据库 (创建新库 -> 迁移所有表 -> 删除旧库) */
+	/** 重命名数据库 (MySQL：确认库中只有表 -> 创建新库 -> 迁移所有表 -> 删除旧库) */
 	renameDatabase: (connId: string, oldName: string, newName: string, characterSet: string, collation: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_database", { connId, oldName, newName, characterSet, collation }, options),
 	/** 重命名表 */
 	renameTable: (connId: string, database: string, oldName: string, newName: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("rename_table", { connId, database, oldName, newName }, options),

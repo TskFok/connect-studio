@@ -220,7 +220,7 @@ pub async fn create_database(
     .await
 }
 
-/// 重命名数据库 (创建新库 -> 迁移所有表 -> 删除旧库)
+/// 重命名数据库 (MySQL：确认库中只有表 -> 创建新库 -> 迁移所有表 -> 删除旧库)
 #[tauri::command]
 pub async fn rename_database(
     state: State<'_, AppState>,
