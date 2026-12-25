@@ -1,14 +1,15 @@
-//! 只读连接上的 EXPLAIN：通过真实的 `execute_sql` / `explain_sql` 命令验证写语句不会执行。
+//! 只读连接的 SQL 执行：通过真实的 `execute_sql` / `explain_sql` 命令验证写语句不会执行。
 
 use super::{execute_sql, explain_sql, MYSQL_READ_ONLY_ERROR, POSTGRES_READ_ONLY_ERROR};
 use crate::db_ws::db::adapter::{
-    MySqlDatabaseAdapter, PostgresDatabaseAdapter, SqliteDatabaseAdapter,
+    MySqlDatabaseAdapter, PostgresDatabaseAdapter, SqlServerDatabaseAdapter, SqliteDatabaseAdapter,
 };
 use crate::db_ws::db::connection::{
     ActiveConnection, ActiveDatabaseConnection, MySqlActiveConnection, PostgresActiveConnection,
-    SqliteActiveConnection,
+    SqlServerActiveConnection, SqliteActiveConnection,
 };
 use crate::db_ws::db::postgres::PostgresCancelTls;
+use crate::db_ws::db::sqlserver::build_sqlserver_pool;
 use crate::db_ws::models::types::SqlExecuteResult;
 use crate::db_ws::DbAppState;
 use tauri::test::MockRuntime;
@@ -74,6 +75,13 @@ fn postgres(pool: deadpool_postgres::Pool) -> ActiveDatabaseConnection {
     })
 }
 
+fn mysql(opts: mysql_async::Opts) -> ActiveDatabaseConnection {
+    ActiveDatabaseConnection::MySql(MySqlActiveConnection {
+        adapter: MySqlDatabaseAdapter::new(mysql_async::Pool::new(opts)),
+        ssh_tunnel: None,
+    })
+}
+
 fn rejection(result: Result<SqlExecuteResult, String>) -> String {
     result.map(|r| r.message).unwrap_err()
 }
@@ -97,17 +105,7 @@ async fn read_only_commands_reject_writing_explain_before_connecting() {
         assert_eq!(rejection(result), POSTGRES_READ_ONLY_ERROR);
     }
 
-    let mysql = Fixture::new(
-        "mysql",
-        ActiveDatabaseConnection::MySql(MySqlActiveConnection {
-            adapter: MySqlDatabaseAdapter::new(
-                mysql_async::Pool::new(mysql_async::Opts::default()),
-            ),
-            ssh_tunnel: None,
-        }),
-        true,
-    )
-    .await;
+    let mysql = Fixture::new("mysql", mysql(mysql_async::Opts::default()), true).await;
     for result in [
         mysql.explain("SELECT 1; DELETE FROM t", false).await,
         mysql.execute("EXPLAIN SELECT 1; DELETE FROM t").await,
@@ -183,8 +181,19 @@ async fn postgres_live_read_only_explain_keeps_rows() {
     assert!(read_only.explain(query, true).await.is_ok());
     assert_eq!(count().await, 2);
 
-    // 可写连接行为不变。
+    // 可写连接照常执行；没有结果列的写语句报告影响行数。
     let writable = Fixture::new("postgres", postgres(pool.clone()), false).await;
+    let inserted = writable
+        .execute(
+            "WITH x AS (DELETE FROM read_only_explain RETURNING id)
+             INSERT INTO read_only_explain SELECT id FROM x",
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        (inserted.result_type.as_str(), inserted.affected_rows),
+        ("modify", Some(2))
+    );
     let analyzed = writable.explain(delete, true).await.unwrap();
     assert_eq!(analyzed.result_type, "select");
     assert_eq!(count().await, 0);
@@ -193,4 +202,107 @@ async fn postgres_live_read_only_explain_keeps_rows() {
         .batch_execute("DROP TABLE read_only_explain")
         .await
         .unwrap();
+}
+
+/// 每条写语句在可写连接上确实会清空表，在只读连接上被拒绝且数据不变。
+async fn assert_writes_rejected(
+    kind: &str,
+    connect: impl Fn() -> ActiveDatabaseConnection,
+    writes: &[&str],
+) {
+    let writable = Fixture::new(kind, connect(), false).await;
+    let read_only = Fixture::new(kind, connect(), true).await;
+    let count = || async {
+        let result = read_only.execute("SELECT count(*) FROM read_only_guard");
+        let rows = result.await.unwrap().rows.unwrap();
+        rows[0][0].to_string().trim_matches('"').to_string()
+    };
+    writable
+        .execute("CREATE TABLE read_only_guard (id int)")
+        .await
+        .unwrap();
+    for sql in writes {
+        writable
+            .execute("INSERT INTO read_only_guard VALUES (1), (2)")
+            .await
+            .unwrap();
+        let error = rejection(read_only.execute(sql).await);
+        assert!(error.contains("只读模式"), "{sql}: {error}");
+        assert_eq!(count().await, "2", "{sql}");
+        // SQL Server 的 EXPLAIN 报错后仍会执行后面的语句，因此只看数据。
+        let _ = writable.execute(sql).await;
+        assert_eq!(count().await, "0", "{sql}");
+    }
+    writable
+        .execute("DROP TABLE read_only_guard")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_read_only_rejects_writes() {
+    let url = std::env::var("DB_CONNECT_TEST_POSTGRES_URL").expect("isolated PostgreSQL URL");
+    assert_writes_rejected(
+        "postgres",
+        || postgres(postgres_pool(&url)),
+        &[
+            "WITH x AS (SELECT 1) DELETE FROM read_only_guard",
+            "WITH x AS (WITH y AS (SELECT 1) DELETE FROM read_only_guard RETURNING *) \
+             SELECT * FROM x",
+            "SELECT 1; DELETE FROM read_only_guard",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+async fn mysql_live_read_only_rejects_writes() {
+    let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+    assert_writes_rejected(
+        "mysql",
+        || mysql(mysql_async::Opts::from_url(&url).unwrap()),
+        &[
+            "SELECT 1; DELETE FROM read_only_guard",
+            "EXPLAIN SELECT 1; DELETE FROM read_only_guard",
+        ],
+    )
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库"]
+async fn sqlserver_live_read_only_rejects_writes() {
+    let url = std::env::var("DB_CONNECT_TEST_SQLSERVER_URL").expect("isolated SQL Server URL");
+    let url = reqwest::Url::parse(&url).unwrap();
+    let (host, port) = (url.host_str().unwrap(), url.port().unwrap());
+    let config = serde_json::from_value(serde_json::json!({
+        "database_type": "sqlserver",
+        "name": "t",
+        "host": host,
+        "port": port,
+        "username": url.username(),
+        "password": url.password().unwrap(),
+        "database": url.path().trim_start_matches('/'),
+        "ssl_mode": "required_insecure",
+    }))
+    .unwrap();
+    assert_writes_rejected(
+        "sqlserver",
+        || {
+            let handle = build_sqlserver_pool(host, port, &config).unwrap();
+            ActiveDatabaseConnection::SqlServer(SqlServerActiveConnection {
+                adapter: SqlServerDatabaseAdapter::new(handle.pool),
+                ssh_tunnel: None,
+            })
+        },
+        &[
+            "SELECT 1 DELETE FROM read_only_guard",
+            "SELECT 1; DELETE FROM read_only_guard",
+            "SELECT 1 EXEC('DELETE FROM read_only_guard')",
+            "EXPLAIN DELETE FROM read_only_guard",
+        ],
+    )
+    .await;
 }

@@ -1,3 +1,5 @@
+use crate::db_ws::db::sql_tokens::{sql_tokens, SqlTokenKind};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MySqlDialect;
 
@@ -10,9 +12,9 @@ pub struct SqliteDialect;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SqlServerDialect;
 
-/// 把 EXPLAIN 语句拆成词并忽略注释：单词转为大写，字符串和带引号的标识符保留原文，其余逐字符返回。
+/// 把 MySQL 或 PostgreSQL 语句拆成词并忽略注释：单词转为大写，字符串和带引号的标识符保留原文，其余逐字符返回。
 /// 引号或块注释未闭合时返回 `None`，由调用方按不可判定处理。
-fn explain_tokens(sql: &str, postgres: bool) -> Option<Vec<String>> {
+fn statement_tokens(sql: &str, postgres: bool) -> Option<Vec<String>> {
     let bytes = sql.as_bytes();
     let is_word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
     let mut tokens = Vec::new();
@@ -41,7 +43,7 @@ fn explain_tokens(sql: &str, postgres: bool) -> Option<Vec<String>> {
         // MySQL `/*! */` 与 MariaDB `/*M! */` 的内容会执行，不能当注释跳过。
         let executable = !postgres && (rest.starts_with(b"/*!") || rest.starts_with(b"/*M!"));
         if rest.starts_with(b"/*") && !executable {
-            i = explain_block_comment_end(bytes, i, postgres)?;
+            i = block_comment_end(bytes, i, postgres)?;
             continue;
         }
 
@@ -56,7 +58,7 @@ fn explain_tokens(sql: &str, postgres: bool) -> Option<Vec<String>> {
             }
             // PostgreSQL 只有 E'' 字符串把反斜杠当转义。
             if postgres && sql[start..i].eq_ignore_ascii_case("E") && bytes.get(i) == Some(&b'\'') {
-                i = explain_quoted_end(bytes, i, true)?;
+                i = quoted_end(bytes, i, true)?;
                 tokens.push(sql[start..i].to_string());
             } else {
                 tokens.push(sql[start..i].to_uppercase());
@@ -64,9 +66,9 @@ fn explain_tokens(sql: &str, postgres: bool) -> Option<Vec<String>> {
             continue;
         }
         i = match byte {
-            b'\'' | b'"' => explain_quoted_end(bytes, i, !postgres)?,
-            b'`' if !postgres => explain_quoted_end(bytes, i, false)?,
-            b'$' if postgres => match explain_dollar_tag(&sql[i..]) {
+            b'\'' | b'"' => quoted_end(bytes, i, !postgres)?,
+            b'`' if !postgres => quoted_end(bytes, i, false)?,
+            b'$' if postgres => match dollar_quote_tag(&sql[i..]) {
                 Some(tag) => {
                     let body = i + tag.len();
                     body + sql[body..].find(tag)? + tag.len()
@@ -80,7 +82,7 @@ fn explain_tokens(sql: &str, postgres: bool) -> Option<Vec<String>> {
     Some(tokens)
 }
 
-fn explain_quoted_end(bytes: &[u8], start: usize, backslash_escapes: bool) -> Option<usize> {
+fn quoted_end(bytes: &[u8], start: usize, backslash_escapes: bool) -> Option<usize> {
     let quote = bytes[start];
     let mut i = start + 1;
     loop {
@@ -93,7 +95,7 @@ fn explain_quoted_end(bytes: &[u8], start: usize, backslash_escapes: bool) -> Op
     }
 }
 
-fn explain_block_comment_end(bytes: &[u8], start: usize, nested: bool) -> Option<usize> {
+fn block_comment_end(bytes: &[u8], start: usize, nested: bool) -> Option<usize> {
     let mut depth = 1;
     let mut i = start + 2;
     while depth > 0 {
@@ -112,7 +114,7 @@ fn explain_block_comment_end(bytes: &[u8], start: usize, nested: bool) -> Option
 }
 
 /// `sql` 以美元引号开头时返回其标记，如 `$$`、`$tag$`；`$1` 这类参数返回 `None`。
-fn explain_dollar_tag(sql: &str) -> Option<&str> {
+fn dollar_quote_tag(sql: &str) -> Option<&str> {
     let end = sql[1..].find('$')? + 1;
     let name = &sql.as_bytes()[1..end];
     let valid = name
@@ -122,16 +124,45 @@ fn explain_dollar_tag(sql: &str) -> Option<&str> {
     valid.then(|| &sql[..=end])
 }
 
-/// 返回唯一一条语句的词；末尾分号之后还有其他语句时返回 `None`。
-fn single_explain_statement(tokens: &[String]) -> Option<&[String]> {
-    let end = tokens
+/// 一次提交的语句会全部执行，因此每一条都必须只读。
+fn every_statement(tokens: &[String], is_read_only: impl Fn(&[String]) -> bool) -> bool {
+    tokens
+        .split(|token| token == ";")
+        .filter(|statement| !statement.is_empty())
+        .all(is_read_only)
+}
+
+/// 语句是查询，且不含会写入的部分：SELECT INTO、可写 CTE、WITH 之后的 DML 主语句。
+///
+/// INTO 是保留字，INSERT 和 MERGE 必带 INTO。DELETE、UPDATE 只有在含 WITH 的语句里才可能是写操作；
+/// PostgreSQL 允许它们不加引号当列名，无法区分时按写操作处理，加引号后可正常使用。
+fn is_read_only_query(statement: &[String]) -> bool {
+    let is_query = statement
         .iter()
-        .position(|token| token == ";")
-        .unwrap_or(tokens.len());
-    tokens[end..]
-        .iter()
-        .all(|token| token == ";")
-        .then_some(&tokens[..end])
+        .find(|token| *token != "(")
+        .is_some_and(|token| matches!(token.as_str(), "SELECT" | "WITH" | "TABLE" | "VALUES"));
+    let has_with = statement.iter().any(|token| token == "WITH");
+    is_query
+        && !statement.iter().enumerate().any(|(i, token)| {
+            let before = statement[..i]
+                .iter()
+                .rev()
+                .take(3)
+                .map(String::as_str)
+                .collect::<Vec<_>>();
+            // 这些词之后的 DELETE、UPDATE 只能是名称，不会开始一条语句。
+            let may_be_dml =
+                has_with && !matches!(before.first(), Some(&("." | "AS" | "SELECT" | ",")));
+            match token.as_str() {
+                "INTO" if matches!(before.first(), Some(&("." | "AS"))) => false,
+                // MySQL 的 SELECT ... INTO @var 只写会话变量。
+                "INTO" => statement.get(i + 1).is_none_or(|next| next != "@"),
+                "DELETE" => may_be_dml,
+                // SELECT ... FOR [NO KEY] UPDATE
+                "UPDATE" => may_be_dml && !matches!(before[..], ["FOR", ..] | ["KEY", "NO", "FOR"]),
+                _ => false,
+            }
+        })
 }
 
 impl MySqlDialect {
@@ -156,17 +187,17 @@ impl MySqlDialect {
     }
 
     pub fn sql_editor_allowed_on_read_only_connection(&self, sql: &str) -> bool {
-        let upper = sql.trim().to_uppercase();
-        if upper.starts_with("EXPLAIN") || upper.starts_with("DESC") {
-            return self.explain_is_read_only(sql);
-        }
-        self.sql_editor_returns_result_set(sql) || self.is_use_statement(sql)
+        (self.sql_editor_returns_result_set(sql) || self.is_use_statement(sql))
+            && statement_tokens(sql, false)
+                .is_some_and(|tokens| every_statement(&tokens, |s| self.statement_is_read_only(s)))
     }
 
-    /// MySQL 的 EXPLAIN ANALYZE 不会真正写入 DML 的目标表，风险只在于同一次提交里跟在后面的语句。
-    /// DESCRIBE、DESC 是 EXPLAIN 的同义词。
-    fn explain_is_read_only(&self, sql: &str) -> bool {
-        explain_tokens(sql, false).is_some_and(|tokens| single_explain_statement(&tokens).is_some())
+    /// EXPLAIN 及其同义词 DESCRIBE、DESC 不会写入 DML 的目标表，带 ANALYZE 也一样。
+    fn statement_is_read_only(&self, statement: &[String]) -> bool {
+        matches!(
+            statement.first().map(String::as_str),
+            Some("SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "USE")
+        ) || is_read_only_query(statement)
     }
 
     fn is_use_statement(&self, sql: &str) -> bool {
@@ -211,46 +242,37 @@ impl PostgresDialect {
     }
 
     pub fn sql_editor_allowed_on_read_only_connection(&self, sql: &str) -> bool {
-        self.sql_editor_returns_result_set(sql)
+        let upper = sql.trim().to_uppercase();
+        ["SELECT", "WITH", "SHOW", "EXPLAIN", "TABLE ", "VALUES"]
+            .iter()
+            .any(|keyword| upper.starts_with(keyword))
+            && statement_tokens(sql, true)
+                .is_some_and(|tokens| every_statement(&tokens, |s| self.statement_is_read_only(s)))
     }
 
-    fn sql_editor_returns_result_set(&self, sql: &str) -> bool {
-        let upper = sql.trim().to_uppercase();
-        if upper.starts_with("WITH") {
-            return !self.with_statement_contains_write(&upper);
+    fn statement_is_read_only(&self, statement: &[String]) -> bool {
+        match statement {
+            [keyword, ..] if keyword == "SHOW" => true,
+            [keyword, explained @ ..] if keyword == "EXPLAIN" => {
+                self.explain_is_read_only(explained)
+            }
+            _ => is_read_only_query(statement),
         }
-        if upper.starts_with("EXPLAIN") {
-            return self.explain_is_read_only(sql);
-        }
-        upper.starts_with("SELECT")
-            || upper.starts_with("SHOW")
-            || upper.starts_with("TABLE ")
-            || upper.starts_with("VALUES")
     }
 
     /// 带 ANALYZE 的 EXPLAIN 会真正执行语句，此时只放行查询；不带 ANALYZE 的只生成计划，一律放行。
-    /// 一次提交多条语句时后面的语句也会执行，因此只接受单条。
-    fn explain_is_read_only(&self, sql: &str) -> bool {
-        let Some(tokens) = explain_tokens(sql, true) else {
-            return false;
-        };
-        let Some([explain, rest @ ..]) = single_explain_statement(&tokens) else {
-            return false;
-        };
-        if explain != "EXPLAIN" {
-            return false;
-        }
-        match rest.first().map(String::as_str) {
+    fn explain_is_read_only(&self, explained: &[String]) -> bool {
+        match explained.first().map(String::as_str) {
             Some("ANALYZE" | "ANALYSE") => {
-                let verbose = rest.get(1).is_some_and(|token| token == "VERBOSE");
-                self.is_read_only_query(&rest[1 + usize::from(verbose)..])
+                let verbose = explained.get(1).is_some_and(|token| token == "VERBOSE");
+                is_read_only_query(&explained[1 + usize::from(verbose)..])
             }
             Some("(") => {
-                let Some(close) = rest.iter().position(|token| token == ")") else {
+                let Some(close) = explained.iter().position(|token| token == ")") else {
                     return false;
                 };
-                !self.explain_options_enable_analyze(&rest[1..close])
-                    || self.is_read_only_query(&rest[close + 1..])
+                !self.explain_options_enable_analyze(&explained[1..close])
+                    || is_read_only_query(&explained[close + 1..])
             }
             _ => true,
         }
@@ -270,52 +292,6 @@ impl PostgresDialect {
                 [_, value] => !matches!(unquoted(value).as_str(), "FALSE" | "OFF" | "0"),
                 _ => true,
             })
-    }
-
-    /// 查询以外的语句，以及含有写关键字的查询（可写 CTE、WITH 主语句、SELECT INTO）都不是只读。
-    /// UPDATE 等非保留字可以直接当列名，这里无法与写语句区分，按写操作处理；加引号后可正常使用。
-    fn is_read_only_query(&self, statement: &[String]) -> bool {
-        let is_query = statement
-            .iter()
-            .find(|token| *token != "(")
-            .is_some_and(|token| matches!(token.as_str(), "SELECT" | "WITH" | "TABLE" | "VALUES"));
-        is_query
-            && !statement.iter().enumerate().any(|(i, token)| {
-                let before = statement[..i]
-                    .iter()
-                    .rev()
-                    .take(3)
-                    .map(String::as_str)
-                    .collect::<Vec<_>>();
-                match token.as_str() {
-                    _ if matches!(before.first(), Some(&("." | "AS"))) => false,
-                    // SELECT ... FOR [NO KEY] UPDATE
-                    "UPDATE" => !matches!(before[..], ["FOR", ..] | ["KEY", "NO", "FOR"]),
-                    "INSERT" | "DELETE" | "MERGE" | "INTO" => true,
-                    _ => false,
-                }
-            })
-    }
-
-    fn with_statement_contains_write(&self, upper_sql: &str) -> bool {
-        let normalized = upper_sql.split_whitespace().collect::<Vec<_>>().join(" ");
-        let compact = normalized.replace("( ", "(");
-        [
-            " AS (INSERT ",
-            " AS (UPDATE ",
-            " AS (DELETE ",
-            " AS (MERGE ",
-            " AS MATERIALIZED (INSERT ",
-            " AS MATERIALIZED (UPDATE ",
-            " AS MATERIALIZED (DELETE ",
-            " AS MATERIALIZED (MERGE ",
-            " AS NOT MATERIALIZED (INSERT ",
-            " AS NOT MATERIALIZED (UPDATE ",
-            " AS NOT MATERIALIZED (DELETE ",
-            " AS NOT MATERIALIZED (MERGE ",
-        ]
-        .iter()
-        .any(|marker| compact.contains(marker))
     }
 }
 
@@ -631,7 +607,69 @@ impl SqlServerDialect {
         // SQL Server 没有 EXPLAIN 语句：它被当作存储过程调用，报“找不到存储过程”后继续执行
         // 后面的语句，`EXPLAIN DELETE ...` 会真正删除数据。
         let upper = self.trim_leading_statement_separators(sql).to_uppercase();
-        !self.starts_with_keyword(&upper, "EXPLAIN") && self.sql_editor_returns_result_set(sql)
+        !self.starts_with_keyword(&upper, "EXPLAIN")
+            && self.sql_editor_returns_result_set(sql)
+            && !self.batch_contains_write(sql)
+    }
+
+    /// T-SQL 语句之间可以不写分号，`SELECT 1 DELETE FROM t` 是两条语句，因此检查整个批处理。
+    /// 下列关键字都是保留字，未加引号出现即为语句。少数写语句以非保留字开头（如 DISABLE TRIGGER），
+    /// 它们前面必须有分号，由分号后的首个关键字拦截。
+    fn batch_contains_write(&self, sql: &str) -> bool {
+        const WRITE_KEYWORDS: &[&str] = &[
+            "INSERT",
+            "UPDATE",
+            "DELETE",
+            "MERGE",
+            "INTO",
+            "TRUNCATE",
+            "CREATE",
+            "ALTER",
+            "DROP",
+            "EXEC",
+            "EXECUTE",
+            "GRANT",
+            "REVOKE",
+            "DENY",
+            "BACKUP",
+            "RESTORE",
+            "DBCC",
+            "KILL",
+            "SHUTDOWN",
+            "RECONFIGURE",
+            "WRITETEXT",
+            "UPDATETEXT",
+        ];
+        let mut tokens = sql_tokens(sql, true)
+            .filter(|token| token.kind != SqlTokenKind::Comment)
+            .peekable();
+        let mut statement_start = true;
+        while let Some(token) = tokens.next() {
+            if token.is(";") {
+                statement_start = true;
+                continue;
+            }
+            let starts_statement = std::mem::take(&mut statement_start);
+            if starts_statement
+                && !["SELECT", "WITH", "(", "DECLARE", "SET"]
+                    .iter()
+                    .any(|keyword| token.is(keyword))
+            {
+                return true;
+            }
+            // MERGE JOIN、MERGE UNION 是查询提示。
+            let hint = token.is("MERGE")
+                && tokens
+                    .peek()
+                    .is_some_and(|next| next.is("JOIN") || next.is("UNION"));
+            if token.kind == SqlTokenKind::Word
+                && !hint
+                && WRITE_KEYWORDS.iter().any(|keyword| token.is(keyword))
+            {
+                return true;
+            }
+        }
+        false
     }
 
     pub fn sql_editor_returns_result_set(&self, sql: &str) -> bool {
@@ -1045,7 +1083,113 @@ mod tests {
     }
 
     #[test]
-    fn mysql_read_only_explain_allows_only_a_single_statement() {
+    fn postgres_read_only_queries_reject_embedded_writes() {
+        for sql in [
+            "SELECT update, delete FROM t WHERE delete = 1 ORDER BY update",
+            "SELECT 'delete; into' AS into, t.into, \"into\" FROM t",
+            "SELECT 1; SELECT 2;",
+            "SELECT * FROM t FOR UPDATE",
+            "WITH x AS (SELECT 1) SELECT * FROM x FOR NO KEY UPDATE",
+            "WITH x AS (SELECT update, t.delete FROM t) SELECT 1 AS delete FROM x",
+            "TABLE t",
+            "VALUES (1)",
+        ] {
+            assert!(
+                POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be allowed on read-only connections"
+            );
+        }
+        for sql in [
+            "WITH x AS (SELECT 1) DELETE FROM t",
+            "WITH x AS (SELECT 1) UPDATE t SET a = 1",
+            "WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x",
+            "WITH x AS (SELECT 1) MERGE INTO t USING x ON true WHEN MATCHED THEN DELETE",
+            "WITH x AS(DELETE FROM t RETURNING *) SELECT * FROM x",
+            "WITH x AS (/**/ DELETE FROM t RETURNING *) SELECT * FROM x",
+            "WITH x AS (WITH y AS (SELECT 1) DELETE FROM t RETURNING *) SELECT * FROM x",
+            "WITH RECURSIVE x AS (SELECT 1 a) SEARCH DEPTH FIRST BY a SET o DELETE FROM t",
+            "SELECT * INTO t2 FROM t",
+            "SELECT 1 INTO TEMP t2",
+            "SELECT INTO t2 FROM t",
+            "SELECT 1; DELETE FROM t",
+            "SHOW search_path; DROP TABLE t",
+        ] {
+            assert!(
+                !POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+        }
+    }
+
+    #[test]
+    fn mysql_read_only_queries_reject_embedded_writes() {
+        for sql in [
+            "SELECT INSERT('abc', 1, 1, 'x'), REPLACE('a', 'b', 'c')",
+            "SELECT 'a; delete' FROM t FOR UPDATE",
+            "SELECT id INTO @id FROM t",
+            "SELECT 1; SHOW TABLES;",
+            "WITH x AS (SELECT 1) SELECT * FROM x",
+            "TABLE t",
+            "SHOW CREATE TABLE t",
+            "USE app;",
+        ] {
+            assert!(
+                MYSQL_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be allowed on read-only connections"
+            );
+        }
+        for sql in [
+            "WITH x AS (SELECT 1) DELETE FROM t",
+            "WITH x AS (SELECT 1) DELETE t FROM t JOIN x",
+            "WITH x AS (SELECT 1) UPDATE (t) SET a = 1",
+            "SELECT * FROM t INTO OUTFILE '/tmp/x'",
+            "TABLE t INTO DUMPFILE '/tmp/x'",
+            "SELECT 1; DELETE FROM t",
+            "SELECT 1 /*! INTO OUTFILE '/tmp/x' */",
+            "SHOW TABLES; DROP TABLE t",
+            "USE app; DELETE FROM t",
+        ] {
+            assert!(
+                !MYSQL_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+        }
+    }
+
+    #[test]
+    fn sqlserver_read_only_batches_reject_embedded_writes() {
+        for sql in [
+            "SELECT 1; SELECT 2",
+            "SELECT 1 SELECT 2",
+            ";WITH x AS (SELECT 1 AS id) SELECT * FROM x",
+            "SELECT 1; DECLARE @id int; SET @id = 1; SELECT @id",
+            "SELECT 'delete', [update], \"drop\", @insert FROM [a]]; delete] -- drop",
+            "SELECT * FROM a INNER MERGE JOIN b ON a.id = b.id OPTION (MERGE JOIN, USE HINT('X'))",
+        ] {
+            assert!(
+                SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be allowed on read-only connections"
+            );
+        }
+        for sql in [
+            "SELECT 1; DELETE FROM t",
+            "SELECT 1 DELETE FROM t",
+            "SELECT 1\nEXEC sp_rename 'a', 'b'",
+            "SELECT 1 /* a /* b */ */ drop table t",
+            "WITH x AS (SELECT 1 AS id) SELECT * FROM x UPDATE t SET a = 1",
+            "SELECT *INTO t2 FROM t",
+            "SELECT 1; DISABLE TRIGGER tr ON t",
+            "SELECT 1; sp_rename 'a', 'b'",
+        ] {
+            assert!(
+                !SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+        }
+    }
+
+    #[test]
+    fn mysql_read_only_explain_rejects_following_writes() {
         for sql in [
             "EXPLAIN DELETE FROM t",
             "EXPLAIN FORMAT=JSON UPDATE t SET a = 1;",
