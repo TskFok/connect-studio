@@ -1,12 +1,13 @@
-//! SQL 文件导入：危险语句预览、流式读取、事务化执行与取消。
+//! SQL 文件导入命令：危险语句预览、任务登记与取消、路径授权、进度事件与统计汇总。
 
-use crate::db_ws::db::connection::{get_conn_with_retry, DatabasePoolHandle};
-use crate::db_ws::db::postgres;
+use crate::db_ws::db::sql_import::statements::{
+    format_explicit_transaction_error, is_explicit_transaction_statement,
+    starts_with_ignore_ascii_case, summarize_import_statement,
+};
+use crate::db_ws::db::sql_import::{
+    CommitGate, OpenedImportStream, SqlImportRequest, TxRunOutcome,
+};
 use crate::db_ws::db::sql_script::{SqlImportDialect, SqlStatementStream, StreamedSqlStatement};
-use crate::db_ws::db::sql_utils::esc_id;
-use crate::db_ws::db::sqlite;
-use crate::db_ws::db::sqlserver;
-use crate::db_ws::db::table_query::QueryCancellation;
 use crate::db_ws::models::types::{ImportSqlFileResult, ImportSqlStatementFailure};
 use crate::db_ws::AppState;
 use crate::local_paths::LocalPathGrants;
@@ -18,37 +19,6 @@ use tauri::Emitter;
 use tauri::State;
 
 use super::*;
-
-pub(super) fn summarize_import_statement(stmt: &str) -> String {
-    let mut preview = String::new();
-    let mut char_count = 0usize;
-    let mut truncated = false;
-    for word in stmt.split_whitespace() {
-        if !preview.is_empty() {
-            if char_count >= MAX_IMPORT_FAILURE_STATEMENT_PREVIEW_CHARS {
-                truncated = true;
-                break;
-            }
-            preview.push(' ');
-            char_count += 1;
-        }
-        for ch in word.chars() {
-            if char_count >= MAX_IMPORT_FAILURE_STATEMENT_PREVIEW_CHARS {
-                truncated = true;
-                break;
-            }
-            preview.push(ch);
-            char_count += 1;
-        }
-        if truncated {
-            break;
-        }
-    }
-    if truncated {
-        preview.push_str("...");
-    }
-    preview
-}
 
 pub(super) fn record_import_failure(
     failures: &mut Vec<ImportSqlStatementFailure>,
@@ -147,47 +117,6 @@ pub async fn cancel_sql_import(
     Ok(!import_id.trim().is_empty() && state.running_sql_files.cancel("import", import_id.trim()))
 }
 
-pub(super) struct CommitGate {
-    pub(super) guard: parking_lot::Mutex<Option<crate::db_ws::db::table_query::QueryGuard>>,
-    pub(super) token: QueryCancellation,
-}
-
-impl CommitGate {
-    pub(super) fn new(guard: crate::db_ws::db::table_query::QueryGuard) -> Self {
-        let token = guard.cancellation.clone();
-        Self {
-            guard: parking_lot::Mutex::new(Some(guard)),
-            token,
-        }
-    }
-
-    /// 原子关闭取消窗口并检查是否已收到取消请求，避免提交与取消同时成功。
-    pub(super) fn close(&self) -> Result<(), String> {
-        if let Some(guard) = self.guard.lock().take() {
-            guard.finish()
-        } else {
-            self.token.check()
-        }
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum TxRunOutcome {
-    NonTransactional,
-    Committed,
-    RolledBackOnError,
-    RolledBackOnCancel,
-    InterruptedInFlight,
-    RollbackFailed {
-        cancelled: bool,
-        error: String,
-    },
-    /// 事务内遇到不可执行错误（如显式事务语句、流读取/UTF-8 错误），已成功回滚，需作为 Err 返回给调用方
-    AbortedRolledBack(String),
-    /// 事务内遇到不可执行错误且回滚失败（需丢弃连接），需作为 Err 返回给调用方
-    AbortedRollbackFailed(String),
-}
-
 #[derive(Default)]
 pub(super) struct ImportRuntimeState {
     pub(super) report: ImportSqlFileResult,
@@ -195,12 +124,6 @@ pub(super) struct ImportRuntimeState {
     pub(super) bytes_total: Option<u64>,
     pub(super) last_emitted_bytes: u64,
     pub(super) eof_reached: bool,
-}
-
-pub(super) struct OpenedImportStream {
-    pub(super) first: StreamedSqlStatement,
-    pub(super) stream: SqlStatementStream<std::fs::File>,
-    pub(super) bytes_total: u64,
 }
 
 pub(super) async fn open_import_statement_stream(
@@ -219,6 +142,7 @@ pub(super) async fn open_import_statement_stream(
             return Err(format_explicit_transaction_error(1, &first.sql, None));
         }
         Ok(OpenedImportStream {
+            dialect,
             first,
             stream,
             bytes_total,
@@ -226,78 +150,6 @@ pub(super) async fn open_import_statement_stream(
     })
     .await
     .map_err(|e| format!("读取 SQL 文件任务失败: {}", e))?
-}
-
-pub(super) trait AsyncStatementSource {
-    fn next_statement(
-        &mut self,
-    ) -> impl std::future::Future<Output = Result<Option<StreamedSqlStatement>, String>> + Send;
-}
-
-pub(super) enum StreamChannelMessage {
-    Statement(StreamedSqlStatement),
-    Eof,
-    Error(String),
-}
-
-pub(super) struct ChannelStatementSource {
-    pub(super) first: Option<StreamedSqlStatement>,
-    pub(super) rx: tokio::sync::mpsc::Receiver<StreamChannelMessage>,
-    pub(super) eof_reached: bool,
-}
-
-impl ChannelStatementSource {
-    pub(super) fn spawn(opened: OpenedImportStream, token: QueryCancellation) -> Self {
-        let (tx, rx) = tokio::sync::mpsc::channel(STREAM_IMPORT_CHANNEL_CAPACITY);
-        let mut stream = opened.stream;
-        tokio::task::spawn_blocking(move || {
-            while !token.is_cancelled() {
-                match stream.next_statement() {
-                    Ok(Some(stmt)) => {
-                        if tx
-                            .blocking_send(StreamChannelMessage::Statement(stmt))
-                            .is_err()
-                        {
-                            break;
-                        }
-                    }
-                    Ok(None) => {
-                        let _ = tx.blocking_send(StreamChannelMessage::Eof);
-                        break;
-                    }
-                    Err(err) => {
-                        let _ = tx.blocking_send(StreamChannelMessage::Error(err));
-                        break;
-                    }
-                }
-            }
-        });
-        Self {
-            first: Some(opened.first),
-            rx,
-            eof_reached: false,
-        }
-    }
-}
-
-impl AsyncStatementSource for ChannelStatementSource {
-    async fn next_statement(&mut self) -> Result<Option<StreamedSqlStatement>, String> {
-        if let Some(first) = self.first.take() {
-            return Ok(Some(first));
-        }
-        if self.eof_reached {
-            return Ok(None);
-        }
-        match self.rx.recv().await {
-            Some(StreamChannelMessage::Statement(stmt)) => Ok(Some(stmt)),
-            Some(StreamChannelMessage::Eof) => {
-                self.eof_reached = true;
-                Ok(None)
-            }
-            Some(StreamChannelMessage::Error(err)) => Err(err),
-            None => Err("导入已中断".to_string()),
-        }
-    }
 }
 
 /// 从用户选择的 UTF-8 SQL 文件流式读取并依次执行语句（SELECT 类会执行并丢弃结果）。
@@ -338,28 +190,17 @@ pub async fn import_sql_file<R: tauri::Runtime>(
     let runtime_state = Arc::new(parking_lot::Mutex::new(ImportRuntimeState::default()));
     let result = async {
         token.check()?;
-        let pool = token
+        let adapter = token
             .run(async {
                 state
                     .connection_manager
                     .lock()
                     .await
-                    .get_database_pool_for_write(&conn_id)
+                    .get_adapter_for_write(&conn_id)
             })
             .await?;
-        if transactional && matches!(&pool, DatabasePoolHandle::ClickHouse(_)) {
-            return Err(
-                "ClickHouse 不支持整体事务回滚，请取消勾选「失败或中断时整体回滚」后重试。"
-                    .to_string(),
-            );
-        }
-        let dialect = match &pool {
-            DatabasePoolHandle::MySql(_) => "mysql",
-            DatabasePoolHandle::Postgres(_) => "postgres",
-            DatabasePoolHandle::Sqlite(_) => "sqlite",
-            DatabasePoolHandle::SqlServer(_) => "sqlserver",
-            DatabasePoolHandle::ClickHouse(_) => "clickhouse",
-        };
+        adapter.validate_sql_import(transactional)?;
+        let dialect = adapter.sql_import_dialect();
         // 已取消的导入不触碰文件；授权检查放在真正打开文件之前。
         let file_path = grants
             .require_read_file(&file_path)?
@@ -428,18 +269,16 @@ pub async fn import_sql_file<R: tauri::Runtime>(
             }
         };
 
-        execute_import(
-            pool,
-            database,
-            dialect,
-            opened,
-            &token,
-            gate.clone(),
-            transactional,
-            record,
-            on_eof,
-        )
-        .await
+        adapter
+            .import_sql(SqlImportRequest {
+                database,
+                script: opened,
+                transactional,
+                gate: gate.clone(),
+                record: Box::new(record),
+                on_eof: Box::new(on_eof),
+            })
+            .await
     }
     .await;
 
@@ -492,460 +331,4 @@ pub async fn import_sql_file<R: tauri::Runtime>(
         },
     );
     Ok(report)
-}
-
-pub(super) async fn run_import_statements(
-    source: &mut impl AsyncStatementSource,
-    token: &QueryCancellation,
-    executor: &mut impl ImportExecutor,
-    record: impl Fn(&StreamedSqlStatement, Result<(), String>),
-    on_eof: impl Fn(),
-) -> Result<(), String> {
-    // 连接由调用者持有。丢弃执行 future 后，先清理协议状态，再结束命令。
-    token
-        .run(async {
-            while let Some(stmt) = source.next_statement().await? {
-                token.check()?;
-                let outcome = executor.run_statement(&stmt.sql).await;
-                record(&stmt, outcome);
-            }
-            on_eof();
-            Ok(())
-        })
-        .await
-}
-
-pub(super) async fn run_transactional_import_statements(
-    dialect: &str,
-    source: &mut impl AsyncStatementSource,
-    token: &QueryCancellation,
-    gate: &CommitGate,
-    executor: &mut impl TransactionalImportExecutor,
-    record: impl Fn(&StreamedSqlStatement, Result<(), String>),
-    on_eof: impl Fn(),
-) -> Result<TxRunOutcome, String> {
-    token.run(executor.begin_transaction()).await?;
-    let mut statement_index = 0u32;
-
-    loop {
-        if token.is_cancelled() {
-            return Ok(match executor.rollback_transaction().await {
-                Ok(()) => TxRunOutcome::RolledBackOnCancel,
-                Err(error) => TxRunOutcome::RollbackFailed {
-                    cancelled: true,
-                    error,
-                },
-            });
-        }
-        let stmt = match token.run(source.next_statement()).await {
-            Ok(Some(stmt)) => stmt,
-            Ok(None) => {
-                on_eof();
-                break;
-            }
-            Err(err) => {
-                if token.is_cancelled() {
-                    return Ok(match executor.rollback_transaction().await {
-                        Ok(()) => TxRunOutcome::RolledBackOnCancel,
-                        Err(error) => TxRunOutcome::RollbackFailed {
-                            cancelled: true,
-                            error,
-                        },
-                    });
-                }
-                let _ = gate.close();
-                return Ok(match executor.rollback_transaction().await {
-                    Ok(()) => {
-                        TxRunOutcome::AbortedRolledBack(format!("{err}（已回滚此前已执行的语句）"))
-                    }
-                    Err(rb_err) => TxRunOutcome::AbortedRollbackFailed(format!(
-                        "{err}（且回滚事务失败：{rb_err}）"
-                    )),
-                });
-            }
-        };
-
-        statement_index = statement_index.saturating_add(1);
-        if is_explicit_transaction_statement(dialect, &stmt.sql) {
-            let _ = gate.close();
-            return Ok(match executor.rollback_transaction().await {
-                Ok(()) => TxRunOutcome::AbortedRolledBack(format_explicit_transaction_error(
-                    statement_index,
-                    &stmt.sql,
-                    Some(Ok(())),
-                )),
-                Err(rb_err) => {
-                    TxRunOutcome::AbortedRollbackFailed(format_explicit_transaction_error(
-                        statement_index,
-                        &stmt.sql,
-                        Some(Err(rb_err)),
-                    ))
-                }
-            });
-        }
-
-        match token
-            .run(async { Ok(executor.run_statement(&stmt.sql).await) })
-            .await
-        {
-            Err(_) => {
-                // 语句执行途中被中断：future 已被丢弃，连接协议流可能未读完，交由连接关闭/终止会话回滚。
-                return Ok(TxRunOutcome::InterruptedInFlight);
-            }
-            Ok(Ok(())) => record(&stmt, Ok(())),
-            Ok(Err(stmt_err)) => {
-                record(&stmt, Err(stmt_err));
-                let _ = gate.close();
-                return Ok(match executor.rollback_transaction().await {
-                    Ok(()) => TxRunOutcome::RolledBackOnError,
-                    Err(error) => TxRunOutcome::RollbackFailed {
-                        cancelled: false,
-                        error,
-                    },
-                });
-            }
-        }
-    }
-
-    if gate.close().is_err() {
-        return Ok(match executor.rollback_transaction().await {
-            Ok(()) => TxRunOutcome::RolledBackOnCancel,
-            Err(error) => TxRunOutcome::RollbackFailed {
-                cancelled: true,
-                error,
-            },
-        });
-    }
-
-    executor.commit_transaction().await?;
-    Ok(TxRunOutcome::Committed)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) async fn execute_import(
-    pool: DatabasePoolHandle,
-    database: Option<String>,
-    dialect: &'static str,
-    opened: OpenedImportStream,
-    token: &QueryCancellation,
-    gate: Arc<CommitGate>,
-    transactional: bool,
-    record: impl Fn(&StreamedSqlStatement, Result<(), String>) + Send + Sync + 'static,
-    on_eof: impl Fn() + Send + Sync + 'static,
-) -> Result<TxRunOutcome, String> {
-    match pool {
-        DatabasePoolHandle::MySql(pool) => {
-            let mut conn = token.run(get_conn_with_retry(&pool)).await?;
-            let mut source = ChannelStatementSource::spawn(opened, token.clone());
-            let result = async {
-                if let Some(db) = database.as_deref().filter(|db| !db.is_empty()) {
-                    token
-                        .run(async {
-                            conn.query_drop(format!("USE {}", esc_id(db)))
-                                .await
-                                .map_err(|e| format!("切换数据库失败: {e}"))
-                        })
-                        .await?;
-                }
-                if transactional {
-                    run_transactional_import_statements(
-                        dialect,
-                        &mut source,
-                        token,
-                        &gate,
-                        &mut conn,
-                        record,
-                        on_eof,
-                    )
-                    .await
-                } else {
-                    run_import_statements(&mut source, token, &mut conn, record, on_eof)
-                        .await
-                        .map(|()| TxRunOutcome::NonTransactional)
-                }
-            }
-            .await;
-            drop(source);
-            match result {
-                Ok(
-                    outcome @ (TxRunOutcome::Committed
-                    | TxRunOutcome::RolledBackOnError
-                    | TxRunOutcome::RolledBackOnCancel
-                    | TxRunOutcome::AbortedRolledBack(_)),
-                ) => {
-                    // 归还连接前恢复会话 autocommit；若恢复失败则丢弃连接，避免污染连接池。
-                    if conn.query_drop("SET autocommit = 1").await.is_err() {
-                        conn.disconnect_immediately();
-                    }
-                    Ok(outcome)
-                }
-                Ok(TxRunOutcome::InterruptedInFlight) => {
-                    let _ = crate::db_ws::db::mysql_table_data::finish_mysql_table_query(
-                        conn,
-                        Err::<(), String>("导入已中断".to_string()),
-                        token,
-                    )
-                    .await;
-                    Ok(TxRunOutcome::InterruptedInFlight)
-                }
-                Ok(
-                    outcome @ (TxRunOutcome::RollbackFailed { .. }
-                    | TxRunOutcome::AbortedRollbackFailed(_)),
-                ) => {
-                    conn.disconnect_immediately();
-                    Ok(outcome)
-                }
-                Ok(TxRunOutcome::NonTransactional) => Ok(TxRunOutcome::NonTransactional),
-                Err(err) => {
-                    crate::db_ws::db::mysql_table_data::finish_mysql_table_query(
-                        conn,
-                        Err(err),
-                        token,
-                    )
-                    .await
-                }
-            }
-        }
-        DatabasePoolHandle::Postgres(handle) => {
-            let mut client = token
-                .run(postgres::get_client_with_retry(&handle.pool))
-                .await?;
-            let mut source = ChannelStatementSource::spawn(opened, token.clone());
-            let result = async {
-                token
-                    .run(postgres::set_search_path_if_set(
-                        &client,
-                        database.as_deref(),
-                    ))
-                    .await?;
-                if transactional {
-                    run_transactional_import_statements(
-                        dialect,
-                        &mut source,
-                        token,
-                        &gate,
-                        &mut client,
-                        record,
-                        on_eof,
-                    )
-                    .await
-                } else {
-                    run_import_statements(&mut source, token, &mut client, record, on_eof)
-                        .await
-                        .map(|()| TxRunOutcome::NonTransactional)
-                }
-            }
-            .await;
-            drop(source);
-            match result {
-                Ok(TxRunOutcome::InterruptedInFlight) => {
-                    let _ = postgres::finish_table_query(
-                        client,
-                        Err::<(), String>("导入已中断".to_string()),
-                        &handle,
-                    )
-                    .await;
-                    Ok(TxRunOutcome::InterruptedInFlight)
-                }
-                Ok(
-                    outcome @ (TxRunOutcome::RollbackFailed { .. }
-                    | TxRunOutcome::AbortedRollbackFailed(_)),
-                ) => {
-                    drop(deadpool_postgres::Client::take(client));
-                    Ok(outcome)
-                }
-                other => postgres::finish_table_query(client, other, &handle).await,
-            }
-        }
-        DatabasePoolHandle::Sqlite(handle) => {
-            if !transactional {
-                let worker_token = token.clone();
-                sqlite::interact_cancellable(&handle.pool, token, move |conn| {
-                    let mut next_stmt = Some(opened.first);
-                    let mut stream = opened.stream;
-                    loop {
-                        worker_token.check()?;
-                        let stmt = match next_stmt.take() {
-                            Some(s) => s,
-                            None => match stream.next_statement()? {
-                                Some(s) => s,
-                                None => {
-                                    on_eof();
-                                    break;
-                                }
-                            },
-                        };
-                        let result = sqlite::run_one_statement_on_conn(conn, &stmt.sql);
-                        if result.is_err() {
-                            worker_token.check()?;
-                        }
-                        record(&stmt, result);
-                    }
-                    Ok(TxRunOutcome::NonTransactional)
-                })
-                .await
-            } else {
-                use std::sync::atomic::{AtomicBool, Ordering};
-                let tx_started = Arc::new(AtomicBool::new(false));
-                let committed = Arc::new(AtomicBool::new(false));
-                let rollback_failed = Arc::new(parking_lot::Mutex::new(None::<String>));
-                let worker_token = token.clone();
-                let worker_gate = gate;
-                let worker_tx_started = tx_started.clone();
-                let worker_committed = committed.clone();
-                let worker_rollback_failed = rollback_failed.clone();
-                let result = sqlite::interact_cancellable(&handle.pool, token, move |conn| {
-                    conn.execute_batch("BEGIN IMMEDIATE")
-                        .map_err(|e| format!("开启事务失败: {e}"))?;
-                    worker_tx_started.store(true, Ordering::Release);
-                    let mut next_stmt = Some(opened.first);
-                    let mut stream = opened.stream;
-                    let mut statement_index = 0u32;
-                    loop {
-                        worker_token.check()?;
-                        let stmt = match next_stmt.take() {
-                            Some(s) => s,
-                            None => match stream.next_statement() {
-                                Ok(Some(s)) => s,
-                                Ok(None) => {
-                                    on_eof();
-                                    break;
-                                }
-                                Err(stream_err) => {
-                                    let _ = worker_gate.close();
-                                    if !conn.is_autocommit() {
-                                        if let Err(rollback_err) = conn.execute_batch("ROLLBACK") {
-                                            return Err(format!(
-                                                "{stream_err}（且回滚事务失败：回滚事务失败: {rollback_err}）"
-                                            ));
-                                        }
-                                    }
-                                    return Err(format!(
-                                        "{stream_err}（已回滚此前已执行的语句）"
-                                    ));
-                                }
-                            },
-                        };
-                        statement_index = statement_index.saturating_add(1);
-                        if is_explicit_transaction_statement(dialect, &stmt.sql) {
-                            let _ = worker_gate.close();
-                            let rb_outcome = if !conn.is_autocommit() {
-                                conn.execute_batch("ROLLBACK")
-                                    .map_err(|e| format!("回滚事务失败: {e}"))
-                            } else {
-                                Ok(())
-                            };
-                            return Err(format_explicit_transaction_error(
-                                statement_index,
-                                &stmt.sql,
-                                Some(rb_outcome),
-                            ));
-                        }
-                        let stmt_result = sqlite::run_one_statement_on_conn(conn, &stmt.sql);
-                        if let Err(err) = stmt_result {
-                            worker_token.check()?;
-                            record(&stmt, Err(err));
-                            let _ = worker_gate.close();
-                            if !conn.is_autocommit() {
-                                if let Err(rollback_err) = conn.execute_batch("ROLLBACK") {
-                                    let msg = format!("回滚事务失败: {rollback_err}");
-                                    *worker_rollback_failed
-                                        .lock() = Some(msg.clone());
-                                    return Err(msg);
-                                }
-                            }
-                            return Ok(TxRunOutcome::RolledBackOnError);
-                        }
-                        record(&stmt, Ok(()));
-                    }
-                    if worker_gate.close().is_err() {
-                        return Err("导入已中断".to_string());
-                    }
-                    conn.execute_batch("COMMIT")
-                        .map_err(|e| format!("提交事务失败: {e}"))?;
-                    worker_committed.store(true, Ordering::Release);
-                    Ok(TxRunOutcome::Committed)
-                })
-                .await;
-                if let Some(error) = rollback_failed.lock().take() {
-                    return Ok(TxRunOutcome::RollbackFailed {
-                        cancelled: false,
-                        error,
-                    });
-                }
-                match result {
-                    Ok(outcome) => Ok(outcome),
-                    Err(err) => {
-                        if token.is_cancelled()
-                            && tx_started.load(Ordering::Acquire)
-                            && !committed.load(Ordering::Acquire)
-                        {
-                            Ok(TxRunOutcome::InterruptedInFlight)
-                        } else {
-                            Err(err)
-                        }
-                    }
-                }
-            }
-        }
-        DatabasePoolHandle::SqlServer(handle) => {
-            let mut client = token
-                .run(sqlserver::get_client_with_retry(&handle.pool))
-                .await?;
-            let mut source = ChannelStatementSource::spawn(opened, token.clone());
-            let result = if transactional {
-                run_transactional_import_statements(
-                    dialect,
-                    &mut source,
-                    token,
-                    &gate,
-                    &mut *client,
-                    record,
-                    on_eof,
-                )
-                .await
-            } else {
-                run_import_statements(&mut source, token, &mut *client, record, on_eof)
-                    .await
-                    .map(|()| TxRunOutcome::NonTransactional)
-            };
-            drop(source);
-            match result {
-                Ok(TxRunOutcome::InterruptedInFlight) => {
-                    let _ = client.discard_on_error(Err::<(), String>("导入已中断".to_string()));
-                    Ok(TxRunOutcome::InterruptedInFlight)
-                }
-                Ok(
-                    outcome @ (TxRunOutcome::RollbackFailed { .. }
-                    | TxRunOutcome::AbortedRollbackFailed(_)),
-                ) => {
-                    let _ = client.discard_on_error(Err::<(), String>("回滚事务失败".to_string()));
-                    Ok(outcome)
-                }
-                other => client.discard_on_error(other),
-            }
-        }
-        DatabasePoolHandle::ClickHouse(handle) => {
-            if transactional {
-                return Err(
-                    "ClickHouse 不支持整体事务回滚，请取消勾选「失败或中断时整体回滚」后重试。"
-                        .to_string(),
-                );
-            }
-            let mut client = match database
-                .as_deref()
-                .map(str::trim)
-                .filter(|db| !db.is_empty())
-            {
-                Some(db) => handle.client.as_ref().clone().with_database(db.to_string()),
-                None => handle.client.as_ref().clone(),
-            };
-            let mut source = ChannelStatementSource::spawn(opened, token.clone());
-            let res = run_import_statements(&mut source, token, &mut client, record, on_eof)
-                .await
-                .map(|()| TxRunOutcome::NonTransactional);
-            drop(source);
-            res
-        }
-    }
 }

@@ -181,18 +181,6 @@ pub struct ActiveConnection {
 }
 
 impl ActiveDatabaseConnection {
-    fn mysql_pool(&self) -> Result<Pool, String> {
-        match self {
-            ActiveDatabaseConnection::MySql(conn) => Ok(conn.adapter.pool_clone()),
-            ActiveDatabaseConnection::Postgres(_)
-            | ActiveDatabaseConnection::Sqlite(_)
-            | ActiveDatabaseConnection::SqlServer(_)
-            | ActiveDatabaseConnection::ClickHouse(_) => {
-                Err("当前连接不是 MySQL，不支持该操作".to_string())
-            }
-        }
-    }
-
     pub(crate) fn pool_handle(&self) -> DatabasePoolHandle {
         match self {
             ActiveDatabaseConnection::MySql(conn) => {
@@ -637,85 +625,33 @@ impl ConnectionManager {
         self.connections.contains_key(conn_id)
     }
 
-    /// 获取连接池引用并更新最后活动时间
-    pub fn get_pool_and_touch(&mut self, conn_id: &str) -> Result<Pool, String> {
-        if let Some(conn) = self.connections.get_mut(conn_id) {
-            conn.last_activity = Instant::now();
-            conn.database.mysql_pool()
-        } else {
-            Err("连接不存在".to_string())
-        }
-    }
-
-    /// 获取连接池并更新最后活动时间，按数据库类型返回对应 handle。
-    pub fn get_database_pool_and_touch(
-        &mut self,
-        conn_id: &str,
-    ) -> Result<DatabasePoolHandle, String> {
-        if let Some(conn) = self.connections.get_mut(conn_id) {
-            conn.last_activity = Instant::now();
-            Ok(conn.database.pool_handle())
-        } else {
-            Err("连接不存在".to_string())
-        }
-    }
-
-    /// 获取连接池并更新活动时间；若为只读连接则拒绝写类操作。
-    pub fn get_pool_for_write(&mut self, conn_id: &str) -> Result<Pool, String> {
-        let conn = self
-            .connections
-            .get_mut(conn_id)
-            .ok_or_else(|| "连接不存在".to_string())?;
-        if conn.config.read_only.unwrap_or(false) {
-            return Err("当前连接为只读模式，不允许执行写操作".to_string());
-        }
-        conn.last_activity = Instant::now();
-        conn.database.mysql_pool()
-    }
-
-    /// 同 `get_pool_for_write`，但同时支持 MySQL/PostgreSQL，返回带类型分发的 handle。
-    pub fn get_database_pool_for_write(
-        &mut self,
-        conn_id: &str,
-    ) -> Result<DatabasePoolHandle, String> {
-        let conn = self
-            .connections
-            .get_mut(conn_id)
-            .ok_or_else(|| "连接不存在".to_string())?;
-        if conn.config.read_only.unwrap_or(false) {
-            return Err("当前连接为只读模式，不允许执行写操作".to_string());
-        }
-        conn.last_activity = Instant::now();
-        Ok(conn.database.pool_handle())
-    }
-
-    /// 同 `get_database_pool_and_touch`，返回引擎适配器。
+    /// 获取引擎适配器并更新最后活动时间。
     pub fn get_adapter_and_touch(
         &mut self,
         conn_id: &str,
     ) -> Result<Box<dyn DatabaseAdapter>, String> {
-        self.get_database_pool_and_touch(conn_id)
-            .map(DatabasePoolHandle::into_adapter)
-    }
-
-    /// 同 `get_database_pool_for_write`，返回引擎适配器；只读连接同样被拒绝。
-    pub fn get_adapter_for_write(
-        &mut self,
-        conn_id: &str,
-    ) -> Result<Box<dyn DatabaseAdapter>, String> {
-        self.get_database_pool_for_write(conn_id)
-            .map(DatabasePoolHandle::into_adapter)
-    }
-
-    /// 获取连接池、更新活动时间，并返回该连接是否启用客户端只读模式。
-    pub fn get_pool_touch_and_read_only(&mut self, conn_id: &str) -> Result<(Pool, bool), String> {
         let conn = self
             .connections
             .get_mut(conn_id)
             .ok_or_else(|| "连接不存在".to_string())?;
         conn.last_activity = Instant::now();
-        let read_only = conn.config.read_only.unwrap_or(false);
-        Ok((conn.database.mysql_pool()?, read_only))
+        Ok(conn.database.pool_handle().into_adapter())
+    }
+
+    /// 同 `get_adapter_and_touch`；若为只读连接则拒绝写类操作，且不更新活动时间。
+    pub fn get_adapter_for_write(
+        &mut self,
+        conn_id: &str,
+    ) -> Result<Box<dyn DatabaseAdapter>, String> {
+        let conn = self
+            .connections
+            .get_mut(conn_id)
+            .ok_or_else(|| "连接不存在".to_string())?;
+        if conn.config.read_only.unwrap_or(false) {
+            return Err("当前连接为只读模式，不允许执行写操作".to_string());
+        }
+        conn.last_activity = Instant::now();
+        Ok(conn.database.pool_handle().into_adapter())
     }
 
     /// 同 `get_adapter_and_touch`，并返回该连接是否启用客户端只读模式；两者取自同一次查找。
@@ -1057,7 +993,7 @@ mod tests {
             let mut guard = access.unwrap();
             assert!(!guard.has_connection("closing"));
             guard.register("other".into(), lazy_active(Instant::now()));
-            assert!(guard.get_database_pool_and_touch("other").is_ok());
+            assert!(guard.get_adapter_and_touch("other").is_ok());
             // 同一 ID 可重新注册；旧资源关闭结束不能删掉新连接。
             guard.register("closing".into(), lazy_active(Instant::now()));
             drop(guard);
@@ -1097,7 +1033,7 @@ mod tests {
             });
         tokio::pin!(close);
         assert!(futures_util::poll!(close.as_mut()).is_pending());
-        assert!(guard.get_database_pool_and_touch("active").is_ok());
+        assert!(guard.get_adapter_and_touch("active").is_ok());
         drop(guard);
         assert_eq!(close.await, Ok(false));
         assert!(manager.lock().await.has_connection("active"));
@@ -1265,7 +1201,9 @@ mod tests {
             DisconnectMode::Idle(0),
         ] {
             let active = lazy_active(Instant::now());
-            let pool = active.database.mysql_pool().unwrap();
+            let DatabasePoolHandle::MySql(pool) = active.database.pool_handle() else {
+                panic!("应为 MySQL 连接");
+            };
             manager.lock().await.register("close".into(), active);
             assert_eq!(
                 ConnectionManager::disconnect_managed(&manager, "close", mode).await,
@@ -1284,11 +1222,10 @@ mod tests {
     }
 
     #[test]
-    fn test_get_pool_and_touch_not_found() {
+    fn test_get_adapter_and_touch_not_found() {
         let mut manager = ConnectionManager::new();
-        let result = manager.get_pool_and_touch("nonexistent");
-        assert!(result.is_err());
-        assert_eq!(result.unwrap_err(), "连接不存在");
+        let result = manager.get_adapter_and_touch("nonexistent");
+        assert_eq!(result.err().as_deref(), Some("连接不存在"));
     }
 
     #[tokio::test]

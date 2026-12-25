@@ -1,15 +1,15 @@
 //! MySQL 导出：建表语句、数据分批写出。
 
+use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::data_tasks::adapters::mysql::is_generated_column;
+use crate::db_ws::db::mysql_table_data::finish_mysql_table_query;
 use crate::db_ws::db::sql_utils::{esc_id, esc_str, strip_export_schema_qualifiers};
 use crate::db_ws::db::table_query::QueryCancellation;
-use crate::db_ws::models::types::{ExportSqlFileResult, TableInfo};
-use mysql_async::Value as MyValue;
-use std::io::BufWriter;
+use crate::db_ws::models::types::TableInfo;
+use mysql_async::prelude::*;
+use mysql_async::{Pool, Value as MyValue};
 use std::io::Write;
 use std::time::Instant;
-use tauri::AppHandle;
-use tauri::Emitter;
 
 use super::*;
 
@@ -158,9 +158,8 @@ pub(super) async fn export_mysql_table_to_file(
     conn: &mut mysql_async::Conn,
     options: SqlExportOptions<'_>,
     table: &str,
-    file_path: String,
-    mut file: BufWriter<std::fs::File>,
-) -> Result<ExportSqlFileResult, String> {
+    mut file: SqlExportFile,
+) -> Result<SqlExportSummary, String> {
     let start = Instant::now();
     let ddl = load_mysql_create_relation(conn, options.database, table, false)
         .await?
@@ -197,33 +196,43 @@ pub(super) async fn export_mysql_table_to_file(
         }
     }
     finish_mysql_export(file)?;
-    Ok(ExportSqlFileResult {
+    Ok(SqlExportSummary {
         tables_exported: 1,
         views_exported: 0,
         triggers_exported: 0,
         events_exported: 0,
         insert_rows,
-        file_path,
         elapsed_ms: start.elapsed().as_millis() as u64,
     })
 }
 
-pub(super) async fn export_mysql_database_to_file_impl(
-    app: &AppHandle<impl tauri::Runtime>,
+pub async fn export(
+    pool: &Pool,
+    options: SqlExportOptions<'_>,
+    file: SqlExportFile,
+) -> Result<SqlExportSummary, String> {
+    let token = options.token;
+    // select! 只丢弃借用连接的查询，连接本身必须活到取消清理结束。
+    let mut conn = token.run(get_conn_with_retry(pool)).await?;
+    let result = token.run(export_on_conn(&mut conn, options, file)).await;
+    finish_mysql_table_query(conn, result, token).await
+}
+
+async fn export_on_conn(
     conn: &mut mysql_async::Conn,
     options: SqlExportOptions<'_>,
-    file_path: String,
-    mut file: BufWriter<std::fs::File>,
-) -> Result<ExportSqlFileResult, String> {
+    mut file: SqlExportFile,
+) -> Result<SqlExportSummary, String> {
     let SqlExportOptions {
         database,
         table,
         include_data,
         max_rows,
         token,
+        progress,
     } = options;
     if let Some(table) = table {
-        return export_mysql_table_to_file(conn, options, table, file_path, file).await;
+        return export_mysql_table_to_file(conn, options, table, file).await;
     }
 
     let query = format!("SHOW TABLE STATUS FROM {}", esc_id(database));
@@ -295,13 +304,7 @@ pub(super) async fn export_mysql_database_to_file_impl(
 
     let total_steps = tables.len() + trigger_names.len() + event_names.len();
     let total_steps_u32 = total_steps as u32;
-    let _ = app.emit(
-        "sql-export-progress",
-        SqlExportProgress {
-            current: 0,
-            total: total_steps_u32.max(1),
-        },
-    );
+    progress(0, total_steps_u32.max(1));
 
     let start = Instant::now();
 
@@ -342,13 +345,7 @@ pub(super) async fn export_mysql_database_to_file_impl(
         }
 
         step += 1;
-        let _ = app.emit(
-            "sql-export-progress",
-            SqlExportProgress {
-                current: step,
-                total: total_steps_u32.max(1),
-            },
-        );
+        progress(step, total_steps_u32.max(1));
     }
 
     if !trigger_names.is_empty() {
@@ -375,13 +372,7 @@ pub(super) async fn export_mysql_database_to_file_impl(
                 }
             }
             step += 1;
-            let _ = app.emit(
-                "sql-export-progress",
-                SqlExportProgress {
-                    current: step,
-                    total: total_steps_u32.max(1),
-                },
-            );
+            progress(step, total_steps_u32.max(1));
         }
     }
 
@@ -408,34 +399,21 @@ pub(super) async fn export_mysql_database_to_file_impl(
                 }
             }
             step += 1;
-            let _ = app.emit(
-                "sql-export-progress",
-                SqlExportProgress {
-                    current: step,
-                    total: total_steps_u32.max(1),
-                },
-            );
+            progress(step, total_steps_u32.max(1));
         }
     }
 
-    let _ = app.emit(
-        "sql-export-progress",
-        SqlExportProgress {
-            current: total_steps_u32.max(1),
-            total: total_steps_u32.max(1),
-        },
-    );
+    progress(total_steps_u32.max(1), total_steps_u32.max(1));
 
     token.check()?;
     finish_mysql_export(file)?;
 
-    Ok(ExportSqlFileResult {
+    Ok(SqlExportSummary {
         tables_exported,
         views_exported,
         triggers_exported,
         events_exported,
         insert_rows,
-        file_path,
         elapsed_ms: start.elapsed().as_millis() as u64,
     })
 }

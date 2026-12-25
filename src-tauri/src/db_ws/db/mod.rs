@@ -25,6 +25,8 @@ pub mod row_locator;
 pub mod schema_compare;
 pub mod schema_sync;
 pub mod sql_execution;
+pub mod sql_export;
+pub mod sql_import;
 pub mod sql_script;
 pub(crate) mod sql_tokens;
 pub mod sql_utils;

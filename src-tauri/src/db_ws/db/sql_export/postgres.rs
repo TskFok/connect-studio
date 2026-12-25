@@ -1,14 +1,11 @@
 //! PostgreSQL 导出：元数据加载、DDL 与数据脚本生成。
 
+use crate::db_ws::db::postgres::{self, PostgresPoolHandle};
 use crate::db_ws::db::postgres_ddl::format_pg_error;
 use crate::db_ws::db::sql_utils::{pg_id, pg_str};
 use crate::db_ws::db::table_query::QueryCancellation;
-use crate::db_ws::models::types::ExportSqlFileResult;
 use std::collections::BTreeMap;
-use std::io::BufWriter;
 use std::time::Instant;
-use tauri::AppHandle;
-use tauri::Emitter;
 
 use super::*;
 
@@ -859,13 +856,25 @@ pub(super) async fn load_postgres_insert_batches(
     Ok((batches, insert_rows))
 }
 
-pub(super) async fn export_postgres_database_to_file_impl(
-    app: &AppHandle<impl tauri::Runtime>,
+pub async fn export(
+    handle: &PostgresPoolHandle,
+    options: SqlExportOptions<'_>,
+    file: SqlExportFile,
+) -> Result<SqlExportSummary, String> {
+    let token = options.token;
+    // select! 只丢弃借用连接的查询，连接本身必须活到取消清理结束。
+    let client = token
+        .run(postgres::get_client_with_retry(&handle.pool))
+        .await?;
+    let result = token.run(export_on_client(&client, options, file)).await;
+    postgres::finish_table_query(client, result, handle).await
+}
+
+async fn export_on_client(
     client: &deadpool_postgres::Client,
     options: SqlExportOptions<'_>,
-    file_path: String,
-    file: BufWriter<std::fs::File>,
-) -> Result<ExportSqlFileResult, String> {
+    file: SqlExportFile,
+) -> Result<SqlExportSummary, String> {
     let start = Instant::now();
     let SqlExportOptions {
         token,
@@ -873,6 +882,7 @@ pub(super) async fn export_postgres_database_to_file_impl(
         table,
         include_data,
         max_rows,
+        progress,
     } = options;
     let metadata = load_postgres_export_metadata(client, schema, table).await?;
     ensure_export_table_exists(table, !metadata.tables.is_empty())?;
@@ -888,13 +898,7 @@ pub(super) async fn export_postgres_database_to_file_impl(
         0
     };
     let total_steps_u32 = (metadata_steps + data_steps).max(1) as u32;
-    let _ = app.emit(
-        "sql-export-progress",
-        SqlExportProgress {
-            current: 0,
-            total: total_steps_u32,
-        },
-    );
+    progress(0, total_steps_u32);
 
     let (inserts, insert_rows) = if include_data {
         load_postgres_insert_batches(client, schema, &metadata.tables, max_rows, token).await?
@@ -905,21 +909,14 @@ pub(super) async fn export_postgres_database_to_file_impl(
     let script = build_postgres_export_script(&metadata, &inserts, table.is_some(), token)?;
     write_export_script(file, &script, token)?;
 
-    let _ = app.emit(
-        "sql-export-progress",
-        SqlExportProgress {
-            current: total_steps_u32,
-            total: total_steps_u32,
-        },
-    );
+    progress(total_steps_u32, total_steps_u32);
 
-    Ok(ExportSqlFileResult {
+    Ok(SqlExportSummary {
         tables_exported: metadata.tables.len() as u32,
         views_exported: metadata.views.len() as u32,
         triggers_exported: metadata.triggers.len() as u32,
         events_exported: 0,
         insert_rows,
-        file_path,
         elapsed_ms: start.elapsed().as_millis() as u64,
     })
 }

@@ -1,8 +1,45 @@
-//! 导入语句的关键字切分与显式事务语句识别。
+//! 导入语句的摘要、关键字切分与显式事务语句识别。
 
-use super::*;
+/// 失败详情中语句摘要的最大字符数。
+const MAX_IMPORT_FAILURE_STATEMENT_PREVIEW_CHARS: usize = 160;
 
-pub(super) fn read_pg_dollar_quote_tag_str(s: &str) -> Option<&str> {
+pub fn starts_with_ignore_ascii_case(s: &str, prefix: &str) -> bool {
+    s.get(..prefix.len())
+        .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+}
+
+pub fn summarize_import_statement(stmt: &str) -> String {
+    let mut preview = String::new();
+    let mut char_count = 0usize;
+    let mut truncated = false;
+    for word in stmt.split_whitespace() {
+        if !preview.is_empty() {
+            if char_count >= MAX_IMPORT_FAILURE_STATEMENT_PREVIEW_CHARS {
+                truncated = true;
+                break;
+            }
+            preview.push(' ');
+            char_count += 1;
+        }
+        for ch in word.chars() {
+            if char_count >= MAX_IMPORT_FAILURE_STATEMENT_PREVIEW_CHARS {
+                truncated = true;
+                break;
+            }
+            preview.push(ch);
+            char_count += 1;
+        }
+        if truncated {
+            break;
+        }
+    }
+    if truncated {
+        preview.push_str("...");
+    }
+    preview
+}
+
+fn read_pg_dollar_quote_tag_str(s: &str) -> Option<&str> {
     let bytes = s.as_bytes();
     if bytes.first() != Some(&b'$') {
         return None;
@@ -19,11 +56,7 @@ pub(super) fn read_pg_dollar_quote_tag_str(s: &str) -> Option<&str> {
 }
 
 /// 从 SQL 语句中按顺序提取顶层关键字/标识符（跳过空白、注释、引号字符串和方括号标识符）。
-pub(super) fn extract_sql_keyword_tokens(
-    sql: &str,
-    limit: Option<usize>,
-    hash_comments: bool,
-) -> Vec<String> {
+fn extract_sql_keyword_tokens(sql: &str, limit: Option<usize>, hash_comments: bool) -> Vec<String> {
     let mut tokens = Vec::new();
     let mut rest = sql;
     while !rest.is_empty() {
@@ -116,7 +149,7 @@ pub(super) fn extract_sql_keyword_tokens(
     tokens
 }
 
-pub(super) fn is_sqlserver_routine_definition(tokens: &[String]) -> bool {
+fn is_sqlserver_routine_definition(tokens: &[String]) -> bool {
     let first = tokens.first().map(String::as_str);
     let target = match first {
         Some("CREATE") => {
@@ -134,7 +167,7 @@ pub(super) fn is_sqlserver_routine_definition(tokens: &[String]) -> bool {
     matches!(target, Some("PROCEDURE" | "PROC" | "FUNCTION" | "TRIGGER"))
 }
 
-pub(super) fn is_explicit_transaction_statement(dialect: &str, stmt: &str) -> bool {
+pub fn is_explicit_transaction_statement(dialect: &str, stmt: &str) -> bool {
     if dialect.eq_ignore_ascii_case("sqlserver") {
         let tokens = extract_sql_keyword_tokens(stmt, None, false);
         if is_sqlserver_routine_definition(&tokens) {
@@ -195,7 +228,7 @@ pub(super) fn is_explicit_transaction_statement(dialect: &str, stmt: &str) -> bo
     }
 }
 
-pub(super) fn format_explicit_transaction_error(
+pub fn format_explicit_transaction_error(
     statement_index: u32,
     stmt: &str,
     rollback_outcome: Option<Result<(), String>>,

@@ -2,11 +2,7 @@
 
 use crate::db_ws::db::clickhouse;
 use crate::db_ws::db::table_query::QueryCancellation;
-use crate::db_ws::models::types::ExportSqlFileResult;
-use std::io::BufWriter;
 use std::time::Instant;
-use tauri::AppHandle;
-use tauri::Emitter;
 
 use super::*;
 
@@ -233,13 +229,11 @@ pub(super) async fn load_clickhouse_export_data_block(
 
 /// 按表导出数据是用户显式选择的业务循环；元数据仍由 `system.tables` 一次性读取。
 pub(super) async fn load_clickhouse_export_data_blocks(
-    app: &AppHandle<impl tauri::Runtime>,
     client: &clickhouse_rs::Client,
     metadata: &ClickHouseExportMetadata,
-    max_rows: u64,
     progress_offset: u32,
     total_steps: u32,
-    token: &QueryCancellation,
+    options: SqlExportOptions<'_>,
 ) -> Result<(Vec<ClickHouseExportDataBlock>, u64), String> {
     let mut blocks = Vec::new();
     let mut insert_rows = 0u64;
@@ -249,21 +243,15 @@ pub(super) async fn load_clickhouse_export_data_blocks(
             client,
             &metadata.database,
             &table.name,
-            max_rows,
-            token,
+            options.max_rows,
+            options.token,
         )
         .await?;
         if block.row_count > 0 {
             insert_rows += block.row_count;
             blocks.push(block);
         }
-        let _ = app.emit(
-            "sql-export-progress",
-            SqlExportProgress {
-                current: progress_offset + idx as u32 + 1,
-                total: total_steps.max(1),
-            },
-        );
+        (options.progress)(progress_offset + idx as u32 + 1, total_steps.max(1));
     }
 
     Ok((blocks, insert_rows))
@@ -342,13 +330,11 @@ pub(super) fn build_clickhouse_export_script(
     Ok(out)
 }
 
-pub(super) async fn export_clickhouse_database_to_file_impl(
-    app: &AppHandle<impl tauri::Runtime>,
+pub async fn export(
     client: &clickhouse_rs::Client,
     options: SqlExportOptions<'_>,
-    file_path: String,
-    file: BufWriter<std::fs::File>,
-) -> Result<ExportSqlFileResult, String> {
+    file: SqlExportFile,
+) -> Result<SqlExportSummary, String> {
     let start = Instant::now();
     let SqlExportOptions {
         token,
@@ -356,6 +342,7 @@ pub(super) async fn export_clickhouse_database_to_file_impl(
         table,
         include_data,
         max_rows,
+        progress,
     } = options;
     let metadata = token
         .run(load_clickhouse_export_metadata(client, database, table))
@@ -369,13 +356,7 @@ pub(super) async fn export_clickhouse_database_to_file_impl(
         0
     };
     let total_steps_u32 = (metadata_steps + data_steps).max(1) as u32;
-    let _ = app.emit(
-        "sql-export-progress",
-        SqlExportProgress {
-            current: 0,
-            total: total_steps_u32,
-        },
-    );
+    progress(0, total_steps_u32);
 
     let (data_blocks, insert_rows) = if !include_data {
         (Vec::new(), 0)
@@ -386,13 +367,11 @@ pub(super) async fn export_clickhouse_database_to_file_impl(
         (vec![block], row_count)
     } else {
         load_clickhouse_export_data_blocks(
-            app,
             client,
             &metadata,
-            max_rows,
             metadata_steps as u32,
             total_steps_u32,
-            token,
+            options,
         )
         .await?
     };
@@ -400,21 +379,14 @@ pub(super) async fn export_clickhouse_database_to_file_impl(
         build_clickhouse_export_script(&metadata, &data_blocks, include_data, max_rows, token)?;
     write_export_script(file, &script, token)?;
 
-    let _ = app.emit(
-        "sql-export-progress",
-        SqlExportProgress {
-            current: total_steps_u32,
-            total: total_steps_u32,
-        },
-    );
+    progress(total_steps_u32, total_steps_u32);
 
-    Ok(ExportSqlFileResult {
+    Ok(SqlExportSummary {
         tables_exported: metadata.tables.len() as u32,
         views_exported: metadata.views.len() as u32,
         triggers_exported: 0,
         events_exported: 0,
         insert_rows,
-        file_path,
         elapsed_ms: start.elapsed().as_millis() as u64,
     })
 }

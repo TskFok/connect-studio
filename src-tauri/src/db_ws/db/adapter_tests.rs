@@ -171,6 +171,22 @@ async fn into_adapter_keeps_engine_and_builds_its_rename_dialect() {
     }
 }
 
+/// 方言标识沿用前端的数据库类型取值，预检与导入因此使用同一套切分规则。
+#[tokio::test]
+async fn sql_import_dialect_matches_database_type_and_only_clickhouse_rejects_transactions() {
+    for (database_type, adapter) in offline_adapters() {
+        assert_eq!(
+            serde_json::json!(database_type),
+            adapter.sql_import_dialect()
+        );
+        assert_eq!(adapter.validate_sql_import(false), Ok(()));
+        assert_eq!(
+            adapter.validate_sql_import(true).is_err(),
+            database_type == DatabaseType::ClickHouse
+        );
+    }
+}
+
 #[tokio::test]
 async fn table_properties_apply_engine_change_after_rename_only_on_mysql() {
     let (_, mysql) = mysql_adapter("mysql://u@127.0.0.1:1/");

@@ -1,90 +1,15 @@
-//! SQL 导出命令入口与 SQLite 导出。
+//! SQL 导出命令：任务登记与取消、路径授权、临时文件与落盘、进度事件。
 
-use crate::db_ws::db::connection::{get_conn_with_retry, DatabasePoolHandle};
-use crate::db_ws::db::postgres;
-use crate::db_ws::db::sqlite;
-use crate::db_ws::db::sqlserver;
+use crate::db_ws::db::sql_export::SqlExportOptions;
 use crate::db_ws::models::types::ExportSqlFileResult;
 use crate::db_ws::AppState;
 use crate::local_paths::LocalPathGrants;
 use std::io::BufWriter;
-use std::time::Instant;
 use tauri::AppHandle;
 use tauri::Emitter;
 use tauri::State;
 
 use super::*;
-
-pub(super) async fn export_sqlite_database_to_file_impl(
-    app: &AppHandle<impl tauri::Runtime>,
-    pool: &deadpool_sqlite::Pool,
-    options: SqlExportOptions<'_>,
-    file_path: String,
-    file: BufWriter<std::fs::File>,
-) -> Result<ExportSqlFileResult, String> {
-    let start = Instant::now();
-    let SqlExportOptions {
-        token,
-        database: schema,
-        table,
-        include_data,
-        max_rows,
-    } = options;
-    let metadata = sqlite::load_export_metadata(pool, schema, table, token).await?;
-    ensure_export_table_exists(table, !metadata.tables.is_empty())?;
-    let metadata_steps = metadata.objects.len();
-    let data_steps = if include_data {
-        metadata.tables.len()
-    } else {
-        0
-    };
-    let total_steps_u32 = (metadata_steps + data_steps).max(1) as u32;
-    let _ = app.emit(
-        "sql-export-progress",
-        SqlExportProgress {
-            current: 0,
-            total: total_steps_u32,
-        },
-    );
-
-    let (inserts, insert_rows) = if include_data {
-        sqlite::load_export_insert_batches(pool, schema, &metadata.tables, max_rows, token).await?
-    } else {
-        (Vec::new(), 0)
-    };
-    let script = sqlite::build_export_script(&metadata, &inserts, token)?;
-    write_export_script(file, &script, token)?;
-
-    let _ = app.emit(
-        "sql-export-progress",
-        SqlExportProgress {
-            current: total_steps_u32,
-            total: total_steps_u32,
-        },
-    );
-
-    Ok(ExportSqlFileResult {
-        tables_exported: metadata
-            .objects
-            .iter()
-            .filter(|object| object.object_type == "table")
-            .count() as u32,
-        views_exported: metadata
-            .objects
-            .iter()
-            .filter(|object| object.object_type == "view")
-            .count() as u32,
-        triggers_exported: metadata
-            .objects
-            .iter()
-            .filter(|object| object.object_type == "trigger")
-            .count() as u32,
-        events_exported: 0,
-        insert_rows,
-        file_path,
-        elapsed_ms: start.elapsed().as_millis() as u64,
-    })
-}
 
 #[tauri::command]
 pub async fn cancel_sql_export(
@@ -92,13 +17,6 @@ pub async fn cancel_sql_export(
     export_id: String,
 ) -> Result<bool, String> {
     Ok(!export_id.trim().is_empty() && state.running_sql_files.cancel("export", export_id.trim()))
-}
-
-pub(super) fn ensure_export_table_exists(table: Option<&str>, found: bool) -> Result<(), String> {
-    if let Some(table) = table.filter(|_| !found) {
-        return Err(format!("找不到可导出的表「{}」", table));
-    }
-    Ok(())
 }
 
 /// 将当前库或指定表导出为 .sql，可选导出表数据，每表最多 `max_rows_per_table` 行。
@@ -131,12 +49,16 @@ pub async fn export_database_to_file<R: tauri::Runtime>(
     if table_name.as_deref().is_some_and(str::is_empty) {
         return Err("请选择要导出的表".to_string());
     }
+    let progress = |current, total| {
+        let _ = app.emit("sql-export-progress", SqlExportProgress { current, total });
+    };
     let options = SqlExportOptions {
         token: &guard.cancellation,
         database: &database,
         table: table_name.as_deref(),
         include_data,
         max_rows: u64::from(max_rows_per_table.clamp(1, 1_000_000)),
+        progress: &progress,
     };
     let path = grants.take_save_file(&file_path)?;
     let file_path = path.to_string_lossy().into_owned();
@@ -145,77 +67,28 @@ pub async fn export_database_to_file<R: tauri::Runtime>(
     let file = temp_file
         .reopen()
         .map_err(|e| format_fs_err("打开导出文件失败", e))?;
-    let pool = options
+    let adapter = options
         .token
         .run(async {
             state
                 .connection_manager
                 .lock()
                 .await
-                .get_database_pool_and_touch(&conn_id)
+                .get_adapter_and_touch(&conn_id)
         })
         .await?;
-    let result =
-        run_sql_export(&app, pool, file_path.clone(), options, BufWriter::new(file)).await?;
+    let summary = adapter.export_sql(options, BufWriter::new(file)).await?;
     guard.finish()?;
     temp_file
         .persist(&path)
         .map_err(|e| format_fs_err("保存导出文件失败", e.error))?;
-    Ok(result)
-}
-
-pub(super) async fn run_sql_export(
-    app: &AppHandle<impl tauri::Runtime>,
-    pool: DatabasePoolHandle,
-    file_path: String,
-    options: SqlExportOptions<'_>,
-    file: BufWriter<std::fs::File>,
-) -> Result<ExportSqlFileResult, String> {
-    let token = options.token;
-    // select! 只丢弃借用连接的查询，连接本身必须活到取消清理结束。
-    match pool {
-        DatabasePoolHandle::MySql(pool) => {
-            let mut conn = token.run(get_conn_with_retry(&pool)).await?;
-            let result = token
-                .run(export_mysql_database_to_file_impl(
-                    app, &mut conn, options, file_path, file,
-                ))
-                .await;
-            crate::db_ws::db::mysql_table_data::finish_mysql_table_query(conn, result, token).await
-        }
-        DatabasePoolHandle::Postgres(handle) => {
-            let client = token
-                .run(postgres::get_client_with_retry(&handle.pool))
-                .await?;
-            let result = token
-                .run(export_postgres_database_to_file_impl(
-                    app, &client, options, file_path, file,
-                ))
-                .await;
-            postgres::finish_table_query(client, result, &handle).await
-        }
-        DatabasePoolHandle::Sqlite(handle) => {
-            // interact_cancellable 必须等待阻塞线程退出，不能在这里直接丢弃 future。
-            export_sqlite_database_to_file_impl(app, &handle.pool, options, file_path, file).await
-        }
-        DatabasePoolHandle::SqlServer(handle) => {
-            let mut client = token
-                .run(sqlserver::get_client_with_retry(&handle.pool))
-                .await?;
-            let result = token
-                .run(export_sqlserver_database_to_file_impl(
-                    app,
-                    &mut client,
-                    options,
-                    file_path,
-                    file,
-                ))
-                .await;
-            client.discard_on_error(result)
-        }
-        DatabasePoolHandle::ClickHouse(handle) => {
-            export_clickhouse_database_to_file_impl(app, &handle.client, options, file_path, file)
-                .await
-        }
-    }
+    Ok(ExportSqlFileResult {
+        tables_exported: summary.tables_exported,
+        views_exported: summary.views_exported,
+        triggers_exported: summary.triggers_exported,
+        events_exported: summary.events_exported,
+        insert_rows: summary.insert_rows,
+        file_path,
+        elapsed_ms: summary.elapsed_ms,
+    })
 }

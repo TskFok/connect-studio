@@ -5,6 +5,8 @@ use crate::db_ws::db::postgres::PostgresPoolHandle;
 use crate::db_ws::db::schema_compare::TableSnapshot;
 use crate::db_ws::db::schema_sync::TableSyncMetadata;
 use crate::db_ws::db::sql_execution::SqlExecution;
+use crate::db_ws::db::sql_export::{self, SqlExportFile, SqlExportOptions, SqlExportSummary};
+use crate::db_ws::db::sql_import::{self, SqlImportRequest, TxRunOutcome};
 use crate::db_ws::db::sql_utils::{
     validate_column_extra, validate_column_type, validate_sql_input,
 };
@@ -43,7 +45,7 @@ pub struct DatabaseCharset<'a> {
 /// 各数据库引擎的统一入口，目前覆盖连接探活，库、表、列等目录信息的读取，
 /// 库、表、列、索引、外键和触发器的增删改及其 SQL 预览，索引、外键和触发器的查询，
 /// 存储过程、函数和定时事件的管理，结构对比与同步，表数据的读取与增删改，
-/// 以及 SQL 编辑器的执行、取消、执行计划和会话信息。
+/// SQL 编辑器的执行、取消、执行计划和会话信息，以及 SQL 脚本的导入导出。
 ///
 /// 「库」在 PostgreSQL / SQL Server 下指 schema。所有引擎相关的方法都没有默认实现：
 /// 不支持的操作必须由该引擎明确返回错误，新增引擎时遗漏会直接编译失败。
@@ -457,6 +459,23 @@ pub trait DatabaseAdapter: Send + Sync {
         table: &'a str,
         primary_keys: Vec<HashMap<String, JsonValue>>,
     ) -> DdlFuture<'a, u64>;
+
+    /// 把整库或单表导出为 SQL 脚本，返回前写完并刷新 `file`。
+    /// 被取消时连接在返回前清理完毕；`file` 的内容不完整，由调用方丢弃。
+    fn export_sql<'a>(
+        &'a self,
+        options: SqlExportOptions<'a>,
+        file: SqlExportFile,
+    ) -> DdlFuture<'a, SqlExportSummary>;
+
+    /// 切分脚本语句和识别显式事务语句所用的方言标识。
+    fn sql_import_dialect(&self) -> &'static str;
+
+    /// 在打开脚本之前检查引擎是否支持请求的导入方式。
+    fn validate_sql_import(&self, transactional: bool) -> Result<(), String>;
+
+    /// 执行脚本。非事务导入中语句失败后继续执行；被取消时连接在返回前清理完毕。
+    fn import_sql<'a>(&'a self, request: SqlImportRequest) -> DdlFuture<'a, TxRunOutcome>;
 
     /// 表属性预览：先重命名，再对新表名修改引擎。
     fn table_properties_sqls(
@@ -1238,6 +1257,26 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
             primary_keys,
         ))
     }
+
+    fn export_sql<'a>(
+        &'a self,
+        options: SqlExportOptions<'a>,
+        file: SqlExportFile,
+    ) -> DdlFuture<'a, SqlExportSummary> {
+        Box::pin(sql_export::mysql::export(&self.pool, options, file))
+    }
+
+    fn sql_import_dialect(&self) -> &'static str {
+        "mysql"
+    }
+
+    fn validate_sql_import(&self, _transactional: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn import_sql<'a>(&'a self, request: SqlImportRequest) -> DdlFuture<'a, TxRunOutcome> {
+        Box::pin(sql_import::mysql::import(&self.pool, request))
+    }
 }
 
 impl PostgresDatabaseAdapter {
@@ -1958,6 +1997,26 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
             primary_keys,
         ))
     }
+
+    fn export_sql<'a>(
+        &'a self,
+        options: SqlExportOptions<'a>,
+        file: SqlExportFile,
+    ) -> DdlFuture<'a, SqlExportSummary> {
+        Box::pin(sql_export::postgres::export(&self.handle, options, file))
+    }
+
+    fn sql_import_dialect(&self) -> &'static str {
+        "postgres"
+    }
+
+    fn validate_sql_import(&self, _transactional: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn import_sql<'a>(&'a self, request: SqlImportRequest) -> DdlFuture<'a, TxRunOutcome> {
+        Box::pin(sql_import::postgres::import(&self.handle, request))
+    }
 }
 
 impl SqliteDatabaseAdapter {
@@ -2564,6 +2623,26 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
             table,
             primary_keys,
         ))
+    }
+
+    fn export_sql<'a>(
+        &'a self,
+        options: SqlExportOptions<'a>,
+        file: SqlExportFile,
+    ) -> DdlFuture<'a, SqlExportSummary> {
+        Box::pin(sql_export::sqlite::export(&self.pool, options, file))
+    }
+
+    fn sql_import_dialect(&self) -> &'static str {
+        "sqlite"
+    }
+
+    fn validate_sql_import(&self, _transactional: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn import_sql<'a>(&'a self, request: SqlImportRequest) -> DdlFuture<'a, TxRunOutcome> {
+        Box::pin(sql_import::sqlite::import(&self.pool, request))
     }
 }
 
@@ -3227,6 +3306,26 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
             primary_keys,
         ))
     }
+
+    fn export_sql<'a>(
+        &'a self,
+        options: SqlExportOptions<'a>,
+        file: SqlExportFile,
+    ) -> DdlFuture<'a, SqlExportSummary> {
+        Box::pin(sql_export::sqlserver::export(&self.pool, options, file))
+    }
+
+    fn sql_import_dialect(&self) -> &'static str {
+        "sqlserver"
+    }
+
+    fn validate_sql_import(&self, _transactional: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn import_sql<'a>(&'a self, request: SqlImportRequest) -> DdlFuture<'a, TxRunOutcome> {
+        Box::pin(sql_import::sqlserver::import(&self.pool, request))
+    }
 }
 
 impl ClickHouseDatabaseAdapter {
@@ -3835,5 +3934,29 @@ impl DatabaseAdapter for ClickHouseDatabaseAdapter {
         _primary_keys: Vec<HashMap<String, JsonValue>>,
     ) -> DdlFuture<'a, u64> {
         unsupported(CLICKHOUSE_ROW_MUTATION_UNSUPPORTED)
+    }
+
+    fn export_sql<'a>(
+        &'a self,
+        options: SqlExportOptions<'a>,
+        file: SqlExportFile,
+    ) -> DdlFuture<'a, SqlExportSummary> {
+        Box::pin(sql_export::clickhouse::export(
+            &self.handle.client,
+            options,
+            file,
+        ))
+    }
+
+    fn sql_import_dialect(&self) -> &'static str {
+        "clickhouse"
+    }
+
+    fn validate_sql_import(&self, transactional: bool) -> Result<(), String> {
+        sql_import::clickhouse::reject_transactional(transactional)
+    }
+
+    fn import_sql<'a>(&'a self, request: SqlImportRequest) -> DdlFuture<'a, TxRunOutcome> {
+        Box::pin(sql_import::clickhouse::import(&self.handle.client, request))
     }
 }
