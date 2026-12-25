@@ -1,9 +1,26 @@
 use super::clickhouse::*;
-use super::mysql::write_mysql_stored_program;
+use super::mysql::{sort_mysql_views, write_mysql_stored_program};
 use super::postgres::*;
 use super::sqlserver::*;
 use super::*;
 use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
+
+#[test]
+fn mysql_views_follow_their_references() {
+    let view =
+        |name: &str, body: &str| (name.to_string(), format!("CREATE VIEW `{name}` AS {body}"));
+    let sorted = sort_mysql_views(vec![
+        view("a", "select `c`.`id` AS `z` from (`c` join `t`)"),
+        view("b", "select 1 AS `z`"),
+        view("c", "select `z`.`id` AS `a` from `z` `x`"),
+        view(
+            "z",
+            "select 'it\\'s from `a`' AS `id`,`t`.`b` AS `b` from `t`",
+        ),
+    ]);
+    let names: Vec<_> = sorted.iter().map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, ["z", "c", "a", "b"]);
+}
 
 #[test]
 fn mysql_stored_programs_survive_import_splitting() {

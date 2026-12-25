@@ -3,10 +3,13 @@
 use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::data_tasks::adapters::mysql::is_generated_column;
 use crate::db_ws::db::mysql_table_data::finish_mysql_table_query;
-use crate::db_ws::db::sql_utils::{esc_id, esc_str, strip_export_schema_qualifiers};
+use crate::db_ws::db::sql_utils::{
+    esc_id, esc_str, mysql_view_references, strip_export_schema_qualifiers,
+};
 use crate::db_ws::models::types::TableInfo;
 use mysql_async::prelude::*;
 use mysql_async::{Pool, Value as MyValue};
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::time::Instant;
 
@@ -86,7 +89,7 @@ pub(super) fn write_mysql_export_header(
         .map_err(|e| format_fs_err("写入导出文件失败", e))
 }
 
-/// 触发器与事件可能含 `BEGIN ... END`，用 `DELIMITER` 避免导入时在语句体的分号处切断。
+/// 触发器、事件、存储过程和函数可能含 `BEGIN ... END`，用 `DELIMITER` 避免导入时在语句体的分号处切断。
 /// 结束符另起一行，不会落入语句体末尾的行注释。
 pub(super) fn write_mysql_stored_program(
     file: &mut impl Write,
@@ -101,10 +104,102 @@ pub(super) fn write_mysql_stored_program(
     .map_err(|e| format_fs_err("写入导出文件失败", e))
 }
 
+/// 自增列中的 0 在导入时默认会被换成新的自增值，写入数据期间关闭这一行为。
+/// 只包住 INSERT：建表和创建触发器、存储过程时的 `sql_mode` 会被服务器记录下来。
+const KEEP_ZERO_IDS: &str =
+    "SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE=CONCAT(@@SQL_MODE, ',NO_AUTO_VALUE_ON_ZERO');";
+const RESTORE_SQL_MODE: &str = "SET SQL_MODE=@OLD_SQL_MODE;";
+
+/// 按引用关系排列视图，被引用的在前，其余保持原来的顺序；传入名称和去掉库名的定义。
+pub(super) fn sort_mysql_views(views: Vec<(String, String)>) -> Vec<(String, String)> {
+    fn visit<'a>(
+        name: &'a str,
+        references: &HashMap<&'a str, Vec<&'a str>>,
+        visited: &mut HashSet<&'a str>,
+        order: &mut Vec<&'a str>,
+    ) {
+        if visited.insert(name) {
+            for reference in &references[name] {
+                visit(reference, references, visited, order);
+            }
+            order.push(name);
+        }
+    }
+
+    let references: HashMap<&str, Vec<&str>> = views
+        .iter()
+        .map(|(name, ddl)| {
+            let used = mysql_view_references(ddl);
+            let others = views.iter().map(|(other, _)| other.as_str());
+            let used = others.filter(|other| other != name && used.contains(*other));
+            (name.as_str(), used.collect())
+        })
+        .collect();
+    let mut visited = HashSet::new();
+    let mut order = Vec::new();
+    for (name, _) in &views {
+        visit(name, &references, &mut visited, &mut order);
+    }
+    let positions: HashMap<String, usize> = order
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (name.to_string(), i))
+        .collect();
+    let mut views = views;
+    views.sort_by_key(|(name, _)| positions[name]);
+    views
+}
+
+/// 列出库中的存储过程和函数，返回类型（`FUNCTION` 或 `PROCEDURE`）和名称。
+async fn list_mysql_routines(
+    conn: &mut mysql_async::Conn,
+    database: &str,
+) -> Result<Vec<(String, String)>, String> {
+    conn.query(format!(
+        "SELECT ROUTINE_TYPE, ROUTINE_NAME FROM INFORMATION_SCHEMA.ROUTINES \
+         WHERE ROUTINE_SCHEMA = {} AND ROUTINE_TYPE IN ('FUNCTION', 'PROCEDURE') \
+         ORDER BY ROUTINE_TYPE, ROUTINE_NAME",
+        esc_str(database)
+    ))
+    .await
+    .map_err(|e| format!("列出存储过程和函数失败: {}", e))
+}
+
+/// 读取存储过程或函数的定义。没有权限时服务器返回空定义，此时报错，避免导出文件悄悄缺少对象。
+async fn load_mysql_routine(
+    conn: &mut mysql_async::Conn,
+    database: &str,
+    kind: &str,
+    name: &str,
+) -> Result<String, String> {
+    let row: Option<mysql_async::Row> = conn
+        .query_first(format!(
+            "SHOW CREATE {kind} {}.{}",
+            esc_id(database),
+            esc_id(name)
+        ))
+        .await
+        .map_err(|e| format!("SHOW CREATE {kind} `{name}` 失败: {e}"))?;
+    let column = if kind == "FUNCTION" {
+        "Create Function"
+    } else {
+        "Create Procedure"
+    };
+    row.and_then(|row| row.get::<Option<String>, _>(column).flatten())
+        .map(|ddl| strip_export_schema_qualifiers(&ddl, database))
+        .ok_or_else(|| {
+            format!("当前账号没有权限读取 {kind} `{name}` 的定义，无法完整导出；请换用有权限的账号，或逐表导出")
+        })
+}
+
 pub(super) fn finish_mysql_export(mut file: impl Write) -> Result<(), String> {
     writeln!(file, "\nSET FOREIGN_KEY_CHECKS=1;")
         .and_then(|_| file.flush())
         .map_err(|e| format_fs_err("写入导出文件失败", e))
+}
+
+fn write_relation(file: &mut impl Write, name: &str, ddl: &str) -> Result<(), String> {
+    writeln!(file, "\n/* `{name}` */\n{ddl};").map_err(|e| format_fs_err("写入导出文件失败", e))
 }
 
 pub(super) async fn load_mysql_create_relation(
@@ -179,6 +274,9 @@ pub(super) async fn write_mysql_export_data(
     while let Some(row) = result.next().await.map_err(data_error)? {
         token.check()?;
         batch.push(row);
+        if count == 0 && batch.len() == 1 {
+            writeln!(file, "{KEEP_ZERO_IDS}").map_err(|e| format_fs_err("写入导出文件失败", e))?;
+        }
         if batch.len() == EXPORT_INSERT_BATCH {
             write_insert_batch(file, table, columns.len(), &cols_sql, &batch)?;
             count += batch.len() as u64;
@@ -188,6 +286,9 @@ pub(super) async fn write_mysql_export_data(
     if !batch.is_empty() {
         write_insert_batch(file, table, columns.len(), &cols_sql, &batch)?;
         count += batch.len() as u64;
+    }
+    if count > 0 {
+        writeln!(file, "{RESTORE_SQL_MODE}").map_err(|e| format_fs_err("写入导出文件失败", e))?;
     }
     Ok(count)
 }
@@ -317,7 +418,10 @@ async fn export_on_conn(
     event_names.sort();
     event_names.dedup();
 
-    let total_steps = tables.len() + trigger_names.len() + event_names.len();
+    token.check()?;
+    let routines = list_mysql_routines(conn, database).await?;
+
+    let total_steps = tables.len() + routines.len() + trigger_names.len() + event_names.len();
     let total_steps_u32 = total_steps as u32;
     progress(0, total_steps_u32.max(1));
 
@@ -333,27 +437,41 @@ async fn export_on_conn(
     let mut events_exported: u32 = 0;
     let mut step: u32 = 0;
 
-    for t in &tables {
+    for t in tables.iter().filter(|t| t.table_type == "TABLE") {
         token.check()?;
         if let Some(ddl) = load_mysql_create_relation(conn, database, &t.name, true).await? {
-            writeln!(file).map_err(|e| format_fs_err("写入导出文件失败", e))?;
-            writeln!(file, "/* `{}` */", t.name)
-                .map_err(|e| format_fs_err("写入导出文件失败", e))?;
-            writeln!(file, "{};", ddl).map_err(|e| format_fs_err("写入导出文件失败", e))?;
-
-            if t.table_type == "TABLE" {
-                tables_exported += 1;
-            } else {
-                views_exported += 1;
-            }
-
-            if include_data && t.table_type == "TABLE" {
+            write_relation(&mut file, &t.name, &ddl)?;
+            tables_exported += 1;
+            if include_data {
                 insert_rows += write_mysql_export_data(conn, &mut file, options, &t.name).await?;
             }
         }
 
         step += 1;
         progress(step, total_steps_u32.max(1));
+    }
+
+    // 视图可以调用函数，创建视图时函数必须已存在；函数体引用的对象在创建时不检查。
+    for (kind, name) in &routines {
+        token.check()?;
+        let ddl = load_mysql_routine(conn, database, kind, name).await?;
+        write_mysql_stored_program(&mut file, &kind.to_lowercase(), name, &ddl)?;
+        step += 1;
+        progress(step, total_steps_u32.max(1));
+    }
+
+    let mut views = Vec::new();
+    for t in tables.iter().filter(|t| t.table_type != "TABLE") {
+        token.check()?;
+        if let Some(ddl) = load_mysql_create_relation(conn, database, &t.name, true).await? {
+            views.push((t.name.clone(), ddl));
+        }
+        step += 1;
+        progress(step, total_steps_u32.max(1));
+    }
+    for (name, ddl) in sort_mysql_views(views) {
+        write_relation(&mut file, &name, &ddl)?;
+        views_exported += 1;
     }
 
     if !trigger_names.is_empty() {

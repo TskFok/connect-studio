@@ -743,16 +743,31 @@ const MYSQL: Engine = Engine {
                 "CREATE EVENT sql_file_it.sweep ON SCHEDULE AT '2037-01-01 00:00:00' DO \
                  BEGIN\n  DELETE FROM sql_file_it.zz_items;\n  \
                  DELETE FROM sql_file_it.child WHERE id < 0;\nEND",
+                // 自增列中的 0 导入后不得变成新的自增值。
+                "UPDATE sql_file_it.types SET id = 0 WHERE note IS NULL",
+                // 名称排在前面的视图引用后面的视图和函数。
+                "CREATE FUNCTION sql_file_it.twice(n INT) RETURNS INT DETERMINISTIC \
+                 BEGIN\n  DECLARE r INT DEFAULT n;\n  RETURN r * 2;\nEND",
+                "CREATE VIEW sql_file_it.z_ids AS SELECT id AS a_twice FROM sql_file_it.parent",
+                "CREATE VIEW sql_file_it.a_twice AS \
+                 SELECT sql_file_it.twice(z.a_twice) AS id FROM sql_file_it.z_ids z",
+                "CREATE PROCEDURE sql_file_it.refill(IN n INT) \
+                 BEGIN\n  DELETE FROM sql_file_it.zz_items;\n  \
+                 INSERT INTO sql_file_it.zz_items VALUES (n), (sql_file_it.twice(n));\nEND",
             ],
             target: "sql_file_it_copy",
             create_target: &["CREATE DATABASE sql_file_it_copy DEFAULT CHARACTER SET utf8mb4"],
-            exercise: &["UPDATE {}.child SET id = 2"],
+            exercise: &["CALL {}.refill(100)", "UPDATE {}.child SET id = 2"],
             table: &["SELECT CONCAT_WS('|', id, price, total, note, label) FROM {}.types ORDER BY id"],
             whole: &[
                 "SELECT CONCAT_WS('|', id, name, HEX(raw), amount, created, doubled) \
                  FROM {}.parent ORDER BY id",
                 "SELECT CONCAT_WS('|', id, parent_id) FROM {}.child",
                 "SELECT name FROM {}.parent_names ORDER BY name",
+                "SELECT id FROM {}.a_twice ORDER BY id",
+                "SELECT CONCAT(routine_name, '|', REPLACE(routine_definition, '{}.', '')) \
+                 FROM information_schema.routines \
+                 WHERE routine_schema = '{}' ORDER BY routine_name",
                 "SELECT id FROM {}.zz_items ORDER BY id",
                 "SELECT CONCAT(trigger_name, '|', REPLACE(action_statement, '{}.', '')) \
                  FROM information_schema.triggers \

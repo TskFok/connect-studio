@@ -2,6 +2,7 @@ use crate::db_ws::db::dialect::{
     MYSQL_DIALECT, POSTGRES_DIALECT, SQLITE_DIALECT, SQLSERVER_DIALECT,
 };
 use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
+use std::collections::HashSet;
 
 /// Escape a MySQL identifier by doubling internal backticks and wrapping in backticks.
 /// Prevents SQL injection through identifier names (database, table, column, index, trigger).
@@ -232,6 +233,23 @@ fn mysql_qualified_names(sql: &str) -> Vec<MysqlQualifiedName> {
         }
     }
     names
+}
+
+/// `SHOW CREATE VIEW` 的定义（已去掉库名）中可能是表或视图的名称。
+/// 服务器给出的名称总带反引号，列总由表名限定；单独出现且不在 `AS` 之后的才算。
+pub(crate) fn mysql_view_references(ddl: &str) -> HashSet<String> {
+    mysql_qualified_names(ddl)
+        .into_iter()
+        .filter(|name| {
+            let before = ddl[..name.start].trim_end();
+            let is_alias = before
+                .rsplit(char::is_whitespace)
+                .next()
+                .is_some_and(|word| word.eq_ignore_ascii_case("AS"));
+            name.quoted && name.parts.len() == 1 && !is_alias
+        })
+        .flat_map(|name| name.parts)
+        .collect()
 }
 
 /// 去掉 MySQL DDL 中的库名限定，便于导入到任意目标库（由客户端先 `USE` 或导入时指定库）。
