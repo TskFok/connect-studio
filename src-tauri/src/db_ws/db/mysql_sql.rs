@@ -4,7 +4,9 @@ use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::mysql_query::{finish_mysql_execution, MysqlQueryGuard};
 use crate::db_ws::db::mysql_value::mysql_row_to_json;
 use crate::db_ws::db::result_budget::ResultBudget;
-use crate::db_ws::db::sql_execution::{ScriptOutcome, SqlExecution, SqlScript, TransactionEnd};
+use crate::db_ws::db::sql_execution::{
+    ResultSink, ScriptOutcome, SqlExecution, SqlScript, StatementResults, TransactionEnd,
+};
 use crate::db_ws::db::sql_script::SqlImportDialect;
 use crate::db_ws::db::sql_utils::{
     ensure_single_explain_statement, esc_id, explain_statement,
@@ -15,28 +17,10 @@ use mysql_async::consts::StatusFlags;
 use mysql_async::prelude::*;
 use mysql_async::{ChangeUserOpts, Pool, Row, Value as MyValue};
 use std::future::Future;
-use std::time::Instant;
+use std::sync::Arc;
 
 pub(crate) const MYSQL_READ_ONLY_ERROR: &str =
     "当前连接为只读模式，仅允许 SELECT/SHOW/DESCRIBE/EXPLAIN/WITH/TABLE 及 USE 等读操作";
-
-fn is_use_statement(sql: &str) -> bool {
-    let trimmed = sql.trim();
-    let u = trimmed.to_uppercase();
-    u.starts_with("USE ") || u == "USE"
-}
-
-/// SQL 编辑器中返回结果集、走行数上限保护的语句类型。
-fn sql_editor_returns_result_set(sql: &str) -> bool {
-    let u = sql.trim().to_uppercase();
-    u.starts_with("SELECT")
-        || u.starts_with("SHOW")
-        || u.starts_with("DESCRIBE")
-        || u.starts_with("DESC")
-        || u.starts_with("WITH")
-        || u.starts_with("EXPLAIN")
-        || u.starts_with("TABLE ")
-}
 
 fn mysql_scalar_display(v: Option<&MyValue>) -> String {
     match v {
@@ -158,51 +142,36 @@ async fn fetch_grant_write_capable(conn: &mut mysql_async::Conn) -> bool {
     false
 }
 
-async fn materialize_limited_select(
+/// 执行语句并依次回传服务器返回的每个结果。是否为查询以服务器返回的列为准：
+/// CALL、CHECK TABLE 等语句同样返回行，语句开头还可能是注释或括号。
+async fn run_statement(
     conn: &mut mysql_async::Conn,
     sql: &str,
-    start: Instant,
-) -> Result<SqlExecuteResult, String> {
-    let mut result = conn
-        .query_iter(sql)
-        .await
-        .map_err(|e| format!("执行查询失败: {}", e))?;
-
-    let mut json_rows = Vec::new();
-    let columns: Vec<String> = result
-        .columns_ref()
-        .iter()
-        .map(|c| c.name_str().to_string())
-        .collect();
-    let mut budget = ResultBudget::default();
-    budget.add_columns(&columns)?;
-
-    loop {
-        let row = match result
-            .next()
-            .await
-            .map_err(|e| format!("执行查询失败: {}", e))?
-        {
-            Some(r) => r,
-            None => break,
-        };
-
-        let values = mysql_row_to_json(&row, columns.len());
-        budget.add_row(&values)?;
-        json_rows.push(values);
+    results: &mut StatementResults<'_>,
+) -> Result<(), String> {
+    let failed = |e: mysql_async::Error| format!("执行 SQL 失败: {}", e);
+    let mut result = conn.query_iter(sql).await.map_err(failed)?;
+    while let Some(columns) = result.columns() {
+        // 须在继续读取之前取得，否则会变成下一个结果的影响行数。
+        let affected = result.affected_rows();
+        let columns: Vec<String> = columns.iter().map(|c| c.name_str().to_string()).collect();
+        let mut budget = ResultBudget::default();
+        budget.add_columns(&columns)?;
+        let mut rows = Vec::new();
+        while let Some(row) = result.next().await.map_err(failed)? {
+            let values = mysql_row_to_json(&row, columns.len());
+            budget.add_row(&values)?;
+            rows.push(values);
+        }
+        if columns.is_empty() {
+            results.push_affected(affected)?;
+        } else {
+            results.push_rows(columns, rows)?;
+        }
     }
-
-    let elapsed = start.elapsed().as_millis() as u64;
-    let row_count = json_rows.len();
-    Ok(SqlExecuteResult {
-        result_type: "select".to_string(),
-        columns: Some(columns),
-        rows: Some(json_rows),
-        affected_rows: None,
-        message: format!("返回 {} 行 (耗时 {}ms)", row_count, elapsed),
-        execution_time_ms: elapsed,
-        has_more: false,
-    })
+    // 驱动读完一个结果集时会接着读下一个的开头，此时的错误（如 CALL 中途失败）留到再次读取才返回。
+    result.next().await.map_err(failed)?;
+    Ok(())
 }
 
 /// MySQL：`@@SESSION.max_execution_time`（毫秒）。MariaDB 无此变量，改用 `@@SESSION.max_statement_time`（秒）并换算为近似毫秒。
@@ -238,55 +207,6 @@ async fn select_database(
     .map_err(|e| format!("切换数据库失败: {}", e))
 }
 
-/// 在给定连接上执行单条 SQL（结果集 / USE / DML-DDL 三类），不涉及连接获取与取消登记。
-async fn run_sql_on_conn(
-    conn: &mut mysql_async::Conn,
-    sql: &str,
-    read_only: bool,
-    start: Instant,
-) -> Result<SqlExecuteResult, String> {
-    if sql_editor_returns_result_set(sql) {
-        materialize_limited_select(conn, sql, start).await
-    } else if is_use_statement(sql) {
-        conn.query_drop(sql)
-            .await
-            .map_err(|e| format!("执行 SQL 失败: {}", e))?;
-
-        let elapsed = start.elapsed().as_millis() as u64;
-        let affected = conn.affected_rows();
-
-        Ok(SqlExecuteResult {
-            result_type: "modify".to_string(),
-            columns: None,
-            rows: None,
-            affected_rows: Some(affected),
-            message: format!("执行成功, 影响 {} 行 (耗时 {}ms)", affected, elapsed),
-            execution_time_ms: elapsed,
-            has_more: false,
-        })
-    } else {
-        if read_only {
-            return Err("当前连接为只读模式，不允许执行 DML/DDL".to_string());
-        }
-        conn.query_drop(sql)
-            .await
-            .map_err(|e| format!("执行 SQL 失败: {}", e))?;
-
-        let elapsed = start.elapsed().as_millis() as u64;
-        let affected = conn.affected_rows();
-
-        Ok(SqlExecuteResult {
-            result_type: "modify".to_string(),
-            columns: None,
-            rows: None,
-            affected_rows: Some(affected),
-            message: format!("执行成功, 影响 {} 行 (耗时 {}ms)", affected, elapsed),
-            execution_time_ms: elapsed,
-            has_more: false,
-        })
-    }
-}
-
 /// 依次执行脚本，结束时回滚遗留的事务。出错时不主动回滚，由调用方关闭连接，服务器随之回滚。
 async fn run_script_on_conn(
     conn: &mut mysql_async::Conn,
@@ -302,16 +222,14 @@ async fn run_script_on_conn(
             if script.read_only && !mysql_sql_editor_allowed_on_read_only_connection(sql) {
                 return Err(MYSQL_READ_ONLY_ERROR.to_string());
             }
-            let result = run_guarded(
-                guard,
-                run_sql_on_conn(conn, sql, script.read_only, Instant::now()),
-            )
-            .await?;
+            let mut results = StatementResults::new(&script.on_result);
+            let result = run_guarded(guard, run_statement(conn, sql, &mut results)).await;
+            results.send_pending(result.is_err());
+            result?;
             in_transaction = conn.last_ok_packet().is_some_and(|ok| {
                 ok.status_flags()
                     .contains(StatusFlags::SERVER_STATUS_IN_TRANS)
             });
-            (script.on_result)(result);
         }
         if in_transaction {
             // 归还连接池时的重置也会回滚，但在后台进行；这里等待回滚完成后再返回。
@@ -422,12 +340,17 @@ pub async fn explain_sql(
     let mut conn = get_conn_with_retry(pool).await?;
     select_database(&mut conn, database).await?;
 
-    let start = Instant::now();
-    let result = materialize_limited_select(&mut conn, &explain_stmt, start).await;
+    // 执行计划只有一个结果，直接取出而不回传。
+    let sink: ResultSink = Arc::new(|_| {});
+    let mut results = StatementResults::new(&sink);
+    let result = run_statement(&mut conn, &explain_stmt, &mut results).await;
     if result.is_err() {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(2), conn.disconnect()).await;
     }
-    result
+    result?;
+    results
+        .take_pending()
+        .ok_or_else(|| "语句没有返回执行计划".to_string())
 }
 
 pub async fn get_session_info(pool: &Pool, database: Option<&str>) -> Result<SessionInfo, String> {
@@ -472,21 +395,6 @@ pub async fn get_session_info(pool: &Pool, database: Option<&str>) -> Result<Ses
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_sql_editor_classifies_with_and_table() {
-        assert!(sql_editor_returns_result_set(
-            "WITH a AS (SELECT 1) SELECT * FROM a"
-        ));
-        assert!(sql_editor_returns_result_set("TABLE mytbl"));
-    }
-
-    #[test]
-    fn test_use_statement_detection() {
-        assert!(is_use_statement("USE mydb"));
-        assert!(is_use_statement("use `x`"));
-        assert!(!is_use_statement("SELECT 1"));
-    }
 
     #[test]
     fn test_grant_line_usage_only_not_write() {

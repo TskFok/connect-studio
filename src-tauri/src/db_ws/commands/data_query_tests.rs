@@ -535,7 +535,7 @@ impl Engine {
         match self.kind {
             "mysql" => {
                 if let Err(error) = analyzed {
-                    assert!(error.starts_with("执行查询失败"), "{error}");
+                    assert!(error.starts_with("执行 SQL 失败"), "{error}");
                 }
             }
             "postgres" => {
@@ -1677,34 +1677,122 @@ async fn sqlserver_live_script_keeps_one_session() {
     live.execute("DROP TABLE script_rows").await.unwrap();
 }
 
+/// 每个结果的首个值或影响行数，以及 has_more。
+fn result_outline(results: &[serde_json::Value]) -> Vec<(String, bool)> {
+    results
+        .iter()
+        .map(|r| {
+            let value = match r["result_type"].as_str() {
+                Some("select") => format!("行 {}", text(&r["rows"][0][0])),
+                _ => format!("影响 {}", r["affected_rows"]),
+            };
+            (value, r["has_more"] == true)
+        })
+        .collect()
+}
+
+fn expected_outline(items: &[(&str, bool)]) -> Vec<(String, bool)> {
+    items
+        .iter()
+        .map(|(value, more)| (value.to_string(), *more))
+        .collect()
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库 t"]
+async fn mysql_live_statement_returns_every_result() {
+    let url = live_url("DB_CONNECT_TEST_MYSQL_URL");
+    let opts = mysql_async::Opts::from_url(&url).unwrap();
+    let live = Fixture::new("mysql", mysql(opts.clone()), false).await;
+    for sql in [
+        "DROP TABLE IF EXISTS t.result_rows",
+        "DROP PROCEDURE IF EXISTS t.result_proc",
+        "DROP PROCEDURE IF EXISTS t.result_fail",
+        "DROP PROCEDURE IF EXISTS t.result_loop",
+        "CREATE TABLE t.result_rows (x int PRIMARY KEY)",
+        "INSERT INTO t.result_rows VALUES (1), (2), (3)",
+        "CREATE PROCEDURE t.result_proc() BEGIN SELECT 10; SELECT x FROM t.result_rows WHERE x > 9; \
+         DELETE FROM t.result_rows WHERE x > 1; END",
+        "CREATE PROCEDURE t.result_fail() BEGIN SELECT 10; SELECT 20; \
+         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'stop here'; END",
+        "CREATE PROCEDURE t.result_loop() BEGIN WHILE 1 = 1 DO SELECT 1; END WHILE; END",
+    ] {
+        live.execute(sql).await.unwrap();
+    }
+
+    let statements = [
+        "-- 说明\nSELECT 1",
+        "/* 说明 */ # 说明\n(SELECT 2) UNION (SELECT 3)",
+        "CHECK TABLE t.result_rows",
+        "SELECT x FROM t.result_rows WHERE x > 9",
+        "-- 说明\nUPDATE t.result_rows SET x = x + 10 WHERE x > 1",
+        "CALL t.result_proc()",
+        "SELECT count(*) FROM t.result_rows",
+    ];
+    let (results, summary) = live.script(None, &statements, None).await.unwrap();
+    assert_eq!((summary.error, summary.notice), (None, None));
+    let expected = [
+        ("行 1", false),
+        ("行 2", false),
+        ("行 t.result_rows", false),
+        ("行 null", false),
+        ("影响 2", false),
+        ("行 10", true),
+        ("行 12", true),
+        ("影响 2", false),
+        ("行 1", false),
+    ];
+    assert_eq!(result_outline(&results), expected_outline(&expected));
+    // 没有行的查询仍有列名。
+    assert_eq!(results[3]["columns"], serde_json::json!(["x"]));
+
+    // 出错前的结果照常回传，错误不得丢失；后续语句不执行。
+    let statements = ["CALL t.result_fail()", "DELETE FROM t.result_rows"];
+    let (results, summary) = live.script(None, &statements, None).await.unwrap();
+    assert_eq!(
+        result_outline(&results),
+        expected_outline(&[("行 10", true), ("行 20", true)])
+    );
+    assert!(summary.error.unwrap().contains("stop here"));
+    let count = "SELECT count(*) FROM t.result_rows";
+    assert_eq!(single(live.execute(count).await), "1");
+
+    let (results, summary) = live
+        .script(None, &["CALL t.result_loop()"], None)
+        .await
+        .unwrap();
+    assert_eq!(results.len(), 1000);
+    assert!(summary.error.unwrap().contains("超过 1000 个"));
+
+    // 只读连接可以执行带注释的查询，写语句和存储过程仍被拒绝。
+    let read_only = Fixture::new("mysql", mysql(opts), true).await;
+    assert_eq!(single(read_only.execute("-- 说明\n(SELECT 1)").await), "1");
+    for sql in ["-- 说明\nDELETE FROM t.result_rows", "CALL t.result_proc()"] {
+        assert_eq!(error(read_only.execute(sql).await), MYSQL.read_only_error);
+    }
+    assert_eq!(single(live.execute(count).await), "1");
+    for sql in [
+        "DROP TABLE t.result_rows",
+        "DROP PROCEDURE t.result_proc",
+        "DROP PROCEDURE t.result_fail",
+        "DROP PROCEDURE t.result_loop",
+    ] {
+        live.execute(sql).await.unwrap();
+    }
+}
+
 #[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
 async fn sqlserver_live_batch_returns_every_result() {
     let url = live_url("DB_CONNECT_TEST_SQLSERVER_URL");
     let live = Fixture::new("sqlserver", sqlserver(&url), false).await;
-    // 每个结果的首个值或影响行数，以及 has_more。
     let run = |statements: &'static [&'static str]| {
         let live = &live;
         async move {
             let (results, summary) = live.script(None, statements, None).await.unwrap();
-            let results: Vec<_> = results
-                .iter()
-                .map(|r| {
-                    let value = match r["result_type"].as_str() {
-                        Some("select") => format!("行 {}", text(&r["rows"][0][0])),
-                        _ => format!("影响 {}", r["affected_rows"]),
-                    };
-                    (value, r["has_more"] == true)
-                })
-                .collect();
+            let results = result_outline(&results);
             (results, summary)
         }
-    };
-    let expect = |items: &[(&str, bool)]| -> Vec<(String, bool)> {
-        items
-            .iter()
-            .map(|(v, more)| (v.to_string(), *more))
-            .collect()
     };
     let count = || async { single(live.execute("SELECT count(*) FROM batch_rows").await) };
 
@@ -1727,7 +1815,7 @@ async fn sqlserver_live_batch_returns_every_result() {
         ("行 10", true),
         ("影响 1", false),
     ];
-    assert_eq!(results, expect(&expected));
+    assert_eq!(results, expected_outline(&expected));
     let body = "SELECT definition FROM sys.sql_modules WHERE object_id = OBJECT_ID('batch_proc')";
     assert_eq!(single(live.execute(body).await), create);
 
@@ -1748,7 +1836,7 @@ async fn sqlserver_live_batch_returns_every_result() {
         ("影响 1", false),
         ("影响 0", false),
     ];
-    assert_eq!(results, expect(&expected));
+    assert_eq!(results, expected_outline(&expected));
 
     // 批次中出错即停止：主键冲突之后的 DELETE 不得执行。
     let (results, summary) = run(&[
@@ -1756,7 +1844,7 @@ async fn sqlserver_live_batch_returns_every_result() {
         "DELETE FROM batch_rows",
     ])
     .await;
-    assert_eq!(results, expect(&[("行 1", true)]));
+    assert_eq!(results, expected_outline(&[("行 1", true)]));
     assert!(summary.error.unwrap().contains("PRIMARY KEY"));
     assert_eq!(count().await, "3");
 
@@ -1765,7 +1853,7 @@ async fn sqlserver_live_batch_returns_every_result() {
         "BEGIN TRANSACTION; INSERT INTO batch_rows VALUES (9); INSERT INTO batch_rows VALUES (1)",
     ])
     .await;
-    assert_eq!(results, expect(&[("影响 1", true)]));
+    assert_eq!(results, expected_outline(&[("影响 1", true)]));
     assert_eq!(summary.notice.as_deref(), ROLLED_BACK);
     assert_eq!(count().await, "3");
     let (_, summary) = run(&["BEGIN TRANSACTION; COMMIT; SELECT 1/0"]).await;
@@ -1775,7 +1863,7 @@ async fn sqlserver_live_batch_returns_every_result() {
     // 出错前生效的 DDL 也要回传，否则目录缓存不会失效；出错的查询不回传部分行。
     let (results, summary) =
         run(&["DROP PROCEDURE batch_proc; SELECT 1 / x FROM (VALUES (1), (0)) AS v (x)"]).await;
-    assert_eq!(results, expect(&[("影响 0", true)]));
+    assert_eq!(results, expected_outline(&[("影响 0", true)]));
     assert!(summary.error.is_some());
 
     let (results, summary) = run(&["WHILE 1 = 1 SELECT 1"]).await;

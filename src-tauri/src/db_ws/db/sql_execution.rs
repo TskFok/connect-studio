@@ -5,15 +5,103 @@ use crate::db_ws::db::mysql_query::MysqlQueryRegistry;
 use crate::db_ws::db::postgres::PostgresCancelHandle;
 use crate::db_ws::db::table_query::QueryCancellation;
 use crate::db_ws::models::types::SqlExecuteResult;
+use serde_json::Value as JsonValue;
 use std::collections::HashMap;
 use std::future::Future;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
 /// 语句成功后立即回传结果，不等整个脚本结束，避免同时占用全部结果的内存。
 /// 每条语句至少回传一个结果；有多个时，除最后一个外都设置 `has_more`。
 pub type ResultSink = Arc<dyn Fn(SqlExecuteResult) + Send + Sync>;
+
+/// 一条语句最多回传的结果数，避免循环中的查询产生无限多的结果。
+const MAX_STATEMENT_RESULTS: usize = 1000;
+
+/// 按顺序回传一条语句的结果，如存储过程中的多个查询、SQL Server 的一个批次。
+/// 推迟一个结果再发送，才能知道它后面是否还有内容。
+pub struct StatementResults<'a> {
+    on_result: &'a ResultSink,
+    pending: Option<SqlExecuteResult>,
+    count: usize,
+    started: Instant,
+}
+
+impl<'a> StatementResults<'a> {
+    pub fn new(on_result: &'a ResultSink) -> Self {
+        Self {
+            on_result,
+            pending: None,
+            count: 0,
+            started: Instant::now(),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// 取出最后一个结果而不发送。
+    pub fn take_pending(&mut self) -> Option<SqlExecuteResult> {
+        self.pending.take()
+    }
+
+    /// 语句结束后发送最后一个结果；出错时它后面仍有内容。
+    pub fn send_pending(&mut self, has_more: bool) {
+        if let Some(mut result) = self.pending.take() {
+            result.has_more = has_more;
+            (self.on_result)(result);
+        }
+    }
+
+    fn push(&mut self, mut result: SqlExecuteResult, summary: String) -> Result<(), String> {
+        if self.count >= MAX_STATEMENT_RESULTS {
+            return Err(format!(
+                "单次执行返回的结果超过 {MAX_STATEMENT_RESULTS} 个，请减少循环中的查询或分批执行"
+            ));
+        }
+        self.count += 1;
+        self.send_pending(true);
+        let elapsed = self.started.elapsed().as_millis() as u64;
+        self.started = Instant::now();
+        result.message = format!("{summary} (耗时 {elapsed}ms)");
+        result.execution_time_ms = elapsed;
+        self.pending = Some(result);
+        Ok(())
+    }
+
+    pub fn push_rows(
+        &mut self,
+        columns: Vec<String>,
+        rows: Vec<Vec<JsonValue>>,
+    ) -> Result<(), String> {
+        let summary = format!("返回 {} 行", rows.len());
+        let result = SqlExecuteResult {
+            result_type: "select".to_string(),
+            columns: Some(columns),
+            rows: Some(rows),
+            affected_rows: None,
+            message: String::new(),
+            execution_time_ms: 0,
+            has_more: false,
+        };
+        self.push(result, summary)
+    }
+
+    pub fn push_affected(&mut self, affected: u64) -> Result<(), String> {
+        let result = SqlExecuteResult {
+            result_type: "modify".to_string(),
+            columns: None,
+            rows: None,
+            affected_rows: Some(affected),
+            message: String::new(),
+            execution_time_ms: 0,
+            has_more: false,
+        };
+        self.push(result, format!("执行成功, 影响 {affected} 行"))
+    }
+}
 
 /// 执行出错后检查事务状态的时间上限：未读完的结果可能需要很久才能排空。
 pub const TRANSACTION_CHECK_BUDGET: Duration = Duration::from_secs(2);

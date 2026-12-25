@@ -4,7 +4,7 @@ use crate::db_ws::db::dialect::SQLSERVER_DIALECT;
 use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 use crate::db_ws::db::result_budget::{collect_rows, ResultBudget};
 use crate::db_ws::db::sql_execution::{
-    run_registered, ResultSink, RunningQuery, ScriptOutcome, SqlExecution, SqlScript,
+    run_registered, RunningQuery, ScriptOutcome, SqlExecution, SqlScript, StatementResults,
     TransactionEnd, TRANSACTION_CHECK_BUDGET,
 };
 use crate::db_ws::db::sql_utils::{
@@ -788,69 +788,6 @@ async fn run_script(pool: &SqlServerPool, script: &SqlScript) -> Result<ScriptOu
     })
 }
 
-/// 单个批次最多回传的结果数，避免循环中的查询产生无限多的结果。
-const MAX_BATCH_RESULTS: usize = 1000;
-
-/// 按顺序回传一个批次的结果。推迟一个结果再发送，才能知道它后面是否还有内容。
-struct BatchResults<'a> {
-    on_result: &'a ResultSink,
-    pending: Option<SqlExecuteResult>,
-    count: usize,
-    started: Instant,
-}
-
-impl BatchResults<'_> {
-    fn send_pending(&mut self, has_more: bool) {
-        if let Some(mut result) = self.pending.take() {
-            result.has_more = has_more;
-            (self.on_result)(result);
-        }
-    }
-
-    fn push(&mut self, mut result: SqlExecuteResult, summary: String) -> Result<(), String> {
-        if self.count >= MAX_BATCH_RESULTS {
-            return Err(format!(
-                "单个批次返回的结果超过 {MAX_BATCH_RESULTS} 个，请减少循环中的查询或用 GO 分批执行"
-            ));
-        }
-        self.count += 1;
-        self.send_pending(true);
-        let elapsed = self.started.elapsed().as_millis() as u64;
-        self.started = Instant::now();
-        result.message = format!("{summary} (耗时 {elapsed}ms)");
-        result.execution_time_ms = elapsed;
-        self.pending = Some(result);
-        Ok(())
-    }
-
-    fn push_rows(&mut self, columns: Vec<String>, rows: Vec<Vec<JsonValue>>) -> Result<(), String> {
-        let summary = format!("返回 {} 行", rows.len());
-        let result = SqlExecuteResult {
-            result_type: "select".to_string(),
-            columns: Some(columns),
-            rows: Some(rows),
-            affected_rows: None,
-            message: String::new(),
-            execution_time_ms: 0,
-            has_more: false,
-        };
-        self.push(result, summary)
-    }
-
-    fn push_affected(&mut self, affected: u64) -> Result<(), String> {
-        let result = SqlExecuteResult {
-            result_type: "modify".to_string(),
-            columns: None,
-            rows: None,
-            affected_rows: Some(affected),
-            message: String::new(),
-            execution_time_ms: 0,
-            has_more: false,
-        };
-        self.push(result, format!("执行成功, 影响 {affected} 行"))
-    }
-}
-
 /// 执行一个批次并回传其中的每个结果集；相邻的写语句合并为一个结果，影响行数相加。
 /// `in_transaction` 随批次中事务的开始和结束更新，被服务器因出错而回滚的事务仍算作遗留。
 ///
@@ -865,12 +802,7 @@ async fn run_batch(
     if script.read_only && !sqlserver_sql_editor_allowed_on_read_only_connection(sql) {
         return Err(SQLSERVER_READ_ONLY_ERROR.to_string());
     }
-    let mut results = BatchResults {
-        on_result: &script.on_result,
-        pending: None,
-        count: 0,
-        started: Instant::now(),
-    };
+    let mut results = StatementResults::new(&script.on_result);
     let result = read_batch(client, sql, &mut results, in_transaction).await;
     // 出错的语句没有结果，此前的结果后面仍有内容。
     results.send_pending(result.is_err());
@@ -880,7 +812,7 @@ async fn run_batch(
 async fn read_batch(
     client: &mut SqlServerPooledConnection<'_>,
     sql: &str,
-    results: &mut BatchResults<'_>,
+    results: &mut StatementResults<'_>,
     in_transaction: &mut bool,
 ) -> Result<(), String> {
     let failed =
@@ -940,7 +872,7 @@ async fn read_batch(
     };
     // DDL、存储过程等写入不报告行数，也要回传结果，使元数据缓存失效。
     let unreported_write = writes && !reported_write && (end.is_ok() || completed);
-    if affected.is_some() || unreported_write || (end.is_ok() && results.count == 0) {
+    if affected.is_some() || unreported_write || (end.is_ok() && results.is_empty()) {
         results.push_affected(affected.unwrap_or(0))?;
     }
     end

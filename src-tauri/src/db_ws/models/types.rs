@@ -820,7 +820,7 @@ pub struct SqlScriptSummary {
     pub notice: Option<String>,
 }
 
-/// SQL 执行结果。SQL Server 的一个批次可以有多个结果，其他引擎每条语句只有一个
+/// SQL 执行结果。SQL Server 的一个批次、MySQL 的存储过程调用可以有多个结果，其他情况每条语句只有一个
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct SqlExecuteResult {
     /// 结果类型: "select", "modify", "error"

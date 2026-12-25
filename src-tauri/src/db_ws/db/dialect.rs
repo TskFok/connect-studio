@@ -187,9 +187,9 @@ impl MySqlDialect {
     }
 
     pub fn sql_editor_allowed_on_read_only_connection(&self, sql: &str) -> bool {
-        (self.sql_editor_returns_result_set(sql) || self.is_use_statement(sql))
-            && statement_tokens(sql, false)
-                .is_some_and(|tokens| every_statement(&tokens, |s| self.statement_is_read_only(s)))
+        statement_tokens(sql, false).is_some_and(|tokens| {
+            !tokens.is_empty() && every_statement(&tokens, |s| self.statement_is_read_only(s))
+        })
     }
 
     /// EXPLAIN 及其同义词 DESCRIBE、DESC 不会写入 DML 的目标表，带 ANALYZE 也一样。
@@ -198,23 +198,6 @@ impl MySqlDialect {
             statement.first().map(String::as_str),
             Some("SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "USE")
         ) || is_read_only_query(statement)
-    }
-
-    fn is_use_statement(&self, sql: &str) -> bool {
-        let trimmed = sql.trim();
-        let upper = trimmed.to_uppercase();
-        upper.starts_with("USE ") || upper == "USE"
-    }
-
-    fn sql_editor_returns_result_set(&self, sql: &str) -> bool {
-        let upper = sql.trim().to_uppercase();
-        upper.starts_with("SELECT")
-            || upper.starts_with("SHOW")
-            || upper.starts_with("DESCRIBE")
-            || upper.starts_with("DESC")
-            || upper.starts_with("WITH")
-            || upper.starts_with("EXPLAIN")
-            || upper.starts_with("TABLE ")
     }
 }
 
@@ -1143,6 +1126,9 @@ mod tests {
             "TABLE t",
             "SHOW CREATE TABLE t",
             "USE app;",
+            "-- 说明\nSELECT 1",
+            "# 说明\n/* 说明 */ SHOW TABLES",
+            "(SELECT 1) UNION (SELECT 2)",
         ] {
             assert!(
                 MYSQL_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
@@ -1159,6 +1145,11 @@ mod tests {
             "SELECT 1 /*! INTO OUTFILE '/tmp/x' */",
             "SHOW TABLES; DROP TABLE t",
             "USE app; DELETE FROM t",
+            "-- 说明\nDELETE FROM t",
+            "/* 说明 */ CALL p()",
+            "/*! DELETE FROM t */",
+            "(SELECT 1); DROP TABLE t",
+            "-- 只有注释",
         ] {
             assert!(
                 !MYSQL_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
