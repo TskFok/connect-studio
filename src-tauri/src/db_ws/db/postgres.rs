@@ -298,41 +298,27 @@ pub async fn get_table_structure(
     let client = get_client_with_retry(pool).await?;
     let rows = client
         .query(
-            "SELECT c.column_name, \
-                    CASE \
-                      WHEN c.data_type = 'USER-DEFINED' THEN c.udt_name \
-                      WHEN c.character_maximum_length IS NOT NULL THEN c.data_type || '(' || c.character_maximum_length || ')' \
-                      WHEN c.numeric_precision IS NOT NULL AND c.numeric_scale IS NOT NULL THEN c.data_type || '(' || c.numeric_precision || ',' || c.numeric_scale || ')' \
-                      WHEN c.numeric_precision IS NOT NULL THEN c.data_type || '(' || c.numeric_precision || ')' \
-                      ELSE c.data_type \
-                    END AS column_type, \
-                    c.is_nullable = 'YES' AS nullable, \
-                    CASE WHEN pk.column_name IS NULL THEN '' ELSE 'PRI' END AS key, \
+            // 以 pg_attribute 为准：information_schema 不含物化视图，数组等类型的写法也不能用于 DDL。
+            "SELECT a.attname AS column_name, \
+                    pg_catalog.format_type(a.atttypid, a.atttypmod) AS column_type, \
+                    COALESCE(c.is_nullable = 'YES', NOT a.attnotnull) AS nullable, \
+                    CASE WHEN EXISTS ( \
+                      SELECT 1 FROM pg_catalog.pg_constraint pk \
+                      WHERE pk.conrelid = cls.oid AND pk.contype = 'p' AND a.attnum = ANY(pk.conkey) \
+                    ) THEN 'PRI' ELSE '' END AS key, \
                     c.column_default, \
                     trim(concat_ws(' ', \
                       CASE WHEN c.is_identity = 'YES' THEN 'identity' END, \
                       CASE WHEN c.is_generated <> 'NEVER' THEN lower(c.is_generated) || ' generated' END \
                     )) AS extra, \
-                    COALESCE(d.description, '') AS comment \
-             FROM information_schema.columns c \
-             LEFT JOIN ( \
-               SELECT kcu.table_schema, kcu.table_name, kcu.column_name \
-               FROM information_schema.table_constraints tc \
-               JOIN information_schema.key_column_usage kcu \
-                 ON kcu.constraint_schema = tc.constraint_schema \
-                AND kcu.constraint_name = tc.constraint_name \
-                AND kcu.table_schema = tc.table_schema \
-                AND kcu.table_name = tc.table_name \
-               WHERE tc.constraint_type = 'PRIMARY KEY' \
-             ) pk ON pk.table_schema = c.table_schema \
-                 AND pk.table_name = c.table_name \
-                 AND pk.column_name = c.column_name \
-             LEFT JOIN pg_catalog.pg_namespace n ON n.nspname = c.table_schema \
-             LEFT JOIN pg_catalog.pg_class cls ON cls.relnamespace = n.oid AND cls.relname = c.table_name \
-             LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = cls.oid AND a.attname = c.column_name \
-             LEFT JOIN pg_catalog.pg_description d ON d.objoid = cls.oid AND d.objsubid = a.attnum \
-             WHERE c.table_schema = $1 AND c.table_name = $2 \
-             ORDER BY c.ordinal_position",
+                    COALESCE(pg_catalog.col_description(cls.oid, a.attnum), '') AS comment \
+             FROM pg_catalog.pg_class cls \
+             JOIN pg_catalog.pg_namespace n ON n.oid = cls.relnamespace \
+             JOIN pg_catalog.pg_attribute a ON a.attrelid = cls.oid AND a.attnum > 0 AND NOT a.attisdropped \
+             LEFT JOIN information_schema.columns c ON c.table_schema = n.nspname \
+                  AND c.table_name = cls.relname AND c.column_name = a.attname \
+             WHERE n.nspname = $1 AND cls.relname = $2 \
+             ORDER BY a.attnum",
             &[&schema, &table],
         )
         .await

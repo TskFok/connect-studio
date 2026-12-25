@@ -2479,6 +2479,59 @@ async fn postgres_live_ddl() {
     assert!(adapter.drop_database("ddl_b").await.is_err());
 }
 
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_structure_and_defaults() {
+    let url = std::env::var("DB_CONNECT_TEST_POSTGRES_URL").expect("isolated PostgreSQL URL");
+    let adapter = postgres_adapter(postgres_pool(&url, 4));
+    let schema = "ddl_types";
+    for sql in [
+        "DROP SCHEMA IF EXISTS ddl_types CASCADE",
+        "CREATE SCHEMA ddl_types",
+        "CREATE TYPE ddl_types.\"Mood\" AS ENUM ('ok', 'bad')",
+        "CREATE TABLE ddl_types.items (id serial, code varchar(8)[] DEFAULT '{}', ratio float8, \
+         at timestamptz(3) DEFAULT (now() AT TIME ZONE 'utc'), amount numeric(10,2) DEFAULT 1.5, \
+         feel ddl_types.\"Mood\" DEFAULT 'ok', seq bigint GENERATED ALWAYS AS IDENTITY, \
+         note text DEFAULT 'it''s', PRIMARY KEY (id))",
+        "ALTER TABLE ddl_types.items DROP COLUMN ratio, ADD COLUMN ratio float8",
+        "COMMENT ON COLUMN ddl_types.items.ratio IS '比例'",
+        "CREATE MATERIALIZED VIEW ddl_types.totals AS SELECT id, amount FROM ddl_types.items",
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
+    let types = async |table: &str| {
+        let columns = adapter.table_structure(schema, table).await.unwrap();
+        columns
+            .into_iter()
+            .map(|c| format!("{} {} {}", c.name, c.column_type, c.key))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        types("items").await,
+        [
+            "id integer PRI",
+            "code character varying(8)[] ",
+            "at timestamp(3) with time zone ",
+            "amount numeric(10,2) ",
+            "feel ddl_types.\"Mood\" ",
+            "seq bigint ",
+            "note text ",
+            "ratio double precision ",
+        ]
+    );
+    let totals = ["id integer ", "amount numeric(10,2) "];
+    assert_eq!(types("totals").await, totals);
+    let items = adapter.table_structure(schema, "items").await.unwrap();
+    assert_eq!(items[5].extra, "identity");
+    assert_eq!(items[7].comment, "比例");
+    assert_eq!((items[0].nullable, items[1].nullable), (false, true));
+
+    adapter
+        .execute_sync_statement("DROP SCHEMA ddl_types CASCADE")
+        .await
+        .unwrap();
+}
+
 /// 建表和新增列的后续语句失败或执行被取消时，前面的语句必须一并回滚。
 #[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库（需超级用户）"]
