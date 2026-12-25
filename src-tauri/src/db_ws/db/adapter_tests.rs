@@ -2460,11 +2460,10 @@ async fn postgres_live_ddl() {
         .alter_column_sqls("ddl_b", "items", &alter)
         .await
         .unwrap();
-    assert!(sqls[0].contains("RENAME COLUMN"), "{sqls:?}");
-    assert!(
-        sqls.iter().any(|sql| sql.contains("PRIMARY KEY")),
-        "{sqls:?}"
-    );
+    // 先删除旧主键，改完列定义再添加新主键。
+    assert!(sqls[0].contains("DROP CONSTRAINT"), "{sqls:?}");
+    assert!(sqls[1].contains("RENAME COLUMN"), "{sqls:?}");
+    assert!(sqls.last().unwrap().contains("ADD PRIMARY KEY"), "{sqls:?}");
     adapter
         .alter_column("ddl_b", "items", &alter, &|| ())
         .await

@@ -528,8 +528,12 @@ pub fn build_complete_alter_column_sqls(
         } else {
             target_pk.retain(|c| c != &target_name && c != &request.old_name);
         }
-        let pk_sqls =
+        let mut pk_sqls =
             build_primary_key_change_sqls(schema, table, &renamed_pk, pk_constraint, &target_pk);
+        // 主键列不能允许 NULL，因此先删除旧主键，改完列定义再添加新主键。
+        if pk_constraint.is_some() && !pk_sqls.is_empty() {
+            sqls.insert(0, pk_sqls.remove(0));
+        }
         sqls.extend(pk_sqls);
     }
 
@@ -767,10 +771,10 @@ mod tests {
         assert_eq!(
             sqls,
             vec![
+                "ALTER TABLE \"public\".\"users\" DROP CONSTRAINT \"custom_pk\"",
                 "ALTER TABLE \"public\".\"users\" RENAME COLUMN \"id\" TO \"user_id\"",
                 "ALTER TABLE \"public\".\"users\" ALTER COLUMN \"user_id\" SET DEFAULT 42",
                 "COMMENT ON COLUMN \"public\".\"users\".\"user_id\" IS '用户编号'",
-                "ALTER TABLE \"public\".\"users\" DROP CONSTRAINT \"custom_pk\"",
             ]
         );
     }
