@@ -77,6 +77,71 @@ pub fn build_rename_schema_sql(old: &str, new: &str) -> String {
     format!("ALTER SCHEMA {} RENAME TO {}", pg_id(old), pg_id(new))
 }
 
+/// 用户填写的默认值对应的 SQL：关键字、数字和表达式保持原样，其余视为文本并加上引号。
+fn default_value_sql(value: &str) -> String {
+    let upper = value.to_uppercase();
+    let raw = matches!(
+        upper.as_str(),
+        "NULL" | "TRUE" | "FALSE" | "CURRENT_USER" | "SESSION_USER" | "LOCALTIMESTAMP"
+    ) || upper.starts_with("CURRENT_TIMESTAMP")
+        || upper.starts_with("CURRENT_DATE")
+        || upper.starts_with("CURRENT_TIME")
+        || upper.starts_with("NOW(")
+        || value.parse::<f64>().is_ok()
+        || is_default_expression(value);
+    if raw {
+        value.to_string()
+    } else {
+        esc_pg_str_external(value)
+    }
+}
+
+/// 是否为带引号的字面量、函数调用、`ARRAY[...]` 或加括号的表达式，后面可以有 `::类型`。
+/// 数据库返回的默认值大多是这些形式，如 `'x'::text`、`gen_random_uuid()`。
+fn is_default_expression(value: &str) -> bool {
+    let name_end = value
+        .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.' | '"')))
+        .unwrap_or(value.len());
+    let (name, rest) = value.split_at(name_end);
+    let start_matches = match rest.chars().next() {
+        Some('\'') => name.is_empty(),
+        Some('(') => !name.starts_with(|c: char| c.is_ascii_digit()),
+        Some('[') => name.eq_ignore_ascii_case("ARRAY"),
+        _ => false,
+    };
+    let Some(end) = start_matches.then(|| enclosed_end(rest)).flatten() else {
+        return false;
+    };
+    let cast = &rest[end..];
+    cast.is_empty()
+        || (cast.starts_with("::")
+            && cast
+                .chars()
+                .all(|c| c.is_alphanumeric() || " _.,:\"()[]".contains(c)))
+}
+
+/// `text` 开头的字符串或括号结束处的位置；没有闭合时返回 `None`。
+fn enclosed_end(text: &str) -> Option<usize> {
+    let mut depth = 0;
+    let mut quote = None;
+    for (i, c) in text.char_indices() {
+        match (quote, c) {
+            (Some(q), _) if q == c => quote = None,
+            (Some(_), _) => continue,
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '(' | '[') => depth += 1,
+            (None, ')' | ']') => depth -= 1,
+            _ => {}
+        }
+        let end = i + c.len_utf8();
+        // 双写的引号表示引号本身，字符串没有结束。
+        if quote.is_none() && depth == 0 && !(c == '\'' && text[end..].starts_with('\'')) {
+            return Some(end);
+        }
+    }
+    None
+}
+
 /// 构造单列定义 SQL 片段（不含列名）。
 /// 例：`varchar(255) NOT NULL DEFAULT 'guest'`。
 /// PostgreSQL 不支持 MySQL 的 `auto_increment`/`COMMENT '...'`：注释通过单独
@@ -95,20 +160,7 @@ pub fn build_column_definition(
     if let Some(default) = default_value {
         let trimmed = default.trim();
         if !trimmed.is_empty() {
-            let upper = trimmed.to_uppercase();
-            // 这些是函数/关键字字面值，不能加引号；保留原样让 PostgreSQL 解析。
-            let raw = upper == "NULL"
-                || upper.starts_with("CURRENT_TIMESTAMP")
-                || upper.starts_with("CURRENT_DATE")
-                || upper.starts_with("CURRENT_TIME")
-                || upper.starts_with("NOW(")
-                || upper == "TRUE"
-                || upper == "FALSE";
-            if raw || trimmed.parse::<f64>().is_ok() {
-                parts.push(format!("DEFAULT {}", trimmed));
-            } else {
-                parts.push(format!("DEFAULT {}", esc_pg_str_external(trimmed)));
-            }
+            parts.push(format!("DEFAULT {}", default_value_sql(trimmed)));
         }
     }
 
@@ -306,26 +358,12 @@ pub fn build_alter_column_sqls(
                 pg_id(&target_name)
             ));
         } else {
-            let upper = new_default.to_uppercase();
-            let raw = upper == "NULL"
-                || upper.starts_with("CURRENT_TIMESTAMP")
-                || upper.starts_with("CURRENT_DATE")
-                || upper.starts_with("CURRENT_TIME")
-                || upper.starts_with("NOW(")
-                || upper == "TRUE"
-                || upper == "FALSE"
-                || new_default.parse::<f64>().is_ok();
-            let value_sql = if raw {
-                new_default.to_string()
-            } else {
-                esc_pg_str_external(new_default)
-            };
             sqls.push(format!(
                 "ALTER TABLE {}.{} ALTER COLUMN {} SET DEFAULT {}",
                 pg_id(schema),
                 pg_id(table),
                 pg_id(&target_name),
-                value_sql
+                default_value_sql(new_default)
             ));
         }
     }
@@ -674,7 +712,11 @@ pub async fn get_table_definition(
     let mut col_defs: Vec<String> = columns
         .iter()
         .map(|c| {
-            let def = build_column_definition(&c.column_type, c.nullable, &c.default_value);
+            let mut def = build_column_definition(&c.column_type, c.nullable, &None);
+            // 数据库返回的默认值已经是 SQL 表达式。
+            if let Some(default) = &c.default_value {
+                def.push_str(&format!(" DEFAULT {default}"));
+            }
             format!("  {} {}", pg_id(&c.name), def)
         })
         .collect();
@@ -850,6 +892,38 @@ mod tests {
             build_column_definition("boolean", true, &Some("true".to_string())),
             "boolean DEFAULT true"
         );
+    }
+
+    #[test]
+    fn default_expressions_stay_unquoted() {
+        for expression in [
+            "gen_random_uuid()",
+            "nextval('app.t_id_seq'::regclass)",
+            "'x'::text",
+            "'it''s'",
+            "'{}'::character varying(10)[]",
+            "app.\"Make\"('a)', 1)",
+            "(now() AT TIME ZONE 'utc'::text)",
+            "ARRAY['a', 'b']::text[]",
+            "localtimestamp",
+        ] {
+            assert_eq!(default_value_sql(expression), expression);
+        }
+        for text in [
+            "guest",
+            "it's",
+            "foo (bar)",
+            "f(x) y",
+            "'x",
+            "'a' b",
+            "'a'; b",
+            "f(",
+            "1(a)",
+            "a[0]",
+            "f(x)::t; y",
+        ] {
+            assert_eq!(default_value_sql(text), esc_pg_str_external(text));
+        }
     }
 
     #[test]

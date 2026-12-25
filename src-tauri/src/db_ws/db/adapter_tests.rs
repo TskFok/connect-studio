@@ -2526,6 +2526,43 @@ async fn postgres_live_structure_and_defaults() {
     assert_eq!(items[7].comment, "比例");
     assert_eq!((items[0].nullable, items[1].nullable), (false, true));
 
+    // 表定义可以直接执行。
+    let ddl = adapter.table_definition(schema, "items").await.unwrap();
+    let copy = ddl.replace("\"items\"", "\"copy\"");
+    adapter
+        .execute_sync_statement(copy.split(";\n").next().unwrap())
+        .await
+        .unwrap();
+    let defaults = async |table: &str| {
+        let columns = adapter.table_structure(schema, table).await.unwrap();
+        columns
+            .into_iter()
+            .map(|c| c.default_value)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(defaults("copy").await, defaults("items").await);
+
+    // 取消主键的同时允许 NULL，并改用函数作为默认值。
+    let alter = AlterColumnRequest {
+        default_value: Some("length('x''y')".into()),
+        is_primary: Some(false),
+        ..alter_request("id", "id", "integer")
+    };
+    adapter
+        .alter_column(schema, "items", &alter, &|| ())
+        .await
+        .unwrap();
+    let add = AddColumnRequest {
+        default_value: Some("gen_random_uuid()".into()),
+        ..add_request("token", "uuid")
+    };
+    adapter.add_column(schema, "items", &add).await.unwrap();
+    let items = adapter.table_structure(schema, "items").await.unwrap();
+    let id = &items[0];
+    assert_eq!((id.nullable, id.key.as_str()), (true, ""));
+    assert_eq!(id.default_value.as_deref(), Some("length('x''y'::text)"));
+    let token = items.last().unwrap();
+    assert_eq!(token.default_value.as_deref(), Some("gen_random_uuid()"));
     adapter
         .execute_sync_statement("DROP SCHEMA ddl_types CASCADE")
         .await
