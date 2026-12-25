@@ -9,6 +9,29 @@ const KEYWORDS = new Set(
 const identifierStart = /[\p{L}\p{Nl}_]/u;
 const identifierPart = /[\p{L}\p{Nl}\p{N}\p{M}_$]/u;
 
+/**
+ * `index` 处是否开始 `--` 或 `#` 行注释。切分与高危检查共用此规则，
+ * 与后端 `SqlImportDialect::starts_line_comment` 一致，修改时需同步。
+ * ClickHouse 的 `//` 不在此列：切分器不识别。
+ */
+export function startsSqlLineComment(
+  sql: string,
+  index: number,
+  dialect: SqlDialect
+): boolean {
+  if (sql.startsWith("--", index)) {
+    if (dialect !== "mysql" || index + 2 >= sql.length) return true;
+    // MySQL 只认 ASCII 空白与控制字符。
+    const next = sql.charCodeAt(index + 2);
+    return next <= 0x20 || next === 0x7f;
+  }
+  if (sql[index] !== "#") return false;
+  return (
+    dialect === "mysql" ||
+    (dialect === "clickhouse" && /[ !]/.test(sql[index + 1] ?? ""))
+  );
+}
+
 /** Raw text and offsets deliberately retain UTF-16 coordinates used by Monaco. */
 export function tokenizeSql(sql: string, dialect: SqlDialect): SqlToken[] {
   const tokens: SqlToken[] = [];
@@ -38,13 +61,8 @@ export function scanSqlTokens(
     const start = i;
     const ch = sql[i];
     if (
-      (sql.startsWith("--", i) &&
-        (dialect !== "mysql" ||
-          i + 2 === sql.length ||
-          /\s/.test(sql[i + 2]))) ||
-      (ch === "#" && dialect === "mysql") ||
-      (dialect === "clickhouse" &&
-        /^(?:#[ !]|\/\/)/.test(sql.slice(i, i + 2)))
+      startsSqlLineComment(sql, i, dialect) ||
+      (dialect === "clickhouse" && sql.startsWith("//", i))
     ) {
       while (i < sql.length && sql[i] !== "\n" && sql[i] !== "\r") i++;
       if (push(start, "comment") === false) return;

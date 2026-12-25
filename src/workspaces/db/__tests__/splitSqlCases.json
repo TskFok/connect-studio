@@ -1,0 +1,334 @@
+[
+  {
+    "name": "井号运算符或临时表后的语句",
+    "dialects": [
+      "postgres",
+      "sqlite",
+      "sqlserver"
+    ],
+    "sql": "SELECT 5 # 2; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 5 # 2",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "PostgreSQL JSON 运算符",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "SELECT a #> '{b;c}', a #>> '{b}', a #- '{b}'; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT a #> '{b;c}', a #>> '{b}', a #- '{b}'",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "SQL Server 临时表",
+    "dialects": [
+      "sqlserver"
+    ],
+    "sql": "SELECT * FROM #t; DROP DATABASE x",
+    "statements": [
+      "SELECT * FROM #t",
+      "DROP DATABASE x"
+    ],
+    "dangerous": [
+      "DROP DATABASE x"
+    ]
+  },
+  {
+    "name": "双横线加空格是注释",
+    "dialects": [
+      "mysql",
+      "postgres",
+      "sqlite",
+      "sqlserver",
+      "clickhouse"
+    ],
+    "sql": "SELECT 1 -- a; TRUNCATE b\n; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 1 -- a; TRUNCATE b",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "双横线后换行",
+    "dialects": [
+      "mysql",
+      "postgres",
+      "sqlite",
+      "sqlserver",
+      "clickhouse"
+    ],
+    "sql": "SELECT 1 --\n; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 1 --",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "双横线后没有空白仍是注释",
+    "dialects": [
+      "postgres",
+      "sqlite",
+      "sqlserver",
+      "clickhouse"
+    ],
+    "sql": "SELECT 5--1; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 5--1; TRUNCATE TABLE t"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "MySQL 双横线后没有空白",
+    "dialects": [
+      "mysql"
+    ],
+    "sql": "SELECT 5--1; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 5--1",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "MySQL 双横线后是分号",
+    "dialects": [
+      "mysql"
+    ],
+    "sql": "SELECT 5--; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 5--",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "MySQL 双横线后是引号",
+    "dialects": [
+      "mysql"
+    ],
+    "sql": "SELECT 5--'a;b'; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 5--'a;b'",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "MySQL 双横线后是块注释",
+    "dialects": [
+      "mysql"
+    ],
+    "sql": "SELECT 5--/* ; */1; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 5--/* ; */1",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "MySQL 双横线后是全角空格",
+    "dialects": [
+      "mysql"
+    ],
+    "sql": "SELECT 5--　; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 5--",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "MySQL 双横线后是控制字符",
+    "dialects": [
+      "mysql"
+    ],
+    "sql": "SELECT 5--\u0001; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 5--\u0001; TRUNCATE TABLE t"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "MySQL 三个横线加空格",
+    "dialects": [
+      "mysql"
+    ],
+    "sql": "SELECT 5--- 1; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 5--- 1; TRUNCATE TABLE t"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "双横线到达末尾",
+    "dialects": [
+      "mysql",
+      "postgres",
+      "sqlite",
+      "sqlserver",
+      "clickhouse"
+    ],
+    "sql": "SELECT 1; SELECT 2 --",
+    "statements": [
+      "SELECT 1",
+      "SELECT 2 --"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "MySQL 双横线后是自定义分隔符",
+    "dialects": [
+      "mysql"
+    ],
+    "sql": "DELIMITER $$\nSELECT 5--$$ TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 5--",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "MySQL 自定义分隔符以横线开头",
+    "dialects": [
+      "mysql"
+    ],
+    "sql": "DELIMITER -;\nSELECT 5--; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 5-",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "MySQL 双横线紧跟 DELIMITER 不是命令",
+    "dialects": [
+      "mysql"
+    ],
+    "sql": "--DELIMITER //\n; TRUNCATE TABLE t",
+    "statements": [
+      "--DELIMITER //",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "MySQL 井号注释",
+    "dialects": [
+      "mysql"
+    ],
+    "sql": "SELECT 1 #a; TRUNCATE b\n; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 1 #a; TRUNCATE b",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "MySQL 井号后换行",
+    "dialects": [
+      "mysql"
+    ],
+    "sql": "SELECT 1 #\n; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 1 #",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "ClickHouse 井号注释",
+    "dialects": [
+      "clickhouse"
+    ],
+    "sql": "#! a; b\nSELECT 1 # c; d\n; TRUNCATE TABLE t",
+    "statements": [
+      "#! a; b\nSELECT 1 # c; d",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "ClickHouse 井号后没有空格",
+    "dialects": [
+      "clickhouse"
+    ],
+    "sql": "SELECT 1 #a; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 1 #a",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "ClickHouse 井号后是分号、换行或引号",
+    "dialects": [
+      "clickhouse"
+    ],
+    "sql": "SELECT #; SELECT #\n1; SELECT #'a;b'; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT #",
+      "SELECT #\n1",
+      "SELECT #'a;b'",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "井号到达末尾",
+    "dialects": [
+      "mysql",
+      "postgres",
+      "sqlite",
+      "sqlserver",
+      "clickhouse"
+    ],
+    "sql": "SELECT 1; SELECT 2 #",
+    "statements": [
+      "SELECT 1",
+      "SELECT 2 #"
+    ],
+    "dangerous": []
+  }
+]

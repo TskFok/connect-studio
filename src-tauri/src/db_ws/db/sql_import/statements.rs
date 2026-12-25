@@ -1,6 +1,6 @@
 //! 导入语句的摘要、关键字切分与显式事务语句识别。
 
-use crate::db_ws::db::sql_script::split_sql_statements;
+use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
 
 /// 失败详情中语句摘要的最大字符数。
 const MAX_IMPORT_FAILURE_STATEMENT_PREVIEW_CHARS: usize = 160;
@@ -57,15 +57,11 @@ fn read_pg_dollar_quote_tag_str(s: &str) -> Option<&str> {
     valid.then_some(&s[..=end])
 }
 
-/// 各方言的注释规则。默认值只识别 `--` 与不嵌套的块注释。
-#[derive(Debug, Clone, Copy, Default)]
+/// 各方言的注释规则。
+#[derive(Debug, Clone, Copy)]
 struct CommentRules {
-    /// MySQL：`#` 开始行注释，字符串用反斜杠转义。
-    mysql: bool,
-    /// ClickHouse：`# `、`#!` 与 `//` 开始行注释。
-    clickhouse: bool,
-    /// MySQL 的 `--` 后须有空白才是注释。
-    dash_needs_space: bool,
+    /// 决定行注释规则，与切分器共用。
+    dialect: SqlImportDialect,
     /// 块注释可以嵌套。
     nested: bool,
     /// 把 MySQL 条件注释 `/*!50003 ... */` 的内容当作代码。
@@ -73,25 +69,27 @@ struct CommentRules {
 }
 
 impl CommentRules {
+    /// 块注释不嵌套，条件注释视为普通注释。
+    fn basic(dialect: &str) -> Self {
+        Self {
+            dialect: SqlImportDialect::from_database_type(dialect),
+            nested: false,
+            run_conditional: false,
+        }
+    }
+
     fn for_dialect(dialect: &str) -> Self {
         let is = |name: &str| dialect.eq_ignore_ascii_case(name);
         Self {
-            mysql: is("mysql"),
-            clickhouse: is("clickhouse"),
-            dash_needs_space: is("mysql"),
             nested: is("postgres") || is("sqlserver") || is("clickhouse"),
             run_conditional: is("mysql"),
+            ..Self::basic(dialect)
         }
     }
 
     fn starts_line_comment(self, rest: &str) -> bool {
-        if let Some(after) = rest.strip_prefix("--") {
-            return !self.dash_needs_space
-                || after.is_empty()
-                || after.starts_with(char::is_whitespace);
-        }
-        (self.mysql && rest.starts_with('#'))
-            || (self.clickhouse && ["# ", "#!", "//"].iter().any(|p| rest.starts_with(p)))
+        self.dialect.starts_line_comment(rest)
+            || (self.dialect == SqlImportDialect::ClickHouse && rest.starts_with("//"))
     }
 
     /// `rest` 以 `/*` 开头，返回整段注释的长度；未闭合时直到末尾。
@@ -154,7 +152,7 @@ impl<'a> SqlLexer<'a> {
     }
 
     fn quoted_len(&self, rest: &str, close: char) -> usize {
-        let backslash_escapes = self.rules.mysql && close == '\'';
+        let backslash_escapes = self.rules.dialect == SqlImportDialect::MySql && close == '\'';
         let mut chars = rest.char_indices().skip(1).peekable();
         while let Some((index, c)) = chars.next() {
             if backslash_escapes && c == '\\' {
@@ -249,7 +247,7 @@ fn is_sqlserver_routine_definition(tokens: &[String]) -> bool {
 /// 其他方言的语句已按各自规则拆开，原样返回。
 fn import_statement_parts(dialect: &str, stmt: &str) -> Vec<String> {
     if dialect.eq_ignore_ascii_case("mysql") && stmt.contains(';') {
-        split_sql_statements(stmt)
+        split_sql_statements_for_dialect(SqlImportDialect::MySql, stmt)
     } else {
         vec![stmt.to_string()]
     }
@@ -269,7 +267,7 @@ fn is_mysql_stored_program_definition(stmt: &str, rules: CommentRules) -> bool {
 
 pub fn is_explicit_transaction_statement(dialect: &str, stmt: &str) -> bool {
     if dialect.eq_ignore_ascii_case("sqlserver") {
-        let tokens = extract_sql_keyword_tokens(stmt, None, CommentRules::default());
+        let tokens = extract_sql_keyword_tokens(stmt, None, CommentRules::basic(dialect));
         if is_sqlserver_routine_definition(&tokens) {
             return false;
         }
@@ -297,10 +295,7 @@ pub fn is_explicit_transaction_statement(dialect: &str, stmt: &str) -> bool {
     }
 
     let is_mysql = dialect.eq_ignore_ascii_case("mysql");
-    let rules = CommentRules {
-        mysql: is_mysql,
-        ..CommentRules::default()
-    };
+    let rules = CommentRules::basic(dialect);
     if is_mysql {
         let parts = import_statement_parts(dialect, stmt);
         if parts.len() > 1 {

@@ -202,6 +202,32 @@ fn import_preview_matches_shared_dangerous_sql_cases() {
     assert!(mismatches.is_empty(), "{mismatches:#?}");
 }
 
+/// 与前端 `dangerousSql.test.ts` 共用用例：切分后仍能提示其中的高危语句。
+#[test]
+fn import_preview_matches_shared_split_cases() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        name: String,
+        dialects: Vec<String>,
+        sql: String,
+        dangerous: Vec<String>,
+    }
+    let cases: Vec<Case> = serde_json::from_str(include_str!(
+        "../../../../../src/workspaces/db/__tests__/splitSqlCases.json"
+    ))
+    .unwrap();
+    for case in &cases {
+        for dialect in &case.dialects {
+            let actual: Vec<_> = preview_sql_file_dangerous_statements(dialect, &case.sql)
+                .dangerous_statements
+                .into_iter()
+                .map(|s| s.statement_preview)
+                .collect();
+            assert_eq!(actual, case.dangerous, "{dialect} {}", case.name);
+        }
+    }
+}
+
 #[test]
 fn import_preview_keeps_statement_index_and_total_with_comments() {
     let sql =

@@ -3,7 +3,8 @@
 //! SQL 编辑器使用前端 `splitSqlStatements`，其分号与 MySQL `DELIMITER` 规则和此处一致，修改时需同步。
 //! 前端不识别 dollar-quote、`GO` 和 `INSERT ... FORMAT` 数据体，这些规则只在此处实现：
 //! - 标准方言（PostgreSQL / SQLite）：按分号拆分，尊重单引号/双引号/反引号、
-//!   PostgreSQL dollar-quote（`$$` / `$tag$`）、`--` / `#` 行注释与 `/* */` 块注释。
+//!   PostgreSQL dollar-quote（`$$` / `$tag$`）、行注释与 `/* */` 块注释。
+//! - 各方言的行注释规则见 [`SqlImportDialect::starts_line_comment`]。
 //! - MySQL：在标准分号规则基础上，支持客户端命令 `DELIMITER`。含 `BEGIN ... END` 的触发器、
 //!   事件和例程依靠它保持完整，切分器不解析复合语句。
 //! - SQL Server：按独立行 `GO [count]` 批处理分隔符拆分，尊重引号、方括号标识符与注释。
@@ -38,6 +39,24 @@ impl SqlImportDialect {
             Self::ClickHouse
         } else {
             Self::Standard
+        }
+    }
+
+    /// `rest` 是否以 `--` 或 `#` 行注释开头。切分与高危检查共用此规则，
+    /// 与前端 `startsSqlLineComment` 一致，修改时需同步。
+    /// ClickHouse 的 `//` 不在此列：切分器不识别。
+    pub fn starts_line_comment(self, rest: &str) -> bool {
+        match self {
+            Self::Standard | Self::SqlServer => rest.starts_with("--"),
+            // `--` 后只认 ASCII 空白与控制字符。
+            Self::MySql => {
+                rest.starts_with('#')
+                    || rest.strip_prefix("--").is_some_and(|after| {
+                        after.is_empty()
+                            || after.starts_with(|c: char| c == ' ' || c.is_ascii_control())
+                    })
+            }
+            Self::ClickHouse => ["--", "# ", "#!"].iter().any(|p| rest.starts_with(p)),
         }
     }
 }
@@ -224,22 +243,13 @@ fn clear_and_maybe_shrink(buf: &mut String) {
     }
 }
 
-fn strip_leading_sql_comments(mut sql: &str) -> &str {
+fn strip_leading_sql_comments(dialect: SqlImportDialect, mut sql: &str) -> &str {
     loop {
         let trimmed = sql.trim_start();
-        if let Some(rest) = trimmed.strip_prefix("--") {
-            match rest.find('\n') {
+        if dialect.starts_line_comment(trimmed) {
+            match trimmed.find('\n') {
                 Some(pos) => {
-                    sql = &rest[pos + 1..];
-                    continue;
-                }
-                None => return "",
-            }
-        }
-        if let Some(rest) = trimmed.strip_prefix('#') {
-            match rest.find('\n') {
-                Some(pos) => {
-                    sql = &rest[pos + 1..];
+                    sql = &trimmed[pos + 1..];
                     continue;
                 }
                 None => return "",
@@ -276,7 +286,8 @@ enum ClickHouseFormatState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SemicolonPending {
     None,
-    Dash,
+    /// 可能开始行注释的 `-`、`--` 或 `#`，需看下一个字符才能判断。
+    LineComment(&'static str),
     Slash,
     BlockCommentStar,
     DollarTag(String),
@@ -365,7 +376,8 @@ impl SemicolonSplitter {
         };
         self.dialect == SqlImportDialect::MySql
             && self.current.as_bytes()[start..].eq_ignore_ascii_case(DELIMITER_COMMAND.as_bytes())
-            && strip_leading_sql_comments(&self.current[..start]).is_empty()
+            && strip_leading_sql_comments(self.dialect, &self.current).len()
+                == DELIMITER_COMMAND.len()
     }
 
     /// 与 mysql 客户端一致：取第一个词作为分隔符，可带引号。缺少分隔符时保留原文，由服务器报错。
@@ -392,7 +404,7 @@ impl SemicolonSplitter {
             ClickHouseFormatState::Unknown => {}
         }
 
-        let stripped = strip_leading_sql_comments(&self.current);
+        let stripped = strip_leading_sql_comments(self.dialect, &self.current);
         if stripped.is_empty() {
             return false;
         }
@@ -453,14 +465,24 @@ impl SemicolonSplitter {
     ) -> Result<(), String> {
         match std::mem::replace(&mut self.pending, SemicolonPending::None) {
             SemicolonPending::None => {}
-            SemicolonPending::Dash => {
-                if c == '-' {
-                    self.push_str("--")?;
+            SemicolonPending::LineComment("-") if c == '-' => {
+                self.pending = SemicolonPending::LineComment("--");
+                return Ok(());
+            }
+            SemicolonPending::LineComment(marker) => {
+                if self.dialect.starts_line_comment(&format!("{marker}{c}")) {
+                    self.push_str(marker)?;
                     self.in_line_comment = true;
-                    return Ok(());
+                    // `c` 属于注释内容，由下面的行注释状态处理
+                } else {
+                    self.push_str(&marker[..1])?;
+                    if marker == "--" {
+                        // 第二个 `-` 仍可能开始注释（`--- x`）或自定义分隔符，重新匹配。
+                        self.feed_char('-', char_end_offset, out)?;
+                        return self.feed_char(c, char_end_offset, out);
+                    }
+                    // 不是注释，继续在常规状态处理当前字符 `c`
                 }
-                self.push_char('-')?;
-                // 未匹配 `--`，继续在常规状态处理当前字符 `c`
             }
             SemicolonPending::Slash => {
                 if c == '*' {
@@ -658,12 +680,17 @@ impl SemicolonSplitter {
             }
         }
         if c == '-' {
-            self.pending = SemicolonPending::Dash;
+            self.pending = SemicolonPending::LineComment("-");
             return Ok(());
         }
         if c == '#' {
-            self.push_char(c)?;
-            self.in_line_comment = true;
+            if self.dialect == SqlImportDialect::ClickHouse && self.is_clickhouse_format_insert() {
+                // FORMAT 数据体不是 SQL：`#` 之后到行尾按原样保留，其中的引号不参与匹配。
+                self.push_char(c)?;
+                self.in_line_comment = true;
+            } else {
+                self.pending = SemicolonPending::LineComment("#");
+            }
             return Ok(());
         }
         if c == '/' {
@@ -715,7 +742,7 @@ impl SemicolonSplitter {
     ) -> Result<(), String> {
         match std::mem::replace(&mut self.pending, SemicolonPending::None) {
             SemicolonPending::None => {}
-            SemicolonPending::Dash => self.push_char('-')?,
+            SemicolonPending::LineComment(marker) => self.push_str(marker)?,
             SemicolonPending::Slash => self.push_char('/')?,
             SemicolonPending::BlockCommentStar => self.push_char('*')?,
             SemicolonPending::DollarTag(buf) | SemicolonPending::Delimiter(buf) => {
@@ -1044,17 +1071,64 @@ pub fn split_sql_statements_for_dialect(dialect: SqlImportDialect, sql: &str) ->
     statements
 }
 
-/// 按分号拆分语句，忽略：
-/// - 单引号、双引号、反引号字符串内的分号
-/// - `--` / `#` 行注释与 `/* */` 块注释内的分号
-/// - PostgreSQL `$$` / `$tag$` dollar-quote 内的分号
-pub fn split_sql_statements(sql: &str) -> Vec<String> {
-    split_sql_statements_for_dialect(SqlImportDialect::Standard, sql)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn split_sql_statements(sql: &str) -> Vec<String> {
+        split_sql_statements_for_dialect(SqlImportDialect::Standard, sql)
+    }
+
+    /// 与前端 `sqlUtils.test.ts` 共用用例。SQL Server 导入按 `GO` 分批，不按分号切分。
+    #[test]
+    fn line_comment_rules_match_shared_split_cases_across_chunk_sizes() {
+        #[derive(serde::Deserialize)]
+        struct Case {
+            name: String,
+            dialects: Vec<String>,
+            sql: String,
+            statements: Vec<String>,
+        }
+        let cases: Vec<Case> = serde_json::from_str(include_str!(
+            "../../../../src/workspaces/db/__tests__/splitSqlCases.json"
+        ))
+        .unwrap();
+        for case in &cases {
+            for database_type in case.dialects.iter().filter(|d| *d != "sqlserver") {
+                let dialect = SqlImportDialect::from_database_type(database_type);
+                for chunk_size in 1..=case.sql.len() + 1 {
+                    let items =
+                        collect_with_chunk_size(dialect, case.sql.as_bytes(), chunk_size).unwrap();
+                    let actual: Vec<&str> = items.iter().map(|s| s.sql.as_str()).collect();
+                    let label = format!("{database_type} {} chunk_size={chunk_size}", case.name);
+                    assert_eq!(actual, case.statements, "{label}");
+                    assert_eq!(
+                        items.last().unwrap().bytes_consumed,
+                        case.sql.len() as u64,
+                        "{label}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn clickhouse_format_payload_keeps_hash_and_dash_text() {
+        let sql = "INSERT INTO t FORMAT TabSeparated\n#1 can't;x\n5--1;y\n;\nTRUNCATE t";
+        for chunk_size in 1..=sql.len() {
+            let items =
+                collect_with_chunk_size(SqlImportDialect::ClickHouse, sql.as_bytes(), chunk_size)
+                    .unwrap();
+            let actual: Vec<&str> = items.iter().map(|s| s.sql.as_str()).collect();
+            assert_eq!(
+                actual,
+                [
+                    "INSERT INTO t FORMAT TabSeparated\n#1 can't;x\n5--1;y",
+                    "TRUNCATE t"
+                ]
+            );
+        }
+    }
 
     fn collect_with_chunk_size(
         dialect: SqlImportDialect,

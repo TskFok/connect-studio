@@ -1,11 +1,12 @@
 import type { DatabaseType } from "../types";
 import { quoteIdentifier } from "./sqlCompletion";
+import { startsSqlLineComment } from "./sqlCompletionTokenizer";
 
 /** `DELIMITER` 命令占一整行；其后必须有空白，`DELIMITER;` 不是命令。 */
 const DELIMITER_COMMAND = /DELIMITER(?=\s)([^\n]*)(?:\n|$)/iy;
 
 /**
- * 将多条 SQL 语句拆分为单条（按分号分隔，考虑引号、-- 与 # 行注释、块注释内的分号）
+ * 将多条 SQL 语句拆分为单条（按分号分隔，考虑引号、各方言行注释、块注释内的分号）
  *
  * MySQL 还支持客户端命令 `DELIMITER`，含 `BEGIN ... END` 的触发器、事件和例程依靠它保持完整。
  * 规则与后端 `sql_script.rs` 一致，修改时需同步。
@@ -69,13 +70,7 @@ export function splitSqlStatements(
         i += delimiter.length;
         continue;
       }
-      if (c === "-" && trimmed[i + 1] === "-") {
-        current += "--";
-        inLineComment = true;
-        i += 2;
-        continue;
-      }
-      if (c === "#") {
+      if (startsSqlLineComment(trimmed, i, dialect)) {
         current += c;
         inLineComment = true;
         i++;

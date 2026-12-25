@@ -1,7 +1,9 @@
 import { describe, it, expect } from "vitest";
 import type { DatabaseType } from "../types";
 import { listDangerousSqlStatements } from "../utils/dangerousSql";
+import { splitSqlStatements } from "../utils/sqlUtils";
 import cases from "./dangerousSqlCases.json";
+import splitCases from "./splitSqlCases.json";
 
 const collapse = (sql: string) => sql.replace(/\s+/g, " ").trim();
 
@@ -43,4 +45,20 @@ describe("dangerousSql", () => {
       listDangerousSqlStatements([sql], dialect as DatabaseType).map(collapse)
     ).toEqual(dangerous);
   });
+
+  // 后端 sql_script.rs 与 sql_file/tests.rs 使用同一份用例。
+  it.each(
+    splitCases.flatMap(({ dialects, ...rest }) =>
+      dialects.map((dialect) => ({ dialect: dialect as DatabaseType, ...rest }))
+    )
+  )(
+    "$dialect 切分后检查：$name",
+    ({ dialect, sql, statements, dangerous }) => {
+      const actual = splitSqlStatements(sql, dialect);
+      expect(actual).toEqual(statements);
+      expect(listDangerousSqlStatements(actual, dialect).map(collapse)).toEqual(
+        dangerous
+      );
+    }
+  );
 });
