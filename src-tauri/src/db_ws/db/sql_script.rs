@@ -1,6 +1,8 @@
 //! 将 SQL 脚本拆成单条语句（支持一次性拆分与面向大文件的流式读取拆分）。
 //!
 //! SQL 编辑器使用前端 `splitSqlStatements`，其分号与 MySQL `DELIMITER` 规则和此处一致，修改时需同步。
+//! SQLite 的 `CREATE TRIGGER` 是唯一体内含分号的语句，按 sqlite3 命令行的规则整条保留，前端同样实现，
+//! 见 [`is_sqlite_trigger_definition`]。
 //! 前端不识别 dollar-quote、`GO` 和 `INSERT ... FORMAT` 数据体，这些规则只在此处实现：
 //! - 标准方言（PostgreSQL / SQLite）：按分号拆分，尊重单引号/双引号/反引号、
 //!   PostgreSQL dollar-quote（`$$` / `$tag$`）、行注释与 `/* */` 块注释。
@@ -289,6 +291,36 @@ fn strip_leading_sql_comments(dialect: SqlImportDialect, mut sql: &str) -> &str 
     }
 }
 
+/// 跳过空白与注释后的第一个单词及其后的内容；开头不是单词时返回空单词。
+fn next_sqlite_word(sql: &str) -> (&str, &str) {
+    let sql = strip_leading_sql_comments(SqlImportDialect::Sqlite, sql);
+    let end = sql
+        .find(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c.is_ascii())
+        .unwrap_or(sql.len());
+    sql.split_at(end)
+}
+
+/// `[EXPLAIN [QUERY PLAN]] CREATE [TEMP | TEMPORARY] TRIGGER …`。
+/// 与前端 `SQLITE_TRIGGER_DEFINITION` 一致，修改时需同步。
+fn is_sqlite_trigger_definition(sql: &str) -> bool {
+    let (mut word, mut rest) = next_sqlite_word(sql);
+    let mut skip = |expected: &[&str]| {
+        let matched = expected.iter().any(|e| word.eq_ignore_ascii_case(e));
+        if matched {
+            (word, rest) = next_sqlite_word(rest);
+        }
+        matched
+    };
+    if skip(&["EXPLAIN"]) && skip(&["QUERY"]) {
+        skip(&["PLAN"]);
+    }
+    if !skip(&["CREATE"]) {
+        return false;
+    }
+    skip(&["TEMP", "TEMPORARY"]);
+    skip(&["TRIGGER"])
+}
+
 fn current_line_is_only_whitespace(s: &str) -> bool {
     let tail = match s.rfind(['\n', '\r']) {
         Some(pos) => &s[pos + 1..],
@@ -342,6 +374,8 @@ struct SemicolonSplitter {
     pending: SemicolonPending,
     clickhouse_format_state: ClickHouseFormatState,
     clickhouse_format_scanned_len: usize,
+    /// SQLite 触发器体内最近一个分号之后的位置；不在触发器定义中时为 `None`。
+    sqlite_trigger_segment: Option<usize>,
 }
 
 impl SemicolonSplitter {
@@ -361,6 +395,7 @@ impl SemicolonSplitter {
             pending: SemicolonPending::None,
             clickhouse_format_state: ClickHouseFormatState::Unknown,
             clickhouse_format_scanned_len: 0,
+            sqlite_trigger_segment: None,
         }
     }
 
@@ -369,6 +404,23 @@ impl SemicolonSplitter {
         self.quote_end = None;
         self.clickhouse_format_state = ClickHouseFormatState::Unknown;
         self.clickhouse_format_scanned_len = 0;
+        self.sqlite_trigger_segment = None;
+    }
+
+    /// 当前分号是否位于 SQLite 触发器体内。只有 `; END ;` 才结束定义，与 sqlite3 命令行一致；
+    /// `CASE … END;` 的 END 前面不是分号，不会误判。
+    fn semicolon_inside_sqlite_trigger(&self) -> bool {
+        if self.dialect != SqlImportDialect::Sqlite {
+            return false;
+        }
+        match self.sqlite_trigger_segment {
+            None => is_sqlite_trigger_definition(&self.current),
+            Some(start) => {
+                let (word, rest) = next_sqlite_word(&self.current[start..]);
+                !(word.eq_ignore_ascii_case("END")
+                    && strip_leading_sql_comments(self.dialect, rest).is_empty())
+            }
+        }
     }
 
     fn emit_current(&mut self, bytes_consumed: u64, out: &mut VecDeque<ReadyStatement>) {
@@ -747,6 +799,11 @@ impl SemicolonSplitter {
                 } else {
                     self.push_char(';')?;
                 }
+                return Ok(());
+            }
+            if self.semicolon_inside_sqlite_trigger() {
+                self.push_char(';')?;
+                self.sqlite_trigger_segment = Some(self.current.len());
                 return Ok(());
             }
             self.emit_current(char_end_offset, out);

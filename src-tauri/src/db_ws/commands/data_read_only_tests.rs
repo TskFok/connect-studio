@@ -247,7 +247,7 @@ async fn postgres_live_read_only_explain_keeps_rows() {
     );
     let analyzed = writable.explain(delete, true).await.unwrap();
     assert_eq!(analyzed.result_type, "select");
-    assert_eq!(count().await, 0);
+    assert_eq!(count().await, 2, "执行计划不得改变数据，写语句执行后回滚");
 
     client
         .batch_execute("DROP TABLE read_only_explain")

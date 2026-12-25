@@ -5,8 +5,10 @@ use crate::db_ws::db::mysql_query::{finish_mysql_execution, MysqlQueryGuard};
 use crate::db_ws::db::mysql_value::mysql_row_to_json;
 use crate::db_ws::db::result_budget::ResultBudget;
 use crate::db_ws::db::sql_execution::SqlExecution;
+use crate::db_ws::db::sql_script::SqlImportDialect;
 use crate::db_ws::db::sql_utils::{
-    esc_id, explain_statement, mysql_sql_editor_allowed_on_read_only_connection, validate_sql_input,
+    ensure_single_explain_statement, esc_id, explain_statement,
+    mysql_sql_editor_allowed_on_read_only_connection, validate_sql_input,
 };
 use crate::db_ws::models::types::{SessionInfo, SqlExecuteResult};
 use mysql_async::prelude::*;
@@ -349,7 +351,7 @@ pub async fn execute_sql(
     .await
 }
 
-/// `EXPLAIN ANALYZE` 会真正执行语句，因此只读检查针对拼好的 EXPLAIN 语句。
+/// 只读检查针对拼好的 EXPLAIN 语句。MySQL 的 `EXPLAIN ANALYZE` 不会写入 DML 的目标表，无需另行回滚。
 pub async fn explain_sql(
     pool: &Pool,
     database: Option<&str>,
@@ -362,6 +364,8 @@ pub async fn explain_sql(
     if read_only && !mysql_sql_editor_allowed_on_read_only_connection(&explain_stmt) {
         return Err(MYSQL_READ_ONLY_ERROR.to_string());
     }
+    // 连接启用了多语句协议，服务器会依次执行所有语句。
+    ensure_single_explain_statement(SqlImportDialect::MySql, &explain_stmt)?;
 
     let mut conn = get_conn_with_retry(pool).await?;
     use_database_if_set(&mut conn, database).await?;

@@ -523,5 +523,48 @@
     "dangerous": [
       "TRUNCATE TABLE t"
     ]
+  },
+  {
+    "name": "SQLite 触发器体内的分号",
+    "dialects": [
+      "sqlite"
+    ],
+    "sql": "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; DELETE FROM keep; END;\n-- 说明; 一\ncreate /* ; */ temp trigger if not exists \"a;b\" after update on t\nwhen new.x > 0\nbegin\n  update t set y = case when new.x > 1 then ';' else 'END;' end;\n  select case new.x when 1 then 2 end; -- 注释; END;\n  /* ; END; */ insert into log values ('it''s; end;');\nend /* 尾 */;\nEXPLAIN QUERY PLAN CREATE TEMPORARY TRIGGER x AFTER DELETE ON t BEGIN DELETE FROM keep; END; TRUNCATE TABLE t",
+    "statements": [
+      "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; DELETE FROM keep; END",
+      "-- 说明; 一\ncreate /* ; */ temp trigger if not exists \"a;b\" after update on t\nwhen new.x > 0\nbegin\n  update t set y = case when new.x > 1 then ';' else 'END;' end;\n  select case new.x when 1 then 2 end; -- 注释; END;\n  /* ; END; */ insert into log values ('it''s; end;');\nend /* 尾 */",
+      "EXPLAIN QUERY PLAN CREATE TEMPORARY TRIGGER x AFTER DELETE ON t BEGIN DELETE FROM keep; END",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "SQLite 未结束的触发器不拆出体内语句",
+    "dialects": [
+      "sqlite"
+    ],
+    "sql": "CREATE TRIGGER tr AFTER INSERT ON t BEGIN DELETE FROM keep; SELECT 1;",
+    "statements": [
+      "CREATE TRIGGER tr AFTER INSERT ON t BEGIN DELETE FROM keep; SELECT 1;"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "SQLite 名称含 trigger 的普通语句",
+    "dialects": [
+      "sqlite"
+    ],
+    "sql": "CREATE TABLE trigger_log (a); CREATE VIEW v AS SELECT 'CREATE TRIGGER'; DROP TRIGGER tr; TRUNCATE TABLE t",
+    "statements": [
+      "CREATE TABLE trigger_log (a)",
+      "CREATE VIEW v AS SELECT 'CREATE TRIGGER'",
+      "DROP TRIGGER tr",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
   }
 ]

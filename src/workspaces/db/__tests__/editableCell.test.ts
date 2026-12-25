@@ -70,6 +70,15 @@ describe("normalizeValue", () => {
     expect(normalizeValue("9007199254740990", 0)).toBe(9007199254740990);
   });
 
+  it("超过 15 位有效数字的小数和溢出的值保留原文", () => {
+    expect(normalizeValue("0.1234567890123456789", 1.5)).toBe(
+      "0.1234567890123456789"
+    );
+    expect(normalizeValue("1e999", 1.5)).toBe("1e999");
+    expect(normalizeValue("0.00000123", 1.5)).toBe(0.00000123);
+    expect(normalizeValue("99999999.9999999", 1.5)).toBe(99999999.9999999);
+  });
+
   it("forceString 时 varchar/text 列整段按字符串提交（含超安全范围大整数）", () => {
     const id = "98860078801500001234";
     expect(normalizeValue(id, 0, { forceString: true })).toBe(id);

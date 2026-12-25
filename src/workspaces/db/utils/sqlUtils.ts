@@ -8,9 +8,23 @@ import {
 /** `DELIMITER` 命令占一整行；其后必须有空白，`DELIMITER;` 不是命令。 */
 const DELIMITER_COMMAND = /DELIMITER(?=\s)([^\n]*)(?:\n|$)/iy;
 
+const SQLITE_GAP = String.raw`(?:\s|--[^\n]*(?:\n|$)|/\*[\s\S]*?\*/)`;
+/** `[EXPLAIN [QUERY PLAN]] CREATE [TEMP | TEMPORARY] TRIGGER …` */
+const SQLITE_TRIGGER_DEFINITION = new RegExp(
+  `^${SQLITE_GAP}*(?:EXPLAIN${SQLITE_GAP}+(?:QUERY${SQLITE_GAP}+PLAN${SQLITE_GAP}+)?)?` +
+    `CREATE${SQLITE_GAP}+(?:TEMP(?:ORARY)?${SQLITE_GAP}+)?TRIGGER(?!\\w)`,
+  "i"
+);
+const SQLITE_TRIGGER_END = new RegExp(
+  `^${SQLITE_GAP}*END${SQLITE_GAP}*$`,
+  "i"
+);
+
 /**
  * 将多条 SQL 语句拆分为单条（按分号分隔，考虑引号、各方言行注释、块注释内的分号）
  *
+ * SQLite 的触发器定义按 sqlite3 命令行的规则整条保留：只有 `; END ;` 才结束定义，
+ * `CASE … END;` 的 END 前面不是分号，不会误判。
  * MySQL 还支持客户端命令 `DELIMITER`，含 `BEGIN ... END` 的触发器、事件和例程依靠它保持完整。
  * 规则与后端 `sql_script.rs` 一致，修改时需同步。
  */
@@ -34,6 +48,8 @@ export function splitSqlStatements(
   let delimiter = ";";
   /** 当前语句是否已出现注释以外的内容 */
   let hasCode = false;
+  /** SQLite 触发器体内最近一个分号之后的位置；-1 表示不在触发器定义中 */
+  let triggerSegment = -1;
 
   while (i < trimmed.length) {
     const c = trimmed[i];
@@ -68,6 +84,19 @@ export function splitSqlStatements(
     }
     if (!quote) {
       if (trimmed.startsWith(delimiter, i)) {
+        if (
+          dialect === "sqlite" &&
+          (triggerSegment < 0
+            ? SQLITE_TRIGGER_DEFINITION.test(current)
+            : !SQLITE_TRIGGER_END.test(current.slice(triggerSegment)))
+        ) {
+          current += delimiter;
+          triggerSegment = current.length;
+          i += delimiter.length;
+          closedQuote = "";
+          continue;
+        }
+        triggerSegment = -1;
         const stmt = current.trim();
         if (stmt) result.push(stmt);
         current = "";

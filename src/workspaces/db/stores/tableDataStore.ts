@@ -184,6 +184,7 @@ export interface TableDataState {
    * 在单个事务中批量更新多行（任一行失败则整批回滚）。成功后刷新当前页。
    * 期间锁定该表的待提交修改，请求结束、断开连接或 reset 后解除；关闭标签不解除。
    * 失败时抛出错误，由调用方决定如何提示，且不会发生部分提交。
+   * 返回实际命中的行数；目标行已不存在时会少于提交的行数。
    */
   batchUpdateCells: (
     connId: string,
@@ -193,7 +194,7 @@ export interface TableDataState {
       primaryKeys: Record<string, unknown>;
       updates: Record<string, unknown>;
     }[]
-  ) => Promise<void>;
+  ) => Promise<number>;
   /** 插入新行。仅写入失败时抛出；已写入但刷新失败只记录 dataError，避免误导用户重复插入。 */
   insertRow: (
     connId: string,
@@ -201,13 +202,13 @@ export interface TableDataState {
     table: string,
     values: Record<string, unknown>
   ) => Promise<void>;
-  /** 删除多行。失败约定同 insertRow。 */
+  /** 删除多行，返回实际删除的行数。失败约定同 insertRow。 */
   deleteRows: (
     connId: string,
     database: string,
     table: string,
     primaryKeys: Record<string, unknown>[]
-  ) => Promise<void>;
+  ) => Promise<number>;
   /** 重置状态 */
   reset: () => void;
   /** 切换到指定表，恢复缓存或准备加载；返回是否从缓存恢复（无需 reload） */
@@ -1074,7 +1075,8 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
     const key = tableKey(connId, database, table);
     const finishWrite = registerTableWrite(key);
     const lock = Symbol(key);
-    let written = false;
+    /** 实际命中的行数；写入成功前为 null。 */
+    let affected: number | null = null;
     set((s) => ({
       dataLoading: true,
       dataError: null,
@@ -1082,8 +1084,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
       submittingTableKeys: { ...s.submittingTableKeys, [key]: lock },
     }));
     try {
-      await api.batchUpdateRows(connId, database, table, rows);
-      written = true;
+      affected = await api.batchUpdateRows(connId, database, table, rows);
       if (!finishWrite.isCurrent()) {
         // 提交期间关闭过标签。若已重新打开，读到的可能是写入前的行，需要重新读取；
         // 仍处于关闭状态时不读取，以免复活缓存。
@@ -1095,7 +1096,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
             staleTableKeys: { ...s.staleTableKeys, [key]: true },
           }));
         }
-        return;
+        return affected;
       }
       await reloadAfterMutation(
         set,
@@ -1106,10 +1107,11 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
         key,
         finishWrite.isCurrent
       );
+      return affected;
     } catch (e) {
       if (!finishWrite.isCurrent()) {
         // 已写入，只是标签关闭后的刷新失败：按成功结束，避免保留已写入的待提交项。
-        if (written) return;
+        if (affected !== null) return affected;
         throw e;
       }
       const msg = String(e);
@@ -1175,12 +1177,12 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
   deleteRows: async (connId, database, table, primaryKeys) => {
     const key = tableKey(connId, database, table);
     const finishWrite = registerTableWrite(key);
-    let written = false;
+    /** 实际删除的行数；写入成功前为 null。 */
+    let affected: number | null = null;
     try {
       set({ dataLoading: true, dataError: null, canCancelLoad: false });
-      await api.deleteRows(connId, database, table, primaryKeys);
-      written = true;
-      if (!finishWrite.isCurrent()) return;
+      affected = await api.deleteRows(connId, database, table, primaryKeys);
+      if (!finishWrite.isCurrent()) return affected;
       await reloadAfterMutation(
         set,
         get,
@@ -1190,9 +1192,10 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
         key,
         finishWrite.isCurrent
       );
+      return affected;
     } catch (e) {
       if (!finishWrite.isCurrent()) {
-        if (written) return;
+        if (affected !== null) return affected;
         throw e;
       }
       const msg = String(e);
@@ -1203,7 +1206,8 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
         if (navigatedAway) return {};
         return { dataLoading: false, dataError: msg };
       });
-      if (!written) throw e;
+      if (affected === null) throw e;
+      return affected;
     } finally {
       finishWrite();
       set({ canCancelLoad: canCancelTableLoad(get().activeTableKey) });

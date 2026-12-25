@@ -1,6 +1,7 @@
 use crate::db_ws::db::dialect::{
     MYSQL_DIALECT, POSTGRES_DIALECT, SQLITE_DIALECT, SQLSERVER_DIALECT,
 };
+use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
 
 /// Escape a MySQL identifier by doubling internal backticks and wrapping in backticks.
 /// Prevents SQL injection through identifier names (database, table, column, index, trigger).
@@ -337,6 +338,17 @@ pub fn explain_statement(sql: &str, analyze: bool) -> String {
     } else {
         format!("EXPLAIN {}", sql)
     }
+}
+
+/// 执行计划只接受一条语句：多条一起发送时，`EXPLAIN` 只作用于第一条，后面的会被真正执行。
+pub fn ensure_single_explain_statement(
+    dialect: SqlImportDialect,
+    explain_stmt: &str,
+) -> Result<(), String> {
+    if split_sql_statements_for_dialect(dialect, explain_stmt).len() > 1 {
+        return Err("执行计划一次只支持一条语句，请选中要分析的语句后重试".to_string());
+    }
+    Ok(())
 }
 
 /// 校验存储引擎名（防御深度）：仅允许字母、数字、下划线（如 InnoDB / MyISAM / MEMORY）。

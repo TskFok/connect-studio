@@ -4,8 +4,9 @@ use crate::db_ws::db::postgres_error::format_pg_error;
 use crate::db_ws::db::result_budget::{collect_rows, ResultBudget};
 use crate::db_ws::db::row_locator::{primary_key_entries, primary_key_rows};
 use crate::db_ws::db::sql_execution::{run_registered, RunningQuery, SqlExecution};
+use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
 use crate::db_ws::db::sql_utils::{
-    explain_statement, pg_id, pg_str, postgres_count_query,
+    ensure_single_explain_statement, explain_statement, pg_id, pg_str, postgres_count_query,
     postgres_sql_editor_allowed_on_read_only_connection, validate_sql_input, validate_where_clause,
 };
 use crate::db_ws::db::table_query::TableQueryCancellation;
@@ -473,6 +474,7 @@ pub async fn query_table_data(
             );
             // 保留 simple_query 的任意 PostgreSQL 类型文本展示；边界只能来自严格解析后的 i64，
             // 再输出标准十进制整数，绝不将客户端游标或未经校验的文本拼入 SQL。
+            let types = describe_column_types(&client, &data_sql).await;
             let stream = client
                 .simple_query_raw(&data_sql)
                 .await
@@ -506,7 +508,7 @@ pub async fn query_table_data(
                         }
                         last = boundary;
                         let values = (0..row.len())
-                            .map(|i| simple_value_to_json(row.get(i)))
+                            .map(|i| pg_text_to_json(row.get(i), types.get(i)))
                             .collect::<Vec<_>>();
                         budget.add_row(&values)?;
                         rows.push(values);
@@ -589,7 +591,7 @@ pub async fn execute_sql(
     .await
 }
 
-/// `EXPLAIN ANALYZE` 会真正执行语句，因此只读检查针对拼好的 EXPLAIN 语句。
+/// `EXPLAIN ANALYZE` 会真正执行语句，因此只读检查针对拼好的 EXPLAIN 语句，并始终在事务中执行后回滚。
 pub async fn explain_sql(
     handle: &PostgresPoolHandle,
     schema: Option<&str>,
@@ -599,15 +601,45 @@ pub async fn explain_sql(
 ) -> Result<SqlExecuteResult, String> {
     let explain_stmt = explain_statement(sql, analyze);
     validate_sql_input(&explain_stmt)?;
-    if read_only && !sql_editor_allowed_on_read_only_connection(&explain_stmt) {
+    let writes = !sql_editor_allowed_on_read_only_connection(&explain_stmt);
+    if read_only && writes {
         return Err(POSTGRES_READ_ONLY_ERROR.to_string());
     }
+    ensure_single_explain_statement(SqlImportDialect::Postgres, &explain_stmt)?;
 
-    let client = get_client_with_retry(&handle.pool).await?;
+    let mut client = get_client_with_retry(&handle.pool).await?;
     set_search_path_if_set(&client, schema).await?;
-    let start = Instant::now();
     let cancel = PostgresCancelHandle::new(client.cancel_token(), handle.cancel_tls.clone());
-    run_sql_on_client(client, &explain_stmt, false, start, &cancel).await
+    let result = explain_and_roll_back(&mut client, &explain_stmt, &cancel).await;
+    let mut result = finish_table_query(client, result, handle).await?;
+    if writes {
+        result
+            .message
+            .push_str("；语句已实际执行，数据改动已回滚（序列等副作用不会撤销）");
+    }
+    Ok(result)
+}
+
+async fn explain_and_roll_back(
+    client: &mut deadpool_postgres::Client,
+    explain_stmt: &str,
+    cancel: &PostgresCancelHandle,
+) -> Result<SqlExecuteResult, String> {
+    let start = Instant::now();
+    let tx = client
+        .transaction()
+        .await
+        .map_err(|e| format!("开启事务失败: {}", e))?;
+    // 切分规则与服务器不一致时（如 standard_conforming_strings=off）由服务器兜底：
+    // 预编译只接受一条语句，多条会在执行前报错。
+    tx.prepare(explain_stmt)
+        .await
+        .map_err(|e| format_pg_error("执行 SQL", e))?;
+    let result = read_sql_result(tx.client(), explain_stmt, start, cancel).await?;
+    tx.rollback()
+        .await
+        .map_err(|e| format!("回滚执行计划事务失败: {}", e))?;
+    Ok(result)
 }
 
 pub async fn get_session_info(pool: &PgPool, schema: Option<&str>) -> Result<SessionInfo, String> {
@@ -670,8 +702,26 @@ pub async fn run_sql_on_client(
     result
 }
 
+/// simple_query 的结果只有文本，不带列类型，因此先预编译同一条语句取得类型（域类型已解析为基础类型）。
+/// 预编译只接受一条语句；多条语句或预编译失败时返回空，由调用方把值全部按文本返回，
+/// 真正的错误留给执行阶段报告。
+async fn describe_column_types(client: &tokio_postgres::Client, sql: &str) -> Vec<Type> {
+    // 先在本地判断：在打开的事务里预编译失败会使整个事务中止。
+    if split_sql_statements_for_dialect(SqlImportDialect::Postgres, sql).len() != 1 {
+        return Vec::new();
+    }
+    match client.prepare(sql).await {
+        Ok(statement) => statement
+            .columns()
+            .iter()
+            .map(|column| column.type_().clone())
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
 async fn read_sql_result(
-    client: &deadpool_postgres::Client,
+    client: &tokio_postgres::Client,
     sql: &str,
     start: Instant,
     cancel: &PostgresCancelHandle,
@@ -680,6 +730,11 @@ async fn read_sql_result(
     if *requested.borrow() != QueryStatus::Running {
         return Err("查询已取消".to_string());
     }
+    let types = tokio::select! {
+        biased;
+        _ = requested.changed() => return Err("查询已取消".to_string()),
+        types = describe_column_types(client, sql) => types,
+    };
     let stream = client
         .simple_query_raw(sql)
         .await
@@ -702,7 +757,7 @@ async fn read_sql_result(
             }
             Some(SimpleQueryMessage::Row(row)) => {
                 let values = (0..row.len())
-                    .map(|i| simple_value_to_json(row.get(i)))
+                    .map(|i| pg_text_to_json(row.get(i), types.get(i)))
                     .collect::<Vec<_>>();
                 budget.add_row(&values)?;
                 rows.push(values);
@@ -1423,38 +1478,47 @@ fn build_where_sql(where_clause: &Option<String>) -> Result<String, String> {
     }
 }
 
-fn simple_value_to_json(value: Option<&str>) -> JsonValue {
-    let Some(s) = value else {
+/// 只有数字类型的列才转为 JSON 数字，且转换必须无损；其余一律保留服务器给出的原文，
+/// 否则文本主键 `1.10` 会变成 1.1 并定位到另一行。
+fn pg_text_to_json(value: Option<&str>, column_type: Option<&Type>) -> JsonValue {
+    let Some(text) = value else {
         return JsonValue::Null;
     };
-    let has_non_canonical_leading_zero = {
-        let unsigned_non_canonical =
-            s.len() > 1 && s.starts_with('0') && s.chars().all(|c| c.is_ascii_digit());
-        let signed_non_canonical =
-            s.len() > 2 && s.starts_with("-0") && s[2..].chars().all(|c| c.is_ascii_digit());
-        unsigned_non_canonical || signed_non_canonical
+    let number = match column_type {
+        Some(&Type::INT2 | &Type::INT4 | &Type::INT8 | &Type::OID | &Type::NUMERIC) => {
+            exact_decimal_to_json(text)
+        }
+        // 服务器输出能还原同一浮点数的最短文本；NaN 和 Infinity 不是合法 JSON 数字。
+        Some(&Type::FLOAT4 | &Type::FLOAT8) => text
+            .parse::<f64>()
+            .ok()
+            .and_then(serde_json::Number::from_f64)
+            .map(JsonValue::Number),
+        _ => None,
     };
-    if has_non_canonical_leading_zero {
-        return JsonValue::String(s.to_string());
+    number.unwrap_or_else(|| JsonValue::String(text.to_string()))
+}
+
+/// 整数须在 JS 安全范围内，小数最多 15 位有效数字（f64 保证还原），否则返回 `None`。
+/// 小数末尾的 0 不影响数值，不计入有效数字。
+fn exact_decimal_to_json(text: &str) -> Option<JsonValue> {
+    if let Ok(n) = text.parse::<i64>() {
+        return (-9_007_199_254_740_991..=9_007_199_254_740_991)
+            .contains(&n)
+            .then(|| JsonValue::from(n));
     }
-    if let Ok(n) = s.parse::<i64>() {
-        if (-9_007_199_254_740_991..=9_007_199_254_740_991).contains(&n) {
-            return serde_json::json!(n);
-        }
-        return JsonValue::String(s.to_string());
+    let (integer, fraction) = text.strip_prefix('-').unwrap_or(text).split_once('.')?;
+    let digits = format!("{integer}{}", fraction.trim_end_matches('0'));
+    let digits = digits.trim_start_matches('0');
+    if digits.len() > 15 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
     }
-    if let Ok(n) = s.parse::<u64>() {
-        if n <= 9_007_199_254_740_991 {
-            return serde_json::json!(n);
-        }
-        return JsonValue::String(s.to_string());
+    let number = text.parse::<f64>().ok()?;
+    // 过小的值会下溢为 0 或丢失精度。
+    if !digits.is_empty() && !number.is_normal() {
+        return None;
     }
-    if s.contains('.') || s.contains('e') || s.contains('E') {
-        if let Ok(n) = s.parse::<f64>() {
-            return serde_json::json!(n);
-        }
-    }
-    JsonValue::String(s.to_string())
+    serde_json::Number::from_f64(number).map(JsonValue::Number)
 }
 
 fn i64_to_u64(value: Option<i64>) -> Option<u64> {
@@ -1474,16 +1538,67 @@ mod tests {
     }
 
     #[test]
-    fn postgres_simple_value_keeps_big_integer_as_string() {
-        assert_eq!(
-            simple_value_to_json(Some("3258946454736595494")),
-            serde_json::json!("3258946454736595494")
-        );
-    }
-
-    #[test]
-    fn postgres_simple_value_preserves_leading_zero() {
-        assert_eq!(simple_value_to_json(Some("007")), serde_json::json!("007"));
+    fn postgres_only_numeric_columns_become_json_numbers() {
+        fn text(ty: Option<&Type>, value: &str) -> JsonValue {
+            pg_text_to_json(Some(value), ty)
+        }
+        for value in [
+            "1.10", "1.1", "42", "+86", "1e3", "007", "1e999", "NaN", " 1",
+        ] {
+            for ty in [None, Some(&Type::TEXT), Some(&Type::VARCHAR)] {
+                assert_eq!(text(ty, value), serde_json::json!(value), "{value} {ty:?}");
+            }
+        }
+        for (ty, value, expected) in [
+            (Type::INT4, "-42", serde_json::json!(-42)),
+            (
+                Type::INT8,
+                "9007199254740991",
+                serde_json::json!(9007199254740991i64),
+            ),
+            (
+                Type::INT8,
+                "3258946454736595494",
+                serde_json::json!("3258946454736595494"),
+            ),
+            (Type::NUMERIC, "7", serde_json::json!(7)),
+            (Type::NUMERIC, "-3.250", serde_json::json!(-3.25)),
+            (Type::NUMERIC, "0.00", serde_json::json!(0.0)),
+            (
+                Type::NUMERIC,
+                "99999999.9999999",
+                serde_json::json!(99999999.9999999),
+            ),
+            (
+                Type::NUMERIC,
+                "0.1234567890123456",
+                serde_json::json!("0.1234567890123456"),
+            ),
+            (
+                Type::NUMERIC,
+                "12345678901234567890.0000000001",
+                serde_json::json!("12345678901234567890.0000000001"),
+            ),
+            (
+                Type::NUMERIC,
+                "100000000000000000000.0",
+                serde_json::json!("100000000000000000000.0"),
+            ),
+            (Type::NUMERIC, "NaN", serde_json::json!("NaN")),
+            (Type::FLOAT8, "1e+20", serde_json::json!(1e20)),
+            (
+                Type::FLOAT8,
+                "0.30000000000000004",
+                serde_json::json!(0.30000000000000004),
+            ),
+            (Type::FLOAT4, "0.1", serde_json::json!(0.1)),
+            (Type::FLOAT8, "-Infinity", serde_json::json!("-Infinity")),
+        ] {
+            assert_eq!(text(Some(&ty), value), expected, "{value} {ty}");
+        }
+        let tiny = format!("0.{}1", "0".repeat(400));
+        assert_eq!(text(Some(&Type::NUMERIC), &tiny), serde_json::json!(tiny));
+        assert_eq!(pg_text_to_json(None, Some(&Type::INT4)), JsonValue::Null);
     }
 
     #[test]

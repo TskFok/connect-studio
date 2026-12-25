@@ -154,15 +154,28 @@ export function usePendingEdits({
     }
 
     try {
-      await batchUpdateCells(connId, database, table, rows);
+      const affected = await batchUpdateCells(connId, database, table, rows);
+      if (affected === 0) {
+        // 没有写入任何行，保留待提交修改，避免丢失输入。
+        toast.error(
+          `${database}.${table} 没有行被更新：目标行可能已被删除或主键已变更，修改仍保留在待提交列表中`
+        );
+        return;
+      }
       // 整批成功后才清除待提交修改。提交期间这些项一直锁定，值与已写入的一致。
       for (const key of pendingChanges.keys()) {
         removePendingChange(connId, database, table, key);
       }
       setReviewModalOpen(false);
-      if (skippedNoPk > 0) {
+      const missing = rows.length - affected;
+      const problems = [
+        missing > 0 &&
+          `${missing} 行未更新（可能已被删除或主键已变更，请核对数据）`,
+        skippedNoPk > 0 && `${skippedNoPk} 项因缺少主键被跳过`,
+      ].filter(Boolean);
+      if (problems.length > 0) {
         toast.warning(
-          `${rows.length} 行提交成功，${skippedNoPk} 项因缺少主键被跳过`
+          `${database}.${table}：${affected} 行提交成功，${problems.join("，")}`
         );
       } else {
         toast.success(`全部 ${rows.length} 行修改提交成功`);

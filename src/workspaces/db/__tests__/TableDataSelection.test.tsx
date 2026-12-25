@@ -498,6 +498,21 @@ describe("TableData 行勾选隔离", () => {
     expect(rowCheckboxes()[0]).toBeChecked();
   });
 
+  it("实际删除的行数少于勾选的行数时提示未删除的行数，不提示成功", async () => {
+    renderToaster();
+    mockApi.deleteRows.mockResolvedValue(1);
+    render(<TableData />);
+    await screen.findByText("Alice");
+    fireEvent.click(screen.getByRole("checkbox", { name: "全选当前页" }));
+    fireEvent.click(screen.getByRole("button", { name: "删除选中的 2 行" }));
+    fireEvent.click(await screen.findByRole("button", { name: "删除" }));
+
+    expect(
+      await screen.findByText(/已删除 1 行，另有 1 行未删除/)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/行成功/)).not.toBeInTheDocument();
+  });
+
   it("Tab 编辑导航按可见列和原始行索引保存修改", async () => {
     const { container } = render(<TableData />);
     await screen.findByText("Alice");
@@ -1027,6 +1042,47 @@ describe("TableData 行勾选隔离", () => {
         },
       ]
     );
+    expect(usersPendingChanges().size).toBe(0);
+  });
+
+  it("没有命中任何行时提示未更新并保留待提交项", async () => {
+    renderToaster();
+    const write = deferBatchUpdate();
+    const { dialog, submit } = await openReviewDialog();
+    fireEvent.click(submit);
+    await act(async () => write.resolve(0));
+
+    expect(
+      await screen.findByText(/mydb\.users 没有行被更新/)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/提交成功/)).not.toBeInTheDocument();
+    expect(dialog).toBeInTheDocument();
+    expect(usersPendingChanges().size).toBe(2);
+  });
+
+  it("只命中部分行时提示未更新的行数，不提示全部成功", async () => {
+    renderToaster();
+    const write = deferBatchUpdate();
+    const { dialog, submit } = await openReviewDialog();
+    act(() =>
+      useTableDataStore
+        .getState()
+        .setPendingChange("conn-1", "mydb", "users", '{"id":2}:name', {
+          rowKey: 1,
+          colName: "name",
+          oldValue: "Bob",
+          newValue: "Bobby",
+          primaryKeys: { id: 2 },
+        })
+    );
+    fireEvent.click(submit);
+    await act(async () => write.resolve(1));
+
+    expect(
+      await screen.findByText(/mydb\.users：1 行提交成功，1 行未更新/)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/全部 .* 提交成功/)).not.toBeInTheDocument();
+    await waitFor(() => expect(dialog).not.toBeInTheDocument());
     expect(usersPendingChanges().size).toBe(0);
   });
 

@@ -1147,6 +1147,77 @@ async fn sqlite_import_command_continues_after_failures_unless_transactional() {
     assert_eq!(SQLITE.ids(&live).await, ["1", "2"]);
 }
 
+/// 触发器体内的语句不得在导入时单独执行。
+#[tokio::test]
+async fn sqlite_import_keeps_trigger_bodies_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    rusqlite::Connection::open(dir.path().join("db.sqlite")).unwrap();
+    let live = sqlite_fixture(&dir, false).await;
+    for sql in [
+        "CREATE TABLE t (id INTEGER)",
+        "CREATE TABLE keep (id INTEGER)",
+        "INSERT INTO keep VALUES (1)",
+    ] {
+        live.exec(sql).await;
+    }
+    let script = "CREATE TRIGGER tr AFTER INSERT ON t BEGIN SELECT 1; DELETE FROM keep; END;";
+    let result = live.import("main", script, false, "trigger").await.unwrap();
+    assert_eq!((result.statements_ok, result.statements_failed), (1, 0));
+    assert_eq!(live.column("SELECT id FROM keep").await, ["1"]);
+    live.exec("INSERT INTO t VALUES (1)").await;
+    assert!(live.column("SELECT id FROM keep").await.is_empty());
+}
+
+#[tokio::test]
+async fn sqlite_triggers_survive_export_and_import() {
+    let triggers = [
+        "CREATE TRIGGER t_ai AFTER INSERT ON t WHEN new.id > 0 BEGIN\n  \
+         INSERT INTO log VALUES ('add;' || CASE new.id WHEN 1 THEN 'one' ELSE 'it''s; END;' END);\n  \
+         SELECT CASE WHEN 1 THEN 2 END; -- 注释; END;\n  \
+         /* ; END; */ UPDATE t SET n = CASE WHEN n IS NULL THEN 0 ELSE n END;\nEND",
+        "CREATE TRIGGER \"t;bd\" BEFORE DELETE ON t BEGIN DELETE FROM log; END",
+    ];
+    let definitions = "SELECT sql FROM sqlite_master WHERE type = 'trigger' ORDER BY name DESC";
+    let source_dir = tempfile::tempdir().unwrap();
+    rusqlite::Connection::open(source_dir.path().join("db.sqlite")).unwrap();
+    let source = sqlite_fixture(&source_dir, false).await;
+    source.exec("CREATE TABLE t (id INTEGER, n INTEGER)").await;
+    source.exec("CREATE TABLE log (note TEXT)").await;
+    for trigger in triggers {
+        source.exec(trigger).await;
+    }
+    source.exec("INSERT INTO t (id) VALUES (1), (2)").await;
+    let mut expected = source.column(definitions).await;
+    expected.sort();
+    let mut created = triggers.map(String::from).to_vec();
+    created.sort();
+    assert_eq!(expected, created);
+    let exported = source.export("main", None, true, 100, None).await.unwrap();
+
+    for transactional in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        rusqlite::Connection::open(dir.path().join("db.sqlite")).unwrap();
+        let target = sqlite_fixture(&dir, false).await;
+        // 脚本自带事务语句，不能再套一层整体事务。
+        let script = if transactional {
+            let script = exported.script.replace("BEGIN TRANSACTION;\n", "");
+            script.replace("COMMIT;\n", "")
+        } else {
+            exported.script.clone()
+        };
+        let imported = target.import("main", &script, transactional, "round").await;
+        let imported = imported.unwrap();
+        assert_eq!(imported.statements_failed, 0, "{:?}", imported.failures);
+        let mut actual = target.column(definitions).await;
+        actual.sort();
+        assert_eq!(actual, expected);
+        let log = "SELECT note FROM log ORDER BY note";
+        assert_eq!(target.column(log).await, ["add;it's; END;", "add;one"]);
+        target.exec("DELETE FROM t WHERE id = 1").await;
+        assert!(target.column(log).await.is_empty());
+    }
+}
+
 #[tokio::test]
 async fn read_only_connections_reject_import_before_path_authorization() {
     let dir = tempfile::tempdir().unwrap();

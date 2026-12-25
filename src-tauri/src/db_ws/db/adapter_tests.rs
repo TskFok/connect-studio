@@ -2245,6 +2245,13 @@ async fn assert_row_lifecycle<F: Future<Output = String>>(
     ];
     let updated = adapter.batch_update_rows(database, "items", changes).await;
     assert_eq!(updated, Ok(1));
+    // 新旧值相同的行已命中，不能算作被跳过。
+    let changes = vec![
+        change(key(2), json!({"name": "b3"})),
+        change(key(3), json!({"name": "c2"})),
+    ];
+    let updated = adapter.batch_update_rows(database, "items", changes).await;
+    assert_eq!(updated, Ok(2));
     let expected = "1/1:乙 | 1/2:b3 | 1/3:c2";
     assert_eq!(read().await, expected);
 
@@ -2279,7 +2286,7 @@ async fn assert_row_lifecycle<F: Future<Output = String>>(
         );
     }
 
-    let keys = vec![row(key(1)), row(key(3))];
+    let keys = vec![row(key(1)), row(key(3)), row(key(99))];
     let deleted = adapter.delete_rows(database, "items", keys).await;
     assert_eq!(deleted, Ok(2));
     assert_eq!(read().await, "1/2:b3");

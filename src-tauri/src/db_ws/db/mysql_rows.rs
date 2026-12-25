@@ -183,6 +183,7 @@ pub async fn update_row(
 }
 
 /// 在单个事务中批量更新多行：任一行失败立即回滚整批，全部成功才提交。
+/// 返回校验时锁定的目标行数：MySQL 的影响行数不含新旧值相同的行，不能用来判断目标行是否存在。
 pub async fn batch_update_rows(
     pool: &Pool,
     database: &str,
@@ -220,6 +221,7 @@ pub async fn batch_update_rows(
 
     let result: Result<u64, String> = async {
         let mut seen = HashSet::new();
+        let mut matched = 0;
         // 所有块先校验，避免跨字段组/跨块的数据库等价主键被更新多次。
         for statement in &statements {
             let params: Vec<_> = statement
@@ -240,25 +242,24 @@ pub async fn batch_update_rows(
             {
                 return Err("待更新行已变更，请刷新数据后重试".into());
             }
+            matched += targets.len() as u64;
             for (identity, matches) in targets {
                 if matches > 1 || !seen.insert(identity) {
                     return Err("批量更新存在重复目标行".into());
                 }
             }
         }
-        let mut total = 0;
         for statement in &statements {
             let params: Vec<_> = statement.params.iter().map(json_to_mysql_value).collect();
             tx.exec_drop(&statement.sql, mysql_async::Params::Positional(params))
                 .await
                 .map_err(|e| format!("执行集合更新失败: {}", e))?;
-            total += tx.affected_rows();
         }
-        Ok(total)
+        Ok(matched)
     }
     .await;
-    let total = match result {
-        Ok(total) => total,
+    let matched = match result {
+        Ok(matched) => matched,
         Err(error) => {
             let _ = tx.rollback().await;
             return Err(format!("批量更新失败，已回滚（未提交任何修改）: {}", error));
@@ -269,7 +270,7 @@ pub async fn batch_update_rows(
         .await
         .map_err(|e| format!("提交事务失败: {}", e))?;
 
-    Ok(total)
+    Ok(matched)
 }
 
 pub async fn delete_rows(

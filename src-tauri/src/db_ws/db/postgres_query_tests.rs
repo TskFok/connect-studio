@@ -13,6 +13,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 use tokio::time::timeout;
+use tokio_postgres::types::Type;
 use tokio_postgres::NoTls;
 
 const PROTOCOL_V3: i32 = 196_608;
@@ -22,6 +23,8 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug)]
 struct QueryResponse {
     columns: Vec<String>,
+    /// 各列的类型 OID，缺省为 text。
+    types: Vec<u32>,
     rows: Vec<Vec<Option<Vec<u8>>>>,
     command_tag: String,
 }
@@ -31,6 +34,7 @@ impl QueryResponse {
         let row_count = rows.len();
         Self {
             columns: columns.iter().map(|column| (*column).to_string()).collect(),
+            types: Vec::new(),
             rows: rows
                 .into_iter()
                 .map(|row| {
@@ -43,9 +47,15 @@ impl QueryResponse {
         }
     }
 
+    fn typed(mut self, types: &[Type]) -> Self {
+        self.types = types.iter().map(Type::oid).collect();
+        self
+    }
+
     fn command(tag: &str) -> Self {
         Self {
             columns: Vec::new(),
+            types: Vec::new(),
             rows: Vec::new(),
             command_tag: tag.to_string(),
         }
@@ -262,8 +272,17 @@ async fn serve_queries(
         if tag == b'X' {
             return Ok(());
         }
-        assert!(matches!(tag, b'Q' | b'P'), "expected simple query or Parse");
-        assert_eq!(payload.last(), Some(&0), "query must be NUL terminated");
+        let next = connection_plan.queries.front();
+        let holds_parse = tag == b'P' && matches!(next, Some(QueryPlan::HoldBeforeResponse));
+        if tag != b'Q' && !holds_parse {
+            // 预编译只取得列类型，不算执行，也不消耗计划。
+            socket.write_all(&describe_reply(tag, next)).await?;
+            socket.flush().await?;
+            continue;
+        }
+        if tag == b'Q' {
+            assert_eq!(payload.last(), Some(&0), "query must be NUL terminated");
+        }
         state.queries.fetch_add(1, Ordering::SeqCst);
         state.query_notify.notify_waiters();
         let query_plan = connection_plan
@@ -279,12 +298,31 @@ async fn serve_queries(
     Ok(())
 }
 
+fn describe_reply(tag: u8, plan: Option<&QueryPlan>) -> Vec<u8> {
+    match tag {
+        b'P' => frame(b'1', &[]),
+        b'D' => {
+            let mut reply = frame(b't', &0_i16.to_be_bytes());
+            reply.extend(match plan {
+                Some(QueryPlan::Respond(response)) if !response.columns.is_empty() => {
+                    row_description(&response.columns, &response.types)
+                }
+                _ => frame(b'n', &[]),
+            });
+            reply
+        }
+        b'C' => frame(b'3', &[]),
+        b'S' => ready_for_query(),
+        _ => panic!("unexpected frontend message: {}", tag as char),
+    }
+}
+
 async fn send_query_plan(socket: &mut TcpStream, plan: QueryPlan) -> io::Result<bool> {
     match plan {
         QueryPlan::Respond(response) => {
             if !response.columns.is_empty() {
                 socket
-                    .write_all(&row_description(&response.columns))
+                    .write_all(&row_description(&response.columns, &response.types))
                     .await?;
                 for row in &response.rows {
                     socket.write_all(&data_row(row)).await?;
@@ -298,7 +336,7 @@ async fn send_query_plan(socket: &mut TcpStream, plan: QueryPlan) -> io::Result<
             Ok(false)
         }
         QueryPlan::FloodRows { rows } => {
-            let mut response = row_description(&["value".to_string()]);
+            let mut response = row_description(&["value".to_string()], &[]);
             let row = data_row(&[Some(b"1".to_vec())]);
             response.reserve(row.len() * rows);
             for _ in 0..rows {
@@ -310,7 +348,7 @@ async fn send_query_plan(socket: &mut TcpStream, plan: QueryPlan) -> io::Result<
         }
         QueryPlan::OversizedRow { bytes } => {
             socket
-                .write_all(&row_description(&["payload".to_string()]))
+                .write_all(&row_description(&["payload".to_string()], &[]))
                 .await?;
             socket
                 .write_all(&data_row(&[Some(vec![b'x'; bytes])]))
@@ -321,7 +359,7 @@ async fn send_query_plan(socket: &mut TcpStream, plan: QueryPlan) -> io::Result<
         QueryPlan::HoldBeforeResponse => Ok(true),
         QueryPlan::HoldAfterDescription => {
             socket
-                .write_all(&row_description(&["waiting".to_string()]))
+                .write_all(&row_description(&["waiting".to_string()], &[]))
                 .await?;
             socket.flush().await?;
             Ok(true)
@@ -402,15 +440,16 @@ fn ready_for_query() -> Vec<u8> {
     frame(b'Z', b"I")
 }
 
-fn row_description(columns: &[String]) -> Vec<u8> {
+fn row_description(columns: &[String], types: &[u32]) -> Vec<u8> {
     let mut payload = Vec::new();
     payload.extend_from_slice(&(columns.len() as i16).to_be_bytes());
-    for column in columns {
+    for (index, column) in columns.iter().enumerate() {
+        let oid = types.get(index).copied().unwrap_or(Type::TEXT.oid());
         payload.extend_from_slice(column.as_bytes());
         payload.push(0);
         payload.extend_from_slice(&0_i32.to_be_bytes());
         payload.extend_from_slice(&0_i16.to_be_bytes());
-        payload.extend_from_slice(&25_i32.to_be_bytes()); // TEXTOID
+        payload.extend_from_slice(&oid.to_be_bytes());
         payload.extend_from_slice(&(-1_i16).to_be_bytes());
         payload.extend_from_slice(&(-1_i32).to_be_bytes());
         payload.extend_from_slice(&0_i16.to_be_bytes()); // text format
@@ -489,15 +528,31 @@ async fn empty_result_keeps_row_description_columns() {
 #[tokio::test]
 async fn rows_preserve_null_and_convert_supported_text_values_to_json() {
     let response = QueryResponse::select(
-        &["integer", "float", "boolean_text", "label", "missing"],
+        &[
+            "integer",
+            "float",
+            "boolean_text",
+            "label",
+            "code",
+            "missing",
+        ],
         vec![vec![
             Some("42"),
             Some("-3.25"),
             Some("true"),
             Some("hello"),
+            Some("1.10"),
             None,
         ]],
-    );
+    )
+    .typed(&[
+        Type::INT4,
+        Type::FLOAT8,
+        Type::TEXT,
+        Type::TEXT,
+        Type::TEXT,
+        Type::INT4,
+    ]);
     let server =
         FakePostgresServer::start([ConnectionPlan::one(QueryPlan::Respond(response))]).await;
     let pool = server.pool();
@@ -512,6 +567,7 @@ async fn rows_preserve_null_and_convert_supported_text_values_to_json() {
             json!(-3.25),
             json!("true"),
             json!("hello"),
+            json!("1.10"),
             JsonValue::Null,
         ]])
     );
@@ -720,7 +776,7 @@ async fn table_count_cancellation_closes_connection_and_stale_cancel_does_not_re
 
     assert!(!registry.cancel("pg", "table-count"));
     let (next, _) = execute(&pool, "SELECT 42 AS value").await;
-    assert_eq!(next.unwrap().rows, Some(vec![vec![json!(42)]]));
+    assert_eq!(next.unwrap().rows, Some(vec![vec![json!("42")]]));
     assert_eq!(server.normal_connections(), 2);
     assert_eq!(
         server.cancel_requests(),

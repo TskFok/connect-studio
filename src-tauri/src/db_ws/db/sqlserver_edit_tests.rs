@@ -239,3 +239,33 @@ async fn sqlserver_live_truncate_table() {
     adapter.truncate_table(schema, "parent").await.unwrap();
     assert_eq!(counts().await, "1/0/0");
 }
+
+/// 触发器内语句的影响行数不得掩盖被跳过的目标行。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_row_counts_ignore_triggers() {
+    let (pool, _) = sqlserver_live_adapter();
+    for sql in [
+        "CREATE SCHEMA adapter_counts",
+        "CREATE TABLE adapter_counts.items (id int PRIMARY KEY, name nvarchar(10))",
+        "CREATE TABLE adapter_counts.audit (note nvarchar(10))",
+        "INSERT INTO adapter_counts.items VALUES (1, N'a'), (2, N'b')",
+        "CREATE TRIGGER adapter_counts.items_audit ON adapter_counts.items \
+         AFTER UPDATE, DELETE AS INSERT INTO adapter_counts.audit VALUES (N'x'), (N'y')",
+    ] {
+        run(&pool, sql).await;
+    }
+    let schema = "adapter_counts";
+    let changes = [1, 99].map(|id| change(json!({"id": id}), json!({"name": "c"})));
+    let updated = batch_update_rows(&pool, schema, "items", changes.into()).await;
+    let keys = [1, 99].map(|id| row(json!({"id": id})));
+    let deleted = delete_rows(&pool, schema, "items", keys.into()).await;
+    for sql in [
+        "DROP TABLE adapter_counts.items",
+        "DROP TABLE adapter_counts.audit",
+        "DROP SCHEMA adapter_counts",
+    ] {
+        run(&pool, sql).await;
+    }
+    assert_eq!((updated, deleted), (Ok(1), Ok(1)));
+}

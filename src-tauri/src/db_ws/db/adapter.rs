@@ -417,9 +417,9 @@ pub trait DatabaseAdapter: Send + Sync {
     /// SQL Server 报告不支持，其他引擎返回 `false`。
     fn cancel_query<'a>(&'a self, execution: SqlExecution<'a>) -> DdlFuture<'a, bool>;
 
-    /// 执行计划。SQLite 的 EXPLAIN 不执行语句且每次只编译一条，SQL Server 在 SHOWPLAN 模式下
-    /// 不执行，ClickHouse 的 EXPLAIN 只能执行查询且拒绝多条语句，因此只有 MySQL 与 PostgreSQL
-    /// 需要检查 `read_only`。
+    /// 执行计划，不得改变数据。SQLite 的 EXPLAIN 不执行语句且每次只编译一条，SQL Server 在 SHOWPLAN
+    /// 模式下不执行，ClickHouse 的 EXPLAIN 只能执行查询且拒绝多条语句，因此只有 MySQL 与 PostgreSQL
+    /// 需要检查 `read_only` 并拒绝多条语句；PostgreSQL 的 ANALYZE 会真正执行语句，执行后回滚。
     fn explain_sql<'a>(
         &'a self,
         database: Option<&'a str>,
@@ -452,7 +452,8 @@ pub trait DatabaseAdapter: Send + Sync {
     ) -> DdlFuture<'a, u64>;
 
     /// 在单个事务中更新多行，任一行失败整批回滚。目标行不存在时跳过，
-    /// 只有修改定位键时才要求每一行都存在。
+    /// 只有修改定位键时才要求每一行都存在。返回实际命中的目标行数，新旧值相同的行也计入，
+    /// 调用方据此判断是否有行被跳过。
     fn batch_update_rows<'a>(
         &'a self,
         database: &'a str,
@@ -460,6 +461,7 @@ pub trait DatabaseAdapter: Send + Sync {
         rows: Vec<RowUpdate>,
     ) -> DdlFuture<'a, u64>;
 
+    /// 按主键删除，返回实际删除的行数；目标行不存在时跳过。
     fn delete_rows<'a>(
         &'a self,
         database: &'a str,

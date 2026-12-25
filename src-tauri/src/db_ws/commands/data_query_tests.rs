@@ -2,8 +2,8 @@
 
 use super::read_only_tests::{mysql, postgres, postgres_pool, sqlite, sqlserver, Fixture};
 use super::{
-    cancel_query, cancel_table_query, execute_sql, explain_sql, get_session_info, query_full_rows,
-    query_table_count, query_table_data, TableSortField,
+    cancel_query, cancel_table_query, delete_rows, execute_sql, explain_sql, get_session_info,
+    query_full_rows, query_table_count, query_table_data, update_row, TableSortField,
 };
 use crate::db_ws::db::clickhouse::build_clickhouse_client;
 use crate::db_ws::db::connection::DatabasePoolHandle;
@@ -1079,5 +1079,180 @@ async fn query_commands_report_missing_connections() {
         error(fixture.session(None).await),
     ] {
         assert_eq!(error, "连接不存在");
+    }
+}
+
+/// 浏览返回的主键原样传回时必须命中同一行；文本不能因为看起来像数字而被改写。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_values_follow_column_types() {
+    let url = std::env::var("DB_CONNECT_TEST_POSTGRES_URL").expect("isolated PostgreSQL URL");
+    let live = Fixture::new("postgres", postgres(postgres_pool(&url)), false).await;
+    let schema = "adapter_text_keys";
+    for sql in [
+        "CREATE SCHEMA adapter_text_keys",
+        "CREATE DOMAIN adapter_text_keys.amount AS numeric(12, 2)",
+        "CREATE TABLE adapter_text_keys.adapter_query (code text PRIMARY KEY, v text, \
+         n numeric(30, 10), price adapter_text_keys.amount, big int8, f float8)",
+        "INSERT INTO adapter_text_keys.adapter_query VALUES \
+         ('1.10', '1e999', 12345678901234567890.0123456789, 1.50, 9007199254740993, 0.1), \
+         ('1.1', '42', 1.5, 2, 7, 'NaN'), ('+86', '007', 0, 0, 0, 0), ('1e3', NULL, 0, 0, 0, 0)",
+    ] {
+        live.run(None, sql, None).await.unwrap();
+    }
+    let sorted = || Page {
+        page: 1,
+        sort: vec![("code", "ASC")],
+        ..Page::default()
+    };
+    let columns = |rows: Vec<Vec<JsonValue>>| {
+        let first = rows.iter().find(|row| row[0] == json!("1.10")).cloned();
+        let second = rows.iter().find(|row| row[0] == json!("1.1")).cloned();
+        (first, second)
+    };
+    let expected = (
+        Some(vec![
+            json!("1.10"),
+            json!("1e999"),
+            json!("12345678901234567890.0123456789"),
+            json!(1.5),
+            json!("9007199254740993"),
+            json!(0.1),
+        ]),
+        Some(vec![
+            json!("1.1"),
+            json!("42"),
+            json!(1.5),
+            json!(2.0),
+            json!(7),
+            json!("NaN"),
+        ]),
+    );
+    let page = live.page(schema, sorted()).await.unwrap().result;
+    assert_eq!(columns(page.rows.clone()), expected);
+    let sql = "SELECT * FROM adapter_text_keys.adapter_query";
+    let queried = live.run(None, sql, None).await.unwrap();
+    assert_eq!(columns(queried.rows.unwrap()), expected);
+    // 无法预编译的多条语句没有列类型，全部按文本返回。
+    let queried = live.run(None, "SELECT 1; SELECT 2", None).await.unwrap();
+    assert_eq!(queried.rows.unwrap(), [[json!("1")], [json!("2")]]);
+
+    for row in &page.rows {
+        let key = HashMap::from([("code".to_string(), row[0].clone())]);
+        let updates = HashMap::from([("v".to_string(), row[0].clone())]);
+        let (state, id) = (live.state(), live.id.clone());
+        let updated = update_row(state, id, schema.into(), TABLE.into(), key, updates).await;
+        assert_eq!(updated, Ok(1), "{row:?}");
+    }
+    let key = page
+        .rows
+        .iter()
+        .find(|row| row[0] == json!("1.10"))
+        .unwrap()[0]
+        .clone();
+    let keys = vec![HashMap::from([("code".to_string(), key)])];
+    let (state, id) = (live.state(), live.id.clone());
+    let deleted = delete_rows(state, id, schema.into(), TABLE.into(), keys).await;
+    assert_eq!(deleted, Ok(1));
+    let rest = "SELECT string_agg(code || '=' || v, ' ' ORDER BY code COLLATE \"C\") \
+                FROM adapter_text_keys.adapter_query";
+    let rest = single(live.run(None, rest, None).await);
+    live.run(None, "DROP SCHEMA adapter_text_keys CASCADE", None)
+        .await
+        .unwrap();
+    assert_eq!(rest, "+86=+86 1.1=1.1 1e3=1e3");
+}
+
+/// 执行计划不得改变数据：拒绝多条语句，ANALYZE 写语句执行后回滚。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_explain_does_not_change_data() {
+    let url = std::env::var("DB_CONNECT_TEST_POSTGRES_URL").expect("isolated PostgreSQL URL");
+    let live = Fixture::new("postgres", postgres(postgres_pool(&url)), false).await;
+    for sql in [
+        "CREATE SCHEMA adapter_explain",
+        "CREATE TABLE adapter_explain.t (id int PRIMARY KEY)",
+        "INSERT INTO adapter_explain.t SELECT generate_series(1, 3)",
+    ] {
+        live.run(None, sql, None).await.unwrap();
+    }
+    let count = async || {
+        let sql = "SELECT count(*) FROM adapter_explain.t";
+        single(live.run(None, sql, None).await)
+    };
+    for (sql, analyze) in [
+        ("SELECT 1; DELETE FROM adapter_explain.t", false),
+        ("SELECT 1; DELETE FROM adapter_explain.t", true),
+        ("EXPLAIN SELECT 1; DELETE FROM adapter_explain.t;", false),
+        ("SELECT 1; COMMIT; DELETE FROM adapter_explain.t", true),
+    ] {
+        let error = error(live.explain(sql, analyze).await);
+        assert!(error.contains("一次只支持一条语句"), "{sql}: {error}");
+        assert_eq!(count().await, "3", "{sql}");
+    }
+    for (sql, analyze) in [
+        ("DELETE FROM adapter_explain.t WHERE id = 1", true),
+        ("ANALYZE DELETE FROM adapter_explain.t", false),
+        (
+            "EXPLAIN (ANALYZE, BUFFERS) DELETE FROM adapter_explain.t;",
+            false,
+        ),
+        (
+            "WITH d AS (DELETE FROM adapter_explain.t RETURNING 1) SELECT * FROM d",
+            true,
+        ),
+    ] {
+        let plan = live.explain(sql, analyze).await.unwrap();
+        assert!(plan.message.contains("已回滚"), "{sql}: {}", plan.message);
+        let rows = plan.rows.unwrap();
+        assert!(rows.iter().any(|row| text(&row[0]).contains("actual time")));
+        assert_eq!(count().await, "3", "{sql}");
+    }
+    // 只生成计划时不提示回滚；失败后连接池仍可用。
+    let plan = live.explain("DELETE FROM adapter_explain.t", false).await;
+    assert!(!plan.unwrap().message.contains("回滚"));
+    assert!(live
+        .explain("DELETE FROM adapter_explain.missing", true)
+        .await
+        .is_err());
+    assert_eq!(count().await, "3");
+    live.run(None, "DROP SCHEMA adapter_explain CASCADE", None)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库 t"]
+async fn mysql_live_explain_rejects_multiple_statements() {
+    let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+    let opts = mysql_async::Opts::from_url(&url).unwrap();
+    let live = Fixture::new("mysql", mysql(opts), false).await;
+    for sql in [
+        "CREATE TABLE t.adapter_explain (id int PRIMARY KEY)",
+        "INSERT INTO t.adapter_explain VALUES (1), (2)",
+    ] {
+        live.run(None, sql, None).await.unwrap();
+    }
+    let mut errors = Vec::new();
+    for sql in [
+        "SELECT 1; DELETE FROM t.adapter_explain",
+        "EXPLAIN SELECT 1; DELETE FROM t.adapter_explain;",
+    ] {
+        errors.push(live.explain(sql, false).await.map(|plan| plan.message));
+    }
+    let plan = live
+        .explain("SELECT * FROM t.adapter_explain;", false)
+        .await;
+    let count = single(
+        live.run(None, "SELECT COUNT(*) FROM t.adapter_explain", None)
+            .await,
+    );
+    live.run(None, "DROP TABLE t.adapter_explain", None)
+        .await
+        .unwrap();
+    assert_eq!(count, "2");
+    assert!(!plan.unwrap().rows.unwrap().is_empty());
+    for error in errors {
+        assert!(error.unwrap_err().contains("一次只支持一条语句"));
     }
 }

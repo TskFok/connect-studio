@@ -554,15 +554,23 @@ export function TableData() {
 
     if (primaryKeyRows.length === 0) return;
 
+    let deleted: number;
     try {
-      await deleteRows(connId, database, table, primaryKeyRows);
+      deleted = await deleteRows(connId, database, table, primaryKeyRows);
     } catch (error) {
       // 保留勾选，便于重试
       toast.error(`删除失败：${String(error)}`);
       return;
     }
     setSelectedRowKeysForCurrentScope([]);
-    toast.success(`删除 ${primaryKeyRows.length} 行成功`);
+    const missing = primaryKeyRows.length - deleted;
+    if (missing > 0) {
+      toast.warning(
+        `已删除 ${deleted} 行，另有 ${missing} 行未删除：可能已被删除或主键已变更，请核对数据`
+      );
+    } else {
+      toast.success(`删除 ${primaryKeyRows.length} 行成功`);
+    }
   };
 
   const handleConfirmDelete = async () => {

@@ -1122,7 +1122,7 @@ describe("tableDataStore", () => {
       expect(isLocked()).toBe(true);
 
       finishRefresh();
-      await expect(done).resolves.toBeUndefined();
+      await expect(done).resolves.toBe(1);
       expect(isLocked()).toBe(false);
       expect(store().tableDataCache[usersKey]).toBeUndefined();
     });

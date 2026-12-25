@@ -27,7 +27,12 @@ export function normalizeValue(
     }
   }
   const num = Number(trimmed);
-  return isNaN(num) ? trimmed : num;
+  // double 只保证 15 位有效数字；更长的小数和溢出的值保留原文，由数据库按列类型解析。
+  const digits = trimmed
+    .replace(/e.*$/i, "")
+    .replace(/\D/g, "")
+    .replace(/^0+/, "");
+  return Number.isFinite(num) && digits.length <= 15 ? num : trimmed;
 }
 
 /** 超过此字符数（按展示值计）时用弹窗 TextArea 编辑，避免表格内极长文本撑乱布局 */

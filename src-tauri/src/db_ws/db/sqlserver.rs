@@ -1428,6 +1428,8 @@ fn build_or_locator_predicate(
         .join(" OR ")
 }
 
+/// 执行单条语句并返回它自己的影响行数。触发器内语句的计数先于语句本身返回，不能累加，
+/// 否则会掩盖被跳过的目标行。
 async fn execute_with_text_params(
     client: &mut SqlServerPooledConnection<'_>,
     sql: &str,
@@ -1441,7 +1443,7 @@ async fn execute_with_text_params(
     client
         .execute(sql, &params)
         .await
-        .map(|result| result.total())
+        .map(|result| result.rows_affected().last().copied().unwrap_or(0))
         .map_err(|e| normalize_sqlserver_error("执行写操作失败", e.to_string()))
 }
 
@@ -1552,7 +1554,7 @@ async fn validate_batch_update_targets(
     client: &mut SqlServerPooledConnection<'_>,
     statement: &SqlServerBatchUpdateStatement,
     seen: &mut HashSet<String>,
-) -> Result<(), String> {
+) -> Result<u64, String> {
     let owned: Vec<Option<String>> = statement
         .validation_params
         .iter()
@@ -1569,7 +1571,8 @@ async fn validate_batch_update_targets(
         .into_first_result()
         .await
         .map_err(|err| normalize_sqlserver_error("读取批量更新目标失败", err.to_string()))?;
-    validate_batch_update_target_count(statement.expected_matches, targets.len())?;
+    let matched = targets.len();
+    validate_batch_update_target_count(statement.expected_matches, matched)?;
     for row in targets {
         let identity = row
             .try_get::<&str, _>(0)
@@ -1581,7 +1584,7 @@ async fn validate_batch_update_targets(
             .ok_or("批量更新目标缺少匹配数")?;
         register_batch_update_target(seen, identity.to_string(), matches)?;
     }
-    Ok(())
+    Ok(matched as u64)
 }
 
 pub async fn batch_update_rows(
@@ -1609,22 +1612,22 @@ pub async fn batch_update_rows(
 
     let result = async {
         let mut seen = HashSet::new();
+        let mut matched = 0;
         // 分块完成所有目标校验后才开始写入，避免后续分组才发现重复目标。
         for statement in &statements {
-            validate_batch_update_targets(&mut client, statement, &mut seen).await?;
+            matched += validate_batch_update_targets(&mut client, statement, &mut seen).await?;
         }
 
-        let mut total = 0u64;
         for statement in &statements {
-            total +=
-                execute_with_text_params(&mut client, &statement.sql, &statement.params).await?;
+            execute_with_text_params(&mut client, &statement.sql, &statement.params).await?;
         }
-        Ok::<u64, String>(total)
+        // 语句报告的影响行数会混入触发器内的语句，因此返回校验时锁定的目标行数。
+        Ok::<u64, String>(matched)
     }
     .await;
 
     match result {
-        Ok(total) => {
+        Ok(matched) => {
             if let Err(err) =
                 drain_simple_query(&mut client, "COMMIT TRANSACTION", "提交事务失败").await
             {
@@ -1638,7 +1641,7 @@ pub async fn batch_update_rows(
                 drop(client.inner.take());
                 return Err(format!("批量更新提交失败，请刷新数据确认提交结果: {}", err));
             }
-            Ok(total)
+            Ok(matched)
         }
         Err(err) => {
             if let Err(rollback_err) = drain_simple_query(
