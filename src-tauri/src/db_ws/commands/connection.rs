@@ -1,6 +1,5 @@
 use crate::db_ws::crypto;
-use crate::db_ws::db::connection::{ConnectionManager, DatabasePoolHandle, DisconnectMode};
-use crate::db_ws::db::{clickhouse, postgres, sqlite, sqlserver};
+use crate::db_ws::db::connection::{ConnectionManager, DisconnectMode};
 use crate::db_ws::models::types::{
     redact_connection_secrets, ConnectionConfig, ConnectionGroup, TestResult, PASSWORD_REDACTED,
 };
@@ -428,18 +427,13 @@ pub async fn disconnect(state: State<'_, AppState>, conn_id: String) -> Result<(
 #[tauri::command]
 pub async fn ping_connection(state: State<'_, AppState>, conn_id: String) -> Result<bool, String> {
     // 仅在锁内克隆连接池引用，带超时的 SELECT 1 探测在锁外执行，避免长时间持锁阻塞其它命令
-    let pool = {
-        let manager = state.connection_manager.lock().await;
-        manager.pool_for_ping(&conn_id)
-    };
-    match pool {
-        Some(DatabasePoolHandle::MySql(pool)) => Ok(ConnectionManager::ping_pool(&pool).await),
-        Some(DatabasePoolHandle::Postgres(handle)) => Ok(postgres::ping_pool(&handle.pool).await),
-        Some(DatabasePoolHandle::Sqlite(handle)) => Ok(sqlite::ping_pool(&handle.pool).await),
-        Some(DatabasePoolHandle::SqlServer(handle)) => Ok(sqlserver::ping_pool(&handle.pool).await),
-        Some(DatabasePoolHandle::ClickHouse(handle)) => {
-            Ok(clickhouse::ping_pool(&handle.client).await)
-        }
+    let adapter = state
+        .connection_manager
+        .lock()
+        .await
+        .adapter_for_ping(&conn_id);
+    match adapter {
+        Some(adapter) => Ok(adapter.ping().await),
         None => Ok(false),
     }
 }

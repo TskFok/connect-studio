@@ -1,5 +1,4 @@
 use super::*;
-use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 
 fn table(name: &str, view: bool) -> TableInfo {
     TableInfo {
@@ -43,12 +42,9 @@ fn metadata_batch_contract_preserves_order_deduplicates_and_keeps_empty_groups()
 #[tokio::test]
 async fn metadata_batch_contract_empty_and_oversized_never_acquire_mysql_connection() {
     let pool = mysql_async::Pool::new("mysql://batch-test@127.0.0.1:1");
-    assert!(list_mysql_tables_batch(&pool, &[])
-        .await
-        .unwrap()
-        .is_empty());
+    assert!(list_tables_batch(&pool, &[]).await.unwrap().is_empty());
     let oversized = (0..257).map(|i| format!("db{i}")).collect::<Vec<_>>();
-    assert!(list_mysql_tables_batch(&pool, &oversized)
+    assert!(list_tables_batch(&pool, &oversized)
         .await
         .unwrap_err()
         .contains("256"));

@@ -1,15 +1,16 @@
-use crate::db_ws::db::clickhouse::ClickHousePoolHandle;
+use crate::db_ws::db::clickhouse::{self, ClickHousePoolHandle};
 use crate::db_ws::db::connection::DatabasePoolHandle;
 use crate::db_ws::db::sql_utils::{validate_column_extra, validate_column_type};
-use crate::db_ws::db::sqlserver::SqlServerPool;
+use crate::db_ws::db::sqlserver::{self, SqlServerPool};
 use crate::db_ws::db::{
-    clickhouse_ddl, mysql_ddl, mysql_objects, mysql_routines, mysql_triggers, postgres_ddl,
-    postgres_objects, sqlite, sqlserver_ddl, sqlserver_objects,
+    clickhouse_ddl, mysql_ddl, mysql_metadata, mysql_objects, mysql_routines, mysql_triggers,
+    postgres, postgres_ddl, postgres_objects, sqlite, sqlserver_ddl, sqlserver_objects,
 };
 use crate::db_ws::models::types::{
-    AddColumnRequest, AddForeignKeyRequest, AlterColumnRequest, CreateIndexRequest,
-    CreateTableRequest, CreateTriggerRequest, DatabaseType, EventInfo, ForeignKeyInfo, IndexInfo,
-    RoutineInfo, SqlCompletionForeignKeyResult, TriggerInfo,
+    AddColumnRequest, AddForeignKeyRequest, AlterColumnRequest, ColumnInfo, CreateIndexRequest,
+    CreateTableRequest, CreateTriggerRequest, DatabaseInfo, DatabaseTableList, DatabaseType,
+    EventInfo, ForeignKeyInfo, IndexInfo, RoutineInfo, SqlCompletionForeignKeyResult,
+    SqlCompletionMetadata, TableInfo, TriggerInfo,
 };
 use deadpool_postgres::Pool as PgPool;
 use deadpool_sqlite::Pool as SqlitePool;
@@ -26,13 +27,55 @@ pub struct DatabaseCharset<'a> {
     pub collation: &'a str,
 }
 
-/// 各数据库引擎的统一入口，目前覆盖库、表、列、索引、外键和触发器的
-/// 增删改及其 SQL 预览，存储过程、函数和定时事件的管理，以及索引、外键和触发器的查询。
+/// 各数据库引擎的统一入口，目前覆盖连接探活，库、表、列等目录信息的读取，
+/// 库、表、列、索引、外键和触发器的增删改及其 SQL 预览，索引、外键和触发器的查询，
+/// 以及存储过程、函数和定时事件的管理。
 ///
 /// 「库」在 PostgreSQL / SQL Server 下指 schema。所有引擎相关的方法都没有默认实现：
 /// 不支持的操作必须由该引擎明确返回错误，新增引擎时遗漏会直接编译失败。
 pub trait DatabaseAdapter: Send + Sync {
     fn database_type(&self) -> DatabaseType;
+
+    /// 带超时的存活探测；连接失败、查询失败或超时都返回 `false`。
+    fn ping(&self) -> BoxFuture<'_, bool>;
+
+    fn list_databases<'a>(&'a self) -> DdlFuture<'a, Vec<String>>;
+
+    /// 按请求顺序返回各库的表和视图，没有表的库也会保留。
+    /// MySQL 与 SQLite 遇到不存在或无权访问的库会让整批失败，其余引擎返回空的一组。
+    fn list_tables_batch<'a>(
+        &'a self,
+        databases: &'a [String],
+    ) -> DdlFuture<'a, Vec<DatabaseTableList>>;
+
+    fn table_structure<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<ColumnInfo>>;
+
+    /// 未指定库时只返回库列表。
+    fn sql_completion_metadata<'a>(
+        &'a self,
+        database: Option<&'a str>,
+    ) -> DdlFuture<'a, SqlCompletionMetadata>;
+
+    /// 建表或建视图语句。
+    fn table_definition<'a>(&'a self, database: &'a str, table: &'a str) -> DdlFuture<'a, String>;
+
+    /// 库的字符集和排序规则；没有这两个属性的 PostgreSQL schema 与 ClickHouse 返回空字符串。
+    fn database_info<'a>(&'a self, database: &'a str) -> DdlFuture<'a, DatabaseInfo>;
+
+    /// 编辑数据时用来定位行的列；SQL Server 没有主键时可以是唯一索引的列。
+    fn primary_keys<'a>(&'a self, database: &'a str, table: &'a str) -> DdlFuture<'a, Vec<String>>;
+
+    fn list_tables<'a>(&'a self, database: &'a str) -> DdlFuture<'a, Vec<TableInfo>> {
+        Box::pin(async move {
+            let databases = [database.to_string()];
+            let mut groups = self.list_tables_batch(&databases).await?;
+            Ok(groups.remove(0).tables)
+        })
+    }
 
     fn create_database<'a>(&'a self, name: &'a str, charset: DatabaseCharset<'a>) -> DdlFuture<'a>;
 
@@ -377,6 +420,16 @@ fn unsupported<'a, T: Send + 'a>(message: impl Into<String>) -> DdlFuture<'a, T>
     Box::pin(ready(Err(message.into())))
 }
 
+/// PostgreSQL 的字符集和排序规则属于整个数据库而不是 schema，ClickHouse 没有库级设置；
+/// 返回空字符串占位，前端按引擎能力不展示这两个字段。
+fn database_info_without_charset(database: &str) -> DatabaseInfo {
+    DatabaseInfo {
+        name: database.to_string(),
+        character_set: String::new(),
+        collation: String::new(),
+    }
+}
+
 fn validate_column(column_type: &str, extra: &str) -> Result<(), String> {
     validate_column_type(column_type)?;
     validate_column_extra(extra)
@@ -428,6 +481,57 @@ impl MySqlDatabaseAdapter {
 impl DatabaseAdapter for MySqlDatabaseAdapter {
     fn database_type(&self) -> DatabaseType {
         DatabaseType::MySql
+    }
+
+    fn ping(&self) -> BoxFuture<'_, bool> {
+        Box::pin(mysql_metadata::ping_pool(&self.pool))
+    }
+
+    fn list_databases<'a>(&'a self) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(mysql_metadata::list_databases(&self.pool))
+    }
+
+    fn list_tables_batch<'a>(
+        &'a self,
+        databases: &'a [String],
+    ) -> DdlFuture<'a, Vec<DatabaseTableList>> {
+        Box::pin(mysql_metadata::list_tables_batch(&self.pool, databases))
+    }
+
+    fn table_structure<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<ColumnInfo>> {
+        Box::pin(mysql_metadata::get_table_structure(
+            &self.pool, database, table,
+        ))
+    }
+
+    fn sql_completion_metadata<'a>(
+        &'a self,
+        database: Option<&'a str>,
+    ) -> DdlFuture<'a, SqlCompletionMetadata> {
+        Box::pin(mysql_metadata::get_sql_completion_metadata(
+            &self.pool,
+            database.map(str::to_string),
+        ))
+    }
+
+    fn table_definition<'a>(&'a self, database: &'a str, table: &'a str) -> DdlFuture<'a, String> {
+        Box::pin(mysql_metadata::get_table_definition(
+            &self.pool, database, table,
+        ))
+    }
+
+    fn database_info<'a>(&'a self, database: &'a str) -> DdlFuture<'a, DatabaseInfo> {
+        Box::pin(mysql_metadata::get_database_info(&self.pool, database))
+    }
+
+    fn primary_keys<'a>(&'a self, database: &'a str, table: &'a str) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(mysql_metadata::fetch_primary_keys(
+            &self.pool, database, table,
+        ))
     }
 
     fn create_database<'a>(&'a self, name: &'a str, charset: DatabaseCharset<'a>) -> DdlFuture<'a> {
@@ -907,6 +1011,53 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         DatabaseType::Postgres
     }
 
+    fn ping(&self) -> BoxFuture<'_, bool> {
+        Box::pin(postgres::ping_pool(&self.pool))
+    }
+
+    fn list_databases<'a>(&'a self) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(postgres::list_schemas(&self.pool))
+    }
+
+    fn list_tables_batch<'a>(
+        &'a self,
+        databases: &'a [String],
+    ) -> DdlFuture<'a, Vec<DatabaseTableList>> {
+        Box::pin(postgres::list_tables_batch(&self.pool, databases))
+    }
+
+    fn table_structure<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<ColumnInfo>> {
+        Box::pin(postgres::get_table_structure(&self.pool, database, table))
+    }
+
+    fn sql_completion_metadata<'a>(
+        &'a self,
+        database: Option<&'a str>,
+    ) -> DdlFuture<'a, SqlCompletionMetadata> {
+        Box::pin(postgres::get_sql_completion_metadata(
+            &self.pool,
+            database.map(str::to_string),
+        ))
+    }
+
+    fn table_definition<'a>(&'a self, database: &'a str, table: &'a str) -> DdlFuture<'a, String> {
+        Box::pin(postgres_ddl::get_table_definition(
+            &self.pool, database, table,
+        ))
+    }
+
+    fn database_info<'a>(&'a self, database: &'a str) -> DdlFuture<'a, DatabaseInfo> {
+        Box::pin(ready(Ok(database_info_without_charset(database))))
+    }
+
+    fn primary_keys<'a>(&'a self, database: &'a str, table: &'a str) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(postgres::fetch_primary_keys(&self.pool, database, table))
+    }
+
     fn create_database<'a>(
         &'a self,
         name: &'a str,
@@ -1357,6 +1508,55 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
         DatabaseType::Sqlite
     }
 
+    fn ping(&self) -> BoxFuture<'_, bool> {
+        Box::pin(sqlite::ping_pool(&self.pool))
+    }
+
+    fn list_databases<'a>(&'a self) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(sqlite::list_databases(&self.pool))
+    }
+
+    fn list_tables_batch<'a>(
+        &'a self,
+        databases: &'a [String],
+    ) -> DdlFuture<'a, Vec<DatabaseTableList>> {
+        Box::pin(sqlite::list_tables_batch(&self.pool, databases))
+    }
+
+    fn table_structure<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<ColumnInfo>> {
+        Box::pin(sqlite::get_table_structure(&self.pool, database, table))
+    }
+
+    fn sql_completion_metadata<'a>(
+        &'a self,
+        database: Option<&'a str>,
+    ) -> DdlFuture<'a, SqlCompletionMetadata> {
+        Box::pin(sqlite::get_sql_completion_metadata(
+            &self.pool,
+            database.map(str::to_string),
+        ))
+    }
+
+    fn table_definition<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+    ) -> DdlFuture<'a, String> {
+        unsupported(DatabasePoolHandle::sqlite_unsupported_error())
+    }
+
+    fn database_info<'a>(&'a self, _database: &'a str) -> DdlFuture<'a, DatabaseInfo> {
+        unsupported(DatabasePoolHandle::sqlite_unsupported_error())
+    }
+
+    fn primary_keys<'a>(&'a self, database: &'a str, table: &'a str) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(sqlite::get_primary_keys(&self.pool, database, table))
+    }
+
     fn create_database<'a>(
         &'a self,
         _name: &'a str,
@@ -1748,6 +1948,55 @@ impl SqlServerDatabaseAdapter {
 impl DatabaseAdapter for SqlServerDatabaseAdapter {
     fn database_type(&self) -> DatabaseType {
         DatabaseType::SqlServer
+    }
+
+    fn ping(&self) -> BoxFuture<'_, bool> {
+        Box::pin(sqlserver::ping_pool(&self.pool))
+    }
+
+    fn list_databases<'a>(&'a self) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(sqlserver::list_schemas(&self.pool))
+    }
+
+    fn list_tables_batch<'a>(
+        &'a self,
+        databases: &'a [String],
+    ) -> DdlFuture<'a, Vec<DatabaseTableList>> {
+        Box::pin(sqlserver::list_tables_batch(&self.pool, databases))
+    }
+
+    fn table_structure<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<ColumnInfo>> {
+        Box::pin(sqlserver::get_table_structure(&self.pool, database, table))
+    }
+
+    fn sql_completion_metadata<'a>(
+        &'a self,
+        database: Option<&'a str>,
+    ) -> DdlFuture<'a, SqlCompletionMetadata> {
+        Box::pin(sqlserver::get_sql_completion_metadata(
+            &self.pool,
+            database.map(str::to_string),
+        ))
+    }
+
+    fn table_definition<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+    ) -> DdlFuture<'a, String> {
+        unsupported(DatabasePoolHandle::sqlserver_unsupported_error())
+    }
+
+    fn database_info<'a>(&'a self, _database: &'a str) -> DdlFuture<'a, DatabaseInfo> {
+        unsupported(DatabasePoolHandle::sqlserver_unsupported_error())
+    }
+
+    fn primary_keys<'a>(&'a self, database: &'a str, table: &'a str) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(sqlserver::fetch_edit_locator(&self.pool, database, table))
     }
 
     fn create_database<'a>(
@@ -2191,6 +2440,66 @@ impl ClickHouseDatabaseAdapter {
 impl DatabaseAdapter for ClickHouseDatabaseAdapter {
     fn database_type(&self) -> DatabaseType {
         DatabaseType::ClickHouse
+    }
+
+    fn ping(&self) -> BoxFuture<'_, bool> {
+        Box::pin(clickhouse::ping_pool(&self.handle.client))
+    }
+
+    fn list_databases<'a>(&'a self) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(clickhouse::list_databases(&self.handle.client))
+    }
+
+    fn list_tables_batch<'a>(
+        &'a self,
+        databases: &'a [String],
+    ) -> DdlFuture<'a, Vec<DatabaseTableList>> {
+        Box::pin(clickhouse::list_tables_batch(
+            &self.handle.client,
+            databases,
+        ))
+    }
+
+    fn table_structure<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+    ) -> DdlFuture<'a, Vec<ColumnInfo>> {
+        Box::pin(clickhouse::get_table_structure(
+            &self.handle.client,
+            database,
+            table,
+        ))
+    }
+
+    fn sql_completion_metadata<'a>(
+        &'a self,
+        database: Option<&'a str>,
+    ) -> DdlFuture<'a, SqlCompletionMetadata> {
+        Box::pin(clickhouse::get_sql_completion_metadata(
+            &self.handle.client,
+            database.map(str::to_string),
+        ))
+    }
+
+    fn table_definition<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+    ) -> DdlFuture<'a, String> {
+        unsupported(DatabasePoolHandle::clickhouse_unsupported_error())
+    }
+
+    fn database_info<'a>(&'a self, database: &'a str) -> DdlFuture<'a, DatabaseInfo> {
+        Box::pin(ready(Ok(database_info_without_charset(database))))
+    }
+
+    fn primary_keys<'a>(&'a self, database: &'a str, table: &'a str) -> DdlFuture<'a, Vec<String>> {
+        Box::pin(clickhouse::fetch_primary_keys(
+            &self.handle.client,
+            database,
+            table,
+        ))
     }
 
     fn create_database<'a>(

@@ -1452,9 +1452,7 @@ async fn postgres_live_index_and_foreign_key_lifecycle() {
     adapter.drop_database(schema).await.unwrap();
 }
 
-#[tokio::test]
-#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
-async fn sqlserver_live_index_and_foreign_key_lifecycle() {
+fn sqlserver_live_adapter() -> (super::sqlserver::SqlServerPool, Box<dyn DatabaseAdapter>) {
     let url = std::env::var("DB_CONNECT_TEST_SQLSERVER_URL").expect("isolated SQL Server URL");
     let url = reqwest::Url::parse(&url).unwrap();
     let (host, port) = (url.host_str().unwrap(), url.port().unwrap());
@@ -1471,7 +1469,13 @@ async fn sqlserver_live_index_and_foreign_key_lifecycle() {
     .unwrap();
     let handle = build_sqlserver_pool(host, port, &config).unwrap();
     let pool = handle.pool.clone();
-    let adapter = DatabasePoolHandle::SqlServer(handle).into_adapter();
+    (pool, DatabasePoolHandle::SqlServer(handle).into_adapter())
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_index_and_foreign_key_lifecycle() {
+    let (pool, adapter) = sqlserver_live_adapter();
     let schema = "adapter_objects";
     adapter.create_database(schema, CHARSET).await.unwrap();
     pool.get()
@@ -1836,14 +1840,17 @@ async fn postgres_live_ddl_rolls_back_when_later_statement_fails() {
         .unwrap();
 }
 
+fn clickhouse_live_client() -> clickhouse_rs::Client {
+    clickhouse_rs::Client::default()
+        .with_url(std::env::var("CLICKHOUSE_URL").expect("isolated ClickHouse URL"))
+        .with_user(std::env::var("CLICKHOUSE_USER").unwrap_or_else(|_| "default".into()))
+        .with_password(std::env::var("CLICKHOUSE_PASSWORD").unwrap_or_default())
+}
+
 #[tokio::test]
 #[ignore = "需要 CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD 指向隔离测试实例"]
 async fn clickhouse_live_ddl() {
-    let client = clickhouse_rs::Client::default()
-        .with_url(std::env::var("CLICKHOUSE_URL").expect("isolated ClickHouse URL"))
-        .with_user(std::env::var("CLICKHOUSE_USER").unwrap_or_else(|_| "default".into()))
-        .with_password(std::env::var("CLICKHOUSE_PASSWORD").unwrap_or_default());
-    let adapter = clickhouse_adapter(client);
+    let adapter = clickhouse_adapter(clickhouse_live_client());
     adapter.create_database("ddl_a", CHARSET).await.unwrap();
     adapter
         .rename_database("ddl_a", "ddl_b", CHARSET, &|_| ())
@@ -1852,4 +1859,238 @@ async fn clickhouse_live_ddl() {
     assert_table_lifecycle(adapter.as_ref(), "ddl_b", request("items", "UInt64", "")).await;
     adapter.drop_database("ddl_b").await.unwrap();
     assert!(adapter.drop_database("ddl_b").await.is_err());
+}
+
+/// 空请求和超限请求在借出连接之前处理；探活失败返回 false 而不是报错。
+#[tokio::test]
+async fn metadata_reads_handle_unreachable_servers_and_request_limits() {
+    let oversized = (0..257).map(|i| format!("db{i}")).collect::<Vec<_>>();
+    for (database_type, adapter) in offline_adapters() {
+        assert!(adapter.list_tables_batch(&[]).await.unwrap().is_empty());
+        let error = adapter.list_tables_batch(&oversized).await.unwrap_err();
+        assert!(error.contains("256"), "{database_type:?}: {error}");
+        // SQLite 是进程内数据库，始终可用。
+        assert_eq!(
+            adapter.ping().await,
+            database_type == DatabaseType::Sqlite,
+            "{database_type:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn table_definition_and_database_info_keep_engine_specific_results() {
+    for (database_type, adapter) in offline_adapters() {
+        let definition = adapter.table_definition("app", "t").await.unwrap_err();
+        let info = adapter.database_info("app").await;
+        let unsupported = match database_type {
+            DatabaseType::Sqlite => Some(DatabasePoolHandle::sqlite_unsupported_error()),
+            DatabaseType::SqlServer => Some(DatabasePoolHandle::sqlserver_unsupported_error()),
+            DatabaseType::ClickHouse => Some(DatabasePoolHandle::clickhouse_unsupported_error()),
+            DatabaseType::MySql | DatabaseType::Postgres => None,
+        };
+        if let Some(message) = unsupported {
+            assert_eq!(definition, message);
+        }
+        match database_type {
+            DatabaseType::Postgres | DatabaseType::ClickHouse => {
+                let info = info.unwrap();
+                assert_eq!(info.name, "app");
+                assert_eq!((info.character_set, info.collation), Default::default());
+            }
+            DatabaseType::Sqlite | DatabaseType::SqlServer => {
+                assert_eq!(info.unwrap_err(), definition);
+            }
+            DatabaseType::MySql => assert!(info.is_err()),
+        }
+    }
+}
+
+/// 库中须有表 items(id 主键, name) 和视图 items_view(id)。
+async fn assert_metadata_reads(adapter: &dyn DatabaseAdapter, database: &str) {
+    assert!(adapter.ping().await);
+    let databases = adapter.list_databases().await.unwrap();
+    assert!(databases.iter().any(|name| name == database));
+
+    let tables = adapter.list_tables(database).await.unwrap();
+    let summary = tables
+        .iter()
+        .map(|table| (table.name.as_str(), table.table_type.as_str()))
+        .collect::<Vec<_>>();
+    assert_eq!(summary, [("items", "TABLE"), ("items_view", "VIEW")]);
+    let groups = adapter
+        .list_tables_batch(&[database.to_string()])
+        .await
+        .unwrap();
+    assert_eq!(groups.len(), 1);
+    assert_eq!(groups[0].database, database);
+    assert_eq!(
+        serde_json::to_value(&groups[0].tables).unwrap(),
+        serde_json::to_value(&tables).unwrap()
+    );
+
+    let columns = adapter.table_structure(database, "items").await.unwrap();
+    let names = columns.iter().map(|c| c.name.as_str()).collect::<Vec<_>>();
+    assert_eq!(names, ["id", "name"]);
+
+    let completion = adapter.sql_completion_metadata(None).await.unwrap();
+    assert_eq!(completion.databases, databases);
+    assert!(completion.tables.is_empty() && completion.columns.is_empty());
+    let completion = adapter
+        .sql_completion_metadata(Some(database))
+        .await
+        .unwrap();
+    assert_eq!(completion.databases, databases);
+    let names = completion.tables.iter().map(|t| t.name.as_str());
+    assert_eq!(names.collect::<Vec<_>>(), ["items", "items_view"]);
+    let columns = completion
+        .columns
+        .iter()
+        .map(|c| format!("{}.{}", c.table, c.name))
+        .collect::<Vec<_>>();
+    assert_eq!(columns, ["items.id", "items.name", "items_view.id"]);
+    assert!(completion.columns.iter().all(|c| c.data_type.is_some()));
+}
+
+#[tokio::test]
+async fn sqlite_metadata_reads() {
+    let pool = sqlite_pool();
+    pool.get()
+        .await
+        .unwrap()
+        .interact(|conn| {
+            conn.execute_batch(
+                "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT);
+                 CREATE VIEW items_view AS SELECT id FROM items;",
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let adapter = DatabasePoolHandle::Sqlite(SqlitePoolHandle { pool }).into_adapter();
+    assert_metadata_reads(adapter.as_ref(), "main").await;
+    assert_eq!(adapter.primary_keys("main", "items").await.unwrap(), ["id"]);
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+async fn mysql_live_metadata_reads() {
+    use mysql_async::prelude::*;
+    let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+    let (pool, adapter) = mysql_adapter(&url);
+    let database = "adapter_meta`1";
+    adapter.create_database(database, CHARSET).await.unwrap();
+    let mut conn = pool.get_conn().await.unwrap();
+    for sql in [
+        "CREATE TABLE `adapter_meta``1`.items (id int PRIMARY KEY, name varchar(20))",
+        "CREATE VIEW `adapter_meta``1`.items_view AS SELECT id FROM `adapter_meta``1`.items",
+    ] {
+        conn.query_drop(sql).await.unwrap();
+    }
+    drop(conn);
+
+    assert_metadata_reads(adapter.as_ref(), database).await;
+    assert_eq!(
+        adapter.primary_keys(database, "items").await.unwrap(),
+        ["id"]
+    );
+    let info = adapter.database_info(database).await.unwrap();
+    assert_eq!(info.name, database);
+    assert_eq!(info.character_set, CHARSET.character_set);
+    assert_eq!(info.collation, CHARSET.collation);
+    for (table, prefix) in [("items", "CREATE TABLE"), ("items_view", "CREATE ")] {
+        let definition = adapter.table_definition(database, table).await.unwrap();
+        assert!(definition.starts_with(prefix), "{definition}");
+    }
+    assert!(adapter.database_info("adapter_missing").await.is_err());
+    assert!(adapter.list_tables("adapter_missing").await.is_err());
+
+    adapter.drop_database(database).await.unwrap();
+    pool.disconnect().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_metadata_reads() {
+    let url = std::env::var("DB_CONNECT_TEST_POSTGRES_URL").expect("isolated PostgreSQL URL");
+    // 取表定义时会同时占用两条连接。
+    let pool = postgres_pool(&url, 2);
+    pool.get()
+        .await
+        .unwrap()
+        .batch_execute(
+            "CREATE SCHEMA adapter_meta;
+             CREATE TABLE adapter_meta.items (id int PRIMARY KEY, name text);
+             CREATE VIEW adapter_meta.items_view AS SELECT id FROM adapter_meta.items;",
+        )
+        .await
+        .unwrap();
+    let adapter = postgres_adapter(pool.clone());
+    assert_metadata_reads(adapter.as_ref(), "adapter_meta").await;
+    assert_eq!(
+        adapter.primary_keys("adapter_meta", "items").await.unwrap(),
+        ["id"]
+    );
+    let definition = adapter.table_definition("adapter_meta", "items").await;
+    assert!(definition.unwrap().contains("CREATE TABLE"));
+    assert!(adapter.list_tables("missing").await.unwrap().is_empty());
+    let client = pool.get().await.unwrap();
+    client
+        .batch_execute("DROP SCHEMA adapter_meta CASCADE")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_metadata_reads() {
+    let (pool, adapter) = sqlserver_live_adapter();
+    let run = |sql: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let mut client = pool.get().await.unwrap();
+            client
+                .simple_query(sql)
+                .await
+                .unwrap()
+                .into_results()
+                .await
+                .unwrap();
+        }
+    };
+    adapter
+        .create_database("adapter_meta", CHARSET)
+        .await
+        .unwrap();
+    run("CREATE TABLE adapter_meta.items (id int NOT NULL PRIMARY KEY, name nvarchar(20))").await;
+    run("CREATE VIEW adapter_meta.items_view AS SELECT id FROM adapter_meta.items").await;
+    assert_metadata_reads(adapter.as_ref(), "adapter_meta").await;
+    assert!(adapter.list_tables("missing").await.unwrap().is_empty());
+    run("DROP VIEW adapter_meta.items_view").await;
+    run("DROP TABLE adapter_meta.items").await;
+    run("DROP SCHEMA adapter_meta").await;
+}
+
+#[tokio::test]
+#[ignore = "需要 CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD 指向隔离测试实例"]
+async fn clickhouse_live_metadata_reads() {
+    let adapter = clickhouse_adapter(clickhouse_live_client());
+    let client = clickhouse_live_client();
+    adapter
+        .create_database("adapter_meta", CHARSET)
+        .await
+        .unwrap();
+    for sql in [
+        "CREATE TABLE adapter_meta.items (id UInt64, name String) ENGINE = MergeTree ORDER BY id",
+        "CREATE VIEW adapter_meta.items_view AS SELECT id FROM adapter_meta.items",
+    ] {
+        client.query(sql).execute().await.unwrap();
+    }
+    assert_metadata_reads(adapter.as_ref(), "adapter_meta").await;
+    assert_eq!(
+        adapter.primary_keys("adapter_meta", "items").await.unwrap(),
+        ["id"]
+    );
+    assert!(adapter.list_tables("missing").await.unwrap().is_empty());
+    adapter.drop_database("adapter_meta").await.unwrap();
 }

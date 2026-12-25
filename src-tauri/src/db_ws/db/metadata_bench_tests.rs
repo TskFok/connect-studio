@@ -1,5 +1,5 @@
 //! 仅供显式启动的临时 MySQL 夹具；不读取应用连接配置。
-use crate::db_ws::commands::database::{list_mysql_tables_batch, mysql_catalog_query};
+use crate::db_ws::db::mysql_metadata::{list_tables_batch, mysql_catalog_query};
 use mysql_async::prelude::*;
 use mysql_async::{Conn, Opts, OptsBuilder, Pool, PoolConstraints, PoolOpts};
 use std::path::PathBuf;
@@ -109,10 +109,7 @@ async fn metadata_access_isolated_sample() {
         checked(pool.disconnect().await, "关闭旧路径池");
         return;
     }
-    let result = checked(
-        list_mysql_tables_batch(&pool, &databases).await,
-        "批量目录查询",
-    );
+    let result = checked(list_tables_batch(&pool, &databases).await, "批量目录查询");
     let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
     let after = selects(&mut observer, id).await;
     assert_eq!(result.len(), count);
@@ -159,7 +156,7 @@ async fn metadata_access_isolated_permissions() {
         "metadata_empty".into(),
         "metadata'quote`\"]|fixture".into(),
     ];
-    let batch = checked(list_mysql_tables_batch(&pool, &databases).await, "目录语义");
+    let batch = checked(list_tables_batch(&pool, &databases).await, "目录语义");
     let old: Vec<mysql_async::Row> = checked(
         observer.query("SHOW TABLE STATUS FROM metadata_000").await,
         "SHOW 基线",
@@ -184,19 +181,19 @@ async fn metadata_access_isolated_permissions() {
     }
     assert!(batch[1].tables.is_empty());
     assert_eq!(batch[2].tables[0].name, "items");
-    assert!(list_mysql_tables_batch(&pool, &["metadata_missing".into()])
+    assert!(list_tables_batch(&pool, &["metadata_missing".into()])
         .await
         .is_err());
     let opts =
         Opts::from(OptsBuilder::from_opts(observer.opts().clone()).user(Some("metadata_limited")));
     let limited = Pool::new(opts);
     let visible = checked(
-        list_mysql_tables_batch(&limited, &["metadata_000".into()]).await,
+        list_tables_batch(&limited, &["metadata_000".into()]).await,
         "受限可见表",
     );
     assert_eq!(visible[0].tables.len(), 1);
     assert!(
-        list_mysql_tables_batch(&limited, &["metadata_000".into(), "metadata_001".into()])
+        list_tables_batch(&limited, &["metadata_000".into(), "metadata_001".into()])
             .await
             .is_err()
     );
@@ -204,7 +201,7 @@ async fn metadata_access_isolated_permissions() {
         OptsBuilder::from_opts(observer.opts().clone()).user(Some("metadata_show_only")),
     ));
     let empty = checked(
-        list_mysql_tables_batch(&show, &["metadata_000".into()]).await,
+        list_tables_batch(&show, &["metadata_000".into()]).await,
         "仅库可见权限",
     );
     assert!(empty[0].tables.is_empty());

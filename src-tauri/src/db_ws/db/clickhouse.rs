@@ -812,11 +812,6 @@ pub(crate) struct ClickHouseBatchTableRow {
     table: ClickHouseTableRow,
 }
 
-pub async fn list_tables(client: &Client, database: &str) -> Result<Vec<TableInfo>, String> {
-    let mut groups = list_tables_batch(client, &[database.to_string()]).await?;
-    Ok(groups.remove(0).tables)
-}
-
 pub async fn list_tables_batch(
     client: &Client,
     databases: &[String],

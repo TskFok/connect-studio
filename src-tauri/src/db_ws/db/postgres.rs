@@ -19,14 +19,15 @@ use crate::db_ws::db::table_pagination::{
 };
 use crate::db_ws::db::tls::{self, DbTlsMode};
 use crate::db_ws::models::types::{
-    ColumnInfo, ConnectionConfig, DatabaseTableList, QueryResult, SqlExecuteResult, TableInfo,
-    TablePageNavigation, TablePageResult,
+    ColumnInfo, ConnectionConfig, DatabaseTableList, QueryResult, SqlCompletionColumn,
+    SqlCompletionMetadata, SqlCompletionTable, SqlExecuteResult, TableInfo, TablePageNavigation,
+    TablePageResult,
 };
 use bytes::BytesMut;
 use deadpool_postgres::{Config as PgPoolConfig, Pool as PgPool, PoolConfig, Runtime, SslMode};
 use futures_util::TryStreamExt;
 use serde_json::Value as JsonValue;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 use tokio_postgres::types::{Format, IsNull, ToSql, Type};
@@ -248,11 +249,6 @@ pub(crate) fn list_tables_batch_sql() -> &'static str {
              WHERE n.nspname = ANY($1::text[]) \
                AND c.relkind IN ('r', 'p', 'v', 'm') \
              ORDER BY n.nspname, c.relname"
-}
-
-pub async fn list_tables(pool: &PgPool, schema: &str) -> Result<Vec<TableInfo>, String> {
-    let mut groups = list_tables_batch(pool, &[schema.to_string()]).await?;
-    Ok(groups.remove(0).tables)
 }
 
 pub async fn list_tables_batch(
@@ -712,6 +708,65 @@ async fn fetch_primary_keys_on_client(
         .await
         .map_err(|e| format!("查询主键信息失败: {}", e))?;
     Ok(rows.iter().map(|r| r.get::<_, String>(0)).collect())
+}
+
+/// 获取 SQL 补全元数据：schema、表、列。
+pub async fn get_sql_completion_metadata(
+    pool: &PgPool,
+    database: Option<String>,
+) -> Result<SqlCompletionMetadata, String> {
+    let databases = list_schemas(pool).await?;
+    let Some(schema) = database else {
+        return Ok(SqlCompletionMetadata {
+            databases,
+            tables: Vec::new(),
+            columns: Vec::new(),
+        });
+    };
+
+    let client = get_client_with_retry(pool).await?;
+    let rows = client
+        .query(
+            "SELECT c.relname AS table_name, \
+                            a.attname AS column_name, \
+                            pg_catalog.format_type(a.atttypid, a.atttypmod) AS column_type \
+                     FROM pg_catalog.pg_class c \
+                     JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                     LEFT JOIN pg_catalog.pg_attribute a \
+                            ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped \
+                     WHERE n.nspname = $1 AND c.relkind IN ('r', 'p', 'v', 'm', 'f') \
+                     ORDER BY c.relname, a.attnum",
+            &[&schema],
+        )
+        .await
+        .map_err(|e| format!("查询 SQL 补全元数据失败: {}", e))?;
+
+    let mut seen_tables = BTreeSet::new();
+    let mut tables = Vec::new();
+    let mut columns = Vec::new();
+
+    for row in rows {
+        let table_name: String = row.get("table_name");
+        if seen_tables.insert(table_name.clone()) {
+            tables.push(SqlCompletionTable {
+                name: table_name.clone(),
+            });
+        }
+        let column_name: Option<String> = row.get("column_name");
+        if let Some(name) = column_name {
+            columns.push(SqlCompletionColumn {
+                table: table_name,
+                name,
+                data_type: row.get("column_type"),
+            });
+        }
+    }
+
+    Ok(SqlCompletionMetadata {
+        databases,
+        tables,
+        columns,
+    })
 }
 
 pub async fn fetch_primary_keys(

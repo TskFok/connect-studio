@@ -1,5 +1,5 @@
 //! 显式运行的 MySQL 8.4 Linux 隔离验收，不读取应用连接配置。
-use crate::db_ws::commands::database::list_mysql_tables_batch;
+use crate::db_ws::db::mysql_metadata::list_tables_batch;
 use crate::db_ws::models::types::TableInfo;
 use mysql_async::prelude::*;
 use mysql_async::{Conn, Opts, OptsBuilder, Pool, PoolConstraints, PoolOpts, Row};
@@ -107,10 +107,7 @@ async fn assert_user_tables(
     let id = conn.id();
     drop(conn);
     let before = catalog_count(observer, id).await;
-    let groups = checked(
-        list_mysql_tables_batch(&pool, &[database.into()]).await,
-        user,
-    );
+    let groups = checked(list_tables_batch(&pool, &[database.into()]).await, user);
     assert_eq!(
         catalog_count(observer, id).await - before,
         if names.is_empty() { 2 } else { 1 }
@@ -157,9 +154,7 @@ async fn assert_user_denied(root_opts: &Opts, observer: &mut Conn, user: &str, d
     );
     let before = catalog_count(observer, id).await;
     assert!(
-        list_mysql_tables_batch(&pool, &[database.into()])
-            .await
-            .is_err(),
+        list_tables_batch(&pool, &[database.into()]).await.is_err(),
         "{user}"
     );
     let statements = catalog_count(observer, id).await - before;
@@ -173,7 +168,7 @@ async fn assert_user_denied(root_opts: &Opts, observer: &mut Conn, user: &str, d
 async fn metadata_mysql8_isolated_catalog_acceptance() {
     let (pool, mut observer, id, version) = fixture().await;
     let before_empty = catalog_count(&mut observer, id).await;
-    assert!(checked(list_mysql_tables_batch(&pool, &[]).await, "空请求").is_empty());
+    assert!(checked(list_tables_batch(&pool, &[]).await, "空请求").is_empty());
     assert_eq!(catalog_count(&mut observer, id).await - before_empty, 0);
 
     let requested = vec![
@@ -184,10 +179,7 @@ async fn metadata_mysql8_isolated_catalog_acceptance() {
         "metadata8case".into(),
     ];
     let before_batch = catalog_count(&mut observer, id).await;
-    let batch = checked(
-        list_mysql_tables_batch(&pool, &requested).await,
-        "五库集合目录",
-    );
+    let batch = checked(list_tables_batch(&pool, &requested).await, "五库集合目录");
     let batch_sql_count = catalog_count(&mut observer, id).await - before_batch;
     assert_eq!(
         batch_sql_count, 2,
@@ -195,7 +187,7 @@ async fn metadata_mysql8_isolated_catalog_acceptance() {
     );
     let before_nonempty = catalog_count(&mut observer, id).await;
     checked(
-        list_mysql_tables_batch(
+        list_tables_batch(
             &pool,
             &[
                 "metadata8".into(),
@@ -241,7 +233,7 @@ async fn metadata_mysql8_isolated_catalog_acceptance() {
 
     let wrong_case: Result<Vec<Row>, _> = observer.query("SHOW TABLE STATUS FROM METADATA8").await;
     assert!(matches!(wrong_case, Err(mysql_async::Error::Server(ref error)) if error.code == 1049));
-    assert!(list_mysql_tables_batch(&pool, &["METADATA8".into()])
+    assert!(list_tables_batch(&pool, &["METADATA8".into()])
         .await
         .is_err());
     let missing: Result<Vec<Row>, _> = observer
@@ -249,7 +241,7 @@ async fn metadata_mysql8_isolated_catalog_acceptance() {
         .await;
     assert!(matches!(missing, Err(mysql_async::Error::Server(ref error)) if error.code == 1049));
     assert!(
-        list_mysql_tables_batch(&pool, &["metadata8".into(), "metadata8_missing".into()])
+        list_tables_batch(&pool, &["metadata8".into(), "metadata8_missing".into()])
             .await
             .is_err()
     );
@@ -259,7 +251,7 @@ async fn metadata_mysql8_isolated_catalog_acceptance() {
     let limited = Pool::new(limited_opts.clone());
     let mut limited_legacy = checked(Conn::new(limited_opts).await, "建立单表 SELECT 账号连接");
     let visible = checked(
-        list_mysql_tables_batch(&limited, &["metadata8".into()]).await,
+        list_tables_batch(&limited, &["metadata8".into()]).await,
         "受限可见表",
     );
     let old_visible: Vec<Row> = checked(
@@ -276,7 +268,7 @@ async fn metadata_mysql8_isolated_catalog_acceptance() {
         .await;
     assert!(matches!(denied, Err(mysql_async::Error::Server(ref error)) if error.code == 1044));
     assert!(
-        list_mysql_tables_batch(&limited, &["metadata8".into(), "metadata8_hidden".into()])
+        list_tables_batch(&limited, &["metadata8".into(), "metadata8_hidden".into()])
             .await
             .is_err()
     );
@@ -290,7 +282,7 @@ async fn metadata_mysql8_isolated_catalog_acceptance() {
         show_legacy.query("SHOW TABLE STATUS FROM metadata8").await;
     assert!(matches!(old_denied, Err(mysql_async::Error::Server(ref error)) if error.code == 1044));
     assert!(
-        list_mysql_tables_batch(&show, &["metadata8".into(), "metadata8_empty".into()])
+        list_tables_batch(&show, &["metadata8".into(), "metadata8_empty".into()])
             .await
             .is_err(),
         "MySQL 8.4 仅 SHOW DATABASES 账号被原 SHOW 拒绝，集合查询也必须整批失败"

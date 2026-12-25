@@ -1,5 +1,5 @@
 //! 仅在显式创建的 PostgreSQL 17 隔离容器运行；不读取应用连接配置。
-use crate::db_ws::db::postgres::{list_tables, list_tables_batch};
+use crate::db_ws::db::postgres::list_tables_batch;
 use crate::db_ws::models::types::TableInfo;
 use deadpool_postgres::{Config, Pool, PoolConfig, Runtime};
 use serde_json::Value;
@@ -229,9 +229,10 @@ async fn metadata_access_isolated_postgres17() {
     drop(owner_client);
     assert_tables(
         &checked(
-            list_tables(&owner, "metadata_a").await,
-            "兼容单 schema 入口",
-        ),
+            list_tables_batch(&owner, &["metadata_a".into()]).await,
+            "单 schema 请求",
+        )[0]
+        .tables,
         &old_a,
     );
 

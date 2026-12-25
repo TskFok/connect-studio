@@ -295,11 +295,6 @@ pub(crate) fn list_tables_batch_sql(request_count: usize) -> String {
     )
 }
 
-pub async fn list_tables(pool: &SqlServerPool, schema: &str) -> Result<Vec<TableInfo>, String> {
-    let mut groups = list_tables_batch(pool, &[schema.to_string()]).await?;
-    Ok(groups.remove(0).tables)
-}
-
 pub async fn list_tables_batch(
     pool: &SqlServerPool,
     databases: &[String],

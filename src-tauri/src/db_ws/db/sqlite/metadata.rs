@@ -11,11 +11,6 @@ use std::collections::HashMap;
 
 use super::*;
 
-pub async fn list_tables(pool: &Pool, database: &str) -> Result<Vec<TableInfo>, String> {
-    let mut groups = list_tables_batch(pool, &[database.to_string()]).await?;
-    Ok(groups.remove(0).tables)
-}
-
 pub async fn list_tables_batch(
     pool: &Pool,
     databases: &[String],

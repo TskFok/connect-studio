@@ -616,14 +616,8 @@ impl ConnectionManager {
     ///
     /// 不会自动断开/清理连接，由调用方决定是否后续 `force_remove`。
     pub async fn ping(&self, conn_id: &str) -> bool {
-        match self.pool_for_ping(conn_id) {
-            Some(DatabasePoolHandle::MySql(pool)) => Self::ping_pool(&pool).await,
-            Some(DatabasePoolHandle::Postgres(handle)) => postgres::ping_pool(&handle.pool).await,
-            Some(DatabasePoolHandle::Sqlite(handle)) => sqlite::ping_pool(&handle.pool).await,
-            Some(DatabasePoolHandle::SqlServer(handle)) => sqlserver::ping_pool(&handle.pool).await,
-            Some(DatabasePoolHandle::ClickHouse(handle)) => {
-                clickhouse::ping_pool(&handle.client).await
-            }
+        match self.adapter_for_ping(conn_id) {
+            Some(adapter) => adapter.ping().await,
             None => false,
         }
     }
@@ -636,18 +630,10 @@ impl ConnectionManager {
             .map(|c| c.database.pool_handle())
     }
 
-    /// 对给定连接池执行带超时的 `SELECT 1` 存活探测；不接触管理器状态，可在锁外调用。
-    pub async fn ping_pool(pool: &Pool) -> bool {
-        let probe = async {
-            let mut conn = pool.get_conn().await.map_err(|e| e.to_string())?;
-            let _: Vec<i64> = conn.query("SELECT 1").await.map_err(|e| e.to_string())?;
-            Ok::<(), String>(())
-        };
-
-        matches!(
-            tokio::time::timeout(Duration::from_secs(3), probe).await,
-            Ok(Ok(()))
-        )
+    /// 同 `pool_for_ping`，返回引擎适配器。
+    pub fn adapter_for_ping(&self, conn_id: &str) -> Option<Box<dyn DatabaseAdapter>> {
+        self.pool_for_ping(conn_id)
+            .map(DatabasePoolHandle::into_adapter)
     }
 
     /// 当前是否存在指定 conn_id 的活跃连接

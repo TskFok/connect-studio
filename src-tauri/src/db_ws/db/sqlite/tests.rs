@@ -85,7 +85,8 @@ async fn metadata_batch_attached_connection_scope() {
     assert_eq!(result[3].tables[0].name, "same");
     assert_eq!(result[4].tables[0].name, "same");
     assert_eq!(
-        serde_json::to_value(list_tables(&pool, "main").await.unwrap()).unwrap(),
+        serde_json::to_value(&list_tables_batch(&pool, &["main".into()]).await.unwrap()[0].tables)
+            .unwrap(),
         serde_json::to_value(&result[2].tables).unwrap()
     );
     let other_connection = SqliteConfig::new(":memory:")
@@ -125,7 +126,8 @@ async fn metadata_batch_authorizer_and_missing_schema_fail_whole_request() {
     assert!(list_tables_batch(&pool, &["main".into(), "missing".into()])
         .await
         .is_err());
-    assert_eq!(list_tables(&pool, "main").await.unwrap()[0].name, "visible");
+    let visible = list_tables_batch(&pool, &["main".into()]).await.unwrap();
+    assert_eq!(visible[0].tables[0].name, "visible");
 }
 
 #[test]
@@ -781,7 +783,10 @@ async fn sqlite_metadata_lists_databases_tables_and_columns() {
     let databases = list_databases(&pool).await.expect("list databases");
     assert_eq!(databases, vec!["main"]);
 
-    let tables = list_tables(&pool, "main").await.expect("list tables");
+    let groups = list_tables_batch(&pool, &["main".into()])
+        .await
+        .expect("list tables");
+    let tables = &groups[0].tables;
     let users = tables
         .iter()
         .find(|t| t.name == "users")
