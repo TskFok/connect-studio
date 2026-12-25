@@ -3,10 +3,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::db_ws::db::connection::DatabasePoolHandle;
-use crate::db_ws::db::schema_compare::{
-    compare_table_columns, load_schema_snapshot, TableSnapshot,
-};
+use crate::db_ws::db::adapter::DatabaseAdapter;
+use crate::db_ws::db::schema_compare::{compare_table_columns, TableSnapshot};
 use crate::db_ws::models::types::{
     DatabaseSyncBlocker, DatabaseSyncOperation, DatabaseSyncOperationKind, DatabaseSyncPlanSummary,
     DatabaseSyncPreview, DatabaseSyncRequest, DatabaseSyncRisk, DatabaseSyncSkippedItem,
@@ -20,7 +18,7 @@ pub(crate) mod sqlite;
 pub(crate) mod sqlserver;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-pub(crate) enum ColumnSyncMetadata {
+pub enum ColumnSyncMetadata {
     MySql {
         generation_expression: String,
         primary_key_ordinal: Option<u32>,
@@ -74,7 +72,7 @@ pub(crate) enum ColumnSyncMetadata {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
-pub(crate) enum TableSyncMetadata {
+pub enum TableSyncMetadata {
     MySql {
         engine: String,
         create_options: String,
@@ -214,23 +212,11 @@ pub(crate) struct TablePlanContext<'a> {
 }
 
 pub(crate) async fn load_sync_schema_snapshot(
-    pool: DatabasePoolHandle,
+    adapter: &dyn DatabaseAdapter,
     database: &str,
 ) -> Result<SyncSchemaSnapshot, String> {
-    let tables = load_schema_snapshot(pool.clone(), database).await?;
-    let metadata = match pool {
-        DatabasePoolHandle::MySql(pool) => mysql::load_metadata(&pool, database).await?,
-        DatabasePoolHandle::Postgres(handle) => {
-            postgres::load_metadata(&handle.pool, database).await?
-        }
-        DatabasePoolHandle::Sqlite(handle) => sqlite::load_metadata(&handle.pool, database).await?,
-        DatabasePoolHandle::SqlServer(handle) => {
-            sqlserver::load_metadata(&handle.pool, database).await?
-        }
-        DatabasePoolHandle::ClickHouse(handle) => {
-            clickhouse::load_metadata(&handle.client, database).await?
-        }
-    };
+    let tables = adapter.schema_snapshot(database).await?;
+    let metadata = adapter.sync_metadata(database).await?;
     Ok(SyncSchemaSnapshot { tables, metadata })
 }
 

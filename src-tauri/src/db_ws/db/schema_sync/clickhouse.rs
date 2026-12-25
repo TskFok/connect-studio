@@ -174,6 +174,14 @@ pub(crate) async fn load_metadata(
     aggregate_metadata_rows(rows)
 }
 
+pub(crate) async fn execute_statement(client: &Client, sql: &str) -> Result<(), String> {
+    client
+        .query(sql)
+        .execute()
+        .await
+        .map_err(|error| format!("ClickHouse 同步 DDL 执行失败: {error}"))
+}
+
 fn engine_clause(engine_full: &str, keyword: &str, stops: &[&str]) -> Result<String, String> {
     let words = top_level_words(engine_full)?;
     let Some((_, keyword_end)) = words

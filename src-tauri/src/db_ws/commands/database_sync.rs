@@ -4,9 +4,8 @@ use super::temporary_database::{
     redact_error_text, temporary_connection_error, validate_endpoint_configs, validate_sync_target,
     TemporaryDatabaseConnection,
 };
-use crate::db_ws::db::connection::{get_conn_with_retry, DatabasePoolHandle};
-use crate::db_ws::db::postgres;
-use crate::db_ws::db::schema_compare::{compare_schema_snapshots, list_databases_for_compare};
+use crate::db_ws::db::adapter::DatabaseAdapter;
+use crate::db_ws::db::schema_compare::compare_schema_snapshots;
 use crate::db_ws::db::schema_sync::{
     build_database_sync_preview, load_sync_schema_snapshot, normalize_selected_tables,
     SyncSchemaSnapshot,
@@ -19,7 +18,6 @@ use crate::db_ws::models::types::{
     DatabaseSyncStatementSuccess, DatabaseType, ExecuteDatabaseSyncRequest,
 };
 use crate::db_ws::AppState;
-use mysql_async::prelude::Queryable;
 use std::future::Future;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
@@ -238,67 +236,6 @@ where
         pending_operation_ids: Vec::new(),
         cleanup_errors: Vec::new(),
         latest_compare_result: None,
-    }
-}
-
-async fn execute_sync_statement(pool: DatabasePoolHandle, sql: &str) -> Result<(), String> {
-    match pool {
-        DatabasePoolHandle::MySql(pool) => {
-            let mut connection = get_conn_with_retry(&pool)
-                .await
-                .map_err(|error| format!("MySQL 同步 DDL 获取连接失败: {error}"))?;
-            connection
-                .query_drop(sql)
-                .await
-                .map_err(|error| format!("MySQL 同步 DDL 执行失败: {error}"))
-        }
-        DatabasePoolHandle::Postgres(handle) => {
-            let client = postgres::get_client_with_retry(&handle.pool)
-                .await
-                .map_err(|error| format!("PostgreSQL 同步 DDL 获取连接失败: {error}"))?;
-            client
-                .batch_execute(sql)
-                .await
-                .map_err(|error| format!("PostgreSQL 同步 DDL 执行失败: {error}"))
-        }
-        DatabasePoolHandle::Sqlite(handle) => {
-            let sql = sql.to_string();
-            let connection = handle
-                .pool
-                .get()
-                .await
-                .map_err(|error| format!("SQLite 同步 DDL 获取连接失败: {error}"))?;
-            connection
-                .interact(move |connection| {
-                    connection
-                        .execute_batch(&sql)
-                        .map_err(|error| format!("SQLite 同步 DDL 执行失败: {error}"))
-                })
-                .await
-                .map_err(|error| format!("SQLite 同步 DDL 连接任务失败: {error}"))?
-        }
-        DatabasePoolHandle::SqlServer(handle) => {
-            let mut client = handle
-                .pool
-                .get()
-                .await
-                .map_err(|error| format!("SQL Server 同步 DDL 获取连接失败: {error}"))?;
-            let stream = client
-                .simple_query(sql)
-                .await
-                .map_err(|error| format!("SQL Server 同步 DDL 执行失败: {error}"))?;
-            stream
-                .into_results()
-                .await
-                .map(|_| ())
-                .map_err(|error| format!("SQL Server 同步 DDL 读取结果失败: {error}"))
-        }
-        DatabasePoolHandle::ClickHouse(handle) => handle
-            .client
-            .query(sql)
-            .execute()
-            .await
-            .map_err(|error| format!("ClickHouse 同步 DDL 执行失败: {error}")),
     }
 }
 
@@ -547,6 +484,17 @@ where
     build_database_sync_preview(database_type, request, &source_snapshot, &target_snapshot)
 }
 
+async fn list_adapter_databases(adapter: Arc<dyn DatabaseAdapter>) -> Result<Vec<String>, String> {
+    adapter.list_databases().await
+}
+
+async fn load_adapter_snapshot(
+    adapter: Arc<dyn DatabaseAdapter>,
+    database: String,
+) -> Result<SyncSchemaSnapshot, String> {
+    load_sync_schema_snapshot(adapter.as_ref(), &database).await
+}
+
 async fn preview_database_sync_with_saved(
     saved: &[ConnectionConfig],
     request: &DatabaseSyncRequest,
@@ -562,17 +510,17 @@ async fn preview_database_sync_with_saved(
         &source_name,
         &target_name,
         TemporaryDatabaseConnection::open,
-        |connection| connection.pool_handle(),
-        |source_pool, target_pool| async {
+        |connection| connection.adapter(),
+        |source_adapter, target_adapter| async {
             build_preview_with_loaders(
                 database_type,
                 &source_name,
                 &target_name,
-                source_pool,
-                target_pool,
+                source_adapter,
+                target_adapter,
                 &request,
-                list_databases_for_compare,
-                |pool, database| async move { load_sync_schema_snapshot(pool, &database).await },
+                list_adapter_databases,
+                load_adapter_snapshot,
             )
             .await
         },
@@ -598,14 +546,14 @@ async fn execute_database_sync_with_saved(
         &source_name,
         &target_name,
         TemporaryDatabaseConnection::open,
-        |connection| connection.pool_handle(),
-        |source_pool, target_pool| async {
-            execute_database_sync_on_pools(
+        |connection| connection.adapter(),
+        |source_adapter, target_adapter| async {
+            execute_database_sync_on_adapters(
                 database_type,
                 &source_name,
                 &target_name,
-                source_pool,
-                target_pool,
+                source_adapter,
+                target_adapter,
                 &request,
                 &input.plan_fingerprint,
                 progress_sink,
@@ -639,12 +587,12 @@ fn merge_execution_and_cleanup(
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn execute_database_sync_on_pools(
+async fn execute_database_sync_on_adapters(
     database_type: DatabaseType,
     source_name: &str,
     target_name: &str,
-    source_pool: DatabasePoolHandle,
-    target_pool: DatabasePoolHandle,
+    source_adapter: Arc<dyn DatabaseAdapter>,
+    target_adapter: Arc<dyn DatabaseAdapter>,
     request: &DatabaseSyncRequest,
     confirmed_fingerprint: &str,
     progress_sink: Option<DatabaseSyncProgressSink>,
@@ -653,25 +601,25 @@ async fn execute_database_sync_on_pools(
         database_type,
         source_name,
         target_name,
-        source_pool.clone(),
-        target_pool.clone(),
+        source_adapter.clone(),
+        target_adapter.clone(),
         request,
-        list_databases_for_compare,
-        |pool, database| async move { load_sync_schema_snapshot(pool, &database).await },
+        list_adapter_databases,
+        load_adapter_snapshot,
     )
     .await?;
     validate_plan_fingerprint(confirmed_fingerprint, &preview.plan_fingerprint)?;
     validate_executable_preview(&preview, request.include_drops)?;
 
-    let target_pool_for_execute = target_pool.clone();
+    let target_adapter_for_execute = target_adapter.clone();
     let progress_sink_for_execute = progress_sink.clone();
     let progress_fingerprint = confirmed_fingerprint.to_string();
     let mut result = execute_operations_with_progress(
         &preview.operations,
         move |sql| {
-            let target_pool = target_pool_for_execute.clone();
+            let target_adapter = target_adapter_for_execute.clone();
             let sql = sql.to_string();
-            async move { execute_sync_statement(target_pool, &sql).await }
+            async move { target_adapter.execute_sync_statement(&sql).await }
         },
         move |current, total| {
             emit_database_sync_progress(
@@ -698,8 +646,8 @@ async fn execute_database_sync_on_pools(
     );
 
     let (source_snapshot, target_snapshot) = tokio::join!(
-        load_sync_schema_snapshot(source_pool, &request.source.database),
-        load_sync_schema_snapshot(target_pool, &request.target.database)
+        load_sync_schema_snapshot(source_adapter.as_ref(), &request.source.database),
+        load_sync_schema_snapshot(target_adapter.as_ref(), &request.target.database)
     );
     let source_snapshot = source_snapshot.map_err(|error| {
         selected_database_error("源端", source_name, &request.source.database, &error)
@@ -1262,9 +1210,10 @@ mod tests {
         (saved.to_vec(), request)
     }
 
-    async fn live_execute(pool: &DatabasePoolHandle, statements: &[&str]) {
+    async fn live_execute(adapter: &dyn DatabaseAdapter, statements: &[&str]) {
         for sql in statements {
-            execute_sync_statement(pool.clone(), sql)
+            adapter
+                .execute_sync_statement(sql)
                 .await
                 .unwrap_or_else(|error| panic!("{sql}: {error}"));
         }
@@ -1301,10 +1250,8 @@ mod tests {
     }
 
     /// 每列的名称、类型、可空性、默认值、是否主键、额外属性和注释。
-    async fn live_columns(pool: &DatabasePoolHandle, schema: &str, table: &str) -> Vec<String> {
-        let snapshot = load_sync_schema_snapshot(pool.clone(), schema)
-            .await
-            .unwrap();
+    async fn live_columns(adapter: &dyn DatabaseAdapter, schema: &str, table: &str) -> Vec<String> {
+        let snapshot = load_sync_schema_snapshot(adapter, schema).await.unwrap();
         let table = snapshot.tables.iter().find(|item| item.name == table);
         table
             .unwrap()
@@ -1338,9 +1285,9 @@ mod tests {
         let connection = TemporaryDatabaseConnection::open(saved[0].clone())
             .await
             .unwrap();
-        let pool = connection.pool_handle();
+        let adapter = connection.adapter();
         live_execute(
-            &pool,
+            adapter.as_ref(),
             &[
                 "CREATE SCHEMA sync_types",
                 "CREATE SCHEMA sync_src",
@@ -1422,13 +1369,19 @@ mod tests {
             "raw|varbinary(max)|null||||",
             "version|timestamp|not null||||",
         ];
-        assert_eq!(live_columns(&pool, "sync_src", "created").await, created);
+        assert_eq!(
+            live_columns(adapter.as_ref(), "sync_src", "created").await,
+            created
+        );
 
         let remaining = live_sync(&saved, &request).await;
         assert!(remaining.is_empty(), "{remaining:#?}");
-        assert_eq!(live_columns(&pool, "sync_dst", "created").await, created);
         assert_eq!(
-            live_columns(&pool, "sync_dst", "it]e'ms").await,
+            live_columns(adapter.as_ref(), "sync_dst", "created").await,
+            created
+        );
+        assert_eq!(
+            live_columns(adapter.as_ref(), "sync_dst", "it]e'ms").await,
             [
                 "id|int|not null||pk||",
                 "phone|[sync_types].[pho]]ne]|not null|('none')|||",
@@ -1437,7 +1390,7 @@ mod tests {
             ]
         );
         assert_eq!(
-            live_columns(&pool, "sync_dst", "keyed").await,
+            live_columns(adapter.as_ref(), "sync_dst", "keyed").await,
             [
                 "id|bigint|not null||pk||",
                 "note|nvarchar(50)|not null|(N'a')|||备注",
@@ -1450,7 +1403,7 @@ mod tests {
 
         // 同步过的表再次变化时仍可继续同步，说明约束名、主键等原生元数据也已对齐。
         live_execute(
-            &pool,
+            adapter.as_ref(),
             &[
                 "ALTER TABLE sync_src.created ADD later int NULL",
                 "ALTER TABLE sync_src.[it]]e'ms] ADD later int NULL",
@@ -1464,7 +1417,7 @@ mod tests {
         assert!(remaining.is_empty(), "{remaining:#?}");
 
         live_execute(
-            &pool,
+            adapter.as_ref(),
             &[
                 "DROP TABLE sync_src.created, sync_src.[it]]e'ms], sync_src.keyed, \
                    sync_src.trimmed, sync_src.same",
@@ -1493,9 +1446,9 @@ mod tests {
         let connection = TemporaryDatabaseConnection::open(saved[0].clone())
             .await
             .unwrap();
-        let pool = connection.pool_handle();
+        let adapter = connection.adapter();
         live_execute(
-            &pool,
+            adapter.as_ref(),
             &[
                 "CREATE SCHEMA sync_udt_src",
                 "CREATE SCHEMA sync_udt_dst",
@@ -1533,7 +1486,7 @@ mod tests {
         );
 
         live_execute(
-            &pool,
+            adapter.as_ref(),
             &[
                 "DROP TABLE sync_udt_src.contacts, sync_udt_src.created, sync_udt_dst.contacts",
                 "DROP TYPE sync_udt_src.phone",
@@ -1557,9 +1510,9 @@ mod tests {
         let connection = TemporaryDatabaseConnection::open(saved[0].clone())
             .await
             .unwrap();
-        let pool = connection.pool_handle();
+        let adapter = connection.adapter();
         live_execute(
-            &pool,
+            adapter.as_ref(),
             &[
                 "CREATE SCHEMA sync_gap_src",
                 "CREATE SCHEMA sync_gap_dst",
@@ -1641,9 +1594,9 @@ mod tests {
 
         for schema in ["sync_gap_src", "sync_gap_dst"] {
             for table in ["same", "trimmed", "appended", "reordered", "inserted"] {
-                live_execute(&pool, &[&format!("DROP TABLE {schema}.{table}")]).await;
+                live_execute(adapter.as_ref(), &[&format!("DROP TABLE {schema}.{table}")]).await;
             }
-            live_execute(&pool, &[&format!("DROP SCHEMA {schema}")]).await;
+            live_execute(adapter.as_ref(), &[&format!("DROP SCHEMA {schema}")]).await;
         }
         connection.close().await.unwrap();
     }

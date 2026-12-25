@@ -1,6 +1,8 @@
+use crate::db_ws::db::adapter::DatabaseAdapter;
 use crate::db_ws::db::connection::{ActiveConnection, ConnectionManager, DatabasePoolHandle};
 use crate::db_ws::models::types::{ConnectionConfig, PASSWORD_REDACTED};
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 const TEMPORARY_CONNECTION_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -17,6 +19,10 @@ impl TemporaryDatabaseConnection {
 
     pub(crate) fn pool_handle(&self) -> DatabasePoolHandle {
         self.active.database.pool_handle()
+    }
+
+    pub(crate) fn adapter(&self) -> Arc<dyn DatabaseAdapter> {
+        Arc::from(self.pool_handle().into_adapter())
     }
 
     pub(crate) async fn close(self) -> Result<(), String> {

@@ -161,6 +161,16 @@ pub(crate) async fn load_metadata(
     Ok(aggregate_metadata_rows(mapped))
 }
 
+pub(crate) async fn execute_statement(pool: &Pool, sql: &str) -> Result<(), String> {
+    let mut connection = get_conn_with_retry(pool)
+        .await
+        .map_err(|error| format!("MySQL 同步 DDL 获取连接失败: {error}"))?;
+    connection
+        .query_drop(sql)
+        .await
+        .map_err(|error| format!("MySQL 同步 DDL 执行失败: {error}"))
+}
+
 async fn supports_generation_expression(conn: &mut mysql_async::Conn) -> Result<bool, String> {
     let rows: Vec<mysql_async::Row> = conn
         .exec(

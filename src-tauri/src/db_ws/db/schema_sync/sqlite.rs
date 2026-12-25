@@ -103,6 +103,22 @@ pub(crate) async fn load_metadata(
     .map_err(|error| format!("SQLite 同步元数据查询任务失败: {error}"))?
 }
 
+pub(crate) async fn execute_statement(pool: &Pool, sql: &str) -> Result<(), String> {
+    let sql = sql.to_string();
+    let connection = pool
+        .get()
+        .await
+        .map_err(|error| format!("SQLite 同步 DDL 获取连接失败: {error}"))?;
+    connection
+        .interact(move |connection| {
+            connection
+                .execute_batch(&sql)
+                .map_err(|error| format!("SQLite 同步 DDL 执行失败: {error}"))
+        })
+        .await
+        .map_err(|error| format!("SQLite 同步 DDL 连接任务失败: {error}"))?
+}
+
 pub(crate) fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
     let mut plan = PlanFragments::default();
     match (context.source, context.target) {

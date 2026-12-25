@@ -208,6 +208,22 @@ pub(crate) async fn load_metadata(
     Ok(aggregate_metadata_rows(mapped))
 }
 
+pub(crate) async fn execute_statement(pool: &SqlServerPool, sql: &str) -> Result<(), String> {
+    let mut client = pool
+        .get()
+        .await
+        .map_err(|error| format!("SQL Server 同步 DDL 获取连接失败: {error}"))?;
+    let stream = client
+        .simple_query(sql)
+        .await
+        .map_err(|error| format!("SQL Server 同步 DDL 执行失败: {error}"))?;
+    stream
+        .into_results()
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("SQL Server 同步 DDL 读取结果失败: {error}"))
+}
+
 fn row_string(row: &Row, column: &str) -> String {
     row_optional_string(row, column).unwrap_or_default()
 }

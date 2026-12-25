@@ -4,13 +4,12 @@ use super::temporary_database::{
     redact_error_text, temporary_connection_error, validate_endpoint_configs,
     TemporaryDatabaseConnection,
 };
-use crate::db_ws::db::connection::DatabasePoolHandle;
-use crate::db_ws::db::schema_compare::{
-    compare_schema_snapshots, list_databases_for_compare, load_schema_snapshot, TableSnapshot,
-};
+use crate::db_ws::db::adapter::DatabaseAdapter;
+use crate::db_ws::db::schema_compare::{compare_schema_snapshots, TableSnapshot};
 use crate::db_ws::models::types::{
     CompareEndpointInfo, ConnectionConfig, DatabaseCompareEndpointRequest, DatabaseCompareResult,
 };
+use std::sync::Arc;
 use tauri::AppHandle;
 use time::{format_description::well_known::Rfc3339, OffsetDateTime};
 
@@ -34,24 +33,22 @@ fn redact_command_result<T>(
 async fn load_selected_snapshot(
     side: &str,
     connection_name: &str,
-    pool: DatabasePoolHandle,
+    adapter: Arc<dyn DatabaseAdapter>,
     database: &str,
 ) -> Result<Vec<TableSnapshot>, String> {
-    let databases = list_databases_for_compare(pool.clone())
-        .await
-        .map_err(|error| {
-            format!(
-                "{}连接「{}」加载数据库列表失败: {}",
-                side, connection_name, error
-            )
-        })?;
+    let databases = adapter.list_databases().await.map_err(|error| {
+        format!(
+            "{}连接「{}」加载数据库列表失败: {}",
+            side, connection_name, error
+        )
+    })?;
     if !databases.iter().any(|name| name == database) {
         return Err(format!(
             "{}连接「{}」中的数据库/schema「{}」不存在",
             side, connection_name, database
         ));
     }
-    load_schema_snapshot(pool, database).await.map_err(|error| {
+    adapter.schema_snapshot(database).await.map_err(|error| {
         format!(
             "{}连接「{}」读取对比元数据失败: {}",
             side, connection_name, error
@@ -81,14 +78,12 @@ async fn list_compare_databases_with_saved(
     let temporary = TemporaryDatabaseConnection::open(config)
         .await
         .map_err(|error| temporary_connection_error("待对比", &connection_name, error))?;
-    let operation = list_databases_for_compare(temporary.pool_handle())
-        .await
-        .map_err(|error| {
-            format!(
-                "待对比连接「{}」加载数据库列表失败: {}",
-                connection_name, error
-            )
-        });
+    let operation = temporary.adapter().list_databases().await.map_err(|error| {
+        format!(
+            "待对比连接「{}」加载数据库列表失败: {}",
+            connection_name, error
+        )
+    });
     let cleanup = temporary.close().await;
     merge_single_operation_and_cleanup(operation, "待对比", cleanup)
 }
@@ -165,13 +160,13 @@ async fn compare_databases_with_saved(
         load_selected_snapshot(
             "源端",
             &source_name,
-            source_connection.pool_handle(),
+            source_connection.adapter(),
             &source_endpoint.database,
         ),
         load_selected_snapshot(
             "目标端",
             &target_name,
-            target_connection.pool_handle(),
+            target_connection.adapter(),
             &target_endpoint.database,
         )
     );

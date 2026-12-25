@@ -1,10 +1,13 @@
 use crate::db_ws::db::clickhouse::{self, ClickHousePoolHandle};
 use crate::db_ws::db::connection::DatabasePoolHandle;
+use crate::db_ws::db::schema_compare::TableSnapshot;
+use crate::db_ws::db::schema_sync::TableSyncMetadata;
 use crate::db_ws::db::sql_utils::{validate_column_extra, validate_column_type};
 use crate::db_ws::db::sqlserver::{self, SqlServerPool};
 use crate::db_ws::db::{
     clickhouse_ddl, mysql_ddl, mysql_metadata, mysql_objects, mysql_routines, mysql_triggers,
-    postgres, postgres_ddl, postgres_objects, sqlite, sqlserver_ddl, sqlserver_objects,
+    postgres, postgres_ddl, postgres_objects, schema_compare, schema_sync, sqlite, sqlserver_ddl,
+    sqlserver_objects,
 };
 use crate::db_ws::models::types::{
     AddColumnRequest, AddForeignKeyRequest, AlterColumnRequest, ColumnInfo, CreateIndexRequest,
@@ -16,6 +19,7 @@ use deadpool_postgres::Pool as PgPool;
 use deadpool_sqlite::Pool as SqlitePool;
 use futures_util::future::{ready, BoxFuture};
 use mysql_async::Pool;
+use std::collections::BTreeMap;
 
 /// 适配器异步方法的返回类型；读取元数据的方法同样使用。
 pub type DdlFuture<'a, T = ()> = BoxFuture<'a, Result<T, String>>;
@@ -29,7 +33,7 @@ pub struct DatabaseCharset<'a> {
 
 /// 各数据库引擎的统一入口，目前覆盖连接探活，库、表、列等目录信息的读取，
 /// 库、表、列、索引、外键和触发器的增删改及其 SQL 预览，索引、外键和触发器的查询，
-/// 以及存储过程、函数和定时事件的管理。
+/// 存储过程、函数和定时事件的管理，以及结构对比与同步。
 ///
 /// 「库」在 PostgreSQL / SQL Server 下指 schema。所有引擎相关的方法都没有默认实现：
 /// 不支持的操作必须由该引擎明确返回错误，新增引擎时遗漏会直接编译失败。
@@ -76,6 +80,18 @@ pub trait DatabaseAdapter: Send + Sync {
             Ok(groups.remove(0).tables)
         })
     }
+
+    /// 结构对比用的字段快照。
+    fn schema_snapshot<'a>(&'a self, database: &'a str) -> DdlFuture<'a, Vec<TableSnapshot>>;
+
+    /// 生成同步计划所需的引擎专有元数据，键为表名。
+    fn sync_metadata<'a>(
+        &'a self,
+        database: &'a str,
+    ) -> DdlFuture<'a, BTreeMap<String, TableSyncMetadata>>;
+
+    /// 执行同步计划中的一条语句，不额外包事务；计划逐条记录进度，失败时已执行的语句不回滚。
+    fn execute_sync_statement<'a>(&'a self, sql: &'a str) -> DdlFuture<'a>;
 
     fn create_database<'a>(&'a self, name: &'a str, charset: DatabaseCharset<'a>) -> DdlFuture<'a>;
 
@@ -532,6 +548,21 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
         Box::pin(mysql_metadata::fetch_primary_keys(
             &self.pool, database, table,
         ))
+    }
+
+    fn schema_snapshot<'a>(&'a self, database: &'a str) -> DdlFuture<'a, Vec<TableSnapshot>> {
+        Box::pin(schema_compare::mysql::load_snapshot(&self.pool, database))
+    }
+
+    fn sync_metadata<'a>(
+        &'a self,
+        database: &'a str,
+    ) -> DdlFuture<'a, BTreeMap<String, TableSyncMetadata>> {
+        Box::pin(schema_sync::mysql::load_metadata(&self.pool, database))
+    }
+
+    fn execute_sync_statement<'a>(&'a self, sql: &'a str) -> DdlFuture<'a> {
+        Box::pin(schema_sync::mysql::execute_statement(&self.pool, sql))
     }
 
     fn create_database<'a>(&'a self, name: &'a str, charset: DatabaseCharset<'a>) -> DdlFuture<'a> {
@@ -1058,6 +1089,23 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         Box::pin(postgres::fetch_primary_keys(&self.pool, database, table))
     }
 
+    fn schema_snapshot<'a>(&'a self, database: &'a str) -> DdlFuture<'a, Vec<TableSnapshot>> {
+        Box::pin(schema_compare::postgres::load_snapshot(
+            &self.pool, database,
+        ))
+    }
+
+    fn sync_metadata<'a>(
+        &'a self,
+        database: &'a str,
+    ) -> DdlFuture<'a, BTreeMap<String, TableSyncMetadata>> {
+        Box::pin(schema_sync::postgres::load_metadata(&self.pool, database))
+    }
+
+    fn execute_sync_statement<'a>(&'a self, sql: &'a str) -> DdlFuture<'a> {
+        Box::pin(schema_sync::postgres::execute_statement(&self.pool, sql))
+    }
+
     fn create_database<'a>(
         &'a self,
         name: &'a str,
@@ -1557,6 +1605,21 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
         Box::pin(sqlite::get_primary_keys(&self.pool, database, table))
     }
 
+    fn schema_snapshot<'a>(&'a self, database: &'a str) -> DdlFuture<'a, Vec<TableSnapshot>> {
+        Box::pin(schema_compare::sqlite::load_snapshot(&self.pool, database))
+    }
+
+    fn sync_metadata<'a>(
+        &'a self,
+        database: &'a str,
+    ) -> DdlFuture<'a, BTreeMap<String, TableSyncMetadata>> {
+        Box::pin(schema_sync::sqlite::load_metadata(&self.pool, database))
+    }
+
+    fn execute_sync_statement<'a>(&'a self, sql: &'a str) -> DdlFuture<'a> {
+        Box::pin(schema_sync::sqlite::execute_statement(&self.pool, sql))
+    }
+
     fn create_database<'a>(
         &'a self,
         _name: &'a str,
@@ -1997,6 +2060,23 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
 
     fn primary_keys<'a>(&'a self, database: &'a str, table: &'a str) -> DdlFuture<'a, Vec<String>> {
         Box::pin(sqlserver::fetch_edit_locator(&self.pool, database, table))
+    }
+
+    fn schema_snapshot<'a>(&'a self, database: &'a str) -> DdlFuture<'a, Vec<TableSnapshot>> {
+        Box::pin(schema_compare::sqlserver::load_snapshot(
+            &self.pool, database,
+        ))
+    }
+
+    fn sync_metadata<'a>(
+        &'a self,
+        database: &'a str,
+    ) -> DdlFuture<'a, BTreeMap<String, TableSyncMetadata>> {
+        Box::pin(schema_sync::sqlserver::load_metadata(&self.pool, database))
+    }
+
+    fn execute_sync_statement<'a>(&'a self, sql: &'a str) -> DdlFuture<'a> {
+        Box::pin(schema_sync::sqlserver::execute_statement(&self.pool, sql))
     }
 
     fn create_database<'a>(
@@ -2499,6 +2579,30 @@ impl DatabaseAdapter for ClickHouseDatabaseAdapter {
             &self.handle.client,
             database,
             table,
+        ))
+    }
+
+    fn schema_snapshot<'a>(&'a self, database: &'a str) -> DdlFuture<'a, Vec<TableSnapshot>> {
+        Box::pin(schema_compare::clickhouse::load_snapshot(
+            &self.handle.client,
+            database,
+        ))
+    }
+
+    fn sync_metadata<'a>(
+        &'a self,
+        database: &'a str,
+    ) -> DdlFuture<'a, BTreeMap<String, TableSyncMetadata>> {
+        Box::pin(schema_sync::clickhouse::load_metadata(
+            &self.handle.client,
+            database,
+        ))
+    }
+
+    fn execute_sync_statement<'a>(&'a self, sql: &'a str) -> DdlFuture<'a> {
+        Box::pin(schema_sync::clickhouse::execute_statement(
+            &self.handle.client,
+            sql,
         ))
     }
 

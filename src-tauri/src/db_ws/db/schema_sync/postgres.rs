@@ -123,6 +123,16 @@ pub(crate) async fn load_metadata(
     Ok(aggregate_metadata_rows(mapped))
 }
 
+pub(crate) async fn execute_statement(pool: &PgPool, sql: &str) -> Result<(), String> {
+    let client = get_client_with_retry(pool)
+        .await
+        .map_err(|error| format!("PostgreSQL 同步 DDL 获取连接失败: {error}"))?;
+    client
+        .batch_execute(sql)
+        .await
+        .map_err(|error| format!("PostgreSQL 同步 DDL 执行失败: {error}"))
+}
+
 pub(crate) fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
     let mut plan = PlanFragments::default();
     match (context.source, context.target) {

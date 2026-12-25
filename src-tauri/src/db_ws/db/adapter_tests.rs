@@ -2,6 +2,7 @@ use super::adapter::{DatabaseAdapter, DatabaseCharset};
 use super::clickhouse::ClickHousePoolHandle;
 use super::connection::DatabasePoolHandle;
 use super::postgres::{PostgresCancelTls, PostgresPoolHandle};
+use super::schema_sync::load_sync_schema_snapshot;
 use super::sqlite::SqlitePoolHandle;
 use super::sqlserver::build_sqlserver_pool;
 use crate::db_ws::models::types::{
@@ -1907,7 +1908,8 @@ async fn table_definition_and_database_info_keep_engine_specific_results() {
     }
 }
 
-/// 库中须有表 items(id 主键, name) 和视图 items_view(id)。
+/// 库中须有表 items(id 主键, name) 和视图 items_view(id)；各测试用 `execute_sync_statement` 建表，
+/// 同时验证它能执行该引擎的 DDL。
 async fn assert_metadata_reads(adapter: &dyn DatabaseAdapter, database: &str) {
     assert!(adapter.ping().await);
     let databases = adapter.list_databases().await.unwrap();
@@ -1938,6 +1940,21 @@ async fn assert_metadata_reads(adapter: &dyn DatabaseAdapter, database: &str) {
         ["id"]
     );
 
+    // 结构对比与同步只处理表，不含视图。
+    let snapshot = load_sync_schema_snapshot(adapter, database).await.unwrap();
+    assert_eq!(snapshot.tables.len(), 1);
+    assert_eq!(snapshot.tables[0].name, "items");
+    let columns = snapshot.tables[0].columns.iter();
+    assert_eq!(
+        columns
+            .map(|(name, column)| (name.as_str(), column.primary_key))
+            .collect::<Vec<_>>(),
+        [("id", true), ("name", false)]
+    );
+    assert_eq!(snapshot.metadata.keys().collect::<Vec<_>>(), ["items"]);
+    let error = adapter.execute_sync_statement("BROKEN").await.unwrap_err();
+    assert!(error.contains("同步 DDL"), "{error}");
+
     let completion = adapter.sql_completion_metadata(None).await.unwrap();
     assert_eq!(completion.databases, databases);
     assert!(completion.tables.is_empty() && completion.columns.is_empty());
@@ -1959,39 +1976,29 @@ async fn assert_metadata_reads(adapter: &dyn DatabaseAdapter, database: &str) {
 
 #[tokio::test]
 async fn sqlite_metadata_reads() {
-    let pool = sqlite_pool();
-    pool.get()
-        .await
-        .unwrap()
-        .interact(|conn| {
-            conn.execute_batch(
-                "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT);
-                 CREATE VIEW items_view AS SELECT id FROM items;",
-            )
-        })
-        .await
-        .unwrap()
-        .unwrap();
-    let adapter = DatabasePoolHandle::Sqlite(SqlitePoolHandle { pool }).into_adapter();
+    let adapter = sqlite_adapter();
+    for sql in [
+        "CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT)",
+        "CREATE VIEW items_view AS SELECT id FROM items",
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
     assert_metadata_reads(adapter.as_ref(), "main").await;
 }
 
 #[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
 async fn mysql_live_metadata_reads() {
-    use mysql_async::prelude::*;
     let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
     let (pool, adapter) = mysql_adapter(&url);
     let database = "adapter_meta`1";
     adapter.create_database(database, CHARSET).await.unwrap();
-    let mut conn = pool.get_conn().await.unwrap();
     for sql in [
         "CREATE TABLE `adapter_meta``1`.items (id int PRIMARY KEY, name varchar(20))",
         "CREATE VIEW `adapter_meta``1`.items_view AS SELECT id FROM `adapter_meta``1`.items",
     ] {
-        conn.query_drop(sql).await.unwrap();
+        adapter.execute_sync_statement(sql).await.unwrap();
     }
-    drop(conn);
 
     assert_metadata_reads(adapter.as_ref(), database).await;
     let info = adapter.database_info(database).await.unwrap();
@@ -2015,24 +2022,20 @@ async fn postgres_live_metadata_reads() {
     let url = std::env::var("DB_CONNECT_TEST_POSTGRES_URL").expect("isolated PostgreSQL URL");
     // 取表定义时会同时占用两条连接。
     let pool = postgres_pool(&url, 2);
-    pool.get()
-        .await
-        .unwrap()
-        .batch_execute(
-            "CREATE SCHEMA adapter_meta;
-             CREATE TABLE adapter_meta.items (id int PRIMARY KEY, name text);
-             CREATE VIEW adapter_meta.items_view AS SELECT id FROM adapter_meta.items;",
-        )
-        .await
-        .unwrap();
-    let adapter = postgres_adapter(pool.clone());
+    let adapter = postgres_adapter(pool);
+    for sql in [
+        "CREATE SCHEMA adapter_meta",
+        "CREATE TABLE adapter_meta.items (id int PRIMARY KEY, name text)",
+        "CREATE VIEW adapter_meta.items_view AS SELECT id FROM adapter_meta.items",
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
     assert_metadata_reads(adapter.as_ref(), "adapter_meta").await;
     let definition = adapter.table_definition("adapter_meta", "items").await;
     assert!(definition.unwrap().contains("CREATE TABLE"));
     assert!(adapter.list_tables("missing").await.unwrap().is_empty());
-    let client = pool.get().await.unwrap();
-    client
-        .batch_execute("DROP SCHEMA adapter_meta CASCADE")
+    adapter
+        .execute_sync_statement("DROP SCHEMA adapter_meta CASCADE")
         .await
         .unwrap();
 }
@@ -2040,38 +2043,29 @@ async fn postgres_live_metadata_reads() {
 #[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
 async fn sqlserver_live_metadata_reads() {
-    let (pool, adapter) = sqlserver_live_adapter();
-    let run = |sql: &'static str| {
-        let pool = pool.clone();
-        async move {
-            let mut client = pool.get().await.unwrap();
-            client
-                .simple_query(sql)
-                .await
-                .unwrap()
-                .into_results()
-                .await
-                .unwrap();
-        }
-    };
-    adapter
-        .create_database("adapter_meta", CHARSET)
-        .await
-        .unwrap();
-    run("CREATE TABLE adapter_meta.items (id int NOT NULL PRIMARY KEY, name nvarchar(20))").await;
-    run("CREATE VIEW adapter_meta.items_view AS SELECT id FROM adapter_meta.items").await;
+    let (_, adapter) = sqlserver_live_adapter();
+    for sql in [
+        "CREATE SCHEMA adapter_meta",
+        "CREATE TABLE adapter_meta.items (id int NOT NULL PRIMARY KEY, name nvarchar(20))",
+        "CREATE VIEW adapter_meta.items_view AS SELECT id FROM adapter_meta.items",
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
     assert_metadata_reads(adapter.as_ref(), "adapter_meta").await;
     assert!(adapter.list_tables("missing").await.unwrap().is_empty());
-    run("DROP VIEW adapter_meta.items_view").await;
-    run("DROP TABLE adapter_meta.items").await;
-    run("DROP SCHEMA adapter_meta").await;
+    for sql in [
+        "DROP VIEW adapter_meta.items_view",
+        "DROP TABLE adapter_meta.items",
+        "DROP SCHEMA adapter_meta",
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
 }
 
 #[tokio::test]
 #[ignore = "需要 CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD 指向隔离测试实例"]
 async fn clickhouse_live_metadata_reads() {
     let adapter = clickhouse_adapter(clickhouse_live_client());
-    let client = clickhouse_live_client();
     adapter
         .create_database("adapter_meta", CHARSET)
         .await
@@ -2080,7 +2074,7 @@ async fn clickhouse_live_metadata_reads() {
         "CREATE TABLE adapter_meta.items (id UInt64, name String) ENGINE = MergeTree ORDER BY id",
         "CREATE VIEW adapter_meta.items_view AS SELECT id FROM adapter_meta.items",
     ] {
-        client.query(sql).execute().await.unwrap();
+        adapter.execute_sync_statement(sql).await.unwrap();
     }
     assert_metadata_reads(adapter.as_ref(), "adapter_meta").await;
     assert!(adapter.list_tables("missing").await.unwrap().is_empty());
