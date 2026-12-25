@@ -57,6 +57,17 @@ impl TokenDone {
     pub(crate) fn rows(&self) -> u64 {
         self.done_rows
     }
+
+    /// The row count, unless the statement does not have one. Under `NOCOUNT ON` the
+    /// server clears the flag but still sends the count.
+    pub(crate) fn reported_rows(&self) -> Option<u64> {
+        (self.status.contains(DoneStatus::Count) || self.done_rows > 0).then_some(self.done_rows)
+    }
+
+    pub(crate) fn is_select(&self) -> bool {
+        const SELECT: u16 = 0xC1;
+        self.cur_cmd == SELECT
+    }
 }
 
 impl Encode<BytesMut> for TokenDone {

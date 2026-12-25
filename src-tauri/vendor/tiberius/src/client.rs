@@ -16,7 +16,7 @@ pub(crate) use connection::*;
 
 use crate::tds::stream::ReceivedToken;
 use crate::{
-    result::ExecuteResult,
+    result::{batch_items, BatchItem, ExecuteResult},
     tds::{
         codec::{self, IteratorJoin},
         stream::{QueryStream, TokenStream},
@@ -26,7 +26,7 @@ use crate::{
 use codec::{BatchRequest, ColumnData, PacketHeader, RpcParam, RpcProcId, TokenRpcRequest};
 use enumflags2::BitFlags;
 use futures_util::io::{AsyncRead, AsyncWrite};
-use futures_util::stream::TryStreamExt;
+use futures_util::stream::{BoxStream, TryStreamExt};
 use std::{borrow::Cow, fmt::Debug};
 
 /// `Client` is the main entry point to the SQL Server, providing query
@@ -251,28 +251,26 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         Ok(result)
     }
 
-    /// Whether the server has an open transaction on this connection, as of the
-    /// last response read from it.
-    pub fn in_transaction(&self) -> bool {
-        self.connection.context().transaction_descriptor() != [0; 8]
-    }
-
-    /// Execute a SQL batch and report the affected rows, without sending the
-    /// statement through `sp_executesql` as [`execute`] does. Session state set by
-    /// the batch (temporary tables, `USE`, `SET`, transactions) stays in effect.
+    /// Execute a SQL batch and stream everything it returns, in order: every result
+    /// set and the outcome of every statement. Unlike [`execute`], the batch is not
+    /// sent through `sp_executesql`, so session state set by it (temporary tables,
+    /// `USE`, `SET`, transactions) stays in effect.
+    ///
+    /// The server may continue with the next statement after an error, so the first
+    /// error is only returned at the end of the stream.
     ///
     /// [`execute`]: #method.execute
-    pub async fn execute_batch<'a>(
-        &mut self,
-        query: impl Into<Cow<'a, str>>,
-    ) -> crate::Result<ExecuteResult> {
+    pub async fn batch<'a, 'b>(
+        &'a mut self,
+        query: impl Into<Cow<'b, str>>,
+    ) -> crate::Result<BoxStream<'a, crate::Result<BatchItem>>> {
         self.connection.flush_stream().await?;
 
         let req = BatchRequest::new(query, self.connection.context().transaction_descriptor());
         let id = self.connection.context_mut().next_packet_id();
         self.connection.send(PacketHeader::batch(id), req).await?;
 
-        ExecuteResult::new(&mut self.connection).await
+        Ok(batch_items(TokenStream::new(&mut self.connection).try_unfold()))
     }
 
     /// Execute a `BULK INSERT` statement, efficiantly storing a large number of

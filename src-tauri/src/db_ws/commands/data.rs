@@ -229,7 +229,8 @@ fn sql_execution<'a>(state: &'a AppState, conn_id: &'a str, id: &'a str) -> SqlE
     }
 }
 
-/// 在同一个会话中依次执行多条 SQL 语句，遇到错误即停止。每条语句成功后立即经 `on_result` 回传结果。
+/// 在同一个会话中依次执行多条 SQL 语句，遇到错误即停止。每条语句成功后立即经 `on_result` 回传结果，
+/// SQL Server 的一条语句是一个批次，可以有多个结果。
 ///
 /// 执行结束时仍未提交的事务会被回滚，并在返回值的 `notice` 中说明。返回值可能先于 `on_result`
 /// 的消息到达前端，前端按 `completed` 等待。

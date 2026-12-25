@@ -436,7 +436,8 @@ export const commands = {
 	 */
 	executeSql: (connId: string, database: string | null, sql: string, executionId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SqlExecuteResult_Serialize>("execute_sql", { connId, database, sql, executionId }, options),
 	/**
-	 * 在同一个会话中依次执行多条 SQL 语句，遇到错误即停止。每条语句成功后立即经 `on_result` 回传结果。
+	 * 在同一个会话中依次执行多条 SQL 语句，遇到错误即停止。每条语句成功后立即经 `on_result` 回传结果，
+	 * SQL Server 的一条语句是一个批次，可以有多个结果。
 	 * 
 	 * 执行结束时仍未提交的事务会被回滚，并在返回值的 `notice` 中说明。返回值可能先于 `on_result`
 	 * 的消息到达前端，前端按 `completed` 等待。
@@ -4575,10 +4576,10 @@ export type SqlCompletionTable = {
 	name: string,
 };
 
-/**  SQL 执行结果 */
+/**  SQL 执行结果。SQL Server 的一个批次可以有多个结果，其他引擎每条语句只有一个 */
 export type SqlExecuteResult = SqlExecuteResult_Serialize | SqlExecuteResult_Deserialize;
 
-/**  SQL 执行结果 */
+/**  SQL 执行结果。SQL Server 的一个批次可以有多个结果，其他引擎每条语句只有一个 */
 export type SqlExecuteResult_Deserialize = {
 	/**  结果类型: "select", "modify", "error" */
 	result_type: string,
@@ -4592,9 +4593,11 @@ export type SqlExecuteResult_Deserialize = {
 	message: string,
 	/**  执行耗时 (毫秒) */
 	execution_time_ms: number,
+	/**  同一条语句还有后续结果，或在此之后出错 */
+	has_more?: boolean,
 };
 
-/**  SQL 执行结果 */
+/**  SQL 执行结果。SQL Server 的一个批次可以有多个结果，其他引擎每条语句只有一个 */
 export type SqlExecuteResult_Serialize = {
 	/**  结果类型: "select", "modify", "error" */
 	result_type: string,
@@ -4608,26 +4611,28 @@ export type SqlExecuteResult_Serialize = {
 	message: string,
 	/**  执行耗时 (毫秒) */
 	execution_time_ms: number,
+	/**  同一条语句还有后续结果，或在此之后出错 */
+	has_more?: boolean,
 };
 
-/**  一次执行多条语句的结束状态，各语句的结果另行逐条回传 */
+/**  一次执行多条语句的结束状态，各语句的结果另行逐个回传 */
 export type SqlScriptSummary = SqlScriptSummary_Serialize | SqlScriptSummary_Deserialize;
 
-/**  一次执行多条语句的结束状态，各语句的结果另行逐条回传 */
+/**  一次执行多条语句的结束状态，各语句的结果另行逐个回传 */
 export type SqlScriptSummary_Deserialize = {
-	/**  成功并已回传结果的语句数 */
+	/**  已回传的结果数 */
 	completed: number,
-	/**  停止执行的原因，属于第 `completed + 1` 条语句 */
+	/**  停止执行的原因，属于第一条没有执行完的语句 */
 	error?: string | null,
 	/**  需要告知用户的情况，如未提交的事务已回滚 */
 	notice?: string | null,
 };
 
-/**  一次执行多条语句的结束状态，各语句的结果另行逐条回传 */
+/**  一次执行多条语句的结束状态，各语句的结果另行逐个回传 */
 export type SqlScriptSummary_Serialize = {
-	/**  成功并已回传结果的语句数 */
+	/**  已回传的结果数 */
 	completed: number,
-	/**  停止执行的原因，属于第 `completed + 1` 条语句 */
+	/**  停止执行的原因，属于第一条没有执行完的语句 */
 	error: string | null,
 	/**  需要告知用户的情况，如未提交的事务已回滚 */
 	notice: string | null,

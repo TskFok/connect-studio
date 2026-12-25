@@ -134,6 +134,7 @@ pub(super) fn run_sql_on_conn(
             affected_rows: None,
             message: format!("返回 {} 行 (耗时 {}ms)", row_count, elapsed),
             execution_time_ms: elapsed,
+            has_more: false,
         });
     }
 
@@ -149,6 +150,7 @@ pub(super) fn run_sql_on_conn(
         affected_rows: Some(affected),
         message: format!("执行成功, 影响 {} 行 (耗时 {}ms)", affected, elapsed),
         execution_time_ms: elapsed,
+        has_more: false,
     })
 }
 

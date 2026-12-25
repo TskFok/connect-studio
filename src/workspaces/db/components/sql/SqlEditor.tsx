@@ -611,7 +611,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
           executionId,
           (res) => {
             const stmt = statements[successfulSql.length];
-            successfulSql.push(stmt);
+            if (!res.has_more) successfulSql.push(stmt);
             successfulModification ||= res.result_type === "modify";
             // 快捷键或重挂载可能已开始另一轮执行，旧脚本不得继续或覆盖新结果。
             if (!isCurrentExecution(cid, executionId)) {
@@ -626,7 +626,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
             };
             executionResults.push(statement);
             if (res.rows?.length) {
-              const cacheKey = `${cid}:sql:${executionId}:${successfulSql.length}`;
+              const cacheKey = `${cid}:sql:${executionId}:${executionResults.length}`;
               statement.cacheKey = cacheKey;
               statement.retention = "resident";
               statement.retainedRowCount = res.rows.length;

@@ -66,6 +66,16 @@ describe("sqlUtils", () => {
       ]);
     });
 
+    it("SQL Server 的 GO 次数过大时保留原文，不生成海量语句", () => {
+      expect(splitSqlStatements("SELECT 1\nGO 10000", "sqlserver")).toHaveLength(
+        10_000
+      );
+      for (const count of ["10001", "99999999999999999999"]) {
+        const sql = `SELECT 1\nGO ${count}\nSELECT 2`;
+        expect(splitSqlStatements(sql, "sqlserver")).toEqual([sql]);
+      }
+    });
+
     // 与 src-tauri/src/db_ws/db/sql_script.rs 的 mysql_delimiter_* 用例保持一致。
     describe("MySQL DELIMITER", () => {
       it.each([";;", "//", "$$", "|", "END_OF"])(
@@ -145,7 +155,7 @@ describe("sqlUtils", () => {
         ]);
       });
 
-      it.each(["postgres", "sqlite", "sqlserver", "clickhouse"] as const)(
+      it.each(["postgres", "sqlite", "clickhouse"] as const)(
         "%s 不识别 DELIMITER",
         (dialect) => {
           expect(

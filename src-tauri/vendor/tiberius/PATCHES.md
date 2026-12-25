@@ -50,8 +50,8 @@ CARGO_TARGET_DIR=/tmp/db-connect-tiberius-target cargo test --manifest-path src-
 
 `native-tls` 特性下该变体不存在，上述 native-tls 测试命令不受影响。
 
-## 以批处理执行语句并返回影响行数
+## 流式读取批处理的全部结果
 
-`src/client.rs` 新增 `Client::execute_batch()`：与 `simple_query()` 一样发送批处理，但像 `execute()` 一样返回影响行数。上游的 `execute()` 总是经过 `sp_executesql`，其中创建的临时表、`USE` 和 `SET` 在语句结束时失效，`BEGIN TRAN` 会报错误 266，无法用于需要保持会话的 SQL 编辑器。
+`src/client.rs` 新增 `Client::batch()`：与 `simple_query()` 一样发送批处理，但按顺序返回其中的每个结果集、每条语句的行数、出错位置和事务的开始与结束（`src/result.rs` 的 `BatchItem`）。`TokenDone` 为此增加 `reported_rows()` 和 `is_select()`。
 
-`Client::in_transaction()` 读取驱动已经在维护的事务描述符，用于判断批处理结束后是否仍有未提交的事务，不发送请求。
+上游的两种方式都不适合 SQL 编辑器：`execute()` 总是经过 `sp_executesql`，其中创建的临时表、`USE` 和 `SET` 在语句结束时失效，`BEGIN TRAN` 会报错误 266；`simple_query()` 不返回影响行数。

@@ -4,8 +4,8 @@ use crate::db_ws::db::dialect::SQLSERVER_DIALECT;
 use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 use crate::db_ws::db::result_budget::{collect_rows, ResultBudget};
 use crate::db_ws::db::sql_execution::{
-    run_registered, RunningQuery, ScriptOutcome, SqlExecution, SqlScript, TransactionEnd,
-    TRANSACTION_CHECK_BUDGET,
+    run_registered, ResultSink, RunningQuery, ScriptOutcome, SqlExecution, SqlScript,
+    TransactionEnd, TRANSACTION_CHECK_BUDGET,
 };
 use crate::db_ws::db::sql_utils::{
     sqlserver_count_query, sqlserver_id, sqlserver_paginated_select,
@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tiberius::{AuthMethod, ColumnData, Config as TiberiusConfig, EncryptionLevel, Row};
+use tiberius::{AuthMethod, BatchItem, ColumnData, Config as TiberiusConfig, EncryptionLevel, Row};
 
 pub type SqlServerPool = Pool<SqlServerConnectionManager>;
 type SqlServerPooledConnection<'a> = PooledConnection<'a, SqlServerConnectionManager>;
@@ -745,21 +745,28 @@ pub async fn execute_script(
 }
 
 async fn run_script(pool: &SqlServerPool, script: &SqlScript) -> Result<ScriptOutcome, String> {
+    // 除了只有查询的脚本，结束后都关闭连接，使 USE、SET、临时表等会话状态随之消失。
+    let queries_only = script
+        .statements
+        .iter()
+        .all(|sql| SQLSERVER_DIALECT.leaves_session_unchanged(sql));
     let mut client = get_client_with_retry(pool).await?;
     let mut error = None;
-    // 出错时服务器可能已自行回滚，因此保留出错之前的状态。
+    if !queries_only {
+        // 默认情况下，约束冲突等错误只终止当前语句，服务器会继续执行批次中的后续语句，
+        // 例如归档失败后仍然删除原数据。开启后与其他引擎一样，遇到错误即停止。
+        error = drain_simple_query(&mut client, "SET XACT_ABORT ON", "设置会话选项失败")
+            .await
+            .err();
+    }
     let mut in_transaction = false;
-    for sql in &script.statements {
-        let result = match script.stop.check() {
-            Ok(()) => run_sql_on_client(&mut client, sql, script.read_only).await,
-            Err(e) => Err(e),
-        };
-        match result {
-            Ok(result) => {
-                in_transaction = client.in_transaction();
-                (script.on_result)(result);
-            }
-            Err(e) => {
+    if error.is_none() {
+        for sql in &script.statements {
+            let result = match script.stop.check() {
+                Ok(()) => run_batch(&mut client, sql, script, &mut in_transaction).await,
+                Err(e) => Err(e),
+            };
+            if let Err(e) = result {
                 error = Some(e);
                 break;
             }
@@ -778,11 +785,6 @@ async fn run_script(pool: &SqlServerPool, script: &SqlScript) -> Result<ScriptOu
         )
         .await;
     }
-    // 除了只有查询的脚本，都关闭连接，使 USE、SET、临时表等会话状态随之消失。
-    let queries_only = script
-        .statements
-        .iter()
-        .all(|sql| SQLSERVER_DIALECT.leaves_session_unchanged(sql));
     if error.is_some() || !queries_only {
         drop(client.take());
     }
@@ -796,36 +798,162 @@ async fn run_script(pool: &SqlServerPool, script: &SqlScript) -> Result<ScriptOu
     })
 }
 
+/// 单个批次最多回传的结果数，避免循环中的查询产生无限多的结果。
+const MAX_BATCH_RESULTS: usize = 1000;
+
+/// 按顺序回传一个批次的结果。推迟一个结果再发送，才能知道它后面是否还有内容。
+struct BatchResults<'a> {
+    on_result: &'a ResultSink,
+    pending: Option<SqlExecuteResult>,
+    count: usize,
+    started: Instant,
+}
+
+impl BatchResults<'_> {
+    fn send_pending(&mut self, has_more: bool) {
+        if let Some(mut result) = self.pending.take() {
+            result.has_more = has_more;
+            (self.on_result)(result);
+        }
+    }
+
+    fn push(&mut self, mut result: SqlExecuteResult, summary: String) -> Result<(), String> {
+        if self.count >= MAX_BATCH_RESULTS {
+            return Err(format!(
+                "单个批次返回的结果超过 {MAX_BATCH_RESULTS} 个，请减少循环中的查询或用 GO 分批执行"
+            ));
+        }
+        self.count += 1;
+        self.send_pending(true);
+        let elapsed = self.started.elapsed().as_millis() as u64;
+        self.started = Instant::now();
+        result.message = format!("{summary} (耗时 {elapsed}ms)");
+        result.execution_time_ms = elapsed;
+        self.pending = Some(result);
+        Ok(())
+    }
+
+    fn push_rows(&mut self, columns: Vec<String>, rows: Vec<Vec<JsonValue>>) -> Result<(), String> {
+        let summary = format!("返回 {} 行", rows.len());
+        let result = SqlExecuteResult {
+            result_type: "select".to_string(),
+            columns: Some(columns),
+            rows: Some(rows),
+            affected_rows: None,
+            message: String::new(),
+            execution_time_ms: 0,
+            has_more: false,
+        };
+        self.push(result, summary)
+    }
+
+    fn push_affected(&mut self, affected: u64) -> Result<(), String> {
+        let result = SqlExecuteResult {
+            result_type: "modify".to_string(),
+            columns: None,
+            rows: None,
+            affected_rows: Some(affected),
+            message: String::new(),
+            execution_time_ms: 0,
+            has_more: false,
+        };
+        self.push(result, format!("执行成功, 影响 {affected} 行"))
+    }
+}
+
+/// 执行一个批次并回传其中的每个结果集；相邻的写语句合并为一个结果，影响行数相加。
+/// `in_transaction` 随批次中事务的开始和结束更新，被服务器因出错而回滚的事务仍算作遗留。
+///
 /// 以批处理而非 sp_executesql 执行：后者结束时会删除临时表、还原 USE 和 SET，
 /// 并在事务数变化时报错误 266。
-async fn run_sql_on_client(
+async fn run_batch(
     client: &mut SqlServerPooledConnection<'_>,
     sql: &str,
-    read_only: bool,
-) -> Result<SqlExecuteResult, String> {
-    if read_only && !sqlserver_sql_editor_allowed_on_read_only_connection(sql) {
+    script: &SqlScript,
+    in_transaction: &mut bool,
+) -> Result<(), String> {
+    if script.read_only && !sqlserver_sql_editor_allowed_on_read_only_connection(sql) {
         return Err(SQLSERVER_READ_ONLY_ERROR.to_string());
     }
-    let start = Instant::now();
-    if SQLSERVER_DIALECT.sql_editor_returns_result_set(sql) {
-        return materialize_limited_sql(client, sql, start).await;
+    let mut results = BatchResults {
+        on_result: &script.on_result,
+        pending: None,
+        count: 0,
+        started: Instant::now(),
+    };
+    let result = read_batch(client, sql, &mut results, in_transaction).await;
+    // 出错的语句没有结果，此前的结果后面仍有内容。
+    results.send_pending(result.is_err());
+    result
+}
+
+async fn read_batch(
+    client: &mut SqlServerPooledConnection<'_>,
+    sql: &str,
+    results: &mut BatchResults<'_>,
+    in_transaction: &mut bool,
+) -> Result<(), String> {
+    let failed =
+        |e: tiberius::error::Error| normalize_sqlserver_error("执行 SQL 失败", e.to_string());
+    let writes = SQLSERVER_DIALECT.batch_contains_write(sql);
+    let mut stream = client.batch(sql).await.map_err(failed)?;
+    let mut query: Option<(Vec<String>, Vec<Vec<JsonValue>>, ResultBudget)> = None;
+    let mut affected: Option<u64> = None;
+    let mut reported_write = false;
+    let mut errored = false;
+    // 出错前执行完的非查询语句，如 DDL。
+    let mut completed = false;
+    let end = loop {
+        let item = match stream.try_next().await {
+            Ok(Some(item)) => item,
+            Ok(None) => break Ok(()),
+            Err(e) => break Err(failed(e)),
+        };
+        match item {
+            BatchItem::Columns(columns) => {
+                if let Some(affected) = affected.take() {
+                    reported_write = true;
+                    results.push_affected(affected)?;
+                }
+                let columns: Vec<_> = columns.iter().map(|c| c.name().to_string()).collect();
+                let mut budget = ResultBudget::default();
+                budget.add_columns(&columns)?;
+                query = Some((columns, Vec::new(), budget));
+            }
+            BatchItem::Row(row) => {
+                if let Some((_, rows, budget)) = &mut query {
+                    let values = row_to_json(&row);
+                    budget.add_row(&values)?;
+                    rows.push(values);
+                }
+            }
+            BatchItem::Done { rows, select } => {
+                if let Some((columns, rows, _)) = query.take() {
+                    results.push_rows(columns, rows)?;
+                }
+                // `SELECT @x = ...` 也报告行数，但没有写入。
+                if !select {
+                    completed |= !errored;
+                    if let Some(rows) = rows {
+                        affected = Some(affected.unwrap_or(0) + rows);
+                    }
+                }
+            }
+            BatchItem::Error => {
+                query = None;
+                errored = true;
+            }
+            BatchItem::BeginTransaction => *in_transaction = true,
+            BatchItem::CommitTransaction => *in_transaction = false,
+            BatchItem::RollbackTransaction => *in_transaction &= errored,
+        }
+    };
+    // DDL、存储过程等写入不报告行数，也要回传结果，使元数据缓存失效。
+    let unreported_write = writes && !reported_write && (end.is_ok() || completed);
+    if affected.is_some() || unreported_write || (end.is_ok() && results.count == 0) {
+        results.push_affected(affected.unwrap_or(0))?;
     }
-
-    let affected = client
-        .execute_batch(sql)
-        .await
-        .map_err(|e| normalize_sqlserver_error("执行 SQL 失败", e.to_string()))?
-        .total();
-    let elapsed = start.elapsed().as_millis() as u64;
-
-    Ok(SqlExecuteResult {
-        result_type: "modify".to_string(),
-        columns: None,
-        rows: None,
-        affected_rows: Some(affected),
-        message: format!("执行成功, 影响 {} 行 (耗时 {}ms)", affected, elapsed),
-        execution_time_ms: elapsed,
-    })
+    end
 }
 
 async fn materialize_limited_sql(
@@ -873,6 +1001,7 @@ async fn materialize_limited_sql(
         affected_rows: None,
         message: format!("返回 {} 行 (耗时 {}ms)", row_count, elapsed),
         execution_time_ms: elapsed,
+        has_more: false,
     })
 }
 

@@ -1,9 +1,9 @@
 //! 将 SQL 脚本拆成单条语句（支持一次性拆分与面向大文件的流式读取拆分）。
 //!
-//! SQL 编辑器使用前端 `splitSqlStatements`，其分号与 MySQL `DELIMITER` 规则和此处一致，修改时需同步。
+//! SQL 编辑器使用前端 `splitSqlStatements`，规则和此处一致，修改时需同步；
+//! 只有 `INSERT ... FORMAT` 数据体和 PostgreSQL 以外的 dollar-quote 前端不识别。
 //! SQLite 的 `CREATE TRIGGER` 是唯一体内含分号的语句，按 sqlite3 命令行的规则整条保留，前端同样实现，
 //! 见 [`is_sqlite_trigger_definition`]。
-//! 前端不识别 dollar-quote、`GO` 和 `INSERT ... FORMAT` 数据体，这些规则只在此处实现：
 //! - 标准方言（PostgreSQL / SQLite）：按分号拆分，尊重单引号/双引号/反引号、
 //!   PostgreSQL dollar-quote（`$$` / `$tag$`）、行注释与 `/* */` 块注释。
 //! - 各方言的行注释与反斜杠规则见 [`SqlImportDialect::starts_line_comment`] 和
@@ -453,6 +453,15 @@ impl SemicolonSplitter {
         })
     }
 
+    /// 紧跟在标识符之后的 `$` 属于标识符（如 `a$b$`），不开始 dollar-quote。
+    fn ends_with_identifier(&self) -> bool {
+        let code = &self.current[self.quote_end.unwrap_or(0)..];
+        let word = code
+            .rfind(|c: char| c.is_ascii() && !c.is_ascii_alphanumeric() && c != '_' && c != '$')
+            .map_or(code, |end| &code[end + 1..]);
+        word.starts_with(|c: char| !c.is_ascii_digit() && c != '$')
+    }
+
     /// 当前语句除注释外只有 `DELIMITER` 一词。
     fn at_delimiter_command(&self) -> bool {
         let Some(start) = self.current.len().checked_sub(DELIMITER_COMMAND.len()) else {
@@ -599,11 +608,10 @@ impl SemicolonSplitter {
                     self.dollar_quote_tag = Some((buf, body_start));
                     return Ok(());
                 }
-                let valid_tag_char = if buf.len() == 1 {
-                    c.is_ascii_alphabetic() || c == '_'
-                } else {
-                    c.is_ascii_alphanumeric() || c == '_'
-                };
+                let valid_tag_char = c.is_ascii_alphabetic()
+                    || c == '_'
+                    || !c.is_ascii()
+                    || (buf.len() > 1 && c.is_ascii_digit());
                 if valid_tag_char {
                     buf.push(c);
                     check_statement_size_limit(
@@ -688,6 +696,7 @@ impl SemicolonSplitter {
                 });
             if closed {
                 self.dollar_quote_tag = None;
+                self.quote_end = Some(self.current.len());
             }
             return Ok(());
         }
@@ -785,7 +794,10 @@ impl SemicolonSplitter {
             return self.push_char(c);
         }
         // 分隔符含 `$`（如 `$$`）时，`$` 不再表示 dollar-quote。
-        if c == '$' && !self.delimiter.as_ref().is_some_and(|d| d.contains('$')) {
+        if c == '$'
+            && !self.delimiter.as_ref().is_some_and(|d| d.contains('$'))
+            && !self.ends_with_identifier()
+        {
             self.pending = SemicolonPending::DollarTag("$".to_string());
             return Ok(());
         }
@@ -844,7 +856,8 @@ struct SqlServerBatchParseState {
     in_single: bool,
     in_double: bool,
     in_bracket: bool,
-    in_block_comment: bool,
+    /// 块注释的嵌套层数。
+    comment_depth: usize,
 }
 
 fn sqlserver_go_repeat_count(line: &str) -> Option<usize> {
@@ -874,10 +887,13 @@ fn sqlserver_go_repeat_count(line: &str) -> Option<usize> {
 fn update_sqlserver_batch_parse_state(line: &str, state: &mut SqlServerBatchParseState) {
     let mut chars = line.chars().peekable();
     while let Some(c) = chars.next() {
-        if state.in_block_comment {
+        if state.comment_depth > 0 {
             if c == '*' && chars.peek() == Some(&'/') {
                 chars.next();
-                state.in_block_comment = false;
+                state.comment_depth -= 1;
+            } else if c == '/' && chars.peek() == Some(&'*') {
+                chars.next();
+                state.comment_depth += 1;
             }
             continue;
         }
@@ -917,7 +933,7 @@ fn update_sqlserver_batch_parse_state(line: &str, state: &mut SqlServerBatchPars
         }
         if c == '/' && chars.peek() == Some(&'*') {
             chars.next();
-            state.in_block_comment = true;
+            state.comment_depth = 1;
             continue;
         }
         match c {
@@ -954,7 +970,7 @@ impl SqlServerBatchSplitter {
         let can_split = !self.state.in_single
             && !self.state.in_double
             && !self.state.in_bracket
-            && !self.state.in_block_comment;
+            && self.state.comment_depth == 0;
         if can_split {
             if let Some(repeat) =
                 sqlserver_go_repeat_count(self.line_buf.trim_end_matches(['\r', '\n']))
@@ -1159,7 +1175,7 @@ mod tests {
         split_sql_statements_for_dialect(SqlImportDialect::Postgres, sql)
     }
 
-    /// 与前端 `sqlUtils.test.ts` 共用用例。SQL Server 导入按 `GO` 分批，不按分号切分。
+    /// 与前端 `dangerousSql.test.ts` 共用用例。
     #[test]
     fn shared_split_cases_match_across_chunk_sizes() {
         #[derive(serde::Deserialize)]
@@ -1175,9 +1191,6 @@ mod tests {
         .unwrap();
         for case in &cases {
             for dialect in case.dialects.iter().copied().map(SqlImportDialect::from) {
-                if dialect == SqlImportDialect::SqlServer {
-                    continue;
-                }
                 for chunk_size in 1..=case.sql.len() + 1 {
                     let items =
                         collect_with_chunk_size(dialect, case.sql.as_bytes(), chunk_size).unwrap();

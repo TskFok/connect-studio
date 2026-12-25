@@ -635,6 +635,8 @@ export interface SqlExecuteResult {
   message: string;
   /** 执行耗时 (毫秒) */
   execution_time_ms: number;
+  /** 同一条语句还有后续结果，或在此之后出错（仅 SQL Server 批次） */
+  has_more?: boolean;
 }
 
 /** 单条导入失败记录 */

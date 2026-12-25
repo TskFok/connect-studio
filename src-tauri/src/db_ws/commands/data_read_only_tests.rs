@@ -281,7 +281,7 @@ async fn assert_writes_rejected(
         let error = rejection(read_only.execute(sql).await);
         assert!(error.contains("只读模式"), "{sql}: {error}");
         assert_eq!(count().await, "2", "{sql}");
-        // SQL Server 的 EXPLAIN 报错后仍会执行后面的语句，因此只看数据。
+        // 只看数据，不关心语句本身是否报错。
         let _ = writable.execute(sql).await;
         assert_eq!(count().await, "0", "{sql}");
     }
@@ -334,8 +334,11 @@ async fn sqlserver_live_read_only_rejects_writes() {
             "SELECT 1 DELETE FROM read_only_guard",
             "SELECT 1; DELETE FROM read_only_guard",
             "SELECT 1 EXEC('DELETE FROM read_only_guard')",
-            "EXPLAIN DELETE FROM read_only_guard",
         ],
     )
     .await;
+    // EXPLAIN 被当作存储过程调用并报错。编辑器出错即停止，后面的 DELETE 不会执行，但只读连接仍须拒绝。
+    let read_only = Fixture::new("sqlserver", sqlserver(&url), true).await;
+    let error = rejection(read_only.execute("EXPLAIN DELETE FROM t").await);
+    assert!(error.contains("只读模式"), "{error}");
 }

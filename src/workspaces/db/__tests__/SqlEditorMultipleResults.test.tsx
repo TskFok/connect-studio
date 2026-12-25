@@ -669,6 +669,62 @@ describe("SqlEditor 多语句结果标签", () => {
     });
   });
 
+  describe("SQL Server 批次", () => {
+    beforeEach(() => {
+      const sqlserver = {
+        ...connection,
+        config: { ...connection.config, database_type: "sqlserver" as const },
+      };
+      useConnectionStore.setState({
+        activeConnection: sqlserver,
+        activeConnections: { [connection.connId]: sqlserver },
+      });
+    });
+
+    it("存储过程整批提交，体内的 DELETE 不单独执行", async () => {
+      vi.mocked(api.executeSql).mockResolvedValue(selectResult("ok"));
+      const procedure = "CREATE PROCEDURE p AS SELECT 1; DELETE FROM t;";
+      const tabId = openSqlTab(`${procedure}\nGO\nEXEC p`);
+      render(<SqlEditor tabId={tabId} />);
+      await execute();
+      expect(vi.mocked(api.executeSqlScript).mock.calls[0][2]).toEqual([
+        procedure,
+        "EXEC p",
+      ]);
+    });
+
+    it("同一批次的多个结果都归属该批次，出错时定位到没有执行完的批次", async () => {
+      vi.mocked(api.executeSqlScript).mockImplementation(
+        async (_connId, _database, _statements, _id, onResult) => {
+          onResult({ ...selectResult("a"), has_more: true });
+          onResult(selectResult("b"));
+          onResult({ ...selectResult("c"), has_more: true });
+          return { completed: 3, error: "主键冲突", notice: null };
+        }
+      );
+      const [first, second] = ["SELECT 1; SELECT 2", "SELECT 3; INSERT t"];
+      const tabId = openSqlTab(`${first}\nGO\n${second}\nGO\nSELECT 4`);
+      render(<SqlEditor tabId={tabId} />);
+      await execute();
+
+      const saved = useDatabaseStore.getState().sqlTabResults[tabId];
+      expect(
+        saved.statementResults!.map(({ sql, result, error }) => [
+          sql,
+          result?.rows?.[0][0] ?? error,
+        ])
+      ).toEqual([
+        [first, "a"],
+        [first, "b"],
+        [second, "c"],
+        [second, "主键冲突"],
+      ]);
+      expect(saved.executedSqlList).toEqual([first]);
+      const keys = saved.statementResults!.flatMap((s) => s.cacheKey ?? []);
+      expect(new Set(keys).size).toBe(4);
+    });
+  });
+
   it.each(["modify", "select", "failure"])(
     "执行结果 %s 只在成功修改时失效",
     async (outcome) => {

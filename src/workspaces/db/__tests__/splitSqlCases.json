@@ -3,13 +3,25 @@
     "name": "井号运算符或临时表后的语句",
     "dialects": [
       "postgres",
-      "sqlite",
-      "sqlserver"
+      "sqlite"
     ],
     "sql": "SELECT 5 # 2; TRUNCATE TABLE t",
     "statements": [
       "SELECT 5 # 2",
       "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "井号运算符或临时表后的语句（整批保留）",
+    "dialects": [
+      "sqlserver"
+    ],
+    "sql": "SELECT 5 # 2; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 5 # 2; TRUNCATE TABLE t"
     ],
     "dangerous": [
       "TRUNCATE TABLE t"
@@ -30,14 +42,13 @@
     ]
   },
   {
-    "name": "SQL Server 临时表",
+    "name": "SQL Server 临时表（整批保留）",
     "dialects": [
       "sqlserver"
     ],
     "sql": "SELECT * FROM #t; DROP DATABASE x",
     "statements": [
-      "SELECT * FROM #t",
-      "DROP DATABASE x"
+      "SELECT * FROM #t; DROP DATABASE x"
     ],
     "dangerous": [
       "DROP DATABASE x"
@@ -49,7 +60,6 @@
       "mysql",
       "postgres",
       "sqlite",
-      "sqlserver",
       "clickhouse"
     ],
     "sql": "SELECT 1 -- a; TRUNCATE b\n; TRUNCATE TABLE t",
@@ -62,18 +72,43 @@
     ]
   },
   {
+    "name": "双横线加空格是注释（整批保留）",
+    "dialects": [
+      "sqlserver"
+    ],
+    "sql": "SELECT 1 -- a; TRUNCATE b\n; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 1 -- a; TRUNCATE b\n; TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
     "name": "双横线后换行",
     "dialects": [
       "mysql",
       "postgres",
       "sqlite",
-      "sqlserver",
       "clickhouse"
     ],
     "sql": "SELECT 1 --\n; TRUNCATE TABLE t",
     "statements": [
       "SELECT 1 --",
       "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "双横线后换行（整批保留）",
+    "dialects": [
+      "sqlserver"
+    ],
+    "sql": "SELECT 1 --\n; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 1 --\n; TRUNCATE TABLE t"
     ],
     "dangerous": [
       "TRUNCATE TABLE t"
@@ -191,13 +226,23 @@
       "mysql",
       "postgres",
       "sqlite",
-      "sqlserver",
       "clickhouse"
     ],
     "sql": "SELECT 1; SELECT 2 --",
     "statements": [
       "SELECT 1",
       "SELECT 2 --"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "双横线到达末尾（整批保留）",
+    "dialects": [
+      "sqlserver"
+    ],
+    "sql": "SELECT 1; SELECT 2 --",
+    "statements": [
+      "SELECT 1; SELECT 2 --"
     ],
     "dangerous": []
   },
@@ -321,7 +366,6 @@
       "mysql",
       "postgres",
       "sqlite",
-      "sqlserver",
       "clickhouse"
     ],
     "sql": "SELECT 1; SELECT 2 #",
@@ -332,11 +376,21 @@
     "dangerous": []
   },
   {
+    "name": "井号到达末尾（整批保留）",
+    "dialects": [
+      "sqlserver"
+    ],
+    "sql": "SELECT 1; SELECT 2 #",
+    "statements": [
+      "SELECT 1; SELECT 2 #"
+    ],
+    "dangerous": []
+  },
+  {
     "name": "字符串里的反斜杠不是转义符",
     "dialects": [
       "postgres",
-      "sqlite",
-      "sqlserver"
+      "sqlite"
     ],
     "sql": "SELECT 'C:\\'; TRUNCATE TABLE t",
     "statements": [
@@ -348,16 +402,41 @@
     ]
   },
   {
+    "name": "字符串里的反斜杠不是转义符（整批保留）",
+    "dialects": [
+      "sqlserver"
+    ],
+    "sql": "SELECT 'C:\\'; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 'C:\\'; TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
     "name": "双引号标识符里的反斜杠不是转义符",
     "dialects": [
       "postgres",
-      "sqlite",
-      "sqlserver"
+      "sqlite"
     ],
     "sql": "SELECT 1 AS \"a\\\"; TRUNCATE TABLE t",
     "statements": [
       "SELECT 1 AS \"a\\\"",
       "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "双引号标识符里的反斜杠不是转义符（整批保留）",
+    "dialects": [
+      "sqlserver"
+    ],
+    "sql": "SELECT 1 AS \"a\\\"; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 1 AS \"a\\\"; TRUNCATE TABLE t"
     ],
     "dangerous": [
       "TRUNCATE TABLE t"
@@ -384,13 +463,25 @@
       "mysql",
       "clickhouse",
       "postgres",
-      "sqlite",
-      "sqlserver"
+      "sqlite"
     ],
     "sql": "SELECT 'a\\\\', 'b;c'; TRUNCATE TABLE t",
     "statements": [
       "SELECT 'a\\\\', 'b;c'",
       "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "成对的反斜杠（整批保留）",
+    "dialects": [
+      "sqlserver"
+    ],
+    "sql": "SELECT 'a\\\\', 'b;c'; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT 'a\\\\', 'b;c'; TRUNCATE TABLE t"
     ],
     "dangerous": [
       "TRUNCATE TABLE t"
@@ -512,13 +603,25 @@
   {
     "name": "其他方言没有 E 字符串",
     "dialects": [
-      "sqlite",
-      "sqlserver"
+      "sqlite"
     ],
     "sql": "SELECT E'a\\'; TRUNCATE TABLE t",
     "statements": [
       "SELECT E'a\\'",
       "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "其他方言没有 E 字符串（整批保留）",
+    "dialects": [
+      "sqlserver"
+    ],
+    "sql": "SELECT E'a\\'; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT E'a\\'; TRUNCATE TABLE t"
     ],
     "dangerous": [
       "TRUNCATE TABLE t"
@@ -566,5 +669,143 @@
     "dangerous": [
       "TRUNCATE TABLE t"
     ]
+  },
+  {
+    "name": "PostgreSQL 函数体里的分号",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "CREATE FUNCTION f() RETURNS int AS $$\nBEGIN\n  DELETE FROM keep; -- it's\n  RETURN 1;\nEND;\n$$ LANGUAGE plpgsql;\nSELECT f(); TRUNCATE TABLE t",
+    "statements": [
+      "CREATE FUNCTION f() RETURNS int AS $$\nBEGIN\n  DELETE FROM keep; -- it's\n  RETURN 1;\nEND;\n$$ LANGUAGE plpgsql",
+      "SELECT f()",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "PostgreSQL 带标记的美元引号",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "DO $body$ BEGIN EXECUTE $$DELETE FROM keep;$$; END; $body$; SELECT $_1$;$_1$, $标签$;$标签$; TRUNCATE TABLE t",
+    "statements": [
+      "DO $body$ BEGIN EXECUTE $$DELETE FROM keep;$$; END; $body$",
+      "SELECT $_1$;$_1$, $标签$;$标签$",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "PostgreSQL 参数和标识符里的 $ 不是美元引号",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "SELECT $1; SELECT a$b$, é$$; SELECT 1 AS x$; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT $1",
+      "SELECT a$b$, é$$",
+      "SELECT 1 AS x$",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "PostgreSQL 注释和字符串里的 $$",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "SELECT '$$', \"$$\" /* $$ */ -- $$\n; TRUNCATE TABLE t",
+    "statements": [
+      "SELECT '$$', \"$$\" /* $$ */ -- $$",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "PostgreSQL 未结束的美元引号不拆出其中的语句",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "DO $$ BEGIN DELETE FROM keep; END;",
+    "statements": [
+      "DO $$ BEGIN DELETE FROM keep; END;"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "SQL Server 存储过程体里的分号",
+    "dialects": [
+      "sqlserver"
+    ],
+    "sql": "CREATE PROCEDURE p AS\nSELECT 1; DELETE FROM t;\nTRUNCATE TABLE t;\nGO\nTRUNCATE TABLE t",
+    "statements": [
+      "CREATE PROCEDURE p AS\nSELECT 1; DELETE FROM t;\nTRUNCATE TABLE t;",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "SQL Server 批次内的变量",
+    "dialects": [
+      "sqlserver"
+    ],
+    "sql": "DECLARE @x int = 1; SELECT @x;",
+    "statements": [
+      "DECLARE @x int = 1; SELECT @x;"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "SQL Server GO 的写法",
+    "dialects": [
+      "sqlserver"
+    ],
+    "sql": "GO\nSELECT 1\r\ngo\r\nSELECT 2\n\t Go -- 说明\nGO\nSELECT 3\nGO 2 --x\nTRUNCATE TABLE t\nGO",
+    "statements": [
+      "SELECT 1",
+      "SELECT 2",
+      "SELECT 3",
+      "SELECT 3",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "SQL Server 引号、标识符和嵌套注释里的 GO",
+    "dialects": [
+      "sqlserver"
+    ],
+    "sql": "SELECT 'a\nGO\n', \"b\nGO\n\", [c]]\nGO\n] /* /* */\nGO\n*/ -- '\nFROM go\nGO\nTRUNCATE TABLE t",
+    "statements": [
+      "SELECT 'a\nGO\n', \"b\nGO\n\", [c]]\nGO\n] /* /* */\nGO\n*/ -- '\nFROM go",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "SQL Server 不独占一行或参数无效的 GO",
+    "dialects": [
+      "sqlserver"
+    ],
+    "sql": "SELECT 1 GO\nSELECT 2 AS\ngo_x\nGO;\nGO 0\nGO x\nGO 1 2\n@GO\n/**/ GO",
+    "statements": [
+      "SELECT 1 GO\nSELECT 2 AS\ngo_x\nGO;\nGO 0\nGO x\nGO 1 2\n@GO\n/**/ GO"
+    ],
+    "dangerous": []
   }
 ]

@@ -497,6 +497,7 @@ pub(crate) fn clickhouse_json_to_sql_execute_result(
         affected_rows: None,
         message: format!("返回 {} 行 (耗时 {}ms)", row_count, elapsed),
         execution_time_ms: elapsed,
+        has_more: false,
     })
 }
 
@@ -1248,6 +1249,7 @@ pub async fn run_sql_on_client(
         affected_rows: Some(0),
         message: format!("执行成功 (耗时 {}ms)", elapsed),
         execution_time_ms: elapsed,
+        has_more: false,
     })
 }
 

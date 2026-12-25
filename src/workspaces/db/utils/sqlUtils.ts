@@ -2,6 +2,7 @@ import type { DatabaseType } from "../types";
 import { quoteIdentifier } from "./sqlCompletion";
 import {
   quoteUsesBackslashEscapes,
+  scanSqlTokens,
   startsSqlLineComment,
 } from "./sqlCompletionTokenizer";
 
@@ -20,13 +21,51 @@ const SQLITE_TRIGGER_END = new RegExp(
   "i"
 );
 
+/** 标识符可以含 `$`，`a$b$` 不是美元引号。 */
+const POSTGRES_WORD = /[A-Za-z_\u0080-\uffff][\w$\u0080-\uffff]*/y;
+const POSTGRES_DOLLAR_TAG =
+  /\$(?:[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$/y;
+
+function matchAt(pattern: RegExp, sql: string, index: number): string {
+  pattern.lastIndex = index;
+  return pattern.exec(sql)?.[0] ?? "";
+}
+
+/** `GO [次数]` 独占一行，后面可以有行注释。 */
+const GO_COMMAND = /GO(?:[^\S\n]+(\d+))?[^\S\n]*(?:--[^\n]*)?(?:\n|$)/iy;
+/** 超过时保留原文，由服务器报语法错误，避免一次生成过多语句。 */
+const MAX_GO_REPEAT = 10_000;
+
+/** 按独占一行的 `GO` 分批；批次内的分号不拆分，变量和存储过程定义依赖整批发送。 */
+function splitSqlServerBatches(sql: string): string[] {
+  const batches: string[] = [];
+  let start = 0;
+  scanSqlTokens(sql, "sqlserver", 0, (token) => {
+    if (token.start < start || !/^GO$/i.test(token.text)) return;
+    const lineStart = sql.lastIndexOf("\n", token.start) + 1;
+    if (sql.slice(lineStart, token.start).trim()) return;
+    GO_COMMAND.lastIndex = token.start;
+    const command = GO_COMMAND.exec(sql);
+    if (!command) return;
+    const repeat = Number(command[1] ?? 1);
+    if (repeat < 1 || repeat > MAX_GO_REPEAT) return;
+    const batch = sql.slice(start, token.start).trim();
+    if (batch) for (let n = 0; n < repeat; n++) batches.push(batch);
+    start = GO_COMMAND.lastIndex;
+  });
+  const last = sql.slice(start).trim();
+  if (last) batches.push(last);
+  return batches;
+}
+
 /**
  * 将多条 SQL 语句拆分为单条（按分号分隔，考虑引号、各方言行注释、块注释内的分号）
  *
+ * SQL Server 按 `GO` 分批，不按分号拆分。PostgreSQL 的美元引号（`$$`、`$tag$`）内容保持完整。
  * SQLite 的触发器定义按 sqlite3 命令行的规则整条保留：只有 `; END ;` 才结束定义，
  * `CASE … END;` 的 END 前面不是分号，不会误判。
  * MySQL 还支持客户端命令 `DELIMITER`，含 `BEGIN ... END` 的触发器、事件和例程依靠它保持完整。
- * 规则与后端 `sql_script.rs` 一致，修改时需同步。
+ * 规则与后端 `sql_script.rs` 一致，修改时需同步；后端还支持 ClickHouse `INSERT ... FORMAT` 数据体。
  */
 export function splitSqlStatements(
   sql: string,
@@ -34,6 +73,7 @@ export function splitSqlStatements(
 ): string[] {
   const trimmed = sql.trim();
   if (!trimmed) return [];
+  if (dialect === "sqlserver") return splitSqlServerBatches(trimmed);
   const result: string[] = [];
   let current = "";
   let i = 0;
@@ -138,6 +178,20 @@ export function splitSqlStatements(
         }
       }
       if (c.trim()) hasCode = true;
+      if (dialect === "postgres") {
+        let text = matchAt(POSTGRES_WORD, trimmed, i);
+        const tag = text ? "" : matchAt(POSTGRES_DOLLAR_TAG, trimmed, i);
+        if (tag) {
+          const end = trimmed.indexOf(tag, i + tag.length);
+          text = trimmed.slice(i, end < 0 ? undefined : end + tag.length);
+        }
+        if (text) {
+          current += text;
+          closedQuote = "";
+          i += text.length;
+          continue;
+        }
+      }
       if (c === "'" || c === '"' || c === "`") {
         quote = c;
         // 双写引号与 PostgreSQL 换行续写都属于同一个字符串，沿用开头的规则。

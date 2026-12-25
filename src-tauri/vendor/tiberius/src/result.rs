@@ -1,11 +1,16 @@
 pub use crate::tds::stream::{QueryItem, ResultMetadata};
 use crate::{
     client::Connection,
-    tds::stream::{ReceivedToken, TokenStream},
+    row::ColumnType,
+    tds::{
+        codec::TokenEnvChange,
+        stream::{ReceivedToken, TokenStream},
+    },
+    Column, Row,
 };
 use futures_util::io::{AsyncRead, AsyncWrite};
-use futures_util::stream::TryStreamExt;
-use std::fmt::Debug;
+use futures_util::stream::{BoxStream, TryStreamExt};
+use std::{fmt::Debug, sync::Arc};
 
 /// A result from a query execution, listing the number of affected rows.
 ///
@@ -112,4 +117,78 @@ impl IntoIterator for ExecuteResult {
     fn into_iter(self) -> Self::IntoIter {
         self.rows_affected.into_iter()
     }
+}
+
+/// A step in the response to [`Client::batch`].
+///
+/// [`Client::batch`]: struct.Client.html#method.batch
+#[derive(Debug)]
+pub enum BatchItem {
+    /// A result set starts; its rows follow.
+    Columns(Arc<Vec<Column>>),
+    /// A row of the current result set.
+    Row(Row),
+    /// A statement finished.
+    Done {
+        /// The number of rows it returned or affected, if it reported one.
+        rows: Option<u64>,
+        /// Whether it was a `SELECT` (without `INTO`), including `SELECT @x = ...`.
+        select: bool,
+    },
+    /// A statement failed. The error is returned at the end of the stream.
+    Error,
+    /// A transaction was opened.
+    BeginTransaction,
+    /// The transaction was committed.
+    CommitTransaction,
+    /// The transaction was rolled back, by the batch or by the server after an error.
+    RollbackTransaction,
+}
+
+pub(crate) fn batch_items(
+    tokens: BoxStream<'_, crate::Result<ReceivedToken>>,
+) -> BoxStream<'_, crate::Result<BatchItem>> {
+    let mut columns = Arc::new(Vec::new());
+    let mut result_index = None;
+    Box::pin(tokens.try_filter_map(move |token| {
+        let item = match token {
+            ReceivedToken::NewResultset(meta) => {
+                columns = Arc::new(
+                    meta.columns
+                        .iter()
+                        .map(|column| Column {
+                            name: column.col_name.to_string(),
+                            column_type: ColumnType::from(&column.base.ty),
+                        })
+                        .collect(),
+                );
+                result_index = Some(result_index.map_or(0, |index| index + 1));
+                Some(BatchItem::Columns(columns.clone()))
+            }
+            ReceivedToken::Row(data) => Some(BatchItem::Row(Row {
+                columns: columns.clone(),
+                data,
+                result_index: result_index.unwrap_or_default(),
+            })),
+            ReceivedToken::DoneProc(done) if done.is_final() => None,
+            ReceivedToken::Done(done)
+            | ReceivedToken::DoneInProc(done)
+            | ReceivedToken::DoneProc(done) => Some(BatchItem::Done {
+                rows: done.reported_rows(),
+                select: done.is_select(),
+            }),
+            ReceivedToken::Error(_) => Some(BatchItem::Error),
+            ReceivedToken::EnvChange(TokenEnvChange::BeginTransaction(_)) => {
+                Some(BatchItem::BeginTransaction)
+            }
+            ReceivedToken::EnvChange(TokenEnvChange::CommitTransaction) => {
+                Some(BatchItem::CommitTransaction)
+            }
+            ReceivedToken::EnvChange(
+                TokenEnvChange::RollbackTransaction | TokenEnvChange::DefectTransaction,
+            ) => Some(BatchItem::RollbackTransaction),
+            _ => None,
+        };
+        std::future::ready(Ok(item))
+    }))
 }

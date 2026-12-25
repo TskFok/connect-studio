@@ -415,7 +415,7 @@ pub trait DatabaseAdapter: Send + Sync {
         execution: Option<SqlExecution<'a>>,
     ) -> DdlFuture<'a, ScriptOutcome>;
 
-    /// 执行单条语句并返回它的结果。
+    /// 执行单条语句并返回它的结果；有多个结果时返回最后一个。
     fn execute_sql<'a>(
         &'a self,
         database: Option<&'a str>,

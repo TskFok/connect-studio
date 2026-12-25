@@ -1031,7 +1031,8 @@ export async function executeSql(
 
 /**
  * 在同一个数据库会话中依次执行多条语句，遇到错误即停止；未提交的事务在结束时回滚。
- * @param onResult 每条语句成功后按顺序回调；返回的 Promise 完成前，全部结果均已回调
+ * @param onResult 每条语句成功后按顺序回调，同一条语句有多个结果时，除最后一个外 `has_more` 为真；
+ * 返回的 Promise 完成前，全部结果均已回调
  */
 export async function executeSqlScript(
   connId: string,
@@ -1040,7 +1041,7 @@ export async function executeSqlScript(
   executionId: string,
   onResult: (result: SqlExecuteResult) => void
 ): Promise<SqlScriptSummary> {
-  // invoke 可先于 Channel 的消息完成，因此按已完成的语句数等待。
+  // invoke 可先于 Channel 的消息完成，因此按已回传的结果数等待。
   let received = 0;
   let expected = Infinity;
   let settle = () => {};

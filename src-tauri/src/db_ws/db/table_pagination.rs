@@ -716,6 +716,7 @@ mod tests {
             affected_rows: None,
             message: String::new(),
             execution_time_ms: 0,
+            has_more: false,
         };
         remember_metadata(&ctx, metadata());
         invalidate_metadata_after_sql_result(&ctx.connection, &result);

@@ -1551,6 +1551,18 @@ async fn postgres_live_script_keeps_one_session() {
     assert_eq!(single(count), "4");
     let idle = "SELECT count(*) FROM pg_stat_activity WHERE state LIKE 'idle in transaction%'";
     assert_eq!(single(live.execute(idle).await), "0");
+    // 函数体里的分号不影响创建和调用。
+    let function = "CREATE FUNCTION adapter_script.f() RETURNS int AS $$\n\
+                    BEGIN DELETE FROM adapter_script.t; RETURN 7; END;\n$$ LANGUAGE plpgsql";
+    let statements = [
+        function,
+        "SELECT count(*) FROM adapter_script.t",
+        "SELECT adapter_script.f()",
+    ];
+    let (results, summary) = live.script(None, &statements, None).await.unwrap();
+    assert_eq!(summary.error, None);
+    assert_eq!(text(&results[1]["rows"][0][0]), "4");
+    assert_eq!(text(&results[2]["rows"][0][0]), "7");
     live.execute("DROP SCHEMA adapter_script CASCADE")
         .await
         .unwrap();
@@ -1600,4 +1612,114 @@ async fn sqlserver_live_script_keeps_one_session() {
     let updated = live.execute("UPDATE script_rows SET x = 2").await.unwrap();
     assert_eq!(updated.affected_rows, Some(4));
     live.execute("DROP TABLE script_rows").await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_batch_returns_every_result() {
+    let url = live_url("DB_CONNECT_TEST_SQLSERVER_URL");
+    let live = Fixture::new("sqlserver", sqlserver(&url), false).await;
+    // 每个结果的首个值或影响行数，以及 has_more。
+    let run = |statements: &'static [&'static str]| {
+        let live = &live;
+        async move {
+            let (results, summary) = live.script(None, statements, None).await.unwrap();
+            let results: Vec<_> = results
+                .iter()
+                .map(|r| {
+                    let value = match r["result_type"].as_str() {
+                        Some("select") => format!("行 {}", text(&r["rows"][0][0])),
+                        _ => format!("影响 {}", r["affected_rows"]),
+                    };
+                    (value, r["has_more"] == true)
+                })
+                .collect();
+            (results, summary)
+        }
+    };
+    let expect = |items: &[(&str, bool)]| -> Vec<(String, bool)> {
+        items
+            .iter()
+            .map(|(v, more)| (v.to_string(), *more))
+            .collect()
+    };
+    let count = || async { single(live.execute("SELECT count(*) FROM batch_rows").await) };
+
+    let setup = "DROP TABLE IF EXISTS batch_rows; DROP PROCEDURE IF EXISTS batch_proc; \
+                 CREATE TABLE batch_rows (x int PRIMARY KEY); INSERT INTO batch_rows VALUES (1), (2)";
+    live.execute(setup).await.unwrap();
+
+    // 存储过程体内的 DELETE 只在调用时执行。
+    let create = "CREATE PROCEDURE batch_proc AS SELECT 10; DELETE FROM batch_rows WHERE x > 1;";
+    let (results, summary) = run(&[
+        "CREATE PROCEDURE batch_proc AS SELECT 10; DELETE FROM batch_rows WHERE x > 1;",
+        "SELECT count(*) FROM batch_rows",
+        "EXEC batch_proc",
+    ])
+    .await;
+    assert_eq!(summary.error, None);
+    let expected = [
+        ("影响 0", false),
+        ("行 2", false),
+        ("行 10", true),
+        ("影响 1", false),
+    ];
+    assert_eq!(results, expect(&expected));
+    let body = "SELECT definition FROM sys.sql_modules WHERE object_id = OBJECT_ID('batch_proc')";
+    assert_eq!(single(live.execute(body).await), create);
+
+    // 变量在批次内有效；相邻写语句合并，`SELECT @x = ...` 不算写入。
+    let (results, _) = run(&[
+        "-- 说明\nDECLARE @x int = 5; SELECT @x; SELECT @x = x FROM batch_rows; SELECT @x",
+        "INSERT INTO batch_rows VALUES (2); INSERT INTO batch_rows VALUES (3), (4); \
+         SELECT max(x) FROM batch_rows; DELETE FROM batch_rows OUTPUT deleted.x WHERE x = 4",
+        "DECLARE @y int",
+    ])
+    .await;
+    let expected = [
+        ("行 5", true),
+        ("行 1", false),
+        ("影响 3", true),
+        ("行 4", true),
+        ("行 4", true),
+        ("影响 1", false),
+        ("影响 0", false),
+    ];
+    assert_eq!(results, expect(&expected));
+
+    // 批次中出错即停止：主键冲突之后的 DELETE 不得执行。
+    let (results, summary) = run(&[
+        "SELECT 1; INSERT INTO batch_rows VALUES (1); DELETE FROM batch_rows",
+        "DELETE FROM batch_rows",
+    ])
+    .await;
+    assert_eq!(results, expect(&[("行 1", true)]));
+    assert!(summary.error.unwrap().contains("PRIMARY KEY"));
+    assert_eq!(count().await, "3");
+
+    // 事务在同一批次内开始并因出错回滚，同样提示；已提交的不提示。
+    let (results, summary) = run(&[
+        "BEGIN TRANSACTION; INSERT INTO batch_rows VALUES (9); INSERT INTO batch_rows VALUES (1)",
+    ])
+    .await;
+    assert_eq!(results, expect(&[("影响 1", true)]));
+    assert_eq!(summary.notice.as_deref(), ROLLED_BACK);
+    assert_eq!(count().await, "3");
+    let (_, summary) = run(&["BEGIN TRANSACTION; COMMIT; SELECT 1/0"]).await;
+    assert!(summary.error.is_some());
+    assert_eq!(summary.notice, None);
+
+    // 出错前生效的 DDL 也要回传，否则目录缓存不会失效；出错的查询不回传部分行。
+    let (results, summary) =
+        run(&["DROP PROCEDURE batch_proc; SELECT 1 / x FROM (VALUES (1), (0)) AS v (x)"]).await;
+    assert_eq!(results, expect(&[("影响 0", true)]));
+    assert!(summary.error.is_some());
+
+    let (results, summary) = run(&["WHILE 1 = 1 SELECT 1"]).await;
+    assert_eq!(results.len(), 1000);
+    assert!(summary.error.unwrap().contains("超过 1000 个"));
+    // 只有查询的脚本会归还连接，其中不得留下 XACT_ABORT。
+    live.execute("DROP TABLE batch_rows").await.unwrap();
+    let options = "SELECT @@OPTIONS & 16384";
+    assert_eq!(single(live.execute(options).await), "0");
 }

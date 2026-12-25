@@ -626,7 +626,7 @@ impl SqlServerDialect {
     /// T-SQL 语句之间可以不写分号，`SELECT 1 DELETE FROM t` 是两条语句，因此检查整个批处理。
     /// 下列关键字都是保留字，未加引号出现即为语句。少数写语句以非保留字开头（如 DISABLE TRIGGER），
     /// 它们前面必须有分号，由分号后的首个关键字拦截。
-    fn batch_contains_write(&self, sql: &str) -> bool {
+    pub fn batch_contains_write(&self, sql: &str) -> bool {
         const WRITE_KEYWORDS: &[&str] = &[
             "INSERT",
             "UPDATE",

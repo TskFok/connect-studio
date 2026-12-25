@@ -12,6 +12,7 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 
 /// 语句成功后立即回传结果，不等整个脚本结束，避免同时占用全部结果的内存。
+/// 每条语句至少回传一个结果；有多个时，除最后一个外都设置 `has_more`。
 pub type ResultSink = Arc<dyn Fn(SqlExecuteResult) + Send + Sync>;
 
 /// 执行出错后检查事务状态的时间上限：未读完的结果可能需要很久才能排空。
@@ -66,7 +67,7 @@ impl TransactionEnd {
     }
 }
 
-/// 脚本的结束状态。`error` 属于第一条没有回传结果的语句。
+/// 脚本的结束状态。`error` 属于第一条没有执行完的语句，它可能已经回传了一部分结果。
 #[derive(Debug, PartialEq, Eq)]
 pub struct ScriptOutcome {
     pub error: Option<String>,

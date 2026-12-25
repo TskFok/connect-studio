@@ -809,18 +809,18 @@ pub struct SessionInfo {
     pub grant_write_capable: bool,
 }
 
-/// 一次执行多条语句的结束状态，各语句的结果另行逐条回传
+/// 一次执行多条语句的结束状态，各语句的结果另行逐个回传
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct SqlScriptSummary {
-    /// 成功并已回传结果的语句数
+    /// 已回传的结果数
     pub completed: u32,
-    /// 停止执行的原因，属于第 `completed + 1` 条语句
+    /// 停止执行的原因，属于第一条没有执行完的语句
     pub error: Option<String>,
     /// 需要告知用户的情况，如未提交的事务已回滚
     pub notice: Option<String>,
 }
 
-/// SQL 执行结果
+/// SQL 执行结果。SQL Server 的一个批次可以有多个结果，其他引擎每条语句只有一个
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct SqlExecuteResult {
     /// 结果类型: "select", "modify", "error"
@@ -835,6 +835,9 @@ pub struct SqlExecuteResult {
     pub message: String,
     /// 执行耗时 (毫秒)
     pub execution_time_ms: u64,
+    /// 同一条语句还有后续结果，或在此之后出错
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_more: bool,
 }
 
 /// 单条导入失败的记录（1-based 语句序号）
@@ -1256,6 +1259,7 @@ mod tests {
             affected_rows: None,
             message: "查询完成".to_string(),
             execution_time_ms: 5,
+            has_more: false,
         };
 
         let json = serde_json::to_string(&result).unwrap();
@@ -1275,6 +1279,7 @@ mod tests {
             affected_rows: Some(3),
             message: "影响 3 行".to_string(),
             execution_time_ms: 10,
+            has_more: false,
         };
 
         let json = serde_json::to_string(&result).unwrap();
