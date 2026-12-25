@@ -1,6 +1,6 @@
 import {
-  escapeSqlStringForDialect,
   escapeIdentifierForDialect,
+  stringLiteralForDialect,
 } from "./sqlUtils";
 import type { DatabaseType } from "../types";
 
@@ -159,7 +159,7 @@ function formatValue(
   const trimmed = input.trim();
   if (trimmed === "" || trimmed.toLowerCase() === "null") return "NULL";
   if (!forceString && /^-?\d+(\.\d+)?$/.test(trimmed)) return trimmed;
-  return `'${escapeSqlStringForDialect(trimmed, dialect)}'`;
+  return stringLiteralForDialect(trimmed, dialect);
 }
 
 /**

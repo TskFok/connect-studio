@@ -279,6 +279,20 @@ export function escapeIdentifierForDialect(
   return quoteIdentifier(name, dialect);
 }
 
+/**
+ * 按方言生成字符串字面量。SQL Server 的普通字面量按库的代码页转换，中文等字符会变成 `?`，因此加 N 前缀；
+ * 纯 ASCII 文本不加，否则 varchar 列会被隐式转换为 nvarchar 而用不上索引。
+ */
+export function stringLiteralForDialect(
+  value: string,
+  dialect: DatabaseType = "mysql"
+): string {
+  const literal = `'${escapeSqlStringForDialect(value, dialect)}'`;
+  return dialect === "sqlserver" && /[^\x00-\x7f]/.test(value)
+    ? `N${literal}`
+    : literal;
+}
+
 /** 将值格式化为 SQL 中的字面量 */
 export function formatSqlValue(
   value: unknown,
@@ -292,7 +306,7 @@ export function formatSqlValue(
     }
     return value ? "1" : "0";
   }
-  return `'${escapeSqlStringForDialect(String(value), dialect)}'`;
+  return stringLiteralForDialect(String(value), dialect);
 }
 
 /** 按表列顺序保留勾选列，忽略不在表结构中的名字。 */
@@ -345,15 +359,8 @@ export function generateInsertStatements(
       ? " OVERRIDING SYSTEM VALUE"
       : "";
 
-  const useUnicodeLiterals =
-    exportOptions !== undefined && dialect === "sqlserver";
   const statements = rows.map((row) => {
-    const values = cols.map((col) => {
-      const literal = formatSqlValue(row[col], dialect);
-      return useUnicodeLiterals && literal.startsWith("'")
-        ? `N${literal}`
-        : literal;
-    });
+    const values = cols.map((col) => formatSqlValue(row[col], dialect));
     return `INSERT INTO ${tableRef} (${colsPart})${override} VALUES (${values.join(", ")});`;
   });
 

@@ -377,6 +377,21 @@ describe("sqlUtils", () => {
       );
     });
 
+    it("SQL Server 只为非 ASCII 文本加 N 前缀", () => {
+      expect(
+        generateInsertStatements(
+          "users",
+          ["id", "name", "note"],
+          [{ id: 1, name: "中'文", note: "abc" }],
+          [],
+          "sqlserver"
+        )
+      ).toBe(
+        "INSERT INTO [users] ([id], [name], [note]) VALUES (1, N'中''文', 'abc');"
+      );
+      expect(formatSqlValue("中文", "mysql")).toBe("'中文'");
+    });
+
     it("应该在 INSERT 字符串值中保留反斜杠双引号内容", () => {
       const result = generateInsertStatements(
         "users",

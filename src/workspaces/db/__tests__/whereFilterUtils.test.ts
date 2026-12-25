@@ -7,6 +7,7 @@ import {
   WHERE_OPERATORS,
   TWO_VALUE_OPERATORS,
   NO_VALUE_OPERATORS,
+  type WhereOperator,
 } from "../utils/whereFilterUtils";
 
 const allowedColumns = ["id", "name", "status", "created_at"];
@@ -239,6 +240,20 @@ describe("whereFilterUtils", () => {
         "sqlserver"
       );
       expect(clause).toBe("[name] = 'O''Brien'");
+    });
+
+    it("SQL Server 的非 ASCII 筛选值应加 N 前缀", () => {
+      const build = (operator: WhereOperator, value: string, value2?: string) =>
+        buildWhereClause(
+          { column: "name", operator, value, value2 },
+          allowedColumns,
+          columnTypes,
+          "sqlserver"
+        );
+      expect(build("=", "中文")).toBe("[name] = N'中文'");
+      expect(build("LIKE", "%中文%")).toBe("[name] LIKE N'%中文%'");
+      expect(build("IN", "中文, abc")).toBe("[name] IN (N'中文', 'abc')");
+      expect(build("BETWEEN", "a", "中")).toBe("[name] BETWEEN 'a' AND N'中'");
     });
   });
 
