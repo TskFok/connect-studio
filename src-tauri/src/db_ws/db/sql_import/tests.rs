@@ -80,6 +80,29 @@ async fn async_import_cancels_pending_statement_without_counting_it_or_running_n
 }
 
 #[test]
+fn mysql_explicit_transaction_detection_looks_inside_custom_delimiter_batches() {
+    for batch in [
+        "INSERT INTO t VALUES (';'); COMMIT",
+        "SELECT 1; -- c\nSTART TRANSACTION; SELECT 2",
+        "SELECT 1; SET autocommit = 1;",
+    ] {
+        assert!(is_explicit_transaction_statement("mysql", batch), "{batch}");
+    }
+    for batch in [
+        "INSERT INTO t VALUES ('; COMMIT'); SELECT 2",
+        "/* t */ CREATE DEFINER=`root`@`%` TRIGGER t_ai AFTER INSERT ON t FOR EACH ROW \
+         BEGIN SET @a = 1; SET @b = 2; END",
+        "CREATE DEFINER=root@localhost PROCEDURE p() BEGIN START TRANSACTION; COMMIT; END",
+        "/*!50003 CREATE*/ /*!50106 EVENT e ON SCHEDULE EVERY 1 DAY DO BEGIN SELECT 1; END */",
+    ] {
+        assert!(
+            !is_explicit_transaction_statement("mysql", batch),
+            "{batch}"
+        );
+    }
+}
+
+#[test]
 fn explicit_transaction_statement_detection_handles_dialects_and_avoids_false_positives() {
     // 应识别的显式事务控制语句
     assert!(is_explicit_transaction_statement(

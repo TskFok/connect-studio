@@ -1,8 +1,11 @@
 //! 将 SQL 脚本拆成单条语句（支持一次性拆分与面向大文件的流式读取拆分）。
 //!
-//! 行为与前端 `splitSqlStatements` 保持一致：
-//! - 标准方言（MySQL / PostgreSQL / SQLite）：按分号拆分，尊重单引号/双引号/反引号、
+//! SQL 编辑器使用前端 `splitSqlStatements`，其分号与 MySQL `DELIMITER` 规则和此处一致，修改时需同步。
+//! 前端不识别 dollar-quote、`GO` 和 `INSERT ... FORMAT` 数据体，这些规则只在此处实现：
+//! - 标准方言（PostgreSQL / SQLite）：按分号拆分，尊重单引号/双引号/反引号、
 //!   PostgreSQL dollar-quote（`$$` / `$tag$`）、`--` / `#` 行注释与 `/* */` 块注释。
+//! - MySQL：在标准分号规则基础上，支持客户端命令 `DELIMITER`。含 `BEGIN ... END` 的触发器、
+//!   事件和例程依靠它保持完整，切分器不解析复合语句。
 //! - SQL Server：按独立行 `GO [count]` 批处理分隔符拆分，尊重引号、方括号标识符与注释。
 //! - ClickHouse：在标准分号规则基础上，保留 `INSERT ... FORMAT` 原始数据体中的非行尾分号。
 
@@ -19,6 +22,7 @@ const STATEMENT_BUFFER_SHRINK_THRESHOLD: usize = 64 * 1024;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SqlImportDialect {
     Standard,
+    MySql,
     SqlServer,
     ClickHouse,
 }
@@ -26,7 +30,9 @@ pub enum SqlImportDialect {
 impl SqlImportDialect {
     pub fn from_database_type(database_type: &str) -> Self {
         let trimmed = database_type.trim();
-        if trimmed.eq_ignore_ascii_case("sqlserver") {
+        if trimmed.eq_ignore_ascii_case("mysql") {
+            Self::MySql
+        } else if trimmed.eq_ignore_ascii_case("sqlserver") {
             Self::SqlServer
         } else if trimmed.eq_ignore_ascii_case("clickhouse") {
             Self::ClickHouse
@@ -274,14 +280,22 @@ enum SemicolonPending {
     Slash,
     BlockCommentStar,
     DollarTag(String),
+    /// 已匹配的自定义分隔符前缀。
+    Delimiter(String),
+    /// `DELIMITER` 之后、换行之前的内容。
+    DelimiterCommand(String),
     ClickHouseLineSemicolon {
         ws_after: String,
         semi_end_offset: u64,
     },
 }
 
+const DELIMITER_COMMAND: &str = "DELIMITER";
+
 struct SemicolonSplitter {
-    clickhouse_mode: bool,
+    dialect: SqlImportDialect,
+    /// `DELIMITER` 设置的分隔符；为 `None` 时按分号拆分。
+    delimiter: Option<String>,
     max_statement_bytes: usize,
     current: String,
     in_single: bool,
@@ -297,9 +311,10 @@ struct SemicolonSplitter {
 }
 
 impl SemicolonSplitter {
-    fn new(clickhouse_mode: bool, max_statement_bytes: usize) -> Self {
+    fn new(dialect: SqlImportDialect, max_statement_bytes: usize) -> Self {
         Self {
-            clickhouse_mode,
+            dialect,
+            delimiter: None,
             max_statement_bytes,
             current: String::new(),
             in_single: false,
@@ -341,6 +356,33 @@ impl SemicolonSplitter {
     fn push_str(&mut self, s: &str) -> Result<(), String> {
         self.current.push_str(s);
         check_statement_size_limit(self.current.len(), self.max_statement_bytes)
+    }
+
+    /// 当前语句除注释外只有 `DELIMITER` 一词。
+    fn at_delimiter_command(&self) -> bool {
+        let Some(start) = self.current.len().checked_sub(DELIMITER_COMMAND.len()) else {
+            return false;
+        };
+        self.dialect == SqlImportDialect::MySql
+            && self.current.as_bytes()[start..].eq_ignore_ascii_case(DELIMITER_COMMAND.as_bytes())
+            && strip_leading_sql_comments(&self.current[..start]).is_empty()
+    }
+
+    /// 与 mysql 客户端一致：取第一个词作为分隔符，可带引号。缺少分隔符时保留原文，由服务器报错。
+    fn apply_delimiter_command(&mut self, argument: &str) -> Result<(), String> {
+        let delimiter = argument
+            .split_whitespace()
+            .next()
+            .unwrap_or_default()
+            .trim_matches(['\'', '"']);
+        if delimiter.is_empty() {
+            return self.push_str(argument);
+        }
+        self.delimiter = (delimiter != ";").then(|| delimiter.to_string());
+        // 命令之前的注释留给下一条语句。
+        self.current
+            .truncate(self.current.len() - DELIMITER_COMMAND.len());
+        Ok(())
     }
 
     fn is_clickhouse_format_insert(&mut self) -> bool {
@@ -468,6 +510,39 @@ impl SemicolonSplitter {
                 self.push_str(&buf)?;
                 // 非 dollar-quote 标签，继续按常规状态处理 `c`
             }
+            SemicolonPending::Delimiter(mut matched) => {
+                matched.push(c);
+                let delimiter = self.delimiter.as_deref().unwrap_or_default();
+                if matched == delimiter {
+                    self.emit_current(char_end_offset, out);
+                    return Ok(());
+                }
+                if delimiter.starts_with(&matched) {
+                    self.pending = SemicolonPending::Delimiter(matched);
+                    return Ok(());
+                }
+                // 分隔符不从首字符开始：首字符按普通代码处理，其余字符重新匹配。
+                let mut chars = matched.chars();
+                if let Some(first) = chars.next() {
+                    self.feed_code_char(first, char_end_offset, out)?;
+                }
+                for rest in chars {
+                    self.feed_char(rest, char_end_offset, out)?;
+                }
+                return Ok(());
+            }
+            SemicolonPending::DelimiterCommand(mut argument) => {
+                argument.push(c);
+                if c == '\n' {
+                    return self.apply_delimiter_command(&argument);
+                }
+                check_statement_size_limit(
+                    self.current.len() + argument.len(),
+                    self.max_statement_bytes,
+                )?;
+                self.pending = SemicolonPending::DelimiterCommand(argument);
+                return Ok(());
+            }
             SemicolonPending::ClickHouseLineSemicolon {
                 mut ws_after,
                 semi_end_offset,
@@ -540,58 +615,7 @@ impl SemicolonSplitter {
             return Ok(());
         }
 
-        if !self.in_single && !self.in_double && !self.in_backtick {
-            if self.current.is_empty() && c.is_whitespace() {
-                return Ok(());
-            }
-            if c == '-' {
-                self.pending = SemicolonPending::Dash;
-                return Ok(());
-            }
-            if c == '#' {
-                self.push_char(c)?;
-                self.in_line_comment = true;
-                return Ok(());
-            }
-            if c == '/' {
-                self.pending = SemicolonPending::Slash;
-                return Ok(());
-            }
-            if c == '\'' {
-                self.in_single = true;
-                self.push_char(c)?;
-                return Ok(());
-            }
-            if c == '"' {
-                self.in_double = true;
-                self.push_char(c)?;
-                return Ok(());
-            }
-            if c == '`' {
-                self.in_backtick = true;
-                self.push_char(c)?;
-                return Ok(());
-            }
-            if c == '$' {
-                self.pending = SemicolonPending::DollarTag("$".to_string());
-                return Ok(());
-            }
-            if c == ';' {
-                if self.clickhouse_mode && self.is_clickhouse_format_insert() {
-                    if current_line_is_only_whitespace(&self.current) {
-                        self.pending = SemicolonPending::ClickHouseLineSemicolon {
-                            ws_after: String::new(),
-                            semi_end_offset: char_end_offset,
-                        };
-                    } else {
-                        self.push_char(';')?;
-                    }
-                    return Ok(());
-                }
-                self.emit_current(char_end_offset, out);
-                return Ok(());
-            }
-        } else {
+        if self.in_single || self.in_double || self.in_backtick {
             if c == '\'' && self.in_single {
                 self.in_single = false;
             }
@@ -601,8 +625,86 @@ impl SemicolonSplitter {
             if c == '`' && self.in_backtick {
                 self.in_backtick = false;
             }
+            return self.push_char(c);
         }
 
+        if let Some(delimiter) = &self.delimiter {
+            if delimiter.starts_with(c) {
+                if delimiter.len() == c.len_utf8() {
+                    self.emit_current(char_end_offset, out);
+                } else {
+                    self.pending = SemicolonPending::Delimiter(c.to_string());
+                }
+                return Ok(());
+            }
+        }
+        self.feed_code_char(c, char_end_offset, out)
+    }
+
+    /// 处理引号与注释之外、不属于自定义分隔符的字符。
+    fn feed_code_char(
+        &mut self,
+        c: char,
+        char_end_offset: u64,
+        out: &mut VecDeque<ReadyStatement>,
+    ) -> Result<(), String> {
+        if c.is_whitespace() {
+            if self.current.is_empty() {
+                return Ok(());
+            }
+            if self.at_delimiter_command() {
+                self.pending = SemicolonPending::DelimiterCommand(String::new());
+                return self.feed_char(c, char_end_offset, out);
+            }
+        }
+        if c == '-' {
+            self.pending = SemicolonPending::Dash;
+            return Ok(());
+        }
+        if c == '#' {
+            self.push_char(c)?;
+            self.in_line_comment = true;
+            return Ok(());
+        }
+        if c == '/' {
+            self.pending = SemicolonPending::Slash;
+            return Ok(());
+        }
+        if c == '\'' {
+            self.in_single = true;
+            self.push_char(c)?;
+            return Ok(());
+        }
+        if c == '"' {
+            self.in_double = true;
+            self.push_char(c)?;
+            return Ok(());
+        }
+        if c == '`' {
+            self.in_backtick = true;
+            self.push_char(c)?;
+            return Ok(());
+        }
+        // 分隔符含 `$`（如 `$$`）时，`$` 不再表示 dollar-quote。
+        if c == '$' && !self.delimiter.as_ref().is_some_and(|d| d.contains('$')) {
+            self.pending = SemicolonPending::DollarTag("$".to_string());
+            return Ok(());
+        }
+        if c == ';' && self.delimiter.is_none() {
+            if self.dialect == SqlImportDialect::ClickHouse && self.is_clickhouse_format_insert() {
+                if current_line_is_only_whitespace(&self.current) {
+                    self.pending = SemicolonPending::ClickHouseLineSemicolon {
+                        ws_after: String::new(),
+                        semi_end_offset: char_end_offset,
+                    };
+                } else {
+                    self.push_char(';')?;
+                }
+                return Ok(());
+            }
+            self.emit_current(char_end_offset, out);
+            return Ok(());
+        }
         self.push_char(c)
     }
 
@@ -616,7 +718,12 @@ impl SemicolonSplitter {
             SemicolonPending::Dash => self.push_char('-')?,
             SemicolonPending::Slash => self.push_char('/')?,
             SemicolonPending::BlockCommentStar => self.push_char('*')?,
-            SemicolonPending::DollarTag(buf) => self.push_str(&buf)?,
+            SemicolonPending::DollarTag(buf) | SemicolonPending::Delimiter(buf) => {
+                self.push_str(&buf)?
+            }
+            SemicolonPending::DelimiterCommand(argument) => {
+                self.apply_delimiter_command(&argument)?
+            }
             SemicolonPending::ClickHouseLineSemicolon { .. } => {
                 // EOF 处的独立行分号属于有效语句终止符
                 self.emit_current(total_bytes, out);
@@ -817,11 +924,8 @@ enum DialectSplitter {
 impl DialectSplitter {
     fn new(dialect: SqlImportDialect, max_statement_bytes: usize) -> Self {
         match dialect {
-            SqlImportDialect::Standard => {
-                Self::Semicolon(SemicolonSplitter::new(false, max_statement_bytes))
-            }
-            SqlImportDialect::ClickHouse => {
-                Self::Semicolon(SemicolonSplitter::new(true, max_statement_bytes))
+            SqlImportDialect::Standard | SqlImportDialect::MySql | SqlImportDialect::ClickHouse => {
+                Self::Semicolon(SemicolonSplitter::new(dialect, max_statement_bytes))
             }
             SqlImportDialect::SqlServer => {
                 Self::SqlServer(SqlServerBatchSplitter::new(max_statement_bytes))
@@ -1088,6 +1192,91 @@ FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
             for pair in items.windows(2) {
                 assert!(pair[0].bytes_consumed < pair[1].bytes_consumed);
             }
+        }
+    }
+
+    fn assert_mysql_split(sql: &str, expected: &[&str]) {
+        let dialect = SqlImportDialect::from_database_type("mysql");
+        for chunk_size in [1, 2, 3, 5, 11, 64, STREAM_READ_CHUNK_BYTES] {
+            let items = collect_with_chunk_size(dialect, sql.as_bytes(), chunk_size).unwrap();
+            let actual: Vec<&str> = items.iter().map(|s| s.sql.as_str()).collect();
+            assert_eq!(actual, expected, "chunk_size={chunk_size}");
+        }
+    }
+
+    #[test]
+    fn mysql_delimiter_keeps_compound_statements_whole() {
+        let body = "CREATE TRIGGER t_ai AFTER INSERT ON t FOR EACH ROW BEGIN\n  \
+                    -- 注释里的 ;; // $$\n  SET @a = 'x;;y//z$$';\n  SET @b = 4 / 2;\nEND";
+        for delimiter in [";;", "//", "$$", "|", "END_OF"] {
+            let sql = format!(
+                "SELECT 1;\nDELIMITER {delimiter}\n{body}{delimiter}\nSELECT 2;\n{delimiter}\n\
+                 DELIMITER ;\nSELECT 3; SELECT 4"
+            );
+            assert_mysql_split(
+                &sql,
+                &["SELECT 1", body, "SELECT 2;", "SELECT 3", "SELECT 4"],
+            );
+        }
+    }
+
+    #[test]
+    fn mysql_delimiter_restarts_after_partial_match() {
+        assert_mysql_split(
+            "DELIMITER //\nSELECT 4 / 2 /* // */ //\nSELECT 1 - 1//\nDELIMITER aab\nSELECT 'x' aaab",
+            &["SELECT 4 / 2 /* // */", "SELECT 1 - 1", "SELECT 'x' a"],
+        );
+        assert_mysql_split("DELIMITER $$\nSELECT $a$; b$$", &["SELECT $a$; b"]);
+        assert_mysql_split("DELIMITER ;;\nSELECT 1;", &["SELECT 1;"]);
+    }
+
+    #[test]
+    fn mysql_delimiter_is_a_command_only_at_statement_start() {
+        assert_mysql_split(
+            "/* 说明 */\r\n  delimiter // 其余内容忽略\r\nSELECT 1;//\r\nDelimiter ';'\r\nSELECT 2;",
+            &["/* 说明 */\r\n  SELECT 1;", "SELECT 2"],
+        );
+        assert_mysql_split(
+            "SELECT 1 AS delimiter ; SELECT\nDELIMITER //\n; -- DELIMITER //\nSELECT 'DELIMITER //\n';",
+            &[
+                "SELECT 1 AS delimiter",
+                "SELECT\nDELIMITER //",
+                "-- DELIMITER //\nSELECT 'DELIMITER //\n'",
+            ],
+        );
+        // 缺少分隔符时原样交给服务器报错，不静默丢弃。
+        assert_mysql_split("DELIMITER\nSELECT 1;", &["DELIMITER\nSELECT 1"]);
+    }
+
+    #[test]
+    fn mysql_dump_with_conditional_comments_and_trailing_comment() {
+        assert_mysql_split(
+            "/*!50003 SET sql_mode = '' */ ;\nDELIMITER ;;\n\
+             /*!50003 CREATE*/ /*!50003 TRIGGER t_ai AFTER INSERT ON t FOR EACH ROW \
+             BEGIN SET @a = 1; SET @b = 2; END */;;\nDELIMITER ;\n\
+             /*!50003 SET sql_mode = @saved_sql_mode */ ;\n\n-- Dump completed on 2026-12-25\n",
+            &[
+                "/*!50003 SET sql_mode = '' */",
+                "/*!50003 CREATE*/ /*!50003 TRIGGER t_ai AFTER INSERT ON t FOR EACH ROW \
+                 BEGIN SET @a = 1; SET @b = 2; END */",
+                "/*!50003 SET sql_mode = @saved_sql_mode */",
+                "-- Dump completed on 2026-12-25",
+            ],
+        );
+    }
+
+    #[test]
+    fn delimiter_command_is_ignored_by_other_dialects() {
+        for database_type in ["postgres", "sqlite", "clickhouse"] {
+            let dialect = SqlImportDialect::from_database_type(database_type);
+            assert_eq!(
+                split_sql_statements_for_dialect(
+                    dialect,
+                    "DELIMITER //\nSELECT 1; SELECT 2//\nDELIMITER ;\n-- end"
+                ),
+                ["DELIMITER //\nSELECT 1", "SELECT 2//\nDELIMITER", "-- end"],
+                "{database_type}"
+            );
         }
     }
 

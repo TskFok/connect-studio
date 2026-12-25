@@ -597,6 +597,71 @@ describe("SqlEditor 多语句结果标签", () => {
     }
   );
 
+  describe("MySQL DELIMITER", () => {
+    const trigger =
+      "CREATE TRIGGER t_ai AFTER INSERT ON t FOR EACH ROW BEGIN\n" +
+      "  UPDATE a SET n = n + 1;\n  DELETE FROM b;\nEND";
+    const executedSql = () =>
+      vi.mocked(api.executeSql).mock.calls.map((call) => call[2]);
+
+    it("触发器作为一条语句执行，语句体内的 DML 不单独执行", async () => {
+      vi.mocked(api.executeSql).mockResolvedValue(selectResult("ok"));
+      const tabId = openSqlTab(
+        `DELIMITER ;;\n${trigger};;\nDELIMITER ;\nSELECT 1; SELECT 2`
+      );
+      render(<SqlEditor tabId={tabId} />);
+      await execute();
+      expect(executedSql()).toEqual([trigger, "SELECT 1", "SELECT 2"]);
+    });
+
+    it("失败时定位到出错的整条语句并停止执行", async () => {
+      vi.mocked(api.executeSql)
+        .mockResolvedValueOnce(selectResult("ok"))
+        .mockRejectedValueOnce(new Error("触发器已存在"));
+      const tabId = openSqlTab(
+        `SELECT 1;\nDELIMITER //\n${trigger}//\nDELIMITER ;\nSELECT 2;`
+      );
+      render(<SqlEditor tabId={tabId} />);
+      await execute();
+      expect(executedSql()).toEqual(["SELECT 1", trigger]);
+      const { statementResults } =
+        useDatabaseStore.getState().sqlTabResults[tabId];
+      expect(statementResults).toHaveLength(2);
+      expect(statementResults![1]).toMatchObject({
+        sql: trigger,
+        error: "Error: 触发器已存在",
+      });
+    });
+
+    it.each([
+      ["DELIMITER 之后的语句", "DELIMITER //\nDROP DATABASE x//"],
+      ["同一分隔符内的后续语句", "DELIMITER //\nSELECT 1; DROP DATABASE x//"],
+    ])("%s 仍需高危确认", async (_name, sql) => {
+      const tabId = openSqlTab(sql);
+      render(<SqlEditor tabId={tabId} />);
+      fireEvent.click(screen.getByRole("button", { name: /执\s*行$/ }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText(/DROP DATABASE x/)).toBeInTheDocument();
+      expect(api.executeSql).not.toHaveBeenCalled();
+    });
+
+    it("其他数据库类型仍按分号切分", async () => {
+      const postgres = {
+        ...connection,
+        config: { ...connection.config, database_type: "postgres" as const },
+      };
+      useConnectionStore.setState({
+        activeConnection: postgres,
+        activeConnections: { [connection.connId]: postgres },
+      });
+      vi.mocked(api.executeSql).mockResolvedValue(selectResult("ok"));
+      const tabId = openSqlTab("DELIMITER //\nSELECT 1; SELECT 2//");
+      render(<SqlEditor tabId={tabId} />);
+      await execute();
+      expect(executedSql()).toEqual(["DELIMITER //\nSELECT 1", "SELECT 2//"]);
+    });
+  });
+
   it.each(["modify", "select", "failure"])(
     "执行结果 %s 只在成功修改时失效",
     async (outcome) => {

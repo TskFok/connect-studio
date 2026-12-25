@@ -545,10 +545,16 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
       const sql = rawSql.trim();
       if (!sql) return;
 
-      const statements = splitSqlStatements(sql);
+      const dialect = completionDialectRef.current;
+      const statements = splitSqlStatements(sql, dialect);
       const skipDangerConfirm =
         activeConnection?.config.skip_dangerous_sql_confirm === true;
-      const dangerousStmts = listDangerousSqlStatements(statements);
+      // 自定义 DELIMITER 下一条语句可含多个分号，服务器会依次执行，需逐段检查。
+      const dangerousStmts = listDangerousSqlStatements(
+        statements.flatMap((statement) =>
+          splitSqlStatements(statement, dialect)
+        )
+      );
       if (dangerousStmts.length > 0 && !skipDangerConfirm) {
         const confirmed = await confirmDangerousSql(dangerousStmts);
         if (!confirmed) return;

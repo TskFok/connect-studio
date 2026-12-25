@@ -65,6 +65,102 @@ describe("sqlUtils", () => {
         "SELECT '-- a;b'",
       ]);
     });
+
+    // 与 src-tauri/src/db_ws/db/sql_script.rs 的 mysql_delimiter_* 用例保持一致。
+    describe("MySQL DELIMITER", () => {
+      it.each([";;", "//", "$$", "|", "END_OF"])(
+        "分隔符 %s 应保持复合语句完整",
+        (delimiter) => {
+          const body =
+            "CREATE TRIGGER t_ai AFTER INSERT ON t FOR EACH ROW BEGIN\n" +
+            "  -- 注释里的 ;; // $$\n  SET @a = 'x;;y//z$$';\n  SET @b = 4 / 2;\nEND";
+          expect(
+            splitSqlStatements(
+              `SELECT 1;\nDELIMITER ${delimiter}\n${body}${delimiter}\nSELECT 2;\n${delimiter}\n` +
+                "DELIMITER ;\nSELECT 3; SELECT 4",
+              "mysql"
+            )
+          ).toEqual(["SELECT 1", body, "SELECT 2;", "SELECT 3", "SELECT 4"]);
+        }
+      );
+
+      it("部分匹配后应重新匹配分隔符", () => {
+        expect(
+          splitSqlStatements(
+            "DELIMITER //\nSELECT 4 / 2 /* // */ //\nSELECT 1 - 1//\nDELIMITER aab\nSELECT 'x' aaab",
+            "mysql"
+          )
+        ).toEqual(["SELECT 4 / 2 /* // */", "SELECT 1 - 1", "SELECT 'x' a"]);
+        expect(
+          splitSqlStatements("DELIMITER $$\nSELECT $a$; b$$", "mysql")
+        ).toEqual(["SELECT $a$; b"]);
+        expect(splitSqlStatements("DELIMITER ;;\nSELECT 1;", "mysql")).toEqual([
+          "SELECT 1;",
+        ]);
+      });
+
+      it("只在语句开头识别，不区分大小写，分隔符可带引号", () => {
+        expect(
+          splitSqlStatements(
+            "/* 说明 */\r\n  delimiter // 其余内容忽略\r\nSELECT 1;//\r\nDelimiter ';'\r\nSELECT 2;",
+            "mysql"
+          )
+        ).toEqual(["/* 说明 */\r\n  SELECT 1;", "SELECT 2"]);
+        expect(
+          splitSqlStatements(
+            "SELECT 1 AS delimiter ; SELECT\nDELIMITER //\n; -- DELIMITER //\nSELECT 'DELIMITER //\n';",
+            "mysql"
+          )
+        ).toEqual([
+          "SELECT 1 AS delimiter",
+          "SELECT\nDELIMITER //",
+          "-- DELIMITER //\nSELECT 'DELIMITER //\n'",
+        ]);
+      });
+
+      it("缺少分隔符时应保留原文，由服务器报错", () => {
+        expect(splitSqlStatements("DELIMITER\nSELECT 1;", "mysql")).toEqual([
+          "DELIMITER\nSELECT 1",
+        ]);
+        expect(splitSqlStatements("DELIMITER '\nSELECT 1;", "mysql")).toEqual([
+          "DELIMITER '\nSELECT 1",
+        ]);
+        expect(splitSqlStatements("DELIMITER", "mysql")).toEqual(["DELIMITER"]);
+      });
+
+      it("应支持 mysqldump 的条件注释", () => {
+        expect(
+          splitSqlStatements(
+            "/*!50003 SET sql_mode = '' */ ;\nDELIMITER ;;\n" +
+              "/*!50003 CREATE*/ /*!50003 TRIGGER t_ai AFTER INSERT ON t FOR EACH ROW " +
+              "BEGIN SET @a = 1; SET @b = 2; END */;;\nDELIMITER ;\n" +
+              "/*!50003 SET sql_mode = @saved_sql_mode */ ;",
+            "mysql"
+          )
+        ).toEqual([
+          "/*!50003 SET sql_mode = '' */",
+          "/*!50003 CREATE*/ /*!50003 TRIGGER t_ai AFTER INSERT ON t FOR EACH ROW " +
+            "BEGIN SET @a = 1; SET @b = 2; END */",
+          "/*!50003 SET sql_mode = @saved_sql_mode */",
+        ]);
+      });
+
+      it.each(["postgres", "sqlite", "sqlserver", "clickhouse"] as const)(
+        "%s 不识别 DELIMITER",
+        (dialect) => {
+          expect(
+            splitSqlStatements(
+              "DELIMITER //\nSELECT 1; SELECT 2//\nDELIMITER ;\n-- end",
+              dialect
+            )
+          ).toEqual([
+            "DELIMITER //\nSELECT 1",
+            "SELECT 2//\nDELIMITER",
+            "-- end",
+          ]);
+        }
+      );
+    });
   });
 
   describe("getExecutedSqlPreview", () => {

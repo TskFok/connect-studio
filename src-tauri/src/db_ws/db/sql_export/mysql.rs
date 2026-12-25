@@ -86,6 +86,21 @@ pub(super) fn write_mysql_export_header(
         .map_err(|e| format_fs_err("写入导出文件失败", e))
 }
 
+/// 触发器与事件可能含 `BEGIN ... END`，用 `DELIMITER` 避免导入时在语句体的分号处切断。
+/// 结束符另起一行，不会落入语句体末尾的行注释。
+pub(super) fn write_mysql_stored_program(
+    file: &mut impl Write,
+    kind: &str,
+    name: &str,
+    ddl: &str,
+) -> Result<(), String> {
+    writeln!(
+        file,
+        "\n/* {kind} `{name}` */\nDELIMITER ;;\n{ddl}\n;;\nDELIMITER ;"
+    )
+    .map_err(|e| format_fs_err("写入导出文件失败", e))
+}
+
 pub(super) fn finish_mysql_export(mut file: impl Write) -> Result<(), String> {
     writeln!(file, "\nSET FOREIGN_KEY_CHECKS=1;")
         .and_then(|_| file.flush())
@@ -357,10 +372,7 @@ async fn export_on_conn(
                     .flatten();
                 if let Some(ddl) = ddl {
                     let ddl = strip_export_schema_qualifiers(&ddl, database);
-                    writeln!(file).map_err(|e| format_fs_err("写入导出文件失败", e))?;
-                    writeln!(file, "/* trigger `{}` */", name)
-                        .map_err(|e| format_fs_err("写入导出文件失败", e))?;
-                    writeln!(file, "{};", ddl).map_err(|e| format_fs_err("写入导出文件失败", e))?;
+                    write_mysql_stored_program(&mut file, "trigger", name, &ddl)?;
                     triggers_exported += 1;
                 }
             }
@@ -384,10 +396,7 @@ async fn export_on_conn(
                 let ddl: Option<String> = row.get::<Option<String>, _>("Create Event").flatten();
                 if let Some(ddl) = ddl {
                     let ddl = strip_export_schema_qualifiers(&ddl, database);
-                    writeln!(file).map_err(|e| format_fs_err("写入导出文件失败", e))?;
-                    writeln!(file, "/* event `{}` */", ev_name)
-                        .map_err(|e| format_fs_err("写入导出文件失败", e))?;
-                    writeln!(file, "{};", ddl).map_err(|e| format_fs_err("写入导出文件失败", e))?;
+                    write_mysql_stored_program(&mut file, "event", ev_name, &ddl)?;
                     events_exported += 1;
                 }
             }

@@ -273,6 +273,30 @@ describe("DatabaseSqlFileActions", () => {
     expect(mockApi.importSqlFile).not.toHaveBeenCalled();
   });
 
+  it("同一批次的多条高危语句逐条显示", async () => {
+    const consoleError = vi.spyOn(console, "error");
+    mockPreviewSqlFileImport.mockResolvedValueOnce({
+      statements_total: 1,
+      dangerous_statements_total: 2,
+      dangerous_statements: [
+        { statement_index: 1, statement_preview: "TRUNCATE a" },
+        { statement_index: 1, statement_preview: "DROP DATABASE b" },
+      ],
+    });
+    render(<DatabaseSqlFileActions connId="conn-1" database="mydb" />);
+    fireEvent.click(screen.getByRole("button", { name: "导入 SQL 文件" }));
+
+    const items = within(await screen.findByRole("dialog")).getAllByRole(
+      "listitem"
+    );
+    expect(items.map((item) => item.textContent)).toEqual([
+      "第 1 条/批：TRUNCATE a",
+      "第 1 条/批：DROP DATABASE b",
+    ]);
+    expect(consoleError).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
   it("开始导入后关闭高危和导入确认框，仅显示正在更新的进度弹窗", async () => {
     mockPreviewSqlFileImport.mockResolvedValueOnce({
       statements_total: 2,

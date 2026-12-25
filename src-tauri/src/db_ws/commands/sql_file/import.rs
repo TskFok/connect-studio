@@ -1,7 +1,7 @@
 //! SQL 文件导入命令：危险语句预览、任务登记与取消、路径授权、进度事件与统计汇总。
 
 use crate::db_ws::db::sql_import::statements::{
-    format_explicit_transaction_error, is_explicit_transaction_statement,
+    format_explicit_transaction_error, import_statement_parts, is_explicit_transaction_statement,
     starts_with_ignore_ascii_case, summarize_import_statement,
 };
 use crate::db_ws::db::sql_import::{
@@ -65,15 +65,17 @@ pub(super) fn preview_sql_file_dangerous_statements_from_reader<R: std::io::Read
 
     while let Some(stmt) = stream.next_statement()? {
         statements_total = statements_total.saturating_add(1);
-        if !is_dangerous_import_statement(&stmt.sql) {
-            continue;
-        }
-        dangerous_statements_total = dangerous_statements_total.saturating_add(1);
-        if dangerous_statements.len() < MAX_RECORDED_IMPORT_FAILURES {
-            dangerous_statements.push(DangerousSqlStatementPreview {
-                statement_index: statements_total,
-                statement_preview: summarize_import_statement(&stmt.sql),
-            });
+        for part in import_statement_parts(database_type.trim(), &stmt.sql) {
+            if !is_dangerous_import_statement(&part) {
+                continue;
+            }
+            dangerous_statements_total = dangerous_statements_total.saturating_add(1);
+            if dangerous_statements.len() < MAX_RECORDED_IMPORT_FAILURES {
+                dangerous_statements.push(DangerousSqlStatementPreview {
+                    statement_index: statements_total,
+                    statement_preview: summarize_import_statement(&part),
+                });
+            }
         }
     }
 

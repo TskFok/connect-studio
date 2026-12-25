@@ -1,5 +1,7 @@
 //! 导入语句的摘要、关键字切分与显式事务语句识别。
 
+use crate::db_ws::db::sql_script::split_sql_statements;
+
 /// 失败详情中语句摘要的最大字符数。
 const MAX_IMPORT_FAILURE_STATEMENT_PREVIEW_CHARS: usize = 160;
 
@@ -167,6 +169,28 @@ fn is_sqlserver_routine_definition(tokens: &[String]) -> bool {
     matches!(target, Some("PROCEDURE" | "PROC" | "FUNCTION" | "TRIGGER"))
 }
 
+/// MySQL 自定义分隔符之间可以有多条以分号隔开的语句，服务器会依次执行，因此安全检查要逐条进行。
+/// 其他方言的语句已按各自规则拆开，原样返回。
+pub fn import_statement_parts(dialect: &str, stmt: &str) -> Vec<String> {
+    if dialect.eq_ignore_ascii_case("mysql") && stmt.contains(';') {
+        split_sql_statements(stmt)
+    } else {
+        vec![stmt.to_string()]
+    }
+}
+
+/// 语句体内的 `BEGIN`、`COMMIT` 与 `END` 不在导入时执行。
+fn is_mysql_stored_program_definition(stmt: &str) -> bool {
+    let tokens = extract_sql_keyword_tokens(stmt, Some(8), true);
+    tokens.first().is_some_and(|token| token == "CREATE")
+        && tokens.iter().any(|token| {
+            matches!(
+                token.as_str(),
+                "TRIGGER" | "EVENT" | "PROCEDURE" | "FUNCTION"
+            )
+        })
+}
+
 pub fn is_explicit_transaction_statement(dialect: &str, stmt: &str) -> bool {
     if dialect.eq_ignore_ascii_case("sqlserver") {
         let tokens = extract_sql_keyword_tokens(stmt, None, false);
@@ -197,6 +221,15 @@ pub fn is_explicit_transaction_statement(dialect: &str, stmt: &str) -> bool {
     }
 
     let is_mysql = dialect.eq_ignore_ascii_case("mysql");
+    if is_mysql {
+        let parts = import_statement_parts(dialect, stmt);
+        if parts.len() > 1 {
+            return !is_mysql_stored_program_definition(stmt)
+                && parts
+                    .iter()
+                    .any(|part| is_explicit_transaction_statement(dialect, part));
+        }
+    }
     let tokens = extract_sql_keyword_tokens(stmt, Some(4), is_mysql);
     match tokens.first().map(String::as_str) {
         Some("BEGIN") => true,

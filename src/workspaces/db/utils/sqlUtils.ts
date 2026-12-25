@@ -1,10 +1,19 @@
 import type { DatabaseType } from "../types";
 import { quoteIdentifier } from "./sqlCompletion";
 
+/** `DELIMITER` 命令占一整行；其后必须有空白，`DELIMITER;` 不是命令。 */
+const DELIMITER_COMMAND = /DELIMITER(?=\s)([^\n]*)(?:\n|$)/iy;
+
 /**
  * 将多条 SQL 语句拆分为单条（按分号分隔，考虑引号、-- 与 # 行注释、块注释内的分号）
+ *
+ * MySQL 还支持客户端命令 `DELIMITER`，含 `BEGIN ... END` 的触发器、事件和例程依靠它保持完整。
+ * 规则与后端 `sql_script.rs` 一致，修改时需同步。
  */
-export function splitSqlStatements(sql: string): string[] {
+export function splitSqlStatements(
+  sql: string,
+  dialect: DatabaseType = "mysql"
+): string[] {
   const trimmed = sql.trim();
   if (!trimmed) return [];
   const result: string[] = [];
@@ -16,6 +25,9 @@ export function splitSqlStatements(sql: string): string[] {
   let inLineComment = false;
   let inBlockComment = false;
   let escaped = false;
+  let delimiter = ";";
+  /** 当前语句是否已出现注释以外的内容 */
+  let hasCode = false;
 
   while (i < trimmed.length) {
     const c = trimmed[i];
@@ -49,6 +61,14 @@ export function splitSqlStatements(sql: string): string[] {
       continue;
     }
     if (!inSingle && !inDouble && !inBacktick) {
+      if (trimmed.startsWith(delimiter, i)) {
+        const stmt = current.trim();
+        if (stmt) result.push(stmt);
+        current = "";
+        hasCode = false;
+        i += delimiter.length;
+        continue;
+      }
       if (c === "-" && trimmed[i + 1] === "-") {
         current += "--";
         inLineComment = true;
@@ -67,6 +87,27 @@ export function splitSqlStatements(sql: string): string[] {
         i += 2;
         continue;
       }
+      if (dialect === "mysql" && !hasCode) {
+        DELIMITER_COMMAND.lastIndex = i;
+        const command = DELIMITER_COMMAND.exec(trimmed);
+        if (command) {
+          // 与 mysql 客户端一致：取第一个词，可带引号。命令之前的注释留给下一条语句。
+          const next = command[1]
+            .trim()
+            .split(/\s+/)[0]
+            .replace(/^['"]+|['"]+$/g, "");
+          if (next) {
+            delimiter = next;
+          } else {
+            // 缺少分隔符时保留原文，由服务器报错。
+            current += command[0];
+            hasCode = true;
+          }
+          i += command[0].length;
+          continue;
+        }
+      }
+      if (c.trim()) hasCode = true;
       if (c === "'") {
         inSingle = true;
         current += c;
@@ -82,13 +123,6 @@ export function splitSqlStatements(sql: string): string[] {
       if (c === "`") {
         inBacktick = true;
         current += c;
-        i++;
-        continue;
-      }
-      if (c === ";") {
-        const stmt = current.trim();
-        if (stmt) result.push(stmt);
-        current = "";
         i++;
         continue;
       }

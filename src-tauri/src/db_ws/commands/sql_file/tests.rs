@@ -143,6 +143,26 @@ DROP DATABASE `old_analytics`;
 }
 
 #[test]
+fn mysql_import_preview_looks_inside_custom_delimiter_batches() {
+    let sql = "DELIMITER //\nSELECT 'DROP DATABASE a;'; DROP DATABASE b; TRUNCATE c//\nSELECT 1; SELECT 2//\n\
+               DELIMITER ;\nTRUNCATE t;";
+
+    let preview = preview_sql_file_dangerous_statements("mysql", sql);
+
+    assert_eq!(preview.statements_total, 3);
+    let dangerous: Vec<_> = preview
+        .dangerous_statements
+        .iter()
+        .map(|s| (s.statement_index, s.statement_preview.as_str()))
+        .collect();
+    assert_eq!(
+        dangerous,
+        [(1, "DROP DATABASE b"), (1, "TRUNCATE c"), (3, "TRUNCATE t")]
+    );
+    assert_eq!(preview.dangerous_statements_total, 3);
+}
+
+#[test]
 fn sql_export_cancel_token_reports_cancelled() {
     let registry = crate::db_ws::db::table_query::QueryRegistry::default();
     let guard = registry

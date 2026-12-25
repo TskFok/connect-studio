@@ -738,6 +738,14 @@ const MYSQL: Engine = Engine {
                  SET NEW.parent_id = (SELECT MAX(id) FROM sql_file_it.parent)",
                 "CREATE EVENT sql_file_it.purge ON SCHEDULE AT '2037-01-01 00:00:00' \
                  DO DELETE FROM sql_file_it.zz_items",
+                "CREATE TRIGGER sql_file_it.child_au AFTER UPDATE ON sql_file_it.child FOR EACH ROW \
+                 BEGIN\n  DECLARE note VARCHAR(20) DEFAULT 'a;b;;c'; -- 分号; 与 ;;\n  \
+                 IF NEW.id > 1 THEN\n    INSERT INTO sql_file_it.zz_items VALUES (CHAR_LENGTH(note));\n    \
+                 INSERT INTO sql_file_it.zz_items VALUES (CASE NEW.id WHEN 2 THEN 20 ELSE 30 END);\n  \
+                 END IF;\nEND",
+                "CREATE EVENT sql_file_it.sweep ON SCHEDULE AT '2037-01-01 00:00:00' DO \
+                 BEGIN\n  DELETE FROM sql_file_it.zz_items;\n  \
+                 DELETE FROM sql_file_it.child WHERE id < 0;\nEND",
             ],
             target: "sql_file_it_copy",
             create_target: &["CREATE DATABASE sql_file_it_copy DEFAULT CHARACTER SET utf8mb4"],
@@ -748,7 +756,9 @@ const MYSQL: Engine = Engine {
                  FROM {}.parent ORDER BY id",
                 "SELECT CONCAT_WS('|', id, parent_id) FROM {}.child",
                 "SELECT name FROM {}.parent_names ORDER BY name",
-                "SELECT trigger_name FROM information_schema.triggers \
+                "SELECT id FROM {}.zz_items ORDER BY id",
+                "SELECT CONCAT(trigger_name, '|', REPLACE(action_statement, '{}.', '')) \
+                 FROM information_schema.triggers \
                  WHERE trigger_schema = '{}' ORDER BY trigger_name",
                 "SELECT REPLACE(event_definition, '{}.', '') FROM information_schema.events \
                  WHERE event_schema = '{}' ORDER BY event_name",
@@ -1203,6 +1213,46 @@ async fn export_checks_arguments_and_path_before_the_connection() {
     assert_eq!(error.map(|_| ()).unwrap_err(), "连接不存在");
 }
 
+/// 摘自 `mysqldump --triggers --events --routines` 5.7 的输出。
+const MYSQLDUMP: &str = r"-- MySQL dump 10.13  Distrib 5.7.44
+/*!40101 SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE='NO_AUTO_VALUE_ON_ZERO' */;
+CREATE TABLE `log` (`id` int(11) NOT NULL AUTO_INCREMENT PRIMARY KEY, `note` varchar(20));
+CREATE TABLE `t` (`id` int(11) NOT NULL PRIMARY KEY, `n` int(11));
+
+LOCK TABLES `t` WRITE;
+/*!40000 ALTER TABLE `t` DISABLE KEYS */;
+INSERT INTO `t` VALUES (1,1);
+/*!40000 ALTER TABLE `t` ENABLE KEYS */;
+UNLOCK TABLES;
+/*!50003 SET @saved_sql_mode       = @@sql_mode */ ;
+DELIMITER ;;
+/*!50003 CREATE*/ /*!50003 TRIGGER t_ai AFTER INSERT ON t FOR EACH ROW BEGIN IF NEW.n > 0 THEN INSERT INTO log(note) VALUES ('a;;b'); END IF; END */;;
+DELIMITER ;
+/*!50003 SET sql_mode              = @saved_sql_mode */ ;
+
+--
+-- Dumping events for database 'dumpme'
+--
+/*!50106 DROP EVENT IF EXISTS `sweep` */;
+DELIMITER ;;
+/*!50003 SET @saved_time_zone      = @@time_zone */ ;;
+/*!50106 CREATE*/ /*!50106 EVENT `sweep` ON SCHEDULE AT '2037-01-01 00:00:00' ON COMPLETION NOT PRESERVE ENABLE DO BEGIN DELETE FROM log; DELETE FROM t WHERE id < 0; END */ ;;
+/*!50003 SET time_zone             = @saved_time_zone */ ;;
+DELIMITER ;
+
+--
+-- Dumping routines for database 'dumpme'
+--
+/*!50003 DROP PROCEDURE IF EXISTS `p` */;
+DELIMITER ;;
+CREATE PROCEDURE `p`()
+BEGIN SELECT 1; SELECT 2; END ;;
+DELIMITER ;
+/*!40101 SET SQL_MODE=@OLD_SQL_MODE */;
+
+-- Dump completed on 2026-12-25  5:34:21
+";
+
 #[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
 async fn mysql_live_import_and_export() {
@@ -1215,6 +1265,38 @@ async fn mysql_live_import_and_export() {
         .await;
     let missing = missing.unwrap_err();
     assert!(missing.starts_with("切换数据库失败: "), "{missing}");
+
+    live.exec("CREATE DATABASE sql_file_it").await;
+    let dump = live
+        .import("sql_file_it", MYSQLDUMP, false, "mysqldump")
+        .await
+        .unwrap();
+    assert_eq!(dump.statements_failed, 0, "{:#?}", dump.failures);
+    let programs = "SELECT trigger_name FROM information_schema.triggers \
+                    WHERE trigger_schema = 'sql_file_it' UNION ALL \
+                    SELECT event_name FROM information_schema.events \
+                    WHERE event_schema = 'sql_file_it' UNION ALL \
+                    SELECT routine_name FROM information_schema.routines \
+                    WHERE routine_schema = 'sql_file_it'";
+    assert_eq!(live.column(programs).await, ["t_ai", "sweep", "p"]);
+    live.exec("INSERT INTO sql_file_it.t VALUES (2, 1)").await;
+    let log = live.column("SELECT note FROM sql_file_it.log").await;
+    assert_eq!(log, ["a;;b"]);
+
+    // 分隔符之间的多条语句都会执行，后面的语句出错也要上报。
+    let batch = "DELIMITER //\nSELECT 1; INSERT INTO t VALUES (3, 0)//\n\
+                 SELECT 1; INSERT INTO t VALUES (3, 0)//";
+    let batch = live.import("sql_file_it", batch, false, "batch").await;
+    let batch = batch.unwrap();
+    assert_eq!((batch.statements_ok, batch.statements_failed), (1, 1));
+    let commit = "DELIMITER //\nINSERT INTO t VALUES (4, 0); COMMIT//";
+    let commit = live.import("sql_file_it", commit, true, "batch-tx").await;
+    assert!(commit.unwrap_err().contains("显式事务控制语句"));
+    let ids = live
+        .column("SELECT id FROM sql_file_it.t ORDER BY id")
+        .await;
+    assert_eq!(ids, ["1", "2", "3"]);
+    MYSQL.cleanup(&live).await;
 }
 
 #[tokio::test]

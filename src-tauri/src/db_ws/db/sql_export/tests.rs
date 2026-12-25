@@ -1,7 +1,32 @@
 use super::clickhouse::*;
+use super::mysql::write_mysql_stored_program;
 use super::postgres::*;
 use super::sqlserver::*;
 use super::*;
+use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
+
+#[test]
+fn mysql_stored_programs_survive_import_splitting() {
+    let trigger = "CREATE TRIGGER t_ai AFTER INSERT ON t FOR EACH ROW BEGIN\n  \
+                   SET @a = ';;';\n  SET @b = 2;\nEND -- 结尾注释";
+    let event = "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO DELETE FROM t";
+    let mut script = Vec::new();
+    write_mysql_stored_program(&mut script, "trigger", "t_ai", trigger).unwrap();
+    write_mysql_stored_program(&mut script, "event", "e", event).unwrap();
+    script.extend_from_slice(b"\nSET FOREIGN_KEY_CHECKS=1;\n");
+
+    assert_eq!(
+        split_sql_statements_for_dialect(
+            SqlImportDialect::MySql,
+            std::str::from_utf8(&script).unwrap()
+        ),
+        [
+            format!("/* trigger `t_ai` */\n{trigger}"),
+            format!("/* event `e` */\n{event}"),
+            "SET FOREIGN_KEY_CHECKS=1".to_string(),
+        ]
+    );
+}
 
 #[test]
 fn postgres_export_script_includes_schema_objects_and_insert_data() {

@@ -137,8 +137,9 @@ export function DangerousImportDialog({
         {database}」？
       </p>
       <ul className="m-0 max-h-56 overflow-auto pl-5 font-mono text-xs">
-        {statements.map(({ statement_index, statement_preview }) => (
-          <li key={statement_index} className="break-all">
+        {/* 同一批次可含多条高危语句，序号会重复；列表不变，用下标作 key。 */}
+        {statements.map(({ statement_index, statement_preview }, i) => (
+          <li key={i} className="break-all">
             第 {statement_index} 条/批：{statement_preview}
           </li>
         ))}
