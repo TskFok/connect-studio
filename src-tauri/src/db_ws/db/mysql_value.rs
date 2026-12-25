@@ -1,5 +1,7 @@
 //! MySQL 值到 JSON 的转换，表数据查询、SQL 编辑器与完整行读取共用。
 
+use crate::db_ws::db::exact_decimal::exact_decimal_to_json;
+use mysql_async::consts::ColumnType;
 use mysql_async::{Row, Value as MyValue};
 use serde_json::Value as JsonValue;
 
@@ -74,7 +76,10 @@ pub fn mysql_value_to_json(v: &MyValue) -> JsonValue {
                 JsonValue::String(u.to_string())
             }
         }
-        MyValue::Float(f) => serde_json::json!(*f),
+        // 直接转为 f64 会带出 1.1 -> 1.100000023841858 这样的误差，按最短的十进制文本转换。
+        MyValue::Float(f) => {
+            serde_json::json!(f.to_string().parse::<f64>().unwrap_or(f64::from(*f)))
+        }
         MyValue::Double(d) => serde_json::json!(*d),
         MyValue::Date(y, m, d, h, mi, s, _us) => {
             if *h == 0 && *mi == 0 && *s == 0 {
@@ -98,12 +103,19 @@ pub fn mysql_value_to_json(v: &MyValue) -> JsonValue {
 /// 对文本/二进制等「非数值」列，即使其字节内容全为数字也保留为字符串，
 /// 避免 VARCHAR 电话号码、邮编等被错误地转成数字（丢失前导 0 / 改变主键比较语义）。
 /// 列类型未知（`None`）或为数值列时，退回到 `mysql_value_to_json` 的启发式判断。
-pub fn mysql_value_to_json_typed(
-    v: &MyValue,
-    col_type: Option<mysql_async::consts::ColumnType>,
-) -> JsonValue {
+pub fn mysql_value_to_json_typed(v: &MyValue, col_type: Option<ColumnType>) -> JsonValue {
     if let MyValue::Bytes(b) = v {
         if let Some(ct) = col_type {
+            // 小数超出 f64 能还原的位数时保留文本。
+            if matches!(
+                ct,
+                ColumnType::MYSQL_TYPE_DECIMAL | ColumnType::MYSQL_TYPE_NEWDECIMAL
+            ) {
+                if let Ok(s) = std::str::from_utf8(b) {
+                    return exact_decimal_to_json(s)
+                        .unwrap_or_else(|| JsonValue::String(s.to_string()));
+                }
+            }
             if !ct.is_numeric_type() {
                 return match std::str::from_utf8(b) {
                     Ok(s) => JsonValue::String(s.to_string()),
@@ -280,7 +292,6 @@ mod tests {
 
     #[test]
     fn test_value_to_json_typed_varchar_keeps_numeric_string() {
-        use mysql_async::consts::ColumnType;
         // VARCHAR 列内全为数字时也应保留字符串（如电话号码、邮编）
         let v = MyValue::Bytes(b"13800001111".to_vec());
         let out = super::mysql_value_to_json_typed(&v, Some(ColumnType::MYSQL_TYPE_VAR_STRING));
@@ -289,7 +300,6 @@ mod tests {
 
     #[test]
     fn test_value_to_json_typed_numeric_column_parses_number() {
-        use mysql_async::consts::ColumnType;
         // 数值列（如 BIGINT 以字节返回）应解析为数字
         let v = MyValue::Bytes(b"12345".to_vec());
         let out = super::mysql_value_to_json_typed(&v, Some(ColumnType::MYSQL_TYPE_LONGLONG));
@@ -298,10 +308,31 @@ mod tests {
 
     #[test]
     fn test_value_to_json_typed_decimal_column_parses_float() {
-        use mysql_async::consts::ColumnType;
         let v = MyValue::Bytes(b"123.45".to_vec());
         let out = super::mysql_value_to_json_typed(&v, Some(ColumnType::MYSQL_TYPE_NEWDECIMAL));
         assert_eq!(out, serde_json::json!(123.45));
+    }
+
+    #[test]
+    fn decimal_column_keeps_digits_beyond_f64() {
+        let json = |text: &str| {
+            let value = MyValue::Bytes(text.as_bytes().to_vec());
+            mysql_value_to_json_typed(&value, Some(ColumnType::MYSQL_TYPE_NEWDECIMAL))
+        };
+        for text in [
+            "12345678901234567890.123456789",
+            "0.1234567890123456",
+            "9007199254740993",
+        ] {
+            assert_eq!(json(text), serde_json::json!(text));
+        }
+        assert_eq!(json("-12.50"), serde_json::json!(-12.5));
+        assert_eq!(json("7"), serde_json::json!(7));
+        // 单精度浮点数不带出转换误差。
+        assert_eq!(
+            mysql_value_to_json(&MyValue::Float(1.1)),
+            serde_json::json!(1.1)
+        );
     }
 
     #[test]
@@ -314,7 +345,6 @@ mod tests {
 
     #[test]
     fn test_value_to_json_typed_text_column_keeps_string() {
-        use mysql_async::consts::ColumnType;
         // TEXT（以 BLOB 类型返回）为非数值列，应保留字符串
         let v = MyValue::Bytes(b"007".to_vec());
         let out = super::mysql_value_to_json_typed(&v, Some(ColumnType::MYSQL_TYPE_BLOB));

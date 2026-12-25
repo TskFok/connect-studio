@@ -4,6 +4,7 @@ pub mod clickhouse;
 pub mod clickhouse_ddl;
 pub mod connection;
 pub mod dialect;
+pub mod exact_decimal;
 pub(crate) mod metadata_batch;
 mod mysql_column_definition;
 pub mod mysql_ddl;
