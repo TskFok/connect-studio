@@ -13,8 +13,8 @@ use crate::db_ws::db::sql_utils::{sqlserver_id, sqlserver_str};
 use crate::db_ws::db::sqlserver::{normalize_sqlserver_error, SqlServerPool};
 use crate::db_ws::db::sqlserver_ddl::run_sqls;
 use crate::db_ws::models::types::{
-    AddForeignKeyRequest, CreateIndexRequest, CreateTriggerRequest, ForeignKeyInfo,
-    IndexColumnInfo, IndexInfo, RoutineInfo, SqlCompletionForeignKey, TriggerInfo,
+    AddForeignKeyRequest, CreateIndexColumn, CreateIndexRequest, CreateTriggerRequest,
+    ForeignKeyInfo, IndexColumnInfo, IndexInfo, RoutineInfo, SqlCompletionForeignKey, TriggerInfo,
 };
 use std::collections::BTreeMap;
 use tiberius::Row;
@@ -400,6 +400,49 @@ pub async fn index_predicate(
         .await
         .map_err(|e| normalize_sqlserver_error("读取索引条件失败", e.to_string()))?;
     Ok(row.and_then(|row| row_opt_string(&row, "predicate")))
+}
+
+/// 索引的 `INCLUDE (...)` 子句，不含已列入 `key_columns` 的列；没有剩余列或索引不存在时返回 `None`。
+///
+/// 列存储索引的列在目录中也标为 `is_included_column`，因此只查询行存储非聚集索引。
+pub async fn index_include_clause(
+    pool: &SqlServerPool,
+    schema: &str,
+    table: &str,
+    index_name: &str,
+    key_columns: &[CreateIndexColumn],
+) -> Result<Option<String>, String> {
+    let mut client = pool
+        .get()
+        .await
+        .map_err(|e| normalize_sqlserver_error("获取连接失败", e.to_string()))?;
+    let rows = client
+        .simple_query(format!(
+            "SELECT c.name AS column_name \
+             FROM sys.indexes i \
+             JOIN sys.tables t ON t.object_id = i.object_id \
+             JOIN sys.schemas s ON s.schema_id = t.schema_id \
+             JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id \
+             JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id \
+             WHERE s.name = {} AND t.name = {} AND i.name = {} \
+               AND i.type = 2 AND ic.is_included_column = 1 \
+             ORDER BY ic.index_column_id",
+            n_str(schema),
+            n_str(table),
+            n_str(index_name)
+        ))
+        .await
+        .map_err(|e| normalize_sqlserver_error("查询索引 INCLUDE 列失败", e.to_string()))?
+        .into_first_result()
+        .await
+        .map_err(|e| normalize_sqlserver_error("读取索引 INCLUDE 列失败", e.to_string()))?;
+    let columns: Vec<String> = rows
+        .iter()
+        .map(|row| row_string(row, "column_name"))
+        .filter(|name| key_columns.iter().all(|key| key.column_name.trim() != name))
+        .map(|name| sqlserver_id(&name))
+        .collect();
+    Ok((!columns.is_empty()).then(|| format!("INCLUDE ({})", columns.join(", "))))
 }
 
 pub async fn preview_drop_index(

@@ -108,7 +108,8 @@ fn column_metadata_sql(version: u32) -> String {
     } else {
         "''::text"
     };
-    format!("SELECT c.relname,c.relkind::text,c.relrowsecurity OR c.relforcerowsecurity,a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod),a.attnotnull,pg_get_expr(d.adbin,d.adrelid),{generated},a.attidentity<>'',COALESCE((SELECT k.ordinality::int FROM pg_index i CROSS JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(attnum,ordinality) WHERE i.indrelid=c.oid AND i.indisprimary AND k.attnum=a.attnum),0),COALESCE(coll.collname,''),has_table_privilege(c.oid,'SELECT'),has_table_privilege(c.oid,'INSERT') AND has_table_privilege(c.oid,'UPDATE') AND has_table_privilege(c.oid,'DELETE'),a.atttypid::regtype::text,EXISTS(SELECT 1 FROM pg_inherits inh WHERE inh.inhrelid=c.oid OR inh.inhparent=c.oid),{generated_kind} FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum LEFT JOIN pg_collation coll ON coll.oid=a.attcollation WHERE n.nspname=$1 AND c.relkind IN ('r','p','v','m','f') ORDER BY c.relname,a.attnum")
+    // 主键序号取自 conkey：主键索引的 indkey 还包含 INCLUDE 列。
+    format!("SELECT c.relname,c.relkind::text,c.relrowsecurity OR c.relforcerowsecurity,a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod),a.attnotnull,pg_get_expr(d.adbin,d.adrelid),{generated},a.attidentity<>'',COALESCE((SELECT array_position(pk.conkey,a.attnum) FROM pg_constraint pk WHERE pk.conrelid=c.oid AND pk.contype='p'),0),COALESCE(coll.collname,''),has_table_privilege(c.oid,'SELECT'),has_table_privilege(c.oid,'INSERT') AND has_table_privilege(c.oid,'UPDATE') AND has_table_privilege(c.oid,'DELETE'),a.atttypid::regtype::text,EXISTS(SELECT 1 FROM pg_inherits inh WHERE inh.inhrelid=c.oid OR inh.inhparent=c.oid),{generated_kind} FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped LEFT JOIN pg_attrdef d ON d.adrelid=c.oid AND d.adnum=a.attnum LEFT JOIN pg_collation coll ON coll.oid=a.attcollation WHERE n.nspname=$1 AND c.relkind IN ('r','p','v','m','f') ORDER BY c.relname,a.attnum")
 }
 fn constraint_metadata_sql(version: u32) -> String {
     // 18 新增约束执行状态与 PERIOD/WITHOUT OVERLAPS，纳入同一批目录快照。
@@ -1598,6 +1599,96 @@ mod atomicity_tests {
             "继承父表必须在预览阶段拒绝，不能把未选择的子表行纳入替换"
         );
         assert_eq!(remaining, 1);
+    }
+    /// 主键索引的 `INCLUDE` 列不是主键列：同步只按键列定位行，其余列的差异是更新。
+    #[tokio::test]
+    #[ignore = "需专属隔离PostgreSQL，DB_CONNECT_DATA_TASK_PG_URL"]
+    async fn real_postgres_primary_key_include_columns_are_not_keys() {
+        let (client, config, source, target) = fixture().await;
+        client
+            .batch_execute(&format!(
+                "CREATE SCHEMA {source};
+                 CREATE SCHEMA {target};
+                 CREATE TABLE {source}.t (id BIGINT, v BIGINT NOT NULL, PRIMARY KEY (id) INCLUDE (v));
+                 CREATE TABLE {target}.t (id BIGINT, v BIGINT NOT NULL, PRIMARY KEY (id) INCLUDE (v));
+                 CREATE TABLE {source}.composite (a INT, b INT, c INT, PRIMARY KEY (b, a) INCLUDE (c));
+                 INSERT INTO {source}.t VALUES (1, 10), (2, 20);
+                 INSERT INTO {target}.t VALUES (2, 99), (3, 30);"
+            ))
+            .await
+            .unwrap();
+        let mut session = open(
+            config.clone(),
+            DataEndpoint {
+                saved_connection_id: "s".into(),
+                database: source.clone(),
+            },
+            cancel(),
+        )
+        .await
+        .unwrap();
+        session.begin_read().await.unwrap();
+        let metadata = session.load_metadata().await.unwrap();
+        session.rollback().await.unwrap();
+        drop(session);
+
+        let directory = std::env::temp_dir().join(&source);
+        let plan = prepare_task(
+            "primary-key-include".into(),
+            request(&source, &target, DataTaskMode::Merge),
+            config.clone(),
+            config.clone(),
+            directory.clone(),
+            cancel(),
+            Arc::new(|_| {}),
+        )
+        .await;
+        let result = match plan {
+            Ok(plan) => {
+                let result = execute_plan(
+                    Arc::new(plan),
+                    config.clone(),
+                    config,
+                    cancel(),
+                    Arc::new(|_| {}),
+                )
+                .await;
+                Ok((result.status, result.error))
+            }
+            Err(error) => Err(error),
+        };
+        let rows: Vec<(i64, i64)> = client
+            .query(&format!("SELECT id, v FROM {target}.t ORDER BY id"), &[])
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| (row.get(0), row.get(1)))
+            .collect();
+        client
+            .batch_execute(&format!(
+                "DROP SCHEMA {source} CASCADE; DROP SCHEMA {target} CASCADE"
+            ))
+            .await
+            .unwrap();
+        let _ = std::fs::remove_dir_all(directory);
+
+        let ordinals = |table: &str| -> Vec<(String, u32)> {
+            let table = metadata.tables.iter().find(|t| t.name == table).unwrap();
+            let columns = table.columns.iter();
+            columns
+                .map(|c| (c.name.clone(), c.primary_key_ordinal))
+                .collect()
+        };
+        assert_eq!(rows, [(1, 10), (2, 20), (3, 30)], "{result:?}");
+        assert!(
+            matches!(result, Ok((DataTaskStatus::Succeeded, _))),
+            "{result:?}"
+        );
+        assert_eq!(ordinals("t"), [("id".into(), 1), ("v".into(), 0)]);
+        assert_eq!(
+            ordinals("composite"),
+            [("a".into(), 2), ("b".into(), 1), ("c".into(), 0)]
+        );
     }
     #[tokio::test]
     #[ignore = "需专属隔离PostgreSQL，DB_CONNECT_DATA_TASK_PG_URL"]

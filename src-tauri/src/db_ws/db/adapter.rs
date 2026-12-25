@@ -19,9 +19,9 @@ use crate::db_ws::db::{
     schema_compare, schema_sync, sqlite, sqlserver_ddl, sqlserver_objects,
 };
 use crate::db_ws::models::types::{
-    AddColumnRequest, AddForeignKeyRequest, AlterColumnRequest, ColumnInfo, CreateIndexRequest,
-    CreateTableRequest, CreateTriggerRequest, DatabaseInfo, DatabaseTableList, DatabaseType,
-    EventInfo, ForeignKeyInfo, IndexInfo, QueryResult, RoutineInfo, SessionInfo,
+    AddColumnRequest, AddForeignKeyRequest, AlterColumnRequest, ColumnInfo, CreateIndexColumn,
+    CreateIndexRequest, CreateTableRequest, CreateTriggerRequest, DatabaseInfo, DatabaseTableList,
+    DatabaseType, EventInfo, ForeignKeyInfo, IndexInfo, QueryResult, RoutineInfo, SessionInfo,
     SqlCompletionForeignKeyResult, SqlCompletionMetadata, SqlExecuteResult, TableInfo,
     TablePageResult, TriggerInfo,
 };
@@ -268,6 +268,18 @@ pub trait DatabaseAdapter: Send + Sync {
         table: &'a str,
         index_name: &'a str,
     ) -> DdlFuture<'a, Option<String>>;
+
+    /// 索引的 `INCLUDE (...)` 子句；与 `WHERE` 条件一样不在编辑请求中，重建时须原样保留。
+    /// 已改为键列的列不再列出。默认返回 `None`，适用于没有 `INCLUDE` 列的引擎。
+    fn index_include_clause<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _index_name: &'a str,
+        _key_columns: &'a [CreateIndexColumn],
+    ) -> DdlFuture<'a, Option<String>> {
+        Box::pin(ready(Ok(None)))
+    }
 
     /// 本表作为子表 (outgoing) 或作为父表被引用 (incoming) 的外键。
     fn list_foreign_keys<'a>(
@@ -551,6 +563,12 @@ pub trait DatabaseAdapter: Send + Sync {
             let mut sqls = self.create_index_sqls(database, table, request)?;
             if let Some(name) = original_name {
                 let drop_sql = self.drop_index_sql(database, table, name).await?;
+                if let Some(include) = self
+                    .index_include_clause(database, table, name, &request.columns)
+                    .await?
+                {
+                    sqls[0].push_str(&format!(" {include}"));
+                }
                 if let Some(predicate) = self.index_predicate(database, table, name).await? {
                     sqls[0].push_str(&format!(" WHERE {predicate}"));
                 }
@@ -1682,6 +1700,22 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
             database,
             table,
             index_name,
+        ))
+    }
+
+    fn index_include_clause<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        index_name: &'a str,
+        key_columns: &'a [CreateIndexColumn],
+    ) -> DdlFuture<'a, Option<String>> {
+        Box::pin(postgres_objects::index_include_clause(
+            &self.handle.pool,
+            database,
+            table,
+            index_name,
+            key_columns,
         ))
     }
 
@@ -2990,6 +3024,22 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
     ) -> DdlFuture<'a, Option<String>> {
         Box::pin(sqlserver_objects::index_predicate(
             &self.pool, database, table, index_name,
+        ))
+    }
+
+    fn index_include_clause<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        index_name: &'a str,
+        key_columns: &'a [CreateIndexColumn],
+    ) -> DdlFuture<'a, Option<String>> {
+        Box::pin(sqlserver_objects::index_include_clause(
+            &self.pool,
+            database,
+            table,
+            index_name,
+            key_columns,
         ))
     }
 

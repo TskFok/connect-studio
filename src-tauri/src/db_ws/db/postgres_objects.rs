@@ -12,8 +12,8 @@ use crate::db_ws::db::postgres_ddl::{format_pg_error, run_sqls};
 use crate::db_ws::db::sql_tokens::trigger_edit_blocked_reason;
 use crate::db_ws::db::sql_utils::pg_id;
 use crate::db_ws::models::types::{
-    AddForeignKeyRequest, CreateIndexRequest, CreateTriggerRequest, ForeignKeyInfo,
-    IndexColumnInfo, IndexInfo, RoutineInfo, SqlCompletionForeignKey, TriggerInfo,
+    AddForeignKeyRequest, CreateIndexColumn, CreateIndexRequest, CreateTriggerRequest,
+    ForeignKeyInfo, IndexColumnInfo, IndexInfo, RoutineInfo, SqlCompletionForeignKey, TriggerInfo,
 };
 use deadpool_postgres::Pool as PgPool;
 use std::collections::BTreeMap;
@@ -147,6 +147,8 @@ pub fn build_create_index_sqls(
 }
 
 /// 列出指定表的索引（含主键、唯一约束对应索引）。
+///
+/// `indkey` 含 `INCLUDE` 列而 `indoption` 只含键列，因此 `opt` 为 NULL 的是 `INCLUDE` 列，不列入键列。
 pub async fn list_indexes(
     pool: &PgPool,
     schema: &str,
@@ -172,7 +174,7 @@ pub async fn list_indexes(
              JOIN LATERAL unnest( \
                     string_to_array(ix.indkey::text, ' ')::int[], \
                     string_to_array(ix.indoption::text, ' ')::int[] \
-                  ) WITH ORDINALITY AS k(attnum, opt, ord) ON true \
+                  ) WITH ORDINALITY AS k(attnum, opt, ord) ON k.opt IS NOT NULL \
              LEFT JOIN pg_catalog.pg_attribute a \
                     ON a.attrelid = t.oid AND a.attnum = k.attnum \
              WHERE n.nspname = $1 AND t.relname = $2 \
@@ -274,6 +276,46 @@ pub async fn index_predicate(
         .await
         .map_err(|e| format_pg_error("查询索引条件", e))?;
     Ok(row.and_then(|row| row.get("predicate")))
+}
+
+/// 索引的 `INCLUDE (...)` 子句，不含已列入 `key_columns` 的列；没有剩余列或索引不存在时返回 `None`。
+pub async fn index_include_clause(
+    pool: &PgPool,
+    schema: &str,
+    table: &str,
+    index_name: &str,
+    key_columns: &[CreateIndexColumn],
+) -> Result<Option<String>, String> {
+    let client = get_client_with_retry(pool).await?;
+    let rows = client
+        .query(
+            "SELECT a.attname \
+             FROM pg_catalog.pg_index ix \
+             JOIN pg_catalog.pg_class i ON i.oid = ix.indexrelid \
+             JOIN pg_catalog.pg_class t ON t.oid = ix.indrelid \
+             JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace \
+             JOIN LATERAL unnest( \
+                    string_to_array(ix.indkey::text, ' ')::int[], \
+                    string_to_array(ix.indoption::text, ' ')::int[] \
+                  ) WITH ORDINALITY AS k(attnum, opt, ord) ON k.opt IS NULL \
+             JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum \
+             WHERE n.nspname = $1 AND t.relname = $2 AND i.relname = $3 \
+             ORDER BY k.ord",
+            &[&schema, &table, &index_name],
+        )
+        .await
+        .map_err(|e| format_pg_error("查询索引 INCLUDE 列", e))?;
+    let columns: Vec<String> = rows
+        .iter()
+        .map(|row| row.get::<_, &str>("attname"))
+        .filter(|name| {
+            key_columns
+                .iter()
+                .all(|key| key.column_name.trim() != *name)
+        })
+        .map(pg_id)
+        .collect();
+    Ok((!columns.is_empty()).then(|| format!("INCLUDE ({})", columns.join(", "))))
 }
 
 pub async fn preview_drop_index(
@@ -1125,7 +1167,6 @@ pub async fn drop_routine(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db_ws::models::types::CreateIndexColumn;
 
     #[test]
     fn sql_completion_foreign_keys_postgres_preserves_case_schema_and_order() {

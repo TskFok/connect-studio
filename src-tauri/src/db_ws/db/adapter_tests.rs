@@ -1101,17 +1101,17 @@ async fn assert_index_rebuild_keeps_original_on_failure(
     assert_eq!(index_summaries(adapter, database, table).await, initial);
 }
 
-/// 编辑请求不含 `WHERE` 条件，重建后仍须保留；预览同样包含该条件。
-async fn assert_index_rebuild_keeps_predicate(
+/// 编辑请求不含 `INCLUDE` 列和 `WHERE` 条件，重建后仍须保留；预览同样包含这些子句。
+async fn assert_index_rebuild_keeps_clauses(
     adapter: &dyn DatabaseAdapter,
     database: &str,
     table: &str,
     name: &str,
-    predicate: &str,
+    clauses: &str,
 ) {
     let request = index_request(name, "INDEX", &[("tenant", "ASC")]);
-    let suffix = format!(" WHERE {predicate}");
-    // 第二次重建验证条件确实写入了数据库。
+    let suffix = format!(") {clauses}");
+    // 第二次重建验证这些子句确实写入了数据库。
     for _ in 0..2 {
         let sqls = adapter
             .index_sqls(database, table, &request, Some(name))
@@ -1131,6 +1131,23 @@ async fn assert_index_rebuild_keeps_predicate(
         "{summaries:?}"
     );
     adapter.drop_index(database, table, name).await.unwrap();
+}
+
+/// 把索引改为只以 `column` 为键列时预览的 `CREATE INDEX` 语句。
+async fn index_rebuild_preview(
+    adapter: &dyn DatabaseAdapter,
+    database: &str,
+    table: &str,
+    name: &str,
+    column: &str,
+) -> String {
+    let request = index_request(name, "INDEX", &[(column, "ASC")]);
+    let mut sqls = adapter
+        .index_sqls(database, table, &request, Some(name))
+        .await
+        .unwrap();
+    assert_eq!(sqls.len(), 2, "{sqls:?}");
+    sqls.remove(1)
 }
 
 /// 注释写入失败时索引一并回滚，改用有效注释后可以用同名重试。
@@ -1245,15 +1262,9 @@ async fn sqlite_index_lifecycle_and_foreign_key_listing() {
         index_summaries(adapter.as_ref(), "main", "parent").await,
         ["sqlite_autoindex_parent_1 BTREE primary unique (tenant A, id A)"]
     );
-    let predicate = "parent_id > 0";
-    assert_index_rebuild_keeps_predicate(
-        adapter.as_ref(),
-        "main",
-        "child",
-        "idx_partial",
-        predicate,
-    )
-    .await;
+    let predicate = "WHERE parent_id > 0";
+    assert_index_rebuild_keeps_clauses(adapter.as_ref(), "main", "child", "idx_partial", predicate)
+        .await;
     assert_index_lifecycle(
         adapter.as_ref(),
         "main",
@@ -1437,20 +1448,43 @@ async fn postgres_live_index_and_foreign_key_lifecycle() {
                id int, tenant int, code int CONSTRAINT uq_code UNIQUE,
                CONSTRAINT pk_parent PRIMARY KEY (tenant, id)
              );
-             CREATE TABLE adapter_objects.child (parent_id int, tenant int, name text);
+             CREATE TABLE adapter_objects.child (parent_id int, tenant int, name text, \"a\"\"b\" int);
              CREATE INDEX idx_partial ON adapter_objects.child (parent_id)
-               WHERE parent_id > 0 AND name <> 'a''b';",
+               WHERE parent_id > 0 AND name <> 'a''b';
+             CREATE INDEX idx_covering ON adapter_objects.child (tenant, parent_id DESC)
+               INCLUDE (name, \"a\"\"b\") WHERE parent_id > 0;",
         )
         .await
         .unwrap();
     let adapter = postgres_adapter(pool);
     let schema = "adapter_objects";
-    assert_index_rebuild_keeps_predicate(
+    // INCLUDE 列不是键列，不出现在列清单中。
+    assert_eq!(
+        index_summaries(adapter.as_ref(), schema, "child").await,
+        [
+            "idx_covering BTREE (tenant A, parent_id D)",
+            "idx_partial BTREE (parent_id A)",
+        ]
+    );
+    // 已改为键列的 INCLUDE 列不再重复列出。
+    assert_eq!(
+        index_rebuild_preview(adapter.as_ref(), schema, "child", "idx_covering", "name").await,
+        r#"CREATE INDEX "idx_covering" ON "adapter_objects"."child" USING btree ("name" ASC) INCLUDE ("a""b") WHERE (parent_id > 0)"#
+    );
+    assert_index_rebuild_keeps_clauses(
+        adapter.as_ref(),
+        schema,
+        "child",
+        "idx_covering",
+        r#"INCLUDE ("name", "a""b") WHERE (parent_id > 0)"#,
+    )
+    .await;
+    assert_index_rebuild_keeps_clauses(
         adapter.as_ref(),
         schema,
         "child",
         "idx_partial",
-        "((parent_id > 0) AND (name <> 'a''b'::text))",
+        "WHERE ((parent_id > 0) AND (name <> 'a''b'::text))",
     )
     .await;
     let index = CreateIndexRequest {
@@ -1537,20 +1571,43 @@ async fn sqlserver_live_index_and_foreign_key_lifecycle() {
             "CREATE TABLE adapter_objects.parent (\
                id int NOT NULL, tenant int NOT NULL, code int CONSTRAINT uq_code UNIQUE, \
                CONSTRAINT pk_parent PRIMARY KEY (tenant, id)); \
-             CREATE TABLE adapter_objects.child (parent_id int, tenant int, name nvarchar(64)); \
-             CREATE INDEX idx_partial ON adapter_objects.child (parent_id) WHERE parent_id > 0;",
+             CREATE TABLE adapter_objects.child (parent_id int, tenant int, name nvarchar(64), [a]]b] int); \
+             CREATE INDEX idx_partial ON adapter_objects.child (parent_id) WHERE parent_id > 0; \
+             CREATE INDEX idx_covering ON adapter_objects.child (tenant, parent_id DESC) \
+               INCLUDE (name, [a]]b]) WHERE parent_id > 0; \
+             CREATE TABLE adapter_objects.columnar (a int, b int); \
+             CREATE NONCLUSTERED COLUMNSTORE INDEX idx_columnar ON adapter_objects.columnar (a, b);",
         )
         .await
         .unwrap()
         .into_results()
         .await
         .unwrap();
-    assert_index_rebuild_keeps_predicate(
+    // 已改为键列的 INCLUDE 列不能重复列出。
+    assert_eq!(
+        index_rebuild_preview(adapter.as_ref(), schema, "child", "idx_covering", "name").await,
+        "CREATE INDEX [idx_covering] ON [adapter_objects].[child] ([name] ASC) INCLUDE ([a]]b]) WHERE ([parent_id]>(0))"
+    );
+    // 列存储索引的列在目录中也标为 INCLUDE，但不属于 INCLUDE 子句。
+    assert_eq!(
+        index_rebuild_preview(adapter.as_ref(), schema, "columnar", "idx_columnar", "a").await,
+        "CREATE INDEX [idx_columnar] ON [adapter_objects].[columnar] ([a] ASC)"
+    );
+    adapter.drop_table(schema, "columnar").await.unwrap();
+    assert_index_rebuild_keeps_clauses(
+        adapter.as_ref(),
+        schema,
+        "child",
+        "idx_covering",
+        "INCLUDE ([name], [a]]b]) WHERE ([parent_id]>(0))",
+    )
+    .await;
+    assert_index_rebuild_keeps_clauses(
         adapter.as_ref(),
         schema,
         "child",
         "idx_partial",
-        "([parent_id]>(0))",
+        "WHERE ([parent_id]>(0))",
     )
     .await;
     assert_index_lifecycle(
