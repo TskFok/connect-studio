@@ -2,10 +2,8 @@
 
 use super::foreign_key::*;
 use super::index_cmd::*;
-use crate::db_ws::db::adapter::SqliteDatabaseAdapter;
-use crate::db_ws::db::connection::{
-    ActiveConnection, ActiveDatabaseConnection, SqliteActiveConnection,
-};
+use crate::db_ws::db::connection::{ActiveConnection, DatabasePoolHandle};
+use crate::db_ws::db::sqlite::SqlitePoolHandle;
 use crate::db_ws::db::table_pagination::{
     cached_table_metadata, remember_metadata, Engine, PageContext, TableMetadata,
 };
@@ -50,9 +48,8 @@ async fn app_with_sqlite(read_only: bool) -> (App<MockRuntime>, String) {
     state.connection_manager.lock().await.register(
         conn_id.clone(),
         ActiveConnection {
-            database: ActiveDatabaseConnection::Sqlite(SqliteActiveConnection {
-                adapter: SqliteDatabaseAdapter::new(pool),
-            }),
+            database: DatabasePoolHandle::Sqlite(SqlitePoolHandle { pool }),
+            ssh_tunnel: None,
             config,
             last_activity: std::time::Instant::now(),
         },

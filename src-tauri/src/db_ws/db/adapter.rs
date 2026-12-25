@@ -55,6 +55,10 @@ pub trait DatabaseAdapter: Send + Sync {
     /// 带超时的存活探测；连接失败、查询失败或超时都返回 `false`。
     fn ping(&self) -> BoxFuture<'_, bool>;
 
+    /// 关闭整个连接池，共用该池的其他适配器随之失效。MySQL 会等待已借出的连接归还。
+    /// SQL Server 与 ClickHouse 的客户端没有关闭接口，随最后一个引用释放。
+    fn close(&self) -> DdlFuture<'_, ()>;
+
     fn list_databases<'a>(&'a self) -> DdlFuture<'a, Vec<String>>;
 
     /// 按请求顺序返回各库的表和视图，没有表的库也会保留。
@@ -601,14 +605,6 @@ impl MySqlDatabaseAdapter {
     pub fn new(pool: Pool) -> Self {
         Self { pool }
     }
-
-    pub fn pool_clone(&self) -> Pool {
-        self.pool.clone()
-    }
-
-    pub fn into_pool(self) -> Pool {
-        self.pool
-    }
 }
 
 impl DatabaseAdapter for MySqlDatabaseAdapter {
@@ -618,6 +614,16 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
 
     fn ping(&self) -> BoxFuture<'_, bool> {
         Box::pin(mysql_metadata::ping_pool(&self.pool))
+    }
+
+    fn close(&self) -> DdlFuture<'_, ()> {
+        Box::pin(async {
+            self.pool
+                .clone()
+                .disconnect()
+                .await
+                .map_err(|e| format!("断开连接失败: {}", e))
+        })
     }
 
     fn list_databases<'a>(&'a self) -> DdlFuture<'a, Vec<String>> {
@@ -1290,14 +1296,6 @@ impl PostgresDatabaseAdapter {
     pub fn new(handle: PostgresPoolHandle) -> Self {
         Self { handle }
     }
-
-    pub fn pool_clone(&self) -> PostgresPoolHandle {
-        self.handle.clone()
-    }
-
-    pub fn close(&self) {
-        self.handle.pool.close();
-    }
 }
 
 impl DatabaseAdapter for PostgresDatabaseAdapter {
@@ -1307,6 +1305,13 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
 
     fn ping(&self) -> BoxFuture<'_, bool> {
         Box::pin(postgres::ping_pool(&self.handle.pool))
+    }
+
+    fn close(&self) -> DdlFuture<'_, ()> {
+        Box::pin(async {
+            self.handle.pool.close();
+            Ok(())
+        })
     }
 
     fn list_databases<'a>(&'a self) -> DdlFuture<'a, Vec<String>> {
@@ -2034,14 +2039,6 @@ impl SqliteDatabaseAdapter {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
-
-    pub fn pool_clone(&self) -> SqlitePool {
-        self.pool.clone()
-    }
-
-    pub async fn close(&self) -> Result<(), String> {
-        sqlite::close_pool(&self.pool).await
-    }
 }
 
 impl DatabaseAdapter for SqliteDatabaseAdapter {
@@ -2051,6 +2048,10 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
 
     fn ping(&self) -> BoxFuture<'_, bool> {
         Box::pin(sqlite::ping_pool(&self.pool))
+    }
+
+    fn close(&self) -> DdlFuture<'_, ()> {
+        Box::pin(sqlite::close_pool(&self.pool))
     }
 
     fn list_databases<'a>(&'a self) -> DdlFuture<'a, Vec<String>> {
@@ -2665,14 +2666,6 @@ impl SqlServerDatabaseAdapter {
     pub fn new(pool: SqlServerPool) -> Self {
         Self { pool }
     }
-
-    pub fn pool_clone(&self) -> SqlServerPool {
-        self.pool.clone()
-    }
-
-    pub fn close(&self) {
-        let _ = &self.pool;
-    }
 }
 
 impl DatabaseAdapter for SqlServerDatabaseAdapter {
@@ -2682,6 +2675,10 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
 
     fn ping(&self) -> BoxFuture<'_, bool> {
         Box::pin(sqlserver::ping_pool(&self.pool))
+    }
+
+    fn close(&self) -> DdlFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
     }
 
     fn list_databases<'a>(&'a self) -> DdlFuture<'a, Vec<String>> {
@@ -3351,14 +3348,6 @@ impl ClickHouseDatabaseAdapter {
     pub fn new(handle: ClickHousePoolHandle) -> Self {
         Self { handle }
     }
-
-    pub fn pool_clone(&self) -> ClickHousePoolHandle {
-        self.handle.clone()
-    }
-
-    pub fn close(&self) {
-        let _ = &self.handle;
-    }
 }
 
 impl DatabaseAdapter for ClickHouseDatabaseAdapter {
@@ -3368,6 +3357,10 @@ impl DatabaseAdapter for ClickHouseDatabaseAdapter {
 
     fn ping(&self) -> BoxFuture<'_, bool> {
         Box::pin(clickhouse::ping_pool(&self.handle.client))
+    }
+
+    fn close(&self) -> DdlFuture<'_, ()> {
+        Box::pin(async { Ok(()) })
     }
 
     fn list_databases<'a>(&'a self) -> DdlFuture<'a, Vec<String>> {

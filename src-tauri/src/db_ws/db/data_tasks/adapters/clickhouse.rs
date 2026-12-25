@@ -7,7 +7,7 @@ use super::{
 use crate::db_ws::models::data_tasks::DataDiffOperation;
 use crate::db_ws::{
     db::{
-        connection::{ActiveConnection, ActiveDatabaseConnection, ConnectionManager},
+        connection::{ActiveConnection, ConnectionManager, DatabasePoolHandle},
         data_tasks::{
             metadata::{
                 DataColumn, DataMetadataSnapshot, DataTable, EndpointIdentity,
@@ -198,7 +198,7 @@ impl Drop for ClickHouseSession {
         if let Some(active) = self.active.take() {
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {
                 runtime.spawn(async move {
-                    let _ = active.database.disconnect().await;
+                    let _ = active.disconnect().await;
                 });
             }
         }
@@ -219,7 +219,7 @@ async fn open_native(
         .await
         .map_err(|_| DB_ERROR)?;
     let client = match &active.database {
-        ActiveDatabaseConnection::ClickHouse(c) => c.adapter.pool_clone().client.as_ref().clone(),
+        DatabasePoolHandle::ClickHouse(c) => c.client.as_ref().clone(),
         _ => return Err(DB_ERROR.into()),
     }
     .with_validation(false)

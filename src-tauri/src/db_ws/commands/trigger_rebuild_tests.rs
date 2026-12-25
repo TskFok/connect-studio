@@ -1,15 +1,10 @@
 //! 触发器重建：通过真实命令验证失败时保留旧触发器。真实库测试默认忽略，须指向隔离数据库。
 
 use super::trigger::*;
-use crate::db_ws::db::adapter::{
-    MySqlDatabaseAdapter, PostgresDatabaseAdapter, SqlServerDatabaseAdapter, SqliteDatabaseAdapter,
-};
-use crate::db_ws::db::connection::{
-    ActiveConnection, ActiveDatabaseConnection, MySqlActiveConnection, PostgresActiveConnection,
-    SqlServerActiveConnection, SqliteActiveConnection,
-};
+use crate::db_ws::db::connection::{ActiveConnection, DatabasePoolHandle};
 use crate::db_ws::db::postgres::{PostgresCancelTls, PostgresPoolHandle};
-use crate::db_ws::db::sqlserver::{build_sqlserver_pool, SqlServerPool};
+use crate::db_ws::db::sqlite::SqlitePoolHandle;
+use crate::db_ws::db::sqlserver::{build_sqlserver_pool, SqlServerPool, SqlServerPoolHandle};
 use crate::db_ws::models::types::{CreateTriggerRequest, TriggerInfo};
 use crate::db_ws::DbAppState;
 use mysql_async::prelude::*;
@@ -25,14 +20,10 @@ struct Fixture {
 }
 
 impl Fixture {
-    async fn new(
-        database: &'static str,
-        connection: ActiveDatabaseConnection,
-        read_only: bool,
-    ) -> Self {
+    async fn new(database: &'static str, connection: DatabasePoolHandle, read_only: bool) -> Self {
         let stores_sql_verbatim = matches!(
             connection,
-            ActiveDatabaseConnection::Sqlite(_) | ActiveDatabaseConnection::SqlServer(_)
+            DatabasePoolHandle::Sqlite(_) | DatabasePoolHandle::SqlServer(_)
         );
         let state = DbAppState::new();
         let conn_id = uuid::Uuid::new_v4().to_string();
@@ -49,6 +40,7 @@ impl Fixture {
             conn_id.clone(),
             ActiveConnection {
                 database: connection,
+                ssh_tunnel: None,
                 config,
                 last_activity: std::time::Instant::now(),
             },
@@ -210,8 +202,7 @@ async fn sqlite_fixture_with_pool(read_only: bool) -> (Fixture, deadpool_sqlite:
         .await
         .unwrap()
         .unwrap();
-    let adapter = SqliteDatabaseAdapter::new(pool.clone());
-    let connection = ActiveDatabaseConnection::Sqlite(SqliteActiveConnection { adapter });
+    let connection = DatabasePoolHandle::Sqlite(SqlitePoolHandle { pool: pool.clone() });
     let fixture = Fixture::new("main", connection, read_only).await;
     (fixture, pool)
 }
@@ -370,12 +361,9 @@ async fn postgres_fixture(schema: &'static str) -> (Fixture, deadpool_postgres::
         ),
     )
     .await;
-    let connection = ActiveDatabaseConnection::Postgres(PostgresActiveConnection {
-        adapter: PostgresDatabaseAdapter::new(PostgresPoolHandle {
-            pool: pool.clone(),
-            cancel_tls: PostgresCancelTls::NoTls,
-        }),
-        ssh_tunnel: None,
+    let connection = DatabasePoolHandle::Postgres(PostgresPoolHandle {
+        pool: pool.clone(),
+        cancel_tls: PostgresCancelTls::NoTls,
     });
     (Fixture::new(schema, connection, false).await, pool)
 }
@@ -609,10 +597,7 @@ async fn sqlserver_fixture(schema: &'static str) -> (Fixture, SqlServerPool) {
     ] {
         sqlserver_query(&pool, &sql).await;
     }
-    let connection = ActiveDatabaseConnection::SqlServer(SqlServerActiveConnection {
-        adapter: SqlServerDatabaseAdapter::new(pool.clone()),
-        ssh_tunnel: None,
-    });
+    let connection = DatabasePoolHandle::SqlServer(SqlServerPoolHandle { pool: pool.clone() });
     (Fixture::new(schema, connection, false).await, pool)
 }
 
@@ -783,10 +768,7 @@ async fn mysql_fixture(database: &'static str, opts: mysql_async::OptsBuilder) -
     let constraints = mysql_async::PoolConstraints::new(0, 1).unwrap();
     let pool_opts = mysql_async::PoolOpts::default().with_constraints(constraints);
     let pool = mysql_async::Pool::new(opts.pool_opts(pool_opts));
-    let connection = ActiveDatabaseConnection::MySql(MySqlActiveConnection {
-        adapter: MySqlDatabaseAdapter::new(pool),
-        ssh_tunnel: None,
-    });
+    let connection = DatabasePoolHandle::MySql(pool);
     Fixture::new(database, connection, false).await
 }
 

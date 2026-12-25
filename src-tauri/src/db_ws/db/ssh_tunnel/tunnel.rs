@@ -3,7 +3,7 @@
 //! 一个隧道持有一个 SSH 会话，连接池中的每个数据库连接各占一条 direct-tcpip 通道；
 //! 会话断开后，下一条新连接会透明地重新建立会话（重新校验主机密钥）。
 
-use crate::db_ws::models::types::SshConfig;
+use crate::db_ws::models::types::{ConnectionConfig, SshConfig};
 use crate::ssh_transport::known_hosts::{
     classify_server_key, ensure_known_hosts_file, save_confirmed_key, HostKeyStatus,
 };
@@ -60,6 +60,52 @@ impl SshTunnel {
 
     pub fn close(&self) {
         self.forward.close();
+    }
+
+    /// 只有本地监听端口的隧道，不连接 SSH 主机，用于验证隧道何时关闭。
+    #[cfg(test)]
+    pub(crate) async fn listening_only() -> Self {
+        struct Refuse;
+        impl ChannelOpener for Refuse {
+            fn open<'a>(
+                &'a self,
+                _host: &'a str,
+                _port: u16,
+            ) -> BoxFuture<'a, Result<Box<dyn ProxyStream>, SshError>> {
+                Box::pin(async { Err(SshError::Closed) })
+            }
+        }
+        let forward = LocalForward::bind(Arc::new(Refuse), "db.internal".into(), 1, 1)
+            .await
+            .unwrap();
+        Self { forward }
+    }
+}
+
+/// 数据库的实际连接地址：配置了 SSH 时先建立隧道，再指向隧道的本地端口。
+///
+/// 隧道随本结构释放而关闭，建连中途失败时无需逐处清理；连接需要继续使用时取走 `tunnel`。
+pub struct DbEndpoint {
+    pub host: String,
+    pub port: u16,
+    pub tunnel: Option<SshTunnel>,
+}
+
+impl DbEndpoint {
+    pub async fn open(config: &ConnectionConfig) -> Result<Self, String> {
+        let Some(ssh_config) = &config.ssh else {
+            return Ok(Self {
+                host: config.host.clone(),
+                port: config.port,
+                tunnel: None,
+            });
+        };
+        let tunnel = SshTunnel::start(ssh_config, &config.host, config.port).await?;
+        Ok(Self {
+            host: "127.0.0.1".to_string(),
+            port: tunnel.local_port(),
+            tunnel: Some(tunnel),
+        })
     }
 }
 

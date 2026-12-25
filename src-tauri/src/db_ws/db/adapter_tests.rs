@@ -172,6 +172,37 @@ async fn into_adapter_keeps_engine_and_builds_its_rename_dialect() {
     }
 }
 
+#[tokio::test]
+async fn close_shuts_down_pools_shared_with_other_handles() {
+    let (mysql, adapter) = mysql_adapter("mysql://u@127.0.0.1:1/");
+    adapter.close().await.unwrap();
+    assert!(matches!(
+        mysql.get_conn().await,
+        Err(mysql_async::Error::Driver(
+            mysql_async::DriverError::PoolDisconnected
+        ))
+    ));
+
+    let postgres = postgres_pool("postgres://u@127.0.0.1:1/db", 1);
+    postgres_adapter(postgres.clone()).close().await.unwrap();
+    assert!(postgres.is_closed());
+
+    let pool = sqlite_pool();
+    let sqlite = DatabasePoolHandle::Sqlite(SqlitePoolHandle { pool: pool.clone() });
+    sqlite.into_adapter().close().await.unwrap();
+    assert!(pool.is_closed());
+
+    // 这两种引擎没有可等待的关闭动作，断开仍须成功。
+    for (database_type, adapter) in offline_adapters() {
+        if matches!(
+            database_type,
+            DatabaseType::SqlServer | DatabaseType::ClickHouse
+        ) {
+            assert_eq!(adapter.close().await, Ok(()));
+        }
+    }
+}
+
 /// 方言标识沿用前端的数据库类型取值，预检与导入因此使用同一套切分规则。
 #[tokio::test]
 async fn sql_import_dialect_matches_database_type_and_only_clickhouse_rejects_transactions() {

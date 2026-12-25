@@ -7,7 +7,7 @@ use super::{
 };
 use crate::db_ws::{
     db::{
-        connection::{ActiveConnection, ActiveDatabaseConnection, ConnectionManager},
+        connection::{ActiveConnection, ConnectionManager, DatabasePoolHandle},
         data_tasks::{
             metadata::{
                 DataColumn, DataForeignKey, DataMetadataSnapshot, DataTable, EndpointIdentity,
@@ -411,7 +411,7 @@ impl Drop for PgSession {
         if let Some(active) = self.active.take() {
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {
                 runtime.spawn(async move {
-                    let _ = active.database.disconnect().await;
+                    let _ = active.disconnect().await;
                 });
             }
         }
@@ -430,13 +430,7 @@ pub async fn open(
         .await
         .map_err(|_| DB_ERROR)?;
     let client = match &active.database {
-        ActiveDatabaseConnection::Postgres(pg) => pg
-            .adapter
-            .pool_clone()
-            .pool
-            .get()
-            .await
-            .map_err(|_| DB_ERROR)?,
+        DatabasePoolHandle::Postgres(pg) => pg.pool.get().await.map_err(|_| DB_ERROR)?,
         _ => return Err(DB_ERROR.into()),
     };
     client.batch_execute("SET TIME ZONE 'UTC'; SET datestyle='ISO, YMD'; SET extra_float_digits=3; SET lock_timeout='10s'; SET statement_timeout='0'").await.map_err(db_error)?;
@@ -460,9 +454,9 @@ impl PgSession {
     }
     fn cancel_handle(&self) -> Result<PostgresCancelHandle, String> {
         match self.active.as_ref().map(|active| &active.database) {
-            Some(ActiveDatabaseConnection::Postgres(pg)) => Ok(PostgresCancelHandle::new(
+            Some(DatabasePoolHandle::Postgres(pg)) => Ok(PostgresCancelHandle::new(
                 self.client()?.cancel_token(),
-                pg.adapter.pool_clone().cancel_tls,
+                pg.cancel_tls.clone(),
             )),
             _ => Err(DB_ERROR.into()),
         }

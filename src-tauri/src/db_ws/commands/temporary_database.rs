@@ -18,7 +18,7 @@ impl TemporaryDatabaseConnection {
     }
 
     pub(crate) fn pool_handle(&self) -> DatabasePoolHandle {
-        self.active.database.pool_handle()
+        self.active.database.clone()
     }
 
     pub(crate) fn adapter(&self) -> Arc<dyn DatabaseAdapter> {
@@ -26,11 +26,7 @@ impl TemporaryDatabaseConnection {
     }
 
     pub(crate) async fn close(self) -> Result<(), String> {
-        run_cleanup_with_timeout(
-            self.active.database.disconnect(),
-            TEMPORARY_CONNECTION_CLOSE_TIMEOUT,
-        )
-        .await
+        run_cleanup_with_timeout(self.active.disconnect(), TEMPORARY_CONNECTION_CLOSE_TIMEOUT).await
     }
 }
 

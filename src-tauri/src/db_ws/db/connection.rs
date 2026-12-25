@@ -6,7 +6,7 @@ use crate::db_ws::db::clickhouse::{self, ClickHousePoolHandle};
 use crate::db_ws::db::postgres::{self, PostgresPoolHandle};
 use crate::db_ws::db::sqlite;
 use crate::db_ws::db::sqlserver::{self, SqlServerPoolHandle};
-use crate::db_ws::db::ssh_tunnel::SshTunnel;
+use crate::db_ws::db::ssh_tunnel::{DbEndpoint, SshTunnel};
 use crate::db_ws::db::tls::{self, DbTlsMode};
 use crate::db_ws::models::types::{ConnectionConfig, DatabaseType};
 use mysql_async::prelude::*;
@@ -93,31 +93,6 @@ pub(super) fn build_opts(
     Ok(Opts::from(builder))
 }
 
-/// 活跃的数据库连接
-pub struct MySqlActiveConnection {
-    pub adapter: MySqlDatabaseAdapter,
-    pub ssh_tunnel: Option<SshTunnel>,
-}
-
-pub struct PostgresActiveConnection {
-    pub adapter: PostgresDatabaseAdapter,
-    pub ssh_tunnel: Option<SshTunnel>,
-}
-
-pub struct SqliteActiveConnection {
-    pub adapter: SqliteDatabaseAdapter,
-}
-
-pub struct SqlServerActiveConnection {
-    pub adapter: SqlServerDatabaseAdapter,
-    pub ssh_tunnel: Option<SshTunnel>,
-}
-
-pub struct ClickHouseActiveConnection {
-    pub adapter: ClickHouseDatabaseAdapter,
-    pub ssh_tunnel: Option<SshTunnel>,
-}
-
 #[derive(Clone)]
 pub enum DatabasePoolHandle {
     MySql(Pool),
@@ -164,92 +139,23 @@ impl DatabasePoolHandle {
     }
 }
 
-/// 活跃连接的数据库类型分发结构。
-pub enum ActiveDatabaseConnection {
-    MySql(MySqlActiveConnection),
-    Postgres(PostgresActiveConnection),
-    Sqlite(SqliteActiveConnection),
-    SqlServer(SqlServerActiveConnection),
-    ClickHouse(ClickHouseActiveConnection),
-}
-
+/// 活跃的数据库连接
 pub struct ActiveConnection {
-    pub database: ActiveDatabaseConnection,
+    pub database: DatabasePoolHandle,
+    pub ssh_tunnel: Option<SshTunnel>,
     pub config: ConnectionConfig,
     /// 最后一次活动时间，用于空闲超时断开
     pub last_activity: std::time::Instant,
 }
 
-impl ActiveDatabaseConnection {
-    pub(crate) fn pool_handle(&self) -> DatabasePoolHandle {
-        match self {
-            ActiveDatabaseConnection::MySql(conn) => {
-                DatabasePoolHandle::MySql(conn.adapter.pool_clone())
-            }
-            ActiveDatabaseConnection::Postgres(conn) => {
-                DatabasePoolHandle::Postgres(conn.adapter.pool_clone())
-            }
-            ActiveDatabaseConnection::Sqlite(conn) => {
-                DatabasePoolHandle::Sqlite(sqlite::SqlitePoolHandle {
-                    pool: conn.adapter.pool_clone(),
-                })
-            }
-            ActiveDatabaseConnection::SqlServer(conn) => {
-                DatabasePoolHandle::SqlServer(SqlServerPoolHandle {
-                    pool: conn.adapter.pool_clone(),
-                })
-            }
-            ActiveDatabaseConnection::ClickHouse(conn) => {
-                DatabasePoolHandle::ClickHouse(conn.adapter.pool_clone())
-            }
-        }
-    }
-
-    pub fn adapter_database_type(&self) -> DatabaseType {
-        match self {
-            ActiveDatabaseConnection::MySql(conn) => conn.adapter.database_type(),
-            ActiveDatabaseConnection::Postgres(conn) => conn.adapter.database_type(),
-            ActiveDatabaseConnection::Sqlite(conn) => conn.adapter.database_type(),
-            ActiveDatabaseConnection::SqlServer(conn) => conn.adapter.database_type(),
-            ActiveDatabaseConnection::ClickHouse(conn) => conn.adapter.database_type(),
-        }
-    }
-
+impl ActiveConnection {
+    /// 先关闭 SSH 隧道，再关闭连接池。
     pub(crate) async fn disconnect(self) -> Result<(), String> {
-        match self {
-            ActiveDatabaseConnection::MySql(mut conn) => {
-                if let Some(tunnel) = conn.ssh_tunnel.take() {
-                    tunnel.close();
-                }
-                conn.adapter
-                    .into_pool()
-                    .disconnect()
-                    .await
-                    .map_err(|e| format!("断开连接失败: {}", e))
-            }
-            ActiveDatabaseConnection::Postgres(mut conn) => {
-                if let Some(tunnel) = conn.ssh_tunnel.take() {
-                    tunnel.close();
-                }
-                conn.adapter.close();
-                Ok(())
-            }
-            ActiveDatabaseConnection::Sqlite(conn) => conn.adapter.close().await,
-            ActiveDatabaseConnection::SqlServer(mut conn) => {
-                if let Some(tunnel) = conn.ssh_tunnel.take() {
-                    tunnel.close();
-                }
-                conn.adapter.close();
-                Ok(())
-            }
-            ActiveDatabaseConnection::ClickHouse(mut conn) => {
-                if let Some(tunnel) = conn.ssh_tunnel.take() {
-                    tunnel.close();
-                }
-                conn.adapter.close();
-                Ok(())
-            }
+        if let Some(tunnel) = self.ssh_tunnel {
+            tunnel.close();
         }
+        let adapter = self.database.into_adapter();
+        adapter.close().await
     }
 }
 
@@ -286,7 +192,7 @@ async fn disconnect_managed_with<F, Fut>(
     close: F,
 ) -> Result<bool, String>
 where
-    F: FnOnce(ActiveDatabaseConnection) -> Fut,
+    F: FnOnce(ActiveConnection) -> Fut,
     Fut: std::future::Future<Output = Result<(), String>>,
 {
     let active = {
@@ -296,9 +202,7 @@ where
     let Some(active) = active else {
         return Ok(false);
     };
-    close_database(close(active.database), mode)
-        .await
-        .map(|()| true)
+    close_database(close(active), mode).await.map(|()| true)
 }
 
 /// 连接管理器，管理所有活跃的 MySQL 连接
@@ -330,215 +234,91 @@ impl ConnectionManager {
     pub async fn prepare_connection(
         config: ConnectionConfig,
     ) -> Result<(String, ActiveConnection), String> {
-        match config.database_type {
-            DatabaseType::MySql => Self::prepare_mysql_connection(config).await,
-            DatabaseType::Postgres => Self::prepare_postgres_connection(config).await,
-            DatabaseType::Sqlite => Self::prepare_sqlite_connection(config).await,
-            DatabaseType::SqlServer => Self::prepare_sqlserver_connection(config).await,
-            DatabaseType::ClickHouse => Self::prepare_clickhouse_connection(config).await,
-        }
+        let (database, ssh_tunnel) = match config.database_type {
+            DatabaseType::MySql => Self::open_mysql(&config).await?,
+            DatabaseType::Postgres => Self::open_postgres(&config).await?,
+            DatabaseType::Sqlite => (Self::open_sqlite(&config).await?, None),
+            DatabaseType::SqlServer => Self::open_sqlserver(&config).await?,
+            DatabaseType::ClickHouse => Self::open_clickhouse(&config).await?,
+        };
+        let active = ActiveConnection {
+            database,
+            ssh_tunnel,
+            config,
+            last_activity: Instant::now(),
+        };
+        Ok((uuid::Uuid::new_v4().to_string(), active))
     }
 
-    async fn prepare_mysql_connection(
-        config: ConnectionConfig,
-    ) -> Result<(String, ActiveConnection), String> {
-        let conn_id = uuid::Uuid::new_v4().to_string();
-
-        let (host, port, tunnel) = if let Some(ssh_config) = &config.ssh {
-            // 通过 SSH 隧道连接（与 Tauri 共用 Tokio 运行时，避免嵌套 block_on 死锁）
-            let tunnel = SshTunnel::start(ssh_config, &config.host, config.port).await?;
-            let local_port = tunnel.local_port();
-            (String::from("127.0.0.1"), local_port, Some(tunnel))
-        } else {
-            // 直接连接
-            (config.host.clone(), config.port, None)
-        };
+    async fn open_mysql(
+        config: &ConnectionConfig,
+    ) -> Result<(DatabasePoolHandle, Option<SshTunnel>), String> {
+        let endpoint = DbEndpoint::open(config).await?;
 
         let pool_opts = PoolOpts::default()
             .with_constraints(PoolConstraints::new(0, 5).unwrap())
             .with_inactive_connection_ttl(Duration::from_secs(30))
             .with_ttl_check_interval(Duration::from_secs(15))
             .with_abs_conn_ttl(Some(Duration::from_secs(4 * 3600)));
-
-        let opts = build_opts(&host, port, &config, Some(pool_opts))?;
+        let opts = build_opts(&endpoint.host, endpoint.port, config, Some(pool_opts))?;
         let pool = Pool::new(opts);
 
         // 测试连接是否可用
-        let conn = match pool.get_conn().await {
-            Ok(conn) => conn,
-            Err(e) => {
-                // 连接测试失败：显式关闭已建立的 SSH 隧道，避免隧道线程/端口泄漏
-                if let Some(tunnel) = tunnel {
-                    tunnel.close();
-                }
-                return Err(format!("连接 MySQL 失败: {}", e));
-            }
-        };
+        let conn = pool
+            .get_conn()
+            .await
+            .map_err(|e| format!("连接 MySQL 失败: {}", e))?;
         drop(conn);
 
-        let active = ActiveConnection {
-            database: ActiveDatabaseConnection::MySql(MySqlActiveConnection {
-                adapter: MySqlDatabaseAdapter::new(pool),
-                ssh_tunnel: tunnel,
-            }),
-            config,
-            last_activity: Instant::now(),
-        };
-
-        Ok((conn_id, active))
+        Ok((DatabasePoolHandle::MySql(pool), endpoint.tunnel))
     }
 
-    async fn prepare_postgres_connection(
-        config: ConnectionConfig,
-    ) -> Result<(String, ActiveConnection), String> {
-        let conn_id = uuid::Uuid::new_v4().to_string();
-
-        let (host, port, tunnel) = if let Some(ssh_config) = &config.ssh {
-            let tunnel = SshTunnel::start(ssh_config, &config.host, config.port).await?;
-            let local_port = tunnel.local_port();
-            (String::from("127.0.0.1"), local_port, Some(tunnel))
-        } else {
-            (config.host.clone(), config.port, None)
-        };
-
-        let handle = match postgres::build_postgres_pool(&host, port, &config) {
-            Ok(handle) => handle,
-            Err(e) => {
-                if let Some(tunnel) = tunnel {
-                    tunnel.close();
-                }
-                return Err(e);
-            }
-        };
-
+    async fn open_postgres(
+        config: &ConnectionConfig,
+    ) -> Result<(DatabasePoolHandle, Option<SshTunnel>), String> {
+        let endpoint = DbEndpoint::open(config).await?;
+        let handle = postgres::build_postgres_pool(&endpoint.host, endpoint.port, config)?;
         if let Err(e) = postgres::test_pool(&handle.pool).await {
-            if let Some(tunnel) = tunnel {
-                tunnel.close();
-            }
             handle.pool.close();
             return Err(format!("连接 PostgreSQL 失败: {}", e));
         }
-
-        let active = ActiveConnection {
-            database: ActiveDatabaseConnection::Postgres(PostgresActiveConnection {
-                adapter: PostgresDatabaseAdapter::new(handle),
-                ssh_tunnel: tunnel,
-            }),
-            config,
-            last_activity: Instant::now(),
-        };
-
-        Ok((conn_id, active))
+        Ok((DatabasePoolHandle::Postgres(handle), endpoint.tunnel))
     }
 
-    async fn prepare_sqlite_connection(
-        config: ConnectionConfig,
-    ) -> Result<(String, ActiveConnection), String> {
+    async fn open_sqlite(config: &ConnectionConfig) -> Result<DatabasePoolHandle, String> {
         if config.ssh.is_some() {
             return Err("SQLite 连接不支持 SSH 隧道".to_string());
         }
 
-        let conn_id = uuid::Uuid::new_v4().to_string();
-        let handle = sqlite::build_sqlite_pool(&config)?;
+        let handle = sqlite::build_sqlite_pool(config)?;
         if let Err(e) = sqlite::test_pool(&handle.pool).await {
             // 保留建连失败的原因，关闭结果不覆盖它。
             let _ = sqlite::close_pool(&handle.pool).await;
             return Err(format!("连接 SQLite 失败: {}", e));
         }
-
-        let active = ActiveConnection {
-            database: ActiveDatabaseConnection::Sqlite(SqliteActiveConnection {
-                adapter: SqliteDatabaseAdapter::new(handle.pool),
-            }),
-            config,
-            last_activity: Instant::now(),
-        };
-
-        Ok((conn_id, active))
+        Ok(DatabasePoolHandle::Sqlite(handle))
     }
 
-    async fn prepare_sqlserver_connection(
-        config: ConnectionConfig,
-    ) -> Result<(String, ActiveConnection), String> {
-        let conn_id = uuid::Uuid::new_v4().to_string();
-
-        let (host, port, tunnel) = if let Some(ssh_config) = &config.ssh {
-            let tunnel = SshTunnel::start(ssh_config, &config.host, config.port).await?;
-            let local_port = tunnel.local_port();
-            (String::from("127.0.0.1"), local_port, Some(tunnel))
-        } else {
-            (config.host.clone(), config.port, None)
-        };
-
-        let handle = match sqlserver::build_sqlserver_pool(&host, port, &config) {
-            Ok(handle) => handle,
-            Err(e) => {
-                if let Some(tunnel) = tunnel {
-                    tunnel.close();
-                }
-                return Err(e);
-            }
-        };
-
-        if let Err(e) = sqlserver::test_pool(&handle.pool).await {
-            if let Some(tunnel) = tunnel {
-                tunnel.close();
-            }
-            return Err(format!("连接 SQL Server 失败: {}", e));
-        }
-
-        let active = ActiveConnection {
-            database: ActiveDatabaseConnection::SqlServer(SqlServerActiveConnection {
-                adapter: SqlServerDatabaseAdapter::new(handle.pool),
-                ssh_tunnel: tunnel,
-            }),
-            config,
-            last_activity: Instant::now(),
-        };
-
-        Ok((conn_id, active))
+    async fn open_sqlserver(
+        config: &ConnectionConfig,
+    ) -> Result<(DatabasePoolHandle, Option<SshTunnel>), String> {
+        let endpoint = DbEndpoint::open(config).await?;
+        let handle = sqlserver::build_sqlserver_pool(&endpoint.host, endpoint.port, config)?;
+        sqlserver::test_pool(&handle.pool)
+            .await
+            .map_err(|e| format!("连接 SQL Server 失败: {}", e))?;
+        Ok((DatabasePoolHandle::SqlServer(handle), endpoint.tunnel))
     }
 
-    async fn prepare_clickhouse_connection(
-        config: ConnectionConfig,
-    ) -> Result<(String, ActiveConnection), String> {
-        let conn_id = uuid::Uuid::new_v4().to_string();
-
-        let (host, port, tunnel) = if let Some(ssh_config) = &config.ssh {
-            let tunnel = SshTunnel::start(ssh_config, &config.host, config.port).await?;
-            let local_port = tunnel.local_port();
-            (String::from("127.0.0.1"), local_port, Some(tunnel))
-        } else {
-            (config.host.clone(), config.port, None)
-        };
-
-        let handle = match clickhouse::build_clickhouse_client(&host, port, &config) {
-            Ok(handle) => handle,
-            Err(e) => {
-                if let Some(tunnel) = tunnel {
-                    tunnel.close();
-                }
-                return Err(e);
-            }
-        };
-
-        if let Err(e) = clickhouse::test_pool(&handle.client).await {
-            if let Some(tunnel) = tunnel {
-                tunnel.close();
-            }
-            return Err(format!("连接 ClickHouse 失败: {}", e));
-        }
-
-        let active = ActiveConnection {
-            database: ActiveDatabaseConnection::ClickHouse(ClickHouseActiveConnection {
-                adapter: ClickHouseDatabaseAdapter::new(handle),
-                ssh_tunnel: tunnel,
-            }),
-            config,
-            last_activity: Instant::now(),
-        };
-
-        Ok((conn_id, active))
+    async fn open_clickhouse(
+        config: &ConnectionConfig,
+    ) -> Result<(DatabasePoolHandle, Option<SshTunnel>), String> {
+        let endpoint = DbEndpoint::open(config).await?;
+        let handle = clickhouse::build_clickhouse_client(&endpoint.host, endpoint.port, config)?;
+        clickhouse::test_pool(&handle.client)
+            .await
+            .map_err(|e| format!("连接 ClickHouse 失败: {}", e))?;
+        Ok((DatabasePoolHandle::ClickHouse(handle), endpoint.tunnel))
     }
 
     /// 注册一个已建立好的连接（仅写入 HashMap，调用方只需短暂持锁）。
@@ -571,14 +351,14 @@ impl ConnectionManager {
         conn_id: &str,
         mode: DisconnectMode,
     ) -> Result<bool, String> {
-        disconnect_managed_with(manager, conn_id, mode, |database| database.disconnect()).await
+        disconnect_managed_with(manager, conn_id, mode, ActiveConnection::disconnect).await
     }
 
     /// 非共享管理器的兼容入口；持有全局锁的调用方须使用 `disconnect_managed`。
     /// 若连接已被移除（如空闲超时断开），则静默返回 Ok，保持幂等性。
     pub async fn disconnect(&mut self, conn_id: &str) -> Result<(), String> {
         if let Some(conn) = self.take_for_disconnect(conn_id, DisconnectMode::Normal) {
-            conn.database.disconnect().await?;
+            conn.disconnect().await?;
         }
         Ok(())
     }
@@ -587,7 +367,7 @@ impl ConnectionManager {
     /// 持有全局锁的调用方须使用 `disconnect_managed`。
     pub async fn force_remove(&mut self, conn_id: &str) -> Result<(), String> {
         if let Some(conn) = self.take_for_disconnect(conn_id, DisconnectMode::Force) {
-            close_database(conn.database.disconnect(), DisconnectMode::Force).await?;
+            close_database(conn.disconnect(), DisconnectMode::Force).await?;
         }
         Ok(())
     }
@@ -609,9 +389,7 @@ impl ConnectionManager {
     /// 克隆指定连接的连接池引用（不更新活动时间），供命令层在锁外执行探测。
     /// 连接不存在时返回 None。
     pub fn pool_for_ping(&self, conn_id: &str) -> Option<DatabasePoolHandle> {
-        self.connections
-            .get(conn_id)
-            .map(|c| c.database.pool_handle())
+        self.connections.get(conn_id).map(|c| c.database.clone())
     }
 
     /// 同 `pool_for_ping`，返回引擎适配器。
@@ -635,7 +413,7 @@ impl ConnectionManager {
             .get_mut(conn_id)
             .ok_or_else(|| "连接不存在".to_string())?;
         conn.last_activity = Instant::now();
-        Ok(conn.database.pool_handle().into_adapter())
+        Ok(conn.database.clone().into_adapter())
     }
 
     /// 同 `get_adapter_and_touch`；若为只读连接则拒绝写类操作，且不更新活动时间。
@@ -651,7 +429,7 @@ impl ConnectionManager {
             return Err("当前连接为只读模式，不允许执行写操作".to_string());
         }
         conn.last_activity = Instant::now();
-        Ok(conn.database.pool_handle().into_adapter())
+        Ok(conn.database.clone().into_adapter())
     }
 
     /// 同 `get_adapter_and_touch`，并返回该连接是否启用客户端只读模式；两者取自同一次查找。
@@ -666,7 +444,7 @@ impl ConnectionManager {
             .ok_or_else(|| "连接不存在".to_string())?;
         conn.last_activity = Instant::now();
         let read_only = conn.config.read_only.unwrap_or(false);
-        Ok((conn.database.pool_handle().into_adapter(), read_only))
+        Ok((conn.database.clone().into_adapter(), read_only))
     }
 
     /// 非共享管理器的空闲关闭兼容入口；共享调用方须使用 `disconnect_managed`。
@@ -678,7 +456,7 @@ impl ConnectionManager {
     ) -> Result<bool, String> {
         match self.take_for_disconnect(conn_id, DisconnectMode::Idle(idle_secs)) {
             Some(conn) => {
-                conn.database.disconnect().await?;
+                conn.disconnect().await?;
                 Ok(true)
             }
             None => Ok(false),
@@ -699,15 +477,9 @@ impl ConnectionManager {
     async fn test_mysql_connection(config: &ConnectionConfig) -> Result<u64, String> {
         let start = Instant::now();
 
-        let (host, port, _tunnel) = if let Some(ssh_config) = &config.ssh {
-            let tunnel = SshTunnel::start(ssh_config, &config.host, config.port).await?;
-            let local_port = tunnel.local_port();
-            (String::from("127.0.0.1"), local_port, Some(tunnel))
-        } else {
-            (config.host.clone(), config.port, None)
-        };
+        let endpoint = DbEndpoint::open(config).await?;
 
-        let opts = build_opts(&host, port, config, None)?;
+        let opts = build_opts(&endpoint.host, endpoint.port, config, None)?;
         let pool = Pool::new(opts);
 
         let mut conn = pool
@@ -733,29 +505,11 @@ impl ConnectionManager {
     async fn test_postgres_connection(config: &ConnectionConfig) -> Result<u64, String> {
         let start = Instant::now();
 
-        let (host, port, tunnel) = if let Some(ssh_config) = &config.ssh {
-            let tunnel = SshTunnel::start(ssh_config, &config.host, config.port).await?;
-            let local_port = tunnel.local_port();
-            (String::from("127.0.0.1"), local_port, Some(tunnel))
-        } else {
-            (config.host.clone(), config.port, None)
-        };
-
-        let handle = match postgres::build_postgres_pool(&host, port, config) {
-            Ok(handle) => handle,
-            Err(e) => {
-                if let Some(tunnel) = tunnel {
-                    tunnel.close();
-                }
-                return Err(e);
-            }
-        };
+        let endpoint = DbEndpoint::open(config).await?;
+        let handle = postgres::build_postgres_pool(&endpoint.host, endpoint.port, config)?;
 
         let result = postgres::test_pool(&handle.pool).await;
         handle.pool.close();
-        if let Some(tunnel) = tunnel {
-            tunnel.close();
-        }
         result?;
 
         Ok(start.elapsed().as_millis() as u64)
@@ -778,29 +532,9 @@ impl ConnectionManager {
     async fn test_sqlserver_connection(config: &ConnectionConfig) -> Result<u64, String> {
         let start = Instant::now();
 
-        let (host, port, tunnel) = if let Some(ssh_config) = &config.ssh {
-            let tunnel = SshTunnel::start(ssh_config, &config.host, config.port).await?;
-            let local_port = tunnel.local_port();
-            (String::from("127.0.0.1"), local_port, Some(tunnel))
-        } else {
-            (config.host.clone(), config.port, None)
-        };
-
-        let handle = match sqlserver::build_sqlserver_pool(&host, port, config) {
-            Ok(handle) => handle,
-            Err(e) => {
-                if let Some(tunnel) = tunnel {
-                    tunnel.close();
-                }
-                return Err(e);
-            }
-        };
-
-        let result = sqlserver::test_pool(&handle.pool).await;
-        if let Some(tunnel) = tunnel {
-            tunnel.close();
-        }
-        result?;
+        let endpoint = DbEndpoint::open(config).await?;
+        let handle = sqlserver::build_sqlserver_pool(&endpoint.host, endpoint.port, config)?;
+        sqlserver::test_pool(&handle.pool).await?;
 
         Ok(start.elapsed().as_millis() as u64)
     }
@@ -808,29 +542,9 @@ impl ConnectionManager {
     async fn test_clickhouse_connection(config: &ConnectionConfig) -> Result<u64, String> {
         let start = Instant::now();
 
-        let (host, port, tunnel) = if let Some(ssh_config) = &config.ssh {
-            let tunnel = SshTunnel::start(ssh_config, &config.host, config.port).await?;
-            let local_port = tunnel.local_port();
-            (String::from("127.0.0.1"), local_port, Some(tunnel))
-        } else {
-            (config.host.clone(), config.port, None)
-        };
-
-        let handle = match clickhouse::build_clickhouse_client(&host, port, config) {
-            Ok(handle) => handle,
-            Err(e) => {
-                if let Some(tunnel) = tunnel {
-                    tunnel.close();
-                }
-                return Err(e);
-            }
-        };
-
-        let result = clickhouse::test_pool(&handle.client).await;
-        if let Some(tunnel) = tunnel {
-            tunnel.close();
-        }
-        result?;
+        let endpoint = DbEndpoint::open(config).await?;
+        let handle = clickhouse::build_clickhouse_client(&endpoint.host, endpoint.port, config)?;
+        clickhouse::test_pool(&handle.client).await?;
 
         Ok(start.elapsed().as_millis() as u64)
     }
@@ -884,11 +598,9 @@ mod tests {
     fn lazy_active(last_activity: Instant) -> ActiveConnection {
         let config = sample_config();
         ActiveConnection {
-            database: ActiveDatabaseConnection::MySql(MySqlActiveConnection {
-                // 惰性池不发起网络连接；仅替换关闭边界来确定性模拟慢资源。
-                adapter: MySqlDatabaseAdapter::new(Pool::new(Opts::default())),
-                ssh_tunnel: None,
-            }),
+            // 惰性池不发起网络连接；仅替换关闭边界来确定性模拟慢资源。
+            database: DatabasePoolHandle::MySql(Pool::new(Opts::default())),
+            ssh_tunnel: None,
             config,
             last_activity,
         }
@@ -948,10 +660,10 @@ mod tests {
             &manager,
             &ctx.connection,
             DisconnectMode::Normal,
-            |database| async {
+            |active| async {
                 assert!(manager.try_lock().is_ok());
                 assert!(cached_table_metadata(&ctx).is_none());
-                database.disconnect().await
+                active.disconnect().await
             },
         )
         .await
@@ -981,10 +693,10 @@ mod tests {
         );
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let (finish_tx, finish_rx) = tokio::sync::oneshot::channel();
-        let close = disconnect_managed_with(&manager, "closing", mode, |database| async move {
+        let close = disconnect_managed_with(&manager, "closing", mode, |active| async move {
             started_tx.send(()).unwrap();
             finish_rx.await.unwrap();
-            database.disconnect().await
+            active.disconnect().await
         });
         let concurrent_access = async {
             started_rx.await.unwrap();
@@ -1065,10 +777,10 @@ mod tests {
                 .lock()
                 .await
                 .register("slow".into(), lazy_active(Instant::now()));
-            let result = disconnect_managed_with(&manager, "slow", mode, |database| async move {
+            let result = disconnect_managed_with(&manager, "slow", mode, |active| async move {
                 // 超过强制清理的 2 秒上限后归还连接，普通和空闲关闭仍应等待成功。
                 tokio::time::sleep(Duration::from_millis(2100)).await;
-                database.disconnect().await
+                active.disconnect().await
             })
             .await;
             assert_eq!(result, Ok(true));
@@ -1101,7 +813,7 @@ mod tests {
         config.database_type = DatabaseType::Sqlite;
         config.sqlite_path = Some(path.to_string_lossy().into_owned());
         let (_, active) = ConnectionManager::prepare_connection(config).await.unwrap();
-        let DatabasePoolHandle::Sqlite(handle) = active.database.pool_handle() else {
+        let DatabasePoolHandle::Sqlite(handle) = active.database.clone() else {
             panic!("应创建 SQLite 连接池");
         };
 
@@ -1137,7 +849,7 @@ mod tests {
         }
         drop(borrowed);
 
-        let mut disconnect = std::pin::pin!(active.database.disconnect());
+        let mut disconnect = std::pin::pin!(active.disconnect());
         for release in releases {
             tokio::select! {
                 biased;
@@ -1201,7 +913,7 @@ mod tests {
             DisconnectMode::Idle(0),
         ] {
             let active = lazy_active(Instant::now());
-            let DatabasePoolHandle::MySql(pool) = active.database.pool_handle() else {
+            let DatabasePoolHandle::MySql(pool) = active.database.clone() else {
                 panic!("应为 MySQL 连接");
             };
             manager.lock().await.register("close".into(), active);
@@ -1213,6 +925,92 @@ mod tests {
             assert!(pool.get_conn().await.is_err());
             assert!(!manager.lock().await.has_connection("close"));
         }
+    }
+
+    #[tokio::test]
+    async fn disconnect_closes_the_tunnel_and_the_pool() {
+        let mut active = lazy_active(Instant::now());
+        let pool = active.database.clone().into_adapter();
+        let tunnel = SshTunnel::listening_only().await;
+        let address = ("127.0.0.1", tunnel.local_port());
+        assert!(tokio::net::TcpStream::connect(address).await.is_ok());
+        active.ssh_tunnel = Some(tunnel);
+
+        active.disconnect().await.unwrap();
+
+        // 监听任务被中止后由运行时异步释放端口。
+        let refused = async {
+            while tokio::net::TcpStream::connect(address).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(5), refused)
+            .await
+            .expect("断开后隧道端口应关闭");
+        assert!(!pool.ping().await);
+    }
+
+    #[tokio::test]
+    async fn direct_endpoint_uses_the_configured_address() {
+        let endpoint = DbEndpoint::open(&sample_config()).await.unwrap();
+        assert_eq!((endpoint.host.as_str(), endpoint.port), ("h", 3306));
+        assert!(endpoint.tunnel.is_none());
+    }
+
+    #[tokio::test]
+    async fn every_engine_opens_the_tunnel_first_and_sqlite_rejects_it() {
+        // 缺少认证方式的 SSH 配置在联网前就会失败，错误原样返回，不带数据库前缀。
+        const NO_CREDENTIAL: &str = "未提供 SSH 认证方式 (密码或私钥)";
+        for (database_type, expected) in [
+            (DatabaseType::MySql, NO_CREDENTIAL),
+            (DatabaseType::Postgres, NO_CREDENTIAL),
+            (DatabaseType::Sqlite, "SQLite 连接不支持 SSH 隧道"),
+            (DatabaseType::SqlServer, NO_CREDENTIAL),
+            (DatabaseType::ClickHouse, NO_CREDENTIAL),
+        ] {
+            let mut config = sample_config();
+            config.database_type = database_type;
+            config.ssh = Some(crate::db_ws::models::types::SshConfig {
+                host: "ssh.example".into(),
+                port: 22,
+                username: "ops".into(),
+                password: None,
+                private_key_path: None,
+                terminal_ssh_connection_id: None,
+            });
+            assert_eq!(
+                ConnectionManager::test_connection(&config).await,
+                Err(expected.to_string())
+            );
+            assert_eq!(
+                ConnectionManager::prepare_connection(config).await.err(),
+                Some(expected.to_string())
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn failed_connections_keep_engine_specific_error_prefixes() {
+        async fn assert_prefix(database_type: DatabaseType, prefix: &str) {
+            let mut config = sample_config();
+            config.database_type = database_type;
+            // 端口 1 无人监听。
+            config.host = "127.0.0.1".into();
+            config.port = 1;
+            let (tested, prepared) = tokio::join!(
+                ConnectionManager::test_connection(&config),
+                ConnectionManager::prepare_connection(config.clone()),
+            );
+            let (tested, prepared) = (tested.unwrap_err(), prepared.err().unwrap());
+            assert!(!tested.starts_with(prefix), "{tested}");
+            assert!(prepared.starts_with(prefix), "{prepared}");
+        }
+        tokio::join!(
+            assert_prefix(DatabaseType::MySql, "连接 MySQL 失败: "),
+            assert_prefix(DatabaseType::Postgres, "连接 PostgreSQL 失败: "),
+            assert_prefix(DatabaseType::SqlServer, "连接 SQL Server 失败: "),
+            assert_prefix(DatabaseType::ClickHouse, "连接 ClickHouse 失败: "),
+        );
     }
 
     #[test]
@@ -1266,48 +1064,6 @@ mod tests {
     fn test_has_connection_for_unknown_id() {
         let manager = ConnectionManager::new();
         assert!(!manager.has_connection("nonexistent"));
-    }
-
-    #[test]
-    fn test_active_database_connection_exposes_mysql_adapter_type() {
-        let config = sample_config();
-        let opts = build_opts("127.0.0.1", 3306, &config, None).unwrap();
-        let active = ActiveConnection {
-            database: ActiveDatabaseConnection::MySql(MySqlActiveConnection {
-                adapter: MySqlDatabaseAdapter::new(Pool::new(opts)),
-                ssh_tunnel: None,
-            }),
-            config,
-            last_activity: Instant::now(),
-        };
-
-        assert_eq!(active.database.adapter_database_type(), DatabaseType::MySql);
-    }
-
-    #[test]
-    fn test_active_database_connection_exposes_sqlite_adapter_type() {
-        let mut config = sample_config();
-        config.database_type = DatabaseType::Sqlite;
-        config.host = String::new();
-        config.port = 0;
-        config.username = String::new();
-        config.sqlite_path = Some(":memory:".to_string());
-        let sqlite_config = deadpool_sqlite::Config::new(":memory:");
-        let pool = sqlite_config
-            .create_pool(deadpool_sqlite::Runtime::Tokio1)
-            .unwrap();
-        let active = ActiveConnection {
-            database: ActiveDatabaseConnection::Sqlite(SqliteActiveConnection {
-                adapter: SqliteDatabaseAdapter::new(pool),
-            }),
-            config,
-            last_activity: Instant::now(),
-        };
-
-        assert_eq!(
-            active.database.adapter_database_type(),
-            DatabaseType::Sqlite
-        );
     }
 
     fn sample_config() -> ConnectionConfig {

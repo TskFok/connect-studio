@@ -1,11 +1,8 @@
 //! 各引擎的导入导出：通过真实的命令验证脚本内容、统计、进度、事务、取消和只读防护。
 
 use super::*;
-use crate::db_ws::db::adapter::ClickHouseDatabaseAdapter;
 use crate::db_ws::db::clickhouse::build_clickhouse_client;
-use crate::db_ws::db::connection::{
-    ActiveConnection, ActiveDatabaseConnection, ClickHouseActiveConnection,
-};
+use crate::db_ws::db::connection::{ActiveConnection, DatabasePoolHandle};
 use crate::db_ws::models::types::{
     ConnectionConfig, ExportSqlFileResult, ImportSqlFileResult, SqlExecuteResult,
 };
@@ -1176,10 +1173,8 @@ async fn clickhouse_offline(read_only: bool) -> Fixture {
     state.connection_manager.lock().await.register(
         fixture.id.clone(),
         ActiveConnection {
-            database: ActiveDatabaseConnection::ClickHouse(ClickHouseActiveConnection {
-                adapter: ClickHouseDatabaseAdapter::new(handle),
-                ssh_tunnel: None,
-            }),
+            database: DatabasePoolHandle::ClickHouse(handle),
+            ssh_tunnel: None,
             config,
             last_activity: Instant::now(),
         },

@@ -1,15 +1,10 @@
 //! 只读连接：通过真实的命令验证 SQL 编辑器里的写语句和表格的增删改都不会执行。
 
 use super::{batch_update_rows, delete_rows, execute_sql, explain_sql, insert_row, update_row};
-use crate::db_ws::db::adapter::{
-    MySqlDatabaseAdapter, PostgresDatabaseAdapter, SqlServerDatabaseAdapter, SqliteDatabaseAdapter,
-};
-use crate::db_ws::db::connection::{
-    ActiveConnection, ActiveDatabaseConnection, MySqlActiveConnection, PostgresActiveConnection,
-    SqlServerActiveConnection, SqliteActiveConnection,
-};
+use crate::db_ws::db::connection::{ActiveConnection, DatabasePoolHandle};
 use crate::db_ws::db::mysql_sql::MYSQL_READ_ONLY_ERROR;
 use crate::db_ws::db::postgres::{PostgresCancelTls, PostgresPoolHandle, POSTGRES_READ_ONLY_ERROR};
+use crate::db_ws::db::sqlite::SqlitePoolHandle;
 use crate::db_ws::db::sqlserver::build_sqlserver_pool;
 use crate::db_ws::models::types::SqlExecuteResult;
 use crate::db_ws::DbAppState;
@@ -26,11 +21,7 @@ pub(super) struct Fixture {
 }
 
 impl Fixture {
-    pub(super) async fn new(
-        kind: &str,
-        database: ActiveDatabaseConnection,
-        read_only: bool,
-    ) -> Self {
+    pub(super) async fn new(kind: &str, database: DatabasePoolHandle, read_only: bool) -> Self {
         let id = uuid::Uuid::new_v4().to_string();
         let state = DbAppState::new();
         let config = serde_json::from_value(serde_json::json!({
@@ -46,6 +37,7 @@ impl Fixture {
             id.clone(),
             ActiveConnection {
                 database,
+                ssh_tunnel: None,
                 config,
                 last_activity: std::time::Instant::now(),
             },
@@ -81,25 +73,19 @@ pub(super) fn postgres_pool(url: &str) -> deadpool_postgres::Pool {
         .unwrap()
 }
 
-pub(super) fn postgres(pool: deadpool_postgres::Pool) -> ActiveDatabaseConnection {
-    ActiveDatabaseConnection::Postgres(PostgresActiveConnection {
-        adapter: PostgresDatabaseAdapter::new(PostgresPoolHandle {
-            pool,
-            cancel_tls: PostgresCancelTls::NoTls,
-        }),
-        ssh_tunnel: None,
+pub(super) fn postgres(pool: deadpool_postgres::Pool) -> DatabasePoolHandle {
+    DatabasePoolHandle::Postgres(PostgresPoolHandle {
+        pool,
+        cancel_tls: PostgresCancelTls::NoTls,
     })
 }
 
-pub(super) fn mysql(opts: mysql_async::Opts) -> ActiveDatabaseConnection {
-    ActiveDatabaseConnection::MySql(MySqlActiveConnection {
-        adapter: MySqlDatabaseAdapter::new(mysql_async::Pool::new(opts)),
-        ssh_tunnel: None,
-    })
+pub(super) fn mysql(opts: mysql_async::Opts) -> DatabasePoolHandle {
+    DatabasePoolHandle::MySql(mysql_async::Pool::new(opts))
 }
 
 /// 只有一个连接的内存库，并执行初始化脚本。
-pub(super) async fn sqlite(script: &'static str) -> ActiveDatabaseConnection {
+pub(super) async fn sqlite(script: &'static str) -> DatabasePoolHandle {
     let mut config = deadpool_sqlite::Config::new(":memory:");
     config.pool = Some(deadpool_sqlite::PoolConfig::new(1));
     let pool = config
@@ -111,12 +97,10 @@ pub(super) async fn sqlite(script: &'static str) -> ActiveDatabaseConnection {
         .unwrap()
         .unwrap();
     drop(conn);
-    ActiveDatabaseConnection::Sqlite(SqliteActiveConnection {
-        adapter: SqliteDatabaseAdapter::new(pool),
-    })
+    DatabasePoolHandle::Sqlite(SqlitePoolHandle { pool })
 }
 
-pub(super) fn sqlserver(url: &str) -> ActiveDatabaseConnection {
+pub(super) fn sqlserver(url: &str) -> DatabasePoolHandle {
     let url = reqwest::Url::parse(url).unwrap();
     let (host, port) = (url.host_str().unwrap(), url.port().unwrap());
     let config = serde_json::from_value(serde_json::json!({
@@ -131,10 +115,7 @@ pub(super) fn sqlserver(url: &str) -> ActiveDatabaseConnection {
     }))
     .unwrap();
     let handle = build_sqlserver_pool(host, port, &config).unwrap();
-    ActiveDatabaseConnection::SqlServer(SqlServerActiveConnection {
-        adapter: SqlServerDatabaseAdapter::new(handle.pool),
-        ssh_tunnel: None,
-    })
+    DatabasePoolHandle::SqlServer(handle)
 }
 
 fn rejection(result: Result<SqlExecuteResult, String>) -> String {
@@ -277,7 +258,7 @@ async fn postgres_live_read_only_explain_keeps_rows() {
 /// 每条写语句在可写连接上确实会清空表，在只读连接上被拒绝且数据不变。
 async fn assert_writes_rejected(
     kind: &str,
-    connect: impl Fn() -> ActiveDatabaseConnection,
+    connect: impl Fn() -> DatabasePoolHandle,
     writes: &[&str],
 ) {
     let writable = Fixture::new(kind, connect(), false).await;

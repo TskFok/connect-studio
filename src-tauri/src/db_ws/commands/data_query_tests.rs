@@ -5,9 +5,8 @@ use super::{
     cancel_query, cancel_table_query, execute_sql, explain_sql, get_session_info, query_full_rows,
     query_table_count, query_table_data, TableSortField,
 };
-use crate::db_ws::db::adapter::ClickHouseDatabaseAdapter;
 use crate::db_ws::db::clickhouse::build_clickhouse_client;
-use crate::db_ws::db::connection::{ActiveDatabaseConnection, ClickHouseActiveConnection};
+use crate::db_ws::db::connection::DatabasePoolHandle;
 use crate::db_ws::db::sql_utils::MAX_SQL_LENGTH;
 use crate::db_ws::models::types::{
     QueryResult, SessionInfo, SqlExecuteResult, TablePageNavigation, TablePageResult,
@@ -35,7 +34,7 @@ const SQLSERVER_READ_ONLY: &str = "当前连接为只读模式，仅允许 SELEC
 const CLICKHOUSE_READ_ONLY: &str =
     "当前连接为只读模式，仅允许 SELECT/SHOW/DESCRIBE/EXPLAIN/WITH 等读操作";
 
-fn clickhouse(url: &str) -> ActiveDatabaseConnection {
+fn clickhouse(url: &str) -> DatabasePoolHandle {
     let url = reqwest::Url::parse(url).unwrap();
     let config = serde_json::from_value(json!({
         "database_type": "clickhouse",
@@ -49,10 +48,7 @@ fn clickhouse(url: &str) -> ActiveDatabaseConnection {
     .unwrap();
     let handle =
         build_clickhouse_client(url.host_str().unwrap(), url.port().unwrap(), &config).unwrap();
-    ActiveDatabaseConnection::ClickHouse(ClickHouseActiveConnection {
-        adapter: ClickHouseDatabaseAdapter::new(handle),
-        ssh_tunnel: None,
-    })
+    DatabasePoolHandle::ClickHouse(handle)
 }
 
 #[derive(Default)]
@@ -545,7 +541,7 @@ impl Engine {
         }
     }
 
-    async fn assert_all(&self, connect: impl Fn() -> ActiveDatabaseConnection) {
+    async fn assert_all(&self, connect: impl Fn() -> DatabasePoolHandle) {
         let live = Fixture::new(self.kind, connect(), false).await;
         let read_only = Fixture::new(self.kind, connect(), true).await;
         self.assert_commands(&live, &read_only).await;
@@ -744,7 +740,7 @@ async fn silent_server() -> (u16, tokio::task::JoinHandle<()>) {
     (port, tokio::spawn(accept))
 }
 
-fn network_database(kind: &str, port: u16) -> ActiveDatabaseConnection {
+fn network_database(kind: &str, port: u16) -> DatabasePoolHandle {
     match kind {
         "mysql" => {
             let url = format!("mysql://u@127.0.0.1:{port}/");

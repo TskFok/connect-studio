@@ -6,7 +6,7 @@ use super::{
 };
 use crate::db_ws::{
     db::{
-        connection::{ActiveConnection, ActiveDatabaseConnection, ConnectionManager},
+        connection::{ActiveConnection, ConnectionManager, DatabasePoolHandle},
         data_tasks::{
             metadata::{
                 DataColumn, DataForeignKey, DataMetadataSnapshot, DataTable, ValidatedTableMapping,
@@ -431,7 +431,7 @@ impl Drop for MySqlSession {
         if let Some(active) = self.active.take() {
             if let Ok(runtime) = tokio::runtime::Handle::try_current() {
                 runtime.spawn(async move {
-                    let _ = active.database.disconnect().await;
+                    let _ = active.disconnect().await;
                 });
             }
         }
@@ -453,12 +453,7 @@ async fn open_native(
         .await
         .map_err(|_| DATABASE_ERROR)?;
     let mut conn = match &active.database {
-        ActiveDatabaseConnection::MySql(mysql) => mysql
-            .adapter
-            .pool_clone()
-            .get_conn()
-            .await
-            .map_err(db_error)?,
+        DatabasePoolHandle::MySql(mysql) => mysql.get_conn().await.map_err(db_error)?,
         _ => return Err(DATABASE_ERROR.into()),
     };
     conn.query_drop("SET NAMES utf8mb4; SET SESSION time_zone='+00:00'; SET SESSION sql_mode='STRICT_ALL_TABLES,NO_AUTO_VALUE_ON_ZERO'; SET SESSION innodb_lock_wait_timeout=10; SET SESSION lock_wait_timeout=10").await.map_err(db_error)?;

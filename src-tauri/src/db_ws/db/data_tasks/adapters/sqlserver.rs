@@ -15,7 +15,7 @@ use crate::db_ws::{
             Cancellation,
         },
         sqlserver::build_tiberius_config,
-        ssh_tunnel::SshTunnel,
+        ssh_tunnel::{DbEndpoint, SshTunnel},
     },
     models::{
         data_tasks::{DataDiffOperation, DataEndpoint},
@@ -340,20 +340,8 @@ pub async fn open(
             "unsupported_capability: SQL Server 数据任务暂不接受自定义会话初始化脚本".into(),
         );
     }
-    let tunnel = if let Some(ssh) = &config.ssh {
-        Some(
-            SshTunnel::start(ssh, &config.host, config.port)
-                .await
-                .map_err(|_| DB_ERROR)?,
-        )
-    } else {
-        None
-    };
-    let (host, port) = tunnel
-        .as_ref()
-        .map(|t| ("127.0.0.1", t.local_port()))
-        .unwrap_or((&config.host, config.port));
-    let tds = build_tiberius_config(host, port, &config).map_err(|_| DB_ERROR)?;
+    let address = DbEndpoint::open(&config).await.map_err(|_| DB_ERROR)?;
+    let tds = build_tiberius_config(&address.host, address.port, &config).map_err(|_| DB_ERROR)?;
     let manager = ConnectionManager::new(tds);
     let mut client = tokio::time::timeout(Duration::from_secs(10), manager.connect())
         .await
@@ -362,7 +350,7 @@ pub async fn open(
     client.simple_query("SET XACT_ABORT ON; SET ARITHABORT ON; SET NUMERIC_ROUNDABORT ON; SET LOCK_TIMEOUT 10000; SET NOCOUNT OFF;").await.map_err(db_error)?.into_results().await.map_err(db_error)?;
     Ok(Box::new(SqlServerSession {
         client: Some(client),
-        tunnel,
+        tunnel: address.tunnel,
         config,
         schema: endpoint.database,
         cancel,
