@@ -2,12 +2,13 @@
 
 use crate::db_ws::db::batch_update::{build_batch_update_statements, BatchDialect, RowUpdate};
 use crate::db_ws::db::connection::get_conn_with_retry;
-use crate::db_ws::db::mysql_metadata::fetch_primary_keys_on_conn;
+use crate::db_ws::db::mysql_metadata::fetch_primary_key_types_on_conn;
+use crate::db_ws::db::mysql_value::binary_key_bytes;
 use crate::db_ws::db::row_locator::{primary_key_entries, primary_key_rows};
 use crate::db_ws::db::sql_utils::esc_id;
 use mysql_async::prelude::*;
-use mysql_async::Pool;
 use mysql_async::Value as MyValue;
+use mysql_async::{Conn, Pool};
 use serde_json::Value as JsonValue;
 use std::collections::{HashMap, HashSet};
 
@@ -36,7 +37,54 @@ pub fn json_to_mysql_value(v: &JsonValue) -> MyValue {
             // 始终以字符串字节绑定参数：整段走 VAR_STRING，避免大整数字符串被解析为 UInt 后在驱动/服务器侧与 DOUBLE 互转时丢掉尾位，也避免与 JSON number 精度问题叠加
             MyValue::Bytes(s.as_bytes().to_vec())
         }
-        _ => MyValue::NULL,
+        JsonValue::Object(object) => object
+            .get(BINARY_PARAM)
+            .and_then(JsonValue::as_str)
+            .and_then(binary_key_bytes)
+            .map_or(MyValue::NULL, MyValue::Bytes),
+        JsonValue::Array(_) => MyValue::NULL,
+    }
+}
+
+/// 标记以十六进制表示的二进制参数，使它能和其他参数一起以 JSON 传递到绑定处。
+const BINARY_PARAM: &str = "__mysql_binary";
+
+/// 十六进制形式的二进制主键值对应的参数；可读文本无需转换，返回 `None`。
+pub(crate) fn binary_key_param(value: &JsonValue) -> Option<JsonValue> {
+    let text = value.as_str()?;
+    binary_key_bytes(text).map(|_| serde_json::json!({ BINARY_PARAM: text }))
+}
+
+/// 主键列，以及其中需要还原十六进制的二进制列。
+struct KeyColumns {
+    names: Vec<String>,
+    binary: Vec<String>,
+}
+
+impl KeyColumns {
+    async fn load(conn: &mut Conn, database: &str, table: &str) -> Result<Self, String> {
+        let columns = fetch_primary_key_types_on_conn(conn, database, table).await?;
+        Ok(Self {
+            binary: columns
+                .iter()
+                .filter(|(_, data_type)| {
+                    let data_type = data_type.to_ascii_lowercase();
+                    data_type.ends_with("binary") || data_type.ends_with("blob")
+                })
+                .map(|(name, _)| name.clone())
+                .collect(),
+            names: columns.into_iter().map(|(name, _)| name).collect(),
+        })
+    }
+
+    fn restore(&self, values: &mut HashMap<String, JsonValue>) {
+        for name in &self.binary {
+            if let Some(value) = values.get_mut(name) {
+                if let Some(param) = binary_key_param(value) {
+                    *value = param;
+                }
+            }
+        }
     }
 }
 
@@ -117,10 +165,20 @@ pub async fn insert_row(
     pool: &Pool,
     database: &str,
     table: &str,
-    values: HashMap<String, JsonValue>,
+    mut values: HashMap<String, JsonValue>,
 ) -> Result<u64, String> {
     if values.is_empty() {
         return Err("没有提供要插入的数据".to_string());
+    }
+
+    let mut conn = get_conn_with_retry(pool).await?;
+    if values
+        .values()
+        .any(|value| binary_key_param(value).is_some())
+    {
+        KeyColumns::load(&mut conn, database, table)
+            .await?
+            .restore(&mut values);
     }
 
     let col_names: Vec<String> = values.keys().cloned().collect();
@@ -142,8 +200,6 @@ pub async fn insert_row(
         placeholders.join(", ")
     );
 
-    let mut conn = get_conn_with_retry(pool).await?;
-
     conn.exec_drop(&sql, mysql_async::Params::Positional(params))
         .await
         .map_err(|e| format!("插入数据失败: {}", e))?;
@@ -155,8 +211,8 @@ pub async fn update_row(
     pool: &Pool,
     database: &str,
     table: &str,
-    primary_keys: HashMap<String, JsonValue>,
-    updates: HashMap<String, JsonValue>,
+    mut primary_keys: HashMap<String, JsonValue>,
+    mut updates: HashMap<String, JsonValue>,
 ) -> Result<u64, String> {
     if updates.is_empty() {
         return Err("没有提供要更新的数据".to_string());
@@ -166,9 +222,11 @@ pub async fn update_row(
     }
 
     let mut conn = get_conn_with_retry(pool).await?;
-    let primary_key_columns = fetch_primary_keys_on_conn(&mut conn, database, table).await?;
+    let keys = KeyColumns::load(&mut conn, database, table).await?;
+    keys.restore(&mut primary_keys);
+    keys.restore(&mut updates);
     let key = primary_key_entries(
-        &primary_key_columns,
+        &keys.names,
         &primary_keys,
         "存在缺少主键信息的行",
         json_to_mysql_value,
@@ -188,7 +246,7 @@ pub async fn batch_update_rows(
     pool: &Pool,
     database: &str,
     table: &str,
-    rows: Vec<RowUpdate>,
+    mut rows: Vec<RowUpdate>,
 ) -> Result<u64, String> {
     if rows.is_empty() {
         return Err("没有提供要更新的数据".to_string());
@@ -203,14 +261,13 @@ pub async fn batch_update_rows(
     }
 
     let mut conn = get_conn_with_retry(pool).await?;
-    let primary_key_columns = fetch_primary_keys_on_conn(&mut conn, database, table).await?;
-    let statements = build_batch_update_statements(
-        BatchDialect::MySql,
-        database,
-        table,
-        &primary_key_columns,
-        &rows,
-    )?;
+    let keys = KeyColumns::load(&mut conn, database, table).await?;
+    for row in &mut rows {
+        keys.restore(&mut row.primary_keys);
+        keys.restore(&mut row.updates);
+    }
+    let statements =
+        build_batch_update_statements(BatchDialect::MySql, database, table, &keys.names, &rows)?;
     // 固定 RR，使 FOR UPDATE 也保护尚不存在定位键的间隙；不能依赖会话默认隔离级别。
     let mut tx_options = mysql_async::TxOpts::default();
     tx_options.with_isolation_level(mysql_async::IsolationLevel::RepeatableRead);
@@ -277,15 +334,18 @@ pub async fn delete_rows(
     pool: &Pool,
     database: &str,
     table: &str,
-    primary_keys: Vec<HashMap<String, JsonValue>>,
+    mut primary_keys: Vec<HashMap<String, JsonValue>>,
 ) -> Result<u64, String> {
     if primary_keys.is_empty() {
         return Err("没有提供要删除的行".to_string());
     }
 
     let mut conn = get_conn_with_retry(pool).await?;
-    let primary_key_columns = fetch_primary_keys_on_conn(&mut conn, database, table).await?;
-    let rows = primary_key_rows(&primary_key_columns, &primary_keys, json_to_mysql_value)?;
+    let keys = KeyColumns::load(&mut conn, database, table).await?;
+    for row in &mut primary_keys {
+        keys.restore(row);
+    }
+    let rows = primary_key_rows(&keys.names, &primary_keys, json_to_mysql_value)?;
     let (sql, params) = build_delete_statement(database, table, &rows);
 
     conn.exec_drop(&sql, mysql_async::Params::Positional(params))

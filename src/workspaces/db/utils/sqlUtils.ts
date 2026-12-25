@@ -309,6 +309,39 @@ export function formatSqlValue(
   return stringLiteralForDialect(String(value), dialect);
 }
 
+/**
+ * MySQL 二进制主键列。后端把其中不可读的内容写成 `0x…`，生成 SQL 时须作为十六进制字面量而不是字符串。
+ */
+export function mysqlBinaryKeyColumns(
+  primaryKeyColumns: readonly string[],
+  columnType: (column: string) => string | undefined,
+  dialect: DatabaseType
+): ReadonlySet<string> {
+  return new Set(
+    dialect === "mysql"
+      ? primaryKeyColumns.filter((column) =>
+          /^(?:(?:var)?binary|(?:tiny|medium|long)?blob)\b/i.test(
+            columnType(column)?.trim() ?? ""
+          )
+        )
+      : []
+  );
+}
+
+/** 格式化某一列的值；`binaryKeys` 中的列按十六进制字面量输出 `0x…`。 */
+function formatColumnValue(
+  column: string,
+  value: unknown,
+  dialect: DatabaseType,
+  binaryKeys?: ReadonlySet<string>
+): string {
+  return typeof value === "string" &&
+    binaryKeys?.has(column) &&
+    /^0x(?:[0-9a-f]{2})+$/i.test(value)
+    ? value
+    : formatSqlValue(value, dialect);
+}
+
 /** 按表列顺序保留勾选列，忽略不在表结构中的名字。 */
 export function orderedSelectedColumns(
   allColumns: readonly string[],
@@ -335,6 +368,7 @@ export function columnsMissingInsertValues(
  * @param excludeColumns 需要排除的列 (主键列)
  * @param dialect 数据库方言，决定标识符引用与字面量格式
  * @param exportOptions SQL 文件可指定 schema 并保留标识列值
+ * @param binaryKeys 见 {@link mysqlBinaryKeyColumns}
  */
 export function generateInsertStatements(
   tableName: string,
@@ -342,7 +376,8 @@ export function generateInsertStatements(
   rows: Record<string, unknown>[],
   excludeColumns: string[] = [],
   dialect: DatabaseType = "mysql",
-  exportOptions?: { schema?: string; preserveIdentity?: boolean }
+  exportOptions?: { schema?: string; preserveIdentity?: boolean },
+  binaryKeys?: ReadonlySet<string>
 ): string {
   const cols = allColumns.filter((c) => !excludeColumns.includes(c));
   if (cols.length === 0 || rows.length === 0) return "";
@@ -360,7 +395,9 @@ export function generateInsertStatements(
       : "";
 
   const statements = rows.map((row) => {
-    const values = cols.map((col) => formatSqlValue(row[col], dialect));
+    const values = cols.map((col) =>
+      formatColumnValue(col, row[col], dialect, binaryKeys)
+    );
     return `INSERT INTO ${tableRef} (${colsPart})${override} VALUES (${values.join(", ")});`;
   });
 
@@ -412,6 +449,7 @@ function primaryKeysToRowKey(primaryKeys: Record<string, unknown>): string {
  * @param table 表名
  * @param changes 待提交修改列表，每项包含 primaryKeys、colName、newValue
  * @param dialect 数据库方言，决定标识符引用与字面量格式
+ * @param binaryKeys 见 {@link mysqlBinaryKeyColumns}
  */
 export function generateUpdateStatements(
   database: string,
@@ -421,7 +459,8 @@ export function generateUpdateStatements(
     colName: string;
     newValue: unknown;
   }>,
-  dialect: DatabaseType = "mysql"
+  dialect: DatabaseType = "mysql",
+  binaryKeys?: ReadonlySet<string>
 ): string {
   const tableRef = `${escapeIdentifierForDialect(database, dialect)}.${escapeIdentifierForDialect(table, dialect)}`;
   const byRow = new Map<
@@ -449,13 +488,13 @@ export function generateUpdateStatements(
         .sort(([a], [b]) => a.localeCompare(b))
         .map(
           ([k, v]) =>
-            `${escapeIdentifierForDialect(k, dialect)} = ${formatSqlValue(v, dialect)}`
+            `${escapeIdentifierForDialect(k, dialect)} = ${formatColumnValue(k, v, dialect, binaryKeys)}`
         )
         .join(" AND ");
       const setClause = cols
         .map(
           (c) =>
-            `${escapeIdentifierForDialect(c.colName, dialect)} = ${formatSqlValue(c.newValue, dialect)}`
+            `${escapeIdentifierForDialect(c.colName, dialect)} = ${formatColumnValue(c.colName, c.newValue, dialect, binaryKeys)}`
         )
         .join(", ");
       return `UPDATE ${tableRef} SET ${setClause} WHERE ${whereClause};`;

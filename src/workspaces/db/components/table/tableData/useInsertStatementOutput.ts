@@ -8,6 +8,7 @@ import {
 import {
   columnsMissingInsertValues,
   generateInsertStatements,
+  mysqlBinaryKeyColumns,
   orderedSelectedColumns,
 } from "../../../utils/sqlUtils";
 import { copyTextWithBreadcrumb } from "../../../utils/crashBreadcrumbs";
@@ -232,7 +233,12 @@ export function useInsertStatementOutput({
                 /\bidentity\b/i.test(columnMetadataByName.get(col)?.extra ?? "")
               ),
             }
-          : undefined
+          : undefined,
+        mysqlBinaryKeyColumns(
+          primaryKeyColumns,
+          (col) => columnMetadataByName.get(col)?.column_type,
+          currentDatabaseType
+        )
       );
       if (!sql) {
         toast.warning("无法生成 INSERT 语句");

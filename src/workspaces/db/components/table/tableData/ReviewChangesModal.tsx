@@ -8,7 +8,10 @@ import { IconButton } from "../../common/IconButton";
 import { SqlBlock } from "../../common/SqlBlock";
 import { type PendingChange } from "../../../stores/tableDataStore";
 import { readSafeInputValue } from "../../../utils/safeInputUtils";
-import { generateUpdateStatements } from "../../../utils/sqlUtils";
+import {
+  generateUpdateStatements,
+  mysqlBinaryKeyColumns,
+} from "../../../utils/sqlUtils";
 import { isStringColumnType } from "../../../utils/whereFilterUtils";
 import {
   normalizeValue,
@@ -55,6 +58,10 @@ export function ReviewChangesModal({
   onRemove: (key: string) => void;
 }) {
   if (!open) return null;
+
+  const locatedChanges = Array.from(pendingChanges.values()).filter(
+    (change) => Object.keys(change.primaryKeys).length > 0
+  );
 
   const renderNewValue = ({ key, colName, oldValue, newValue }: ReviewRow) => {
     const columnType = columnTypesByName[colName] ?? "";
@@ -181,10 +188,13 @@ export function ReviewChangesModal({
               sql={generateUpdateStatements(
                 database,
                 table,
-                Array.from(pendingChanges.values()).filter(
-                  (c) => Object.keys(c.primaryKeys).length > 0
-                ),
-                currentDatabaseType
+                locatedChanges,
+                currentDatabaseType,
+                mysqlBinaryKeyColumns(
+                  Object.keys(locatedChanges[0]?.primaryKeys ?? {}),
+                  (column) => columnTypesByName[column],
+                  currentDatabaseType
+                )
               )}
             />
           </div>

@@ -23,6 +23,10 @@ impl MysqlColumn {
             _ => None,
         }
     }
+    /// 二进制主键展示和定位时需要转换，见 `mysql_binary_key_to_json`。
+    pub fn is_binary(&self) -> bool {
+        self.deferred_kind() == Some("binary")
+    }
     fn can_locate(&self) -> bool {
         // 仅允许现有 JSON 展示转换可无损往返的主键；小数、时间和二进制保守回退。
         matches!(

@@ -699,6 +699,85 @@ async fn postgres_live_full_rows_match_table_page() {
     live.execute(drop_schema).await.unwrap();
 }
 
+/// 分页走文本协议、整行走二进制协议，两者的值必须一致；二进制主键可以用于定位。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库 t"]
+async fn mysql_live_full_rows_match_table_page() {
+    let url = live_url("DB_CONNECT_TEST_MYSQL_URL");
+    let opts = mysql_async::Opts::from_url(&url).unwrap();
+    let live = Fixture::new("mysql", mysql(opts), false).await;
+    for sql in [
+        "DROP TABLE IF EXISTS t.adapter_query",
+        "CREATE TABLE t.adapter_query (id binary(4), part varbinary(8), \
+         amount decimal(38,10), price decimal(10,2), at datetime, ts datetime(3), stamp timestamp(6) NULL, \
+         day date, span time, ticks time(2), single float, twice double, big bigint unsigned, \
+         yr year, note varchar(20), PRIMARY KEY (part, id))",
+        "INSERT INTO t.adapter_query VALUES \
+         (x'FF00FF01', 'k1', 12345678901234567890.0000000001, 1.50, '2024-01-02', \
+          '2024-01-02 03:04:05.120', '2024-01-02 03:04:05.000001', '2024-01-02', '-98:03:04', \
+          '01:02:03.4', 1.1, 0.1, 18446744073709551615, 2024, 'a; b -- c'), \
+         (x'00000001', x'FE', 0, -2, '2024-01-02 03:04:05', '2024-01-02', '2024-01-02', \
+          '2024-01-02', '00:00:00', '00:00:00', -2.5, 1e100, 1, 1999, '')",
+    ] {
+        live.execute(sql).await.unwrap();
+    }
+    let page = async |filter: Option<&str>| {
+        let page = query_table_data(
+            live.state(),
+            live.id.clone(),
+            "t".into(),
+            TABLE.into(),
+            1,
+            10,
+            None,
+            filter.map(str::to_string),
+            None,
+            None,
+            None,
+            None,
+        );
+        page.await.unwrap().result
+    };
+    let all = page(None).await;
+    let texts: Vec<_> = all.rows[0].iter().map(text).collect();
+    assert_eq!(
+        texts,
+        [
+            "0xFF00FF01",
+            "k1",
+            "12345678901234567890.0000000001",
+            "1.5",
+            "2024-01-02 00:00:00",
+            "2024-01-02 03:04:05.120",
+            "2024-01-02 03:04:05.000001",
+            "2024-01-02",
+            "-98:03:04",
+            "01:02:03.40",
+            "1.1",
+            "0.1",
+            "18446744073709551615",
+            "2024",
+            "a; b -- c",
+        ]
+    );
+    let key = |row: &[serde_json::Value]| {
+        HashMap::from([
+            ("id".into(), row[0].clone()),
+            ("part".into(), row[1].clone()),
+        ])
+    };
+    for row in &all.rows {
+        let full = live.full("t", vec![], Some(vec![key(row)]), None);
+        let full = full.await.unwrap();
+        assert_eq!(full.columns, all.columns);
+        assert_eq!(full.rows, std::slice::from_ref(row));
+    }
+    // 筛选值中的分号和注释符号只是文本。
+    let filtered = page(Some("`note` = 'a; b -- c'")).await;
+    assert_eq!(filtered.rows, all.rows[..1]);
+    live.execute("DROP TABLE t.adapter_query").await.unwrap();
+}
+
 #[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
 async fn sqlserver_live_query_commands() {

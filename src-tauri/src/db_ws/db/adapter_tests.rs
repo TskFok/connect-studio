@@ -3137,6 +3137,41 @@ async fn mysql_live_row_locators() {
     };
     assert_row_locators(adapter.as_ref(), database, read).await;
 
+    // 二进制主键以 0x 形式定位，单行、批量更新和删除都要命中，新主键值同样按十六进制写入。
+    adapter
+        .execute_sync_statement(
+            "CREATE TABLE adapter_locators.bin (id binary(4) PRIMARY KEY, note varchar(20)) ENGINE = InnoDB",
+        )
+        .await
+        .unwrap();
+    let key = |id: &str| row(json!({ "id": id }));
+    for id in ["0xFF00FF01", "0xFF00FF02", "abcd"] {
+        let values = row(json!({"id": id, "note": id}));
+        assert_eq!(adapter.insert_row(database, "bin", values).await, Ok(1));
+    }
+    let updated = adapter.update_row(
+        database,
+        "bin",
+        key("0xFF00FF01"),
+        row(json!({"note": "u"})),
+    );
+    assert_eq!(updated.await, Ok(1));
+    let changes = vec![
+        change(json!({"id": "0xFF00FF02"}), json!({"id": "0x00FF0003"})),
+        change(json!({"id": "abcd"}), json!({"note": "0xAB"})),
+    ];
+    let updated = adapter.batch_update_rows(database, "bin", changes).await;
+    assert_eq!(updated, Ok(2));
+    let deleted = adapter.delete_rows(database, "bin", vec![key("0xFF00FF01")]);
+    assert_eq!(deleted.await, Ok(1));
+    let mut conn = pool.get_conn().await.unwrap();
+    let left: Vec<String> = conn
+        .query("SELECT CONCAT(HEX(id), ':', note) FROM adapter_locators.bin ORDER BY id")
+        .await
+        .unwrap();
+    drop(conn);
+    assert_eq!(left, ["00FF0003:0xFF00FF02", "61626364:0xAB"]);
+
     // 没有主键时，MySQL 把首个非空唯一索引的列标为 PRI，界面据此允许编辑，后端也须接受。
     let columns = adapter.table_structure(database, "uniq").await.unwrap();
     let keys: Vec<_> = columns.iter().map(|c| c.key.as_str()).collect();

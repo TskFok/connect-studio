@@ -4,6 +4,7 @@ import {
   BULK_EXECUTED_SQL_UI_THRESHOLD,
   escapeSqlString,
   formatSqlValue,
+  mysqlBinaryKeyColumns,
   generateInsertStatements,
   generateUpdateStatements,
   getExecutedSqlPreview,
@@ -390,6 +391,49 @@ describe("sqlUtils", () => {
         "INSERT INTO [users] ([id], [name], [note]) VALUES (1, N'中''文', 'abc');"
       );
       expect(formatSqlValue("中文", "mysql")).toBe("'中文'");
+    });
+
+    it("MySQL 二进制主键按十六进制字面量输出，其他列仍是字符串", () => {
+      const types: Record<string, string> = {
+        id: "binary(2)",
+        name: "varchar(20)",
+      };
+      const keys = mysqlBinaryKeyColumns(
+        ["id", "name"],
+        (column) => types[column],
+        "mysql"
+      );
+      expect(
+        generateInsertStatements(
+          "t",
+          ["id", "name"],
+          [
+            { id: "0x00FF", name: "0x00FF" },
+            { id: "ab", name: null },
+          ],
+          [],
+          "mysql",
+          undefined,
+          keys
+        )
+      ).toBe(
+        [
+          "INSERT INTO `t` (`id`, `name`) VALUES (0x00FF, '0x00FF');",
+          "INSERT INTO `t` (`id`, `name`) VALUES ('ab', NULL);",
+        ].join("\n")
+      );
+      expect(
+        generateUpdateStatements(
+          "db",
+          "t",
+          [{ primaryKeys: { id: "0x00FF" }, colName: "name", newValue: "x" }],
+          "mysql",
+          keys
+        )
+      ).toBe("UPDATE `db`.`t` SET `name` = 'x' WHERE `id` = 0x00FF;");
+      expect(
+        mysqlBinaryKeyColumns(["id"], () => "binary(2)", "sqlite")
+      ).toEqual(new Set());
     });
 
     it("应该在 INSERT 字符串值中保留反斜杠双引号内容", () => {

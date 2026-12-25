@@ -153,6 +153,35 @@ fn temporal_text(value: &MyValue, col_type: ColumnType, decimals: u8) -> Option<
     }
 }
 
+/// 二进制主键要能原样用于定位行：可读文本保持不变，其余写成 `0x` 开头的十六进制。
+/// 内容本身形如 `0x…` 的文本也写成十六进制，因此 [`binary_key_bytes`] 能无歧义地还原。
+pub fn mysql_binary_key_to_json(value: &MyValue) -> JsonValue {
+    let MyValue::Bytes(bytes) = value else {
+        return mysql_value_to_json(value);
+    };
+    match std::str::from_utf8(bytes) {
+        Ok(text) if !text.chars().any(char::is_control) && binary_key_bytes(text).is_none() => {
+            JsonValue::String(text.to_string())
+        }
+        _ => {
+            let hex: String = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
+            JsonValue::String(format!("0x{hex}"))
+        }
+    }
+}
+
+/// 还原 [`mysql_binary_key_to_json`] 写出的十六进制；其他文本返回 `None`。
+pub fn binary_key_bytes(text: &str) -> Option<Vec<u8>> {
+    let hex = text.strip_prefix("0x")?;
+    if hex.is_empty() || hex.len() % 2 != 0 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).ok())
+        .collect()
+}
+
 /// 将结果行转换为 JSON 行矩阵；`col_count` 为列数，缺失值以 `null` 填充。
 /// 优先按列元数据（`ColumnType`）判断数值/文本，文本列保留字符串。
 /// 表格查询与 SQL 编辑器共用 `mysql_row_to_json`，避免逻辑漂移。
@@ -401,6 +430,23 @@ mod tests {
             temporal_text(&MyValue::Int(1), ColumnType::MYSQL_TYPE_LONG, 0),
             None
         );
+    }
+
+    #[test]
+    fn binary_keys_round_trip() {
+        for (bytes, expected) in [
+            (&b"readable"[..], "readable"),
+            (&[0xff, 0x00, 0x1a], "0xFF001A"),
+            (&[1, 0, 0, 0], "0x01000000"),
+            (b"0xAB", "0x30784142"),
+            (b"0xABC", "0xABC"),
+            (b"", ""),
+        ] {
+            let json = mysql_binary_key_to_json(&MyValue::Bytes(bytes.to_vec()));
+            assert_eq!(json, serde_json::json!(expected));
+            let restored = binary_key_bytes(expected).unwrap_or(expected.as_bytes().to_vec());
+            assert_eq!(restored, bytes);
+        }
     }
 
     #[test]

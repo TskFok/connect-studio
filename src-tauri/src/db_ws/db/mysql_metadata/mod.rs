@@ -416,14 +416,23 @@ pub async fn fetch_primary_keys(
 }
 
 /// 在已借出的连接上按主键中的顺序获取表的主键列。
-/// 没有主键时，MySQL 把非空的单列唯一键也标为 `PRI`，它不在 PRIMARY 约束中。
 pub async fn fetch_primary_keys_on_conn(
     conn: &mut Conn,
     database: &str,
     table: &str,
 ) -> Result<Vec<String>, String> {
+    let columns = fetch_primary_key_types_on_conn(conn, database, table).await?;
+    Ok(columns.into_iter().map(|(name, _)| name).collect())
+}
+
+/// 主键列及其数据类型。没有主键时，MySQL 把非空的单列唯一键也标为 `PRI`，它不在 PRIMARY 约束中。
+pub async fn fetch_primary_key_types_on_conn(
+    conn: &mut Conn,
+    database: &str,
+    table: &str,
+) -> Result<Vec<(String, String)>, String> {
     let query = format!(
-        "SELECT c.COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS c \
+        "SELECT c.COLUMN_NAME, c.DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS c \
          LEFT JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE k ON k.TABLE_SCHEMA = c.TABLE_SCHEMA \
           AND k.TABLE_NAME = c.TABLE_NAME AND k.COLUMN_NAME = c.COLUMN_NAME AND k.CONSTRAINT_NAME = 'PRIMARY' \
          WHERE c.TABLE_SCHEMA = {} AND c.TABLE_NAME = {} AND c.COLUMN_KEY = 'PRI' \
@@ -432,10 +441,7 @@ pub async fn fetch_primary_keys_on_conn(
         esc_str(table)
     );
 
-    let pk_columns: Vec<String> = conn
-        .query(&query)
+    conn.query(&query)
         .await
-        .map_err(|e| format!("查询主键信息失败: {}", e))?;
-
-    Ok(pk_columns)
+        .map_err(|e| format!("查询主键信息失败: {}", e))
 }

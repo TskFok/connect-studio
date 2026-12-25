@@ -2,8 +2,8 @@
 
 use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::mysql_deferred_fields::{self, MysqlColumn, Projection};
-use crate::db_ws::db::mysql_rows::json_to_mysql_value;
-use crate::db_ws::db::mysql_value::mysql_row_to_json;
+use crate::db_ws::db::mysql_rows::{binary_key_param, json_to_mysql_value};
+use crate::db_ws::db::mysql_value::{mysql_binary_key_to_json, mysql_row_to_json};
 use crate::db_ws::db::result_budget::ResultBudget;
 use crate::db_ws::db::sql_utils::{esc_id, mysql_count_query, validate_where_clause};
 use crate::db_ws::db::table_pagination::{
@@ -14,6 +14,7 @@ use crate::db_ws::db::table_request::{FullRowsRequest, TableDataRequest};
 use crate::db_ws::models::types::{QueryResult, TablePageResult};
 use mysql_async::prelude::*;
 use mysql_async::{Pool, Value as MyValue};
+use serde_json::Value as JsonValue;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -104,6 +105,35 @@ pub(crate) async fn fetch_table_page_metadata(
         })
         .collect();
     Ok(metadata.with_primary_key_evidence(&complete_primary_keys))
+}
+
+fn is_binary_key(metadata: &TableMetadata, name: &str) -> bool {
+    metadata.primary_keys.iter().any(|key| key == name)
+        && metadata
+            .mysql_columns
+            .iter()
+            .any(|column| column.name == name && column.is_binary())
+}
+
+/// 表数据的行；二进制主键写成可以原样用于定位的形式。
+fn table_row_to_json(
+    row: &mysql_async::Row,
+    width: usize,
+    binary_keys: &[usize],
+) -> Vec<JsonValue> {
+    let mut values = mysql_row_to_json(row, width);
+    for &index in binary_keys {
+        if let Some(value) = row.as_ref(index) {
+            values[index] = mysql_binary_key_to_json(value);
+        }
+    }
+    values
+}
+
+fn binary_key_indexes(metadata: &TableMetadata, columns: &[String]) -> Vec<usize> {
+    (0..columns.len())
+        .filter(|&index| is_binary_key(metadata, &columns[index]))
+        .collect()
 }
 
 /// 查询拥有连接直到取消清理完成，旧取消不能命中连接池中的下一条查询。
@@ -248,6 +278,7 @@ pub async fn query_table_data(
                 .key_column
                 .as_ref()
                 .and_then(|key| raw_columns.iter().position(|column| column == key));
+            let binary_keys = binary_key_indexes(&metadata, &raw_columns);
             let mut budget = ResultBudget::default();
             budget.add_columns(&columns)?;
             let mut json_rows = Vec::new();
@@ -265,7 +296,7 @@ pub async fn query_table_data(
                     first = boundary;
                 }
                 last = boundary;
-                let mut values = mysql_row_to_json(&row, raw_columns.len());
+                let mut values = table_row_to_json(&row, raw_columns.len(), &binary_keys);
                 finish_row(&mut values);
                 // 按实际返回的预览标记计数，辅助长度列不计入结果预算。
                 budget.add_row(&values)?;
@@ -312,7 +343,17 @@ pub async fn query_full_rows(pool: &Pool, request: FullRowsRequest) -> Result<Qu
         &locators,
         request.select_columns.as_deref(),
     )?;
-    let params: Vec<MyValue> = values.iter().map(json_to_mysql_value).collect();
+    // 参数按行依次排列，每行的顺序与主键列一致。
+    let params: Vec<MyValue> = values
+        .iter()
+        .zip(metadata.primary_keys.iter().cycle())
+        .map(|(value, key)| {
+            is_binary_key(&metadata, key)
+                .then(|| binary_key_param(value))
+                .flatten()
+                .map_or_else(|| json_to_mysql_value(value), |v| json_to_mysql_value(&v))
+        })
+        .collect();
 
     let result = async {
         let mut stream = conn
@@ -324,6 +365,7 @@ pub async fn query_full_rows(pool: &Pool, request: FullRowsRequest) -> Result<Qu
             .iter()
             .map(|column| column.name_str().to_string())
             .collect();
+        let binary_keys = binary_key_indexes(&metadata, &columns);
         let mut budget = ResultBudget::default();
         budget.add_columns(&columns)?;
         let mut rows = Vec::new();
@@ -332,7 +374,7 @@ pub async fn query_full_rows(pool: &Pool, request: FullRowsRequest) -> Result<Qu
             .await
             .map_err(|e| format!("查询完整行数据失败: {}", e))?
         {
-            let values = mysql_row_to_json(&row, columns.len());
+            let values = table_row_to_json(&row, columns.len(), &binary_keys);
             budget.add_row(&values)?;
             rows.push(values);
         }
