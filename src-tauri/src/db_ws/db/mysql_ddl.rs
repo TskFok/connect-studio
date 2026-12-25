@@ -2,7 +2,9 @@
 
 use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::mysql_column_definition::merge_column_definition;
-use crate::db_ws::db::mysql_metadata::{get_table_definition, get_table_structure};
+use crate::db_ws::db::mysql_metadata::{
+    fetch_primary_keys, get_table_definition, get_table_structure,
+};
 use crate::db_ws::db::sql_utils::{esc_id, esc_str, validate_engine_name};
 use crate::db_ws::models::types::{
     AddColumnRequest, AlterColumnPlacement, AlterColumnRequest, CreateTableRequest,
@@ -616,11 +618,7 @@ pub async fn preview_alter_column(
         .ok_or_else(|| format!("列 `{}` 不存在", request.old_name))?;
     let create_table = get_table_definition(pool, database, table).await?;
     let definition = merge_column_definition(&create_table, current, request)?;
-    let primary_key: Vec<String> = columns
-        .iter()
-        .filter(|column| column.key == "PRI")
-        .map(|column| column.name.clone())
-        .collect();
+    let primary_key = fetch_primary_keys(pool, database, table).await?;
     Ok(build_alter_column_sqls(
         database,
         table,

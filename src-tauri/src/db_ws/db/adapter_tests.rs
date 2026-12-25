@@ -2132,6 +2132,27 @@ async fn mysql_live_column_ddl_reports_commit_before_primary_key_change() {
         let state: Option<String> = conn.query_first(columns).await.unwrap();
         assert_eq!(state.as_deref(), Some(expected));
     }
+
+    // 往复合主键中增加列时，原有的列顺序不变。
+    adapter
+        .execute_sync_statement(
+            "CREATE TABLE adapter_ddl_columns.pairs (a int, b int, c int NOT NULL, PRIMARY KEY (b, a))",
+        )
+        .await
+        .unwrap();
+    let extend = AlterColumnRequest {
+        nullable: false,
+        is_primary: Some(true),
+        ..alter_request("c", "c", "int")
+    };
+    let sqls = adapter.alter_column_sqls(database, "pairs", &extend).await;
+    let sqls = sqls.unwrap();
+    assert!(
+        sqls[1].ends_with("ADD PRIMARY KEY (`b`, `a`, `c`)"),
+        "{sqls:?}"
+    );
+    let keys = adapter.primary_keys(database, "pairs").await;
+    assert_eq!(keys.unwrap(), ["b", "a"]);
     adapter.drop_database(database).await.unwrap();
 }
 

@@ -415,16 +415,19 @@ pub async fn fetch_primary_keys(
     fetch_primary_keys_on_conn(&mut conn, database, table).await
 }
 
-/// 在已借出的连接上获取表的主键列。
+/// 在已借出的连接上按主键中的顺序获取表的主键列。
+/// 没有主键时，MySQL 把非空的单列唯一键也标为 `PRI`，它不在 PRIMARY 约束中。
 pub async fn fetch_primary_keys_on_conn(
     conn: &mut Conn,
     database: &str,
     table: &str,
 ) -> Result<Vec<String>, String> {
     let query = format!(
-        "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS \
-         WHERE TABLE_SCHEMA = {} AND TABLE_NAME = {} AND COLUMN_KEY = 'PRI' \
-         ORDER BY ORDINAL_POSITION",
+        "SELECT c.COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS c \
+         LEFT JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE k ON k.TABLE_SCHEMA = c.TABLE_SCHEMA \
+          AND k.TABLE_NAME = c.TABLE_NAME AND k.COLUMN_NAME = c.COLUMN_NAME AND k.CONSTRAINT_NAME = 'PRIMARY' \
+         WHERE c.TABLE_SCHEMA = {} AND c.TABLE_NAME = {} AND c.COLUMN_KEY = 'PRI' \
+         ORDER BY k.ORDINAL_POSITION, c.ORDINAL_POSITION",
         esc_str(database),
         esc_str(table)
     );
