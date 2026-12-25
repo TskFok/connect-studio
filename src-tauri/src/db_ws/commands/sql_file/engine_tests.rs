@@ -798,7 +798,7 @@ const POSTGRES: Engine = Engine {
             "CREATE TABLE \"parent\"",
             "/* routine touch() */",
             "INSERT INTO \"parent\" (\"id\", \"name\", \"raw\", \"amount\", \"created\") OVERRIDING SYSTEM VALUE VALUES ('1', ",
-            "/* foreign key \"child_fk\" */",
+            "/* constraint \"child_fk\" */",
             "/* trigger \"child_bi\" */",
         ],
     },
@@ -830,17 +830,129 @@ const POSTGRES: Engine = Engine {
                 "CREATE TABLE sql_file_it.shared \
                  (id bigint DEFAULT nextval('sql_file_it.\"Shared Seq\"') PRIMARY KEY, note text)",
                 "INSERT INTO sql_file_it.shared (note) VALUES ('a'), ('b')",
+                "CREATE TYPE sql_file_it.\"Order State\" AS ENUM ('new', 'it''s \\', 'done')",
+                "ALTER TYPE sql_file_it.\"Order State\" ADD VALUE 'paid' BEFORE 'done'",
+                "CREATE FUNCTION sql_file_it.positive(int) RETURNS boolean LANGUAGE sql IMMUTABLE \
+                 AS $$ SELECT $1 > 0 $$",
+                "CREATE TABLE sql_file_it.orders (id bigint GENERATED ALWAYS AS IDENTITY, region text, \
+                 state sql_file_it.\"Order State\" DEFAULT 'new', qty int, \
+                 parent_id int CONSTRAINT orders_parent REFERENCES sql_file_it.parent (id), \
+                 CONSTRAINT orders_qty CHECK (sql_file_it.positive(qty)), PRIMARY KEY (region, id)) \
+                 PARTITION BY LIST (region)",
+                // 名称排在父表之前，且自身继续分区。
+                "CREATE TABLE sql_file_it.archive PARTITION OF sql_file_it.orders DEFAULT \
+                 PARTITION BY RANGE (id)",
+                "CREATE TABLE sql_file_it.archive_low PARTITION OF sql_file_it.archive \
+                 FOR VALUES FROM (MINVALUE) TO (3)",
+                "CREATE TABLE sql_file_it.archive_high PARTITION OF sql_file_it.archive \
+                 FOR VALUES FROM (3) TO (MAXVALUE)",
+                "CREATE TABLE sql_file_it.orders_a PARTITION OF sql_file_it.orders \
+                 (CONSTRAINT orders_a_state CHECK (state <> 'paid')) FOR VALUES IN ('a', 'it''s')",
+                "CREATE INDEX orders_state ON sql_file_it.orders (state)",
+                "CREATE UNIQUE INDEX orders_qty_key ON sql_file_it.orders (region, id, qty)",
+                "CREATE INDEX orders_a_qty ON sql_file_it.orders_a (qty)",
+                "CREATE TRIGGER orders_bi BEFORE INSERT ON sql_file_it.orders \
+                 FOR EACH ROW EXECUTE FUNCTION sql_file_it.touch()",
+                "INSERT INTO sql_file_it.orders (region, state, qty, parent_id) VALUES \
+                 ('b', 'paid', 1, 1), ('a', 'it''s \\', 2, NULL), ('b', 'done', 3, 2)",
+                "CREATE TABLE sql_file_it.items (id int, region text, order_id bigint, \
+                 CONSTRAINT items_order FOREIGN KEY (region, order_id) REFERENCES sql_file_it.orders)",
+                "INSERT INTO sql_file_it.items VALUES (1, 'a', 2), (2, 'b', 3)",
+                // 已有的行不满足约束。
+                "ALTER TABLE sql_file_it.child ADD CONSTRAINT child_id CHECK (id > 100) NOT VALID",
+                "CREATE VIEW sql_file_it.z_base AS SELECT id, state FROM sql_file_it.orders",
+                "CREATE MATERIALIZED VIEW sql_file_it.m_middle AS SELECT id, state FROM sql_file_it.z_base",
+                "CREATE INDEX m_middle_id ON sql_file_it.m_middle (id)",
+                "CREATE VIEW sql_file_it.a_top AS SELECT m.id, z.state FROM sql_file_it.m_middle m \
+                 JOIN sql_file_it.z_base z USING (id)",
+                "COMMENT ON TABLE sql_file_it.orders IS '订单; it''s \\ sql_file_it.orders'",
+                "COMMENT ON TABLE sql_file_it.orders_a IS '分区'",
+                "COMMENT ON COLUMN sql_file_it.orders.state IS '状态'",
+                "COMMENT ON TYPE sql_file_it.\"Order State\" IS '类型'",
+                "COMMENT ON CONSTRAINT orders_qty ON sql_file_it.orders IS '检查约束'",
+                "COMMENT ON CONSTRAINT items_order ON sql_file_it.items IS '外键'",
+                "COMMENT ON CONSTRAINT orders_pkey ON sql_file_it.orders IS '主键'",
+                "COMMENT ON INDEX sql_file_it.orders_a_qty IS '索引'",
+                "COMMENT ON SEQUENCE sql_file_it.\"Shared Seq\" IS '序列'",
+                "COMMENT ON FUNCTION sql_file_it.positive(int) IS '函数'",
+                "COMMENT ON TRIGGER orders_bi ON sql_file_it.orders IS '触发器'",
+                "COMMENT ON VIEW sql_file_it.a_top IS '视图'",
+                "COMMENT ON COLUMN sql_file_it.a_top.id IS '视图列'",
+                "COMMENT ON MATERIALIZED VIEW sql_file_it.m_middle IS '物化视图'",
+                "COMMENT ON COLUMN sql_file_it.types.note IS '单表导出的列'",
+                "ALTER TABLE sql_file_it.types ADD CONSTRAINT types_note CHECK (note <> 'it''s; x')",
+                "COMMENT ON TABLE sql_file_it.types IS '单表'",
+                // 类型、函数、表和视图互相引用，名称顺序与依赖顺序相反。
+                "CREATE FUNCTION sql_file_it.zz_check(numeric) RETURNS boolean LANGUAGE sql IMMUTABLE \
+                 AS $$ SELECT $1 > 0 $$",
+                "CREATE DOMAIN sql_file_it.price AS numeric(10,2) DEFAULT 1.5 NOT NULL \
+                 CONSTRAINT price_positive CHECK (sql_file_it.zz_check(VALUE)) CHECK (VALUE < 1000)",
+                "CREATE DOMAIN sql_file_it.code AS text COLLATE \"C\"",
+                "CREATE DOMAIN sql_file_it.legacy AS int",
+                "CREATE TYPE sql_file_it.\"A Pair\" AS (state sql_file_it.\"Order State\", \
+                 price sql_file_it.price, codes sql_file_it.code[], note text COLLATE \"C\")",
+                "CREATE FUNCTION sql_file_it.zz_next() RETURNS int LANGUAGE plpgsql \
+                 AS $$ BEGIN RETURN 7; END; $$",
+                "CREATE FUNCTION sql_file_it.zz_total(sql_file_it.\"A Pair\") RETURNS numeric \
+                 LANGUAGE sql IMMUTABLE AS $$ SELECT ($1).price * 2 $$",
+                "CREATE TABLE sql_file_it.aa_typed (id int DEFAULT sql_file_it.zz_next(), \
+                 pair sql_file_it.\"A Pair\", pairs sql_file_it.\"A Pair\"[], old sql_file_it.legacy, \
+                 total numeric GENERATED ALWAYS AS (sql_file_it.zz_total(pair)) STORED)",
+                "INSERT INTO sql_file_it.aa_typed (pair, pairs, old) VALUES \
+                 (ROW('paid', 2.5, '{a,\"b,\\\"\"}', 'it''s'), \
+                 ARRAY[ROW('new', 1, NULL, NULL)]::sql_file_it.\"A Pair\"[], -1)",
+                "ALTER DOMAIN sql_file_it.legacy ADD CONSTRAINT legacy_positive CHECK (VALUE > 0) NOT VALID",
+                "CREATE FUNCTION sql_file_it.aa_rows() RETURNS SETOF sql_file_it.aa_typed LANGUAGE sql \
+                 AS $$ SELECT * FROM sql_file_it.aa_typed $$",
+                "CREATE VIEW sql_file_it.aa_view AS SELECT id, total FROM sql_file_it.aa_rows()",
+                "CREATE FUNCTION sql_file_it.aa_view_rows() RETURNS SETOF sql_file_it.aa_view LANGUAGE sql \
+                 AS $$ SELECT * FROM sql_file_it.aa_view $$",
+                "CREATE MATERIALIZED VIEW sql_file_it.aa_empty AS SELECT * FROM sql_file_it.aa_view_rows() \
+                 WITH NO DATA",
+                "COMMENT ON DOMAIN sql_file_it.price IS '域'",
+                "COMMENT ON CONSTRAINT price_positive ON DOMAIN sql_file_it.price IS '域约束'",
+                "COMMENT ON TYPE sql_file_it.\"A Pair\" IS '复合类型'",
+                "COMMENT ON COLUMN sql_file_it.\"A Pair\".note IS '复合类型的列'",
+                "CREATE TABLE sql_file_it.booking (during int4range, code text, \
+                 CONSTRAINT booking_during EXCLUDE USING gist (during WITH &&) WHERE (code <> 'x'), \
+                 CONSTRAINT booking_code UNIQUE (code) DEFERRABLE INITIALLY DEFERRED)",
+                "CREATE INDEX booking_gist ON sql_file_it.booking USING gist (during)",
+                "INSERT INTO sql_file_it.booking VALUES ('[1,5)', 'a'), ('[5,9)', 'b')",
+                "COMMENT ON CONSTRAINT booking_code ON sql_file_it.booking IS '唯一约束'",
+                "ALTER TABLE sql_file_it.orders ADD CONSTRAINT orders_unique UNIQUE (id, region)",
+                "CREATE TABLE sql_file_it.z_base_table (id serial PRIMARY KEY, note text DEFAULT 'x', \
+                 extra int, amount int DEFAULT 3, CONSTRAINT base_note CHECK (note <> ''), \
+                 CONSTRAINT base_own CHECK (id < 100) NO INHERIT)",
+                "CREATE TABLE sql_file_it.m_other (tag text)",
+                "CREATE TABLE sql_file_it.b_child (own int, CONSTRAINT child_own CHECK (own > 0)) \
+                 INHERITS (sql_file_it.z_base_table)",
+                "ALTER TABLE sql_file_it.b_child ALTER note DROP DEFAULT, ALTER amount SET NOT NULL, \
+                 ADD PRIMARY KEY (id)",
+                "CREATE TABLE sql_file_it.a_grand (id int, last int) \
+                 INHERITS (sql_file_it.b_child, sql_file_it.m_other)",
+                "INSERT INTO sql_file_it.z_base_table (note) VALUES ('base')",
+                "INSERT INTO sql_file_it.b_child (note, own) VALUES ('child', 1)",
+                "INSERT INTO sql_file_it.a_grand (note, own, tag, last) VALUES ('grand', 1, 't', 2)",
             ],
             target: "sql_file_it",
             create_target: &[],
             exercise: &[
                 "INSERT INTO {}.parent (name) VALUES ('next')",
                 "INSERT INTO {}.shared (note) VALUES ('next')",
+                "INSERT INTO {}.orders (region, qty) VALUES ('a', 5), ('other', 6)",
+                "INSERT INTO {}.aa_typed (pair) VALUES (NULL)",
+                "INSERT INTO {}.b_child (own) VALUES (2)",
+                // 子表中继承来的列随父表一起删除。
+                "ALTER TABLE {}.z_base_table DROP COLUMN extra",
             ],
             table: &[
                 "SELECT concat_ws('|', id, always, by_default, note, label) FROM {}.types ORDER BY id",
                 "SELECT nextval(pg_get_serial_sequence('{}.types', c))::text \
                  FROM unnest(ARRAY['id', 'always', 'by_default']) AS c",
+                "SELECT pg_get_constraintdef(oid) FROM pg_constraint \
+                 WHERE conrelid = '{}.types'::regclass AND contype = 'c'",
+                "SELECT concat_ws('|', objsubid, description) FROM pg_description \
+                 WHERE objoid = '{}.types'::regclass ORDER BY objsubid",
             ],
             whole: &[
                 "SELECT concat_ws('|', id, name, raw, amount, created, doubled) \
@@ -852,6 +964,43 @@ const POSTGRES: Engine = Engine {
                  FROM pg_sequences WHERE schemaname = '{}' ORDER BY sequencename",
                 "SELECT pg_get_serial_sequence('{}.parent', 'id')",
                 "SELECT count(*)::text FROM {}.parent_names",
+                "SELECT enum_range(NULL::{}.\"Order State\")::text",
+                "SELECT concat_ws('|', tableoid::regclass, id, region, state, qty, parent_id) \
+                 FROM {}.orders ORDER BY id",
+                "SELECT concat_ws('|', id, region, order_id) FROM {}.items ORDER BY id",
+                "SELECT concat_ws('|', p.relid, p.parentrelid, pg_get_partkeydef(c.oid), \
+                 pg_get_expr(c.relpartbound, c.oid)) FROM pg_partition_tree('{}.orders') p \
+                 JOIN pg_class c ON c.oid = p.relid ORDER BY 1",
+                "SELECT concat_ws('|', conrelid::regclass, conname, convalidated, conislocal, coninhcount, \
+                 pg_get_constraintdef(oid)) FROM pg_constraint \
+                 WHERE connamespace = '{}'::regnamespace ORDER BY 1",
+                "SELECT concat_ws('|', i.indexrelid::regclass, i.indisvalid, h.inhparent::regclass, \
+                 pg_get_indexdef(i.indexrelid)) FROM pg_index i \
+                 JOIN pg_class c ON c.oid = i.indexrelid \
+                 LEFT JOIN pg_inherits h ON h.inhrelid = i.indexrelid \
+                 WHERE c.relnamespace = '{}'::regnamespace ORDER BY 1",
+                "SELECT concat_ws('|', t.tgrelid::regclass, t.tgname, t.tgparentid <> 0) FROM pg_trigger t \
+                 JOIN pg_class c ON c.oid = t.tgrelid \
+                 WHERE c.relnamespace = '{}'::regnamespace AND NOT t.tgisinternal ORDER BY 1",
+                "SELECT concat_ws('|', id, state) FROM {}.a_top ORDER BY id",
+                "SELECT concat_ws('|', id, pair, pairs, old, total) FROM {}.aa_typed ORDER BY id, total",
+                "SELECT concat_ws('|', id, total) FROM {}.aa_view_rows() ORDER BY 1",
+                "SELECT relispopulated::text FROM pg_class WHERE relname IN ('aa_empty', 'm_middle') \
+                 AND relnamespace = '{}'::regnamespace ORDER BY relname",
+                "SELECT concat_ws('|', t.typname, format_type(t.typbasetype, t.typtypmod), t.typnotnull, \
+                 t.typdefault, t.typcollation::regcollation) FROM pg_type t \
+                 WHERE t.typtype = 'd' AND t.typnamespace = '{}'::regnamespace ORDER BY 1",
+                "SELECT concat_ws('|', tableoid::regclass, id, note, amount) \
+                 FROM {}.z_base_table ORDER BY id",
+                "SELECT concat_ws('|', a.attrelid::regclass, a.attname, format_type(a.atttypid, a.atttypmod), \
+                 a.attnotnull, a.attislocal, a.attinhcount, pg_get_expr(d.adbin, d.adrelid)) \
+                 FROM pg_attribute a JOIN pg_class c ON c.oid = a.attrelid \
+                 LEFT JOIN pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum \
+                 WHERE c.relnamespace = '{}'::regnamespace AND c.relkind IN ('c', 'r', 'p') \
+                 AND NOT c.relispartition AND a.attnum > 0 AND NOT a.attisdropped ORDER BY 1",
+                "SELECT concat_ws('|', o.type, o.identity, d.description) FROM pg_description d \
+                 CROSS JOIN LATERAL pg_identify_object(d.classoid, d.objoid, d.objsubid) o \
+                 WHERE o.identity LIKE '%{}.%' ORDER BY 1",
             ],
         },
     }),
@@ -1371,6 +1520,81 @@ async fn postgres_live_import_and_export() {
     POSTGRES
         .assert_live(&live_url("DB_CONNECT_TEST_POSTGRES_URL"))
         .await;
+}
+
+/// 只导出了部分分区或子表时不重建分区与继承关系，表按普通表导出，数据和约束仍须完整。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_export_keeps_incomplete_table_trees_as_plain_tables() {
+    let url = live_url("DB_CONNECT_TEST_POSTGRES_URL");
+    let live = Fixture::connect(live_config("postgres", &url, false)).await;
+    // 架构与表同名，去除架构限定时不能连表名一起去掉。
+    let schema = "Sql File Parts";
+    let drop = [
+        r#"DROP SCHEMA IF EXISTS "Sql File Parts" CASCADE"#,
+        "DROP SCHEMA IF EXISTS sql_file_parts_other CASCADE",
+    ];
+    let create = [
+        r#"CREATE SCHEMA "Sql File Parts""#,
+        "CREATE SCHEMA sql_file_parts_other",
+        r#"CREATE TABLE "Sql File Parts"."Sql File Parts"
+           (id int PRIMARY KEY, CONSTRAINT id_positive CHECK (id > 0)) PARTITION BY RANGE (id)"#,
+        r#"COMMENT ON COLUMN "Sql File Parts"."Sql File Parts".id IS 'x'"#,
+        r#"CREATE TABLE "Sql File Parts".low PARTITION OF "Sql File Parts"."Sql File Parts"
+           FOR VALUES FROM (0) TO (10)"#,
+        r#"CREATE TABLE sql_file_parts_other.high PARTITION OF "Sql File Parts"."Sql File Parts"
+           FOR VALUES FROM (10) TO (20)"#,
+        r#"INSERT INTO "Sql File Parts"."Sql File Parts" VALUES (1), (11)"#,
+        r#"CREATE TABLE "Sql File Parts".base (id int, CONSTRAINT id_positive CHECK (id > 0))"#,
+        r#"CREATE TABLE "Sql File Parts".child () INHERITS ("Sql File Parts".base)"#,
+        r#"CREATE TABLE sql_file_parts_other.child () INHERITS ("Sql File Parts".base)"#,
+        r#"INSERT INTO "Sql File Parts".base VALUES (1)"#,
+        r#"INSERT INTO "Sql File Parts".child VALUES (2)"#,
+        "INSERT INTO sql_file_parts_other.child VALUES (3)",
+    ];
+    for sql in drop.iter().chain(&create) {
+        live.exec(sql).await;
+    }
+
+    let parent = ("Sql File Parts", vec!["1", "11"]);
+    let low = ("low", vec!["1"]);
+    let base = ("base", vec!["1", "2", "3"]);
+    let child = ("child", vec!["2"]);
+    let cases = [
+        (
+            None,
+            vec![parent.clone(), low.clone(), base.clone(), child.clone()],
+        ),
+        (Some("base"), vec![base]),
+        (Some("child"), vec![child]),
+        (Some("Sql File Parts"), vec![parent]),
+        (Some("low"), vec![low]),
+    ];
+    let mut exports = Vec::new();
+    for (table, expected) in cases {
+        let exported = live.export(schema, table, true, 100, None).await.unwrap();
+        exports.push((exported.script, expected));
+    }
+    for (index, (script, tables)) in exports.into_iter().enumerate() {
+        for sql in drop {
+            live.exec(sql).await;
+        }
+        // 事务中任意语句失败都会报错。
+        let id = format!("parts-{index}");
+        live.import("public", &script, true, &id).await.unwrap();
+        for (table, ids) in tables {
+            let sql = format!(r#"SELECT id FROM "{schema}"."{table}" ORDER BY id"#);
+            assert_eq!(live.column(&sql).await, ids, "{script}");
+            let sql = format!(
+                "SELECT conname FROM pg_constraint \
+                 WHERE conrelid = '\"{schema}\".\"{table}\"'::regclass AND contype = 'c'"
+            );
+            assert_eq!(live.column(&sql).await, ["id_positive"], "{script}");
+        }
+    }
+    for sql in drop {
+        live.exec(sql).await;
+    }
 }
 
 #[tokio::test]

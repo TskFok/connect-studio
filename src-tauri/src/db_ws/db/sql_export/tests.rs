@@ -28,45 +28,57 @@ fn mysql_stored_programs_survive_import_splitting() {
     );
 }
 
+fn postgres_definition(key: (u32, u32), label: &str, ddl: &str) -> PgExportDefinition {
+    PgExportDefinition {
+        key,
+        label: label.to_string(),
+        ddl: ddl.to_string(),
+        refresh: None,
+    }
+}
+
 #[test]
-fn postgres_export_script_includes_schema_objects_and_insert_data() {
+fn postgres_export_script_orders_schema_objects_around_data() {
+    let object = |name: &str, ddl: &str| PgExportObject {
+        name: name.to_string(),
+        ddl: ddl.to_string(),
+    };
+    let mut names = postgres_definition(
+        (1259, 2),
+        r#"view "names""#,
+        r#"CREATE MATERIALIZED VIEW "names" AS SELECT name FROM users WITH NO DATA"#,
+    );
+    names.refresh = Some(r#"REFRESH MATERIALIZED VIEW "names""#.to_string());
     let metadata = PgExportMetadata {
-            sequences: vec![],
-            schema: "app".to_string(),
-            tables: vec![PgExportRelation {
-                name: "users".to_string(),
-                relation_kind: PgExportRelationKind::Table,
-                ddl: "CREATE TABLE \"users\" (\"id\" integer PRIMARY KEY, \"name\" text)"
-                    .to_string(),
-                columns: vec!["id".to_string(), "name".to_string()],
-            }],
-            views: vec![PgExportRelation {
-                name: "active_users".to_string(),
-                relation_kind: PgExportRelationKind::View,
-                ddl: "CREATE VIEW \"active_users\" AS SELECT id, name FROM users WHERE active"
-                    .to_string(),
-                columns: Vec::new(),
-            }],
-            indexes: vec![PgExportObject {
-                name: "idx_users_name".to_string(),
-                ddl: "CREATE INDEX \"idx_users_name\" ON \"users\" (\"name\")".to_string(),
-            }],
-            foreign_keys: vec![PgExportObject {
-                name: "fk_users_org".to_string(),
-                ddl: "ALTER TABLE \"users\" ADD CONSTRAINT \"fk_users_org\" FOREIGN KEY (\"org_id\") REFERENCES \"orgs\" (\"id\")"
-                    .to_string(),
-            }],
-            triggers: vec![PgExportObject {
-                name: "users_touch".to_string(),
-                ddl: "CREATE TRIGGER \"users_touch\" BEFORE UPDATE ON \"users\" FOR EACH ROW EXECUTE FUNCTION touch_updated_at()"
-                    .to_string(),
-            }],
-            routines: vec![PgExportObject {
-                name: "touch_updated_at()".to_string(),
-                ddl: "CREATE FUNCTION \"touch_updated_at\"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$"
-                    .to_string(),
-            }],
-        };
+        schema: "app".to_string(),
+        definitions: vec![
+            postgres_definition(
+                (1259, 1),
+                r#"table "users""#,
+                r#"CREATE TABLE "users" ("id" integer PRIMARY KEY, "name" text)"#,
+            ),
+            postgres_definition(
+                (1255, 1),
+                "routine touch()",
+                r#"CREATE FUNCTION "touch"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$"#,
+            ),
+            names,
+        ],
+        tables: vec![],
+        view_count: 1,
+        partitions: vec!["ALTER TABLE users ATTACH PARTITION users_a DEFAULT".to_string()],
+        sequences: vec![],
+        indexes: vec![object("i", r#"CREATE INDEX "i" ON "users" ("name")"#)],
+        constraints: vec![object(
+            "fk",
+            r#"ALTER TABLE "users" ADD CONSTRAINT "fk" FOREIGN KEY ("id") REFERENCES "orgs" ("id")"#,
+        )],
+        triggers: vec![object(
+            "t",
+            r#"CREATE TRIGGER "t" BEFORE UPDATE ON "users" FOR EACH ROW EXECUTE FUNCTION touch()"#,
+        )],
+        comments: vec!["COMMENT ON TABLE users IS 'x'".to_string()],
+    };
     let inserts = vec![PgExportInsertBatch {
         table: "users".to_string(),
         columns: vec!["id".to_string(), "name".to_string()],
@@ -79,126 +91,29 @@ fn postgres_export_script_includes_schema_objects_and_insert_data() {
     let script =
         build_postgres_export_script(&metadata, &inserts, &QueryCancellation::default()).unwrap();
 
-    assert!(script.contains("CREATE SCHEMA IF NOT EXISTS \"app\";"));
-    assert!(script.contains("SET search_path TO \"app\";"));
-    assert!(script.contains("CREATE TABLE \"users\""));
-    assert!(script.contains("CREATE VIEW \"active_users\""));
-    assert!(script.contains("CREATE INDEX \"idx_users_name\""));
-    assert!(script.contains("ADD CONSTRAINT \"fk_users_org\""));
-    assert!(script.contains("CREATE TRIGGER \"users_touch\""));
-    assert!(script.contains("CREATE FUNCTION \"touch_updated_at\"()"));
-    assert!(
-        script.contains("INSERT INTO \"users\" (\"id\", \"name\") OVERRIDING SYSTEM VALUE VALUES (1, 'Ada'), (2, 'Bob');")
-    );
+    let mut position = 0;
+    for expected in [
+        r#"CREATE SCHEMA IF NOT EXISTS "app";"#,
+        r#"SET search_path TO "app";"#,
+        "SET check_function_bodies = false;",
+        r#"/* table "users" */"#,
+        r#"CREATE TABLE "users""#,
+        r#"CREATE FUNCTION "touch"()"#,
+        r#"CREATE MATERIALIZED VIEW "names""#,
+        "RESET check_function_bodies;",
+        "ATTACH PARTITION users_a",
+        r#"INSERT INTO "users" ("id", "name") OVERRIDING SYSTEM VALUE VALUES (1, 'Ada'), (2, 'Bob');"#,
+        r#"REFRESH MATERIALIZED VIEW "names";"#,
+        r#"CREATE INDEX "i""#,
+        r#"ADD CONSTRAINT "fk""#,
+        r#"CREATE TRIGGER "t""#,
+        "COMMENT ON TABLE users IS 'x';",
+    ] {
+        let found = script[position..].find(expected);
+        position += found.unwrap_or_else(|| panic!("{expected} 缺失或顺序不对:\n{script}"));
+    }
     assert!(!script.contains("FOREIGN_KEY_CHECKS"));
     assert!(!script.contains("SET NAMES"));
-}
-
-#[test]
-fn postgres_export_script_places_routines_before_dependent_triggers() {
-    let metadata = PgExportMetadata {
-            sequences: vec![],
-            schema: "app".to_string(),
-            tables: vec![PgExportRelation {
-                name: "users".to_string(),
-                relation_kind: PgExportRelationKind::Table,
-                ddl: "CREATE TABLE \"users\" (\"id\" integer PRIMARY KEY)".to_string(),
-                columns: vec!["id".to_string()],
-            }],
-            views: Vec::new(),
-            indexes: Vec::new(),
-            foreign_keys: Vec::new(),
-            triggers: vec![PgExportObject {
-                name: "users_touch".to_string(),
-                ddl: "CREATE TRIGGER \"users_touch\" BEFORE UPDATE ON \"users\" FOR EACH ROW EXECUTE FUNCTION touch_updated_at()"
-                    .to_string(),
-            }],
-            routines: vec![PgExportObject {
-                name: "touch_updated_at()".to_string(),
-                ddl: "CREATE FUNCTION \"touch_updated_at\"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$"
-                    .to_string(),
-            }],
-        };
-
-    let script =
-        build_postgres_export_script(&metadata, &[], &QueryCancellation::default()).unwrap();
-    let routine_pos = script.find("CREATE FUNCTION").expect("routine DDL");
-    let trigger_pos = script.find("CREATE TRIGGER").expect("trigger DDL");
-
-    assert!(
-        routine_pos < trigger_pos,
-        "routine must be created before trigger:\n{}",
-        script
-    );
-}
-
-#[test]
-fn postgres_export_script_places_data_before_foreign_keys_and_triggers() {
-    let metadata = PgExportMetadata {
-            sequences: vec![],
-            schema: "app".to_string(),
-            tables: vec![
-                PgExportRelation {
-                    name: "orders".to_string(),
-                    relation_kind: PgExportRelationKind::Table,
-                    ddl: "CREATE TABLE \"orders\" (\"id\" integer PRIMARY KEY, \"user_id\" integer)"
-                        .to_string(),
-                    columns: vec!["id".to_string(), "user_id".to_string()],
-                },
-                PgExportRelation {
-                    name: "users".to_string(),
-                    relation_kind: PgExportRelationKind::Table,
-                    ddl: "CREATE TABLE \"users\" (\"id\" integer PRIMARY KEY)".to_string(),
-                    columns: vec!["id".to_string()],
-                },
-            ],
-            views: Vec::new(),
-            indexes: Vec::new(),
-            foreign_keys: vec![PgExportObject {
-                name: "orders_user_id_fkey".to_string(),
-                ddl: "ALTER TABLE \"orders\" ADD CONSTRAINT \"orders_user_id_fkey\" FOREIGN KEY (\"user_id\") REFERENCES \"users\" (\"id\")"
-                    .to_string(),
-            }],
-            triggers: vec![PgExportObject {
-                name: "orders_touch".to_string(),
-                ddl: "CREATE TRIGGER \"orders_touch\" BEFORE UPDATE ON \"orders\" FOR EACH ROW EXECUTE FUNCTION touch_updated_at()"
-                    .to_string(),
-            }],
-            routines: vec![PgExportObject {
-                name: "touch_updated_at()".to_string(),
-                ddl: "CREATE FUNCTION \"touch_updated_at\"() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$"
-                    .to_string(),
-            }],
-        };
-    let inserts = vec![
-        PgExportInsertBatch {
-            table: "orders".to_string(),
-            columns: vec!["id".to_string(), "user_id".to_string()],
-            rows: vec![vec!["10".to_string(), "1".to_string()]],
-        },
-        PgExportInsertBatch {
-            table: "users".to_string(),
-            columns: vec!["id".to_string()],
-            rows: vec![vec!["1".to_string()]],
-        },
-    ];
-
-    let script =
-        build_postgres_export_script(&metadata, &inserts, &QueryCancellation::default()).unwrap();
-    let insert_pos = script.find("INSERT INTO").expect("insert data");
-    let fk_pos = script.find("ADD CONSTRAINT").expect("foreign key DDL");
-    let trigger_pos = script.find("CREATE TRIGGER").expect("trigger DDL");
-
-    assert!(
-        insert_pos < fk_pos,
-        "data should load before foreign keys:\n{}",
-        script
-    );
-    assert!(
-        insert_pos < trigger_pos,
-        "data should load before triggers:\n{}",
-        script
-    );
 }
 
 #[test]
@@ -235,19 +150,58 @@ fn postgres_schema_qualifier_stripping_preserves_literals_comments_and_dollar_bo
 }
 
 #[test]
+fn postgres_schema_qualifier_stripping_keeps_table_named_like_schema() {
+    for (ddl, schema, expected) in [
+        (
+            r#"COMMENT ON COLUMN "My App"."My App".id"#,
+            "My App",
+            r#"COMMENT ON COLUMN "My App".id"#,
+        ),
+        (
+            "COMMENT ON COLUMN app.app.id",
+            "app",
+            "COMMENT ON COLUMN app.id",
+        ),
+    ] {
+        assert_eq!(strip_postgres_schema_qualifiers(ddl, schema), expected);
+    }
+}
+
+#[test]
+fn postgres_definitions_follow_the_objects_they_reference() {
+    let sorted = |references: &[(u32, &[u32])]| -> Vec<u32> {
+        let definitions = references
+            .iter()
+            .map(|(oid, _)| postgres_definition((1259, *oid), "", ""))
+            .collect();
+        let references = references.iter().map(|(oid, references)| {
+            let references = references.iter().map(|oid| (1259, *oid)).collect();
+            ((1259, *oid), references)
+        });
+        let sorted = sort_postgres_definitions(definitions, &references.collect());
+        sorted.into_iter().map(|item| item.key.1).collect()
+    };
+    // 99 不在导出范围内。
+    assert_eq!(
+        sorted(&[(1, &[3, 99]), (2, &[]), (3, &[4]), (4, &[99])]),
+        [4, 3, 1, 2]
+    );
+    // 循环引用时仍输出全部对象，且引用循环的对象排在循环之后。
+    assert_eq!(sorted(&[(3, &[1]), (1, &[2]), (2, &[1])]), [2, 1, 3]);
+}
+
+#[test]
 fn postgres_insert_data_query_batches_all_tables_once() {
     let tables = vec![
-        PgExportRelation {
+        PgExportTable {
             name: "users".to_string(),
-            relation_kind: PgExportRelationKind::Table,
-            ddl: String::new(),
             columns: vec!["id".to_string(), "name".to_string()],
+            own_rows_only: false,
         },
-        PgExportRelation {
+        PgExportTable {
             name: "orders".to_string(),
-            relation_kind: PgExportRelationKind::Table,
-            ddl: String::new(),
             columns: vec!["id".to_string(), "user_id".to_string()],
+            own_rows_only: true,
         },
     ];
 
@@ -256,7 +210,7 @@ fn postgres_insert_data_query_batches_all_tables_once() {
     assert!(sql.contains("'users'::text AS table_name"));
     assert!(sql.contains("'orders'::text AS table_name"));
     assert!(sql.contains("FROM \"app\".\"users\" LIMIT 100"));
-    assert!(sql.contains("FROM \"app\".\"orders\" LIMIT 100"));
+    assert!(sql.contains("FROM ONLY \"app\".\"orders\" LIMIT 100"));
     assert!(sql.contains("UNION ALL"));
     assert!(sql.contains("ORDER BY table_order"));
 }
