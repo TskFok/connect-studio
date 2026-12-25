@@ -889,7 +889,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
   const stopHint = explainExecuting
     ? "EXPLAIN 暂不支持取消，请等待执行结束"
     : queryCancellation
-      ? "停止当前查询（KILL QUERY）"
+      ? `停止当前查询（${queryCancellation}）`
       : `停止当前查询（${databaseLabel} 暂不支持主动取消）`;
 
   return (

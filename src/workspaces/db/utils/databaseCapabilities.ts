@@ -8,8 +8,8 @@ export interface DatabaseCapabilities {
   /** 引擎显示名，用于“XX 暂不支持……”一类提示。 */
   databaseLabel: string;
   sqlEditor: boolean;
-  /** 执行中的 SQL 能否主动取消。 */
-  queryCancellation: boolean;
+  /** 主动取消执行中 SQL 的方式，用于停止按钮提示；null 表示不支持取消。 */
+  queryCancellation: string | null;
   /** EXPLAIN ANALYZE：始终可用、取决于服务器版本，或不支持。 */
   explainAnalyze: "always" | "byVersion" | "never";
   /**
@@ -65,7 +65,7 @@ export interface DatabaseCapabilities {
 const MYSQL_CAPABILITIES: DatabaseCapabilities = {
   databaseLabel: "MySQL",
   sqlEditor: true,
-  queryCancellation: true,
+  queryCancellation: "KILL QUERY",
   explainAnalyze: "byVersion",
   databaseManagement: true,
   tableBrowsing: true,
@@ -94,7 +94,7 @@ const MYSQL_CAPABILITIES: DatabaseCapabilities = {
 const POSTGRES_CAPABILITIES: DatabaseCapabilities = {
   databaseLabel: "PostgreSQL",
   sqlEditor: true,
-  queryCancellation: true,
+  queryCancellation: "发送取消请求",
   explainAnalyze: "always",
   // 阶段四：PostgreSQL 支持 schema/table/column 管理（DDL），但语义为 schema 而非 database
   databaseManagement: true,
@@ -130,7 +130,7 @@ const POSTGRES_CAPABILITIES: DatabaseCapabilities = {
 const SQLITE_CAPABILITIES: DatabaseCapabilities = {
   databaseLabel: "SQLite",
   sqlEditor: true,
-  queryCancellation: false,
+  queryCancellation: null,
   explainAnalyze: "never",
   databaseManagement: false,
   tableBrowsing: true,
@@ -159,7 +159,7 @@ const SQLITE_CAPABILITIES: DatabaseCapabilities = {
 const SQLSERVER_CAPABILITIES: DatabaseCapabilities = {
   databaseLabel: "SQL Server",
   sqlEditor: true,
-  queryCancellation: false,
+  queryCancellation: null,
   explainAnalyze: "never",
   databaseManagement: true,
   tableBrowsing: true,
@@ -188,7 +188,7 @@ const SQLSERVER_CAPABILITIES: DatabaseCapabilities = {
 const CLICKHOUSE_CAPABILITIES: DatabaseCapabilities = {
   databaseLabel: "ClickHouse",
   sqlEditor: true,
-  queryCancellation: false,
+  queryCancellation: null,
   explainAnalyze: "never",
   databaseManagement: true,
   tableBrowsing: true,

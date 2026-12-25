@@ -487,5 +487,19 @@ describe("SqlEditor 执行中状态跨卸载保留", () => {
         screen.getByTitle("停止当前查询（KILL QUERY）")
       ).toBeInTheDocument();
     });
+
+    it("PostgreSQL 停止提示为发送取消请求，不出现 KILL QUERY", () => {
+      useDatabase("postgres", "PostgreSQL 16.2");
+      const tabId = openSqlTabAndGetId();
+      useDatabaseStore
+        .getState()
+        .setSqlTabExecution("conn-1", tabId, { executionId: "exec-1" });
+      render(<SqlEditor tabId={tabId} />);
+
+      expect(
+        screen.getByTitle("停止当前查询（发送取消请求）")
+      ).toContainElement(screen.getByRole("button", { name: /停\s*止$/ }));
+      expect(screen.queryByTitle(/KILL QUERY/)).not.toBeInTheDocument();
+    });
   });
 });

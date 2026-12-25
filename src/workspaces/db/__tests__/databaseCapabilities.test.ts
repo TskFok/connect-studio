@@ -141,11 +141,31 @@ describe("getDatabaseCapabilities", () => {
       ];
     });
     expect(rows).toEqual([
-      ["MySQL", true, "byVersion", true, "full", true, true, true, true],
-      ["PostgreSQL", true, "always", true, "full", true, true, true, true],
+      [
+        "MySQL",
+        "KILL QUERY",
+        "byVersion",
+        true,
+        "full",
+        true,
+        true,
+        true,
+        true,
+      ],
+      [
+        "PostgreSQL",
+        "发送取消请求",
+        "always",
+        true,
+        "full",
+        true,
+        true,
+        true,
+        true,
+      ],
       [
         "SQLite",
-        false,
+        null,
         "never",
         true,
         "exceptColumnDefinition",
@@ -154,8 +174,8 @@ describe("getDatabaseCapabilities", () => {
         false,
         true,
       ],
-      ["SQL Server", false, "never", true, "full", false, false, true, true],
-      ["ClickHouse", false, "never", true, "none", true, false, false, false],
+      ["SQL Server", null, "never", true, "full", false, false, true, true],
+      ["ClickHouse", null, "never", true, "none", true, false, false, false],
     ]);
   });
 
