@@ -10,7 +10,7 @@ import { useConnectionStore } from "../../stores/connectionStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import type { RoutineInfo } from "../../types";
 import { createListColumnAutoFit } from "../../utils/columnAutoFitWidth";
-import { normalizeDatabaseType } from "../../utils/connectionConfig";
+import { getDatabaseCapabilities } from "../../utils/databaseCapabilities";
 import {
   arrangeListColumns,
   LIST_TABLE_IDS,
@@ -66,7 +66,7 @@ export function RoutineList() {
   const database = useDatabaseStore((s) => s.selectedDatabase) ?? "";
   const connId = activeConnection?.connId ?? "";
   const databaseType = activeConnection?.config.database_type;
-  const isSqlServer = normalizeDatabaseType(databaseType) === "sqlserver";
+  const { routineDeletion } = getDatabaseCapabilities(databaseType);
   const { writeBlocked, blockedHint } = useWriteBlock(
     connId,
     database,
@@ -192,7 +192,7 @@ export function RoutineList() {
           >
             <Code />
           </IconButton>
-          {isSqlServer ? null : (
+          {routineDeletion ? (
             <IconButton
               label={`删除例程 ${signature(routine)}`}
               hint={blockedHint("删除例程") ?? "删除"}
@@ -202,7 +202,7 @@ export function RoutineList() {
             >
               <Trash2 />
             </IconButton>
-          )}
+          ) : null}
         </span>
       ),
     },

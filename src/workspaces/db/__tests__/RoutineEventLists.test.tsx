@@ -82,6 +82,19 @@ describe("例程与事件列表", () => {
     ).toBeInTheDocument();
   });
 
+  it("SQL Server 只能查看例程定义，不提供删除入口", async () => {
+    connect("sqlserver");
+    render(<RoutineList />);
+    expect(
+      await screen.findByRole("button", {
+        name: "查看例程 add(a text) 的定义",
+      })
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^删除例程/ })
+    ).not.toBeInTheDocument();
+  });
+
   it("按类型筛选时重新加载，选择全部后恢复", async () => {
     connect("postgres");
     render(<RoutineList />);

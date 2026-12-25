@@ -123,6 +123,42 @@ describe("getDatabaseCapabilities", () => {
     expect(caps.databaseObjectNoun).toBe("数据库");
   });
 
+  it("按引擎区分取消、ANALYZE、行新增、结构编辑等能力", () => {
+    const rows = (
+      ["mysql", "postgres", "sqlite", "sqlserver", "clickhouse"] as const
+    ).map((type) => {
+      const caps = getDatabaseCapabilities(type);
+      return [
+        caps.databaseLabel,
+        caps.queryCancellation,
+        caps.explainAnalyze,
+        caps.tableRowInsertion,
+        caps.tableStructureEditing,
+        caps.tableDdl,
+        caps.routineDeletion,
+        caps.foreignKeyEditing,
+        caps.transactionalSqlImport,
+      ];
+    });
+    expect(rows).toEqual([
+      ["MySQL", true, "byVersion", true, "full", true, true, true, true],
+      ["PostgreSQL", true, "always", true, "full", true, true, true, true],
+      [
+        "SQLite",
+        false,
+        "never",
+        true,
+        "exceptColumnDefinition",
+        true,
+        false,
+        false,
+        true,
+      ],
+      ["SQL Server", false, "never", true, "full", false, false, true, true],
+      ["ClickHouse", false, "never", true, "none", true, false, false, false],
+    ]);
+  });
+
   it("未知类型回退到 MySQL 能力集，避免静默禁用所有功能", () => {
     expect(getDatabaseCapabilities("unknown-db").tableDataEditing).toBe(true);
     expect(getDatabaseCapabilities(null).tableDataEditing).toBe(true);

@@ -96,10 +96,7 @@ export function TableStructure() {
   const capabilities = getDatabaseCapabilities(databaseType);
   const showEngine = capabilities.storageEngine;
   const readOnly =
-    clientReadOnly ||
-    isView ||
-    !capabilities.schemaManagement ||
-    databaseType === "clickhouse";
+    clientReadOnly || isView || capabilities.tableStructureEditing === "none";
   // PostgreSQL 等不支持原生重排列；即便有写权限也禁用拖拽，避免误导用户。
   const reorderable = !readOnly && capabilities.columnReordering;
 
@@ -266,7 +263,8 @@ export function TableStructure() {
       pinned: true,
       render: (column) => (
         <span className="inline-flex gap-1">
-          {databaseType === "sqlite" ? null : (
+          {capabilities.tableStructureEditing ===
+          "exceptColumnDefinition" ? null : (
             <IconButton
               label={`编辑列 ${column.name}`}
               hint={blockedHint("编辑列") ?? "编辑列"}

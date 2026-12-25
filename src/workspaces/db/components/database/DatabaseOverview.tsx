@@ -613,9 +613,7 @@ export function DatabaseOverview() {
                 table={inspectedTable}
                 canExportSql={capabilities.sqlFileImportExport}
                 canViewIndexes={capabilities.indexManagement}
-                canViewDdl={
-                  capabilities.schemaManagement && databaseType !== "sqlserver"
-                }
+                canViewDdl={capabilities.tableDdl}
                 onClose={closeInspector}
                 onOpenData={(tableName) => {
                   setTableContentActiveTab("data");

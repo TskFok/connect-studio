@@ -12,6 +12,7 @@ import { useConnectionStore } from "../../stores/connectionStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import type { ForeignKeyInfo } from "../../types";
 import { normalizeDatabaseType } from "../../utils/connectionConfig";
+import { getDatabaseCapabilities } from "../../utils/databaseCapabilities";
 import { buildForeignKeyMermaidDiagram } from "../../utils/foreignKeyMermaid";
 import { invalidateSqlCompletion } from "../../utils/sqlCompletionInvalidation";
 import { toast } from "../../utils/toast";
@@ -42,7 +43,8 @@ export function ForeignKeyList() {
   const database = selectedDatabase ?? "";
   const table = selectedTable ?? "";
   const databaseType = activeConnection?.config.database_type;
-  const isSqlite = normalizeDatabaseType(databaseType) === "sqlite";
+  const { foreignKeyEditing, databaseLabel } =
+    getDatabaseCapabilities(databaseType);
   const isSqlServer = normalizeDatabaseType(databaseType) === "sqlserver";
   const { writeBlocked, blockedHint } = useWriteBlock(
     connId,
@@ -159,7 +161,7 @@ export function ForeignKeyList() {
       render: (fk) => `${fk.update_rule} / ${fk.delete_rule}`,
     },
   ];
-  if (!isSqlite) {
+  if (foreignKeyEditing) {
     columns.push({
       key: "act",
       title: "操作",
@@ -185,9 +187,9 @@ export function ForeignKeyList() {
       <Alert
         className="mb-3 shrink-0"
         title={
-          isSqlite
-            ? "SQLite 外键可在此查看；新增或删除外键需要通过重建表结构完成。"
-            : "外键在子表上定义。「他表引用本表」时，删除操作作用于对方子表上的约束。"
+          foreignKeyEditing
+            ? "外键在子表上定义。「他表引用本表」时，删除操作作用于对方子表上的约束。"
+            : `${databaseLabel} 外键可在此查看；新增或删除外键需要通过重建表结构完成。`
         }
       />
       {error ? (
@@ -254,7 +256,7 @@ export function ForeignKeyList() {
             <RotateCw />
             刷新
           </Button>
-          {isSqlite ? null : (
+          {foreignKeyEditing ? (
             <span className="inline-flex" title={blockedHint("添加外键")}>
               <Button
                 size="compact-sm"
@@ -265,7 +267,7 @@ export function ForeignKeyList() {
                 添加外键向导
               </Button>
             </span>
-          )}
+          ) : null}
         </div>
       </div>
       <DataTable

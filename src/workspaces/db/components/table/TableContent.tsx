@@ -27,7 +27,6 @@ import { TableStructure } from "./TableStructure";
 import { TableData } from "./TableData";
 import { TableSqlExamples } from "./TableSqlExamples";
 import { getDatabaseCapabilities } from "../../utils/databaseCapabilities";
-import { normalizeDatabaseType } from "../../utils/connectionConfig";
 import { requestTableListSearchFocus } from "../../utils/tableListSearchFocus";
 import { useDbWorkspaceActive } from "../../workspaceContext";
 
@@ -222,9 +221,6 @@ export function TableContent() {
     () => getDatabaseCapabilities(activeConnection?.config.database_type),
     [activeConnection?.config.database_type]
   );
-  const databaseType = normalizeDatabaseType(
-    activeConnection?.config.database_type
-  );
 
   const tabItems = useMemo(() => {
     const base: ContentTab[] = [];
@@ -266,7 +262,7 @@ export function TableContent() {
         children: withLazyTab(<ForeignKeyList />),
       });
     }
-    if (capabilities.schemaManagement && databaseType !== "sqlserver") {
+    if (capabilities.tableDdl) {
       base.push({
         key: "createTable",
         label: "创建表",
@@ -283,7 +279,7 @@ export function TableContent() {
       });
     }
     return base;
-  }, [capabilities, databaseType, isView, tableScopeKey]);
+  }, [capabilities, isView, tableScopeKey]);
 
   const tabKeys = useMemo(() => tabItems.map((t) => t.key), [tabItems]);
   const activeTabKey = tabKeys.includes(tableContentActiveTab)

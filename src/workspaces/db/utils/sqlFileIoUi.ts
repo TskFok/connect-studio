@@ -5,6 +5,7 @@ import type {
 } from "../types";
 import * as api from "../services/tauriCommands";
 import { normalizeDatabaseType } from "./connectionConfig";
+import { getDatabaseCapabilities } from "./databaseCapabilities";
 
 /** 导入确认文案中是否包含备份提示（供单测断言） */
 export const IMPORT_SQL_BACKUP_HINT =
@@ -14,7 +15,7 @@ export const IMPORT_SQL_BACKUP_HINT =
 export function supportsTransactionalSqlImport(
   databaseType: DatabaseType | string | null | undefined = "mysql"
 ): boolean {
-  return normalizeDatabaseType(databaseType) !== "clickhouse";
+  return getDatabaseCapabilities(databaseType).transactionalSqlImport;
 }
 
 /**

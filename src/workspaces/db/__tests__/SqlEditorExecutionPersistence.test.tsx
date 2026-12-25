@@ -444,8 +444,12 @@ describe("SqlEditor 执行中状态跨卸载保留", () => {
       expect(analyze).toBeDisabled();
     });
 
-    it("SQL Server 停止提示说明不支持取消，点击后不发送取消请求", async () => {
-      useDatabase("sqlserver", "Microsoft SQL Server 2022 (RTM) - 16.0.1000.6");
+    it.each<[DatabaseType, string]>([
+      ["sqlite", "SQLite"],
+      ["sqlserver", "SQL Server"],
+      ["clickhouse", "ClickHouse"],
+    ])("%s 停止提示说明不支持取消，点击后不发送取消请求", async (type, label) => {
+      useDatabase(type, "1.0");
       const tabId = openSqlTabAndGetId();
       useDatabaseStore
         .getState()
@@ -454,12 +458,12 @@ describe("SqlEditor 执行中状态跨卸载保留", () => {
 
       const stop = screen.getByRole("button", { name: /停\s*止$/ });
       expect(
-        screen.getByTitle("停止当前查询（SQL Server 暂不支持主动取消）")
+        screen.getByTitle(`停止当前查询（${label} 暂不支持主动取消）`)
       ).toContainElement(stop);
       fireEvent.click(stop);
 
       expect(
-        await screen.findByText("SQL Server 暂不支持主动取消查询")
+        await screen.findByText(`${label} 暂不支持主动取消查询`)
       ).toBeInTheDocument();
       expect(api.cancelQuery).not.toHaveBeenCalled();
     });

@@ -25,7 +25,9 @@ export function useTableEditPermissions({
   const currentDatabaseType = normalizeDatabaseType(
     databaseType
   );
-  const isClickHouse = currentDatabaseType === "clickhouse";
+  // 只能新增、不能更新删除的引擎不需要定位已有行。
+  const insertOnly =
+    capabilities.tableRowInsertion && !capabilities.tableDataEditing;
   /**
    * 当前表是否具备「按主键定位的写操作」前置条件：
    * - 已加载结构（避免在结构尚未到位时误判为"无主键"）
@@ -51,7 +53,7 @@ export function useTableEditPermissions({
   const dataEditingAllowed =
     baseDataEditingAllowed &&
     (!requiresPrimaryKeyForDataEditing || hasRowLocatorForEdits);
-  const insertAllowed = dataEditingAllowed || (isClickHouse && !clientReadOnly);
+  const insertAllowed = dataEditingAllowed || (insertOnly && !clientReadOnly);
   const noPrimaryKeyDisabledReason =
     currentDatabaseType === "sqlserver"
       ? "该表没有主键或非过滤唯一索引，无法定位行；请改用 SQL 编辑器或为表添加主键/唯一索引"
@@ -63,7 +65,7 @@ export function useTableEditPermissions({
       : !hasRowLocatorForEdits
         ? noPrimaryKeyDisabledReason
         : "";
-  const insertDisabledReason = isClickHouse
+  const insertDisabledReason = insertOnly
     ? clientReadOnly
       ? "当前连接为只读模式，不允许新增行"
       : ""

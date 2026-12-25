@@ -139,10 +139,14 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
   const databaseType = normalizeDatabaseType(
     activeConnection?.config.database_type
   );
+  const {
+    databaseLabel,
+    databaseObjectNoun,
+    explainAnalyze,
+    queryCancellation,
+  } = getDatabaseCapabilities(databaseType);
   const databaseContextNoun =
-    getDatabaseCapabilities(databaseType).databaseObjectNoun === "schema"
-      ? "schema"
-      : "数据库";
+    databaseObjectNoun === "schema" ? "schema" : "数据库";
   const versionProbeKey = `${connId}::${currentDb ?? ""}`;
   const prefetchedVersionLoading =
     !!connId && prefetchedVersionReadyKey !== versionProbeKey;
@@ -302,14 +306,10 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
 
   const explainAnalyzeSupported = useMemo(
     () =>
-      databaseType === "sqlite" ||
-      databaseType === "clickhouse" ||
-      databaseType === "sqlserver"
-        ? false
-        : databaseType === "postgres"
-          ? true
-          : supportsExplainAnalyze(prefetchedVersion ?? ""),
-    [databaseType, prefetchedVersion]
+      explainAnalyze === "byVersion"
+        ? supportsExplainAnalyze(prefetchedVersion ?? "")
+        : explainAnalyze === "always",
+    [explainAnalyze, prefetchedVersion]
   );
 
   const handleContentChange = useCallback(
@@ -727,12 +727,8 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
         null)
       : currentExecutionIdRef.current;
     if (!cid || !execId || execId.startsWith(EXPLAIN_REQUEST_PREFIX)) return;
-    if (databaseType === "clickhouse") {
-      toast.warning("ClickHouse 暂不支持主动取消查询");
-      return;
-    }
-    if (databaseType === "sqlserver") {
-      toast.warning("SQL Server 暂不支持主动取消查询");
+    if (!queryCancellation) {
+      toast.warning(`${databaseLabel} 暂不支持主动取消查询`);
       return;
     }
     try {
@@ -747,7 +743,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
       if (!isCurrentExecution(cid, execId)) return;
       toast.error(`取消查询失败: ${String(e)}`);
     }
-  }, [databaseType, tabId, isCurrentExecution]);
+  }, [databaseLabel, queryCancellation, tabId, isCurrentExecution]);
 
   const tabExecuteNonce = useDatabaseStore((s) =>
     tabId ? ((s.sqlTabExecuteNonce ?? {})[tabId] ?? 0) : 0
@@ -884,25 +880,17 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
   const analyzeHint = prefetchedVersionLoading
     ? "正在检测数据库版本，请稍候"
     : explainAnalyzeSupported
-      ? databaseType === "postgres"
-        ? "EXPLAIN ANALYZE（PostgreSQL）"
+      ? explainAnalyze === "always"
+        ? `EXPLAIN ANALYZE（${databaseLabel}）`
         : "EXPLAIN ANALYZE（MySQL 8.0.18+ / MariaDB 10.7+ 等）"
-      : databaseType === "clickhouse"
-        ? "ClickHouse 暂不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN"
-        : databaseType === "sqlite"
-          ? "SQLite 暂不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN"
-          : databaseType === "sqlserver"
-            ? "SQL Server 暂不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN"
-            : `当前版本「${prefetchedVersion ?? "未知"}」可能不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN 或升级实例`;
+      : explainAnalyze === "never"
+        ? `${databaseLabel} 暂不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN`
+        : `当前版本「${prefetchedVersion ?? "未知"}」可能不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN 或升级实例`;
   const stopHint = explainExecuting
     ? "EXPLAIN 暂不支持取消，请等待执行结束"
-    : databaseType === "sqlite"
-      ? "停止当前查询（SQLite 暂不支持主动取消）"
-      : databaseType === "clickhouse"
-        ? "停止当前查询（ClickHouse 暂不支持主动取消）"
-        : databaseType === "sqlserver"
-          ? "停止当前查询（SQL Server 暂不支持主动取消）"
-          : "停止当前查询（KILL QUERY）";
+    : queryCancellation
+      ? "停止当前查询（KILL QUERY）"
+      : `停止当前查询（${databaseLabel} 暂不支持主动取消）`;
 
   return (
     <div className="flex h-full min-h-0 flex-col">

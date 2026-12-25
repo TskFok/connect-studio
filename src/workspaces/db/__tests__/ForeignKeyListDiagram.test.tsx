@@ -129,6 +129,33 @@ describe("ForeignKeyList 关系图", () => {
     delete_rule: "CASCADE",
   };
 
+  it("SQLite 只展示外键，不提供新增和删除入口", async () => {
+    const connection = {
+      ...mockActiveConnection,
+      config: {
+        ...mockActiveConnection.config,
+        database_type: "sqlite" as const,
+      },
+    };
+    useConnectionStore.setState({
+      activeConnections: { "conn-1": connection },
+      activeConnection: connection,
+    });
+    vi.mocked(api.listForeignKeys).mockResolvedValue([crossSchemaForeignKey]);
+    render(<ForeignKeyList />);
+
+    expect(await screen.findByText("fk_orders_user")).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        "SQLite 外键可在此查看；新增或删除外键需要通过重建表结构完成。"
+      )
+    ).toBeInTheDocument();
+    expect(screen.queryByText("添加外键向导")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^删除外键/ })
+    ).not.toBeInTheDocument();
+  });
+
   async function submitCrossSchemaForeignKeyWizard() {
     fireEvent.click(screen.getByText("添加外键向导"));
     const dialog = await screen.findByRole("dialog", {

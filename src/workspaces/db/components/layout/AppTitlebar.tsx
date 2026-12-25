@@ -27,14 +27,6 @@ import { getDatabaseCapabilities } from "../../utils/databaseCapabilities";
 const isMac =
   typeof navigator !== "undefined" && navigator.platform.includes("Mac");
 
-const DB_TYPE_LABEL: Record<string, string> = {
-  mysql: "MySQL",
-  postgres: "PostgreSQL",
-  sqlite: "SQLite",
-  sqlserver: "SQL Server",
-  clickhouse: "ClickHouse",
-};
-
 export interface AppTitlebarProps {
   onOpenPalette: () => void;
   onOpenShortcuts: () => void;
@@ -84,7 +76,9 @@ export function AppTitlebar({
         switchTab: s.switchTab,
       }))
     );
-  const { sqlEditor } = getDatabaseCapabilities(activeConnection?.config.database_type);
+  const { sqlEditor, databaseLabel } = getDatabaseCapabilities(
+    activeConnection?.config.database_type
+  );
   const isSqlActive =
     !showConnectionForm && viewMode === "tab" && openTabs[activeTabIndex]?.type === "sql";
 
@@ -100,11 +94,7 @@ export function AppTitlebar({
     }
   };
 
-  const dbTypeLabel = activeConnection
-    ? DB_TYPE_LABEL[
-        normalizeDatabaseType(activeConnection.config.database_type)
-      ] ?? "MySQL"
-    : null;
+  const dbTypeLabel = activeConnection ? databaseLabel : null;
 
   const endpointText = useMemo(() => {
     if (!activeConnection) return null;
