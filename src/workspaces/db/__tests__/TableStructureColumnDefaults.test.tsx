@@ -4,12 +4,16 @@ import { invoke } from "@tauri-apps/api/core";
 import { TableStructure } from "../components/table/TableStructure";
 import { useDatabaseStore } from "../stores/databaseStore";
 import { useConnectionStore } from "../stores/connectionStore";
-import type { DatabaseType } from "../types";
+import type { ColumnInfo, DatabaseType } from "../types";
 import { selectOption } from "./selectOption";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
-function renderStructure(databaseType: DatabaseType, columnType = "bigint") {
+function renderStructure(
+  databaseType: DatabaseType,
+  columnType = "bigint",
+  column: Partial<ColumnInfo> = {}
+) {
   const connection = {
     connId: "test-connection",
     config: {
@@ -35,6 +39,7 @@ function renderStructure(databaseType: DatabaseType, columnType = "bigint") {
         default_value: null,
         extra: "",
         comment: "",
+        ...column,
       },
     ],
     selectedTableInfo: {
@@ -132,7 +137,7 @@ describe("表结构新增列的类型默认值", () => {
     expect(screen.getByLabelText("小数位数 (D)")).toHaveValue("4");
   });
 
-  async function saveAndGetColumnType() {
+  async function saveAndGetRequest() {
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith(
@@ -144,7 +149,11 @@ describe("表结构新增列的类型默认值", () => {
     const args = vi
       .mocked(invoke)
       .mock.calls.find(([command]) => command === "alter_column")?.[1];
-    return (args as { request: { column_type: string } }).request.column_type;
+    return (args as { request: Record<string, unknown> }).request;
+  }
+
+  async function saveAndGetColumnType() {
+    return (await saveAndGetRequest()).column_type;
   }
 
   it.each([
@@ -181,4 +190,47 @@ describe("表结构新增列的类型默认值", () => {
     await selectOption("数据类型", "bigint");
     expect(await saveAndGetColumnType()).toBe("bigint unsigned");
   });
+
+  it("只改注释时原样提交空字符串默认值", async () => {
+    renderStructure("mysql", "varchar(20)", { default_value: "" });
+    fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));
+    expect(screen.getByLabelText("默认值")).toHaveValue("''");
+    fireEvent.change(screen.getByLabelText("注释"), {
+      target: { value: "说明" },
+    });
+    expect(await saveAndGetRequest()).toMatchObject({
+      default_value: "",
+      comment: "说明",
+    });
+  });
+
+  it("只改可空性时原样提交带首尾空白的默认值和注释", async () => {
+    renderStructure("mysql", "varchar(20)", {
+      default_value: " ",
+      comment: " 说明 ",
+    });
+    fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));
+    fireEvent.click(screen.getByLabelText("允许 NULL"));
+    expect(await saveAndGetRequest()).toMatchObject({
+      default_value: " ",
+      comment: " 说明 ",
+    });
+  });
+
+  it.each([
+    ["mysql", "", "''", ""],
+    ["mysql", "", "", null],
+    ["mysql", null, "''", ""],
+    ["postgres", null, "''", "''"],
+  ] as const)(
+    "%s 默认值 %j 改填 %j 时提交 %j",
+    async (databaseType, current, input, expected) => {
+      renderStructure(databaseType, "varchar(20)", { default_value: current });
+      fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));
+      fireEvent.change(screen.getByLabelText("默认值"), {
+        target: { value: input },
+      });
+      expect((await saveAndGetRequest()).default_value).toBe(expected);
+    }
+  );
 });

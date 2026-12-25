@@ -39,6 +39,29 @@ const DEFAULT_TYPES: Partial<Record<DatabaseType, string>> = {
 
 const NO_TYPES: ReadonlySet<string> = new Set();
 
+/** MySQL 的默认值是不带引号的字面量，空字符串写作 '' 才能与“无默认值”区分。 */
+const MYSQL_EMPTY_STRING = "''";
+
+function toDefaultInput(value: string | null, databaseType: DatabaseType) {
+  if (value === "" && databaseType === "mysql") return MYSQL_EMPTY_STRING;
+  return value ?? "";
+}
+
+function parseDefaultInput(input: string, databaseType: DatabaseType) {
+  const value = input.trim();
+  if (value === MYSQL_EMPTY_STRING && databaseType === "mysql") return "";
+  return value || null;
+}
+
+function defaultValueHint(databaseType: DatabaseType) {
+  if (databaseType === "sqlserver") {
+    return "留空表示无默认值；表达式请用括号包住，如 (dateadd(day,1,getdate()))。";
+  }
+  return databaseType === "mysql"
+    ? "留空表示无默认值；空字符串请填 ''；可填 NULL、CURRENT_TIMESTAMP 等。"
+    : "留空表示无默认值；可填 NULL、CURRENT_TIMESTAMP 等。";
+}
+
 function initialValues(column: ColumnInfo | null, databaseType: DatabaseType) {
   const parsed = column ? parseColumnType(column.column_type) : null;
   return {
@@ -58,7 +81,7 @@ function initialValues(column: ColumnInfo | null, databaseType: DatabaseType) {
     zerofill: parsed?.zerofill ?? false,
     nullable: column?.nullable ?? true,
     is_primary: column?.key === "PRI",
-    default_value: column?.default_value ?? "",
+    default_value: toDefaultInput(column?.default_value ?? null, databaseType),
     comment: column?.comment ?? "",
     after_column: "",
   };
@@ -135,19 +158,24 @@ export function ColumnEditorDialog({
     : {};
   const isValid = Boolean(name && values.data_type);
 
-  // 解析会统一类型名大小写并忽略表单不支持的后缀，类型未改动时直接沿用原文。
+  // 表单会规整类型写法、去掉首尾空白，未改动的字段直接沿用原值。
+  const initial = initialValues(column, databaseType);
   const columnType = buildFormColumnType(values, databaseType);
   const typeUnchanged =
-    column !== null &&
-    columnType ===
-      buildFormColumnType(initialValues(column, databaseType), databaseType);
+    columnType === buildFormColumnType(initial, databaseType);
   // 预览和保存共用同一份请求，确保生成的列定义一致。
   const definition = {
-    column_type: typeUnchanged ? column.column_type : columnType,
+    column_type: column && typeUnchanged ? column.column_type : columnType,
     nullable: values.nullable,
-    default_value: values.default_value.trim() || null,
+    default_value:
+      column && values.default_value === initial.default_value
+        ? column.default_value
+        : parseDefaultInput(values.default_value, databaseType),
     extra: values.extra,
-    comment: values.comment.trim(),
+    comment:
+      column && values.comment === initial.comment
+        ? column.comment
+        : values.comment.trim(),
   };
   const alterRequest: AlterColumnRequest | null = column && {
     old_name: column.name,
@@ -320,14 +348,7 @@ export function ColumnEditorDialog({
               </FormField>
             ) : null}
           </div>
-          <FormField
-            label="默认值"
-            hint={
-              isSqlServer
-                ? "留空表示无默认值；表达式请用括号包住，如 (dateadd(day,1,getdate()))。"
-                : "留空表示无默认值；可填 NULL、CURRENT_TIMESTAMP 等。"
-            }
-          >
+          <FormField label="默认值" hint={defaultValueHint(databaseType)}>
             {(control) => (
               <Input
                 {...control}

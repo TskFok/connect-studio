@@ -1,6 +1,8 @@
 //! MySQL 库/表/列 DDL：语句构建供预览与执行共用。
 
 use crate::db_ws::db::connection::get_conn_with_retry;
+use crate::db_ws::db::mysql_column_definition::merge_column_definition;
+use crate::db_ws::db::mysql_metadata::{get_table_definition, get_table_structure};
 use crate::db_ws::db::sql_utils::{esc_id, esc_str, validate_engine_name};
 use crate::db_ws::models::types::{
     AddColumnRequest, AlterColumnPlacement, AlterColumnRequest, CreateTableRequest,
@@ -76,6 +78,33 @@ fn build_rename_database_tables_sql(
     Some(format!("RENAME TABLE {}", parts.join(", ")))
 }
 
+/// 默认值是字面量，除非是 `NULL`、`CURRENT_TIMESTAMP` 或 BIT 列的位值。
+pub(super) fn build_default_clause(column_type: &str, default: &str) -> String {
+    let upper = default.trim().to_uppercase();
+    let is_bit_column = column_type
+        .get(..3)
+        .is_some_and(|name| name.eq_ignore_ascii_case("bit"));
+    if upper == "NULL"
+        || upper.starts_with("CURRENT_TIMESTAMP")
+        || (is_bit_column && is_bit_value(&upper))
+    {
+        format!("DEFAULT {default}")
+    } else {
+        format!("DEFAULT {}", esc_str(default))
+    }
+}
+
+/// `b'101'` 或十进制整数。加引号后会变成字符串，BIT 列不接受。
+fn is_bit_value(upper: &str) -> bool {
+    match upper
+        .strip_prefix("B'")
+        .and_then(|bits| bits.strip_suffix('\''))
+    {
+        Some(bits) => bits.chars().all(|c| matches!(c, '0' | '1')),
+        None => !upper.is_empty() && upper.chars().all(|c| c.is_ascii_digit()),
+    }
+}
+
 /// 构建列定义 SQL 片段 (不含列名)
 /// 例如: `varchar(255) NOT NULL DEFAULT '0' COMMENT '状态'`
 pub fn build_column_definition(
@@ -93,14 +122,8 @@ pub fn build_column_definition(
         parts.push("NOT NULL".to_string());
     }
 
-    if let Some(ref default) = default_value {
-        let upper = default.trim().to_uppercase();
-        if upper == "CURRENT_TIMESTAMP" || upper == "NULL" || upper.starts_with("CURRENT_TIMESTAMP")
-        {
-            parts.push(format!("DEFAULT {}", default));
-        } else {
-            parts.push(format!("DEFAULT {}", esc_str(default)));
-        }
+    if let Some(default) = default_value {
+        parts.push(build_default_clause(column_type, default));
     }
 
     if !extra.is_empty() {
@@ -203,20 +226,15 @@ pub fn build_alter_table_engine_sql(
 }
 
 /// 完整的修改列语句：第一条改列定义，主键有变化时再加一条主键语句。预览和执行共用。
+///
+/// `definition` 是修改后的完整列定义，见 [`merge_column_definition`]。
 pub fn build_alter_column_sqls(
     database: &str,
     table: &str,
     request: &AlterColumnRequest,
+    definition: &str,
     current_pk_columns: &[String],
 ) -> Vec<String> {
-    let col_def = build_column_definition(
-        &request.column_type,
-        request.nullable,
-        &request.default_value,
-        &request.extra,
-        &request.comment,
-    );
-
     let position_sql = match &request.column_placement {
         None => String::new(),
         Some(AlterColumnPlacement::First) => " FIRST".to_string(),
@@ -230,7 +248,7 @@ pub fn build_alter_column_sqls(
             esc_id(table),
             esc_id(&request.old_name),
             esc_id(&request.new_name),
-            col_def,
+            definition,
             position_sql
         )
     } else {
@@ -239,7 +257,7 @@ pub fn build_alter_column_sqls(
             esc_id(database),
             esc_id(table),
             esc_id(&request.old_name),
-            col_def,
+            definition,
             position_sql
         )
     };
@@ -570,22 +588,6 @@ pub async fn alter_table_engine(
     run_sql(pool, sql, "修改表引擎失败").await
 }
 
-async fn query_primary_key_columns(
-    conn: &mut Conn,
-    database: &str,
-    table: &str,
-) -> Result<Vec<String>, String> {
-    conn.query(format!(
-        "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS \
-         WHERE TABLE_SCHEMA = {} AND TABLE_NAME = {} AND COLUMN_KEY = 'PRI' \
-         ORDER BY ORDINAL_POSITION",
-        esc_str(database),
-        esc_str(table)
-    ))
-    .await
-    .map_err(|e| format!("查询主键信息失败: {}", e))
-}
-
 pub async fn add_column(
     pool: &Pool,
     database: &str,
@@ -600,24 +602,31 @@ pub async fn add_column(
     .await
 }
 
-/// 只读取元数据，不执行 DDL；不调整主键时无需连接数据库。
+/// 只读取元数据，不执行 DDL；实际执行复用这份计划。
 pub async fn preview_alter_column(
     pool: &Pool,
     database: &str,
     table: &str,
     request: &AlterColumnRequest,
 ) -> Result<Vec<String>, String> {
-    let current_pk_columns = if request.is_primary.is_some() {
-        let mut conn = get_conn_with_retry(pool).await?;
-        query_primary_key_columns(&mut conn, database, table).await?
-    } else {
-        Vec::new()
-    };
+    let columns = get_table_structure(pool, database, table).await?;
+    let current = columns
+        .iter()
+        .find(|column| column.name == request.old_name)
+        .ok_or_else(|| format!("列 `{}` 不存在", request.old_name))?;
+    let create_table = get_table_definition(pool, database, table).await?;
+    let definition = merge_column_definition(&create_table, current, request)?;
+    let primary_key: Vec<String> = columns
+        .iter()
+        .filter(|column| column.key == "PRI")
+        .map(|column| column.name.clone())
+        .collect();
     Ok(build_alter_column_sqls(
         database,
         table,
         request,
-        &current_pk_columns,
+        &definition,
+        &primary_key,
     ))
 }
 
@@ -632,10 +641,8 @@ pub async fn alter_column(
     request: &AlterColumnRequest,
     on_committed: &(dyn Fn() + Send + Sync),
 ) -> Result<(), String> {
+    let sqls = preview_alter_column(pool, database, table, request).await?;
     let mut conn = get_conn_with_retry(pool).await?;
-    let current_pk_columns = query_primary_key_columns(&mut conn, database, table).await?;
-    let sqls = build_alter_column_sqls(database, table, request, &current_pk_columns);
-
     conn.query_drop(&sqls[0])
         .await
         .map_err(|e| format!("修改列失败: {}", e))?;
@@ -783,6 +790,19 @@ mod tests {
             "",
         );
         assert_eq!(def, "datetime NOT NULL DEFAULT CURRENT_TIMESTAMP");
+    }
+
+    #[test]
+    fn bit_default_is_written_as_bit_value_only_for_bit_columns() {
+        for (column_type, default, expected) in [
+            ("bit(1)", "b'1'", "DEFAULT b'1'"),
+            ("BIT(8)", "5", "DEFAULT 5"),
+            ("bit(1)", "b'2'", "DEFAULT 'b''2'''"),
+            ("varchar(8)", "b'1'", "DEFAULT 'b''1'''"),
+            ("int", "5", "DEFAULT '5'"),
+        ] {
+            assert_eq!(build_default_clause(column_type, default), expected);
+        }
     }
 
     #[test]
@@ -943,6 +963,22 @@ mod tests {
         }
     }
 
+    fn alter_sqls(
+        database: &str,
+        table: &str,
+        request: &AlterColumnRequest,
+        primary_key: &[String],
+    ) -> Vec<String> {
+        let definition = build_column_definition(
+            &request.column_type,
+            request.nullable,
+            &request.default_value,
+            &request.extra,
+            &request.comment,
+        );
+        build_alter_column_sqls(database, table, request, &definition, primary_key)
+    }
+
     #[test]
     fn alter_column_sqls_modify_in_place_with_optional_position() {
         let mut request = alter_request("name", "name");
@@ -959,7 +995,7 @@ mod tests {
         ] {
             request.column_placement = placement;
             assert_eq!(
-                build_alter_column_sqls("myapp", "users", &request, &["id".into()]),
+                alter_sqls("myapp", "users", &request, &["id".into()]),
                 [format!("{base}{suffix}")]
             );
         }
@@ -975,7 +1011,7 @@ mod tests {
             ..alter_request("username", "user_name")
         };
         assert_eq!(
-            build_alter_column_sqls("myapp", "users", &request, &[]),
+            alter_sqls("myapp", "users", &request, &[]),
             ["ALTER TABLE `myapp`.`users` CHANGE COLUMN `username` `user_name` varchar(128) NULL DEFAULT 'guest'"]
         );
     }
@@ -993,7 +1029,7 @@ mod tests {
             (false, vec!["id".to_string()], "DROP PRIMARY KEY"),
         ] {
             request.is_primary = Some(is_primary);
-            let sqls = build_alter_column_sqls("myapp", "users", &request, &current);
+            let sqls = alter_sqls("myapp", "users", &request, &current);
             assert_eq!(sqls.len(), 2);
             assert_eq!(sqls[1], format!("ALTER TABLE `myapp`.`users` {expected}"));
         }
@@ -1050,8 +1086,7 @@ mod tests {
             is_primary: Some(false),
             column_placement: Some(AlterColumnPlacement::First),
         };
-        let sqls =
-            build_alter_column_sqls("app", "users", &request, &["tenant".into(), "id".into()]);
+        let sqls = alter_sqls("app", "users", &request, &["tenant".into(), "id".into()]);
         assert_eq!(sqls, vec![
             "ALTER TABLE `app`.`users` CHANGE COLUMN `id` `user``id` bigint NOT NULL DEFAULT '0' COMMENT '用户编号' FIRST",
             "ALTER TABLE `app`.`users` DROP PRIMARY KEY, ADD PRIMARY KEY (`tenant`)",
@@ -1072,7 +1107,7 @@ mod tests {
             column_placement: None,
         };
         assert_eq!(
-            build_alter_column_sqls("app", "users", &request, &["id".into()]).len(),
+            alter_sqls("app", "users", &request, &["id".into()]).len(),
             1
         );
     }

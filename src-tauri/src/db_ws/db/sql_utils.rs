@@ -166,7 +166,7 @@ fn is_mysql_identifier_char(c: char) -> bool {
 }
 
 /// 跳过从 `start` 处引号开始的内容，返回结束引号之后的位置。双写的引号视为转义。
-fn mysql_quoted_end(sql: &str, start: usize, quote: char) -> usize {
+pub(crate) fn mysql_quoted_end(sql: &str, start: usize, quote: char) -> usize {
     let mut chars = sql[start + 1..].char_indices().peekable();
     while let Some((offset, c)) = chars.next() {
         if c == '\\' && quote != '`' {
@@ -368,13 +368,40 @@ pub fn validate_engine_name(engine: &str) -> Result<(), String> {
     }
 }
 
+/// 去掉单引号字符串后剩余的文本；引号没有闭合时返回 `None`。
+///
+/// `\'` 是否结束字符串取决于引擎和 `NO_BACKSLASH_ESCAPES`，同样返回 `None`；其余内容在各种规则下
+/// 都不会越过结束引号。双写的引号相当于两个相邻的字符串，不需要特殊处理。
+fn strip_string_literals(sql: &str) -> Option<String> {
+    let mut outside = String::new();
+    let mut chars = sql.chars();
+    while let Some(c) = chars.next() {
+        if c != '\'' {
+            outside.push(c);
+            continue;
+        }
+        loop {
+            match chars.next()? {
+                '\'' => break,
+                '\\' if chars.next()? == '\'' => return None,
+                _ => {}
+            }
+        }
+    }
+    Some(outside)
+}
+
 /// 校验列类型片段（防御深度）：如 `varchar(255)`、`int unsigned`、`decimal(10,2)`、`enum('a','b')`。
-/// column_type 是裸 SQL 片段无法转义，拒绝分号、反引号、反斜杠、注释符等危险字符。
+/// column_type 是裸 SQL 片段无法转义，拒绝分号、反引号、反斜杠、注释符等危险字符；
+/// 枚举取值等字符串里的内容不会被当作 SQL，不受这些限制。
 pub fn validate_column_type(column_type: &str) -> Result<(), String> {
     let t = column_type.trim();
     if t.is_empty() {
         return Err("列类型不能为空".to_string());
     }
+    let Some(t) = strip_string_literals(t) else {
+        return Err("列类型包含非法字符".to_string());
+    };
     if t.len() > 255 {
         return Err("列类型过长".to_string());
     }
@@ -388,8 +415,7 @@ pub fn validate_column_type(column_type: &str) -> Result<(), String> {
         return Err("列类型包含非法字符".to_string());
     }
     let ok = t.chars().all(|c| {
-        c.is_ascii_alphanumeric()
-            || matches!(c, ' ' | '(' | ')' | ',' | '\'' | '.' | '_' | '-' | '+')
+        c.is_ascii_alphanumeric() || matches!(c, ' ' | '(' | ')' | ',' | '.' | '_' | '-' | '+')
     });
     if ok {
         Ok(())
@@ -679,6 +705,32 @@ mod tests {
         assert!(validate_column_type("int`").is_err());
         assert!(validate_column_type("int -- x").is_err());
         assert!(validate_column_type("int/*x*/").is_err());
+        assert!(validate_column_type("varchar(255)中").is_err());
+    }
+
+    #[test]
+    fn column_type_allows_any_text_inside_string_literals() {
+        let many = vec!["'一个比较长的状态名称'"; 100].join(",");
+        for column_type in [
+            "enum('男','女')",
+            "set('a;b','`c`','-- d','/* e */')",
+            "enum('it''s','')",
+            r"enum('a\\','b\\''c','d\n')",
+            &format!("enum({many})"),
+        ] {
+            assert_eq!(validate_column_type(column_type), Ok(()), "{column_type}");
+        }
+        for column_type in [
+            "enum('a",
+            "enum('a''",
+            r"enum('a\'); DROP TABLE t; -- ')",
+            r"enum('a\\\'')",
+            "enum('a'); DROP TABLE t",
+            "enum('a''b';'c')",
+            "enum('a') COMMENT \"中\"",
+        ] {
+            assert!(validate_column_type(column_type).is_err(), "{column_type}");
+        }
     }
 
     #[test]

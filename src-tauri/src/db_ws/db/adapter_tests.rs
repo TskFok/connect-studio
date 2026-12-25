@@ -370,22 +370,6 @@ async fn add_column_position_is_handled_per_engine() {
     }
 }
 
-/// 不调整主键时 MySQL 预览无需读取元数据，因此不可达的地址也能得到语句。
-#[tokio::test]
-async fn mysql_alter_column_preview_skips_primary_key_lookup_when_unchanged() {
-    let (_, mysql) = mysql_adapter("mysql://u@127.0.0.1:1/");
-    let request = AlterColumnRequest {
-        column_placement: Some(AlterColumnPlacement::First),
-        ..alter_request("a", "b", "int")
-    };
-    assert_eq!(
-        mysql.alter_column_sqls("app", "t", &request).await,
-        Ok(vec![
-            "ALTER TABLE `app`.`t` CHANGE COLUMN `a` `b` int NULL FIRST".to_string()
-        ])
-    );
-}
-
 #[tokio::test]
 async fn unsupported_column_operations_keep_engine_specific_messages() {
     let add = add_request("age", "int");
@@ -1685,6 +1669,8 @@ async fn mysql_live_column_ddl_reports_commit_before_primary_key_change() {
     assert_eq!(state.as_deref(), Some("code bigint(20) "));
 
     // 列定义本身失败时没有任何提交需要上报。
+    alter.old_name = "code".into();
+    alter.default_value = Some("x".into());
     let error = adapter
         .alter_column(database, "items", &alter, &on_committed)
         .await
@@ -1694,7 +1680,7 @@ async fn mysql_live_column_ddl_reports_commit_before_primary_key_change() {
 
     // 去掉重复值后主键设置成功，再取消主键。
     adapter.truncate_table(database, "items").await.unwrap();
-    alter.old_name = "code".into();
+    alter.default_value = None;
     for (is_primary, expected) in [(true, "code bigint(20) PRI"), (false, "code bigint(20) ")] {
         alter.is_primary = Some(is_primary);
         adapter
@@ -1705,6 +1691,98 @@ async fn mysql_live_column_ddl_reports_commit_before_primary_key_change() {
         let state: Option<String> = conn.query_first(columns).await.unwrap();
         assert_eq!(state.as_deref(), Some(expected));
     }
+    adapter.drop_database(database).await.unwrap();
+}
+
+/// 改注释再清空、同时原地“移动”，都不应改变列的其他属性。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+async fn mysql_live_alter_column_keeps_unedited_attributes() {
+    use mysql_async::prelude::*;
+    let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+    let (pool, adapter) = mysql_adapter(&url);
+    let mut conn = pool.get_conn().await.unwrap();
+    let database = "adapter_ddl_attributes";
+    adapter.create_database(database, CHARSET).await.unwrap();
+    conn.query_drop(format!(
+        r"CREATE TABLE {database}.items (
+            id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+            empty_default VARCHAR(20) NOT NULL DEFAULT '',
+            charset_default VARCHAR(20) CHARACTER SET latin1 COLLATE latin1_bin
+                NOT NULL DEFAULT 'it''s \\ x',
+            choice ENUM('a','B, )') CHARACTER SET latin1 DEFAULT 'a',
+            flag BIT(1) NOT NULL DEFAULT b'1',
+            bits BIT(8) DEFAULT b'101',
+            virtual_text VARCHAR(40) CHARACTER SET latin1
+                GENERATED ALWAYS AS (CONCAT(empty_default, 'it\'s ) NOT NULL, ')) VIRTUAL,
+            stored_sum INT GENERATED ALWAYS AS ((flag * 2) + 1) STORED,
+            touched DATETIME(3) DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+            stamp TIMESTAMP NULL,
+            body TEXT COLLATE utf8mb4_bin,
+            payload JSON,
+            status ENUM('男','女','it''s; -- \\ `/*') NOT NULL DEFAULT '女'
+        ) DEFAULT CHARSET = utf8mb4"
+    ))
+    .await
+    .unwrap();
+    let before = adapter.table_definition(database, "items").await.unwrap();
+
+    let columns = adapter.table_structure(database, "items").await.unwrap();
+    assert_eq!(columns.len(), 13);
+    for (index, column) in columns.iter().enumerate() {
+        let placement = match index.checked_sub(1) {
+            None => AlterColumnPlacement::First,
+            Some(previous) => AlterColumnPlacement::After {
+                column: columns[previous].name.clone(),
+            },
+        };
+        let mut request = AlterColumnRequest {
+            nullable: column.nullable,
+            default_value: column.default_value.clone(),
+            extra: column.extra.clone(),
+            column_placement: Some(placement),
+            ..alter_request(&column.name, &column.name, &column.column_type)
+        };
+        for comment in ["改动", ""] {
+            request.comment = comment.into();
+            adapter
+                .alter_column(database, "items", &request, &|| ())
+                .await
+                .unwrap_or_else(|e| panic!("{}: {e}", column.name));
+        }
+        let after = adapter.table_definition(database, "items").await.unwrap();
+        assert_eq!(after, before, "{}", column.name);
+    }
+
+    // 改名再改回；MariaDB 的 JSON 列带有引用自身的 CHECK。
+    let payload = &columns[11];
+    for (old_name, new_name) in [("payload", "renamed"), ("renamed", "payload")] {
+        let request = alter_request(old_name, new_name, &payload.column_type);
+        adapter
+            .alter_column(database, "items", &request, &|| ())
+            .await
+            .unwrap();
+    }
+    let after = adapter.table_definition(database, "items").await.unwrap();
+    assert_eq!(after, before);
+
+    // BIT 列的默认值本身也可以修改。
+    let flag = AlterColumnRequest {
+        nullable: false,
+        default_value: Some("b'0'".into()),
+        ..alter_request("flag", "flag", "bit(1)")
+    };
+    adapter
+        .alter_column(database, "items", &flag, &|| ())
+        .await
+        .unwrap();
+    assert_eq!(
+        adapter.table_definition(database, "items").await.unwrap(),
+        before.replace(
+            "`flag` bit(1) NOT NULL DEFAULT b'1'",
+            "`flag` bit(1) NOT NULL DEFAULT b'0'"
+        )
+    );
     adapter.drop_database(database).await.unwrap();
 }
 

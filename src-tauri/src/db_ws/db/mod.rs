@@ -5,6 +5,7 @@ pub mod clickhouse_ddl;
 pub mod connection;
 pub mod dialect;
 pub(crate) mod metadata_batch;
+mod mysql_column_definition;
 pub mod mysql_ddl;
 pub mod mysql_deferred_fields;
 pub mod mysql_metadata;

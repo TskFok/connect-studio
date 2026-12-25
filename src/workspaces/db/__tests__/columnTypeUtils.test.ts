@@ -88,6 +88,25 @@ describe("切换数据类型的数据库兼容性", () => {
     });
   });
 
+  it.each([
+    ["bigint", "STORED GENERATED", "STORED GENERATED"],
+    ["varchar", "VIRTUAL GENERATED", "VIRTUAL GENERATED"],
+    [
+      "timestamp",
+      "DEFAULT_GENERATED on update CURRENT_TIMESTAMP",
+      "DEFAULT_GENERATED on update CURRENT_TIMESTAMP",
+    ],
+    [
+      "date",
+      "DEFAULT_GENERATED on update CURRENT_TIMESTAMP(3) INVISIBLE",
+      "DEFAULT_GENERATED INVISIBLE",
+    ],
+  ])("MySQL 切换为 %s 时保留与类型无关的属性：%s", (type, extra, expected) => {
+    expect(getColumnTypeChangeValues(type, "mysql", { extra }).extra).toBe(
+      expected
+    );
+  });
+
   it("SQL Server 整型保留 identity，但字符类型清空 identity 和 unsigned", () => {
     expect(
       getColumnTypeChangeValues("bigint", "sqlserver", { extra: "identity" })

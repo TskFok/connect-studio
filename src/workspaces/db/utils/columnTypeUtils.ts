@@ -327,27 +327,29 @@ export function getColumnTypeChangeValues(
     }
   }
 
-  const extra = current.extra?.trim() ?? "";
-  const normalizedExtra = extra.toLowerCase();
-  const timestampUpdate = /^on update current_timestamp(?:\(([0-6]?)\))?$/.exec(
-    normalizedExtra
-  );
-  const preserveTimestampUpdate =
-    databaseType === "mysql" &&
-    (type === "datetime" || type === "timestamp") &&
-    timestampUpdate !== null;
-  if (preserveTimestampUpdate && timestampUpdate[1]) {
-    length = timestampUpdate[1];
-  }
+  const currentExtra = current.extra?.trim() ?? "";
   const integerType = ["tinyint", "smallint", "int", "bigint"].includes(type);
-  const preserveExtra =
-    (databaseType === "mysql" &&
-      ((normalizedExtra === "auto_increment" &&
-        (integerType || type === "mediumint")) ||
-        preserveTimestampUpdate)) ||
-    (databaseType === "sqlserver" &&
-      normalizedExtra === "identity" &&
-      integerType);
+  let extra = "";
+  if (databaseType === "mysql") {
+    // 只去掉新类型不支持的属性；生成列等标记与类型无关，丢掉会改变列的性质。
+    const timestampUpdate = /\bon update current_timestamp(?:\(([0-6]?)\))?/i;
+    extra = currentExtra;
+    if (type === "datetime" || type === "timestamp") {
+      length = timestampUpdate.exec(extra)?.[1] ?? length;
+    } else {
+      extra = extra.replace(timestampUpdate, "");
+    }
+    if (!integerType && type !== "mediumint") {
+      extra = extra.replace(/\bauto_increment\b/i, "");
+    }
+    extra = extra.replace(/\s+/g, " ").trim();
+  } else if (
+    databaseType === "sqlserver" &&
+    currentExtra.toLowerCase() === "identity" &&
+    integerType
+  ) {
+    extra = currentExtra;
+  }
 
   return {
     data_type: dataType,
@@ -357,7 +359,7 @@ export function getColumnTypeChangeValues(
       databaseType === "mysql" &&
       UNSIGNED_TYPES.has(type) &&
       current.unsigned === true,
-    extra: preserveExtra ? extra : "",
+    extra,
   };
 }
 
