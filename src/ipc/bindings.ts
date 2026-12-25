@@ -445,7 +445,7 @@ export const commands = {
 	getSessionInfo: (connId: string, database: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SessionInfo_Serialize>("get_session_info", { connId, database }, options),
 	/** 对当前 SQL 执行 `EXPLAIN` 或 `EXPLAIN ANALYZE`（已由 `analyze` 参数控制），结果集适用与 `execute_sql` 相同的行数上限。 */
 	explainSql: (connId: string, database: string | null, sql: string, analyze: boolean, options?: InvokeOptions) => __TAURI_INVOKE<SqlExecuteResult_Serialize>("explain_sql", { connId, database, sql, analyze }, options),
-	previewSqlFileImport: (databaseType: string | null, filePath: string, options?: InvokeOptions) => __TAURI_INVOKE<PreviewSqlFileImportResult>("preview_sql_file_import", { databaseType, filePath }, options),
+	previewSqlFileImport: (databaseType: DatabaseType | null, filePath: string, options?: InvokeOptions) => __TAURI_INVOKE<PreviewSqlFileImportResult>("preview_sql_file_import", { databaseType, filePath }, options),
 	/**
 	 * 从用户选择的 UTF-8 SQL 文件流式读取并依次执行语句（SELECT 类会执行并丢弃结果）。
 	 * 当 `transactional` 为 `Some(true)` 时，整份脚本在单个事务中执行，任意语句失败或导入被中断时整体回滚。

@@ -1,15 +1,9 @@
 use super::*;
 use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
+use crate::db_ws::models::types::DatabaseType;
 
 fn split_sqlserver_batches(sql: &str) -> Vec<String> {
     split_sql_statements_for_dialect(SqlImportDialect::SqlServer, sql)
-}
-
-fn split_import_sql_for_database_type(database_type: &str, sql_text: &str) -> Vec<String> {
-    split_sql_statements_for_dialect(
-        SqlImportDialect::from_database_type(database_type),
-        sql_text,
-    )
 }
 
 #[test]
@@ -77,7 +71,7 @@ SELECT N'TRUNCATE TABLE is only string data';\n\
 GO\n\
 DROP SCHEMA [old_schema]\n";
 
-    let preview = preview_sql_file_dangerous_statements("sqlserver", sql);
+    let preview = preview_sql_file_dangerous_statements(SqlImportDialect::SqlServer, sql);
 
     assert_eq!(preview.statements_total, 3);
     assert_eq!(preview.dangerous_statements.len(), 2);
@@ -112,7 +106,7 @@ INSERT INTO `analytics`.`events` FORMAT JSONEachRow
 INSERT INTO `analytics`.`events` (`id`, `payload`) VALUES (3, 'values;semicolon');
 "#;
 
-    let statements = split_import_sql_for_database_type("clickhouse", sql);
+    let statements = split_sql_statements_for_dialect(SqlImportDialect::ClickHouse, sql);
 
     assert_eq!(statements.len(), 3, "{:#?}", statements);
     assert!(statements[0].contains("CREATE TABLE `analytics`.`events`"));
@@ -130,7 +124,7 @@ TRUNCATE TABLE `analytics`.`events`;
 DROP DATABASE `old_analytics`;
 "#;
 
-    let preview = preview_sql_file_dangerous_statements("clickhouse", sql);
+    let preview = preview_sql_file_dangerous_statements(SqlImportDialect::ClickHouse, sql);
 
     assert_eq!(preview.statements_total, 3);
     assert_eq!(preview.dangerous_statements_total, 2);
@@ -147,7 +141,7 @@ fn mysql_import_preview_looks_inside_custom_delimiter_batches() {
     let sql = "DELIMITER //\nSELECT 'DROP DATABASE a;'; DROP DATABASE b; TRUNCATE c//\nSELECT 1; SELECT 2//\n\
                DELIMITER ;\nTRUNCATE t;";
 
-    let preview = preview_sql_file_dangerous_statements("mysql", sql);
+    let preview = preview_sql_file_dangerous_statements(SqlImportDialect::MySql, sql);
 
     assert_eq!(preview.statements_total, 3);
     let dangerous: Vec<_> = preview
@@ -168,7 +162,7 @@ fn import_preview_matches_shared_dangerous_sql_cases() {
     #[derive(serde::Deserialize)]
     struct Case {
         name: String,
-        dialects: Vec<String>,
+        dialects: Vec<DatabaseType>,
         sql: String,
         dangerous: Vec<String>,
     }
@@ -179,9 +173,9 @@ fn import_preview_matches_shared_dangerous_sql_cases() {
 
     let mut mismatches = Vec::new();
     for case in &cases {
-        for dialect in &case.dialects {
+        for dialect in case.dialects.iter().copied().map(SqlImportDialect::from) {
             // MySQL 用例可含多个分号，用自定义分隔符保持为一条。
-            let sql = if dialect == "mysql" {
+            let sql = if dialect == SqlImportDialect::MySql {
                 format!("DELIMITER $$\n{}", case.sql)
             } else {
                 case.sql.clone()
@@ -195,7 +189,7 @@ fn import_preview_matches_shared_dangerous_sql_cases() {
             if actual != case.dangerous
                 || preview.dangerous_statements_total as usize != case.dangerous.len()
             {
-                mismatches.push(format!("{dialect} {}: {actual:?}", case.name));
+                mismatches.push(format!("{dialect:?} {}: {actual:?}", case.name));
             }
         }
     }
@@ -208,7 +202,7 @@ fn import_preview_matches_shared_split_cases() {
     #[derive(serde::Deserialize)]
     struct Case {
         name: String,
-        dialects: Vec<String>,
+        dialects: Vec<DatabaseType>,
         sql: String,
         dangerous: Vec<String>,
     }
@@ -217,13 +211,13 @@ fn import_preview_matches_shared_split_cases() {
     ))
     .unwrap();
     for case in &cases {
-        for dialect in &case.dialects {
+        for dialect in case.dialects.iter().copied().map(SqlImportDialect::from) {
             let actual: Vec<_> = preview_sql_file_dangerous_statements(dialect, &case.sql)
                 .dangerous_statements
                 .into_iter()
                 .map(|s| s.statement_preview)
                 .collect();
-            assert_eq!(actual, case.dangerous, "{dialect} {}", case.name);
+            assert_eq!(actual, case.dangerous, "{dialect:?} {}", case.name);
         }
     }
 }
@@ -232,7 +226,7 @@ fn import_preview_matches_shared_split_cases() {
 fn import_preview_keeps_statement_index_and_total_with_comments() {
     let sql =
         "SELECT 1;\n/* a; b */ DROP DATABASE x;\n-- DROP DATABASE y;\nSELECT 2;\n-- c\nTRUNCATE t;";
-    let preview = preview_sql_file_dangerous_statements("mysql", sql);
+    let preview = preview_sql_file_dangerous_statements(SqlImportDialect::MySql, sql);
     assert_eq!(preview.statements_total, 4);
     assert_eq!(preview.dangerous_statements_total, 2);
     let dangerous: Vec<_> = preview
@@ -243,7 +237,7 @@ fn import_preview_keeps_statement_index_and_total_with_comments() {
     assert_eq!(dangerous, [(2, "DROP DATABASE x"), (4, "TRUNCATE t")]);
 
     let sql = "SELECT 1\nGO\nPRINT 'x'; TRUNCATE TABLE a\nDROP SCHEMA s\nGO 2\nSELECT 2\n";
-    let preview = preview_sql_file_dangerous_statements("sqlserver", sql);
+    let preview = preview_sql_file_dangerous_statements(SqlImportDialect::SqlServer, sql);
     assert_eq!(preview.statements_total, 4);
     assert_eq!(preview.dangerous_statements_total, 4);
     let indexes: Vec<_> = preview

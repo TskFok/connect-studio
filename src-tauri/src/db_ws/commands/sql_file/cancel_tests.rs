@@ -1,4 +1,5 @@
 use super::*;
+use crate::db_ws::models::types::DatabaseType;
 use crate::db_ws::AppState;
 use crate::local_paths::LocalPathGrants;
 use std::path::Path;
@@ -662,7 +663,7 @@ async fn preview_sql_file_import_streams_file_with_bom_and_detects_dangerous_sta
 
     let preview = preview_sql_file_import(
         read_grant(&app, &script),
-        Some("mysql".to_string()),
+        Some(DatabaseType::MySql),
         script.to_string_lossy().into_owned(),
     )
     .await
@@ -675,6 +676,30 @@ async fn preview_sql_file_import_streams_file_with_bom_and_detects_dangerous_sta
         "TRUNCATE TABLE items"
     );
     assert_eq!(preview.dangerous_statements[1].statement_index, 1003);
+}
+
+#[tokio::test]
+async fn preview_without_database_type_uses_mysql_rules() {
+    let app = app();
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("preview_default.sql");
+    // 只有 MySQL 把 `#` 之后的内容当作注释，其余引擎会在注释里的分号处切开。
+    std::fs::write(&script, "# note; DROP DATABASE legacy;\nSELECT 1;").unwrap();
+    for (database_type, statements_total, dangerous) in [
+        (None, 1, 0),
+        (Some(DatabaseType::MySql), 1, 0),
+        (Some(DatabaseType::Sqlite), 3, 1),
+    ] {
+        let preview = preview_sql_file_import(
+            read_grant(&app, &script),
+            database_type,
+            script.to_string_lossy().into_owned(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(preview.statements_total, statements_total);
+        assert_eq!(preview.dangerous_statements_total, dangerous);
+    }
 }
 
 #[tokio::test]
@@ -693,7 +718,7 @@ async fn sql_file_commands_reject_paths_not_chosen_in_rust_dialogs() {
     let script_arg = script.to_string_lossy().into_owned();
 
     let preview =
-        preview_sql_file_import(app.state(), Some("sqlite".into()), script_arg.clone()).await;
+        preview_sql_file_import(app.state(), Some(DatabaseType::Sqlite), script_arg.clone()).await;
     assert!(preview.unwrap_err().contains("未授权读取"));
     let import = import_sql_file(
         app.handle().clone(),

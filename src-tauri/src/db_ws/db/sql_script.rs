@@ -11,6 +11,7 @@
 //! - SQL Server：按独立行 `GO [count]` 批处理分隔符拆分，尊重引号、方括号标识符与注释。
 //! - ClickHouse：在标准分号规则基础上，保留 `INSERT ... FORMAT` 原始数据体中的非行尾分号。
 
+use crate::db_ws::models::types::DatabaseType;
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read};
 
@@ -23,36 +24,32 @@ const STATEMENT_BUFFER_SHRINK_THRESHOLD: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SqlImportDialect {
-    /// PostgreSQL，也用于未知类型。
-    Standard,
+    Postgres,
     Sqlite,
     MySql,
     SqlServer,
     ClickHouse,
 }
 
-impl SqlImportDialect {
-    pub fn from_database_type(database_type: &str) -> Self {
-        let trimmed = database_type.trim();
-        if trimmed.eq_ignore_ascii_case("mysql") {
-            Self::MySql
-        } else if trimmed.eq_ignore_ascii_case("sqlserver") {
-            Self::SqlServer
-        } else if trimmed.eq_ignore_ascii_case("clickhouse") {
-            Self::ClickHouse
-        } else if trimmed.eq_ignore_ascii_case("sqlite") {
-            Self::Sqlite
-        } else {
-            Self::Standard
+impl From<DatabaseType> for SqlImportDialect {
+    fn from(database_type: DatabaseType) -> Self {
+        match database_type {
+            DatabaseType::MySql => Self::MySql,
+            DatabaseType::Postgres => Self::Postgres,
+            DatabaseType::Sqlite => Self::Sqlite,
+            DatabaseType::SqlServer => Self::SqlServer,
+            DatabaseType::ClickHouse => Self::ClickHouse,
         }
     }
+}
 
+impl SqlImportDialect {
     /// `rest` 是否以 `--` 或 `#` 行注释开头。切分与高危检查共用此规则，
     /// 与前端 `startsSqlLineComment` 一致，修改时需同步。
     /// ClickHouse 的 `//` 不在此列：切分器不识别。
     pub fn starts_line_comment(self, rest: &str) -> bool {
         match self {
-            Self::Standard | Self::Sqlite | Self::SqlServer => rest.starts_with("--"),
+            Self::Postgres | Self::Sqlite | Self::SqlServer => rest.starts_with("--"),
             // `--` 后只认 ASCII 空白与控制字符。
             Self::MySql => {
                 rest.starts_with('#')
@@ -70,7 +67,7 @@ impl SqlImportDialect {
     pub fn backslash_escapes(self, before: &str, quote: char) -> bool {
         match self {
             // PostgreSQL 只有 E'...'；`date'...'` 里的 e 属于前一个单词。
-            Self::Standard => {
+            Self::Postgres => {
                 quote == '\''
                     && before.strip_suffix(['e', 'E']).is_some_and(|head| {
                         !head.ends_with(|c: char| {
@@ -974,7 +971,7 @@ enum DialectSplitter {
 impl DialectSplitter {
     fn new(dialect: SqlImportDialect, max_statement_bytes: usize) -> Self {
         match dialect {
-            SqlImportDialect::Standard
+            SqlImportDialect::Postgres
             | SqlImportDialect::Sqlite
             | SqlImportDialect::MySql
             | SqlImportDialect::ClickHouse => {
@@ -1102,7 +1099,7 @@ mod tests {
     use super::*;
 
     fn split_sql_statements(sql: &str) -> Vec<String> {
-        split_sql_statements_for_dialect(SqlImportDialect::Standard, sql)
+        split_sql_statements_for_dialect(SqlImportDialect::Postgres, sql)
     }
 
     /// 与前端 `sqlUtils.test.ts` 共用用例。SQL Server 导入按 `GO` 分批，不按分号切分。
@@ -1111,7 +1108,7 @@ mod tests {
         #[derive(serde::Deserialize)]
         struct Case {
             name: String,
-            dialects: Vec<String>,
+            dialects: Vec<DatabaseType>,
             sql: String,
             statements: Vec<String>,
         }
@@ -1120,13 +1117,15 @@ mod tests {
         ))
         .unwrap();
         for case in &cases {
-            for database_type in case.dialects.iter().filter(|d| *d != "sqlserver") {
-                let dialect = SqlImportDialect::from_database_type(database_type);
+            for dialect in case.dialects.iter().copied().map(SqlImportDialect::from) {
+                if dialect == SqlImportDialect::SqlServer {
+                    continue;
+                }
                 for chunk_size in 1..=case.sql.len() + 1 {
                     let items =
                         collect_with_chunk_size(dialect, case.sql.as_bytes(), chunk_size).unwrap();
                     let actual: Vec<&str> = items.iter().map(|s| s.sql.as_str()).collect();
-                    let label = format!("{database_type} {} chunk_size={chunk_size}", case.name);
+                    let label = format!("{dialect:?} {} chunk_size={chunk_size}", case.name);
                     assert_eq!(actual, case.statements, "{label}");
                     assert_eq!(
                         items.last().unwrap().bytes_consumed,
@@ -1280,7 +1279,7 @@ FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
 
         for chunk_size in [1, 2, 3, 4, 5, 7, 13, 64, STREAM_READ_CHUNK_BYTES] {
             let items =
-                collect_with_chunk_size(SqlImportDialect::Standard, sql.as_bytes(), chunk_size)
+                collect_with_chunk_size(SqlImportDialect::Postgres, sql.as_bytes(), chunk_size)
                     .unwrap_or_else(|e| panic!("chunk_size={chunk_size} failed: {e}"));
             let actual: Vec<&str> = items.iter().map(|s| s.sql.as_str()).collect();
             assert_eq!(actual, expected, "chunk_size={chunk_size}");
@@ -1296,7 +1295,7 @@ FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
     }
 
     fn assert_mysql_split(sql: &str, expected: &[&str]) {
-        let dialect = SqlImportDialect::from_database_type("mysql");
+        let dialect = SqlImportDialect::MySql;
         for chunk_size in [1, 2, 3, 5, 11, 64, STREAM_READ_CHUNK_BYTES] {
             let items = collect_with_chunk_size(dialect, sql.as_bytes(), chunk_size).unwrap();
             let actual: Vec<&str> = items.iter().map(|s| s.sql.as_str()).collect();
@@ -1367,15 +1366,18 @@ FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
 
     #[test]
     fn delimiter_command_is_ignored_by_other_dialects() {
-        for database_type in ["postgres", "sqlite", "clickhouse"] {
-            let dialect = SqlImportDialect::from_database_type(database_type);
+        for dialect in [
+            SqlImportDialect::Postgres,
+            SqlImportDialect::Sqlite,
+            SqlImportDialect::ClickHouse,
+        ] {
             assert_eq!(
                 split_sql_statements_for_dialect(
                     dialect,
                     "DELIMITER //\nSELECT 1; SELECT 2//\nDELIMITER ;\n-- end"
                 ),
                 ["DELIMITER //\nSELECT 1", "SELECT 2//\nDELIMITER", "-- end"],
-                "{database_type}"
+                "{dialect:?}"
             );
         }
     }
@@ -1448,7 +1450,7 @@ INSERT INTO t FORMAT JSONEachRow\n\
             b"SELECT 1;\n\x80invalid".to_vec(),
         ] {
             for chunk_size in [1, 2, 4, 64] {
-                let err = collect_with_chunk_size(SqlImportDialect::Standard, &bad, chunk_size)
+                let err = collect_with_chunk_size(SqlImportDialect::Postgres, &bad, chunk_size)
                     .unwrap_err();
                 assert_eq!(err, "文件不是有效 UTF-8 文本");
             }
@@ -1457,15 +1459,15 @@ INSERT INTO t FORMAT JSONEachRow\n\
 
     #[test]
     fn streaming_handles_empty_bom_only_and_short_files() {
-        assert!(collect_with_chunk_size(SqlImportDialect::Standard, b"", 1)
+        assert!(collect_with_chunk_size(SqlImportDialect::Postgres, b"", 1)
             .unwrap()
             .is_empty());
         assert!(
-            collect_with_chunk_size(SqlImportDialect::Standard, &[0xEF, 0xBB, 0xBF], 1)
+            collect_with_chunk_size(SqlImportDialect::Postgres, &[0xEF, 0xBB, 0xBF], 1)
                 .unwrap()
                 .is_empty()
         );
-        let short = collect_with_chunk_size(SqlImportDialect::Standard, b"GO", 1).unwrap();
+        let short = collect_with_chunk_size(SqlImportDialect::Postgres, b"GO", 1).unwrap();
         assert_eq!(short.len(), 1);
         assert_eq!(short[0].sql, "GO");
         assert_eq!(short[0].bytes_consumed, 2);
@@ -1475,7 +1477,7 @@ INSERT INTO t FORMAT JSONEachRow\n\
     fn streaming_enforces_single_statement_memory_guard() {
         let sql = "SELECT 'aaaaaaaaaaaaaaaaaaaaaaaaaaaa';";
         let mut stream =
-            SqlStatementStream::with_limits(sql.as_bytes(), SqlImportDialect::Standard, 8, 16);
+            SqlStatementStream::with_limits(sql.as_bytes(), SqlImportDialect::Postgres, 8, 16);
         let err = stream.next_statement().unwrap_err();
         assert!(err.contains("单条 SQL 语句过大"), "{err}");
     }
@@ -1487,7 +1489,7 @@ INSERT INTO t FORMAT JSONEachRow\n\
         data.resize(STREAM_READ_CHUNK_BYTES * 2, b' ');
         data.extend_from_slice(&[0xFF, 0xFE, 0xFD]);
 
-        let mut stream = SqlStatementStream::new(data.as_slice(), SqlImportDialect::Standard);
+        let mut stream = SqlStatementStream::new(data.as_slice(), SqlImportDialect::Postgres);
         let first = stream.next_statement().unwrap().unwrap();
         assert_eq!(first.sql, "SELECT 1");
         assert_eq!(first.bytes_consumed, 9);

@@ -475,9 +475,6 @@ pub trait DatabaseAdapter: Send + Sync {
         file: SqlExportFile,
     ) -> DdlFuture<'a, SqlExportSummary>;
 
-    /// 切分脚本语句和识别显式事务语句所用的方言标识。
-    fn sql_import_dialect(&self) -> &'static str;
-
     /// 在打开脚本之前检查引擎是否支持请求的导入方式。
     fn validate_sql_import(&self, transactional: bool) -> Result<(), String>;
 
@@ -1279,10 +1276,6 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
         Box::pin(sql_export::mysql::export(&self.pool, options, file))
     }
 
-    fn sql_import_dialect(&self) -> &'static str {
-        "mysql"
-    }
-
     fn validate_sql_import(&self, _transactional: bool) -> Result<(), String> {
         Ok(())
     }
@@ -2022,10 +2015,6 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         Box::pin(sql_export::postgres::export(&self.handle, options, file))
     }
 
-    fn sql_import_dialect(&self) -> &'static str {
-        "postgres"
-    }
-
     fn validate_sql_import(&self, _transactional: bool) -> Result<(), String> {
         Ok(())
     }
@@ -2647,10 +2636,6 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
         file: SqlExportFile,
     ) -> DdlFuture<'a, SqlExportSummary> {
         Box::pin(sql_export::sqlite::export(&self.pool, options, file))
-    }
-
-    fn sql_import_dialect(&self) -> &'static str {
-        "sqlite"
     }
 
     fn validate_sql_import(&self, _transactional: bool) -> Result<(), String> {
@@ -3331,10 +3316,6 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
         Box::pin(sql_export::sqlserver::export(&self.pool, options, file))
     }
 
-    fn sql_import_dialect(&self) -> &'static str {
-        "sqlserver"
-    }
-
     fn validate_sql_import(&self, _transactional: bool) -> Result<(), String> {
         Ok(())
     }
@@ -3962,10 +3943,6 @@ impl DatabaseAdapter for ClickHouseDatabaseAdapter {
             options,
             file,
         ))
-    }
-
-    fn sql_import_dialect(&self) -> &'static str {
-        "clickhouse"
     }
 
     fn validate_sql_import(&self, transactional: bool) -> Result<(), String> {

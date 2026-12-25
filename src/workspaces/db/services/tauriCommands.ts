@@ -11,6 +11,7 @@ import type {
   TestResult,
   DatabaseInfo,
   DatabaseTableList,
+  DatabaseType,
   TableInfo,
   ColumnInfo,
   QueryResult,
@@ -1111,7 +1112,7 @@ export async function explainSql(
  * 读取本地 UTF-8 SQL 文件并预检高危语句，不执行任何 SQL。
  */
 export async function previewSqlFileImport(
-  databaseType: string | null | undefined,
+  databaseType: DatabaseType | null | undefined,
   filePath: string
 ): Promise<PreviewSqlFileImportResult> {
   return commands.previewSqlFileImport(databaseType ?? null, filePath);

@@ -1,7 +1,7 @@
 //! 逐条执行 SQL 脚本：取连接、切换库、可选的整体事务，以及取消后的连接清理。
 //! 路径授权、打开文件、进度事件和统计汇总都由命令层负责。
 
-use crate::db_ws::db::sql_script::{SqlStatementStream, StreamedSqlStatement};
+use crate::db_ws::db::sql_script::{SqlImportDialect, SqlStatementStream, StreamedSqlStatement};
 use crate::db_ws::db::table_query::{QueryCancellation, QueryGuard};
 use std::sync::Arc;
 
@@ -31,8 +31,8 @@ pub struct SqlImportRequest {
 
 /// 已打开并读出第一条语句的脚本。
 pub struct OpenedImportStream {
-    /// 打开时使用的方言，取自 `DatabaseAdapter::sql_import_dialect`。
-    pub dialect: &'static str,
+    /// 打开时使用的方言，后续识别事务语句时沿用。
+    pub dialect: SqlImportDialect,
     pub first: StreamedSqlStatement,
     pub stream: SqlStatementStream<std::fs::File>,
     pub bytes_total: u64,

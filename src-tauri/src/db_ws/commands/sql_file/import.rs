@@ -8,7 +8,7 @@ use crate::db_ws::db::sql_import::{
     CommitGate, OpenedImportStream, SqlImportRequest, TxRunOutcome,
 };
 use crate::db_ws::db::sql_script::{SqlImportDialect, SqlStatementStream, StreamedSqlStatement};
-use crate::db_ws::models::types::{ImportSqlFileResult, ImportSqlStatementFailure};
+use crate::db_ws::models::types::{DatabaseType, ImportSqlFileResult, ImportSqlStatementFailure};
 use crate::db_ws::AppState;
 use crate::local_paths::LocalPathGrants;
 use std::path::Path;
@@ -47,10 +47,9 @@ pub(super) fn open_sql_import_file(file_path: &Path) -> Result<(std::fs::File, u
 }
 
 pub(super) fn preview_sql_file_dangerous_statements_from_reader<R: std::io::Read>(
-    database_type: &str,
+    dialect: SqlImportDialect,
     reader: R,
 ) -> Result<PreviewSqlFileImportResult, String> {
-    let dialect = SqlImportDialect::from_database_type(database_type);
     let mut stream = SqlStatementStream::new(reader, dialect);
     let mut statements_total = 0u32;
     let mut dangerous_statements_total = 0u32;
@@ -58,7 +57,7 @@ pub(super) fn preview_sql_file_dangerous_statements_from_reader<R: std::io::Read
 
     while let Some(stmt) = stream.next_statement()? {
         statements_total = statements_total.saturating_add(1);
-        for dangerous in find_dangerous_statements(database_type.trim(), &stmt.sql) {
+        for dangerous in find_dangerous_statements(dialect, &stmt.sql) {
             dangerous_statements_total = dangerous_statements_total.saturating_add(1);
             if dangerous_statements.len() < MAX_RECORDED_IMPORT_FAILURES {
                 dangerous_statements.push(DangerousSqlStatementPreview {
@@ -78,24 +77,25 @@ pub(super) fn preview_sql_file_dangerous_statements_from_reader<R: std::io::Read
 
 #[cfg(test)]
 pub(super) fn preview_sql_file_dangerous_statements(
-    database_type: &str,
+    dialect: SqlImportDialect,
     sql_text: &str,
 ) -> PreviewSqlFileImportResult {
-    preview_sql_file_dangerous_statements_from_reader(database_type, sql_text.as_bytes())
+    preview_sql_file_dangerous_statements_from_reader(dialect, sql_text.as_bytes())
         .expect("in-memory UTF-8 SQL preview should succeed")
 }
 
 #[tauri::command]
 pub async fn preview_sql_file_import(
     grants: State<'_, LocalPathGrants>,
-    database_type: Option<String>,
+    database_type: Option<DatabaseType>,
     file_path: String,
 ) -> Result<PreviewSqlFileImportResult, String> {
-    let database_type = database_type.unwrap_or_else(|| "mysql".to_string());
+    // `DatabaseType` 默认为 MySQL，与旧配置缺少类型时一致。
+    let dialect = database_type.unwrap_or_default().into();
     let file_path = grants.require_read_file(&file_path)?;
     tokio::task::spawn_blocking(move || -> Result<PreviewSqlFileImportResult, String> {
         let (file, _) = open_sql_import_file(&file_path)?;
-        preview_sql_file_dangerous_statements_from_reader(&database_type, file)
+        preview_sql_file_dangerous_statements_from_reader(dialect, file)
     })
     .await
     .map_err(|e| format!("预检 SQL 文件任务失败: {}", e))?
@@ -120,13 +120,12 @@ pub(super) struct ImportRuntimeState {
 
 pub(super) async fn open_import_statement_stream(
     file_path: String,
-    dialect: &'static str,
+    dialect: SqlImportDialect,
     transactional: bool,
 ) -> Result<OpenedImportStream, String> {
     tokio::task::spawn_blocking(move || -> Result<OpenedImportStream, String> {
         let (file, bytes_total) = open_sql_import_file(Path::new(&file_path))?;
-        let stream_dialect = SqlImportDialect::from_database_type(dialect);
-        let mut stream = SqlStatementStream::new(file, stream_dialect);
+        let mut stream = SqlStatementStream::new(file, dialect);
         let Some(first) = stream.next_statement()? else {
             return Err("未解析到任何 SQL 语句".to_string());
         };
@@ -192,7 +191,7 @@ pub async fn import_sql_file<R: tauri::Runtime>(
             })
             .await?;
         adapter.validate_sql_import(transactional)?;
-        let dialect = adapter.sql_import_dialect();
+        let dialect = adapter.database_type().into();
         // 已取消的导入不触碰文件；授权检查放在真正打开文件之前。
         let file_path = grants
             .require_read_file(&file_path)?

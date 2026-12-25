@@ -86,7 +86,10 @@ fn mysql_explicit_transaction_detection_looks_inside_custom_delimiter_batches() 
         "SELECT 1; -- c\nSTART TRANSACTION; SELECT 2",
         "SELECT 1; SET autocommit = 1;",
     ] {
-        assert!(is_explicit_transaction_statement("mysql", batch), "{batch}");
+        assert!(
+            is_explicit_transaction_statement(SqlImportDialect::MySql, batch),
+            "{batch}"
+        );
     }
     for batch in [
         "INSERT INTO t VALUES ('; COMMIT'); SELECT 2",
@@ -96,7 +99,7 @@ fn mysql_explicit_transaction_detection_looks_inside_custom_delimiter_batches() 
         "/*!50003 CREATE*/ /*!50106 EVENT e ON SCHEDULE EVERY 1 DAY DO BEGIN SELECT 1; END */",
     ] {
         assert!(
-            !is_explicit_transaction_statement("mysql", batch),
+            !is_explicit_transaction_statement(SqlImportDialect::MySql, batch),
             "{batch}"
         );
     }
@@ -106,95 +109,101 @@ fn mysql_explicit_transaction_detection_looks_inside_custom_delimiter_batches() 
 fn explicit_transaction_statement_detection_handles_dialects_and_avoids_false_positives() {
     // 应识别的显式事务控制语句
     assert!(is_explicit_transaction_statement(
-        "sqlite",
+        SqlImportDialect::Sqlite,
         "BEGIN TRANSACTION"
     ));
     assert!(is_explicit_transaction_statement(
-        "sqlite",
+        SqlImportDialect::Sqlite,
         "-- comment\nBEGIN IMMEDIATE"
     ));
     assert!(is_explicit_transaction_statement(
-        "postgres",
+        SqlImportDialect::Postgres,
         "/* c */ BEGIN"
     ));
     assert!(is_explicit_transaction_statement(
-        "postgres",
+        SqlImportDialect::Postgres,
         "START TRANSACTION"
     ));
     assert!(is_explicit_transaction_statement(
-        "postgres",
+        SqlImportDialect::Postgres,
         "END TRANSACTION"
     ));
-    assert!(is_explicit_transaction_statement("postgres", "COMMIT"));
-    assert!(is_explicit_transaction_statement("postgres", "ROLLBACK"));
     assert!(is_explicit_transaction_statement(
-        "mysql",
+        SqlImportDialect::Postgres,
+        "COMMIT"
+    ));
+    assert!(is_explicit_transaction_statement(
+        SqlImportDialect::Postgres,
+        "ROLLBACK"
+    ));
+    assert!(is_explicit_transaction_statement(
+        SqlImportDialect::MySql,
         "START TRANSACTION"
     ));
     assert!(is_explicit_transaction_statement(
-        "mysql",
+        SqlImportDialect::MySql,
         "SET autocommit = 1"
     ));
     assert!(is_explicit_transaction_statement(
-        "mysql",
+        SqlImportDialect::MySql,
         "SET SESSION autocommit = 0"
     ));
     assert!(is_explicit_transaction_statement(
-        "mysql",
+        SqlImportDialect::MySql,
         "SET @@autocommit = 1"
     ));
     assert!(is_explicit_transaction_statement(
-        "sqlserver",
+        SqlImportDialect::SqlServer,
         "INSERT INTO t VALUES (1);\nBEGIN TRAN;\nINSERT INTO t VALUES (2);"
     ));
     assert!(is_explicit_transaction_statement(
-        "sqlserver",
+        SqlImportDialect::SqlServer,
         "INSERT INTO t VALUES (1)\nCOMMIT TRANSACTION"
     ));
 
     // 不应误判的正常语句
     assert!(!is_explicit_transaction_statement(
-        "sqlite",
+        SqlImportDialect::Sqlite,
         "CREATE TRIGGER t AFTER INSERT ON items BEGIN INSERT INTO log VALUES (1); END"
     ));
     assert!(!is_explicit_transaction_statement(
-        "postgres",
+        SqlImportDialect::Postgres,
         "CREATE FUNCTION f() RETURNS trigger AS $$ BEGIN RETURN NEW; END; $$ LANGUAGE plpgsql"
     ));
     assert!(!is_explicit_transaction_statement(
-        "postgres",
+        SqlImportDialect::Postgres,
         "DO $$ BEGIN INSERT INTO items VALUES (1); END $$"
     ));
     assert!(!is_explicit_transaction_statement(
-        "postgres",
+        SqlImportDialect::Postgres,
         "SAVEPOINT sp1"
     ));
     assert!(!is_explicit_transaction_statement(
-        "postgres",
+        SqlImportDialect::Postgres,
         "ROLLBACK TO SAVEPOINT sp1"
     ));
     assert!(!is_explicit_transaction_statement(
-        "postgres",
+        SqlImportDialect::Postgres,
         "ROLLBACK TRANSACTION TO sp1"
     ));
     assert!(!is_explicit_transaction_statement(
-        "mysql",
+        SqlImportDialect::MySql,
         "SET NAMES utf8mb4"
     ));
     assert!(!is_explicit_transaction_statement(
-        "mysql",
+        SqlImportDialect::MySql,
         "SET FOREIGN_KEY_CHECKS = 0"
     ));
     assert!(!is_explicit_transaction_statement(
-        "sqlserver",
+        SqlImportDialect::SqlServer,
         "IF EXISTS (SELECT 1) BEGIN INSERT INTO t VALUES ('COMMIT'); END"
     ));
     assert!(!is_explicit_transaction_statement(
-        "sqlserver",
+        SqlImportDialect::SqlServer,
         "BEGIN TRY INSERT INTO t VALUES (1); END TRY BEGIN CATCH SELECT 1; END CATCH"
     ));
     assert!(!is_explicit_transaction_statement(
-        "sqlserver",
+        SqlImportDialect::SqlServer,
         "CREATE OR ALTER PROCEDURE dbo.p AS BEGIN BEGIN TRAN; INSERT INTO t VALUES (1); COMMIT TRAN; END"
     ));
 }
@@ -266,7 +275,7 @@ async fn async_transactional_import_commits_when_all_statements_succeed() {
     let recorded = std::cell::RefCell::new(Vec::new());
     let eof = std::cell::Cell::new(false);
     let outcome = run_transactional_import_statements(
-        "postgres",
+        SqlImportDialect::Postgres,
         &mut source,
         &gate,
         &mut executor,
@@ -304,7 +313,7 @@ async fn async_transactional_import_stops_and_rolls_back_on_statement_failure() 
     let recorded = std::cell::RefCell::new(Vec::new());
     let eof = std::cell::Cell::new(false);
     let outcome = run_transactional_import_statements(
-        "postgres",
+        SqlImportDialect::Postgres,
         &mut source,
         &gate,
         &mut executor,
@@ -340,7 +349,7 @@ async fn async_transactional_import_rolls_back_when_cancelled_between_statements
     let mut source = VecStatementSource::from_sqls(vec!["s1", "s2"]);
     let recorded = std::cell::RefCell::new(Vec::new());
     let outcome = run_transactional_import_statements(
-        "postgres",
+        SqlImportDialect::Postgres,
         &mut source,
         &gate,
         &mut executor,
@@ -377,7 +386,7 @@ async fn async_transactional_import_rolls_back_when_cancelled_right_before_commi
     let mut source = VecStatementSource::from_sqls(vec!["s1"]);
     let eof = std::cell::Cell::new(false);
     let outcome = run_transactional_import_statements(
-        "postgres",
+        SqlImportDialect::Postgres,
         &mut source,
         &gate,
         &mut executor,
@@ -412,7 +421,7 @@ async fn async_transactional_import_marks_in_flight_cancel_without_reusing_strea
     let outcome = tokio::time::timeout(
         std::time::Duration::from_secs(1),
         run_transactional_import_statements(
-            "postgres",
+            SqlImportDialect::Postgres,
             &mut source,
             &gate,
             &mut executor,
@@ -445,7 +454,7 @@ async fn async_transactional_import_reports_rollback_failure() {
     };
     let mut source = VecStatementSource::from_sqls(vec!["s1", "s2", "s3"]);
     let outcome = run_transactional_import_statements(
-        "postgres",
+        SqlImportDialect::Postgres,
         &mut source,
         &gate,
         &mut executor,
@@ -481,7 +490,7 @@ async fn async_transactional_streaming_import_rolls_back_on_explicit_tx_and_stre
     };
     let mut source = VecStatementSource::from_sqls(vec!["INSERT INTO t VALUES (1)", "COMMIT"]);
     let outcome = run_transactional_import_statements(
-        "postgres",
+        SqlImportDialect::Postgres,
         &mut source,
         &gate,
         &mut executor,
@@ -524,7 +533,7 @@ async fn async_transactional_streaming_import_rolls_back_on_explicit_tx_and_stre
         ]),
     };
     let outcome = run_transactional_import_statements(
-        "postgres",
+        SqlImportDialect::Postgres,
         &mut source,
         &gate,
         &mut executor,

@@ -70,19 +70,23 @@ struct CommentRules {
 
 impl CommentRules {
     /// 块注释不嵌套，条件注释视为普通注释。
-    fn basic(dialect: &str) -> Self {
+    fn basic(dialect: SqlImportDialect) -> Self {
         Self {
-            dialect: SqlImportDialect::from_database_type(dialect),
+            dialect,
             nested: false,
             run_conditional: false,
         }
     }
 
-    fn for_dialect(dialect: &str) -> Self {
-        let is = |name: &str| dialect.eq_ignore_ascii_case(name);
+    fn for_dialect(dialect: SqlImportDialect) -> Self {
         Self {
-            nested: is("postgres") || is("sqlserver") || is("clickhouse"),
-            run_conditional: is("mysql"),
+            nested: matches!(
+                dialect,
+                SqlImportDialect::Postgres
+                    | SqlImportDialect::SqlServer
+                    | SqlImportDialect::ClickHouse
+            ),
+            run_conditional: dialect == SqlImportDialect::MySql,
             ..Self::basic(dialect)
         }
     }
@@ -246,8 +250,8 @@ fn is_sqlserver_routine_definition(tokens: &[String]) -> bool {
 
 /// MySQL 自定义分隔符之间可以有多条以分号隔开的语句，服务器会依次执行，因此安全检查要逐条进行。
 /// 其他方言的语句已按各自规则拆开，原样返回。
-fn import_statement_parts(dialect: &str, stmt: &str) -> Vec<String> {
-    if dialect.eq_ignore_ascii_case("mysql") && stmt.contains(';') {
+fn import_statement_parts(dialect: SqlImportDialect, stmt: &str) -> Vec<String> {
+    if dialect == SqlImportDialect::MySql && stmt.contains(';') {
         split_sql_statements_for_dialect(SqlImportDialect::MySql, stmt)
     } else {
         vec![stmt.to_string()]
@@ -266,8 +270,8 @@ fn is_mysql_stored_program_definition(stmt: &str, rules: CommentRules) -> bool {
         })
 }
 
-pub fn is_explicit_transaction_statement(dialect: &str, stmt: &str) -> bool {
-    if dialect.eq_ignore_ascii_case("sqlserver") {
+pub fn is_explicit_transaction_statement(dialect: SqlImportDialect, stmt: &str) -> bool {
+    if dialect == SqlImportDialect::SqlServer {
         let tokens = extract_sql_keyword_tokens(stmt, None, CommentRules::basic(dialect));
         if is_sqlserver_routine_definition(&tokens) {
             return false;
@@ -295,7 +299,7 @@ pub fn is_explicit_transaction_statement(dialect: &str, stmt: &str) -> bool {
         return false;
     }
 
-    let is_mysql = dialect.eq_ignore_ascii_case("mysql");
+    let is_mysql = dialect == SqlImportDialect::MySql;
     let rules = CommentRules::basic(dialect);
     if is_mysql {
         let parts = import_statement_parts(dialect, stmt);
@@ -339,7 +343,7 @@ pub fn is_explicit_transaction_statement(dialect: &str, stmt: &str) -> bool {
 
 /// 找出一条导入语句（或批次）中需要用户确认的高危语句，返回去掉注释的原文，供确认框展示。
 /// 规则与前端 `dangerousSql.ts` 一致，修改时需同步。
-pub fn find_dangerous_statements(dialect: &str, stmt: &str) -> Vec<String> {
+pub fn find_dangerous_statements(dialect: SqlImportDialect, stmt: &str) -> Vec<String> {
     let rules = CommentRules::for_dialect(dialect);
     let parts = import_statement_parts(dialect, stmt);
     // 定义体不在导入时执行，这里只按原文开头匹配，不因注释或空白增加提示。
@@ -370,9 +374,13 @@ pub fn find_dangerous_statements(dialect: &str, stmt: &str) -> Vec<String> {
         .collect()
 }
 
-fn dangerous_statements_in_part(dialect: &str, part: &str, rules: CommentRules) -> Vec<String> {
+fn dangerous_statements_in_part(
+    dialect: SqlImportDialect,
+    part: &str,
+    rules: CommentRules,
+) -> Vec<String> {
     // SQL Server 批次内的语句可以不用分号隔开。相关关键字都是保留字，不会是未加引号的标识符，因此检查整个批次。
-    let whole_batch = dialect.eq_ignore_ascii_case("sqlserver");
+    let whole_batch = dialect == SqlImportDialect::SqlServer;
     if whole_batch
         && is_sqlserver_routine_definition(&extract_sql_keyword_tokens(part, Some(4), rules))
     {

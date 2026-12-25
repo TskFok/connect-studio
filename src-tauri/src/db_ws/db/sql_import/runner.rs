@@ -2,7 +2,7 @@
 
 use super::statements::{format_explicit_transaction_error, is_explicit_transaction_statement};
 use super::{CommitGate, OpenedImportStream, TxRunOutcome};
-use crate::db_ws::db::sql_script::StreamedSqlStatement;
+use crate::db_ws::db::sql_script::{SqlImportDialect, StreamedSqlStatement};
 use crate::db_ws::db::table_query::QueryCancellation;
 
 /// 有界通道容量：兼顾磁盘预读与内存上限。
@@ -100,7 +100,7 @@ impl AsyncStatementSource for ChannelStatementSource {
 
 /// 支持整体事务的引擎按 `transactional` 选择流程；事务外的语句失败后继续执行。
 pub(super) async fn run_statements(
-    dialect: &str,
+    dialect: SqlImportDialect,
     transactional: bool,
     source: &mut impl AsyncStatementSource,
     gate: &CommitGate,
@@ -139,7 +139,7 @@ pub(super) async fn run_import_statements(
 }
 
 pub(super) async fn run_transactional_import_statements(
-    dialect: &str,
+    dialect: SqlImportDialect,
     source: &mut impl AsyncStatementSource,
     gate: &CommitGate,
     executor: &mut impl TransactionalImportExecutor,
