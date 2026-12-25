@@ -809,6 +809,17 @@ pub struct SessionInfo {
     pub grant_write_capable: bool,
 }
 
+/// 一次执行多条语句的结束状态，各语句的结果另行逐条回传
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct SqlScriptSummary {
+    /// 成功并已回传结果的语句数
+    pub completed: u32,
+    /// 停止执行的原因，属于第 `completed + 1` 条语句
+    pub error: Option<String>,
+    /// 需要告知用户的情况，如未提交的事务已回滚
+    pub notice: Option<String>,
+}
+
 /// SQL 执行结果
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct SqlExecuteResult {

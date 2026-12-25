@@ -1,15 +1,20 @@
 //! 查询与执行命令：通过真实的命令验证各引擎的结果、只读防护、登记时机与取消行为。
 
-use super::read_only_tests::{mysql, postgres, postgres_pool, sqlite, sqlserver, Fixture};
+use super::read_only_tests::{
+    mysql, postgres, postgres_pool, sqlite, sqlite_config, sqlserver, Fixture,
+};
 use super::{
-    cancel_query, cancel_table_query, delete_rows, execute_sql, explain_sql, get_session_info,
-    query_full_rows, query_table_count, query_table_data, update_row, TableSortField,
+    cancel_query, cancel_table_query, delete_rows, execute_sql, execute_sql_script, explain_sql,
+    get_session_info, query_full_rows, query_table_count, query_table_data, stop_sql_script,
+    update_row, TableSortField,
 };
 use crate::db_ws::db::clickhouse::build_clickhouse_client;
-use crate::db_ws::db::connection::DatabasePoolHandle;
+use crate::db_ws::db::connection::{ConnectionManager, DatabasePoolHandle};
 use crate::db_ws::db::sql_utils::MAX_SQL_LENGTH;
+use crate::db_ws::db::sqlite::SqlitePoolHandle;
 use crate::db_ws::models::types::{
-    QueryResult, SessionInfo, SqlExecuteResult, TablePageNavigation, TablePageResult,
+    QueryResult, SessionInfo, SqlExecuteResult, SqlScriptSummary, TablePageNavigation,
+    TablePageResult,
 };
 use crate::db_ws::DbAppState;
 use rusqlite::functions::FunctionFlags;
@@ -20,11 +25,14 @@ use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+use tauri::ipc::{Channel, InvokeResponseBody};
 use tauri::{Manager, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 const TABLE: &str = "adapter_query";
+const ROLLED_BACK: Option<&str> =
+    Some("事务未提交，已自动回滚；请把 BEGIN 到 COMMIT 放在同一次执行中");
 const TABLE_CANCELLED: &str = "表数据加载已中断";
 const SQLSERVER_CANCEL_UNSUPPORTED: &str = "SQL Server 暂不支持取消当前查询";
 const CLICKHOUSE_CANCEL_UNSUPPORTED: &str = "ClickHouse 暂不支持主动取消查询";
@@ -143,6 +151,36 @@ impl Fixture {
             execution.map(Into::into),
         )
         .await
+    }
+
+    /// 执行脚本，返回逐条回传的结果和结束状态。
+    async fn script(
+        &self,
+        database: Option<&str>,
+        statements: &[&str],
+        execution: Option<&str>,
+    ) -> Result<(Vec<JsonValue>, SqlScriptSummary), String> {
+        let results = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let sink = results.clone();
+        let channel = Channel::new(move |body| {
+            let InvokeResponseBody::Json(json) = body else {
+                panic!("结果应为 JSON");
+            };
+            sink.lock().push(serde_json::from_str(&json).unwrap());
+            Ok(())
+        });
+        let summary = execute_sql_script(
+            self.state(),
+            self.id.clone(),
+            database.map(Into::into),
+            statements.iter().map(|sql| sql.to_string()).collect(),
+            execution.map(Into::into),
+            channel,
+        )
+        .await?;
+        let results = std::mem::take(&mut *results.lock());
+        assert_eq!(results.len(), summary.completed as usize);
+        Ok((results, summary))
     }
 
     async fn session(&self, database: Option<&str>) -> Result<SessionInfo, String> {
@@ -860,28 +898,29 @@ async fn mysql_execution_registers_before_connecting() {
     server.abort();
 }
 
-/// 只有一个连接的 SQLite，并注册 `probe()`：语句执行到它时递增计数，用来确认语句已经开始。
-async fn sqlite_with_probe(
-    script: &'static str,
-) -> (Fixture, deadpool_sqlite::Pool, Arc<AtomicUsize>) {
-    let database = sqlite(script).await;
-    let DatabasePoolHandle::Sqlite(handle) = &database else {
-        unreachable!()
-    };
-    let pool = handle.pool.clone();
+/// 只有一个连接的 SQLite，每个新连接都注册 `probe()`：语句执行到它时递增计数，用来确认语句已经开始。
+async fn sqlite_with_probe(script: &str) -> (Fixture, deadpool_sqlite::Pool, Arc<AtomicUsize>) {
     let started = Arc::new(AtomicUsize::new(0));
     let probe = started.clone();
-    let conn = pool.get().await.unwrap();
-    conn.interact(move |conn| {
-        conn.create_scalar_function("probe", 0, FunctionFlags::SQLITE_UTF8, move |_| {
-            probe.fetch_add(1, Ordering::SeqCst);
-            Ok(1)
+    let register = deadpool_sqlite::Hook::async_fn(move |conn, _| {
+        let probe = probe.clone();
+        Box::pin(async move {
+            conn.interact(move |conn| {
+                conn.create_scalar_function("probe", 0, FunctionFlags::SQLITE_UTF8, move |_| {
+                    probe.fetch_add(1, Ordering::SeqCst);
+                    Ok(1)
+                })
+            })
+            .await
+            .unwrap()
+            .unwrap();
+            Ok(())
         })
-    })
-    .await
-    .unwrap()
-    .unwrap();
-    drop(conn);
+    });
+    let pool = sqlite_config(script).builder(deadpool_sqlite::Runtime::Tokio1);
+    let pool = pool.unwrap().max_size(1).post_create(register);
+    let pool = pool.build().unwrap();
+    let database = DatabasePoolHandle::Sqlite(SqlitePoolHandle { pool: pool.clone() });
     (Fixture::new("sqlite", database, false).await, pool, started)
 }
 
@@ -931,30 +970,32 @@ async fn sqlite_execution_can_be_cancelled_while_waiting_and_running() {
     assert_eq!(rows, "0", "中断的写语句不应留下数据");
 }
 
-/// 用户在编辑器中自行开启的事务：普通错误和中断查询都不影响它，中断写语句由 SQLite 整体回滚。
+/// 脚本中的事务在取消后回滚，无论被中断的是查询还是写语句。
 #[tokio::test]
-async fn sqlite_cancellation_keeps_native_transaction_semantics() {
-    let (fixture, pool, started) = sqlite_with_probe("CREATE TABLE t (x)").await;
-    let in_transaction = async || {
-        let conn = pool.get().await.unwrap();
-        !conn.interact(|conn| conn.is_autocommit()).await.unwrap()
-    };
-    fixture.execute("BEGIN").await.unwrap();
-    fixture.execute("INSERT INTO t VALUES (1)").await.unwrap();
-
-    assert!(fixture.execute("SELECT * FROM missing").await.is_err());
-    assert!(in_transaction().await);
+async fn sqlite_cancelled_script_rolls_back_its_transaction() {
+    let (fixture, _pool, started) = sqlite_with_probe("CREATE TABLE t (x)").await;
     let read = format!("{SQLITE_SLOW_ROWS} SELECT sum(x) FROM nums");
-    cancel_running_sqlite(&fixture, &started, &read, "read").await;
-    assert!(in_transaction().await);
-    let rows = single(fixture.execute("SELECT count(*) FROM t").await);
-    assert_eq!(rows, "1");
-
     let write = format!("INSERT INTO t {SQLITE_SLOW_ROWS} SELECT x FROM nums");
-    cancel_running_sqlite(&fixture, &started, &write, "write").await;
-    assert!(!in_transaction().await);
-    let rows = single(fixture.execute("SELECT count(*) FROM t").await);
-    assert_eq!(rows, "0");
+    for slow in [&read, &write] {
+        let before = started.load(Ordering::SeqCst);
+        let statements = ["BEGIN", "INSERT INTO t VALUES (1)", slow, "COMMIT"];
+        let script = fixture.script(None, &statements, Some(slow));
+        let cancel = async {
+            eventually("语句开始执行", async || {
+                started.load(Ordering::SeqCst) > before
+            })
+            .await;
+            fixture.cancel(slow).await
+        };
+        let (script, cancelled) = tokio::join!(script, cancel);
+        assert_eq!(cancelled, Ok(true));
+        let (results, summary) = script.unwrap();
+        assert_eq!((results.len(), summary.completed), (2, 2));
+        assert_eq!(summary.error.as_deref(), Some("查询已取消"));
+        assert_eq!(summary.notice.as_deref(), ROLLED_BACK, "{slow}");
+        let rows = single(fixture.execute("SELECT count(*) FROM t").await);
+        assert_eq!(rows, "0", "{slow}");
+    }
 }
 
 /// PostgreSQL 拿到连接之后才有取消句柄；SQL Server 与 ClickHouse 在执行前就已登记。
@@ -1255,4 +1296,308 @@ async fn mysql_live_explain_rejects_multiple_statements() {
     for error in errors {
         assert!(error.unwrap_err().contains("一次只支持一条语句"));
     }
+}
+
+// ─── 脚本会话 ─────────────────────────────────────────────────────────
+
+/// 同一次执行的语句共用会话，结束后会话状态不留给下一次执行；`t` 已有一行。
+struct ScriptCase {
+    database: Option<&'static str>,
+    begin: &'static str,
+    /// 设置会话状态，再读出，期望值为 "5"。
+    remember: &'static [&'static str],
+    insert: &'static str,
+    count: &'static str,
+}
+
+async fn assert_script_session(live: &Fixture, case: ScriptCase) {
+    let db = case.database;
+    let count = async || single(live.run(db, case.count, None).await);
+    let last = |results: Vec<JsonValue>| text(&results.last().unwrap()["rows"][0][0]);
+
+    let (results, summary) = live.script(db, case.remember, Some("vars")).await.unwrap();
+    assert_eq!((summary.error, summary.notice), (None, None));
+    assert_eq!(last(results), "5");
+    let read = *case.remember.last().unwrap();
+    let next = live.run(db, read, None).await;
+    assert!(
+        next.is_err() || single(next.clone()) != "5",
+        "会话状态留给了下一次执行：{next:?}"
+    );
+
+    // 显式回滚和提交都按脚本执行，不提示。
+    for (end, expected) in [("ROLLBACK", "1"), ("COMMIT", "2")] {
+        let statements = [case.begin, case.insert, end];
+        let (_, summary) = live.script(db, &statements, Some(end)).await.unwrap();
+        assert_eq!((summary.error, summary.notice), (None, None), "{end}");
+        assert_eq!(count().await, expected, "{end}");
+    }
+
+    // 没有结束的事务：回滚并提示，之后的写入不受影响。
+    let open = [case.begin, case.insert, case.count];
+    let (results, summary) = live.script(db, &open, Some("open")).await.unwrap();
+    assert_eq!(last(results), "3", "事务内应看到自己的写入");
+    assert_eq!(summary.error, None);
+    assert_eq!(summary.notice.as_deref(), ROLLED_BACK);
+    assert_eq!(count().await, "2");
+    let begin = live.run(db, case.begin, None).await.unwrap();
+    assert!(begin.message.ends_with(ROLLED_BACK.unwrap()), "{begin:?}");
+    live.run(db, case.insert, None).await.unwrap();
+    assert_eq!(count().await, "3");
+
+    // 出错：停在出错的语句，事务同样回滚。
+    let failing = [
+        case.begin,
+        case.insert,
+        "SELECT * FROM missing_table",
+        "COMMIT",
+    ];
+    let (_, summary) = live.script(db, &failing, Some("failing")).await.unwrap();
+    assert_eq!(summary.completed, 2);
+    assert!(summary.error.is_some());
+    assert_eq!(summary.notice.as_deref(), ROLLED_BACK);
+    eventually("回滚生效", async || count().await == "3").await;
+
+    // 出错但没有事务：不提示。
+    let failing = [case.insert, "SELECT * FROM missing_table"];
+    let (_, summary) = live.script(db, &failing, Some("plain")).await.unwrap();
+    assert_eq!((summary.completed, summary.notice), (1, None));
+    assert_eq!(count().await, "4");
+}
+
+/// 标签页关闭或连接断开后，当前语句执行完即停止，遗留的事务回滚。
+#[tokio::test]
+async fn sqlite_script_stops_between_statements() {
+    let (fixture, pool, _) = sqlite_with_probe("CREATE TABLE t (x)").await;
+    let statements = ["BEGIN", "INSERT INTO t VALUES (1)", "COMMIT"];
+    let held = pool.get().await.unwrap();
+    let mut script: Pending<_> = Box::pin(fixture.script(None, &statements, Some("s")));
+    assert_waiting(&mut script).await;
+    let stopped = stop_sql_script(fixture.state(), fixture.id.clone(), "s".into()).await;
+    assert_eq!(stopped, Ok(true));
+    drop(held);
+    let (results, summary) = finish(script).await.unwrap();
+    assert!(results.is_empty());
+    assert_eq!(summary.error.as_deref(), Some("已停止执行后续语句"));
+
+    let held = pool.get().await.unwrap();
+    let mut script: Pending<_> = Box::pin(fixture.script(None, &statements, Some("closed")));
+    assert_waiting(&mut script).await;
+    *fixture.state().connection_manager.lock().await = ConnectionManager::new();
+    drop(held);
+    let (_, summary) = finish(script).await.unwrap();
+    assert_eq!(summary.completed, 1, "连接断开后不再执行后续语句");
+    assert_eq!(summary.notice.as_deref(), ROLLED_BACK);
+}
+
+/// 每个连接都打开同一个文件，才能验证其他连接看到的数据。
+#[tokio::test]
+async fn sqlite_script_keeps_one_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("t.db");
+    let seed = rusqlite::Connection::open(&path).unwrap();
+    seed.execute_batch("CREATE TABLE t (x); INSERT INTO t VALUES (0)")
+        .unwrap();
+    let pool = deadpool_sqlite::Config::new(&path);
+    let pool = pool.create_pool(deadpool_sqlite::Runtime::Tokio1).unwrap();
+    let database = DatabasePoolHandle::Sqlite(SqlitePoolHandle { pool });
+    let live = Fixture::new("sqlite", database, false).await;
+    let case = ScriptCase {
+        database: None,
+        begin: "BEGIN",
+        remember: &[
+            "CREATE TEMP TABLE vars AS SELECT 5 AS v",
+            "SELECT v FROM temp.vars",
+        ],
+        insert: "INSERT INTO t VALUES (1)",
+        count: "SELECT count(*) FROM t",
+    };
+    assert_script_session(&live, case).await;
+    let outside: i64 = seed
+        .query_row("SELECT count(*) FROM t", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(outside, 4, "其他连接应看到全部已提交的写入");
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库 t"]
+async fn mysql_live_script_keeps_one_session() {
+    let url = live_url("DB_CONNECT_TEST_MYSQL_URL");
+    let opts = mysql_async::Opts::from_url(&url).unwrap();
+    let live = Fixture::new("mysql", mysql(opts), false).await;
+    for sql in [
+        "DROP DATABASE IF EXISTS adapter_script",
+        "CREATE DATABASE adapter_script",
+        "DROP TABLE IF EXISTS t.script_rows",
+        "CREATE TABLE t.script_rows (x int) ENGINE=InnoDB",
+        "INSERT INTO t.script_rows VALUES (0)",
+        "CREATE TABLE adapter_script.script_rows (x int) ENGINE=InnoDB",
+        "INSERT INTO adapter_script.script_rows VALUES (0)",
+    ] {
+        live.execute(sql).await.unwrap();
+    }
+    let case = ScriptCase {
+        database: Some("t"),
+        begin: "BEGIN",
+        remember: &["SET @v = 5", "SELECT @v"],
+        insert: "INSERT INTO script_rows VALUES (1)",
+        count: "SELECT count(*) FROM script_rows",
+    };
+    assert_script_session(&live, case).await;
+
+    // USE 对后续语句生效，不再误删下拉框所选库中的同名表。
+    let statements = ["USE adapter_script", "DELETE FROM script_rows"];
+    let (_, summary) = live.script(Some("t"), &statements, None).await.unwrap();
+    assert_eq!((summary.error, summary.notice), (None, None));
+    for (table, rows) in [("t.script_rows", "4"), ("adapter_script.script_rows", "0")] {
+        let count = format!("SELECT count(*) FROM {table}");
+        assert_eq!(single(live.execute(&count).await), rows, "{table}");
+    }
+
+    // 没有选库时恢复连接配置的默认库，不沿用上一次执行切换到的库。
+    live.script(None, &["USE adapter_script"], None)
+        .await
+        .unwrap();
+    // 连接在后台归还；等它回到连接池，使下一次执行复用同一个连接。
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(single(live.execute("SELECT DATABASE()").await), "t");
+
+    // 执行中取消：事务回滚并提示。
+    let statements = [
+        "BEGIN",
+        "INSERT INTO script_rows VALUES (9)",
+        "SELECT SLEEP(20), 'adapter_script_probe'",
+    ];
+    let script = live.script(Some("t"), &statements, Some("cancel"));
+    let cancel = async {
+        eventually("查询开始执行", async || {
+            let running = "SELECT count(*) FROM information_schema.processlist \
+                           WHERE info LIKE 'SELECT SLEEP(20), ''adapter_script_probe%'";
+            single(live.execute(running).await) == "1"
+        })
+        .await;
+        live.cancel("cancel").await
+    };
+    let (script, cancelled) = tokio::join!(script, cancel);
+    assert_eq!(cancelled, Ok(true));
+    let (_, summary) = script.unwrap();
+    assert_eq!(summary.completed, 2);
+    assert!(summary.error.is_some());
+    assert_eq!(summary.notice.as_deref(), ROLLED_BACK);
+    eventually("回滚生效", async || {
+        single(live.execute("SELECT count(*) FROM t.script_rows").await) == "4"
+    })
+    .await;
+
+    live.execute("DROP DATABASE adapter_script").await.unwrap();
+    live.execute("DROP TABLE t.script_rows").await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_script_keeps_one_session() {
+    let url = live_url("DB_CONNECT_TEST_POSTGRES_URL");
+    let live = Fixture::new("postgres", postgres(postgres_pool(&url)), false).await;
+    for sql in [
+        "DROP SCHEMA IF EXISTS adapter_script CASCADE",
+        "CREATE SCHEMA adapter_script",
+        "CREATE TABLE adapter_script.t (x int)",
+        "INSERT INTO adapter_script.t VALUES (0)",
+    ] {
+        live.execute(sql).await.unwrap();
+    }
+    let case = ScriptCase {
+        database: Some("adapter_script"),
+        begin: "BEGIN",
+        remember: &[
+            "CREATE TEMP TABLE vars AS SELECT 5 AS v",
+            "SELECT v FROM pg_temp.vars",
+        ],
+        insert: "INSERT INTO t VALUES (1)",
+        count: "SELECT count(*) FROM t",
+    };
+    assert_script_session(&live, case).await;
+
+    // 预编译语句随会话消失，同一脚本可以重复执行。
+    for _ in 0..2 {
+        let statements = ["PREPARE p AS SELECT 5", "EXECUTE p"];
+        let (_, summary) = live.script(None, &statements, None).await.unwrap();
+        assert_eq!((summary.error, summary.notice), (None, None));
+    }
+
+    // 执行中取消：事务回滚并提示。
+    let statements = [
+        "BEGIN",
+        "INSERT INTO t VALUES (9)",
+        "SELECT pg_sleep(20), 'adapter_script_probe'",
+    ];
+    let script = live.script(Some("adapter_script"), &statements, Some("cancel"));
+    let cancel = async {
+        eventually("查询开始执行", async || {
+            let running = "SELECT count(*) FROM pg_stat_activity WHERE state = 'active' \
+                           AND query LIKE 'SELECT pg_sleep(20), ''adapter_script_probe%'";
+            single(live.execute(running).await) == "1"
+        })
+        .await;
+        live.cancel("cancel").await
+    };
+    let (script, cancelled) = tokio::join!(script, cancel);
+    assert_eq!(cancelled, Ok(true));
+    let (_, summary) = script.unwrap();
+    assert_eq!(summary.completed, 2);
+    assert_eq!(summary.error.as_deref(), Some("查询已取消"));
+    assert_eq!(summary.notice.as_deref(), ROLLED_BACK);
+    let count = live.execute("SELECT count(*) FROM adapter_script.t").await;
+    assert_eq!(single(count), "4");
+    let idle = "SELECT count(*) FROM pg_stat_activity WHERE state LIKE 'idle in transaction%'";
+    assert_eq!(single(live.execute(idle).await), "0");
+    live.execute("DROP SCHEMA adapter_script CASCADE")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_script_keeps_one_session() {
+    let url = live_url("DB_CONNECT_TEST_SQLSERVER_URL");
+    let live = Fixture::new("sqlserver", sqlserver(&url), false).await;
+    for sql in [
+        "DROP TABLE IF EXISTS script_rows",
+        "CREATE TABLE script_rows (x int)",
+        "INSERT INTO script_rows VALUES (0)",
+    ] {
+        live.execute(sql).await.unwrap();
+    }
+    let case = ScriptCase {
+        database: None,
+        // 单独执行时也不再报错误 266。
+        begin: "BEGIN TRANSACTION",
+        remember: &[
+            "CREATE TABLE #vars (v int)",
+            "INSERT INTO #vars VALUES (5)",
+            "SELECT v FROM #vars",
+        ],
+        insert: "INSERT INTO script_rows VALUES (1)",
+        count: "SELECT count(*) FROM script_rows",
+    };
+    assert_script_session(&live, case).await;
+
+    let (results, _) = live
+        .script(None, &["USE tempdb", "SELECT DB_NAME()"], None)
+        .await
+        .unwrap();
+    assert_eq!(text(&results[1]["rows"][0][0]), "tempdb");
+    assert_eq!(single(live.execute("SELECT DB_NAME()").await), "t");
+    // 类型转换错误会中止批处理并由服务器回滚事务，同样需要提示。
+    let statements = [
+        "BEGIN TRANSACTION",
+        "INSERT INTO script_rows VALUES (9)",
+        "INSERT INTO script_rows SELECT CONVERT(int, name) FROM sys.objects",
+    ];
+    let (_, summary) = live.script(None, &statements, None).await.unwrap();
+    assert_eq!(summary.completed, 2);
+    assert_eq!(summary.notice.as_deref(), ROLLED_BACK);
+    let updated = live.execute("UPDATE script_rows SET x = 2").await.unwrap();
+    assert_eq!(updated.affected_rows, Some(4));
+    live.execute("DROP TABLE script_rows").await.unwrap();
 }

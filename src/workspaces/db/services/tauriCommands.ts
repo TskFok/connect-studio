@@ -1,4 +1,9 @@
-import { commands, type Value } from "../../../ipc/bindings";
+import { Channel } from "@tauri-apps/api/core";
+import {
+  commands,
+  type SqlScriptSummary,
+  type Value,
+} from "../../../ipc/bindings";
 import {
   getMetadataRequestGeneration,
   invalidateMetadataRequestScope,
@@ -1012,7 +1017,7 @@ export async function deleteRows(
 // ==================== SQL 编辑器 ====================
 
 /**
- * 执行任意 SQL 语句。
+ * 执行单条 SQL 语句。
  * @param executionId 可选执行令牌；传入后可用 {@link cancelQuery} 取消运行中的查询。
  */
 export async function executeSql(
@@ -1025,7 +1030,52 @@ export async function executeSql(
 }
 
 /**
- * 取消由 {@link executeSql} 以相同 executionId 登记的运行中查询。
+ * 在同一个数据库会话中依次执行多条语句，遇到错误即停止；未提交的事务在结束时回滚。
+ * @param onResult 每条语句成功后按顺序回调；返回的 Promise 完成前，全部结果均已回调
+ */
+export async function executeSqlScript(
+  connId: string,
+  database: string | null,
+  statements: string[],
+  executionId: string,
+  onResult: (result: SqlExecuteResult) => void
+): Promise<SqlScriptSummary> {
+  // invoke 可先于 Channel 的消息完成，因此按已完成的语句数等待。
+  let received = 0;
+  let expected = Infinity;
+  let settle = () => {};
+  const delivered = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  const channel = new Channel<SqlExecuteResult>((result) => {
+    onResult(result);
+    received += 1;
+    if (received >= expected) settle();
+  });
+  const summary = await commands.executeSqlScript(
+    connId,
+    database,
+    statements,
+    executionId,
+    channel
+  );
+  expected = summary.completed;
+  if (received < expected) await delivered;
+  return summary;
+}
+
+/**
+ * 停止 {@link executeSqlScript}：不再执行后续语句，执行中的语句不受影响。
+ */
+export async function stopSqlScript(
+  connId: string,
+  executionId: string
+): Promise<boolean> {
+  return commands.stopSqlScript(connId, executionId);
+}
+
+/**
+ * 取消由 {@link executeSqlScript} 或 {@link executeSql} 以相同 executionId 登记的运行中查询。
  * @returns 是否成功发起取消（查询可能已结束则为 false）
  */
 export async function cancelQuery(

@@ -22,6 +22,8 @@ pub struct DbAppState {
     pub connection_manager: Arc<Mutex<ConnectionManager>>,
     /// 正在执行的查询：执行令牌（execution_id）-> 数据库特定取消句柄。
     pub running_queries: Arc<db::sql_execution::RunningQueries>,
+    /// SQL 编辑器脚本的停止状态：停止后续语句，不中断执行中的语句。
+    pub running_scripts: db::table_query::QueryRegistry,
     /// 表数据/行数查询的取消状态，按连接和执行标识隔离。
     pub table_queries: db::table_query::TableQueryRegistry,
     /// SQL 编辑器 MySQL 查询生命周期，按连接和执行标识隔离。
@@ -41,6 +43,7 @@ impl DbAppState {
             data_tasks: Arc::new(commands::data_tasks::DataTaskRuntime::default()),
             connection_manager: Arc::new(Mutex::new(ConnectionManager::new())),
             running_queries: Arc::new(Mutex::new(HashMap::new())),
+            running_scripts: db::table_query::QueryRegistry::default(),
             table_queries: db::table_query::TableQueryRegistry::default(),
             mysql_queries: db::mysql_query::MysqlQueryRegistry::default(),
             running_sql_files: db::table_query::QueryRegistry::default(),

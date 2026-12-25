@@ -251,6 +251,30 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> Client<S> {
         Ok(result)
     }
 
+    /// Whether the server has an open transaction on this connection, as of the
+    /// last response read from it.
+    pub fn in_transaction(&self) -> bool {
+        self.connection.context().transaction_descriptor() != [0; 8]
+    }
+
+    /// Execute a SQL batch and report the affected rows, without sending the
+    /// statement through `sp_executesql` as [`execute`] does. Session state set by
+    /// the batch (temporary tables, `USE`, `SET`, transactions) stays in effect.
+    ///
+    /// [`execute`]: #method.execute
+    pub async fn execute_batch<'a>(
+        &mut self,
+        query: impl Into<Cow<'a, str>>,
+    ) -> crate::Result<ExecuteResult> {
+        self.connection.flush_stream().await?;
+
+        let req = BatchRequest::new(query, self.connection.context().transaction_descriptor());
+        let id = self.connection.context_mut().next_packet_id();
+        self.connection.send(PacketHeader::batch(id), req).await?;
+
+        ExecuteResult::new(&mut self.connection).await
+    }
+
     /// Execute a `BULK INSERT` statement, efficiantly storing a large number of
     /// rows to a specified table. Note: make sure the input row follows the same
     /// schema as the table, otherwise calling `send()` will return an error.

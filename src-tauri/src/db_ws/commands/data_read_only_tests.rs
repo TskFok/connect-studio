@@ -85,19 +85,20 @@ pub(super) fn mysql(opts: mysql_async::Opts) -> DatabasePoolHandle {
 }
 
 /// 只有一个连接的内存库，并执行初始化脚本。
-pub(super) async fn sqlite(script: &'static str) -> DatabasePoolHandle {
-    let mut config = deadpool_sqlite::Config::new(":memory:");
-    config.pool = Some(deadpool_sqlite::PoolConfig::new(1));
-    let pool = config
-        .create_pool(deadpool_sqlite::Runtime::Tokio1)
-        .unwrap();
-    let conn = pool.get().await.unwrap();
-    conn.interact(move |c| c.execute_batch(script))
-        .await
-        .unwrap()
-        .unwrap();
-    drop(conn);
+pub(super) async fn sqlite(script: &str) -> DatabasePoolHandle {
+    let pool = sqlite_config(script).builder(deadpool_sqlite::Runtime::Tokio1);
+    let pool = pool.unwrap().max_size(1).build().unwrap();
     DatabasePoolHandle::Sqlite(SqlitePoolHandle { pool })
+}
+
+/// 共享缓存的内存库：编辑器执行写语句后会关闭所用连接，数据须在连接之间保留。
+pub(super) fn sqlite_config(script: &str) -> deadpool_sqlite::Config {
+    let uri = format!("file:{}?mode=memory&cache=shared", uuid::Uuid::new_v4());
+    let anchor = rusqlite::Connection::open(&uri).unwrap();
+    anchor.execute_batch(script).unwrap();
+    // 最后一个连接关闭时内存库随之消失，因此让这个连接存活到测试进程结束。
+    std::mem::forget(anchor);
+    deadpool_sqlite::Config::new(uri)
 }
 
 pub(super) fn sqlserver(url: &str) -> DatabasePoolHandle {

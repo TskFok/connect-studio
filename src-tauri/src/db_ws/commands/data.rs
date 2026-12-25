@@ -1,15 +1,18 @@
 pub use crate::db_ws::db::batch_update::RowUpdate;
-use crate::db_ws::db::sql_execution::SqlExecution;
+use crate::db_ws::db::sql_execution::{SqlExecution, SqlScript};
 use crate::db_ws::db::sql_utils::validate_sql_input;
 use crate::db_ws::db::table_pagination::invalidate_metadata_after_sql_result;
 use crate::db_ws::db::table_request::{FullRowsRequest, TableDataRequest};
 use crate::db_ws::models::types::{
-    QueryResult, SessionInfo, SqlExecuteResult, TablePageNavigation, TablePageResult,
-    TableSortField,
+    QueryResult, SessionInfo, SqlExecuteResult, SqlScriptSummary, TablePageNavigation,
+    TablePageResult, TableSortField,
 };
 use crate::db_ws::AppState;
 use serde_json::Value as JsonValue;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+use tauri::ipc::Channel;
 use tauri::State;
 
 #[cfg(test)]
@@ -226,7 +229,85 @@ fn sql_execution<'a>(state: &'a AppState, conn_id: &'a str, id: &'a str) -> SqlE
     }
 }
 
-/// 执行任意 SQL 语句。
+/// 在同一个会话中依次执行多条 SQL 语句，遇到错误即停止。每条语句成功后立即经 `on_result` 回传结果。
+///
+/// 执行结束时仍未提交的事务会被回滚，并在返回值的 `notice` 中说明。返回值可能先于 `on_result`
+/// 的消息到达前端，前端按 `completed` 等待。
+///
+/// 传入 `execution_id` 时，会登记本次执行，使前端可通过
+/// `cancel_query(conn_id, execution_id)` 取消运行中的语句和后续语句；执行结束（成功或失败）后自动注销。
+#[tauri::command]
+pub async fn execute_sql_script(
+    state: State<'_, AppState>,
+    conn_id: String,
+    database: Option<String>,
+    statements: Vec<String>,
+    execution_id: Option<String>,
+    on_result: Channel<SqlExecuteResult>,
+) -> Result<SqlScriptSummary, String> {
+    for sql in &statements {
+        validate_sql_input(sql)?;
+    }
+
+    let (adapter, read_only) = state
+        .connection_manager
+        .lock()
+        .await
+        .get_adapter_touch_and_read_only(&conn_id)?;
+    let guard = state.running_scripts.register_with_message(
+        &conn_id,
+        execution_id.as_deref(),
+        "已停止执行后续语句",
+    )?;
+    let completed = Arc::new(AtomicU32::new(0));
+    let script = SqlScript {
+        database,
+        statements,
+        read_only,
+        stop: guard.cancellation.clone(),
+        on_result: {
+            let stop = guard.cancellation.clone();
+            let completed = completed.clone();
+            let conn_id = conn_id.clone();
+            let connections = state.connection_manager.clone();
+            Arc::new(move |result| {
+                invalidate_metadata_after_sql_result(&conn_id, &result);
+                // 锁被占用时跳过，下一条语句会再次更新。连接已断开时不再执行后续语句。
+                if let Ok(mut connections) = connections.try_lock() {
+                    if !connections.touch(&conn_id) {
+                        stop.cancel();
+                    }
+                }
+                // 发送失败说明窗口已关闭，不会再有等待结果的一方。
+                if on_result.send(result).is_ok() {
+                    completed.fetch_add(1, Ordering::Relaxed);
+                }
+            })
+        },
+    };
+    let execution = execution_id
+        .as_deref()
+        .map(|id| sql_execution(&state, &conn_id, id));
+    let outcome = adapter.execute_script(&script, execution).await?;
+    Ok(SqlScriptSummary {
+        completed: completed.load(Ordering::Relaxed),
+        error: outcome.error,
+        notice: outcome.transaction.notice().map(str::to_string),
+    })
+}
+
+/// 停止由 `execute_sql_script` 以相同 `execution_id` 登记的脚本：不再执行后续语句，
+/// 遗留的事务回滚，执行中的语句不受影响。用于标签页关闭等不再需要结果的场景。
+#[tauri::command]
+pub async fn stop_sql_script(
+    state: State<'_, AppState>,
+    conn_id: String,
+    execution_id: String,
+) -> Result<bool, String> {
+    Ok(state.running_scripts.cancel(&conn_id, &execution_id))
+}
+
+/// 执行单条 SQL 语句。
 ///
 /// 传入 `execution_id` 时，会登记本次执行，使前端可通过
 /// `cancel_query(conn_id, execution_id)` 取消运行中的查询；执行结束（成功或失败）后自动注销。
@@ -250,12 +331,12 @@ pub async fn execute_sql(
         .map(|id| sql_execution(&state, &conn_id, id));
     let result = adapter
         .execute_sql(database.as_deref(), &sql, read_only, execution)
-        .await;
+        .await?;
     invalidate_metadata_after_sql_result(&conn_id, &result);
-    result
+    Ok(result)
 }
 
-/// 取消由 `execute_sql` 以相同 `execution_id` 登记的运行中查询，取消方式由引擎决定。
+/// 取消由 `execute_sql_script` 或 `execute_sql` 以相同 `execution_id` 登记的运行中查询，取消方式由引擎决定。
 ///
 /// MySQL 使用独立物理连接执行 KILL QUERY；早到取消短暂保留，已完成返回 `false`。
 #[tauri::command]

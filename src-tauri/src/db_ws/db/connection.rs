@@ -416,6 +416,13 @@ impl ConnectionManager {
         Ok(conn.database.clone().into_adapter())
     }
 
+    /// 更新最后活动时间，使执行中的长脚本不被判为空闲；连接已断开时返回 `false`。
+    pub fn touch(&mut self, conn_id: &str) -> bool {
+        let conn = self.connections.get_mut(conn_id);
+        conn.map(|conn| conn.last_activity = Instant::now())
+            .is_some()
+    }
+
     /// 同 `get_adapter_and_touch`；若为只读连接则拒绝写类操作，且不更新活动时间。
     pub fn get_adapter_for_write(
         &mut self,

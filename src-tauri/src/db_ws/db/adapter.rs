@@ -4,14 +4,14 @@ use crate::db_ws::db::connection::DatabasePoolHandle;
 use crate::db_ws::db::postgres::PostgresPoolHandle;
 use crate::db_ws::db::schema_compare::TableSnapshot;
 use crate::db_ws::db::schema_sync::{SyncDialect, TableSyncMetadata};
-use crate::db_ws::db::sql_execution::SqlExecution;
+use crate::db_ws::db::sql_execution::{ScriptOutcome, SqlExecution, SqlScript};
 use crate::db_ws::db::sql_export::{self, SqlExportFile, SqlExportOptions, SqlExportSummary};
 use crate::db_ws::db::sql_import::{self, SqlImportRequest, TxRunOutcome};
 use crate::db_ws::db::sql_utils::{
     validate_column_extra, validate_column_type, validate_sql_input,
 };
 use crate::db_ws::db::sqlserver::{self, SqlServerPool};
-use crate::db_ws::db::table_query::TableQueryGuard;
+use crate::db_ws::db::table_query::{QueryCancellation, TableQueryGuard};
 use crate::db_ws::db::table_request::{FullRowsRequest, TableDataRequest};
 use crate::db_ws::db::{
     clickhouse_ddl, mysql_ddl, mysql_metadata, mysql_objects, mysql_routines, mysql_rows,
@@ -28,8 +28,10 @@ use crate::db_ws::models::types::{
 use deadpool_sqlite::Pool as SqlitePool;
 use futures_util::future::{ready, BoxFuture};
 use mysql_async::Pool;
+use parking_lot::Mutex;
 use serde_json::Value as JsonValue;
 use std::collections::{BTreeMap, HashMap};
+use std::sync::Arc;
 use std::time::Instant;
 
 /// 适配器异步方法的返回类型；读取元数据的方法同样使用。
@@ -402,18 +404,49 @@ pub trait DatabaseAdapter: Send + Sync {
     /// 按主键读取完整行，不经过分页预览。
     fn query_full_rows<'a>(&'a self, request: FullRowsRequest) -> DdlFuture<'a, QueryResult>;
 
-    /// 执行 SQL 编辑器中的语句。`read_only` 为真时由引擎拒绝写语句。
+    /// 在同一个会话中依次执行 SQL 编辑器的语句，`read_only` 为真时由引擎拒绝写语句。
+    /// 结束时（包括出错和取消）回滚遗留的事务，会话状态不得留给连接池的下一个使用者。
+    /// `Err` 表示没有执行任何语句，语句自身的错误在 `ScriptOutcome` 中返回。
     /// `execution` 是可取消执行的登记入口，何时登记由引擎决定，结束后登记项必须失效。
-    /// SQLite 与 SQL Server 忽略 `database`。
+    /// SQLite 与 SQL Server 忽略 `database`。ClickHouse 的 HTTP 接口没有会话，语句之间互不影响。
+    fn execute_script<'a>(
+        &'a self,
+        script: &'a SqlScript,
+        execution: Option<SqlExecution<'a>>,
+    ) -> DdlFuture<'a, ScriptOutcome>;
+
+    /// 执行单条语句并返回它的结果。
     fn execute_sql<'a>(
         &'a self,
         database: Option<&'a str>,
         sql: &'a str,
         read_only: bool,
         execution: Option<SqlExecution<'a>>,
-    ) -> DdlFuture<'a, SqlExecuteResult>;
+    ) -> DdlFuture<'a, SqlExecuteResult> {
+        Box::pin(async move {
+            let result = Arc::new(Mutex::new(None));
+            let sink = result.clone();
+            let script = SqlScript {
+                database: database.map(str::to_string),
+                statements: vec![sql.to_string()],
+                read_only,
+                on_result: Arc::new(move |result| *sink.lock() = Some(result)),
+                stop: QueryCancellation::default(),
+            };
+            let outcome = self.execute_script(&script, execution).await?;
+            if let Some(error) = outcome.error {
+                return Err(error);
+            }
+            let result = result.lock().take();
+            let mut result = result.ok_or_else(|| "语句没有返回执行结果".to_string())?;
+            if let Some(notice) = outcome.transaction.notice() {
+                result.message = format!("{}；{notice}", result.message);
+            }
+            Ok(result)
+        })
+    }
 
-    /// 取消由 `execute_sql` 登记的执行。没有登记时，MySQL 会保留这次取消并返回 `true`，
+    /// 取消由 `execute_script` 登记的执行。没有登记时，MySQL 会保留这次取消并返回 `true`，
     /// SQL Server 报告不支持，其他引擎返回 `false`。
     fn cancel_query<'a>(&'a self, execution: SqlExecution<'a>) -> DdlFuture<'a, bool>;
 
@@ -1180,16 +1213,12 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
         Box::pin(mysql_table_data::query_full_rows(&self.pool, request))
     }
 
-    fn execute_sql<'a>(
+    fn execute_script<'a>(
         &'a self,
-        database: Option<&'a str>,
-        sql: &'a str,
-        read_only: bool,
+        script: &'a SqlScript,
         execution: Option<SqlExecution<'a>>,
-    ) -> DdlFuture<'a, SqlExecuteResult> {
-        Box::pin(mysql_sql::execute_sql(
-            &self.pool, database, sql, read_only, execution,
-        ))
+    ) -> DdlFuture<'a, ScriptOutcome> {
+        Box::pin(mysql_sql::execute_script(&self.pool, script, execution))
     }
 
     fn cancel_query<'a>(&'a self, execution: SqlExecution<'a>) -> DdlFuture<'a, bool> {
@@ -1907,20 +1936,12 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         })
     }
 
-    fn execute_sql<'a>(
+    fn execute_script<'a>(
         &'a self,
-        database: Option<&'a str>,
-        sql: &'a str,
-        read_only: bool,
+        script: &'a SqlScript,
         execution: Option<SqlExecution<'a>>,
-    ) -> DdlFuture<'a, SqlExecuteResult> {
-        Box::pin(postgres::execute_sql(
-            &self.handle,
-            database,
-            sql,
-            read_only,
-            execution,
-        ))
+    ) -> DdlFuture<'a, ScriptOutcome> {
+        Box::pin(postgres::execute_script(&self.handle, script, execution))
     }
 
     fn cancel_query<'a>(&'a self, execution: SqlExecution<'a>) -> DdlFuture<'a, bool> {
@@ -2539,14 +2560,12 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
         })
     }
 
-    fn execute_sql<'a>(
+    fn execute_script<'a>(
         &'a self,
-        _database: Option<&'a str>,
-        sql: &'a str,
-        read_only: bool,
+        script: &'a SqlScript,
         execution: Option<SqlExecution<'a>>,
-    ) -> DdlFuture<'a, SqlExecuteResult> {
-        Box::pin(sqlite::execute_sql(&self.pool, sql, read_only, execution))
+    ) -> DdlFuture<'a, ScriptOutcome> {
+        Box::pin(sqlite::execute_script(&self.pool, script, execution))
     }
 
     fn cancel_query<'a>(&'a self, execution: SqlExecution<'a>) -> DdlFuture<'a, bool> {
@@ -3209,16 +3228,12 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
         })
     }
 
-    fn execute_sql<'a>(
+    fn execute_script<'a>(
         &'a self,
-        _database: Option<&'a str>,
-        sql: &'a str,
-        read_only: bool,
+        script: &'a SqlScript,
         execution: Option<SqlExecution<'a>>,
-    ) -> DdlFuture<'a, SqlExecuteResult> {
-        Box::pin(sqlserver::execute_sql(
-            &self.pool, sql, read_only, execution,
-        ))
+    ) -> DdlFuture<'a, ScriptOutcome> {
+        Box::pin(sqlserver::execute_script(&self.pool, script, execution))
     }
 
     fn cancel_query<'a>(&'a self, execution: SqlExecution<'a>) -> DdlFuture<'a, bool> {
@@ -3846,18 +3861,14 @@ impl DatabaseAdapter for ClickHouseDatabaseAdapter {
         })
     }
 
-    fn execute_sql<'a>(
+    fn execute_script<'a>(
         &'a self,
-        database: Option<&'a str>,
-        sql: &'a str,
-        read_only: bool,
+        script: &'a SqlScript,
         execution: Option<SqlExecution<'a>>,
-    ) -> DdlFuture<'a, SqlExecuteResult> {
-        Box::pin(clickhouse::execute_sql(
+    ) -> DdlFuture<'a, ScriptOutcome> {
+        Box::pin(clickhouse::execute_script(
             &self.handle.client,
-            database,
-            sql,
-            read_only,
+            script,
             execution,
         ))
     }

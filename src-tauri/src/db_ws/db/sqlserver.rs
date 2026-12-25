@@ -3,7 +3,10 @@ use crate::db_ws::db::batch_update::{build_batch_update_statements, BatchDialect
 use crate::db_ws::db::dialect::SQLSERVER_DIALECT;
 use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 use crate::db_ws::db::result_budget::{collect_rows, ResultBudget};
-use crate::db_ws::db::sql_execution::{run_registered, RunningQuery, SqlExecution};
+use crate::db_ws::db::sql_execution::{
+    run_registered, RunningQuery, ScriptOutcome, SqlExecution, SqlScript, TransactionEnd,
+    TRANSACTION_CHECK_BUDGET,
+};
 use crate::db_ws::db::sql_utils::{
     sqlserver_count_query, sqlserver_id, sqlserver_paginated_select,
     sqlserver_sql_editor_allowed_on_read_only_connection, sqlserver_str, validate_where_clause,
@@ -543,6 +546,8 @@ struct SqlServerRowLocator {
 const SQLSERVER_NO_ROW_LOCATOR_EDIT_ERROR: &str =
     "SQL Server 表没有主键或非过滤唯一索引，无法安全定位要修改的行";
 pub(crate) const CANCEL_UNSUPPORTED: &str = "SQL Server 暂不支持取消当前查询";
+const SQLSERVER_READ_ONLY_ERROR: &str =
+    "当前连接为只读模式，仅允许 SELECT/WITH SELECT/SHOWPLAN 等读操作";
 const SQLSERVER_VIEW_EDIT_ERROR: &str = "SQL Server 视图暂不支持通过当前入口编辑";
 
 pub fn build_order_by_sql(fields: &[(&str, &str)]) -> String {
@@ -720,43 +725,94 @@ pub async fn query_table_data(
 }
 
 /// 执行前登记，使执行中的取消得到明确的不支持提示。
-pub async fn execute_sql(
+pub async fn execute_script(
     pool: &SqlServerPool,
-    sql: &str,
-    read_only: bool,
+    script: &SqlScript,
     execution: Option<SqlExecution<'_>>,
-) -> Result<SqlExecuteResult, String> {
+) -> Result<ScriptOutcome, String> {
+    if let Some(rejected) = script.reject_first(
+        sqlserver_sql_editor_allowed_on_read_only_connection,
+        SQLSERVER_READ_ONLY_ERROR,
+    ) {
+        return Ok(rejected);
+    }
     run_registered(
         execution,
         RunningQuery::Unsupported(CANCEL_UNSUPPORTED),
-        run_sql_on_pool(pool, sql, read_only, Instant::now()),
+        run_script(pool, script),
     )
     .await
 }
 
-pub async fn run_sql_on_pool(
-    pool: &SqlServerPool,
+async fn run_script(pool: &SqlServerPool, script: &SqlScript) -> Result<ScriptOutcome, String> {
+    let mut client = get_client_with_retry(pool).await?;
+    let mut error = None;
+    // 出错时服务器可能已自行回滚，因此保留出错之前的状态。
+    let mut in_transaction = false;
+    for sql in &script.statements {
+        let result = match script.stop.check() {
+            Ok(()) => run_sql_on_client(&mut client, sql, script.read_only).await,
+            Err(e) => Err(e),
+        };
+        match result {
+            Ok(result) => {
+                in_transaction = client.in_transaction();
+                (script.on_result)(result);
+            }
+            Err(e) => {
+                error = Some(e);
+                break;
+            }
+        }
+    }
+
+    if in_transaction {
+        // 超时或失败时随后关闭连接，服务器同样会回滚。
+        let _ = tokio::time::timeout(
+            TRANSACTION_CHECK_BUDGET,
+            drain_simple_query(
+                &mut client,
+                "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION",
+                "回滚事务失败",
+            ),
+        )
+        .await;
+    }
+    // 除了只有查询的脚本，都关闭连接，使 USE、SET、临时表等会话状态随之消失。
+    let queries_only = script
+        .statements
+        .iter()
+        .all(|sql| SQLSERVER_DIALECT.leaves_session_unchanged(sql));
+    if error.is_some() || !queries_only {
+        drop(client.take());
+    }
+    Ok(ScriptOutcome {
+        error,
+        transaction: if in_transaction {
+            TransactionEnd::RolledBack
+        } else {
+            TransactionEnd::Closed
+        },
+    })
+}
+
+/// 以批处理而非 sp_executesql 执行：后者结束时会删除临时表、还原 USE 和 SET，
+/// 并在事务数变化时报错误 266。
+async fn run_sql_on_client(
+    client: &mut SqlServerPooledConnection<'_>,
     sql: &str,
     read_only: bool,
-    start: Instant,
 ) -> Result<SqlExecuteResult, String> {
     if read_only && !sqlserver_sql_editor_allowed_on_read_only_connection(sql) {
-        return Err("当前连接为只读模式，仅允许 SELECT/WITH SELECT/SHOWPLAN 等读操作".to_string());
+        return Err(SQLSERVER_READ_ONLY_ERROR.to_string());
     }
-
-    let mut client = get_client_with_retry(pool).await?;
+    let start = Instant::now();
     if SQLSERVER_DIALECT.sql_editor_returns_result_set(sql) {
-        let result = materialize_limited_sql(&mut client, sql, start).await;
-        return client.discard_on_error(result);
+        return materialize_limited_sql(client, sql, start).await;
     }
 
-    if read_only {
-        return Err("当前连接为只读模式，不允许执行 DML/DDL".to_string());
-    }
-
-    let params: [&dyn tiberius::ToSql; 0] = [];
     let affected = client
-        .execute(sql, &params)
+        .execute_batch(sql)
         .await
         .map_err(|e| normalize_sqlserver_error("执行 SQL 失败", e.to_string()))?
         .total();

@@ -3,7 +3,10 @@ use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 use crate::db_ws::db::postgres_error::format_pg_error;
 use crate::db_ws::db::result_budget::{collect_rows, ResultBudget};
 use crate::db_ws::db::row_locator::{primary_key_entries, primary_key_rows};
-use crate::db_ws::db::sql_execution::{run_registered, RunningQuery, SqlExecution};
+use crate::db_ws::db::sql_execution::{
+    run_registered, RunningQuery, ScriptOutcome, SqlExecution, SqlScript, TransactionEnd,
+    TRANSACTION_CHECK_BUDGET,
+};
 use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
 use crate::db_ws::db::sql_utils::{
     ensure_single_explain_statement, explain_statement, pg_id, pg_str, postgres_count_query,
@@ -32,6 +35,7 @@ use serde_json::Value as JsonValue;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
+use tokio_postgres::error::SqlState;
 use tokio_postgres::types::{Format, IsNull, ToSql, Type};
 use tokio_postgres::{CancelToken, NoTls, SimpleQueryMessage};
 use tokio_postgres_rustls::MakeRustlsConnect;
@@ -568,27 +572,28 @@ pub(crate) const POSTGRES_READ_ONLY_ERROR: &str =
     "当前连接为只读模式，仅允许 SELECT/SHOW/EXPLAIN/WITH/TABLE/VALUES 等读操作";
 
 /// 取得连接后才有取消句柄，因此登记晚于建立连接和切换 schema。
-pub async fn execute_sql(
+pub async fn execute_script(
     handle: &PostgresPoolHandle,
-    schema: Option<&str>,
-    sql: &str,
-    read_only: bool,
+    script: &SqlScript,
     execution: Option<SqlExecution<'_>>,
-) -> Result<SqlExecuteResult, String> {
-    if read_only && !sql_editor_allowed_on_read_only_connection(sql) {
-        return Err(POSTGRES_READ_ONLY_ERROR.to_string());
+) -> Result<ScriptOutcome, String> {
+    if let Some(rejected) = script.reject_first(
+        sql_editor_allowed_on_read_only_connection,
+        POSTGRES_READ_ONLY_ERROR,
+    ) {
+        return Ok(rejected);
     }
-
     let client = get_client_with_retry(&handle.pool).await?;
-    set_search_path_if_set(&client, schema).await?;
+    set_search_path_if_set(&client, script.database.as_deref()).await?;
 
     let cancel = PostgresCancelHandle::new(client.cancel_token(), handle.cancel_tls.clone());
-    run_registered(
+    let outcome = run_registered(
         execution,
         RunningQuery::Postgres(Box::new(cancel.clone())),
-        run_sql_on_client(client, sql, read_only, Instant::now(), &cancel),
+        run_script_on_client(client, script, &cancel),
     )
-    .await
+    .await;
+    Ok(outcome)
 }
 
 /// `EXPLAIN ANALYZE` 会真正执行语句，因此只读检查针对拼好的 EXPLAIN 语句，并始终在事务中执行后回滚。
@@ -676,30 +681,81 @@ pub async fn get_session_info(pool: &PgPool, schema: Option<&str>) -> Result<Ses
     })
 }
 
-pub async fn run_sql_on_client(
+async fn run_script_on_client(
     client: deadpool_postgres::Client,
-    sql: &str,
-    read_only: bool,
-    start: Instant,
+    script: &SqlScript,
     cancel: &PostgresCancelHandle,
-) -> Result<SqlExecuteResult, String> {
-    if read_only && !sql_editor_allowed_on_read_only_connection(sql) {
-        cancel.transition_running_to(QueryStatus::Finished);
-        return Err("当前连接为只读模式，不允许执行 DML/DDL".to_string());
+) -> ScriptOutcome {
+    let mut error = None;
+    for sql in &script.statements {
+        let result = if let Err(stopped) = script.stop.check() {
+            Err(stopped)
+        } else if script.read_only && !sql_editor_allowed_on_read_only_connection(sql) {
+            Err(POSTGRES_READ_ONLY_ERROR.to_string())
+        } else {
+            read_sql_result(&client, sql, Instant::now(), cancel).await
+        };
+        match result {
+            Ok(result) => (script.on_result)(result),
+            Err(e) => {
+                error = Some(e);
+                break;
+            }
+        }
     }
 
-    let mut result = read_sql_result(&client, sql, start, cancel).await;
+    // 查询语句不会开启事务，也不会留下需要清理的会话状态。
+    let queries_only = script
+        .statements
+        .iter()
+        .all(|sql| sql_editor_allowed_on_read_only_connection(sql));
     // 完成与取消必须互斥：过期取消句柄不得取消此连接上的下一条查询。
-    if result.is_ok() && !cancel.transition_running_to(QueryStatus::Finished) {
-        result = Err("查询已取消".to_string());
+    let finished = error.is_none() && cancel.transition_running_to(QueryStatus::Finished);
+    if finished && queries_only {
+        return ScriptOutcome {
+            error,
+            transaction: TransactionEnd::Closed,
+        };
     }
-    if result.is_err() {
-        // 错误/取消时不能将仍有未读结果的连接归还连接池。取消请求有时间界限，
+
+    if !finished {
+        // 错误/取消时可能仍有未读结果。取消请求有时间界限，
         // 失败时关闭连接也能终止后端会话，避免为清理而继续排空无限结果。
         let _ = tokio::time::timeout(Duration::from_secs(2), cancel.clone().cancel()).await;
-        drop(deadpool_postgres::Client::take(client));
     }
-    result
+    let transaction = if queries_only {
+        TransactionEnd::Closed
+    } else {
+        tokio::time::timeout(
+            TRANSACTION_CHECK_BUDGET,
+            roll_back_open_transaction(&client),
+        )
+        .await
+        .unwrap_or(TransactionEnd::Unknown)
+    };
+    // 关闭连接，使 SET、临时表、预编译语句等会话状态随之消失。
+    drop(deadpool_postgres::Client::take(client));
+    ScriptOutcome { error, transaction }
+}
+
+/// tokio-postgres 不提供事务状态，借助 SAVEPOINT 判断：它在事务之外会报 25P01，
+/// 在已中止的事务中报 25P02。
+async fn roll_back_open_transaction(client: &tokio_postgres::Client) -> TransactionEnd {
+    const PROBE: &str = "SAVEPOINT connect_studio_probe";
+    let mut probe = client.simple_query(PROBE).await;
+    // 迟到的取消请求可能作用在探测语句上，此时再探测一次。
+    if matches!(&probe, Err(e) if e.code() == Some(&SqlState::QUERY_CANCELED)) {
+        probe = client.simple_query(PROBE).await;
+    }
+    match probe {
+        Err(e) if e.code() == Some(&SqlState::NO_ACTIVE_SQL_TRANSACTION) => TransactionEnd::Closed,
+        Err(e) if e.code() != Some(&SqlState::IN_FAILED_SQL_TRANSACTION) => TransactionEnd::Unknown,
+        _ => {
+            // 回滚失败时随后关闭连接，服务器同样会回滚。
+            let _ = client.simple_query("ROLLBACK").await;
+            TransactionEnd::RolledBack
+        }
+    }
 }
 
 /// simple_query 的结果只有文本，不带列类型，因此先预编译同一条语句取得类型（域类型已解析为基础类型）。

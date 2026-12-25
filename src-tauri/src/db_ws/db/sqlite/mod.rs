@@ -70,19 +70,21 @@ pub async fn close_pool(pool: &Pool) -> Result<(), String> {
     let mut result = Ok(());
     for connection in idle {
         let closed = connection
-            .interact(|connection| {
-                // interact 只提供可变引用：换入内存库以取得所有权，在阻塞线程内同步关闭。
-                let placeholder = rusqlite::Connection::open_in_memory()?;
-                std::mem::replace(connection, placeholder)
-                    .close()
-                    .map_err(|(_, error)| error)
-            })
+            .interact(close_connection)
             .await
             .map_err(|e| format!("SQLite 关闭任务失败: {}", e))
             .and_then(|closed| closed.map_err(|e| format!("关闭 SQLite 连接失败: {}", e)));
         result = result.and(closed);
     }
     result
+}
+
+/// 在阻塞线程内同步关闭连接。interact 只提供可变引用，因此换入内存库以取得所有权。
+fn close_connection(connection: &mut rusqlite::Connection) -> rusqlite::Result<()> {
+    let placeholder = rusqlite::Connection::open_in_memory()?;
+    std::mem::replace(connection, placeholder)
+        .close()
+        .map_err(|(_, error)| error)
 }
 
 pub async fn test_pool(pool: &Pool) -> Result<(), String> {

@@ -429,14 +429,29 @@ export const commands = {
 	/** 按完整主键批量读取完整值；指定列时自动补齐主键，不经过分页预览。 */
 	queryFullRows: (connId: string, database: string, table: string, primaryKeyColumn: string, primaryKeyValues: Value[], primaryKeys: { [key in string]: Value }[] | null, selectColumns: string[] | null, options?: InvokeOptions) => __TAURI_INVOKE<QueryResult>("query_full_rows", { connId, database, table, primaryKeyColumn, primaryKeyValues, primaryKeys, selectColumns }, options),
 	/**
-	 * 执行任意 SQL 语句。
+	 * 执行单条 SQL 语句。
 	 * 
 	 * 传入 `execution_id` 时，会登记本次执行，使前端可通过
 	 * `cancel_query(conn_id, execution_id)` 取消运行中的查询；执行结束（成功或失败）后自动注销。
 	 */
 	executeSql: (connId: string, database: string | null, sql: string, executionId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SqlExecuteResult_Serialize>("execute_sql", { connId, database, sql, executionId }, options),
 	/**
-	 * 取消由 `execute_sql` 以相同 `execution_id` 登记的运行中查询，取消方式由引擎决定。
+	 * 在同一个会话中依次执行多条 SQL 语句，遇到错误即停止。每条语句成功后立即经 `on_result` 回传结果。
+	 * 
+	 * 执行结束时仍未提交的事务会被回滚，并在返回值的 `notice` 中说明。返回值可能先于 `on_result`
+	 * 的消息到达前端，前端按 `completed` 等待。
+	 * 
+	 * 传入 `execution_id` 时，会登记本次执行，使前端可通过
+	 * `cancel_query(conn_id, execution_id)` 取消运行中的语句和后续语句；执行结束（成功或失败）后自动注销。
+	 */
+	executeSqlScript: (connId: string, database: string | null, statements: string[], executionId: string | null, onResult: Channel<SqlExecuteResult_Serialize>, options?: InvokeOptions) => __TAURI_INVOKE<SqlScriptSummary_Serialize>("execute_sql_script", { connId, database, statements, executionId, onResult }, options),
+	/**
+	 * 停止由 `execute_sql_script` 以相同 `execution_id` 登记的脚本：不再执行后续语句，
+	 * 遗留的事务回滚，执行中的语句不受影响。用于标签页关闭等不再需要结果的场景。
+	 */
+	stopSqlScript: (connId: string, executionId: string, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("stop_sql_script", { connId, executionId }, options),
+	/**
+	 * 取消由 `execute_sql_script` 或 `execute_sql` 以相同 `execution_id` 登记的运行中查询，取消方式由引擎决定。
 	 * 
 	 * MySQL 使用独立物理连接执行 KILL QUERY；早到取消短暂保留，已完成返回 `false`。
 	 */
@@ -4593,6 +4608,29 @@ export type SqlExecuteResult_Serialize = {
 	message: string,
 	/**  执行耗时 (毫秒) */
 	execution_time_ms: number,
+};
+
+/**  一次执行多条语句的结束状态，各语句的结果另行逐条回传 */
+export type SqlScriptSummary = SqlScriptSummary_Serialize | SqlScriptSummary_Deserialize;
+
+/**  一次执行多条语句的结束状态，各语句的结果另行逐条回传 */
+export type SqlScriptSummary_Deserialize = {
+	/**  成功并已回传结果的语句数 */
+	completed: number,
+	/**  停止执行的原因，属于第 `completed + 1` 条语句 */
+	error?: string | null,
+	/**  需要告知用户的情况，如未提交的事务已回滚 */
+	notice?: string | null,
+};
+
+/**  一次执行多条语句的结束状态，各语句的结果另行逐条回传 */
+export type SqlScriptSummary_Serialize = {
+	/**  成功并已回传结果的语句数 */
+	completed: number,
+	/**  停止执行的原因，属于第 `completed + 1` 条语句 */
+	error: string | null,
+	/**  需要告知用户的情况，如未提交的事务已回滚 */
+	notice: string | null,
 };
 
 export type SseEvent = { event: "open"; status: number } | { event: "chunk"; text: string } | { event: "end" };

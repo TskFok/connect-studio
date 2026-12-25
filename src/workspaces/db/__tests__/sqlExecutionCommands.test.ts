@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),
+  Channel: class {
+    constructor(public onmessage: (message: unknown) => void) {}
+  },
 }));
 
 import { invoke } from "@tauri-apps/api/core";
@@ -32,6 +35,44 @@ describe("tauriCommands SQL 执行与取消", () => {
       sql: "SELECT 2",
       executionId: "exec-123",
     }, undefined);
+  });
+
+  it("executeSqlScript 等全部结果送达后才完成，即使命令先返回", async () => {
+    let channel!: { onmessage: (message: unknown) => void };
+    vi.mocked(invoke).mockImplementation(async (_command, args) => {
+      channel = (args as { onResult: typeof channel }).onResult;
+      channel.onmessage("r1");
+      return { completed: 2, error: "失败", notice: null };
+    });
+    const received: unknown[] = [];
+    const run = api.executeSqlScript(
+      "cid",
+      "db",
+      ["SELECT 1", "SELECT 2", "SELECT x"],
+      "exec-1",
+      (result) => received.push(result)
+    );
+    let finished = false;
+    void run.then(() => {
+      finished = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve));
+    expect(finished).toBe(false);
+
+    channel.onmessage("r2");
+    expect(await run).toMatchObject({ completed: 2, error: "失败" });
+    expect(received).toEqual(["r1", "r2"]);
+    expect(invoke).toHaveBeenCalledWith(
+      "execute_sql_script",
+      {
+        connId: "cid",
+        database: "db",
+        statements: ["SELECT 1", "SELECT 2", "SELECT x"],
+        executionId: "exec-1",
+        onResult: channel,
+      },
+      undefined
+    );
   });
 
   it("cancelQuery 调用 cancel_query 命令", async () => {

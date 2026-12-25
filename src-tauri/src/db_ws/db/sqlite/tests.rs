@@ -1,4 +1,5 @@
 use super::*;
+use crate::db_ws::db::sql_execution::test_support;
 use crate::db_ws::db::table_request::TableDataRequest;
 use crate::db_ws::models::types::{
     AddColumnRequest, CreateIndexColumn, CreateIndexRequest, CreateTableColumnDef,
@@ -11,6 +12,26 @@ use std::fs;
 use std::path::PathBuf;
 use std::time::Instant;
 use uuid::Uuid;
+
+/// 执行单条语句的脚本。
+async fn run_sql(
+    pool: &Pool,
+    sql: &str,
+    read_only: bool,
+    cancellation: &TableQueryCancellation,
+) -> Result<crate::db_ws::models::types::SqlExecuteResult, String> {
+    let (script, results) = test_support::script(None, &[sql], read_only);
+    let outcome = sql::run_script(pool, script, cancellation).await?;
+    test_support::single(outcome, &results)
+}
+
+async fn run_sql_on_pool(
+    pool: &Pool,
+    sql: &str,
+    read_only: bool,
+) -> Result<crate::db_ws::models::types::SqlExecuteResult, String> {
+    run_sql(pool, sql, read_only, &TableQueryCancellation::default()).await
+}
 
 #[tokio::test]
 async fn metadata_batch_contract_empty_and_oversized_do_not_acquire_sqlite() {
@@ -199,9 +220,7 @@ async fn table_and_full_rows_result_budget_reject_oversized_payload_and_pool_rec
     .unwrap();
     assert_eq!(empty.columns, vec!["name"]);
     assert!(empty.rows.is_empty());
-    let next = run_sql_on_pool(&pool, "SELECT 42", true, Instant::now())
-        .await
-        .unwrap();
+    let next = run_sql_on_pool(&pool, "SELECT 42", true).await.unwrap();
     assert_eq!(next.rows.unwrap(), vec![vec![serde_json::json!(42)]]);
 }
 
@@ -1097,11 +1116,10 @@ async fn sqlite_sql_that_commits_despite_cancellation_reports_success() {
     .unwrap();
     drop(conn);
 
-    let result = sql::run_sql_cancellable(
+    let result = run_sql(
         &pool,
         "INSERT INTO users(name) VALUES ('Ada')",
         false,
-        Instant::now(),
         &token,
     )
     .await
@@ -1109,14 +1127,9 @@ async fn sqlite_sql_that_commits_despite_cancellation_reports_success() {
     assert!(token.is_cancelled());
     assert_eq!(result.affected_rows, Some(1));
     // 遗留的取消不影响同一连接上的后续查询。
-    let count = run_sql_on_pool(
-        &pool,
-        "SELECT COUNT(*) FROM users WHERE name = 'Ada'",
-        true,
-        Instant::now(),
-    )
-    .await
-    .unwrap();
+    let count = run_sql_on_pool(&pool, "SELECT COUNT(*) FROM users WHERE name = 'Ada'", true)
+        .await
+        .unwrap();
     assert_eq!(count.rows.unwrap(), vec![vec![serde_json::json!(1)]]);
     drop(pool);
     let _ = fs::remove_file(path);
@@ -1392,7 +1405,7 @@ async fn sqlite_batch_test_seed(pool: &Pool, sql: &str) {
 }
 
 async fn sqlite_batch_test_rows(pool: &Pool, sql: &str) -> Vec<Vec<JsonValue>> {
-    run_sql_on_pool(pool, sql, true, Instant::now())
+    run_sql_on_pool(pool, sql, true)
         .await
         .expect("query batch update result")
         .rows
@@ -2170,14 +2183,9 @@ async fn sqlite_table_and_column_ddl_supports_safe_subset() {
 async fn sqlite_run_sql_returns_select_rows_and_columns() {
     let (pool, path) = test_pool_with_schema().await;
 
-    let result = run_sql_on_pool(
-        &pool,
-        "SELECT id, name FROM users ORDER BY id",
-        false,
-        Instant::now(),
-    )
-    .await
-    .expect("run select");
+    let result = run_sql_on_pool(&pool, "SELECT id, name FROM users ORDER BY id", false)
+        .await
+        .expect("run select");
 
     assert_eq!(result.result_type, "select");
     assert_eq!(
@@ -2198,7 +2206,6 @@ async fn sqlite_run_sql_returns_affected_rows_for_modify_statement() {
         &pool,
         "INSERT INTO users (id, name) VALUES (3, 'Cara')",
         false,
-        Instant::now(),
     )
     .await
     .expect("run insert");
@@ -2215,7 +2222,7 @@ async fn sqlite_run_sql_returns_affected_rows_for_modify_statement() {
 async fn sqlite_run_sql_enforces_read_only_sql_allowlist() {
     let (pool, path) = test_pool_with_schema().await;
 
-    let pragma = run_sql_on_pool(&pool, "PRAGMA table_info(users)", true, Instant::now())
+    let pragma = run_sql_on_pool(&pool, "PRAGMA table_info(users)", true)
         .await
         .expect("readonly pragma");
     assert_eq!(pragma.result_type, "select");
@@ -2224,7 +2231,6 @@ async fn sqlite_run_sql_enforces_read_only_sql_allowlist() {
         &pool,
         "INSERT INTO users (id, name) VALUES (4, 'Dora')",
         true,
-        Instant::now(),
     )
     .await
     .expect_err("readonly insert rejected");
@@ -2246,7 +2252,6 @@ async fn sqlite_run_sql_rejects_select_results_over_row_limit() {
             )
             SELECT x FROM cnt",
         false,
-        Instant::now(),
     )
     .await
     .expect_err("row limit exceeded");
@@ -2263,14 +2268,9 @@ async fn sqlite_run_sql_rejects_select_results_over_row_limit() {
 async fn sqlite_run_sql_rejects_select_results_over_byte_limit() {
     let (pool, path) = test_pool_with_schema().await;
 
-    let err = run_sql_on_pool(
-        &pool,
-        "SELECT hex(zeroblob(16777217)) AS payload",
-        false,
-        Instant::now(),
-    )
-    .await
-    .expect_err("byte limit exceeded");
+    let err = run_sql_on_pool(&pool, "SELECT hex(zeroblob(16777217)) AS payload", false)
+        .await
+        .expect_err("byte limit exceeded");
 
     assert_eq!(
         err,

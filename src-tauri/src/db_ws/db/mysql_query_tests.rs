@@ -1,5 +1,21 @@
 use super::*;
+use crate::db_ws::db::mysql_sql::execute_mysql_script;
+use crate::db_ws::db::sql_execution::test_support;
+use crate::db_ws::models::types::SqlExecuteResult;
 use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// 执行单条语句的脚本。
+pub(super) async fn execute_mysql_sql(
+    pool: mysql_async::Pool,
+    guard: Option<MysqlQueryGuard>,
+    database: Option<String>,
+    sql: String,
+    read_only: bool,
+) -> Result<SqlExecuteResult, String> {
+    let (script, results) = test_support::script(database, &[&sql], read_only);
+    let outcome = execute_mysql_script(pool, guard, script).await?;
+    test_support::single(outcome, &results)
+}
 
 #[tokio::test]
 async fn mysql_query_early_cancel_stops_acquisition() {
@@ -455,7 +471,7 @@ async fn mysql_query_execution_uses_driver_thread_id() {
     let pool = mysql_async::Pool::new(server.opts.clone());
     let registry = MysqlQueryRegistry::default();
     let guard = registry.register("a", "driver").unwrap();
-    let run = crate::db_ws::db::mysql_sql::execute_mysql_sql(
+    let run = execute_mysql_sql(
         pool.clone(),
         Some(guard),
         Some("hold".into()),
@@ -504,7 +520,7 @@ async fn mysql_query_cancel_during_wait_or_use_prevents_sql() {
     let leases = (a.unwrap(), b.unwrap(), c.unwrap(), d.unwrap(), e.unwrap());
     let registry = MysqlQueryRegistry::default();
     let guard = registry.register("a", "wait").unwrap();
-    let run = crate::db_ws::db::mysql_sql::execute_mysql_sql(
+    let run = execute_mysql_sql(
         pool.clone(),
         Some(guard),
         None,
@@ -529,7 +545,7 @@ async fn mysql_query_error_and_success_unregister() {
     let pool = mysql_async::Pool::new(server.opts.clone());
     let registry = MysqlQueryRegistry::default();
     let guard = registry.register("a", "ok").unwrap();
-    assert!(crate::db_ws::db::mysql_sql::execute_mysql_sql(
+    assert!(execute_mysql_sql(
         pool.clone(),
         Some(guard),
         None,
@@ -540,7 +556,7 @@ async fn mysql_query_error_and_success_unregister() {
     .is_ok());
     assert!(!registry.cancel("a", "ok").await.unwrap());
     let guard = registry.register("a", "error").unwrap();
-    let err = crate::db_ws::db::mysql_sql::execute_mysql_sql(
+    let err = execute_mysql_sql(
         pool.clone(),
         Some(guard),
         None,
@@ -551,7 +567,7 @@ async fn mysql_query_error_and_success_unregister() {
     .unwrap_err();
     assert!(err.contains("synthetic query error"));
     assert!(!registry.cancel("a", "error").await.unwrap());
-    assert!(crate::db_ws::db::mysql_sql::execute_mysql_sql(
+    assert!(execute_mysql_sql(
         pool.clone(),
         None,
         None,
@@ -582,7 +598,7 @@ async fn mysql_query_dropped_execution_waiter_keeps_original_lease() {
     let pool = mysql_async::Pool::new(server.opts.clone());
     let registry = MysqlQueryRegistry::default();
     let guard = registry.register("a", "abort").unwrap();
-    let execution = tokio::spawn(crate::db_ws::db::mysql_sql::execute_mysql_sql(
+    let execution = tokio::spawn(execute_mysql_sql(
         pool.clone(),
         Some(guard),
         Some("hold".into()),
@@ -647,7 +663,7 @@ async fn mysql_query_budget_error_discards_stalled_multi_result_connection() {
     let guard = registry.register("a", "budget").unwrap();
     let result = tokio::time::timeout(
         Duration::from_secs(5),
-        crate::db_ws::db::mysql_sql::execute_mysql_sql(
+        execute_mysql_sql(
             pool.clone(),
             Some(guard),
             None,
@@ -670,7 +686,7 @@ async fn mysql_query_budget_error_discards_stalled_multi_result_connection() {
     .expect("错误连接仍在后台排空结果，池槽没有有界释放");
     assert_eq!(metrics.connections_in_pool.load(Ordering::SeqCst), 0);
     server.release_use.add_permits(1);
-    assert!(crate::db_ws::db::mysql_sql::execute_mysql_sql(
+    assert!(execute_mysql_sql(
         pool.clone(),
         None,
         None,

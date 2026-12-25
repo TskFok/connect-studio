@@ -19,6 +19,7 @@ import {
 } from "../utils/resultCacheBudget";
 import type { SqlExecuteResult } from "../types";
 import { subscribeSqlCompletionInvalidation } from "../utils/sqlCompletionInvalidation";
+import { mockSqlScript } from "./mocks/sqlScript";
 import { renderToaster } from "./renderToaster";
 
 const { exportedSheets } = vi.hoisted(() => ({
@@ -150,6 +151,7 @@ describe("SqlEditor 多语句结果标签", () => {
       }
     );
     vi.mocked(api.executeSql).mockReset();
+    mockSqlScript();
     vi.mocked(api.explainSql).mockReset();
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
@@ -331,6 +333,11 @@ describe("SqlEditor 多语句结果标签", () => {
       });
       expect(cache.enforce().retainedBytes).toBe(0);
       expect(first.rows).toEqual([]);
+      expect(api.stopSqlScript).toHaveBeenCalledTimes(1);
+      expect(api.stopSqlScript).toHaveBeenCalledWith(
+        connection.connId,
+        vi.mocked(api.executeSqlScript).mock.calls[0][3]
+      );
       await act(async () => finish(selectResult("late")));
       expect(api.executeSql).toHaveBeenCalledTimes(2);
       expect(cache.enforce().retainedBytes).toBe(0);
@@ -956,6 +963,43 @@ describe("SqlEditor 多语句结果标签", () => {
     expect(screen.getByText("successful-row")).toBeInTheDocument();
     expect(screen.queryByText(/测试查询失败/)).not.toBeInTheDocument();
     expect(screen.queryByText("SELECT missing_column")).not.toBeInTheDocument();
+  });
+
+  it("整段 SQL 一次提交给后端，共用一个会话", async () => {
+    vi.mocked(api.executeSql).mockResolvedValue(selectResult("ok"));
+    const tabId = openSqlTab("USE pb; SELECT 1; SELECT 2");
+    render(<SqlEditor tabId={tabId} />);
+    await execute();
+
+    expect(api.executeSqlScript).toHaveBeenCalledTimes(1);
+    expect(api.executeSqlScript).toHaveBeenCalledWith(
+      connection.connId,
+      null,
+      ["USE pb", "SELECT 1", "SELECT 2"],
+      expect.any(String),
+      expect.any(Function)
+    );
+    expect(api.stopSqlScript).not.toHaveBeenCalled();
+  });
+
+  it.each(["成功", "失败"])("脚本%s时提示未提交的事务已回滚", async (end) => {
+    const notice = "事务未提交，已自动回滚";
+    mockSqlScript(notice);
+    vi.mocked(api.executeSql).mockResolvedValueOnce(selectResult("ok"));
+    if (end === "失败")
+      vi.mocked(api.executeSql).mockRejectedValueOnce(new Error("语法错误"));
+    else vi.mocked(api.executeSql).mockResolvedValueOnce(selectResult("kept"));
+    const tabId = openSqlTab("BEGIN; SELECT 1");
+    render(<SqlEditor tabId={tabId} />);
+    await execute();
+
+    expect(await screen.findByText(notice)).toBeInTheDocument();
+    const { statementResults } =
+      useDatabaseStore.getState().sqlTabResults[tabId];
+    expect(statementResults).toHaveLength(2);
+    expect(statementResults![1].error).toBe(
+      end === "失败" ? "Error: 语法错误" : null
+    );
   });
 
   it("再次执行替换旧结果，并为单条语句保留 SQL 1 标签", async () => {

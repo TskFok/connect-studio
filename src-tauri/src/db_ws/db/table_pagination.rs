@@ -281,12 +281,9 @@ pub async fn with_table_metadata_invalidation<T>(
 
 pub fn invalidate_metadata_after_sql_result(
     connection: &str,
-    result: &Result<crate::db_ws::models::types::SqlExecuteResult, String>,
+    result: &crate::db_ws::models::types::SqlExecuteResult,
 ) {
-    if result
-        .as_ref()
-        .is_ok_and(|result| result.result_type == "modify")
-    {
+    if result.result_type == "modify" {
         invalidate_table_metadata(connection, None, None);
     }
 }
@@ -710,7 +707,7 @@ mod tests {
     }
 
     #[test]
-    fn metadata_cache_sql_editor_only_successful_modify_results_invalidate() {
+    fn metadata_cache_sql_editor_only_modify_results_invalidate() {
         let ctx = context();
         let result = crate::db_ws::models::types::SqlExecuteResult {
             result_type: "select".into(),
@@ -721,16 +718,14 @@ mod tests {
             execution_time_ms: 0,
         };
         remember_metadata(&ctx, metadata());
-        invalidate_metadata_after_sql_result(&ctx.connection, &Ok(result.clone()));
-        assert!(cached_table_metadata(&ctx).is_some());
-        invalidate_metadata_after_sql_result(&ctx.connection, &Err("SQL failed".into()));
+        invalidate_metadata_after_sql_result(&ctx.connection, &result);
         assert!(cached_table_metadata(&ctx).is_some());
         invalidate_metadata_after_sql_result(
             &ctx.connection,
-            &Ok(crate::db_ws::models::types::SqlExecuteResult {
+            &crate::db_ws::models::types::SqlExecuteResult {
                 result_type: "modify".into(),
                 ..result
-            }),
+            },
         );
         assert!(cached_table_metadata(&ctx).is_none());
     }

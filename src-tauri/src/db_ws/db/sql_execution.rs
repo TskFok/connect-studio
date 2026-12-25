@@ -1,12 +1,77 @@
-//! SQL 编辑器执行的登记入口。登记表由应用状态持有，命令层把它借给适配器：
+//! SQL 编辑器执行的脚本、结果与登记入口。登记表由应用状态持有，命令层把它借给适配器：
 //! 各引擎能够登记的时机不同，由适配器决定何时登记。
 
 use crate::db_ws::db::mysql_query::MysqlQueryRegistry;
 use crate::db_ws::db::postgres::PostgresCancelHandle;
 use crate::db_ws::db::table_query::QueryCancellation;
+use crate::db_ws::models::types::SqlExecuteResult;
 use std::collections::HashMap;
 use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::Mutex;
+
+/// 语句成功后立即回传结果，不等整个脚本结束，避免同时占用全部结果的内存。
+pub type ResultSink = Arc<dyn Fn(SqlExecuteResult) + Send + Sync>;
+
+/// 执行出错后检查事务状态的时间上限：未读完的结果可能需要很久才能排空。
+pub const TRANSACTION_CHECK_BUDGET: Duration = Duration::from_secs(2);
+
+/// 一次执行的全部语句，依次在同一个会话中运行，遇到错误即停止。
+///
+/// 会话状态（当前库、变量、临时表、事务）不会带到下一次执行，也不会影响表格编辑等其他操作。
+#[derive(Clone)]
+pub struct SqlScript {
+    pub database: Option<String>,
+    pub statements: Vec<String>,
+    pub read_only: bool,
+    pub on_result: ResultSink,
+    /// 每条语句开始前检查：取消后不再执行后续语句，但不中断执行中的语句。
+    pub stop: QueryCancellation,
+}
+
+impl SqlScript {
+    /// 只读连接上的首条语句就不允许执行时，无需登记和建立连接即可拒绝。
+    /// 后续语句由引擎在轮到它时检查，此前的查询照常执行。
+    pub fn reject_first(&self, allowed: fn(&str) -> bool, message: &str) -> Option<ScriptOutcome> {
+        let first = self.statements.first()?;
+        (self.read_only && !allowed(first)).then(|| ScriptOutcome {
+            error: Some(message.to_string()),
+            transaction: TransactionEnd::Closed,
+        })
+    }
+}
+
+/// 脚本结束时会话中事务的去向。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TransactionEnd {
+    /// 没有遗留事务。
+    Closed,
+    /// 遗留的事务已回滚。
+    RolledBack,
+    /// 未能确认事务状态，会话已关闭，由服务器回滚。
+    Unknown,
+}
+
+impl TransactionEnd {
+    /// 返回给用户的提示；没有遗留事务时为 `None`。
+    pub fn notice(self) -> Option<&'static str> {
+        match self {
+            Self::Closed => None,
+            Self::RolledBack => {
+                Some("事务未提交，已自动回滚；请把 BEGIN 到 COMMIT 放在同一次执行中")
+            }
+            Self::Unknown => Some("无法确认事务是否已结束，会话已关闭，未提交的改动不会生效"),
+        }
+    }
+}
+
+/// 脚本的结束状态。`error` 属于第一条没有回传结果的语句。
+#[derive(Debug, PartialEq, Eq)]
+pub struct ScriptOutcome {
+    pub error: Option<String>,
+    pub transaction: TransactionEnd,
+}
 
 #[derive(Clone)]
 pub enum RunningQuery {
@@ -64,4 +129,37 @@ pub async fn run_registered<T>(
     let result = future.await;
     running_queries.lock().await.remove(id);
     result
+}
+
+#[cfg(test)]
+pub(crate) mod test_support {
+    use super::*;
+
+    pub type Results = Arc<parking_lot::Mutex<Vec<SqlExecuteResult>>>;
+
+    /// 把回传的结果收集起来的脚本。
+    pub fn script(
+        database: Option<String>,
+        statements: &[&str],
+        read_only: bool,
+    ) -> (SqlScript, Results) {
+        let results = Results::default();
+        let sink = results.clone();
+        let script = SqlScript {
+            database,
+            statements: statements.iter().map(|sql| sql.to_string()).collect(),
+            read_only,
+            on_result: Arc::new(move |result| sink.lock().push(result)),
+            stop: QueryCancellation::default(),
+        };
+        (script, results)
+    }
+
+    /// 单条语句的脚本的执行结果。
+    pub fn single(outcome: ScriptOutcome, results: &Results) -> Result<SqlExecuteResult, String> {
+        match outcome.error {
+            Some(error) => Err(error),
+            None => Ok(results.lock().pop().expect("语句没有回传结果")),
+        }
+    }
 }

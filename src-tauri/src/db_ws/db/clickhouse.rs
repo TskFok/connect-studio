@@ -2,7 +2,9 @@ use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 use crate::db_ws::db::result_budget::{
     result_bytes_exceeded, ResultBudget, MAX_RESULT_BYTES, MAX_RESULT_ROWS,
 };
-use crate::db_ws::db::sql_execution::{run_registered, RunningQuery, SqlExecution};
+use crate::db_ws::db::sql_execution::{
+    run_registered, RunningQuery, ScriptOutcome, SqlExecution, SqlScript, TransactionEnd,
+};
 use crate::db_ws::db::sql_utils::{explain_statement, validate_sql_input, validate_where_clause};
 use crate::db_ws::db::table_query::TableQueryCancellation;
 use crate::db_ws::db::table_request::TableDataRequest;
@@ -1177,20 +1179,30 @@ fn client_for_database(client: &Client, database: Option<&str>) -> Client {
 }
 
 /// 执行前登记，使执行中的取消得到明确的不支持提示。
-pub async fn execute_sql(
+pub async fn execute_script(
     client: &Client,
-    database: Option<&str>,
-    sql: &str,
-    read_only: bool,
+    script: &SqlScript,
     execution: Option<SqlExecution<'_>>,
-) -> Result<SqlExecuteResult, String> {
-    let client = client_for_database(client, database);
-    run_registered(
+) -> Result<ScriptOutcome, String> {
+    let client = client_for_database(client, script.database.as_deref());
+    let run = async {
+        for sql in &script.statements {
+            script.stop.check()?;
+            let result = run_sql_on_client(&client, sql, script.read_only, Instant::now()).await?;
+            (script.on_result)(result);
+        }
+        Ok::<_, String>(())
+    };
+    let result = run_registered(
         execution,
         RunningQuery::Unsupported("ClickHouse 暂不支持主动取消查询"),
-        run_sql_on_client(&client, sql, read_only, Instant::now()),
+        run,
     )
-    .await
+    .await;
+    Ok(ScriptOutcome {
+        error: result.err(),
+        transaction: TransactionEnd::Closed,
+    })
 }
 
 pub async fn explain_sql(

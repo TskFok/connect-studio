@@ -4,15 +4,17 @@ use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::mysql_query::{finish_mysql_execution, MysqlQueryGuard};
 use crate::db_ws::db::mysql_value::mysql_row_to_json;
 use crate::db_ws::db::result_budget::ResultBudget;
-use crate::db_ws::db::sql_execution::SqlExecution;
+use crate::db_ws::db::sql_execution::{ScriptOutcome, SqlExecution, SqlScript, TransactionEnd};
 use crate::db_ws::db::sql_script::SqlImportDialect;
 use crate::db_ws::db::sql_utils::{
     ensure_single_explain_statement, esc_id, explain_statement,
     mysql_sql_editor_allowed_on_read_only_connection, validate_sql_input,
 };
 use crate::db_ws::models::types::{SessionInfo, SqlExecuteResult};
+use mysql_async::consts::StatusFlags;
 use mysql_async::prelude::*;
-use mysql_async::{Pool, Row, Value as MyValue};
+use mysql_async::{ChangeUserOpts, Pool, Row, Value as MyValue};
+use std::future::Future;
 use std::time::Instant;
 
 pub(crate) const MYSQL_READ_ONLY_ERROR: &str =
@@ -222,17 +224,17 @@ async fn fetch_session_query_timeout_ms(conn: &mut mysql_async::Conn) -> u64 {
     0
 }
 
-/// 若指定了非空数据库名，则在该连接上执行 `USE <db>` 切库（标识符已转义）。
-async fn use_database_if_set(
+/// 切换到指定的库；没有指定时恢复连接配置的默认库（可能没有）。
+/// 连接归还连接池时的重置不会还原当前库，否则语句会落到上一次使用者切换到的库中。
+async fn select_database(
     conn: &mut mysql_async::Conn,
     database: Option<&str>,
 ) -> Result<(), String> {
-    if let Some(db) = database.filter(|db| !db.is_empty()) {
-        conn.query_drop(format!("USE {}", esc_id(db)))
-            .await
-            .map_err(|e| format!("切换数据库失败: {}", e))?;
+    match database.filter(|db| !db.is_empty()) {
+        Some(db) => conn.query_drop(format!("USE {}", esc_id(db))).await,
+        None => conn.change_user(ChangeUserOpts::default()).await,
     }
-    Ok(())
+    .map_err(|e| format!("切换数据库失败: {}", e))
 }
 
 /// 在给定连接上执行单条 SQL（结果集 / USE / DML-DDL 三类），不涉及连接获取与取消登记。
@@ -282,57 +284,111 @@ async fn run_sql_on_conn(
     }
 }
 
-/// 带标识的执行任务独立持有连接：IPC 等待被丢弃也不提前释放租约。
-/// 取消与自然完成在 finish 内仲裁，任何取消或错误都丢弃原连接。
-pub(crate) async fn execute_mysql_sql(
-    pool: Pool,
-    guard: Option<MysqlQueryGuard>,
-    database: Option<String>,
-    sql: String,
-    read_only: bool,
-) -> Result<SqlExecuteResult, String> {
-    if let Some(guard) = guard {
-        return tokio::spawn(async move {
-            let mut conn = guard.run(get_conn_with_retry(&pool)).await?;
-            let result = async {
-                guard.attach_connection(u64::from(conn.id()), conn.opts().clone())?;
-                guard
-                    .run(use_database_if_set(&mut conn, database.as_deref()))
-                    .await?;
-                guard
-                    .run(run_sql_on_conn(&mut conn, &sql, read_only, Instant::now()))
-                    .await
-            }
-            .await;
-            finish_mysql_execution(conn, result, &guard).await
-        })
-        .await
-        .map_err(|_| "查询任务异常退出，请刷新确认执行结果".to_string())?;
-    }
-
-    // 无执行标识沿用普通调用路径，不启用取消登记，也不重试用户 SQL。
-    let mut conn = get_conn_with_retry(&pool).await?;
+/// 依次执行脚本，结束时回滚遗留的事务。出错时不主动回滚，由调用方关闭连接，服务器随之回滚。
+async fn run_script_on_conn(
+    conn: &mut mysql_async::Conn,
+    guard: Option<&MysqlQueryGuard>,
+    script: &SqlScript,
+) -> (Result<(), String>, TransactionEnd) {
+    // 出错的语句不返回事务状态，因此沿用上一条成功语句的状态。
+    let mut in_transaction = false;
     let result = async {
-        use_database_if_set(&mut conn, database.as_deref()).await?;
-        run_sql_on_conn(&mut conn, &sql, read_only, Instant::now()).await
+        run_guarded(guard, select_database(conn, script.database.as_deref())).await?;
+        for sql in &script.statements {
+            script.stop.check()?;
+            if script.read_only && !mysql_sql_editor_allowed_on_read_only_connection(sql) {
+                return Err(MYSQL_READ_ONLY_ERROR.to_string());
+            }
+            let result = run_guarded(
+                guard,
+                run_sql_on_conn(conn, sql, script.read_only, Instant::now()),
+            )
+            .await?;
+            in_transaction = conn.last_ok_packet().is_some_and(|ok| {
+                ok.status_flags()
+                    .contains(StatusFlags::SERVER_STATUS_IN_TRANS)
+            });
+            (script.on_result)(result);
+        }
+        if in_transaction {
+            // 归还连接池时的重置也会回滚，但在后台进行；这里等待回滚完成后再返回。
+            // 失败时连接已不可用，服务器同样会回滚。
+            let _ = run_guarded(guard, async {
+                conn.query_drop("ROLLBACK").await.map_err(|e| e.to_string())
+            })
+            .await;
+        }
+        Ok(())
     }
     .await;
-    if result.is_err() {
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), conn.disconnect()).await;
+    let transaction = if in_transaction {
+        TransactionEnd::RolledBack
+    } else {
+        TransactionEnd::Closed
+    };
+    (result, transaction)
+}
+
+async fn run_guarded<T>(
+    guard: Option<&MysqlQueryGuard>,
+    future: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    match guard {
+        Some(guard) => guard.run(future).await,
+        None => future.await,
     }
-    result
+}
+
+/// 带标识的执行任务独立持有连接：IPC 等待被丢弃也不提前释放租约。
+/// 取消与自然完成在 finish 内仲裁，任何取消或错误都丢弃原连接。
+pub(crate) async fn execute_mysql_script(
+    pool: Pool,
+    guard: Option<MysqlQueryGuard>,
+    script: SqlScript,
+) -> Result<ScriptOutcome, String> {
+    let Some(guard) = guard else {
+        // 无执行标识沿用普通调用路径，不启用取消登记，也不重试用户 SQL。
+        let mut conn = get_conn_with_retry(&pool).await?;
+        let (result, transaction) = run_script_on_conn(&mut conn, None, &script).await;
+        if result.is_err() {
+            let _ =
+                tokio::time::timeout(std::time::Duration::from_secs(2), conn.disconnect()).await;
+        }
+        return Ok(ScriptOutcome {
+            error: result.err(),
+            transaction,
+        });
+    };
+    tokio::spawn(async move {
+        let mut conn = guard.run(get_conn_with_retry(&pool)).await?;
+        let (result, transaction) =
+            match guard.attach_connection(u64::from(conn.id()), conn.opts().clone()) {
+                Ok(()) => run_script_on_conn(&mut conn, Some(&guard), &script).await,
+                Err(error) => (Err(error), TransactionEnd::Closed),
+            };
+        let succeeded = result.is_ok();
+        let finished = finish_mysql_execution(conn, result, &guard).await;
+        Ok(ScriptOutcome {
+            // 全部语句已经成功时，迟到的取消只决定连接是否丢弃。
+            error: finished.err().filter(|_| !succeeded),
+            transaction,
+        })
+    })
+    .await
+    .map_err(|_| "查询任务异常退出，请刷新确认执行结果".to_string())?
 }
 
 /// 等待业务连接池前登记，早到取消与池等待期间的取消均可停止后续 SQL。
-pub async fn execute_sql(
+pub async fn execute_script(
     pool: &Pool,
-    database: Option<&str>,
-    sql: &str,
-    read_only: bool,
+    script: &SqlScript,
     execution: Option<SqlExecution<'_>>,
-) -> Result<SqlExecuteResult, String> {
-    if read_only && !mysql_sql_editor_allowed_on_read_only_connection(sql) {
-        return Err(MYSQL_READ_ONLY_ERROR.to_string());
+) -> Result<ScriptOutcome, String> {
+    if let Some(rejected) = script.reject_first(
+        mysql_sql_editor_allowed_on_read_only_connection,
+        MYSQL_READ_ONLY_ERROR,
+    ) {
+        return Ok(rejected);
     }
     let guard = execution
         .map(|execution| {
@@ -341,14 +397,7 @@ pub async fn execute_sql(
                 .register(execution.connection, execution.id)
         })
         .transpose()?;
-    execute_mysql_sql(
-        pool.clone(),
-        guard,
-        database.map(str::to_string),
-        sql.to_string(),
-        read_only,
-    )
-    .await
+    execute_mysql_script(pool.clone(), guard, script.clone()).await
 }
 
 /// 只读检查针对拼好的 EXPLAIN 语句。MySQL 的 `EXPLAIN ANALYZE` 不会写入 DML 的目标表，无需另行回滚。
@@ -368,7 +417,7 @@ pub async fn explain_sql(
     ensure_single_explain_statement(SqlImportDialect::MySql, &explain_stmt)?;
 
     let mut conn = get_conn_with_retry(pool).await?;
-    use_database_if_set(&mut conn, database).await?;
+    select_database(&mut conn, database).await?;
 
     let start = Instant::now();
     let result = materialize_limited_select(&mut conn, &explain_stmt, start).await;
@@ -381,7 +430,7 @@ pub async fn explain_sql(
 pub async fn get_session_info(pool: &Pool, database: Option<&str>) -> Result<SessionInfo, String> {
     let mut conn = get_conn_with_retry(pool).await?;
 
-    use_database_if_set(&mut conn, database).await?;
+    select_database(&mut conn, database).await?;
 
     let q = "SELECT @@version AS v, @@hostname AS h, @@read_only AS ro, \
              @@time_zone AS tz, DATABASE() AS db, CONNECTION_ID() AS cid";

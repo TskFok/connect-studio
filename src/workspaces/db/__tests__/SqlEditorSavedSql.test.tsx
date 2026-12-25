@@ -14,6 +14,7 @@ import { useConnectionStore } from "../stores/connectionStore";
 import { emptyConnState, useDatabaseStore } from "../stores/databaseStore";
 import { useSavedSqlStore } from "../stores/savedSqlStore";
 import * as api from "../services/tauriCommands";
+import { mockSqlScript } from "./mocks/sqlScript";
 
 const editorMount = vi.hoisted(() => ({
   deferred: false,
@@ -115,6 +116,7 @@ function SidebarAndActiveSqlEditor() {
 describe("PostgreSQL 已保存 SQL", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSqlScript();
     editorMount.deferred = false;
     editorMount.pending = undefined;
     Object.defineProperty(window, "matchMedia", {

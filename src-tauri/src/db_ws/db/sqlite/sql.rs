@@ -2,7 +2,9 @@
 
 use crate::db_ws::db::dialect::SQLITE_DIALECT;
 use crate::db_ws::db::result_budget::ResultBudget;
-use crate::db_ws::db::sql_execution::{run_registered, RunningQuery, SqlExecution};
+use crate::db_ws::db::sql_execution::{
+    run_registered, RunningQuery, ScriptOutcome, SqlExecution, SqlScript, TransactionEnd,
+};
 use crate::db_ws::db::sql_utils::sqlite_id;
 use crate::db_ws::db::table_query::QueryCancellation;
 use crate::db_ws::models::types::{
@@ -18,49 +20,80 @@ use super::*;
 const CANCELLED: &str = "查询已取消";
 
 /// 等待连接之前登记，等待期间和执行期间都可以取消。
-pub async fn execute_sql(
+pub async fn execute_script(
     pool: &Pool,
-    sql: &str,
-    read_only: bool,
+    script: &SqlScript,
     execution: Option<SqlExecution<'_>>,
-) -> Result<SqlExecuteResult, String> {
+) -> Result<ScriptOutcome, String> {
     let cancellation = QueryCancellation::with_message(CANCELLED);
     run_registered(
         execution,
         RunningQuery::Sqlite(cancellation.clone()),
-        run_sql_cancellable(pool, sql, read_only, Instant::now(), &cancellation),
+        run_script(pool, script.clone(), &cancellation),
     )
     .await
 }
 
-pub async fn run_sql_on_pool(
+/// 语句可能写入数据，因此取消生效前已经成功的语句仍返回成功。
+pub(super) async fn run_script(
     pool: &Pool,
-    sql: &str,
-    read_only: bool,
-    start: Instant,
-) -> Result<SqlExecuteResult, String> {
-    run_sql_cancellable(pool, sql, read_only, start, &QueryCancellation::default()).await
+    script: SqlScript,
+    cancellation: &QueryCancellation,
+) -> Result<ScriptOutcome, String> {
+    let queries_only = script
+        .statements
+        .iter()
+        .all(|sql| SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(sql));
+    let worker = cancellation.clone();
+    let (conn, result) = interact_interruptible(pool, cancellation, move |conn| {
+        // 中断写语句时 SQLite 会自行回滚整个事务，因此保留出错之前的状态。
+        let mut in_transaction = false;
+        for sql in &script.statements {
+            let result = worker
+                .check()
+                .and_then(|()| script.stop.check())
+                .and_then(|()| {
+                    run_sql(conn, sql, script.read_only)
+                        .map_err(|error| worker.check().err().unwrap_or(error))
+                });
+            match result {
+                Ok(result) => (script.on_result)(result),
+                Err(error) => return Ok((Some(error), in_transaction)),
+            }
+            in_transaction = !conn.is_autocommit();
+        }
+        Ok((None, in_transaction))
+    })
+    .await?;
+    let (error, in_transaction) = result.unwrap_or_else(|error| (Some(error), false));
+    // 查询语句不会开启事务，也不会留下需要清理的会话状态。
+    if queries_only {
+        return Ok(ScriptOutcome {
+            error,
+            transaction: TransactionEnd::Closed,
+        });
+    }
+    // 关闭连接，使临时表、ATTACH、PRAGMA 等会话状态随之消失，SQLite 同时回滚未提交的事务。
+    let _ = SqliteObject::take(conn).interact(close_connection).await;
+    Ok(ScriptOutcome {
+        error,
+        transaction: if in_transaction {
+            TransactionEnd::RolledBack
+        } else {
+            TransactionEnd::Closed
+        },
+    })
 }
 
-/// 语句可能写入数据，因此取消生效前已经成功的语句仍返回成功。
-/// 用户可能自行开启了事务，出错或取消后都不主动回滚，由 SQLite 决定事务状态：
-/// 中断写语句会回滚整个事务，中断查询不影响事务。
-pub(super) async fn run_sql_cancellable(
-    pool: &Pool,
+fn run_sql(
+    conn: &mut rusqlite::Connection,
     sql: &str,
     read_only: bool,
-    start: Instant,
-    cancellation: &QueryCancellation,
 ) -> Result<SqlExecuteResult, String> {
     if read_only && !SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(sql) {
         return Err("当前连接为只读模式，仅允许 SELECT/EXPLAIN/安全 PRAGMA 等读操作".to_string());
     }
-    let sql = sql.to_string();
-    let (_conn, result) = interact_interruptible(pool, cancellation, move |conn| {
-        run_sql_on_conn(conn, &sql, start)
-    })
-    .await?;
-    result.map_err(|error| cancellation.check().err().unwrap_or(error))
+    run_sql_on_conn(conn, sql, Instant::now())
 }
 
 pub(super) fn run_sql_on_conn(
@@ -135,7 +168,13 @@ pub async fn explain_sql_on_pool(
     } else {
         format!("EXPLAIN QUERY PLAN {}", trimmed)
     };
-    run_sql_on_pool(pool, &explain_sql, false, start).await
+    let conn = pool
+        .get()
+        .await
+        .map_err(|e| format!("获取 SQLite 连接失败: {}", e))?;
+    conn.interact(move |conn| run_sql_on_conn(conn, &explain_sql, start))
+        .await
+        .map_err(|e| format!("SQLite 查询任务失败: {}", e))?
 }
 
 pub async fn get_sql_completion_metadata(

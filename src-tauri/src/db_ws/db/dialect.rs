@@ -612,6 +612,17 @@ impl SqlServerDialect {
             && !self.batch_contains_write(sql)
     }
 
+    /// 查询是否不会留下会话状态。只读检查允许 SET SHOWPLAN，也不拦截省略分号的 `SELECT 1 BEGIN TRAN`。
+    pub fn leaves_session_unchanged(&self, sql: &str) -> bool {
+        self.sql_editor_allowed_on_read_only_connection(sql)
+            && !sql_tokens(sql, true).any(|token| {
+                token.kind == SqlTokenKind::Word
+                    && ["SET", "USE", "BEGIN"]
+                        .iter()
+                        .any(|keyword| token.is(keyword))
+            })
+    }
+
     /// T-SQL 语句之间可以不写分号，`SELECT 1 DELETE FROM t` 是两条语句，因此检查整个批处理。
     /// 下列关键字都是保留字，未加引号出现即为语句。少数写语句以非保留字开头（如 DISABLE TRIGGER），
     /// 它们前面必须有分号，由分号后的首个关键字拦截。

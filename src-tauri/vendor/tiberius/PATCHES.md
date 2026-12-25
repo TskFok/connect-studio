@@ -49,3 +49,9 @@ CARGO_TARGET_DIR=/tmp/db-connect-tiberius-target cargo test --manifest-path src-
 应用的 `required`、`verify_ca`、`verify_identity` 模式通过该入口使用 `src/db_ws/db/tls.rs` 的统一策略，与 MySQL / PostgreSQL 一致：`verify_ca` 只校验证书链不校验主机名，自定义 CA 可为 PEM bundle 或单张 DER。`required_insecure` 仍走上游 `trust_cert()`，保留对旧版 SQL Server 弱密钥自签回退证书的兼容。
 
 `native-tls` 特性下该变体不存在，上述 native-tls 测试命令不受影响。
+
+## 以批处理执行语句并返回影响行数
+
+`src/client.rs` 新增 `Client::execute_batch()`：与 `simple_query()` 一样发送批处理，但像 `execute()` 一样返回影响行数。上游的 `execute()` 总是经过 `sp_executesql`，其中创建的临时表、`USE` 和 `SET` 在语句结束时失效，`BEGIN TRAN` 会报错误 266，无法用于需要保持会话的 SQL 编辑器。
+
+`Client::in_transaction()` 读取驱动已经在维护的事务描述符，用于判断批处理结束后是否仍有未提交的事务，不发送请求。

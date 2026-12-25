@@ -1,4 +1,5 @@
-use super::{run_sql_on_client, PostgresCancelHandle, PostgresCancelTls};
+use super::{run_script_on_client, PostgresCancelHandle, PostgresCancelTls};
+use crate::db_ws::db::sql_execution::test_support;
 use deadpool_postgres::{Manager, ManagerConfig, Pool, RecyclingMethod, Runtime};
 use parking_lot::Mutex;
 use serde_json::{json, Value as JsonValue};
@@ -7,7 +8,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Notify;
@@ -487,6 +488,16 @@ fn cancel_for(client: &deadpool_postgres::Client) -> PostgresCancelHandle {
     PostgresCancelHandle::new(client.cancel_token(), PostgresCancelTls::NoTls)
 }
 
+async fn run_sql(
+    client: deadpool_postgres::Client,
+    sql: &str,
+    cancel: &PostgresCancelHandle,
+) -> Result<crate::db_ws::models::types::SqlExecuteResult, String> {
+    let (script, results) = test_support::script(None, &[sql], false);
+    let outcome = run_script_on_client(client, &script, cancel).await;
+    test_support::single(outcome, &results)
+}
+
 async fn execute(
     pool: &Pool,
     sql: &'static str,
@@ -499,12 +510,9 @@ async fn execute(
         .expect("pool checkout timed out")
         .expect("pool checkout failed");
     let cancel = cancel_for(&client);
-    let result = timeout(
-        TEST_TIMEOUT,
-        run_sql_on_client(client, sql, false, Instant::now(), &cancel),
-    )
-    .await
-    .expect("SQL execution timed out");
+    let result = timeout(TEST_TIMEOUT, run_sql(client, sql, &cancel))
+        .await
+        .expect("SQL execution timed out");
     (result, cancel)
 }
 
@@ -665,16 +673,8 @@ async fn cancellation_wakes_stalled_stream_and_discards_connection() {
     let client = pool.get().await.expect("pool checkout failed");
     let cancel = cancel_for(&client);
     let runner_cancel = cancel.clone();
-    let query_task = tokio::spawn(async move {
-        run_sql_on_client(
-            client,
-            "SELECT pg_sleep(60)",
-            false,
-            Instant::now(),
-            &runner_cancel,
-        )
-        .await
-    });
+    let query_task =
+        tokio::spawn(async move { run_sql(client, "SELECT pg_sleep(60)", &runner_cancel).await });
     server.wait_for_queries(1).await;
 
     timeout(TEST_TIMEOUT, cancel.clone().cancel())

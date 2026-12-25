@@ -555,7 +555,8 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
         if (!confirmed) return;
       }
 
-      markExecution(cid, { executionId: null });
+      const executionId = `${tabId ?? "local"}-${Date.now()}-${++executionSequence}`;
+      markExecution(cid, { executionId });
       if (tabId && cid) {
         setSqlTabResult(cid, tabId, null, null, []);
       } else {
@@ -570,10 +571,16 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
       let successfulModification = false;
       let lastResult: SqlExecuteResult | null = null;
       let execError: string | null = null;
-      let executionId: string | null = null;
-      let releaseLatest: (() => void) | null = null;
+      let releaseLatest = null as (() => void) | null;
       let transferred = false;
+      let running = true;
+      let abandoned = false;
       const discardExecution = () => {
+        // 标签页关闭或已开始另一轮执行：后端不得继续执行旧脚本的后续语句。
+        if (running && !abandoned) {
+          abandoned = true;
+          void api.stopSqlScript(cid, executionId).catch(() => {});
+        }
         executionResults.forEach((entry) => {
           if (entry.cacheKey) resultCacheController.remove(entry.cacheKey);
           if (entry.result) entry.result.rows = [];
@@ -597,48 +604,61 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
       if (!tabId) localExecutionCleanupRef.current = discardExecution;
 
       try {
-        for (let i = 0; i < statements.length; i++) {
-          const stmt = statements[i];
-          executionId = `${tabId ?? "local"}-${Date.now()}-${++executionSequence}`;
-          markExecution(cid, { executionId });
-          const res = await api.executeSql(cid, db, stmt, executionId);
-          successfulSql.push(stmt);
-          successfulModification ||= res.result_type === "modify";
-          // 快捷键或重挂载可能已开始另一轮执行，旧脚本不得继续或覆盖新结果。
-          if (!isCurrentExecution(cid, executionId)) return;
-          lastResult = res;
-          const statement: SqlStatementResult = {
-            sql: stmt,
-            result: res,
-            error: null,
-          };
-          executionResults.push(statement);
-          if (res.rows?.length) {
-            const cacheKey = `${cid}:sql:${executionId}`;
-            statement.cacheKey = cacheKey;
-            statement.retention = "resident";
-            statement.retainedRowCount = res.rows.length;
-            const release = resultCacheController.pin(cacheKey);
-            resultCacheController.track({
-              key: cacheKey,
-              estimatedBytes: estimateResultBytes(res.columns ?? [], res.rows),
-              evict: () => {
-                // 同时清除兼容字段和执行局部变量所引用的结果行。
-                res.rows = [];
-                statement.retention = "evicted";
-                if (
-                  !tabId &&
-                  localMountedRef.current &&
-                  localOwnedResultsRef.current === executionResults
-                ) {
-                  setLocalStatementResults([...executionResults]);
-                }
-              },
-            });
-            releaseLatest?.();
-            releaseLatest = release;
+        const summary = await api.executeSqlScript(
+          cid,
+          db,
+          statements,
+          executionId,
+          (res) => {
+            const stmt = statements[successfulSql.length];
+            successfulSql.push(stmt);
+            successfulModification ||= res.result_type === "modify";
+            // 快捷键或重挂载可能已开始另一轮执行，旧脚本不得继续或覆盖新结果。
+            if (!isCurrentExecution(cid, executionId)) {
+              discardExecution();
+              return;
+            }
+            lastResult = res;
+            const statement: SqlStatementResult = {
+              sql: stmt,
+              result: res,
+              error: null,
+            };
+            executionResults.push(statement);
+            if (res.rows?.length) {
+              const cacheKey = `${cid}:sql:${executionId}:${successfulSql.length}`;
+              statement.cacheKey = cacheKey;
+              statement.retention = "resident";
+              statement.retainedRowCount = res.rows.length;
+              const release = resultCacheController.pin(cacheKey);
+              resultCacheController.track({
+                key: cacheKey,
+                estimatedBytes: estimateResultBytes(
+                  res.columns ?? [],
+                  res.rows
+                ),
+                evict: () => {
+                  // 同时清除兼容字段和执行局部变量所引用的结果行。
+                  res.rows = [];
+                  statement.retention = "evicted";
+                  if (
+                    !tabId &&
+                    localMountedRef.current &&
+                    localOwnedResultsRef.current === executionResults
+                  ) {
+                    setLocalStatementResults([...executionResults]);
+                  }
+                },
+              });
+              releaseLatest?.();
+              releaseLatest = release;
+            }
           }
+        );
+        if (summary.notice) {
+          toast.warning(summary.notice, { duration: 10_000 });
         }
+        if (summary.error) throw summary.error;
       } catch (e) {
         execError = String(e);
         executionResults.push({
@@ -647,6 +667,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
           error: execError,
         });
       } finally {
+        running = false;
         unsubscribe();
         if (localExecutionCleanupRef.current === discardExecution)
           localExecutionCleanupRef.current = null;

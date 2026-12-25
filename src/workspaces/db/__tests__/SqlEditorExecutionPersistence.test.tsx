@@ -39,6 +39,8 @@ vi.mock("../services/tauriCommands", () => ({
   connect: vi.fn(),
   disconnect: vi.fn(),
   executeSql: vi.fn(),
+  executeSqlScript: vi.fn(),
+  stopSqlScript: vi.fn(),
   explainSql: vi.fn(),
   cancelQuery: vi.fn(),
   getSessionInfoCached: vi.fn().mockResolvedValue({
@@ -115,6 +117,7 @@ vi.mock("@monaco-editor/react", async () => {
 });
 
 import * as api from "../services/tauriCommands";
+import { mockSqlScript } from "./mocks/sqlScript";
 import { renderToaster } from "./renderToaster";
 
 const mockActiveConnection = {
@@ -168,6 +171,7 @@ describe("SqlEditor 执行中状态跨卸载保留", () => {
     renderToaster();
     vi.clearAllMocks();
     vi.mocked(api.executeSql).mockReset();
+    mockSqlScript();
     vi.mocked(api.cancelQuery).mockReset();
     Object.defineProperty(window, "matchMedia", {
       configurable: true,

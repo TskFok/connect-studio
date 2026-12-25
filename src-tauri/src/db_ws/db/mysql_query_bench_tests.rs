@@ -1,7 +1,7 @@
 //! 显式临时实例上的单样本基准；由外部脚本重复运行，Rust 中不循环发 SQL。
 //! 需要 DB_CONNECT_MYSQL_BENCH_FIXTURE 指向本轮创建的临时夹具目录。
+use super::tests::execute_mysql_sql;
 use super::*;
-use crate::db_ws::db::mysql_sql::execute_mysql_sql;
 use mysql_async::{params, Pool, PoolConstraints, PoolOpts};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;

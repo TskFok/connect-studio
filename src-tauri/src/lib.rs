@@ -385,6 +385,8 @@ pub(crate) fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             db_ws::commands::data::delete_rows,
             db_ws::commands::data::query_full_rows,
             db_ws::commands::data::execute_sql,
+            db_ws::commands::data::execute_sql_script,
+            db_ws::commands::data::stop_sql_script,
             db_ws::commands::data::cancel_query,
             db_ws::commands::data::get_session_info,
             db_ws::commands::data::explain_sql,
