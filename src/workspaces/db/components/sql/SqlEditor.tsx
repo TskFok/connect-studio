@@ -302,13 +302,13 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
 
   const explainAnalyzeSupported = useMemo(
     () =>
-      databaseType === "sqlite"
+      databaseType === "sqlite" ||
+      databaseType === "clickhouse" ||
+      databaseType === "sqlserver"
         ? false
-        : databaseType === "clickhouse"
-          ? false
-          : databaseType === "postgres"
-            ? true
-            : supportsExplainAnalyze(prefetchedVersion ?? ""),
+        : databaseType === "postgres"
+          ? true
+          : supportsExplainAnalyze(prefetchedVersion ?? ""),
     [databaseType, prefetchedVersion]
   );
 
@@ -731,6 +731,10 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
       toast.warning("ClickHouse 暂不支持主动取消查询");
       return;
     }
+    if (databaseType === "sqlserver") {
+      toast.warning("SQL Server 暂不支持主动取消查询");
+      return;
+    }
     try {
       const canceled = await api.cancelQuery(cid, execId);
       if (!isCurrentExecution(cid, execId)) return;
@@ -887,14 +891,18 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
         ? "ClickHouse 暂不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN"
         : databaseType === "sqlite"
           ? "SQLite 暂不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN"
-          : `当前版本「${prefetchedVersion ?? "未知"}」可能不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN 或升级实例`;
+          : databaseType === "sqlserver"
+            ? "SQL Server 暂不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN"
+            : `当前版本「${prefetchedVersion ?? "未知"}」可能不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN 或升级实例`;
   const stopHint = explainExecuting
     ? "EXPLAIN 暂不支持取消，请等待执行结束"
     : databaseType === "sqlite"
       ? "停止当前查询（SQLite 暂不支持主动取消）"
       : databaseType === "clickhouse"
         ? "停止当前查询（ClickHouse 暂不支持主动取消）"
-        : "停止当前查询（KILL QUERY）";
+        : databaseType === "sqlserver"
+          ? "停止当前查询（SQL Server 暂不支持主动取消）"
+          : "停止当前查询（KILL QUERY）";
 
   return (
     <div className="flex h-full min-h-0 flex-col">

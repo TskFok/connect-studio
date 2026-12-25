@@ -10,7 +10,7 @@ import type { OnMount } from "@monaco-editor/react";
 import { SqlEditor } from "../components/sql/SqlEditor";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useDatabaseStore } from "../stores/databaseStore";
-import type { SqlExecuteResult } from "../types";
+import type { DatabaseType, SqlExecuteResult } from "../types";
 
 // bug 回归：运行 SQL 时切换标签（SqlEditor 卸载重挂载），执行中状态与「停止」能力不应丢失
 
@@ -408,4 +408,80 @@ describe("SqlEditor 执行中状态跨卸载保留", () => {
       expect(screen.getByText("当前结果")).toBeInTheDocument();
     }
   );
+
+  describe("按数据库类型提示 EXPLAIN ANALYZE 与停止能力", () => {
+    function useDatabase(databaseType: DatabaseType, version: string) {
+      const connection = {
+        ...mockActiveConnection,
+        config: { ...mockActiveConnection.config, database_type: databaseType },
+      };
+      useConnectionStore.setState({
+        activeConnections: { "conn-1": connection },
+        activeConnection: connection,
+      });
+      vi.mocked(api.getSessionInfoCached).mockResolvedValue({
+        version,
+        hostname: "localhost",
+        server_read_only: false,
+        grant_write_capable: true,
+        max_execution_time_ms: 0,
+        time_zone: "SYSTEM",
+        database: null,
+        connection_id: 1,
+      });
+    }
+
+    it("SQL Server 禁用 ANALYZE 并说明原因", async () => {
+      useDatabase("sqlserver", "Microsoft SQL Server 2022 (RTM) - 16.0.1000.6");
+      render(<SqlEditor tabId={openSqlTabAndGetId()} />);
+
+      // 版本探测完成后才会离开“正在检测”提示。
+      const hint = await screen.findByTitle(
+        "SQL Server 暂不支持 EXPLAIN ANALYZE，请使用左侧 EXPLAIN"
+      );
+      const analyze = screen.getByRole("button", { name: "ANALYZE" });
+      expect(hint).toContainElement(analyze);
+      expect(analyze).toBeDisabled();
+    });
+
+    it("SQL Server 停止提示说明不支持取消，点击后不发送取消请求", async () => {
+      useDatabase("sqlserver", "Microsoft SQL Server 2022 (RTM) - 16.0.1000.6");
+      const tabId = openSqlTabAndGetId();
+      useDatabaseStore
+        .getState()
+        .setSqlTabExecution("conn-1", tabId, { executionId: "exec-1" });
+      render(<SqlEditor tabId={tabId} />);
+
+      const stop = screen.getByRole("button", { name: /停\s*止$/ });
+      expect(
+        screen.getByTitle("停止当前查询（SQL Server 暂不支持主动取消）")
+      ).toContainElement(stop);
+      fireEvent.click(stop);
+
+      expect(
+        await screen.findByText("SQL Server 暂不支持主动取消查询")
+      ).toBeInTheDocument();
+      expect(api.cancelQuery).not.toHaveBeenCalled();
+    });
+
+    it("MySQL 仍可使用 ANALYZE，停止提示为 KILL QUERY", async () => {
+      useDatabase("mysql", "8.0.30");
+      const tabId = openSqlTabAndGetId();
+      const { unmount } = render(<SqlEditor tabId={tabId} />);
+
+      await screen.findByTitle(
+        "EXPLAIN ANALYZE（MySQL 8.0.18+ / MariaDB 10.7+ 等）"
+      );
+      expect(screen.getByRole("button", { name: "ANALYZE" })).toBeEnabled();
+      unmount();
+
+      useDatabaseStore
+        .getState()
+        .setSqlTabExecution("conn-1", tabId, { executionId: "exec-1" });
+      render(<SqlEditor tabId={tabId} />);
+      expect(
+        screen.getByTitle("停止当前查询（KILL QUERY）")
+      ).toBeInTheDocument();
+    });
+  });
 });
