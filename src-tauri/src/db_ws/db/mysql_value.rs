@@ -127,6 +127,32 @@ pub fn mysql_value_to_json_typed(v: &MyValue, col_type: Option<ColumnType>) -> J
     mysql_value_to_json(v)
 }
 
+/// 二进制协议返回的日期时间按列类型写成与文本协议相同的形式：午夜的时间部分不能省略，
+/// 小数秒的位数与列定义一致。文本协议返回的是文本，不经过这里。
+fn temporal_text(value: &MyValue, col_type: ColumnType, decimals: u8) -> Option<String> {
+    let fraction = |micros: u32| match usize::from(decimals.min(6)) {
+        0 => String::new(),
+        digits => format!(".{}", &format!("{micros:06}")[..digits]),
+    };
+    match (value, col_type) {
+        (
+            MyValue::Date(y, m, d, ..),
+            ColumnType::MYSQL_TYPE_DATE | ColumnType::MYSQL_TYPE_NEWDATE,
+        ) => Some(format!("{y:04}-{m:02}-{d:02}")),
+        (MyValue::Date(y, m, d, h, mi, s, us), _) => Some(format!(
+            "{y:04}-{m:02}-{d:02} {h:02}:{mi:02}:{s:02}{}",
+            fraction(*us)
+        )),
+        (MyValue::Time(neg, days, h, mi, s, us), _) => Some(format!(
+            "{}{:02}:{mi:02}:{s:02}{}",
+            if *neg { "-" } else { "" },
+            days * 24 + u32::from(*h),
+            fraction(*us)
+        )),
+        _ => None,
+    }
+}
+
 /// 将结果行转换为 JSON 行矩阵；`col_count` 为列数，缺失值以 `null` 填充。
 /// 优先按列元数据（`ColumnType`）判断数值/文本，文本列保留字符串。
 /// 表格查询与 SQL 编辑器共用 `mysql_row_to_json`，避免逻辑漂移。
@@ -141,10 +167,14 @@ pub(crate) fn mysql_row_to_json(row: &Row, col_count: usize) -> Vec<JsonValue> {
     let cols = row.columns_ref();
     (0..col_count)
         .map(|i| {
+            let Some(value) = row.as_ref(i) else {
+                return JsonValue::Null;
+            };
             let col_type = cols.get(i).map(|c| c.column_type());
-            row.as_ref(i)
-                .map(|val| mysql_value_to_json_typed(val, col_type))
-                .unwrap_or(JsonValue::Null)
+            col_type
+                .and_then(|ty| temporal_text(value, ty, cols[i].decimals()))
+                .map(JsonValue::String)
+                .unwrap_or_else(|| mysql_value_to_json_typed(value, col_type))
         })
         .collect()
 }
@@ -332,6 +362,44 @@ mod tests {
         assert_eq!(
             mysql_value_to_json(&MyValue::Float(1.1)),
             serde_json::json!(1.1)
+        );
+    }
+
+    #[test]
+    fn temporal_text_matches_text_protocol() {
+        let date = |h, us| MyValue::Date(2024, 1, 5, h, 0, 0, us);
+        for (value, ty, decimals, expected) in [
+            (date(0, 0), ColumnType::MYSQL_TYPE_DATE, 0, "2024-01-05"),
+            (
+                date(0, 0),
+                ColumnType::MYSQL_TYPE_DATETIME,
+                0,
+                "2024-01-05 00:00:00",
+            ),
+            (
+                date(8, 120_000),
+                ColumnType::MYSQL_TYPE_TIMESTAMP,
+                3,
+                "2024-01-05 08:00:00.120",
+            ),
+            (
+                MyValue::Time(true, 4, 2, 3, 4, 5),
+                ColumnType::MYSQL_TYPE_TIME,
+                6,
+                "-98:03:04.000005",
+            ),
+            (
+                MyValue::Time(false, 0, 1, 2, 3, 0),
+                ColumnType::MYSQL_TYPE_TIME,
+                0,
+                "01:02:03",
+            ),
+        ] {
+            assert_eq!(temporal_text(&value, ty, decimals).unwrap(), expected);
+        }
+        assert_eq!(
+            temporal_text(&MyValue::Int(1), ColumnType::MYSQL_TYPE_LONG, 0),
+            None
         );
     }
 
