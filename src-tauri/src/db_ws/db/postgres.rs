@@ -474,7 +474,7 @@ pub async fn query_table_data(
                 &select_part,
                 &format!("{}.{}", pg_id(&request.database), pg_id(&request.table)),
                 &quoted_key,
-                &build_order_by_sql(&request.sort_pairs()),
+                &build_order_by_sql(&request.stable_sort_pairs(&metadata.primary_keys)),
             );
             // 保留 simple_query 的任意 PostgreSQL 类型文本展示；边界只能来自严格解析后的 i64，
             // 再输出标准十进制整数，绝不将客户端游标或未经校验的文本拼入 SQL。

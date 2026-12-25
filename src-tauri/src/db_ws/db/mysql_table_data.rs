@@ -214,7 +214,10 @@ pub async fn query_table_data(
             );
             let select_part = &projection.sql;
             // 必须限定原表列，避免同名 SELECT 预览别名改变排序。
-            let fallback_order = mysql_deferred_fields::order_by(&context.sort, &request.table);
+            let fallback_order = mysql_deferred_fields::order_by(
+                &request.stable_sort_pairs(&metadata.primary_keys),
+                &request.table,
+            );
             let plan = PagePlan::new(
                 context,
                 metadata.clone(),

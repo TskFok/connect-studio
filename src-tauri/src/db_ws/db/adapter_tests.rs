@@ -7,10 +7,13 @@ use super::schema_compare::ColumnOrder;
 use super::schema_sync::load_sync_schema_snapshot;
 use super::sqlite::SqlitePoolHandle;
 use super::sqlserver::build_sqlserver_pool;
+use super::table_query::QueryRegistry;
+use super::table_request::TableDataRequest;
 use crate::db_ws::models::types::{
     AddColumnRequest, AddForeignKeyRequest, AlterColumnPlacement, AlterColumnRequest,
     ConnectionConfig, CreateIndexColumn, CreateIndexRequest, CreateTableColumnDef,
     CreateTableRequest, CreateTriggerRequest, DatabaseType, SqlCompletionForeignKeyResult,
+    TableSortField,
 };
 use serde_json::json;
 use std::collections::HashMap;
@@ -3240,4 +3243,126 @@ async fn clickhouse_live_row_lifecycle() {
         .unwrap();
     assert_eq!(items, "1:it's 甲 | 2:b");
     adapter.drop_database(database).await.unwrap();
+}
+
+/// 供翻页测试写入 `items` 的 300 行：`id` 递增，`tenant` 和 `status` 由它取余得到。
+fn sorted_pages_insert(table: &str) -> String {
+    let values: Vec<String> = (0..300)
+        .map(|n| format!("({}, {n}, {})", n % 2, n % 3))
+        .collect();
+    format!("INSERT INTO {table} VALUES {}", values.join(","))
+}
+
+/// 排序列只有三种取值时逐页读取 `items` 全部行：每行恰好出现一次，相同取值按主键排列。
+async fn assert_sorted_pages_follow_primary_key(adapter: &dyn DatabaseAdapter, database: &str) {
+    let query = QueryRegistry::default().register(database, None).unwrap();
+    for order in ["ASC", "DESC"] {
+        let mut seen = Vec::new();
+        for page in 1..=6 {
+            let request = TableDataRequest {
+                connection: format!("sorted-pages-{database}"),
+                database: database.into(),
+                table: "items".into(),
+                page,
+                page_size: 50,
+                sort_fields: vec![TableSortField {
+                    column: "status".into(),
+                    order: order.into(),
+                }],
+                ..TableDataRequest::default()
+            };
+            let result = adapter
+                .query_table_data(&request, &query)
+                .await
+                .unwrap()
+                .result;
+            let keys = ["status", "tenant", "id"]
+                .map(|name| result.columns.iter().position(|c| c == name).unwrap());
+            seen.extend(
+                result
+                    .rows
+                    .iter()
+                    .map(|row| keys.map(|index| row[index].as_i64().unwrap())),
+            );
+        }
+        let unique: std::collections::HashSet<_> = seen.iter().collect();
+        assert_eq!((seen.len(), unique.len()), (300, 300), "{order} 重复或漏行");
+        let mut expected: Vec<_> = (0..300).map(|n| [n % 3, n % 2, n]).collect();
+        expected.sort_unstable();
+        if order == "DESC" {
+            expected.reverse();
+        }
+        assert!(seen == expected, "{order} 相同取值未按主键排列");
+    }
+}
+
+#[tokio::test]
+async fn sqlite_sorted_pages_follow_primary_key() {
+    let adapter = sqlite_adapter();
+    for sql in [
+        "CREATE TABLE items (tenant INTEGER, id INTEGER, status INTEGER, PRIMARY KEY (tenant, id))",
+        &sorted_pages_insert("items"),
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
+    assert_sorted_pages_follow_primary_key(adapter.as_ref(), "main").await;
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+async fn mysql_live_sorted_pages_follow_primary_key() {
+    let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+    let (_pool, adapter) = mysql_adapter(&url);
+    let database = "adapter_sorted_pages";
+    adapter.create_database(database, CHARSET).await.unwrap();
+    for sql in [
+        "CREATE TABLE adapter_sorted_pages.items \
+         (tenant int, id int, status int, PRIMARY KEY (tenant, id)) ENGINE = InnoDB",
+        &sorted_pages_insert("adapter_sorted_pages.items"),
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
+    assert_sorted_pages_follow_primary_key(adapter.as_ref(), database).await;
+    adapter.drop_database(database).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_sorted_pages_follow_primary_key() {
+    let url = std::env::var("DB_CONNECT_TEST_POSTGRES_URL").expect("isolated PostgreSQL URL");
+    let adapter = postgres_adapter(postgres_pool(&url, 1));
+    for sql in [
+        "CREATE SCHEMA adapter_sorted_pages",
+        "CREATE TABLE adapter_sorted_pages.items \
+         (tenant int, id int, status int, PRIMARY KEY (tenant, id))",
+        &sorted_pages_insert("adapter_sorted_pages.items"),
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
+    assert_sorted_pages_follow_primary_key(adapter.as_ref(), "adapter_sorted_pages").await;
+    adapter
+        .execute_sync_statement("DROP SCHEMA adapter_sorted_pages CASCADE")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_sorted_pages_follow_primary_key() {
+    let (_pool, adapter) = sqlserver_live_adapter();
+    for sql in [
+        "CREATE SCHEMA adapter_sorted_pages",
+        "CREATE TABLE adapter_sorted_pages.items \
+         (tenant int, id int, status int, PRIMARY KEY (tenant, id))",
+        &sorted_pages_insert("adapter_sorted_pages.items"),
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
+    assert_sorted_pages_follow_primary_key(adapter.as_ref(), "adapter_sorted_pages").await;
+    for sql in [
+        "DROP TABLE adapter_sorted_pages.items",
+        "DROP SCHEMA adapter_sorted_pages",
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
 }

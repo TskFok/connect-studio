@@ -32,6 +32,22 @@ impl TableDataRequest {
             .collect()
     }
 
+    /// 在用户排序后追加未参与排序的主键列，使排序值相同的行在各页之间次序固定；用户未排序时不追加。
+    /// 沿用最后一个排序列的方向，单列索引（InnoDB 隐含主键）仍可整体正向或反向扫描。
+    pub fn stable_sort_pairs<'a>(&'a self, primary_keys: &'a [String]) -> Vec<(&'a str, &'a str)> {
+        let mut pairs = self.sort_pairs();
+        pairs.retain(|(column, _)| !column.trim().is_empty());
+        let Some(&(_, order)) = pairs.last() else {
+            return pairs;
+        };
+        for primary in primary_keys {
+            if !pairs.iter().any(|(column, _)| column.trim() == primary) {
+                pairs.push((primary, order));
+            }
+        }
+        pairs
+    }
+
     pub fn page_context(&self, engine: Engine) -> PageContext {
         PageContext {
             engine,
@@ -65,4 +81,46 @@ pub struct FullRowsRequest {
     pub primary_keys: Option<Vec<HashMap<String, JsonValue>>>,
     /// 只有 MySQL 使用，其他引擎总是返回整行。
     pub select_columns: Option<Vec<String>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stable_sort_appends_missing_primary_keys_in_the_last_sort_direction() {
+        let keys = ["tenant".to_string(), "id".to_string()];
+        for (requested, primary_keys, expected) in [
+            (
+                &[("value", "DESC")][..],
+                &keys[..],
+                &[("value", "DESC"), ("tenant", "DESC"), ("id", "DESC")][..],
+            ),
+            (
+                &[(" id ", "DESC"), ("value", "ASC")],
+                &keys,
+                &[(" id ", "DESC"), ("value", "ASC"), ("tenant", "ASC")],
+            ),
+            (
+                &[("tenant", "ASC"), ("id", "DESC")],
+                &keys,
+                &[("tenant", "ASC"), ("id", "DESC")],
+            ),
+            (&[], &keys, &[]),
+            (&[(" ", "DESC")], &keys, &[]),
+            (&[("value", "ASC")], &[], &[("value", "ASC")]),
+        ] {
+            let request = TableDataRequest {
+                sort_fields: requested
+                    .iter()
+                    .map(|(column, order)| TableSortField {
+                        column: column.to_string(),
+                        order: order.to_string(),
+                    })
+                    .collect(),
+                ..TableDataRequest::default()
+            };
+            assert_eq!(request.stable_sort_pairs(primary_keys), expected);
+        }
+    }
 }

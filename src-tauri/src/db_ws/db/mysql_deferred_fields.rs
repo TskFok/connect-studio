@@ -275,7 +275,7 @@ pub fn full_rows_query(
     ))
 }
 
-pub fn order_by(fields: &[(String, String)], table: &str) -> String {
+pub fn order_by(fields: &[(&str, &str)], table: &str) -> String {
     let parts: Vec<String> = fields
         .iter()
         .filter(|(col, _)| !col.trim().is_empty())
@@ -446,18 +446,14 @@ mod tests {
                 " ORDER BY `items`.`created_at` DESC, `items`.`id` ASC",
             ),
         ] {
-            let fields: Vec<_> = fields
-                .iter()
-                .map(|(column, order)| (column.to_string(), order.to_string()))
-                .collect();
-            assert_eq!(order_by(&fields, "items"), expected);
+            assert_eq!(order_by(fields, "items"), expected);
         }
     }
 
     #[test]
     fn sort_uses_original_table_column_instead_of_preview_alias() {
         assert_eq!(
-            order_by(&[("body".into(), "DESC".into())], "items"),
+            order_by(&[("body", "DESC")], "items"),
             " ORDER BY `items`.`body` DESC"
         );
     }

@@ -609,7 +609,6 @@ pub async fn query_table_data(
 ) -> Result<QueryResult, String> {
     let start = Instant::now();
     let (schema, table) = (request.database.as_str(), request.table.as_str());
-    let order_sql = build_order_by_sql(&request.sort_pairs());
     let where_sql = build_where_sql(&request.where_clause)?;
     let mut client = cancellation.run(get_client_with_retry(pool)).await?;
     let result = cancellation
@@ -629,19 +628,16 @@ pub async fn query_table_data(
                     .unwrap_or(0)
             };
 
-            let mut pk_cols: Option<Vec<String>> = None;
+            let pk_cols = fetch_row_locator_columns_on_client(&mut client, schema, table).await?;
             let mut selected_columns_for_empty_result: Option<Vec<String>> = None;
             let select_part = match &request.select_columns {
                 Some(cols) if !cols.is_empty() => {
-                    let fetched_pk =
-                        fetch_row_locator_columns_on_client(&mut client, schema, table).await?;
                     let mut merged = cols.clone();
-                    for pk in &fetched_pk {
+                    for pk in &pk_cols {
                         if !merged.iter().any(|c| c == pk) {
                             merged.push(pk.clone());
                         }
                     }
-                    pk_cols = Some(fetched_pk);
                     selected_columns_for_empty_result = Some(merged.clone());
                     merged
                         .iter()
@@ -652,19 +648,13 @@ pub async fn query_table_data(
                 _ => "*".to_string(),
             };
 
-            let order_sql = if order_sql.trim().is_empty() {
-                let pk = match &pk_cols {
-                    Some(cols) => cols.clone(),
-                    None => {
-                        let fetched =
-                            fetch_row_locator_columns_on_client(&mut client, schema, table).await?;
-                        fetched
-                    }
-                };
-                if !pk.is_empty() {
+            let order_sql = build_order_by_sql(&request.stable_sort_pairs(&pk_cols));
+            let order_sql = if order_sql.is_empty() {
+                if !pk_cols.is_empty() {
                     format!(
                         " ORDER BY {}",
-                        pk.iter()
+                        pk_cols
+                            .iter()
                             .map(|c| format!("{} ASC", sqlserver_id(c)))
                             .collect::<Vec<_>>()
                             .join(", ")

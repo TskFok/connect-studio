@@ -46,17 +46,8 @@ pub async fn query_table_data(
     let select_part = build_select_part(&request.select_columns);
     let offset = (request.page.saturating_sub(1) as u64) * request.page_size as u64;
     let count_sql = sqlite_count_query(&request.database, &request.table, &where_sql);
-    let data_sql = sqlite_paginated_select(
-        &select_part,
-        &request.database,
-        &request.table,
-        &where_sql,
-        &build_order_by_sql(&request.sort_pairs()),
-        request.page_size as u64,
-        offset,
-    );
-
     let skip_count = request.skip_count == Some(true);
+    let request = request.clone();
     let (columns, rows, total) = interact_cancellable(pool, cancellation, move |conn| {
         let total = if skip_count {
             0
@@ -67,6 +58,20 @@ pub async fn query_table_data(
             i64_to_u64(count)
         };
 
+        let primary_keys = if request.sort_fields.is_empty() {
+            Vec::new()
+        } else {
+            get_primary_keys_on_conn(conn, &request.database, &request.table)?
+        };
+        let data_sql = sqlite_paginated_select(
+            &select_part,
+            &request.database,
+            &request.table,
+            &where_sql,
+            &build_order_by_sql(&request.stable_sort_pairs(&primary_keys)),
+            request.page_size as u64,
+            offset,
+        );
         let (columns, rows) = select_json_rows(conn, &data_sql, &[])?;
         Ok::<(Vec<String>, Vec<Vec<JsonValue>>, u64), String>((columns, rows, total))
     })
