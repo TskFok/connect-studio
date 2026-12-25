@@ -130,7 +130,7 @@ const POSTGRES_CAPABILITIES: DatabaseCapabilities = {
 const SQLITE_CAPABILITIES: DatabaseCapabilities = {
   databaseLabel: "SQLite",
   sqlEditor: true,
-  queryCancellation: null,
+  queryCancellation: "中断语句",
   explainAnalyze: "never",
   databaseManagement: false,
   tableBrowsing: true,

@@ -166,11 +166,15 @@ pub fn build_order_by_sql(fields: &[(&str, &str)]) -> String {
     }
 }
 
-pub(crate) async fn interact_cancellable<T, F>(
+/// 执行可中断的任务，返回所用连接和任务自身的结果。
+///
+/// 返回时后台线程一定已经退出，连接可以安全归还。任务可能在取消生效前就已成功，
+/// 如何解释这种结果、是否清理事务由调用方决定。只有任务尚未开始时才直接返回错误。
+async fn interact_interruptible<T, F>(
     pool: &Pool,
     cancellation: &TableQueryCancellation,
     query: F,
-) -> Result<T, String>
+) -> Result<(SqliteObject, Result<T, String>), String>
 where
     T: Send + 'static,
     F: FnOnce(&mut rusqlite::Connection) -> Result<T, String> + Send + 'static,
@@ -193,35 +197,49 @@ where
     let worker_cancellation = cancellation.clone();
     let worker = conn.interact(move |conn| {
         worker_cancellation.check()?;
-        let progress_cancellation = worker_cancellation.clone();
         // interrupt 对尚未开始的语句无效；progress handler 覆盖多条 SQL 之间的间隙。
-        conn.progress_handler(1000, Some(move || progress_cancellation.is_cancelled()))
+        conn.progress_handler(1000, Some(move || worker_cancellation.is_cancelled()))
             .map_err(|e| format!("设置 SQLite 查询中断失败: {}", e))?;
         let result = query(conn);
-        let cleared = conn
-            .progress_handler(0, None::<fn() -> bool>)
-            .map_err(|e| format!("清理 SQLite 查询中断失败: {}", e));
-        worker_cancellation.check()?;
-        cleared?;
+        conn.progress_handler(0, None::<fn() -> bool>)
+            .map_err(|e| format!("清理 SQLite 查询中断失败: {}", e))?;
         result
     });
     let result = {
         tokio::pin!(worker);
-        let mut finished = false;
-        let result = cancellation
+        let mut finished = None;
+        let _ = cancellation
             .run(async {
-                let result = (&mut worker).await;
-                finished = true;
-                result.map_err(|e| format!("SQLite 查询任务失败: {}", e))?
+                finished = Some((&mut worker).await);
+                Ok(())
             })
             .await;
-        if !finished {
-            interrupt.interrupt();
-            // 丢弃 interact future 不会停止后台线程；等它退出后才可归还连接。
-            let _ = worker.await;
+        match finished {
+            Some(result) => result,
+            None => {
+                interrupt.interrupt();
+                // 丢弃 interact future 不会停止后台线程；等它退出后才可归还连接。
+                worker.await
+            }
         }
-        result
     };
+    let result = result
+        .map_err(|e| format!("SQLite 查询任务失败: {}", e))
+        .and_then(|result| result);
+    Ok((conn, result))
+}
+
+/// 执行只读查询或自行管理事务的任务：一经取消就返回取消错误，出错或取消时回滚遗留的事务。
+pub(crate) async fn interact_cancellable<T, F>(
+    pool: &Pool,
+    cancellation: &TableQueryCancellation,
+    query: F,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut rusqlite::Connection) -> Result<T, String> + Send + 'static,
+{
+    let (conn, result) = interact_interruptible(pool, cancellation, query).await?;
     let cancelled = cancellation.check().err();
     if cancelled.is_some() || result.is_err() {
         // 中断 SELECT 或提交/回滚出错时，确保不会把仍有未提交事务的连接归还到连接池。

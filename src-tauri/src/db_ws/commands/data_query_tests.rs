@@ -12,10 +12,13 @@ use crate::db_ws::models::types::{
     QueryResult, SessionInfo, SqlExecuteResult, TablePageNavigation, TablePageResult,
 };
 use crate::db_ws::DbAppState;
+use rusqlite::functions::FunctionFlags;
 use serde_json::{json, Value as JsonValue};
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::{Manager, State};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -857,6 +860,103 @@ async fn mysql_execution_registers_before_connecting() {
     server.abort();
 }
 
+/// 只有一个连接的 SQLite，并注册 `probe()`：语句执行到它时递增计数，用来确认语句已经开始。
+async fn sqlite_with_probe(
+    script: &'static str,
+) -> (Fixture, deadpool_sqlite::Pool, Arc<AtomicUsize>) {
+    let database = sqlite(script).await;
+    let DatabasePoolHandle::Sqlite(handle) = &database else {
+        unreachable!()
+    };
+    let pool = handle.pool.clone();
+    let started = Arc::new(AtomicUsize::new(0));
+    let probe = started.clone();
+    let conn = pool.get().await.unwrap();
+    conn.interact(move |conn| {
+        conn.create_scalar_function("probe", 0, FunctionFlags::SQLITE_UTF8, move |_| {
+            probe.fetch_add(1, Ordering::SeqCst);
+            Ok(1)
+        })
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    drop(conn);
+    (Fixture::new("sqlite", database, false).await, pool, started)
+}
+
+const SQLITE_SLOW_ROWS: &str = "WITH RECURSIVE nums(x) AS (SELECT probe() UNION ALL \
+                                SELECT x + 1 FROM nums WHERE x < 100000000)";
+
+/// 等语句真正开始后取消，并确认它很快以取消错误结束。
+async fn cancel_running_sqlite(fixture: &Fixture, started: &AtomicUsize, sql: &str, id: &str) {
+    let before = started.load(Ordering::SeqCst);
+    let query: Pending<_> = Box::pin(fixture.run(None, sql, Some(id)));
+    let cancel = async {
+        eventually("语句开始执行", async || {
+            started.load(Ordering::SeqCst) > before
+        })
+        .await;
+        assert!(fixture.registered(id).await);
+        let cancelled_at = Instant::now();
+        assert_eq!(fixture.cancel(id).await, Ok(true));
+        cancelled_at
+    };
+    let (query, cancelled_at) = tokio::join!(query, cancel);
+    assert_eq!(error(query), "查询已取消");
+    assert!(cancelled_at.elapsed() < Duration::from_secs(1), "{sql}");
+    assert_eq!(fixture.cancel(id).await, Ok(false), "登记项应已移除");
+}
+
+/// SQLite 在等待连接之前登记，等待期间和执行期间的取消都能生效，连接随后可以继续使用。
+#[tokio::test]
+async fn sqlite_execution_can_be_cancelled_while_waiting_and_running() {
+    let (fixture, pool, started) = sqlite_with_probe("CREATE TABLE t (x)").await;
+
+    let held = pool.get().await.unwrap();
+    let mut waiting: Pending<_> =
+        Box::pin(fixture.run(None, "INSERT INTO t VALUES (probe())", Some("waiting")));
+    assert_waiting(&mut waiting).await;
+    assert_eq!(fixture.cancel("waiting").await, Ok(true));
+    assert_eq!(error(finish(waiting).await), "查询已取消");
+    drop(held);
+    assert_eq!(started.load(Ordering::SeqCst), 0, "语句不应执行");
+
+    let read = format!("{SQLITE_SLOW_ROWS} SELECT sum(x) FROM nums");
+    cancel_running_sqlite(&fixture, &started, &read, "read").await;
+    let write = format!("INSERT INTO t {SQLITE_SLOW_ROWS} SELECT x FROM nums");
+    cancel_running_sqlite(&fixture, &started, &write, "write").await;
+
+    let rows = single(fixture.execute("SELECT count(*) FROM t").await);
+    assert_eq!(rows, "0", "中断的写语句不应留下数据");
+}
+
+/// 用户在编辑器中自行开启的事务：普通错误和中断查询都不影响它，中断写语句由 SQLite 整体回滚。
+#[tokio::test]
+async fn sqlite_cancellation_keeps_native_transaction_semantics() {
+    let (fixture, pool, started) = sqlite_with_probe("CREATE TABLE t (x)").await;
+    let in_transaction = async || {
+        let conn = pool.get().await.unwrap();
+        !conn.interact(|conn| conn.is_autocommit()).await.unwrap()
+    };
+    fixture.execute("BEGIN").await.unwrap();
+    fixture.execute("INSERT INTO t VALUES (1)").await.unwrap();
+
+    assert!(fixture.execute("SELECT * FROM missing").await.is_err());
+    assert!(in_transaction().await);
+    let read = format!("{SQLITE_SLOW_ROWS} SELECT sum(x) FROM nums");
+    cancel_running_sqlite(&fixture, &started, &read, "read").await;
+    assert!(in_transaction().await);
+    let rows = single(fixture.execute("SELECT count(*) FROM t").await);
+    assert_eq!(rows, "1");
+
+    let write = format!("INSERT INTO t {SQLITE_SLOW_ROWS} SELECT x FROM nums");
+    cancel_running_sqlite(&fixture, &started, &write, "write").await;
+    assert!(!in_transaction().await);
+    let rows = single(fixture.execute("SELECT count(*) FROM t").await);
+    assert_eq!(rows, "0");
+}
+
 /// PostgreSQL 拿到连接之后才有取消句柄；SQL Server 与 ClickHouse 在执行前就已登记。
 #[tokio::test]
 async fn other_engines_register_at_their_own_stage() {
@@ -900,7 +1000,7 @@ async fn other_engines_register_at_their_own_stage() {
 async fn clickhouse_table_queries_are_tagged_only_when_cancellable() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    let requests = std::sync::Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
+    let requests = Arc::new(parking_lot::Mutex::new(Vec::<String>::new()));
     let seen = requests.clone();
     let server = tokio::spawn(async move {
         while let Ok((mut stream, _)) = listener.accept().await {

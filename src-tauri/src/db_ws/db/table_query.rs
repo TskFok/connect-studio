@@ -26,6 +26,14 @@ impl Default for QueryCancellation {
 }
 
 impl QueryCancellation {
+    /// `message` 是取消后返回给用户的说明。
+    pub(crate) fn with_message(message: &'static str) -> Self {
+        Self {
+            message,
+            ..Self::default()
+        }
+    }
+
     pub fn is_cancelled(&self) -> bool {
         *self.requested.borrow()
     }
@@ -79,10 +87,7 @@ impl QueryRegistry {
         execution: Option<&str>,
         message: &'static str,
     ) -> Result<QueryGuard, String> {
-        let cancellation = QueryCancellation {
-            message,
-            ..Default::default()
-        };
+        let cancellation = QueryCancellation::with_message(message);
         let key = execution.map(|execution| (connection.to_string(), execution.to_string()));
         if let Some(key) = &key {
             let mut entries = self.entries.lock();

@@ -1075,6 +1075,53 @@ async fn sqlite_table_query_cancellation_between_statements_stops_next_statement
     let _ = fs::remove_file(path);
 }
 
+/// 取消请求到达时写语句已无法中断并成功提交，此时不能报告为已取消。
+#[tokio::test]
+async fn sqlite_sql_that_commits_despite_cancellation_reports_success() {
+    use std::time::Duration;
+
+    let (pool, path) = single_connection_test_pool_with_schema().await;
+    let token = TableQueryCancellation::default();
+    let hook_token = token.clone();
+    let conn = pool.get().await.unwrap();
+    conn.interact(move |conn| {
+        conn.commit_hook(Some(move || {
+            hook_token.cancel();
+            // 让异步端在提交过程中调用 interrupt。
+            std::thread::sleep(Duration::from_millis(50));
+            false
+        }))
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    drop(conn);
+
+    let result = sql::run_sql_cancellable(
+        &pool,
+        "INSERT INTO users(name) VALUES ('Ada')",
+        false,
+        Instant::now(),
+        &token,
+    )
+    .await
+    .unwrap();
+    assert!(token.is_cancelled());
+    assert_eq!(result.affected_rows, Some(1));
+    // 遗留的取消不影响同一连接上的后续查询。
+    let count = run_sql_on_pool(
+        &pool,
+        "SELECT COUNT(*) FROM users WHERE name = 'Ada'",
+        true,
+        Instant::now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(count.rows.unwrap(), vec![vec![serde_json::json!(1)]]);
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
 #[tokio::test]
 async fn sqlite_table_count_cancellation_does_not_wait_for_pool_connection() {
     use crate::db_ws::db::table_query::TableQueryRegistry;

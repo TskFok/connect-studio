@@ -445,7 +445,6 @@ describe("SqlEditor 执行中状态跨卸载保留", () => {
     });
 
     it.each<[DatabaseType, string]>([
-      ["sqlite", "SQLite"],
       ["sqlserver", "SQL Server"],
       ["clickhouse", "ClickHouse"],
     ])("%s 停止提示说明不支持取消，点击后不发送取消请求", async (type, label) => {
@@ -486,6 +485,25 @@ describe("SqlEditor 执行中状态跨卸载保留", () => {
       expect(
         screen.getByTitle("停止当前查询（KILL QUERY）")
       ).toBeInTheDocument();
+    });
+
+    it("SQLite 停止提示为中断语句，点击后发送取消请求", async () => {
+      useDatabase("sqlite", "3.54.1");
+      vi.mocked(api.cancelQuery).mockResolvedValueOnce(true);
+      const tabId = openSqlTabAndGetId();
+      useDatabaseStore
+        .getState()
+        .setSqlTabExecution("conn-1", tabId, { executionId: "exec-1" });
+      render(<SqlEditor tabId={tabId} />);
+
+      const stop = screen.getByRole("button", { name: /停\s*止$/ });
+      expect(screen.getByTitle("停止当前查询（中断语句）")).toContainElement(
+        stop
+      );
+      fireEvent.click(stop);
+
+      expect(await screen.findByText("已请求取消当前查询")).toBeInTheDocument();
+      expect(api.cancelQuery).toHaveBeenCalledWith("conn-1", "exec-1");
     });
 
     it("PostgreSQL 停止提示为发送取消请求，不出现 KILL QUERY", () => {

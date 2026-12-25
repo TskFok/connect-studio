@@ -165,7 +165,7 @@ describe("getDatabaseCapabilities", () => {
       ],
       [
         "SQLite",
-        null,
+        "中断语句",
         "never",
         true,
         "exceptColumnDefinition",

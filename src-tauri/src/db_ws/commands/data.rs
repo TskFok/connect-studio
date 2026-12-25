@@ -228,7 +228,7 @@ fn sql_execution<'a>(state: &'a AppState, conn_id: &'a str, id: &'a str) -> SqlE
 
 /// 执行任意 SQL 语句。
 ///
-/// 传入 `execution_id` 时，会在执行前登记该连接的 MySQL 线程 ID，使前端可通过
+/// 传入 `execution_id` 时，会登记本次执行，使前端可通过
 /// `cancel_query(conn_id, execution_id)` 取消运行中的查询；执行结束（成功或失败）后自动注销。
 #[tauri::command]
 pub async fn execute_sql(
@@ -255,9 +255,9 @@ pub async fn execute_sql(
     result
 }
 
-/// 取消（KILL QUERY）由 `execute_sql` 以相同 `execution_id` 登记的运行中查询。
+/// 取消由 `execute_sql` 以相同 `execution_id` 登记的运行中查询，取消方式由引擎决定。
 ///
-/// MySQL 使用独立物理连接；早到取消短暂保留，已完成返回 `false`。
+/// MySQL 使用独立物理连接执行 KILL QUERY；早到取消短暂保留，已完成返回 `false`。
 #[tauri::command]
 pub async fn cancel_query(
     state: State<'_, AppState>,

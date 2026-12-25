@@ -2,7 +2,9 @@
 
 use crate::db_ws::db::dialect::SQLITE_DIALECT;
 use crate::db_ws::db::result_budget::ResultBudget;
+use crate::db_ws::db::sql_execution::{run_registered, RunningQuery, SqlExecution};
 use crate::db_ws::db::sql_utils::sqlite_id;
+use crate::db_ws::db::table_query::QueryCancellation;
 use crate::db_ws::models::types::{
     SessionInfo, SqlCompletionColumn, SqlCompletionMetadata, SqlCompletionTable, SqlExecuteResult,
 };
@@ -13,23 +15,52 @@ use std::time::Instant;
 
 use super::*;
 
+const CANCELLED: &str = "查询已取消";
+
+/// 等待连接之前登记，等待期间和执行期间都可以取消。
+pub async fn execute_sql(
+    pool: &Pool,
+    sql: &str,
+    read_only: bool,
+    execution: Option<SqlExecution<'_>>,
+) -> Result<SqlExecuteResult, String> {
+    let cancellation = QueryCancellation::with_message(CANCELLED);
+    run_registered(
+        execution,
+        RunningQuery::Sqlite(cancellation.clone()),
+        run_sql_cancellable(pool, sql, read_only, Instant::now(), &cancellation),
+    )
+    .await
+}
+
 pub async fn run_sql_on_pool(
     pool: &Pool,
     sql: &str,
     read_only: bool,
     start: Instant,
 ) -> Result<SqlExecuteResult, String> {
+    run_sql_cancellable(pool, sql, read_only, start, &QueryCancellation::default()).await
+}
+
+/// 语句可能写入数据，因此取消生效前已经成功的语句仍返回成功。
+/// 用户可能自行开启了事务，出错或取消后都不主动回滚，由 SQLite 决定事务状态：
+/// 中断写语句会回滚整个事务，中断查询不影响事务。
+pub(super) async fn run_sql_cancellable(
+    pool: &Pool,
+    sql: &str,
+    read_only: bool,
+    start: Instant,
+    cancellation: &QueryCancellation,
+) -> Result<SqlExecuteResult, String> {
     if read_only && !SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(sql) {
         return Err("当前连接为只读模式，仅允许 SELECT/EXPLAIN/安全 PRAGMA 等读操作".to_string());
     }
     let sql = sql.to_string();
-    let conn = pool
-        .get()
-        .await
-        .map_err(|e| format!("获取 SQLite 连接失败: {}", e))?;
-    conn.interact(move |conn| run_sql_on_conn(conn, &sql, start))
-        .await
-        .map_err(|e| format!("SQLite SQL 执行任务失败: {}", e))?
+    let (_conn, result) = interact_interruptible(pool, cancellation, move |conn| {
+        run_sql_on_conn(conn, &sql, start)
+    })
+    .await?;
+    result.map_err(|error| cancellation.check().err().unwrap_or(error))
 }
 
 pub(super) fn run_sql_on_conn(

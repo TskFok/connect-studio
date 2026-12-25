@@ -3,6 +3,7 @@
 
 use crate::db_ws::db::mysql_query::MysqlQueryRegistry;
 use crate::db_ws::db::postgres::PostgresCancelHandle;
+use crate::db_ws::db::table_query::QueryCancellation;
 use std::collections::HashMap;
 use std::future::Future;
 use tokio::sync::Mutex;
@@ -10,6 +11,7 @@ use tokio::sync::Mutex;
 #[derive(Clone)]
 pub enum RunningQuery {
     Postgres(Box<PostgresCancelHandle>),
+    Sqlite(QueryCancellation),
     /// 引擎不支持取消，附带返回给用户的说明。
     Unsupported(&'static str),
 }
@@ -35,6 +37,10 @@ impl SqlExecution<'_> {
         match running {
             None => Ok(false),
             Some(RunningQuery::Postgres(handle)) => handle.cancel().await.map(|()| true),
+            Some(RunningQuery::Sqlite(cancellation)) => {
+                cancellation.cancel();
+                Ok(true)
+            }
             Some(RunningQuery::Unsupported(message)) => Err(message.to_string()),
         }
     }

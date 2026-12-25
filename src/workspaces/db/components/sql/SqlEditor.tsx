@@ -719,7 +719,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
     ]
   );
 
-  /** 停止：取消（KILL QUERY）当前正在执行的语句（tab 模式从 store 读取令牌，跨卸载仍可停止） */
+  /** 停止：取消当前正在执行的语句（tab 模式从 store 读取令牌，跨卸载仍可停止） */
   const handleStop = useCallback(async () => {
     const { connId: cid } = execParamsRef.current;
     const execId = tabId

@@ -2542,14 +2542,9 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
         _database: Option<&'a str>,
         sql: &'a str,
         read_only: bool,
-        _execution: Option<SqlExecution<'a>>,
+        execution: Option<SqlExecution<'a>>,
     ) -> DdlFuture<'a, SqlExecuteResult> {
-        Box::pin(sqlite::run_sql_on_pool(
-            &self.pool,
-            sql,
-            read_only,
-            Instant::now(),
-        ))
+        Box::pin(sqlite::execute_sql(&self.pool, sql, read_only, execution))
     }
 
     fn cancel_query<'a>(&'a self, execution: SqlExecution<'a>) -> DdlFuture<'a, bool> {

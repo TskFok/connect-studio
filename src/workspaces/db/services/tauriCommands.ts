@@ -1025,7 +1025,7 @@ export async function executeSql(
 }
 
 /**
- * 取消（KILL QUERY）由 {@link executeSql} 以相同 executionId 登记的运行中查询。
+ * 取消由 {@link executeSql} 以相同 executionId 登记的运行中查询。
  * @returns 是否成功发起取消（查询可能已结束则为 false）
  */
 export async function cancelQuery(
