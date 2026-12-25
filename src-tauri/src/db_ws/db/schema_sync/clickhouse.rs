@@ -6,14 +6,15 @@ use serde::Deserialize;
 use crate::db_ws::db::clickhouse::{
     clickhouse_id, clickhouse_str, clickhouse_table_ref, fetch_json_each_rows,
 };
-use crate::db_ws::db::schema_compare::{compare_table_columns, TableSnapshot};
+use crate::db_ws::db::schema_compare::clickhouse::COLUMN_ORDER;
+use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnOrder, TableSnapshot};
 use crate::db_ws::models::types::{
-    ColumnSnapshot, DatabaseSyncOperationKind, DatabaseSyncRisk, DatabaseType, SchemaDiffStatus,
+    ColumnSnapshot, DatabaseSyncOperationKind, DatabaseSyncRisk, SchemaDiffStatus,
 };
 
 use super::{
-    add_column_risk, ColumnSyncMetadata, OperationPhase, PlanFragments, TablePlanContext,
-    TableSyncMetadata,
+    add_column_risk, ColumnSyncMetadata, OperationPhase, PlanFragments, SyncDialect,
+    TablePlanContext, TableSyncMetadata,
 };
 
 pub(crate) fn metadata_sql() -> &'static str {
@@ -719,7 +720,54 @@ fn column_metadata<'a>(
     })
 }
 
-pub(crate) fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
+pub(crate) struct ClickHouseSyncDialect;
+
+impl SyncDialect for ClickHouseSyncDialect {
+    fn name(&self) -> &'static str {
+        "ClickHouse"
+    }
+
+    fn column_order(&self) -> ColumnOrder {
+        COLUMN_ORDER
+    }
+
+    fn owns_table_metadata(&self, metadata: &TableSyncMetadata) -> bool {
+        matches!(metadata, TableSyncMetadata::ClickHouse { .. })
+    }
+
+    fn owns_column_metadata(&self, metadata: &ColumnSyncMetadata) -> bool {
+        matches!(metadata, ColumnSyncMetadata::ClickHouse { .. })
+    }
+
+    fn native_metadata_differs(
+        &self,
+        source: Option<&TableSyncMetadata>,
+        target: Option<&TableSyncMetadata>,
+    ) -> bool {
+        source != target
+    }
+
+    fn plan_table(&self, context: TablePlanContext<'_>) -> PlanFragments {
+        plan_table(context)
+    }
+}
+
+/// 字段的原生属性是否使新增该字段成为高风险操作。
+pub(super) fn is_high_risk_column(metadata: &ColumnSyncMetadata) -> bool {
+    matches!(
+        metadata,
+        ColumnSyncMetadata::ClickHouse {
+            default_kind,
+            default_expression,
+            ttl_expression,
+            ..
+        } if !default_kind.trim().is_empty()
+            || !default_expression.trim().is_empty()
+            || !ttl_expression.trim().is_empty()
+    )
+}
+
+fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
     let mut plan = PlanFragments::default();
     match (context.source, context.target) {
         (Some(source), None) => plan_create_table(&mut plan, &context, source),
@@ -929,7 +977,7 @@ fn plan_changed_table(
         return;
     }
 
-    let differences = compare_table_columns(DatabaseType::ClickHouse, source, target);
+    let differences = compare_table_columns(COLUMN_ORDER, source, target);
     let mut add_columns = Vec::new();
     let mut add_risk = DatabaseSyncRisk::Normal;
     let mut alter_columns = Vec::new();
@@ -958,8 +1006,13 @@ fn plan_changed_table(
                 };
                 match column_definition(column, native, &source.name, &difference.name) {
                     Ok(definition) => {
-                        if add_column_risk(column, source_metadata.columns.get(&difference.name))
-                            == DatabaseSyncRisk::High
+                        if add_column_risk(
+                            column,
+                            source_metadata
+                                .columns
+                                .get(&difference.name)
+                                .is_some_and(is_high_risk_column),
+                        ) == DatabaseSyncRisk::High
                         {
                             add_risk = DatabaseSyncRisk::High;
                         }

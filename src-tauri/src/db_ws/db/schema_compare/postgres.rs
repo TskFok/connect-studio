@@ -2,7 +2,9 @@ use crate::db_ws::db::postgres::get_client_with_retry;
 use crate::db_ws::models::types::ColumnSnapshot;
 use deadpool_postgres::Pool as PgPool;
 
-use super::{rows_to_tables, SnapshotRow, TableSnapshot};
+use super::{rows_to_tables, ColumnOrder, SnapshotRow, TableSnapshot};
+
+pub(crate) const COLUMN_ORDER: ColumnOrder = ColumnOrder::Relative;
 
 pub(crate) fn snapshot_sql() -> &'static str {
     "SELECT cls.relname AS table_name, cols.column_name, cols.ordinal_position, \

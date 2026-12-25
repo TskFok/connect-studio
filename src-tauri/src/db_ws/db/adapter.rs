@@ -3,7 +3,7 @@ use crate::db_ws::db::clickhouse::{self, ClickHousePoolHandle};
 use crate::db_ws::db::connection::DatabasePoolHandle;
 use crate::db_ws::db::postgres::PostgresPoolHandle;
 use crate::db_ws::db::schema_compare::TableSnapshot;
-use crate::db_ws::db::schema_sync::TableSyncMetadata;
+use crate::db_ws::db::schema_sync::{SyncDialect, TableSyncMetadata};
 use crate::db_ws::db::sql_execution::SqlExecution;
 use crate::db_ws::db::sql_export::{self, SqlExportFile, SqlExportOptions, SqlExportSummary};
 use crate::db_ws::db::sql_import::{self, SqlImportRequest, TxRunOutcome};
@@ -95,6 +95,9 @@ pub trait DatabaseAdapter: Send + Sync {
 
     /// 结构对比用的字段快照。
     fn schema_snapshot<'a>(&'a self, database: &'a str) -> DdlFuture<'a, Vec<TableSnapshot>>;
+
+    /// 对比字段顺序与生成同步计划的规则。
+    fn sync_dialect(&self) -> &'static dyn SyncDialect;
 
     /// 生成同步计划所需的引擎专有元数据，键为表名。
     fn sync_metadata<'a>(
@@ -666,6 +669,10 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
 
     fn schema_snapshot<'a>(&'a self, database: &'a str) -> DdlFuture<'a, Vec<TableSnapshot>> {
         Box::pin(schema_compare::mysql::load_snapshot(&self.pool, database))
+    }
+
+    fn sync_dialect(&self) -> &'static dyn SyncDialect {
+        &schema_sync::mysql::MySqlSyncDialect
     }
 
     fn sync_metadata<'a>(
@@ -1360,6 +1367,10 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
             &self.handle.pool,
             database,
         ))
+    }
+
+    fn sync_dialect(&self) -> &'static dyn SyncDialect {
+        &schema_sync::postgres::PostgresSyncDialect
     }
 
     fn sync_metadata<'a>(
@@ -2091,6 +2102,10 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
         Box::pin(schema_compare::sqlite::load_snapshot(&self.pool, database))
     }
 
+    fn sync_dialect(&self) -> &'static dyn SyncDialect {
+        &schema_sync::sqlite::SqliteSyncDialect
+    }
+
     fn sync_metadata<'a>(
         &'a self,
         database: &'a str,
@@ -2718,6 +2733,10 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
         Box::pin(schema_compare::sqlserver::load_snapshot(
             &self.pool, database,
         ))
+    }
+
+    fn sync_dialect(&self) -> &'static dyn SyncDialect {
+        &schema_sync::sqlserver::SqlServerSyncDialect
     }
 
     fn sync_metadata<'a>(
@@ -3412,6 +3431,10 @@ impl DatabaseAdapter for ClickHouseDatabaseAdapter {
             &self.handle.client,
             database,
         ))
+    }
+
+    fn sync_dialect(&self) -> &'static dyn SyncDialect {
+        &schema_sync::clickhouse::ClickHouseSyncDialect
     }
 
     fn sync_metadata<'a>(

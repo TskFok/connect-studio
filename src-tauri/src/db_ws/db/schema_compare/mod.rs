@@ -24,6 +24,16 @@ pub struct TableSnapshot {
     pub columns: Vec<(String, ColumnSnapshot)>,
 }
 
+/// 比较共有字段先后顺序的方式，由各引擎的 `COLUMN_ORDER` 指定。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ColumnOrder {
+    /// 引擎可以调整已有字段的位置，直接比较序号。
+    Position,
+    /// 引擎不能重排已有字段。某一端独有的字段或删除列留下的序号空洞不代表顺序不同，
+    /// 只比较共有字段的先后顺序。
+    Relative,
+}
+
 type ComparedTableColumns = (
     Option<Vec<(String, ColumnSnapshot)>>,
     Option<Vec<(String, ColumnSnapshot)>>,
@@ -99,10 +109,8 @@ fn default_values_equal(source: Option<&str>, target: Option<&str>) -> bool {
 }
 
 /// 两端共有、但顺序不同的字段。
-/// PostgreSQL、SQL Server 和 SQLite 不能重排已有字段，某一端独有的字段或删除列留下的序号空洞
-/// 不代表顺序不同，因此只比较共有字段的先后顺序；其他数据库可以调整字段位置，直接比较序号。
 fn reordered_columns(
-    database_type: DatabaseType,
+    column_order: ColumnOrder,
     source: &[(String, ColumnSnapshot)],
     target: &[(String, ColumnSnapshot)],
 ) -> BTreeSet<String> {
@@ -113,10 +121,7 @@ fn reordered_columns(
             .filter(|(name, _)| other.contains(name))
             .map(|(name, column)| (column.ordinal_position, name.clone()))
             .collect::<Vec<_>>();
-        if matches!(
-            database_type,
-            DatabaseType::Postgres | DatabaseType::SqlServer | DatabaseType::Sqlite
-        ) {
+        if column_order == ColumnOrder::Relative {
             common.sort();
             for (rank, (position, _)) in (1..).zip(&mut common) {
                 *position = rank;
@@ -159,6 +164,7 @@ fn changed_fields(
 
 pub(crate) fn compare_schema_snapshots(
     database_type: DatabaseType,
+    column_order: ColumnOrder,
     source: CompareEndpointInfo,
     target: CompareEndpointInfo,
     compared_at: String,
@@ -196,7 +202,7 @@ pub(crate) fn compare_schema_snapshots(
                 });
             }
             (Some(source_columns), Some(target_columns)) => {
-                let columns = compare_columns(database_type, &source_columns, &target_columns);
+                let columns = compare_columns(column_order, &source_columns, &target_columns);
                 if !columns.is_empty() {
                     summary.changed_tables += 1;
                     summary.different_columns += columns.len();
@@ -222,7 +228,7 @@ pub(crate) fn compare_schema_snapshots(
 }
 
 fn compare_columns(
-    database_type: DatabaseType,
+    column_order: ColumnOrder,
     source_columns: &[(String, ColumnSnapshot)],
     target_columns: &[(String, ColumnSnapshot)],
 ) -> Vec<ColumnDiff> {
@@ -238,16 +244,16 @@ fn compare_columns(
 
     build_column_differences(
         columns,
-        &reordered_columns(database_type, source_columns, target_columns),
+        &reordered_columns(column_order, source_columns, target_columns),
     )
 }
 
 pub(crate) fn compare_table_columns(
-    database_type: DatabaseType,
+    column_order: ColumnOrder,
     source: &TableSnapshot,
     target: &TableSnapshot,
 ) -> Vec<ColumnDiff> {
-    compare_columns(database_type, &source.columns, &target.columns)
+    compare_columns(column_order, &source.columns, &target.columns)
 }
 
 fn build_column_differences(
@@ -347,6 +353,7 @@ mod tests {
         ] {
             let result = compare_schema_snapshots(
                 DatabaseType::MySql,
+                mysql::COLUMN_ORDER,
                 endpoint("source", "源端", "app"),
                 endpoint("target", "目标端", "app"),
                 "2026-07-19T00:00:00Z".to_string(),
@@ -370,6 +377,7 @@ mod tests {
         ] {
             let result = compare_schema_snapshots(
                 DatabaseType::MySql,
+                mysql::COLUMN_ORDER,
                 endpoint("source", "源端", "app"),
                 endpoint("target", "目标端", "app"),
                 "2026-07-19T00:00:00Z".to_string(),
@@ -400,6 +408,7 @@ mod tests {
 
         let result = compare_schema_snapshots(
             DatabaseType::MySql,
+            mysql::COLUMN_ORDER,
             endpoint("source", "源端", "app"),
             endpoint("target", "目标端", "app"),
             "2026-07-14T00:00:00Z".to_string(),
@@ -431,41 +440,43 @@ mod tests {
                 .map(|(name, position)| row("users", name, *position, "bigint"));
             rows_to_tables(rows.collect()).remove(0)
         };
-        let reordered = |database_type, source: &[(&str, u32)], target: &[(&str, u32)]| {
-            compare_table_columns(database_type, &table(source), &table(target))
+        let reordered = |column_order, source: &[(&str, u32)], target: &[(&str, u32)]| {
+            compare_table_columns(column_order, &table(source), &table(target))
                 .into_iter()
                 .filter(|column| column.changed_fields == ["ordinal_position"])
                 .map(|column| column.name)
                 .collect::<Vec<_>>()
         };
         let gapped = [("a", 1), ("b", 3)];
-        for database_type in [
-            DatabaseType::Postgres,
-            DatabaseType::SqlServer,
-            DatabaseType::Sqlite,
+        for column_order in [
+            postgres::COLUMN_ORDER,
+            sqlserver::COLUMN_ORDER,
+            sqlite::COLUMN_ORDER,
         ] {
             for target in [
                 &[("a", 1), ("b", 2)][..],
                 &[("a", 1), ("x", 2), ("b", 3)],
                 &[("x", 1), ("a", 2), ("b", 4), ("y", 5)],
             ] {
-                assert!(reordered(database_type, &gapped, target).is_empty());
-                assert!(reordered(database_type, target, &gapped).is_empty());
+                assert!(reordered(column_order, &gapped, target).is_empty());
+                assert!(reordered(column_order, target, &gapped).is_empty());
             }
             assert_eq!(
-                reordered(database_type, &gapped, &[("b", 1), ("a", 3)]),
+                reordered(column_order, &gapped, &[("b", 1), ("a", 3)]),
                 ["a", "b"]
             );
         }
         // 可以调整字段位置的数据库按实际位置比较。
-        assert_eq!(
-            reordered(
-                DatabaseType::MySql,
-                &[("a", 1), ("b", 2)],
-                &[("a", 1), ("x", 2), ("b", 3)]
-            ),
-            ["b"]
-        );
+        for column_order in [mysql::COLUMN_ORDER, clickhouse::COLUMN_ORDER] {
+            assert_eq!(
+                reordered(
+                    column_order,
+                    &[("a", 1), ("b", 2)],
+                    &[("a", 1), ("x", 2), ("b", 3)]
+                ),
+                ["b"]
+            );
+        }
     }
 
     #[test]
@@ -484,6 +495,7 @@ mod tests {
 
         let result = compare_schema_snapshots(
             DatabaseType::MySql,
+            mysql::COLUMN_ORDER,
             endpoint("source", "源端", "app"),
             endpoint("target", "目标端", "app"),
             "2026-07-14T00:00:00Z".to_string(),
@@ -507,6 +519,7 @@ mod tests {
 
         let identical = compare_schema_snapshots(
             DatabaseType::MySql,
+            mysql::COLUMN_ORDER,
             endpoint("source", "源端", "app"),
             endpoint("target", "目标端", "app"),
             "2026-07-14T00:00:00Z".to_string(),

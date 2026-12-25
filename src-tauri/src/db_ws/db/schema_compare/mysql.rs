@@ -2,7 +2,9 @@ use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::models::types::ColumnSnapshot;
 use mysql_async::{params, prelude::Queryable, Pool};
 
-use super::{rows_to_tables, SnapshotRow, TableSnapshot};
+use super::{rows_to_tables, ColumnOrder, SnapshotRow, TableSnapshot};
+
+pub(crate) const COLUMN_ORDER: ColumnOrder = ColumnOrder::Position;
 
 pub(crate) fn snapshot_sql() -> &'static str {
     "SELECT t.TABLE_NAME AS table_name, \

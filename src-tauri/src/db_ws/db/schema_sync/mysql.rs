@@ -4,17 +4,18 @@ use mysql_async::{params, prelude::Queryable, Pool};
 
 use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::mysql_ddl::build_column_definition;
-use crate::db_ws::db::schema_compare::{compare_table_columns, TableSnapshot};
+use crate::db_ws::db::schema_compare::mysql::COLUMN_ORDER;
+use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnOrder, TableSnapshot};
 use crate::db_ws::db::sql_utils::{
     esc_id, esc_str, validate_column_extra, validate_column_type, validate_engine_name,
 };
 use crate::db_ws::models::types::{
-    ColumnSnapshot, DatabaseSyncOperationKind, DatabaseSyncRisk, DatabaseType, SchemaDiffStatus,
+    ColumnSnapshot, DatabaseSyncOperationKind, DatabaseSyncRisk, SchemaDiffStatus,
 };
 
 use super::{
     add_column_risk, primary_key_columns, ColumnSyncMetadata, OperationPhase, PlanFragments,
-    TablePlanContext, TableSyncMetadata,
+    SyncDialect, TablePlanContext, TableSyncMetadata,
 };
 
 pub(crate) fn metadata_sql(has_generation_expression: bool) -> String {
@@ -212,7 +213,89 @@ fn validate_supported_table_shape(metadata: &TableSyncMetadata) -> Result<(), St
     Ok(())
 }
 
-pub(crate) fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
+pub(crate) struct MySqlSyncDialect;
+
+impl SyncDialect for MySqlSyncDialect {
+    fn name(&self) -> &'static str {
+        "MySQL"
+    }
+
+    fn column_order(&self) -> ColumnOrder {
+        COLUMN_ORDER
+    }
+
+    fn owns_table_metadata(&self, metadata: &TableSyncMetadata) -> bool {
+        matches!(metadata, TableSyncMetadata::MySql { .. })
+    }
+
+    fn owns_column_metadata(&self, metadata: &ColumnSyncMetadata) -> bool {
+        matches!(metadata, ColumnSyncMetadata::MySql { .. })
+    }
+
+    fn native_metadata_differs(
+        &self,
+        source: Option<&TableSyncMetadata>,
+        target: Option<&TableSyncMetadata>,
+    ) -> bool {
+        source != target
+    }
+
+    fn plan_table(&self, context: TablePlanContext<'_>) -> PlanFragments {
+        let mut plan = plan_table(context);
+        block_unplanned_table_metadata(&context, &mut plan);
+        plan
+    }
+}
+
+/// 计划器不修改存储引擎和表注释，两端不一致时阻断。
+fn block_unplanned_table_metadata(context: &TablePlanContext<'_>, plan: &mut PlanFragments) {
+    let (
+        Some(table),
+        Some(TableSyncMetadata::MySql {
+            engine: source_engine,
+            comment: source_comment,
+            ..
+        }),
+        Some(TableSyncMetadata::MySql {
+            engine: target_engine,
+            comment: target_comment,
+            ..
+        }),
+    ) = (
+        context.target.or(context.source),
+        context.source_metadata,
+        context.target_metadata,
+    )
+    else {
+        return;
+    };
+    let table_name = &table.name;
+    if source_engine != target_engine {
+        plan.block(
+            table_name,
+            &format!("无法同步表 {table_name} 的存储引擎"),
+            "MySQL 存储引擎原生元数据差异未被当前方言计划器支持",
+        );
+    }
+    if source_comment != target_comment {
+        plan.block(
+            table_name,
+            &format!("无法同步表 {table_name} 的表注释"),
+            "MySQL 表注释原生元数据差异未被当前方言计划器支持",
+        );
+    }
+}
+
+/// 字段的原生属性是否使新增该字段成为高风险操作。
+pub(super) fn is_high_risk_column(metadata: &ColumnSyncMetadata) -> bool {
+    matches!(
+        metadata,
+        ColumnSyncMetadata::MySql { generation_expression, .. }
+            if !generation_expression.trim().is_empty()
+    )
+}
+
+fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
     let mut plan = PlanFragments::default();
     for (table, metadata) in [
         (context.source, context.source_metadata),
@@ -455,7 +538,7 @@ fn plan_changed_table(
         }
     }
 
-    for difference in compare_table_columns(DatabaseType::MySql, source, target) {
+    for difference in compare_table_columns(COLUMN_ORDER, source, target) {
         match difference.status {
             SchemaDiffStatus::SourceOnly => {
                 let Some(column) = difference.source.as_ref() else {
@@ -469,7 +552,9 @@ fn plan_changed_table(
                             };
                             columns.get(&difference.name)
                         });
-                        if add_column_risk(column, native) == DatabaseSyncRisk::High {
+                        if add_column_risk(column, native.is_some_and(is_high_risk_column))
+                            == DatabaseSyncRisk::High
+                        {
                             add_risk = DatabaseSyncRisk::High;
                         }
                         add_column_sql.push(format!(

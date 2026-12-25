@@ -7,7 +7,7 @@ use super::temporary_database::{
 use crate::db_ws::db::adapter::DatabaseAdapter;
 use crate::db_ws::db::schema_compare::compare_schema_snapshots;
 use crate::db_ws::db::schema_sync::{
-    build_database_sync_preview, load_sync_schema_snapshot, normalize_selected_tables,
+    build_database_sync_preview, load_sync_schema_snapshot, normalize_selected_tables, SyncDialect,
     SyncSchemaSnapshot,
 };
 use crate::db_ws::db::table_pagination::invalidate_table_metadata;
@@ -15,7 +15,7 @@ use crate::db_ws::models::types::{
     CompareEndpointInfo, ConnectionConfig, DatabaseSyncExecutionResult,
     DatabaseSyncExecutionStatus, DatabaseSyncFailure, DatabaseSyncOperation, DatabaseSyncPreview,
     DatabaseSyncProgress, DatabaseSyncProgressPhase, DatabaseSyncRequest, DatabaseSyncRisk,
-    DatabaseSyncStatementSuccess, DatabaseType, ExecuteDatabaseSyncRequest,
+    DatabaseSyncStatementSuccess, ExecuteDatabaseSyncRequest,
 };
 use crate::db_ws::AppState;
 use std::future::Future;
@@ -426,7 +426,7 @@ where
 
 #[allow(clippy::too_many_arguments)]
 async fn build_preview_with_loaders<P, List, ListFuture, Load, LoadFuture>(
-    database_type: DatabaseType,
+    dialect: &dyn SyncDialect,
     source_name: &str,
     target_name: &str,
     source_pool: P,
@@ -481,7 +481,7 @@ where
     });
     let (source_snapshot, target_snapshot) =
         combine_endpoint_results(source_snapshot, target_snapshot)?;
-    build_database_sync_preview(database_type, request, &source_snapshot, &target_snapshot)
+    build_database_sync_preview(dialect, request, &source_snapshot, &target_snapshot)
 }
 
 async fn list_adapter_databases(adapter: Arc<dyn DatabaseAdapter>) -> Result<Vec<String>, String> {
@@ -501,7 +501,6 @@ async fn preview_database_sync_with_saved(
 ) -> Result<DatabaseSyncPreview, String> {
     let (source_config, target_config) = resolve_sync_configs(saved, request)?;
     let request = normalize_sync_request(request)?;
-    let database_type = source_config.database_type;
     let source_name = source_config.name.clone();
     let target_name = target_config.name.clone();
     with_temporary_connections(
@@ -513,7 +512,7 @@ async fn preview_database_sync_with_saved(
         |connection| connection.adapter(),
         |source_adapter, target_adapter| async {
             build_preview_with_loaders(
-                database_type,
+                source_adapter.sync_dialect(),
                 &source_name,
                 &target_name,
                 source_adapter,
@@ -536,7 +535,6 @@ async fn execute_database_sync_with_saved(
 ) -> Result<DatabaseSyncExecutionResult, String> {
     let (source_config, target_config) = resolve_sync_configs(saved, &input.request)?;
     let request = normalize_sync_request(&input.request)?;
-    let database_type = source_config.database_type;
     let source_name = source_config.name.clone();
     let target_name = target_config.name.clone();
 
@@ -549,7 +547,6 @@ async fn execute_database_sync_with_saved(
         |connection| connection.adapter(),
         |source_adapter, target_adapter| async {
             execute_database_sync_on_adapters(
-                database_type,
                 &source_name,
                 &target_name,
                 source_adapter,
@@ -586,9 +583,7 @@ fn merge_execution_and_cleanup(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 async fn execute_database_sync_on_adapters(
-    database_type: DatabaseType,
     source_name: &str,
     target_name: &str,
     source_adapter: Arc<dyn DatabaseAdapter>,
@@ -597,8 +592,10 @@ async fn execute_database_sync_on_adapters(
     confirmed_fingerprint: &str,
     progress_sink: Option<DatabaseSyncProgressSink>,
 ) -> Result<DatabaseSyncExecutionResult, String> {
+    let database_type = source_adapter.database_type();
+    let dialect = source_adapter.sync_dialect();
     let preview = build_preview_with_loaders(
-        database_type,
+        dialect,
         source_name,
         target_name,
         source_adapter.clone(),
@@ -664,6 +661,7 @@ async fn execute_database_sync_on_adapters(
                 Ok(compared_at) => {
                     result.latest_compare_result = Some(compare_schema_snapshots(
                         database_type,
+                        dialect.column_order(),
                         compare_endpoint(&request.source, source_name),
                         compare_endpoint(&request.target, target_name),
                         compared_at,
@@ -719,6 +717,7 @@ fn add_execution_failure_context(
 mod tests {
     use super::*;
     use crate::db_ws::db::schema_compare::TableSnapshot;
+    use crate::db_ws::db::schema_sync::mysql::MySqlSyncDialect;
     use crate::db_ws::models::types::{
         ColumnSnapshot, ConnectionConfig, DatabaseCompareEndpointRequest,
         DatabaseSyncExecutionStatus, DatabaseSyncOperation, DatabaseSyncOperationKind,
@@ -2409,7 +2408,7 @@ mod tests {
         let result = tokio::time::timeout(
             std::time::Duration::from_secs(1),
             build_preview_with_loaders(
-                DatabaseType::MySql,
+                &MySqlSyncDialect,
                 "连接-source",
                 "连接-target",
                 "源端",

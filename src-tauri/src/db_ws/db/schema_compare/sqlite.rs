@@ -2,7 +2,9 @@ use crate::db_ws::db::sql_utils::{sqlite_id, sqlite_str};
 use crate::db_ws::models::types::ColumnSnapshot;
 use deadpool_sqlite::Pool;
 
-use super::{rows_to_tables, SnapshotRow, TableSnapshot};
+use super::{rows_to_tables, ColumnOrder, SnapshotRow, TableSnapshot};
+
+pub(crate) const COLUMN_ORDER: ColumnOrder = ColumnOrder::Relative;
 
 pub(crate) fn snapshot_sql(schema: &str) -> String {
     format!(

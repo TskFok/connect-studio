@@ -3,6 +3,7 @@ use super::batch_update::RowUpdate;
 use super::clickhouse::ClickHousePoolHandle;
 use super::connection::DatabasePoolHandle;
 use super::postgres::{PostgresCancelTls, PostgresPoolHandle};
+use super::schema_compare::ColumnOrder;
 use super::schema_sync::load_sync_schema_snapshot;
 use super::sqlite::SqlitePoolHandle;
 use super::sqlserver::build_sqlserver_pool;
@@ -184,6 +185,22 @@ async fn sql_import_dialect_matches_database_type_and_only_clickhouse_rejects_tr
             adapter.validate_sql_import(true).is_err(),
             database_type == DatabaseType::ClickHouse
         );
+    }
+}
+
+#[tokio::test]
+async fn sync_dialect_matches_engine_and_column_order() {
+    for (database_type, adapter) in offline_adapters() {
+        let (name, column_order) = match database_type {
+            DatabaseType::MySql => ("MySQL", ColumnOrder::Position),
+            DatabaseType::Postgres => ("PostgreSQL", ColumnOrder::Relative),
+            DatabaseType::Sqlite => ("SQLite", ColumnOrder::Relative),
+            DatabaseType::SqlServer => ("SQL Server", ColumnOrder::Relative),
+            DatabaseType::ClickHouse => ("ClickHouse", ColumnOrder::Position),
+        };
+        let dialect = adapter.sync_dialect();
+        assert_eq!(dialect.name(), name);
+        assert_eq!(dialect.column_order(), column_order);
     }
 }
 

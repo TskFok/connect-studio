@@ -4,16 +4,16 @@ use deadpool_postgres::Pool as PgPool;
 
 use crate::db_ws::db::postgres::get_client_with_retry;
 use crate::db_ws::db::postgres_ddl;
-use crate::db_ws::db::schema_compare::{compare_table_columns, TableSnapshot};
+use crate::db_ws::db::schema_compare::postgres::COLUMN_ORDER;
+use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnOrder, TableSnapshot};
 use crate::db_ws::models::types::{
     AddColumnRequest, AlterColumnRequest, ColumnInfo, ColumnSnapshot, CreateTableColumnDef,
-    CreateTableRequest, DatabaseSyncOperationKind, DatabaseSyncRisk, DatabaseType,
-    SchemaDiffStatus,
+    CreateTableRequest, DatabaseSyncOperationKind, DatabaseSyncRisk, SchemaDiffStatus,
 };
 
 use super::{
     add_column_risk, last_common_source_position, ColumnSyncMetadata, OperationPhase,
-    PlanFragments, TablePlanContext, TableSyncMetadata,
+    PlanFragments, SyncDialect, TablePlanContext, TableSyncMetadata,
 };
 
 pub(crate) fn metadata_sql() -> &'static str {
@@ -133,7 +133,88 @@ pub(crate) async fn execute_statement(pool: &PgPool, sql: &str) -> Result<(), St
         .map_err(|error| format!("PostgreSQL 同步 DDL 执行失败: {error}"))
 }
 
-pub(crate) fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
+pub(crate) struct PostgresSyncDialect;
+
+impl SyncDialect for PostgresSyncDialect {
+    fn name(&self) -> &'static str {
+        "PostgreSQL"
+    }
+
+    fn column_order(&self) -> ColumnOrder {
+        COLUMN_ORDER
+    }
+
+    fn owns_table_metadata(&self, metadata: &TableSyncMetadata) -> bool {
+        matches!(metadata, TableSyncMetadata::Postgres { .. })
+    }
+
+    fn owns_column_metadata(&self, metadata: &ColumnSyncMetadata) -> bool {
+        matches!(metadata, ColumnSyncMetadata::Postgres { .. })
+    }
+
+    fn native_metadata_differs(
+        &self,
+        source: Option<&TableSyncMetadata>,
+        target: Option<&TableSyncMetadata>,
+    ) -> bool {
+        source != target
+    }
+
+    fn plan_table(&self, context: TablePlanContext<'_>) -> PlanFragments {
+        let mut plan = plan_table(context);
+        block_unplanned_table_metadata(&context, &mut plan);
+        plan
+    }
+}
+
+/// 计划器不修改表注释，两端不一致时阻断。
+fn block_unplanned_table_metadata(context: &TablePlanContext<'_>, plan: &mut PlanFragments) {
+    let (
+        Some(table),
+        Some(TableSyncMetadata::Postgres {
+            table_comment: source_comment,
+            ..
+        }),
+        Some(TableSyncMetadata::Postgres {
+            table_comment: target_comment,
+            ..
+        }),
+    ) = (
+        context.target.or(context.source),
+        context.source_metadata,
+        context.target_metadata,
+    )
+    else {
+        return;
+    };
+    if source_comment != target_comment {
+        let table_name = &table.name;
+        plan.block(
+            table_name,
+            &format!("无法同步表 {table_name} 的表注释"),
+            "PostgreSQL 表注释原生元数据差异未被当前方言计划器支持",
+        );
+    }
+}
+
+/// 字段的原生属性是否使新增该字段成为高风险操作。
+pub(super) fn is_high_risk_column(metadata: &ColumnSyncMetadata) -> bool {
+    matches!(
+        metadata,
+        ColumnSyncMetadata::Postgres {
+            identity_generation,
+            generated_kind,
+            generation_expression,
+            default_expression,
+            ..
+        } if !identity_generation.trim().is_empty()
+            || (!generated_kind.trim().is_empty() && !generated_kind.eq_ignore_ascii_case("NEVER"))
+            || generation_expression.is_some()
+            || default_expression.is_some()
+    )
+}
+
+fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
     let mut plan = PlanFragments::default();
     match (context.source, context.target) {
         (Some(source), None) => plan_create_table(&mut plan, &context, source),
@@ -562,7 +643,7 @@ fn plan_changed_table(
         return;
     }
 
-    let differences = compare_table_columns(DatabaseType::Postgres, source, target);
+    let differences = compare_table_columns(COLUMN_ORDER, source, target);
     let reordered_columns = differences
         .iter()
         .filter(|difference| {
@@ -717,8 +798,13 @@ fn plan_changed_table(
                         &request,
                     ),
                 ));
-                if add_column_risk(column, source_table_metadata.columns.get(&difference.name))
-                    == DatabaseSyncRisk::High
+                if add_column_risk(
+                    column,
+                    source_table_metadata
+                        .columns
+                        .get(&difference.name)
+                        .is_some_and(is_high_risk_column),
+                ) == DatabaseSyncRisk::High
                 {
                     add_risk = DatabaseSyncRisk::High;
                 }

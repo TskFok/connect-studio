@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tiberius::Row;
 
-use crate::db_ws::db::schema_compare::{compare_table_columns, TableSnapshot};
+use crate::db_ws::db::schema_compare::sqlserver::COLUMN_ORDER;
+use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnOrder, TableSnapshot};
 use crate::db_ws::db::sql_utils::{sqlserver_id, sqlserver_str};
 use crate::db_ws::db::sqlserver::{
     build_sqlserver_column_extra, normalize_sqlserver_error, SqlServerPool,
@@ -10,13 +11,12 @@ use crate::db_ws::db::sqlserver::{
 use crate::db_ws::db::sqlserver_ddl::{self, strip_outer_parentheses, DefaultConstraintName};
 use crate::db_ws::models::types::{
     AddColumnRequest, AlterColumnRequest, ColumnInfo, ColumnSnapshot, CreateTableColumnDef,
-    CreateTableRequest, DatabaseSyncOperationKind, DatabaseSyncRisk, DatabaseType,
-    SchemaDiffStatus,
+    CreateTableRequest, DatabaseSyncOperationKind, DatabaseSyncRisk, SchemaDiffStatus,
 };
 
 use super::{
     add_column_risk, last_common_source_position, ColumnSyncMetadata, OperationPhase,
-    PlanFragments, TablePlanContext, TableSyncMetadata,
+    PlanFragments, SyncDialect, TablePlanContext, TableSyncMetadata,
 };
 
 pub(crate) fn metadata_sql(schema: &str) -> String {
@@ -232,7 +232,56 @@ fn row_optional_string(row: &Row, column: &str) -> Option<String> {
     row.get::<&str, _>(column).map(str::to_string)
 }
 
-pub(crate) fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
+pub(crate) struct SqlServerSyncDialect;
+
+impl SyncDialect for SqlServerSyncDialect {
+    fn name(&self) -> &'static str {
+        "SQL Server"
+    }
+
+    fn column_order(&self) -> ColumnOrder {
+        COLUMN_ORDER
+    }
+
+    fn owns_table_metadata(&self, metadata: &TableSyncMetadata) -> bool {
+        matches!(metadata, TableSyncMetadata::SqlServer { .. })
+    }
+
+    fn owns_column_metadata(&self, metadata: &ColumnSyncMetadata) -> bool {
+        matches!(metadata, ColumnSyncMetadata::SqlServer { .. })
+    }
+
+    fn native_metadata_differs(
+        &self,
+        source: Option<&TableSyncMetadata>,
+        target: Option<&TableSyncMetadata>,
+    ) -> bool {
+        source != target
+    }
+
+    fn plan_table(&self, context: TablePlanContext<'_>) -> PlanFragments {
+        plan_table(context)
+    }
+}
+
+/// 字段的原生属性是否使新增该字段成为高风险操作。
+pub(super) fn is_high_risk_column(metadata: &ColumnSyncMetadata) -> bool {
+    matches!(
+        metadata,
+        ColumnSyncMetadata::SqlServer {
+            is_identity,
+            computed_definition,
+            default_expression,
+            generated_always_type,
+            ..
+        } if *is_identity
+            || computed_definition.is_some()
+            || default_expression.is_some()
+            || *generated_always_type != 0
+    )
+}
+
+fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
     let mut plan = PlanFragments::default();
     match (context.source, context.target) {
         (Some(source), None) => plan_create_table(&mut plan, &context, source),
@@ -874,7 +923,7 @@ fn plan_changed_table(
     if !plan.blockers.is_empty() {
         return;
     }
-    let differences = compare_table_columns(DatabaseType::SqlServer, source, target);
+    let differences = compare_table_columns(COLUMN_ORDER, source, target);
     let primary_key_definition_changed = differences.iter().any(|difference| {
         difference.status == SchemaDiffStatus::Changed
             && difference
@@ -1034,8 +1083,13 @@ fn plan_changed_table(
                     &request,
                 ) {
                     Ok(sql) => {
-                        if add_column_risk(column, source_metadata.columns.get(&difference.name))
-                            == DatabaseSyncRisk::High
+                        if add_column_risk(
+                            column,
+                            source_metadata
+                                .columns
+                                .get(&difference.name)
+                                .is_some_and(is_high_risk_column),
+                        ) == DatabaseSyncRisk::High
                         {
                             add_risk = DatabaseSyncRisk::High;
                         }

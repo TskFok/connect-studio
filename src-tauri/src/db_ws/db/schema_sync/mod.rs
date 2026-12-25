@@ -4,11 +4,10 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::db_ws::db::adapter::DatabaseAdapter;
-use crate::db_ws::db::schema_compare::{compare_table_columns, TableSnapshot};
+use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnOrder, TableSnapshot};
 use crate::db_ws::models::types::{
     DatabaseSyncBlocker, DatabaseSyncOperation, DatabaseSyncOperationKind, DatabaseSyncPlanSummary,
     DatabaseSyncPreview, DatabaseSyncRequest, DatabaseSyncRisk, DatabaseSyncSkippedItem,
-    DatabaseType,
 };
 
 pub(crate) mod clickhouse;
@@ -123,7 +122,7 @@ pub(crate) struct SyncSchemaSnapshot {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub(crate) enum OperationPhase {
+pub enum OperationPhase {
     CreateTable,
     AddColumn,
     AlterColumn,
@@ -132,7 +131,7 @@ pub(crate) enum OperationPhase {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct PendingOperation {
+pub struct PendingOperation {
     phase: OperationPhase,
     table_name: String,
     kind: DatabaseSyncOperationKind,
@@ -142,7 +141,7 @@ pub(crate) struct PendingOperation {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct PlanFragments {
+pub struct PlanFragments {
     pub operations: Vec<PendingOperation>,
     pub skipped_items: Vec<DatabaseSyncSkippedItem>,
     pub blockers: Vec<DatabaseSyncBlocker>,
@@ -202,13 +201,37 @@ fn last_common_source_position(source: &TableSnapshot, target: &TableSnapshot) -
         .unwrap_or_default()
 }
 
-pub(crate) struct TablePlanContext<'a> {
+#[derive(Clone, Copy)]
+pub struct TablePlanContext<'a> {
     pub target_database: &'a str,
     pub source: Option<&'a TableSnapshot>,
     pub target: Option<&'a TableSnapshot>,
     pub source_metadata: Option<&'a TableSyncMetadata>,
     pub target_metadata: Option<&'a TableSyncMetadata>,
     pub include_drops: bool,
+}
+
+/// 各引擎生成同步计划的规则，由 `DatabaseAdapter::sync_dialect` 提供。只处理已读取的快照，
+/// 不访问数据库。所有方法都没有默认实现，新增引擎时遗漏会直接编译失败。
+pub trait SyncDialect: Send + Sync {
+    /// 错误信息中使用的引擎名称。
+    fn name(&self) -> &'static str;
+
+    fn column_order(&self) -> ColumnOrder;
+
+    /// 元数据是否由本引擎读取。
+    fn owns_table_metadata(&self, metadata: &TableSyncMetadata) -> bool;
+
+    fn owns_column_metadata(&self, metadata: &ColumnSyncMetadata) -> bool;
+
+    fn native_metadata_differs(
+        &self,
+        source: Option<&TableSyncMetadata>,
+        target: Option<&TableSyncMetadata>,
+    ) -> bool;
+
+    /// 规划单张表；不能同步的原生差异必须记为阻断项。
+    fn plan_table(&self, context: TablePlanContext<'_>) -> PlanFragments;
 }
 
 pub(crate) async fn load_sync_schema_snapshot(
@@ -218,78 +241,6 @@ pub(crate) async fn load_sync_schema_snapshot(
     let tables = adapter.schema_snapshot(database).await?;
     let metadata = adapter.sync_metadata(database).await?;
     Ok(SyncSchemaSnapshot { tables, metadata })
-}
-
-fn database_type_name(database_type: DatabaseType) -> &'static str {
-    match database_type {
-        DatabaseType::MySql => "MySQL",
-        DatabaseType::Postgres => "PostgreSQL",
-        DatabaseType::Sqlite => "SQLite",
-        DatabaseType::SqlServer => "SQL Server",
-        DatabaseType::ClickHouse => "ClickHouse",
-    }
-}
-
-fn native_metadata_differs(
-    database_type: DatabaseType,
-    source: Option<&TableSyncMetadata>,
-    target: Option<&TableSyncMetadata>,
-) -> bool {
-    match (database_type, source, target) {
-        (
-            DatabaseType::Sqlite,
-            Some(TableSyncMetadata::Sqlite {
-                create_sql: source_sql,
-                columns: source_columns,
-            }),
-            Some(TableSyncMetadata::Sqlite {
-                create_sql: target_sql,
-                columns: target_columns,
-            }),
-        ) => {
-            source_columns != target_columns
-                || sqlite::native_table_signature(source_sql)
-                    != sqlite::native_table_signature(target_sql)
-        }
-        (_, source, target) => source != target,
-    }
-}
-
-fn metadata_matches_database_type(
-    database_type: DatabaseType,
-    metadata: &TableSyncMetadata,
-) -> bool {
-    matches!(
-        (database_type, metadata),
-        (DatabaseType::MySql, TableSyncMetadata::MySql { .. })
-            | (DatabaseType::Postgres, TableSyncMetadata::Postgres { .. })
-            | (DatabaseType::Sqlite, TableSyncMetadata::Sqlite { .. })
-            | (DatabaseType::SqlServer, TableSyncMetadata::SqlServer { .. })
-            | (
-                DatabaseType::ClickHouse,
-                TableSyncMetadata::ClickHouse { .. }
-            )
-    )
-}
-
-fn column_metadata_matches_database_type(
-    database_type: DatabaseType,
-    metadata: &ColumnSyncMetadata,
-) -> bool {
-    matches!(
-        (database_type, metadata),
-        (DatabaseType::MySql, ColumnSyncMetadata::MySql { .. })
-            | (DatabaseType::Postgres, ColumnSyncMetadata::Postgres { .. })
-            | (DatabaseType::Sqlite, ColumnSyncMetadata::Sqlite { .. })
-            | (
-                DatabaseType::SqlServer,
-                ColumnSyncMetadata::SqlServer { .. }
-            )
-            | (
-                DatabaseType::ClickHouse,
-                ColumnSyncMetadata::ClickHouse { .. }
-            )
-    )
 }
 
 fn metadata_columns(metadata: &TableSyncMetadata) -> &BTreeMap<String, ColumnSyncMetadata> {
@@ -303,94 +254,39 @@ fn metadata_columns(metadata: &TableSyncMetadata) -> &BTreeMap<String, ColumnSyn
 }
 
 fn validate_snapshot_metadata(
-    database_type: DatabaseType,
+    dialect: &dyn SyncDialect,
     endpoint: &str,
     snapshot: &SyncSchemaSnapshot,
 ) -> Result<(), String> {
     for (table_name, metadata) in &snapshot.metadata {
-        if !metadata_matches_database_type(database_type, metadata) {
+        if !dialect.owns_table_metadata(metadata) {
             return Err(format!(
                 "{endpoint}表 {table_name} 的原生元数据与 {} 方言不兼容",
-                database_type_name(database_type)
+                dialect.name()
             ));
         }
         if let Some((column_name, _)) = metadata_columns(metadata)
             .iter()
-            .find(|(_, metadata)| !column_metadata_matches_database_type(database_type, metadata))
+            .find(|(_, metadata)| !dialect.owns_column_metadata(metadata))
         {
             return Err(format!(
                 "{endpoint}表 {table_name} 字段 {column_name} 的原生元数据与 {} 方言不兼容",
-                database_type_name(database_type)
+                dialect.name()
             ));
         }
     }
     Ok(())
 }
 
-fn block_unhandled_table_metadata_differences(
-    database_type: DatabaseType,
-    table_name: &str,
-    source: Option<&TableSyncMetadata>,
-    target: Option<&TableSyncMetadata>,
-    plan: &mut PlanFragments,
-) {
-    match (database_type, source, target) {
-        (
-            DatabaseType::MySql,
-            Some(TableSyncMetadata::MySql {
-                engine: source_engine,
-                comment: source_comment,
-                ..
-            }),
-            Some(TableSyncMetadata::MySql {
-                engine: target_engine,
-                comment: target_comment,
-                ..
-            }),
-        ) => {
-            if source_engine != target_engine {
-                plan.block(
-                    table_name,
-                    &format!("无法同步表 {table_name} 的存储引擎"),
-                    "MySQL 存储引擎原生元数据差异未被当前方言计划器支持",
-                );
-            }
-            if source_comment != target_comment {
-                plan.block(
-                    table_name,
-                    &format!("无法同步表 {table_name} 的表注释"),
-                    "MySQL 表注释原生元数据差异未被当前方言计划器支持",
-                );
-            }
-        }
-        (
-            DatabaseType::Postgres,
-            Some(TableSyncMetadata::Postgres {
-                table_comment: source_comment,
-                ..
-            }),
-            Some(TableSyncMetadata::Postgres {
-                table_comment: target_comment,
-                ..
-            }),
-        ) if source_comment != target_comment => plan.block(
-            table_name,
-            &format!("无法同步表 {table_name} 的表注释"),
-            "PostgreSQL 表注释原生元数据差异未被当前方言计划器支持",
-        ),
-        _ => {}
-    }
-}
-
 pub(crate) fn build_database_sync_preview(
-    database_type: DatabaseType,
+    dialect: &dyn SyncDialect,
     request: &DatabaseSyncRequest,
     source: &SyncSchemaSnapshot,
     target: &SyncSchemaSnapshot,
 ) -> Result<DatabaseSyncPreview, String> {
     let selected = normalize_selected_tables(&request.selected_tables)?;
-    validate_snapshot_metadata(database_type, "源端", source)?;
-    validate_snapshot_metadata(database_type, "目标端", target)?;
+    validate_snapshot_metadata(dialect, "源端", source)?;
+    validate_snapshot_metadata(dialect, "目标端", target)?;
 
     let source_tables = source
         .tables
@@ -414,12 +310,12 @@ pub(crate) fn build_database_sync_preview(
         let target_metadata = target.metadata.get(table_name);
         let public_difference = match (source_table, target_table) {
             (Some(source_table), Some(target_table)) => {
-                !compare_table_columns(database_type, source_table, target_table).is_empty()
+                !compare_table_columns(dialect.column_order(), source_table, target_table)
+                    .is_empty()
             }
             _ => true,
         };
-        let native_difference =
-            native_metadata_differs(database_type, source_metadata, target_metadata);
+        let native_difference = dialect.native_metadata_differs(source_metadata, target_metadata);
         if !public_difference && !native_difference {
             return Err(format!("所选表 {table_name} 已不存在差异，请重新对比"));
         }
@@ -432,20 +328,7 @@ pub(crate) fn build_database_sync_preview(
             target_metadata,
             include_drops: request.include_drops,
         };
-        let mut table_plan = match database_type {
-            DatabaseType::MySql => mysql::plan_table(context),
-            DatabaseType::Postgres => postgres::plan_table(context),
-            DatabaseType::Sqlite => sqlite::plan_table(context),
-            DatabaseType::SqlServer => sqlserver::plan_table(context),
-            DatabaseType::ClickHouse => clickhouse::plan_table(context),
-        };
-        block_unhandled_table_metadata_differences(
-            database_type,
-            table_name,
-            source_metadata,
-            target_metadata,
-            &mut table_plan,
-        );
+        let mut table_plan = dialect.plan_table(context);
         if !public_difference
             && native_difference
             && table_plan.operations.is_empty()
@@ -455,10 +338,7 @@ pub(crate) fn build_database_sync_preview(
             table_plan.block(
                 table_name,
                 &format!("无法规划表 {table_name} 的原生元数据变更"),
-                &format!(
-                    "{} 方言未能安全表达检测到的原生元数据差异",
-                    database_type_name(database_type)
-                ),
+                &format!("{} 方言未能安全表达检测到的原生元数据差异", dialect.name()),
             );
         }
         fragments.operations.append(&mut table_plan.operations);
@@ -664,55 +544,13 @@ pub(crate) fn primary_key_columns(table: &TableSnapshot) -> Vec<String> {
         .collect()
 }
 
+/// `native_is_high_risk` 由各引擎的 `is_high_risk_column` 判断。
 pub(crate) fn add_column_risk(
     column: &crate::db_ws::models::types::ColumnSnapshot,
-    metadata: Option<&ColumnSyncMetadata>,
+    native_is_high_risk: bool,
 ) -> DatabaseSyncRisk {
     let snapshot_is_high_risk =
         !column.nullable || column.default_value.is_some() || !column.extra.trim().is_empty();
-    let native_is_high_risk = match metadata {
-        Some(ColumnSyncMetadata::MySql {
-            generation_expression,
-            ..
-        }) => !generation_expression.trim().is_empty(),
-        Some(ColumnSyncMetadata::Postgres {
-            identity_generation,
-            generated_kind,
-            generation_expression,
-            default_expression,
-            ..
-        }) => {
-            !identity_generation.trim().is_empty()
-                || (!generated_kind.trim().is_empty()
-                    && !generated_kind.eq_ignore_ascii_case("NEVER"))
-                || generation_expression.is_some()
-                || default_expression.is_some()
-        }
-        Some(ColumnSyncMetadata::Sqlite { hidden, .. }) => *hidden != 0,
-        Some(ColumnSyncMetadata::SqlServer {
-            is_identity,
-            computed_definition,
-            default_expression,
-            generated_always_type,
-            ..
-        }) => {
-            *is_identity
-                || computed_definition.is_some()
-                || default_expression.is_some()
-                || *generated_always_type != 0
-        }
-        Some(ColumnSyncMetadata::ClickHouse {
-            default_kind,
-            default_expression,
-            ttl_expression,
-            ..
-        }) => {
-            !default_kind.trim().is_empty()
-                || !default_expression.trim().is_empty()
-                || !ttl_expression.trim().is_empty()
-        }
-        None => false,
-    };
     if snapshot_is_high_risk || native_is_high_risk {
         DatabaseSyncRisk::High
     } else {
@@ -727,6 +565,16 @@ mod tests {
         ColumnSnapshot, DatabaseCompareEndpointRequest, DatabaseSyncOperationKind,
         DatabaseSyncRequest, DatabaseSyncRisk, DatabaseType,
     };
+
+    fn dialect(database_type: DatabaseType) -> &'static dyn SyncDialect {
+        match database_type {
+            DatabaseType::MySql => &mysql::MySqlSyncDialect,
+            DatabaseType::Postgres => &postgres::PostgresSyncDialect,
+            DatabaseType::Sqlite => &sqlite::SqliteSyncDialect,
+            DatabaseType::SqlServer => &sqlserver::SqlServerSyncDialect,
+            DatabaseType::ClickHouse => &clickhouse::ClickHouseSyncDialect,
+        }
+    }
 
     fn request(selected_tables: Vec<&str>, include_drops: bool) -> DatabaseSyncRequest {
         DatabaseSyncRequest {
@@ -897,7 +745,7 @@ mod tests {
             DatabaseType::ClickHouse,
         ] {
             let error = build_database_sync_preview(
-                database_type,
+                dialect(database_type),
                 &request(vec!["users"], false),
                 &snapshot(vec![table("users", "bigint")]),
                 &snapshot(vec![table("users", "bigint")]),
@@ -920,12 +768,15 @@ mod tests {
             comment: String::new(),
         };
         assert_eq!(
-            add_column_risk(&plain_nullable, None),
+            add_column_risk(&plain_nullable, false),
             DatabaseSyncRisk::Normal
         );
         let mut with_default = plain_nullable.clone();
         with_default.default_value = Some("42".to_string());
-        assert_eq!(add_column_risk(&with_default, None), DatabaseSyncRisk::High);
+        assert_eq!(
+            add_column_risk(&with_default, false),
+            DatabaseSyncRisk::High
+        );
 
         for database_type in [
             DatabaseType::MySql,
@@ -935,7 +786,7 @@ mod tests {
             DatabaseType::ClickHouse,
         ] {
             let mut table_metadata = native_metadata(database_type);
-            let metadata = match &mut table_metadata {
+            let native_is_high_risk = match &mut table_metadata {
                 TableSyncMetadata::MySql { columns, .. } => {
                     let ColumnSyncMetadata::MySql {
                         generation_expression,
@@ -945,7 +796,7 @@ mod tests {
                         unreachable!()
                     };
                     *generation_expression = "id + 1".to_string();
-                    columns.get("id").unwrap()
+                    mysql::is_high_risk_column(&columns["id"])
                 }
                 TableSyncMetadata::Postgres { columns, .. } => {
                     let ColumnSyncMetadata::Postgres {
@@ -956,7 +807,7 @@ mod tests {
                         unreachable!()
                     };
                     *identity_generation = "ALWAYS".to_string();
-                    columns.get("id").unwrap()
+                    postgres::is_high_risk_column(&columns["id"])
                 }
                 TableSyncMetadata::Sqlite { columns, .. } => {
                     let ColumnSyncMetadata::Sqlite { hidden, .. } = columns.get_mut("id").unwrap()
@@ -964,7 +815,7 @@ mod tests {
                         unreachable!()
                     };
                     *hidden = 2;
-                    columns.get("id").unwrap()
+                    sqlite::is_high_risk_column(&columns["id"])
                 }
                 TableSyncMetadata::SqlServer { columns, .. } => {
                     let ColumnSyncMetadata::SqlServer {
@@ -975,7 +826,7 @@ mod tests {
                         unreachable!()
                     };
                     *computed_definition = Some("([id]+1)".to_string());
-                    columns.get("id").unwrap()
+                    sqlserver::is_high_risk_column(&columns["id"])
                 }
                 TableSyncMetadata::ClickHouse { columns, .. } => {
                     let ColumnSyncMetadata::ClickHouse {
@@ -988,11 +839,11 @@ mod tests {
                     };
                     *default_kind = "ALIAS".to_string();
                     *default_expression = "id + 1".to_string();
-                    columns.get("id").unwrap()
+                    clickhouse::is_high_risk_column(&columns["id"])
                 }
             };
             assert_eq!(
-                add_column_risk(&plain_nullable, Some(metadata)),
+                add_column_risk(&plain_nullable, native_is_high_risk),
                 DatabaseSyncRisk::High,
                 "{database_type:?}"
             );
@@ -1037,7 +888,7 @@ mod tests {
         };
 
         let high = build_database_sync_preview(
-            DatabaseType::MySql,
+            dialect(DatabaseType::MySql),
             &request(vec!["users"], false),
             &source,
             &target,
@@ -1049,7 +900,7 @@ mod tests {
         let mut nullable_source = source;
         nullable_source.tables[0].columns[1].1.nullable = true;
         let normal = build_database_sync_preview(
-            DatabaseType::MySql,
+            dialect(DatabaseType::MySql),
             &request(vec!["users"], false),
             &nullable_source,
             &target,
@@ -1062,7 +913,7 @@ mod tests {
     #[test]
     fn delete_disabled_preview_contains_skipped_item_and_no_drop_sql() {
         let preview = build_database_sync_preview(
-            DatabaseType::MySql,
+            dialect(DatabaseType::MySql),
             &request(vec!["legacy"], false),
             &snapshot(Vec::new()),
             &snapshot(vec![table("legacy", "bigint")]),
@@ -1094,7 +945,7 @@ mod tests {
         };
 
         let preview = build_database_sync_preview(
-            DatabaseType::MySql,
+            dialect(DatabaseType::MySql),
             &request(vec!["users"], false),
             &source,
             &target,
@@ -1119,7 +970,7 @@ mod tests {
         };
 
         let preview = build_database_sync_preview(
-            DatabaseType::MySql,
+            dialect(DatabaseType::MySql),
             &request(vec!["users"], false),
             &source,
             &target,
@@ -1164,7 +1015,7 @@ mod tests {
         );
 
         let mysql_preview = build_database_sync_preview(
-            DatabaseType::MySql,
+            dialect(DatabaseType::MySql),
             &request(vec!["users"], false),
             &SyncSchemaSnapshot {
                 tables: vec![source_table.clone()],
@@ -1208,7 +1059,7 @@ mod tests {
             },
         );
         let postgres_preview = build_database_sync_preview(
-            DatabaseType::Postgres,
+            dialect(DatabaseType::Postgres),
             &request(vec!["users"], false),
             &SyncSchemaSnapshot {
                 tables: vec![source_table],
@@ -1248,7 +1099,7 @@ mod tests {
         };
 
         let error = build_database_sync_preview(
-            DatabaseType::MySql,
+            dialect(DatabaseType::MySql),
             &request(vec!["users"], false),
             &source,
             &snapshot(Vec::new()),
@@ -1297,7 +1148,7 @@ mod tests {
             };
 
             let error = build_database_sync_preview(
-                DatabaseType::MySql,
+                dialect(DatabaseType::MySql),
                 &request(vec!["users"], false),
                 source,
                 target,
@@ -1327,7 +1178,7 @@ mod tests {
             };
 
             let preview = build_database_sync_preview(
-                database_type,
+                dialect(database_type),
                 &request(vec!["users"], false),
                 &source,
                 &snapshot(Vec::new()),
@@ -1362,7 +1213,7 @@ mod tests {
         };
         let preview = |expression| {
             build_database_sync_preview(
-                DatabaseType::MySql,
+                dialect(DatabaseType::MySql),
                 &request(vec!["users"], false),
                 &SyncSchemaSnapshot {
                     tables: vec![source_table.clone()],

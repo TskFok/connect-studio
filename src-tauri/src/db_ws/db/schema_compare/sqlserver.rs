@@ -6,7 +6,9 @@ use crate::db_ws::db::sqlserver::{
 use crate::db_ws::models::types::ColumnSnapshot;
 use tiberius::Row;
 
-use super::{rows_to_tables, SnapshotRow, TableSnapshot};
+use super::{rows_to_tables, ColumnOrder, SnapshotRow, TableSnapshot};
+
+pub(crate) const COLUMN_ORDER: ColumnOrder = ColumnOrder::Relative;
 
 pub(crate) fn snapshot_sql(schema: &str) -> String {
     format!(

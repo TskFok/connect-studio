@@ -156,6 +156,7 @@ async fn compare_databases_with_saved(
         }
     };
 
+    let column_order = source_connection.adapter().sync_dialect().column_order();
     let (source_snapshot, target_snapshot) = tokio::join!(
         load_selected_snapshot(
             "源端",
@@ -175,6 +176,7 @@ async fn compare_databases_with_saved(
         (Ok(source_tables), Ok(target_tables)) => generate_compared_at().map(|compared_at| {
             compare_schema_snapshots(
                 database_type,
+                column_order,
                 source_endpoint,
                 target_endpoint,
                 compared_at,

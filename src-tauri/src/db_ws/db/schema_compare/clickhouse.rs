@@ -3,7 +3,9 @@ use crate::db_ws::models::types::ColumnSnapshot;
 use clickhouse_rs::Client;
 use serde::Deserialize;
 
-use super::{rows_to_tables, SnapshotRow, TableSnapshot};
+use super::{rows_to_tables, ColumnOrder, SnapshotRow, TableSnapshot};
+
+pub(crate) const COLUMN_ORDER: ColumnOrder = ColumnOrder::Position;
 
 pub(crate) fn snapshot_sql() -> &'static str {
     "SELECT tables.name AS table_name, columns.name AS column_name, \

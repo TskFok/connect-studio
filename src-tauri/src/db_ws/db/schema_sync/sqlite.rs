@@ -2,17 +2,18 @@ use std::collections::BTreeMap;
 
 use deadpool_sqlite::Pool;
 
-use crate::db_ws::db::schema_compare::{compare_table_columns, TableSnapshot};
+use crate::db_ws::db::schema_compare::sqlite::COLUMN_ORDER;
+use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnOrder, TableSnapshot};
 use crate::db_ws::db::sql_utils::{sqlite_id, sqlite_str};
 use crate::db_ws::db::sqlite::{build_add_column_sql, build_create_table_sql};
 use crate::db_ws::models::types::{
     AddColumnRequest, CreateTableColumnDef, CreateTableRequest, DatabaseSyncOperationKind,
-    DatabaseSyncRisk, DatabaseType, SchemaDiffStatus,
+    DatabaseSyncRisk, SchemaDiffStatus,
 };
 
 use super::{
     add_column_risk, last_common_source_position, ColumnSyncMetadata, OperationPhase,
-    PlanFragments, TablePlanContext, TableSyncMetadata,
+    PlanFragments, SyncDialect, TablePlanContext, TableSyncMetadata,
 };
 
 pub(crate) fn metadata_sql(schema: &str) -> String {
@@ -119,7 +120,59 @@ pub(crate) async fn execute_statement(pool: &Pool, sql: &str) -> Result<(), Stri
         .map_err(|error| format!("SQLite 同步 DDL 连接任务失败: {error}"))?
 }
 
-pub(crate) fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
+pub(crate) struct SqliteSyncDialect;
+
+impl SyncDialect for SqliteSyncDialect {
+    fn name(&self) -> &'static str {
+        "SQLite"
+    }
+
+    fn column_order(&self) -> ColumnOrder {
+        COLUMN_ORDER
+    }
+
+    fn owns_table_metadata(&self, metadata: &TableSyncMetadata) -> bool {
+        matches!(metadata, TableSyncMetadata::Sqlite { .. })
+    }
+
+    fn owns_column_metadata(&self, metadata: &ColumnSyncMetadata) -> bool {
+        matches!(metadata, ColumnSyncMetadata::Sqlite { .. })
+    }
+
+    fn native_metadata_differs(
+        &self,
+        source: Option<&TableSyncMetadata>,
+        target: Option<&TableSyncMetadata>,
+    ) -> bool {
+        match (source, target) {
+            (
+                Some(TableSyncMetadata::Sqlite {
+                    create_sql: source_sql,
+                    columns: source_columns,
+                }),
+                Some(TableSyncMetadata::Sqlite {
+                    create_sql: target_sql,
+                    columns: target_columns,
+                }),
+            ) => {
+                source_columns != target_columns
+                    || native_table_signature(source_sql) != native_table_signature(target_sql)
+            }
+            _ => source != target,
+        }
+    }
+
+    fn plan_table(&self, context: TablePlanContext<'_>) -> PlanFragments {
+        plan_table(context)
+    }
+}
+
+/// 字段的原生属性是否使新增该字段成为高风险操作。
+pub(super) fn is_high_risk_column(metadata: &ColumnSyncMetadata) -> bool {
+    matches!(metadata, ColumnSyncMetadata::Sqlite { hidden, .. } if *hidden != 0)
+}
+
+fn plan_table(context: TablePlanContext<'_>) -> PlanFragments {
     let mut plan = PlanFragments::default();
     match (context.source, context.target) {
         (Some(source), None) => plan_create_table(&mut plan, &context, source),
@@ -346,7 +399,7 @@ fn contains_unquoted_keyword(sql: &str, keyword: &str) -> bool {
     false
 }
 
-pub(super) fn native_table_signature(create_sql: &str) -> (bool, String) {
+fn native_table_signature(create_sql: &str) -> (bool, String) {
     let suffix = create_sql
         .trim()
         .trim_end_matches(';')
@@ -577,7 +630,7 @@ fn plan_changed_table(
         );
         return;
     }
-    let differences = compare_table_columns(DatabaseType::Sqlite, source, target);
+    let differences = compare_table_columns(COLUMN_ORDER, source, target);
     let last_common_position = last_common_source_position(source, target);
     let mut add_columns = Vec::new();
     let mut add_risk = DatabaseSyncRisk::Normal;
@@ -668,8 +721,13 @@ fn plan_changed_table(
                 };
                 match build_add_column_sql(context.target_database, &source.name, &request) {
                     Ok(sql) => {
-                        if add_column_risk(column, source_metadata.columns.get(&difference.name))
-                            == DatabaseSyncRisk::High
+                        if add_column_risk(
+                            column,
+                            source_metadata
+                                .columns
+                                .get(&difference.name)
+                                .is_some_and(is_high_risk_column),
+                        ) == DatabaseSyncRisk::High
                         {
                             add_risk = DatabaseSyncRisk::High;
                         }
