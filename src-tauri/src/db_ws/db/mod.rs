@@ -11,6 +11,7 @@ pub mod mysql_metadata;
 pub mod mysql_objects;
 pub mod mysql_query;
 pub mod mysql_routines;
+pub mod mysql_rows;
 pub mod mysql_triggers;
 pub mod postgres;
 pub mod postgres_ddl;

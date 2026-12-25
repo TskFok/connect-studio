@@ -49,7 +49,7 @@ async fn mysql_batch_live_set_updates_and_atomic_rollback() {
         })
         .collect();
     assert_eq!(
-        mysql_batch_update_rows(&pool, &database, "items", rows)
+        batch_update_rows(&pool, &database, "items", rows)
             .await
             .unwrap(),
         1100
@@ -82,7 +82,7 @@ async fn mysql_batch_live_set_updates_and_atomic_rollback() {
         ),
     ];
     assert_eq!(
-        mysql_batch_update_rows(&pool, &database, "items", rows)
+        batch_update_rows(&pool, &database, "items", rows)
             .await
             .unwrap(),
         2
@@ -106,12 +106,10 @@ async fn mysql_batch_live_set_updates_and_atomic_rollback() {
             &[("value", json!(99))],
         ),
     ];
-    assert!(
-        mysql_batch_update_rows(&pool, &database, "items", duplicate)
-            .await
-            .unwrap_err()
-            .contains("重复")
-    );
+    assert!(batch_update_rows(&pool, &database, "items", duplicate)
+        .await
+        .unwrap_err()
+        .contains("重复"));
     let unchanged: Option<String> = conn
         .query_first(format!("SELECT name FROM {table} WHERE tenant=1 AND id=1"))
         .await
@@ -135,7 +133,7 @@ async fn mysql_batch_live_set_updates_and_atomic_rollback() {
             )
         })
         .collect();
-    assert!(mysql_batch_update_rows(&pool, &database, "items", rows)
+    assert!(batch_update_rows(&pool, &database, "items", rows)
         .await
         .unwrap_err()
         .contains("回滚"));
@@ -166,7 +164,7 @@ async fn mysql_batch_live_set_updates_and_atomic_rollback() {
         ),
     ];
     assert_eq!(
-        mysql_batch_update_rows(&pool, &database, "items", rows)
+        batch_update_rows(&pool, &database, "items", rows)
             .await
             .unwrap(),
         2

@@ -27,7 +27,7 @@ async fn run(pool: &SqlServerPool, sql: &str) {
 }
 
 /// 首行首列的文本；没有行或值为 NULL 时返回空字符串。
-async fn text(pool: &SqlServerPool, sql: &str) -> String {
+pub(super) async fn text(pool: &SqlServerPool, sql: &str) -> String {
     let mut client = pool.get().await.unwrap();
     let result = client.simple_query(sql).await.unwrap();
     let row = result.into_row().await.unwrap();

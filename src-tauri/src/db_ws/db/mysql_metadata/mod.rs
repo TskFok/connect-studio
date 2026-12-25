@@ -14,7 +14,7 @@ use crate::db_ws::models::types::{
 };
 use mysql_async::params;
 use mysql_async::prelude::*;
-use mysql_async::Pool;
+use mysql_async::{Conn, Pool};
 use std::collections::BTreeSet;
 use std::time::Duration;
 
@@ -412,7 +412,15 @@ pub async fn fetch_primary_keys(
     table: &str,
 ) -> Result<Vec<String>, String> {
     let mut conn = get_conn_with_retry(pool).await?;
+    fetch_primary_keys_on_conn(&mut conn, database, table).await
+}
 
+/// 在已借出的连接上获取表的主键列。
+pub async fn fetch_primary_keys_on_conn(
+    conn: &mut Conn,
+    database: &str,
+    table: &str,
+) -> Result<Vec<String>, String> {
     let query = format!(
         "SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS \
          WHERE TABLE_SCHEMA = {} AND TABLE_NAME = {} AND COLUMN_KEY = 'PRI' \

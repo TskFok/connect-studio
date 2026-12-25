@@ -1,4 +1,5 @@
 use super::adapter::{DatabaseAdapter, DatabaseCharset};
+use super::batch_update::RowUpdate;
 use super::clickhouse::ClickHousePoolHandle;
 use super::connection::DatabasePoolHandle;
 use super::postgres::{PostgresCancelTls, PostgresPoolHandle};
@@ -10,6 +11,9 @@ use crate::db_ws::models::types::{
     ConnectionConfig, CreateIndexColumn, CreateIndexRequest, CreateTableColumnDef,
     CreateTableRequest, CreateTriggerRequest, DatabaseType, SqlCompletionForeignKeyResult,
 };
+use serde_json::json;
+use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 
 const CHARSET: DatabaseCharset<'static> = DatabaseCharset {
@@ -2079,4 +2083,276 @@ async fn clickhouse_live_metadata_reads() {
     assert_metadata_reads(adapter.as_ref(), "adapter_meta").await;
     assert!(adapter.list_tables("missing").await.unwrap().is_empty());
     adapter.drop_database("adapter_meta").await.unwrap();
+}
+
+fn row(value: serde_json::Value) -> HashMap<String, serde_json::Value> {
+    serde_json::from_value(value).unwrap()
+}
+
+fn change(primary_keys: serde_json::Value, updates: serde_json::Value) -> RowUpdate {
+    RowUpdate {
+        primary_keys: row(primary_keys),
+        updates: row(updates),
+    }
+}
+
+const CLICKHOUSE_ROW_MUTATION_ERROR: &str = "ClickHouse 暂不支持表格行级更新/删除，请使用 SQL 编辑器执行明确的 ALTER TABLE ... UPDATE/DELETE mutation";
+
+/// 空参数在建立连接之前被拒绝；ClickHouse 除新增外一律返回不支持。
+#[tokio::test]
+async fn row_edits_are_validated_before_connecting() {
+    for (database_type, adapter) in offline_adapters() {
+        let expected = |message: &str| match database_type {
+            DatabaseType::ClickHouse => Err(CLICKHOUSE_ROW_MUTATION_ERROR.to_string()),
+            _ => Err(message.to_string()),
+        };
+        let key = || row(json!({"id": 1}));
+        assert_eq!(
+            adapter.insert_row("app", "t", row(json!({}))).await,
+            Err("没有提供要插入的数据".to_string()),
+            "{database_type:?}"
+        );
+        assert_eq!(
+            adapter.update_row("app", "t", key(), row(json!({}))).await,
+            expected("没有提供要更新的数据"),
+            "{database_type:?}"
+        );
+        assert_eq!(
+            adapter.update_row("app", "t", row(json!({})), key()).await,
+            expected("没有提供主键信息"),
+            "{database_type:?}"
+        );
+        assert_eq!(
+            adapter.batch_update_rows("app", "t", vec![]).await,
+            expected("没有提供要更新的数据"),
+            "{database_type:?}"
+        );
+        // SQLite 先读取主键，再检查每一行。
+        if database_type != DatabaseType::Sqlite {
+            for (change, message) in [
+                (change(json!({"id": 1}), json!({})), "存在没有更新内容的行"),
+                (change(json!({}), json!({"id": 1})), "存在缺少主键信息的行"),
+            ] {
+                assert_eq!(
+                    adapter.batch_update_rows("app", "t", vec![change]).await,
+                    expected(message),
+                    "{database_type:?}"
+                );
+            }
+        }
+        // SQL Server 先连接并读取定位列，再检查要删除的行。
+        if database_type != DatabaseType::SqlServer {
+            assert_eq!(
+                adapter.delete_rows("app", "t", vec![]).await,
+                expected("没有提供要删除的行"),
+                "{database_type:?}"
+            );
+        }
+    }
+}
+
+/// 库中须有空表 items(tenant, id, name)，主键为 (tenant, id)。
+/// `read` 不经过适配器，按主键顺序把各行读成 `tenant/id:name`，以 ` | ` 连接。
+async fn assert_row_lifecycle<F: Future<Output = String>>(
+    adapter: &dyn DatabaseAdapter,
+    database: &str,
+    read: impl Fn() -> F,
+) {
+    let key = |id: i32| json!({"tenant": 1, "id": id});
+    let values = |id: i32, name: &str| row(json!({"tenant": 1, "id": id, "name": name}));
+    for (id, name) in [(1, "it's 甲"), (2, "b"), (3, "c")] {
+        let inserted = adapter.insert_row(database, "items", values(id, name));
+        assert_eq!(inserted.await, Ok(1));
+    }
+    let duplicate = adapter.insert_row(database, "items", values(1, "x"));
+    assert!(duplicate.await.is_err());
+    assert_eq!(read().await, "1/1:it's 甲 | 1/2:b | 1/3:c");
+
+    let updated = adapter.update_row(database, "items", row(key(1)), row(json!({"name": "乙"})));
+    assert_eq!(updated.await, Ok(1));
+    let changes = vec![
+        change(key(2), json!({"name": "b2"})),
+        change(key(3), json!({"name": "c2"})),
+    ];
+    let updated = adapter.batch_update_rows(database, "items", changes).await;
+    assert_eq!(updated, Ok(2));
+    // 目标行不存在时跳过该行，返回实际更新的行数。
+    let changes = vec![
+        change(key(2), json!({"name": "b3"})),
+        change(key(99), json!({"name": "x"})),
+    ];
+    let updated = adapter.batch_update_rows(database, "items", changes).await;
+    assert_eq!(updated, Ok(1));
+    let expected = "1/1:乙 | 1/2:b3 | 1/3:c2";
+    assert_eq!(read().await, expected);
+
+    // 修改主键时要求每一行都存在，否则整批回滚。
+    let changes = vec![
+        change(key(2), json!({"name": "lost"})),
+        change(key(99), json!({"id": 98})),
+    ];
+    let failed = adapter.batch_update_rows(database, "items", changes).await;
+    let error = failed.unwrap_err();
+    assert!(error.contains("已回滚"), "{error}");
+    assert_eq!(read().await, expected);
+
+    let keys = vec![row(key(1)), row(key(3))];
+    let deleted = adapter.delete_rows(database, "items", keys).await;
+    assert_eq!(deleted, Ok(2));
+    assert_eq!(read().await, "1/2:b3");
+    let empty = adapter.delete_rows(database, "items", vec![]).await;
+    assert_eq!(empty, Err("没有提供要删除的行".to_string()));
+}
+
+#[tokio::test]
+async fn sqlite_row_lifecycle() {
+    let pool = sqlite_pool();
+    let adapter =
+        DatabasePoolHandle::Sqlite(SqlitePoolHandle { pool: pool.clone() }).into_adapter();
+    adapter
+        .execute_sync_statement(
+            "CREATE TABLE items (tenant INTEGER, id INTEGER, name TEXT, PRIMARY KEY (tenant, id))",
+        )
+        .await
+        .unwrap();
+    let read = || async {
+        let conn = pool.get().await.unwrap();
+        conn.interact(|conn| {
+            conn.query_row(
+                "SELECT group_concat(item, ' | ') FROM \
+                 (SELECT tenant || '/' || id || ':' || name AS item FROM items ORDER BY tenant, id)",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+        })
+        .await
+        .unwrap()
+        .unwrap()
+    };
+    assert_row_lifecycle(adapter.as_ref(), "main", read).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+async fn mysql_live_row_lifecycle() {
+    use mysql_async::prelude::*;
+    let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+    let (pool, adapter) = mysql_adapter(&url);
+    let database = "adapter_rows";
+    adapter.create_database(database, CHARSET).await.unwrap();
+    adapter
+        .execute_sync_statement(
+            "CREATE TABLE adapter_rows.items \
+             (tenant int, id int, name varchar(20), PRIMARY KEY (tenant, id)) ENGINE = InnoDB",
+        )
+        .await
+        .unwrap();
+    let read = || async {
+        let mut conn = pool.get_conn().await.unwrap();
+        conn.query_first::<String, _>(
+            "SELECT GROUP_CONCAT(tenant, '/', id, ':', name ORDER BY tenant, id SEPARATOR ' | ') \
+             FROM adapter_rows.items",
+        )
+        .await
+        .unwrap()
+        .unwrap()
+    };
+    assert_row_lifecycle(adapter.as_ref(), database, read).await;
+    adapter.drop_database(database).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_row_lifecycle() {
+    let url = std::env::var("DB_CONNECT_TEST_POSTGRES_URL").expect("isolated PostgreSQL URL");
+    let pool = postgres_pool(&url, 1);
+    let adapter = postgres_adapter(pool.clone());
+    for sql in [
+        "CREATE SCHEMA adapter_rows",
+        "CREATE TABLE adapter_rows.items (tenant int, id int, name text, PRIMARY KEY (tenant, id))",
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
+    let read = || async {
+        let client = pool.get().await.unwrap();
+        let sql = "SELECT string_agg(tenant || '/' || id || ':' || name, ' | ' \
+                   ORDER BY tenant, id) FROM adapter_rows.items";
+        client
+            .query_one(sql, &[])
+            .await
+            .unwrap()
+            .get::<_, String>(0)
+    };
+    assert_row_lifecycle(adapter.as_ref(), "adapter_rows", read).await;
+    adapter
+        .execute_sync_statement("DROP SCHEMA adapter_rows CASCADE")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_row_lifecycle() {
+    let (pool, adapter) = sqlserver_live_adapter();
+    for sql in [
+        "CREATE SCHEMA adapter_rows",
+        "CREATE TABLE adapter_rows.items \
+         (tenant int, id int, name nvarchar(20), PRIMARY KEY (tenant, id))",
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
+    let read = || {
+        super::sqlserver_edit_tests::text(
+            &pool,
+            "SELECT STRING_AGG(CONCAT(tenant, '/', id, ':', name), N' | ') \
+             WITHIN GROUP (ORDER BY tenant, id) FROM adapter_rows.items",
+        )
+    };
+    assert_row_lifecycle(adapter.as_ref(), "adapter_rows", read).await;
+    for sql in ["DROP TABLE adapter_rows.items", "DROP SCHEMA adapter_rows"] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
+}
+
+/// ClickHouse 只支持新增；更新和删除被拒绝后数据不变。
+#[tokio::test]
+#[ignore = "需要 CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD 指向隔离测试实例"]
+async fn clickhouse_live_row_lifecycle() {
+    let client = clickhouse_live_client();
+    let adapter = clickhouse_adapter(client.clone());
+    let database = "adapter_rows";
+    adapter.create_database(database, CHARSET).await.unwrap();
+    adapter
+        .execute_sync_statement(
+            "CREATE TABLE adapter_rows.items (id UInt64, name String) \
+             ENGINE = MergeTree ORDER BY id",
+        )
+        .await
+        .unwrap();
+    for (id, name) in [(1, "it's 甲"), (2, "b")] {
+        let values = row(json!({"id": id, "name": name}));
+        assert_eq!(adapter.insert_row(database, "items", values).await, Ok(1));
+    }
+    let key = || row(json!({"id": 1}));
+    let name = || json!({"name": "x"});
+    let batch = vec![change(json!({"id": 1}), name())];
+    for result in [
+        adapter
+            .update_row(database, "items", key(), row(name()))
+            .await,
+        adapter.batch_update_rows(database, "items", batch).await,
+        adapter.delete_rows(database, "items", vec![key()]).await,
+    ] {
+        assert_eq!(result, Err(CLICKHOUSE_ROW_MUTATION_ERROR.to_string()));
+    }
+    let items = client
+        .query(
+            "SELECT arrayStringConcat(arraySort(groupArray(concat(toString(id), ':', name))), \
+             ' | ') FROM adapter_rows.items",
+        )
+        .fetch_one::<String>()
+        .await
+        .unwrap();
+    assert_eq!(items, "1:it's 甲 | 2:b");
+    adapter.drop_database(database).await.unwrap();
 }

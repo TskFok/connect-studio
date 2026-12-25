@@ -1,3 +1,4 @@
+use crate::db_ws::db::batch_update::RowUpdate;
 use crate::db_ws::db::clickhouse::{self, ClickHousePoolHandle};
 use crate::db_ws::db::connection::DatabasePoolHandle;
 use crate::db_ws::db::schema_compare::TableSnapshot;
@@ -5,9 +6,9 @@ use crate::db_ws::db::schema_sync::TableSyncMetadata;
 use crate::db_ws::db::sql_utils::{validate_column_extra, validate_column_type};
 use crate::db_ws::db::sqlserver::{self, SqlServerPool};
 use crate::db_ws::db::{
-    clickhouse_ddl, mysql_ddl, mysql_metadata, mysql_objects, mysql_routines, mysql_triggers,
-    postgres, postgres_ddl, postgres_objects, schema_compare, schema_sync, sqlite, sqlserver_ddl,
-    sqlserver_objects,
+    clickhouse_ddl, mysql_ddl, mysql_metadata, mysql_objects, mysql_routines, mysql_rows,
+    mysql_triggers, postgres, postgres_ddl, postgres_objects, schema_compare, schema_sync, sqlite,
+    sqlserver_ddl, sqlserver_objects,
 };
 use crate::db_ws::models::types::{
     AddColumnRequest, AddForeignKeyRequest, AlterColumnRequest, ColumnInfo, CreateIndexRequest,
@@ -19,7 +20,8 @@ use deadpool_postgres::Pool as PgPool;
 use deadpool_sqlite::Pool as SqlitePool;
 use futures_util::future::{ready, BoxFuture};
 use mysql_async::Pool;
-use std::collections::BTreeMap;
+use serde_json::Value as JsonValue;
+use std::collections::{BTreeMap, HashMap};
 
 /// 适配器异步方法的返回类型；读取元数据的方法同样使用。
 pub type DdlFuture<'a, T = ()> = BoxFuture<'a, Result<T, String>>;
@@ -33,7 +35,7 @@ pub struct DatabaseCharset<'a> {
 
 /// 各数据库引擎的统一入口，目前覆盖连接探活，库、表、列等目录信息的读取，
 /// 库、表、列、索引、外键和触发器的增删改及其 SQL 预览，索引、外键和触发器的查询，
-/// 存储过程、函数和定时事件的管理，以及结构对比与同步。
+/// 存储过程、函数和定时事件的管理，结构对比与同步，以及表数据的增删改。
 ///
 /// 「库」在 PostgreSQL / SQL Server 下指 schema。所有引擎相关的方法都没有默认实现：
 /// 不支持的操作必须由该引擎明确返回错误，新增引擎时遗漏会直接编译失败。
@@ -364,6 +366,38 @@ pub trait DatabaseAdapter: Send + Sync {
         enabled: bool,
     ) -> DdlFuture<'a>;
 
+    /// 新增一行，返回影响行数；ClickHouse 不报告影响行数，成功时固定返回 1。
+    fn insert_row<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        values: HashMap<String, JsonValue>,
+    ) -> DdlFuture<'a, u64>;
+
+    fn update_row<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        primary_keys: HashMap<String, JsonValue>,
+        updates: HashMap<String, JsonValue>,
+    ) -> DdlFuture<'a, u64>;
+
+    /// 在单个事务中更新多行，任一行失败整批回滚。目标行不存在时跳过，
+    /// 只有修改定位键时才要求每一行都存在。
+    fn batch_update_rows<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        rows: Vec<RowUpdate>,
+    ) -> DdlFuture<'a, u64>;
+
+    fn delete_rows<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        primary_keys: Vec<HashMap<String, JsonValue>>,
+    ) -> DdlFuture<'a, u64>;
+
     /// 表属性预览：先重命名，再对新表名修改引擎。
     fn table_properties_sqls(
         &self,
@@ -418,6 +452,7 @@ const SQLITE_FOREIGN_KEY_WRITE_UNSUPPORTED: &str =
 const SQLSERVER_DROP_ROUTINE_UNSUPPORTED: &str =
     "SQL Server 存储过程/函数当前仅支持列表和定义查看，请使用 SQL 编辑器执行删除";
 const EVENT_UNSUPPORTED: &str = "当前数据库类型不支持 EVENT 管理";
+const CLICKHOUSE_ROW_MUTATION_UNSUPPORTED: &str = "ClickHouse 暂不支持表格行级更新/删除，请使用 SQL 编辑器执行明确的 ALTER TABLE ... UPDATE/DELETE mutation";
 const CLICKHOUSE_CHARSET_UNSUPPORTED: &str = "ClickHouse 不支持修改数据库字符集/排序规则";
 const CLICKHOUSE_ENGINE_UNSUPPORTED: &str =
     "ClickHouse 暂不支持通过表结构面板修改表引擎，请使用 SQL 编辑器执行明确的 ALTER TABLE";
@@ -1021,6 +1056,56 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
             &self.pool, database, event_name, enabled,
         ))
     }
+
+    fn insert_row<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        values: HashMap<String, JsonValue>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(mysql_rows::insert_row(&self.pool, database, table, values))
+    }
+
+    fn update_row<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        primary_keys: HashMap<String, JsonValue>,
+        updates: HashMap<String, JsonValue>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(mysql_rows::update_row(
+            &self.pool,
+            database,
+            table,
+            primary_keys,
+            updates,
+        ))
+    }
+
+    fn batch_update_rows<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        rows: Vec<RowUpdate>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(mysql_rows::batch_update_rows(
+            &self.pool, database, table, rows,
+        ))
+    }
+
+    fn delete_rows<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        primary_keys: Vec<HashMap<String, JsonValue>>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(mysql_rows::delete_rows(
+            &self.pool,
+            database,
+            table,
+            primary_keys,
+        ))
+    }
 }
 
 impl PostgresDatabaseAdapter {
@@ -1535,6 +1620,56 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
     ) -> DdlFuture<'a> {
         unsupported(EVENT_UNSUPPORTED)
     }
+
+    fn insert_row<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        values: HashMap<String, JsonValue>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(postgres::insert_row(&self.pool, database, table, values))
+    }
+
+    fn update_row<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        primary_keys: HashMap<String, JsonValue>,
+        updates: HashMap<String, JsonValue>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(postgres::update_row(
+            &self.pool,
+            database,
+            table,
+            primary_keys,
+            updates,
+        ))
+    }
+
+    fn batch_update_rows<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        rows: Vec<RowUpdate>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(postgres::batch_update_rows(
+            &self.pool, database, table, rows,
+        ))
+    }
+
+    fn delete_rows<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        primary_keys: Vec<HashMap<String, JsonValue>>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(postgres::delete_rows(
+            &self.pool,
+            database,
+            table,
+            primary_keys,
+        ))
+    }
 }
 
 impl SqliteDatabaseAdapter {
@@ -1991,6 +2126,54 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
         _enabled: bool,
     ) -> DdlFuture<'a> {
         unsupported(EVENT_UNSUPPORTED)
+    }
+
+    fn insert_row<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        values: HashMap<String, JsonValue>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(sqlite::insert_row(&self.pool, database, table, values))
+    }
+
+    fn update_row<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        primary_keys: HashMap<String, JsonValue>,
+        updates: HashMap<String, JsonValue>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(sqlite::update_row(
+            &self.pool,
+            database,
+            table,
+            primary_keys,
+            updates,
+        ))
+    }
+
+    fn batch_update_rows<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        rows: Vec<RowUpdate>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(sqlite::batch_update_rows(&self.pool, database, table, rows))
+    }
+
+    fn delete_rows<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        primary_keys: Vec<HashMap<String, JsonValue>>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(sqlite::delete_rows(
+            &self.pool,
+            database,
+            table,
+            primary_keys,
+        ))
     }
 }
 
@@ -2501,6 +2684,56 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
     ) -> DdlFuture<'a> {
         unsupported(sqlserver_objects::sqlserver_events_unsupported())
     }
+
+    fn insert_row<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        values: HashMap<String, JsonValue>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(sqlserver::insert_row(&self.pool, database, table, values))
+    }
+
+    fn update_row<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        primary_keys: HashMap<String, JsonValue>,
+        updates: HashMap<String, JsonValue>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(sqlserver::update_row(
+            &self.pool,
+            database,
+            table,
+            primary_keys,
+            updates,
+        ))
+    }
+
+    fn batch_update_rows<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        rows: Vec<RowUpdate>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(sqlserver::batch_update_rows(
+            &self.pool, database, table, rows,
+        ))
+    }
+
+    fn delete_rows<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        primary_keys: Vec<HashMap<String, JsonValue>>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(sqlserver::delete_rows(
+            &self.pool,
+            database,
+            table,
+            primary_keys,
+        ))
+    }
 }
 
 impl ClickHouseDatabaseAdapter {
@@ -2969,5 +3202,47 @@ impl DatabaseAdapter for ClickHouseDatabaseAdapter {
         _enabled: bool,
     ) -> DdlFuture<'a> {
         unsupported(EVENT_UNSUPPORTED)
+    }
+
+    fn insert_row<'a>(
+        &'a self,
+        database: &'a str,
+        table: &'a str,
+        values: HashMap<String, JsonValue>,
+    ) -> DdlFuture<'a, u64> {
+        Box::pin(clickhouse::insert_row(
+            &self.handle.client,
+            database,
+            table,
+            values,
+        ))
+    }
+
+    fn update_row<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _primary_keys: HashMap<String, JsonValue>,
+        _updates: HashMap<String, JsonValue>,
+    ) -> DdlFuture<'a, u64> {
+        unsupported(CLICKHOUSE_ROW_MUTATION_UNSUPPORTED)
+    }
+
+    fn batch_update_rows<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _rows: Vec<RowUpdate>,
+    ) -> DdlFuture<'a, u64> {
+        unsupported(CLICKHOUSE_ROW_MUTATION_UNSUPPORTED)
+    }
+
+    fn delete_rows<'a>(
+        &'a self,
+        _database: &'a str,
+        _table: &'a str,
+        _primary_keys: Vec<HashMap<String, JsonValue>>,
+    ) -> DdlFuture<'a, u64> {
+        unsupported(CLICKHOUSE_ROW_MUTATION_UNSUPPORTED)
     }
 }

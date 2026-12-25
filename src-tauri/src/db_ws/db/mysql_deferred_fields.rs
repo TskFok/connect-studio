@@ -548,7 +548,7 @@ mod tests {
         .unwrap();
         let params = params
             .iter()
-            .map(crate::db_ws::commands::data::json_to_mysql_value)
+            .map(crate::db_ws::db::mysql_rows::json_to_mysql_value)
             .collect::<Vec<_>>();
         let full: Vec<mysql_async::Row> = conn
             .exec(sql, mysql_async::Params::Positional(params))

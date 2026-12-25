@@ -1,6 +1,9 @@
-//! 只读连接的 SQL 执行：通过真实的 `execute_sql` / `explain_sql` 命令验证写语句不会执行。
+//! 只读连接：通过真实的命令验证 SQL 编辑器里的写语句和表格的增删改都不会执行。
 
-use super::{execute_sql, explain_sql, MYSQL_READ_ONLY_ERROR, POSTGRES_READ_ONLY_ERROR};
+use super::{
+    batch_update_rows, delete_rows, execute_sql, explain_sql, insert_row, update_row,
+    MYSQL_READ_ONLY_ERROR, POSTGRES_READ_ONLY_ERROR,
+};
 use crate::db_ws::db::adapter::{
     MySqlDatabaseAdapter, PostgresDatabaseAdapter, SqlServerDatabaseAdapter, SqliteDatabaseAdapter,
 };
@@ -111,6 +114,37 @@ async fn read_only_commands_reject_writing_explain_before_connecting() {
         mysql.execute("EXPLAIN SELECT 1; DELETE FROM t").await,
     ] {
         assert_eq!(rejection(result), MYSQL_READ_ONLY_ERROR);
+    }
+}
+
+/// 参数全部为空：只读检查先于参数校验，也先于建立连接。
+#[tokio::test]
+async fn read_only_commands_reject_row_edits_before_validation() {
+    let app = Fixture::new("mysql", mysql(mysql_async::Opts::default()), true)
+        .await
+        .0;
+    let target = || ("c".to_string(), "d".to_string(), "t".to_string());
+    let (id, db, table) = target();
+    let inserted = insert_row(app.state(), id, db, table, Default::default()).await;
+    let (id, db, table) = target();
+    let updated = update_row(
+        app.state(),
+        id,
+        db,
+        table,
+        Default::default(),
+        Default::default(),
+    )
+    .await;
+    let (id, db, table) = target();
+    let batch_updated = batch_update_rows(app.state(), id, db, table, vec![]).await;
+    let (id, db, table) = target();
+    let deleted = delete_rows(app.state(), id, db, table, vec![]).await;
+    for result in [inserted, updated, batch_updated, deleted] {
+        assert_eq!(
+            result,
+            Err("当前连接为只读模式，不允许执行写操作".to_string())
+        );
     }
 }
 
