@@ -150,10 +150,123 @@ mod sqlserver_tests {
     }
 }
 
-/// 去掉 DDL 中 `` `schema_name`. `` 形式的库名限定，便于导入到任意目标库（由客户端先 `USE` 或导入时指定库）。
+/// MySQL 语句中由点连接的名称，如 `` db.`table`.col ``。
+struct MysqlQualifiedName {
+    start: usize,
+    /// 第一个点之后的位置；只有一段时等于 `start`。
+    rest: usize,
+    parts: Vec<String>,
+    /// 第一段是否带反引号。
+    quoted: bool,
+}
+
+fn is_mysql_identifier_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_' || c == '$' || !c.is_ascii()
+}
+
+/// 跳过从 `start` 处引号开始的内容，返回结束引号之后的位置。双写的引号视为转义。
+fn mysql_quoted_end(sql: &str, start: usize, quote: char) -> usize {
+    let mut chars = sql[start + 1..].char_indices().peekable();
+    while let Some((offset, c)) = chars.next() {
+        if c == '\\' && quote != '`' {
+            chars.next();
+        } else if c == quote && chars.next_if(|(_, next)| *next == quote).is_none() {
+            return start + 1 + offset + 1;
+        }
+    }
+    sql.len()
+}
+
+/// 依次列出字符串与注释之外的名称；`@` 之后的变量名和主机名不算。
+fn mysql_qualified_names(sql: &str) -> Vec<MysqlQualifiedName> {
+    let starts_name = |at: usize| {
+        let next = sql[at..].chars().next();
+        next.is_some_and(|c| c == '`' || is_mysql_identifier_char(c))
+    };
+    let mut names = Vec::new();
+    let mut i = 0;
+    while let Some(c) = sql[i..].chars().next() {
+        let tail = &sql[i..];
+        if c == '\'' || c == '"' {
+            i = mysql_quoted_end(sql, i, c);
+        } else if tail.starts_with("/*") {
+            i = tail.find("*/").map_or(sql.len(), |end| i + end + 2);
+        } else if c == '#'
+            || (tail.starts_with("--") && !tail[2..].starts_with(|c: char| !c.is_whitespace()))
+        {
+            i = tail.find('\n').map_or(sql.len(), |end| i + end);
+        } else if starts_name(i) {
+            let start = i;
+            let mut rest = start;
+            let mut parts = Vec::new();
+            loop {
+                let from = i;
+                if sql[from..].starts_with('`') {
+                    i = mysql_quoted_end(sql, from, '`');
+                    let inner = sql[from + 1..i].strip_suffix('`');
+                    parts.push(inner.unwrap_or_default().replace("``", "`"));
+                } else {
+                    let len = sql[from..].find(|c| !is_mysql_identifier_char(c));
+                    i = len.map_or(sql.len(), |len| from + len);
+                    parts.push(sql[from..i].to_string());
+                }
+                if !(sql[i..].starts_with('.') && starts_name(i + 1)) {
+                    break;
+                }
+                i += 1;
+                if parts.len() == 1 {
+                    rest = i;
+                }
+            }
+            if !sql[..start].ends_with('@') {
+                names.push(MysqlQualifiedName {
+                    start,
+                    rest,
+                    parts,
+                    quoted: c == '`',
+                });
+            }
+        } else {
+            i += c.len_utf8();
+        }
+    }
+    names
+}
+
+/// 去掉 MySQL DDL 中的库名限定，便于导入到任意目标库（由客户端先 `USE` 或导入时指定库）。
+///
+/// `SHOW CREATE` 给出的表和视图总带反引号，触发器和事件则保留用户写下的原文，库名可能不带反引号。
+/// 不带反引号的 `x.y` 也可能是列引用：语句中另有名为 `x` 的表或别名时，触发器正文里的 `x.y` 保持原样，
+/// 以免改变含义。
 pub fn strip_export_schema_qualifiers(ddl: &str, schema: &str) -> String {
-    let prefix = format!("{}.", esc_id(schema));
-    ddl.replace(&prefix, "")
+    let names = mysql_qualified_names(ddl);
+    let body_start = names
+        .iter()
+        .find(|name| {
+            !name.quoted && name.parts.len() == 1 && name.parts[0].eq_ignore_ascii_case("EACH")
+        })
+        .map_or(0, |name| name.start);
+    let may_be_table = ["new", "old"]
+        .iter()
+        .any(|row| schema.eq_ignore_ascii_case(row))
+        || names
+            .iter()
+            .any(|name| name.parts.last().is_some_and(|last| last == schema));
+    // 纯数字的库名必须带反引号，不带时是小数。
+    let is_number = schema.chars().all(|c| c.is_ascii_digit());
+
+    let mut out = String::with_capacity(ddl.len());
+    let mut copied = 0;
+    for name in &names {
+        let is_schema = name.quoted
+            || (!is_number && (name.parts.len() > 2 || name.start < body_start || !may_be_table));
+        if name.parts.len() > 1 && name.parts[0] == schema && is_schema {
+            out.push_str(&ddl[copied..name.start]);
+            copied = name.rest;
+        }
+    }
+    out.push_str(&ddl[copied..]);
+    out
 }
 
 /// 校验客户端传入的 where_clause，拒绝可能导致 SQL 注入的模式（防御深度加固）。
@@ -350,6 +463,54 @@ mod tests {
         let ddl = format!("VIEW {}.`v` AS SELECT 1", esc_id(schema));
         let stripped = strip_export_schema_qualifiers(&ddl, schema);
         assert_eq!(stripped, "VIEW `v` AS SELECT 1");
+    }
+
+    #[test]
+    fn strip_export_schema_qualifiers_handles_original_trigger_text() {
+        let strip = |ddl: &str| strip_export_schema_qualifiers(ddl, "shop");
+        assert_eq!(
+            strip(
+                "CREATE DEFINER=root@shop.local TRIGGER shop.t BEFORE INSERT ON shop.child FOR EACH ROW \
+                 BEGIN\n-- shop.a\n# shop.b\nSET NEW.x = 'it''s \\' shop.c', NEW.y = \"shop.d\"; /* shop.e */ \
+                 INSERT INTO shop.log SELECT shop.f(shop.u.id), my_shop.g FROM other.shop, `shop`.u; END"
+            ),
+            "CREATE DEFINER=root@shop.local TRIGGER t BEFORE INSERT ON child FOR EACH ROW \
+             BEGIN\n-- shop.a\n# shop.b\nSET NEW.x = 'it''s \\' shop.c', NEW.y = \"shop.d\"; /* shop.e */ \
+             INSERT INTO shop.log SELECT shop.f(u.id), my_shop.g FROM other.shop, u; END",
+            "其他库的同名表使 `shop.x` 可能是列引用，只去掉确定的库名"
+        );
+        assert_eq!(
+            strip("CREATE TRIGGER t BEFORE INSERT ON child FOR EACH ROW INSERT INTO shop.log SELECT shop.f(1)"),
+            "CREATE TRIGGER t BEFORE INSERT ON child FOR EACH ROW INSERT INTO log SELECT f(1)"
+        );
+    }
+
+    #[test]
+    fn strip_export_schema_qualifiers_keeps_tables_named_like_the_schema() {
+        let strip = |ddl: &str| strip_export_schema_qualifiers(ddl, "shop");
+        assert_eq!(
+            strip(
+                "CREATE TRIGGER shop.t BEFORE INSERT ON shop.shop FOR EACH ROW \
+                 SET NEW.n = (SELECT shop.n FROM shop JOIN u ON shop.id = u.id)"
+            ),
+            "CREATE TRIGGER t BEFORE INSERT ON shop FOR EACH ROW \
+             SET NEW.n = (SELECT shop.n FROM shop JOIN u ON shop.id = u.id)"
+        );
+        assert_eq!(
+            strip("VIEW `shop`.`v` AS select `shop`.`shop`.`id` AS `id` from `shop`.`shop`"),
+            "VIEW `v` AS select `shop`.`id` AS `id` from `shop`"
+        );
+        assert_eq!(
+            strip_export_schema_qualifiers(
+                "CREATE TRIGGER new.t BEFORE INSERT ON new.child FOR EACH ROW SET new.id = 1.5",
+                "new"
+            ),
+            "CREATE TRIGGER t BEFORE INSERT ON child FOR EACH ROW SET new.id = 1.5"
+        );
+        assert_eq!(
+            strip_export_schema_qualifiers("SELECT 1.5", "1"),
+            "SELECT 1.5"
+        );
     }
 
     #[test]

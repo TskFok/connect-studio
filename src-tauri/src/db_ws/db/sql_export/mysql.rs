@@ -4,7 +4,6 @@ use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::data_tasks::adapters::mysql::is_generated_column;
 use crate::db_ws::db::mysql_table_data::finish_mysql_table_query;
 use crate::db_ws::db::sql_utils::{esc_id, esc_str, strip_export_schema_qualifiers};
-use crate::db_ws::db::table_query::QueryCancellation;
 use crate::db_ws::models::types::TableInfo;
 use mysql_async::prelude::*;
 use mysql_async::{Pool, Value as MyValue};
@@ -117,13 +116,37 @@ pub(super) async fn load_mysql_create_relation(
         .map(|ddl| strip_export_schema_qualifiers(&ddl, database)))
 }
 
+/// 生成列不接受显式值，不写入 INSERT。
 pub(super) async fn write_mysql_export_data(
     conn: &mut mysql_async::Conn,
     file: &mut (impl Write + Send),
+    options: SqlExportOptions<'_>,
     table: &str,
-    query: String,
-    token: &QueryCancellation,
 ) -> Result<u64, String> {
+    let token = options.token;
+    token.check()?;
+    let table_ref = format!("{}.{}", esc_id(options.database), esc_id(table));
+    let columns: Vec<mysql_async::Row> = conn
+        .query(format!("SHOW COLUMNS FROM {table_ref}"))
+        .await
+        .map_err(|e| format!("读取表「{}」的列失败: {}", table, e))?;
+    let columns = columns
+        .iter()
+        .filter(|row| {
+            !row.get::<String, _>("Extra")
+                .is_some_and(|extra| is_generated_column(&extra))
+        })
+        .filter_map(|row| row.get::<String, _>("Field"))
+        .map(|name| esc_id(&name))
+        .collect::<Vec<_>>();
+    if columns.is_empty() {
+        return Ok(0);
+    }
+    let query = format!(
+        "SELECT {} FROM {table_ref} LIMIT {}",
+        columns.join(", "),
+        options.max_rows
+    );
     token.check()?;
     let data_error = |e| format!("导出表 `{}` 数据失败: {}", table, e);
     // 逐行读取结果集，按固定大小写入文件。
@@ -170,30 +193,7 @@ pub(super) async fn export_mysql_table_to_file(
 
     let mut insert_rows = 0;
     if options.include_data {
-        options.token.check()?;
-        let table_ref = format!("{}.{}", esc_id(options.database), esc_id(table));
-        let columns: Vec<mysql_async::Row> = conn
-            .query(format!("SHOW COLUMNS FROM {table_ref}"))
-            .await
-            .map_err(|e| format!("读取表「{}」的列失败: {}", table, e))?;
-        let columns = columns
-            .iter()
-            .filter(|row| {
-                !row.get::<String, _>("Extra")
-                    .is_some_and(|extra| is_generated_column(&extra))
-            })
-            .filter_map(|row| row.get::<String, _>("Field"))
-            .map(|name| esc_id(&name))
-            .collect::<Vec<_>>();
-        if !columns.is_empty() {
-            let query = format!(
-                "SELECT {} FROM {table_ref} LIMIT {}",
-                columns.join(", "),
-                options.max_rows
-            );
-            insert_rows =
-                write_mysql_export_data(conn, &mut file, table, query, options.token).await?;
-        }
+        insert_rows = write_mysql_export_data(conn, &mut file, options, table).await?;
     }
     finish_mysql_export(file)?;
     Ok(SqlExportSummary {
@@ -227,9 +227,9 @@ async fn export_on_conn(
         database,
         table,
         include_data,
-        max_rows,
         token,
         progress,
+        ..
     } = options;
     if let Some(table) = table {
         return export_mysql_table_to_file(conn, options, table, file).await;
@@ -333,14 +333,7 @@ async fn export_on_conn(
             }
 
             if include_data && t.table_type == "TABLE" {
-                let query = format!(
-                    "SELECT * FROM {}.{} LIMIT {}",
-                    esc_id(database),
-                    esc_id(&t.name),
-                    max_rows
-                );
-                insert_rows +=
-                    write_mysql_export_data(conn, &mut file, &t.name, query, token).await?;
+                insert_rows += write_mysql_export_data(conn, &mut file, options, &t.name).await?;
             }
         }
 

@@ -211,9 +211,7 @@ struct Engine {
     create: &'static [&'static str],
     whole: Whole,
     /// 单表导出 `parent` 的进度；MySQL 单表导出不上报进度。
-    /// `None` 表示导出找不到任何表：SQL Server 的 `sys.objects.type` 是 `char(2)`，
-    /// 导出却拿它与 `U` 比较。这是已知缺陷，修复后应改为与其他引擎相同的预期。
-    table_progress: Option<&'static [(u64, u64)]>,
+    table_progress: &'static [(u64, u64)],
     missing_table_error: &'static str,
     separator: &'static str,
     items: &'static str,
@@ -236,6 +234,21 @@ struct Server {
     /// `slow` 语句的特征片段。
     slow_marker: &'static str,
     transactions: Option<Transactions>,
+    round_trip: RoundTrip,
+}
+
+/// 导出后重新导入空库，内容与源库一致。SQL 中的 `{}` 替换为源库或目标库的名称。
+struct RoundTrip {
+    /// 在 `Engine::create` 之外补充的对象，其中 `types` 表同时用于单表导出。
+    create: &'static [&'static str],
+    target: &'static str,
+    /// `Engine::drop` 删除源库和目标库之后，准备空的目标库。
+    create_target: &'static [&'static str],
+    /// 导出或导入之后执行，验证触发器等对象可用。
+    exercise: &'static [&'static str],
+    /// `types` 表的内容，单表导入后也要一致。
+    table: &'static [&'static str],
+    whole: &'static [&'static str],
 }
 
 struct Transactions {
@@ -291,9 +304,7 @@ impl Engine {
             .await
             .unwrap();
         assert_eq!(counts(&whole), self.whole.counts, "{}", self.kind);
-        let exports_tables = self.table_progress.is_some();
-        let rows = |count: u64| if exports_tables { count } else { 0 };
-        assert_eq!(whole.result.insert_rows, rows(4));
+        assert_eq!(whole.result.insert_rows, 4);
         assert_eq!(whole.progress, self.whole.progress, "{}", self.kind);
         for part in self.whole.contains {
             assert!(whole.script.contains(part), "{part}\n{}", whole.script);
@@ -310,27 +321,22 @@ impl Engine {
 
         let table = live
             .export(self.database, Some("parent"), true, 100, None)
+            .await
+            .unwrap();
+        assert_eq!(counts(&table), [1, 0, 0, 0]);
+        assert_eq!(table.result.insert_rows, 3);
+        assert_eq!(table.progress, self.table_progress, "{}", self.kind);
+        assert!(table.script.contains("INSERT INTO"));
+        assert!(!table.script.contains("child"), "{}", table.script);
+        let capped = live
+            .export(self.database, Some("parent"), true, 2, None)
             .await;
-        if let Some(progress) = self.table_progress {
-            let table = table.unwrap();
-            assert_eq!(counts(&table), [1, 0, 0, 0]);
-            assert_eq!(table.result.insert_rows, 3);
-            assert_eq!(table.progress, progress, "{}", self.kind);
-            assert!(table.script.contains("INSERT INTO"));
-            assert!(!table.script.contains("child"), "{}", table.script);
-            let capped = live
-                .export(self.database, Some("parent"), true, 2, None)
-                .await;
-            assert_eq!(capped.unwrap().result.insert_rows, 2);
-        } else {
-            let error = table.map(|_| ()).unwrap_err();
-            assert_eq!(error, "找不到可导出的表「parent」");
-        }
+        assert_eq!(capped.unwrap().result.insert_rows, 2);
         let capped = live
             .export(self.database, None, true, 1, None)
             .await
             .unwrap();
-        assert_eq!(capped.result.insert_rows, rows(2), "上限按表计算");
+        assert_eq!(capped.result.insert_rows, 2, "上限按表计算");
 
         let missing = live
             .export(self.database, Some("missing"), true, 100, None)
@@ -529,6 +535,61 @@ impl Engine {
         }
     }
 
+    async fn assert_round_trip(&self, live: &Fixture, round_trip: &RoundTrip) {
+        self.prepare(live).await;
+        for sql in round_trip.create {
+            live.exec(sql).await;
+        }
+        let whole = live.export(self.database, None, true, 100, None).await;
+        let table = live
+            .export(self.database, Some("types"), true, 100, None)
+            .await;
+        let (whole, table) = (whole.unwrap().script, table.unwrap().script);
+
+        let contents = async |database: &str, queries: &[&str]| {
+            let mut contents = Vec::new();
+            for sql in queries {
+                contents.push(live.column(&sql.replace("{}", database)).await);
+            }
+            contents
+        };
+        let exercise = async |database: &str| {
+            for sql in round_trip.exercise {
+                live.exec(&sql.replace("{}", database)).await;
+            }
+        };
+        let import = async |script: &str, id: &str| {
+            for sql in self.drop.iter().chain(round_trip.create_target) {
+                live.exec(sql).await;
+            }
+            let result = live
+                .import(round_trip.target, script, false, id)
+                .await
+                .unwrap();
+            let failures: Vec<_> = result
+                .failures
+                .iter()
+                .map(|failure| (&failure.statement_preview, &failure.error))
+                .collect();
+            assert_eq!(result.statements_failed, 0, "{failures:#?}\n{script}");
+        };
+
+        exercise(self.database).await;
+        let expected_table = contents(self.database, round_trip.table).await;
+        let expected_whole = contents(self.database, round_trip.whole).await;
+
+        import(&whole, "whole-again").await;
+        exercise(round_trip.target).await;
+        let actual = contents(round_trip.target, round_trip.table).await;
+        assert_eq!(actual, expected_table, "{whole}");
+        let actual = contents(round_trip.target, round_trip.whole).await;
+        assert_eq!(actual, expected_whole, "{whole}");
+
+        import(&table, "table-again").await;
+        let actual = contents(round_trip.target, round_trip.table).await;
+        assert_eq!(actual, expected_table, "{table}");
+    }
+
     async fn assert_clean_session(&self, live: &Fixture, transactions: &Transactions) {
         let (sql, expected) = transactions.session_clean;
         assert_eq!(live.column(sql).await, [expected], "{}", self.kind);
@@ -558,6 +619,7 @@ impl Engine {
             "只读连接可以导出"
         );
         assert!(!self.ids(&live).await.contains(&"11".to_string()));
+        self.assert_round_trip(&live, &server.round_trip).await;
         self.cleanup(&live).await;
     }
 }
@@ -599,7 +661,7 @@ const SQLITE: Engine = Engine {
         progress: &[(0, 7), (7, 7)],
         contains: &[],
     },
-    table_progress: Some(&[(0, 2), (2, 2)]),
+    table_progress: &[(0, 2), (2, 2)],
     missing_table_error: "找不到可导出的表「missing」",
     separator: ";\n",
     items: "items",
@@ -610,7 +672,7 @@ const SQLITE: Engine = Engine {
 const MYSQL: Engine = Engine {
     kind: "mysql",
     database: "sql_file_it",
-    drop: &["DROP DATABASE IF EXISTS sql_file_it"],
+    drop: &["DROP DATABASE IF EXISTS sql_file_it", "DROP DATABASE IF EXISTS sql_file_it_copy"],
     create: &[
         "CREATE DATABASE sql_file_it DEFAULT CHARACTER SET utf8mb4",
         "CREATE TABLE sql_file_it.parent (id INT PRIMARY KEY, name VARCHAR(50), \
@@ -644,13 +706,13 @@ const MYSQL: Engine = Engine {
         contains: &[
             "-- Source database (metadata only): sql_file_it | include_data: true | max_rows_per_table: 100",
             "CREATE TABLE `parent`",
-            "INSERT INTO `parent` (`id`, `name`, `raw`, `amount`, `created`, `doubled`) VALUES ('1', ",
+            "INSERT INTO `parent` (`id`, `name`, `raw`, `amount`, `created`) VALUES ('1', ",
             "/* trigger `child_bi` */",
             "/* event `later` */",
             "SET FOREIGN_KEY_CHECKS=1;",
         ],
     },
-    table_progress: Some(&[]),
+    table_progress: &[],
     missing_table_error: "SHOW CREATE TABLE `missing` 失败",
     separator: ";\n",
     items: "sql_file_it.zz_items",
@@ -665,6 +727,35 @@ const MYSQL: Engine = Engine {
             blocked_marker: "`sql_file_it`.`parent`",
             session_clean: ("SELECT @@autocommit", "1"),
         }),
+        round_trip: RoundTrip {
+            create: &[
+                "CREATE TABLE sql_file_it.types (id INT AUTO_INCREMENT PRIMARY KEY, price DECIMAL(10,2), \
+                 total DECIMAL(12,2) GENERATED ALWAYS AS (price * 2) STORED, note VARCHAR(50), \
+                 label VARCHAR(60) GENERATED ALWAYS AS (CONCAT('#', note)) VIRTUAL)",
+                "INSERT INTO sql_file_it.types (price, note) VALUES \
+                 (1.25, 'sql_file_it.child; it''s'), (NULL, NULL)",
+                "CREATE TRIGGER sql_file_it.child_bu BEFORE UPDATE ON sql_file_it.child FOR EACH ROW \
+                 SET NEW.parent_id = (SELECT MAX(id) FROM sql_file_it.parent)",
+                "CREATE EVENT sql_file_it.purge ON SCHEDULE AT '2037-01-01 00:00:00' \
+                 DO DELETE FROM sql_file_it.zz_items",
+            ],
+            target: "sql_file_it_copy",
+            create_target: &["CREATE DATABASE sql_file_it_copy DEFAULT CHARACTER SET utf8mb4"],
+            exercise: &["UPDATE {}.child SET id = 2"],
+            table: &["SELECT CONCAT_WS('|', id, price, total, note, label) FROM {}.types ORDER BY id"],
+            whole: &[
+                "SELECT CONCAT_WS('|', id, name, HEX(raw), amount, created, doubled) \
+                 FROM {}.parent ORDER BY id",
+                "SELECT CONCAT_WS('|', id, parent_id) FROM {}.child",
+                "SELECT name FROM {}.parent_names ORDER BY name",
+                "SELECT trigger_name FROM information_schema.triggers \
+                 WHERE trigger_schema = '{}' ORDER BY trigger_name",
+                "SELECT REPLACE(event_definition, '{}.', '') FROM information_schema.events \
+                 WHERE event_schema = '{}' ORDER BY event_name",
+                "SELECT COUNT(*) FROM information_schema.events \
+                 WHERE event_schema = 'sql_file_it_copy' AND event_definition LIKE '%sql_file_it%'",
+            ],
+        },
     }),
 };
 
@@ -696,14 +787,15 @@ const POSTGRES: Engine = Engine {
         progress: &[(0, 11), (11, 11)],
         contains: &[
             "CREATE SCHEMA IF NOT EXISTS \"sql_file_it\";",
+            "CREATE SEQUENCE parent_id_seq ",
             "CREATE TABLE \"parent\"",
             "/* routine touch() */",
-            "INSERT INTO \"parent\" (\"id\", \"name\", \"raw\", \"amount\", \"created\", \"doubled\") VALUES ('1', ",
+            "INSERT INTO \"parent\" (\"id\", \"name\", \"raw\", \"amount\", \"created\") OVERRIDING SYSTEM VALUE VALUES ('1', ",
             "/* foreign key \"child_fk\" */",
             "/* trigger \"child_bi\" */",
         ],
     },
-    table_progress: Some(&[(0, 2), (2, 2)]),
+    table_progress: &[(0, 2), (2, 2)],
     missing_table_error: "找不到可导出的表「missing」",
     separator: ";\n",
     items: "sql_file_it.zz_items",
@@ -719,6 +811,42 @@ const POSTGRES: Engine = Engine {
             blocked_marker: "FROM pg_catalog.pg_",
             session_clean: ("SELECT (now() = statement_timestamp())::text", "true"),
         }),
+        round_trip: RoundTrip {
+            create: &[
+                "CREATE TABLE sql_file_it.types (id smallserial PRIMARY KEY, \
+                 always int GENERATED ALWAYS AS IDENTITY, by_default int GENERATED BY DEFAULT AS IDENTITY, \
+                 note text, label text GENERATED ALWAYS AS ('#' || note) STORED)",
+                "INSERT INTO sql_file_it.types (note) VALUES ('sql_file_it.child; it''s \\'), (NULL)",
+                // 不属于任何列的序列，建表语句同样会引用它。
+                "CREATE SEQUENCE sql_file_it.\"Shared Seq\" INCREMENT BY 5 START WITH 10",
+                "CREATE SEQUENCE sql_file_it.unused",
+                "CREATE TABLE sql_file_it.shared \
+                 (id bigint DEFAULT nextval('sql_file_it.\"Shared Seq\"') PRIMARY KEY, note text)",
+                "INSERT INTO sql_file_it.shared (note) VALUES ('a'), ('b')",
+            ],
+            target: "sql_file_it",
+            create_target: &[],
+            exercise: &[
+                "INSERT INTO {}.parent (name) VALUES ('next')",
+                "INSERT INTO {}.shared (note) VALUES ('next')",
+            ],
+            table: &[
+                "SELECT concat_ws('|', id, always, by_default, note, label) FROM {}.types ORDER BY id",
+                "SELECT nextval(pg_get_serial_sequence('{}.types', c))::text \
+                 FROM unnest(ARRAY['id', 'always', 'by_default']) AS c",
+            ],
+            whole: &[
+                "SELECT concat_ws('|', id, name, raw, amount, created, doubled) \
+                 FROM {}.parent ORDER BY id",
+                "SELECT concat_ws('|', id, parent_id) FROM {}.child",
+                "SELECT concat_ws('|', id, note) FROM {}.shared ORDER BY id",
+                "SELECT nextval('{}.unused')::text",
+                "SELECT concat_ws('|', sequencename, data_type, start_value, increment_by, last_value) \
+                 FROM pg_sequences WHERE schemaname = '{}' ORDER BY sequencename",
+                "SELECT pg_get_serial_sequence('{}.parent', 'id')",
+                "SELECT count(*)::text FROM {}.parent_names",
+            ],
+        },
     }),
 };
 
@@ -728,7 +856,7 @@ const SQLSERVER: Engine = Engine {
     drop: &[
         "DROP VIEW IF EXISTS sql_file_it.parent_names",
         "DROP PROCEDURE IF EXISTS sql_file_it.touch",
-        "DROP TABLE IF EXISTS sql_file_it.child, sql_file_it.parent, sql_file_it.zz_items",
+        "DROP TABLE IF EXISTS sql_file_it.child, sql_file_it.parent, sql_file_it.zz_items, sql_file_it.types",
         "DROP SCHEMA IF EXISTS sql_file_it",
     ],
     create: &[
@@ -751,10 +879,12 @@ const SQLSERVER: Engine = Engine {
         "CREATE TABLE sql_file_it.zz_items (id int CONSTRAINT zz_items_pk PRIMARY KEY)",
     ],
     whole: Whole {
-        counts: [0, 1, 1, 0],
-        progress: &[(0, 5), (5, 5)],
+        counts: [3, 1, 1, 0],
+        progress: &[(0, 11), (11, 11)],
         contains: &[
             "IF SCHEMA_ID(N'sql_file_it') IS NULL EXEC(N'CREATE SCHEMA [sql_file_it]');",
+            "CREATE TABLE [sql_file_it].[parent]",
+            "INSERT INTO [sql_file_it].[parent] ([id], [name], [raw], [amount], [created]) VALUES (1, ",
             "/* view [parent_names] */",
             "CREATE NONCLUSTERED INDEX [child_parent] ON [sql_file_it].[child] ([parent_id] ASC);",
             "/* routine touch */",
@@ -762,7 +892,7 @@ const SQLSERVER: Engine = Engine {
             "/* trigger [child_ai] */",
         ],
     },
-    table_progress: None,
+    table_progress: &[(0, 2), (2, 2)],
     missing_table_error: "找不到可导出的表「missing」",
     separator: "\nGO\n",
     items: "sql_file_it.zz_items",
@@ -782,6 +912,51 @@ const SQLSERVER: Engine = Engine {
             blocked_marker: "o.is_ms_shipped = 0",
             session_clean: ("SELECT @@TRANCOUNT", "0"),
         }),
+        round_trip: RoundTrip {
+            create: &[
+                "CREATE TABLE sql_file_it.types (id bigint IDENTITY(10,5) CONSTRAINT types_pk PRIMARY KEY, \
+                 flag bit, tiny tinyint, big bigint, dec decimal(38,10), cash money, small_cash smallmoney, \
+                 r real, f float, d date, t time(7), dt datetime, dt2 datetime2(7), sdt smalldatetime, \
+                 dto datetimeoffset(7), c char(5), vc varchar(max) COLLATE Latin1_General_BIN, \
+                 nvc nvarchar(max) COLLATE Chinese_PRC_CI_AS, sys sysname NULL, txt text, ntxt ntext, x xml, \
+                 u uniqueidentifier, b binary(4), vb varbinary(max), img image, ver rowversion, \
+                 h hierarchyid, geo geography, geom geometry, twice AS (tiny * 2) PERSISTED)",
+                "INSERT INTO sql_file_it.types (flag, tiny, big, dec, cash, small_cash, r, f, d, t, dt, dt2, \
+                 sdt, dto, c, vc, nvc, sys, txt, ntxt, x, u, b, vb, img, h, geo, geom) VALUES \
+                 (1, 255, -9223372036854775808, 1234567890123456789012345678.0123456789, \
+                 -922337203685477.5808, 1.2345, 3.4028235E38, 0.1E0 + 0.2E0, '0001-01-01', \
+                 '23:59:59.9999999', '2024-01-02T03:04:05.997', '9999-12-31T23:59:59.9999999', \
+                 '2024-01-02T03:04:00', '2024-01-02T03:04:05.1234567+08:00', 'ab', 'it''s', \
+                 N'中文' + NCHAR(13) + NCHAR(10) + N'GO' + NCHAR(10) + N'a''b＇; -- 😀', N'sys', 'text', N'长文本', \
+                 N'<a b=\"1\">''</a>', '6F9619FF-8B86-D011-B42D-00C04FC964FF', 0x01, 0x00FF, 0x, \
+                 '/1/2/', geography::Point(1.5, 2.5, 4326), geometry::STGeomFromText('POINT(1 2)', 5))",
+                "INSERT INTO sql_file_it.types (nvc) VALUES (N''), (NULL)",
+            ],
+            target: "sql_file_it",
+            create_target: &[],
+            exercise: &["INSERT INTO {}.parent (name) VALUES (N'next')"],
+            table: &[
+                "SELECT CONCAT_WS('|', id, flag, tiny, big, dec, CONVERT(varchar(40), cash, 2), \
+                 CONVERT(varchar(40), small_cash, 2), CONVERT(varchar(40), CAST(r AS binary(4)), 1), \
+                 CONVERT(varchar(40), CAST(f AS binary(8)), 1), d, t, CONVERT(varchar(40), dt, 126), dt2, \
+                 CONVERT(varchar(40), sdt, 126), dto, twice) FROM {}.types ORDER BY id",
+                "SELECT CONCAT_WS('|', id, c COLLATE DATABASE_DEFAULT, vc COLLATE DATABASE_DEFAULT, \
+                 CASE nvc WHEN N'' THEN N'empty' ELSE nvc END COLLATE DATABASE_DEFAULT, sys, \
+                 CAST(txt AS varchar(max)), CAST(ntxt AS nvarchar(max)), CAST(x AS nvarchar(max)), u, \
+                 CONVERT(varchar(max), b, 1), CONVERT(varchar(max), vb, 1), \
+                 CONVERT(varchar(max), CAST(img AS varbinary(max)), 1), h.ToString(), geo.STSrid, \
+                 geo.ToString(), geom.STSrid, geom.ToString()) FROM {}.types ORDER BY id",
+                "SELECT CONVERT(varchar(20), IDENT_CURRENT('{}.types'))",
+            ],
+            whole: &[
+                "SELECT CONCAT_WS('|', id, name, CONVERT(varchar(20), raw, 1), amount, created, doubled) \
+                 FROM {}.parent ORDER BY id",
+                "SELECT CONCAT_WS('|', id, parent_id) FROM {}.child",
+                "SELECT name FROM {}.parent_names ORDER BY name",
+                "SELECT name FROM sys.objects WHERE schema_id = SCHEMA_ID('{}') ORDER BY name",
+                "SELECT name FROM sys.indexes WHERE object_id = OBJECT_ID('{}.child') ORDER BY name",
+            ],
+        },
     }),
 };
 
@@ -811,7 +986,7 @@ const CLICKHOUSE: Engine = Engine {
             "INSERT INTO `sql_file_it`.`parent` FORMAT Values",
         ],
     },
-    table_progress: Some(&[(0, 2), (2, 2)]),
+    table_progress: &[(0, 2), (2, 2)],
     missing_table_error: "找不到可导出的表「missing」",
     separator: ";\n",
     items: "sql_file_it.zz_items",
@@ -822,6 +997,25 @@ const CLICKHOUSE: Engine = Engine {
         slow: "SELECT sleepEachRow(1), 'slow_marker' FROM numbers(20) SETTINGS max_block_size = 1",
         slow_marker: "slow_marker",
         transactions: None,
+        round_trip: RoundTrip {
+            create: &[
+                "CREATE TABLE sql_file_it.types (id Int32, note Nullable(String), price Decimal(10, 2)) \
+                 ENGINE = MergeTree ORDER BY id",
+                "INSERT INTO sql_file_it.types VALUES (1, 'it\\'s; (1)', 1.25), (2, NULL, 0)",
+            ],
+            target: "sql_file_it",
+            // 脚本自带建库语句，但导入前要先切换到目标库。
+            create_target: &["CREATE DATABASE sql_file_it"],
+            exercise: &[],
+            table: &["SELECT concat(toString(id), '|', ifNull(note, 'NULL'), '|', toString(price)) \
+                      FROM {}.types ORDER BY id"],
+            whole: &[
+                "SELECT concat(toString(id), '|', ifNull(name, 'NULL'), '|', toString(created)) \
+                 FROM {}.parent ORDER BY id",
+                "SELECT concat(toString(id), '|', toString(parent_id)) FROM {}.child",
+                "SELECT ifNull(name, 'NULL') FROM {}.parent_names ORDER BY name",
+            ],
+        },
     }),
 };
 

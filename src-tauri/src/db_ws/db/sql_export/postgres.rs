@@ -45,7 +45,8 @@ pub(super) struct PgExportMetadata {
 pub(super) struct PgExportSequence {
     pub(super) create: Option<String>,
     pub(super) ownership: Option<String>,
-    pub(super) restore_value: String,
+    /// 没有列可供推算、又从未取过值或无权读取时为 `None`。
+    pub(super) restore_value: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -325,7 +326,6 @@ pub(super) fn append_ddl(out: &mut String, ddl: &str) {
 pub(super) fn build_postgres_export_script(
     metadata: &PgExportMetadata,
     inserts: &[PgExportInsertBatch],
-    single_table: bool,
     token: &QueryCancellation,
 ) -> Result<String, String> {
     token.check()?;
@@ -395,16 +395,11 @@ pub(super) fn build_postgres_export_script(
                 .map(|c| pg_id(c))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let identity_override = if single_table {
-                " OVERRIDING SYSTEM VALUE"
-            } else {
-                ""
-            };
+            // GENERATED ALWAYS 标识列只有这样才接受显式值，对其他列没有影响。
             out.push_str(&format!(
-                "INSERT INTO {} ({}){} VALUES ",
+                "INSERT INTO {} ({}) OVERRIDING SYSTEM VALUE VALUES ",
                 pg_id(&batch.table),
-                cols,
-                identity_override
+                cols
             ));
             for (index, row) in batch.rows.iter().enumerate() {
                 token.check()?;
@@ -419,7 +414,9 @@ pub(super) fn build_postgres_export_script(
         }
         for sequence in &metadata.sequences {
             token.check()?;
-            append_ddl(&mut out, &sequence.restore_value);
+            if let Some(sql) = &sequence.restore_value {
+                append_ddl(&mut out, sql);
+            }
         }
         out.push('\n');
     }
@@ -590,7 +587,7 @@ pub(super) async fn load_postgres_export_metadata(
             }
             let column_names = columns
                 .into_iter()
-                .filter(|column| table.is_none() || column.generated.is_empty())
+                .filter(|column| column.generated.is_empty())
                 .map(|c| c.name)
                 .collect();
             tables.push(PgExportRelation {
@@ -721,44 +718,49 @@ pub(super) async fn load_postgres_export_metadata(
         })
         .collect();
 
-    let sequences = if table.is_some() {
-        let rows = client
-            .query(
-                "SELECT CASE WHEN d.deptype = 'a' THEN format( \
-                     'CREATE SEQUENCE %I AS %s INCREMENT BY %s MINVALUE %s MAXVALUE %s START WITH %s CACHE %s %s', \
-                     seq.relname, s.seqtypid::regtype, s.seqincrement, s.seqmin, s.seqmax, \
-                     s.seqstart, s.seqcache, CASE WHEN s.seqcycle THEN 'CYCLE' ELSE 'NO CYCLE' END) END AS ddl, \
-                     CASE WHEN d.deptype = 'a' THEN format('ALTER SEQUENCE %I OWNED BY %I.%I', \
-                         seq.relname, t.relname, a.attname) END AS ownership, \
+    // 单表导出只含该表列所属的序列；整库导出还包括不属于任何列的序列，建表语句可能引用它们。
+    // 标识列的序列由建表语句创建，只需恢复当前值。
+    let sequence_rows = client
+        .query(
+            "SELECT CASE WHEN d.deptype IS DISTINCT FROM 'i' THEN format( \
+                 'CREATE SEQUENCE %I AS %s INCREMENT BY %s MINVALUE %s MAXVALUE %s START WITH %s CACHE %s %s', \
+                 seq.relname, s.seqtypid::regtype, s.seqincrement, s.seqmin, s.seqmax, \
+                 s.seqstart, s.seqcache, CASE WHEN s.seqcycle THEN 'CYCLE' ELSE 'NO CYCLE' END) END AS ddl, \
+                 CASE WHEN d.deptype = 'a' THEN format('ALTER SEQUENCE %I OWNED BY %I.%I', \
+                     seq.relname, d.table_name, d.column_name) END AS ownership, \
+                 CASE WHEN d.deptype IS NOT NULL THEN \
                      format('SELECT pg_catalog.setval(pg_catalog.pg_get_serial_sequence(%L, %L), value) \
                              FROM (SELECT %s(%I)::bigint AS value FROM %I) AS exported \
-                             WHERE value BETWEEN %s AND %s', quote_ident(t.relname), a.attname, \
+                             WHERE value BETWEEN %s AND %s', quote_ident(d.table_name), d.column_name, \
                          CASE WHEN s.seqincrement > 0 THEN 'MAX' ELSE 'MIN' END, \
-                         a.attname, t.relname, s.seqmin, s.seqmax) AS restore_value \
-                 FROM pg_catalog.pg_class t \
-                 JOIN pg_catalog.pg_namespace n ON n.oid = t.relnamespace \
-                 JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND NOT a.attisdropped \
-                 JOIN pg_catalog.pg_depend d ON d.refobjid = t.oid AND d.refobjsubid = a.attnum \
-                     AND d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass \
-                     AND d.deptype IN ('a', 'i') \
-                 JOIN pg_catalog.pg_class seq ON seq.oid = d.objid \
-                 JOIN pg_catalog.pg_sequence s ON s.seqrelid = seq.oid \
-                 WHERE n.nspname = $1 AND t.relname::text = $2 AND t.relkind IN ('r', 'p') \
-                 ORDER BY a.attnum",
-                params,
-            )
-            .await
-            .map_err(|e| format_pg_error("查询 PostgreSQL 表序列", e))?;
-        rows.iter()
-            .map(|row| PgExportSequence {
-                create: row.get("ddl"),
-                ownership: row.get("ownership"),
-                restore_value: row.get("restore_value"),
-            })
-            .collect()
-    } else {
-        Vec::new()
-    };
+                         d.column_name, d.table_name, s.seqmin, s.seqmax) \
+                 WHEN pg_catalog.has_sequence_privilege(seq.oid, 'SELECT, USAGE') THEN \
+                     format('SELECT pg_catalog.setval(%L, ', quote_ident(seq.relname)) \
+                         || pg_catalog.pg_sequence_last_value(seq.oid) || ')' END AS restore_value \
+             FROM pg_catalog.pg_class seq \
+             JOIN pg_catalog.pg_namespace n ON n.oid = seq.relnamespace \
+             JOIN pg_catalog.pg_sequence s ON s.seqrelid = seq.oid \
+             LEFT JOIN (SELECT d.objid, d.deptype, t.relname AS table_name, a.attname AS column_name, a.attnum \
+                        FROM pg_catalog.pg_depend d \
+                        JOIN pg_catalog.pg_class t ON t.oid = d.refobjid AND t.relkind IN ('r', 'p') \
+                        JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attnum = d.refobjsubid \
+                            AND NOT a.attisdropped \
+                        WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_class'::regclass \
+                            AND d.deptype IN ('a', 'i')) AS d ON d.objid = seq.oid \
+             WHERE n.nspname = $1 AND ($2::text IS NULL OR d.table_name::text = $2) \
+             ORDER BY d.table_name, d.attnum, seq.relname",
+            params,
+        )
+        .await
+        .map_err(|e| format_pg_error("查询 PostgreSQL 序列", e))?;
+    let sequences = sequence_rows
+        .iter()
+        .map(|row| PgExportSequence {
+            create: row.get("ddl"),
+            ownership: row.get("ownership"),
+            restore_value: row.get("restore_value"),
+        })
+        .collect();
 
     Ok(PgExportMetadata {
         schema: schema.to_string(),
@@ -906,7 +908,7 @@ async fn export_on_client(
         (Vec::new(), 0)
     };
 
-    let script = build_postgres_export_script(&metadata, &inserts, table.is_some(), token)?;
+    let script = build_postgres_export_script(&metadata, &inserts, token)?;
     write_export_script(file, &script, token)?;
 
     progress(total_steps_u32, total_steps_u32);

@@ -52,8 +52,7 @@ fn postgres_export_script_includes_schema_objects_and_insert_data() {
     }];
 
     let script =
-        build_postgres_export_script(&metadata, &inserts, false, &QueryCancellation::default())
-            .unwrap();
+        build_postgres_export_script(&metadata, &inserts, &QueryCancellation::default()).unwrap();
 
     assert!(script.contains("CREATE SCHEMA IF NOT EXISTS \"app\";"));
     assert!(script.contains("SET search_path TO \"app\";"));
@@ -64,7 +63,7 @@ fn postgres_export_script_includes_schema_objects_and_insert_data() {
     assert!(script.contains("CREATE TRIGGER \"users_touch\""));
     assert!(script.contains("CREATE FUNCTION \"touch_updated_at\"()"));
     assert!(
-        script.contains("INSERT INTO \"users\" (\"id\", \"name\") VALUES (1, 'Ada'), (2, 'Bob');")
+        script.contains("INSERT INTO \"users\" (\"id\", \"name\") OVERRIDING SYSTEM VALUE VALUES (1, 'Ada'), (2, 'Bob');")
     );
     assert!(!script.contains("FOREIGN_KEY_CHECKS"));
     assert!(!script.contains("SET NAMES"));
@@ -97,7 +96,7 @@ fn postgres_export_script_places_routines_before_dependent_triggers() {
         };
 
     let script =
-        build_postgres_export_script(&metadata, &[], false, &QueryCancellation::default()).unwrap();
+        build_postgres_export_script(&metadata, &[], &QueryCancellation::default()).unwrap();
     let routine_pos = script.find("CREATE FUNCTION").expect("routine DDL");
     let trigger_pos = script.find("CREATE TRIGGER").expect("trigger DDL");
 
@@ -160,8 +159,7 @@ fn postgres_export_script_places_data_before_foreign_keys_and_triggers() {
     ];
 
     let script =
-        build_postgres_export_script(&metadata, &inserts, false, &QueryCancellation::default())
-            .unwrap();
+        build_postgres_export_script(&metadata, &inserts, &QueryCancellation::default()).unwrap();
     let insert_pos = script.find("INSERT INTO").expect("insert data");
     let fk_pos = script.find("ADD CONSTRAINT").expect("foreign key DDL");
     let trigger_pos = script.find("CREATE TRIGGER").expect("trigger DDL");
@@ -327,19 +325,36 @@ fn sqlserver_export_script_includes_schema_objects_insert_data_and_go_batches() 
 fn sqlserver_insert_literal_expr_quotes_values_by_type() {
     assert_eq!(
             sqlserver_insert_literal_expr("[name]", "nvarchar"),
-            "CASE WHEN [name] IS NULL THEN N'NULL' ELSE CONCAT(N'N''', REPLACE(CONVERT(nvarchar(max), [name]), N'''', N''''''), N'''') END"
+            "CASE WHEN [name] IS NULL THEN N'NULL' ELSE CONCAT(N'N''', REPLACE(CONVERT(nvarchar(max), [name]) COLLATE Latin1_General_BIN2, N'''', N''''''), N'''') END"
         );
     assert_eq!(
             sqlserver_insert_literal_expr("[payload]", "varbinary"),
-            "CASE WHEN [payload] IS NULL THEN N'NULL' ELSE CONVERT(nvarchar(max), sys.fn_varbintohexstr(CONVERT(varbinary(max), [payload]))) END"
+            "CASE WHEN [payload] IS NULL THEN N'NULL' ELSE CONCAT(N'0x', CONVERT(nvarchar(max), CONVERT(varbinary(max), [payload]), 2)) END"
         );
     assert_eq!(
             sqlserver_insert_literal_expr("[created_at]", "datetime2"),
-            "CASE WHEN [created_at] IS NULL THEN N'NULL' ELSE CONCAT(N'N''', REPLACE(CONVERT(nvarchar(max), [created_at], 126), N'''', N''''''), N'''') END"
+            "CASE WHEN [created_at] IS NULL THEN N'NULL' ELSE CONCAT(N'N''', REPLACE(CONVERT(nvarchar(max), [created_at], 126) COLLATE Latin1_General_BIN2, N'''', N''''''), N'''') END"
         );
     assert_eq!(
         sqlserver_insert_literal_expr("[amount]", "bigint"),
         "CASE WHEN [amount] IS NULL THEN N'NULL' ELSE CONVERT(nvarchar(max), [amount]) END"
+    );
+    assert_eq!(
+        sqlserver_insert_literal_expr("[price]", "money"),
+        "CASE WHEN [price] IS NULL THEN N'NULL' ELSE CONVERT(nvarchar(max), [price], 2) END"
+    );
+    assert_eq!(
+        sqlserver_insert_literal_expr("[ratio]", "float"),
+        "CASE WHEN [ratio] IS NULL THEN N'NULL' ELSE CONVERT(nvarchar(max), [ratio], 3) END"
+    );
+    assert_eq!(
+        sqlserver_insert_literal_expr("[place]", "geography"),
+        sqlserver_insert_literal_expr("[place]", "varbinary")
+    );
+    assert_eq!(
+        sqlserver_insert_literal_expr("[other]", "sql_variant"),
+        sqlserver_insert_literal_expr("[other]", "nvarchar"),
+        "未列出的类型一律加引号"
     );
 }
 

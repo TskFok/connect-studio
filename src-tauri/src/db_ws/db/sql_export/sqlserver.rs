@@ -50,6 +50,8 @@ pub(super) struct SqlServerExportInsertBatch {
 pub(super) struct SqlServerColumnMeta {
     pub(super) name: String,
     pub(super) data_type: String,
+    /// 不带长度的系统类型；别名类型（如 `sysname`）在此还原为其底层类型。
+    pub(super) base_type: String,
     pub(super) nullable: bool,
     pub(super) default_constraint: Option<String>,
     pub(super) default_expr: Option<String>,
@@ -101,17 +103,20 @@ pub(super) fn sqlserver_base_type(data_type: &str) -> String {
         .to_ascii_lowercase()
 }
 
+/// 各列的排序规则可能不同，统一后才能拼接；按二进制比较还可避免把全角单引号当作单引号替换。
 pub(super) fn sqlserver_quoted_literal_expr(column_sql: &str, convert_expr: &str) -> String {
     format!(
-        "CASE WHEN {column_sql} IS NULL THEN N'NULL' ELSE CONCAT(N'N''', REPLACE({convert_expr}, N'''', N''''''), N'''') END"
+        "CASE WHEN {column_sql} IS NULL THEN N'NULL' ELSE CONCAT(N'N''', REPLACE({convert_expr} COLLATE Latin1_General_BIN2, N'''', N''''''), N'''') END"
     )
 }
 
 pub(super) fn sqlserver_insert_literal_expr(column_sql: &str, data_type: &str) -> String {
     let base = sqlserver_base_type(data_type);
     match base.as_str() {
-        "binary" | "varbinary" | "image" | "timestamp" | "rowversion" => format!(
-            "CASE WHEN {column_sql} IS NULL THEN N'NULL' ELSE CONVERT(nvarchar(max), sys.fn_varbintohexstr(CONVERT(varbinary(max), {column_sql}))) END"
+        // CLR 类型的文本形式会丢失 SRID，二进制形式可以隐式转换回原类型。
+        "binary" | "varbinary" | "image" | "timestamp" | "rowversion" | "hierarchyid"
+        | "geography" | "geometry" => format!(
+            "CASE WHEN {column_sql} IS NULL THEN N'NULL' ELSE CONCAT(N'0x', CONVERT(nvarchar(max), CONVERT(varbinary(max), {column_sql}), 2)) END"
         ),
         "date" => sqlserver_quoted_literal_expr(
             column_sql,
@@ -127,15 +132,20 @@ pub(super) fn sqlserver_insert_literal_expr(column_sql: &str, data_type: &str) -
                 &format!("CONVERT(nvarchar(max), {column_sql}, 126)"),
             )
         }
-        "char" | "varchar" | "text" | "nchar" | "nvarchar" | "ntext" | "xml"
-        | "uniqueidentifier" => {
-            sqlserver_quoted_literal_expr(column_sql, &format!("CONVERT(nvarchar(max), {column_sql})"))
-        }
+        // 样式 3 输出 17 位有效数字，浮点数才能无损还原。
         "real" | "float" => format!(
+            "CASE WHEN {column_sql} IS NULL THEN N'NULL' ELSE CONVERT(nvarchar(max), {column_sql}, 3) END"
+        ),
+        // 默认样式只保留两位小数。
+        "money" | "smallmoney" => format!(
             "CASE WHEN {column_sql} IS NULL THEN N'NULL' ELSE CONVERT(nvarchar(max), {column_sql}, 2) END"
         ),
-        _ => format!(
+        "bit" | "tinyint" | "smallint" | "int" | "bigint" | "decimal" | "numeric" => format!(
             "CASE WHEN {column_sql} IS NULL THEN N'NULL' ELSE CONVERT(nvarchar(max), {column_sql}) END"
+        ),
+        _ => sqlserver_quoted_literal_expr(
+            column_sql,
+            &format!("CONVERT(nvarchar(max), {column_sql})"),
         ),
     }
 }
@@ -498,7 +508,7 @@ pub(super) async fn load_sqlserver_export_metadata(
         client,
         "查询 SQL Server 表/视图",
         format!(
-            "SELECT CAST(o.object_id AS int) AS object_id, o.name, o.type AS object_type, \
+            "SELECT CAST(o.object_id AS int) AS object_id, o.name, RTRIM(o.type) AS object_type, \
                     m.definition \
              FROM sys.objects o \
              JOIN sys.schemas s ON s.schema_id = o.schema_id \
@@ -528,7 +538,8 @@ pub(super) async fn load_sqlserver_export_metadata(
         "查询 SQL Server 列",
         format!(
             "SELECT CAST(t.object_id AS int) AS object_id, c.name AS column_name, \
-                    ty.name AS type_name, CAST(c.max_length AS int) AS max_length, \
+                    ty.name AS type_name, COALESCE(TYPE_NAME(c.system_type_id), ty.name) AS base_type, \
+                    CAST(c.max_length AS int) AS max_length, \
                     CAST(c.precision AS int) AS precision_value, CAST(c.scale AS int) AS scale_value, \
                     CAST(c.is_nullable AS bit) AS is_nullable, CAST(c.is_identity AS bit) AS is_identity, \
                     CAST(c.is_computed AS bit) AS is_computed, \
@@ -572,6 +583,7 @@ pub(super) async fn load_sqlserver_export_metadata(
             .push(SqlServerColumnMeta {
                 name: sqlserver_row_string(row, "column_name"),
                 data_type,
+                base_type: sqlserver_row_string(row, "base_type"),
                 nullable: row.get::<bool, _>("is_nullable").unwrap_or(false),
                 default_constraint: sqlserver_row_opt_string(row, "default_constraint"),
                 default_expr: sqlserver_row_opt_string(row, "default_definition"),
@@ -628,17 +640,11 @@ pub(super) async fn load_sqlserver_export_metadata(
             let columns = columns_by_object.remove(object_id).unwrap_or_default();
             let data_columns = columns
                 .iter()
-                .filter(|column| {
-                    column.computed_expr.is_none()
-                        && (table.is_none()
-                            || !matches!(
-                                sqlserver_base_type(&column.data_type).as_str(),
-                                "timestamp" | "rowversion"
-                            ))
-                })
+                // 计算列与 rowversion 由服务器生成，不接受显式值；后者的系统类型名是 timestamp。
+                .filter(|column| column.computed_expr.is_none() && column.base_type != "timestamp")
                 .map(|column| SqlServerExportDataColumn {
                     name: column.name.clone(),
-                    data_type: column.data_type.clone(),
+                    data_type: column.base_type.clone(),
                     is_identity: column.is_identity,
                 })
                 .collect::<Vec<_>>();
@@ -900,10 +906,11 @@ pub(super) async fn load_sqlserver_insert_batches(
     for row in &rows {
         token.check()?;
         let table_name = sqlserver_row_string(row, "table_name");
-        let values_sql = sqlserver_row_string(row, "values_sql");
-        if table_name.is_empty() || values_sql.is_empty() {
-            continue;
-        }
+        // 任一列的字面量为 NULL 都会使整行为 NULL，不能静默丢掉这一行。
+        let values_sql = row
+            .get::<&str, _>("values_sql")
+            .ok_or_else(|| format!("导出表「{table_name}」数据失败：存在无法转换为 SQL 的值"))?
+            .to_string();
         insert_rows += 1;
         rows_by_table
             .entry(table_name)
