@@ -1952,7 +1952,11 @@ fn sqlserver_numeric_to_string(value: tiberius::numeric::Numeric) -> String {
 }
 
 fn format_sqlserver_date(value: tiberius::time::Date) -> String {
-    let (year, month, day) = civil_from_days(value.days() as i64 - DAYS_0001_TO_1970);
+    format_days_since_year1(i64::from(value.days()))
+}
+
+fn format_days_since_year1(days: i64) -> String {
+    let (year, month, day) = civil_from_days(days - DAYS_0001_TO_1970);
     format!("{:04}-{:02}-{:02}", year, month, day)
 }
 
@@ -1987,13 +1991,22 @@ fn format_sqlserver_datetime2(value: tiberius::time::DateTime2) -> String {
     )
 }
 
+/// TDS 传来的日期和时间是 UTC，换算成偏移所在的当地时间后显示。
 fn format_sqlserver_datetimeoffset(value: tiberius::time::DateTimeOffset) -> String {
     let offset = value.offset();
+    let utc = value.datetime2();
+    let scale = utc.time().scale();
+    let minute = 60 * 10i64.pow(u32::from(scale));
+    let day = 24 * 60 * minute;
+    let local = utc.time().increments() as i64 + i64::from(offset) * minute;
+    let days = i64::from(utc.date().days()) + local.div_euclid(day);
+    let time = tiberius::time::Time::new(local.rem_euclid(day) as u64, scale);
     let sign = if offset < 0 { '-' } else { '+' };
     let abs = offset.abs();
     format!(
-        "{} {}{:02}:{:02}",
-        format_sqlserver_datetime2(value.datetime2()),
+        "{} {} {}{:02}:{:02}",
+        format_days_since_year1(days),
+        format_sqlserver_time(time),
         sign,
         abs / 60,
         abs % 60
@@ -2215,6 +2228,73 @@ mod tests {
             ))),
             serde_json::json!("[binary 3 bytes]")
         );
+    }
+
+    #[test]
+    fn sqlserver_datetimeoffset_shows_local_time() {
+        use tiberius::time::{Date, DateTime2, DateTimeOffset, Time};
+        // TDS 传来的是 UTC 时间：(年月日, 当天秒数, 小数位, 小数精度, 偏移分钟)。
+        for (date, seconds, fraction, scale, offset, expected) in [
+            (
+                (2024, 1, 1),
+                4 * 3600,
+                0,
+                7,
+                480,
+                "2024-01-01 12:00:00.0000000 +08:00",
+            ),
+            (
+                (2024, 1, 1),
+                7 * 3600,
+                0,
+                0,
+                -300,
+                "2024-01-01 02:00:00 -05:00",
+            ),
+            (
+                (2023, 12, 31),
+                20 * 3600,
+                123,
+                3,
+                330,
+                "2024-01-01 01:30:00.123 +05:30",
+            ),
+            (
+                (2024, 1, 1),
+                3600,
+                1,
+                7,
+                -210,
+                "2023-12-31 21:30:00.0000001 -03:30",
+            ),
+            (
+                (2024, 2, 29),
+                86_399,
+                9_999_999,
+                7,
+                1,
+                "2024-03-01 00:00:59.9999999 +00:01",
+            ),
+            (
+                (1, 1, 1),
+                840 * 60,
+                0,
+                0,
+                -840,
+                "0001-01-01 00:00:00 -14:00",
+            ),
+            ((9999, 12, 31), 0, 0, 0, 0, "9999-12-31 00:00:00 +00:00"),
+        ] {
+            let days = days_since_year1(date.0, date.1, date.2) as u32;
+            let increments = seconds * 10u64.pow(u32::from(scale)) + fraction;
+            let utc = DateTime2::new(Date::new(days), Time::new(increments, scale));
+            assert_eq!(
+                sqlserver_column_data_to_json(&ColumnData::DateTimeOffset(Some(
+                    DateTimeOffset::new(utc, offset)
+                ))),
+                serde_json::json!(expected)
+            );
+        }
     }
 
     #[test]
