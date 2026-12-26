@@ -270,6 +270,55 @@ fn is_mysql_stored_program_definition(stmt: &str, rules: CommentRules) -> bool {
         })
 }
 
+/// PostgreSQL 与 MySQL 中改变事务状态的语句。`chain` 表示随即开启新的事务。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TransactionControl {
+    Begin,
+    /// 包括 PostgreSQL 的 `PREPARE TRANSACTION`：改动交由服务器保存，不随会话结束而丢失。
+    Commit {
+        chain: bool,
+    },
+    Rollback {
+        chain: bool,
+    },
+    RollbackToSavepoint,
+}
+
+/// 逐条识别语句中的事务控制；自定义分隔符之间可以有多条语句，其余情况只返回一项。
+pub(super) fn transaction_controls(
+    dialect: SqlImportDialect,
+    stmt: &str,
+) -> Vec<Option<TransactionControl>> {
+    let rules = CommentRules::for_dialect(dialect);
+    let is_postgres = dialect == SqlImportDialect::Postgres;
+    import_statement_parts(dialect, stmt)
+        .iter()
+        .map(|part| {
+            let tokens = extract_sql_keyword_tokens(part, Some(5), rules);
+            let token = |index: usize| tokens.get(index).map_or("", String::as_str);
+            let chain = token(1) == "AND" && token(2) == "CHAIN"
+                || token(2) == "AND" && token(3) == "CHAIN";
+            match (token(0), token(1)) {
+                // MariaDB 的 `BEGIN NOT ATOMIC` 是复合语句。
+                ("BEGIN", "NOT") | ("COMMIT" | "ROLLBACK", "PREPARED") => None,
+                ("BEGIN", _) | ("START", "TRANSACTION") => Some(TransactionControl::Begin),
+                ("COMMIT", _) => Some(TransactionControl::Commit { chain }),
+                ("END", _) if is_postgres => Some(TransactionControl::Commit { chain }),
+                ("PREPARE", "TRANSACTION") if is_postgres => {
+                    Some(TransactionControl::Commit { chain: false })
+                }
+                ("ROLLBACK", "TO") => Some(TransactionControl::RollbackToSavepoint),
+                ("ROLLBACK", "WORK" | "TRANSACTION") if token(2) == "TO" => {
+                    Some(TransactionControl::RollbackToSavepoint)
+                }
+                ("ROLLBACK", _) => Some(TransactionControl::Rollback { chain }),
+                ("ABORT", _) if is_postgres => Some(TransactionControl::Rollback { chain }),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 pub fn is_explicit_transaction_statement(dialect: SqlImportDialect, stmt: &str) -> bool {
     if dialect == SqlImportDialect::SqlServer {
         let tokens = extract_sql_keyword_tokens(stmt, None, CommentRules::basic(dialect));

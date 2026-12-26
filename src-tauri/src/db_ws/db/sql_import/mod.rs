@@ -3,7 +3,7 @@
 
 use crate::db_ws::db::sql_script::{SqlImportDialect, SqlStatementStream, StreamedSqlStatement};
 use crate::db_ws::db::table_query::{QueryCancellation, QueryGuard};
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 
 pub mod clickhouse;
@@ -42,7 +42,8 @@ pub struct OpenedImportStream {
 pub struct CommitGate {
     guard: parking_lot::Mutex<Option<QueryGuard>>,
     pub token: QueryCancellation,
-    /// 执行成功、但所在事务由脚本自己开启且没有提交，因而被回滚的语句数。由引擎在执行中更新。
+    /// 执行成功、但所在事务由脚本自己开启且没有提交，因而被回滚的语句数。由引擎在执行中更新，
+    /// 尚未结束的事务也先计入：脚本随时可能中断，而会话结束时服务器会回滚。
     pub uncommitted: AtomicU32,
 }
 
@@ -63,6 +64,45 @@ impl CommitGate {
         } else {
             self.token.check()
         }
+    }
+
+    /// 导入中途出错（例如读取文件失败）时，说明脚本自己开启的事务已经回滚。
+    fn note_uncommitted(&self, error: String) -> String {
+        if !self.token.is_cancelled() && self.uncommitted.load(Ordering::Acquire) > 0 {
+            format!("{error}（事务未提交，已自动回滚）")
+        } else {
+            error
+        }
+    }
+}
+
+/// 统计脚本自己控制的事务中有多少条语句没有提交，见 [`CommitGate::uncommitted`]。
+#[derive(Default)]
+struct ScriptTransaction {
+    /// 当前事务中成功的条数。
+    open: u32,
+    /// 已随事务丢失的条数。
+    lost: u32,
+}
+
+impl ScriptTransaction {
+    /// 一条语句在尚未结束的事务中执行成功。
+    fn executed(&mut self) {
+        self.open += 1;
+    }
+
+    /// 事务已提交，或按脚本的要求回滚：后者是脚本预期的结果，不计入。
+    fn ended(&mut self) {
+        self.open = 0;
+    }
+
+    /// 服务器因出错回滚了事务。
+    fn rolled_back(&mut self) {
+        self.lost += std::mem::take(&mut self.open);
+    }
+
+    fn uncommitted(&self) -> u32 {
+        self.lost + self.open
     }
 }
 
