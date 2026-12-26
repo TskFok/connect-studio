@@ -469,7 +469,9 @@ pub async fn query_table_data(
             );
             // 保留 simple_query 的任意 PostgreSQL 类型文本展示；边界只能来自严格解析后的 i64，
             // 再输出标准十进制整数，绝不将客户端游标或未经校验的文本拼入 SQL。
-            let types = describe_column_types(&client, &data_sql).await;
+            let types = describe_column_types(&client, &data_sql)
+                .await
+                .unwrap_or_default();
             let stream = client
                 .simple_query_raw(&data_sql)
                 .await
@@ -788,21 +790,19 @@ async fn roll_back_open_transaction(client: &tokio_postgres::Client) -> Transact
 }
 
 /// simple_query 的结果只有文本，不带列类型，因此先预编译同一条语句取得类型（域类型已解析为基础类型）。
-/// 预编译只接受一条语句；多条语句或预编译失败时返回空，由调用方把值全部按文本返回，
-/// 真正的错误留给执行阶段报告。
-async fn describe_column_types(client: &tokio_postgres::Client, sql: &str) -> Vec<Type> {
-    // 先在本地判断：在打开的事务里预编译失败会使整个事务中止。
+/// 预编译只接受一条语句；多条语句时返回空，由调用方把值全部按文本返回。
+/// 预编译失败后仍应执行语句，由执行阶段报告错误；但在打开的事务里，预编译失败已使事务中止，
+/// 执行只会得到 25P02，此时应报告这里返回的错误。
+async fn describe_column_types(
+    client: &tokio_postgres::Client,
+    sql: &str,
+) -> Result<Vec<Type>, tokio_postgres::Error> {
     if split_sql_statements_for_dialect(SqlImportDialect::Postgres, sql).len() != 1 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    match client.prepare(sql).await {
-        Ok(statement) => statement
-            .columns()
-            .iter()
-            .map(|column| column.type_().clone())
-            .collect(),
-        Err(_) => Vec::new(),
-    }
+    let statement = client.prepare(sql).await?;
+    let columns = statement.columns().iter();
+    Ok(columns.map(|column| column.type_().clone()).collect())
 }
 
 async fn read_sql_result(
@@ -815,15 +815,24 @@ async fn read_sql_result(
     if *requested.borrow() != QueryStatus::Running {
         return Err("查询已取消".to_string());
     }
-    let types = tokio::select! {
+    let described = tokio::select! {
         biased;
         _ = requested.changed() => return Err("查询已取消".to_string()),
-        types = describe_column_types(client, sql) => types,
+        described = describe_column_types(client, sql) => described,
+    };
+    let (types, mut describe_error) = match described {
+        Ok(types) => (types, None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    let mut execution_error = |e: tokio_postgres::Error| {
+        let aborted = e.code() == Some(&SqlState::IN_FAILED_SQL_TRANSACTION);
+        let cause = describe_error.take().filter(|_| aborted).unwrap_or(e);
+        format_pg_error("执行 SQL", cause)
     };
     let stream = client
         .simple_query_raw(sql)
         .await
-        .map_err(|e| format_pg_error("执行 SQL", e))?;
+        .map_err(&mut execution_error)?;
     futures_util::pin_mut!(stream);
     let mut columns = Vec::new();
     let mut rows = Vec::new();
@@ -833,7 +842,7 @@ async fn read_sql_result(
         let msg = tokio::select! {
             biased;
             _ = requested.changed() => return Err("查询已取消".to_string()),
-            msg = stream.try_next() => msg.map_err(|e| format_pg_error("执行 SQL", e))?,
+            msg = stream.try_next() => msg.map_err(&mut execution_error)?,
         };
         match msg {
             Some(SimpleQueryMessage::RowDescription(cols)) if columns.is_empty() => {
@@ -1485,7 +1494,9 @@ async fn read_full_rows(
     start: Instant,
 ) -> Result<QueryResult, String> {
     let select = format!("SELECT * FROM {}.{}", pg_id(schema), pg_id(table));
-    let types = describe_column_types(client, &select).await;
+    let types = describe_column_types(client, &select)
+        .await
+        .unwrap_or_default();
     let stream = client
         .simple_query_raw(&format!("{select} WHERE {}", full_rows_condition(keys)))
         .await

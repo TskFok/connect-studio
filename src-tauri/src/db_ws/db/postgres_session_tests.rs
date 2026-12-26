@@ -197,6 +197,38 @@ async fn postgres_live_schema_does_not_leak_into_later_queries() {
 }
 
 #[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_transaction_reports_the_original_error() {
+    let fixture = Fixture::new("public").await;
+    let (outcome, rows) = fixture
+        .run(
+            None,
+            &[
+                "BEGIN",
+                "SELECT 1 AS a, '1' AS b",
+                "SELECT * FROM not_exist",
+            ],
+        )
+        .await;
+    assert_eq!(rows, [[json!(1), json!("1")]], "事务内仍识别列类型");
+    let error = outcome.error.unwrap();
+    assert!(
+        error.contains("对象不存在") && error.contains("not_exist"),
+        "{error}"
+    );
+    assert_eq!(outcome.transaction, TransactionEnd::RolledBack);
+
+    // 预编译成功、执行时才出错的语句照常报告执行错误。
+    let (outcome, _) = fixture.run(None, &["BEGIN", "SELECT 1 / 0"]).await;
+    let error = outcome.error.unwrap();
+    assert!(error.contains("division by zero"), "{error}");
+    let (outcome, _) = fixture.run(None, &["SELECT * FROM not_exist"]).await;
+    let error = outcome.error.unwrap();
+    assert!(error.contains("not_exist"), "{error}");
+    fixture.drop_schema().await;
+}
+
+#[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向 PostgreSQL 14 以上的隔离测试数据库"]
 async fn postgres_live_atomic_routines_survive_export_and_import() {
     let fixture = Fixture::new("public").await;
