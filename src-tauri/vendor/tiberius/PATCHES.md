@@ -63,3 +63,7 @@ CARGO_TARGET_DIR=/tmp/db-connect-tiberius-target cargo test --manifest-path src-
 ## 读取 sql_variant
 
 上游遇到 `sql_variant` 时同样 panic，除了含有这种列的表，`SELECT SERVERPROPERTY(...)` 等返回 `sql_variant` 的查询也无法执行。新增的 `src/tds/codec/column_data/sql_variant.rs` 按每个值自带的基础类型返回对应的 `ColumnData`，NULL 返回 `ColumnData::String(None)`，格式不符时返回协议错误。为复用解码逻辑，从 `string.rs`、`guid.rs` 和 `numeric.rs` 中拆出了不读取长度前缀的函数，原有行为不变。仍不支持写回（批量写入）。
+
+## 精确读取 money
+
+上游把 `money` 和 `smallmoney` 转成 `f64`，最多只能保留约 16 位有效数字，`922337203685477.5807` 会变成 `922337203685477.6`。`src/tds/codec/column_data/money.rs` 现在返回 4 位小数的 `ColumnData::Numeric`，NULL 返回 `ColumnData::Numeric(None)`（包括 `token/token_col_metadata.rs` 中 NBCROW 的空值）；`sql_variant` 里的 `money` 复用同一个函数。因此不能再用 `f64` 读取这两种列，应使用 `Numeric`。`column_data.rs` 中的 `money_decodes_without_losing_digits` 覆盖最大、最小值、负数、NULL 和 `sql_variant`。

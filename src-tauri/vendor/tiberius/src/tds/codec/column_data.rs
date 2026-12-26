@@ -768,6 +768,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn money_decodes_without_losing_digits() {
+        // The high half of the eight byte form comes first, both halves little endian.
+        fn money(value: i64) -> Vec<u8> {
+            let mut bytes = ((value >> 32) as i32).to_le_bytes().to_vec();
+            bytes.extend_from_slice(&(value as u32).to_le_bytes());
+            bytes
+        }
+        let exact = |value: i64| ColumnData::Numeric(Some(Numeric::new_with_scale(value.into(), 4)));
+        let nullable = TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Money, 8, None));
+
+        for value in [i64::MAX, i64::MIN, i64::MIN + 1, 0, 1, -1, -5000, 1 << 32, -(1 << 32)] {
+            let data = money(value);
+            let mut buf = BytesMut::new();
+            buf.extend_from_slice(&data);
+            buf.put_u8(8);
+            buf.extend_from_slice(&data);
+            // sql_variant: total length, base type, length of the properties.
+            buf.extend_from_slice(&[10, 0, 0, 0, 0x3c, 0]);
+            buf.extend_from_slice(&data);
+
+            let reader = &mut buf.into_sql_read_bytes();
+            let fixed = TypeInfo::FixedLen(FixedLenType::Money);
+            for ti in [&fixed, &nullable] {
+                assert_eq!(ColumnData::decode(reader, ti).await.unwrap(), exact(value));
+            }
+            assert_eq!(sql_variant::decode(reader).await.unwrap(), exact(value));
+        }
+
+        for value in [i32::MAX, i32::MIN, 0, -1] {
+            let mut buf = BytesMut::new();
+            buf.put_i32_le(value);
+            buf.put_u8(4);
+            buf.put_i32_le(value);
+            buf.extend_from_slice(&[6, 0, 0, 0, 0x7a, 0]);
+            buf.put_i32_le(value);
+
+            let reader = &mut buf.into_sql_read_bytes();
+            let fixed = TypeInfo::FixedLen(FixedLenType::Money4);
+            for ti in [&fixed, &nullable] {
+                assert_eq!(ColumnData::decode(reader, ti).await.unwrap(), exact(value.into()));
+            }
+            assert_eq!(sql_variant::decode(reader).await.unwrap(), exact(value.into()));
+        }
+
+        let mut buf = BytesMut::new();
+        buf.put_u8(0);
+        let reader = &mut buf.into_sql_read_bytes();
+        assert_eq!(
+            ColumnData::decode(reader, &nullable).await.unwrap(),
+            ColumnData::Numeric(None)
+        );
+    }
+
+    #[tokio::test]
     async fn sql_variant_decodes_its_base_type() {
         // Each value: total length, base type, length of the properties, properties, data.
         let values: [(&[u8], ColumnData<'static>); 5] = [

@@ -352,6 +352,135 @@ async fn sqlserver_live_temporal_and_real_display() {
     assert_eq!(after, before);
 }
 
+/// money 显示全部 4 位小数；写回、定位、筛选和生成的 INSERT 都使用显示的值，数据不变。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_money_is_exact() {
+    let (pool, adapter) = sqlserver_live_adapter();
+    let schema = "adapter_money";
+    for sql in [
+        "CREATE SCHEMA adapter_money",
+        "CREATE TABLE adapter_money.items (amount money PRIMARY KEY, copy money, small smallmoney, \
+           variant sql_variant)",
+        "CREATE TABLE adapter_money.copied (amount money PRIMARY KEY, copy money, small smallmoney)",
+        "INSERT INTO adapter_money.items (amount, copy, small) VALUES \
+           (-922337203685477.5808, -922337203685477.5808, -214748.3648), \
+           (-922337203685477.5807, -0.0001, -0.5), \
+           (0, NULL, NULL), \
+           (922337203685477.5806, 1.5, 0.0001), \
+           (922337203685477.5807, 922337203685477.5807, 214748.3647)",
+        "UPDATE adapter_money.items SET variant = CAST(copy AS sql_variant)",
+    ] {
+        run(&pool, sql).await;
+    }
+    let mut shown = Vec::new();
+    for number in 1..=3 {
+        shown.extend(page(&pool, schema, "items", number).await);
+    }
+    let script = adapter
+        .execute_sql(
+            None,
+            "SELECT * FROM adapter_money.items ORDER BY amount",
+            true,
+            None,
+        )
+        .await;
+
+    // 直接比较存储的字节，不经过任何十进制转换。
+    let digest = |table: &str| {
+        let hex = ["amount", "copy", "small"]
+            .map(|name| format!("CONVERT(varchar(20), CONVERT(varbinary(8), {name}), 2)"))
+            .join(", '/', ");
+        format!(
+            "SELECT STRING_AGG(CONCAT({hex}), ' ') WITHIN GROUP (ORDER BY amount) \
+             FROM adapter_money.{table}"
+        )
+    };
+    let before = text(&pool, &digest("items")).await;
+    let mut results = Vec::new();
+    for values in &shown {
+        let key = json!({"amount": values[0]});
+        let updates = json!({"copy": values[1], "small": values[2]});
+        let changes = vec![change(key.clone(), updates.clone())];
+        results.push(batch_update_rows(&pool, schema, "items", changes).await);
+        results.push(update_row(&pool, schema, "items", row(key.clone()), row(updates)).await);
+        let copied = json!({"amount": values[0], "copy": values[1], "small": values[2]});
+        results.push(insert_row(&pool, schema, "copied", row(copied)).await);
+        let full = query_full_rows_by_primary_keys(&pool, schema, "items", vec![row(key)]).await;
+        assert_eq!(full.unwrap().rows, vec![values.clone()]);
+        // 筛选的值可能带引号，也可能不带。
+        let amount = values[0].as_str().unwrap_or_default().to_string();
+        for literal in [amount.clone(), format!("'{amount}'")] {
+            let request = TableDataRequest {
+                database: schema.to_string(),
+                table: "items".to_string(),
+                page: 1,
+                page_size: 10,
+                where_clause: Some(format!("[amount] = {literal}")),
+                ..TableDataRequest::default()
+            };
+            let found = query_table_data(&pool, &request, &TableQueryCancellation::default()).await;
+            assert_eq!(found.unwrap().rows, vec![values.clone()], "{literal}");
+        }
+    }
+    let after = text(&pool, &digest("items")).await;
+    let copied = text(&pool, &digest("copied")).await;
+
+    // 界面生成的 INSERT 把字符串写成带引号的字面量。
+    run(&pool, "DELETE FROM adapter_money.copied").await;
+    for values in &shown {
+        let literals: Vec<_> = values[..3]
+            .iter()
+            .map(|value| value.as_str().map_or("NULL".into(), |v| format!("'{v}'")))
+            .collect();
+        let sql = format!(
+            "INSERT INTO [adapter_money].[copied] ([amount], [copy], [small]) VALUES ({})",
+            literals.join(", ")
+        );
+        run(&pool, &sql).await;
+    }
+    let generated = text(&pool, &digest("copied")).await;
+    // 用显示的值删除时只删除这一行。
+    let key = row(json!({"amount": shown[4][0]}));
+    let deleted = delete_rows(&pool, schema, "items", vec![key]).await;
+    let left = text(
+        &pool,
+        "SELECT CONVERT(varchar(30), MAX(amount), 2) FROM adapter_money.items",
+    )
+    .await;
+    for sql in [
+        "DROP TABLE adapter_money.items, adapter_money.copied",
+        "DROP SCHEMA adapter_money",
+    ] {
+        run(&pool, sql).await;
+    }
+
+    let expected = [
+        [
+            "-922337203685477.5808",
+            "-922337203685477.5808",
+            "-214748.3648",
+        ]
+        .map(|v| json!(v)),
+        ["-922337203685477.5807", "-0.0001", "-0.5000"].map(|v| json!(v)),
+        [json!("0.0000"), Value::Null, Value::Null],
+        ["922337203685477.5806", "1.5000", "0.0001"].map(|v| json!(v)),
+        [
+            "922337203685477.5807",
+            "922337203685477.5807",
+            "214748.3647",
+        ]
+        .map(|v| json!(v)),
+    ]
+    .map(|[amount, copy, small]| vec![amount, copy.clone(), small, copy]);
+    assert_eq!(shown, expected);
+    assert_eq!(script.unwrap().rows.unwrap(), expected);
+    assert_eq!(results, vec![Ok(1); 15]);
+    assert!(before.contains("7FFFFFFFFFFFFFFF"), "{before}");
+    assert_eq!([&after, &copied, &generated], [&before; 3]);
+    assert_eq!((deleted, left.as_str()), (Ok(1), "922337203685477.5806"));
+}
+
 /// 没有定位键的表和视图跳过不可排序的列；一列都不能排序时仍可分页。
 #[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
