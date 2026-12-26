@@ -438,3 +438,93 @@ async fn sqlserver_live_pages_tables_with_unsortable_columns() {
     }
     assert_eq!(only, [(2, 1); 4]);
 }
+
+/// 行数超过单条语句的参数上限时分批处理：读取合并结果，删除保持整体成功或整体回滚。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_large_row_sets() {
+    const ROWS: usize = 10_000;
+    let (pool, _) = sqlserver_live_adapter();
+    let schema = "adapter_large";
+    let numbers = "SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT 0)) AS n \
+                   FROM sys.all_columns a CROSS JOIN sys.all_columns b";
+    for sql in [
+        "CREATE SCHEMA adapter_large".to_string(),
+        "CREATE TABLE adapter_large.single (id int PRIMARY KEY, name nvarchar(10))".to_string(),
+        "CREATE TABLE adapter_large.pair (tenant int, id int, code nvarchar(10), \
+           PRIMARY KEY (tenant, id, code))"
+            .to_string(),
+        "CREATE TABLE adapter_large.child (id int REFERENCES adapter_large.single (id))"
+            .to_string(),
+        format!("INSERT INTO adapter_large.single SELECT n, CONCAT('n', n) FROM ({numbers}) x"),
+        format!(
+            "INSERT INTO adapter_large.pair SELECT n % 7, n, CONCAT('c', n) FROM ({numbers}) x"
+        ),
+        "INSERT INTO adapter_large.child VALUES (9999)".to_string(),
+        "CREATE TABLE adapter_large.fat (id int PRIMARY KEY, body char(8000))".to_string(),
+        format!("INSERT INTO adapter_large.fat SELECT n, 'x' FROM ({numbers}) x WHERE n <= 5000"),
+    ] {
+        run(&pool, &sql).await;
+    }
+    let single: Vec<_> = (1..=ROWS).map(|n| row(json!({"id": n}))).collect();
+    let pair: Vec<_> = (1..=ROWS)
+        .map(|n| row(json!({"tenant": n % 7, "id": n, "code": format!("c{n}")})))
+        .collect();
+    let count = || {
+        text(
+            &pool,
+            "SELECT CONCAT((SELECT COUNT(*) FROM adapter_large.single), '/', \
+                    (SELECT COUNT(*) FROM adapter_large.pair))",
+        )
+    };
+
+    let mut read = Vec::new();
+    for (table, keys, id) in [("single", &single, 0), ("pair", &pair, 1)] {
+        // 重复的主键与单条语句一样只返回一行，即使落在不同批次。
+        let mut keys = keys.clone();
+        keys.push(keys[0].clone());
+        read.push(
+            query_full_rows_by_primary_keys(&pool, schema, table, keys)
+                .await
+                .map(|result| {
+                    let mut ids: Vec<_> = result
+                        .rows
+                        .iter()
+                        .map(|row| row[id].as_u64().unwrap() as usize)
+                        .collect();
+                    ids.sort_unstable();
+                    (result.total, ids)
+                }),
+        );
+    }
+    // 单独一批约 16 MB，合计约 38 MB，各批共用 32 MB 的预算才会报错。
+    let fat = (1..=5000).map(|n| row(json!({"id": n}))).collect();
+    let oversized = query_full_rows_by_primary_keys(&pool, schema, "fat", fat).await;
+    // 最后一批违反外键，前面各批的删除也要撤销。
+    let failed = delete_rows(&pool, schema, "single", single.clone()).await;
+    let after_failure = count().await;
+    run(&pool, "DELETE FROM adapter_large.child").await;
+    let deleted = (
+        delete_rows(&pool, schema, "single", single).await,
+        delete_rows(&pool, schema, "pair", pair).await,
+    );
+    let after_delete = count().await;
+    let open = text(&pool, "SELECT CONCAT(@@TRANCOUNT, '')").await;
+    for sql in [
+        "DROP TABLE adapter_large.child, adapter_large.single, adapter_large.pair, adapter_large.fat",
+        "DROP SCHEMA adapter_large",
+    ] {
+        run(&pool, sql).await;
+    }
+    let all: Vec<_> = (1..=ROWS).collect();
+    for result in read {
+        assert_eq!(result, Ok((ROWS as u64, all.clone())));
+    }
+    assert!(oversized.unwrap_err().contains("最大字节数"));
+    let error = failed.unwrap_err();
+    assert!(error.contains("已回滚") && error.contains("547"), "{error}");
+    assert_eq!(after_failure, "10000/10000");
+    assert_eq!(deleted, (Ok(ROWS as u64), Ok(ROWS as u64)));
+    assert_eq!(after_delete, "0/0");
+    assert_eq!(open, "0");
+}

@@ -508,7 +508,7 @@ pub(crate) fn build_sqlserver_column_extra(
     parts.join(" ")
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SqlServerInputValue {
     Null,
     Text(String),
@@ -1420,6 +1420,17 @@ fn map_locator_rows(
         .collect()
 }
 
+/// 一条语句最多 2100 个参数，其中两个由 sp_executesql 自身占用。
+const MAX_STATEMENT_PARAMS: usize = 2098;
+
+/// 按参数上限把定位行分批；NULL 不占参数，这里仍按占用计算。
+fn locator_batches<'a>(
+    locator_columns: &[String],
+    rows: &'a [Vec<(String, SqlServerInputValue)>],
+) -> std::slice::Chunks<'a, Vec<(String, SqlServerInputValue)>> {
+    rows.chunks(MAX_STATEMENT_PARAMS / locator_columns.len())
+}
+
 pub fn build_insert_statement(
     schema: &str,
     table: &str,
@@ -1751,26 +1762,34 @@ pub async fn batch_update_rows(
     }
     .await;
 
+    finish_transaction(&mut client, result, "批量更新").await
+}
+
+/// 成功时提交，失败时回滚；无法确认事务已结束时关闭连接。`action` 用于错误提示。
+async fn finish_transaction(
+    client: &mut SqlServerPooledConnection<'_>,
+    result: Result<u64, String>,
+    action: &str,
+) -> Result<u64, String> {
     match result {
-        Ok(matched) => {
-            if let Err(err) =
-                drain_simple_query(&mut client, "COMMIT TRANSACTION", "提交事务失败").await
+        Ok(affected) => {
+            if let Err(err) = drain_simple_query(client, "COMMIT TRANSACTION", "提交事务失败").await
             {
                 let _ = drain_simple_query(
-                    &mut client,
+                    client,
                     "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION",
                     "回滚事务失败",
                 )
                 .await;
                 // 连接中断可能发生在服务端提交之后，不能声称没有提交。
                 drop(client.inner.take());
-                return Err(format!("批量更新提交失败，请刷新数据确认提交结果: {}", err));
+                return Err(format!("{action}提交失败，请刷新数据确认提交结果: {err}"));
             }
-            Ok(matched)
+            Ok(affected)
         }
         Err(err) => {
             if let Err(rollback_err) = drain_simple_query(
-                &mut client,
+                client,
                 "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION",
                 "回滚事务失败",
             )
@@ -1778,15 +1797,15 @@ pub async fn batch_update_rows(
             {
                 drop(client.inner.take());
                 return Err(format!(
-                    "批量更新失败，回滚失败后已关闭连接: {}; {}",
-                    err, rollback_err
+                    "{action}失败，回滚失败后已关闭连接: {err}; {rollback_err}"
                 ));
             }
-            Err(format!("批量更新失败，已回滚（未提交任何修改）: {}", err))
+            Err(format!("{action}失败，已回滚（未提交任何修改）: {err}"))
         }
     }
 }
 
+/// 行数超过参数上限时分批删除，各批在同一事务中，要么全部删除，要么全部保留。
 pub async fn delete_rows(
     pool: &SqlServerPool,
     schema: &str,
@@ -1796,8 +1815,18 @@ pub async fn delete_rows(
     let mut client = get_client_with_retry(pool).await?;
     let locator = ensure_editable_table_on_client(&mut client, schema, table).await?;
     let rows = map_locator_rows(&locator.columns, &primary_keys)?;
-    let (sql, params) = build_delete_statement(schema, table, &rows);
-    execute_with_text_params(&mut client, &sql, &params).await
+    drain_simple_query(&mut client, "BEGIN TRANSACTION", "开启事务失败").await?;
+
+    let result = async {
+        let mut deleted = 0;
+        for batch in locator_batches(&locator.columns, &rows) {
+            let (sql, params) = build_delete_statement(schema, table, batch);
+            deleted += execute_with_text_params(&mut client, &sql, &params).await?;
+        }
+        Ok(deleted)
+    }
+    .await;
+    finish_transaction(&mut client, result, "删除").await
 }
 
 pub async fn query_full_rows(
@@ -1817,6 +1846,7 @@ pub async fn query_full_rows(
     query_full_rows_by_primary_keys(pool, schema, table, primary_keys).await
 }
 
+/// 行数超过参数上限时分批读取并合并，所有批次共用一份结果预算。
 pub async fn query_full_rows_by_primary_keys(
     pool: &SqlServerPool,
     schema: &str,
@@ -1826,28 +1856,42 @@ pub async fn query_full_rows_by_primary_keys(
     let start = Instant::now();
     let mut client = get_client_with_retry(pool).await?;
     let locator = ensure_editable_table_on_client(&mut client, schema, table).await?;
-    let rows = map_locator_rows(&locator.columns, &primary_keys)?;
+    let mut locators = map_locator_rows(&locator.columns, &primary_keys)?;
+    // 重复的主键落在不同批次时会重复返回同一行。
+    let mut seen = HashSet::new();
+    locators.retain(|row| seen.insert(row.clone()));
 
-    let mut idx = 1usize;
-    let mut params = Vec::new();
-    let where_sql = build_or_locator_predicate(&rows, &mut idx, &mut params);
-    let sql = format!(
-        "SELECT * FROM {}.{} WHERE {}",
-        sqlserver_id(schema),
-        sqlserver_id(table),
-        where_sql
-    );
-    let owned: Vec<Option<String>> = params.iter().map(|v| v.as_owned_text()).collect();
-    let bound: Vec<&dyn tiberius::ToSql> = owned
-        .iter()
-        .map(|opt| opt as &dyn tiberius::ToSql)
-        .collect();
     let result = async {
-        let stream = client
-            .query(sql, &bound)
-            .await
-            .map_err(|e| normalize_sqlserver_error("查询完整行数据失败", e.to_string()))?;
-        let (columns, rows) = collect_query_stream(stream).await?;
+        let mut budget = ResultBudget::default();
+        let mut columns = Vec::new();
+        let mut rows = Vec::new();
+        for batch in locator_batches(&locator.columns, &locators) {
+            let mut params = Vec::new();
+            let where_sql = build_or_locator_predicate(batch, &mut 1, &mut params);
+            let sql = format!(
+                "SELECT * FROM {}.{} WHERE {}",
+                sqlserver_id(schema),
+                sqlserver_id(table),
+                where_sql
+            );
+            let owned: Vec<Option<String>> = params.iter().map(|v| v.as_owned_text()).collect();
+            let bound: Vec<&dyn tiberius::ToSql> = owned
+                .iter()
+                .map(|opt| opt as &dyn tiberius::ToSql)
+                .collect();
+            let mut stream = client
+                .query(sql, &bound)
+                .await
+                .map_err(|e| normalize_sqlserver_error("查询完整行数据失败", e.to_string()))?;
+            let batch_columns = read_stream_columns(&mut stream).await?;
+            if columns.is_empty() {
+                budget.add_columns(&batch_columns)?;
+                columns = batch_columns;
+            } else if columns != batch_columns {
+                return Err("读取期间表结构已变化，请刷新后重试".to_string());
+            }
+            rows.extend(collect_stream_rows(stream, &mut budget).await?);
+        }
         Ok(QueryResult {
             total: rows.len() as u64,
             columns,
@@ -1862,7 +1906,17 @@ pub async fn query_full_rows_by_primary_keys(
 async fn collect_query_stream(
     mut stream: tiberius::QueryStream<'_>,
 ) -> Result<(Vec<String>, Vec<Vec<JsonValue>>), String> {
-    let columns = stream
+    let columns = read_stream_columns(&mut stream).await?;
+    let mut budget = ResultBudget::default();
+    budget.add_columns(&columns)?;
+    let rows = collect_stream_rows(stream, &mut budget).await?;
+    Ok((columns, rows))
+}
+
+async fn read_stream_columns(
+    stream: &mut tiberius::QueryStream<'_>,
+) -> Result<Vec<String>, String> {
+    Ok(stream
         .columns()
         .await
         .map_err(|e| normalize_sqlserver_error("读取查询列失败", e.to_string()))?
@@ -1872,18 +1926,21 @@ async fn collect_query_stream(
                 .map(|c| c.name().to_string())
                 .collect::<Vec<_>>()
         })
-        .unwrap_or_default();
-    let mut budget = ResultBudget::default();
-    budget.add_columns(&columns)?;
-    let rows = collect_rows(
+        .unwrap_or_default())
+}
+
+async fn collect_stream_rows(
+    stream: tiberius::QueryStream<'_>,
+    budget: &mut ResultBudget,
+) -> Result<Vec<Vec<JsonValue>>, String> {
+    collect_rows(
         stream
             .into_row_stream()
             .map_ok(|row| row_to_json(&row))
             .map_err(|e| normalize_sqlserver_error("读取查询结果失败", e.to_string())),
-        &mut budget,
+        budget,
     )
-    .await?;
-    Ok((columns, rows))
+    .await
 }
 
 pub(crate) fn sqlserver_column_data_to_json(value: &ColumnData<'static>) -> JsonValue {
@@ -2468,6 +2525,28 @@ mod tests {
             "DELETE FROM [dbo].[items] WHERE ([tenant_id] = @P1 AND [code] = @P2) OR ([tenant_id] = @P3 AND [code] = @P4)"
         );
         assert_eq!(params.len(), 4);
+    }
+
+    #[test]
+    fn sqlserver_locator_batches_stay_within_the_parameter_limit() {
+        for (column_count, sizes) in [
+            (1, vec![2098, 2098, 804]),
+            (3, vec![699, 699, 699, 699, 699, 699, 699, 107]),
+        ] {
+            let columns: Vec<_> = (0..column_count).map(|n| format!("k{n}")).collect();
+            let rows: Vec<Vec<_>> = (0..5000)
+                .map(|row| {
+                    let value = SqlServerInputValue::Text(row.to_string());
+                    columns.iter().map(|c| (c.clone(), value.clone())).collect()
+                })
+                .collect();
+            let batches: Vec<_> = locator_batches(&columns, &rows).collect();
+            assert_eq!(batches.iter().map(|b| b.len()).collect::<Vec<_>>(), sizes);
+            assert_eq!(batches.concat(), rows);
+            for batch in batches {
+                assert!(build_delete_statement("dbo", "t", batch).1.len() <= MAX_STATEMENT_PARAMS);
+            }
+        }
     }
 
     #[test]
