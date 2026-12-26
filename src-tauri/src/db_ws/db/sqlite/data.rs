@@ -270,6 +270,7 @@ pub async fn insert_row(
     if values.is_empty() {
         return Err("没有提供要插入的数据".to_string());
     }
+    reject_invalid_text_placeholders(values.values())?;
     let primary_key_columns = get_primary_keys(pool, database, table).await?;
     ensure_primary_key_table(&primary_key_columns)?;
 
@@ -291,6 +292,7 @@ pub async fn update_row(
     if primary_keys.is_empty() {
         return Err("没有提供主键信息".to_string());
     }
+    reject_invalid_text_placeholders(primary_keys.values().chain(updates.values()))?;
 
     let primary_key_columns = get_primary_keys(pool, database, table).await?;
     let pk_entries =
@@ -309,6 +311,10 @@ pub async fn batch_update_rows(
     if rows.is_empty() {
         return Err("没有提供要更新的数据".to_string());
     }
+    reject_invalid_text_placeholders(
+        rows.iter()
+            .flat_map(|row| row.primary_keys.values().chain(row.updates.values())),
+    )?;
     let primary_key_columns = get_primary_keys(pool, database, table).await?;
     ensure_primary_key_table(&primary_key_columns)?;
     let statements = build_batch_update_statements(
@@ -330,6 +336,7 @@ pub async fn delete_rows(
     if primary_keys.is_empty() {
         return Err("没有提供要删除的行".to_string());
     }
+    reject_invalid_text_placeholders(primary_keys.iter().flat_map(HashMap::values))?;
 
     let primary_key_columns = get_primary_keys(pool, database, table).await?;
     ensure_primary_key_table(&primary_key_columns)?;
@@ -371,6 +378,7 @@ pub async fn query_full_rows_by_primary_keys(
     if primary_keys.is_empty() {
         return Err("没有提供主键信息".to_string());
     }
+    reject_invalid_text_placeholders(primary_keys.iter().flat_map(HashMap::values))?;
     let primary_key_columns = get_primary_keys(pool, database, table).await?;
     ensure_primary_key_table(&primary_key_columns)?;
 
@@ -454,10 +462,10 @@ pub(super) fn select_json_rows(
     {
         let mut values = Vec::with_capacity(col_count);
         for idx in 0..col_count {
-            let value: SqliteValue = row
-                .get(idx)
+            let value = row
+                .get_ref(idx)
                 .map_err(|e| format!("读取完整行数据失败: {}", e))?;
-            values.push(sqlite_value_to_json(&value));
+            values.push(sqlite_value_to_json(value));
         }
         budget.add_row(&values)?;
         rows.push(values);

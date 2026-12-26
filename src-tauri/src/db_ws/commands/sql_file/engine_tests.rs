@@ -1311,6 +1311,177 @@ async fn sqlite_import_command_continues_after_failures_unless_transactional() {
     assert_eq!(SQLITE.ids(&live).await, ["1", "2"]);
 }
 
+/// 新建一个 SQLite 数据库文件并连接，再另开一个不经过连接池的连接，用来观察真正提交的数据。
+async fn sqlite_with_observer(dir: &tempfile::TempDir) -> (Fixture, rusqlite::Connection) {
+    let observer = rusqlite::Connection::open(dir.path().join("db.sqlite")).unwrap();
+    observer.busy_timeout(Duration::ZERO).unwrap();
+    observer
+        .execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+        .unwrap();
+    (sqlite_fixture(dir, false).await, observer)
+}
+
+fn committed_ids(observer: &rusqlite::Connection) -> Vec<i64> {
+    let mut query = observer.prepare("SELECT id FROM t ORDER BY id").unwrap();
+    let ids = query.query_map([], |row| row.get(0)).unwrap();
+    ids.map(Result::unwrap).collect()
+}
+
+#[tokio::test]
+async fn sqlite_import_reports_and_rolls_back_unfinished_transactions() {
+    let dir = tempfile::tempdir().unwrap();
+    let (live, observer) = sqlite_with_observer(&dir).await;
+    // 脚本、成功条数、未提交而回滚的条数、失败条数、导入后真正提交的行。
+    let cases: [(&str, u32, u32, u32, &[i64]); 6] = [
+        ("BEGIN; INSERT INTO t VALUES (100);", 0, 2, 0, &[]),
+        ("SAVEPOINT s; INSERT INTO t VALUES (100);", 0, 2, 0, &[]),
+        (
+            "INSERT INTO t VALUES (1); BEGIN; INSERT INTO t VALUES (2); COMMIT;
+             BEGIN; INSERT INTO t VALUES (3); INSERT INTO missing VALUES (1);",
+            4,
+            2,
+            1,
+            &[1, 2],
+        ),
+        // 失败的语句使 SQLite 自行回滚事务，此后的语句不在事务中。
+        (
+            "BEGIN; INSERT INTO t VALUES (4);
+             INSERT OR ROLLBACK INTO t VALUES (1); INSERT INTO t VALUES (5);",
+            1,
+            2,
+            1,
+            &[1, 2, 5],
+        ),
+        (
+            "BEGIN; INSERT INTO t VALUES (6); ROLLBACK;",
+            3,
+            0,
+            0,
+            &[1, 2, 5],
+        ),
+        (
+            "BEGIN; INSERT INTO t VALUES (6); COMMIT;",
+            3,
+            0,
+            0,
+            &[1, 2, 5, 6],
+        ),
+    ];
+    for (index, (script, ok, uncommitted, failed, ids)) in cases.into_iter().enumerate() {
+        let id = format!("open-{index}");
+        let result = live.import("main", script, false, &id).await.unwrap();
+        assert_eq!(
+            (
+                result.statements_ok,
+                result.uncommitted_rolled_back,
+                result.statements_failed
+            ),
+            (ok, uncommitted, failed),
+            "{script}"
+        );
+        assert_eq!(result.statements_total, ok + uncommitted + failed);
+        assert!(!result.cancelled && !result.rolled_back && !result.stopped_before_eof);
+        assert_eq!(committed_ids(&observer), ids, "{script}");
+    }
+
+    // 之后的写入直接提交，也不会占用写锁。
+    let adapter = live
+        .state()
+        .connection_manager
+        .lock()
+        .await
+        .get_adapter_for_write(&live.id)
+        .unwrap();
+    let row = std::collections::HashMap::from([("id".to_string(), json!(7))]);
+    assert_eq!(adapter.insert_row("main", "t", row).await, Ok(1));
+    observer.execute("INSERT INTO t VALUES (8)", []).unwrap();
+    assert_eq!(committed_ids(&observer), [1, 2, 5, 6, 7, 8]);
+}
+
+#[tokio::test]
+async fn sqlite_import_reports_uncommitted_statements_when_interrupted_or_unreadable() {
+    let dir = tempfile::tempdir().unwrap();
+    let (live, observer) = sqlite_with_observer(&dir).await;
+    let script = "INSERT INTO t VALUES (1); BEGIN; INSERT INTO t VALUES (2);
+         WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT count(*) FROM n;";
+    let import = live.import("main", script, false, "stopped");
+    let cancel = async {
+        // 事务内的写入取得写锁后，另一个连接无法写入。
+        eventually("导入开始事务", async || {
+            observer.execute_batch("BEGIN IMMEDIATE; ROLLBACK").is_err()
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        cancel_sql_import(live.state(), "stopped".into()).await
+    };
+    let (import, cancelled) = tokio::join!(import, cancel);
+    assert_eq!(cancelled, Ok(true));
+    let import = import.unwrap();
+    assert!(import.cancelled && !import.rolled_back);
+    assert_eq!(
+        (import.statements_ok, import.uncommitted_rolled_back),
+        (1, 2)
+    );
+    assert_eq!(committed_ids(&observer), [1]);
+
+    let path = live.dir.path().join("broken.sql");
+    let mut script = b"BEGIN; INSERT INTO t VALUES (3);\n".to_vec();
+    // 边读边执行，损坏的内容要离开头足够远。
+    script.extend(std::iter::repeat_n(b' ', 256 * 1024));
+    script.extend_from_slice(b"INSERT INTO t VALUES ('\xff');");
+    std::fs::write(&path, script).unwrap();
+    let grants = live.app.state::<LocalPathGrants>();
+    grants.grant_read_file(&path).unwrap();
+    let error = import_sql_file(
+        live.app.handle().clone(),
+        live.state(),
+        grants,
+        live.id.clone(),
+        None,
+        path.to_string_lossy().into_owned(),
+        None,
+        Some(false),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("UTF-8"), "{error}");
+    assert!(error.contains("事务未提交，已自动回滚"), "{error}");
+    assert_eq!(committed_ids(&observer), [1]);
+}
+
+#[tokio::test]
+async fn sqlite_import_leaves_no_session_state_in_the_pool() {
+    let dir = tempfile::tempdir().unwrap();
+    let (live, _observer) = sqlite_with_observer(&dir).await;
+    let other = dir.path().join("other.sqlite");
+    for transactional in [false, true] {
+        let attach = format!("ATTACH '{}' AS other;", other.display());
+        let script = format!(
+            "{} PRAGMA case_sensitive_like = ON; PRAGMA recursive_triggers = ON;
+             CREATE TEMP TABLE t (id INTEGER);",
+            if transactional { "" } else { &attach }
+        );
+        let result = live
+            .import(
+                "main",
+                &script,
+                transactional,
+                &format!("state-{transactional}"),
+            )
+            .await;
+        let result = result.unwrap();
+        assert_eq!(result.statements_failed, 0, "{:?}", result.failures);
+        assert_eq!(live.column("SELECT 'A' LIKE 'a'").await, ["1"]);
+        assert_eq!(live.column("PRAGMA recursive_triggers").await, ["0"]);
+        assert_eq!(
+            live.column("SELECT name FROM pragma_database_list").await,
+            ["main"]
+        );
+        let temp = "SELECT count(*) FROM sqlite_temp_schema";
+        assert_eq!(live.column(temp).await, ["0"]);
+    }
+}
+
 /// 触发器体内的语句不得在导入时单独执行。
 #[tokio::test]
 async fn sqlite_import_keeps_trigger_bodies_whole() {
@@ -1380,6 +1551,184 @@ async fn sqlite_triggers_survive_export_and_import() {
         target.exec("DELETE FROM t WHERE id = 1").await;
         assert!(target.column(log).await.is_empty());
     }
+}
+
+/// 把 `setup` 建立的库整库导出，导入新库后返回两边的只读观察连接。
+async fn sqlite_round_trip(
+    dirs: &[tempfile::TempDir; 2],
+    setup: &str,
+    max_rows: u32,
+) -> Result<(rusqlite::Connection, rusqlite::Connection, String), String> {
+    let source = rusqlite::Connection::open(dirs[0].path().join("db.sqlite")).unwrap();
+    source.execute_batch(setup).unwrap();
+    let live = sqlite_fixture(&dirs[0], false).await;
+    let exported = live.export("main", None, true, max_rows, None).await?;
+    let target = rusqlite::Connection::open(dirs[1].path().join("db.sqlite")).unwrap();
+    let live = sqlite_fixture(&dirs[1], false).await;
+    let imported = live
+        .import("main", &exported.script, false, "round")
+        .await?;
+    assert_eq!(imported.statements_failed, 0, "{:?}", imported.failures);
+    assert_eq!(imported.uncommitted_rolled_back, 0);
+    Ok((source, target, exported.script))
+}
+
+/// 查询结果的全部值，按 `quote` 的形式比较。
+fn dump(db: &rusqlite::Connection, sql: &str) -> Vec<Vec<rusqlite::types::Value>> {
+    let mut query = db.prepare(sql).unwrap();
+    let width = query.column_count();
+    let rows = query.query_map([], |row| (0..width).map(|i| row.get(i)).collect());
+    rows.unwrap().map(Result::unwrap).collect()
+}
+
+#[tokio::test]
+async fn sqlite_virtual_tables_survive_export_and_import() {
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let setup = "
+        CREATE VIRTUAL TABLE docs USING fts5(title, body UNINDEXED, tokenize = 'porter');
+        INSERT INTO docs(rowid, title, body) VALUES (7, 'running fast', 'it''s'), (9, 'slow', NULL);
+        INSERT INTO docs(docs, rank) VALUES ('rank', 'bm25(10.0)'), ('automerge', 6);
+        CREATE TABLE docs_notes (docs_data TEXT);
+        INSERT INTO docs_notes VALUES ('普通表');
+        CREATE TABLE \"docs-content\" (id INTEGER);
+        INSERT INTO \"docs-content\" VALUES (1);
+        CREATE VIRTUAL TABLE docs_terms USING fts5vocab('docs', 'row');
+
+        CREATE TABLE posts (id INTEGER PRIMARY KEY, title TEXT);
+        CREATE VIRTUAL TABLE a_posts USING fts5(title, content = 'posts', content_rowid = 'id');
+        CREATE TRIGGER posts_ai AFTER INSERT ON posts BEGIN
+            INSERT INTO a_posts(rowid, title) VALUES (new.id, new.title);
+        END;
+        INSERT INTO posts VALUES (3, 'external apple'), (4, 'banana');
+        CREATE VIEW post_view AS SELECT id AS rowid, upper(title) AS title FROM posts;
+        CREATE VIRTUAL TABLE viewed USING fts5(title, content = [post_view]);
+        INSERT INTO viewed(viewed) VALUES ('rebuild');
+
+        CREATE VIRTUAL TABLE bare USING fts5(title, content = '');
+        INSERT INTO bare(rowid, title) VALUES (11, 'contentless pear'), (12, 'plum');
+        CREATE VIRTUAL TABLE removable USING fts5(title, content = \"\", contentless_delete = 1);
+        INSERT INTO removable(rowid, title) VALUES (21, 'gone'), (22, 'kept');
+        DELETE FROM removable WHERE rowid = 21;
+
+        CREATE VIRTUAL TABLE old3 USING fts3(title);
+        INSERT INTO old3(docid, title) VALUES (31, 'third');
+        CREATE VIRTUAL TABLE old4 USING fts4(title, content=\"posts\");
+        INSERT INTO old4(old4) VALUES ('rebuild');
+        CREATE VIRTUAL TABLE bare4 USING fts4(title, content='');
+        INSERT INTO bare4(docid, title) VALUES (41, 'fourth');
+        CREATE VIRTUAL TABLE langs USING fts4(title, languageid=\"lid\");
+        INSERT INTO langs(docid, title, lid) VALUES (51, 'bonjour', 2);
+
+        CREATE VIRTUAL TABLE boxes USING rtree(id, x0, x1, +label);
+        WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 300)
+        INSERT INTO boxes SELECT i, i * 0.1, i * 0.1 + 0.7, 'box ' || i FROM n;";
+    let (source, target, script) = sqlite_round_trip(&dirs, setup, 1000).await.unwrap();
+
+    for query in [
+        "SELECT type, name, sql FROM sqlite_schema ORDER BY type, name",
+        "SELECT rowid, * FROM docs ORDER BY rowid",
+        "SELECT rowid, rank FROM docs WHERE docs MATCH 'run'",
+        "SELECT * FROM docs_config ORDER BY k",
+        "SELECT * FROM docs_terms ORDER BY term",
+        "SELECT * FROM docs_notes",
+        "SELECT * FROM \"docs-content\"",
+        "SELECT rowid, * FROM a_posts WHERE a_posts MATCH 'apple'",
+        "SELECT rowid, * FROM viewed WHERE viewed MATCH 'banana'",
+        "SELECT rowid, rank FROM bare WHERE bare MATCH 'pear OR plum' ORDER BY rowid",
+        "SELECT rowid FROM removable WHERE removable MATCH 'gone OR kept'",
+        "SELECT docid, title FROM old3 WHERE old3 MATCH 'third'",
+        "SELECT docid, title FROM old4 WHERE old4 MATCH 'apple'",
+        "SELECT docid FROM bare4 WHERE bare4 MATCH 'fourth'",
+        "SELECT docid, title, lid FROM langs WHERE langs MATCH 'bonjour' AND lid = 2",
+        "SELECT * FROM boxes ORDER BY id",
+        "SELECT id FROM boxes WHERE x0 > 10 AND x1 < 12 ORDER BY id",
+        "SELECT rtreecheck('boxes')",
+    ] {
+        let rows = dump(&source, query);
+        assert!(!rows.is_empty(), "{query}");
+        assert_eq!(dump(&target, query), rows, "{query}\n{script}");
+    }
+    // 导入后索引仍可写入，并通过完整性检查。
+    target
+        .execute_batch(
+            "INSERT INTO posts VALUES (5, 'cherry');
+             INSERT INTO bare(rowid, title) VALUES (13, 'fig');
+             DELETE FROM removable WHERE rowid = 22;
+             INSERT INTO docs(docs, rank) VALUES ('integrity-check', 1);
+             INSERT INTO a_posts(a_posts, rank) VALUES ('integrity-check', 1);
+             INSERT INTO bare(bare) VALUES ('integrity-check');
+             INSERT INTO old3(old3) VALUES ('integrity-check');",
+        )
+        .unwrap();
+    for query in [
+        "SELECT rowid FROM a_posts WHERE a_posts MATCH 'cherry'",
+        "SELECT rowid FROM bare WHERE bare MATCH 'fig'",
+    ] {
+        assert_eq!(dump(&target, query).len(), 1, "{query}");
+    }
+}
+
+#[tokio::test]
+async fn sqlite_export_refuses_virtual_tables_it_cannot_keep_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = rusqlite::Connection::open(dir.path().join("db.sqlite")).unwrap();
+    db.execute_batch(
+        "CREATE VIRTUAL TABLE bare USING fts5(title, content = '');
+         INSERT INTO bare(rowid, title) VALUES (1, 'a'), (2, 'b'), (3, 'c');
+         CREATE TABLE plain (id INTEGER);
+         CREATE VIRTUAL TABLE posts_index USING fts5(title, content = 'posts');",
+    )
+    .unwrap();
+    let live = sqlite_fixture(&dir, false).await;
+    let export = async |table, include_data, max_rows| {
+        live.export("main", table, include_data, max_rows, None)
+            .await
+            .map(|exported| exported.script)
+    };
+    let truncated = export(Some("bare"), true, 2).await.unwrap_err();
+    assert!(truncated.contains("超过每表上限 2"), "{truncated}");
+    let bare = export(Some("bare"), true, 100).await.unwrap();
+    assert!(bare.contains("DELETE FROM \"bare_data\";"), "{bare}");
+    let definition = export(Some("bare"), false, 2).await.unwrap();
+    assert!(!definition.contains("bare_data"), "{definition}");
+    let shadow = export(Some("bare_data"), true, 100).await.unwrap_err();
+    assert!(shadow.contains("虚拟表的内部表"), "{shadow}");
+    let external = export(Some("posts_index"), true, 100).await.unwrap();
+    assert!(external.contains("请先导入内容表"), "{external}");
+    let external = export(Some("posts_index"), false, 100).await.unwrap();
+    assert!(!external.contains("rebuild"), "{external}");
+
+    // 应用没有加载的扩展模块。
+    db.execute_batch(
+        "PRAGMA writable_schema = ON;
+         INSERT INTO sqlite_schema VALUES
+            ('table', 'places', 'places', 0, 'CREATE VIRTUAL TABLE places USING \"Spatial\"(x)');",
+    )
+    .unwrap();
+    let live = sqlite_fixture(&dir, false).await;
+    let unknown = live.export("main", None, true, 100, None).await;
+    let unknown = unknown.err().unwrap();
+    assert!(
+        unknown.contains("虚拟表「places」使用的模块 spatial 不受支持"),
+        "{unknown}"
+    );
+    live.export("main", Some("plain"), true, 100, None)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn sqlite_export_keeps_the_bytes_of_unusual_text() {
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let setup = "
+        CREATE TABLE texts (id INTEGER PRIMARY KEY, value);
+        INSERT INTO texts VALUES
+            (1, CAST(x'ff' AS TEXT)), (2, CAST(x'61C328' AS TEXT)), (3, 'a' || char(0) || 'b'),
+            (4, 'it''s \\ 正常'), (5, ''), (6, x'ff00'), (7, 0.1), (8, NULL);";
+    let (source, target, _) = sqlite_round_trip(&dirs, setup, 100).await.unwrap();
+    let query = "SELECT id, typeof(value), hex(value) FROM texts ORDER BY id";
+    assert_eq!(dump(&source, query).len(), 8);
+    assert_eq!(dump(&target, query), dump(&source, query));
 }
 
 #[tokio::test]

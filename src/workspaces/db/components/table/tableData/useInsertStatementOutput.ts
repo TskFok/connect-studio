@@ -193,6 +193,25 @@ export function useInsertStatementOutput({
         );
         return;
       }
+      // SQLite 后端对无法按 UTF-8 解码的文本返回占位内容，生成语句会写入占位内容而不是原文。
+      const undecodedColumns =
+        currentDatabaseType === "sqlite"
+          ? selectedCols.filter((col) =>
+              insertRows.some((row) => {
+                const value = row[col];
+                return (
+                  typeof value === "string" &&
+                  /^\[非 UTF-8 文本 \d+ 字节\]$/.test(value)
+                );
+              })
+            )
+          : [];
+      if (undecodedColumns.length > 0) {
+        toast.error(
+          `字段 ${undecodedColumns.join("、")} 含非 UTF-8 文本，仅有占位内容，无法生成 INSERT 语句，可取消勾选这些列`
+        );
+        return;
+      }
       if (path) {
         const previewColumns = selectedCols.filter((col) => {
           const type = columnMetadataByName.get(col)?.column_type.trim();

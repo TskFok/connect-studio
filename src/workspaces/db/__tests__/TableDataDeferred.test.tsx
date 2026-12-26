@@ -732,6 +732,42 @@ describe("TableData 大字段按需加载", () => {
     expect(mockApi.writeTextFile).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["复制为 INSERT 语句", "复制"],
+    ["导出选中行为 SQL", "选择保存路径"],
+  ])("SQLite 的非 UTF-8 占位内容不会写进语句：%s", async (action, confirm) => {
+    vi.mocked(save).mockResolvedValue("/tmp/文章.sql");
+    useConnectionStore.setState((state) => ({
+      activeConnection: {
+        ...state.activeConnection!,
+        config: { ...state.activeConnection!.config, database_type: "sqlite" },
+      },
+    }));
+    const rows = [[1, "[非 UTF-8 文本 1 字节]", "标题一"]];
+    useTableDataStore.setState({
+      rows,
+      tableDataCache: { [tableKey]: { ...snapshot, rows } },
+    });
+    mockApi.queryTableData.mockResolvedValue({
+      ...snapshot,
+      rows,
+      execution_time_ms: 5,
+    });
+    render(<TableData />);
+    await screen.findByText("[非 UTF-8 文本 1 字节]");
+    fireEvent.click(screen.getAllByRole("checkbox", { name: /^选择行 / })[0]!);
+
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    const dialog = await screen.findByRole("dialog", { name: action });
+    fireEvent.click(within(dialog).getByRole("button", { name: confirm }));
+
+    expect(
+      await screen.findByText(/字段 body 含非 UTF-8 文本/)
+    ).toBeInTheDocument();
+    expect(mockedWriteText).not.toHaveBeenCalled();
+    expect(mockApi.writeTextFile).not.toHaveBeenCalled();
+  });
+
   it("取消保存不读取完整字段或固定导出数据", async () => {
     vi.mocked(excelExport.exportExcelWithDialog).mockResolvedValueOnce(false);
     const pin = vi.spyOn(resultCacheController, "pin");

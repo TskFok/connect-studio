@@ -1,5 +1,6 @@
 //! 建表、改列、重命名、清空等 DDL。
 
+use crate::db_ws::db::sql_tokens::sql_tokens;
 use crate::db_ws::db::sql_utils::{sqlite_id, sqlite_str, validate_column_type};
 use crate::db_ws::models::types::{AddColumnRequest, CreateTableRequest};
 use deadpool_sqlite::Pool;
@@ -24,6 +25,8 @@ pub fn build_sqlite_column_definition(
     Ok(parts.join(" "))
 }
 
+/// 用户填写的默认值对应的 SQL：关键字、数字、字面量和表达式按 SQL 解析，其余视为文本并加上引号。
+/// 非常量默认值能否用于 `ADD COLUMN` 由 SQLite 判断并报错。
 pub(super) fn sqlite_default_sql(default: &str) -> Result<String, String> {
     if default.contains(';')
         || default.contains("--")
@@ -39,12 +42,62 @@ pub(super) fn sqlite_default_sql(default: &str) -> Result<String, String> {
         || upper.starts_with("CURRENT_TIMESTAMP")
         || upper.starts_with("CURRENT_DATE")
         || upper.starts_with("CURRENT_TIME")
-        || default.parse::<f64>().is_ok();
+        || default.parse::<f64>().is_ok()
+        || is_blob_literal(default)
+        || is_string_literal(default)
+        || is_parenthesized(default);
     if raw {
         Ok(default.to_string())
+    } else if is_function_call(default) {
+        // SQLite 要求函数调用放在括号里。
+        Ok(format!("({default})"))
     } else {
         Ok(sqlite_str(default))
     }
+}
+
+/// 首尾为单引号，且中间的单引号都已双写。
+fn is_string_literal(value: &str) -> bool {
+    value
+        .strip_prefix('\'')
+        .and_then(|rest| rest.strip_suffix('\''))
+        .is_some_and(|inner| !inner.replace("''", "").contains('\''))
+}
+
+/// 形如 `x'01AB'` 的二进制字面量。
+fn is_blob_literal(value: &str) -> bool {
+    value
+        .strip_prefix(['x', 'X'])
+        .and_then(|rest| rest.strip_prefix('\''))
+        .and_then(|rest| rest.strip_suffix('\''))
+        .is_some_and(|hex| hex.len() % 2 == 0 && hex.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// 形如 `datetime('now')` 的单个函数调用。
+fn is_function_call(value: &str) -> bool {
+    let Some(open) = value.find('(') else {
+        return false;
+    };
+    let (name, arguments) = value.split_at(open);
+    name.starts_with(|c: char| c.is_alphabetic() || c == '_')
+        && name.chars().all(|c| c.is_alphanumeric() || c == '_')
+        && is_parenthesized(arguments)
+}
+
+/// 是否恰好为一对括号及其中的内容。
+fn is_parenthesized(text: &str) -> bool {
+    let mut depth = 0usize;
+    for token in sql_tokens(text, false) {
+        match token.text {
+            "(" => depth += 1,
+            ")" => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 {
+            return token.is(")") && token.end == text.len();
+        }
+    }
+    false
 }
 
 pub fn build_create_table_sql(

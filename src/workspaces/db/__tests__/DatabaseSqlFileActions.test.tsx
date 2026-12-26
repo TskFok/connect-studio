@@ -753,6 +753,33 @@ describe("DatabaseSqlFileActions", () => {
     expect(container).toHaveTextContent("no such table: missing");
   });
 
+  it.each([
+    [0, 0, false, "导入未生效（事务未提交）", "共 2 条，成功 0，失败 0，未提交已回滚 2"],
+    [3, 1, false, "导入完成（部分未提交）", "共 6 条，成功 3，失败 1，未提交已回滚 2"],
+    [3, 0, true, "导入已中断", "共 5 条，成功 3，失败 0，未提交已回滚 2，未执行 0"],
+  ])(
+    "脚本自带的事务未提交时不显示为成功（成功 %i，失败 %i，中断 %s）",
+    async (ok, failed, cancelled, title, summary) => {
+      const task = await startImport();
+      await act(async () =>
+        task.resolve({
+          cancelled,
+          rolled_back: false,
+          uncommitted_rolled_back: 2,
+          statements_total: ok + failed + 2,
+          statements_ok: ok,
+          statements_failed: failed,
+          failures: [],
+          elapsed_ms: 9,
+        })
+      );
+
+      const container = expectNotice(title);
+      expect(container).toHaveTextContent(`${summary}，耗时 9ms`);
+      expect(container).toHaveTextContent("事务未提交，已自动回滚");
+    }
+  );
+
   it("整体事务回滚失败时明确提示回滚错误详情", async () => {
     const task = await startImport();
     await act(async () =>

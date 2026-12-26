@@ -3179,6 +3179,8 @@ export type ImportSqlFileResult_Deserialize = {
 	rollback_error?: string | null,
 	/**  流式导入提前终止且未读到文件末尾时为 true（此时 statements_total 仅为已处理条数，非整文件总条数） */
 	stopped_before_eof?: boolean,
+	/**  已执行但所在事务始终没有提交、因而被回滚的条数；不计入 statements_ok，计入 statements_total */
+	uncommitted_rolled_back?: number,
 	statements_total: number,
 	statements_ok: number,
 	statements_failed: number,
@@ -3194,6 +3196,8 @@ export type ImportSqlFileResult_Serialize = {
 	rollback_error?: string,
 	/**  流式导入提前终止且未读到文件末尾时为 true（此时 statements_total 仅为已处理条数，非整文件总条数） */
 	stopped_before_eof?: boolean,
+	/**  已执行但所在事务始终没有提交、因而被回滚的条数；不计入 statements_ok，计入 statements_total */
+	uncommitted_rolled_back: number,
 	statements_total: number,
 	statements_ok: number,
 	statements_failed: number,

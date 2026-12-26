@@ -6,7 +6,7 @@ use crate::db_ws::models::types::{
     CreateTableRequest, CreateTriggerRequest, TableSortField,
 };
 use rusqlite::types::Value as SqliteValue;
-use serde_json::Value as JsonValue;
+use serde_json::{json, Value as JsonValue};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -984,6 +984,7 @@ async fn assert_query_cancellation(kind: SlowQuery) {
                 &[SqliteExportTable {
                     name: "slow_query".into(),
                     columns: vec!["total".into()],
+                    shadow_of: None,
                 }],
                 1,
                 &cancellation,
@@ -2381,11 +2382,11 @@ async fn sqlite_explain_uses_query_plan_and_rejects_analyze() {
 #[test]
 fn sqlite_value_to_json_preserves_large_integers_and_binary_display() {
     assert_eq!(
-        sqlite_value_to_json(&SqliteValue::Integer(9_007_199_254_740_992)),
+        sqlite_value_to_json((&SqliteValue::Integer(9_007_199_254_740_992)).into()),
         JsonValue::String("9007199254740992".to_string())
     );
     assert_eq!(
-        sqlite_value_to_json(&SqliteValue::Blob(vec![1, 2, 3, 4])),
+        sqlite_value_to_json((&SqliteValue::Blob(vec![1, 2, 3, 4])).into()),
         JsonValue::String("[binary 4 bytes]".to_string())
     );
 }
@@ -2436,4 +2437,237 @@ fn index_predicate_ignores_quotes_comments_and_parentheses() {
     ] {
         assert_eq!(metadata::parse_index_predicate(sql), expected, "{sql}");
     }
+}
+
+#[test]
+fn default_expressions_are_not_quoted_as_text() {
+    for expression in [
+        "(strftime('%s','now'))",
+        "(1+1)",
+        "((1) + (2))",
+        "(')' || \"a)\" || [b)] || 'it''s')",
+        "x'01'",
+        "X'aBcD'",
+        "x''",
+        "'guest'",
+        "'it''s'",
+        "''",
+        "NULL",
+        "true",
+        "CURRENT_TIMESTAMP",
+        "-1.5",
+    ] {
+        assert_eq!(sqlite_default_sql(expression).unwrap(), expression);
+    }
+    for call in ["datetime('now')", "json_array(1, ')')", "random()"] {
+        assert_eq!(sqlite_default_sql(call).unwrap(), format!("({call})"));
+    }
+    for text in [
+        "guest",
+        "it's",
+        "x'0'",
+        "x'0g'",
+        "x01",
+        "'x",
+        "'a' b",
+        "(1) CHECK (0)",
+        "(1), evil (2)",
+        "(1",
+        "(1))",
+        "(')",
+        "foo (bar)",
+        "f(x) y",
+        "f(",
+        "1(a)",
+        "你好",
+    ] {
+        assert_eq!(
+            sqlite_default_sql(text).unwrap(),
+            format!("'{}'", text.replace('\'', "''"))
+        );
+    }
+    for rejected in [
+        "(1); DROP TABLE t",
+        "(1) -- x",
+        "(/* x */ 1)",
+        "x'01';",
+        "f(1--1)",
+    ] {
+        assert_eq!(
+            sqlite_default_sql(rejected).unwrap_err(),
+            "SQLite 默认值包含非法字符"
+        );
+    }
+}
+
+#[tokio::test]
+async fn expression_defaults_take_effect_in_new_tables_and_columns() {
+    let (pool, path) = test_pool_with_schema().await;
+    let observer = rusqlite::Connection::open(&path).unwrap();
+    let column = |name: &str, column_type: &str, default: &str| CreateTableColumnDef {
+        name: name.to_string(),
+        column_type: column_type.to_string(),
+        nullable: true,
+        default_value: Some(default.to_string()),
+        extra: String::new(),
+        comment: String::new(),
+    };
+    let request = CreateTableRequest {
+        table_name: "defaults".to_string(),
+        columns: vec![
+            column("created", "INTEGER", "(strftime('%s','now'))"),
+            column("day", "TEXT", "date('now')"),
+            column("two", "INTEGER", "(1+1)"),
+            column("raw", "BLOB", "x'01'"),
+            column("name", "TEXT", "f(x) y"),
+        ],
+        primary_keys: Vec::new(),
+        engine: String::new(),
+        order_by: None,
+        comment: String::new(),
+    };
+    create_table(&pool, "main", &request).await.unwrap();
+    observer
+        .execute("INSERT INTO defaults DEFAULT VALUES", [])
+        .unwrap();
+    let matched: bool = observer
+        .query_row(
+            "SELECT abs(created - strftime('%s','now')) < 60 AND day LIKE '____-__-__'
+                AND two = 2 AND typeof(raw) = 'blob' AND raw = x'01' AND name = 'f(x) y'
+             FROM defaults",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(matched);
+
+    let add = |name: &str, default: &str| AddColumnRequest {
+        name: name.to_string(),
+        column_type: "BLOB".to_string(),
+        nullable: true,
+        default_value: Some(default.to_string()),
+        extra: String::new(),
+        comment: String::new(),
+        after_column: None,
+    };
+    add_column(&pool, "main", "defaults", &add("tag", "x'0aff'"))
+        .await
+        .unwrap();
+    let tag: Vec<u8> = observer
+        .query_row("SELECT tag FROM defaults", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(tag, [0x0a, 0xff]);
+
+    // 表中已有数据时 SQLite 不接受非常量默认值，应报出原始错误且不新增列。
+    for default in ["(strftime('%s','now'))", "datetime('now')"] {
+        let error = add_column(&pool, "main", "defaults", &add("later", default))
+            .await
+            .unwrap_err();
+        assert!(
+            error.contains("Cannot add a column with non-constant default"),
+            "{error}"
+        );
+    }
+    let columns = get_table_structure(&pool, "main", "defaults")
+        .await
+        .unwrap();
+    assert!(columns.iter().all(|column| column.name != "later"));
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn invalid_utf8_text_shows_a_placeholder_that_cannot_be_written_back() {
+    let (pool, path) = test_pool_with_schema().await;
+    let observer = rusqlite::Connection::open(&path).unwrap();
+    observer
+        .execute_batch(
+            "CREATE TABLE texts (id TEXT PRIMARY KEY, note TEXT);
+             INSERT INTO texts VALUES
+                ('a', CAST(x'ff' AS TEXT)), ('b', '正常'), (CAST(x'c3' AS TEXT), 'c');",
+        )
+        .unwrap();
+    let bytes = || {
+        observer
+            .query_row(
+                "SELECT group_concat(hex(id) || ':' || hex(note), ' ') FROM
+                 (SELECT * FROM texts ORDER BY rowid)",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    let original = bytes();
+    assert_eq!(original, "61:FF 62:E6ADA3E5B8B8 C3:63");
+
+    let placeholder = "[非 UTF-8 文本 1 字节]";
+    let expected = [
+        [json!("a"), json!(placeholder)],
+        [json!("b"), json!("正常")],
+        [json!(placeholder), json!("c")],
+    ];
+    let request = TableDataRequest {
+        database: "main".into(),
+        table: "texts".into(),
+        page: 1,
+        page_size: 50,
+        ..Default::default()
+    };
+    let page = query_table_data(&pool, &request, &TableQueryCancellation::default()).await;
+    assert_eq!(page.unwrap().rows, expected);
+    let editor = run_sql_on_pool(&pool, "SELECT * FROM texts", false).await;
+    assert_eq!(editor.unwrap().rows.unwrap(), expected);
+    let key = |id: &str| HashMap::from([("id".to_string(), json!(id))]);
+    let full = query_full_rows_by_primary_keys(&pool, "main", "texts", vec![key("a")]).await;
+    assert_eq!(full.unwrap().rows, expected[..1]);
+
+    let note = |value: &str| HashMap::from([("note".to_string(), json!(value))]);
+    let edited = format!("{placeholder}!");
+    let update = |primary_keys, updates| SqliteRowUpdate {
+        primary_keys,
+        updates,
+    };
+    for error in [
+        insert_row(&pool, "main", "texts", {
+            let mut row = key("d");
+            row.extend(note(placeholder));
+            row
+        })
+        .await,
+        update_row(&pool, "main", "texts", key("b"), note(&edited)).await,
+        update_row(&pool, "main", "texts", key(placeholder), note("x")).await,
+        batch_update_rows(
+            &pool,
+            "main",
+            "texts",
+            vec![
+                update(key("a"), note("x")),
+                update(key("b"), note(placeholder)),
+            ],
+        )
+        .await,
+        delete_rows(&pool, "main", "texts", vec![key("a"), key(placeholder)]).await,
+        query_full_rows_by_primary_keys(&pool, "main", "texts", vec![key(placeholder)])
+            .await
+            .map(|rows| rows.total),
+    ] {
+        let error = error.unwrap_err();
+        assert!(error.contains("占位符"), "{error}");
+    }
+    assert_eq!(bytes(), original);
+
+    // 明确改成新内容，以及写入只是相似的文本，都不受影响。
+    let similar = "[非 UTF-8 文本 若干 字节]";
+    for value in ["新内容", similar] {
+        assert_eq!(
+            update_row(&pool, "main", "texts", key("a"), note(value)).await,
+            Ok(1)
+        );
+    }
+    let saved: String = observer
+        .query_row("SELECT note FROM texts WHERE id = 'a'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(saved, similar);
+    drop(pool);
+    let _ = fs::remove_file(path);
 }

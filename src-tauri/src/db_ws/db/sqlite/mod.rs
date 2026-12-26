@@ -5,7 +5,7 @@ use crate::db_ws::db::sql_utils::{sqlite_id, validate_where_clause};
 use crate::db_ws::db::table_query::TableQueryCancellation;
 use crate::db_ws::models::types::ConnectionConfig;
 use deadpool_sqlite::{Config as SqliteConfig, Object as SqliteObject, Pool, Runtime};
-use rusqlite::types::Value as SqliteValue;
+use rusqlite::types::ValueRef;
 use rusqlite::OptionalExtension;
 use serde_json::Value as JsonValue;
 use std::path::Path;
@@ -19,6 +19,7 @@ mod sql;
 #[cfg(test)]
 mod tests;
 mod triggers;
+mod virtual_tables;
 
 pub use data::*;
 pub use ddl::*;
@@ -128,20 +129,51 @@ pub async fn list_databases(pool: &Pool) -> Result<Vec<String>, String> {
     .map_err(|e| format!("SQLite 查询任务失败: {}", e))?
 }
 
-pub fn sqlite_value_to_json(value: &SqliteValue) -> JsonValue {
+pub fn sqlite_value_to_json(value: ValueRef<'_>) -> JsonValue {
     match value {
-        SqliteValue::Null => JsonValue::Null,
-        SqliteValue::Integer(i) => {
-            if (JS_MIN_SAFE_INTEGER..=JS_MAX_SAFE_INTEGER).contains(i) {
-                serde_json::json!(*i)
+        ValueRef::Null => JsonValue::Null,
+        ValueRef::Integer(i) => {
+            if (JS_MIN_SAFE_INTEGER..=JS_MAX_SAFE_INTEGER).contains(&i) {
+                serde_json::json!(i)
             } else {
                 JsonValue::String(i.to_string())
             }
         }
-        SqliteValue::Real(n) => serde_json::json!(*n),
-        SqliteValue::Text(s) => JsonValue::String(s.clone()),
-        SqliteValue::Blob(bytes) => JsonValue::String(format!("[binary {} bytes]", bytes.len())),
+        ValueRef::Real(n) => serde_json::json!(n),
+        ValueRef::Text(bytes) => JsonValue::String(match std::str::from_utf8(bytes) {
+            Ok(text) => text.to_string(),
+            Err(_) => format!("{INVALID_TEXT_PREFIX}{}{INVALID_TEXT_SUFFIX}", bytes.len()),
+        }),
+        ValueRef::Blob(bytes) => JsonValue::String(format!("[binary {} bytes]", bytes.len())),
     }
+}
+
+/// SQLite 不检查文本编码。不是有效 UTF-8 的文本显示为 `[非 UTF-8 文本 N 字节]`，
+/// 前端 `useInsertStatementOutput` 按同样的格式识别。
+const INVALID_TEXT_PREFIX: &str = "[非 UTF-8 文本 ";
+const INVALID_TEXT_SUFFIX: &str = " 字节]";
+
+/// 占位内容不是原始数据：写回会覆盖原文，用作主键也找不到原来的行。
+fn reject_invalid_text_placeholders<'a>(
+    values: impl IntoIterator<Item = &'a JsonValue>,
+) -> Result<(), String> {
+    let contains_placeholder = |text: &str| {
+        text.split(INVALID_TEXT_PREFIX).skip(1).any(|rest| {
+            let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+            digits.len() < rest.len() && digits.starts_with(INVALID_TEXT_SUFFIX)
+        })
+    };
+    if values
+        .into_iter()
+        .filter_map(JsonValue::as_str)
+        .any(contains_placeholder)
+    {
+        return Err(
+            "内容包含「[非 UTF-8 文本 N 字节]」占位符，它不是原始数据，不能写回或用来定位行；请改用 SQL 编辑器处理"
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 pub fn build_order_by_sql(fields: &[(&str, &str)]) -> String {
@@ -261,6 +293,23 @@ where
             return Err(cancelled);
         }
     }
+    result
+}
+
+/// 执行导入脚本，结束后关闭所用连接而不归还：脚本可能留下未结束的事务、临时表、ATTACH 或 PRAGMA。
+/// 返回时连接已经关闭，未提交的事务已由 SQLite 回滚。
+pub(crate) async fn interact_and_close<T, F>(
+    pool: &Pool,
+    cancellation: &TableQueryCancellation,
+    task: F,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut rusqlite::Connection) -> Result<T, String> + Send + 'static,
+{
+    let (conn, result) = interact_interruptible(pool, cancellation, task).await?;
+    let _ = SqliteObject::take(conn).interact(close_connection).await;
+    cancellation.check()?;
     result
 }
 

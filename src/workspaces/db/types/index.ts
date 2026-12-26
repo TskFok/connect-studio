@@ -666,6 +666,8 @@ export interface ImportSqlFileResult {
   rollback_error?: string;
   /** 流式导入提前终止且未读到文件末尾时为 true */
   stopped_before_eof?: boolean;
+  /** 所在事务没有提交、因而被回滚的条数，不计入 statements_ok */
+  uncommitted_rolled_back?: number;
   statements_total: number;
   statements_ok: number;
   statements_failed: number;
