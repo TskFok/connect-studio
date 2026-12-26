@@ -54,7 +54,7 @@ pub(super) fn list_sql_completion_foreign_keys_on_conn(
                 fk.\"to\" AS parent_column \
          FROM {}.sqlite_schema AS m \
          JOIN pragma_foreign_key_list(m.name, ?1) AS fk \
-         WHERE m.type = 'table' AND m.name NOT LIKE 'sqlite_%' \
+         WHERE m.type = 'table' AND lower(m.name) NOT GLOB 'sqlite_*' \
          ORDER BY m.name, fk.id, fk.seq",
         sqlite_id(namespace)
     );

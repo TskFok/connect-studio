@@ -324,6 +324,64 @@ async fn sql_completion_foreign_keys_ids_distinguish_dotted_namespace_and_table(
     assert_ne!(main[0].id, attached[0].id);
 }
 
+#[tokio::test]
+async fn tables_named_like_the_reserved_prefix_are_listed() {
+    let pool = SqliteConfig::new(":memory:")
+        .builder(Runtime::Tokio1)
+        .unwrap()
+        .max_size(1)
+        .build()
+        .unwrap();
+    let conn = pool.get().await.unwrap();
+    conn.interact(|conn| {
+        conn.execute_batch(
+            "CREATE TABLE sqliteman (id INTEGER PRIMARY KEY AUTOINCREMENT);
+             CREATE TABLE SQLite3Notes (man_id INTEGER REFERENCES sqliteman(id));
+             CREATE VIEW \"sqlite-view\" AS SELECT id FROM sqliteman;
+             CREATE TABLE reserved (id INTEGER REFERENCES sqliteman(id));
+             ANALYZE;
+             PRAGMA writable_schema = ON;
+             UPDATE sqlite_schema SET name = 'SQLITE_Reserved' WHERE name = 'reserved';",
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    drop(conn);
+
+    let expected = ["SQLite3Notes", "sqlite-view", "sqliteman"];
+    let listed = list_tables_batch(&pool, &["main".to_string()])
+        .await
+        .unwrap();
+    let names: Vec<_> = listed[0].tables.iter().map(|table| &table.name).collect();
+    assert_eq!(names, expected);
+
+    let metadata = get_sql_completion_metadata(&pool, Some("main".to_string()))
+        .await
+        .unwrap();
+    let names: Vec<_> = metadata.tables.iter().map(|table| &table.name).collect();
+    assert_eq!(names, expected);
+    let columns: Vec<_> = metadata
+        .columns
+        .iter()
+        .map(|column| (column.table.as_str(), column.name.as_str()))
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            ("SQLite3Notes", "man_id"),
+            ("sqlite-view", "id"),
+            ("sqliteman", "id")
+        ]
+    );
+
+    let foreign_keys = list_sql_completion_foreign_keys(&pool, "main")
+        .await
+        .unwrap();
+    let tables: Vec<_> = foreign_keys.iter().map(|key| &key.table_name).collect();
+    assert_eq!(tables, ["SQLite3Notes"]);
+}
+
 async fn test_pool_with_schema() -> (Pool, PathBuf) {
     let path = std::env::temp_dir().join(format!("db-connect-{}.sqlite", Uuid::new_v4()));
     fs::File::create(&path).expect("create sqlite test file");
