@@ -1,10 +1,215 @@
+//! MySQL 与 MariaDB 的结构对比快照。
+//!
+//! 各版本的 `COLUMN_DEFAULT` 写法不同，在这里统一为同一种形式，对比和同步都以它为准：
+//! 字面量不带引号（二进制列写成 `0x…`）；表达式为 SQL 原文，并在 `extra` 中带有
+//! `DEFAULT_GENERATED`；时间列上的当前时间写成 `CURRENT_TIMESTAMP`，不带该标记。
+
 use crate::db_ws::db::connection::get_conn_with_retry;
+use crate::db_ws::db::mysql_column_definition::{is_one_token, token_end};
+use crate::db_ws::db::mysql_ddl::{is_bit_value, is_column_type, is_datetime_type};
 use crate::db_ws::models::types::ColumnSnapshot;
 use mysql_async::{params, prelude::Queryable, Pool};
 
 use super::{rows_to_tables, ColumnOrder, SnapshotRow, TableSnapshot};
 
 pub(crate) const COLUMN_ORDER: ColumnOrder = ColumnOrder::Position;
+
+pub(crate) const EXPRESSION_DEFAULT: &str = "DEFAULT_GENERATED";
+
+/// 服务器在 `COLUMN_DEFAULT` 中书写默认值的方式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DefaultStyle {
+    /// MySQL 5.7 与 MariaDB 10.2.7 之前：不带引号的字面量。
+    Literal,
+    /// MySQL 8.0：二进制列的字面量写成 `0x…`；表达式带 `DEFAULT_GENERATED` 标记，其中的引号和反斜杠被转义。
+    MySql8,
+    /// MariaDB 10.2.7 起：SQL 原文，没有默认值的可空列为 `NULL`。
+    Sql,
+}
+
+impl DefaultStyle {
+    fn from_version(version: &str) -> Self {
+        let mut numbers = version
+            .split(|c: char| !c.is_ascii_digit())
+            .map(|number| number.parse::<u32>().unwrap_or(0));
+        let number = [(); 3].map(|()| numbers.next().unwrap_or(0));
+        if version.to_ascii_lowercase().contains("mariadb") {
+            if number >= [10, 2, 7] {
+                Self::Sql
+            } else {
+                Self::Literal
+            }
+        } else if number >= [8, 0, 0] {
+            Self::MySql8
+        } else {
+            Self::Literal
+        }
+    }
+}
+
+/// 当前时间函数的精度；`text` 不是当前时间函数时返回 `None`。
+fn current_timestamp_precision(text: &str) -> Option<u8> {
+    let (name, precision) = match text.split_once('(') {
+        Some((name, rest)) => (name, rest.strip_suffix(')')?.trim()),
+        None => (text, ""),
+    };
+    let is_function = ["CURRENT_TIMESTAMP", "NOW", "LOCALTIMESTAMP", "LOCALTIME"]
+        .iter()
+        .any(|function| name.eq_ignore_ascii_case(function));
+    match precision {
+        _ if !is_function => None,
+        "" => Some(0),
+        digits => digits.parse().ok().filter(|precision| *precision <= 6),
+    }
+}
+
+fn with_precision(function: &str, precision: u8) -> String {
+    match precision {
+        0 => function.to_string(),
+        _ => format!("{function}({precision})"),
+    }
+}
+
+/// 还原反斜杠转义和双写的单引号。
+fn unescape(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        result.push(match c {
+            '\\' => match chars.next() {
+                Some('0') => '\0',
+                Some('n') => '\n',
+                Some('r') => '\r',
+                Some('t') => '\t',
+                Some('b') => '\u{8}',
+                Some('Z') => '\u{1a}',
+                Some(escaped) => escaped,
+                None => '\\',
+            },
+            '\'' => {
+                chars.next_if_eq(&'\'');
+                '\''
+            }
+            _ => c,
+        });
+    }
+    result
+}
+
+/// 去掉字符串前的 `_utf8mb4`：MySQL 8.0 会补上建表连接的字符集，MariaDB 不会。
+/// 本应用的连接都使用 utf8mb4，去掉后含义不变。
+fn strip_introducers(sql: &str) -> String {
+    let mut result = String::with_capacity(sql.len());
+    let mut at = 0;
+    while at < sql.len() {
+        let end = if sql[at..].starts_with('(') {
+            at + 1
+        } else {
+            token_end(sql, at)
+        };
+        let word = &sql[at..end];
+        if word != "_utf8mb4" || !sql[end..].starts_with('\'') {
+            result.push_str(word);
+        }
+        at = end;
+    }
+    result
+}
+
+/// 把服务器返回的默认值和 `extra` 转换为模块说明中的统一形式。
+fn normalize_default(
+    style: DefaultStyle,
+    column_type: &str,
+    default: Option<String>,
+    extra: &str,
+) -> (Option<String>, String) {
+    let is_marked = |word: &str| word.eq_ignore_ascii_case(EXPRESSION_DEFAULT);
+    let marked = extra.split_whitespace().any(is_marked);
+    // MariaDB 的 `on update` 后面是 `current_timestamp()`。
+    let attributes = extra
+        .split_whitespace()
+        .filter(|word| !is_marked(word))
+        .map(|word| match current_timestamp_precision(word) {
+            Some(precision) => with_precision("CURRENT_TIMESTAMP", precision),
+            None => word.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+
+    let Some(default) = default.filter(|text| style != DefaultStyle::Sql || text != "NULL") else {
+        // 有标记却没有默认值时保留标记，由同步计划阻断。
+        let extra = if marked {
+            extra.to_string()
+        } else {
+            attributes
+        };
+        return (None, extra);
+    };
+    let is_expression = marked || style == DefaultStyle::Sql;
+    let mut default = if marked {
+        strip_introducers(&unescape(&default))
+    } else {
+        default
+    };
+
+    if let Some(precision) = current_timestamp_precision(&default) {
+        let column_precision = column_type
+            .split_once('(')
+            .and_then(|(_, rest)| rest.split(')').next()?.parse().ok())
+            .unwrap_or(0);
+        if is_datetime_type(column_type) && precision == column_precision {
+            let default = with_precision("CURRENT_TIMESTAMP", precision);
+            return (Some(default), attributes);
+        }
+        if is_expression {
+            default = match precision {
+                0 => "now()".to_string(),
+                _ => with_precision("now", precision),
+            };
+        }
+    }
+
+    // MySQL 8.0 不允许这些类型使用字面量默认值，MariaDB 允许；统一视为表达式。
+    let requires_expression = is_column_type(
+        column_type,
+        &[
+            "tinytext",
+            "text",
+            "mediumtext",
+            "longtext",
+            "tinyblob",
+            "blob",
+            "mediumblob",
+            "longblob",
+            "json",
+        ],
+    );
+    let is_string = default.starts_with('\'') && is_one_token(&default);
+    let is_literal = !is_expression
+        || (!requires_expression
+            && (is_string || is_bit_value(&default) || default.parse::<f64>().is_ok()));
+    if !is_literal {
+        let extra = format!("{EXPRESSION_DEFAULT} {attributes}");
+        return (Some(default), extra.trim_end().to_string());
+    }
+    if is_expression && is_string {
+        default = unescape(&default[1..default.len() - 1]);
+    }
+    // MySQL 8.0 的字面量已是十六进制；`binary` 列末尾补齐的 `\0` 不算内容。
+    if is_column_type(column_type, &["binary", "varbinary"])
+        && !default.is_empty()
+        && (style != DefaultStyle::MySql8 || is_expression)
+    {
+        let content = if is_column_type(column_type, &["binary"]) {
+            default.trim_end_matches('\0')
+        } else {
+            &default
+        };
+        let hex: String = content.bytes().map(|byte| format!("{byte:02X}")).collect();
+        default = format!("0x{hex}");
+    }
+    (Some(default), attributes)
+}
 
 pub(crate) fn snapshot_sql() -> &'static str {
     "SELECT t.TABLE_NAME AS table_name, \
@@ -30,20 +235,34 @@ pub(crate) async fn load_snapshot(pool: &Pool, schema: &str) -> Result<Vec<Table
         .exec(snapshot_sql(), params! { "schema" => schema })
         .await
         .map_err(|e| format!("查询 MySQL 对比元数据失败: {}", e))?;
+    let version: Option<String> = conn
+        .query_first("SELECT VERSION()")
+        .await
+        .map_err(|e| format!("查询 MySQL 版本失败: {}", e))?;
+    let style = DefaultStyle::from_version(&version.unwrap_or_default());
     let mapped = rows
         .into_iter()
-        .map(|row| SnapshotRow {
-            table_name: row.get::<String, _>("table_name").unwrap_or_default(),
-            column_name: row.get::<String, _>("column_name").unwrap_or_default(),
-            details: ColumnSnapshot {
-                ordinal_position: row.get::<u32, _>("ordinal_position").unwrap_or_default(),
-                column_type: row.get::<String, _>("column_type").unwrap_or_default(),
-                nullable: row.get::<i8, _>("nullable").unwrap_or_default() != 0,
-                default_value: row.get::<Option<String>, _>("default_value").flatten(),
-                primary_key: row.get::<i8, _>("primary_key").unwrap_or_default() != 0,
-                extra: row.get::<String, _>("extra").unwrap_or_default(),
-                comment: row.get::<String, _>("comment").unwrap_or_default(),
-            },
+        .map(|row| {
+            let column_type = row.get::<String, _>("column_type").unwrap_or_default();
+            let (default_value, extra) = normalize_default(
+                style,
+                &column_type,
+                row.get::<Option<String>, _>("default_value").flatten(),
+                &row.get::<String, _>("extra").unwrap_or_default(),
+            );
+            SnapshotRow {
+                table_name: row.get::<String, _>("table_name").unwrap_or_default(),
+                column_name: row.get::<String, _>("column_name").unwrap_or_default(),
+                details: ColumnSnapshot {
+                    ordinal_position: row.get::<u32, _>("ordinal_position").unwrap_or_default(),
+                    column_type,
+                    nullable: row.get::<i8, _>("nullable").unwrap_or_default() != 0,
+                    default_value,
+                    primary_key: row.get::<i8, _>("primary_key").unwrap_or_default() != 0,
+                    extra,
+                    comment: row.get::<String, _>("comment").unwrap_or_default(),
+                },
+            }
         })
         .collect();
     Ok(rows_to_tables(mapped))
@@ -52,6 +271,176 @@ pub(crate) async fn load_snapshot(pool: &Pool, schema: &str) -> Result<Vec<Table
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn default_style_follows_the_server_version() {
+        for (version, expected) in [
+            ("5.7.44", DefaultStyle::Literal),
+            ("8.0.46-0ubuntu0.22.04.1", DefaultStyle::MySql8),
+            ("9.1.0", DefaultStyle::MySql8),
+            ("10.1.48-MariaDB", DefaultStyle::Literal),
+            ("10.2.7-MariaDB", DefaultStyle::Sql),
+            ("11.4.14-MariaDB-ubu2404", DefaultStyle::Sql),
+        ] {
+            assert_eq!(DefaultStyle::from_version(version), expected, "{version}");
+        }
+    }
+
+    /// 同一个默认值在三种服务器上的写法，取自各服务器的实际输出。
+    #[test]
+    fn equivalent_defaults_are_normalized_to_the_same_form() {
+        let marker = EXPRESSION_DEFAULT;
+        for (column_type, mysql57, mysql8, mariadb, expected) in [
+            ("varchar(50)", None, (None, ""), Some("NULL"), (None, "")),
+            (
+                "varchar(50)",
+                Some("NULL"),
+                (Some("NULL"), ""),
+                Some("'NULL'"),
+                (Some("NULL"), ""),
+            ),
+            (
+                "varchar(50)",
+                Some("abc"),
+                (Some("abc"), ""),
+                Some("'abc'"),
+                (Some("abc"), ""),
+            ),
+            (
+                "varchar(50)",
+                Some(""),
+                (Some(""), ""),
+                Some("''"),
+                (Some(""), ""),
+            ),
+            (
+                "varchar(50)",
+                Some("it's \\ \n"),
+                (Some("it's \\ \n"), ""),
+                Some(r"'it''s \\ \n'"),
+                (Some("it's \\ \n"), ""),
+            ),
+            // 文本恰好与函数同名时仍是文本。
+            (
+                "varchar(50)",
+                Some("uuid()"),
+                (Some("uuid()"), ""),
+                Some("'uuid()'"),
+                (Some("uuid()"), ""),
+            ),
+            (
+                "int(11)",
+                Some("-5"),
+                (Some("-5"), ""),
+                Some("-5"),
+                (Some("-5"), ""),
+            ),
+            (
+                "bit(3)",
+                Some("b'101'"),
+                (Some("b'101'"), ""),
+                Some("b'101'"),
+                (Some("b'101'"), ""),
+            ),
+            (
+                "binary(3)",
+                Some("a\0\0"),
+                (Some("0x61"), ""),
+                Some(r"'a\0\0'"),
+                (Some("0x61"), ""),
+            ),
+            (
+                "datetime(3)",
+                Some("CURRENT_TIMESTAMP(3)"),
+                (Some("CURRENT_TIMESTAMP(3)"), marker),
+                Some("current_timestamp(3)"),
+                (Some("CURRENT_TIMESTAMP(3)"), ""),
+            ),
+            (
+                "timestamp",
+                Some("CURRENT_TIMESTAMP"),
+                (Some("now()"), marker),
+                Some("current_timestamp()"),
+                (Some("CURRENT_TIMESTAMP"), ""),
+            ),
+        ] {
+            let expected = (expected.0.map(str::to_string), expected.1.to_string());
+            for (style, default, extra) in [
+                (DefaultStyle::Literal, mysql57, ""),
+                (DefaultStyle::MySql8, mysql8.0, mysql8.1),
+                (DefaultStyle::Sql, mariadb, ""),
+            ] {
+                assert_eq!(
+                    normalize_default(style, column_type, default.map(str::to_string), extra),
+                    expected,
+                    "{style:?} {column_type} {default:?}"
+                );
+            }
+        }
+        // MySQL 5.7 没有表达式默认值。
+        for (column_type, mysql8, mariadb, expected) in [
+            ("varchar(36)", "uuid()", "uuid()", "uuid()"),
+            ("varchar(36)", "now()", "current_timestamp()", "now()"),
+            ("int", "(1 + 2)", "(1 + 2)", "(1 + 2)"),
+            ("text", r"_utf8mb4\'uuid()\'", "'uuid()'", "'uuid()'"),
+            (
+                "varchar(50)",
+                r"concat(_utf8mb4\'a\\\'_utf8mb4\',_utf8mb4\'\\\\\')",
+                r"concat('a\'_utf8mb4','\\')",
+                r"concat('a\'_utf8mb4','\\')",
+            ),
+        ] {
+            for (style, default, extra) in [
+                (DefaultStyle::MySql8, mysql8, marker),
+                (DefaultStyle::Sql, mariadb, ""),
+            ] {
+                assert_eq!(
+                    normalize_default(style, column_type, Some(default.into()), extra),
+                    (Some(expected.to_string()), marker.to_string()),
+                    "{style:?} {column_type} {default}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn on_update_is_kept_and_normalized() {
+        for (style, default, extra) in [
+            (
+                DefaultStyle::Literal,
+                "CURRENT_TIMESTAMP",
+                "on update CURRENT_TIMESTAMP",
+            ),
+            (
+                DefaultStyle::MySql8,
+                "CURRENT_TIMESTAMP",
+                "DEFAULT_GENERATED on update CURRENT_TIMESTAMP",
+            ),
+            (
+                DefaultStyle::Sql,
+                "current_timestamp()",
+                "on update current_timestamp()",
+            ),
+        ] {
+            assert_eq!(
+                normalize_default(style, "timestamp", Some(default.into()), extra),
+                (
+                    Some("CURRENT_TIMESTAMP".to_string()),
+                    "on update CURRENT_TIMESTAMP".to_string()
+                )
+            );
+        }
+        // 精度与列不同的当前时间不能写成 CURRENT_TIMESTAMP，保留为表达式。
+        assert_eq!(
+            normalize_default(
+                DefaultStyle::MySql8,
+                "datetime(3)",
+                Some("now()".into()),
+                EXPRESSION_DEFAULT
+            ),
+            (Some("now()".to_string()), EXPRESSION_DEFAULT.to_string())
+        );
+    }
 
     #[test]
     fn mysql_snapshot_query_reads_all_base_table_columns_once() {
