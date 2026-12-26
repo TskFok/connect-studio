@@ -50,6 +50,10 @@ mod query_tests;
 mod batch_tests;
 
 #[cfg(test)]
+#[path = "postgres_session_tests.rs"]
+mod session_tests;
+
+#[cfg(test)]
 mod metadata_batch_tests {
     #[test]
     fn metadata_batch_postgres_uses_bound_schema_array() {

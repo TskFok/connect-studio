@@ -4,8 +4,9 @@
 //! 只有 `INSERT ... FORMAT` 数据体和 PostgreSQL 以外的 dollar-quote 前端不识别。
 //! SQLite 的 `CREATE TRIGGER` 是唯一体内含分号的语句，按 sqlite3 命令行的规则整条保留，前端同样实现，
 //! 见 [`is_sqlite_trigger_definition`]。
+//! PostgreSQL 函数与过程的 `BEGIN ATOMIC ... END` 定义体同样整条保留，见 [`RoutineState`]。
 //! - 标准方言（PostgreSQL / SQLite）：按分号拆分，尊重单引号/双引号/反引号、
-//!   PostgreSQL dollar-quote（`$$` / `$tag$`）、行注释与 `/* */` 块注释。
+//!   PostgreSQL dollar-quote（`$$` / `$tag$`）、行注释与 `/* */` 块注释（PostgreSQL 的可以嵌套）。
 //! - 各方言的行注释与反斜杠规则见 [`SqlImportDialect::starts_line_comment`] 和
 //!   [`SqlImportDialect::backslash_escapes`]。
 //! - MySQL：在标准分号规则基础上，支持客户端命令 `DELIMITER`。含 `BEGIN ... END` 的触发器、
@@ -62,6 +63,11 @@ impl SqlImportDialect {
             }
             Self::ClickHouse => ["--", "# ", "#!"].iter().any(|p| rest.starts_with(p)),
         }
+    }
+
+    /// 切分时块注释是否可以嵌套。SQL Server 按批次切分，不使用此规则。
+    fn nests_block_comments(self) -> bool {
+        self == Self::Postgres
     }
 
     /// 紧跟在 `before` 之后的 `quote` 所包内容里，反斜杠是否为转义符。切分与高危检查共用此规则，
@@ -266,6 +272,27 @@ fn clear_and_maybe_shrink(buf: &mut String) {
     }
 }
 
+/// `rest` 为块注释 `/*` 之后的内容，返回注释结束的位置；未闭合时为 `None`。
+fn block_comment_end(dialect: SqlImportDialect, rest: &str) -> Option<usize> {
+    let mut depth = 1;
+    let mut pos = 0;
+    loop {
+        pos += rest[pos..].find(['*', '/'])?;
+        if rest[pos..].starts_with("*/") {
+            pos += 2;
+            depth -= 1;
+            if depth == 0 {
+                return Some(pos);
+            }
+        } else if dialect.nests_block_comments() && rest[pos..].starts_with("/*") {
+            pos += 2;
+            depth += 1;
+        } else {
+            pos += 1;
+        }
+    }
+}
+
 fn strip_leading_sql_comments(dialect: SqlImportDialect, mut sql: &str) -> &str {
     loop {
         let trimmed = sql.trim_start();
@@ -279,9 +306,9 @@ fn strip_leading_sql_comments(dialect: SqlImportDialect, mut sql: &str) -> &str 
             }
         }
         if let Some(rest) = trimmed.strip_prefix("/*") {
-            match rest.find("*/") {
-                Some(pos) => {
-                    sql = &rest[pos + 2..];
+            match block_comment_end(dialect, rest) {
+                Some(end) => {
+                    sql = &rest[end..];
                     continue;
                 }
                 None => return "",
@@ -321,6 +348,42 @@ fn is_sqlite_trigger_definition(sql: &str) -> bool {
     skip(&["TRIGGER"])
 }
 
+/// PostgreSQL `CREATE [OR REPLACE] FUNCTION | PROCEDURE ... BEGIN ATOMIC ... END` 的识别进度。
+///
+/// 定义体内的分号不结束语句。与 psql 相同，用未加引号的 `CASE` 和 `END` 配对找到结尾；
+/// 不加引号的列别名 `AS end` 因此会被误判，`pg_get_functiondef` 的输出总是给它加引号。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RoutineState {
+    Start,
+    Create,
+    Header,
+    Begin,
+    /// 位于定义体内，值为尚未结束的 `BEGIN` 与 `CASE` 层数。
+    Body(usize),
+    /// 不是函数或过程定义，或者定义体已经结束。
+    Other,
+}
+
+impl RoutineState {
+    /// 读到下一个未加引号的单词后的状态。与前端 `nextRoutineState` 一致，修改时需同步。
+    fn next(self, word: &str) -> Self {
+        let is = |keyword: &str| word.eq_ignore_ascii_case(keyword);
+        match self {
+            Self::Start if is("CREATE") => Self::Create,
+            Self::Create if is("OR") || is("REPLACE") => Self::Create,
+            Self::Create if is("FUNCTION") || is("PROCEDURE") => Self::Header,
+            Self::Start | Self::Create | Self::Other => Self::Other,
+            Self::Begin if is("ATOMIC") => Self::Body(1),
+            Self::Header | Self::Begin if is("BEGIN") => Self::Begin,
+            Self::Header | Self::Begin => Self::Header,
+            Self::Body(depth) if is("CASE") => Self::Body(depth + 1),
+            Self::Body(1) if is("END") => Self::Other,
+            Self::Body(depth) if is("END") => Self::Body(depth - 1),
+            Self::Body(depth) => Self::Body(depth),
+        }
+    }
+}
+
 fn current_line_is_only_whitespace(s: &str) -> bool {
     let tail = match s.rfind(['\n', '\r']) {
         Some(pos) => &s[pos + 1..],
@@ -343,6 +406,8 @@ enum SemicolonPending {
     LineComment(&'static str),
     Slash,
     BlockCommentStar,
+    /// 可嵌套的块注释内的 `/`。
+    BlockCommentSlash,
     DollarTag(String),
     /// 已匹配的自定义分隔符前缀。
     Delimiter(String),
@@ -369,13 +434,18 @@ struct SemicolonSplitter {
     quote_end: Option<usize>,
     dollar_quote_tag: Option<(String, usize)>,
     in_line_comment: bool,
-    in_block_comment: bool,
+    /// 块注释的嵌套层数；只有 PostgreSQL 会超过 1。
+    comment_depth: usize,
     escaped: bool,
     pending: SemicolonPending,
     clickhouse_format_state: ClickHouseFormatState,
     clickhouse_format_scanned_len: usize,
     /// SQLite 触发器体内最近一个分号之后的位置；不在触发器定义中时为 `None`。
     sqlite_trigger_segment: Option<usize>,
+    /// 仅用于 PostgreSQL。
+    routine: RoutineState,
+    /// 正在读取的单词在 `current` 中的起始位置。
+    word_start: Option<usize>,
 }
 
 impl SemicolonSplitter {
@@ -390,12 +460,14 @@ impl SemicolonSplitter {
             quote_end: None,
             dollar_quote_tag: None,
             in_line_comment: false,
-            in_block_comment: false,
+            comment_depth: 0,
             escaped: false,
             pending: SemicolonPending::None,
             clickhouse_format_state: ClickHouseFormatState::Unknown,
             clickhouse_format_scanned_len: 0,
             sqlite_trigger_segment: None,
+            routine: RoutineState::Start,
+            word_start: None,
         }
     }
 
@@ -405,6 +477,27 @@ impl SemicolonSplitter {
         self.clickhouse_format_state = ClickHouseFormatState::Unknown;
         self.clickhouse_format_scanned_len = 0;
         self.sqlite_trigger_segment = None;
+        self.routine = RoutineState::Start;
+        self.word_start = None;
+    }
+
+    /// 在写入代码字符 `c` 之前调用：单词读完时更新 [`RoutineState`]。
+    fn track_routine_word(&mut self, c: char) {
+        if self.dialect != SqlImportDialect::Postgres || self.routine == RoutineState::Other {
+            return;
+        }
+        let starts_word = c.is_ascii_alphabetic() || c == '_' || !c.is_ascii();
+        match self.word_start {
+            None if starts_word => self.word_start = Some(self.current.len()),
+            Some(start) if !(starts_word || c.is_ascii_digit() || c == '$') => {
+                self.word_start = None;
+                // `t.end` 是列名。
+                if !self.current[..start].ends_with('.') {
+                    self.routine = self.routine.next(&self.current[start..]);
+                }
+            }
+            _ => {}
+        }
     }
 
     /// 当前分号是否位于 SQLite 触发器体内。只有 `; END ;` 才结束定义，与 sqlite3 命令行一致；
@@ -580,7 +673,7 @@ impl SemicolonSplitter {
             SemicolonPending::Slash => {
                 if c == '*' {
                     self.push_str("/*")?;
-                    self.in_block_comment = true;
+                    self.comment_depth = 1;
                     return Ok(());
                 }
                 self.push_char('/')?;
@@ -588,7 +681,7 @@ impl SemicolonSplitter {
             SemicolonPending::BlockCommentStar => {
                 if c == '/' {
                     self.push_str("*/")?;
-                    self.in_block_comment = false;
+                    self.comment_depth -= 1;
                     return Ok(());
                 }
                 if c == '*' {
@@ -597,8 +690,16 @@ impl SemicolonSplitter {
                     return Ok(());
                 }
                 self.push_char('*')?;
-                self.push_char(c)?;
-                return Ok(());
+                // 继续在块注释状态处理 `c`
+            }
+            SemicolonPending::BlockCommentSlash => {
+                self.push_char('/')?;
+                if c == '*' {
+                    self.push_char('*')?;
+                    self.comment_depth += 1;
+                    return Ok(());
+                }
+                // 继续在块注释状态处理 `c`
             }
             SemicolonPending::DollarTag(mut buf) => {
                 if c == '$' {
@@ -709,9 +810,13 @@ impl SemicolonSplitter {
             return Ok(());
         }
 
-        if self.in_block_comment {
+        if self.comment_depth > 0 {
             if c == '*' {
                 self.pending = SemicolonPending::BlockCommentStar;
+                return Ok(());
+            }
+            if c == '/' && self.dialect.nests_block_comments() {
+                self.pending = SemicolonPending::BlockCommentSlash;
                 return Ok(());
             }
             self.push_char(c)?;
@@ -759,6 +864,7 @@ impl SemicolonSplitter {
         char_end_offset: u64,
         out: &mut VecDeque<ReadyStatement>,
     ) -> Result<(), String> {
+        self.track_routine_word(c);
         if c.is_whitespace() {
             if self.current.is_empty() {
                 return Ok(());
@@ -813,6 +919,9 @@ impl SemicolonSplitter {
                 }
                 return Ok(());
             }
+            if matches!(self.routine, RoutineState::Body(_)) {
+                return self.push_char(';');
+            }
             if self.semicolon_inside_sqlite_trigger() {
                 self.push_char(';')?;
                 self.sqlite_trigger_segment = Some(self.current.len());
@@ -832,7 +941,7 @@ impl SemicolonSplitter {
         match std::mem::replace(&mut self.pending, SemicolonPending::None) {
             SemicolonPending::None => {}
             SemicolonPending::LineComment(marker) => self.push_str(marker)?,
-            SemicolonPending::Slash => self.push_char('/')?,
+            SemicolonPending::Slash | SemicolonPending::BlockCommentSlash => self.push_char('/')?,
             SemicolonPending::BlockCommentStar => self.push_char('*')?,
             SemicolonPending::DollarTag(buf) | SemicolonPending::Delimiter(buf) => {
                 self.push_str(&buf)?

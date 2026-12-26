@@ -26,6 +26,32 @@ const POSTGRES_WORD = /[A-Za-z_\u0080-\uffff][\w$\u0080-\uffff]*/y;
 const POSTGRES_DOLLAR_TAG =
   /\$(?:[A-Za-z_\u0080-\uffff][\w\u0080-\uffff]*)?\$/y;
 
+/**
+ * PostgreSQL `CREATE [OR REPLACE] FUNCTION | PROCEDURE … BEGIN ATOMIC … END` 的识别进度；
+ * 数字表示位于函数体内，值为尚未结束的 `BEGIN` 与 `CASE` 层数。
+ */
+type RoutineState = "start" | "create" | "header" | "begin" | "other" | number;
+
+/** 读到下一个未加引号的单词后的状态。与后端 `RoutineState::next` 一致，修改时需同步。 */
+function nextRoutineState(state: RoutineState, word: string): RoutineState {
+  if (state === "other") return state;
+  const keyword = word.toUpperCase();
+  if (typeof state === "number") {
+    if (keyword === "CASE") return state + 1;
+    if (keyword !== "END") return state;
+    return state > 1 ? state - 1 : "other";
+  }
+  if (state === "start") return keyword === "CREATE" ? "create" : "other";
+  if (state === "create") {
+    if (keyword === "OR" || keyword === "REPLACE") return state;
+    return keyword === "FUNCTION" || keyword === "PROCEDURE"
+      ? "header"
+      : "other";
+  }
+  if (state === "begin" && keyword === "ATOMIC") return 1;
+  return keyword === "BEGIN" ? "begin" : "header";
+}
+
 function matchAt(pattern: RegExp, sql: string, index: number): string {
   pattern.lastIndex = index;
   return pattern.exec(sql)?.[0] ?? "";
@@ -61,7 +87,8 @@ function splitSqlServerBatches(sql: string): string[] {
 /**
  * 将多条 SQL 语句拆分为单条（按分号分隔，考虑引号、各方言行注释、块注释内的分号）
  *
- * SQL Server 按 `GO` 分批，不按分号拆分。PostgreSQL 的美元引号（`$$`、`$tag$`）内容保持完整。
+ * SQL Server 按 `GO` 分批，不按分号拆分。PostgreSQL 的美元引号（`$$`、`$tag$`）内容保持完整，块注释可以嵌套；
+ * 函数与过程的 `BEGIN ATOMIC … END` 定义体也保持完整，用未加引号的 `CASE` 和 `END` 配对找到结尾，与 psql 相同。
  * SQLite 的触发器定义按 sqlite3 命令行的规则整条保留：只有 `; END ;` 才结束定义，
  * `CASE … END;` 的 END 前面不是分号，不会误判。
  * MySQL 还支持客户端命令 `DELIMITER`，含 `BEGIN ... END` 的触发器、事件和例程依靠它保持完整。
@@ -83,13 +110,15 @@ export function splitSqlStatements(
   /** 刚结束、与当前位置之间只有空白或注释的引号 */
   let closedQuote = "";
   let inLineComment = false;
-  let inBlockComment = false;
+  /** 块注释的嵌套层数；只有 PostgreSQL 会超过 1 */
+  let commentDepth = 0;
   let escaped = false;
   let delimiter = ";";
   /** 当前语句是否已出现注释以外的内容 */
   let hasCode = false;
   /** SQLite 触发器体内最近一个分号之后的位置；-1 表示不在触发器定义中 */
   let triggerSegment = -1;
+  let routine: RoutineState = "start";
 
   while (i < trimmed.length) {
     const c = trimmed[i];
@@ -99,10 +128,18 @@ export function splitSqlStatements(
       i++;
       continue;
     }
-    if (inBlockComment) {
+    if (commentDepth) {
       if (c === "*" && trimmed[i + 1] === "/") {
         current += "*/";
-        inBlockComment = false;
+        commentDepth--;
+        i += 2;
+      } else if (
+        dialect === "postgres" &&
+        c === "/" &&
+        trimmed[i + 1] === "*"
+      ) {
+        current += "/*";
+        commentDepth++;
         i += 2;
       } else {
         current += c;
@@ -136,7 +173,14 @@ export function splitSqlStatements(
           closedQuote = "";
           continue;
         }
+        if (typeof routine === "number") {
+          current += delimiter;
+          i += delimiter.length;
+          closedQuote = "";
+          continue;
+        }
         triggerSegment = -1;
+        routine = "start";
         const stmt = current.trim();
         if (stmt) result.push(stmt);
         current = "";
@@ -153,7 +197,7 @@ export function splitSqlStatements(
       }
       if (c === "/" && trimmed[i + 1] === "*") {
         current += "/*";
-        inBlockComment = true;
+        commentDepth = 1;
         i += 2;
         continue;
       }
@@ -180,6 +224,9 @@ export function splitSqlStatements(
       if (c.trim()) hasCode = true;
       if (dialect === "postgres") {
         let text = matchAt(POSTGRES_WORD, trimmed, i);
+        // `t.end` 是列名。
+        if (text && trimmed[i - 1] !== ".")
+          routine = nextRoutineState(routine, text);
         const tag = text ? "" : matchAt(POSTGRES_DOLLAR_TAG, trimmed, i);
         if (tag) {
           const end = trimmed.indexOf(tag, i + tag.length);
