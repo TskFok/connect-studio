@@ -391,7 +391,7 @@ async fn sqlserver_live_pages_tables_with_unsortable_columns() {
         table,
         page,
         page_size: 2,
-        // 驱动不能读取 sql_variant 的值，只选能读取的列。
+        // 只取 n 列，用来比较行的顺序。
         select_columns: Some(vec!["n".to_string()]),
         ..TableDataRequest::default()
     };
@@ -622,4 +622,92 @@ async fn sqlserver_live_reads_clr_columns() {
     assert_eq!(tree.len(), 2);
     assert!(by_node.is_err());
     assert_eq!(nodes, "2");
+}
+
+/// sql_variant 的值各自带有类型，显示结果应与该类型的普通列一致。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_reads_sql_variant_columns() {
+    let (pool, adapter) = sqlserver_live_adapter();
+    let values = [
+        "CAST(1 AS bit)",
+        "CAST(255 AS tinyint)",
+        "CAST(-2 AS smallint)",
+        "CAST(-3 AS int)",
+        "CAST(9223372036854775807 AS bigint)",
+        "CAST(1.1 AS real)",
+        "CAST(-2.5 AS float)",
+        "CAST(-12.34 AS decimal(5, 2))",
+        "CAST(12345678901234.5678 AS decimal(19, 4))",
+        "CAST(-1234567890123456789012.5 AS decimal(28, 1))",
+        "CAST(12345678901234567890123456789.123456789 AS decimal(38, 9))",
+        "CAST(-1.2345 AS money)",
+        "CAST(1.5 AS smallmoney)",
+        "CAST('ab' AS char(4))",
+        "CAST(N'甲' COLLATE Chinese_PRC_CI_AS AS varchar(10))",
+        "CAST('' AS varchar(10))",
+        "CAST(N'乙' AS nchar(3))",
+        "CAST(REPLICATE(N'丙', 4000) AS nvarchar(4000))",
+        "CAST(0x0102 AS binary(4))",
+        "CAST(0x AS varbinary(8))",
+        "CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier)",
+        "CAST('2024-02-29' AS date)",
+        "CAST('01:02:03' AS time(0))",
+        "CAST('01:02:03.456' AS time(3))",
+        "CAST('01:02:03.4567891' AS time(7))",
+        "CAST('2024-01-01 00:00:00.007' AS datetime)",
+        "CAST('2024-01-01 12:34' AS smalldatetime)",
+        "CAST('2024-01-01 01:02:03' AS datetime2(0))",
+        "CAST('9999-12-31 23:59:59.9999999' AS datetime2(7))",
+        "CAST('2024-01-01 02:00 -05:00' AS datetimeoffset(3))",
+        "CAST(NULL AS int)",
+    ];
+    // 每个值占一行：原类型的列和 sql_variant 列。
+    let mut shown = Vec::new();
+    for value in values {
+        let sql = format!("SELECT {value} AS plain, CAST({value} AS sql_variant) AS variant");
+        let result = adapter.execute_sql(None, &sql, true, None).await;
+        shown.push(result.map(|result| result.rows.unwrap().remove(0)));
+    }
+    let property = adapter
+        .execute_sql(
+            None,
+            "SELECT SERVERPROPERTY('EngineEdition') AS e",
+            true,
+            None,
+        )
+        .await;
+
+    let schema = "adapter_variant";
+    for sql in [
+        "CREATE SCHEMA adapter_variant",
+        "CREATE TABLE adapter_variant.items (v sql_variant, id int)",
+        "INSERT INTO adapter_variant.items VALUES (CAST(N'b' AS sql_variant), 3), (CAST(1.50 AS decimal(5, 2)), 2), (NULL, 1)",
+    ] {
+        run(&pool, sql).await;
+    }
+    let mut table = page(&pool, schema, "items", 1).await;
+    table.extend(page(&pool, schema, "items", 2).await);
+    for sql in [
+        "DROP TABLE adapter_variant.items",
+        "DROP SCHEMA adapter_variant",
+    ] {
+        run(&pool, sql).await;
+    }
+
+    for (value, row) in values.iter().zip(shown) {
+        let row = row.unwrap_or_else(|error| panic!("{value}: {error}"));
+        assert_eq!(row[1], row[0], "{value}");
+        assert_eq!(row[0].is_null(), value.contains("NULL"), "{value}");
+    }
+    assert!(property.unwrap().rows.unwrap()[0][0].is_i64());
+    // 服务器按类型分组排序，字符串排在数值之前。
+    assert_eq!(
+        table,
+        [
+            vec![Value::Null, json!(1)],
+            vec![json!("b"), json!(3)],
+            vec![json!("1.50"), json!(2)],
+        ]
+    );
 }

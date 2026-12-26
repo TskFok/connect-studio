@@ -154,7 +154,7 @@ uint_enum! {
         Text = 0x23,
         Image = 0x22,
         NText = 0x63,
-        // not supported yet
+        // decoded as its base type, encoding is not supported yet
         SSVariant = 0x62, // legacy types (not supported since post-7.2):
                           // Char = 0x2F,
                           // Binary = 0x2D,
@@ -194,7 +194,7 @@ uint_enum! {
         Text = 0x23,
         Image = 0x22,
         NText = 0x63,
-        // not supported yet
+        // decoded as its base type, encoding is not supported yet
         SSVariant = 0x62, // legacy types (not supported since post-7.2):
                           // Char = 0x2F,
                           // Binary = 0x2D,
@@ -325,9 +325,10 @@ impl TypeInfo {
                     | VarLenType::BigVarChar
                     | VarLenType::BigBinary
                     | VarLenType::BigVarBin => src.read_u16_le().await? as usize,
-                    VarLenType::Image | VarLenType::Text | VarLenType::NText => {
-                        src.read_u32_le().await? as usize
-                    }
+                    VarLenType::Image
+                    | VarLenType::Text
+                    | VarLenType::NText
+                    | VarLenType::SSVariant => src.read_u32_le().await? as usize,
                     _ => todo!("not yet implemented for {:?}", ty),
                 };
 

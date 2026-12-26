@@ -95,6 +95,17 @@ impl Numeric {
     where
         R: SqlReadBytes + Unpin,
     {
+        match src.read_u8().await? {
+            0 => Ok(None),
+            len => Self::decode_value(src, len, scale).await.map(Some),
+        }
+    }
+
+    /// Decode the sign and the value, `len` bytes in total.
+    pub(crate) async fn decode_value<R>(src: &mut R, len: u8, scale: u8) -> crate::Result<Self>
+    where
+        R: SqlReadBytes + Unpin,
+    {
         fn decode_d128(buf: &[u8]) -> u128 {
             let low_part = LittleEndian::read_u64(&buf[0..]) as u128;
 
@@ -116,43 +127,37 @@ impl Numeric {
             low_part + high_part
         }
 
-        let len = src.read_u8().await?;
+        let sign = match src.read_u8().await? {
+            0 => -1i128,
+            1 => 1i128,
+            _ => return Err(Error::Protocol("decimal: invalid sign".into())),
+        };
 
-        if len == 0 {
-            Ok(None)
-        } else {
-            let sign = match src.read_u8().await? {
-                0 => -1i128,
-                1 => 1i128,
-                _ => return Err(Error::Protocol("decimal: invalid sign".into())),
-            };
+        let value = match len {
+            5 => src.read_u32_le().await? as i128 * sign,
+            9 => src.read_u64_le().await? as i128 * sign,
+            13 => {
+                let mut bytes = [0u8; 12]; //u96
+                for item in &mut bytes {
+                    *item = src.read_u8().await?;
+                }
+                decode_d128(&bytes) as i128 * sign
+            }
+            17 => {
+                let mut bytes = [0u8; 16];
+                for item in &mut bytes {
+                    *item = src.read_u8().await?;
+                }
+                decode_d128(&bytes) as i128 * sign
+            }
+            x => {
+                return Err(Error::Protocol(
+                    format!("decimal/numeric: invalid length of {} received", x).into(),
+                ))
+            }
+        };
 
-            let value = match len {
-                5 => src.read_u32_le().await? as i128 * sign,
-                9 => src.read_u64_le().await? as i128 * sign,
-                13 => {
-                    let mut bytes = [0u8; 12]; //u96
-                    for item in &mut bytes {
-                        *item = src.read_u8().await?;
-                    }
-                    decode_d128(&bytes) as i128 * sign
-                }
-                17 => {
-                    let mut bytes = [0u8; 16];
-                    for item in &mut bytes {
-                        *item = src.read_u8().await?;
-                    }
-                    decode_d128(&bytes) as i128 * sign
-                }
-                x => {
-                    return Err(Error::Protocol(
-                        format!("decimal/numeric: invalid length of {} received", x).into(),
-                    ))
-                }
-            };
-
-            Ok(Some(Numeric::new_with_scale(value, scale)))
-        }
+        Ok(Numeric::new_with_scale(value, scale))
     }
 }
 

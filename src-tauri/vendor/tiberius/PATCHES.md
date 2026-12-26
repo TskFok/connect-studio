@@ -59,3 +59,7 @@ CARGO_TARGET_DIR=/tmp/db-connect-tiberius-target cargo test --manifest-path src-
 ## 读取 CLR 类型的列
 
 上游遇到 `geography`、`geometry`、`hierarchyid` 等 CLR 类型（TDS 的 UDT）的列时 panic，因此含有这些列的表无法整表读取。现在跳过列元数据中的类型名称，把值按二进制（`ColumnData::Binary`）返回，涉及 `src/tds/codec/` 下的 `type_info.rs`、`column_data/var_len.rs` 和 `token/token_col_metadata.rs`。类型名称没有保留，因此仍不能把这类列写回（批量写入）。`column_data.rs` 中的 `udt_decodes_as_binary` 覆盖元数据、分段的值和 NULL。
+
+## 读取 sql_variant
+
+上游遇到 `sql_variant` 时同样 panic，除了含有这种列的表，`SELECT SERVERPROPERTY(...)` 等返回 `sql_variant` 的查询也无法执行。新增的 `src/tds/codec/column_data/sql_variant.rs` 按每个值自带的基础类型返回对应的 `ColumnData`，NULL 返回 `ColumnData::String(None)`，格式不符时返回协议错误。为复用解码逻辑，从 `string.rs`、`guid.rs` 和 `numeric.rs` 中拆出了不读取长度前缀的函数，原有行为不变。仍不支持写回（批量写入）。
