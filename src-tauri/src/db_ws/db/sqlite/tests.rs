@@ -2437,3 +2437,140 @@ fn index_predicate_ignores_quotes_comments_and_parentheses() {
         assert_eq!(metadata::parse_index_predicate(sql), expected, "{sql}");
     }
 }
+
+#[test]
+fn default_expressions_are_not_quoted_as_text() {
+    for expression in [
+        "(strftime('%s','now'))",
+        "(1+1)",
+        "((1) + (2))",
+        "(')' || \"a)\" || [b)] || 'it''s')",
+        "x'01'",
+        "X'aBcD'",
+        "x''",
+        "'guest'",
+        "'it''s'",
+        "''",
+        "NULL",
+        "true",
+        "CURRENT_TIMESTAMP",
+        "-1.5",
+    ] {
+        assert_eq!(sqlite_default_sql(expression).unwrap(), expression);
+    }
+    for call in ["datetime('now')", "json_array(1, ')')", "random()"] {
+        assert_eq!(sqlite_default_sql(call).unwrap(), format!("({call})"));
+    }
+    for text in [
+        "guest",
+        "it's",
+        "x'0'",
+        "x'0g'",
+        "x01",
+        "'x",
+        "'a' b",
+        "(1) CHECK (0)",
+        "(1), evil (2)",
+        "(1",
+        "(1))",
+        "(')",
+        "foo (bar)",
+        "f(x) y",
+        "f(",
+        "1(a)",
+        "你好",
+    ] {
+        assert_eq!(
+            sqlite_default_sql(text).unwrap(),
+            format!("'{}'", text.replace('\'', "''"))
+        );
+    }
+    for rejected in [
+        "(1); DROP TABLE t",
+        "(1) -- x",
+        "(/* x */ 1)",
+        "x'01';",
+        "f(1--1)",
+    ] {
+        assert_eq!(
+            sqlite_default_sql(rejected).unwrap_err(),
+            "SQLite 默认值包含非法字符"
+        );
+    }
+}
+
+#[tokio::test]
+async fn expression_defaults_take_effect_in_new_tables_and_columns() {
+    let (pool, path) = test_pool_with_schema().await;
+    let observer = rusqlite::Connection::open(&path).unwrap();
+    let column = |name: &str, column_type: &str, default: &str| CreateTableColumnDef {
+        name: name.to_string(),
+        column_type: column_type.to_string(),
+        nullable: true,
+        default_value: Some(default.to_string()),
+        extra: String::new(),
+        comment: String::new(),
+    };
+    let request = CreateTableRequest {
+        table_name: "defaults".to_string(),
+        columns: vec![
+            column("created", "INTEGER", "(strftime('%s','now'))"),
+            column("day", "TEXT", "date('now')"),
+            column("two", "INTEGER", "(1+1)"),
+            column("raw", "BLOB", "x'01'"),
+            column("name", "TEXT", "f(x) y"),
+        ],
+        primary_keys: Vec::new(),
+        engine: String::new(),
+        order_by: None,
+        comment: String::new(),
+    };
+    create_table(&pool, "main", &request).await.unwrap();
+    observer
+        .execute("INSERT INTO defaults DEFAULT VALUES", [])
+        .unwrap();
+    let matched: bool = observer
+        .query_row(
+            "SELECT abs(created - strftime('%s','now')) < 60 AND day LIKE '____-__-__'
+                AND two = 2 AND typeof(raw) = 'blob' AND raw = x'01' AND name = 'f(x) y'
+             FROM defaults",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(matched);
+
+    let add = |name: &str, default: &str| AddColumnRequest {
+        name: name.to_string(),
+        column_type: "BLOB".to_string(),
+        nullable: true,
+        default_value: Some(default.to_string()),
+        extra: String::new(),
+        comment: String::new(),
+        after_column: None,
+    };
+    add_column(&pool, "main", "defaults", &add("tag", "x'0aff'"))
+        .await
+        .unwrap();
+    let tag: Vec<u8> = observer
+        .query_row("SELECT tag FROM defaults", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(tag, [0x0a, 0xff]);
+
+    // 表中已有数据时 SQLite 不接受非常量默认值，应报出原始错误且不新增列。
+    for default in ["(strftime('%s','now'))", "datetime('now')"] {
+        let error = add_column(&pool, "main", "defaults", &add("later", default))
+            .await
+            .unwrap_err();
+        assert!(
+            error.contains("Cannot add a column with non-constant default"),
+            "{error}"
+        );
+    }
+    let columns = get_table_structure(&pool, "main", "defaults")
+        .await
+        .unwrap();
+    assert!(columns.iter().all(|column| column.name != "later"));
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
