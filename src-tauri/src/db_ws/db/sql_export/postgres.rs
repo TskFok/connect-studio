@@ -437,7 +437,7 @@ pub(super) fn build_postgres_export_script(
     }
 
     // 函数体引用的对象不记录在依赖关系中，可能排在函数之后，创建时不检查函数体。
-    // 导入所用的会话会回到连接池，用完立即恢复。
+    // 脚本也可能在其他客户端的会话中执行，用完立即恢复。
     let has_routines = metadata.definitions.iter().any(|d| d.key.0 == PG_PROC);
     if has_routines {
         out.push_str("SET check_function_bodies = false;\n");

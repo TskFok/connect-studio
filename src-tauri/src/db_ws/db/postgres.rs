@@ -538,17 +538,45 @@ pub async fn query_table_data(
     finish_table_query(client, result, handle).await
 }
 
+/// 在整个会话中生效，归还连接前须用 [`return_with_default_search_path`] 恢复，或者关闭连接。
 pub async fn set_search_path_if_set(
     client: &deadpool_postgres::Client,
     schema: Option<&str>,
 ) -> Result<(), String> {
-    if let Some(schema) = schema.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(sql) = set_search_path_sql("SET", schema) {
         client
-            .simple_query(&format!("SET search_path TO {}", pg_id(schema)))
+            .simple_query(&sql)
             .await
             .map_err(|e| format!("切换 schema 失败: {}", e))?;
     }
     Ok(())
+}
+
+/// 只在事务内生效，事务结束后自动恢复。
+async fn set_local_search_path_if_set(
+    tx: &deadpool_postgres::Transaction<'_>,
+    schema: Option<&str>,
+) -> Result<(), String> {
+    if let Some(sql) = set_search_path_sql("SET LOCAL", schema) {
+        tx.simple_query(&sql)
+            .await
+            .map_err(|e| format!("切换 schema 失败: {}", e))?;
+    }
+    Ok(())
+}
+
+fn set_search_path_sql(set: &str, schema: Option<&str>) -> Option<String> {
+    let schema = schema.map(str::trim).filter(|s| !s.is_empty())?;
+    Some(format!("{set} search_path TO {}", pg_id(schema)))
+}
+
+/// 恢复连接原本的 `search_path`（含角色、数据库和连接参数中的设置）后归还连接池；无法恢复时关闭连接。
+async fn return_with_default_search_path(client: deadpool_postgres::Client) {
+    let reset = client.batch_execute("RESET search_path");
+    let restored = tokio::time::timeout(Duration::from_secs(2), reset).await;
+    if !matches!(restored, Ok(Ok(()))) {
+        drop(deadpool_postgres::Client::take(client));
+    }
 }
 
 pub fn sql_editor_allowed_on_read_only_connection(sql: &str) -> bool {
@@ -604,9 +632,8 @@ pub async fn explain_sql(
     ensure_single_explain_statement(SqlImportDialect::Postgres, &explain_stmt)?;
 
     let mut client = get_client_with_retry(&handle.pool).await?;
-    set_search_path_if_set(&client, schema).await?;
     let cancel = PostgresCancelHandle::new(client.cancel_token(), handle.cancel_tls.clone());
-    let result = explain_and_roll_back(&mut client, &explain_stmt, &cancel).await;
+    let result = explain_and_roll_back(&mut client, schema, &explain_stmt, &cancel).await;
     let mut result = finish_table_query(client, result, handle).await?;
     if writes {
         result
@@ -618,6 +645,7 @@ pub async fn explain_sql(
 
 async fn explain_and_roll_back(
     client: &mut deadpool_postgres::Client,
+    schema: Option<&str>,
     explain_stmt: &str,
     cancel: &PostgresCancelHandle,
 ) -> Result<SqlExecuteResult, String> {
@@ -626,6 +654,7 @@ async fn explain_and_roll_back(
         .transaction()
         .await
         .map_err(|e| format!("开启事务失败: {}", e))?;
+    set_local_search_path_if_set(&tx, schema).await?;
     // 切分规则与服务器不一致时（如 standard_conforming_strings=off）由服务器兜底：
     // 预编译只接受一条语句，多条会在执行前报错。
     tx.prepare(explain_stmt)
@@ -639,9 +668,14 @@ async fn explain_and_roll_back(
 }
 
 pub async fn get_session_info(pool: &PgPool, schema: Option<&str>) -> Result<SessionInfo, String> {
-    let client = get_client_with_retry(pool).await?;
-    set_search_path_if_set(&client, schema).await?;
-    let row = client
+    let mut client = get_client_with_retry(pool).await?;
+    // 中途返回时事务随 `tx` 一起回滚。
+    let tx = client
+        .transaction()
+        .await
+        .map_err(|e| format!("读取会话信息失败: {}", e))?;
+    set_local_search_path_if_set(&tx, schema).await?;
+    let row = tx
         .query_one(
             "SELECT version(), \
                     COALESCE(inet_server_addr()::text, '') AS host, \
@@ -658,8 +692,11 @@ pub async fn get_session_info(pool: &PgPool, schema: Option<&str>) -> Result<Ses
     let grant_write_capable = if server_read_only {
         false
     } else {
-        fetch_grant_write_capable(&client).await
+        fetch_grant_write_capable(tx.client()).await
     };
+    tx.rollback()
+        .await
+        .map_err(|e| format!("读取会话信息失败: {}", e))?;
     Ok(SessionInfo {
         version: row.get::<_, String>(0),
         hostname: row.get::<_, String>(1),
@@ -695,7 +732,7 @@ async fn run_script_on_client(
         }
     }
 
-    // 查询语句不会开启事务，也不会留下需要清理的会话状态。
+    // 查询语句不会开启事务，连接可以继续使用；`set_config` 可能改动 `search_path`，因此总是恢复。
     let queries_only = script
         .statements
         .iter()
@@ -703,6 +740,7 @@ async fn run_script_on_client(
     // 完成与取消必须互斥：过期取消句柄不得取消此连接上的下一条查询。
     let finished = error.is_none() && cancel.transition_running_to(QueryStatus::Finished);
     if finished && queries_only {
+        return_with_default_search_path(client).await;
         return ScriptOutcome {
             error,
             transaction: TransactionEnd::Closed,
@@ -986,7 +1024,7 @@ pub fn postgres_grant_write_capable_sql() -> &'static str {
 }
 
 /// 粗粒度写权限探测。失败时返回 true，避免权限元数据查询异常导致误灰显。
-async fn fetch_grant_write_capable(client: &deadpool_postgres::Client) -> bool {
+async fn fetch_grant_write_capable(client: &tokio_postgres::Client) -> bool {
     match client
         .query_one(postgres_grant_write_capable_sql(), &[])
         .await

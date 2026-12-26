@@ -98,6 +98,8 @@ struct ServerState {
     normal_connections: AtomicUsize,
     cancel_requests: AtomicUsize,
     queries: AtomicUsize,
+    /// `RESET search_path` 的次数，不计入 `queries`。
+    resets: AtomicUsize,
     closed_connections: AtomicUsize,
     normal_connection_notify: Notify,
     cancel_notify: Notify,
@@ -283,6 +285,13 @@ async fn serve_queries(
         }
         if tag == b'Q' {
             assert_eq!(payload.last(), Some(&0), "query must be NUL terminated");
+            if payload.starts_with(b"RESET search_path") {
+                state.resets.fetch_add(1, Ordering::SeqCst);
+                socket.write_all(&command_complete("RESET")).await?;
+                socket.write_all(&ready_for_query()).await?;
+                socket.flush().await?;
+                continue;
+            }
         }
         state.queries.fetch_add(1, Ordering::SeqCst);
         state.query_notify.notify_waiters();
@@ -727,6 +736,7 @@ async fn completed_query_disables_stale_cancel_and_keeps_connection_reusable() {
         "completed query sent a stale CancelRequest"
     );
     assert_eq!(server.cancel_requests(), 0);
+    assert_eq!(server.state.resets.load(Ordering::SeqCst), 1);
 
     let (second, _) = execute(&pool, "SELECT 'second' AS value").await;
     assert_eq!(

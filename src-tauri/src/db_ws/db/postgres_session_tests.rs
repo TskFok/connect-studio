@@ -63,6 +63,12 @@ impl Fixture {
         (outcome, rows.flatten().collect())
     }
 
+    async fn search_path(&self) -> JsonValue {
+        let (outcome, rows) = self.run(None, &["SHOW search_path"]).await;
+        assert_eq!(outcome.error, None);
+        rows[0][0].clone()
+    }
+
     async fn import(
         &self,
         schema: Option<&str>,
@@ -105,6 +111,90 @@ impl Fixture {
 }
 
 type Row = Vec<JsonValue>;
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_schema_does_not_leak_into_later_queries() {
+    let fixture = Fixture::new("pg_catalog,public").await;
+    let default = json!("pg_catalog,public");
+    fixture
+        .batch("CREATE TABLE {}.only_here AS SELECT 1 AS id")
+        .await;
+    let schema = Some(fixture.schema.as_str());
+    let query = "SELECT id FROM only_here";
+    assert_eq!(fixture.search_path().await, default);
+
+    let (outcome, rows) = fixture.run(schema, &[query]).await;
+    assert_eq!((outcome.error, rows), (None, vec![vec![json!(1)]]));
+    assert_eq!(fixture.search_path().await, default, "查询之后");
+
+    let set_config = format!(
+        "SELECT set_config('search_path', '{}', false)",
+        fixture.schema
+    );
+    let (outcome, rows) = fixture.run(None, &[&set_config, query]).await;
+    assert_eq!((outcome.error, rows.len()), (None, 2));
+    assert_eq!(fixture.search_path().await, default, "set_config 之后");
+
+    let set = format!("SET search_path TO {}", fixture.schema);
+    let (outcome, rows) = fixture.run(None, &[&set, query]).await;
+    assert_eq!((outcome.error, rows.len()), (None, 1));
+    assert_eq!(fixture.search_path().await, default, "SET 之后");
+
+    let (outcome, _) = fixture.run(schema, &["SELECT * FROM missing"]).await;
+    assert!(outcome.error.unwrap().contains("missing"));
+    assert_eq!(fixture.search_path().await, default, "出错之后");
+
+    let (script, _) = test_support::script(schema.map(Into::into), &["SELECT pg_sleep(30)"], false);
+    let client = fixture.handle.pool.get().await.unwrap();
+    set_search_path_if_set(&client, schema).await.unwrap();
+    let cancel = PostgresCancelHandle::new(client.cancel_token(), PostgresCancelTls::NoTls);
+    let (outcome, cancelled) =
+        tokio::join!(run_script_on_client(client, &script, &cancel), async {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            cancel.clone().cancel().await
+        });
+    assert_eq!(cancelled, Ok(()));
+    assert_eq!(outcome.error.as_deref(), Some("查询已取消"));
+    assert_eq!(fixture.search_path().await, default, "取消之后");
+
+    for analyze in [false, true] {
+        let plan = explain_sql(&fixture.handle, schema, query, analyze, false).await;
+        assert!(!plan.unwrap().rows.unwrap().is_empty());
+        assert_eq!(fixture.search_path().await, default, "EXPLAIN 之后");
+    }
+    let plan = explain_sql(
+        &fixture.handle,
+        schema,
+        "SELECT * FROM missing",
+        false,
+        false,
+    )
+    .await;
+    assert!(plan.unwrap_err().contains("missing"));
+    assert_eq!(fixture.search_path().await, default, "EXPLAIN 出错之后");
+
+    let info = get_session_info(&fixture.handle.pool, schema)
+        .await
+        .unwrap();
+    assert_eq!(info.database.as_deref(), schema);
+    assert!(info.grant_write_capable);
+    assert_eq!(fixture.search_path().await, default, "读取会话信息之后");
+    let info = get_session_info(&fixture.handle.pool, None).await.unwrap();
+    assert_eq!(info.database.as_deref(), Some("pg_catalog"));
+
+    for transactional in [false, true] {
+        let insert = "INSERT INTO only_here VALUES (2);";
+        let (_, errors) = fixture.import(schema, insert, transactional).await;
+        assert_eq!(errors, [""; 0]);
+        assert_eq!(fixture.search_path().await, default, "导入之后");
+        let script = format!("{set}; {insert}");
+        let (_, errors) = fixture.import(None, &script, transactional).await;
+        assert_eq!(errors, [""; 0]);
+        assert_eq!(fixture.search_path().await, default, "脚本自行切换之后");
+    }
+    fixture.drop_schema().await;
+}
 
 #[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向 PostgreSQL 14 以上的隔离测试数据库"]
