@@ -660,7 +660,13 @@ pub async fn query_table_data(
                             .join(", ")
                     )
                 } else {
-                    let columns = fetch_column_names_on_client(&mut client, schema, table).await?;
+                    let columns = fetch_column_names_on_client(
+                        &mut client,
+                        schema,
+                        table,
+                        SORTABLE_COLUMN_FILTER,
+                    )
+                    .await?;
                     if columns.is_empty() {
                         String::new()
                     } else {
@@ -698,7 +704,7 @@ pub async fn query_table_data(
             if columns.is_empty() && rows.is_empty() {
                 columns = match selected_columns_for_empty_result {
                     Some(cols) => cols,
-                    None => fetch_column_names_on_client(&mut client, schema, table).await?,
+                    None => fetch_column_names_on_client(&mut client, schema, table, "").await?,
                 };
                 ResultBudget::default().add_columns(&columns)?;
             }
@@ -1155,20 +1161,32 @@ fn build_where_sql(where_clause: &Option<String>) -> Result<String, String> {
     }
 }
 
+/// 只保留可以用于 ORDER BY 的列。别名类型按其基础类型判断；CLR 类型只有按字节有序的才能排序，
+/// 例如 hierarchyid 可以，geography 和 geometry 不行。json 与 vector 从 SQL Server 2025 开始提供。
+const SORTABLE_COLUMN_FILTER: &str = " AND COALESCE(TYPE_NAME(c.system_type_id), N'') NOT IN \
+        (N'text', N'ntext', N'image', N'xml', N'json') \
+      AND COALESCE(TYPE_NAME(c.user_type_id), N'') <> N'vector' \
+      AND (c.system_type_id <> 240 OR EXISTS ( \
+        SELECT 1 FROM sys.assembly_types at \
+        WHERE at.user_type_id = c.user_type_id AND at.is_binary_ordered = 1))";
+
+/// `filter` 是追加在 WHERE 后的条件，空字符串表示全部列。
 async fn fetch_column_names_on_client(
     client: &mut SqlServerPooledConnection<'_>,
     schema: &str,
     table: &str,
+    filter: &str,
 ) -> Result<Vec<String>, String> {
     let sql = format!(
         "SELECT c.name \
          FROM sys.columns c \
          JOIN sys.objects o ON o.object_id = c.object_id \
          JOIN sys.schemas s ON s.schema_id = o.schema_id \
-         WHERE s.name = N{} AND o.name = N{} AND o.type IN ('U', 'V') \
+         WHERE s.name = N{} AND o.name = N{} AND o.type IN ('U', 'V'){} \
          ORDER BY c.column_id",
         sqlserver_str(schema),
-        sqlserver_str(table)
+        sqlserver_str(table),
+        filter
     );
     let rows = client
         .simple_query(sql)

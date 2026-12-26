@@ -351,3 +351,90 @@ async fn sqlserver_live_temporal_and_real_display() {
     assert!(before.contains("o7="), "{before}");
     assert_eq!(after, before);
 }
+
+/// 没有定位键的表和视图跳过不可排序的列；一列都不能排序时仍可分页。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_pages_tables_with_unsortable_columns() {
+    let (pool, _) = sqlserver_live_adapter();
+    let schema = "adapter_unsorted";
+    let unsortable = [
+        ("xml", "N'<a/>'"),
+        ("text", "'a'"),
+        ("ntext", "N'a'"),
+        ("image", "0x01"),
+        ("geography", "geography::Point(1, 2, 4326)"),
+        ("geometry", "geometry::Point(1, 2, 0)"),
+        ("adapter_unsorted.long_note", "'a'"),
+    ];
+    run(&pool, "CREATE SCHEMA adapter_unsorted").await;
+    run(&pool, "CREATE TYPE adapter_unsorted.long_note FROM text").await;
+    let mut shown = Vec::new();
+    for (index, (kind, value)) in unsortable.iter().enumerate() {
+        for sql in [
+            format!(
+                "CREATE TABLE adapter_unsorted.t{index} (body {kind}, n int, h hierarchyid, v sql_variant)"
+            ),
+            format!(
+                "INSERT INTO adapter_unsorted.t{index} (body, n, h, v) VALUES \
+                 ({value}, 3, '/1/', CAST(1 AS sql_variant)), ({value}, 1, '/2/', N'x'), (NULL, 2, NULL, NULL)"
+            ),
+            format!("CREATE VIEW adapter_unsorted.v{index} AS SELECT * FROM adapter_unsorted.t{index}"),
+            format!("CREATE TABLE adapter_unsorted.only{index} (body {kind})"),
+            format!("INSERT INTO adapter_unsorted.only{index} VALUES ({value}), ({value}), (NULL)"),
+        ] {
+            run(&pool, &sql).await;
+        }
+    }
+    let request = |table: String, page: u32| TableDataRequest {
+        database: schema.to_string(),
+        table,
+        page,
+        page_size: 2,
+        // 驱动不能读取 CLR 类型的值，只选能读取的列。
+        select_columns: Some(vec!["n".to_string()]),
+        ..TableDataRequest::default()
+    };
+    for (index, (kind, _)) in unsortable.iter().enumerate() {
+        for prefix in ["t", "v"] {
+            let mut values = Vec::new();
+            for page in [1, 2] {
+                let request = request(format!("{prefix}{index}"), page);
+                let cancellation = TableQueryCancellation::default();
+                values.push(
+                    query_table_data(&pool, &request, &cancellation)
+                        .await
+                        .map(|result| (result.total, result.rows)),
+                );
+            }
+            shown.push((*kind, prefix, values));
+        }
+    }
+    let mut only = Vec::new();
+    for index in 0..4 {
+        let first = page(&pool, schema, &format!("only{index}"), 1).await;
+        let second = page(&pool, schema, &format!("only{index}"), 2).await;
+        only.push((first.len(), second.len()));
+    }
+    for index in 0..unsortable.len() {
+        run(&pool, &format!("DROP VIEW adapter_unsorted.v{index}")).await;
+        run(
+            &pool,
+            &format!("DROP TABLE adapter_unsorted.t{index}, adapter_unsorted.only{index}"),
+        )
+        .await;
+    }
+    run(&pool, "DROP TYPE adapter_unsorted.long_note").await;
+    run(&pool, "DROP SCHEMA adapter_unsorted").await;
+    for (kind, prefix, values) in shown {
+        assert_eq!(
+            values,
+            [
+                Ok((3, vec![vec![json!(1)], vec![json!(2)]])),
+                Ok((3, vec![vec![json!(3)]])),
+            ],
+            "{prefix} {kind}"
+        );
+    }
+    assert_eq!(only, [(2, 1); 4]);
+}
