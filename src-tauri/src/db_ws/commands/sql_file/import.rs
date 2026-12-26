@@ -12,6 +12,7 @@ use crate::db_ws::models::types::{DatabaseType, ImportSqlFileResult, ImportSqlSt
 use crate::db_ws::AppState;
 use crate::local_paths::LocalPathGrants;
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Instant;
 use tauri::AppHandle;
@@ -307,6 +308,8 @@ pub async fn import_sql_file<R: tauri::Runtime>(
     let mut report = runtime.report;
     let executed = report.statements_ok + report.statements_failed;
     report.statements_total = executed;
+    report.uncommitted_rolled_back = gate.uncommitted.load(Ordering::Acquire);
+    report.statements_ok -= report.uncommitted_rolled_back;
     report.stopped_before_eof = !runtime.eof_reached && runtime.bytes_total.is_some();
     report.cancelled = cancelled;
     report.rolled_back = rolled_back;

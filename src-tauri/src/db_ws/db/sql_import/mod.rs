@@ -3,6 +3,7 @@
 
 use crate::db_ws::db::sql_script::{SqlImportDialect, SqlStatementStream, StreamedSqlStatement};
 use crate::db_ws::db::table_query::{QueryCancellation, QueryGuard};
+use std::sync::atomic::AtomicU32;
 use std::sync::Arc;
 
 pub mod clickhouse;
@@ -41,6 +42,8 @@ pub struct OpenedImportStream {
 pub struct CommitGate {
     guard: parking_lot::Mutex<Option<QueryGuard>>,
     pub token: QueryCancellation,
+    /// 执行成功、但所在事务由脚本自己开启且没有提交，因而被回滚的语句数。由引擎在执行中更新。
+    pub uncommitted: AtomicU32,
 }
 
 impl CommitGate {
@@ -49,6 +52,7 @@ impl CommitGate {
         Self {
             guard: parking_lot::Mutex::new(Some(guard)),
             token,
+            uncommitted: AtomicU32::new(0),
         }
     }
 

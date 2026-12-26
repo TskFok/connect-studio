@@ -860,6 +860,9 @@ pub struct ImportSqlFileResult {
     /// 流式导入提前终止且未读到文件末尾时为 true（此时 statements_total 仅为已处理条数，非整文件总条数）
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub stopped_before_eof: bool,
+    /// 已执行但所在事务始终没有提交、因而被回滚的条数；不计入 statements_ok，计入 statements_total
+    #[serde(default)]
+    pub uncommitted_rolled_back: u32,
     pub statements_total: u32,
     pub statements_ok: u32,
     pub statements_failed: u32,
@@ -1296,6 +1299,7 @@ mod tests {
             rolled_back: true,
             rollback_error: Some("connection lost".to_string()),
             stopped_before_eof: true,
+            uncommitted_rolled_back: 0,
             statements_total: 10,
             statements_ok: 8,
             statements_failed: 2,

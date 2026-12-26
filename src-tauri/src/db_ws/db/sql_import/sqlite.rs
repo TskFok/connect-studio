@@ -25,9 +25,12 @@ async fn import_statements(pool: &Pool, request: SqlImportRequest) -> Result<TxR
     } = request;
     let token = &gate.token;
     let worker_token = token.clone();
-    sqlite::interact_cancellable(pool, token, move |conn| {
+    let worker_gate = gate.clone();
+    let result = sqlite::interact_and_close(pool, token, move |conn| {
         let mut next_stmt = Some(script.first);
         let mut stream = script.stream;
+        // 当前事务中成功的条数，以及随出错语句一起被 SQLite 回滚的条数。
+        let (mut in_transaction, mut rolled_back) = (0, 0);
         loop {
             worker_token.check()?;
             let stmt = match next_stmt.take() {
@@ -44,11 +47,31 @@ async fn import_statements(pool: &Pool, request: SqlImportRequest) -> Result<TxR
             if result.is_err() {
                 worker_token.check()?;
             }
+            if conn.is_autocommit() {
+                if result.is_err() {
+                    rolled_back += in_transaction;
+                }
+                in_transaction = 0;
+            } else if result.is_ok() {
+                in_transaction += 1;
+            }
+            // 连接在结束时关闭，仍未提交的语句随之回滚。
+            let uncommitted = rolled_back + in_transaction;
+            worker_gate
+                .uncommitted
+                .store(uncommitted, Ordering::Release);
             record(&stmt, result);
         }
         Ok(TxRunOutcome::NonTransactional)
     })
-    .await
+    .await;
+    result.map_err(|error| {
+        if !token.is_cancelled() && gate.uncommitted.load(Ordering::Acquire) > 0 {
+            format!("{error}（事务未提交，已自动回滚）")
+        } else {
+            error
+        }
+    })
 }
 
 async fn import_in_transaction(
@@ -72,7 +95,7 @@ async fn import_in_transaction(
     let worker_tx_started = tx_started.clone();
     let worker_committed = committed.clone();
     let worker_rollback_failed = rollback_failed.clone();
-    let result = sqlite::interact_cancellable(pool, &token, move |conn| {
+    let result = sqlite::interact_and_close(pool, &token, move |conn| {
         conn.execute_batch("BEGIN IMMEDIATE")
             .map_err(|e| format!("开启事务失败: {e}"))?;
         worker_tx_started.store(true, Ordering::Release);

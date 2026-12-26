@@ -113,13 +113,15 @@ function useSqlFileTask(
 }
 
 function importResultNotice(r: ImportSqlFileResult): SqlFileNotice {
-  const executed = r.statements_ok + r.statements_failed;
+  const uncommitted = r.uncommitted_rolled_back ?? 0;
+  const executed = r.statements_ok + r.statements_failed + uncommitted;
   const remaining = Math.max(0, r.statements_total - executed);
   const stoppedEarly = r.cancelled || r.rolled_back || r.rollback_error;
+  const counts = `成功 ${r.statements_ok}，失败 ${r.statements_failed}${uncommitted > 0 ? `，未提交已回滚 ${uncommitted}` : ""}`;
   const summary = r.stopped_before_eof
-    ? `已处理 ${executed} 条（文件未读完），成功 ${r.statements_ok}，失败 ${r.statements_failed}，耗时 ${r.elapsed_ms}ms`
-    : `共 ${r.statements_total} 条，成功 ${r.statements_ok}，失败 ${r.statements_failed}${stoppedEarly ? `，未执行 ${remaining}` : ""}，耗时 ${r.elapsed_ms}ms`;
-  if (!stoppedEarly && r.statements_failed === 0) {
+    ? `已处理 ${executed} 条（文件未读完），${counts}，耗时 ${r.elapsed_ms}ms`
+    : `共 ${r.statements_total} 条，${counts}${stoppedEarly ? `，未执行 ${remaining}` : ""}，耗时 ${r.elapsed_ms}ms`;
+  if (!stoppedEarly && r.statements_failed === 0 && uncommitted === 0) {
     return { variant: "success", title: "导入完成", content: summary };
   }
 
@@ -127,7 +129,9 @@ function importResultNotice(r: ImportSqlFileResult): SqlFileNotice {
     ? `\n事务回滚失败：${r.rollback_error}`
     : r.rolled_back
       ? "\n已整体回滚本次事务，此前执行的语句未提交。"
-      : "";
+      : uncommitted > 0
+        ? "\n事务未提交，已自动回滚；请检查文件中的 BEGIN 或 SAVEPOINT 是否有对应的 COMMIT 或 RELEASE。"
+        : "";
   const failures =
     r.statements_failed > 0 ? `\n\n${buildImportFailureDetailsText(r)}` : "";
   const content = `${summary}${rollbackNote}${failures}`;
@@ -146,6 +150,11 @@ function importResultNotice(r: ImportSqlFileResult): SqlFileNotice {
   }
   if (r.cancelled) {
     return { variant: "warning", title: "导入已中断", content };
+  }
+  if (uncommitted > 0) {
+    return r.statements_ok === 0
+      ? { variant: "error", title: "导入未生效（事务未提交）", content }
+      : { variant: "warning", title: "导入完成（部分未提交）", content };
   }
   return r.statements_ok === 0
     ? { variant: "error", title: "导入失败", content }

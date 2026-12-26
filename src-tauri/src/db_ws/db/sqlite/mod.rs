@@ -264,6 +264,23 @@ where
     result
 }
 
+/// 执行导入脚本，结束后关闭所用连接而不归还：脚本可能留下未结束的事务、临时表、ATTACH 或 PRAGMA。
+/// 返回时连接已经关闭，未提交的事务已由 SQLite 回滚。
+pub(crate) async fn interact_and_close<T, F>(
+    pool: &Pool,
+    cancellation: &TableQueryCancellation,
+    task: F,
+) -> Result<T, String>
+where
+    T: Send + 'static,
+    F: FnOnce(&mut rusqlite::Connection) -> Result<T, String> + Send + 'static,
+{
+    let (conn, result) = interact_interruptible(pool, cancellation, task).await?;
+    let _ = SqliteObject::take(conn).interact(close_connection).await;
+    cancellation.check()?;
+    result
+}
+
 fn ensure_not_view(conn: &rusqlite::Connection, database: &str, table: &str) -> Result<(), String> {
     if sqlite_object_type(conn, database, table)?.as_deref() == Some("view") {
         return Err(SQLITE_VIEW_TABLE_OPERATION_ERROR.to_string());

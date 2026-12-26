@@ -1311,6 +1311,177 @@ async fn sqlite_import_command_continues_after_failures_unless_transactional() {
     assert_eq!(SQLITE.ids(&live).await, ["1", "2"]);
 }
 
+/// 新建一个 SQLite 数据库文件并连接，再另开一个不经过连接池的连接，用来观察真正提交的数据。
+async fn sqlite_with_observer(dir: &tempfile::TempDir) -> (Fixture, rusqlite::Connection) {
+    let observer = rusqlite::Connection::open(dir.path().join("db.sqlite")).unwrap();
+    observer.busy_timeout(Duration::ZERO).unwrap();
+    observer
+        .execute_batch("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+        .unwrap();
+    (sqlite_fixture(dir, false).await, observer)
+}
+
+fn committed_ids(observer: &rusqlite::Connection) -> Vec<i64> {
+    let mut query = observer.prepare("SELECT id FROM t ORDER BY id").unwrap();
+    let ids = query.query_map([], |row| row.get(0)).unwrap();
+    ids.map(Result::unwrap).collect()
+}
+
+#[tokio::test]
+async fn sqlite_import_reports_and_rolls_back_unfinished_transactions() {
+    let dir = tempfile::tempdir().unwrap();
+    let (live, observer) = sqlite_with_observer(&dir).await;
+    // 脚本、成功条数、未提交而回滚的条数、失败条数、导入后真正提交的行。
+    let cases: [(&str, u32, u32, u32, &[i64]); 6] = [
+        ("BEGIN; INSERT INTO t VALUES (100);", 0, 2, 0, &[]),
+        ("SAVEPOINT s; INSERT INTO t VALUES (100);", 0, 2, 0, &[]),
+        (
+            "INSERT INTO t VALUES (1); BEGIN; INSERT INTO t VALUES (2); COMMIT;
+             BEGIN; INSERT INTO t VALUES (3); INSERT INTO missing VALUES (1);",
+            4,
+            2,
+            1,
+            &[1, 2],
+        ),
+        // 失败的语句使 SQLite 自行回滚事务，此后的语句不在事务中。
+        (
+            "BEGIN; INSERT INTO t VALUES (4);
+             INSERT OR ROLLBACK INTO t VALUES (1); INSERT INTO t VALUES (5);",
+            1,
+            2,
+            1,
+            &[1, 2, 5],
+        ),
+        (
+            "BEGIN; INSERT INTO t VALUES (6); ROLLBACK;",
+            3,
+            0,
+            0,
+            &[1, 2, 5],
+        ),
+        (
+            "BEGIN; INSERT INTO t VALUES (6); COMMIT;",
+            3,
+            0,
+            0,
+            &[1, 2, 5, 6],
+        ),
+    ];
+    for (index, (script, ok, uncommitted, failed, ids)) in cases.into_iter().enumerate() {
+        let id = format!("open-{index}");
+        let result = live.import("main", script, false, &id).await.unwrap();
+        assert_eq!(
+            (
+                result.statements_ok,
+                result.uncommitted_rolled_back,
+                result.statements_failed
+            ),
+            (ok, uncommitted, failed),
+            "{script}"
+        );
+        assert_eq!(result.statements_total, ok + uncommitted + failed);
+        assert!(!result.cancelled && !result.rolled_back && !result.stopped_before_eof);
+        assert_eq!(committed_ids(&observer), ids, "{script}");
+    }
+
+    // 之后的写入直接提交，也不会占用写锁。
+    let adapter = live
+        .state()
+        .connection_manager
+        .lock()
+        .await
+        .get_adapter_for_write(&live.id)
+        .unwrap();
+    let row = std::collections::HashMap::from([("id".to_string(), json!(7))]);
+    assert_eq!(adapter.insert_row("main", "t", row).await, Ok(1));
+    observer.execute("INSERT INTO t VALUES (8)", []).unwrap();
+    assert_eq!(committed_ids(&observer), [1, 2, 5, 6, 7, 8]);
+}
+
+#[tokio::test]
+async fn sqlite_import_reports_uncommitted_statements_when_interrupted_or_unreadable() {
+    let dir = tempfile::tempdir().unwrap();
+    let (live, observer) = sqlite_with_observer(&dir).await;
+    let script = "INSERT INTO t VALUES (1); BEGIN; INSERT INTO t VALUES (2);
+         WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT count(*) FROM n;";
+    let import = live.import("main", script, false, "stopped");
+    let cancel = async {
+        // 事务内的写入取得写锁后，另一个连接无法写入。
+        eventually("导入开始事务", async || {
+            observer.execute_batch("BEGIN IMMEDIATE; ROLLBACK").is_err()
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        cancel_sql_import(live.state(), "stopped".into()).await
+    };
+    let (import, cancelled) = tokio::join!(import, cancel);
+    assert_eq!(cancelled, Ok(true));
+    let import = import.unwrap();
+    assert!(import.cancelled && !import.rolled_back);
+    assert_eq!(
+        (import.statements_ok, import.uncommitted_rolled_back),
+        (1, 2)
+    );
+    assert_eq!(committed_ids(&observer), [1]);
+
+    let path = live.dir.path().join("broken.sql");
+    let mut script = b"BEGIN; INSERT INTO t VALUES (3);\n".to_vec();
+    // 边读边执行，损坏的内容要离开头足够远。
+    script.extend(std::iter::repeat_n(b' ', 256 * 1024));
+    script.extend_from_slice(b"INSERT INTO t VALUES ('\xff');");
+    std::fs::write(&path, script).unwrap();
+    let grants = live.app.state::<LocalPathGrants>();
+    grants.grant_read_file(&path).unwrap();
+    let error = import_sql_file(
+        live.app.handle().clone(),
+        live.state(),
+        grants,
+        live.id.clone(),
+        None,
+        path.to_string_lossy().into_owned(),
+        None,
+        Some(false),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("UTF-8"), "{error}");
+    assert!(error.contains("事务未提交，已自动回滚"), "{error}");
+    assert_eq!(committed_ids(&observer), [1]);
+}
+
+#[tokio::test]
+async fn sqlite_import_leaves_no_session_state_in_the_pool() {
+    let dir = tempfile::tempdir().unwrap();
+    let (live, _observer) = sqlite_with_observer(&dir).await;
+    let other = dir.path().join("other.sqlite");
+    for transactional in [false, true] {
+        let attach = format!("ATTACH '{}' AS other;", other.display());
+        let script = format!(
+            "{} PRAGMA case_sensitive_like = ON; PRAGMA recursive_triggers = ON;
+             CREATE TEMP TABLE t (id INTEGER);",
+            if transactional { "" } else { &attach }
+        );
+        let result = live
+            .import(
+                "main",
+                &script,
+                transactional,
+                &format!("state-{transactional}"),
+            )
+            .await;
+        let result = result.unwrap();
+        assert_eq!(result.statements_failed, 0, "{:?}", result.failures);
+        assert_eq!(live.column("SELECT 'A' LIKE 'a'").await, ["1"]);
+        assert_eq!(live.column("PRAGMA recursive_triggers").await, ["0"]);
+        assert_eq!(
+            live.column("SELECT name FROM pragma_database_list").await,
+            ["main"]
+        );
+        let temp = "SELECT count(*) FROM sqlite_temp_schema";
+        assert_eq!(live.column(temp).await, ["0"]);
+    }
+}
+
 /// 触发器体内的语句不得在导入时单独执行。
 #[tokio::test]
 async fn sqlite_import_keeps_trigger_bodies_whole() {
