@@ -221,6 +221,35 @@ describe("whereFilterUtils", () => {
       }
     );
 
+    it.each([
+      ["postgres", "integer", "CAST(\"c\" AS text)"],
+      ["postgres", "timestamp without time zone", "CAST(\"c\" AS text)"],
+      ["postgres", "jsonb", "CAST(\"c\" AS text)"],
+      ["postgres", "text[]", "CAST(\"c\" AS text)"],
+      ["postgres", "character varying(5)", "\"c\""],
+      ["postgres", "character(5)", "\"c\""],
+      ["postgres", "text", "\"c\""],
+      ["postgres", "", "\"c\""],
+      ["clickhouse", "UInt64", "toString(`c`)"],
+      ["clickhouse", "Nullable(Decimal(18, 2))", "toString(`c`)"],
+      ["clickhouse", "Array(String)", "toString(`c`)"],
+      ["clickhouse", "JSON", "toString(`c`)"],
+      ["clickhouse", "Enum8('a' = 1)", "`c`"],
+      ["mysql", "int", "`c`"],
+      ["sqlite", "INTEGER", "\"c\""],
+      ["sqlserver", "int", "[c]"],
+    ] as const)("%s 的 %s 列使用 LIKE", (dialect, type, operand) => {
+      const build = (value: string) =>
+        buildWhereClause(
+          { column: "c", operator: "LIKE", value },
+          ["c"],
+          { c: type },
+          dialect
+        );
+      expect(build("1%")).toBe(`${operand} LIKE '1%'`);
+      expect(build("")).toBe(`${operand} LIKE ''`);
+    });
+
     it("字符串列搜索数字时应格式化为字符串", () => {
       const clause = buildWhereClause(
         { column: "name", operator: "=", value: "123" },

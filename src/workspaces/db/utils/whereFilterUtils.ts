@@ -99,6 +99,31 @@ export function isStringColumnType(columnType: string): boolean {
 }
 
 /**
+ * LIKE 左侧的表达式。PostgreSQL 和 ClickHouse 不会把数字、日期等列隐式转换为文本，需显式转换；
+ * 本来就支持 LIKE 的列不转换，以便使用索引，并保留 citext 不区分大小写的行为。
+ */
+function likeOperand(
+  col: string,
+  columnType: string,
+  dialect: WhereSqlDialect
+): string {
+  if (!columnType) return col;
+  if (dialect === "postgres") {
+    const supportsLike =
+      /^(?:character|char|varchar|bpchar|text|name|bytea)\b(?!.*\[\]$)|(?:^|\.)citext$/i;
+    return supportsLike.test(columnType) ? col : `CAST(${col} AS text)`;
+  }
+  if (dialect === "clickhouse") {
+    const supportsLike =
+      isStringColumnType(columnType) &&
+      !/^json/i.test(unwrapClickHouseType(columnType));
+    // CAST(… AS String) 遇到 NULL 会报错，toString 保留 NULL。
+    return supportsLike ? col : `toString(${col})`;
+  }
+  return col;
+}
+
+/**
  * 安全地构建 WHERE 子句
  * @param config 筛选配置
  * @param allowedColumns 允许的列名列表 (用于防止 SQL 注入)
@@ -157,13 +182,15 @@ export function buildWhereClause(
 
   // =, !=, >, >=, <, <=, LIKE
   const v = value.trim();
+  const operand =
+    operator === "LIKE" ? likeOperand(col, columnType, dialect) : col;
   if (!v) {
     // 空字符串：字符串列生成 = ''；LIKE 无类型信息时也允许 ''（与列类型推断一致）
     if (
       operator === "LIKE" ||
       columnSupportsEmptyStringValue(column, columnTypes)
     ) {
-      return `${col} ${operator} ''`;
+      return `${operand} ${operator} ''`;
     }
     return "";
   }
@@ -173,7 +200,7 @@ export function buildWhereClause(
     return "";
   }
   const formatted = formatValue(v, forceString, dialect);
-  return `${col} ${operator} ${formatted}`;
+  return `${operand} ${operator} ${formatted}`;
 }
 
 /** 格式化单个值为 SQL 字面量；forceString 为 true 时数字也加引号（用于字符串列） */
