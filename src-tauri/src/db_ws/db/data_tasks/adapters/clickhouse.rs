@@ -391,7 +391,7 @@ impl DataSession for ClickHouseSession {
             let _decode = sender.reserve_decode(budget.memory_bytes / 2).await?;
             let mut cursor = self
                 .client
-                .query(&sql)
+                .query_raw(&sql)
                 .fetch_bytes("TabSeparated")
                 .map_err(db_error)?;
             let mut line = Vec::new();

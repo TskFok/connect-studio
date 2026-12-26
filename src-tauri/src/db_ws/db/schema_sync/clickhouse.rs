@@ -177,7 +177,7 @@ pub(crate) async fn load_metadata(
 
 pub(crate) async fn execute_statement(client: &Client, sql: &str) -> Result<(), String> {
     client
-        .query(sql)
+        .query_raw(sql)
         .execute()
         .await
         .map_err(|error| format!("ClickHouse 同步 DDL 执行失败: {error}"))

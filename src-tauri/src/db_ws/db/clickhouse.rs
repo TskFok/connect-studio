@@ -799,9 +799,11 @@ pub(crate) fn build_full_rows_sql_by_primary_keys(
     ))
 }
 
+/// `sql` 是已拼好的完整语句，其中的 `?` 不是占位符，因此用 `query_raw` 原样发送；
+/// `query` 会对 `?` 报错，并把 `??` 静默改写成 `?`。
 async fn fetch_json_result(client: &Client, sql: &str, context: &str) -> Result<String, String> {
     let mut cursor = client
-        .query(sql)
+        .query_raw(sql)
         .with_setting("wait_end_of_query", "1")
         .with_setting("max_result_rows", MAX_RESULT_ROWS.to_string())
         .with_setting("max_result_bytes", MAX_RESULT_BYTES.to_string())
@@ -1211,7 +1213,7 @@ pub async fn insert_row(
     let (sql, payload) = build_insert_json_each_row(database, table, &values)?;
     let query = format!("{}\n{}", sql, payload);
     client
-        .query(&query)
+        .query_raw(&query)
         .execute()
         .await
         .map_err(|e| format!("插入数据失败: {}", e))?;
@@ -1397,7 +1399,7 @@ pub async fn run_sql_on_client(
     }
 
     client
-        .query(sql)
+        .query_raw(sql)
         .execute()
         .await
         .map_err(|e| format!("执行 ClickHouse SQL 失败: {}", e))?;
@@ -1924,6 +1926,124 @@ mod tests {
 
         let drop_database = format!("DROP DATABASE {database}");
         admin.query(&drop_database).execute().await.unwrap();
+    }
+
+    /// 离线检查：完整 SQL 中的 `?` 不是占位符，必须能走到发送请求这一步。
+    #[tokio::test]
+    async fn clickhouse_complete_sql_with_question_marks_reaches_the_server() {
+        let client = clickhouse_rs::Client::default().with_url("http://127.0.0.1:1");
+        let start = std::time::Instant::now;
+        let row = std::collections::HashMap::from([("v".to_string(), serde_json::json!("a?"))]);
+        let table = question_mark_table();
+        let errors = [
+            super::run_sql_on_client(&client, "SELECT 'a?'", true, start())
+                .await
+                .unwrap_err(),
+            super::run_sql_on_client(&client, "DROP TABLE `a?`", false, start())
+                .await
+                .unwrap_err(),
+            super::query_table_count(&client, "d", "t", Some("`v` = 'a?'"))
+                .await
+                .unwrap_err(),
+            super::insert_row(&client, "d", "t", row).await.unwrap_err(),
+            crate::db_ws::db::clickhouse_ddl::create_table(&client, "d", &table)
+                .await
+                .unwrap_err(),
+            crate::db_ws::db::schema_sync::clickhouse::execute_statement(
+                &client,
+                "ALTER TABLE t COMMENT COLUMN v 'a?'",
+            )
+            .await
+            .unwrap_err(),
+        ];
+        for error in errors {
+            assert!(!error.contains("unbound query argument"), "{error}");
+        }
+    }
+
+    fn question_mark_table() -> crate::db_ws::models::types::CreateTableRequest {
+        serde_json::from_value(serde_json::json!({
+            "table_name": "t?",
+            "columns": [{
+                "name": "v",
+                "column_type": "String",
+                "nullable": false,
+                "default_value": null,
+                "extra": "",
+                "comment": "列??注释?"
+            }],
+            "primary_keys": [],
+            "engine": "MergeTree",
+            "comment": "表?fields"
+        }))
+        .unwrap()
+    }
+
+    /// `??` 曾被静默改写成 `?`，因此逐一核对写入和读出的内容。
+    #[tokio::test]
+    #[ignore = "需要 CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD 指向隔离测试实例"]
+    async fn clickhouse_live_question_marks_are_kept_verbatim() {
+        use crate::db_ws::db::{clickhouse_ddl, schema_sync};
+
+        let database = format!("marks_{}", uuid::Uuid::new_v4().simple());
+        let client = live_client();
+        clickhouse_ddl::create_database(&client, &database)
+            .await
+            .unwrap();
+        clickhouse_ddl::create_table(&client, &database, &question_mark_table())
+            .await
+            .unwrap();
+        let columns = super::get_table_structure(&client, &database, "t?")
+            .await
+            .unwrap();
+        assert_eq!(columns[0].comment, "列??注释?");
+
+        let run = |sql: String| {
+            let client = client.clone().with_database(&database);
+            async move {
+                super::run_sql_on_client(&client, &sql, false, std::time::Instant::now())
+                    .await
+                    .unwrap_or_else(|error| panic!("{sql}: {error}"))
+                    .rows
+            }
+        };
+        for value in ["a?", "a??b", "?fields"] {
+            let row =
+                std::collections::HashMap::from([("v".to_string(), serde_json::json!(value))]);
+            super::insert_row(&client, &database, "t?", row)
+                .await
+                .unwrap();
+            let filter = format!("`v` = '{value}'");
+            let count = super::query_table_count(&client, &database, "t?", Some(&filter)).await;
+            assert_eq!(count, Ok(1), "{value}");
+            assert_eq!(
+                run(format!("SELECT '{value}'")).await,
+                Some(vec![vec![serde_json::json!(value)]])
+            );
+        }
+        assert_eq!(
+            run("SELECT 1 ? 'x' : 'y'".into()).await,
+            Some(vec![vec![serde_json::json!("x")]])
+        );
+        run("INSERT INTO `t?` VALUES ('编辑器??')".into()).await;
+        assert_eq!(
+            super::query_table_count(&client, &database, "t?", Some("`v` = '编辑器??'")).await,
+            Ok(1)
+        );
+
+        schema_sync::clickhouse::execute_statement(
+            &client,
+            &format!("ALTER TABLE `{database}`.`t?` COMMENT COLUMN v '同步??'"),
+        )
+        .await
+        .unwrap();
+        let columns = super::get_table_structure(&client, &database, "t?")
+            .await
+            .unwrap();
+        assert_eq!(columns[0].comment, "同步??");
+        clickhouse_ddl::drop_database(&client, &database)
+            .await
+            .unwrap();
     }
 
     #[test]
