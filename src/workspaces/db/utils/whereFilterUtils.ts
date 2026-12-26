@@ -48,9 +48,6 @@ export interface WhereFilterConfig {
 export type ColumnTypesMap = Record<string, string>;
 
 /**
- * 判断 MySQL 列类型是否为字符串类型（搜索时数字应格式化为字符串）
- */
-/**
  * 列为字符串语义时，「值为空」表示匹配空字符串 ''（需配合 columnTypes 使用）
  * 类型未在映射中出现时视为可按字符串字面量处理空串
  */
@@ -64,8 +61,24 @@ export function columnSupportsEmptyStringValue(
   return isStringColumnType(ct);
 }
 
+const CLICKHOUSE_WRAPPER_TYPE =
+  /^(?:Nullable|LowCardinality|SimpleAggregateFunction)\((.+)\)$/;
+
+/** 去掉 ClickHouse 的 Nullable、LowCardinality 等外层，取出实际存储的类型。 */
+function unwrapClickHouseType(columnType: string): string {
+  const inner = CLICKHOUSE_WRAPPER_TYPE.exec(columnType.trim())?.[1];
+  if (inner === undefined) return columnType.trim();
+  // SimpleAggregateFunction 的第一个参数是聚合函数名。
+  return unwrapClickHouseType(inner.replace(/^\w+,\s*/, ""));
+}
+
+/** 判断列类型是否为字符串类型：筛选和编辑时，数字形式的输入应保持为文本。 */
 export function isStringColumnType(columnType: string): boolean {
-  const lower = columnType.toLowerCase();
+  const type = unwrapClickHouseType(columnType);
+  // ClickHouse 的 String 区分大小写；citext 不在搜索路径中时带架构名。
+  if (/^(?:String|FixedString\(\d+\))$/.test(type)) return true;
+  if (/(?:^|\.)citext$/i.test(type)) return true;
+  const lower = type.toLowerCase();
   const stringTypes = [
     "char",
     "nchar",
@@ -105,9 +118,8 @@ export function buildWhereClause(
   if (!allowedColumns.includes(column)) return "";
 
   const col = escapeIdentifierForDialect(column, dialect);
-  const forceString =
-    operator === "LIKE" ||
-    (columnTypes && isStringColumnType(columnTypes[column] ?? ""));
+  const columnType = columnTypes?.[column] ?? "";
+  const forceString = operator === "LIKE" || isStringColumnType(columnType);
 
   if (NO_VALUE_OPERATORS.includes(operator as WhereOperator)) {
     return `${col} ${operator}`;

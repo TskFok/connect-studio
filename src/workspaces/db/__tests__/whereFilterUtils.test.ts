@@ -150,6 +150,42 @@ describe("whereFilterUtils", () => {
       expect(clause).toBe("`name` = NULL");
     });
 
+    it.each([
+      "String",
+      "FixedString(16)",
+      "LowCardinality(String)",
+      "Nullable(String)",
+      "LowCardinality(Nullable(FixedString(3)))",
+      "SimpleAggregateFunction(any, Nullable(String))",
+    ])("ClickHouse %s 列的数字应加引号", (type) => {
+      const build = (operator: WhereOperator, value: string) =>
+        buildWhereClause(
+          { column: "c", operator, value },
+          ["c"],
+          { c: type },
+          "clickhouse"
+        );
+      expect(build("=", "123")).toBe("`c` = '123'");
+      expect(build("IN", "1, 2")).toBe("`c` IN ('1', '2')");
+      expect(build("LIKE", "1%")).toBe("`c` LIKE '1%'");
+      expect(build("=", "")).toBe("`c` = ''");
+    });
+
+    it.each(["citext", "public.citext"])(
+      "PostgreSQL %s 列的数字应加引号，LIKE 不转换类型",
+      (type) => {
+        const build = (operator: WhereOperator, value: string) =>
+          buildWhereClause(
+            { column: "c", operator, value },
+            ["c"],
+            { c: type },
+            "postgres"
+          );
+        expect(build("=", "123")).toBe("\"c\" = '123'");
+        expect(build("LIKE", "1%")).toBe("\"c\" LIKE '1%'");
+      }
+    );
+
     it("字符串列搜索数字时应格式化为字符串", () => {
       const clause = buildWhereClause(
         { column: "name", operator: "=", value: "123" },
@@ -360,6 +396,15 @@ describe("whereFilterUtils", () => {
     });
     it("应识别 int 为非字符串类型", () => {
       expect(isStringColumnType("int")).toBe(false);
+    });
+    it.each([
+      "Array(String)",
+      "Map(String, String)",
+      "Nullable(UInt64)",
+      "LowCardinality(UInt8)",
+      "SimpleAggregateFunction(sum, UInt64)",
+    ])("ClickHouse %s 不是字符串类型", (type) => {
+      expect(isStringColumnType(type)).toBe(false);
     });
   });
 
