@@ -2,7 +2,7 @@
 
 use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::mysql_deferred_fields::{self, MysqlColumn, Projection};
-use crate::db_ws::db::mysql_rows::{binary_key_param, json_to_mysql_value};
+use crate::db_ws::db::mysql_rows::{binary_key_param, bit_param, json_to_mysql_value};
 use crate::db_ws::db::mysql_value::{mysql_binary_key_to_json, mysql_row_to_json};
 use crate::db_ws::db::result_budget::ResultBudget;
 use crate::db_ws::db::sql_utils::{esc_id, mysql_count_query, validate_where_clause};
@@ -105,6 +105,22 @@ pub(crate) async fn fetch_table_page_metadata(
         })
         .collect();
     Ok(metadata.with_primary_key_evidence(&complete_primary_keys))
+}
+
+/// 主键定位值对应的参数。
+fn key_param(metadata: &TableMetadata, key: &str, value: &JsonValue) -> MyValue {
+    let is_bit = metadata
+        .mysql_columns
+        .iter()
+        .any(|column| column.name == key && column.is_bit());
+    let converted = if is_bit {
+        bit_param(value)
+    } else if is_binary_key(metadata, key) {
+        binary_key_param(value)
+    } else {
+        None
+    };
+    json_to_mysql_value(converted.as_ref().unwrap_or(value))
 }
 
 fn is_binary_key(metadata: &TableMetadata, name: &str) -> bool {
@@ -347,12 +363,7 @@ pub async fn query_full_rows(pool: &Pool, request: FullRowsRequest) -> Result<Qu
     let params: Vec<MyValue> = values
         .iter()
         .zip(metadata.primary_keys.iter().cycle())
-        .map(|(value, key)| {
-            is_binary_key(&metadata, key)
-                .then(|| binary_key_param(value))
-                .flatten()
-                .map_or_else(|| json_to_mysql_value(value), |v| json_to_mysql_value(&v))
-        })
+        .map(|(value, key)| key_param(&metadata, key, value))
         .collect();
 
     let result = async {

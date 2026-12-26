@@ -2,7 +2,7 @@
 
 use crate::db_ws::db::batch_update::{build_batch_update_statements, BatchDialect, RowUpdate};
 use crate::db_ws::db::connection::get_conn_with_retry;
-use crate::db_ws::db::mysql_metadata::fetch_primary_key_types_on_conn;
+use crate::db_ws::db::mysql_metadata::fetch_key_and_bit_columns_on_conn;
 use crate::db_ws::db::mysql_value::binary_key_bytes;
 use crate::db_ws::db::row_locator::{primary_key_entries, primary_key_rows};
 use crate::db_ws::db::sql_utils::esc_id;
@@ -55,29 +55,68 @@ pub(crate) fn binary_key_param(value: &JsonValue) -> Option<JsonValue> {
     binary_key_bytes(text).map(|_| serde_json::json!({ BINARY_PARAM: text }))
 }
 
-/// 主键列，以及其中需要还原十六进制的二进制列。
+/// BIT 列的值对应的数值参数，接受非负整数和 `b'101'` 形式；都不是时返回 `None`。
+/// 以文本绑定时 MySQL 会写入字符的编码，如 `"5"` 变成 53。
+pub(crate) fn bit_param(value: &JsonValue) -> Option<JsonValue> {
+    match value {
+        JsonValue::String(text) => {
+            let text = text.trim();
+            let bits = text
+                .strip_prefix(['b', 'B'])
+                .and_then(|bits| bits.strip_prefix('\'')?.strip_suffix('\''));
+            let number = match bits {
+                Some(bits) => u64::from_str_radix(bits, 2),
+                None => text.parse(),
+            };
+            number.ok().map(JsonValue::from)
+        }
+        JsonValue::Number(number) if !number.is_u64() => None,
+        _ => Some(value.clone()),
+    }
+}
+
+/// 主键列，以及值需要转换后才能绑定的列。
 struct KeyColumns {
     names: Vec<String>,
+    /// 需要还原十六进制的二进制主键列。
     binary: Vec<String>,
+    /// 表中全部 BIT 列，不限于主键。
+    bit: Vec<String>,
 }
 
 impl KeyColumns {
     async fn load(conn: &mut Conn, database: &str, table: &str) -> Result<Self, String> {
-        let columns = fetch_primary_key_types_on_conn(conn, database, table).await?;
-        Ok(Self {
-            binary: columns
-                .iter()
-                .filter(|(_, data_type)| {
-                    let data_type = data_type.to_ascii_lowercase();
-                    data_type.ends_with("binary") || data_type.ends_with("blob")
-                })
-                .map(|(name, _)| name.clone())
-                .collect(),
-            names: columns.into_iter().map(|(name, _)| name).collect(),
-        })
+        let mut result = Self {
+            names: vec![],
+            binary: vec![],
+            bit: vec![],
+        };
+        for (name, data_type, is_key) in
+            fetch_key_and_bit_columns_on_conn(conn, database, table).await?
+        {
+            let data_type = data_type.to_ascii_lowercase();
+            if data_type == "bit" {
+                result.bit.push(name.clone());
+            }
+            if is_key {
+                if data_type.ends_with("binary") || data_type.ends_with("blob") {
+                    result.binary.push(name.clone());
+                }
+                result.names.push(name);
+            }
+        }
+        Ok(result)
     }
 
-    fn restore(&self, values: &mut HashMap<String, JsonValue>) {
+    /// 把界面上的二进制主键和 BIT 值转换为可以绑定的参数。
+    fn restore(&self, values: &mut HashMap<String, JsonValue>) -> Result<(), String> {
+        for name in &self.bit {
+            if let Some(value) = values.get_mut(name) {
+                *value = bit_param(value).ok_or_else(|| {
+                    format!("BIT 列 `{name}` 的值必须是非负整数或 b'101' 形式的位值：{value}")
+                })?;
+            }
+        }
         for name in &self.binary {
             if let Some(value) = values.get_mut(name) {
                 if let Some(param) = binary_key_param(value) {
@@ -85,6 +124,7 @@ impl KeyColumns {
                 }
             }
         }
+        Ok(())
     }
 }
 
@@ -172,14 +212,9 @@ pub async fn insert_row(
     }
 
     let mut conn = get_conn_with_retry(pool).await?;
-    if values
-        .values()
-        .any(|value| binary_key_param(value).is_some())
-    {
-        KeyColumns::load(&mut conn, database, table)
-            .await?
-            .restore(&mut values);
-    }
+    KeyColumns::load(&mut conn, database, table)
+        .await?
+        .restore(&mut values)?;
 
     let col_names: Vec<String> = values.keys().cloned().collect();
     let placeholders: Vec<&str> = vec!["?"; col_names.len()];
@@ -223,8 +258,8 @@ pub async fn update_row(
 
     let mut conn = get_conn_with_retry(pool).await?;
     let keys = KeyColumns::load(&mut conn, database, table).await?;
-    keys.restore(&mut primary_keys);
-    keys.restore(&mut updates);
+    keys.restore(&mut primary_keys)?;
+    keys.restore(&mut updates)?;
     let key = primary_key_entries(
         &keys.names,
         &primary_keys,
@@ -263,8 +298,8 @@ pub async fn batch_update_rows(
     let mut conn = get_conn_with_retry(pool).await?;
     let keys = KeyColumns::load(&mut conn, database, table).await?;
     for row in &mut rows {
-        keys.restore(&mut row.primary_keys);
-        keys.restore(&mut row.updates);
+        keys.restore(&mut row.primary_keys)?;
+        keys.restore(&mut row.updates)?;
     }
     let statements =
         build_batch_update_statements(BatchDialect::MySql, database, table, &keys.names, &rows)?;
@@ -343,7 +378,7 @@ pub async fn delete_rows(
     let mut conn = get_conn_with_retry(pool).await?;
     let keys = KeyColumns::load(&mut conn, database, table).await?;
     for row in &mut primary_keys {
-        keys.restore(row);
+        keys.restore(row)?;
     }
     let rows = primary_key_rows(&keys.names, &primary_keys, json_to_mysql_value)?;
     let (sql, params) = build_delete_statement(database, table, &rows);
@@ -358,6 +393,31 @@ pub async fn delete_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bit_params_are_numbers() {
+        for (value, expected) in [
+            (serde_json::json!("5"), Some(serde_json::json!(5))),
+            (serde_json::json!(" b'101' "), Some(serde_json::json!(5))),
+            (
+                serde_json::json!("18446744073709551615"),
+                Some(serde_json::json!(u64::MAX)),
+            ),
+            (serde_json::json!(5), Some(serde_json::json!(5))),
+            (serde_json::json!(true), Some(serde_json::json!(true))),
+            (JsonValue::Null, Some(JsonValue::Null)),
+            (serde_json::json!(""), None),
+            (serde_json::json!("abc"), None),
+            (serde_json::json!("b'2'"), None),
+            (serde_json::json!("18446744073709551616"), None),
+            (serde_json::json!(-1), None),
+            (serde_json::json!(1.5), None),
+        ] {
+            assert_eq!(bit_param(&value), expected, "{value}");
+        }
+        let max = bit_param(&serde_json::json!("18446744073709551615")).unwrap();
+        assert_eq!(json_to_mysql_value(&max), MyValue::UInt(u64::MAX));
+    }
 
     #[test]
     fn test_json_to_mysql_value_null() {

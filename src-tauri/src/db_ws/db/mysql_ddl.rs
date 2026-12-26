@@ -1,7 +1,7 @@
 //! MySQL 库/表/列 DDL：语句构建供预览与执行共用。
 
 use crate::db_ws::db::connection::get_conn_with_retry;
-use crate::db_ws::db::mysql_column_definition::merge_column_definition;
+use crate::db_ws::db::mysql_column_definition::{is_one_token, merge_column_definition};
 use crate::db_ws::db::mysql_metadata::{
     fetch_primary_keys, get_table_definition, get_table_structure,
 };
@@ -80,30 +80,78 @@ fn build_rename_database_tables_sql(
     Some(format!("RENAME TABLE {}", parts.join(", ")))
 }
 
-/// 默认值是字面量，除非是 `NULL`、`CURRENT_TIMESTAMP` 或 BIT 列的位值。
+/// 用户填写的默认值对应的子句。`NULL`、BIT 列的位值、函数调用、加括号的表达式和带单引号的字面量
+/// 按 SQL 写入，其余视为文本并加上引号。
 pub(super) fn build_default_clause(column_type: &str, default: &str) -> String {
-    let upper = default.trim().to_uppercase();
-    let is_bit_column = column_type
-        .get(..3)
-        .is_some_and(|name| name.eq_ignore_ascii_case("bit"));
-    if upper == "NULL"
-        || upper.starts_with("CURRENT_TIMESTAMP")
-        || (is_bit_column && is_bit_value(&upper))
-    {
-        format!("DEFAULT {default}")
+    let value = default.trim();
+    let is_sql = value.eq_ignore_ascii_case("NULL")
+        || (is_column_type(column_type, &["bit"]) && is_bit_value(value))
+        || (is_datetime_type(column_type) && starts_with_current_timestamp(value))
+        || (value.starts_with(['\'', '(']) && is_one_token(value));
+    if is_sql {
+        format!("DEFAULT {value}")
+    } else if is_function_call(value) {
+        // MySQL 8.0 要求表达式带括号，MariaDB 两种写法都接受。
+        format!("DEFAULT ({value})")
     } else {
         format!("DEFAULT {}", esc_str(default))
     }
 }
 
+/// 列类型的名称（不含长度和修饰符）是否为 `names` 之一。
+pub(super) fn is_column_type(column_type: &str, names: &[&str]) -> bool {
+    let name = column_type
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .next()
+        .unwrap_or_default();
+    names.iter().any(|other| name.eq_ignore_ascii_case(other))
+}
+
+/// 这两种类型的当前时间默认值不加括号，MySQL 5.7 才能接受。
+pub(super) fn is_datetime_type(column_type: &str) -> bool {
+    is_column_type(column_type, &["datetime", "timestamp"])
+}
+
+/// 之后可能还有精度或 `ON UPDATE`，时间列上不会是文本。
+fn starts_with_current_timestamp(value: &str) -> bool {
+    let upper = value.to_ascii_uppercase();
+    ["CURRENT_TIMESTAMP", "LOCALTIMESTAMP", "LOCALTIME", "NOW("]
+        .iter()
+        .any(|name| upper.starts_with(name))
+}
+
+/// 函数调用，或不带括号也能调用的当前时间函数。
+fn is_function_call(value: &str) -> bool {
+    let name_end = value
+        .find(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '$' | '.' | '`')))
+        .unwrap_or(value.len());
+    let (name, arguments) = value.split_at(name_end);
+    if arguments.is_empty() {
+        return [
+            "CURRENT_TIMESTAMP",
+            "CURRENT_DATE",
+            "CURRENT_TIME",
+            "LOCALTIMESTAMP",
+            "LOCALTIME",
+        ]
+        .iter()
+        .any(|function| name.eq_ignore_ascii_case(function));
+    }
+    !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && arguments.starts_with('(')
+        && is_one_token(arguments)
+}
+
 /// `b'101'` 或十进制整数。加引号后会变成字符串，BIT 列不接受。
-fn is_bit_value(upper: &str) -> bool {
+pub(super) fn is_bit_value(value: &str) -> bool {
+    let upper = value.to_ascii_uppercase();
     match upper
         .strip_prefix("B'")
         .and_then(|bits| bits.strip_suffix('\''))
     {
         Some(bits) => bits.chars().all(|c| matches!(c, '0' | '1')),
-        None => !upper.is_empty() && upper.chars().all(|c| c.is_ascii_digit()),
+        None => !value.is_empty() && value.chars().all(|c| c.is_ascii_digit()),
     }
 }
 
@@ -801,6 +849,151 @@ mod tests {
         ] {
             assert_eq!(build_default_clause(column_type, default), expected);
         }
+    }
+
+    #[test]
+    fn expression_defaults_are_written_as_sql_and_text_stays_quoted() {
+        for (column_type, default, expected) in [
+            ("varchar(36)", "(uuid())", "DEFAULT (uuid())"),
+            ("varchar(36)", "uuid()", "DEFAULT (uuid())"),
+            (
+                "varchar(9)",
+                "concat('a)', '\\'')",
+                "DEFAULT (concat('a)', '\\''))",
+            ),
+            ("json", " json_array() ", "DEFAULT (json_array())"),
+            // 时间列上的当前时间不加括号，5.7 才能接受。
+            ("datetime", "NOW()", "DEFAULT NOW()"),
+            ("DATETIME(3)", "now(3)", "DEFAULT now(3)"),
+            ("timestamp", "LOCALTIMESTAMP", "DEFAULT LOCALTIMESTAMP"),
+            ("varchar(30)", "NOW()", "DEFAULT (NOW())"),
+            ("date", "CURRENT_DATE", "DEFAULT (CURRENT_DATE)"),
+            // 带单引号的字面量按 SQL 写入，可用来表示形如函数调用的文本。
+            ("varchar(9)", "'uuid()'", "DEFAULT 'uuid()'"),
+            ("varchar(9)", "'it''s'", "DEFAULT 'it''s'"),
+            ("varchar(9)", "", "DEFAULT ''"),
+        ] {
+            assert_eq!(build_default_clause(column_type, default), expected);
+        }
+        for text in [
+            "guest",
+            "it's",
+            "foo (bar)",
+            "f(x) y",
+            "'x",
+            "'a' b",
+            "'a\\'",
+            "f(",
+            "f((a)",
+            "(a) or (b)",
+            "1(a)",
+            "\"a\"",
+            "NOW",
+            "CURRENT_TIMESTAMP is now",
+        ] {
+            assert_eq!(
+                build_default_clause("varchar(50)", text),
+                format!("DEFAULT {}", esc_str(text))
+            );
+        }
+    }
+
+    /// 新增列和建表时填写的默认值在插入行时的实际取值。
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+    async fn mysql_live_expression_defaults_take_effect() {
+        let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+        let pool = Pool::new(mysql_async::Opts::from_url(&url).unwrap());
+        let mut conn = pool.get_conn().await.unwrap();
+        let version: String = conn.query_first("SELECT VERSION()").await.unwrap().unwrap();
+        let database = "ddl_expression_defaults";
+        create_database(&pool, database, "utf8mb4", "utf8mb4_unicode_ci")
+            .await
+            .unwrap();
+        let mut columns = vec![
+            ("at", "datetime(3)", "NOW(3)", "at > '2020-01-01'"),
+            ("txt", "varchar(20)", "guest", "txt = 'guest'"),
+            ("quoted", "varchar(20)", "'uuid()'", "quoted = 'uuid()'"),
+            ("flag", "bit(4)", "b'101'", "flag = 5"),
+        ];
+        // MySQL 8.0.13 之前没有表达式默认值。
+        if !version.starts_with("5.7") {
+            columns.extend([
+                ("uid", "varchar(36)", "(uuid())", "length(uid) = 36"),
+                ("uid2", "varchar(36)", "uuid()", "length(uid2) = 36"),
+                ("made", "varchar(30)", "NOW()", "made LIKE '20%'"),
+                ("day", "date", "CURRENT_DATE", "day = CURRENT_DATE"),
+                ("low", "varchar(9)", "lower('A)')", "low = 'a)'"),
+            ]);
+        }
+        let id = CreateTableColumnDef {
+            name: "id".into(),
+            column_type: "int".into(),
+            nullable: false,
+            default_value: None,
+            extra: String::new(),
+            comment: String::new(),
+        };
+        let table = |name: &str, columns| CreateTableRequest {
+            table_name: name.into(),
+            columns,
+            primary_keys: vec!["id".into()],
+            engine: String::new(),
+            order_by: None,
+            comment: String::new(),
+        };
+        let definitions =
+            columns
+                .iter()
+                .map(|(name, column_type, default, _)| CreateTableColumnDef {
+                    name: name.to_string(),
+                    column_type: column_type.to_string(),
+                    nullable: true,
+                    default_value: Some(default.to_string()),
+                    ..id.clone()
+                });
+        let created = table(
+            "created",
+            [id.clone()].into_iter().chain(definitions).collect(),
+        );
+        create_table(&pool, database, &created).await.unwrap();
+        create_table(&pool, database, &table("added", vec![id]))
+            .await
+            .unwrap();
+        // 开启 binlog 的 MySQL 8.0 建表时接受 uuid()，但拒绝新增这样的列（错误 1674）。
+        let addable = |default: &str| {
+            version.contains("MariaDB") || !default.contains("uuid()") || default.starts_with('\'')
+        };
+        for (name, column_type, default, _) in columns.iter().filter(|c| addable(c.2)) {
+            let request = AddColumnRequest {
+                name: name.to_string(),
+                column_type: column_type.to_string(),
+                nullable: true,
+                default_value: Some(default.to_string()),
+                extra: String::new(),
+                comment: String::new(),
+                after_column: None,
+            };
+            add_column(&pool, database, "added", &request)
+                .await
+                .unwrap();
+        }
+        for name in ["created", "added"] {
+            conn.query_drop(format!("INSERT INTO {database}.{name} (id) VALUES (1)"))
+                .await
+                .unwrap();
+            for (column, _, default, check) in &columns {
+                if name == "added" && !addable(default) {
+                    continue;
+                }
+                let holds: Option<bool> = conn
+                    .query_first(format!("SELECT {check} FROM {database}.{name}"))
+                    .await
+                    .unwrap();
+                assert_eq!(holds, Some(true), "{name}.{column}");
+            }
+        }
+        drop_database(&pool, database).await.unwrap();
     }
 
     #[test]

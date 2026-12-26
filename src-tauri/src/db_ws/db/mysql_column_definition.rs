@@ -24,7 +24,7 @@ enum ClauseKind {
 }
 
 /// `start` 处的词的结束位置；括号连同其中的内容算一个词。
-fn token_end(sql: &str, start: usize) -> usize {
+pub(super) fn token_end(sql: &str, start: usize) -> usize {
     let tail = &sql[start..];
     let Some(first) = tail.chars().next() else {
         return sql.len();
@@ -44,6 +44,12 @@ fn token_end(sql: &str, start: usize) -> usize {
             .map_or(sql.len(), |len| start + len),
         c => start + c.len_utf8(),
     }
+}
+
+/// 整段内容是否恰好是一个词，即一个完整的字符串、名称或括号；引号或括号没有闭合时返回 `false`。
+pub(super) fn is_one_token(sql: &str) -> bool {
+    // 没有闭合时，后面的内容会被一并算入。
+    !sql.is_empty() && token_end(&format!("{sql} "), 0) == sql.len()
 }
 
 fn is_word(c: char) -> bool {

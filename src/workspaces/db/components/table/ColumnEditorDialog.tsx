@@ -39,7 +39,7 @@ const DEFAULT_TYPES: Partial<Record<DatabaseType, string>> = {
 
 const NO_TYPES: ReadonlySet<string> = new Set();
 
-/** MySQL 的默认值是不带引号的字面量，空字符串写作 '' 才能与“无默认值”区分。 */
+/** MySQL 返回的默认值不带引号，空字符串写作 '' 才能与“无默认值”区分。 */
 const MYSQL_EMPTY_STRING = "''";
 
 function toDefaultInput(value: string | null, databaseType: DatabaseType) {
@@ -61,7 +61,7 @@ function defaultValueHint(databaseType: DatabaseType) {
     return "留空表示无默认值；函数调用、加括号的表达式和带单引号的字面量按 SQL 执行，如 gen_random_uuid()，其他内容视为文本。";
   }
   return databaseType === "mysql"
-    ? "留空表示无默认值；空字符串请填 ''；可填 NULL、CURRENT_TIMESTAMP 等。"
+    ? "留空表示无默认值；空字符串请填 ''；NULL、CURRENT_TIMESTAMP、函数调用、加括号的表达式和带单引号的字面量按 SQL 执行，如 (uuid())，其他内容视为文本。"
     : "留空表示无默认值；可填 NULL、CURRENT_TIMESTAMP 等。";
 }
 

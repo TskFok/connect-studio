@@ -3,8 +3,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use mysql_async::{params, prelude::Queryable, Pool};
 
 use crate::db_ws::db::connection::get_conn_with_retry;
-use crate::db_ws::db::mysql_ddl::build_column_definition;
-use crate::db_ws::db::schema_compare::mysql::COLUMN_ORDER;
+use crate::db_ws::db::mysql_column_definition::is_one_token;
+use crate::db_ws::db::mysql_ddl::{is_bit_value, is_column_type, is_datetime_type};
+use crate::db_ws::db::schema_compare::mysql::{COLUMN_ORDER, EXPRESSION_DEFAULT};
 use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnOrder, TableSnapshot};
 use crate::db_ws::db::sql_utils::{
     esc_id, esc_str, validate_column_extra, validate_column_type, validate_engine_name,
@@ -834,36 +835,53 @@ fn source_column_definition(
     }
 
     let ordinary_extra = normalize_ordinary_extra(&column.extra)?;
+    let mut parts = vec![column.column_type.clone()];
+    parts.push(if column.nullable { "NULL" } else { "NOT NULL" }.to_string());
     if ordinary_extra.default_is_expression {
-        let mut parts = vec![column.column_type.clone()];
-        parts.push(if column.nullable { "NULL" } else { "NOT NULL" }.to_string());
-        let Some(default_value) = &column.default_value else {
+        let Some(expression) = &column.default_value else {
             return Err(format!(
                 "字段 {table_name}.{column_name} 标记为 DEFAULT_GENERATED 但缺少默认值，无法无损生成定义"
             ));
         };
-        if default_value.trim().is_empty() {
+        if expression.trim().is_empty() {
             return Err(format!(
                 "字段 {table_name}.{column_name} 的生成默认表达式为空，无法无损生成定义"
             ));
         }
-        parts.push(format!("DEFAULT {default_value}"));
-        if !ordinary_extra.ddl.is_empty() {
-            parts.push(ordinary_extra.ddl);
-        }
-        if !column.comment.is_empty() {
-            parts.push(format!("COMMENT {}", esc_str(&column.comment)));
-        }
-        return Ok(parts.join(" "));
+        parts.push(expression_default_clause(&column.column_type, expression));
+    } else if let Some(literal) = &column.default_value {
+        parts.push(literal_default_clause(&column.column_type, literal));
     }
+    if !ordinary_extra.ddl.is_empty() {
+        parts.push(ordinary_extra.ddl);
+    }
+    if !column.comment.is_empty() {
+        parts.push(format!("COMMENT {}", esc_str(&column.comment)));
+    }
+    Ok(parts.join(" "))
+}
 
-    Ok(build_column_definition(
-        &column.column_type,
-        column.nullable,
-        &column.default_value,
-        &ordinary_extra.ddl,
-        &column.comment,
-    ))
+/// 快照中的表达式默认值。MySQL 8.0 要求表达式带括号，只有时间列的当前时间例外。
+fn expression_default_clause(column_type: &str, expression: &str) -> String {
+    let bare = (is_datetime_type(column_type) && is_current_timestamp(expression))
+        || (expression.starts_with('(') && is_one_token(expression));
+    if bare {
+        format!("DEFAULT {expression}")
+    } else {
+        format!("DEFAULT ({expression})")
+    }
+}
+
+/// 快照中的字面量默认值。与用户填写的默认值不同，形如函数调用的内容也是文本。
+fn literal_default_clause(column_type: &str, literal: &str) -> String {
+    let bare = (is_datetime_type(column_type) && is_current_timestamp(literal))
+        || (is_column_type(column_type, &["bit"]) && is_bit_value(literal))
+        || (is_column_type(column_type, &["binary", "varbinary"]) && literal.starts_with("0x"));
+    if bare {
+        format!("DEFAULT {literal}")
+    } else {
+        format!("DEFAULT {}", esc_str(literal))
+    }
 }
 
 struct NormalizedOrdinaryExtra {
@@ -886,7 +904,7 @@ fn normalize_ordinary_extra(extra: &str) -> Result<NormalizedOrdinaryExtra, Stri
             ddl: "auto_increment".to_string(),
             default_is_expression: false,
         },
-        [token] if token == "DEFAULT_GENERATED" => NormalizedOrdinaryExtra {
+        [token] if token == EXPRESSION_DEFAULT => NormalizedOrdinaryExtra {
             ddl: String::new(),
             default_is_expression: true,
         },
@@ -899,7 +917,7 @@ fn normalize_ordinary_extra(extra: &str) -> Result<NormalizedOrdinaryExtra, Stri
             }
         }
         [generated, on, update, timestamp]
-            if generated == "DEFAULT_GENERATED"
+            if generated == EXPRESSION_DEFAULT
                 && on == "ON"
                 && update == "UPDATE"
                 && is_current_timestamp(timestamp) =>
@@ -1838,6 +1856,208 @@ mod tests {
         assert!(sql.contains("`token` char(36) NOT NULL DEFAULT (uuid())"));
         assert!(sql.contains("`id` bigint NOT NULL auto_increment"));
         assert!(!sql.contains("DEFAULT_GENERATED"));
+    }
+
+    #[test]
+    fn source_defaults_keep_the_distinction_between_text_and_expressions() {
+        for (column_type, default, extra, expected) in [
+            (
+                "varchar(36)",
+                "uuid()",
+                "DEFAULT_GENERATED",
+                "DEFAULT (uuid())",
+            ),
+            ("varchar(36)", "uuid()", "", "DEFAULT 'uuid()'"),
+            ("varchar(36)", "NULL", "", "DEFAULT 'NULL'"),
+            ("varchar(36)", "'a'", "", "DEFAULT '''a'''"),
+            (
+                "varchar(36)",
+                "CURRENT_TIMESTAMP",
+                "",
+                "DEFAULT 'CURRENT_TIMESTAMP'",
+            ),
+            ("text", "'a'", "DEFAULT_GENERATED", "DEFAULT ('a')"),
+            ("int", "(1 + 2)", "DEFAULT_GENERATED", "DEFAULT (1 + 2)"),
+            (
+                "int",
+                "(1) + (2)",
+                "DEFAULT_GENERATED",
+                "DEFAULT ((1) + (2))",
+            ),
+            ("int", "5", "", "DEFAULT '5'"),
+            ("bit(3)", "b'101'", "", "DEFAULT b'101'"),
+            ("binary(2)", "0x6162", "", "DEFAULT 0x6162"),
+            (
+                "datetime(3)",
+                "CURRENT_TIMESTAMP(3)",
+                "on update CURRENT_TIMESTAMP(3)",
+                "DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3)",
+            ),
+        ] {
+            let mut source = table("t", vec![("c", 1, column_type, false)]);
+            source.columns[0].1.default_value = Some(default.to_string());
+            source.columns[0].1.extra = extra.to_string();
+            let context = TablePlanContext {
+                target_database: "copy",
+                source: Some(&source),
+                target: None,
+                source_metadata: None,
+                target_metadata: None,
+                include_drops: false,
+            };
+            assert_eq!(
+                source_column_definition(&context, "t", "c", &source.columns[0].1).unwrap(),
+                format!("{column_type} NOT NULL {expected}")
+            );
+        }
+    }
+
+    /// 把源库的表同步到空的目标库，两端的默认值必须相同且再次对比没有差异。
+    ///
+    /// 目标默认与源在同一服务器；设置 `DB_CONNECT_TEST_MYSQL_TARGET_URL` 后同步到另一服务器，
+    /// 用来验证 MySQL 与 MariaDB 之间的对比。
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+    async fn mysql_live_sync_reproduces_column_defaults() {
+        use crate::db_ws::db::schema_compare::mysql::load_snapshot;
+
+        let connect = |url: &str| {
+            let opts =
+                mysql_async::OptsBuilder::from_opts(mysql_async::Opts::from_url(url).unwrap())
+                    .setup(vec!["SET NAMES utf8mb4"]);
+            Pool::new(opts)
+        };
+        let source_url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+        let target_url = std::env::var("DB_CONNECT_TEST_MYSQL_TARGET_URL").ok();
+        let source_pool = connect(&source_url);
+        let target_pool = connect(target_url.as_deref().unwrap_or(&source_url));
+        // 库名带随机后缀，多个测试进程可以同时使用一台服务器。
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let source_db = &format!("sync_source_{suffix}");
+        let target_db = &format!("sync_target_{suffix}");
+        for (pool, database) in [(&source_pool, source_db), (&target_pool, target_db)] {
+            let sql = format!(
+                "CREATE DATABASE {database} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"
+            );
+            execute_statement(pool, &sql).await.unwrap();
+        }
+        let mut conn = source_pool.get_conn().await.unwrap();
+        let version: String = conn.query_first("SELECT VERSION()").await.unwrap().unwrap();
+        // MySQL 8.0.13 之前没有表达式默认值。
+        let expressions = if version.starts_with("5.7") {
+            ""
+        } else {
+            r#", uid varchar(36) DEFAULT (uuid()),
+               joined varchar(50) DEFAULT (concat('a\'b', '\\', "x")),
+               body text DEFAULT ('it''s'),
+               summed int DEFAULT (1 + 2),
+               made varchar(30) DEFAULT (now())"#
+        };
+        conn.query_drop(format!(
+            r"CREATE TABLE {source_db}.items (
+                id int NOT NULL PRIMARY KEY,
+                nothing varchar(20),
+                txt varchar(20) NOT NULL DEFAULT 'abc',
+                quoted varchar(20) DEFAULT 'it''s \\ \n',
+                empty_text varchar(20) DEFAULT '',
+                null_text varchar(20) DEFAULT 'NULL',
+                call_text varchar(30) DEFAULT 'current_timestamp()',
+                number int DEFAULT -5,
+                price decimal(10,2) DEFAULT 1.5,
+                flag bit(3) DEFAULT b'101',
+                choice enum('a','b') DEFAULT 'a',
+                day date DEFAULT '2024-01-01',
+                raw_bytes varbinary(8) DEFAULT 'ab',
+                fixed binary(3) DEFAULT 'a',
+                doubled int GENERATED ALWAYS AS (number * 2) VIRTUAL,
+                created datetime(3) DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+                stamped timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP
+                {expressions}
+            ) ENGINE=InnoDB"
+        ))
+        .await
+        .unwrap();
+
+        let load = async |pool: &Pool, database: &str| {
+            let tables = load_snapshot(pool, database).await.unwrap();
+            let metadata = load_metadata(pool, database).await.unwrap();
+            (tables.into_iter().next(), metadata.into_values().next())
+        };
+        let (source, source_metadata) = load(&source_pool, source_db).await;
+        // 先在空库中建表，再把被改动的默认值同步回来。
+        for changes in [
+            &[][..],
+            &[
+                "txt SET DEFAULT 'changed'",
+                "quoted DROP DEFAULT",
+                "flag DROP DEFAULT",
+            ],
+        ] {
+            for change in changes {
+                let sql = format!("ALTER TABLE {target_db}.items ALTER {change}");
+                execute_statement(&target_pool, &sql).await.unwrap();
+            }
+            let (target, target_metadata) = load(&target_pool, target_db).await;
+            let plan = plan_table(TablePlanContext {
+                target_database: target_db,
+                source: source.as_ref(),
+                target: target.as_ref(),
+                source_metadata: source_metadata.as_ref(),
+                target_metadata: target_metadata.as_ref(),
+                include_drops: false,
+            });
+            assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+            for sql in all_sql(&plan) {
+                execute_statement(&target_pool, sql)
+                    .await
+                    .unwrap_or_else(|error| panic!("{error}\n{sql}"));
+            }
+            let (target, _) = load(&target_pool, target_db).await;
+            let (source, target) = (source.as_ref().unwrap(), target.unwrap());
+            for ((name, expected), (_, actual)) in source.columns.iter().zip(&target.columns) {
+                assert_eq!(
+                    (&actual.default_value, &actual.extra),
+                    (&expected.default_value, &expected.extra),
+                    "{name}"
+                );
+            }
+        }
+
+        let mut target_conn = target_pool.get_conn().await.unwrap();
+        if target_url.is_none() {
+            let mut definitions = Vec::new();
+            for database in [source_db, target_db] {
+                let row: Option<(String, String)> = conn
+                    .query_first(format!("SHOW CREATE TABLE {database}.items"))
+                    .await
+                    .unwrap();
+                definitions.push(row.unwrap().1);
+            }
+            assert_eq!(definitions[1], definitions[0]);
+        }
+        let mut columns = "nothing, txt, quoted, empty_text, null_text, call_text, number, price, \
+                           flag + 0, choice, day, hex(raw_bytes), hex(fixed)"
+            .to_string();
+        if !expressions.is_empty() {
+            columns.push_str(", length(uid), joined, body, summed");
+        }
+        let mut rows = Vec::new();
+        for (conn, database) in [(&mut conn, source_db), (&mut target_conn, target_db)] {
+            conn.query_drop(format!("INSERT INTO {database}.items (id) VALUES (1)"))
+                .await
+                .unwrap();
+            let row: Option<mysql_async::Row> = conn
+                .query_first(format!("SELECT {columns} FROM {database}.items"))
+                .await
+                .unwrap();
+            rows.push(row.unwrap().unwrap());
+        }
+        assert_eq!(rows[1], rows[0]);
+        for (pool, database) in [(&source_pool, source_db), (&target_pool, target_db)] {
+            execute_statement(pool, &format!("DROP DATABASE {database}"))
+                .await
+                .unwrap();
+        }
     }
 
     #[test]
