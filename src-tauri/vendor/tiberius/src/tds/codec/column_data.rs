@@ -731,6 +731,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn udt_decodes_as_binary() {
+        // hierarchyid: max byte size, database, schema, type, assembly-qualified name.
+        let mut buf = BytesMut::new();
+        buf.put_u8(VarLenType::Udt as u8);
+        buf.put_u16_le(892);
+        for name in ["master", "sys", "hierarchyid"] {
+            buf.put_u8(name.len() as u8);
+            name.encode_utf16().for_each(|chr| buf.put_u16_le(chr));
+        }
+        let assembly = "Microsoft.SqlServer.Types.SqlHierarchyId";
+        buf.put_u16_le(assembly.len() as u16);
+        assembly.encode_utf16().for_each(|chr| buf.put_u16_le(chr));
+        // The value is always partially length-prefixed: two chunks, then a NULL.
+        buf.put_u64_le(3);
+        buf.put_u32_le(2);
+        buf.extend_from_slice(&[0x5b, 0x40]);
+        buf.put_u32_le(1);
+        buf.put_u8(0x07);
+        buf.put_u32_le(0);
+        buf.put_u64_le(0xffffffffffffffff);
+
+        let reader = &mut buf.into_sql_read_bytes();
+        let ti = TypeInfo::decode(reader).await.unwrap();
+        for expected in [Some(Cow::from(vec![0x5b, 0x40, 0x07])), None] {
+            assert_eq!(
+                ColumnData::decode(reader, &ti).await.unwrap(),
+                ColumnData::Binary(expected)
+            );
+        }
+        reader
+            .read_u8()
+            .await
+            .expect_err("decode must consume entire buffer");
+    }
+
+    #[tokio::test]
     async fn i32_with_varlen_int() {
         test_round_trip(
             TypeInfo::VarLenSized(VarLenContext::new(VarLenType::Intn, 4, None)),

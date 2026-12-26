@@ -391,7 +391,7 @@ async fn sqlserver_live_pages_tables_with_unsortable_columns() {
         table,
         page,
         page_size: 2,
-        // 驱动不能读取 CLR 类型的值，只选能读取的列。
+        // 驱动不能读取 sql_variant 的值，只选能读取的列。
         select_columns: Some(vec!["n".to_string()]),
         ..TableDataRequest::default()
     };
@@ -411,7 +411,7 @@ async fn sqlserver_live_pages_tables_with_unsortable_columns() {
         }
     }
     let mut only = Vec::new();
-    for index in 0..4 {
+    for index in 0..unsortable.len() {
         let first = page(&pool, schema, &format!("only{index}"), 1).await;
         let second = page(&pool, schema, &format!("only{index}"), 2).await;
         only.push((first.len(), second.len()));
@@ -436,7 +436,7 @@ async fn sqlserver_live_pages_tables_with_unsortable_columns() {
             "{prefix} {kind}"
         );
     }
-    assert_eq!(only, [(2, 1); 4]);
+    assert_eq!(only, [(2, 1); 7]);
 }
 
 /// 行数超过单条语句的参数上限时分批处理：读取合并结果，删除保持整体成功或整体回滚。
@@ -527,4 +527,99 @@ async fn sqlserver_live_large_row_sets() {
     assert_eq!(deleted, (Ok(ROWS as u64), Ok(ROWS as u64)));
     assert_eq!(after_delete, "0/0");
     assert_eq!(open, "0");
+}
+
+/// CLR 类型的列按二进制显示，不影响同一行其他列的读取和编辑。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_reads_clr_columns() {
+    let (pool, adapter) = sqlserver_live_adapter();
+    let schema = "adapter_clr";
+    for sql in [
+        "CREATE SCHEMA adapter_clr",
+        "CREATE TABLE adapter_clr.items (id int PRIMARY KEY, h hierarchyid, g geography, \
+           m geometry, name nvarchar(10))",
+        // 第 2 行的值超过 8000 字节，会分成多段传输；空层级 / 的长度为 0。
+        "INSERT INTO adapter_clr.items VALUES \
+           (1, '/1/2/', geography::Point(1, 2, 4326), geometry::Point(1, 2, 0), N'a'), \
+           (2, '/', NULL, geometry::STGeomFromText(CONCAT('LINESTRING(', (SELECT \
+              STRING_AGG(CAST(CONCAT(n, ' ', n % 7) AS varchar(max)), ',') FROM \
+              (SELECT TOP (3000) ROW_NUMBER() OVER (ORDER BY (SELECT 0)) AS n \
+               FROM sys.all_columns) x), ')'), 0), N'b'), \
+           (3, NULL, NULL, NULL, N'c')",
+        "CREATE TABLE adapter_clr.tree (node hierarchyid PRIMARY KEY, name nvarchar(10))",
+        "INSERT INTO adapter_clr.tree VALUES ('/1/', N'a'), ('/2/', N'b')",
+    ] {
+        run(&pool, sql).await;
+    }
+    run(
+        &pool,
+        "CREATE VIEW adapter_clr.items_view AS SELECT * FROM adapter_clr.items",
+    )
+    .await;
+    let mut expected = Vec::new();
+    for (id, name) in [(1, "a"), (2, "b"), (3, "c")] {
+        let mut values = vec![json!(id)];
+        for column in ["h", "g", "m"] {
+            let sql = format!(
+                "SELECT CONCAT('[binary ', DATALENGTH({column}), ' bytes]') \
+                 FROM adapter_clr.items WHERE id = {id} AND {column} IS NOT NULL"
+            );
+            let value = text(&pool, &sql).await;
+            values.push(if value.is_empty() {
+                Value::Null
+            } else {
+                json!(value)
+            });
+        }
+        values.push(json!(name));
+        expected.push(values);
+    }
+
+    let mut table = page(&pool, schema, "items", 1).await;
+    table.extend(page(&pool, schema, "items", 2).await);
+    let mut view = page(&pool, schema, "items_view", 1).await;
+    view.extend(page(&pool, schema, "items_view", 2).await);
+    let sql = "SELECT * FROM adapter_clr.items ORDER BY id";
+    let script = adapter.execute_sql(None, sql, true, None).await;
+    let keys = (1..=3).map(|id| row(json!({"id": id}))).collect();
+    let full = query_full_rows_by_primary_keys(&pool, schema, "items", keys).await;
+    let updated = update_row(
+        &pool,
+        schema,
+        "items",
+        row(json!({"id": 1})),
+        row(json!({"name": "z"})),
+    )
+    .await;
+    let kept = text(
+        &pool,
+        "SELECT CONCAT(h.ToString(), ' ', g.STAsText(), ' ', name) FROM adapter_clr.items WHERE id = 1",
+    )
+    .await;
+    // 显示的占位文本不能定位行：应当报错，不能改到其他行。
+    let tree = page(&pool, schema, "tree", 1).await;
+    let key = row(json!({"node": tree[0][0]}));
+    let by_node = delete_rows(&pool, schema, "tree", vec![key]).await;
+    let nodes = text(&pool, "SELECT CONCAT(COUNT(*), '') FROM adapter_clr.tree").await;
+    for sql in [
+        "DROP VIEW adapter_clr.items_view",
+        "DROP TABLE adapter_clr.items, adapter_clr.tree",
+        "DROP SCHEMA adapter_clr",
+    ] {
+        run(&pool, sql).await;
+    }
+
+    assert_eq!(expected[1][1], json!("[binary 0 bytes]"));
+    assert_eq!(expected[2][1..4], [Value::Null, Value::Null, Value::Null]);
+    assert!(expected[1][3].as_str().unwrap().len() > "[binary 8000 bytes]".len());
+    assert_eq!(table, expected);
+    // 视图没有定位键，按可排序的列排列，这里首先是 id。
+    assert_eq!(view, expected);
+    assert_eq!(script.unwrap().rows.unwrap(), expected);
+    assert_eq!(full.unwrap().rows, expected);
+    assert_eq!((updated, kept.as_str()), (Ok(1), "/1/2/ POINT (2 1) z"));
+    assert_eq!(tree.len(), 2);
+    assert!(by_node.is_err());
+    assert_eq!(nodes, "2");
 }

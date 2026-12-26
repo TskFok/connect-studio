@@ -149,7 +149,7 @@ uint_enum! {
         NVarchar = 0xE7,
         NChar = 0xEF,
         Xml = 0xF1,
-        // not supported yet
+        // decoded as binary, encoding is not supported yet
         Udt = 0xF0,
         Text = 0x23,
         Image = 0x22,
@@ -189,7 +189,7 @@ uint_enum! {
         NVarchar = 0xE7,
         NChar = 0xEF,
         Xml = 0xF1,
-        // not supported yet
+        // decoded as binary, encoding is not supported yet
         Udt = 0xF0,
         Text = 0x23,
         Image = 0x22,
@@ -288,6 +288,20 @@ impl TypeInfo {
                     schema,
                     size: 0xfffffffffffffffe_usize,
                 })
+            }
+            Ok(VarLenType::Udt) => {
+                let max_byte_size = src.read_u16_le().await? as usize;
+                // Database, schema and type name, then the assembly-qualified name.
+                for _ in 0..3 {
+                    src.read_b_varchar().await?;
+                }
+                src.read_us_varchar().await?;
+
+                Ok(TypeInfo::VarLenSized(VarLenContext::new(
+                    VarLenType::Udt,
+                    max_byte_size,
+                    None,
+                )))
             }
             Ok(ty) => {
                 let len = match ty {
