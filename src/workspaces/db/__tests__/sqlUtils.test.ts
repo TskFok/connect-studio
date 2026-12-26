@@ -433,7 +433,54 @@ describe("sqlUtils", () => {
       ).toBe("UPDATE `db`.`t` SET `name` = 'x' WHERE `id` = 0x00FF;");
       expect(
         mysqlBinaryKeyColumns(["id"], () => "binary(2)", "sqlite")
-      ).toEqual(new Set());
+      ).toBeUndefined();
+    });
+
+    it("MySQL BIT 列按数值输出，超出安全整数的值不加引号", () => {
+      const types: Record<string, string> = {
+        id: "bit(64)",
+        flags: "BIT(64)",
+        name: "varchar(20)",
+      };
+      const literals = mysqlBinaryKeyColumns(
+        ["id"],
+        (column) => types[column],
+        "mysql"
+      );
+      const max = "18446744073709551615";
+      expect(
+        generateInsertStatements(
+          "t",
+          ["id", "flags", "name"],
+          [
+            { id: max, flags: "b'101'", name: max },
+            { id: 5, flags: null, name: "1" },
+          ],
+          [],
+          "mysql",
+          undefined,
+          literals
+        )
+      ).toBe(
+        [
+          `INSERT INTO \`t\` (\`id\`, \`flags\`, \`name\`) VALUES (${max}, b'101', '${max}');`,
+          "INSERT INTO `t` (`id`, `flags`, `name`) VALUES (5, NULL, '1');",
+        ].join("\n")
+      );
+      expect(
+        generateUpdateStatements(
+          "db",
+          "t",
+          [
+            { primaryKeys: { id: max }, colName: "flags", newValue: "7" },
+            { primaryKeys: { id: max }, colName: "name", newValue: "7" },
+          ],
+          "mysql",
+          literals
+        )
+      ).toBe(
+        `UPDATE \`db\`.\`t\` SET \`flags\` = 7, \`name\` = '7' WHERE \`id\` = ${max};`
+      );
     });
 
     it("应该在 INSERT 字符串值中保留反斜杠双引号内容", () => {

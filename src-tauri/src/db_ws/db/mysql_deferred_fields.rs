@@ -27,6 +27,10 @@ impl MysqlColumn {
     pub fn is_binary(&self) -> bool {
         self.deferred_kind() == Some("binary")
     }
+    /// BIT 列以数值展示，绑定参数时也须是数值，见 `bit_param`。
+    pub fn is_bit(&self) -> bool {
+        self.data_type == "bit"
+    }
     fn can_locate(&self) -> bool {
         // 仅允许现有 JSON 展示转换可无损往返的主键；小数、时间和二进制保守回退。
         matches!(
@@ -36,6 +40,7 @@ impl MysqlColumn {
                 | "mediumint"
                 | "int"
                 | "bigint"
+                | "bit"
                 | "char"
                 | "varchar"
                 | "tinytext"
@@ -62,6 +67,7 @@ impl MysqlColumn {
                     text.parse::<i64>().is_ok()
                 }
             }
+            "bit" => text.parse::<u64>().is_ok(),
             "decimal" | "numeric" | "float" | "double" => {
                 text.parse::<f64>().is_ok_and(f64::is_finite)
             }
@@ -587,7 +593,6 @@ mod tests {
             "float",
             "double",
             "varbinary",
-            "bit",
             "datetime",
             "timestamp",
             "time",
@@ -595,6 +600,26 @@ mod tests {
             let mut c = cols();
             c[0].data_type = kind.into();
             assert_eq!(Projection::new(&c, &["id".into()], true, None).sql, "*");
+        }
+    }
+
+    #[test]
+    fn bit_primary_keys_are_located_by_number() {
+        let mut columns = cols();
+        columns[0].data_type = "bit".into();
+        let key = ["id".to_string()];
+        assert_ne!(Projection::new(&columns, &key, true, None).sql, "*");
+        let selected = ["body".to_string()];
+        for (value, valid) in [
+            (json!(5), true),
+            (json!("18446744073709551615"), true),
+            (json!("\u{1}"), false),
+            (json!(-1), false),
+        ] {
+            let locators = [HashMap::from([("id".into(), value)])];
+            let result =
+                full_rows_query("db", "t", &columns, &key, true, &locators, Some(&selected));
+            assert_eq!(result.is_ok(), valid);
         }
     }
 

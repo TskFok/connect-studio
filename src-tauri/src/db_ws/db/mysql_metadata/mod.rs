@@ -421,21 +421,28 @@ pub async fn fetch_primary_keys_on_conn(
     database: &str,
     table: &str,
 ) -> Result<Vec<String>, String> {
-    let columns = fetch_primary_key_types_on_conn(conn, database, table).await?;
-    Ok(columns.into_iter().map(|(name, _)| name).collect())
+    let columns = fetch_key_and_bit_columns_on_conn(conn, database, table).await?;
+    Ok(columns
+        .into_iter()
+        .filter(|(_, _, is_key)| *is_key)
+        .map(|(name, _, _)| name)
+        .collect())
 }
 
-/// 主键列及其数据类型。没有主键时，MySQL 把非空的单列唯一键也标为 `PRI`，它不在 PRIMARY 约束中。
-pub async fn fetch_primary_key_types_on_conn(
+/// 写入行时需要了解的列：按主键中的顺序排列的主键列，以及值需要转换的 BIT 列。
+/// 依次为列名、数据类型和是否为主键列。
+/// 没有主键时，MySQL 把非空的单列唯一键也标为 `PRI`，它不在 PRIMARY 约束中。
+pub async fn fetch_key_and_bit_columns_on_conn(
     conn: &mut Conn,
     database: &str,
     table: &str,
-) -> Result<Vec<(String, String)>, String> {
+) -> Result<Vec<(String, String, bool)>, String> {
     let query = format!(
-        "SELECT c.COLUMN_NAME, c.DATA_TYPE FROM INFORMATION_SCHEMA.COLUMNS c \
+        "SELECT c.COLUMN_NAME, c.DATA_TYPE, c.COLUMN_KEY = 'PRI' FROM INFORMATION_SCHEMA.COLUMNS c \
          LEFT JOIN INFORMATION_SCHEMA.KEY_COLUMN_USAGE k ON k.TABLE_SCHEMA = c.TABLE_SCHEMA \
           AND k.TABLE_NAME = c.TABLE_NAME AND k.COLUMN_NAME = c.COLUMN_NAME AND k.CONSTRAINT_NAME = 'PRIMARY' \
-         WHERE c.TABLE_SCHEMA = {} AND c.TABLE_NAME = {} AND c.COLUMN_KEY = 'PRI' \
+         WHERE c.TABLE_SCHEMA = {} AND c.TABLE_NAME = {} \
+          AND (c.COLUMN_KEY = 'PRI' OR c.DATA_TYPE = 'bit') \
          ORDER BY k.ORDINAL_POSITION, c.ORDINAL_POSITION",
         esc_str(database),
         esc_str(table)

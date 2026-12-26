@@ -106,6 +106,11 @@ pub fn mysql_value_to_json(v: &MyValue) -> JsonValue {
 pub fn mysql_value_to_json_typed(v: &MyValue, col_type: Option<ColumnType>) -> JsonValue {
     if let MyValue::Bytes(b) = v {
         if let Some(ct) = col_type {
+            // BIT 以大端字节返回，最多 64 位，按数值显示。
+            if ct == ColumnType::MYSQL_TYPE_BIT {
+                let bits = b.iter().fold(0, |bits, &byte| bits << 8 | u64::from(byte));
+                return mysql_value_to_json(&MyValue::UInt(bits));
+            }
             // 小数超出 f64 能还原的位数时保留文本。
             if matches!(
                 ct,
@@ -391,6 +396,26 @@ mod tests {
         assert_eq!(
             mysql_value_to_json(&MyValue::Float(1.1)),
             serde_json::json!(1.1)
+        );
+    }
+
+    #[test]
+    fn bit_column_is_shown_as_a_number() {
+        for (bytes, expected) in [
+            (&[1][..], serde_json::json!(1)),
+            (&[0], serde_json::json!(0)),
+            (&[0, 0x35], serde_json::json!(53)),
+            (&[2, 5], serde_json::json!(517)),
+            (&[0xff; 8], serde_json::json!("18446744073709551615")),
+        ] {
+            let value = MyValue::Bytes(bytes.to_vec());
+            assert_eq!(
+                mysql_value_to_json_typed(&value, Some(ColumnType::MYSQL_TYPE_BIT)),
+                expected
+            );
+        }
+        assert!(
+            mysql_value_to_json_typed(&MyValue::NULL, Some(ColumnType::MYSQL_TYPE_BIT)).is_null()
         );
     }
 

@@ -309,37 +309,52 @@ export function formatSqlValue(
   return stringLiteralForDialect(String(value), dialect);
 }
 
-/**
- * MySQL 二进制主键列。后端把其中不可读的内容写成 `0x…`，生成 SQL 时须作为十六进制字面量而不是字符串。
- */
+/** MySQL 中部分文本值不能加引号的列。 */
+export interface MysqlLiteralColumns {
+  /** 二进制主键列，后端把其中不可读的内容写成 `0x…`，须作为十六进制字面量。 */
+  binaryKeys: ReadonlySet<string>;
+  /** BIT 列，加引号的数字会按字符编码写入。 */
+  isBit: (column: string) => boolean;
+}
+
+/** 找出生成 SQL 时需要特殊处理的 MySQL 列；其他数据库返回 `undefined`。 */
 export function mysqlBinaryKeyColumns(
   primaryKeyColumns: readonly string[],
   columnType: (column: string) => string | undefined,
   dialect: DatabaseType
-): ReadonlySet<string> {
-  return new Set(
-    dialect === "mysql"
-      ? primaryKeyColumns.filter((column) =>
-          /^(?:(?:var)?binary|(?:tiny|medium|long)?blob)\b/i.test(
-            columnType(column)?.trim() ?? ""
-          )
-        )
-      : []
-  );
+): MysqlLiteralColumns | undefined {
+  if (dialect !== "mysql") return undefined;
+  const typeMatches = (column: string, pattern: RegExp) =>
+    pattern.test(columnType(column)?.trim() ?? "");
+  return {
+    binaryKeys: new Set(
+      primaryKeyColumns.filter((column) =>
+        typeMatches(column, /^(?:(?:var)?binary|(?:tiny|medium|long)?blob)\b/i)
+      )
+    ),
+    isBit: (column) => typeMatches(column, /^bit\b/i),
+  };
 }
 
-/** 格式化某一列的值；`binaryKeys` 中的列按十六进制字面量输出 `0x…`。 */
+/** 格式化某一列的值；`literals` 指出的十六进制和位值原样输出。 */
 function formatColumnValue(
   column: string,
   value: unknown,
   dialect: DatabaseType,
-  binaryKeys?: ReadonlySet<string>
+  literals?: MysqlLiteralColumns
 ): string {
-  return typeof value === "string" &&
-    binaryKeys?.has(column) &&
-    /^0x(?:[0-9a-f]{2})+$/i.test(value)
-    ? value
-    : formatSqlValue(value, dialect);
+  if (typeof value === "string" && literals) {
+    if (
+      literals.binaryKeys.has(column) &&
+      /^0x(?:[0-9a-f]{2})+$/i.test(value)
+    ) {
+      return value;
+    }
+    if (/^(?:\d+|b'[01]+')$/i.test(value.trim()) && literals.isBit(column)) {
+      return value.trim();
+    }
+  }
+  return formatSqlValue(value, dialect);
 }
 
 /** 按表列顺序保留勾选列，忽略不在表结构中的名字。 */
@@ -368,7 +383,7 @@ export function columnsMissingInsertValues(
  * @param excludeColumns 需要排除的列 (主键列)
  * @param dialect 数据库方言，决定标识符引用与字面量格式
  * @param exportOptions SQL 文件可指定 schema 并保留标识列值
- * @param binaryKeys 见 {@link mysqlBinaryKeyColumns}
+ * @param literals 见 {@link mysqlBinaryKeyColumns}
  */
 export function generateInsertStatements(
   tableName: string,
@@ -377,7 +392,7 @@ export function generateInsertStatements(
   excludeColumns: string[] = [],
   dialect: DatabaseType = "mysql",
   exportOptions?: { schema?: string; preserveIdentity?: boolean },
-  binaryKeys?: ReadonlySet<string>
+  literals?: MysqlLiteralColumns
 ): string {
   const cols = allColumns.filter((c) => !excludeColumns.includes(c));
   if (cols.length === 0 || rows.length === 0) return "";
@@ -396,7 +411,7 @@ export function generateInsertStatements(
 
   const statements = rows.map((row) => {
     const values = cols.map((col) =>
-      formatColumnValue(col, row[col], dialect, binaryKeys)
+      formatColumnValue(col, row[col], dialect, literals)
     );
     return `INSERT INTO ${tableRef} (${colsPart})${override} VALUES (${values.join(", ")});`;
   });
@@ -449,7 +464,7 @@ function primaryKeysToRowKey(primaryKeys: Record<string, unknown>): string {
  * @param table 表名
  * @param changes 待提交修改列表，每项包含 primaryKeys、colName、newValue
  * @param dialect 数据库方言，决定标识符引用与字面量格式
- * @param binaryKeys 见 {@link mysqlBinaryKeyColumns}
+ * @param literals 见 {@link mysqlBinaryKeyColumns}
  */
 export function generateUpdateStatements(
   database: string,
@@ -460,7 +475,7 @@ export function generateUpdateStatements(
     newValue: unknown;
   }>,
   dialect: DatabaseType = "mysql",
-  binaryKeys?: ReadonlySet<string>
+  literals?: MysqlLiteralColumns
 ): string {
   const tableRef = `${escapeIdentifierForDialect(database, dialect)}.${escapeIdentifierForDialect(table, dialect)}`;
   const byRow = new Map<
@@ -488,13 +503,13 @@ export function generateUpdateStatements(
         .sort(([a], [b]) => a.localeCompare(b))
         .map(
           ([k, v]) =>
-            `${escapeIdentifierForDialect(k, dialect)} = ${formatColumnValue(k, v, dialect, binaryKeys)}`
+            `${escapeIdentifierForDialect(k, dialect)} = ${formatColumnValue(k, v, dialect, literals)}`
         )
         .join(" AND ");
       const setClause = cols
         .map(
           (c) =>
-            `${escapeIdentifierForDialect(c.colName, dialect)} = ${formatColumnValue(c.colName, c.newValue, dialect, binaryKeys)}`
+            `${escapeIdentifierForDialect(c.colName, dialect)} = ${formatColumnValue(c.colName, c.newValue, dialect, literals)}`
         )
         .join(", ");
       return `UPDATE ${tableRef} SET ${setClause} WHERE ${whereClause};`;
