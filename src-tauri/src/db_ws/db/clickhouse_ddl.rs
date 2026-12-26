@@ -186,7 +186,7 @@ pub fn build_create_table_sql(
 
 async fn run_sql(client: &Client, sql: String, context: &str) -> Result<(), String> {
     client
-        .query(&sql)
+        .query_raw(&sql)
         .execute()
         .await
         .map_err(|e| format!("{}: {}", context, e))

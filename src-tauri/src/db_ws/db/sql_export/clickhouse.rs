@@ -186,7 +186,7 @@ pub(super) async fn fetch_clickhouse_values_rows(
     context: &str,
 ) -> Result<String, String> {
     let mut cursor = client
-        .query(sql)
+        .query_raw(sql)
         .with_setting("wait_end_of_query", "1")
         .fetch_bytes("Values")
         .map_err(|e| format!("{}: {}", context, e))?;
@@ -389,4 +389,18 @@ pub async fn export(
         insert_rows,
         elapsed_ms: start.elapsed().as_millis() as u64,
     })
+}
+
+#[cfg(test)]
+mod question_mark_tests {
+    /// 表名中的 `?` 不是占位符，导出必须能走到发送请求这一步。
+    #[tokio::test]
+    async fn clickhouse_export_reads_tables_named_with_question_marks() {
+        let client = clickhouse_rs::Client::default().with_url("http://127.0.0.1:1");
+        let error =
+            super::fetch_clickhouse_values_rows(&client, "SELECT * FROM `d`.`t?`", "导出失败")
+                .await
+                .unwrap_err();
+        assert!(!error.contains("unbound query argument"), "{error}");
+    }
 }

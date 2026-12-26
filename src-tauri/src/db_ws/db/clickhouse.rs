@@ -17,6 +17,7 @@ use clickhouse_rs::Client;
 use serde::de::{DeserializeOwned, Error as DeError};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value as JsonValue;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -396,62 +397,203 @@ fn readonly_setting_sql() -> &'static str {
      WHERE name = 'readonly'"
 }
 
-fn strip_leading_sql_comments(mut sql: &str) -> &str {
-    loop {
-        let trimmed = sql.trim_start();
-        if let Some(rest) = trimmed.strip_prefix("--") {
-            match rest.find('\n') {
-                Some(pos) => {
-                    sql = &rest[pos + 1..];
-                    continue;
-                }
-                None => return "",
-            }
-        }
-        if let Some(rest) = trimmed.strip_prefix("/*") {
-            match rest.find("*/") {
-                Some(pos) => {
-                    sql = &rest[pos + 2..];
-                    continue;
-                }
-                None => return "",
-            }
-        }
-        return trimmed;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClickHouseTokenKind {
+    /// 未加引号的标识符、关键字或数字。
+    Word,
+    /// 字符串或带引号的标识符。
+    Quoted,
+    /// 其他单个字符。
+    Symbol,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ClickHouseToken<'a> {
+    kind: ClickHouseTokenKind,
+    text: &'a str,
+    /// 在原文中的字节位置。
+    start: usize,
+}
+
+impl ClickHouseToken<'_> {
+    fn is_word(&self, word: &str) -> bool {
+        self.kind == ClickHouseTokenKind::Word && self.text.eq_ignore_ascii_case(word)
+    }
+
+    fn is_symbol(&self, symbols: &str) -> bool {
+        self.kind == ClickHouseTokenKind::Symbol && symbols.contains(self.text)
     }
 }
 
-fn first_sql_keyword(sql: &str) -> String {
-    strip_leading_sql_comments(sql)
-        .chars()
-        .take_while(|c| c.is_ascii_alphabetic())
-        .collect::<String>()
-        .to_uppercase()
+/// 按 ClickHouse 的词法逐个返回 `sql` 中的词，跳过空白与注释。
+///
+/// 只读判断依赖它：引号或注释的边界若与服务器不一致，写语句可能被当成字符串内容而放行，
+/// 因此也要识别弯引号、heredoc（`$tag$…$tag$`）、嵌套注释和零宽空格。
+fn clickhouse_tokens(sql: &str) -> impl Iterator<Item = ClickHouseToken<'_>> {
+    let mut position = 0;
+    std::iter::from_fn(move || loop {
+        let rest = &sql[position..];
+        let first = rest.chars().next()?;
+        let start = position;
+        let line_comment = ["--", "//", "# ", "#!"].iter().any(|p| rest.starts_with(p));
+        // 服务器还把以下零宽字符当作空白，从网页复制的 SQL 可能带有它们。
+        let zero_width = matches!(
+            first,
+            '\u{180E}' | '\u{200B}'..='\u{200D}' | '\u{2060}' | '\u{FEFF}'
+        );
+        let (kind, length) = if first.is_whitespace() || zero_width {
+            (None, first.len_utf8())
+        } else if line_comment {
+            (None, rest.find('\n').unwrap_or(rest.len()))
+        } else if rest.starts_with("/*") {
+            (None, clickhouse_block_comment_len(rest))
+        } else if let Some(length) = clickhouse_quoted_len(rest, first) {
+            (Some(ClickHouseTokenKind::Quoted), length)
+        } else if first.is_ascii_alphanumeric() || first == '_' {
+            let length = rest
+                .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '$')))
+                .unwrap_or(rest.len());
+            (Some(ClickHouseTokenKind::Word), length)
+        } else {
+            (Some(ClickHouseTokenKind::Symbol), first.len_utf8())
+        };
+        position += length;
+        if let Some(kind) = kind {
+            return Some(ClickHouseToken {
+                kind,
+                text: &sql[start..position],
+                start,
+            });
+        }
+    })
 }
 
-fn clickhouse_sql_has_write_token(sql: &str) -> bool {
-    const WRITE_TOKENS: &[&str] = &[
-        "INSERT", "ALTER", "CREATE", "DROP", "TRUNCATE", "DELETE", "UPDATE", "OPTIMIZE", "ATTACH",
-        "DETACH", "RENAME", "GRANT", "REVOKE", "SYSTEM", "KILL",
+/// 块注释的长度；ClickHouse 的块注释可以嵌套。
+fn clickhouse_block_comment_len(sql: &str) -> usize {
+    let bytes = sql.as_bytes();
+    let mut depth = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i..].starts_with(b"/*") {
+            depth += 1;
+            i += 2;
+        } else if bytes[i..].starts_with(b"*/") {
+            depth -= 1;
+            i += 2;
+            if depth == 0 {
+                return i;
+            }
+        } else {
+            i += 1;
+        }
+    }
+    bytes.len()
+}
+
+/// `sql` 以引号或 heredoc 开头时返回其长度，未闭合则到结尾。
+fn clickhouse_quoted_len(sql: &str, first: char) -> Option<usize> {
+    match first {
+        '\'' | '"' | '`' => {
+            let bytes = sql.as_bytes();
+            let quote = first as u8;
+            let mut i = 1;
+            while i < bytes.len() {
+                if bytes[i] == b'\\' {
+                    i += 2;
+                } else if bytes[i] != quote {
+                    i += 1;
+                } else if bytes.get(i + 1) == Some(&quote) {
+                    i += 2;
+                } else {
+                    return Some(i + 1);
+                }
+            }
+            Some(bytes.len())
+        }
+        '‘' | '“' => {
+            let close = if first == '‘' { '’' } else { '”' };
+            Some(sql.find(close).map_or(sql.len(), |i| i + close.len_utf8()))
+        }
+        '$' => {
+            let tag_len = 2 + sql[1..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))?;
+            let tag = sql.get(..tag_len).filter(|tag| tag.ends_with('$'))?;
+            Some(2 * tag_len + sql[tag_len..].find(tag)?)
+        }
+        _ => None,
+    }
+}
+
+/// 从语句的第一个关键字开始的词；`(SELECT 1)` 这样的查询先跳过左括号。
+fn clickhouse_statement_tokens(sql: &str) -> impl Iterator<Item = ClickHouseToken<'_>> {
+    clickhouse_tokens(sql).skip_while(|token| token.is_symbol("("))
+}
+
+/// `WITH` 之后的主语句只能是查询或 `INSERT INTO`，两个关键字相邻即为写语句。
+/// 单独出现的 `insert` 等单词是列名或别名。
+fn clickhouse_with_statement_writes(sql: &str) -> bool {
+    clickhouse_tokens(sql)
+        .zip(clickhouse_tokens(sql).skip(1))
+        .any(|(token, next)| token.is_word("INSERT") && next.is_word("INTO"))
+}
+
+/// SQL 编辑器中 ClickHouse 返回结果集的语句类型。
+pub(crate) fn clickhouse_sql_editor_returns_result_set(sql: &str) -> bool {
+    const RESULT_KEYWORDS: &[&str] = &[
+        "SELECT", "FROM", "SHOW", "DESCRIBE", "DESC", "EXPLAIN", "EXISTS", "CHECK",
     ];
 
-    let upper = strip_leading_sql_comments(sql).to_uppercase();
-    upper
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .any(|token| WRITE_TOKENS.contains(&token))
+    clickhouse_statement_tokens(sql)
+        .next()
+        .is_some_and(|first| {
+            RESULT_KEYWORDS.iter().any(|word| first.is_word(word))
+                || (first.is_word("WITH") && !clickhouse_with_statement_writes(sql))
+        })
 }
 
-/// SQL 编辑器中 ClickHouse 返回结果集、可在只读连接上执行的语句类型。
-pub(crate) fn clickhouse_sql_editor_returns_result_set(sql: &str) -> bool {
-    match first_sql_keyword(sql).as_str() {
-        "SELECT" | "SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" => true,
-        "WITH" => !clickhouse_sql_has_write_token(sql),
-        _ => false,
-    }
-}
-
+/// 只读连接上允许返回结果集的语句，`CHECK TABLE` 除外：它会补写缺失的 checksums.txt，
+/// 复制表还会重新拉取损坏的分片，而服务器的 readonly 设置不阻止这些写入。
 pub(crate) fn clickhouse_sql_editor_allowed_on_read_only_connection(sql: &str) -> bool {
+    let mut words = clickhouse_statement_tokens(sql);
+    if words.next().is_some_and(|token| token.is_word("CHECK")) {
+        return words.next().is_some_and(|token| token.is_word("GRANT"));
+    }
     clickhouse_sql_editor_returns_result_set(sql)
+}
+
+/// 语句末尾 `FORMAT 名称` 中的名称；其后只能是分号或 `SETTINGS`。
+fn clickhouse_output_format(sql: &str) -> Option<ClickHouseToken<'_>> {
+    // 这些词之后的 format 是列名、表名或别名，如 `ORDER BY format DESC`。
+    const NAME_FOLLOWS: &[&str] = &["SELECT", "DISTINCT", "FROM", "JOIN", "BY", "AS"];
+
+    let mut depth = 0usize;
+    let mut found = None;
+    let mut before_previous: Option<ClickHouseToken<'_>> = None;
+    let mut previous: Option<ClickHouseToken<'_>> = None;
+    let mut tokens = clickhouse_tokens(sql).peekable();
+    while let Some(token) = tokens.next() {
+        if token.is_symbol("([{") {
+            depth += 1;
+        } else if token.is_symbol(")]}") {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0
+            && token.kind != ClickHouseTokenKind::Symbol
+            && previous.is_some_and(|previous| previous.is_word("FORMAT"))
+        {
+            let after_expression = before_previous.is_some_and(|before| match before.kind {
+                ClickHouseTokenKind::Symbol => before.is_symbol(")]}*"),
+                ClickHouseTokenKind::Word => !NAME_FOLLOWS.iter().any(|word| before.is_word(word)),
+                ClickHouseTokenKind::Quoted => true,
+            });
+            let at_end = tokens
+                .peek()
+                .is_none_or(|next| next.is_symbol(";") || next.is_word("SETTINGS"));
+            if after_expression && at_end {
+                found = Some(token);
+            }
+        }
+        before_previous = previous.replace(token);
+    }
+    found
 }
 
 pub(crate) fn parse_json_each_rows<T>(body: &str) -> Result<Vec<T>, String>
@@ -657,9 +799,11 @@ pub(crate) fn build_full_rows_sql_by_primary_keys(
     ))
 }
 
+/// `sql` 是已拼好的完整语句，其中的 `?` 不是占位符，因此用 `query_raw` 原样发送；
+/// `query` 会对 `?` 报错，并把 `??` 静默改写成 `?`。
 async fn fetch_json_result(client: &Client, sql: &str, context: &str) -> Result<String, String> {
     let mut cursor = client
-        .query(sql)
+        .query_raw(sql)
         .with_setting("wait_end_of_query", "1")
         .with_setting("max_result_rows", MAX_RESULT_ROWS.to_string())
         .with_setting("max_result_bytes", MAX_RESULT_BYTES.to_string())
@@ -1069,7 +1213,7 @@ pub async fn insert_row(
     let (sql, payload) = build_insert_json_each_row(database, table, &values)?;
     let query = format!("{}\n{}", sql, payload);
     client
-        .query(&query)
+        .query_raw(&query)
         .execute()
         .await
         .map_err(|e| format!("插入数据失败: {}", e))?;
@@ -1229,14 +1373,33 @@ pub async fn run_sql_on_client(
         );
     }
 
-    if clickhouse_sql_editor_returns_result_set(sql) {
-        let body = fetch_json_result(client, sql, "执行 ClickHouse 查询失败").await?;
+    let returns_result_set = clickhouse_sql_editor_returns_result_set(sql);
+    let format = returns_result_set
+        .then(|| clickhouse_output_format(sql))
+        .flatten();
+    // FORMAT Null 表示只执行、不要结果。
+    let discards_result = format.is_some_and(|name| {
+        name.text
+            .trim_matches(['`', '"'])
+            .eq_ignore_ascii_case("Null")
+    });
+    if returns_result_set && !discards_result {
+        // 结果以表格展示，语句自带的输出格式统一换成可解析的 JSON。
+        let sql = match format {
+            Some(name) => Cow::Owned(format!(
+                "{}JSON{}",
+                &sql[..name.start],
+                &sql[name.start + name.text.len()..]
+            )),
+            None => Cow::Borrowed(sql),
+        };
+        let body = fetch_json_result(client, &sql, "执行 ClickHouse 查询失败").await?;
         let elapsed = start.elapsed().as_millis() as u64;
         return clickhouse_json_to_sql_execute_result(&body, elapsed);
     }
 
     client
-        .query(sql)
+        .query_raw(sql)
         .execute()
         .await
         .map_err(|e| format!("执行 ClickHouse SQL 失败: {}", e))?;
@@ -1493,6 +1656,18 @@ mod tests {
             "desc events",
             "EXPLAIN SELECT * FROM events",
             "WITH latest AS (SELECT 1) SELECT * FROM latest",
+            "FROM events SELECT id",
+            "EXISTS TABLE events",
+            "CHECK TABLE events",
+            "CHECK GRANT SELECT ON events",
+            "(SELECT 1)",
+            "((SELECT 1) UNION ALL (SELECT 2))",
+            "\u{feff}SELECT 1",
+            "( /* c */ WITH 1 AS x SELECT x)",
+            "/* a /* 嵌套 */ b */ SELECT 1",
+            "// c\nSELECT 1",
+            "# c\nSELECT 1",
+            "#!c\n-- d\nSELECT 1",
         ] {
             assert!(
                 super::clickhouse_sql_editor_returns_result_set(sql),
@@ -1505,6 +1680,11 @@ mod tests {
             "CREATE TABLE events (id UInt64) ENGINE = MergeTree ORDER BY id",
             "DROP TABLE events",
             "WITH x AS (SELECT 1) INSERT INTO events SELECT * FROM x",
+            "(INSERT INTO events VALUES (1))",
+            "SYSTEM FLUSH LOGS",
+            "/* a /* SELECT */ b */ DROP TABLE events",
+            "`SELECT` 1",
+            "",
         ] {
             assert!(
                 !super::clickhouse_sql_editor_returns_result_set(sql),
@@ -1531,6 +1711,339 @@ mod tests {
                 "ALTER TABLE events DELETE WHERE id = 1"
             )
         );
+    }
+
+    #[test]
+    fn clickhouse_with_queries_ignore_keywords_used_as_names_or_text() {
+        for sql in [
+            "WITH x AS (SELECT name FROM system.tables) SELECT * FROM x",
+            "WITH x AS (SELECT update, delete FROM t) SELECT x.update, insert FROM x",
+            "WITH 1 AS insert SELECT insert",
+            "WITH 1 SELECT 2",
+            "WITH 'INSERT INTO t' AS x SELECT x",
+            "WITH 'it\\'s INSERT INTO t' AS x SELECT x",
+            "WITH ‘INSERT INTO t’ AS x SELECT x",
+            "WITH $a$ ' INSERT INTO t $a$ AS x SELECT x",
+            "WITH 1 AS `INSERT INTO t` SELECT `INSERT INTO t`",
+            "WITH 1 AS x -- INSERT INTO t\nSELECT x",
+            "WITH 1 AS x /* /* */ INSERT INTO t */ SELECT x",
+            "WITH x AS (SELECT 1) FROM x SELECT *",
+        ] {
+            assert!(
+                super::clickhouse_sql_editor_allowed_on_read_only_connection(sql),
+                "应视为查询：{sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn clickhouse_with_insert_is_rejected_whatever_precedes_it() {
+        for prefix in [
+            "WITH x AS (SELECT 1)",
+            "WITH 1",
+            "WITH 1 AS select",
+            "with 'a\\\\' AS x",
+            "WITH 'it''s' AS x",
+            "WITH ‘it's’ AS x",
+            "WITH “it's” AS x",
+            "WITH $$it's$$ AS x",
+            "WITH $a$ $$ ' $a$ AS x",
+            "WITH 1 AS x /* ' */",
+            "WITH 1 AS x -- '\n",
+            "WITH 1 AS x // '\n",
+            "WITH 1 AS x # '\n",
+            "/* ' */ ( WITH 1 AS x",
+        ] {
+            for insert in [
+                "INSERT INTO t SELECT 'a'",
+                "insert /* c */ into t SELECT 'a'",
+                "INSERT\u{200B}INTO t SELECT 'a'",
+                "INSERT\u{a0}\u{feff}INTO t SELECT 'a'",
+            ] {
+                let sql = format!("{prefix} {insert}");
+                assert!(
+                    !super::clickhouse_sql_editor_allowed_on_read_only_connection(&sql),
+                    "只读连接应拒绝：{sql}"
+                );
+                assert!(!super::clickhouse_sql_editor_returns_result_set(&sql));
+            }
+        }
+    }
+
+    #[test]
+    fn clickhouse_read_only_connections_reject_check_table() {
+        for (sql, allowed) in [
+            ("CHECK TABLE events", false),
+            ("check all tables", false),
+            ("/* c */ CHECK TABLE events PARTITION 1", false),
+            ("CHECK GRANT SELECT ON events", true),
+            ("EXISTS TABLE events", true),
+            ("(SELECT 1)", true),
+        ] {
+            assert_eq!(
+                super::clickhouse_sql_editor_allowed_on_read_only_connection(sql),
+                allowed,
+                "{sql}"
+            );
+        }
+    }
+
+    #[test]
+    fn clickhouse_output_format_finds_only_the_format_clause() {
+        for (sql, expected) in [
+            ("SELECT 1 FORMAT JSONEachRow", Some("JSONEachRow")),
+            ("SELECT 1 format `TSV` ; ", Some("`TSV`")),
+            ("SELECT * FORMAT TSV", Some("TSV")),
+            ("(SELECT 1) FORMAT TSV -- c", Some("TSV")),
+            ("SELECT 'a' FORMAT Null", Some("Null")),
+            ("SELECT 1 FORMAT CSV SETTINGS max_threads = 1", Some("CSV")),
+            ("SELECT 1 SETTINGS max_threads = 1 FORMAT CSV", Some("CSV")),
+            ("SELECT a FROM t ORDER BY a DESC FORMAT CSV", Some("CSV")),
+            ("SELECT 1 AS format FORMAT CSV", Some("CSV")),
+            (
+                "SELECT format FROM t GROUP BY format FORMAT CSV",
+                Some("CSV"),
+            ),
+            ("SHOW TABLES FORMAT TSV", Some("TSV")),
+            ("SELECT format FROM t", None),
+            ("SELECT format, 1 AS format", None),
+            ("SELECT * FROM t ORDER BY format DESC", None),
+            ("SELECT * FROM t ORDER BY a, format DESC", None),
+            ("SELECT * FROM t ORDER BY t.format DESC", None),
+            ("SELECT * FROM format FINAL", None),
+            (
+                "SELECT * FROM t WHERE format SETTINGS max_threads = 1",
+                None,
+            ),
+            ("SELECT ' FORMAT CSV'", None),
+            ("SELECT 1 -- FORMAT CSV", None),
+            ("SELECT 1", None),
+        ] {
+            assert_eq!(
+                super::clickhouse_output_format(sql).map(|token| token.text),
+                expected,
+                "{sql}"
+            );
+        }
+    }
+
+    /// 从 CLICKHOUSE_URL 读取地址；凭据可写在 URL 中，也可用环境变量提供。
+    fn live_client() -> clickhouse_rs::Client {
+        let mut url = Url::parse(&std::env::var("CLICKHOUSE_URL").expect("CLICKHOUSE_URL"))
+            .expect("CLICKHOUSE_URL must be a valid URL");
+        let credential = |from_url: &str, name: &str| {
+            std::env::var(name).unwrap_or_else(|_| from_url.to_string())
+        };
+        let user = credential(url.username(), "CLICKHOUSE_USER");
+        let password = credential(url.password().unwrap_or(""), "CLICKHOUSE_PASSWORD");
+        url.set_username("").unwrap();
+        url.set_password(None).unwrap();
+        url.set_path("");
+        clickhouse_rs::Client::default()
+            .with_url(url.as_str())
+            .with_user(user)
+            .with_password(password)
+    }
+
+    #[tokio::test]
+    #[ignore = "需要 CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD 指向隔离测试实例"]
+    async fn clickhouse_live_editor_statements_return_rows() {
+        let database = format!("editor_{}", uuid::Uuid::new_v4().simple());
+        let admin = live_client();
+        let create_database = format!("CREATE DATABASE {database}");
+        admin.query(&create_database).execute().await.unwrap();
+        let client = admin.clone().with_database(&database);
+        let run = |sql: &'static str, read_only: bool| {
+            let client = client.clone();
+            async move {
+                super::run_sql_on_client(&client, sql, read_only, std::time::Instant::now()).await
+            }
+        };
+        run(
+            "CREATE TABLE t (id UInt64, format String, update UInt8) ENGINE = MergeTree ORDER BY id",
+            false,
+        )
+        .await
+        .unwrap();
+        run("INSERT INTO t VALUES (1, 'a', 1), (2, 'b', 2)", false)
+            .await
+            .unwrap();
+
+        // (语句, 行数, 只读连接是否允许)
+        for (sql, rows, read_only_allowed) in [
+            ("EXISTS TABLE t", 1, true),
+            ("CHECK TABLE t", 1, false),
+            ("CHECK GRANT SELECT ON t", 1, true),
+            ("(SELECT 1)", 1, true),
+            ("((SELECT 1) UNION ALL (SELECT 2))", 2, true),
+            ("FROM t SELECT id", 2, true),
+            (
+                "WITH x AS (SELECT name FROM system.tables WHERE name = 'tables' AND database = 'system') SELECT * FROM x",
+                1,
+                true,
+            ),
+            ("WITH x AS (SELECT update FROM t) SELECT update FROM x", 2, true),
+            ("WITH $$it's$$ AS x SELECT x", 1, true),
+            ("SELECT id FROM t FORMAT JSONEachRow", 2, true),
+            ("SELECT id FROM t FORMAT TSV SETTINGS max_threads = 1;", 2, true),
+            ("SELECT id FROM t SETTINGS max_threads = 1 FORMAT `CSV`", 2, true),
+            ("SELECT id, format FROM t ORDER BY format DESC", 2, true),
+            ("SELECT format FROM t GROUP BY format FORMAT Vertical", 2, true),
+            ("SHOW TABLES FORMAT TSV", 1, true),
+            ("EXISTS TABLE t FORMAT TSV", 1, true),
+        ] {
+            let result = run(sql, false)
+                .await
+                .unwrap_or_else(|error| panic!("{sql}: {error}"));
+            assert_eq!(result.result_type, "select", "{sql}");
+            assert_eq!(result.rows.map(|rows| rows.len()), Some(rows), "{sql}");
+            assert_eq!(run(sql, true).await.is_ok(), read_only_allowed, "{sql}");
+        }
+
+        let discarded = run("SELECT id FROM t FORMAT Null", true).await.unwrap();
+        assert_eq!(discarded.result_type, "modify");
+
+        for sql in [
+            "WITH x AS (SELECT 3 AS id) INSERT INTO t (id) SELECT id FROM x",
+            "WITH ‘it's’ AS x INSERT INTO t (id) SELECT length('a')",
+            "WITH $$it's$$ AS x INSERT INTO t (id) SELECT length('a')",
+            "WITH 1 AS x INSERT\u{200B}INTO t (id) SELECT 1",
+        ] {
+            let error = run(sql, true).await.unwrap_err();
+            assert!(error.contains("只读"), "{sql}: {error}");
+        }
+        let count = run("SELECT count() FROM t", true).await.unwrap();
+        assert_eq!(count.rows, Some(vec![vec![serde_json::json!("2")]]));
+        // 上面被拒绝的都是服务器会真正执行的写语句。
+        run(
+            "WITH ‘it's’ AS x INSERT INTO t (id) SELECT length('a')",
+            false,
+        )
+        .await
+        .unwrap();
+        let count = run("SELECT count() FROM t", true).await.unwrap();
+        assert_eq!(count.rows, Some(vec![vec![serde_json::json!("3")]]));
+
+        let drop_database = format!("DROP DATABASE {database}");
+        admin.query(&drop_database).execute().await.unwrap();
+    }
+
+    /// 离线检查：完整 SQL 中的 `?` 不是占位符，必须能走到发送请求这一步。
+    #[tokio::test]
+    async fn clickhouse_complete_sql_with_question_marks_reaches_the_server() {
+        let client = clickhouse_rs::Client::default().with_url("http://127.0.0.1:1");
+        let start = std::time::Instant::now;
+        let row = std::collections::HashMap::from([("v".to_string(), serde_json::json!("a?"))]);
+        let table = question_mark_table();
+        let errors = [
+            super::run_sql_on_client(&client, "SELECT 'a?'", true, start())
+                .await
+                .unwrap_err(),
+            super::run_sql_on_client(&client, "DROP TABLE `a?`", false, start())
+                .await
+                .unwrap_err(),
+            super::query_table_count(&client, "d", "t", Some("`v` = 'a?'"))
+                .await
+                .unwrap_err(),
+            super::insert_row(&client, "d", "t", row).await.unwrap_err(),
+            crate::db_ws::db::clickhouse_ddl::create_table(&client, "d", &table)
+                .await
+                .unwrap_err(),
+            crate::db_ws::db::schema_sync::clickhouse::execute_statement(
+                &client,
+                "ALTER TABLE t COMMENT COLUMN v 'a?'",
+            )
+            .await
+            .unwrap_err(),
+        ];
+        for error in errors {
+            assert!(!error.contains("unbound query argument"), "{error}");
+        }
+    }
+
+    fn question_mark_table() -> crate::db_ws::models::types::CreateTableRequest {
+        serde_json::from_value(serde_json::json!({
+            "table_name": "t?",
+            "columns": [{
+                "name": "v",
+                "column_type": "String",
+                "nullable": false,
+                "default_value": null,
+                "extra": "",
+                "comment": "列??注释?"
+            }],
+            "primary_keys": [],
+            "engine": "MergeTree",
+            "comment": "表?fields"
+        }))
+        .unwrap()
+    }
+
+    /// `??` 曾被静默改写成 `?`，因此逐一核对写入和读出的内容。
+    #[tokio::test]
+    #[ignore = "需要 CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD 指向隔离测试实例"]
+    async fn clickhouse_live_question_marks_are_kept_verbatim() {
+        use crate::db_ws::db::{clickhouse_ddl, schema_sync};
+
+        let database = format!("marks_{}", uuid::Uuid::new_v4().simple());
+        let client = live_client();
+        clickhouse_ddl::create_database(&client, &database)
+            .await
+            .unwrap();
+        clickhouse_ddl::create_table(&client, &database, &question_mark_table())
+            .await
+            .unwrap();
+        let columns = super::get_table_structure(&client, &database, "t?")
+            .await
+            .unwrap();
+        assert_eq!(columns[0].comment, "列??注释?");
+
+        let run = |sql: String| {
+            let client = client.clone().with_database(&database);
+            async move {
+                super::run_sql_on_client(&client, &sql, false, std::time::Instant::now())
+                    .await
+                    .unwrap_or_else(|error| panic!("{sql}: {error}"))
+                    .rows
+            }
+        };
+        for value in ["a?", "a??b", "?fields"] {
+            let row =
+                std::collections::HashMap::from([("v".to_string(), serde_json::json!(value))]);
+            super::insert_row(&client, &database, "t?", row)
+                .await
+                .unwrap();
+            let filter = format!("`v` = '{value}'");
+            let count = super::query_table_count(&client, &database, "t?", Some(&filter)).await;
+            assert_eq!(count, Ok(1), "{value}");
+            assert_eq!(
+                run(format!("SELECT '{value}'")).await,
+                Some(vec![vec![serde_json::json!(value)]])
+            );
+        }
+        assert_eq!(
+            run("SELECT 1 ? 'x' : 'y'".into()).await,
+            Some(vec![vec![serde_json::json!("x")]])
+        );
+        run("INSERT INTO `t?` VALUES ('编辑器??')".into()).await;
+        assert_eq!(
+            super::query_table_count(&client, &database, "t?", Some("`v` = '编辑器??'")).await,
+            Ok(1)
+        );
+
+        schema_sync::clickhouse::execute_statement(
+            &client,
+            &format!("ALTER TABLE `{database}`.`t?` COMMENT COLUMN v '同步??'"),
+        )
+        .await
+        .unwrap();
+        let columns = super::get_table_structure(&client, &database, "t?")
+            .await
+            .unwrap();
+        assert_eq!(columns[0].comment, "同步??");
+        clickhouse_ddl::drop_database(&client, &database)
+            .await
+            .unwrap();
     }
 
     #[test]

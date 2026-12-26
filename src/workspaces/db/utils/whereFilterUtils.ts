@@ -48,9 +48,6 @@ export interface WhereFilterConfig {
 export type ColumnTypesMap = Record<string, string>;
 
 /**
- * 判断 MySQL 列类型是否为字符串类型（搜索时数字应格式化为字符串）
- */
-/**
  * 列为字符串语义时，「值为空」表示匹配空字符串 ''（需配合 columnTypes 使用）
  * 类型未在映射中出现时视为可按字符串字面量处理空串
  */
@@ -64,8 +61,24 @@ export function columnSupportsEmptyStringValue(
   return isStringColumnType(ct);
 }
 
+const CLICKHOUSE_WRAPPER_TYPE =
+  /^(?:Nullable|LowCardinality|SimpleAggregateFunction)\((.+)\)$/;
+
+/** 去掉 ClickHouse 的 Nullable、LowCardinality 等外层，取出实际存储的类型。 */
+function unwrapClickHouseType(columnType: string): string {
+  const inner = CLICKHOUSE_WRAPPER_TYPE.exec(columnType.trim())?.[1];
+  if (inner === undefined) return columnType.trim();
+  // SimpleAggregateFunction 的第一个参数是聚合函数名。
+  return unwrapClickHouseType(inner.replace(/^\w+,\s*/, ""));
+}
+
+/** 判断列类型是否为字符串类型：筛选和编辑时，数字形式的输入应保持为文本。 */
 export function isStringColumnType(columnType: string): boolean {
-  const lower = columnType.toLowerCase();
+  const type = unwrapClickHouseType(columnType);
+  // ClickHouse 的 String 区分大小写；citext 不在搜索路径中时带架构名。
+  if (/^(?:String|FixedString\(\d+\))$/.test(type)) return true;
+  if (/(?:^|\.)citext$/i.test(type)) return true;
+  const lower = type.toLowerCase();
   const stringTypes = [
     "char",
     "nchar",
@@ -86,10 +99,38 @@ export function isStringColumnType(columnType: string): boolean {
 }
 
 /**
+ * LIKE 左侧的表达式。PostgreSQL 和 ClickHouse 不会把数字、日期等列隐式转换为文本，需显式转换；
+ * 本来就支持 LIKE 的列不转换，以便使用索引，并保留 citext 不区分大小写的行为。
+ */
+function likeOperand(
+  col: string,
+  columnType: string,
+  dialect: WhereSqlDialect
+): string {
+  if (!columnType) return col;
+  if (dialect === "postgres") {
+    const supportsLike =
+      /^(?:character|char|varchar|bpchar|text|name|bytea)\b(?!.*\[\]$)|(?:^|\.)citext$/i;
+    return supportsLike.test(columnType) ? col : `CAST(${col} AS text)`;
+  }
+  if (dialect === "clickhouse") {
+    const supportsLike =
+      isStringColumnType(columnType) &&
+      !/^json/i.test(unwrapClickHouseType(columnType));
+    // CAST(… AS String) 遇到 NULL 会报错，toString 保留 NULL。
+    return supportsLike ? col : `toString(${col})`;
+  }
+  return col;
+}
+
+/**
  * 安全地构建 WHERE 子句
  * @param config 筛选配置
  * @param allowedColumns 允许的列名列表 (用于防止 SQL 注入)
  * @param columnTypes 可选，列名到 MySQL column_type 的映射；字符串列搜索时数字将格式化为字符串
+ *
+ * 值为 null 时：字符串列和 LIKE 匹配文本 'null'；其他列的 =、!=、IN 按 IS [NOT] NULL 处理，
+ * 大小比较和 BETWEEN 没有意义，不生成条件。
  */
 export function buildWhereClause(
   config: WhereFilterConfig,
@@ -105,9 +146,10 @@ export function buildWhereClause(
   if (!allowedColumns.includes(column)) return "";
 
   const col = escapeIdentifierForDialect(column, dialect);
-  const forceString =
-    operator === "LIKE" ||
-    (columnTypes && isStringColumnType(columnTypes[column] ?? ""));
+  const columnType = columnTypes?.[column] ?? "";
+  const forceString = operator === "LIKE" || isStringColumnType(columnType);
+  const isNull = (input: string) =>
+    !forceString && input.toLowerCase() === "null";
 
   if (NO_VALUE_OPERATORS.includes(operator as WhereOperator)) {
     return `${col} ${operator}`;
@@ -116,7 +158,7 @@ export function buildWhereClause(
   if (operator === "BETWEEN") {
     const v1 = value.trim();
     const v2 = (config.value2 ?? "").trim();
-    if (!v1 || !v2) return "";
+    if (!v1 || !v2 || isNull(v1) || isNull(v2)) return "";
     const fmt1 = formatValue(v1, forceString, dialect);
     const fmt2 = formatValue(v2, forceString, dialect);
     return `${col} BETWEEN ${fmt1} AND ${fmt2}`;
@@ -128,26 +170,37 @@ export function buildWhereClause(
       .map((v) => v.trim())
       .filter(Boolean);
     if (parts.length === 0) return "";
-    const formatted = parts
+    const values = parts.filter((v) => !isNull(v));
+    const inList = `${col} IN (${values
       .map((v) => formatValue(v, forceString, dialect))
-      .join(", ");
-    return `${col} IN (${formatted})`;
+      .join(", ")})`;
+    if (values.length === parts.length) return inList;
+    return values.length === 0
+      ? `${col} IS NULL`
+      : `(${inList} OR ${col} IS NULL)`;
   }
 
   // =, !=, >, >=, <, <=, LIKE
   const v = value.trim();
+  const operand =
+    operator === "LIKE" ? likeOperand(col, columnType, dialect) : col;
   if (!v) {
     // 空字符串：字符串列生成 = ''；LIKE 无类型信息时也允许 ''（与列类型推断一致）
     if (
       operator === "LIKE" ||
       columnSupportsEmptyStringValue(column, columnTypes)
     ) {
-      return `${col} ${operator} ''`;
+      return `${operand} ${operator} ''`;
     }
     return "";
   }
+  if (isNull(v)) {
+    if (operator === "=") return `${col} IS NULL`;
+    if (operator === "!=") return `${col} IS NOT NULL`;
+    return "";
+  }
   const formatted = formatValue(v, forceString, dialect);
-  return `${col} ${operator} ${formatted}`;
+  return `${operand} ${operator} ${formatted}`;
 }
 
 /** 格式化单个值为 SQL 字面量；forceString 为 true 时数字也加引号（用于字符串列） */
@@ -157,7 +210,6 @@ function formatValue(
   dialect: WhereSqlDialect = "mysql"
 ): string {
   const trimmed = input.trim();
-  if (trimmed === "" || trimmed.toLowerCase() === "null") return "NULL";
   if (!forceString && /^-?\d+(\.\d+)?$/.test(trimmed)) return trimmed;
   return stringLiteralForDialect(trimmed, dialect);
 }

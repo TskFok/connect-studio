@@ -142,12 +142,112 @@ describe("whereFilterUtils", () => {
       expect(clause).toBe("`name` = 'O''Brien'");
     });
 
-    it("空值应格式化为 NULL", () => {
+    it("列类型未知时，等于 null 按 IS NULL 处理", () => {
       const clause = buildWhereClause(
         { column: "name", operator: "=", value: "null" },
         allowedColumns
       );
-      expect(clause).toBe("`name` = NULL");
+      expect(clause).toBe("`name` IS NULL");
+    });
+
+    it("字符串列的 null 应匹配文本", () => {
+      const build = (operator: WhereOperator, value: string, value2?: string) =>
+        buildWhereClause(
+          { column: "name", operator, value, value2 },
+          allowedColumns,
+          columnTypes
+        );
+      expect(build("=", "null")).toBe("`name` = 'null'");
+      expect(build("!=", "NULL")).toBe("`name` != 'NULL'");
+      expect(build("LIKE", "null")).toBe("`name` LIKE 'null'");
+      expect(build("IN", "a, NULL")).toBe("`name` IN ('a', 'NULL')");
+      expect(build("BETWEEN", "null", "z")).toBe(
+        "`name` BETWEEN 'null' AND 'z'"
+      );
+    });
+
+    it("非字符串列的 null 不应生成恒不成立的条件", () => {
+      const build = (operator: WhereOperator, value: string, value2?: string) =>
+        buildWhereClause(
+          { column: "id", operator, value, value2 },
+          allowedColumns,
+          columnTypes
+        );
+      expect(build("=", "null")).toBe("`id` IS NULL");
+      expect(build("!=", "NULL")).toBe("`id` IS NOT NULL");
+      expect(build("IN", "null")).toBe("`id` IS NULL");
+      expect(build("IN", "1, null, 2")).toBe(
+        "(`id` IN (1, 2) OR `id` IS NULL)"
+      );
+      expect(build(">", "null")).toBe("");
+      expect(build("<=", "null")).toBe("");
+      expect(build("BETWEEN", "1", "null")).toBe("");
+      expect(build("LIKE", "null")).toBe("`id` LIKE 'null'");
+    });
+
+    it.each([
+      "String",
+      "FixedString(16)",
+      "LowCardinality(String)",
+      "Nullable(String)",
+      "LowCardinality(Nullable(FixedString(3)))",
+      "SimpleAggregateFunction(any, Nullable(String))",
+    ])("ClickHouse %s 列的数字应加引号", (type) => {
+      const build = (operator: WhereOperator, value: string) =>
+        buildWhereClause(
+          { column: "c", operator, value },
+          ["c"],
+          { c: type },
+          "clickhouse"
+        );
+      expect(build("=", "123")).toBe("`c` = '123'");
+      expect(build("IN", "1, null")).toBe("`c` IN ('1', 'null')");
+      expect(build("LIKE", "1%")).toBe("`c` LIKE '1%'");
+      expect(build("=", "")).toBe("`c` = ''");
+    });
+
+    it.each(["citext", "public.citext"])(
+      "PostgreSQL %s 列的数字应加引号，LIKE 不转换类型",
+      (type) => {
+        const build = (operator: WhereOperator, value: string) =>
+          buildWhereClause(
+            { column: "c", operator, value },
+            ["c"],
+            { c: type },
+            "postgres"
+          );
+        expect(build("=", "123")).toBe("\"c\" = '123'");
+        expect(build("LIKE", "1%")).toBe("\"c\" LIKE '1%'");
+      }
+    );
+
+    it.each([
+      ["postgres", "integer", "CAST(\"c\" AS text)"],
+      ["postgres", "timestamp without time zone", "CAST(\"c\" AS text)"],
+      ["postgres", "jsonb", "CAST(\"c\" AS text)"],
+      ["postgres", "text[]", "CAST(\"c\" AS text)"],
+      ["postgres", "character varying(5)", "\"c\""],
+      ["postgres", "character(5)", "\"c\""],
+      ["postgres", "text", "\"c\""],
+      ["postgres", "", "\"c\""],
+      ["clickhouse", "UInt64", "toString(`c`)"],
+      ["clickhouse", "Nullable(Decimal(18, 2))", "toString(`c`)"],
+      ["clickhouse", "Array(String)", "toString(`c`)"],
+      ["clickhouse", "JSON", "toString(`c`)"],
+      ["clickhouse", "Enum8('a' = 1)", "`c`"],
+      ["mysql", "int", "`c`"],
+      ["sqlite", "INTEGER", "\"c\""],
+      ["sqlserver", "int", "[c]"],
+    ] as const)("%s 的 %s 列使用 LIKE", (dialect, type, operand) => {
+      const build = (value: string) =>
+        buildWhereClause(
+          { column: "c", operator: "LIKE", value },
+          ["c"],
+          { c: type },
+          dialect
+        );
+      expect(build("1%")).toBe(`${operand} LIKE '1%'`);
+      expect(build("")).toBe(`${operand} LIKE ''`);
     });
 
     it("字符串列搜索数字时应格式化为字符串", () => {
@@ -360,6 +460,15 @@ describe("whereFilterUtils", () => {
     });
     it("应识别 int 为非字符串类型", () => {
       expect(isStringColumnType("int")).toBe(false);
+    });
+    it.each([
+      "Array(String)",
+      "Map(String, String)",
+      "Nullable(UInt64)",
+      "LowCardinality(UInt8)",
+      "SimpleAggregateFunction(sum, UInt64)",
+    ])("ClickHouse %s 不是字符串类型", (type) => {
+      expect(isStringColumnType(type)).toBe(false);
     });
   });
 

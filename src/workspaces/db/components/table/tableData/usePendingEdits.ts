@@ -12,6 +12,10 @@ import type {
 } from "../../../stores/tableDataStore";
 import { toast } from "../../../utils/toast";
 
+/** 在确认弹窗中改回原值、尚未移除的项不算修改，不预览也不提交。 */
+export const isRealChange = (change: PendingChange) =>
+  change.newValue !== change.oldValue;
+
 /**
  * 单元格待提交修改：编辑、撤销、在确认弹窗中修改/移除，以及整批事务提交。
  */
@@ -94,27 +98,32 @@ export function usePendingEdits({
     [connId, database, removePendingChange, table]
   );
 
-  // 在 review Modal 中修改某条记录的新值
+  // 在 review Modal 中修改某条记录的新值。输入途中可能暂时等于原值（如 1 → 1.05），
+  // 此时只更新值，等编辑结束再由 handleDropUnchanged 移除，否则正在输入的行会消失。
   const handleUpdatePendingValue = useCallback(
     (key: string, newValue: unknown) => {
       if (!connId || !database || !table) return;
       const change = pendingChanges.get(key);
       if (!change) return;
-      if (newValue === change.oldValue) {
-        removePendingChange(connId, database, table, key);
-        return;
-      }
       setPendingChange(connId, database, table, key, { ...change, newValue });
     },
-    [
-      connId,
-      database,
-      pendingChanges,
-      removePendingChange,
-      setPendingChange,
-      table,
-    ]
+    [connId, database, pendingChanges, setPendingChange, table]
   );
+
+  // 移除已改回原值的项
+  const handleDropUnchanged = useCallback(() => {
+    for (const [key, change] of pendingChanges) {
+      if (!isRealChange(change)) {
+        removePendingChange(connId, database, table, key);
+      }
+    }
+  }, [connId, database, pendingChanges, removePendingChange, table]);
+
+  // 关闭 review Modal。卸载输入框不会触发失焦，因此在这里结束编辑。
+  const handleCloseReview = useCallback(() => {
+    handleDropUnchanged();
+    setReviewModalOpen(false);
+  }, [handleDropUnchanged]);
 
   // 批量提交所有待提交修改：每行合并为一次 update（多列合并为一条 SQL），
   // 整批在后端单个事务中执行——要么全部成功，要么整批回滚，避免部分提交。
@@ -123,13 +132,17 @@ export function usePendingEdits({
     if (!connId || !database || !table) return;
     // 按钮要等重新渲染才禁用，此前的连点直接读 store 同步拦截，避免重复提交。
     if (useTableDataStore.getState().submittingTableKeys[tableKey]) return;
+    // 快捷键等方式提交时输入框可能尚未失焦。
+    handleDropUnchanged();
+    const changes = Array.from(pendingChanges.values()).filter(isRealChange);
+    if (changes.length === 0) return;
 
     const byRow = new Map<
       string,
       { primaryKeys: Record<string, unknown>; updates: Record<string, unknown> }
     >();
     let skippedNoPk = 0;
-    for (const [, change] of pendingChanges) {
+    for (const change of changes) {
       if (Object.keys(change.primaryKeys).length === 0) {
         skippedNoPk++;
         continue;
@@ -191,6 +204,7 @@ export function usePendingEdits({
     table,
     tableKey,
     batchUpdateCells,
+    handleDropUnchanged,
     removePendingChange,
   ]);
 
@@ -204,6 +218,8 @@ export function usePendingEdits({
     handleDiscardAll,
     handleRemovePending,
     handleUpdatePendingValue,
+    handleDropUnchanged,
+    handleCloseReview,
     handleSubmitAll,
   };
 }

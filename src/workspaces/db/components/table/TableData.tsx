@@ -300,6 +300,8 @@ export function TableData() {
     handleDiscardAll,
     handleRemovePending,
     handleUpdatePendingValue,
+    handleDropUnchanged,
+    handleCloseReview,
     handleSubmitAll,
   } = usePendingEdits({
     connId,
@@ -966,8 +968,9 @@ export function TableData() {
         database={database}
         table={table}
         onSubmit={handleSubmitAll}
-        onCancel={() => setReviewModalOpen(false)}
+        onCancel={handleCloseReview}
         onUpdateValue={handleUpdatePendingValue}
+        onFinishEdit={handleDropUnchanged}
         onRemove={handleRemovePending}
       />
     </div>
