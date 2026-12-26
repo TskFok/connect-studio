@@ -2016,7 +2016,8 @@ fn format_sqlserver_datetimeoffset(value: tiberius::time::DateTimeOffset) -> Str
 fn format_sqlserver_datetime(value: tiberius::time::DateTime) -> String {
     let base_days = days_since_year1(1900, 1, 1);
     let (year, month, day) = civil_from_days(base_days + value.days() as i64 - DAYS_0001_TO_1970);
-    let total_millis = value.seconds_fragments() as u64 * 1000 / 300;
+    // 每个单位为 1/300 秒，与服务器一样四舍五入到毫秒，例如 2 个单位显示为 .007。
+    let total_millis = (value.seconds_fragments() as u64 * 10 + 1) / 3;
     let total_seconds = total_millis / 1000;
     let millis = total_millis % 1000;
     let hours = total_seconds / 3600;
@@ -2291,6 +2292,27 @@ mod tests {
             assert_eq!(
                 sqlserver_column_data_to_json(&ColumnData::DateTimeOffset(Some(
                     DateTimeOffset::new(utc, offset)
+                ))),
+                serde_json::json!(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn sqlserver_datetime_rounds_ticks_like_the_server() {
+        // datetime 以 1/300 秒计数，服务器显示为 .000/.003/.007 结尾。
+        for (ticks, expected) in [
+            (0, "1900-01-01 00:00:00"),
+            (1, "1900-01-01 00:00:00.003"),
+            (2, "1900-01-01 00:00:00.007"),
+            (3, "1900-01-01 00:00:00.010"),
+            (299, "1900-01-01 00:00:00.997"),
+            (300, "1900-01-01 00:00:01"),
+            (25_919_999, "1900-01-01 23:59:59.997"),
+        ] {
+            assert_eq!(
+                sqlserver_column_data_to_json(&ColumnData::DateTime(Some(
+                    tiberius::time::DateTime::new(0, ticks)
                 ))),
                 serde_json::json!(expected)
             );
