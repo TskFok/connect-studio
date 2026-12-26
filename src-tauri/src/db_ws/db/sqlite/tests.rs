@@ -6,7 +6,7 @@ use crate::db_ws::models::types::{
     CreateTableRequest, CreateTriggerRequest, TableSortField,
 };
 use rusqlite::types::Value as SqliteValue;
-use serde_json::Value as JsonValue;
+use serde_json::{json, Value as JsonValue};
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -2382,11 +2382,11 @@ async fn sqlite_explain_uses_query_plan_and_rejects_analyze() {
 #[test]
 fn sqlite_value_to_json_preserves_large_integers_and_binary_display() {
     assert_eq!(
-        sqlite_value_to_json(&SqliteValue::Integer(9_007_199_254_740_992)),
+        sqlite_value_to_json((&SqliteValue::Integer(9_007_199_254_740_992)).into()),
         JsonValue::String("9007199254740992".to_string())
     );
     assert_eq!(
-        sqlite_value_to_json(&SqliteValue::Blob(vec![1, 2, 3, 4])),
+        sqlite_value_to_json((&SqliteValue::Blob(vec![1, 2, 3, 4])).into()),
         JsonValue::String("[binary 4 bytes]".to_string())
     );
 }
@@ -2572,6 +2572,102 @@ async fn expression_defaults_take_effect_in_new_tables_and_columns() {
         .await
         .unwrap();
     assert!(columns.iter().all(|column| column.name != "later"));
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn invalid_utf8_text_shows_a_placeholder_that_cannot_be_written_back() {
+    let (pool, path) = test_pool_with_schema().await;
+    let observer = rusqlite::Connection::open(&path).unwrap();
+    observer
+        .execute_batch(
+            "CREATE TABLE texts (id TEXT PRIMARY KEY, note TEXT);
+             INSERT INTO texts VALUES
+                ('a', CAST(x'ff' AS TEXT)), ('b', '正常'), (CAST(x'c3' AS TEXT), 'c');",
+        )
+        .unwrap();
+    let bytes = || {
+        observer
+            .query_row(
+                "SELECT group_concat(hex(id) || ':' || hex(note), ' ') FROM
+                 (SELECT * FROM texts ORDER BY rowid)",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    let original = bytes();
+    assert_eq!(original, "61:FF 62:E6ADA3E5B8B8 C3:63");
+
+    let placeholder = "[非 UTF-8 文本 1 字节]";
+    let expected = [
+        [json!("a"), json!(placeholder)],
+        [json!("b"), json!("正常")],
+        [json!(placeholder), json!("c")],
+    ];
+    let request = TableDataRequest {
+        database: "main".into(),
+        table: "texts".into(),
+        page: 1,
+        page_size: 50,
+        ..Default::default()
+    };
+    let page = query_table_data(&pool, &request, &TableQueryCancellation::default()).await;
+    assert_eq!(page.unwrap().rows, expected);
+    let editor = run_sql_on_pool(&pool, "SELECT * FROM texts", false).await;
+    assert_eq!(editor.unwrap().rows.unwrap(), expected);
+    let key = |id: &str| HashMap::from([("id".to_string(), json!(id))]);
+    let full = query_full_rows_by_primary_keys(&pool, "main", "texts", vec![key("a")]).await;
+    assert_eq!(full.unwrap().rows, expected[..1]);
+
+    let note = |value: &str| HashMap::from([("note".to_string(), json!(value))]);
+    let edited = format!("{placeholder}!");
+    let update = |primary_keys, updates| SqliteRowUpdate {
+        primary_keys,
+        updates,
+    };
+    for error in [
+        insert_row(&pool, "main", "texts", {
+            let mut row = key("d");
+            row.extend(note(placeholder));
+            row
+        })
+        .await,
+        update_row(&pool, "main", "texts", key("b"), note(&edited)).await,
+        update_row(&pool, "main", "texts", key(placeholder), note("x")).await,
+        batch_update_rows(
+            &pool,
+            "main",
+            "texts",
+            vec![
+                update(key("a"), note("x")),
+                update(key("b"), note(placeholder)),
+            ],
+        )
+        .await,
+        delete_rows(&pool, "main", "texts", vec![key("a"), key(placeholder)]).await,
+        query_full_rows_by_primary_keys(&pool, "main", "texts", vec![key(placeholder)])
+            .await
+            .map(|rows| rows.total),
+    ] {
+        let error = error.unwrap_err();
+        assert!(error.contains("占位符"), "{error}");
+    }
+    assert_eq!(bytes(), original);
+
+    // 明确改成新内容，以及写入只是相似的文本，都不受影响。
+    let similar = "[非 UTF-8 文本 若干 字节]";
+    for value in ["新内容", similar] {
+        assert_eq!(
+            update_row(&pool, "main", "texts", key("a"), note(value)).await,
+            Ok(1)
+        );
+    }
+    let saved: String = observer
+        .query_row("SELECT note FROM texts WHERE id = 'a'", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(saved, similar);
     drop(pool);
     let _ = fs::remove_file(path);
 }

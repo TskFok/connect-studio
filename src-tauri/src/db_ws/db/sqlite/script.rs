@@ -3,6 +3,7 @@
 use crate::db_ws::db::sql_utils::{sqlite_id, sqlite_str};
 use crate::db_ws::db::table_query::TableQueryCancellation;
 use deadpool_sqlite::Pool;
+use rusqlite::functions::FunctionFlags;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::virtual_tables::{
@@ -251,6 +252,27 @@ fn load_virtual_tables(
     Ok((virtual_tables, shadows))
 }
 
+const TEXT_LITERAL_FUNCTION: &str = "connect_studio_text_literal";
+
+/// SQLite 的 `quote` 遇到 NUL 会截断文本，也会原样输出无效的 UTF-8，这两种文本改为由原始字节还原。
+fn register_text_literal_function(conn: &rusqlite::Connection) -> rusqlite::Result<()> {
+    conn.create_scalar_function(
+        TEXT_LITERAL_FUNCTION,
+        1,
+        FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
+        |context| {
+            let bytes = context.get_raw(0).as_bytes()?;
+            Ok(match std::str::from_utf8(bytes) {
+                Ok(text) if !bytes.contains(&0) => sqlite_str(text),
+                _ => {
+                    let hex: String = bytes.iter().map(|byte| format!("{byte:02X}")).collect();
+                    format!("CAST(X'{hex}' AS TEXT)")
+                }
+            })
+        },
+    )
+}
+
 pub(super) fn build_sqlite_export_data_query(
     schema: &str,
     tables: &[SqliteExportTable],
@@ -264,7 +286,13 @@ pub(super) fn build_sqlite_export_data_query(
             let values_sql = table
                 .columns
                 .iter()
-                .map(|column| format!("quote({})", sqlite_id(column)))
+                .map(|column| {
+                    let column = sqlite_id(column);
+                    format!(
+                        "CASE typeof({column}) WHEN 'text' \
+                         THEN {TEXT_LITERAL_FUNCTION}({column}) ELSE quote({column}) END"
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join(" || ', ' || ");
             format!(
@@ -303,6 +331,8 @@ pub async fn load_export_insert_batches(
             return Ok((Vec::new(), 0));
         };
         worker_cancellation.check()?;
+        register_text_literal_function(conn)
+            .map_err(|e| format!("导出 SQLite 表数据失败: {}", e))?;
         let mut stmt = conn
             .prepare(&sql)
             .map_err(|e| format!("导出 SQLite 表数据失败: {}", e))?;

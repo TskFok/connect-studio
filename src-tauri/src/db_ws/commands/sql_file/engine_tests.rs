@@ -1718,6 +1718,20 @@ async fn sqlite_export_refuses_virtual_tables_it_cannot_keep_intact() {
 }
 
 #[tokio::test]
+async fn sqlite_export_keeps_the_bytes_of_unusual_text() {
+    let dirs = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let setup = "
+        CREATE TABLE texts (id INTEGER PRIMARY KEY, value);
+        INSERT INTO texts VALUES
+            (1, CAST(x'ff' AS TEXT)), (2, CAST(x'61C328' AS TEXT)), (3, 'a' || char(0) || 'b'),
+            (4, 'it''s \\ 正常'), (5, ''), (6, x'ff00'), (7, 0.1), (8, NULL);";
+    let (source, target, _) = sqlite_round_trip(&dirs, setup, 100).await.unwrap();
+    let query = "SELECT id, typeof(value), hex(value) FROM texts ORDER BY id";
+    assert_eq!(dump(&source, query).len(), 8);
+    assert_eq!(dump(&target, query), dump(&source, query));
+}
+
+#[tokio::test]
 async fn read_only_connections_reject_import_before_path_authorization() {
     let dir = tempfile::tempdir().unwrap();
     rusqlite::Connection::open(dir.path().join("db.sqlite")).unwrap();

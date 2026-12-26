@@ -11,7 +11,6 @@ use crate::db_ws::models::types::{
     SessionInfo, SqlCompletionColumn, SqlCompletionMetadata, SqlCompletionTable, SqlExecuteResult,
 };
 use deadpool_sqlite::Pool;
-use rusqlite::types::Value as SqliteValue;
 use std::collections::BTreeSet;
 use std::time::Instant;
 
@@ -116,10 +115,10 @@ pub(super) fn run_sql_on_conn(
         while let Some(row) = query.next().map_err(|e| format!("执行查询失败: {}", e))? {
             let mut values = Vec::with_capacity(column_count);
             for idx in 0..column_count {
-                let value: SqliteValue = row
-                    .get(idx)
+                let value = row
+                    .get_ref(idx)
                     .map_err(|e| format!("读取查询结果失败: {}", e))?;
-                values.push(sqlite_value_to_json(&value));
+                values.push(sqlite_value_to_json(value));
             }
             budget.add_row(&values)?;
             rows.push(values);
