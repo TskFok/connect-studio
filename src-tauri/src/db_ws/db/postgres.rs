@@ -238,7 +238,7 @@ pub async fn list_schemas(pool: &PgPool) -> Result<Vec<String>, String> {
             "SELECT nspname \
              FROM pg_catalog.pg_namespace \
              WHERE nspname <> 'information_schema' \
-               AND nspname NOT LIKE 'pg_%' \
+               AND nspname !~ '^pg_' \
              ORDER BY nspname",
             &[],
         )
@@ -1016,7 +1016,7 @@ pub fn postgres_grant_write_capable_sql() -> &'static str {
           JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
           WHERE c.relkind IN ('r', 'p') \
             AND n.nspname NOT IN ('pg_catalog', 'information_schema') \
-            AND n.nspname NOT LIKE 'pg_toast%' \
+            AND n.nspname !~ '^pg_toast' \
             AND ( \
               has_table_privilege(c.oid, 'INSERT') \
               OR has_table_privilege(c.oid, 'UPDATE') \
@@ -1027,7 +1027,7 @@ pub fn postgres_grant_write_capable_sql() -> &'static str {
           SELECT 1 \
           FROM pg_catalog.pg_namespace n \
           WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') \
-            AND n.nspname NOT LIKE 'pg_toast%' \
+            AND n.nspname !~ '^pg_toast' \
             AND has_schema_privilege(n.oid, 'CREATE') \
         )"
 }

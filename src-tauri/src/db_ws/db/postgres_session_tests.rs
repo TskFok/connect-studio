@@ -229,6 +229,58 @@ async fn postgres_live_transaction_reports_the_original_error() {
 }
 
 #[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_lists_user_schemas_that_start_with_pg() {
+    let fixture = Fixture::new("public").await;
+    let suffix = fixture.schema.trim_start_matches("session_test_");
+    // 两个名称分别会被 `pg_%` 和 `pg_toast%` 中的通配符误伤。
+    let (queue, toaster) = (format!("pgmq{suffix}"), format!("pg1toast{suffix}"));
+    let role = format!("role_{suffix}");
+    fixture
+        .batch(&format!(
+            "CREATE SCHEMA {queue}; CREATE SCHEMA {toaster}; CREATE ROLE {role}; \
+             CREATE TEMP TABLE makes_temp_schema (id int)"
+        ))
+        .await;
+    let schemas = list_schemas(&fixture.handle.pool).await.unwrap();
+    assert!(
+        schemas.contains(&queue) && schemas.contains(&toaster),
+        "{schemas:?}"
+    );
+    assert!(schemas.contains(&"public".to_string()));
+    let system = schemas
+        .iter()
+        .find(|name| name.starts_with("pg_") || *name == "information_schema");
+    assert_eq!(system, None);
+    // 会话对自己的临时 schema 总有写权限，换一个连接再检查。
+    let client = fixture.handle.pool.get().await.unwrap();
+    drop(deadpool_postgres::Client::take(client));
+
+    let writable = async || {
+        let client = fixture.handle.pool.get().await.unwrap();
+        let sql = postgres_grant_write_capable_sql();
+        client
+            .batch_execute(&format!("SET ROLE {role}"))
+            .await
+            .unwrap();
+        let row = client.query_one(sql, &[]).await.unwrap();
+        client.batch_execute("RESET ROLE").await.unwrap();
+        row.get::<_, bool>(0)
+    };
+    assert!(!writable().await);
+    fixture
+        .batch(&format!("GRANT CREATE ON SCHEMA {toaster} TO {role}"))
+        .await;
+    assert!(writable().await);
+    fixture
+        .batch(&format!(
+            "DROP SCHEMA {queue}; DROP SCHEMA {toaster}; DROP ROLE {role}"
+        ))
+        .await;
+    fixture.drop_schema().await;
+}
+
+#[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向 PostgreSQL 14 以上的隔离测试数据库"]
 async fn postgres_live_atomic_routines_survive_export_and_import() {
     let fixture = Fixture::new("public").await;
