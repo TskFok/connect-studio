@@ -3,8 +3,11 @@
 use crate::db_ws::db::sql_utils::{sqlite_id, sqlite_str};
 use crate::db_ws::db::table_query::TableQueryCancellation;
 use deadpool_sqlite::Pool;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use super::virtual_tables::{
+    load_fts5_settings, rebuild_full_text_sql, virtual_table_data, VirtualTableData,
+};
 use super::*;
 
 pub fn run_one_statement_on_conn(
@@ -31,6 +34,8 @@ pub struct SqliteExportObject {
 pub struct SqliteExportTable {
     pub name: String,
     pub columns: Vec<String>,
+    /// 需要原样复制的影子表所属的虚拟表。影子表随虚拟表创建，不单独导出定义。
+    pub shadow_of: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +43,8 @@ pub struct SqliteExportMetadata {
     pub schema: String,
     pub objects: Vec<SqliteExportObject>,
     pub tables: Vec<SqliteExportTable>,
+    /// 内容保存在其他表中的全文索引，导入数据后需要重建。
+    pub rebuild: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -107,6 +114,44 @@ pub(super) fn load_export_metadata_on_conn(
     }
 
     cancellation.check()?;
+    let (virtual_tables, shadows) =
+        load_virtual_tables(conn, schema).map_err(|e| format!("查询 SQLite 虚拟表失败: {}", e))?;
+    if let Some(table) = table.filter(|table| shadows.contains(*table)) {
+        return Err(format!(
+            "「{table}」是虚拟表的内部表，不能单独导出，请导出它所属的虚拟表"
+        ));
+    }
+    objects.retain(|object| !shadows.contains(&object.table_name));
+
+    let mut table_data = BTreeMap::new();
+    for object in &mut objects {
+        if object.object_type != "table" || !virtual_tables.contains(&object.name) {
+            continue;
+        }
+        cancellation.check()?;
+        let data = virtual_table_data(&object.name, &object.sql, &shadows)?;
+        table_data.insert(object.name.clone(), data);
+        // 只有 FTS5 有 config 影子表。设置紧跟在定义之后恢复，写入数据时即可生效。
+        if shadows.contains(&format!("{}_config", object.name)) {
+            let settings = load_fts5_settings(conn, schema, &object.name)
+                .map_err(|e| format!("读取全文索引「{}」的设置失败: {}", object.name, e))?;
+            object.sql = std::iter::once(ensure_sqlite_semicolon(&object.sql))
+                .chain(settings)
+                .collect::<Vec<_>>()
+                .join("\n");
+        }
+    }
+
+    cancellation.check()?;
+    let copied_shadows: Vec<&String> = table_data
+        .values()
+        .filter_map(|data| match data {
+            VirtualTableData::ShadowTables(names) => Some(names),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    let copied_shadows = serde_json::json!(copied_shadows).to_string();
     let column_sql = format!(
         "SELECT m.name AS table_name,
                 x.name AS column_name
@@ -114,7 +159,7 @@ pub(super) fn load_export_metadata_on_conn(
          JOIN pragma_table_xinfo(m.name, ?1) AS x
          WHERE m.type = 'table'
            AND m.name NOT GLOB 'sqlite_*'
-           AND (?2 IS NULL OR m.name = ?2)
+           AND (?2 IS NULL OR m.name = ?2 OR m.name IN (SELECT value FROM json_each(?3)))
            AND x.hidden = 0
          ORDER BY m.name, x.cid",
         sqlite_id(schema)
@@ -123,7 +168,7 @@ pub(super) fn load_export_metadata_on_conn(
         .prepare(&column_sql)
         .map_err(|e| format!("查询 SQLite 导出列失败: {}", e))?;
     let column_rows = column_stmt
-        .query_map(rusqlite::params![schema, table], |row| {
+        .query_map(rusqlite::params![schema, table, copied_shadows], |row| {
             Ok((
                 row.get::<_, String>("table_name")?,
                 row.get::<_, String>("column_name")?,
@@ -141,20 +186,69 @@ pub(super) fn load_export_metadata_on_conn(
             .push(column_name);
     }
 
-    let tables = objects
-        .iter()
-        .filter(|object| object.object_type == "table")
-        .map(|object| SqliteExportTable {
-            name: object.name.clone(),
-            columns: columns_by_table.remove(&object.name).unwrap_or_default(),
-        })
-        .collect();
+    let mut tables = Vec::new();
+    let mut rebuild = Vec::new();
+    for object in objects.iter().filter(|o| o.object_type == "table") {
+        let mut export = |name: String, columns: Vec<String>, shadow_of: Option<String>| {
+            tables.push(SqliteExportTable {
+                name,
+                columns,
+                shadow_of,
+            })
+        };
+        let name = object.name.clone();
+        let mut columns = columns_by_table.remove(&name).unwrap_or_default();
+        match table_data.remove(&name) {
+            None | Some(VirtualTableData::Rows { with_rowid: false }) => {
+                export(name, columns, None);
+            }
+            Some(VirtualTableData::Rows { with_rowid: true }) => {
+                columns.insert(0, "rowid".to_string());
+                export(name, columns, None);
+            }
+            Some(VirtualTableData::None) => export(name, Vec::new(), None),
+            Some(VirtualTableData::Rebuild) => {
+                export(name.clone(), Vec::new(), None);
+                rebuild.push(name);
+            }
+            Some(VirtualTableData::ShadowTables(shadow_names)) => {
+                export(name.clone(), Vec::new(), None);
+                for shadow in shadow_names {
+                    let columns = columns_by_table.remove(&shadow).unwrap_or_default();
+                    export(shadow, columns, Some(name.clone()));
+                }
+            }
+        }
+    }
 
     Ok(SqliteExportMetadata {
         schema: schema.to_string(),
         objects,
         tables,
+        rebuild,
     })
+}
+
+/// 返回库中的虚拟表和影子表。名称相似但不属于虚拟表的普通表不在其中。
+fn load_virtual_tables(
+    conn: &rusqlite::Connection,
+    schema: &str,
+) -> rusqlite::Result<(BTreeSet<String>, BTreeSet<String>)> {
+    let mut stmt = conn.prepare(
+        "SELECT name, type = 'shadow' FROM pragma_table_list
+         WHERE schema = ?1 COLLATE NOCASE AND type IN ('virtual', 'shadow')",
+    )?;
+    let mut rows = stmt.query([schema])?;
+    let (mut virtual_tables, mut shadows) = (BTreeSet::new(), BTreeSet::new());
+    while let Some(row) = rows.next()? {
+        let names = if row.get(1)? {
+            &mut shadows
+        } else {
+            &mut virtual_tables
+        };
+        names.insert(row.get(0)?);
+    }
+    Ok((virtual_tables, shadows))
 }
 
 pub(super) fn build_sqlite_export_data_query(
@@ -179,7 +273,8 @@ pub(super) fn build_sqlite_export_data_query(
                 sqlite_str(&table.name),
                 values_sql,
                 sqlite_qualified_id(schema, &table.name),
-                max_rows
+                // 影子表不能截断，多读一行用来判断是否超出上限。
+                max_rows.saturating_add(u64::from(table.shadow_of.is_some()))
             )
         })
         .collect::<Vec<_>>();
@@ -230,6 +325,14 @@ pub async fn load_export_insert_batches(
                 .entry(table_name)
                 .or_default()
                 .push(values_sql);
+        }
+        for table in &tables {
+            let rows = rows_by_table.get(&table.name).map_or(0, Vec::len);
+            if let Some(owner) = table.shadow_of.as_ref().filter(|_| rows as u64 > max_rows) {
+                return Err(format!(
+                    "全文索引「{owner}」无法逐行读出，只能完整导出索引数据，其行数超过每表上限 {max_rows}；请调高上限后重试"
+                ));
+            }
         }
         let batches = tables
             .into_iter()
@@ -289,7 +392,17 @@ pub fn build_export_script(
     {
         cancellation.check()?;
         append_sqlite_ddl(&mut out, &object.sql);
-        if let Some(batch) = inserts_by_table.remove(object.name.as_str()) {
+        let tables = metadata.tables.iter().filter(|table| {
+            table.name == object.name || table.shadow_of.as_ref() == Some(&object.name)
+        });
+        for table in tables {
+            let Some(batch) = inserts_by_table.remove(table.name.as_str()) else {
+                continue;
+            };
+            if table.shadow_of.is_some() {
+                // 清除创建虚拟表时写入的初始内容。
+                out.push_str(&format!("DELETE FROM {};\n", sqlite_id(&table.name)));
+            }
             let columns_sql = batch
                 .columns
                 .iter()
@@ -309,6 +422,14 @@ pub fn build_export_script(
     }
 
     for object_type in ["view", "index", "trigger"] {
+        // 内容可以来自视图；触发器可能同步索引，因此在触发器之前重建。
+        if object_type == "trigger" && !metadata.rebuild.is_empty() {
+            out.push_str("-- 以下全文索引根据外部内容表重建，单独导入时请先导入内容表\n");
+            for name in &metadata.rebuild {
+                out.push_str(&rebuild_full_text_sql(name));
+                out.push('\n');
+            }
+        }
         for object in metadata
             .objects
             .iter()

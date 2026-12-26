@@ -19,6 +19,7 @@ mod sql;
 #[cfg(test)]
 mod tests;
 mod triggers;
+mod virtual_tables;
 
 pub use data::*;
 pub use ddl::*;

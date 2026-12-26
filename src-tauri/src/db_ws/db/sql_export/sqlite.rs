@@ -21,7 +21,7 @@ pub async fn export(
         max_rows,
         progress,
     } = options;
-    let metadata = sqlite::load_export_metadata(pool, schema, table, token).await?;
+    let mut metadata = sqlite::load_export_metadata(pool, schema, table, token).await?;
     ensure_export_table_exists(table, !metadata.tables.is_empty())?;
     let metadata_steps = metadata.objects.len();
     let data_steps = if include_data {
@@ -35,6 +35,8 @@ pub async fn export(
     let (inserts, insert_rows) = if include_data {
         sqlite::load_export_insert_batches(pool, schema, &metadata.tables, max_rows, token).await?
     } else {
+        // 内容表没有数据，无需重建索引。
+        metadata.rebuild.clear();
         (Vec::new(), 0)
     };
     let script = sqlite::build_export_script(&metadata, &inserts, token)?;

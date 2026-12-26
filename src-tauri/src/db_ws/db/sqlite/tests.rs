@@ -984,6 +984,7 @@ async fn assert_query_cancellation(kind: SlowQuery) {
                 &[SqliteExportTable {
                     name: "slow_query".into(),
                     columns: vec!["total".into()],
+                    shadow_of: None,
                 }],
                 1,
                 &cancellation,
