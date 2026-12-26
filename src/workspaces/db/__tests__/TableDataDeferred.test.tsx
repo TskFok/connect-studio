@@ -13,6 +13,7 @@ import {
 } from "../utils/resultCacheBudget";
 import { TableData } from "../components/table/TableData";
 import { buildPendingChangeKey } from "../components/table/tableDataRowKeys";
+import type { DatabaseType } from "../types";
 import { resetTableSlotHeightModuleCacheForTests } from "../components/table/tableDataUtils";
 import * as api from "../services/tauriCommands";
 import { useConnectionStore } from "../stores/connectionStore";
@@ -730,6 +731,111 @@ describe("TableData 大字段按需加载", () => {
       await screen.findByText(/字段 body 仅有二进制预览/)
     ).toBeInTheDocument();
     expect(mockApi.writeTextFile).not.toHaveBeenCalled();
+  });
+
+  describe.each([
+    ["复制为 INSERT 语句", "复制"],
+    ["导出选中行为 SQL", "选择保存路径"],
+  ])("二进制占位内容：%s", (action, confirm) => {
+    const placeholder = "[binary 3 bytes]";
+
+    async function output(databaseType: DatabaseType, columnType: string) {
+      vi.mocked(save).mockResolvedValue("/tmp/文章.sql");
+      useConnectionStore.setState((state) => ({
+        activeConnection: {
+          ...state.activeConnection!,
+          config: {
+            ...state.activeConnection!.config,
+            database_type: databaseType,
+          },
+        },
+      }));
+      useDatabaseStore.setState({
+        tableStructure: structure.map((column) =>
+          column.name === "body"
+            ? { ...column, column_type: columnType }
+            : column
+        ),
+      });
+      const rows = [[1, placeholder, "标题一"]];
+      useTableDataStore.setState({
+        rows,
+        tableDataCache: { [tableKey]: { ...snapshot, rows } },
+      });
+      mockApi.queryTableData.mockResolvedValue({
+        ...snapshot,
+        rows,
+        execution_time_ms: 5,
+      });
+      render(<TableData />);
+      await screen.findByText(placeholder);
+      mockApi.queryTableCount.mockClear();
+      fireEvent.click(screen.getAllByRole("checkbox", { name: /^选择行 / })[0]!);
+      fireEvent.click(screen.getByRole("button", { name: action }));
+      const dialog = await screen.findByRole("dialog", { name: action });
+      fireEvent.click(within(dialog).getByRole("button", { name: confirm }));
+    }
+
+    async function expectRejected() {
+      expect(
+        await screen.findByText(/字段 body 仅有二进制预览/)
+      ).toBeInTheDocument();
+      expect(mockedWriteText).not.toHaveBeenCalled();
+      expect(mockApi.writeTextFile).not.toHaveBeenCalled();
+    }
+
+    async function expectWritten() {
+      await waitFor(() =>
+        expect([
+          ...mockedWriteText.mock.calls.map(([sql]) => sql),
+          ...mockApi.writeTextFile.mock.calls.map(([, sql]) => sql),
+        ]).toEqual([expect.stringContaining(`'${placeholder}'`)])
+      );
+    }
+
+    it.each<[DatabaseType, string]>([
+      ["mysql", "longblob"],
+      ["mysql", "varbinary(16)"],
+      ["mysql", "point"],
+      ["sqlserver", "varbinary(max)"],
+      ["sqlserver", "hierarchyid"],
+      ["sqlserver", "sql_variant"],
+    ])("%s 的 %s 列不写入占位内容", async (databaseType, columnType) => {
+      await output(databaseType, columnType);
+      await expectRejected();
+    });
+
+    it.each<[DatabaseType, string]>([
+      ["mysql", "longtext"],
+      ["mysql", "varchar(255)"],
+      ["mysql", "enum('[binary 3 bytes]')"],
+      ["sqlserver", "nvarchar(max)"],
+      ["sqlserver", "char(20)"],
+      ["postgres", "text"],
+      ["postgres", "citext"],
+      ["clickhouse", "Nullable(String)"],
+    ])("%s 的 %s 列保留同样的真实文本", async (databaseType, columnType) => {
+      await output(databaseType, columnType);
+      await expectWritten();
+      expect(mockApi.queryTableCount).not.toHaveBeenCalled();
+    });
+
+    // SQLite 的任何列都能存 BLOB，列类型说明不了值的类型。
+    it.each([
+      ["TEXT", 1],
+      ["TEXT", 0],
+      ["BLOB", 1],
+    ])("SQLite 的 %s 列按实际存储的类型判断：%i", async (columnType, blobs) => {
+      mockApi.queryTableCount.mockResolvedValue(blobs);
+      await output("sqlite", columnType);
+      await (blobs > 0 ? expectRejected() : expectWritten());
+      expect(mockApi.queryTableCount).toHaveBeenCalledExactlyOnceWith(
+        connId,
+        database,
+        table,
+        `typeof("body") = 'blob' AND length("body") IN (3)`
+      );
+    });
   });
 
   it.each([

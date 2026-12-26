@@ -2634,6 +2634,55 @@ async fn expression_defaults_take_effect_in_new_tables_and_columns() {
     let _ = fs::remove_file(path);
 }
 
+/// 前端 `useInsertStatementOutput` 用这个条件区分 BLOB 的占位内容和同样内容的文本。
+#[tokio::test]
+async fn blobs_in_text_columns_can_be_told_from_the_same_text() {
+    let pool = SqliteConfig::new(":memory:")
+        .builder(Runtime::Tokio1)
+        .unwrap()
+        .max_size(1)
+        .build()
+        .unwrap();
+    let conn = pool.get().await.unwrap();
+    conn.interact(|conn| {
+        conn.execute_batch(
+            "CREATE TABLE notes (a TEXT, b TEXT);
+             INSERT INTO notes VALUES (x'00FF01', '[binary 3 bytes]');",
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    drop(conn);
+
+    let cancellation = TableQueryCancellation::default();
+    let request = TableDataRequest {
+        database: "main".to_string(),
+        table: "notes".to_string(),
+        page: 1,
+        page_size: 10,
+        ..TableDataRequest::default()
+    };
+    let shown = query_table_data(&pool, &request, &cancellation)
+        .await
+        .unwrap();
+    assert_eq!(shown.rows, [vec![json!("[binary 3 bytes]"); 2]]);
+    for (condition, blobs) in [
+        (r#"typeof("a") = 'blob' AND length("a") IN (2, 3)"#, 1),
+        (r#"typeof("a") = 'blob' AND length("a") IN (2)"#, 0),
+        (r#"typeof("b") = 'blob' AND length("b") IN (3)"#, 0),
+    ] {
+        let count = query_table_count(
+            &pool,
+            "main",
+            "notes",
+            Some(condition.to_string()),
+            &cancellation,
+        );
+        assert_eq!(count.await, Ok(blobs), "{condition}");
+    }
+}
+
 #[tokio::test]
 async fn invalid_utf8_text_shows_a_placeholder_that_cannot_be_written_back() {
     let (pool, path) = test_pool_with_schema().await;
