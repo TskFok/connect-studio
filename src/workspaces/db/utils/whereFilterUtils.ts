@@ -103,6 +103,9 @@ export function isStringColumnType(columnType: string): boolean {
  * @param config 筛选配置
  * @param allowedColumns 允许的列名列表 (用于防止 SQL 注入)
  * @param columnTypes 可选，列名到 MySQL column_type 的映射；字符串列搜索时数字将格式化为字符串
+ *
+ * 值为 null 时：字符串列和 LIKE 匹配文本 'null'；其他列的 =、!=、IN 按 IS [NOT] NULL 处理，
+ * 大小比较和 BETWEEN 没有意义，不生成条件。
  */
 export function buildWhereClause(
   config: WhereFilterConfig,
@@ -120,6 +123,8 @@ export function buildWhereClause(
   const col = escapeIdentifierForDialect(column, dialect);
   const columnType = columnTypes?.[column] ?? "";
   const forceString = operator === "LIKE" || isStringColumnType(columnType);
+  const isNull = (input: string) =>
+    !forceString && input.toLowerCase() === "null";
 
   if (NO_VALUE_OPERATORS.includes(operator as WhereOperator)) {
     return `${col} ${operator}`;
@@ -128,7 +133,7 @@ export function buildWhereClause(
   if (operator === "BETWEEN") {
     const v1 = value.trim();
     const v2 = (config.value2 ?? "").trim();
-    if (!v1 || !v2) return "";
+    if (!v1 || !v2 || isNull(v1) || isNull(v2)) return "";
     const fmt1 = formatValue(v1, forceString, dialect);
     const fmt2 = formatValue(v2, forceString, dialect);
     return `${col} BETWEEN ${fmt1} AND ${fmt2}`;
@@ -140,10 +145,14 @@ export function buildWhereClause(
       .map((v) => v.trim())
       .filter(Boolean);
     if (parts.length === 0) return "";
-    const formatted = parts
+    const values = parts.filter((v) => !isNull(v));
+    const inList = `${col} IN (${values
       .map((v) => formatValue(v, forceString, dialect))
-      .join(", ");
-    return `${col} IN (${formatted})`;
+      .join(", ")})`;
+    if (values.length === parts.length) return inList;
+    return values.length === 0
+      ? `${col} IS NULL`
+      : `(${inList} OR ${col} IS NULL)`;
   }
 
   // =, !=, >, >=, <, <=, LIKE
@@ -158,6 +167,11 @@ export function buildWhereClause(
     }
     return "";
   }
+  if (isNull(v)) {
+    if (operator === "=") return `${col} IS NULL`;
+    if (operator === "!=") return `${col} IS NOT NULL`;
+    return "";
+  }
   const formatted = formatValue(v, forceString, dialect);
   return `${col} ${operator} ${formatted}`;
 }
@@ -169,7 +183,6 @@ function formatValue(
   dialect: WhereSqlDialect = "mysql"
 ): string {
   const trimmed = input.trim();
-  if (trimmed === "" || trimmed.toLowerCase() === "null") return "NULL";
   if (!forceString && /^-?\d+(\.\d+)?$/.test(trimmed)) return trimmed;
   return stringLiteralForDialect(trimmed, dialect);
 }

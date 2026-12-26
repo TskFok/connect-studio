@@ -142,12 +142,47 @@ describe("whereFilterUtils", () => {
       expect(clause).toBe("`name` = 'O''Brien'");
     });
 
-    it("空值应格式化为 NULL", () => {
+    it("列类型未知时，等于 null 按 IS NULL 处理", () => {
       const clause = buildWhereClause(
         { column: "name", operator: "=", value: "null" },
         allowedColumns
       );
-      expect(clause).toBe("`name` = NULL");
+      expect(clause).toBe("`name` IS NULL");
+    });
+
+    it("字符串列的 null 应匹配文本", () => {
+      const build = (operator: WhereOperator, value: string, value2?: string) =>
+        buildWhereClause(
+          { column: "name", operator, value, value2 },
+          allowedColumns,
+          columnTypes
+        );
+      expect(build("=", "null")).toBe("`name` = 'null'");
+      expect(build("!=", "NULL")).toBe("`name` != 'NULL'");
+      expect(build("LIKE", "null")).toBe("`name` LIKE 'null'");
+      expect(build("IN", "a, NULL")).toBe("`name` IN ('a', 'NULL')");
+      expect(build("BETWEEN", "null", "z")).toBe(
+        "`name` BETWEEN 'null' AND 'z'"
+      );
+    });
+
+    it("非字符串列的 null 不应生成恒不成立的条件", () => {
+      const build = (operator: WhereOperator, value: string, value2?: string) =>
+        buildWhereClause(
+          { column: "id", operator, value, value2 },
+          allowedColumns,
+          columnTypes
+        );
+      expect(build("=", "null")).toBe("`id` IS NULL");
+      expect(build("!=", "NULL")).toBe("`id` IS NOT NULL");
+      expect(build("IN", "null")).toBe("`id` IS NULL");
+      expect(build("IN", "1, null, 2")).toBe(
+        "(`id` IN (1, 2) OR `id` IS NULL)"
+      );
+      expect(build(">", "null")).toBe("");
+      expect(build("<=", "null")).toBe("");
+      expect(build("BETWEEN", "1", "null")).toBe("");
+      expect(build("LIKE", "null")).toBe("`id` LIKE 'null'");
     });
 
     it.each([
@@ -166,7 +201,7 @@ describe("whereFilterUtils", () => {
           "clickhouse"
         );
       expect(build("=", "123")).toBe("`c` = '123'");
-      expect(build("IN", "1, 2")).toBe("`c` IN ('1', '2')");
+      expect(build("IN", "1, null")).toBe("`c` IN ('1', 'null')");
       expect(build("LIKE", "1%")).toBe("`c` LIKE '1%'");
       expect(build("=", "")).toBe("`c` = ''");
     });
