@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Loader2, Trash2 } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -19,11 +20,42 @@ import {
   visualizeInvisibleChars,
 } from "../tableDataUtils";
 import { TemporalInput } from "../TemporalInput";
+import { isRealChange } from "./usePendingEdits";
 import { getTemporalKind } from "../../../utils/temporalValue";
 import type { DatabaseType } from "../../../types";
 
 interface ReviewRow extends PendingChange {
   key: string;
+}
+
+/**
+ * 新值输入框。每次输入都立即上报转换后的值，使 SQL 预览与提交内容保持最新；
+ * 输入框在失焦前显示原文，否则 `1.` 会被转换结果覆盖成 `1`，无法继续输入小数。
+ */
+function NewValueInput({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: unknown;
+  onChange: (text: string) => void;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  return (
+    <Input
+      size="compact"
+      aria-label={label}
+      className="h-7"
+      value={draft ?? (value == null ? "" : String(value))}
+      onChange={(event) => {
+        const text = readSafeInputValue(event.target);
+        setDraft(text);
+        onChange(text);
+      }}
+      onBlur={() => setDraft(null)}
+    />
+  );
 }
 
 /** 提交修改前的确认弹窗：逐项查看/修改新值、移除单项，并预览即将执行的 SQL。 */
@@ -40,6 +72,7 @@ export function ReviewChangesModal({
   onSubmit,
   onCancel,
   onUpdateValue,
+  onFinishEdit,
   onRemove,
 }: {
   open: boolean;
@@ -55,44 +88,49 @@ export function ReviewChangesModal({
   onSubmit: () => void | Promise<void>;
   onCancel: () => void;
   onUpdateValue: (key: string, newValue: unknown) => void;
+  /** 焦点离开新值编辑区。 */
+  onFinishEdit: () => void;
   onRemove: (key: string) => void;
 }) {
   if (!open) return null;
 
   const locatedChanges = Array.from(pendingChanges.values()).filter(
-    (change) => Object.keys(change.primaryKeys).length > 0
+    (change) =>
+      isRealChange(change) && Object.keys(change.primaryKeys).length > 0
   );
 
   const renderNewValue = ({ key, colName, oldValue, newValue }: ReviewRow) => {
     const columnType = columnTypesByName[colName] ?? "";
     const temporalKind = getTemporalKind(columnType, currentDatabaseType);
-    const text = newValue == null ? "" : String(newValue);
-    if (temporalKind) {
-      return (
-        <TemporalInput
-          kind={temporalKind}
-          label={colName}
-          className="h-7"
-          value={text}
-          onChange={(next) => onUpdateValue(key, next === "" ? null : next)}
-        />
-      );
-    }
     return (
-      <Input
-        size="compact"
-        aria-label={colName}
-        className="h-7"
-        value={text}
-        onChange={(event) =>
-          onUpdateValue(
-            key,
-            normalizeValue(readSafeInputValue(event.target), oldValue, {
-              forceString: isStringColumnType(columnType),
-            })
-          )
-        }
-      />
+      <div
+        onBlur={(event) => {
+          if (!event.currentTarget.contains(event.relatedTarget)) onFinishEdit();
+        }}
+      >
+        {temporalKind ? (
+          <TemporalInput
+            kind={temporalKind}
+            label={colName}
+            className="h-7"
+            value={newValue == null ? "" : String(newValue)}
+            onChange={(next) => onUpdateValue(key, next === "" ? null : next)}
+          />
+        ) : (
+          <NewValueInput
+            label={colName}
+            value={newValue}
+            onChange={(text) =>
+              onUpdateValue(
+                key,
+                normalizeValue(text, oldValue, {
+                  forceString: isStringColumnType(columnType),
+                })
+              )
+            }
+          />
+        )}
+      </div>
     );
   };
 
