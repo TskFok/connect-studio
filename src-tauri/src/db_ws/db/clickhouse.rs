@@ -17,6 +17,7 @@ use clickhouse_rs::Client;
 use serde::de::{DeserializeOwned, Error as DeError};
 use serde::{Deserialize, Deserializer};
 use serde_json::Value as JsonValue;
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -410,6 +411,8 @@ enum ClickHouseTokenKind {
 struct ClickHouseToken<'a> {
     kind: ClickHouseTokenKind,
     text: &'a str,
+    /// 在原文中的字节位置。
+    start: usize,
 }
 
 impl ClickHouseToken<'_> {
@@ -459,6 +462,7 @@ fn clickhouse_tokens(sql: &str) -> impl Iterator<Item = ClickHouseToken<'_>> {
             return Some(ClickHouseToken {
                 kind,
                 text: &sql[start..position],
+                start,
             });
         }
     })
@@ -554,6 +558,42 @@ pub(crate) fn clickhouse_sql_editor_allowed_on_read_only_connection(sql: &str) -
         return words.next().is_some_and(|token| token.is_word("GRANT"));
     }
     clickhouse_sql_editor_returns_result_set(sql)
+}
+
+/// 语句末尾 `FORMAT 名称` 中的名称；其后只能是分号或 `SETTINGS`。
+fn clickhouse_output_format(sql: &str) -> Option<ClickHouseToken<'_>> {
+    // 这些词之后的 format 是列名、表名或别名，如 `ORDER BY format DESC`。
+    const NAME_FOLLOWS: &[&str] = &["SELECT", "DISTINCT", "FROM", "JOIN", "BY", "AS"];
+
+    let mut depth = 0usize;
+    let mut found = None;
+    let mut before_previous: Option<ClickHouseToken<'_>> = None;
+    let mut previous: Option<ClickHouseToken<'_>> = None;
+    let mut tokens = clickhouse_tokens(sql).peekable();
+    while let Some(token) = tokens.next() {
+        if token.is_symbol("([{") {
+            depth += 1;
+        } else if token.is_symbol(")]}") {
+            depth = depth.saturating_sub(1);
+        } else if depth == 0
+            && token.kind != ClickHouseTokenKind::Symbol
+            && previous.is_some_and(|previous| previous.is_word("FORMAT"))
+        {
+            let after_expression = before_previous.is_some_and(|before| match before.kind {
+                ClickHouseTokenKind::Symbol => before.is_symbol(")]}*"),
+                ClickHouseTokenKind::Word => !NAME_FOLLOWS.iter().any(|word| before.is_word(word)),
+                ClickHouseTokenKind::Quoted => true,
+            });
+            let at_end = tokens
+                .peek()
+                .is_none_or(|next| next.is_symbol(";") || next.is_word("SETTINGS"));
+            if after_expression && at_end {
+                found = Some(token);
+            }
+        }
+        before_previous = previous.replace(token);
+    }
+    found
 }
 
 pub(crate) fn parse_json_each_rows<T>(body: &str) -> Result<Vec<T>, String>
@@ -1331,8 +1371,27 @@ pub async fn run_sql_on_client(
         );
     }
 
-    if clickhouse_sql_editor_returns_result_set(sql) {
-        let body = fetch_json_result(client, sql, "执行 ClickHouse 查询失败").await?;
+    let returns_result_set = clickhouse_sql_editor_returns_result_set(sql);
+    let format = returns_result_set
+        .then(|| clickhouse_output_format(sql))
+        .flatten();
+    // FORMAT Null 表示只执行、不要结果。
+    let discards_result = format.is_some_and(|name| {
+        name.text
+            .trim_matches(['`', '"'])
+            .eq_ignore_ascii_case("Null")
+    });
+    if returns_result_set && !discards_result {
+        // 结果以表格展示，语句自带的输出格式统一换成可解析的 JSON。
+        let sql = match format {
+            Some(name) => Cow::Owned(format!(
+                "{}JSON{}",
+                &sql[..name.start],
+                &sql[name.start + name.text.len()..]
+            )),
+            None => Cow::Borrowed(sql),
+        };
+        let body = fetch_json_result(client, &sql, "执行 ClickHouse 查询失败").await?;
         let elapsed = start.elapsed().as_millis() as u64;
         return clickhouse_json_to_sql_execute_result(&body, elapsed);
     }
@@ -1727,6 +1786,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn clickhouse_output_format_finds_only_the_format_clause() {
+        for (sql, expected) in [
+            ("SELECT 1 FORMAT JSONEachRow", Some("JSONEachRow")),
+            ("SELECT 1 format `TSV` ; ", Some("`TSV`")),
+            ("SELECT * FORMAT TSV", Some("TSV")),
+            ("(SELECT 1) FORMAT TSV -- c", Some("TSV")),
+            ("SELECT 'a' FORMAT Null", Some("Null")),
+            ("SELECT 1 FORMAT CSV SETTINGS max_threads = 1", Some("CSV")),
+            ("SELECT 1 SETTINGS max_threads = 1 FORMAT CSV", Some("CSV")),
+            ("SELECT a FROM t ORDER BY a DESC FORMAT CSV", Some("CSV")),
+            ("SELECT 1 AS format FORMAT CSV", Some("CSV")),
+            (
+                "SELECT format FROM t GROUP BY format FORMAT CSV",
+                Some("CSV"),
+            ),
+            ("SHOW TABLES FORMAT TSV", Some("TSV")),
+            ("SELECT format FROM t", None),
+            ("SELECT format, 1 AS format", None),
+            ("SELECT * FROM t ORDER BY format DESC", None),
+            ("SELECT * FROM t ORDER BY a, format DESC", None),
+            ("SELECT * FROM t ORDER BY t.format DESC", None),
+            ("SELECT * FROM format FINAL", None),
+            (
+                "SELECT * FROM t WHERE format SETTINGS max_threads = 1",
+                None,
+            ),
+            ("SELECT ' FORMAT CSV'", None),
+            ("SELECT 1 -- FORMAT CSV", None),
+            ("SELECT 1", None),
+        ] {
+            assert_eq!(
+                super::clickhouse_output_format(sql).map(|token| token.text),
+                expected,
+                "{sql}"
+            );
+        }
+    }
+
     /// 从 CLICKHOUSE_URL 读取地址；凭据可写在 URL 中，也可用环境变量提供。
     fn live_client() -> clickhouse_rs::Client {
         let mut url = Url::parse(&std::env::var("CLICKHOUSE_URL").expect("CLICKHOUSE_URL"))
@@ -1784,6 +1882,13 @@ mod tests {
             ),
             ("WITH x AS (SELECT update FROM t) SELECT update FROM x", 2, true),
             ("WITH $$it's$$ AS x SELECT x", 1, true),
+            ("SELECT id FROM t FORMAT JSONEachRow", 2, true),
+            ("SELECT id FROM t FORMAT TSV SETTINGS max_threads = 1;", 2, true),
+            ("SELECT id FROM t SETTINGS max_threads = 1 FORMAT `CSV`", 2, true),
+            ("SELECT id, format FROM t ORDER BY format DESC", 2, true),
+            ("SELECT format FROM t GROUP BY format FORMAT Vertical", 2, true),
+            ("SHOW TABLES FORMAT TSV", 1, true),
+            ("EXISTS TABLE t FORMAT TSV", 1, true),
         ] {
             let result = run(sql, false)
                 .await
@@ -1792,6 +1897,9 @@ mod tests {
             assert_eq!(result.rows.map(|rows| rows.len()), Some(rows), "{sql}");
             assert_eq!(run(sql, true).await.is_ok(), read_only_allowed, "{sql}");
         }
+
+        let discarded = run("SELECT id FROM t FORMAT Null", true).await.unwrap();
+        assert_eq!(discarded.result_type, "modify");
 
         for sql in [
             "WITH x AS (SELECT 3 AS id) INSERT INTO t (id) SELECT id FROM x",
