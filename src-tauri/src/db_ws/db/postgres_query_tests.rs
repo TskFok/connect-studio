@@ -66,10 +66,19 @@ impl QueryResponse {
 #[derive(Debug)]
 enum QueryPlan {
     Respond(QueryResponse),
-    FloodRows { rows: usize },
-    OversizedRow { bytes: usize },
+    FloodRows {
+        rows: usize,
+    },
+    OversizedRow {
+        bytes: usize,
+    },
     HoldAfterDescription,
     HoldBeforeResponse,
+    /// 预编译与执行分别返回的错误，格式为 `(SQLSTATE, 消息)`。
+    Fail {
+        describe: (&'static str, &'static str),
+        execute: (&'static str, &'static str),
+    },
 }
 
 #[derive(Debug)]
@@ -98,6 +107,8 @@ struct ServerState {
     normal_connections: AtomicUsize,
     cancel_requests: AtomicUsize,
     queries: AtomicUsize,
+    /// `RESET search_path` 的次数，不计入 `queries`。
+    resets: AtomicUsize,
     closed_connections: AtomicUsize,
     normal_connection_notify: Notify,
     cancel_notify: Notify,
@@ -283,6 +294,13 @@ async fn serve_queries(
         }
         if tag == b'Q' {
             assert_eq!(payload.last(), Some(&0), "query must be NUL terminated");
+            if payload.starts_with(b"RESET search_path") {
+                state.resets.fetch_add(1, Ordering::SeqCst);
+                socket.write_all(&command_complete("RESET")).await?;
+                socket.write_all(&ready_for_query()).await?;
+                socket.flush().await?;
+                continue;
+            }
         }
         state.queries.fetch_add(1, Ordering::SeqCst);
         state.query_notify.notify_waiters();
@@ -301,6 +319,11 @@ async fn serve_queries(
 
 fn describe_reply(tag: u8, plan: Option<&QueryPlan>) -> Vec<u8> {
     match tag {
+        // 出错后忽略后续消息，直到 Sync。
+        b'P' | b'D' if matches!(plan, Some(QueryPlan::Fail { .. })) => match plan {
+            Some(QueryPlan::Fail { describe, .. }) if tag == b'P' => error_response(*describe),
+            _ => Vec::new(),
+        },
         b'P' => frame(b'1', &[]),
         b'D' => {
             let mut reply = frame(b't', &0_i16.to_be_bytes());
@@ -358,6 +381,12 @@ async fn send_query_plan(socket: &mut TcpStream, plan: QueryPlan) -> io::Result<
             Ok(true)
         }
         QueryPlan::HoldBeforeResponse => Ok(true),
+        QueryPlan::Fail { execute, .. } => {
+            socket.write_all(&error_response(execute)).await?;
+            socket.write_all(&ready_for_query()).await?;
+            socket.flush().await?;
+            Ok(false)
+        }
         QueryPlan::HoldAfterDescription => {
             socket
                 .write_all(&row_description(&["waiting".to_string()], &[]))
@@ -482,6 +511,18 @@ fn command_complete(tag: &str) -> Vec<u8> {
     payload.extend_from_slice(tag.as_bytes());
     payload.push(0);
     frame(b'C', &payload)
+}
+
+fn error_response((code, message): (&str, &str)) -> Vec<u8> {
+    let fields = [("S", "ERROR"), ("C", code), ("M", message)];
+    let mut payload = Vec::new();
+    for (field, value) in fields {
+        payload.extend_from_slice(field.as_bytes());
+        payload.extend_from_slice(value.as_bytes());
+        payload.push(0);
+    }
+    payload.push(0);
+    frame(b'E', &payload)
 }
 
 fn cancel_for(client: &deadpool_postgres::Client) -> PostgresCancelHandle {
@@ -727,6 +768,7 @@ async fn completed_query_disables_stale_cancel_and_keeps_connection_reusable() {
         "completed query sent a stale CancelRequest"
     );
     assert_eq!(server.cancel_requests(), 0);
+    assert_eq!(server.state.resets.load(Ordering::SeqCst), 1);
 
     let (second, _) = execute(&pool, "SELECT 'second' AS value").await;
     assert_eq!(
@@ -783,4 +825,23 @@ async fn table_count_cancellation_closes_connection_and_stale_cancel_does_not_re
         1,
         "stale cancellation must not target the new session"
     );
+}
+
+#[tokio::test]
+async fn error_hidden_by_aborted_transaction_is_reported() {
+    const MISSING: (&str, &str) = ("42P01", "relation \"not_exist\" does not exist");
+    const ABORTED: (&str, &str) = ("25P02", "current transaction is aborted");
+    const DIVISION: (&str, &str) = ("22012", "division by zero");
+    // 原本就已中止的事务，以及预编译与执行的错误不同时，都报告执行阶段的错误。
+    for (describe, execute, expected) in [
+        (MISSING, ABORTED, "not_exist"),
+        (ABORTED, ABORTED, "transaction is aborted"),
+        (MISSING, DIVISION, "division by zero"),
+    ] {
+        let fail = QueryPlan::Fail { describe, execute };
+        let server = FakePostgresServer::start([ConnectionPlan::one(fail)]).await;
+        let (result, _) = self::execute(&server.pool(), "SELECT * FROM not_exist").await;
+        let error = result.expect_err("statement must fail");
+        assert!(error.contains(expected), "unexpected error: {error}");
+    }
 }

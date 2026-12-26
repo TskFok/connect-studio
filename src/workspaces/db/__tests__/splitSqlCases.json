@@ -42,6 +42,115 @@
     ]
   },
   {
+    "name": "PostgreSQL BEGIN ATOMIC 函数体保持完整",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END; TRUNCATE TABLE t",
+    "statements": [
+      "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; SELECT 2; END",
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "PostgreSQL BEGIN ATOMIC 过程体中的 CASE 与注释",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "/* a */ create or replace procedure s.p(a int)\n begin -- x;\n atomic\n INSERT INTO t SELECT CASE WHEN a > 1 THEN CASE a WHEN 2 THEN 1END ELSE 0 END; -- END;\n UPDATE t SET \"end\" = t.end, b = ' END; '; /* END; */ END; SELECT 3",
+    "statements": [
+      "/* a */ create or replace procedure s.p(a int)\n begin -- x;\n atomic\n INSERT INTO t SELECT CASE WHEN a > 1 THEN CASE a WHEN 2 THEN 1END ELSE 0 END; -- END;\n UPDATE t SET \"end\" = t.end, b = ' END; '; /* END; */ END",
+      "SELECT 3"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "PostgreSQL BEGIN ATOMIC 空函数体与相邻定义",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "CREATE PROCEDURE p() BEGIN ATOMIC END; CREATE FUNCTION g() RETURNS int RETURN CASE WHEN true THEN 1 END; SELECT 1",
+    "statements": [
+      "CREATE PROCEDURE p() BEGIN ATOMIC END",
+      "CREATE FUNCTION g() RETURNS int RETURN CASE WHEN true THEN 1 END",
+      "SELECT 1"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "PostgreSQL 普通事务与 dollar-quote 函数体照常拆分",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "BEGIN; CREATE FUNCTION f() RETURNS void AS $$ BEGIN ATOMIC; END; $$ LANGUAGE plpgsql; CREATE TABLE begin_atomic (a int); END; SELECT 1",
+    "statements": [
+      "BEGIN",
+      "CREATE FUNCTION f() RETURNS void AS $$ BEGIN ATOMIC; END; $$ LANGUAGE plpgsql",
+      "CREATE TABLE begin_atomic (a int)",
+      "END",
+      "SELECT 1"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "BEGIN ATOMIC 只在 PostgreSQL 中识别",
+    "dialects": [
+      "mysql",
+      "sqlite",
+      "clickhouse"
+    ],
+    "sql": "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1; END; SELECT 2",
+    "statements": [
+      "CREATE FUNCTION f() RETURNS int LANGUAGE sql BEGIN ATOMIC SELECT 1",
+      "END",
+      "SELECT 2"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "PostgreSQL 嵌套块注释",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "/* a /* b */ ; c */ SELECT 1; /*/ //* ; **/ ; */ TRUNCATE TABLE t",
+    "statements": [
+      "/* a /* b */ ; c */ SELECT 1",
+      "/*/ //* ; **/ ; */ TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ]
+  },
+  {
+    "name": "PostgreSQL 嵌套块注释前后的字符串续写",
+    "dialects": [
+      "postgres"
+    ],
+    "sql": "SELECT E'a\\'b'\n/* /* */ ' */ 'c\\';d'; SELECT 2",
+    "statements": [
+      "SELECT E'a\\'b'\n/* /* */ ' */ 'c\\';d'",
+      "SELECT 2"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "块注释不嵌套的方言",
+    "dialects": [
+      "mysql",
+      "sqlite",
+      "clickhouse"
+    ],
+    "sql": "/* a /* b */ SELECT 1; SELECT 2",
+    "statements": [
+      "/* a /* b */ SELECT 1",
+      "SELECT 2"
+    ],
+    "dangerous": []
+  },
+  {
     "name": "SQL Server 临时表（整批保留）",
     "dialects": [
       "sqlserver"

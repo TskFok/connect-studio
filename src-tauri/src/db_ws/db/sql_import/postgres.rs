@@ -84,13 +84,11 @@ pub async fn import(
             .await;
             Ok(TxRunOutcome::InterruptedInFlight)
         }
-        Ok(
-            outcome
-            @ (TxRunOutcome::RollbackFailed { .. } | TxRunOutcome::AbortedRollbackFailed(_)),
-        ) => {
+        Ok(outcome) => {
+            // 脚本可能留下 `search_path` 等设置或未结束的事务，关闭连接使其随之消失。
             drop(deadpool_postgres::Client::take(client));
             Ok(outcome)
         }
-        other => postgres::finish_table_query(client, other, handle).await,
+        Err(error) => postgres::finish_table_query(client, Err(error), handle).await,
     }
 }

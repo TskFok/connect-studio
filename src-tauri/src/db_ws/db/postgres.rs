@@ -50,6 +50,10 @@ mod query_tests;
 mod batch_tests;
 
 #[cfg(test)]
+#[path = "postgres_session_tests.rs"]
+mod session_tests;
+
+#[cfg(test)]
 mod metadata_batch_tests {
     #[test]
     fn metadata_batch_postgres_uses_bound_schema_array() {
@@ -234,7 +238,7 @@ pub async fn list_schemas(pool: &PgPool) -> Result<Vec<String>, String> {
             "SELECT nspname \
              FROM pg_catalog.pg_namespace \
              WHERE nspname <> 'information_schema' \
-               AND nspname NOT LIKE 'pg_%' \
+               AND nspname !~ '^pg_' \
              ORDER BY nspname",
             &[],
         )
@@ -465,7 +469,9 @@ pub async fn query_table_data(
             );
             // 保留 simple_query 的任意 PostgreSQL 类型文本展示；边界只能来自严格解析后的 i64，
             // 再输出标准十进制整数，绝不将客户端游标或未经校验的文本拼入 SQL。
-            let types = describe_column_types(&client, &data_sql).await;
+            let types = describe_column_types(&client, &data_sql)
+                .await
+                .unwrap_or_default();
             let stream = client
                 .simple_query_raw(&data_sql)
                 .await
@@ -534,17 +540,45 @@ pub async fn query_table_data(
     finish_table_query(client, result, handle).await
 }
 
+/// 在整个会话中生效，归还连接前须用 [`return_with_default_search_path`] 恢复，或者关闭连接。
 pub async fn set_search_path_if_set(
     client: &deadpool_postgres::Client,
     schema: Option<&str>,
 ) -> Result<(), String> {
-    if let Some(schema) = schema.map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(sql) = set_search_path_sql("SET", schema) {
         client
-            .simple_query(&format!("SET search_path TO {}", pg_id(schema)))
+            .simple_query(&sql)
             .await
             .map_err(|e| format!("切换 schema 失败: {}", e))?;
     }
     Ok(())
+}
+
+/// 只在事务内生效，事务结束后自动恢复。
+async fn set_local_search_path_if_set(
+    tx: &deadpool_postgres::Transaction<'_>,
+    schema: Option<&str>,
+) -> Result<(), String> {
+    if let Some(sql) = set_search_path_sql("SET LOCAL", schema) {
+        tx.simple_query(&sql)
+            .await
+            .map_err(|e| format!("切换 schema 失败: {}", e))?;
+    }
+    Ok(())
+}
+
+fn set_search_path_sql(set: &str, schema: Option<&str>) -> Option<String> {
+    let schema = schema.map(str::trim).filter(|s| !s.is_empty())?;
+    Some(format!("{set} search_path TO {}", pg_id(schema)))
+}
+
+/// 恢复连接原本的 `search_path`（含角色、数据库和连接参数中的设置）后归还连接池；无法恢复时关闭连接。
+async fn return_with_default_search_path(client: deadpool_postgres::Client) {
+    let reset = client.batch_execute("RESET search_path");
+    let restored = tokio::time::timeout(Duration::from_secs(2), reset).await;
+    if !matches!(restored, Ok(Ok(()))) {
+        drop(deadpool_postgres::Client::take(client));
+    }
 }
 
 pub fn sql_editor_allowed_on_read_only_connection(sql: &str) -> bool {
@@ -600,9 +634,8 @@ pub async fn explain_sql(
     ensure_single_explain_statement(SqlImportDialect::Postgres, &explain_stmt)?;
 
     let mut client = get_client_with_retry(&handle.pool).await?;
-    set_search_path_if_set(&client, schema).await?;
     let cancel = PostgresCancelHandle::new(client.cancel_token(), handle.cancel_tls.clone());
-    let result = explain_and_roll_back(&mut client, &explain_stmt, &cancel).await;
+    let result = explain_and_roll_back(&mut client, schema, &explain_stmt, &cancel).await;
     let mut result = finish_table_query(client, result, handle).await?;
     if writes {
         result
@@ -614,6 +647,7 @@ pub async fn explain_sql(
 
 async fn explain_and_roll_back(
     client: &mut deadpool_postgres::Client,
+    schema: Option<&str>,
     explain_stmt: &str,
     cancel: &PostgresCancelHandle,
 ) -> Result<SqlExecuteResult, String> {
@@ -622,6 +656,7 @@ async fn explain_and_roll_back(
         .transaction()
         .await
         .map_err(|e| format!("开启事务失败: {}", e))?;
+    set_local_search_path_if_set(&tx, schema).await?;
     // 切分规则与服务器不一致时（如 standard_conforming_strings=off）由服务器兜底：
     // 预编译只接受一条语句，多条会在执行前报错。
     tx.prepare(explain_stmt)
@@ -635,9 +670,14 @@ async fn explain_and_roll_back(
 }
 
 pub async fn get_session_info(pool: &PgPool, schema: Option<&str>) -> Result<SessionInfo, String> {
-    let client = get_client_with_retry(pool).await?;
-    set_search_path_if_set(&client, schema).await?;
-    let row = client
+    let mut client = get_client_with_retry(pool).await?;
+    // 中途返回时事务随 `tx` 一起回滚。
+    let tx = client
+        .transaction()
+        .await
+        .map_err(|e| format!("读取会话信息失败: {}", e))?;
+    set_local_search_path_if_set(&tx, schema).await?;
+    let row = tx
         .query_one(
             "SELECT version(), \
                     COALESCE(inet_server_addr()::text, '') AS host, \
@@ -654,8 +694,11 @@ pub async fn get_session_info(pool: &PgPool, schema: Option<&str>) -> Result<Ses
     let grant_write_capable = if server_read_only {
         false
     } else {
-        fetch_grant_write_capable(&client).await
+        fetch_grant_write_capable(tx.client()).await
     };
+    tx.rollback()
+        .await
+        .map_err(|e| format!("读取会话信息失败: {}", e))?;
     Ok(SessionInfo {
         version: row.get::<_, String>(0),
         hostname: row.get::<_, String>(1),
@@ -691,7 +734,7 @@ async fn run_script_on_client(
         }
     }
 
-    // 查询语句不会开启事务，也不会留下需要清理的会话状态。
+    // 查询语句不会开启事务，连接可以继续使用；`set_config` 可能改动 `search_path`，因此总是恢复。
     let queries_only = script
         .statements
         .iter()
@@ -699,6 +742,7 @@ async fn run_script_on_client(
     // 完成与取消必须互斥：过期取消句柄不得取消此连接上的下一条查询。
     let finished = error.is_none() && cancel.transition_running_to(QueryStatus::Finished);
     if finished && queries_only {
+        return_with_default_search_path(client).await;
         return ScriptOutcome {
             error,
             transaction: TransactionEnd::Closed,
@@ -746,21 +790,19 @@ async fn roll_back_open_transaction(client: &tokio_postgres::Client) -> Transact
 }
 
 /// simple_query 的结果只有文本，不带列类型，因此先预编译同一条语句取得类型（域类型已解析为基础类型）。
-/// 预编译只接受一条语句；多条语句或预编译失败时返回空，由调用方把值全部按文本返回，
-/// 真正的错误留给执行阶段报告。
-async fn describe_column_types(client: &tokio_postgres::Client, sql: &str) -> Vec<Type> {
-    // 先在本地判断：在打开的事务里预编译失败会使整个事务中止。
+/// 预编译只接受一条语句；多条语句时返回空，由调用方把值全部按文本返回。
+/// 预编译失败后仍应执行语句，由执行阶段报告错误；但在打开的事务里，预编译失败已使事务中止，
+/// 执行只会得到 25P02，此时应报告这里返回的错误。
+async fn describe_column_types(
+    client: &tokio_postgres::Client,
+    sql: &str,
+) -> Result<Vec<Type>, tokio_postgres::Error> {
     if split_sql_statements_for_dialect(SqlImportDialect::Postgres, sql).len() != 1 {
-        return Vec::new();
+        return Ok(Vec::new());
     }
-    match client.prepare(sql).await {
-        Ok(statement) => statement
-            .columns()
-            .iter()
-            .map(|column| column.type_().clone())
-            .collect(),
-        Err(_) => Vec::new(),
-    }
+    let statement = client.prepare(sql).await?;
+    let columns = statement.columns().iter();
+    Ok(columns.map(|column| column.type_().clone()).collect())
 }
 
 async fn read_sql_result(
@@ -773,15 +815,24 @@ async fn read_sql_result(
     if *requested.borrow() != QueryStatus::Running {
         return Err("查询已取消".to_string());
     }
-    let types = tokio::select! {
+    let described = tokio::select! {
         biased;
         _ = requested.changed() => return Err("查询已取消".to_string()),
-        types = describe_column_types(client, sql) => types,
+        described = describe_column_types(client, sql) => described,
+    };
+    let (types, mut describe_error) = match described {
+        Ok(types) => (types, None),
+        Err(e) => (Vec::new(), Some(e)),
+    };
+    let mut execution_error = |e: tokio_postgres::Error| {
+        let aborted = e.code() == Some(&SqlState::IN_FAILED_SQL_TRANSACTION);
+        let cause = describe_error.take().filter(|_| aborted).unwrap_or(e);
+        format_pg_error("执行 SQL", cause)
     };
     let stream = client
         .simple_query_raw(sql)
         .await
-        .map_err(|e| format_pg_error("执行 SQL", e))?;
+        .map_err(&mut execution_error)?;
     futures_util::pin_mut!(stream);
     let mut columns = Vec::new();
     let mut rows = Vec::new();
@@ -791,7 +842,7 @@ async fn read_sql_result(
         let msg = tokio::select! {
             biased;
             _ = requested.changed() => return Err("查询已取消".to_string()),
-            msg = stream.try_next() => msg.map_err(|e| format_pg_error("执行 SQL", e))?,
+            msg = stream.try_next() => msg.map_err(&mut execution_error)?,
         };
         match msg {
             Some(SimpleQueryMessage::RowDescription(cols)) if columns.is_empty() => {
@@ -965,7 +1016,7 @@ pub fn postgres_grant_write_capable_sql() -> &'static str {
           JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
           WHERE c.relkind IN ('r', 'p') \
             AND n.nspname NOT IN ('pg_catalog', 'information_schema') \
-            AND n.nspname NOT LIKE 'pg_toast%' \
+            AND n.nspname !~ '^pg_toast' \
             AND ( \
               has_table_privilege(c.oid, 'INSERT') \
               OR has_table_privilege(c.oid, 'UPDATE') \
@@ -976,13 +1027,13 @@ pub fn postgres_grant_write_capable_sql() -> &'static str {
           SELECT 1 \
           FROM pg_catalog.pg_namespace n \
           WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') \
-            AND n.nspname NOT LIKE 'pg_toast%' \
+            AND n.nspname !~ '^pg_toast' \
             AND has_schema_privilege(n.oid, 'CREATE') \
         )"
 }
 
 /// 粗粒度写权限探测。失败时返回 true，避免权限元数据查询异常导致误灰显。
-async fn fetch_grant_write_capable(client: &deadpool_postgres::Client) -> bool {
+async fn fetch_grant_write_capable(client: &tokio_postgres::Client) -> bool {
     match client
         .query_one(postgres_grant_write_capable_sql(), &[])
         .await
@@ -1443,7 +1494,9 @@ async fn read_full_rows(
     start: Instant,
 ) -> Result<QueryResult, String> {
     let select = format!("SELECT * FROM {}.{}", pg_id(schema), pg_id(table));
-    let types = describe_column_types(client, &select).await;
+    let types = describe_column_types(client, &select)
+        .await
+        .unwrap_or_default();
     let stream = client
         .simple_query_raw(&format!("{select} WHERE {}", full_rows_condition(keys)))
         .await
