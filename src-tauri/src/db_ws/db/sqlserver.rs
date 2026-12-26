@@ -508,7 +508,7 @@ pub(crate) fn build_sqlserver_column_extra(
     parts.join(" ")
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum SqlServerInputValue {
     Null,
     Text(String),
@@ -660,7 +660,13 @@ pub async fn query_table_data(
                             .join(", ")
                     )
                 } else {
-                    let columns = fetch_column_names_on_client(&mut client, schema, table).await?;
+                    let columns = fetch_column_names_on_client(
+                        &mut client,
+                        schema,
+                        table,
+                        SORTABLE_COLUMN_FILTER,
+                    )
+                    .await?;
                     if columns.is_empty() {
                         String::new()
                     } else {
@@ -698,7 +704,7 @@ pub async fn query_table_data(
             if columns.is_empty() && rows.is_empty() {
                 columns = match selected_columns_for_empty_result {
                     Some(cols) => cols,
-                    None => fetch_column_names_on_client(&mut client, schema, table).await?,
+                    None => fetch_column_names_on_client(&mut client, schema, table, "").await?,
                 };
                 ResultBudget::default().add_columns(&columns)?;
             }
@@ -1155,20 +1161,32 @@ fn build_where_sql(where_clause: &Option<String>) -> Result<String, String> {
     }
 }
 
+/// 只保留可以用于 ORDER BY 的列。别名类型按其基础类型判断；CLR 类型只有按字节有序的才能排序，
+/// 例如 hierarchyid 可以，geography 和 geometry 不行。json 与 vector 从 SQL Server 2025 开始提供。
+const SORTABLE_COLUMN_FILTER: &str = " AND COALESCE(TYPE_NAME(c.system_type_id), N'') NOT IN \
+        (N'text', N'ntext', N'image', N'xml', N'json') \
+      AND COALESCE(TYPE_NAME(c.user_type_id), N'') <> N'vector' \
+      AND (c.system_type_id <> 240 OR EXISTS ( \
+        SELECT 1 FROM sys.assembly_types at \
+        WHERE at.user_type_id = c.user_type_id AND at.is_binary_ordered = 1))";
+
+/// `filter` 是追加在 WHERE 后的条件，空字符串表示全部列。
 async fn fetch_column_names_on_client(
     client: &mut SqlServerPooledConnection<'_>,
     schema: &str,
     table: &str,
+    filter: &str,
 ) -> Result<Vec<String>, String> {
     let sql = format!(
         "SELECT c.name \
          FROM sys.columns c \
          JOIN sys.objects o ON o.object_id = c.object_id \
          JOIN sys.schemas s ON s.schema_id = o.schema_id \
-         WHERE s.name = N{} AND o.name = N{} AND o.type IN ('U', 'V') \
+         WHERE s.name = N{} AND o.name = N{} AND o.type IN ('U', 'V'){} \
          ORDER BY c.column_id",
         sqlserver_str(schema),
-        sqlserver_str(table)
+        sqlserver_str(table),
+        filter
     );
     let rows = client
         .simple_query(sql)
@@ -1400,6 +1418,17 @@ fn map_locator_rows(
     rows.iter()
         .map(|row| ordered_locator_entries(locator_columns, row, "存在主键信息不完整的行"))
         .collect()
+}
+
+/// 一条语句最多 2100 个参数，其中两个由 sp_executesql 自身占用。
+const MAX_STATEMENT_PARAMS: usize = 2098;
+
+/// 按参数上限把定位行分批；NULL 不占参数，这里仍按占用计算。
+fn locator_batches<'a>(
+    locator_columns: &[String],
+    rows: &'a [Vec<(String, SqlServerInputValue)>],
+) -> std::slice::Chunks<'a, Vec<(String, SqlServerInputValue)>> {
+    rows.chunks(MAX_STATEMENT_PARAMS / locator_columns.len())
 }
 
 pub fn build_insert_statement(
@@ -1733,26 +1762,34 @@ pub async fn batch_update_rows(
     }
     .await;
 
+    finish_transaction(&mut client, result, "批量更新").await
+}
+
+/// 成功时提交，失败时回滚；无法确认事务已结束时关闭连接。`action` 用于错误提示。
+async fn finish_transaction(
+    client: &mut SqlServerPooledConnection<'_>,
+    result: Result<u64, String>,
+    action: &str,
+) -> Result<u64, String> {
     match result {
-        Ok(matched) => {
-            if let Err(err) =
-                drain_simple_query(&mut client, "COMMIT TRANSACTION", "提交事务失败").await
+        Ok(affected) => {
+            if let Err(err) = drain_simple_query(client, "COMMIT TRANSACTION", "提交事务失败").await
             {
                 let _ = drain_simple_query(
-                    &mut client,
+                    client,
                     "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION",
                     "回滚事务失败",
                 )
                 .await;
                 // 连接中断可能发生在服务端提交之后，不能声称没有提交。
                 drop(client.inner.take());
-                return Err(format!("批量更新提交失败，请刷新数据确认提交结果: {}", err));
+                return Err(format!("{action}提交失败，请刷新数据确认提交结果: {err}"));
             }
-            Ok(matched)
+            Ok(affected)
         }
         Err(err) => {
             if let Err(rollback_err) = drain_simple_query(
-                &mut client,
+                client,
                 "IF @@TRANCOUNT > 0 ROLLBACK TRANSACTION",
                 "回滚事务失败",
             )
@@ -1760,15 +1797,15 @@ pub async fn batch_update_rows(
             {
                 drop(client.inner.take());
                 return Err(format!(
-                    "批量更新失败，回滚失败后已关闭连接: {}; {}",
-                    err, rollback_err
+                    "{action}失败，回滚失败后已关闭连接: {err}; {rollback_err}"
                 ));
             }
-            Err(format!("批量更新失败，已回滚（未提交任何修改）: {}", err))
+            Err(format!("{action}失败，已回滚（未提交任何修改）: {err}"))
         }
     }
 }
 
+/// 行数超过参数上限时分批删除，各批在同一事务中，要么全部删除，要么全部保留。
 pub async fn delete_rows(
     pool: &SqlServerPool,
     schema: &str,
@@ -1778,8 +1815,18 @@ pub async fn delete_rows(
     let mut client = get_client_with_retry(pool).await?;
     let locator = ensure_editable_table_on_client(&mut client, schema, table).await?;
     let rows = map_locator_rows(&locator.columns, &primary_keys)?;
-    let (sql, params) = build_delete_statement(schema, table, &rows);
-    execute_with_text_params(&mut client, &sql, &params).await
+    drain_simple_query(&mut client, "BEGIN TRANSACTION", "开启事务失败").await?;
+
+    let result = async {
+        let mut deleted = 0;
+        for batch in locator_batches(&locator.columns, &rows) {
+            let (sql, params) = build_delete_statement(schema, table, batch);
+            deleted += execute_with_text_params(&mut client, &sql, &params).await?;
+        }
+        Ok(deleted)
+    }
+    .await;
+    finish_transaction(&mut client, result, "删除").await
 }
 
 pub async fn query_full_rows(
@@ -1799,6 +1846,7 @@ pub async fn query_full_rows(
     query_full_rows_by_primary_keys(pool, schema, table, primary_keys).await
 }
 
+/// 行数超过参数上限时分批读取并合并，所有批次共用一份结果预算。
 pub async fn query_full_rows_by_primary_keys(
     pool: &SqlServerPool,
     schema: &str,
@@ -1808,28 +1856,42 @@ pub async fn query_full_rows_by_primary_keys(
     let start = Instant::now();
     let mut client = get_client_with_retry(pool).await?;
     let locator = ensure_editable_table_on_client(&mut client, schema, table).await?;
-    let rows = map_locator_rows(&locator.columns, &primary_keys)?;
+    let mut locators = map_locator_rows(&locator.columns, &primary_keys)?;
+    // 重复的主键落在不同批次时会重复返回同一行。
+    let mut seen = HashSet::new();
+    locators.retain(|row| seen.insert(row.clone()));
 
-    let mut idx = 1usize;
-    let mut params = Vec::new();
-    let where_sql = build_or_locator_predicate(&rows, &mut idx, &mut params);
-    let sql = format!(
-        "SELECT * FROM {}.{} WHERE {}",
-        sqlserver_id(schema),
-        sqlserver_id(table),
-        where_sql
-    );
-    let owned: Vec<Option<String>> = params.iter().map(|v| v.as_owned_text()).collect();
-    let bound: Vec<&dyn tiberius::ToSql> = owned
-        .iter()
-        .map(|opt| opt as &dyn tiberius::ToSql)
-        .collect();
     let result = async {
-        let stream = client
-            .query(sql, &bound)
-            .await
-            .map_err(|e| normalize_sqlserver_error("查询完整行数据失败", e.to_string()))?;
-        let (columns, rows) = collect_query_stream(stream).await?;
+        let mut budget = ResultBudget::default();
+        let mut columns = Vec::new();
+        let mut rows = Vec::new();
+        for batch in locator_batches(&locator.columns, &locators) {
+            let mut params = Vec::new();
+            let where_sql = build_or_locator_predicate(batch, &mut 1, &mut params);
+            let sql = format!(
+                "SELECT * FROM {}.{} WHERE {}",
+                sqlserver_id(schema),
+                sqlserver_id(table),
+                where_sql
+            );
+            let owned: Vec<Option<String>> = params.iter().map(|v| v.as_owned_text()).collect();
+            let bound: Vec<&dyn tiberius::ToSql> = owned
+                .iter()
+                .map(|opt| opt as &dyn tiberius::ToSql)
+                .collect();
+            let mut stream = client
+                .query(sql, &bound)
+                .await
+                .map_err(|e| normalize_sqlserver_error("查询完整行数据失败", e.to_string()))?;
+            let batch_columns = read_stream_columns(&mut stream).await?;
+            if columns.is_empty() {
+                budget.add_columns(&batch_columns)?;
+                columns = batch_columns;
+            } else if columns != batch_columns {
+                return Err("读取期间表结构已变化，请刷新后重试".to_string());
+            }
+            rows.extend(collect_stream_rows(stream, &mut budget).await?);
+        }
         Ok(QueryResult {
             total: rows.len() as u64,
             columns,
@@ -1844,7 +1906,17 @@ pub async fn query_full_rows_by_primary_keys(
 async fn collect_query_stream(
     mut stream: tiberius::QueryStream<'_>,
 ) -> Result<(Vec<String>, Vec<Vec<JsonValue>>), String> {
-    let columns = stream
+    let columns = read_stream_columns(&mut stream).await?;
+    let mut budget = ResultBudget::default();
+    budget.add_columns(&columns)?;
+    let rows = collect_stream_rows(stream, &mut budget).await?;
+    Ok((columns, rows))
+}
+
+async fn read_stream_columns(
+    stream: &mut tiberius::QueryStream<'_>,
+) -> Result<Vec<String>, String> {
+    Ok(stream
         .columns()
         .await
         .map_err(|e| normalize_sqlserver_error("读取查询列失败", e.to_string()))?
@@ -1854,18 +1926,21 @@ async fn collect_query_stream(
                 .map(|c| c.name().to_string())
                 .collect::<Vec<_>>()
         })
-        .unwrap_or_default();
-    let mut budget = ResultBudget::default();
-    budget.add_columns(&columns)?;
-    let rows = collect_rows(
+        .unwrap_or_default())
+}
+
+async fn collect_stream_rows(
+    stream: tiberius::QueryStream<'_>,
+    budget: &mut ResultBudget,
+) -> Result<Vec<Vec<JsonValue>>, String> {
+    collect_rows(
         stream
             .into_row_stream()
             .map_ok(|row| row_to_json(&row))
             .map_err(|e| normalize_sqlserver_error("读取查询结果失败", e.to_string())),
-        &mut budget,
+        budget,
     )
-    .await?;
-    Ok((columns, rows))
+    .await
 }
 
 pub(crate) fn sqlserver_column_data_to_json(value: &ColumnData<'static>) -> JsonValue {
@@ -1892,7 +1967,10 @@ pub(crate) fn sqlserver_column_data_to_json(value: &ColumnData<'static>) -> Json
         ColumnData::I16(Some(v)) => serde_json::json!(*v),
         ColumnData::I32(Some(v)) => serde_json::json!(*v),
         ColumnData::I64(Some(v)) => i64_to_json(*v),
-        ColumnData::F32(Some(v)) => serde_json::json!(*v),
+        // 直接转为 f64 会带出 1.1 -> 1.100000023841858 这样的误差，按最短的十进制文本转换。
+        ColumnData::F32(Some(v)) => {
+            serde_json::json!(v.to_string().parse::<f64>().unwrap_or(f64::from(*v)))
+        }
         ColumnData::F64(Some(v)) => serde_json::json!(*v),
         ColumnData::Bit(Some(v)) => serde_json::json!(*v),
         ColumnData::String(Some(v)) => JsonValue::String(v.to_string()),
@@ -1952,7 +2030,11 @@ fn sqlserver_numeric_to_string(value: tiberius::numeric::Numeric) -> String {
 }
 
 fn format_sqlserver_date(value: tiberius::time::Date) -> String {
-    let (year, month, day) = civil_from_days(value.days() as i64 - DAYS_0001_TO_1970);
+    format_days_since_year1(i64::from(value.days()))
+}
+
+fn format_days_since_year1(days: i64) -> String {
+    let (year, month, day) = civil_from_days(days - DAYS_0001_TO_1970);
     format!("{:04}-{:02}-{:02}", year, month, day)
 }
 
@@ -1987,13 +2069,22 @@ fn format_sqlserver_datetime2(value: tiberius::time::DateTime2) -> String {
     )
 }
 
+/// TDS 传来的日期和时间是 UTC，换算成偏移所在的当地时间后显示。
 fn format_sqlserver_datetimeoffset(value: tiberius::time::DateTimeOffset) -> String {
     let offset = value.offset();
+    let utc = value.datetime2();
+    let scale = utc.time().scale();
+    let minute = 60 * 10i64.pow(u32::from(scale));
+    let day = 24 * 60 * minute;
+    let local = utc.time().increments() as i64 + i64::from(offset) * minute;
+    let days = i64::from(utc.date().days()) + local.div_euclid(day);
+    let time = tiberius::time::Time::new(local.rem_euclid(day) as u64, scale);
     let sign = if offset < 0 { '-' } else { '+' };
     let abs = offset.abs();
     format!(
-        "{} {}{:02}:{:02}",
-        format_sqlserver_datetime2(value.datetime2()),
+        "{} {} {}{:02}:{:02}",
+        format_days_since_year1(days),
+        format_sqlserver_time(time),
         sign,
         abs / 60,
         abs % 60
@@ -2003,7 +2094,8 @@ fn format_sqlserver_datetimeoffset(value: tiberius::time::DateTimeOffset) -> Str
 fn format_sqlserver_datetime(value: tiberius::time::DateTime) -> String {
     let base_days = days_since_year1(1900, 1, 1);
     let (year, month, day) = civil_from_days(base_days + value.days() as i64 - DAYS_0001_TO_1970);
-    let total_millis = value.seconds_fragments() as u64 * 1000 / 300;
+    // 每个单位为 1/300 秒，与服务器一样四舍五入到毫秒，例如 2 个单位显示为 .007。
+    let total_millis = (value.seconds_fragments() as u64 * 10 + 1) / 3;
     let total_seconds = total_millis / 1000;
     let millis = total_millis % 1000;
     let hours = total_seconds / 3600;
@@ -2218,6 +2310,110 @@ mod tests {
     }
 
     #[test]
+    fn sqlserver_datetimeoffset_shows_local_time() {
+        use tiberius::time::{Date, DateTime2, DateTimeOffset, Time};
+        // TDS 传来的是 UTC 时间：(年月日, 当天秒数, 小数位, 小数精度, 偏移分钟)。
+        for (date, seconds, fraction, scale, offset, expected) in [
+            (
+                (2024, 1, 1),
+                4 * 3600,
+                0,
+                7,
+                480,
+                "2024-01-01 12:00:00.0000000 +08:00",
+            ),
+            (
+                (2024, 1, 1),
+                7 * 3600,
+                0,
+                0,
+                -300,
+                "2024-01-01 02:00:00 -05:00",
+            ),
+            (
+                (2023, 12, 31),
+                20 * 3600,
+                123,
+                3,
+                330,
+                "2024-01-01 01:30:00.123 +05:30",
+            ),
+            (
+                (2024, 1, 1),
+                3600,
+                1,
+                7,
+                -210,
+                "2023-12-31 21:30:00.0000001 -03:30",
+            ),
+            (
+                (2024, 2, 29),
+                86_399,
+                9_999_999,
+                7,
+                1,
+                "2024-03-01 00:00:59.9999999 +00:01",
+            ),
+            (
+                (1, 1, 1),
+                840 * 60,
+                0,
+                0,
+                -840,
+                "0001-01-01 00:00:00 -14:00",
+            ),
+            ((9999, 12, 31), 0, 0, 0, 0, "9999-12-31 00:00:00 +00:00"),
+        ] {
+            let days = days_since_year1(date.0, date.1, date.2) as u32;
+            let increments = seconds * 10u64.pow(u32::from(scale)) + fraction;
+            let utc = DateTime2::new(Date::new(days), Time::new(increments, scale));
+            assert_eq!(
+                sqlserver_column_data_to_json(&ColumnData::DateTimeOffset(Some(
+                    DateTimeOffset::new(utc, offset)
+                ))),
+                serde_json::json!(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn sqlserver_datetime_rounds_ticks_like_the_server() {
+        // datetime 以 1/300 秒计数，服务器显示为 .000/.003/.007 结尾。
+        for (ticks, expected) in [
+            (0, "1900-01-01 00:00:00"),
+            (1, "1900-01-01 00:00:00.003"),
+            (2, "1900-01-01 00:00:00.007"),
+            (3, "1900-01-01 00:00:00.010"),
+            (299, "1900-01-01 00:00:00.997"),
+            (300, "1900-01-01 00:00:01"),
+            (25_919_999, "1900-01-01 23:59:59.997"),
+        ] {
+            assert_eq!(
+                sqlserver_column_data_to_json(&ColumnData::DateTime(Some(
+                    tiberius::time::DateTime::new(0, ticks)
+                ))),
+                serde_json::json!(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn sqlserver_real_uses_shortest_decimal() {
+        for (value, expected) in [
+            (1.1f32, 1.1f64),
+            (-0.3, -0.3),
+            (2.0, 2.0),
+            (f32::MAX, 3.4028235e38),
+            (1e-10, 1e-10),
+        ] {
+            assert_eq!(
+                sqlserver_column_data_to_json(&ColumnData::F32(Some(value))),
+                serde_json::json!(expected)
+            );
+        }
+    }
+
+    #[test]
     fn completion_metadata_sql_uses_single_catalog_query() {
         let sql = sql_completion_metadata_sql("dbo");
 
@@ -2329,6 +2525,28 @@ mod tests {
             "DELETE FROM [dbo].[items] WHERE ([tenant_id] = @P1 AND [code] = @P2) OR ([tenant_id] = @P3 AND [code] = @P4)"
         );
         assert_eq!(params.len(), 4);
+    }
+
+    #[test]
+    fn sqlserver_locator_batches_stay_within_the_parameter_limit() {
+        for (column_count, sizes) in [
+            (1, vec![2098, 2098, 804]),
+            (3, vec![699, 699, 699, 699, 699, 699, 699, 107]),
+        ] {
+            let columns: Vec<_> = (0..column_count).map(|n| format!("k{n}")).collect();
+            let rows: Vec<Vec<_>> = (0..5000)
+                .map(|row| {
+                    let value = SqlServerInputValue::Text(row.to_string());
+                    columns.iter().map(|c| (c.clone(), value.clone())).collect()
+                })
+                .collect();
+            let batches: Vec<_> = locator_batches(&columns, &rows).collect();
+            assert_eq!(batches.iter().map(|b| b.len()).collect::<Vec<_>>(), sizes);
+            assert_eq!(batches.concat(), rows);
+            for batch in batches {
+                assert!(build_delete_statement("dbo", "t", batch).1.len() <= MAX_STATEMENT_PARAMS);
+            }
+        }
     }
 
     #[test]

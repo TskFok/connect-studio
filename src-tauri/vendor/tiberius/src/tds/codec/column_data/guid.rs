@@ -10,16 +10,7 @@ where
 
     let res = match len {
         0 => ColumnData::Guid(None),
-        16 => {
-            let mut data = [0u8; 16];
-
-            for item in &mut data {
-                *item = src.read_u8().await?;
-            }
-
-            guid::reorder_bytes(&mut data);
-            ColumnData::Guid(Some(Uuid::from_bytes(data)))
-        }
+        16 => decode_value(src).await?,
         _ => {
             return Err(Error::Protocol(
                 format!("guid: length of {} is invalid", len).into(),
@@ -28,4 +19,19 @@ where
     };
 
     Ok(res)
+}
+
+/// Decode the 16 bytes of a value without a length prefix.
+pub(crate) async fn decode_value<R>(src: &mut R) -> crate::Result<ColumnData<'static>>
+where
+    R: SqlReadBytes + Unpin,
+{
+    let mut data = [0u8; 16];
+
+    for item in &mut data {
+        *item = src.read_u8().await?;
+    }
+
+    guid::reorder_bytes(&mut data);
+    Ok(ColumnData::Guid(Some(Uuid::from_bytes(data))))
 }

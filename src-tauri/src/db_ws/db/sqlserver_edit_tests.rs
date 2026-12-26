@@ -2,8 +2,11 @@
 use super::adapter_tests::sqlserver_live_adapter;
 use super::sqlserver::{
     batch_update_rows, delete_rows, fetch_edit_locator, insert_row,
-    query_full_rows_by_primary_keys, update_row, SqlServerPool, SqlServerRowUpdate,
+    query_full_rows_by_primary_keys, query_table_data, update_row, SqlServerPool,
+    SqlServerRowUpdate,
 };
+use super::table_query::TableQueryCancellation;
+use super::table_request::TableDataRequest;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -268,4 +271,443 @@ async fn sqlserver_live_row_counts_ignore_triggers() {
         run(&pool, sql).await;
     }
     assert_eq!((updated, deleted), (Ok(1), Ok(1)));
+}
+
+async fn page(pool: &SqlServerPool, schema: &str, table: &str, page: u32) -> Vec<Vec<Value>> {
+    let request = TableDataRequest {
+        database: schema.to_string(),
+        table: table.to_string(),
+        page,
+        page_size: 2,
+        ..TableDataRequest::default()
+    };
+    query_table_data(pool, &request, &TableQueryCancellation::default())
+        .await
+        .unwrap_or_else(|error| panic!("{table}: {error}"))
+        .rows
+}
+
+/// 显示结果与服务器自身的转换一致；写回显示的值不改变数据。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_temporal_and_real_display() {
+    let (pool, _) = sqlserver_live_adapter();
+    for sql in [
+        "CREATE SCHEMA adapter_display",
+        "CREATE TABLE adapter_display.items (id int PRIMARY KEY, o7 datetimeoffset, \
+           o0 datetimeoffset(0), d datetime, r real)",
+        "INSERT INTO adapter_display.items VALUES \
+           (1, '2024-01-01 12:00:00 +08:00', '2024-01-01 02:00:00 -05:00', \
+            '2024-01-01 00:00:00.007', 1.1), \
+           (2, '2024-01-01 01:30:00.1234567 +05:30', '2023-12-31 21:30:00 -03:30', \
+            '2024-01-01 23:59:59.997', -0.3), \
+           (3, '0001-01-01 00:00:00 -14:00', '9999-12-31 23:59:59 +14:00', \
+            '1753-01-01 00:00:00.003', 16777216), \
+           (4, NULL, NULL, NULL, NULL)",
+    ] {
+        run(&pool, sql).await;
+    }
+    let schema = "adapter_display";
+    let mut shown = page(&pool, schema, "items", 1).await;
+    shown.extend(page(&pool, schema, "items", 2).await);
+    let mut expected = Vec::new();
+    for id in 1..=4 {
+        let mut values = vec![json!(id)];
+        for column in ["o7", "o0", "d"] {
+            let sql = format!(
+                "SELECT CONVERT(nvarchar(40), {column}, 121) FROM adapter_display.items WHERE id = {id}"
+            );
+            let value = text(&pool, &sql).await;
+            values.push(if value.is_empty() {
+                Value::Null
+            } else {
+                json!(value)
+            });
+        }
+        values.push([json!(1.1), json!(-0.3), json!(16777216.0), Value::Null][id - 1].clone());
+        expected.push(values);
+    }
+
+    let checksum = "SELECT CONVERT(nvarchar(max), (SELECT id, \
+        CONVERT(varbinary(20), o7) AS o7, CONVERT(varbinary(20), o0) AS o0, \
+        CONVERT(varbinary(20), d) AS d, CONVERT(varbinary(20), r) AS r \
+        FROM adapter_display.items ORDER BY id FOR XML RAW, BINARY BASE64))";
+    let before = text(&pool, checksum).await;
+    let mut written = Vec::new();
+    for values in &shown {
+        let updates = json!({"o7": values[1], "o0": values[2], "d": values[3], "r": values[4]});
+        let key = row(json!({"id": values[0]}));
+        written.push(update_row(&pool, schema, "items", key, row(updates)).await);
+    }
+    let after = text(&pool, checksum).await;
+    for sql in [
+        "DROP TABLE adapter_display.items",
+        "DROP SCHEMA adapter_display",
+    ] {
+        run(&pool, sql).await;
+    }
+    assert_eq!(shown, expected);
+    assert_eq!(written, vec![Ok(1); 4]);
+    assert!(before.contains("o7="), "{before}");
+    assert_eq!(after, before);
+}
+
+/// 没有定位键的表和视图跳过不可排序的列；一列都不能排序时仍可分页。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_pages_tables_with_unsortable_columns() {
+    let (pool, _) = sqlserver_live_adapter();
+    let schema = "adapter_unsorted";
+    let unsortable = [
+        ("xml", "N'<a/>'"),
+        ("text", "'a'"),
+        ("ntext", "N'a'"),
+        ("image", "0x01"),
+        ("geography", "geography::Point(1, 2, 4326)"),
+        ("geometry", "geometry::Point(1, 2, 0)"),
+        ("adapter_unsorted.long_note", "'a'"),
+    ];
+    run(&pool, "CREATE SCHEMA adapter_unsorted").await;
+    run(&pool, "CREATE TYPE adapter_unsorted.long_note FROM text").await;
+    let mut shown = Vec::new();
+    for (index, (kind, value)) in unsortable.iter().enumerate() {
+        for sql in [
+            format!(
+                "CREATE TABLE adapter_unsorted.t{index} (body {kind}, n int, h hierarchyid, v sql_variant)"
+            ),
+            format!(
+                "INSERT INTO adapter_unsorted.t{index} (body, n, h, v) VALUES \
+                 ({value}, 3, '/1/', CAST(1 AS sql_variant)), ({value}, 1, '/2/', N'x'), (NULL, 2, NULL, NULL)"
+            ),
+            format!("CREATE VIEW adapter_unsorted.v{index} AS SELECT * FROM adapter_unsorted.t{index}"),
+            format!("CREATE TABLE adapter_unsorted.only{index} (body {kind})"),
+            format!("INSERT INTO adapter_unsorted.only{index} VALUES ({value}), ({value}), (NULL)"),
+        ] {
+            run(&pool, &sql).await;
+        }
+    }
+    let request = |table: String, page: u32| TableDataRequest {
+        database: schema.to_string(),
+        table,
+        page,
+        page_size: 2,
+        // 只取 n 列，用来比较行的顺序。
+        select_columns: Some(vec!["n".to_string()]),
+        ..TableDataRequest::default()
+    };
+    for (index, (kind, _)) in unsortable.iter().enumerate() {
+        for prefix in ["t", "v"] {
+            let mut values = Vec::new();
+            for page in [1, 2] {
+                let request = request(format!("{prefix}{index}"), page);
+                let cancellation = TableQueryCancellation::default();
+                values.push(
+                    query_table_data(&pool, &request, &cancellation)
+                        .await
+                        .map(|result| (result.total, result.rows)),
+                );
+            }
+            shown.push((*kind, prefix, values));
+        }
+    }
+    let mut only = Vec::new();
+    for index in 0..unsortable.len() {
+        let first = page(&pool, schema, &format!("only{index}"), 1).await;
+        let second = page(&pool, schema, &format!("only{index}"), 2).await;
+        only.push((first.len(), second.len()));
+    }
+    for index in 0..unsortable.len() {
+        run(&pool, &format!("DROP VIEW adapter_unsorted.v{index}")).await;
+        run(
+            &pool,
+            &format!("DROP TABLE adapter_unsorted.t{index}, adapter_unsorted.only{index}"),
+        )
+        .await;
+    }
+    run(&pool, "DROP TYPE adapter_unsorted.long_note").await;
+    run(&pool, "DROP SCHEMA adapter_unsorted").await;
+    for (kind, prefix, values) in shown {
+        assert_eq!(
+            values,
+            [
+                Ok((3, vec![vec![json!(1)], vec![json!(2)]])),
+                Ok((3, vec![vec![json!(3)]])),
+            ],
+            "{prefix} {kind}"
+        );
+    }
+    assert_eq!(only, [(2, 1); 7]);
+}
+
+/// 行数超过单条语句的参数上限时分批处理：读取合并结果，删除保持整体成功或整体回滚。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_large_row_sets() {
+    const ROWS: usize = 10_000;
+    let (pool, _) = sqlserver_live_adapter();
+    let schema = "adapter_large";
+    let numbers = "SELECT TOP (10000) ROW_NUMBER() OVER (ORDER BY (SELECT 0)) AS n \
+                   FROM sys.all_columns a CROSS JOIN sys.all_columns b";
+    for sql in [
+        "CREATE SCHEMA adapter_large".to_string(),
+        "CREATE TABLE adapter_large.single (id int PRIMARY KEY, name nvarchar(10))".to_string(),
+        "CREATE TABLE adapter_large.pair (tenant int, id int, code nvarchar(10), \
+           PRIMARY KEY (tenant, id, code))"
+            .to_string(),
+        "CREATE TABLE adapter_large.child (id int REFERENCES adapter_large.single (id))"
+            .to_string(),
+        format!("INSERT INTO adapter_large.single SELECT n, CONCAT('n', n) FROM ({numbers}) x"),
+        format!(
+            "INSERT INTO adapter_large.pair SELECT n % 7, n, CONCAT('c', n) FROM ({numbers}) x"
+        ),
+        "INSERT INTO adapter_large.child VALUES (9999)".to_string(),
+        "CREATE TABLE adapter_large.fat (id int PRIMARY KEY, body char(8000))".to_string(),
+        format!("INSERT INTO adapter_large.fat SELECT n, 'x' FROM ({numbers}) x WHERE n <= 5000"),
+    ] {
+        run(&pool, &sql).await;
+    }
+    let single: Vec<_> = (1..=ROWS).map(|n| row(json!({"id": n}))).collect();
+    let pair: Vec<_> = (1..=ROWS)
+        .map(|n| row(json!({"tenant": n % 7, "id": n, "code": format!("c{n}")})))
+        .collect();
+    let count = || {
+        text(
+            &pool,
+            "SELECT CONCAT((SELECT COUNT(*) FROM adapter_large.single), '/', \
+                    (SELECT COUNT(*) FROM adapter_large.pair))",
+        )
+    };
+
+    let mut read = Vec::new();
+    for (table, keys, id) in [("single", &single, 0), ("pair", &pair, 1)] {
+        // 重复的主键与单条语句一样只返回一行，即使落在不同批次。
+        let mut keys = keys.clone();
+        keys.push(keys[0].clone());
+        read.push(
+            query_full_rows_by_primary_keys(&pool, schema, table, keys)
+                .await
+                .map(|result| {
+                    let mut ids: Vec<_> = result
+                        .rows
+                        .iter()
+                        .map(|row| row[id].as_u64().unwrap() as usize)
+                        .collect();
+                    ids.sort_unstable();
+                    (result.total, ids)
+                }),
+        );
+    }
+    // 单独一批约 16 MB，合计约 38 MB，各批共用 32 MB 的预算才会报错。
+    let fat = (1..=5000).map(|n| row(json!({"id": n}))).collect();
+    let oversized = query_full_rows_by_primary_keys(&pool, schema, "fat", fat).await;
+    // 最后一批违反外键，前面各批的删除也要撤销。
+    let failed = delete_rows(&pool, schema, "single", single.clone()).await;
+    let after_failure = count().await;
+    run(&pool, "DELETE FROM adapter_large.child").await;
+    let deleted = (
+        delete_rows(&pool, schema, "single", single).await,
+        delete_rows(&pool, schema, "pair", pair).await,
+    );
+    let after_delete = count().await;
+    let open = text(&pool, "SELECT CONCAT(@@TRANCOUNT, '')").await;
+    for sql in [
+        "DROP TABLE adapter_large.child, adapter_large.single, adapter_large.pair, adapter_large.fat",
+        "DROP SCHEMA adapter_large",
+    ] {
+        run(&pool, sql).await;
+    }
+    let all: Vec<_> = (1..=ROWS).collect();
+    for result in read {
+        assert_eq!(result, Ok((ROWS as u64, all.clone())));
+    }
+    assert!(oversized.unwrap_err().contains("最大字节数"));
+    let error = failed.unwrap_err();
+    assert!(error.contains("已回滚") && error.contains("547"), "{error}");
+    assert_eq!(after_failure, "10000/10000");
+    assert_eq!(deleted, (Ok(ROWS as u64), Ok(ROWS as u64)));
+    assert_eq!(after_delete, "0/0");
+    assert_eq!(open, "0");
+}
+
+/// CLR 类型的列按二进制显示，不影响同一行其他列的读取和编辑。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_reads_clr_columns() {
+    let (pool, adapter) = sqlserver_live_adapter();
+    let schema = "adapter_clr";
+    for sql in [
+        "CREATE SCHEMA adapter_clr",
+        "CREATE TABLE adapter_clr.items (id int PRIMARY KEY, h hierarchyid, g geography, \
+           m geometry, name nvarchar(10))",
+        // 第 2 行的值超过 8000 字节，会分成多段传输；空层级 / 的长度为 0。
+        "INSERT INTO adapter_clr.items VALUES \
+           (1, '/1/2/', geography::Point(1, 2, 4326), geometry::Point(1, 2, 0), N'a'), \
+           (2, '/', NULL, geometry::STGeomFromText(CONCAT('LINESTRING(', (SELECT \
+              STRING_AGG(CAST(CONCAT(n, ' ', n % 7) AS varchar(max)), ',') FROM \
+              (SELECT TOP (3000) ROW_NUMBER() OVER (ORDER BY (SELECT 0)) AS n \
+               FROM sys.all_columns) x), ')'), 0), N'b'), \
+           (3, NULL, NULL, NULL, N'c')",
+        "CREATE TABLE adapter_clr.tree (node hierarchyid PRIMARY KEY, name nvarchar(10))",
+        "INSERT INTO adapter_clr.tree VALUES ('/1/', N'a'), ('/2/', N'b')",
+    ] {
+        run(&pool, sql).await;
+    }
+    run(
+        &pool,
+        "CREATE VIEW adapter_clr.items_view AS SELECT * FROM adapter_clr.items",
+    )
+    .await;
+    let mut expected = Vec::new();
+    for (id, name) in [(1, "a"), (2, "b"), (3, "c")] {
+        let mut values = vec![json!(id)];
+        for column in ["h", "g", "m"] {
+            let sql = format!(
+                "SELECT CONCAT('[binary ', DATALENGTH({column}), ' bytes]') \
+                 FROM adapter_clr.items WHERE id = {id} AND {column} IS NOT NULL"
+            );
+            let value = text(&pool, &sql).await;
+            values.push(if value.is_empty() {
+                Value::Null
+            } else {
+                json!(value)
+            });
+        }
+        values.push(json!(name));
+        expected.push(values);
+    }
+
+    let mut table = page(&pool, schema, "items", 1).await;
+    table.extend(page(&pool, schema, "items", 2).await);
+    let mut view = page(&pool, schema, "items_view", 1).await;
+    view.extend(page(&pool, schema, "items_view", 2).await);
+    let sql = "SELECT * FROM adapter_clr.items ORDER BY id";
+    let script = adapter.execute_sql(None, sql, true, None).await;
+    let keys = (1..=3).map(|id| row(json!({"id": id}))).collect();
+    let full = query_full_rows_by_primary_keys(&pool, schema, "items", keys).await;
+    let updated = update_row(
+        &pool,
+        schema,
+        "items",
+        row(json!({"id": 1})),
+        row(json!({"name": "z"})),
+    )
+    .await;
+    let kept = text(
+        &pool,
+        "SELECT CONCAT(h.ToString(), ' ', g.STAsText(), ' ', name) FROM adapter_clr.items WHERE id = 1",
+    )
+    .await;
+    // 显示的占位文本不能定位行：应当报错，不能改到其他行。
+    let tree = page(&pool, schema, "tree", 1).await;
+    let key = row(json!({"node": tree[0][0]}));
+    let by_node = delete_rows(&pool, schema, "tree", vec![key]).await;
+    let nodes = text(&pool, "SELECT CONCAT(COUNT(*), '') FROM adapter_clr.tree").await;
+    for sql in [
+        "DROP VIEW adapter_clr.items_view",
+        "DROP TABLE adapter_clr.items, adapter_clr.tree",
+        "DROP SCHEMA adapter_clr",
+    ] {
+        run(&pool, sql).await;
+    }
+
+    assert_eq!(expected[1][1], json!("[binary 0 bytes]"));
+    assert_eq!(expected[2][1..4], [Value::Null, Value::Null, Value::Null]);
+    assert!(expected[1][3].as_str().unwrap().len() > "[binary 8000 bytes]".len());
+    assert_eq!(table, expected);
+    // 视图没有定位键，按可排序的列排列，这里首先是 id。
+    assert_eq!(view, expected);
+    assert_eq!(script.unwrap().rows.unwrap(), expected);
+    assert_eq!(full.unwrap().rows, expected);
+    assert_eq!((updated, kept.as_str()), (Ok(1), "/1/2/ POINT (2 1) z"));
+    assert_eq!(tree.len(), 2);
+    assert!(by_node.is_err());
+    assert_eq!(nodes, "2");
+}
+
+/// sql_variant 的值各自带有类型，显示结果应与该类型的普通列一致。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_reads_sql_variant_columns() {
+    let (pool, adapter) = sqlserver_live_adapter();
+    let values = [
+        "CAST(1 AS bit)",
+        "CAST(255 AS tinyint)",
+        "CAST(-2 AS smallint)",
+        "CAST(-3 AS int)",
+        "CAST(9223372036854775807 AS bigint)",
+        "CAST(1.1 AS real)",
+        "CAST(-2.5 AS float)",
+        "CAST(-12.34 AS decimal(5, 2))",
+        "CAST(12345678901234.5678 AS decimal(19, 4))",
+        "CAST(-1234567890123456789012.5 AS decimal(28, 1))",
+        "CAST(12345678901234567890123456789.123456789 AS decimal(38, 9))",
+        "CAST(-1.2345 AS money)",
+        "CAST(1.5 AS smallmoney)",
+        "CAST('ab' AS char(4))",
+        "CAST(N'甲' COLLATE Chinese_PRC_CI_AS AS varchar(10))",
+        "CAST('' AS varchar(10))",
+        "CAST(N'乙' AS nchar(3))",
+        "CAST(REPLICATE(N'丙', 4000) AS nvarchar(4000))",
+        "CAST(0x0102 AS binary(4))",
+        "CAST(0x AS varbinary(8))",
+        "CAST('6F9619FF-8B86-D011-B42D-00C04FC964FF' AS uniqueidentifier)",
+        "CAST('2024-02-29' AS date)",
+        "CAST('01:02:03' AS time(0))",
+        "CAST('01:02:03.456' AS time(3))",
+        "CAST('01:02:03.4567891' AS time(7))",
+        "CAST('2024-01-01 00:00:00.007' AS datetime)",
+        "CAST('2024-01-01 12:34' AS smalldatetime)",
+        "CAST('2024-01-01 01:02:03' AS datetime2(0))",
+        "CAST('9999-12-31 23:59:59.9999999' AS datetime2(7))",
+        "CAST('2024-01-01 02:00 -05:00' AS datetimeoffset(3))",
+        "CAST(NULL AS int)",
+    ];
+    // 每个值占一行：原类型的列和 sql_variant 列。
+    let mut shown = Vec::new();
+    for value in values {
+        let sql = format!("SELECT {value} AS plain, CAST({value} AS sql_variant) AS variant");
+        let result = adapter.execute_sql(None, &sql, true, None).await;
+        shown.push(result.map(|result| result.rows.unwrap().remove(0)));
+    }
+    let property = adapter
+        .execute_sql(
+            None,
+            "SELECT SERVERPROPERTY('EngineEdition') AS e",
+            true,
+            None,
+        )
+        .await;
+
+    let schema = "adapter_variant";
+    for sql in [
+        "CREATE SCHEMA adapter_variant",
+        "CREATE TABLE adapter_variant.items (v sql_variant, id int)",
+        "INSERT INTO adapter_variant.items VALUES (CAST(N'b' AS sql_variant), 3), (CAST(1.50 AS decimal(5, 2)), 2), (NULL, 1)",
+    ] {
+        run(&pool, sql).await;
+    }
+    let mut table = page(&pool, schema, "items", 1).await;
+    table.extend(page(&pool, schema, "items", 2).await);
+    for sql in [
+        "DROP TABLE adapter_variant.items",
+        "DROP SCHEMA adapter_variant",
+    ] {
+        run(&pool, sql).await;
+    }
+
+    for (value, row) in values.iter().zip(shown) {
+        let row = row.unwrap_or_else(|error| panic!("{value}: {error}"));
+        assert_eq!(row[1], row[0], "{value}");
+        assert_eq!(row[0].is_null(), value.contains("NULL"), "{value}");
+    }
+    assert!(property.unwrap().rows.unwrap()[0][0].is_i64());
+    // 服务器按类型分组排序，字符串排在数值之前。
+    assert_eq!(
+        table,
+        [
+            vec![Value::Null, json!(1)],
+            vec![json!("b"), json!(3)],
+            vec![json!("1.50"), json!(2)],
+        ]
+    );
 }

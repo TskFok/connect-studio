@@ -15,6 +15,7 @@ mod image;
 mod int;
 mod money;
 mod plp;
+mod sql_variant;
 mod string;
 mod text;
 #[cfg(feature = "tds73")]
@@ -728,6 +729,99 @@ mod tests {
             .read_u8()
             .await
             .expect_err("decode must consume entire buffer");
+    }
+
+    #[tokio::test]
+    async fn udt_decodes_as_binary() {
+        // hierarchyid: max byte size, database, schema, type, assembly-qualified name.
+        let mut buf = BytesMut::new();
+        buf.put_u8(VarLenType::Udt as u8);
+        buf.put_u16_le(892);
+        for name in ["master", "sys", "hierarchyid"] {
+            buf.put_u8(name.len() as u8);
+            name.encode_utf16().for_each(|chr| buf.put_u16_le(chr));
+        }
+        let assembly = "Microsoft.SqlServer.Types.SqlHierarchyId";
+        buf.put_u16_le(assembly.len() as u16);
+        assembly.encode_utf16().for_each(|chr| buf.put_u16_le(chr));
+        // The value is always partially length-prefixed: two chunks, then a NULL.
+        buf.put_u64_le(3);
+        buf.put_u32_le(2);
+        buf.extend_from_slice(&[0x5b, 0x40]);
+        buf.put_u32_le(1);
+        buf.put_u8(0x07);
+        buf.put_u32_le(0);
+        buf.put_u64_le(0xffffffffffffffff);
+
+        let reader = &mut buf.into_sql_read_bytes();
+        let ti = TypeInfo::decode(reader).await.unwrap();
+        for expected in [Some(Cow::from(vec![0x5b, 0x40, 0x07])), None] {
+            assert_eq!(
+                ColumnData::decode(reader, &ti).await.unwrap(),
+                ColumnData::Binary(expected)
+            );
+        }
+        reader
+            .read_u8()
+            .await
+            .expect_err("decode must consume entire buffer");
+    }
+
+    #[tokio::test]
+    async fn sql_variant_decodes_its_base_type() {
+        // Each value: total length, base type, length of the properties, properties, data.
+        let values: [(&[u8], ColumnData<'static>); 5] = [
+            (&[0, 0, 0, 0], ColumnData::String(None)),
+            (
+                &[6, 0, 0, 0, 0x38, 0, 42, 0, 0, 0],
+                ColumnData::I32(Some(42)),
+            ),
+            (
+                &[
+                    13, 0, 0, 0, 0xe7, 7, 0x09, 0x04, 0xd0, 0x00, 0x34, 40, 0, b'h', 0, b'i', 0,
+                ],
+                ColumnData::String(Some("hi".into())),
+            ),
+            (
+                &[9, 0, 0, 0, 0x6c, 2, 5, 2, 0, 0xd2, 0x04, 0, 0],
+                ColumnData::Numeric(Some(Numeric::new_with_scale(-1234, 2))),
+            ),
+            (
+                &[6, 0, 0, 0, 0xa5, 2, 8, 0, 1, 2],
+                ColumnData::Binary(Some(vec![1, 2].into())),
+            ),
+        ];
+        let mut buf = BytesMut::new();
+        buf.extend_from_slice(&[VarLenType::SSVariant as u8, 0x49, 0x1f, 0, 0]);
+        for (bytes, _) in &values {
+            buf.extend_from_slice(bytes);
+        }
+
+        let reader = &mut buf.into_sql_read_bytes();
+        let ti = TypeInfo::decode(reader).await.unwrap();
+        for (_, expected) in values {
+            assert_eq!(ColumnData::decode(reader, &ti).await.unwrap(), expected);
+        }
+        reader
+            .read_u8()
+            .await
+            .expect_err("decode must consume entire buffer");
+    }
+
+    #[tokio::test]
+    async fn malformed_sql_variant_is_an_error() {
+        let ti = TypeInfo::VarLenSized(VarLenContext::new(VarLenType::SSVariant, 8009, None));
+        // Unknown base type, properties longer than the value, too short for a time.
+        for bytes in [
+            &[3, 0, 0, 0, 0xf1, 0, 0][..],
+            &[2, 0, 0, 0, 0xa5, 2, 8, 0],
+            &[4, 0, 0, 0, 0x2a, 1, 7, 0],
+        ] {
+            let mut buf = BytesMut::new();
+            buf.extend_from_slice(bytes);
+            let result = ColumnData::decode(&mut buf.into_sql_read_bytes(), &ti).await;
+            assert!(matches!(result, Err(Error::Protocol(_))), "{:?}", result);
+        }
     }
 
     #[tokio::test]

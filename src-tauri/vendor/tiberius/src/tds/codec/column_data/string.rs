@@ -13,13 +13,23 @@ pub(crate) async fn decode<R>(
 where
     R: SqlReadBytes + Unpin,
 {
+    match super::plp::decode(src, len).await? {
+        Some(buf) => from_bytes(buf, ty, collation).map(Some),
+        None => Ok(None),
+    }
+}
+
+/// Convert the bytes of a value of the string type `ty`.
+pub(crate) fn from_bytes(
+    buf: Vec<u8>,
+    ty: VarLenType,
+    collation: Option<Collation>,
+) -> crate::Result<Cow<'static, str>> {
     use VarLenType::*;
 
-    let data = super::plp::decode(src, len).await?;
-
-    match (data, ty) {
+    match ty {
         // Codepages other than UTF
-        (Some(buf), BigChar) | (Some(buf), BigVarChar) => {
+        BigChar | BigVarChar => {
             let collation = collation.as_ref().unwrap();
             let encoder = collation.encoding()?;
 
@@ -28,17 +38,16 @@ where
                 .ok_or_else(|| Error::Encoding("invalid sequence".into()))?
                 .to_string();
 
-            Ok(Some(s.into()))
+            Ok(s.into())
         }
         // UTF-16
-        (Some(buf), _) => {
+        _ => {
             if buf.len() % 2 != 0 {
                 return Err(Error::Protocol("nvarchar: invalid plp length".into()));
             }
 
             let buf: Vec<_> = buf.chunks(2).map(LittleEndian::read_u16).collect();
-            Ok(Some(String::from_utf16(&buf)?.into()))
+            Ok(String::from_utf16(&buf)?.into())
         }
-        _ => Ok(None),
     }
 }

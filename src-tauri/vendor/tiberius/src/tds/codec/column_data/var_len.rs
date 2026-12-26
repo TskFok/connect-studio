@@ -38,9 +38,12 @@ where
         #[cfg(feature = "tds73")]
         DatetimeOffsetn => super::datetimeoffsetn::decode(src, len).await?,
         BigBinary | BigVarBin => super::binary::decode(src, len).await?,
+        // Always partially length-prefixed, whatever the maximum size of the type is.
+        Udt => super::binary::decode(src, usize::MAX).await?,
         Text => super::text::decode(src, collation).await?,
         NText => super::text::decode(src, None).await?,
         Image => super::image::decode(src).await?,
+        SSVariant => super::sql_variant::decode(src).await?,
         t => unimplemented!("{:?}", t),
     };
 
