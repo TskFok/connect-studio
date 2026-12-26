@@ -2,8 +2,11 @@
 use super::adapter_tests::sqlserver_live_adapter;
 use super::sqlserver::{
     batch_update_rows, delete_rows, fetch_edit_locator, insert_row,
-    query_full_rows_by_primary_keys, update_row, SqlServerPool, SqlServerRowUpdate,
+    query_full_rows_by_primary_keys, query_table_data, update_row, SqlServerPool,
+    SqlServerRowUpdate,
 };
+use super::table_query::TableQueryCancellation;
+use super::table_request::TableDataRequest;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -268,4 +271,83 @@ async fn sqlserver_live_row_counts_ignore_triggers() {
         run(&pool, sql).await;
     }
     assert_eq!((updated, deleted), (Ok(1), Ok(1)));
+}
+
+async fn page(pool: &SqlServerPool, schema: &str, table: &str, page: u32) -> Vec<Vec<Value>> {
+    let request = TableDataRequest {
+        database: schema.to_string(),
+        table: table.to_string(),
+        page,
+        page_size: 2,
+        ..TableDataRequest::default()
+    };
+    query_table_data(pool, &request, &TableQueryCancellation::default())
+        .await
+        .unwrap_or_else(|error| panic!("{table}: {error}"))
+        .rows
+}
+
+/// 显示结果与服务器自身的转换一致；写回显示的值不改变数据。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_temporal_and_real_display() {
+    let (pool, _) = sqlserver_live_adapter();
+    for sql in [
+        "CREATE SCHEMA adapter_display",
+        "CREATE TABLE adapter_display.items (id int PRIMARY KEY, o7 datetimeoffset, \
+           o0 datetimeoffset(0), d datetime, r real)",
+        "INSERT INTO adapter_display.items VALUES \
+           (1, '2024-01-01 12:00:00 +08:00', '2024-01-01 02:00:00 -05:00', \
+            '2024-01-01 00:00:00.007', 1.1), \
+           (2, '2024-01-01 01:30:00.1234567 +05:30', '2023-12-31 21:30:00 -03:30', \
+            '2024-01-01 23:59:59.997', -0.3), \
+           (3, '0001-01-01 00:00:00 -14:00', '9999-12-31 23:59:59 +14:00', \
+            '1753-01-01 00:00:00.003', 16777216), \
+           (4, NULL, NULL, NULL, NULL)",
+    ] {
+        run(&pool, sql).await;
+    }
+    let schema = "adapter_display";
+    let mut shown = page(&pool, schema, "items", 1).await;
+    shown.extend(page(&pool, schema, "items", 2).await);
+    let mut expected = Vec::new();
+    for id in 1..=4 {
+        let mut values = vec![json!(id)];
+        for column in ["o7", "o0", "d"] {
+            let sql = format!(
+                "SELECT CONVERT(nvarchar(40), {column}, 121) FROM adapter_display.items WHERE id = {id}"
+            );
+            let value = text(&pool, &sql).await;
+            values.push(if value.is_empty() {
+                Value::Null
+            } else {
+                json!(value)
+            });
+        }
+        values.push([json!(1.1), json!(-0.3), json!(16777216.0), Value::Null][id - 1].clone());
+        expected.push(values);
+    }
+
+    let checksum = "SELECT CONVERT(nvarchar(max), (SELECT id, \
+        CONVERT(varbinary(20), o7) AS o7, CONVERT(varbinary(20), o0) AS o0, \
+        CONVERT(varbinary(20), d) AS d, CONVERT(varbinary(20), r) AS r \
+        FROM adapter_display.items ORDER BY id FOR XML RAW, BINARY BASE64))";
+    let before = text(&pool, checksum).await;
+    let mut written = Vec::new();
+    for values in &shown {
+        let updates = json!({"o7": values[1], "o0": values[2], "d": values[3], "r": values[4]});
+        let key = row(json!({"id": values[0]}));
+        written.push(update_row(&pool, schema, "items", key, row(updates)).await);
+    }
+    let after = text(&pool, checksum).await;
+    for sql in [
+        "DROP TABLE adapter_display.items",
+        "DROP SCHEMA adapter_display",
+    ] {
+        run(&pool, sql).await;
+    }
+    assert_eq!(shown, expected);
+    assert_eq!(written, vec![Ok(1); 4]);
+    assert!(before.contains("o7="), "{before}");
+    assert_eq!(after, before);
 }

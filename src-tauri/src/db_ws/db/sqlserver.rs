@@ -1892,7 +1892,10 @@ pub(crate) fn sqlserver_column_data_to_json(value: &ColumnData<'static>) -> Json
         ColumnData::I16(Some(v)) => serde_json::json!(*v),
         ColumnData::I32(Some(v)) => serde_json::json!(*v),
         ColumnData::I64(Some(v)) => i64_to_json(*v),
-        ColumnData::F32(Some(v)) => serde_json::json!(*v),
+        // 直接转为 f64 会带出 1.1 -> 1.100000023841858 这样的误差，按最短的十进制文本转换。
+        ColumnData::F32(Some(v)) => {
+            serde_json::json!(v.to_string().parse::<f64>().unwrap_or(f64::from(*v)))
+        }
         ColumnData::F64(Some(v)) => serde_json::json!(*v),
         ColumnData::Bit(Some(v)) => serde_json::json!(*v),
         ColumnData::String(Some(v)) => JsonValue::String(v.to_string()),
@@ -2314,6 +2317,22 @@ mod tests {
                 sqlserver_column_data_to_json(&ColumnData::DateTime(Some(
                     tiberius::time::DateTime::new(0, ticks)
                 ))),
+                serde_json::json!(expected)
+            );
+        }
+    }
+
+    #[test]
+    fn sqlserver_real_uses_shortest_decimal() {
+        for (value, expected) in [
+            (1.1f32, 1.1f64),
+            (-0.3, -0.3),
+            (2.0, 2.0),
+            (f32::MAX, 3.4028235e38),
+            (1e-10, 1e-10),
+        ] {
+            assert_eq!(
+                sqlserver_column_data_to_json(&ColumnData::F32(Some(value))),
                 serde_json::json!(expected)
             );
         }
