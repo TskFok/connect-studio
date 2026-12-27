@@ -225,6 +225,81 @@ describe("TableData 分页栏", () => {
     expect(screen.getByText("正在统计行数…")).toBeInTheDocument();
   });
 
+  it("统计失败时显示总数未知而不是 0，仍可翻页，并能重新统计", async () => {
+    seedStores({ tableDataCache: {}, countCache: {} });
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(api.queryTableData).mockResolvedValue({
+      ...refreshedUsers,
+      rows: Array.from({ length: 50 }, (_, i) => [i + 1]),
+    });
+    vi.mocked(api.queryTableCount).mockRejectedValueOnce("timeout");
+    render(<TableData />);
+
+    expect(
+      await screen.findByText("总行数未知，点击刷新分页重新统计")
+    ).toBeInTheDocument();
+    expect(screen.getByText("总数未知")).toBeInTheDocument();
+    expect(screen.queryByText("共 0 行")).toBeNull();
+    expect(screen.queryByText(/共 0 页/)).toBeNull();
+    // 本页已满，后面可能还有数据。
+    expect(screen.getByRole("button", { name: "下一页" })).toBeEnabled();
+
+    vi.mocked(api.queryTableCount).mockResolvedValueOnce(5000);
+    clickButton("刷新分页");
+    expect(await screen.findByText("共 5,000 行")).toBeInTheDocument();
+    expect(screen.queryByText(/总行数未知/)).toBeNull();
+  });
+
+  it("总数未知且本页未满时，不能继续向后翻页", () => {
+    seedStores({
+      page: 3,
+      total: 0,
+      totalCountUnknown: true,
+      tableDataCache: {
+        "conn-1|mydb|users": {
+          ...usersSnapshot,
+          page: 3,
+          total: 0,
+          totalCountUnknown: true,
+        },
+      },
+    });
+    render(<TableData />);
+    expect(screen.getByRole("button", { name: "第 3 页" })).toHaveAttribute(
+      "aria-current",
+      "page"
+    );
+    expect(screen.getByRole("button", { name: "上一页" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "下一页" })).toBeDisabled();
+  });
+
+  it("首次统计时主动中断，显示总数未知且不提示失败", async () => {
+    seedStores({ tableDataCache: {}, countCache: {} });
+    vi.mocked(api.queryTableData).mockResolvedValue(refreshedUsers);
+    vi.mocked(api.queryTableCount).mockReturnValue(new Promise(() => {}));
+    render(<TableData />);
+    fireEvent.click(await screen.findByRole("button", { name: "刷新数据" }));
+    await waitFor(() =>
+      expect(useTableDataStore.getState().rows).toEqual([[2]])
+    );
+    fireEvent.click(screen.getByRole("button", { name: "中断加载" }));
+    expect(await screen.findByText("总数未知")).toBeInTheDocument();
+    expect(screen.queryByText(/失败/)).toBeNull();
+  });
+
+  it("刷新分页失败时保留总数并提示可能不准", async () => {
+    seedStores();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.mocked(api.queryTableCount).mockRejectedValueOnce("timeout");
+    render(<TableData />);
+    clickButton("刷新分页");
+    expect(await screen.findByText("刷新分页失败")).toBeInTheDocument();
+    expect(screen.getByText("共 100 行")).toBeInTheDocument();
+    expect(
+      screen.getByText("总数可能已变化，点击刷新分页更新")
+    ).toBeInTheDocument();
+  });
+
   it("上一页和下一页标记导航方向，数字页跳转保持 OFFSET", () => {
     const setPage = vi.fn();
     const snapshot = { ...usersSnapshot, page: 2, total: 500 };
