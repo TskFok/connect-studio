@@ -119,11 +119,12 @@ async fn auto_generated_certificate_is_reported_even_when_ssl_is_off() {
     let error = connect_error(port, None, None).await;
 
     assert!(
-        error
-            .starts_with("SQL Server 建立连接失败: 服务器证书未通过校验：证书是旧的 X.509 v1 格式"),
+        error.starts_with("服务器证书未通过校验：证书是旧的 X.509 v1 格式"),
         "{error}"
     );
-    assert!(error.contains("即使未勾选「使用 SSL / TLS」"), "{error}");
+    // 驱动的内部错误代码只写日志，不展示给用户。
+    assert!(!error.contains("UnsupportedCertVersion"), "{error}");
+    assert!(error.contains("未勾选「使用 SSL / TLS」"), "{error}");
     assert!(error.contains("「加密但不校验证书」"), "{error}");
 }
 
@@ -134,10 +135,11 @@ async fn untrusted_issuer_and_wrong_hostname_are_distinguished() {
     let port = start_server(cert, key);
 
     let error = connect_error(port, Some("verify_ca"), Some("other-ca.pem")).await;
-    assert!(error.contains("签发者不受信任"), "{error}");
+    assert!(error.contains("签发者不受信任。"), "{error}");
+    assert!(!error.contains("UnknownIssuer"), "{error}");
 
     let error = connect_error(port, Some("verify_identity"), Some("ca.pem")).await;
-    assert!(error.contains("证书与主机名不匹配"), "{error}");
+    assert!(error.contains("证书与主机名不匹配。"), "{error}");
 }
 
 #[tokio::test]
@@ -148,6 +150,6 @@ async fn refused_connection_is_reported_without_certificate_advice() {
 
     let error = connect_error(port, None, None).await;
 
-    assert!(error.starts_with("SQL Server 建立连接失败: "), "{error}");
+    assert!(!error.contains("失败"), "应由调用方添加开头: {error}");
     assert!(!error.contains("证书"), "{error}");
 }

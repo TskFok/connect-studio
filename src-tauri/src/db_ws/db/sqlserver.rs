@@ -197,6 +197,9 @@ fn describe_connect_error(error: &str) -> String {
     let Some((_, reason)) = error.split_once("invalid peer certificate: ") else {
         return error.to_string();
     };
+    log::warn!("SQL Server 服务器证书未通过校验: {reason}");
+    // 无法归类时保留原始原因，否则用户无从判断。
+    let unrecognized = format!("证书无效（{reason}）");
     let summary = if reason.contains("UnsupportedCertVersion") {
         "证书是旧的 X.509 v1 格式，通常由 SQL Server 自动生成"
     } else if reason.contains("UnknownIssuer") {
@@ -206,30 +209,25 @@ fn describe_connect_error(error: &str) -> String {
     } else if reason.contains("expired") || reason.contains("Expired") {
         "证书已过期"
     } else {
-        "证书无效"
+        &unrecognized
     };
     format!(
-        "服务器证书未通过校验：{summary}（{reason}）。\
-         即使未勾选「使用 SSL / TLS」，登录时也会校验证书。\
-         请为服务器安装受信任的证书；证书由自有 CA 签发时，可选择 VERIFY_CA 并填写 CA 证书；\
-         仅在可信内网调试时，可选择「加密但不校验证书」"
+        "服务器证书未通过校验：{summary}。\
+         未勾选「使用 SSL / TLS」时，登录也会校验证书。\
+         请为服务器安装受信任的证书；自有 CA 签发的证书可选 VERIFY_CA 并填写 CA 证书；\
+         仅在可信内网调试时，可选「加密但不校验证书」"
     )
 }
 
 /// 直接建立首个连接并放入连接池。
 ///
 /// `pool.get()` 会在后台反复重试，超时后只返回 "Timed out in bb8"，
-/// 证书、登录或网络错误的原因都会丢失。
+/// 证书、登录或网络错误的原因都会丢失。建连错误不带前缀，由调用方说明是哪个连接失败。
 pub async fn test_pool(pool: &SqlServerPool) -> Result<(), String> {
     let mut client = tokio::time::timeout(CONNECT_TIMEOUT, pool.dedicated_connection())
         .await
-        .map_err(|_| {
-            let seconds = CONNECT_TIMEOUT.as_secs();
-            normalize_sqlserver_error("连接超时", format!("{seconds} 秒内未能完成连接"))
-        })?
-        .map_err(|e| {
-            normalize_sqlserver_error("建立连接失败", describe_connect_error(&e.to_string()))
-        })?;
+        .map_err(|_| format!("{} 秒内未能完成连接", CONNECT_TIMEOUT.as_secs()))?
+        .map_err(|e| describe_connect_error(&e.to_string()))?;
     client
         .simple_query("SELECT 1")
         .await
@@ -2289,6 +2287,16 @@ mod tests {
             .expect_err("verify_ca should require a CA path");
 
         assert!(err.contains("VERIFY_CA 模式需要填写 CA 证书路径"));
+    }
+
+    #[test]
+    fn unrecognized_certificate_errors_keep_the_original_reason() {
+        let error = describe_connect_error("I/O: invalid peer certificate: Revoked");
+
+        assert!(
+            error.starts_with("服务器证书未通过校验：证书无效（Revoked）。"),
+            "{error}"
+        );
     }
 
     #[test]
