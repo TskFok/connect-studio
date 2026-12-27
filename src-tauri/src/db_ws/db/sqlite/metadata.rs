@@ -32,7 +32,7 @@ pub async fn list_tables_batch(
                 format!(
                     "SELECT {} AS request_order, name, type \
              FROM {}.sqlite_schema \
-             WHERE type IN ('table', 'view') AND name NOT LIKE 'sqlite_%'",
+             WHERE type IN ('table', 'view') AND lower(name) NOT GLOB 'sqlite_*'",
                     index,
                     sqlite_id(database)
                 )

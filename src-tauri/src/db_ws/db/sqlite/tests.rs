@@ -324,6 +324,64 @@ async fn sql_completion_foreign_keys_ids_distinguish_dotted_namespace_and_table(
     assert_ne!(main[0].id, attached[0].id);
 }
 
+#[tokio::test]
+async fn tables_named_like_the_reserved_prefix_are_listed() {
+    let pool = SqliteConfig::new(":memory:")
+        .builder(Runtime::Tokio1)
+        .unwrap()
+        .max_size(1)
+        .build()
+        .unwrap();
+    let conn = pool.get().await.unwrap();
+    conn.interact(|conn| {
+        conn.execute_batch(
+            "CREATE TABLE sqliteman (id INTEGER PRIMARY KEY AUTOINCREMENT);
+             CREATE TABLE SQLite3Notes (man_id INTEGER REFERENCES sqliteman(id));
+             CREATE VIEW \"sqlite-view\" AS SELECT id FROM sqliteman;
+             CREATE TABLE reserved (id INTEGER REFERENCES sqliteman(id));
+             ANALYZE;
+             PRAGMA writable_schema = ON;
+             UPDATE sqlite_schema SET name = 'SQLITE_Reserved' WHERE name = 'reserved';",
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    drop(conn);
+
+    let expected = ["SQLite3Notes", "sqlite-view", "sqliteman"];
+    let listed = list_tables_batch(&pool, &["main".to_string()])
+        .await
+        .unwrap();
+    let names: Vec<_> = listed[0].tables.iter().map(|table| &table.name).collect();
+    assert_eq!(names, expected);
+
+    let metadata = get_sql_completion_metadata(&pool, Some("main".to_string()))
+        .await
+        .unwrap();
+    let names: Vec<_> = metadata.tables.iter().map(|table| &table.name).collect();
+    assert_eq!(names, expected);
+    let columns: Vec<_> = metadata
+        .columns
+        .iter()
+        .map(|column| (column.table.as_str(), column.name.as_str()))
+        .collect();
+    assert_eq!(
+        columns,
+        [
+            ("SQLite3Notes", "man_id"),
+            ("sqlite-view", "id"),
+            ("sqliteman", "id")
+        ]
+    );
+
+    let foreign_keys = list_sql_completion_foreign_keys(&pool, "main")
+        .await
+        .unwrap();
+    let tables: Vec<_> = foreign_keys.iter().map(|key| &key.table_name).collect();
+    assert_eq!(tables, ["SQLite3Notes"]);
+}
+
 async fn test_pool_with_schema() -> (Pool, PathBuf) {
     let path = std::env::temp_dir().join(format!("db-connect-{}.sqlite", Uuid::new_v4()));
     fs::File::create(&path).expect("create sqlite test file");
@@ -2574,6 +2632,55 @@ async fn expression_defaults_take_effect_in_new_tables_and_columns() {
     assert!(columns.iter().all(|column| column.name != "later"));
     drop(pool);
     let _ = fs::remove_file(path);
+}
+
+/// 前端 `useInsertStatementOutput` 用这个条件区分 BLOB 的占位内容和同样内容的文本。
+#[tokio::test]
+async fn blobs_in_text_columns_can_be_told_from_the_same_text() {
+    let pool = SqliteConfig::new(":memory:")
+        .builder(Runtime::Tokio1)
+        .unwrap()
+        .max_size(1)
+        .build()
+        .unwrap();
+    let conn = pool.get().await.unwrap();
+    conn.interact(|conn| {
+        conn.execute_batch(
+            "CREATE TABLE notes (a TEXT, b TEXT);
+             INSERT INTO notes VALUES (x'00FF01', '[binary 3 bytes]');",
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    drop(conn);
+
+    let cancellation = TableQueryCancellation::default();
+    let request = TableDataRequest {
+        database: "main".to_string(),
+        table: "notes".to_string(),
+        page: 1,
+        page_size: 10,
+        ..TableDataRequest::default()
+    };
+    let shown = query_table_data(&pool, &request, &cancellation)
+        .await
+        .unwrap();
+    assert_eq!(shown.rows, [vec![json!("[binary 3 bytes]"); 2]]);
+    for (condition, blobs) in [
+        (r#"typeof("a") = 'blob' AND length("a") IN (2, 3)"#, 1),
+        (r#"typeof("a") = 'blob' AND length("a") IN (2)"#, 0),
+        (r#"typeof("b") = 'blob' AND length("b") IN (3)"#, 0),
+    ] {
+        let count = query_table_count(
+            &pool,
+            "main",
+            "notes",
+            Some(condition.to_string()),
+            &cancellation,
+        );
+        assert_eq!(count.await, Ok(blobs), "{condition}");
+    }
 }
 
 #[tokio::test]

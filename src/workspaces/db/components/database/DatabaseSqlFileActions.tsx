@@ -130,7 +130,7 @@ function importResultNotice(r: ImportSqlFileResult): SqlFileNotice {
     : r.rolled_back
       ? "\n已整体回滚本次事务，此前执行的语句未提交。"
       : uncommitted > 0
-        ? "\n事务未提交，已自动回滚；请检查文件中的 BEGIN 或 SAVEPOINT 是否有对应的 COMMIT 或 RELEASE。"
+        ? "\n事务未提交，已自动回滚；请检查文件中的 BEGIN、SAVEPOINT 或 SET autocommit=0 之后是否有对应的 COMMIT 或 RELEASE，以及事务中是否有语句失败。"
         : "";
   const failures =
     r.statements_failed > 0 ? `\n\n${buildImportFailureDetailsText(r)}` : "";

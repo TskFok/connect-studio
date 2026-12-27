@@ -2,7 +2,9 @@ use super::runner::{
     run_import_statements, run_transactional_import_statements, AsyncStatementSource,
     ImportExecutor, TransactionalImportExecutor,
 };
-use super::statements::is_explicit_transaction_statement;
+use super::statements::{
+    is_explicit_transaction_statement, transaction_controls, TransactionControl,
+};
 use super::*;
 
 struct VecStatementSource {
@@ -42,6 +44,7 @@ async fn async_import_cancels_pending_statement_without_counting_it_or_running_n
     let guard = registry
         .register_with_message("import", Some("id"), "导入已中断")
         .unwrap();
+    let gate = CommitGate::new(guard);
     let mut source = VecStatementSource::from_sqls(vec!["first", "slow", "skipped"]);
     struct SlowExecutor {
         processed: Vec<String>,
@@ -65,7 +68,7 @@ async fn async_import_cancels_pending_statement_without_counting_it_or_running_n
     let eof = std::cell::Cell::new(false);
     let result = run_import_statements(
         &mut source,
-        &guard.cancellation,
+        &gate,
         &mut executor,
         |stmt, _| recorded.borrow_mut().push(stmt.sql.clone()),
         || eof.set(true),
@@ -103,6 +106,84 @@ fn mysql_explicit_transaction_detection_looks_inside_custom_delimiter_batches() 
             "{batch}"
         );
     }
+}
+
+#[test]
+fn postgres_explicit_transaction_detection_covers_every_way_to_end_a_transaction() {
+    for sql in [
+        "ABORT",
+        "abort work",
+        "END AND CHAIN",
+        "PREPARE TRANSACTION 'x'",
+        "COMMIT PREPARED 'x'",
+        "/* a /* b */ c */ COMMIT",
+    ] {
+        assert!(
+            is_explicit_transaction_statement(SqlImportDialect::Postgres, sql),
+            "{sql}"
+        );
+    }
+    for sql in [
+        "PREPARE p AS SELECT 1",
+        "PREPARE transaction_report AS SELECT 1",
+        "/* a /* b */ COMMIT */ SELECT 1",
+        "RELEASE SAVEPOINT s",
+    ] {
+        assert!(
+            !is_explicit_transaction_statement(SqlImportDialect::Postgres, sql),
+            "{sql}"
+        );
+    }
+}
+
+#[test]
+fn transaction_controls_follow_each_dialect() {
+    use SqlImportDialect::{MySql, Postgres};
+    use TransactionControl::*;
+    let commit = Some(Commit { chain: false });
+    let rollback = Some(Rollback { chain: false });
+    for (dialect, sql, expected) in [
+        (
+            Postgres,
+            "/* c */ begin isolation level serializable",
+            Some(Begin),
+        ),
+        (Postgres, "START TRANSACTION", Some(Begin)),
+        (Postgres, "END", commit),
+        (Postgres, "COMMIT AND CHAIN", Some(Commit { chain: true })),
+        (Postgres, "COMMIT WORK AND NO CHAIN", commit),
+        (Postgres, "PREPARE TRANSACTION 'x'", commit),
+        (Postgres, "COMMIT PREPARED 'x'", None),
+        (Postgres, "PREPARE p AS SELECT 1", None),
+        (Postgres, "ABORT", rollback),
+        (
+            Postgres,
+            "ROLLBACK TRANSACTION AND CHAIN",
+            Some(Rollback { chain: true }),
+        ),
+        (
+            Postgres,
+            "ROLLBACK TO SAVEPOINT a",
+            Some(RollbackToSavepoint),
+        ),
+        (Postgres, "SAVEPOINT a", None),
+        (MySql, "ROLLBACK WORK TO a", Some(RollbackToSavepoint)),
+        (MySql, "BEGIN NOT ATOMIC SELECT 1; END", None),
+        (MySql, "START SLAVE", None),
+    ] {
+        assert_eq!(
+            transaction_controls(dialect, sql).first(),
+            Some(&expected),
+            "{sql}"
+        );
+    }
+    assert_eq!(
+        transaction_controls(
+            MySql,
+            "SELECT 1; COMMIT; BEGIN; INSERT INTO t VALUES ('; COMMIT')"
+        ),
+        [None, commit, Some(Begin), None]
+    );
 }
 
 #[test]

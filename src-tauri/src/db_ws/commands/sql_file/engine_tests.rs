@@ -1449,6 +1449,540 @@ async fn sqlite_import_reports_uncommitted_statements_when_interrupted_or_unread
     assert_eq!(committed_ids(&observer), [1]);
 }
 
+/// 脚本自己控制事务时的一次导入，表 `t` 每次都从空表开始。
+struct ScriptCase {
+    /// 按引擎的分隔符连接成脚本。
+    statements: &'static [&'static str],
+    ok: u32,
+    uncommitted: u32,
+    failed: u32,
+    /// 导入后真正提交的行。
+    ids: &'static [&'static str],
+}
+
+const fn case(
+    statements: &'static [&'static str],
+    [ok, uncommitted, failed]: [u32; 3],
+    ids: &'static [&'static str],
+) -> ScriptCase {
+    ScriptCase {
+        statements,
+        ok,
+        uncommitted,
+        failed,
+        ids,
+    }
+}
+
+/// 库（或 schema）`sql_file_tx` 中的表 `t`、`parent`、`child` 由调用者创建和删除。
+/// 用独立的连接观察，避免读到导入所用会话中未提交的数据。
+struct ScriptTransactions {
+    live: Fixture,
+    observer: Fixture,
+    separator: &'static str,
+}
+
+impl ScriptTransactions {
+    async fn new(kind: &str, url: &str, separator: &'static str, setup: &[&str]) -> Self {
+        let live = Fixture::connect(live_config(kind, url, false)).await;
+        let observer = Fixture::connect(live_config(kind, url, false)).await;
+        for sql in setup {
+            observer.exec(sql).await;
+        }
+        Self {
+            live,
+            observer,
+            separator,
+        }
+    }
+
+    async fn ids(&self) -> Vec<String> {
+        let ids = self
+            .observer
+            .column("SELECT id FROM sql_file_tx.t ORDER BY id");
+        // 遗留的事务持有锁时，SQL Server 的读取会一直等待。
+        tokio::time::timeout(Duration::from_secs(10), ids)
+            .await
+            .expect("导入结束后仍有事务持有锁")
+    }
+
+    /// 返回不符合预期的地方，便于一次看到所有用例的结果。
+    async fn check(&self, cases: &[ScriptCase]) {
+        let mut wrong = Vec::new();
+        for (index, case) in cases.iter().enumerate() {
+            let truncate = self.observer.exec("TRUNCATE TABLE sql_file_tx.t");
+            tokio::time::timeout(Duration::from_secs(10), truncate)
+                .await
+                .expect("导入结束后仍有事务持有锁");
+            let script = case.statements.join(self.separator);
+            let id = format!("script-{index}");
+            let result = self.live.import("sql_file_tx", &script, false, &id).await;
+            let result = result.unwrap();
+            assert!(!result.cancelled && !result.rolled_back && !result.stopped_before_eof);
+            let actual = (
+                result.statements_ok,
+                result.uncommitted_rolled_back,
+                result.statements_failed,
+                self.ids().await,
+            );
+            let expected = (
+                case.ok,
+                case.uncommitted,
+                case.failed,
+                case.ids.iter().map(|id| id.to_string()).collect::<Vec<_>>(),
+            );
+            if actual != expected {
+                wrong.push(format!(
+                    "{:?}\n  预期 {expected:?}\n  实际 {actual:?}\n  {:?}",
+                    case.statements, result.failures
+                ));
+            }
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// 事务中的慢语句执行时中断，以及读到损坏的内容：事务中的语句都不算成功。
+    async fn check_interrupted(&self, begin: &str, server: &Server) {
+        self.observer.exec("TRUNCATE TABLE sql_file_tx.t").await;
+        let insert = |id: u32| format!("INSERT INTO sql_file_tx.t VALUES ({id})");
+        let script = [&insert(1), begin, &insert(2), server.slow].join(self.separator);
+        let import = self.live.import("sql_file_tx", &script, false, "stopped");
+        let cancel = async {
+            eventually("慢语句开始执行", async || {
+                let sql = server.running.replace("{}", server.slow_marker);
+                self.observer.column(&sql).await != ["0"]
+            })
+            .await;
+            cancel_sql_import(self.live.state(), "stopped".into()).await
+        };
+        let (import, cancelled) = tokio::join!(import, cancel);
+        assert_eq!(cancelled, Ok(true));
+        let import = import.unwrap();
+        assert!(import.cancelled && !import.rolled_back);
+        assert_eq!(
+            (import.statements_ok, import.uncommitted_rolled_back),
+            (1, 2)
+        );
+        assert_eq!(self.ids().await, ["1"]);
+
+        let path = self.live.dir.path().join("broken.sql");
+        let mut script = [begin, &insert(3), ""].join(self.separator).into_bytes();
+        // 边读边执行，损坏的内容要离开头足够远。
+        script.extend(std::iter::repeat_n(b' ', 256 * 1024));
+        script.extend_from_slice(b"INSERT INTO t VALUES ('\xff');");
+        std::fs::write(&path, script).unwrap();
+        let grants = self.live.app.state::<LocalPathGrants>();
+        grants.grant_read_file(&path).unwrap();
+        let error = import_sql_file(
+            self.live.app.handle().clone(),
+            self.live.state(),
+            grants,
+            self.live.id.clone(),
+            Some("sql_file_tx".into()),
+            path.to_string_lossy().into_owned(),
+            None,
+            Some(false),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.contains("UTF-8"), "{error}");
+        assert!(error.contains("事务未提交，已自动回滚"), "{error}");
+        assert_eq!(self.ids().await, ["1"]);
+    }
+}
+
+const ONE: &str = "INSERT INTO sql_file_tx.t VALUES (1)";
+const TWO: &str = "INSERT INTO sql_file_tx.t VALUES (2)";
+const THREE: &str = "INSERT INTO sql_file_tx.t VALUES (3)";
+const TX_MISSING: &str = "INSERT INTO sql_file_tx.missing VALUES (1)";
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_import_reports_uncommitted_transactions() {
+    let drop = "DROP SCHEMA IF EXISTS sql_file_tx CASCADE";
+    let url = live_url("DB_CONNECT_TEST_POSTGRES_URL");
+    let setup = [
+        drop,
+        "CREATE SCHEMA sql_file_tx",
+        "CREATE TABLE sql_file_tx.t (id int PRIMARY KEY)",
+        "CREATE TABLE sql_file_tx.parent (id int PRIMARY KEY)",
+        "CREATE TABLE sql_file_tx.child (id int REFERENCES sql_file_tx.parent (id) \
+         DEFERRABLE INITIALLY DEFERRED)",
+    ];
+    let test = ScriptTransactions::new("postgres", &url, ";\n", &setup).await;
+    test.check(&[
+        case(&["BEGIN", ONE], [0, 2, 0], &[]),
+        case(&["/* /* c */ */ start transaction", ONE], [0, 2, 0], &[]),
+        case(
+            &[ONE, "BEGIN", TWO, "COMMIT", "BEGIN", THREE],
+            [4, 2, 0],
+            &["1", "2"],
+        ),
+        case(&["BEGIN", ONE, "END"], [3, 0, 0], &["1"]),
+        // 事务中有语句失败后，COMMIT 会执行成功，但实际是回滚。
+        case(
+            &["BEGIN", ONE, TX_MISSING, TWO, "COMMIT", THREE],
+            [1, 3, 2],
+            &["3"],
+        ),
+        case(
+            &["BEGIN", ONE, TX_MISSING, "COMMIT AND CHAIN", TWO, "COMMIT"],
+            [2, 3, 1],
+            &["2"],
+        ),
+        case(
+            &[
+                "BEGIN",
+                ONE,
+                "SAVEPOINT s",
+                TX_MISSING,
+                "ROLLBACK TO s",
+                TWO,
+                "COMMIT",
+            ],
+            [6, 0, 1],
+            &["1", "2"],
+        ),
+        case(
+            &[
+                "BEGIN",
+                ONE,
+                "SAVEPOINT s",
+                TX_MISSING,
+                "ROLLBACK WORK TO SAVEPOINT s",
+                TWO,
+            ],
+            [0, 5, 1],
+            &[],
+        ),
+        // COMMIT 时才检查的约束失败，整个事务回滚。
+        case(
+            &[
+                "BEGIN",
+                ONE,
+                "INSERT INTO sql_file_tx.child VALUES (1)",
+                "COMMIT",
+                TWO,
+            ],
+            [1, 3, 1],
+            &["2"],
+        ),
+        // 语法错误的 COMMIT 不会结束事务。
+        case(
+            &["BEGIN", ONE, "COMMIT nonsense", TWO, "COMMIT"],
+            [0, 3, 2],
+            &[],
+        ),
+        case(&["BEGIN", ONE, "COMMIT AND CHAIN", TWO], [3, 1, 0], &["1"]),
+        case(
+            &["BEGIN", ONE, "COMMIT AND NO CHAIN", TWO],
+            [4, 0, 0],
+            &["1", "2"],
+        ),
+        // 默认配置不允许两阶段提交，失败时事务已回滚。
+        case(
+            &["BEGIN", ONE, "PREPARE TRANSACTION 'x'", TWO],
+            [1, 2, 1],
+            &["2"],
+        ),
+        // 脚本要求的回滚不是意外丢失的改动。
+        case(&["BEGIN", ONE, "ROLLBACK", TWO], [4, 0, 0], &["2"]),
+        case(&["BEGIN", ONE, "ABORT AND CHAIN", TWO], [3, 1, 0], &[]),
+        case(
+            &["BEGIN", ONE, TX_MISSING, "ROLLBACK", TWO],
+            [4, 0, 1],
+            &["2"],
+        ),
+        // 多余的 BEGIN 和 COMMIT 只产生警告。
+        case(
+            &["COMMIT", "BEGIN", ONE, "BEGIN", TWO, "COMMIT"],
+            [6, 0, 0],
+            &["1", "2"],
+        ),
+        case(&[TX_MISSING, ONE], [1, 0, 1], &["1"]),
+    ])
+    .await;
+    test.check_interrupted("BEGIN", POSTGRES.server.as_ref().unwrap())
+        .await;
+    test.observer.exec(drop).await;
+}
+
+/// 脚本若能结束整体事务，之后的语句会逐条提交，无法再整体回滚。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_transactional_import_rejects_transaction_control() {
+    let drop = "DROP SCHEMA IF EXISTS sql_file_tx CASCADE";
+    let url = live_url("DB_CONNECT_TEST_POSTGRES_URL");
+    let setup = [
+        drop,
+        "CREATE SCHEMA sql_file_tx",
+        "CREATE TABLE sql_file_tx.t (id int PRIMARY KEY)",
+    ];
+    let test = ScriptTransactions::new("postgres", &url, ";\n", &setup).await;
+    let mut wrong = Vec::new();
+    for (index, control) in [
+        "ABORT",
+        "ABORT AND CHAIN",
+        "END AND CHAIN",
+        "/* a /* b */ c */ COMMIT",
+        "PREPARE TRANSACTION 'sql_file_tx'",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        test.observer.exec("TRUNCATE TABLE sql_file_tx.t").await;
+        let script = [ONE, control, TWO].join(";\n");
+        let result = test
+            .live
+            .import("sql_file_tx", &script, true, &format!("whole-{index}"))
+            .await;
+        let ids = test.ids().await;
+        let rejected = matches!(&result, Err(error) if error.contains("显式事务控制语句"));
+        if !rejected || !ids.is_empty() {
+            wrong.push(format!("{control}\n  已提交 {ids:?}\n  {result:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    test.observer.exec(drop).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+async fn mysql_live_import_reports_uncommitted_transactions() {
+    let drop = "DROP DATABASE IF EXISTS sql_file_tx";
+    let url = live_url("DB_CONNECT_TEST_MYSQL_URL");
+    let setup = [
+        drop,
+        "CREATE DATABASE sql_file_tx",
+        "CREATE TABLE sql_file_tx.t (id INT PRIMARY KEY) ENGINE = InnoDB",
+        "CREATE TABLE sql_file_tx.busy (id INT PRIMARY KEY, n INT) ENGINE = InnoDB",
+        "INSERT INTO sql_file_tx.busy VALUES (1, 0), (2, 0), (3, 0), (4, 0), (5, 0)",
+    ];
+    let test = ScriptTransactions::new("mysql", &url, ";\n", &setup).await;
+    const DDL: &str = "CREATE OR REPLACE VIEW sql_file_tx.v AS SELECT 1 AS id";
+    const EXISTS: &str = "CREATE TABLE sql_file_tx.t (id INT)";
+    const MANUAL: &str = "SET autocommit = 0";
+    test.check(&[
+        case(&["BEGIN", ONE], [0, 2, 0], &[]),
+        case(
+            &[ONE, "START TRANSACTION", TWO, "COMMIT", "BEGIN", THREE],
+            [4, 2, 0],
+            &["1", "2"],
+        ),
+        // 语句失败不会中止事务。
+        case(
+            &["BEGIN", ONE, TX_MISSING, TWO, "COMMIT"],
+            [4, 0, 1],
+            &["1", "2"],
+        ),
+        case(&["BEGIN", ONE, TX_MISSING, TWO], [0, 3, 1], &[]),
+        // DDL 隐式提交，执行失败时也一样。
+        case(&["BEGIN", ONE, DDL, TWO], [4, 0, 0], &["1", "2"]),
+        case(&["BEGIN", ONE, EXISTS, TWO], [3, 0, 1], &["1", "2"]),
+        case(&[MANUAL, ONE], [1, 1, 0], &[]),
+        case(&[MANUAL, ONE, "COMMIT", TWO], [3, 1, 0], &["1"]),
+        case(&[MANUAL, ONE, DDL, TWO], [3, 1, 0], &["1"]),
+        case(&[MANUAL, ONE, EXISTS, TWO], [2, 1, 1], &["1"]),
+        case(
+            &[MANUAL, ONE, "SET autocommit = 1", TWO],
+            [4, 0, 0],
+            &["1", "2"],
+        ),
+        // 关闭自动提交后，查询也会开启事务，但没有需要提交的改动。
+        case(
+            &[MANUAL, ONE, "COMMIT", "SELECT * FROM sql_file_tx.t"],
+            [4, 0, 0],
+            &["1"],
+        ),
+        case(
+            &[
+                MANUAL,
+                "DELIMITER //\nSELECT 1; INSERT INTO sql_file_tx.t VALUES (1)//",
+            ],
+            [1, 1, 0],
+            &[],
+        ),
+        // 事务中再次 BEGIN 会提交前面的改动。
+        case(&["BEGIN", ONE, "BEGIN", TWO], [2, 2, 0], &["1"]),
+        case(&["BEGIN", ONE, "COMMIT AND CHAIN", TWO], [3, 1, 0], &["1"]),
+        case(&["BEGIN", ONE, "ROLLBACK", TWO], [4, 0, 0], &["2"]),
+        case(
+            &["BEGIN", ONE, "SAVEPOINT s", TWO, "ROLLBACK TO s", THREE],
+            [0, 6, 0],
+            &[],
+        ),
+        // 自定义分隔符之间的多条语句算作一条。
+        case(
+            &["DELIMITER //\nBEGIN; INSERT INTO sql_file_tx.t VALUES (1)//"],
+            [0, 1, 0],
+            &[],
+        ),
+        case(
+            &[
+                "BEGIN",
+                ONE,
+                "DELIMITER //\nSELECT 1; COMMIT; BEGIN; INSERT INTO sql_file_tx.t VALUES (2)//",
+            ],
+            [2, 1, 0],
+            &["1"],
+        ),
+        case(
+            &["DELIMITER //\nCREATE OR REPLACE VIEW sql_file_tx.v AS SELECT 1; BEGIN; COMMIT//"],
+            [1, 0, 0],
+            &[],
+        ),
+    ])
+    .await;
+    test.check_interrupted("BEGIN", MYSQL.server.as_ref().unwrap())
+        .await;
+
+    // 死锁时服务器回滚整个事务，之后的语句不在事务中。
+    test.observer.exec("TRUNCATE TABLE sql_file_tx.t").await;
+    let script = "BEGIN; INSERT INTO sql_file_tx.t VALUES (1);
+        UPDATE sql_file_tx.busy SET n = 1 WHERE id = 1; DO SLEEP(2);
+        UPDATE sql_file_tx.busy SET n = 1 WHERE id = 5;
+        INSERT INTO sql_file_tx.t VALUES (2);";
+    // 改动的行更多，因此不会被选为牺牲者。
+    let other = "BEGIN; UPDATE sql_file_tx.busy SET n = 2 WHERE id > 1; DO SLEEP(1); \
+        UPDATE sql_file_tx.busy SET n = 2 WHERE id = 1; COMMIT;";
+    let (import, other) = tokio::join!(
+        test.live.import("sql_file_tx", script, false, "deadlock"),
+        test.observer.import("sql_file_tx", other, false, "other"),
+    );
+    assert_eq!(other.unwrap().statements_failed, 0);
+    let import = import.unwrap();
+    assert!(import.failures[0].error.contains("1213"), "{import:?}");
+    assert_eq!(
+        (
+            import.statements_ok,
+            import.uncommitted_rolled_back,
+            import.statements_failed
+        ),
+        (1, 4, 1)
+    );
+    assert_eq!(test.ids().await, ["2"]);
+    assert_eq!(test.live.column("SELECT @@autocommit").await, ["1"]);
+    test.observer.exec(drop).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_import_reports_uncommitted_transactions() {
+    let drop = [
+        "DROP TABLE IF EXISTS sql_file_tx.t",
+        "DROP SCHEMA IF EXISTS sql_file_tx",
+    ];
+    let url = live_url("DB_CONNECT_TEST_SQLSERVER_URL");
+    let setup = [
+        drop[0],
+        drop[1],
+        "CREATE SCHEMA sql_file_tx",
+        "CREATE TABLE sql_file_tx.t (id int PRIMARY KEY)",
+    ];
+    let test = ScriptTransactions::new("sqlserver", &url, "\nGO\n", &setup).await;
+    const IMPLICIT: &str = "SET IMPLICIT_TRANSACTIONS ON";
+    test.check(&[
+        case(&["BEGIN TRAN", ONE], [0, 2, 0], &[]),
+        case(
+            &["BEGIN TRANSACTION; INSERT INTO sql_file_tx.t VALUES (1)"],
+            [0, 1, 0],
+            &[],
+        ),
+        case(
+            &[ONE, "BEGIN TRAN", TWO, "COMMIT", "BEGIN TRAN", THREE],
+            [4, 2, 0],
+            &["1", "2"],
+        ),
+        // 嵌套事务只有最外层的 COMMIT 才会提交。
+        case(
+            &["BEGIN TRAN", ONE, "BEGIN TRAN", TWO, "COMMIT"],
+            [0, 5, 0],
+            &[],
+        ),
+        case(
+            &["BEGIN TRAN", ONE, "BEGIN TRAN", TWO, "COMMIT", "COMMIT"],
+            [6, 0, 0],
+            &["1", "2"],
+        ),
+        // 默认情况下语句失败不会中止事务。
+        case(
+            &["BEGIN TRAN", ONE, TX_MISSING, TWO, "COMMIT"],
+            [4, 0, 1],
+            &["1", "2"],
+        ),
+        // 开启 XACT_ABORT 后，出错时服务器回滚整个事务，之后的语句不在事务中。
+        case(
+            &["SET XACT_ABORT ON", "BEGIN TRAN", ONE, ONE, TWO, "COMMIT"],
+            [2, 2, 2],
+            &["2"],
+        ),
+        case(&["BEGIN TRAN", ONE, "ROLLBACK", TWO], [4, 0, 0], &["2"]),
+        case(
+            &[
+                "BEGIN TRAN",
+                ONE,
+                "SAVE TRAN s",
+                TWO,
+                "ROLLBACK TRAN s",
+                THREE,
+            ],
+            [0, 6, 0],
+            &[],
+        ),
+        case(
+            &[
+                "BEGIN TRAN",
+                ONE,
+                "SAVE TRAN s",
+                TWO,
+                "ROLLBACK TRAN s",
+                THREE,
+                "COMMIT",
+            ],
+            [7, 0, 0],
+            &["1", "3"],
+        ),
+        case(
+            &[
+                "BEGIN TRAN",
+                ONE,
+                "COMMIT; BEGIN TRAN; INSERT INTO sql_file_tx.t VALUES (2)",
+            ],
+            [2, 1, 0],
+            &["1"],
+        ),
+        case(
+            &[
+                "BEGIN TRY BEGIN TRAN; INSERT INTO sql_file_tx.t VALUES (1), (1); COMMIT; END TRY \
+               BEGIN CATCH ROLLBACK; END CATCH",
+                TWO,
+            ],
+            [2, 0, 0],
+            &["2"],
+        ),
+        case(&[IMPLICIT, ONE], [1, 1, 0], &[]),
+        case(
+            &["SELECT 1 BEGIN TRAN INSERT INTO sql_file_tx.t VALUES (1)"],
+            [0, 1, 0],
+            &[],
+        ),
+        case(
+            &[IMPLICIT, ONE, "COMMIT", "SELECT * FROM sql_file_tx.t"],
+            [4, 0, 0],
+            &["1"],
+        ),
+    ])
+    .await;
+    // 归还连接池的会话不保留脚本的事务和设置。
+    let options = "SELECT CAST(@@TRANCOUNT + (@@OPTIONS & 2) AS int)";
+    assert_eq!(test.live.column(options).await, ["0"]);
+    test.check_interrupted("BEGIN TRAN", SQLSERVER.server.as_ref().unwrap())
+        .await;
+    for sql in drop {
+        test.observer.exec(sql).await;
+    }
+}
+
 #[tokio::test]
 async fn sqlite_import_leaves_no_session_state_in_the_pool() {
     let dir = tempfile::tempdir().unwrap();

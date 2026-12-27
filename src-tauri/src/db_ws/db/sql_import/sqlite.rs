@@ -65,13 +65,7 @@ async fn import_statements(pool: &Pool, request: SqlImportRequest) -> Result<TxR
         Ok(TxRunOutcome::NonTransactional)
     })
     .await;
-    result.map_err(|error| {
-        if !token.is_cancelled() && gate.uncommitted.load(Ordering::Acquire) > 0 {
-            format!("{error}（事务未提交，已自动回滚）")
-        } else {
-            error
-        }
-    })
+    result.map_err(|error| gate.note_uncommitted(error))
 }
 
 async fn import_in_transaction(

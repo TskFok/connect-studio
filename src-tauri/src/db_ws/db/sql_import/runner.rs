@@ -4,6 +4,7 @@ use super::statements::{format_explicit_transaction_error, is_explicit_transacti
 use super::{CommitGate, OpenedImportStream, TxRunOutcome};
 use crate::db_ws::db::sql_script::{SqlImportDialect, StreamedSqlStatement};
 use crate::db_ws::db::table_query::QueryCancellation;
+use std::sync::atomic::Ordering;
 
 /// 有界通道容量：兼顾磁盘预读与内存上限。
 const STREAM_IMPORT_CHANNEL_CAPACITY: usize = 4;
@@ -13,6 +14,11 @@ pub(super) trait ImportExecutor {
         &mut self,
         stmt: &str,
     ) -> impl std::future::Future<Output = Result<(), String>> + Send;
+
+    /// 脚本自己开启的事务中没有提交的语句数，见 [`CommitGate::uncommitted`]。
+    fn uncommitted(&self) -> u32 {
+        0
+    }
 }
 
 pub(super) trait TransactionalImportExecutor: ImportExecutor {
@@ -111,7 +117,7 @@ pub(super) async fn run_statements(
     if transactional {
         run_transactional_import_statements(dialect, source, gate, executor, record, on_eof).await
     } else {
-        run_import_statements(source, &gate.token, executor, record, on_eof)
+        run_import_statements(source, gate, executor, record, on_eof)
             .await
             .map(|()| TxRunOutcome::NonTransactional)
     }
@@ -119,23 +125,27 @@ pub(super) async fn run_statements(
 
 pub(super) async fn run_import_statements(
     source: &mut impl AsyncStatementSource,
-    token: &QueryCancellation,
+    gate: &CommitGate,
     executor: &mut impl ImportExecutor,
     record: impl Fn(&StreamedSqlStatement, Result<(), String>),
     on_eof: impl Fn(),
 ) -> Result<(), String> {
+    let token = &gate.token;
     // 连接由调用者持有。丢弃执行 future 后，先清理协议状态，再结束命令。
     token
         .run(async {
             while let Some(stmt) = source.next_statement().await? {
                 token.check()?;
                 let outcome = executor.run_statement(&stmt.sql).await;
+                gate.uncommitted
+                    .store(executor.uncommitted(), Ordering::Release);
                 record(&stmt, outcome);
             }
             on_eof();
             Ok(())
         })
         .await
+        .map_err(|error| gate.note_uncommitted(error))
 }
 
 pub(super) async fn run_transactional_import_statements(

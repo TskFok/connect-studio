@@ -1,6 +1,9 @@
 import { useEffect, useState, useCallback, useRef, useMemo } from "react";
 import { pickSavePath } from "../../../../../services/localPaths";
-import { writeTextFile } from "../../../services/tauriCommands";
+import {
+  queryTableCount,
+  writeTextFile,
+} from "../../../services/tauriCommands";
 import {
   useTableDataStore,
   type PendingChange,
@@ -9,6 +12,7 @@ import {
   columnsMissingInsertValues,
   generateInsertStatements,
   mysqlBinaryKeyColumns,
+  escapeIdentifierForDialect,
   orderedSelectedColumns,
 } from "../../../utils/sqlUtils";
 import { copyTextWithBreadcrumb } from "../../../utils/crashBreadcrumbs";
@@ -23,6 +27,49 @@ import type { TableRowSource } from "../tableRowSource";
 import { type InsertOutput } from "./constants";
 import type { LoadCompleteRowsForPage } from "./useCompleteRowsLoader";
 import { toast } from "../../../utils/toast";
+
+/** 只能保存文本的 MySQL、SQL Server 列类型，其中的值都是真实内容。 */
+const TEXT_ONLY_TYPE =
+  /^(?:n?(?:var)?char|(?:tiny|medium|long|n)?text|enum|set|json|xml|sysname)\b/i;
+
+/**
+ * 找出只有二进制预览的列。后端把 MySQL、SQL Server 和 SQLite 的二进制值显示为 `[binary N bytes]`，
+ * 写进语句会存入这段文字而不是原值；文本列的真实内容也可能恰好如此，不能只看值。
+ */
+async function binaryPreviewColumns(
+  { connId, database, table }: Record<"connId" | "database" | "table", string>,
+  columns: string[],
+  rows: Record<string, unknown>[],
+  dialect: DatabaseType,
+  columnType: (column: string) => string | undefined
+): Promise<string[]> {
+  if (dialect === "postgres" || dialect === "clickhouse") return [];
+  const found: string[] = [];
+  for (const column of columns) {
+    const lengths = new Set<string>();
+    for (const row of rows) {
+      const value = row[column];
+      const length =
+        typeof value === "string" && /^\[binary (\d+) bytes\]$/.exec(value);
+      if (length) lengths.add(length[1]!);
+    }
+    if (lengths.size === 0) continue;
+    if (dialect === "sqlite") {
+      // SQLite 的任何列都能存 BLOB，只能查询实际存储的类型。
+      const name = escapeIdentifierForDialect(column, dialect);
+      const blobs = await queryTableCount(
+        connId,
+        database,
+        table,
+        `typeof(${name}) = 'blob' AND length(${name}) IN (${[...lengths].join(", ")})`
+      );
+      if (blobs > 0) found.push(column);
+    } else if (!TEXT_ONLY_TYPE.test(columnType(column)?.trim() ?? "")) {
+      found.push(column);
+    }
+  }
+  return found;
+}
 
 /**
  * 将勾选行生成 INSERT 语句：复制到剪贴板或保存为 SQL 文件（含列选择弹窗状态）。
@@ -212,30 +259,20 @@ export function useInsertStatementOutput({
         );
         return;
       }
-      if (path) {
-        const previewColumns = selectedCols.filter((col) => {
-          const type = columnMetadataByName.get(col)?.column_type.trim();
-          if (
-            type &&
-            !/^(?:(?:tiny|medium|long)?blob|(?:var)?binary|bytea|image|bit|timestamp|rowversion)\b/i.test(
-              type
-            )
-          ) {
-            return false;
-          }
-          return insertRows.some((row) => {
-            const value = row[col];
-            return (
-              typeof value === "string" && /^\[binary \d+ bytes\]$/.test(value)
-            );
-          });
-        });
-        if (previewColumns.length > 0) {
-          toast.error(
-            `字段 ${previewColumns.join("、")} 仅有二进制预览，取消勾选这些列后可导出`
-          );
-          return;
-        }
+      const previewColumns = await binaryPreviewColumns(
+        { connId, database, table },
+        selectedCols,
+        insertRows,
+        currentDatabaseType,
+        (col) => columnMetadataByName.get(col)?.column_type
+      );
+      if (!stillCurrent()) return;
+      if (path) checkExportSelection();
+      if (previewColumns.length > 0) {
+        toast.error(
+          `字段 ${previewColumns.join("、")} 仅有二进制预览，无法生成 INSERT 语句，可取消勾选这些列`
+        );
+        return;
       }
 
       const sql = generateInsertStatements(

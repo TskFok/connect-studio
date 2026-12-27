@@ -204,7 +204,7 @@ pub async fn get_sql_completion_metadata(
          FROM {}.sqlite_schema AS m \
          LEFT JOIN pragma_table_xinfo(m.name, ?1) AS x \
          WHERE m.type IN ('table', 'view') \
-           AND m.name NOT LIKE 'sqlite_%' \
+           AND lower(m.name) NOT GLOB 'sqlite_*' \
          ORDER BY m.name, x.cid",
         schema_id
     );

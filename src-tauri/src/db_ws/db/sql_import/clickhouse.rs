@@ -46,7 +46,7 @@ pub async fn import(
         None => client.clone(),
     };
     let mut source = ChannelStatementSource::spawn(script, token.clone());
-    let result = run_import_statements(&mut source, token, &mut client, record, on_eof)
+    let result = run_import_statements(&mut source, &gate, &mut client, record, on_eof)
         .await
         .map(|()| TxRunOutcome::NonTransactional);
     drop(source);
