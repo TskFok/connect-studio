@@ -174,6 +174,7 @@ function DbWorkspaceInner({
     showConnectionForm,
     loading: connectionLoading,
     error,
+    errorConnId,
     clearError,
     loadSavedConnections,
   } = useConnectionStore(
@@ -183,6 +184,7 @@ function DbWorkspaceInner({
       showConnectionForm: s.showConnectionForm,
       loading: s.loading,
       error: s.error,
+      errorConnId: s.errorConnId,
       clearError: s.clearError,
       loadSavedConnections: s.loadSavedConnections,
     }))
@@ -298,15 +300,12 @@ function DbWorkspaceInner({
       </div>,
       { duration: 8000 }
     );
-    if (isConnectionLostError(error)) {
-      const { activeConnId, forceCleanupConnection } =
-        useConnectionStore.getState();
-      if (activeConnId) {
-        void forceCleanupConnection(activeConnId);
-      }
+    // 新建连接被拒绝等错误不属于任何活动连接，不能据此清理正在使用的连接。
+    if (errorConnId && isConnectionLostError(error)) {
+      void useConnectionStore.getState().forceCleanupConnection(errorConnId);
     }
     clearError();
-  }, [error, clearError]);
+  }, [error, errorConnId, clearError]);
 
   useEffect(() => {
     if (showConnectionForm) {

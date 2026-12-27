@@ -9,49 +9,30 @@ import { useDatabaseStore } from "./databaseStore";
 import { useTableDataStore } from "./tableDataStore";
 import { invalidateSqlCompletion } from "../utils/sqlCompletionInvalidation";
 import {
+  connectionSettingsKey,
   normalizeConnectionConfig,
-  normalizeDatabaseType,
+  sameConnectionSettings,
 } from "../utils/connectionConfig";
 
-/** 判断两个配置是否表示同一连接（用于连接复用） */
-function configMatches(a: ConnectionConfig, b: ConnectionConfig): boolean {
-  const typeA = normalizeDatabaseType(a.database_type);
-  const typeB = normalizeDatabaseType(b.database_type);
-  if (typeA !== typeB) return false;
-  if (typeA === "sqlite") {
-    const idsMatch = !a.id || !b.id || a.id === b.id;
-    return (
-      idsMatch &&
-      (a.sqlite_path ?? "").trim() === (b.sqlite_path ?? "").trim() &&
-      (a.read_only === true) === (b.read_only === true) &&
-      (a.skip_dangerous_sql_confirm === true) ===
-        (b.skip_dangerous_sql_confirm === true)
-    );
-  }
-  if (a.id && b.id) return a.id === b.id;
-  const sslA = `${a.ssl_mode ?? ""}|${a.ssl_ca_path ?? ""}|${a.ssl_pkcs12_path ?? ""}|${a.ssl_tls_hostname ?? ""}`;
-  const sslB = `${b.ssl_mode ?? ""}|${b.ssl_ca_path ?? ""}|${b.ssl_pkcs12_path ?? ""}|${b.ssl_tls_hostname ?? ""}`;
-  const advA = `${a.client_charset ?? ""}|${JSON.stringify(a.session_init_commands ?? [])}|${a.read_only === true}|${a.skip_dangerous_sql_confirm === true}`;
-  const advB = `${b.client_charset ?? ""}|${JSON.stringify(b.session_init_commands ?? [])}|${b.read_only === true}|${b.skip_dangerous_sql_confirm === true}`;
-  return (
-    a.host === b.host &&
-    a.port === b.port &&
-    a.username === b.username &&
-    sslA === sslB &&
-    advA === advB
+/**
+ * 查找配置对应的已建立连接：同一份已保存配置只对应一个连接，设置是否变化由调用方处理；
+ * 任一方未保存时，按连接设置判断。
+ */
+function findExistingConnection(
+  connections: Record<string, ActiveConnection>,
+  config: ConnectionConfig
+): ActiveConnection | undefined {
+  return Object.values(connections).find((conn) =>
+    conn.config.id && config.id
+      ? conn.config.id === config.id
+      : sameConnectionSettings(conn.config, config) &&
+        (conn.config.skip_dangerous_sql_confirm === true) ===
+          (config.skip_dangerous_sql_confirm === true)
   );
 }
 
-/** 根据 config 在 activeConnections 中查找已存在的 connId */
-function findExistingConnId(
-  connections: Record<string, ActiveConnection>,
-  config: ConnectionConfig
-): string | null {
-  for (const [connId, conn] of Object.entries(connections)) {
-    if (configMatches(conn.config, config)) return connId;
-  }
-  return null;
-}
+/** 同一配置的连接请求依次执行，后一个能复用前一个建立的连接。 */
+const connectQueue = new Map<string, Promise<void>>();
 
 interface ConnectionState {
   /** 已保存的连接列表 */
@@ -68,6 +49,8 @@ interface ConnectionState {
   loading: boolean;
   /** 错误信息 */
   error: string | null;
+  /** 错误所属的活动连接；建连、保存等与活动连接无关的错误为 null */
+  errorConnId: string | null;
   /** 是否显示连接表单 */
   showConnectionForm: boolean;
   /** 正在编辑的连接 (null 表示新建) */
@@ -77,8 +60,11 @@ interface ConnectionState {
   /** 加载已保存的连接 */
   loadSavedConnections: () => Promise<void>;
   reloadSavedConnectionCatalog: () => Promise<void>;
-  /** 保存连接配置 */
-  saveConnection: (config: ConnectionConfig) => Promise<void>;
+  /**
+   * 保存连接配置，返回是否成功。已建立的连接只同步名称等不影响后端的字段，
+   * 连接参数的变化要等 `connect` 重连后才生效。
+   */
+  saveConnection: (config: ConnectionConfig) => Promise<boolean>;
   /** 删除已保存的连接 */
   deleteSavedConnection: (id: string) => Promise<void>;
   /** 按指定顺序重新排列连接 */
@@ -108,7 +94,7 @@ interface ConnectionState {
   testConnection: (
     config: ConnectionConfig
   ) => Promise<{ success: boolean; message: string }>;
-  /** 建立连接（若已存在则复用并切换） */
+  /** 建立连接；已存在则切换过去，连接设置有变化时先原地重连 */
   connect: (config: ConnectionConfig) => Promise<void>;
   /** 断开连接（不传 connId 时断开当前激活连接） */
   disconnect: (connId?: string) => Promise<void>;
@@ -164,6 +150,157 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
     }
   };
 
+  const fail = (error: unknown, connId: string | null = null) =>
+    set({ error: String(error), errorConnId: connId, loading: false });
+
+  const activate = (connId: string) => {
+    set((state) => ({
+      activeConnId: connId,
+      activeConnection: syncActiveConnection(state.activeConnections, connId),
+    }));
+    useDatabaseStore.getState().switchToConnection(connId);
+  };
+
+  /** 后端连接已释放：基于最新状态移除，保留等待期间建立的其他连接。 */
+  const dropConnection = (connId: string) => {
+    api.invalidateSessionInfoCache(connId);
+    const { activeConnections, activeConnId } = get();
+    if (!activeConnections[connId]) return;
+    const remaining = { ...activeConnections };
+    delete remaining[connId];
+    const nextActiveId =
+      activeConnId === connId
+        ? (Object.keys(remaining)[0] ?? null)
+        : activeConnId;
+    set({
+      activeConnections: remaining,
+      activeConnId: nextActiveId,
+      activeConnection: syncActiveConnection(remaining, nextActiveId),
+    });
+    useDatabaseStore.getState().removeConnectionState(connId);
+    useTableDataStore.getState().removeConnectionCache(connId);
+    if (nextActiveId) {
+      useDatabaseStore.getState().switchToConnection(nextActiveId);
+    }
+  };
+
+  const setConnectionConfig = (connId: string, config: ConnectionConfig) =>
+    set((state) => {
+      const conn = state.activeConnections[connId];
+      if (!conn) return state;
+      const activeConnections = {
+        ...state.activeConnections,
+        [connId]: { ...conn, config },
+      };
+      return {
+        activeConnections,
+        activeConnection: syncActiveConnection(
+          activeConnections,
+          state.activeConnId
+        ),
+      };
+    });
+
+  /** 连接可能已指向另一个服务器：旧的对象树和表数据只能作为过期内容展示。 */
+  const refreshReconnected = (connId: string) => {
+    invalidateSqlCompletion({ connId, reason: "disconnect" });
+    const tableData = useTableDataStore.getState();
+    const prefix = `${connId}|`;
+    const tableKeys = new Set([
+      ...Object.keys(tableData.tableDataCache),
+      ...Object.keys(tableData.pendingChangesCache),
+      ...(tableData.activeTableKey ? [tableData.activeTableKey] : []),
+    ]);
+    for (const key of tableKeys) {
+      if (!key.startsWith(prefix)) continue;
+      const [database, ...table] = key.slice(prefix.length).split("|");
+      tableData.markTableDataStale(connId, database, table.join("|"));
+    }
+    void useDatabaseStore
+      .getState()
+      .refresh(connId)
+      .catch((error) => fail(error, connId));
+  };
+
+  /** 用新设置原地重连。连接 ID 不变，草稿和待提交编辑随之保留；失败时原连接继续可用。 */
+  const reconnect = async (
+    { connId, config: previous }: ActiveConnection,
+    config: ConnectionConfig
+  ): Promise<boolean> => {
+    try {
+      await api.reconnect(connId, config);
+    } catch (e) {
+      // 等待期间用户已断开该连接时，后端会拒绝切换，无需再报错。
+      if (get().activeConnections[connId]) {
+        fail(`重新连接失败，未切换到新设置：${String(e)}`);
+      }
+      return false;
+    }
+    api.invalidateSessionInfoCache(connId);
+    if (!get().activeConnections[connId]) return false;
+    setConnectionConfig(connId, config);
+    void patchSessionGrantWriteCapable(connId);
+    const onlyReadOnlyChanged = sameConnectionSettings(
+      { ...previous, read_only: config.read_only },
+      config
+    );
+    if (!onlyReadOnlyChanged) refreshReconnected(connId);
+    return true;
+  };
+
+  const openConnection = async (requested: ConnectionConfig) => {
+    try {
+      set({ loading: true, error: null });
+      const config = normalizeConnectionConfig(
+        requested.id
+          ? await api.getDecryptedConnection(requested.id)
+          : requested
+      );
+
+      const existing = findExistingConnection(get().activeConnections, config);
+      if (existing) {
+        const { connId } = existing;
+        if (!sameConnectionSettings(existing.config, config)) {
+          if (!(await reconnect(existing, config))) {
+            set({ loading: false });
+            return;
+          }
+        } else {
+          if (config.id) setConnectionConfig(connId, config);
+          if (existing.sessionGrantWriteCapable === undefined) {
+            void patchSessionGrantWriteCapable(connId);
+          }
+        }
+        set({ loading: false, showConnectionForm: false });
+        activate(connId);
+        return;
+      }
+
+      const connId = await api.connect(config);
+      let sessionGrantWriteCapable: boolean | undefined;
+      try {
+        const info = await api.getSessionInfoCached(
+          connId,
+          config.database ?? null
+        );
+        sessionGrantWriteCapable = info.grant_write_capable;
+      } catch {
+        sessionGrantWriteCapable = undefined;
+      }
+      set((state) => ({
+        activeConnections: {
+          ...state.activeConnections,
+          [connId]: { connId, config, sessionGrantWriteCapable },
+        },
+        loading: false,
+        showConnectionForm: false,
+      }));
+      activate(connId);
+    } catch (e) {
+      fail(e);
+    }
+  };
+
   return {
     savedConnections: [],
     connectionGroups: [],
@@ -172,6 +309,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
     activeConnection: null,
     loading: false,
     error: null,
+    errorConnId: null,
     showConnectionForm: false,
     editingConnection: null,
 
@@ -183,112 +321,98 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
         );
         set({ savedConnections: connections, loading: false });
       } catch (e) {
-        set({ error: String(e), loading: false });
+        fail(e);
       }
     },
 
     saveConnection: async (config: ConnectionConfig) => {
+      const configToSave = normalizeConnectionConfig(config);
       try {
         set({ loading: true, error: null });
-        const configToSave = normalizeConnectionConfig(config);
         await api.saveConnection(configToSave);
         const connections = (await api.listSavedConnections()).map(
           normalizeConnectionConfig
         );
-        const { activeConnections, activeConnId } = get();
-
-        // 若正在编辑当前活跃连接的配置，更新其配置并选中新的默认数据库
-        const activeConn = activeConnId
-          ? activeConnections[activeConnId]
-          : null;
-        if (
-          activeConn &&
-          configToSave.id &&
-          activeConn.config.id === configToSave.id
-        ) {
-          const savedConfig = connections.find(({ id }) => id === configToSave.id);
-          const { group_id: requestedGroupId, ...updatedConfig } = configToSave;
-          const groupId = savedConfig
-            ? savedConfig.group_id
-            : requestedGroupId ?? activeConn.config.group_id;
-          const updatedConn: ActiveConnection = {
-            ...activeConn,
-            config: {
-              ...updatedConfig,
-              ...(groupId != null ? { group_id: groupId } : {}),
-            },
-          };
-          const newConnections = {
-            ...activeConnections,
-            [activeConn.connId]: updatedConn,
-          };
-          const newActive = syncActiveConnection(newConnections, activeConnId);
-          set({
-            savedConnections: connections,
-            loading: false,
-            showConnectionForm: false,
-            editingConnection: null,
-            activeConnections: newConnections,
-            activeConnection: newActive,
-          });
-          if (configToSave.database) {
-            const { connectionStates, selectDatabase } =
-              useDatabaseStore.getState();
-            const state = activeConnId ? connectionStates[activeConnId] : null;
-            if (state?.databases.includes(configToSave.database)) {
-              await selectDatabase(activeConn.connId, configToSave.database);
-            }
-          }
-        } else {
-          set({
-            savedConnections: connections,
-            loading: false,
-            showConnectionForm: false,
-            editingConnection: null,
-          });
-        }
+        set({
+          savedConnections: connections,
+          loading: false,
+          showConnectionForm: false,
+          editingConnection: null,
+        });
       } catch (e) {
-        set({ error: String(e), loading: false });
+        fail(e);
+        return false;
       }
+
+      const conn = configToSave.id
+        ? Object.values(get().activeConnections).find(
+            ({ config: current }) => current.id === configToSave.id
+          )
+        : undefined;
+      if (!conn) return true;
+
+      const { connId } = conn;
+      const savedConfig = get().savedConnections.find(
+        ({ id }) => id === configToSave.id
+      );
+      const { group_id: requestedGroupId, ...settings } = configToSave;
+      const groupId = savedConfig
+        ? savedConfig.group_id
+        : (requestedGroupId ?? conn.config.group_id);
+      const { group_id: _previousGroupId, ...effective } = conn.config;
+      setConnectionConfig(connId, {
+        // 连接设置有变化时后端仍是旧连接，只更新不影响后端的字段。
+        ...(sameConnectionSettings(conn.config, configToSave)
+          ? settings
+          : {
+              ...effective,
+              name: settings.name,
+              skip_dangerous_sql_confirm: settings.skip_dangerous_sql_confirm,
+            }),
+        ...(groupId != null ? { group_id: groupId } : {}),
+      });
+
+      // 编辑当前连接时选中新的默认数据库
+      if (configToSave.database && get().activeConnId === connId) {
+        const { connectionStates, selectDatabase } =
+          useDatabaseStore.getState();
+        if (
+          connectionStates[connId]?.databases.includes(configToSave.database)
+        ) {
+          try {
+            await selectDatabase(connId, configToSave.database);
+          } catch (e) {
+            fail(e, connId);
+          }
+        }
+      }
+      return true;
     },
 
     deleteSavedConnection: async (id: string) => {
-      try {
-        set({ loading: true, error: null });
-        const { activeConnections, activeConnId } = get();
-
-        // 查找使用该配置 id 的连接并断开
-        const connToDisconnect = Object.entries(activeConnections).find(
-          ([_, c]) => c.config.id === id
-        );
-        if (connToDisconnect) {
-          const [connId] = connToDisconnect;
+      set({ loading: true, error: null });
+      const connId = Object.values(get().activeConnections).find(
+        ({ config }) => config.id === id
+      )?.connId;
+      if (connId) {
+        try {
           invalidateSqlCompletion({ connId, reason: "disconnect" });
           await api.disconnect(connId);
-          api.invalidateSessionInfoCache(connId);
-          const newConnections = { ...activeConnections };
-          delete newConnections[connId];
-          const newActiveId =
-            activeConnId === connId
-              ? (Object.keys(newConnections)[0] ?? null)
-              : activeConnId;
-          const newActive = syncActiveConnection(newConnections, newActiveId);
-          set({
-            activeConnections: newConnections,
-            activeConnId: newActiveId,
-            activeConnection: newActive,
-          });
-          useDatabaseStore.getState().removeConnectionState(connId);
-          useTableDataStore.getState().removeConnectionCache(connId);
+          dropConnection(connId);
+        } catch (e) {
+          fail(e, connId);
+          return;
         }
+      }
 
+      try {
         await api.deleteSavedConnection(id);
         const connections = (await api.listSavedConnections()).map(
           normalizeConnectionConfig
         );
         set({ savedConnections: connections, loading: false });
       } catch (e) {
-        set({ error: String(e), loading: false });
+        fail(e);
       }
     },
 
@@ -301,7 +425,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
         );
         set({ savedConnections: connections, loading: false });
       } catch (e) {
-        set({ error: String(e), loading: false });
+        fail(e);
       }
     },
 
@@ -318,7 +442,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
         const groups = await api.listConnectionGroups();
         set({ connectionGroups: groups, loading: false });
       } catch (e) {
-        set({ error: String(e), loading: false });
+        fail(e);
       }
     },
 
@@ -329,7 +453,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
         const groups = await api.listConnectionGroups();
         set({ connectionGroups: groups, loading: false });
       } catch (e) {
-        set({ error: String(e), loading: false });
+        fail(e);
       }
     },
 
@@ -340,7 +464,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
         const groups = await api.listConnectionGroups();
         set({ connectionGroups: groups, loading: false });
       } catch (e) {
-        set({ error: String(e), loading: false });
+        fail(e);
       }
     },
 
@@ -359,7 +483,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
           loading: false,
         });
       } catch (e) {
-        set({ error: String(e), loading: false });
+        fail(e);
       }
     },
 
@@ -370,7 +494,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
         const groups = await api.listConnectionGroups();
         set({ connectionGroups: groups, loading: false });
       } catch (e) {
-        set({ error: String(e), loading: false });
+        fail(e);
       }
     },
 
@@ -381,7 +505,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
         const groups = await api.listConnectionGroups();
         set({ connectionGroups: groups, loading: false });
       } catch (e) {
-        set({ error: String(e), loading: false });
+        fail(e);
       }
     },
 
@@ -398,7 +522,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
         );
         set({ savedConnections: connections, loading: false });
       } catch (e) {
-        set({ error: String(e), loading: false });
+        fail(e);
         try {
           const [groups, rawConnections] = await Promise.all([
             api.listConnectionGroups(),
@@ -424,108 +548,33 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
     },
 
     connect: async (config: ConnectionConfig) => {
-      try {
-        set({ loading: true, error: null });
-        let configToUse = config;
-        if (config.id) {
-          configToUse = await api.getDecryptedConnection(config.id);
-        }
-        configToUse = normalizeConnectionConfig(configToUse);
-
-        const { activeConnections } = get();
-        const existingConnId = findExistingConnId(
-          activeConnections,
-          configToUse
-        );
-
-        if (existingConnId) {
-          // 已存在该连接，直接切换
-          const newActive = activeConnections[existingConnId];
-          if (newActive.sessionGrantWriteCapable === undefined) {
-            void patchSessionGrantWriteCapable(existingConnId);
-          }
-          set({
-            activeConnId: existingConnId,
-            activeConnection: newActive,
-            loading: false,
-            showConnectionForm: false,
-          });
-          useDatabaseStore.getState().switchToConnection(existingConnId);
-          return;
-        }
-
-        const connId = await api.connect(configToUse);
-        let sessionGrantWriteCapable: boolean | undefined;
-        try {
-          const info = await api.getSessionInfoCached(
-            connId,
-            configToUse.database ?? null
-          );
-          sessionGrantWriteCapable = info.grant_write_capable;
-        } catch {
-          sessionGrantWriteCapable = undefined;
-        }
-        const newConn: ActiveConnection = {
-          connId,
-          config: configToUse,
-          sessionGrantWriteCapable,
-        };
-        const newConnections = { ...activeConnections, [connId]: newConn };
-        const newActive = syncActiveConnection(newConnections, connId);
-
-        set({
-          activeConnections: newConnections,
-          activeConnId: connId,
-          activeConnection: newActive,
-          loading: false,
-          showConnectionForm: false,
-        });
-        useDatabaseStore.getState().switchToConnection(connId);
-      } catch (e) {
-        set({ error: String(e), loading: false });
-      }
+      const key = config.id ?? connectionSettingsKey(config);
+      const previous = connectQueue.get(key);
+      const request = previous
+        ? previous.then(() => openConnection(config))
+        : openConnection(config);
+      connectQueue.set(key, request);
+      await request;
+      if (connectQueue.get(key) === request) connectQueue.delete(key);
     },
 
     disconnect: async (connId?: string) => {
-      const { activeConnections, activeConnId } = get();
-      const toDisconnect = connId ?? activeConnId;
-      if (!toDisconnect || !activeConnections[toDisconnect]) return;
+      const toDisconnect = connId ?? get().activeConnId;
+      if (!toDisconnect || !get().activeConnections[toDisconnect]) return;
 
       try {
         set({ loading: true, error: null });
         invalidateSqlCompletion({ connId: toDisconnect, reason: "disconnect" });
         await api.disconnect(toDisconnect);
-        api.invalidateSessionInfoCache(toDisconnect);
-
-        const newConnections = { ...activeConnections };
-        delete newConnections[toDisconnect];
-
-        let newActiveId = activeConnId;
-        if (activeConnId === toDisconnect) {
-          newActiveId = Object.keys(newConnections)[0] ?? null;
-        }
-        const newActive = syncActiveConnection(newConnections, newActiveId);
-
-        set({
-          activeConnections: newConnections,
-          activeConnId: newActiveId,
-          activeConnection: newActive,
-          loading: false,
-        });
-
-        useDatabaseStore.getState().removeConnectionState(toDisconnect);
-        useTableDataStore.getState().removeConnectionCache(toDisconnect);
-        if (newActiveId) {
-          useDatabaseStore.getState().switchToConnection(newActiveId);
-        }
+        dropConnection(toDisconnect);
+        set({ loading: false });
       } catch (e) {
-        set({ error: String(e), loading: false });
+        fail(e, toDisconnect);
       }
     },
 
     forceCleanupConnection: async (connId: string) => {
-      const { activeConnections, activeConnId } = get();
-      if (!activeConnections[connId]) return;
+      if (!get().activeConnections[connId]) return;
 
       invalidateSqlCompletion({ connId, reason: "disconnect" });
       // 后端尽力释放底层资源（隧道 / 连接池），即便失败也不影响前端清理。
@@ -534,43 +583,16 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
       } catch {
         /* ignore */
       }
-      api.invalidateSessionInfoCache(connId);
-
-      const newConnections = { ...activeConnections };
-      delete newConnections[connId];
-
-      let newActiveId = activeConnId;
-      if (activeConnId === connId) {
-        newActiveId = Object.keys(newConnections)[0] ?? null;
-      }
-      const newActive = syncActiveConnection(newConnections, newActiveId);
-
-      set({
-        activeConnections: newConnections,
-        activeConnId: newActiveId,
-        activeConnection: newActive,
-      });
-
-      useDatabaseStore.getState().removeConnectionState(connId);
-      useTableDataStore.getState().removeConnectionCache(connId);
-      if (newActiveId) {
-        useDatabaseStore.getState().switchToConnection(newActiveId);
-      }
+      dropConnection(connId);
     },
 
     switchActive: (connId: string) => {
-      const { activeConnections } = get();
-      if (!activeConnections[connId]) return;
-
-      const newActive = activeConnections[connId];
-      if (newActive.sessionGrantWriteCapable === undefined) {
+      const conn = get().activeConnections[connId];
+      if (!conn) return;
+      if (conn.sessionGrantWriteCapable === undefined) {
         void patchSessionGrantWriteCapable(connId);
       }
-      set({
-        activeConnId: connId,
-        activeConnection: newActive,
-      });
-      useDatabaseStore.getState().switchToConnection(connId);
+      activate(connId);
     },
 
     showNewConnectionForm: () => {
@@ -589,7 +611,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
           loading: false,
         });
       } catch (e) {
-        set({ error: String(e), loading: false });
+        fail(e);
       }
     },
 
@@ -598,7 +620,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
     },
 
     clearError: () => {
-      set({ error: null });
+      set({ error: null, errorConnId: null });
     },
   };
 });

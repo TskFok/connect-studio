@@ -39,3 +39,38 @@ export function defaultPortForDatabaseType(type: DatabaseType): number {
   if (type === "clickhouse") return 8123;
   return 3306;
 }
+
+/** 空值、空串、false 与未填写等价（后端把未填写的可选项返回为 null），键序也不影响比较。 */
+function canonicalSetting(value: unknown): unknown {
+  if (value === null || value === "" || value === false) return undefined;
+  if (Array.isArray(value)) return value.length > 0 ? value : undefined;
+  if (typeof value !== "object") return value;
+  return Object.entries(value as object)
+    .map(([key, item]) => [key, canonicalSetting(item)] as const)
+    .filter(([, item]) => item !== undefined)
+    .sort(([a], [b]) => (a < b ? -1 : 1));
+}
+
+/**
+ * 决定后端连接行为的全部设置。只排除后端连接不使用的字段，
+ * 新增的配置项默认视为需要重连。
+ */
+export function connectionSettingsKey(config: ConnectionConfig): string {
+  const settings: Partial<ConnectionConfig> = {
+    ...normalizeConnectionConfig(config),
+    ssl_mode: normalizeSslMode(config.ssl_mode),
+  };
+  delete settings.id;
+  delete settings.name;
+  delete settings.group_id;
+  delete settings.skip_dangerous_sql_confirm;
+  return JSON.stringify(canonicalSetting(settings));
+}
+
+/** 两个配置建立的后端连接是否等价；不等价时必须重连才能生效。 */
+export function sameConnectionSettings(
+  a: ConnectionConfig,
+  b: ConnectionConfig
+): boolean {
+  return connectionSettingsKey(a) === connectionSettingsKey(b);
+}

@@ -409,6 +409,16 @@ pub async fn connect(
     Ok(conn_id)
 }
 
+/// 以新配置重建连接并保留连接 ID；失败时原连接继续可用
+#[tauri::command]
+pub async fn reconnect(
+    state: State<'_, AppState>,
+    conn_id: String,
+    config: ConnectionConfig,
+) -> Result<(), String> {
+    ConnectionManager::reconnect_managed(&state.connection_manager, &conn_id, config).await
+}
+
 /// 断开数据库连接
 #[tauri::command]
 pub async fn disconnect(state: State<'_, AppState>, conn_id: String) -> Result<(), String> {

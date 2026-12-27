@@ -125,6 +125,16 @@ export async function cancelBinaryExport(exportId: string): Promise<void> {
 }
 
 /**
+ * 以新配置重建连接并保留连接 ID；失败时原连接继续可用
+ */
+export async function reconnect(
+  connId: string,
+  config: ConnectionConfig
+): Promise<void> {
+  await commands.reconnect(connId, config);
+}
+
+/**
  * 断开数据库连接
  */
 export async function disconnect(connId: string): Promise<void> {

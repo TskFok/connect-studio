@@ -359,7 +359,7 @@ describe("connectionStore", () => {
       expect(state.showConnectionForm).toBe(false);
     });
 
-    it("编辑当前活跃连接并修改默认数据库时应更新并自动选中", async () => {
+    it("只保存当前活跃连接的默认数据库时自动选中，会话配置待重连后更新", async () => {
       const connId = "conn-456";
       const config = {
         id: "1",
@@ -395,7 +395,8 @@ describe("connectionStore", () => {
       await useConnectionStore.getState().saveConnection(config);
 
       const state = useConnectionStore.getState();
-      expect(state.activeConnection?.config.database).toBe("myapp");
+      // 默认数据库写在后端连接池里，未重连前仍是旧值。
+      expect(state.activeConnection?.config.database).toBe("db1");
       expect(state.activeConnection?.config).not.toHaveProperty("group_id");
       expect(mockSelectDatabase).toHaveBeenCalledWith(connId, "myapp");
     });
