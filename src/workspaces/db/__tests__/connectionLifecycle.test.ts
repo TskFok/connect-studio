@@ -85,6 +85,10 @@ function expectWorkKept(id: string) {
   ).toHaveProperty(["1|name"]);
 }
 
+/** 撤销 `connected` 建立的待提交编辑。 */
+const discardEdits = (id: string) =>
+  useTableDataStore.getState().clearPendingChanges(connIdOf(id), "app", "users");
+
 /** 界面持有的连接与后端一一对应，影响后端的设置也一致。 */
 function expectInSyncWithBackend() {
   expect(Object.keys(connections()).sort()).toEqual(
@@ -149,14 +153,10 @@ beforeEach(() => {
 
 describe("编辑已连接的配置", () => {
   it.each([
-    ["主机", { host: "new-host" }],
+    ["用户名", { username: "app" }],
     ["密码", { password: "changed" }],
     ["只读", { read_only: true }],
     ["默认数据库", { database: "app" }],
-    [
-      "SSH 隧道",
-      { ssh: { host: "jump", port: 22, username: "deploy" } },
-    ],
   ])("%s变化时保存并连接会重连，并保留草稿和待提交编辑", async (_, change) => {
     connected(config("a"), config("b"));
 
@@ -175,10 +175,59 @@ describe("编辑已连接的配置", () => {
     expectWorkKept("b");
   });
 
+  const sqlite = (sqlite_path: string): Partial<ConnectionConfig> => ({
+    database_type: "sqlite",
+    host: "",
+    port: 0,
+    sqlite_path,
+  });
+  const postgres = { database_type: "postgres", database: "app" } as const;
+  const sqlserver = { database_type: "sqlserver", database: "app" } as const;
+
+  it.each<[string, Partial<ConnectionConfig>, Partial<ConnectionConfig>]>([
+    ["主机", {}, { host: "new-host" }],
+    ["端口", {}, { port: 3307 }],
+    [
+      "SSH 隧道",
+      {},
+      { ssh: { host: "jump", port: 22, username: "deploy" } },
+    ],
+    ["SQLite 文件", sqlite("/tmp/old.db"), sqlite("/tmp/new.db")],
+    ["PostgreSQL 数据库", postgres, { ...postgres, database: "other" }],
+    ["SQL Server 数据库", sqlserver, { ...sqlserver, database: "other" }],
+  ])(
+    "%s变化且有待提交编辑时不重连，撤销后才能重连",
+    async (_, before, after) => {
+      connected(config("a", before), config("b"));
+
+      await saveAndConnect(config("a", after));
+
+      expect(mockApi.reconnect).not.toHaveBeenCalled();
+      const state = useConnectionStore.getState();
+      expect(state.error).toContain("app.users 有未提交的编辑");
+      expect(state.errorConnId).toBeNull();
+      expect(state.loading).toBe(false);
+      expect(connections()["conn-a"].config).toMatchObject(config("a", before));
+      expectWorkKept("a");
+
+      // 其他连接的待提交编辑不影响重连。
+      discardEdits("a");
+      await saveAndConnect(config("a", after));
+
+      expect(mockApi.reconnect).toHaveBeenCalledExactlyOnceWith(
+        "conn-a",
+        expect.objectContaining(after)
+      );
+      expect(useConnectionStore.getState().error).toBeNull();
+      expectInSyncWithBackend();
+      expectWorkKept("b");
+    }
+  );
+
   it("编辑非当前但已连接的连接时同样重连并切换过去", async () => {
     connected(config("a"), config("b"));
 
-    await saveAndConnect(config("b", { host: "new-host", read_only: true }));
+    await saveAndConnect(config("b", { password: "new", read_only: true }));
 
     expect(mockApi.reconnect).toHaveBeenCalledTimes(1);
     expect(useConnectionStore.getState().activeConnId).toBe("conn-b");
@@ -188,29 +237,26 @@ describe("编辑已连接的配置", () => {
   });
 
   it("SQLite 换文件时重连原连接，而不是另开一个", async () => {
-    const sqlite = (sqlite_path: string) =>
-      config("a", { database_type: "sqlite", host: "", port: 0, sqlite_path });
-    connected(sqlite("/tmp/old.db"));
+    connected(config("a", sqlite("/tmp/old.db")));
+    discardEdits("a");
 
-    await saveAndConnect(sqlite("/tmp/new.db"));
+    await saveAndConnect(config("a", sqlite("/tmp/new.db")));
 
     expect(mockApi.reconnect).toHaveBeenCalledTimes(1);
     expect(Object.keys(connections())).toEqual(["conn-a"]);
     expect(connections()["conn-a"].config.sqlite_path).toBe("/tmp/new.db");
-    expectWorkKept("a");
   });
 
   it("重连失败时原连接、草稿和待提交编辑都保留", async () => {
     connected(config("a"), config("b"));
     mockApi.reconnect.mockRejectedValue("连接 MySQL 失败: Connection refused");
 
-    await saveAndConnect(config("a", { host: "bad-host" }));
+    await saveAndConnect(config("a", { read_only: true }));
 
     const state = useConnectionStore.getState();
     expect(state.error).toContain("连接 MySQL 失败: Connection refused");
     expect(state.errorConnId).toBeNull();
     expect(state.loading).toBe(false);
-    expect(state.activeConnection?.config.host).toBe("a-host");
     expectInSyncWithBackend();
     expectWorkKept("a");
   });
@@ -252,8 +298,9 @@ describe("编辑已连接的配置", () => {
     );
   });
 
-  it("换服务器后重新加载对象树，已缓存的表数据标记为过期", async () => {
+  it("换服务器后重新加载对象树", async () => {
     connected(config("a"));
+    discardEdits("a");
     mockApi.listDatabases.mockResolvedValue(["other"]);
 
     await saveAndConnect(config("a", { host: "new-host" }));
@@ -261,6 +308,13 @@ describe("编辑已连接的配置", () => {
     await vi.waitFor(() =>
       expect(useDatabaseStore.getState().databases).toEqual(["other"])
     );
+  });
+
+  it("未换库的重连保留表数据并标记为过期", async () => {
+    connected(config("a"));
+
+    await saveAndConnect(config("a", { password: "changed" }));
+
     expect(useTableDataStore.getState().staleTableKeys).toHaveProperty([
       "conn-a|app|users",
     ]);
@@ -368,6 +422,7 @@ describe("并发的连接操作", () => {
 
   it("重连期间断开该连接时不会把它加回来", async () => {
     connected(config("a"), config("b"));
+    discardEdits("a");
     mockApi.reconnect.mockImplementation(async () => {
       await wait(20);
       throw "原连接已断开，请重新连接";

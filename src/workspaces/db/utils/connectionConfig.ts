@@ -74,3 +74,35 @@ export function sameConnectionSettings(
 ): boolean {
   return connectionSettingsKey(a) === connectionSettingsKey(b);
 }
+
+/**
+ * 两个配置是否指向同一份数据：表的「库名.表名」相同就是同一张表。
+ * 只看配置本身，同一服务器的不同写法（如 localhost 与 127.0.0.1）视为不同。
+ */
+export function sameConnectionTarget(
+  a: ConnectionConfig,
+  b: ConnectionConfig
+): boolean {
+  const target = (config: ConnectionConfig) => {
+    const type = normalizeDatabaseType(config.database_type);
+    if (type === "sqlite") return JSON.stringify([type, config.sqlite_path]);
+    // 这两种引擎的「库名」是 schema，实际的库由连接决定；未指定时由登录用户决定。
+    const connectedDatabase =
+      type === "postgres" || type === "sqlserver"
+        ? [config.database || null, config.database ? null : config.username]
+        : null;
+    const ssh = config.ssh && [
+      config.ssh.host,
+      config.ssh.port,
+      config.ssh.terminal_ssh_connection_id || null,
+    ];
+    return JSON.stringify([
+      type,
+      config.host,
+      config.port,
+      ssh || null,
+      connectedDatabase,
+    ]);
+  };
+  return target(a) === target(b);
+}

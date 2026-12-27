@@ -6,12 +6,14 @@ import type {
 } from "../types";
 import * as api from "../services/tauriCommands";
 import { useDatabaseStore } from "./databaseStore";
+import { discardMetadataResources } from "./databaseSlices/requests";
 import { useTableDataStore } from "./tableDataStore";
 import { invalidateSqlCompletion } from "../utils/sqlCompletionInvalidation";
 import {
   connectionSettingsKey,
   normalizeConnectionConfig,
   sameConnectionSettings,
+  sameConnectionTarget,
 } from "../utils/connectionConfig";
 
 /**
@@ -29,6 +31,17 @@ function findExistingConnection(
         (conn.config.skip_dangerous_sql_confirm === true) ===
           (config.skip_dangerous_sql_confirm === true)
   );
+}
+
+/** 该连接下有未提交单元格编辑的表，形如 `库名.表名`。 */
+function tablesWithPendingChanges(connId: string): string[] {
+  const prefix = `${connId}|`;
+  return Object.entries(useTableDataStore.getState().pendingChangesCache)
+    .filter(
+      ([key, changes]) =>
+        key.startsWith(prefix) && Object.keys(changes).length > 0
+    )
+    .map(([key]) => key.slice(prefix.length).replace("|", "."));
 }
 
 /** 同一配置的连接请求依次执行，后一个能复用前一个建立的连接。 */
@@ -201,9 +214,24 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
       };
     });
 
-  /** 连接可能已指向另一个服务器：旧的对象树和表数据只能作为过期内容展示。 */
-  const refreshReconnected = (connId: string) => {
-    invalidateSqlCompletion({ connId, reason: "disconnect" });
+  /**
+   * 换库后旧行和旧主键都不能再用于编辑，全部丢弃：当前表随即重新加载，其他表切换过去时加载。
+   */
+  const discardTables = (connId: string) => {
+    useTableDataStore.getState().removeConnectionCache(connId);
+    const { tableStructures = {} } =
+      useDatabaseStore.getState().connectionStates[connId] ?? {};
+    discardMetadataResources(
+      connId,
+      Object.keys(tableStructures).map((key) => {
+        const [database, ...table] = key.split("|");
+        return ["structure", database, table.join("|")] as const;
+      })
+    );
+  };
+
+  /** 同一个库可能换了用户或会话设置：已加载的表数据保留，但标记为过期。 */
+  const markTablesStale = (connId: string) => {
     const tableData = useTableDataStore.getState();
     const prefix = `${connId}|`;
     const tableKeys = new Set([
@@ -216,17 +244,37 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
       const [database, ...table] = key.slice(prefix.length).split("|");
       tableData.markTableDataStale(connId, database, table.join("|"));
     }
+  };
+
+  const refreshReconnected = (connId: string, sameTarget: boolean) => {
+    invalidateSqlCompletion({ connId, reason: "disconnect" });
+    if (sameTarget) markTablesStale(connId);
+    else discardTables(connId);
     void useDatabaseStore
       .getState()
       .refresh(connId)
       .catch((error) => fail(error, connId));
   };
 
-  /** 用新设置原地重连。连接 ID 不变，草稿和待提交编辑随之保留；失败时原连接继续可用。 */
+  /**
+   * 用新设置原地重连。连接 ID 不变，草稿和待提交编辑随之保留；失败时原连接继续可用。
+   * 新设置指向另一个库且有待提交编辑时不重连，由用户先提交或撤销。
+   */
   const reconnect = async (
     { connId, config: previous }: ActiveConnection,
     config: ConnectionConfig
   ): Promise<boolean> => {
+    // 待提交编辑只按主键定位行，换库后提交会改到另一个库中主键相同的行。
+    const sameTarget = sameConnectionTarget(previous, config);
+    if (!sameTarget) {
+      const tables = tablesWithPendingChanges(connId);
+      if (tables.length > 0) {
+        fail(
+          `新设置已保存，但未重新连接：“${config.name}”将指向另一个数据库，而 ${tables.join("、")} 有未提交的编辑。请先提交或撤销，再编辑该连接并点击“保存并连接”`
+        );
+        return false;
+      }
+    }
     try {
       await api.reconnect(connId, config);
     } catch (e) {
@@ -244,7 +292,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
       { ...previous, read_only: config.read_only },
       config
     );
-    if (!onlyReadOnlyChanged) refreshReconnected(connId);
+    if (!onlyReadOnlyChanged) refreshReconnected(connId, sameTarget);
     return true;
   };
 
