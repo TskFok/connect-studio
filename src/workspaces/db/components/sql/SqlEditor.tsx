@@ -20,6 +20,7 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { cn } from "@/lib/utils";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import type { editor } from "monaco-editor";
 import { useConnectionStore } from "../../stores/connectionStore";
@@ -71,18 +72,19 @@ export interface SqlEditorProps {
   tabId?: string;
 }
 
-type SqlExecutionContext = { database: string | null };
-
 export function SqlEditor({ tabId }: SqlEditorProps) {
   const activeConnection = useConnectionStore((s) => s.activeConnection);
+  const connId = activeConnection?.connId ?? "";
   const {
     databases,
     selectedDatabase,
+    tabDatabase,
     contentFromStore,
     tabResult,
     tabExecuting,
     tabExplainExecuting,
     setSqlTabContent,
+    setSqlTabDatabase,
     setSqlTabResult,
     setSqlTabActiveResult,
     setSqlTabExecution,
@@ -90,6 +92,9 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
     useShallow((s) => ({
       databases: s.databases,
       selectedDatabase: s.selectedDatabase,
+      tabDatabase: tabId
+        ? (s.connectionStates[connId]?.sqlTabDatabases?.[tabId] ?? null)
+        : null,
       contentFromStore: tabId ? (s.sqlTabContents[tabId] ?? "") : undefined,
       tabResult: tabId ? s.sqlTabResults[tabId] : null,
       tabExecuting: tabId ? !!s.sqlTabExecutions[tabId] : false,
@@ -101,6 +106,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
           )
         : false,
       setSqlTabContent: s.setSqlTabContent,
+      setSqlTabDatabase: s.setSqlTabDatabase,
       setSqlTabResult: s.setSqlTabResult,
       setSqlTabActiveResult: s.setSqlTabActiveResult,
       setSqlTabExecution: s.setSqlTabExecution,
@@ -109,7 +115,15 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
   const themeMode = useThemeStore((s) => s.mode);
   const { add: addSavedSql, getAll: getSavedSqlList } = useSavedSqlStore();
 
-  const [currentDb, setCurrentDb] = useState<string | null>(selectedDatabase);
+  /** 表内嵌 SQL（无 tabId）的本地选择；独立 SQL 标签页的选择存于 store，切换标签不丢失 */
+  const [localDatabase, setLocalDatabase] = useState(selectedDatabase);
+  const currentDb = tabId ? tabDatabase : localDatabase;
+  /** 标签所选的库已被删除：保留原选择并拒绝执行，不换用其他库。列表为空时视为未加载。 */
+  const databaseMissing =
+    !!tabId &&
+    currentDb !== null &&
+    databases.length > 0 &&
+    !databases.includes(currentDb);
   /** 表内嵌 SQL（无 tabId）的本地执行中状态；独立 SQL 标签页从 store 读取，切换标签不丢失 */
   const [localExecuting, setLocalExecuting] = useState(false);
   const [saveModalOpen, setSaveModalOpen] = useState(false);
@@ -135,7 +149,6 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
   /** 当前执行归属标识；普通查询兼作取消令牌，EXPLAIN 前缀仅在前端使用。 */
   const currentExecutionIdRef = useRef<string | null>(null);
 
-  const connId = activeConnection?.connId ?? "";
   const databaseType = normalizeDatabaseType(
     activeConnection?.config.database_type
   );
@@ -322,10 +335,20 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
   );
 
   // 使用 ref 保存最新的执行参数，解决 Monaco addAction 闭包过期问题
-  const execParamsRef = useRef({ connId, currentDb });
+  const execParamsRef = useRef({ connId, currentDb, databaseMissing });
   useEffect(() => {
-    execParamsRef.current = { connId, currentDb };
-  }, [connId, currentDb]);
+    execParamsRef.current = { connId, currentDb, databaseMissing };
+  }, [connId, currentDb, databaseMissing]);
+
+  /** 所选库已不存在时提示并返回 true，调用方应放弃执行。 */
+  const rejectMissingDatabase = useCallback(() => {
+    const { currentDb: db, databaseMissing: missing } = execParamsRef.current;
+    if (missing)
+      toast.error(
+        `${databaseContextNoun}「${db}」已不存在，请重新选择后再执行`
+      );
+    return missing;
+  }, [databaseContextNoun]);
 
   // 无连接时保留最后已知方言；绑定在 render 时即切到当前 key。
   const completionDialectRef = useRef(databaseType);
@@ -428,6 +451,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
         toast.warning("请先输入或选中要解释的 SQL");
         return;
       }
+      if (rejectMissingDatabase()) return;
       const requestId = `${EXPLAIN_REQUEST_PREFIX}${cid}:${tabId ?? "local"}:${++executionSequence}`;
       markExecution(cid, { executionId: requestId });
       if (tabId && cid) {
@@ -492,6 +516,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
     },
     [
       getEditorSqlSnippet,
+      rejectMissingDatabase,
       tabId,
       setSqlTabResult,
       markExecution,
@@ -530,10 +555,9 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
   }, [connId, settleDangerousSql]);
 
   const doExecute = useCallback(
-    async (context?: SqlExecutionContext) => {
+    async () => {
       const ed = editorRef.current;
-      const { connId: cid, currentDb } = execParamsRef.current;
-      const db = context ? context.database : currentDb;
+      const { connId: cid, currentDb: db } = execParamsRef.current;
       if (!ed || !cid) return;
 
       const selection = ed.getSelection();
@@ -544,6 +568,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
 
       const sql = rawSql.trim();
       if (!sql) return;
+      if (rejectMissingDatabase()) return;
 
       const dialect = completionDialectRef.current;
       const statements = splitSqlStatements(sql, dialect);
@@ -729,6 +754,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
       }
     },
     [
+      rejectMissingDatabase,
       confirmDangerousSql,
       clearLocalResults,
       tabId,
@@ -774,13 +800,10 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
       return;
     }
     // 请求可早于 Monaco 挂载；消费后再运行，切换标签不会重复执行。
-    const context = useDatabaseStore
+    const consumed = useDatabaseStore
       .getState()
       .consumeSqlTabExecute(connId, tabId, tabExecuteNonce);
-    if (context) {
-      setCurrentDb(context.database);
-      void doExecute(context);
-    }
+    if (consumed) void doExecute();
   }, [tabExecuteNonce, tabId, connId, editorReady, tabExecuting, doExecute]);
 
   const completionDisposableRef = useRef<ReturnType<
@@ -995,14 +1018,26 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
         </div>
 
         <div className="flex items-center gap-2">
+          {databaseMissing ? (
+            <span role="alert" className="text-xs text-destructive">
+              所选{databaseContextNoun}已不存在
+            </span>
+          ) : null}
           <span className="text-xs text-muted-foreground">
             {databaseContextNoun}:
           </span>
           <OptionSelect
             aria-label={`执行 SQL 的${databaseContextNoun}`}
-            className="h-[var(--cs-control-sm)] w-[180px]"
+            aria-invalid={databaseMissing || undefined}
+            className={cn(
+              "h-[var(--cs-control-sm)] w-[180px]",
+              databaseMissing && "border-destructive"
+            )}
             value={currentDb ?? ""}
-            onChange={(value) => setCurrentDb(value || null)}
+            onChange={(value) => {
+              if (tabId) setSqlTabDatabase(connId, tabId, value || null);
+              else setLocalDatabase(value || null);
+            }}
             placeholder={`选择${databaseContextNoun}`}
             clearLabel={`不指定${databaseContextNoun}`}
             options={databases.map((db) => ({ value: db, label: db }))}

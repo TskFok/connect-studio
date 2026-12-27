@@ -57,6 +57,7 @@ function evictSqlResult(connId: string, tabId: string, cacheKey: string) {
 type SqlTabsSliceKeys =
   | "openSqlTab"
   | "setSqlTabContent"
+  | "setSqlTabDatabase"
   | "setSqlTabResult"
   | "setSqlTabActiveResult"
   | "requestSqlTabExecute"
@@ -84,6 +85,10 @@ export const createSqlTabsSlice: DatabaseSlice<SqlTabsSliceKeys> = (
       openTabs: newOpenTabs,
       activeTabIndex: newIdx,
       sqlTabContents: newSqlTabContents,
+      sqlTabDatabases: {
+        ...state.sqlTabDatabases,
+        [tabId]: state.selectedDatabase,
+      },
       viewMode: "tab",
     };
     const newStates = { ...connectionStates, [connId]: updated };
@@ -121,6 +126,23 @@ export const createSqlTabsSlice: DatabaseSlice<SqlTabsSliceKeys> = (
       res.sqlTabContents = newSqlTabContents;
     }
     set(res);
+  },
+
+  setSqlTabDatabase: (connId, tabId, database) => {
+    set((current) => {
+      const state = current.connectionStates[connId];
+      if (!state?.openTabs.some((tab) => tab.type === "sql" && tab.id === tabId))
+        return current;
+      return {
+        connectionStates: {
+          ...current.connectionStates,
+          [connId]: {
+            ...state,
+            sqlTabDatabases: { ...state.sqlTabDatabases, [tabId]: database },
+          },
+        },
+      };
+    });
   },
 
   setSqlTabResult: (
@@ -249,10 +271,6 @@ export const createSqlTabsSlice: DatabaseSlice<SqlTabsSliceKeys> = (
     const updated: ConnectionDatabaseState = {
       ...state,
       sqlTabExecuteNonce: newSqlTabExecuteNonce,
-      sqlTabExecuteDatabases: {
-        ...state.sqlTabExecuteDatabases,
-        [tabId]: state.selectedDatabase,
-      },
     };
     const newStates = { ...connectionStates, [connId]: updated };
     const res: Partial<DatabaseState> = {
@@ -265,7 +283,7 @@ export const createSqlTabsSlice: DatabaseSlice<SqlTabsSliceKeys> = (
   },
 
   consumeSqlTabExecute: (connId, tabId, nonce) => {
-    let consumed: { database: string | null } | null = null;
+    let consumed = false;
     set((current) => {
       const state = current.connectionStates[connId];
       if (
@@ -276,14 +294,12 @@ export const createSqlTabsSlice: DatabaseSlice<SqlTabsSliceKeys> = (
       ) {
         return current;
       }
-      consumed = { database: state.sqlTabExecuteDatabases?.[tabId] ?? null };
+      consumed = true;
       const sqlTabExecuteNonce = { ...state.sqlTabExecuteNonce, [tabId]: 0 };
-      const sqlTabExecuteDatabases = { ...state.sqlTabExecuteDatabases };
-      delete sqlTabExecuteDatabases[tabId];
       return {
         connectionStates: {
           ...current.connectionStates,
-          [connId]: { ...state, sqlTabExecuteNonce, sqlTabExecuteDatabases },
+          [connId]: { ...state, sqlTabExecuteNonce },
         },
         ...(current.activeConnId === connId ? { sqlTabExecuteNonce } : {}),
       };
