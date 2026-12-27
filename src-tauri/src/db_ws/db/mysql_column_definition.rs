@@ -30,7 +30,7 @@ pub(super) fn token_end(sql: &str, start: usize) -> usize {
         return sql.len();
     };
     match first {
-        '\'' | '"' | '`' => mysql_quoted_end(sql, start, first),
+        '\'' | '"' | '`' => mysql_quoted_end(sql, start, first, first != '`'),
         '(' => {
             let mut at = start + 1;
             while at < sql.len() && !sql[at..].starts_with(')') {

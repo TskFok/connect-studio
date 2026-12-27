@@ -876,6 +876,8 @@ pub struct ImportSqlFileResult {
 pub struct ExportSqlFileResult {
     pub tables_exported: u32,
     pub views_exported: u32,
+    /// 存储过程与函数。
+    pub routines_exported: u32,
     pub triggers_exported: u32,
     pub events_exported: u32,
     pub insert_rows: u64,
@@ -1346,6 +1348,7 @@ mod tests {
         let r = ExportSqlFileResult {
             tables_exported: 2,
             views_exported: 1,
+            routines_exported: 4,
             triggers_exported: 3,
             events_exported: 1,
             insert_rows: 500,
@@ -1355,6 +1358,7 @@ mod tests {
         let json = serde_json::to_string(&r).unwrap();
         let d: ExportSqlFileResult = serde_json::from_str(&json).unwrap();
         assert_eq!(d.tables_exported, 2);
+        assert_eq!(d.routines_exported, 4);
         assert_eq!(d.triggers_exported, 3);
         assert_eq!(d.insert_rows, 500);
     }

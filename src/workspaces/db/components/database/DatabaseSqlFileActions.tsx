@@ -378,7 +378,7 @@ export function DatabaseSqlFileActions({
         title: "导出完成",
         content:
           exportTable === undefined
-            ? `已导出：表 ${r.tables_exported}、视图 ${r.views_exported}、触发器 ${r.triggers_exported}、事件 ${r.events_exported}，INSERT 行数约 ${r.insert_rows}，耗时 ${r.elapsed_ms}ms`
+            ? `已导出：表 ${r.tables_exported}、视图 ${r.views_exported}、例程 ${r.routines_exported}、触发器 ${r.triggers_exported}、事件 ${r.events_exported}，INSERT 行数约 ${r.insert_rows}，耗时 ${r.elapsed_ms}ms`
             : `已导出表「${exportTable}」${includeData ? `，共 ${r.insert_rows} 行数据` : "的结构"}。`,
       });
     } catch (e) {

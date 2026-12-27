@@ -85,6 +85,7 @@ pub async fn export_database_to_file<R: tauri::Runtime>(
     Ok(ExportSqlFileResult {
         tables_exported: summary.tables_exported,
         views_exported: summary.views_exported,
+        routines_exported: summary.routines_exported,
         triggers_exported: summary.triggers_exported,
         events_exported: summary.events_exported,
         insert_rows: summary.insert_rows,

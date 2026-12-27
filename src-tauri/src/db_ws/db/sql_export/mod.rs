@@ -35,6 +35,8 @@ pub struct SqlExportOptions<'a> {
 pub struct SqlExportSummary {
     pub tables_exported: u32,
     pub views_exported: u32,
+    /// 存储过程与函数。
+    pub routines_exported: u32,
     pub triggers_exported: u32,
     pub events_exported: u32,
     pub insert_rows: u64,

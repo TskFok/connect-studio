@@ -384,6 +384,7 @@ pub async fn export(
     Ok(SqlExportSummary {
         tables_exported: metadata.tables.len() as u32,
         views_exported: metadata.views.len() as u32,
+        routines_exported: 0,
         triggers_exported: 0,
         events_exported: 0,
         insert_rows,

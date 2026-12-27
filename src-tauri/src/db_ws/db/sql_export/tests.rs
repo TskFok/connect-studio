@@ -1,8 +1,11 @@
 use super::clickhouse::*;
-use super::mysql::{sort_mysql_views, write_mysql_stored_program};
+use super::mysql::{
+    ensure_mysql_routines_exportable, sort_mysql_views, write_mysql_stored_program,
+};
 use super::postgres::*;
 use super::sqlserver::*;
 use super::*;
+use crate::db_ws::db::mysql_routines::MysqlStoredProgram;
 use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
 
 #[test]
@@ -27,22 +30,67 @@ fn mysql_stored_programs_survive_import_splitting() {
     let trigger = "CREATE TRIGGER t_ai AFTER INSERT ON t FOR EACH ROW BEGIN\n  \
                    SET @a = ';;';\n  SET @b = 2;\nEND -- 结尾注释";
     let event = "CREATE EVENT e ON SCHEDULE EVERY 1 DAY DO DELETE FROM t";
+    let procedure = "CREATE PROCEDURE `p`(IN n INT)\n    COMMENT 'a;b'\nBEGIN\n  \
+                     SELECT ';;';\n  IF n > 0 THEN SELECT n; END IF;\nEND # 结尾注释";
     let mut script = Vec::new();
-    write_mysql_stored_program(&mut script, "trigger", "t_ai", trigger).unwrap();
-    write_mysql_stored_program(&mut script, "event", "e", event).unwrap();
+    for (kind, name, ddl) in [
+        ("PROCEDURE", "p", procedure),
+        ("TRIGGER", "t_ai", trigger),
+        ("EVENT", "e", event),
+    ] {
+        let program = MysqlStoredProgram {
+            ddl: ddl.to_string(),
+            sql_mode: "ANSI_QUOTES,NO_AUTO_CREATE_USER,STRICT_ALL_TABLES".to_string(),
+        };
+        write_mysql_stored_program(&mut script, "db", kind, name, &program).unwrap();
+    }
     script.extend_from_slice(b"\nSET FOREIGN_KEY_CHECKS=1;\n");
 
+    let mut expected = Vec::new();
+    for create in [
+        format!("/* procedure `p` */\n{procedure}"),
+        format!("/* trigger `t_ai` */\n{trigger}"),
+        format!("/* event `e` */\n{event}"),
+    ] {
+        expected.push("SET @saved_sql_mode = @@sql_mode".to_string());
+        expected.push("SET sql_mode = 'ANSI_QUOTES,STRICT_ALL_TABLES'".to_string());
+        expected.push(create);
+        expected.push("SET sql_mode = @saved_sql_mode".to_string());
+    }
+    expected.push("SET FOREIGN_KEY_CHECKS=1".to_string());
     assert_eq!(
         split_sql_statements_for_dialect(
             SqlImportDialect::MySql,
             std::str::from_utf8(&script).unwrap()
         ),
-        [
-            format!("/* trigger `t_ai` */\n{trigger}"),
-            format!("/* event `e` */\n{event}"),
-            "SET FOREIGN_KEY_CHECKS=1".to_string(),
-        ]
+        expected
     );
+}
+
+#[test]
+fn mysql_export_rejects_programs_the_importer_would_split_wrongly() {
+    let write = |ddl: &str| {
+        let program = MysqlStoredProgram {
+            ddl: ddl.to_string(),
+            sql_mode: "NO_BACKSLASH_ESCAPES".to_string(),
+        };
+        write_mysql_stored_program(&mut Vec::new(), "db", "FUNCTION", "f", &program)
+    };
+    assert_eq!(
+        write(r"CREATE FUNCTION f() RETURNS int RETURN 'C:\x'"),
+        Ok(())
+    );
+    let error = write(r"CREATE FUNCTION f() RETURNS int RETURN 'C:\'").unwrap_err();
+    assert!(error.contains("`f`"), "{error}");
+}
+
+#[test]
+fn mysql_export_rejects_routine_kinds_it_cannot_write() {
+    let routine = |kind: &str| (kind.to_string(), "r".to_string());
+    let supported = [routine("FUNCTION"), routine("PROCEDURE")];
+    assert_eq!(ensure_mysql_routines_exportable(&supported), Ok(()));
+    let error = ensure_mysql_routines_exportable(&[routine("FUNCTION"), routine("PACKAGE BODY")]);
+    assert!(error.unwrap_err().contains("PACKAGE BODY `r`"));
 }
 
 fn postgres_definition(key: (u32, u32), label: &str, ddl: &str) -> PgExportDefinition {

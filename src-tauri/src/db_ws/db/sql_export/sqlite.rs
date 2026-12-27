@@ -55,6 +55,7 @@ pub async fn export(
             .iter()
             .filter(|object| object.object_type == "view")
             .count() as u32,
+        routines_exported: 0,
         triggers_exported: metadata
             .objects
             .iter()

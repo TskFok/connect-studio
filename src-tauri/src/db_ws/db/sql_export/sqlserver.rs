@@ -1105,6 +1105,7 @@ async fn export_on_client(
     Ok(SqlExportSummary {
         tables_exported: metadata.tables.len() as u32,
         views_exported: metadata.views.len() as u32,
+        routines_exported: metadata.routines.len() as u32,
         triggers_exported: metadata.triggers.len() as u32,
         events_exported: 0,
         insert_rows,

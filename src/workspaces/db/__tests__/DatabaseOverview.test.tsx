@@ -315,6 +315,7 @@ describe("DatabaseOverview", () => {
     vi.mocked(api.exportDatabaseToFile).mockResolvedValue({
       tables_exported: 1,
       views_exported: 0,
+      routines_exported: 0,
       triggers_exported: 0,
       events_exported: 0,
       insert_rows: 2,

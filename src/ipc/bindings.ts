@@ -2819,6 +2819,8 @@ export type ExportKeysInput = {
 export type ExportSqlFileResult = {
 	tables_exported: number,
 	views_exported: number,
+	/**  存储过程与函数。 */
+	routines_exported: number,
 	triggers_exported: number,
 	events_exported: number,
 	insert_rows: number,

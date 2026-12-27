@@ -158,7 +158,7 @@ struct MysqlQualifiedName {
     /// 第一个点之后的位置；只有一段时等于 `start`。
     rest: usize,
     parts: Vec<String>,
-    /// 第一段是否带反引号。
+    /// 第一段是否带标识符引号。
     quoted: bool,
 }
 
@@ -167,10 +167,15 @@ fn is_mysql_identifier_char(c: char) -> bool {
 }
 
 /// 跳过从 `start` 处引号开始的内容，返回结束引号之后的位置。双写的引号视为转义。
-pub(crate) fn mysql_quoted_end(sql: &str, start: usize, quote: char) -> usize {
+pub(crate) fn mysql_quoted_end(
+    sql: &str,
+    start: usize,
+    quote: char,
+    backslash_escapes: bool,
+) -> usize {
     let mut chars = sql[start + 1..].char_indices().peekable();
     while let Some((offset, c)) = chars.next() {
-        if c == '\\' && quote != '`' {
+        if c == '\\' && backslash_escapes {
             chars.next();
         } else if c == quote && chars.next_if(|(_, next)| *next == quote).is_none() {
             return start + 1 + offset + 1;
@@ -180,17 +185,21 @@ pub(crate) fn mysql_quoted_end(sql: &str, start: usize, quote: char) -> usize {
 }
 
 /// 依次列出字符串与注释之外的名称；`@` 之后的变量名和主机名不算。
-fn mysql_qualified_names(sql: &str) -> Vec<MysqlQualifiedName> {
+fn mysql_qualified_names(sql: &str, sql_mode: &str) -> Vec<MysqlQualifiedName> {
+    let has_mode = |name: &str| sql_mode.split(',').any(|mode| mode == name);
+    let ansi_quotes = has_mode("ANSI_QUOTES");
+    let backslash_escapes = !has_mode("NO_BACKSLASH_ESCAPES");
+    let quotes_name = |c: char| c == '`' || (ansi_quotes && c == '"');
     let starts_name = |at: usize| {
         let next = sql[at..].chars().next();
-        next.is_some_and(|c| c == '`' || is_mysql_identifier_char(c))
+        next.is_some_and(|c| quotes_name(c) || is_mysql_identifier_char(c))
     };
     let mut names = Vec::new();
     let mut i = 0;
     while let Some(c) = sql[i..].chars().next() {
         let tail = &sql[i..];
-        if c == '\'' || c == '"' {
-            i = mysql_quoted_end(sql, i, c);
+        if c == '\'' || (c == '"' && !ansi_quotes) {
+            i = mysql_quoted_end(sql, i, c, backslash_escapes);
         } else if tail.starts_with("/*") {
             i = tail.find("*/").map_or(sql.len(), |end| i + end + 2);
         } else if c == '#'
@@ -203,10 +212,10 @@ fn mysql_qualified_names(sql: &str) -> Vec<MysqlQualifiedName> {
             let mut parts = Vec::new();
             loop {
                 let from = i;
-                if sql[from..].starts_with('`') {
-                    i = mysql_quoted_end(sql, from, '`');
-                    let inner = sql[from + 1..i].strip_suffix('`');
-                    parts.push(inner.unwrap_or_default().replace("``", "`"));
+                if let Some(quote) = sql[from..].chars().next().filter(|c| quotes_name(*c)) {
+                    i = mysql_quoted_end(sql, from, quote, false);
+                    let inner = sql[from + 1..i].strip_suffix(quote).unwrap_or_default();
+                    parts.push(inner.replace(&format!("{quote}{quote}"), &quote.to_string()));
                 } else {
                     let len = sql[from..].find(|c| !is_mysql_identifier_char(c));
                     i = len.map_or(sql.len(), |len| from + len);
@@ -225,7 +234,7 @@ fn mysql_qualified_names(sql: &str) -> Vec<MysqlQualifiedName> {
                     start,
                     rest,
                     parts,
-                    quoted: c == '`',
+                    quoted: quotes_name(c),
                 });
             }
         } else {
@@ -238,7 +247,7 @@ fn mysql_qualified_names(sql: &str) -> Vec<MysqlQualifiedName> {
 /// `SHOW CREATE VIEW` 的定义（已去掉库名）中可能是表或视图的名称。
 /// 服务器给出的名称总带反引号，列总由表名限定；单独出现且不在 `AS` 之后的才算。
 pub(crate) fn mysql_view_references(ddl: &str) -> HashSet<String> {
-    mysql_qualified_names(ddl)
+    mysql_qualified_names(ddl, "")
         .into_iter()
         .filter(|name| {
             let before = ddl[..name.start].trim_end();
@@ -258,7 +267,12 @@ pub(crate) fn mysql_view_references(ddl: &str) -> HashSet<String> {
 /// 不带反引号的 `x.y` 也可能是列引用：语句中另有名为 `x` 的表或别名时，触发器正文里的 `x.y` 保持原样，
 /// 以免改变含义。
 pub fn strip_export_schema_qualifiers(ddl: &str, schema: &str) -> String {
-    let names = mysql_qualified_names(ddl);
+    strip_program_schema_qualifiers(ddl, schema, "")
+}
+
+/// 同 [`strip_export_schema_qualifiers`]，按 `sql_mode` 识别 `ddl` 中的引号和反斜杠。
+pub fn strip_program_schema_qualifiers(ddl: &str, schema: &str, sql_mode: &str) -> String {
+    let names = mysql_qualified_names(ddl, sql_mode);
     let body_start = names
         .iter()
         .find(|name| {
@@ -583,6 +597,24 @@ mod tests {
         assert_eq!(
             strip("CREATE TRIGGER t BEFORE INSERT ON child FOR EACH ROW INSERT INTO shop.log SELECT shop.f(1)"),
             "CREATE TRIGGER t BEFORE INSERT ON child FOR EACH ROW INSERT INTO log SELECT f(1)"
+        );
+    }
+
+    #[test]
+    fn strip_program_schema_qualifiers_follows_sql_mode() {
+        let ddl = r#"RETURN (SELECT 'C:\', shop.f("shop"."a""b") FROM "shop"."t", `shop`.`u`)"#;
+        assert_eq!(
+            strip_program_schema_qualifiers(ddl, "shop", "ANSI_QUOTES,NO_BACKSLASH_ESCAPES"),
+            r#"RETURN (SELECT 'C:\', f("a""b") FROM "t", `u`)"#
+        );
+        // 默认模式下双引号是字符串，反斜杠转义其后的引号。
+        assert_eq!(
+            strip_program_schema_qualifiers(
+                r#"SELECT "shop.a", 'x\' shop.b', shop.f()"#,
+                "shop",
+                ""
+            ),
+            r#"SELECT "shop.a", 'x\' shop.b', f()"#
         );
     }
 

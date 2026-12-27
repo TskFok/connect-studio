@@ -2,9 +2,12 @@
 
 use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::data_tasks::adapters::mysql::is_generated_column;
+use crate::db_ws::db::mysql_routines::{show_create_program, MysqlStoredProgram};
 use crate::db_ws::db::mysql_table_data::finish_mysql_table_query;
+use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
 use crate::db_ws::db::sql_utils::{
     esc_id, esc_str, mysql_view_references, strip_export_schema_qualifiers,
+    strip_program_schema_qualifiers,
 };
 use crate::db_ws::models::types::TableInfo;
 use mysql_async::prelude::*;
@@ -90,16 +93,40 @@ pub(super) fn write_mysql_export_header(
 }
 
 /// 触发器、事件、存储过程和函数可能含 `BEGIN ... END`，用 `DELIMITER` 避免导入时在语句体的分号处切断。
-/// 结束符另起一行，不会落入语句体末尾的行注释。
+/// 结束符另起一行，不会落入语句体末尾的行注释。服务器按创建时的 `sql_mode` 解析和执行它们，
+/// 因此新建前切换到原来的模式，之后恢复。
 pub(super) fn write_mysql_stored_program(
     file: &mut impl Write,
+    database: &str,
     kind: &str,
     name: &str,
-    ddl: &str,
+    program: &MysqlStoredProgram,
 ) -> Result<(), String> {
+    let ddl = strip_program_schema_qualifiers(&program.ddl, database, &program.sql_mode);
+    // MySQL 8 已移除 NO_AUTO_CREATE_USER，设置它会报错；它只影响 GRANT 能否顺带新建用户。
+    let sql_mode = program
+        .sql_mode
+        .split(',')
+        .filter(|mode| *mode != "NO_AUTO_CREATE_USER")
+        .collect::<Vec<_>>()
+        .join(",");
+    let create = format!(
+        "/* {} `{name}` */\nDELIMITER ;;\n{ddl}\n;;\nDELIMITER ;",
+        kind.to_lowercase()
+    );
+    // 导入时总把反斜杠当作转义符，NO_BACKSLASH_ESCAPES 下的 `'C:\'` 会使后面的语句并入其中。
+    if split_sql_statements_for_dialect(SqlImportDialect::MySql, &format!("{create}\nSELECT 1;"))
+        .last()
+        .is_none_or(|last| last != "SELECT 1")
+    {
+        return Err(format!(
+            "`{name}` 的定义在 NO_BACKSLASH_ESCAPES 模式下以反斜杠结束字符串，导入时无法正确拆分，已停止导出"
+        ));
+    }
     writeln!(
         file,
-        "\n/* {kind} `{name}` */\nDELIMITER ;;\n{ddl}\n;;\nDELIMITER ;"
+        "\nSET @saved_sql_mode = @@sql_mode;\nSET sql_mode = {};\n{create}\nSET sql_mode = @saved_sql_mode;",
+        esc_str(&sql_mode)
     )
     .map_err(|e| format_fs_err("写入导出文件失败", e))
 }
@@ -151,45 +178,39 @@ pub(super) fn sort_mysql_views(views: Vec<(String, String)>) -> Vec<(String, Str
 }
 
 /// 列出库中的存储过程和函数，返回类型（`FUNCTION` 或 `PROCEDURE`）和名称。
+/// 账号没有任何权限的例程不会列出，无从得知其存在。
 async fn list_mysql_routines(
     conn: &mut mysql_async::Conn,
     database: &str,
 ) -> Result<Vec<(String, String)>, String> {
-    conn.query(format!(
-        "SELECT ROUTINE_TYPE, ROUTINE_NAME FROM INFORMATION_SCHEMA.ROUTINES \
-         WHERE ROUTINE_SCHEMA = {} AND ROUTINE_TYPE IN ('FUNCTION', 'PROCEDURE') \
-         ORDER BY ROUTINE_TYPE, ROUTINE_NAME",
-        esc_str(database)
-    ))
-    .await
-    .map_err(|e| format!("列出存储过程和函数失败: {}", e))
+    // information_schema 比较库名时忽略大小写，而库名区分大小写时 `shop` 与 `Shop` 是两个库。
+    let routines: Vec<(String, String)> = conn
+        .exec(
+            "SELECT ROUTINE_TYPE, ROUTINE_NAME FROM INFORMATION_SCHEMA.ROUTINES \
+             WHERE ROUTINE_SCHEMA = ? AND (@@lower_case_table_names <> 0 \
+             OR CAST(ROUTINE_SCHEMA AS BINARY) = CAST(? AS BINARY)) \
+             ORDER BY ROUTINE_TYPE, ROUTINE_NAME",
+            (database, database),
+        )
+        .await
+        .map_err(|e| format!("列出存储过程和函数失败: {}", e))?;
+    ensure_mysql_routines_exportable(&routines)?;
+    Ok(routines)
 }
 
-/// 读取存储过程或函数的定义。没有权限时服务器返回空定义，此时报错，避免导出文件悄悄缺少对象。
-async fn load_mysql_routine(
-    conn: &mut mysql_async::Conn,
-    database: &str,
-    kind: &str,
-    name: &str,
-) -> Result<String, String> {
-    let row: Option<mysql_async::Row> = conn
-        .query_first(format!(
-            "SHOW CREATE {kind} {}.{}",
-            esc_id(database),
-            esc_id(name)
-        ))
-        .await
-        .map_err(|e| format!("SHOW CREATE {kind} `{name}` 失败: {e}"))?;
-    let column = if kind == "FUNCTION" {
-        "Create Function"
-    } else {
-        "Create Procedure"
-    };
-    row.and_then(|row| row.get::<Option<String>, _>(column).flatten())
-        .map(|ddl| strip_export_schema_qualifiers(&ddl, database))
-        .ok_or_else(|| {
-            format!("当前账号没有权限读取 {kind} `{name}` 的定义，无法完整导出；请换用有权限的账号，或逐表导出")
-        })
+/// MariaDB 还有 `PACKAGE` 与 `PACKAGE BODY`，它们只能在 Oracle 模式下创建。
+pub(super) fn ensure_mysql_routines_exportable(
+    routines: &[(String, String)],
+) -> Result<(), String> {
+    match routines
+        .iter()
+        .find(|(kind, _)| kind != "PROCEDURE" && kind != "FUNCTION")
+    {
+        Some((kind, name)) => Err(format!(
+            "暂不支持导出 {kind} `{name}`，为避免遗漏已停止导出；可改为逐表导出"
+        )),
+        None => Ok(()),
+    }
 }
 
 pub(super) fn finish_mysql_export(mut file: impl Write) -> Result<(), String> {
@@ -315,6 +336,7 @@ pub(super) async fn export_mysql_table_to_file(
     Ok(SqlExportSummary {
         tables_exported: 1,
         views_exported: 0,
+        routines_exported: 0,
         triggers_exported: 0,
         events_exported: 0,
         insert_rows,
@@ -454,8 +476,8 @@ async fn export_on_conn(
     // 视图可以调用函数，创建视图时函数必须已存在；函数体引用的对象在创建时不检查。
     for (kind, name) in &routines {
         token.check()?;
-        let ddl = load_mysql_routine(conn, database, kind, name).await?;
-        write_mysql_stored_program(&mut file, &kind.to_lowercase(), name, &ddl)?;
+        let program = show_create_program(conn, database, kind, name).await?;
+        write_mysql_stored_program(&mut file, database, kind, name, &program)?;
         step += 1;
         progress(step, total_steps_u32.max(1));
     }
@@ -479,21 +501,9 @@ async fn export_on_conn(
         writeln!(file, "/* Triggers */").map_err(|e| format_fs_err("写入导出文件失败", e))?;
         for name in &trigger_names {
             token.check()?;
-            let def_q = format!("SHOW CREATE TRIGGER {}.{}", esc_id(database), esc_id(name));
-            let def_rows: Vec<mysql_async::Row> = conn
-                .query(&def_q)
-                .await
-                .map_err(|e| format!("SHOW CREATE TRIGGER `{}` 失败: {}", name, e))?;
-            if let Some(row) = def_rows.first() {
-                let ddl: Option<String> = row
-                    .get::<Option<String>, _>("SQL Original Statement")
-                    .flatten();
-                if let Some(ddl) = ddl {
-                    let ddl = strip_export_schema_qualifiers(&ddl, database);
-                    write_mysql_stored_program(&mut file, "trigger", name, &ddl)?;
-                    triggers_exported += 1;
-                }
-            }
+            let program = show_create_program(conn, database, "TRIGGER", name).await?;
+            write_mysql_stored_program(&mut file, database, "TRIGGER", name, &program)?;
+            triggers_exported += 1;
             step += 1;
             progress(step, total_steps_u32.max(1));
         }
@@ -505,19 +515,9 @@ async fn export_on_conn(
             .map_err(|e| format_fs_err("写入导出文件失败", e))?;
         for ev_name in &event_names {
             token.check()?;
-            let def_q = format!("SHOW CREATE EVENT {}.{}", esc_id(database), esc_id(ev_name));
-            let def_rows: Vec<mysql_async::Row> = conn
-                .query(&def_q)
-                .await
-                .map_err(|e| format!("SHOW CREATE EVENT `{}` 失败: {}", ev_name, e))?;
-            if let Some(row) = def_rows.first() {
-                let ddl: Option<String> = row.get::<Option<String>, _>("Create Event").flatten();
-                if let Some(ddl) = ddl {
-                    let ddl = strip_export_schema_qualifiers(&ddl, database);
-                    write_mysql_stored_program(&mut file, "event", ev_name, &ddl)?;
-                    events_exported += 1;
-                }
-            }
+            let program = show_create_program(conn, database, "EVENT", ev_name).await?;
+            write_mysql_stored_program(&mut file, database, "EVENT", ev_name, &program)?;
+            events_exported += 1;
             step += 1;
             progress(step, total_steps_u32.max(1));
         }
@@ -531,6 +531,7 @@ async fn export_on_conn(
     Ok(SqlExportSummary {
         tables_exported,
         views_exported,
+        routines_exported: routines.len() as u32,
         triggers_exported,
         events_exported,
         insert_rows,

@@ -190,6 +190,7 @@ describe("DatabaseSqlFileActions", () => {
     mockApi.exportDatabaseToFile.mockResolvedValue({
       tables_exported: 1,
       views_exported: 0,
+      routines_exported: 0,
       triggers_exported: 0,
       events_exported: 0,
       insert_rows: 0,
@@ -647,6 +648,25 @@ describe("DatabaseSqlFileActions", () => {
     await act(async () => task.reject(new Error("导入已中断")));
     await act(async () => retry.reject(new Error("迟到的请求错误")));
     expectNotice("导入已中断");
+  });
+
+  it("整库导出完成后列出各类对象的数量", async () => {
+    const task = await startExport();
+    await act(async () =>
+      task.resolve({
+        tables_exported: 1,
+        views_exported: 2,
+        routines_exported: 3,
+        triggers_exported: 4,
+        events_exported: 5,
+        insert_rows: 6,
+        file_path: "/tmp/export.sql",
+        elapsed_ms: 7,
+      })
+    );
+    expect(expectNotice("导出完成")).toHaveTextContent(
+      "表 1、视图 2、例程 3、触发器 4、事件 5，INSERT 行数约 6"
+    );
   });
 
   it("取消导出请求失败后恢复按钮并允许重试", async () => {

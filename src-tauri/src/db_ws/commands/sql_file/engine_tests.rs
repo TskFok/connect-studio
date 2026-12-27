@@ -218,7 +218,8 @@ struct Engine {
 }
 
 struct Whole {
-    counts: [u32; 4],
+    /// 表、视图、例程、触发器、事件。
+    counts: [u32; 5],
     progress: &'static [(u64, u64)],
     contains: &'static [&'static str],
 }
@@ -292,6 +293,7 @@ impl Engine {
             [
                 result.tables_exported,
                 result.views_exported,
+                result.routines_exported,
                 result.triggers_exported,
                 result.events_exported,
             ]
@@ -320,7 +322,7 @@ impl Engine {
             .export(self.database, Some("parent"), true, 100, None)
             .await
             .unwrap();
-        assert_eq!(counts(&table), [1, 0, 0, 0]);
+        assert_eq!(counts(&table), [1, 0, 0, 0, 0]);
         assert_eq!(table.result.insert_rows, 3);
         assert_eq!(table.progress, self.table_progress, "{}", self.kind);
         assert!(table.script.contains("INSERT INTO"));
@@ -654,7 +656,7 @@ const SQLITE: Engine = Engine {
         "CREATE TRIGGER child_ai AFTER INSERT ON child BEGIN SELECT 1; END",
     ],
     whole: Whole {
-        counts: [2, 1, 1, 0],
+        counts: [2, 1, 0, 1, 0],
         progress: &[(0, 7), (7, 7)],
         contains: &[],
     },
@@ -685,25 +687,28 @@ const MYSQL: Engine = Engine {
         "CREATE VIEW sql_file_it.parent_names AS SELECT name FROM sql_file_it.parent",
         "CREATE TRIGGER sql_file_it.child_bi BEFORE INSERT ON sql_file_it.child \
          FOR EACH ROW SET NEW.id = NEW.id",
+        "CREATE PROCEDURE sql_file_it.touch() SELECT 1",
         "CREATE EVENT sql_file_it.later ON SCHEDULE AT '2037-01-01 00:00:00' DO SELECT 1",
         "CREATE TABLE sql_file_it.zz_items (id INT PRIMARY KEY) ENGINE = InnoDB",
     ],
     whole: Whole {
-        counts: [3, 1, 1, 1],
+        counts: [3, 1, 1, 1, 1],
         progress: &[
-            (0, 6),
-            (1, 6),
-            (2, 6),
-            (3, 6),
-            (4, 6),
-            (5, 6),
-            (6, 6),
-            (6, 6),
+            (0, 7),
+            (1, 7),
+            (2, 7),
+            (3, 7),
+            (4, 7),
+            (5, 7),
+            (6, 7),
+            (7, 7),
+            (7, 7),
         ],
         contains: &[
             "-- Source database (metadata only): sql_file_it | include_data: true | max_rows_per_table: 100",
             "CREATE TABLE `parent`",
             "INSERT INTO `parent` (`id`, `name`, `raw`, `amount`, `created`) VALUES ('1', ",
+            "/* procedure `touch` */",
             "/* trigger `child_bi` */",
             "/* event `later` */",
             "SET FOREIGN_KEY_CHECKS=1;",
@@ -805,7 +810,7 @@ const POSTGRES: Engine = Engine {
         "CREATE TABLE sql_file_it.zz_items (id int PRIMARY KEY)",
     ],
     whole: Whole {
-        counts: [3, 1, 1, 0],
+        counts: [3, 1, 1, 1, 0],
         progress: &[(0, 11), (11, 11)],
         contains: &[
             "CREATE SCHEMA IF NOT EXISTS \"sql_file_it\";",
@@ -1053,7 +1058,7 @@ const SQLSERVER: Engine = Engine {
         "CREATE TABLE sql_file_it.zz_items (id int CONSTRAINT zz_items_pk PRIMARY KEY)",
     ],
     whole: Whole {
-        counts: [3, 1, 1, 0],
+        counts: [3, 1, 1, 1, 0],
         progress: &[(0, 11), (11, 11)],
         contains: &[
             "IF SCHEMA_ID(N'sql_file_it') IS NULL EXEC(N'CREATE SCHEMA [sql_file_it]');",
@@ -1204,7 +1209,7 @@ const CLICKHOUSE: Engine = Engine {
         "CREATE TABLE sql_file_it.zz_items (id Int32) ENGINE = MergeTree ORDER BY id",
     ],
     whole: Whole {
-        counts: [3, 1, 0, 0],
+        counts: [3, 1, 0, 0, 0],
         progress: &[(0, 7), (5, 7), (6, 7), (7, 7), (7, 7)],
         contains: &[
             "CREATE DATABASE IF NOT EXISTS `sql_file_it`;",
@@ -2410,6 +2415,136 @@ async fn mysql_live_import_and_export() {
         .await;
     assert_eq!(ids, ["1", "2", "3"]);
     MYSQL.cleanup(&live).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库（需 root）"]
+async fn mysql_live_export_never_drops_routines_silently() {
+    let url = live_url("DB_CONNECT_TEST_MYSQL_URL");
+    let live = Fixture::connect(live_config("mysql", &url, false)).await;
+    let cleanup = async || {
+        for sql in [
+            "DROP DATABASE IF EXISTS export_routines",
+            "DROP USER IF EXISTS export_reader",
+        ] {
+            live.exec(sql).await;
+        }
+    };
+    cleanup().await;
+    for sql in [
+        "CREATE DATABASE export_routines",
+        "CREATE TABLE export_routines.t (id INT PRIMARY KEY)",
+        "CREATE PROCEDURE export_routines.hidden() SELECT 1",
+        "CREATE USER export_reader IDENTIFIED BY 'reader'",
+        "GRANT SELECT, TRIGGER, EVENT, EXECUTE ON export_routines.* TO export_reader",
+    ] {
+        live.exec(sql).await;
+    }
+
+    // 有执行权限的账号能列出例程，但读不到定义。
+    let mut reader_url = reqwest::Url::parse(&url).unwrap();
+    reader_url.set_username("export_reader").unwrap();
+    reader_url.set_password(Some("reader")).unwrap();
+    reader_url.set_path("export_routines");
+    let reader = Fixture::connect(live_config("mysql", reader_url.as_str(), true)).await;
+    let denied = reader
+        .export("export_routines", None, true, 100, None)
+        .await;
+    let denied = denied.map(|_| ()).unwrap_err();
+    assert!(denied.contains("无权查看例程 `hidden` 的定义"), "{denied}");
+    let table = reader
+        .export("export_routines", Some("t"), true, 100, None)
+        .await;
+    assert_eq!(table.unwrap().result.routines_exported, 0);
+
+    // 库名区分大小写时，不能把另一个库的例程算进来。
+    if live.column("SELECT @@lower_case_table_names").await == ["0"] {
+        live.exec("DROP DATABASE IF EXISTS EXPORT_ROUTINES").await;
+        live.exec("CREATE DATABASE EXPORT_ROUTINES").await;
+        live.exec("CREATE FUNCTION EXPORT_ROUTINES.other() RETURNS INT DETERMINISTIC RETURN 1")
+            .await;
+        let exported = live.export("export_routines", None, true, 100, None).await;
+        live.exec("DROP DATABASE EXPORT_ROUTINES").await;
+        let exported = exported.unwrap();
+        assert_eq!(exported.result.routines_exported, 1);
+        assert!(!exported.script.contains("other"), "{}", exported.script);
+    }
+    // MariaDB 的 PACKAGE 无法导出，须报错而不是漏掉。
+    let version = live.column("SELECT VERSION()").await;
+    if version[0].contains("MariaDB") {
+        let package = "SET sql_mode = 'ORACLE';\nDELIMITER //\n\
+                       CREATE PACKAGE pkg AS FUNCTION f RETURN INT; END//\nDELIMITER ;";
+        let created = live.import("export_routines", package, false, "package");
+        assert_eq!(created.await.unwrap().statements_failed, 0);
+        let refused = live.export("export_routines", None, true, 100, None).await;
+        let refused = refused.map(|_| ()).unwrap_err();
+        assert!(refused.contains("PACKAGE `pkg`"), "{refused}");
+    }
+    cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+async fn mysql_live_stored_programs_keep_their_sql_mode() {
+    let url = live_url("DB_CONNECT_TEST_MYSQL_URL");
+    let live = Fixture::connect(live_config("mysql", &url, false)).await;
+    let cleanup = async || {
+        live.exec("DROP DATABASE IF EXISTS sql_mode_it").await;
+        live.exec("DROP DATABASE IF EXISTS sql_mode_it_copy").await;
+    };
+    cleanup().await;
+    live.exec("CREATE DATABASE sql_mode_it").await;
+    live.exec("CREATE DATABASE sql_mode_it_copy").await;
+    // 同一脚本在一个会话中执行，`sql_mode` 才会作用于随后新建的对象。
+    let source = "SET sql_mode = 'ANSI_QUOTES,PIPES_AS_CONCAT,NO_BACKSLASH_ESCAPES';\n\
+        CREATE TABLE \"t\" (\"id\" INT, \"note\" VARCHAR(20));\n\
+        CREATE FUNCTION \"j\"() RETURNS VARCHAR(20) DETERMINISTIC RETURN 'a\\n' || 'b';\n\
+        CREATE PROCEDURE \"p\"() INSERT INTO \"sql_mode_it\".\"t\" VALUES (1, \"sql_mode_it\".\"j\"());\n\
+        CREATE TRIGGER \"tr\" BEFORE INSERT ON \"sql_mode_it\".\"t\" FOR EACH ROW \
+        SET NEW.\"note\" = NEW.\"note\" || '!';\n\
+        CREATE EVENT \"ev\" ON SCHEDULE AT '2037-01-01 00:00:00' DO \
+        DELETE FROM \"sql_mode_it\".\"t\" WHERE \"note\" = 'x' || 'y';\n\
+        SET sql_mode = '';\n\
+        CREATE FUNCTION plain() RETURNS VARCHAR(20) DETERMINISTIC RETURN 'a' || 'b';\n";
+    let created = live.import("sql_mode_it", source, false, "modes").await;
+    let created = created.unwrap();
+    assert_eq!(created.statements_failed, 0, "{:#?}", created.failures);
+
+    let exported = live.export("sql_mode_it", None, true, 100, None).await;
+    let script = exported.unwrap().script;
+    let import = live.import("sql_mode_it_copy", &script, false, "again");
+    let imported = import.await.unwrap();
+    assert_eq!(
+        imported.statements_failed, 0,
+        "{:#?}\n{script}",
+        imported.failures
+    );
+
+    let modes = |database: &str| {
+        format!(
+            "SELECT CONCAT_WS('|', routine_name, sql_mode) FROM information_schema.routines \
+             WHERE routine_schema = '{database}' UNION ALL \
+             SELECT CONCAT_WS('|', trigger_name, sql_mode) FROM information_schema.triggers \
+             WHERE trigger_schema = '{database}' UNION ALL \
+             SELECT CONCAT_WS('|', event_name, sql_mode) FROM information_schema.events \
+             WHERE event_schema = '{database}' ORDER BY 1"
+        )
+    };
+    let expected = live.column(&modes("sql_mode_it")).await;
+    assert_eq!(expected.len(), 5);
+    assert_eq!(live.column(&modes("sql_mode_it_copy")).await, expected);
+    // 过程、触发器和函数都作用于目标库，不再引用源库。
+    live.exec("CALL sql_mode_it_copy.p()").await;
+    let notes = "SELECT note FROM sql_mode_it_copy.t";
+    assert_eq!(live.column(notes).await, ["a\\nb!"]);
+    let source_rows = "SELECT COUNT(*) FROM sql_mode_it.t";
+    assert_eq!(live.column(source_rows).await, ["0"]);
+    let plain = "SELECT sql_mode_it_copy.plain()";
+    assert_eq!(live.column(plain).await, ["0"]);
+    let event = "SELECT COUNT(*) FROM information_schema.events \
+                 WHERE event_schema = 'sql_mode_it_copy' AND event_definition LIKE '%sql_mode_it%'";
+    assert_eq!(live.column(event).await, ["0"]);
+    cleanup().await;
 }
 
 #[tokio::test]

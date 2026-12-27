@@ -5,7 +5,7 @@ use crate::db_ws::db::mysql_ddl::run_sql;
 use crate::db_ws::db::sql_utils::esc_id;
 use crate::db_ws::models::types::{EventInfo, RoutineInfo};
 use mysql_async::prelude::*;
-use mysql_async::Pool;
+use mysql_async::{Conn, Pool};
 
 /// 列出指定库中的存储过程与/或函数。
 pub async fn list_routines(
@@ -102,40 +102,45 @@ pub async fn get_routine_definition(
 ) -> Result<String, String> {
     let kind = routine_kind_upper(routine_type)?;
     let mut conn = get_conn_with_retry(pool).await?;
+    let program = show_create_program(&mut conn, database, &kind, routine_name.trim()).await?;
+    Ok(program.ddl)
+}
 
-    let q = if kind == "PROCEDURE" {
-        format!(
-            "SHOW CREATE PROCEDURE {}.{}",
-            esc_id(database),
-            esc_id(routine_name.trim())
-        )
-    } else {
-        format!(
-            "SHOW CREATE FUNCTION {}.{}",
-            esc_id(database),
-            esc_id(routine_name.trim())
-        )
+/// `SHOW CREATE` 给出的例程、触发器或事件。`ddl` 须在 `sql_mode` 下解析，行为才与原来一致。
+pub(super) struct MysqlStoredProgram {
+    pub ddl: String,
+    pub sql_mode: String,
+}
+
+/// `kind` 为 `PROCEDURE`、`FUNCTION`、`TRIGGER` 或 `EVENT`。
+pub(super) async fn show_create_program(
+    conn: &mut Conn,
+    database: &str,
+    kind: &str,
+    name: &str,
+) -> Result<MysqlStoredProgram, String> {
+    let (label, column) = match kind {
+        "PROCEDURE" => ("例程", "Create Procedure"),
+        "FUNCTION" => ("例程", "Create Function"),
+        "TRIGGER" => ("触发器", "SQL Original Statement"),
+        "EVENT" => ("事件", "Create Event"),
+        _ => return Err(format!("不支持的对象类型: {kind}")),
     };
-
-    let rows: Vec<mysql_async::Row> = conn
-        .query(&q)
+    let q = format!("SHOW CREATE {kind} {}.{}", esc_id(database), esc_id(name));
+    let row: Option<mysql_async::Row> = conn
+        .query_first(q)
         .await
-        .map_err(|e| format!("获取例程定义失败: {}", e))?;
+        .map_err(|e| format!("获取{label} `{name}` 的定义失败: {e}"))?;
+    let row = row.ok_or_else(|| format!("{label} '{name}' 不存在"))?;
+    let field = |column: &str| row.get::<Option<String>, _>(column).flatten();
 
-    let row = rows
-        .first()
-        .ok_or_else(|| format!("例程 '{}' 不存在", routine_name.trim()))?;
-
-    let col = if kind == "PROCEDURE" {
-        "Create Procedure"
-    } else {
-        "Create Function"
-    };
-
-    row.get::<Option<String>, _>(col)
-        .flatten()
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "服务端未返回 DDL".to_string())
+    // 能看到例程但无权查看其内容时，定义列为 NULL。
+    let ddl = field(column).filter(|s| !s.is_empty()).ok_or_else(|| {
+        format!("当前账号无权查看{label} `{name}` 的定义，请改用其创建者或有权查看的账号")
+    })?;
+    let sql_mode =
+        field("sql_mode").ok_or_else(|| format!("无法读取{label} `{name}` 的 sql_mode"))?;
+    Ok(MysqlStoredProgram { ddl, sql_mode })
 }
 
 /// 删除存储过程或函数。
