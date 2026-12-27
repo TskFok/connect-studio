@@ -26,4 +26,7 @@ export const toast = {
   info: show("info"),
   warning: show("warning"),
   error: show("error"),
+  dismiss: (id: string) => {
+    sonnerToast.dismiss(id);
+  },
 };

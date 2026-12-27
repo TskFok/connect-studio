@@ -295,14 +295,32 @@ function DbWorkspaceInner({
     onConnectionsChange?.(savedConnections);
   }, [savedConnections, onConnectionsChange]);
 
+  // 再次连接时，之前停留的长报错已经过时；在开始时关闭，不会误关并行连接稍后弹出的报错。
+  const longErrorIds = useRef(new Set<string>());
+  useEffect(
+    () =>
+      useConnectionStore.subscribe((state, previous) => {
+        if (state.connectAttempt === previous.connectAttempt) return;
+        longErrorIds.current.forEach(toast.dismiss);
+        longErrorIds.current.clear();
+      }),
+    []
+  );
+
   useEffect(() => {
     if (!error) return;
+    // 每次连接使用新的 id：旧提示退场期间，相同内容的新提示不能被一起移除。
+    const longErrorId =
+      error.length > LONG_ERROR_LENGTH
+        ? `${useConnectionStore.getState().connectAttempt}:${error}`
+        : null;
+    if (longErrorId) longErrorIds.current.add(longErrorId);
     toast.error(
       <div className="max-h-[min(360px,50vh)] overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
         {error}
       </div>,
-      error.length > LONG_ERROR_LENGTH
-        ? { id: error, duration: Infinity, closeButton: true }
+      longErrorId
+        ? { id: longErrorId, duration: Infinity, closeButton: true }
         : { duration: 8000 }
     );
     // 新建连接被拒绝等错误不属于任何活动连接，不能据此清理正在使用的连接。

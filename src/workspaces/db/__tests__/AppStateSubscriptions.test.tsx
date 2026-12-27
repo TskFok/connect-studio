@@ -359,6 +359,70 @@ describe("App 根订阅和侧栏拖动", () => {
     expect(screen.getByText(long)).toBeInTheDocument();
   });
 
+  it("再次连接时关掉之前的长报错，立即再次失败的相同报错仍会显示", async () => {
+    const long = `服务器证书未通过校验：${"请安装受信任的证书；".repeat(12)}`;
+    const config = {
+      name: "测试库",
+      host: "database.internal",
+      port: 1433,
+      username: "sa",
+    };
+    await mountApp();
+    vi.useFakeTimers();
+    // 状态在 act 结束时才提交，分段推进才能走完“标记关闭 → 退场动画 → 移除”。
+    const settle = async () => {
+      for (let i = 0; i < 4; i++) {
+        await act(() => vi.advanceTimersByTimeAsync(500));
+      }
+    };
+
+    vi.mocked(api.connect).mockRejectedValue(long);
+    await act(() => useConnectionStore.getState().connect(config));
+    await settle();
+    expect(screen.getAllByText(long)).toHaveLength(1);
+
+    // 第二次失败发生在旧提示退场途中。
+    let failAgain!: (error: string) => void;
+    vi.mocked(api.connect).mockReturnValue(
+      new Promise((_, reject) => (failAgain = reject))
+    );
+    let retry!: Promise<void>;
+    act(() => {
+      retry = useConnectionStore.getState().connect(config);
+    });
+    await act(() => vi.advanceTimersByTimeAsync(50));
+    await act(async () => {
+      failAgain(long);
+      await retry;
+    });
+    await settle();
+    expect(screen.getAllByText(long)).toHaveLength(1);
+
+    let finish!: (connId: string) => void;
+    vi.mocked(api.connect).mockReturnValue(
+      new Promise((resolve) => (finish = resolve))
+    );
+    vi.mocked(api.getSessionInfoCached).mockRejectedValue("未提供");
+    let pending!: Promise<void>;
+    act(() => {
+      pending = useConnectionStore.getState().connect(config);
+    });
+    await settle();
+    expect(screen.queryByText(long)).toBeNull();
+
+    // 连接期间弹出的报错与本次连接无关，连接成功后仍要保留。
+    const unrelated = `保存分组失败：${"磁盘空间不足，".repeat(20)}`;
+    act(() => useConnectionStore.setState({ error: unrelated }));
+    await settle();
+    await act(async () => {
+      finish("conn-new");
+      await pending;
+    });
+    await settle();
+    expect(useConnectionStore.getState().activeConnId).toBe("conn-new");
+    expect(screen.getByText(unrelated)).toBeInTheDocument();
+  });
+
   it("100 次同帧移动预览不提交 App，松手只写一次真实 persist", async () => {
     let callback: FrameRequestCallback | undefined;
     vi.stubGlobal(

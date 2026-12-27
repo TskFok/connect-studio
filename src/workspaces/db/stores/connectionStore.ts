@@ -64,6 +64,8 @@ interface ConnectionState {
   error: string | null;
   /** 错误所属的活动连接；建连、保存等与活动连接无关的错误为 null */
   errorConnId: string | null;
+  /** 开始建立连接（含重连）的次数，用于判断之前的报错是否已过时 */
+  connectAttempt: number;
   /** 是否显示连接表单 */
   showConnectionForm: boolean;
   /** 正在编辑的连接 (null 表示新建) */
@@ -298,7 +300,11 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
 
   const openConnection = async (requested: ConnectionConfig) => {
     try {
-      set({ loading: true, error: null });
+      set((state) => ({
+        loading: true,
+        error: null,
+        connectAttempt: state.connectAttempt + 1,
+      }));
       const config = normalizeConnectionConfig(
         requested.id
           ? await api.getDecryptedConnection(requested.id)
@@ -358,6 +364,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
     loading: false,
     error: null,
     errorConnId: null,
+    connectAttempt: 0,
     showConnectionForm: false,
     editingConnection: null,
 
