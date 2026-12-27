@@ -16,7 +16,7 @@ const TABULAR_RESULT: u8 = 0x04;
 /// 版本（6 字节）与加密方式（0：仅加密登录过程）。
 const PRELOGIN_REPLY: [u8; 18] = [0, 0, 11, 0, 6, 1, 0, 17, 0, 1, 0xff, 16, 0, 0, 0, 0, 0, 0];
 
-fn fixture(name: &str) -> String {
+pub(super) fn fixture(name: &str) -> String {
     format!(
         "{}/src/db_ws/db/fixtures/tls/{name}",
         env!("CARGO_MANIFEST_DIR")
@@ -98,12 +98,11 @@ fn serve(
     Ok(())
 }
 
-/// 启动完成预登录与 TLS 握手的服务端，返回端口；收到登录请求后发送 `login_reply` 或直接断开。
-fn start_server(
+/// 始终出示指定证书的服务端配置。
+pub(super) fn server_tls_config(
     cert: CertificateDer<'static>,
     key: PrivateKeyDer<'static>,
-    login_reply: Option<Vec<u8>>,
-) -> u16 {
+) -> Arc<ServerConfig> {
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let key = provider.key_provider.load_private_key(key).unwrap();
@@ -117,7 +116,16 @@ fn start_server(
         )))));
     // 会话票据在握手之后发送，这个服务端只在握手期间写 PRELOGIN 包。
     tls.send_tls13_tickets = 0;
-    let tls = Arc::new(tls);
+    Arc::new(tls)
+}
+
+/// 启动完成预登录与 TLS 握手的服务端，返回端口；收到登录请求后发送 `login_reply` 或直接断开。
+fn start_server(
+    cert: CertificateDer<'static>,
+    key: PrivateKeyDer<'static>,
+    login_reply: Option<Vec<u8>>,
+) -> u16 {
+    let tls = server_tls_config(cert, key);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {

@@ -9,6 +9,67 @@ use tokio_postgres::error::SqlState;
 
 const TLS_UNAVAILABLE: &str = "服务器未启用 SSL / TLS";
 
+const CLIENT_CERTIFICATE_REQUIRED: &str =
+    "服务器要求有效的客户端证书，请检查填写的客户端 PKCS#12 证书";
+
+/// 证书未通过校验时的处理建议。
+pub(super) const CERTIFICATE_ADVICE: &str = "请为服务器安装受信任的证书；\
+    自有 CA 签发的证书可选 VERIFY_CA 并填写 CA 证书；\
+    仅在可信内网调试时，可选「加密但不校验证书」";
+
+/// 从 rustls 的报错中取出证书未通过校验的原因；其他错误返回 `None`。
+///
+/// 各驱动包装错误的方式不同，SQL Server 驱动只保留文本，因此统一按文本识别。
+pub(super) fn split_certificate_error(message: &str) -> Option<&str> {
+    message
+        .split_once("invalid peer certificate: ")
+        .map(|(_, reason)| reason)
+}
+
+/// 证书存在的问题；无法归类时保留原始原因，否则用户无从判断。
+pub(super) fn certificate_problem(reason: &str) -> String {
+    let problem = if reason.contains("UnsupportedCertVersion") {
+        "证书是旧的 X.509 v1 格式"
+    } else if reason.contains("CaUsedAsEndEntity") {
+        "服务器直接使用了 CA 证书，常见于自签名证书"
+    } else if reason.contains("UnknownIssuer") {
+        "签发者不受信任"
+    } else if reason.contains("not valid for name") || reason.contains("NotValidForName") {
+        "证书与主机名不匹配"
+    } else if reason.contains("not valid yet") || reason.contains("NotValidYet") {
+        "证书尚未生效"
+    } else if reason.contains("expired") || reason.contains("Expired") {
+        "证书已过期"
+    } else {
+        return format!("证书无效（{reason}）");
+    };
+    problem.to_string()
+}
+
+/// 说明证书导致的握手失败；其他错误返回 `None`。
+fn describe_certificate_error(message: &str) -> Option<String> {
+    if let Some(reason) = split_certificate_error(message) {
+        let problem = certificate_problem(reason);
+        return Some(format!(
+            "服务器证书未通过校验：{problem}。{CERTIFICATE_ADVICE}"
+        ));
+    }
+    // 服务器不认可客户端证书时，通过 TLS 告警说明原因。
+    let (_, alert) = message.split_once("received fatal alert: ")?;
+    match alert {
+        "CertificateRequired" => Some(CLIENT_CERTIFICATE_REQUIRED.to_string()),
+        "BadCertificate"
+        | "UnsupportedCertificate"
+        | "CertificateRevoked"
+        | "CertificateExpired"
+        | "CertificateUnknown"
+        | "UnknownCA" => {
+            Some("服务器不接受客户端证书，请检查填写的客户端 PKCS#12 证书".to_string())
+        }
+        _ => None,
+    }
+}
+
 /// 说明网络层错误；`server` 是数据库产品名。不属于常见网络问题时返回 `None`。
 pub(super) fn describe_network_error(
     kind: ErrorKind,
@@ -54,7 +115,8 @@ fn describe_io_source(error: &(dyn Error + 'static), server: &str) -> Option<Str
 pub(super) fn describe_mysql_connect_error(error: &mysql_async::Error) -> String {
     use mysql_async::{DriverError, Error};
 
-    log::warn!("MySQL 建立连接失败: {error}");
+    let original = error.to_string();
+    log::warn!("MySQL 建立连接失败: {original}");
     match error {
         Error::Server(error) => describe_mysql_login_error(error.code, &error.message),
         Error::Driver(DriverError::ConnectionClosed) => connection_interrupted("MySQL"),
@@ -63,7 +125,9 @@ pub(super) fn describe_mysql_connect_error(error: &mysql_async::Error) -> String
         Error::Driver(DriverError::UnknownAuthPlugin { name }) => {
             format!("请先检查用户名是否正确；若正确，则该账号的认证方式 {name} 暂不支持")
         }
-        _ => describe_io_source(error, "MySQL").unwrap_or_else(|| error.to_string()),
+        _ => describe_certificate_error(&original)
+            .or_else(|| describe_io_source(error, "MySQL"))
+            .unwrap_or(original),
     }
 }
 
@@ -105,15 +169,20 @@ pub(super) fn describe_postgres_connect_error(error: &PoolError) -> String {
     if original.ends_with("server does not support TLS") {
         return TLS_UNAVAILABLE.to_string();
     }
-    describe_io_source(error, "PostgreSQL").unwrap_or(original)
+    describe_certificate_error(&original)
+        .or_else(|| describe_io_source(error, "PostgreSQL"))
+        .unwrap_or(original)
 }
 
 fn describe_postgres_login_error(code: &SqlState, message: &str) -> String {
     let summary = if *code == SqlState::INVALID_PASSWORD {
         "用户名或密码不正确"
     } else if *code == SqlState::INVALID_AUTHORIZATION_SPECIFICATION {
-        // 文件名不随服务器语言翻译。
-        if message.contains("pg_hba.conf") {
+        // 文件名不随服务器语言翻译；要求客户端证书的提示只能识别英文。
+        if message.contains("client certificate") || message.contains("certificate authentication")
+        {
+            CLIENT_CERTIFICATE_REQUIRED
+        } else if message.contains("pg_hba.conf") {
             "服务器的 pg_hba.conf 不允许该账号从当前主机连接；\
              若服务器要求加密，请勾选「使用 SSL / TLS」"
         } else {
@@ -137,6 +206,9 @@ fn describe_postgres_login_error(code: &SqlState, message: &str) -> String {
 mod tests {
     use super::*;
     use crate::db_ws::db::connection::ConnectionManager;
+    use crate::db_ws::db::sqlserver_connect_tests::{fixture, server_tls_config};
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
@@ -265,6 +337,150 @@ mod tests {
         assert_eq!(error, "服务器未启用 SSL / TLS");
     }
 
+    /// 启动同意加密并出示 `cert` 的服务端，返回端口。
+    /// 客户端先校验证书再校验握手签名，因此私钥不必与证书匹配。
+    fn start_tls_server(database_type: &str, cert: CertificateDer<'static>) -> u16 {
+        // MySQL 先发送握手包，再收到 36 字节的加密请求；PostgreSQL 收到 8 字节请求后回复 S。
+        let (greeting, request_length, reply): (Vec<u8>, usize, &[u8]) = match database_type {
+            "mysql" => (mysql_greeting(), 36, b""),
+            _ => (Vec::new(), 8, b"S"),
+        };
+        let key = PrivateKeyDer::from_pem_file(fixture("server-key.pem")).unwrap();
+        let tls = server_tls_config(cert, key);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                stream.write_all(&greeting).unwrap();
+                stream.read_exact(&mut vec![0; request_length]).unwrap();
+                stream.write_all(reply).unwrap();
+                // 客户端拒绝证书后会断开，握手失败属于预期。
+                let mut tls = rustls::ServerConnection::new(tls.clone()).unwrap();
+                let _ = tls.complete_io(&mut stream);
+            }
+        });
+        port
+    }
+
+    /// 声明支持 SSL 的 MySQL 握手包。
+    fn mysql_greeting() -> Vec<u8> {
+        let mut payload = b"\x0a8.0.0\0".to_vec();
+        payload.extend(1u32.to_le_bytes());
+        payload.extend(b"12345678\0");
+        // PROTOCOL_41 | SSL | SECURE_CONNECTION | PLUGIN_AUTH
+        let [low1, low2, high1, high2] = 0x0008_8a00_u32.to_le_bytes();
+        payload.extend([low1, low2, 45, 2, 0, high1, high2, 21]);
+        payload.extend([0; 10]);
+        payload.extend(b"123456789012\0mysql_native_password\0");
+        let mut packet = vec![payload.len() as u8, 0, 0, 0];
+        packet.extend(payload);
+        packet
+    }
+
+    #[tokio::test]
+    async fn untrusted_server_certificates_are_explained() {
+        let pem = |name| CertificateDer::from_pem_file(fixture(name)).unwrap();
+        let legacy = CertificateDer::from(std::fs::read(fixture("legacy-v1.der")).unwrap());
+        for (database_type, prefix) in [
+            ("mysql", "连接 MySQL 失败: "),
+            ("postgres", "连接 PostgreSQL 失败: "),
+        ] {
+            for (cert, ssl_mode, ca, problem) in [
+                (
+                    pem("server-cert.pem"),
+                    "verify_ca",
+                    "other-ca.pem",
+                    "签发者不受信任",
+                ),
+                (
+                    pem("server-cert.pem"),
+                    "verify_identity",
+                    "ca.pem",
+                    "证书与主机名不匹配",
+                ),
+                (
+                    pem("ca.pem"),
+                    "verify_ca",
+                    "ca.pem",
+                    "服务器直接使用了 CA 证书，常见于自签名证书",
+                ),
+                (
+                    legacy.clone(),
+                    "verify_ca",
+                    "ca.pem",
+                    "证书是旧的 X.509 v1 格式",
+                ),
+            ] {
+                let port = start_tls_server(database_type, cert);
+                let config: crate::db_ws::models::types::ConnectionConfig =
+                    serde_json::from_value(serde_json::json!({
+                        "database_type": database_type, "name": "t", "host": "127.0.0.1",
+                        "port": port, "username": "u", "password": "p", "database": null,
+                        "ssl_mode": ssl_mode, "ssl_ca_path": fixture(ca),
+                    }))
+                    .unwrap();
+                let expected = format!("服务器证书未通过校验：{problem}。{CERTIFICATE_ADVICE}");
+
+                let tested = ConnectionManager::test_connection(&config).await;
+                assert_eq!(tested.unwrap_err(), expected);
+                let opened = ConnectionManager::prepare_connection(config).await;
+                assert_eq!(opened.err().unwrap(), format!("{prefix}{expected}"));
+            }
+        }
+    }
+
+    #[test]
+    fn certificate_problems_are_distinguished() {
+        use rustls::pki_types::UnixTime;
+        use rustls::CertificateError;
+
+        let time = |seconds| UnixTime::since_unix_epoch(std::time::Duration::from_secs(seconds));
+        for (error, expected) in [
+            (
+                CertificateError::ExpiredContext {
+                    time: time(2),
+                    not_after: time(1),
+                },
+                "证书已过期",
+            ),
+            (
+                CertificateError::NotValidYetContext {
+                    time: time(1),
+                    not_before: time(2),
+                },
+                "证书尚未生效",
+            ),
+            // 未归类的原因保留原文。
+            (CertificateError::Revoked, "证书无效（Revoked）"),
+        ] {
+            let message = rustls::Error::InvalidCertificate(error).to_string();
+            let reason = split_certificate_error(&message).unwrap();
+            assert_eq!(certificate_problem(reason), expected);
+        }
+    }
+
+    #[test]
+    fn rejected_client_certificates_are_explained() {
+        use rustls::AlertDescription;
+
+        for (alert, expected) in [
+            (
+                AlertDescription::UnknownCA,
+                Some("服务器不接受客户端证书，请检查填写的客户端 PKCS#12 证书"),
+            ),
+            (
+                AlertDescription::CertificateRequired,
+                Some(CLIENT_CERTIFICATE_REQUIRED),
+            ),
+            // 握手失败不一定与证书有关。
+            (AlertDescription::HandshakeFailure, None),
+        ] {
+            let message = rustls::Error::AlertReceived(alert).to_string();
+            assert_eq!(describe_certificate_error(&message).as_deref(), expected);
+        }
+    }
+
     #[tokio::test]
     async fn postgres_rejections_are_explained_on_both_entry_points() {
         for (code, message, expected) in [
@@ -277,6 +493,11 @@ mod tests {
                 "28000",
                 "no pg_hba.conf entry for host \"10.0.0.1\", user \"u\", database \"u\", no encryption",
                 "服务器的 pg_hba.conf 不允许该账号从当前主机连接；若服务器要求加密，请勾选「使用 SSL / TLS」",
+            ),
+            (
+                "28000",
+                "connection requires a valid client certificate",
+                "服务器要求有效的客户端证书，请检查填写的客户端 PKCS#12 证书",
             ),
             (
                 "28000",

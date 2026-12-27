@@ -1,6 +1,8 @@
 pub use crate::db_ws::db::batch_update::RowUpdate as SqlServerRowUpdate;
 use crate::db_ws::db::batch_update::{build_batch_update_statements, BatchDialect};
-use crate::db_ws::db::connect_error::describe_network_error;
+use crate::db_ws::db::connect_error::{
+    certificate_problem, describe_network_error, split_certificate_error, CERTIFICATE_ADVICE,
+};
 use crate::db_ws::db::dialect::SQLSERVER_DIALECT;
 use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 use crate::db_ws::db::result_budget::{collect_rows, ResultBudget};
@@ -205,7 +207,7 @@ fn describe_connect_error(error: &bb8_tiberius::Error) -> String {
         bb8_tiberius::Error::Io(error) => error.kind(),
         _ => return original,
     };
-    if let Some((_, reason)) = original.split_once("invalid peer certificate: ") {
+    if let Some(reason) = split_certificate_error(&original) {
         return describe_certificate_error(reason);
     }
     describe_network_error(kind, &original, "SQL Server").unwrap_or(original)
@@ -229,24 +231,14 @@ fn describe_login_error(code: u32, message: &str) -> String {
 
 /// 说明证书为何未通过校验以及如何处理。
 fn describe_certificate_error(reason: &str) -> String {
-    // 无法归类时保留原始原因，否则用户无从判断。
-    let unrecognized = format!("证书无效（{reason}）");
-    let summary = if reason.contains("UnsupportedCertVersion") {
-        "证书是旧的 X.509 v1 格式，通常由 SQL Server 自动生成"
-    } else if reason.contains("UnknownIssuer") {
-        "签发者不受信任"
-    } else if reason.contains("not valid for name") || reason.contains("NotValidForName") {
-        "证书与主机名不匹配"
-    } else if reason.contains("expired") || reason.contains("Expired") {
-        "证书已过期"
+    let problem = if reason.contains("UnsupportedCertVersion") {
+        "证书是旧的 X.509 v1 格式，通常由 SQL Server 自动生成".to_string()
     } else {
-        &unrecognized
+        certificate_problem(reason)
     };
     format!(
-        "服务器证书未通过校验：{summary}。\
-         未勾选「使用 SSL / TLS」时，登录也会校验证书。\
-         请为服务器安装受信任的证书；自有 CA 签发的证书可选 VERIFY_CA 并填写 CA 证书；\
-         仅在可信内网调试时，可选「加密但不校验证书」"
+        "服务器证书未通过校验：{problem}。\
+         未勾选「使用 SSL / TLS」时，登录也会校验证书。{CERTIFICATE_ADVICE}"
     )
 }
 
