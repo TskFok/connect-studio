@@ -177,7 +177,7 @@ describe("App 根订阅和侧栏拖动", () => {
     expect(useConnectionStore.getState().error).toBeNull();
   });
 
-  it("连接错误完整展示多行详情、限制提示尺寸并保留足够阅读时间", async () => {
+  it("连接错误完整展示多行详情、限制提示尺寸且不会自动消失", async () => {
     await mountApp();
     vi.useFakeTimers();
     const error =
@@ -196,10 +196,8 @@ describe("App 根订阅和侧栏拖动", () => {
     );
     expect(useConnectionStore.getState().error).toBeNull();
 
-    await act(async () => vi.advanceTimersByTime(5_000));
+    await act(async () => vi.advanceTimersByTime(60_000));
     expect(details).toBeInTheDocument();
-    await act(async () => vi.advanceTimersByTime(4_000));
-    expect(details).not.toBeInTheDocument();
   });
 
   it.each(["Connection refused", "Connection reset by peer"])(
@@ -326,6 +324,39 @@ describe("App 根订阅和侧栏拖动", () => {
     expect(useConnectionStore.getState().activeConnId).toBeNull();
     expect(useConnectionStore.getState().activeConnection).toBeNull();
     expect(useConnectionStore.getState().activeConnections).toEqual({});
+  });
+
+  it("短报错 8 秒后自动消失，长报错停留到手动关闭且不重复堆叠", async () => {
+    const short = "连接 MySQL 失败: Connection refused";
+    const long = `连接 SQL Server 失败: ${"服务器证书未通过校验，".repeat(12)}`;
+    await mountApp();
+    vi.useFakeTimers();
+    const showError = (error: string) =>
+      act(async () => {
+        useConnectionStore.setState({ error, errorConnId: null });
+        await vi.advanceTimersByTimeAsync(100);
+      });
+
+    await showError(short);
+    expect(screen.getByText(short)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "关闭提示" })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(7_000));
+    expect(screen.getByText(short)).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    expect(screen.queryByText(short)).toBeNull();
+
+    await showError(long);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    await showError(long);
+    expect(screen.getAllByText(long)).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
+    await act(() => vi.advanceTimersByTimeAsync(1_000));
+    expect(screen.queryByText(long)).toBeNull();
+
+    // 关闭后再次失败仍要重新提示。
+    await showError(long);
+    expect(screen.getByText(long)).toBeInTheDocument();
   });
 
   it("100 次同帧移动预览不提交 App，松手只写一次真实 persist", async () => {

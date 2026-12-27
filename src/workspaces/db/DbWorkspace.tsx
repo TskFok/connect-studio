@@ -74,6 +74,9 @@ const modLabel = isMac ? "⌘" : "Ctrl";
 const STATUS_ACTION_CLASS =
   "h-[22px] gap-2 rounded-[5px] px-2 text-[11.5px] font-normal text-muted-foreground hover:bg-surface-muted [&_svg]:size-3";
 
+/** 超过这个字数的报错 8 秒内通常读不完，改为停留到手动关闭。 */
+const LONG_ERROR_LENGTH = 100;
+
 type SidebarPanelMode = "explorer" | "connections";
 
 export interface DbWorkspaceHandle {
@@ -298,7 +301,9 @@ function DbWorkspaceInner({
       <div className="max-h-[min(360px,50vh)] overflow-y-auto whitespace-pre-wrap [overflow-wrap:anywhere]">
         {error}
       </div>,
-      { duration: 8000 }
+      error.length > LONG_ERROR_LENGTH
+        ? { id: error, duration: Infinity, closeButton: true }
+        : { duration: 8000 }
     );
     // 新建连接被拒绝等错误不属于任何活动连接，不能据此清理正在使用的连接。
     if (errorConnId && isConnectionLostError(error)) {

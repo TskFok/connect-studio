@@ -9,6 +9,12 @@ export interface ToasterProps {
 /** 消息提示的显示容器。各工作台是独立的 React root，各自挂载一个，并用 id 区分归属。 */
 export function Toaster({ id, theme }: ToasterProps) {
   return (
-    <SonnerToaster id={id} theme={theme} richColors position="top-right" />
+    <SonnerToaster
+      id={id}
+      theme={theme}
+      richColors
+      position="top-right"
+      toastOptions={{ closeButtonAriaLabel: "关闭提示" }}
+    />
   );
 }
