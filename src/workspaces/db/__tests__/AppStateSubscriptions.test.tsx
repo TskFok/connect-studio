@@ -374,12 +374,17 @@ describe("App 根订阅和侧栏拖动", () => {
       false,
     ],
     [
+      "MySQL 5.7 加密方式过旧的报错",
+      "连接 MySQL 失败: 服务器的加密方式过旧，无法建立加密连接，常见于 MySQL 5.7。请升级 MySQL，或取消勾选「使用 SSL / TLS」并改用 SSH 隧道",
+      true,
+    ],
+    [
       "最短的证书报错",
       "连接 MySQL 失败: 服务器证书未通过校验：证书已过期。请为服务器安装受信任的证书；自有 CA 签发的证书可选 VERIFY_CA 并填写 CA 证书；仅在可信内网调试时，可选「加密但不校验证书」",
       true,
     ],
-    ["90 字的报错", "错".repeat(90), false],
-    ["91 字的报错", "错".repeat(91), true],
+    ["80 字的报错", "错".repeat(80), false],
+    ["81 字的报错", "错".repeat(81), true],
   ])("%s按长度决定是否停留", async (_name, error, stays) => {
     await mountApp();
     vi.useFakeTimers();

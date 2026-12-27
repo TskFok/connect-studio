@@ -75,7 +75,7 @@ const STATUS_ACTION_CLASS =
   "h-[22px] gap-2 rounded-[5px] px-2 text-[11.5px] font-normal text-muted-foreground hover:bg-surface-muted [&_svg]:size-3";
 
 /** 超过这个字数的报错 8 秒内通常读不完，改为停留到手动关闭。 */
-const LONG_ERROR_LENGTH = 90;
+const LONG_ERROR_LENGTH = 80;
 
 type SidebarPanelMode = "explorer" | "connections";
 
