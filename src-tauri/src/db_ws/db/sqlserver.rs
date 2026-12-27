@@ -192,12 +192,60 @@ pub fn build_sqlserver_pool(
     Ok(SqlServerPoolHandle { pool })
 }
 
-/// 说明证书为何未通过校验以及如何处理；不是证书错误时原样返回。
-fn describe_connect_error(error: &str) -> String {
-    let Some((_, reason)) = error.split_once("invalid peer certificate: ") else {
-        return error.to_string();
+/// 用简短中文说明建连失败的原因，驱动的原文只写日志；无法归类时保留原文。
+fn describe_connect_error(error: &bb8_tiberius::Error) -> String {
+    use std::io::ErrorKind;
+
+    let original = error.to_string();
+    log::warn!("SQL Server 建立连接失败: {original}");
+    let kind = match error {
+        bb8_tiberius::Error::Tiberius(tiberius::error::Error::Server(error)) => {
+            return describe_login_error(error.code(), error.message());
+        }
+        bb8_tiberius::Error::Tiberius(tiberius::error::Error::Io { kind, .. }) => *kind,
+        bb8_tiberius::Error::Io(error) => error.kind(),
+        _ => return original,
     };
-    log::warn!("SQL Server 服务器证书未通过校验: {reason}");
+    if let Some((_, reason)) = original.split_once("invalid peer certificate: ") {
+        return describe_certificate_error(reason);
+    }
+    // 域名解析失败没有对应的 ErrorKind，只能按标准库在 macOS / Linux 上的固定文案识别。
+    if original.contains("failed to lookup address information") {
+        return "找不到该主机，请检查主机地址".to_string();
+    }
+    match kind {
+        ErrorKind::ConnectionRefused => {
+            "服务器拒绝连接，请检查主机、端口，以及 SQL Server 是否已启动".to_string()
+        }
+        ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable => {
+            "无法到达服务器，请检查网络和主机地址".to_string()
+        }
+        ErrorKind::UnexpectedEof
+        | ErrorKind::ConnectionReset
+        | ErrorKind::ConnectionAborted
+        | ErrorKind::BrokenPipe => "服务器中断了连接，请确认主机和端口指向 SQL Server".to_string(),
+        _ => original,
+    }
+}
+
+/// 服务器拒绝登录的原因；其他错误保留服务器给出的说明和错误号。
+fn describe_login_error(code: u32, message: &str) -> String {
+    match code {
+        // 服务器有意不说明具体原因，账号不允许登录时也返回这个错误号。
+        18456 => "用户名或密码不正确，或该账号不允许登录",
+        18470 => "该账号已被禁用",
+        18486 => "该账号已被锁定，请联系数据库管理员解锁",
+        18487 => "密码已过期，请先修改密码",
+        18488 => "该账号需要先修改密码才能登录",
+        4060 => "无法打开指定的数据库：数据库不存在，或该账号没有访问权限",
+        4064 => "无法打开该账号的默认数据库，请填写要连接的数据库",
+        _ => return format!("{}（错误 {code}）", message.trim()),
+    }
+    .to_string()
+}
+
+/// 说明证书为何未通过校验以及如何处理。
+fn describe_certificate_error(reason: &str) -> String {
     // 无法归类时保留原始原因，否则用户无从判断。
     let unrecognized = format!("证书无效（{reason}）");
     let summary = if reason.contains("UnsupportedCertVersion") {
@@ -227,7 +275,7 @@ pub async fn test_pool(pool: &SqlServerPool) -> Result<(), String> {
     let mut client = tokio::time::timeout(CONNECT_TIMEOUT, pool.dedicated_connection())
         .await
         .map_err(|_| format!("{} 秒内未能完成连接", CONNECT_TIMEOUT.as_secs()))?
-        .map_err(|e| describe_connect_error(&e.to_string()))?;
+        .map_err(|e| describe_connect_error(&e))?;
     client
         .simple_query("SELECT 1")
         .await
@@ -2291,12 +2339,33 @@ mod tests {
 
     #[test]
     fn unrecognized_certificate_errors_keep_the_original_reason() {
-        let error = describe_connect_error("I/O: invalid peer certificate: Revoked");
+        let error = describe_connect_error(
+            &std::io::Error::other("invalid peer certificate: Revoked").into(),
+        );
 
         assert!(
             error.starts_with("服务器证书未通过校验：证书无效（Revoked）。"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn network_errors_are_explained_and_others_keep_the_original_reason() {
+        use std::io::{Error, ErrorKind};
+
+        for (error, expected) in [
+            (
+                Error::other("failed to lookup address information: nodename not known"),
+                "找不到该主机，请检查主机地址",
+            ),
+            (
+                ErrorKind::HostUnreachable.into(),
+                "无法到达服务器，请检查网络和主机地址",
+            ),
+            (Error::other("unexpected failure"), "unexpected failure"),
+        ] {
+            assert_eq!(describe_connect_error(&error.into()), expected);
+        }
     }
 
     #[test]
