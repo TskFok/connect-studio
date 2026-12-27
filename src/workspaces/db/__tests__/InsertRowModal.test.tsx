@@ -97,3 +97,33 @@ describe("InsertRowModal — SQLite 主键", () => {
     expect(onSubmit).not.toHaveBeenCalled();
   });
 });
+
+describe("InsertRowModal — 留空提示", () => {
+  it.each([
+    ["可空且有默认值", { nullable: true, default_value: "'默认名'" }, "留空则使用默认值"],
+    ["必填但有默认值", { nullable: false, default_value: "0" }, "留空则使用默认值"],
+    ["默认值为空字符串", { nullable: true, default_value: "" }, "留空则使用默认值"],
+    ["可空且默认 NULL", { nullable: true, default_value: "NULL" }, "可选 (NULL)"],
+    ["可空且无默认值", { nullable: true, default_value: null }, "可选 (NULL)"],
+    ["必填且无默认值", { nullable: false, default_value: null }, "请输入 id"],
+    [
+      "自动生成列优先提示自动生成",
+      { default_value: "CURRENT_TIMESTAMP", extra: "DEFAULT_GENERATED" },
+      "自动生成, 留空即可",
+    ],
+  ])("%s", (_, column, placeholder) => {
+    renderSqliteForm(column);
+    expect(screen.getByLabelText("id")).toHaveAttribute(
+      "placeholder",
+      placeholder
+    );
+  });
+
+  it("日期时间列也提示会使用默认值", () => {
+    renderSqliteForm({ column_type: "DATETIME", default_value: "'2026-01-01'" });
+    expect(screen.getByLabelText("id")).toHaveAttribute(
+      "placeholder",
+      "留空则使用默认值"
+    );
+  });
+});
