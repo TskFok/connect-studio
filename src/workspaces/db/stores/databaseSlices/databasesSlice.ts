@@ -276,6 +276,12 @@ export const createDatabasesSlice: DatabaseSlice<DatabasesSliceKeys> = (
               ? { ...entry, database: newName }
               : entry
           ),
+          sqlTabDatabases: Object.fromEntries(
+            Object.entries(state.sqlTabDatabases ?? {}).map(([id, name]) => [
+              id,
+              name === oldName ? newName : name,
+            ])
+          ),
           tableStructures: renameKeys(state.tableStructures),
           tableInfos: renameKeys(state.tableInfos),
           selectedDatabase:

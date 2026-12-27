@@ -63,12 +63,15 @@ export interface ConnectionDatabaseState {
   activeTabIndex: number;
   /** SQL 标签页内容：id -> sql 文本 */
   sqlTabContents: Record<string, string>;
+  /**
+   * SQL 标签页执行所用的 database/schema：id -> 名称，null 表示不指定。
+   * 打开标签时取当时的当前库，之后只随用户在该标签中的选择或库重命名改变。
+   */
+  sqlTabDatabases: Record<string, string | null>;
   /** SQL 标签页执行结果及当前选中的结果标签。 */
   sqlTabResults: Record<string, SqlTabResultState>;
   /** 侧边栏等发起的待执行令牌；未消费时递增，编辑器成功消费后清零。 */
   sqlTabExecuteNonce: Record<string, number>;
-  /** 待执行请求发起时选择的 database/schema，消费后删除。 */
-  sqlTabExecuteDatabases?: Record<string, string | null>;
   /**
    * SQL 标签页运行中的执行状态：id -> { executionId }。
    * 存在即表示执行中；executionId 供「停止」按钮取消查询。
@@ -104,6 +107,7 @@ export const emptyConnState = (): ConnectionDatabaseState => ({
   openTabs: [],
   activeTabIndex: 0,
   sqlTabContents: {},
+  sqlTabDatabases: {},
   sqlTabResults: {},
   sqlTabExecuteNonce: {},
   sqlTabExecutions: {},

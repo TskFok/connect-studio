@@ -109,6 +109,12 @@ export interface DatabaseState {
   closeTab: (connId: string, index: number) => void;
   /** 更新 SQL 标签页内容 */
   setSqlTabContent: (connId: string, tabId: string, content: string) => void;
+  /** 更新 SQL 标签页执行所用的数据库，null 表示不指定 */
+  setSqlTabDatabase: (
+    connId: string,
+    tabId: string,
+    database: string | null
+  ) => void;
   /** 更新 SQL 标签页执行结果 */
   setSqlTabResult: (
     connId: string,
@@ -122,12 +128,12 @@ export interface DatabaseState {
   setSqlTabActiveResult: (connId: string, tabId: string, index: number) => void;
   /** 请求指定 SQL 标签页在当前连接下一次执行编辑器内容（编辑器内防抖监听） */
   requestSqlTabExecute: (connId: string, tabId: string) => void;
-  /** 原子消费仍待执行的请求，避免新挂载漏执行或重新挂载重复执行。 */
+  /** 原子消费仍待执行的请求，避免新挂载漏执行或重新挂载重复执行；返回是否应执行。 */
   consumeSqlTabExecute: (
     connId: string,
     tabId: string,
     nonce: number
-  ) => { database: string | null } | null;
+  ) => boolean;
   /**
    * 标记 SQL 标签页的运行中执行状态。
    * execution 非空表示执行中（executionId 供取消查询使用）；传 null 表示执行结束。

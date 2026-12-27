@@ -113,19 +113,19 @@ export const createTabsSlice: DatabaseSlice<TabsSliceKeys> = (
       const newSqlTabContents = { ...(state.sqlTabContents ?? {}) };
       const newSqlTabResults = { ...(state.sqlTabResults ?? {}) };
       const newSqlTabExecuteNonce = { ...(state.sqlTabExecuteNonce ?? {}) };
-      const newSqlTabExecuteDatabases = { ...state.sqlTabExecuteDatabases };
+      const newSqlTabDatabases = { ...state.sqlTabDatabases };
       const newSqlTabExecutions = { ...(state.sqlTabExecutions ?? {}) };
       delete newSqlTabContents[closedEntry.id];
       delete newSqlTabResults[closedEntry.id];
       delete newSqlTabExecuteNonce[closedEntry.id];
-      delete newSqlTabExecuteDatabases[closedEntry.id];
+      delete newSqlTabDatabases[closedEntry.id];
       delete newSqlTabExecutions[closedEntry.id];
       updated = {
         ...updated,
         sqlTabContents: newSqlTabContents,
         sqlTabResults: newSqlTabResults,
         sqlTabExecuteNonce: newSqlTabExecuteNonce,
-        sqlTabExecuteDatabases: newSqlTabExecuteDatabases,
+        sqlTabDatabases: newSqlTabDatabases,
         sqlTabExecutions: newSqlTabExecutions,
       };
     }
