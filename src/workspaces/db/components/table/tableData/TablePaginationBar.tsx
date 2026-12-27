@@ -3,35 +3,50 @@ import { Input } from "@/components/ui/input";
 import { Pagination, type PaginationProps } from "../../common/Pagination";
 import { TABLE_PAGE_SIZE_MAX } from "./constants";
 
-/** 底部分页条：总数过期提示、自定义每页行数、页码切换与快速跳页。 */
+/** 底部分页条：总数未知或过期提示、自定义每页行数、页码切换与快速跳页。 */
 export function TablePaginationBar({
   page,
   pageSize,
   total,
+  rowCount,
   dataLoading,
   totalCountLoading,
   totalCountStale,
+  totalCountUnknown,
   onPageSizeChange,
   onPageChange,
 }: {
   page: number;
   pageSize: number;
   total: number;
+  /** 当前页已加载的行数。 */
+  rowCount: number;
   dataLoading: boolean;
   totalCountLoading: boolean;
   totalCountStale: boolean;
+  totalCountUnknown: boolean;
   onPageSizeChange: (value: number) => void;
   onPageChange: PaginationProps["onChange"];
 }) {
-  const pageCount = Math.max(1, Math.ceil(total / pageSize));
+  // 总数未知时按已加载的行推算下限：至少到当前页，本页已满则允许再翻一页。
+  const navigableTotal = totalCountUnknown
+    ? (page - 1) * pageSize +
+      Math.max(1, rowCount) +
+      (rowCount >= pageSize ? 1 : 0)
+    : total;
+  const pageCount = Math.max(1, Math.ceil(navigableTotal / pageSize));
   // 总数尚未统计出来时，实际页码可能超出按总数算出的范围。
   const currentPage = Math.min(page, pageCount);
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs">
       <div className="min-w-0 flex-1 text-warning">
-        {totalCountStale && !totalCountLoading
-          ? "总数可能已变化，点击刷新分页更新"
-          : null}
+        {totalCountLoading
+          ? null
+          : totalCountUnknown
+            ? "总行数未知，点击刷新分页重新统计"
+            : totalCountStale
+              ? "总数可能已变化，点击刷新分页更新"
+              : null}
       </div>
       <div className="flex flex-wrap items-center gap-3">
         <PageSizeInput value={pageSize} onChange={onPageSizeChange} />
@@ -39,12 +54,14 @@ export function TablePaginationBar({
           label="表数据分页"
           page={currentPage}
           pageSize={pageSize}
-          total={total}
+          total={navigableTotal}
           disabled={dataLoading}
           summary={
             totalCountLoading
               ? "正在统计行数…"
-              : `共 ${total.toLocaleString()} 行`
+              : totalCountUnknown
+                ? "总数未知"
+                : `共 ${total.toLocaleString()} 行`
           }
           onChange={onPageChange}
         />

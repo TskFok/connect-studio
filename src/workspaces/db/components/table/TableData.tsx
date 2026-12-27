@@ -101,6 +101,7 @@ export function TableData() {
     canCancelLoad,
     totalCountLoading,
     totalCountStale,
+    totalCountUnknown,
     dataError,
     executionTime,
     executedSql,
@@ -124,6 +125,7 @@ export function TableData() {
       canCancelLoad: s.canCancelLoad,
       totalCountLoading: s.totalCountLoading,
       totalCountStale: s.totalCountStale,
+      totalCountUnknown: s.totalCountUnknown,
       dataError: s.dataError,
       executionTime: s.executionTime,
       executedSql: s.executedSql,
@@ -926,9 +928,11 @@ export function TableData() {
         page={page}
         pageSize={pageSize}
         total={total}
+        rowCount={rows.length}
         dataLoading={dataLoading}
         totalCountLoading={totalCountLoading}
         totalCountStale={totalCountStale}
+        totalCountUnknown={totalCountUnknown}
         onPageSizeChange={handlePageSizeChange}
         onPageChange={handlePageChange}
       />
@@ -942,7 +946,9 @@ export function TableData() {
           </span>
           <span>
             第 {page} 页
-            {!totalCountLoading && ` / 共 ${Math.ceil(total / pageSize)} 页`}
+            {!totalCountLoading &&
+              !totalCountUnknown &&
+              ` / 共 ${Math.ceil(total / pageSize)} 页`}
           </span>
         </div>
       )}

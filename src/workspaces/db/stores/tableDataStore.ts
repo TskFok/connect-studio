@@ -47,8 +47,9 @@ interface TableDataSnapshot {
   dataError: string | null;
   executionTime: number | null;
   lastSelectColumns: string[] | undefined;
-  /** 增删改后总数可能已过期，需手动刷新分页 */
+  /** 含义同 TableDataState 的同名字段 */
   totalCountStale?: boolean;
+  totalCountUnknown?: boolean;
   pagination?: TablePageInfo | null;
   executedSql?: string | null;
   loadedPageContext?: LoadedPageContext | null;
@@ -98,7 +99,7 @@ export interface TableDataState {
   columns: string[];
   /** 行数据 */
   rows: unknown[][];
-  /** 满足条件的总行数 */
+  /** 满足条件的总行数；totalCountUnknown 为 true 时没有意义 */
   total: number;
   /** 当前页码 (从 1 开始) */
   page: number;
@@ -116,8 +117,10 @@ export interface TableDataState {
   totalCountLoading: boolean;
   /** 当前表存在可中断的只读加载请求（不包含写入）。 */
   canCancelLoad: boolean;
-  /** 增删改后总数可能已过期，需手动刷新分页 */
+  /** 增删改后或重新统计失败、中断时，已有总数可能已过期，需手动刷新分页 */
   totalCountStale: boolean;
+  /** 当前表和筛选条件还没有统计成功过（统计中、失败或被中断） */
+  totalCountUnknown: boolean;
   /** 数据加载错误 */
   dataError: string | null;
   /** 最近一次查询耗时 (毫秒) */
@@ -405,9 +408,10 @@ function applyCrudDataReload(
   result: TablePageResult
 ) {
   const ccKey = countCacheKey(key, rp.whereClause);
-  const prevTotal =
-    get().tableDataCache[key]?.total ??
-    (get().activeTableKey === key ? get().total : 0);
+  const previous =
+    get().activeTableKey === key ? get() : get().tableDataCache[key];
+  const prevTotal = previous?.total ?? 0;
+  const totalCountUnknown = previous ? !!previous.totalCountUnknown : true;
 
   const snapshot: TableDataSnapshot = {
     cacheKey: `table:${key}:${++tableResultGeneration}`,
@@ -425,6 +429,7 @@ function applyCrudDataReload(
     executionTime: result.execution_time_ms,
     lastSelectColumns: rp.lastSelectColumns,
     totalCountStale: true,
+    totalCountUnknown,
     pagination: result.pagination ?? null,
     executedSql: result.executed_sql ?? null,
     loadedPageContext: {
@@ -452,6 +457,7 @@ function applyCrudDataReload(
       dataLoading: false,
       dataError: null,
       totalCountStale: true,
+      totalCountUnknown,
       pagination: snapshot.pagination ?? null,
       executedSql: snapshot.executedSql ?? null,
       _loadedPageContext: snapshot.loadedPageContext ?? null,
@@ -523,6 +529,7 @@ const initialSlice = {
   columns: [] as string[],
   rows: [] as unknown[][],
   total: 0,
+  totalCountUnknown: false,
   page: 1,
   pageSize: 50,
   sortFields: [] as TableSortField[],
@@ -549,6 +556,7 @@ interface PendingTableRequest {
   executionId: string;
   loadId: number;
   kind: "data" | "count";
+  whereClause: string;
   cancelled: boolean;
 }
 
@@ -574,12 +582,14 @@ function registerTableWrite(key: string) {
 function registerTableRequest(
   connId: string,
   key: string,
-  kind: PendingTableRequest["kind"]
+  kind: PendingTableRequest["kind"],
+  whereClause: string
 ): PendingTableRequest {
   const request = {
     connId,
     key,
     kind,
+    whereClause,
     executionId:
       globalThis.crypto?.randomUUID?.() ??
       `table-${Date.now()}-${++_requestCounter}`,
@@ -601,6 +611,92 @@ function canCancelTableLoad(key: string | null) {
     ![...pendingTableWrites].some((write) => write.key === key) &&
     currentTableRequests(key).length > 0
   );
+}
+
+/** 除 except 外，是否仍有对同一张表、同一筛选条件且结果有效的统计。 */
+function isCounting(
+  key: string,
+  whereClause: string,
+  except?: PendingTableRequest
+) {
+  return currentTableRequests(key).some(
+    (request) =>
+      request !== except &&
+      request.kind === "count" &&
+      request.whereClause === whereClause
+  );
+}
+
+function isShowingQuery(
+  state: TableDataState,
+  { key, whereClause }: PendingTableRequest
+) {
+  return state.activeTableKey === key && state.whereClause === whereClause;
+}
+
+/**
+ * 写回统计结果。总数只取决于表和筛选条件，翻页或切到其他表后仍然有效；
+ * 仅当前显示的正是该查询时才更新视图。调用前须确认请求未被取消，且尚未移出登记。
+ */
+function applyTotalCount(request: PendingTableRequest, total: number) {
+  const { key, whereClause } = request;
+  // 更早发起的同条件统计已过时，迟到时不得覆盖本次结果。
+  for (const other of pendingTableRequests) {
+    if (other === request) break;
+    if (
+      other.kind === "count" &&
+      other.key === key &&
+      other.whereClause === whereClause
+    )
+      other.cancelled = true;
+  }
+  const counted = { total, totalCountStale: false, totalCountUnknown: false };
+  useTableDataStore.setState((s) => {
+    const cached = s.tableDataCache[key];
+    return {
+      countCache: { ...s.countCache, [countCacheKey(key, whereClause)]: total },
+      ...(cached?.whereClause === whereClause
+        ? {
+            tableDataCache: {
+              ...s.tableDataCache,
+              [key]: { ...cached, ...counted },
+            },
+          }
+        : {}),
+      ...(isShowingQuery(s, request)
+        ? {
+            ...counted,
+            totalCountLoading: isCounting(key, whereClause, request),
+          }
+        : {}),
+    };
+  });
+}
+
+/** 统计失败：已有总数标记为可能过期，从未统计成功的保持未知。 */
+function applyTotalCountFailure(request: PendingTableRequest) {
+  const { key, whereClause } = request;
+  // 同条件的另一次统计仍在进行，由它决定最终状态。
+  if (isCounting(key, whereClause, request)) return;
+  useTableDataStore.setState((s) => {
+    const cached = s.tableDataCache[key];
+    return {
+      ...(cached?.whereClause === whereClause && !cached.totalCountUnknown
+        ? {
+            tableDataCache: {
+              ...s.tableDataCache,
+              [key]: { ...cached, totalCountStale: true },
+            },
+          }
+        : {}),
+      ...(isShowingQuery(s, request)
+        ? {
+            totalCountLoading: false,
+            totalCountStale: s.totalCountStale || !s.totalCountUnknown,
+          }
+        : {}),
+    };
+  });
 }
 
 export const useTableDataStore = create<TableDataState>((set, get) => ({
@@ -631,6 +727,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
       sortFields,
       whereClause,
       countCache,
+      tableDataCache,
       _pendingNavigation,
       filterRows,
     } = get();
@@ -649,10 +746,18 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
         ? _pendingNavigation.navigation
         : undefined;
 
-    const dataRequest = registerTableRequest(connId, key, "data");
+    const previous = tableDataCache[key];
+    const knownTotal =
+      cachedTotal ??
+      (previous?.whereClause === whereClause && !previous.totalCountUnknown
+        ? previous.total
+        : undefined);
+
+    const dataRequest = registerTableRequest(connId, key, "data", whereClause);
+    // 翻页或排序不影响总数，同条件的统计仍在进行时直接沿用。
     const countRequest =
-      cachedTotal === undefined
-        ? registerTableRequest(connId, key, "count")
+      cachedTotal === undefined && !isCounting(key, whereClause)
+        ? registerTableRequest(connId, key, "count", whereClause)
         : null;
     const finishRequest = (request: PendingTableRequest) => {
       pendingTableRequests.delete(request);
@@ -662,16 +767,14 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
     set({
       dataLoading: true,
       canCancelLoad: canCancelTableLoad(key),
+      total: knownTotal ?? 0,
+      totalCountUnknown: knownTotal === undefined,
       totalCountLoading: cachedTotal === undefined,
       dataError: null,
       lastSelectColumns: selectColumns,
       activeTableKey: key,
       _pendingNavigation: null,
     });
-
-    if (cachedTotal !== undefined) {
-      set({ total: cachedTotal, totalCountLoading: false });
-    }
 
     const queryArgs = [
       connId,
@@ -690,16 +793,15 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
       dataRequest.executionId
     );
 
-    const countPromise =
-      cachedTotal !== undefined
-        ? Promise.resolve(cachedTotal)
-        : api.queryTableCount(
-            connId,
-            database,
-            table,
-            whereClause || undefined,
-            countRequest!.executionId
-          );
+    const countPromise = countRequest
+      ? api.queryTableCount(
+          connId,
+          database,
+          table,
+          whereClause || undefined,
+          countRequest.executionId
+        )
+      : null;
 
     const isLatest = () => _loadCounter === myLoadId && !dataRequest.cancelled;
 
@@ -707,7 +809,8 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
       .then((result) => {
         finishRequest(dataRequest);
         if (!isLatest()) return;
-        const totalForSnapshot = get().countCache[ccKey] ?? cachedTotal ?? 0;
+        // 本次加载仍是最新，当前总数及其状态即属于这个查询。
+        const { total, totalCountStale, totalCountUnknown } = get();
         const loadedPageContext = { page, queryKey };
         const snapshot: TableDataSnapshot = {
           cacheKey: `table:${key}:${++tableResultGeneration}`,
@@ -715,7 +818,9 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
           retainedRowCount: result.rows.length,
           columns: result.columns,
           rows: result.rows,
-          total: totalForSnapshot,
+          total,
+          totalCountStale,
+          totalCountUnknown,
           page,
           pageSize,
           sortFields,
@@ -753,34 +858,19 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
         set({ dataLoading: false, dataError: msg });
       });
 
-    if (cachedTotal !== undefined) return;
+    if (!countRequest || !countPromise) return;
 
     countPromise
       .then((total) => {
-        finishRequest(countRequest!);
-        if (!isLatest()) return;
-        set((s) => ({
-          total,
-          totalCountLoading: false,
-          totalCountStale: false,
-          countCache: { ...s.countCache, [ccKey]: total },
-          tableDataCache:
-            s.tableDataCache[key]?.whereClause === whereClause
-              ? {
-                  ...s.tableDataCache,
-                  [key]: {
-                    ...s.tableDataCache[key],
-                    total,
-                    totalCountStale: false,
-                  },
-                }
-              : s.tableDataCache,
-        }));
+        if (!countRequest.cancelled) applyTotalCount(countRequest, total);
+        finishRequest(countRequest);
       })
-      .catch(() => {
-        finishRequest(countRequest!);
-        if (!isLatest()) return;
-        set({ totalCountLoading: false });
+      .catch((e) => {
+        if (!countRequest.cancelled) {
+          console.error("统计总行数失败:", e);
+          applyTotalCountFailure(countRequest);
+        }
+        finishRequest(countRequest);
       });
   },
 
@@ -812,6 +902,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
             columns: snapshot.columns,
             rows: snapshot.rows,
             total: snapshot.total,
+            totalCountUnknown: snapshot.totalCountUnknown ?? false,
             page: snapshot.page,
             pageSize: snapshot.pageSize,
             sortFields: snapshot.sortFields,
@@ -836,11 +927,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
         cancelledCount && snapshot && activeTableKey
           ? {
               ...s.tableDataCache,
-              [activeTableKey]: {
-                ...snapshot,
-                total: restored.total ?? s.total,
-                totalCountStale: true,
-              },
+              [activeTableKey]: { ...snapshot, totalCountStale: true },
             }
           : s.tableDataCache,
     }));
@@ -862,11 +949,9 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
   ) => {
     const key = tableKey(connId, database, table);
     const { whereClause, activeTableKey } = get();
-    const ccKey = countCacheKey(key, whereClause);
-    const isActive = activeTableKey === key;
-    const request = registerTableRequest(connId, key, "count");
+    const request = registerTableRequest(connId, key, "count", whereClause);
 
-    if (isActive) {
+    if (activeTableKey === key) {
       set({ totalCountLoading: true, canCancelLoad: canCancelTableLoad(key) });
     }
 
@@ -879,50 +964,18 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
         request.executionId
       );
       if (request.cancelled) return false;
+      applyTotalCount(request, total);
       set((s) => {
-        const nextCount = { ...s.countCache, [ccKey]: total };
-        const cached = s.tableDataCache[key];
-        const nextTableCache =
-          cached != null && cached.whereClause === whereClause
-            ? {
-                ...s.tableDataCache,
-                [key]: { ...cached, total, totalCountStale: false },
-              }
-            : s.tableDataCache;
-
-        if (
-          !isActive ||
-          s.activeTableKey !== key ||
-          s.whereClause !== whereClause
-        ) {
-          return { countCache: nextCount, tableDataCache: nextTableCache };
-        }
-
         const maxPage = Math.max(1, Math.ceil(total / s.pageSize));
-        const nextPage = s.page > maxPage ? maxPage : s.page;
-        if (nextPage !== s.page) ++_loadCounter;
-
-        return {
-          total,
-          totalCountLoading: false,
-          totalCountStale: false,
-          countCache: nextCount,
-          tableDataCache: nextTableCache,
-          page: nextPage,
-          ...(nextPage !== s.page ? clearPageContext() : {}),
-        };
+        if (!isShowingQuery(s, request) || s.page <= maxPage) return {};
+        ++_loadCounter;
+        return { page: maxPage, ...clearPageContext() };
       });
       return true;
     } catch (e) {
       if (request.cancelled) return false;
       console.error("刷新分页失败:", e);
-      if (
-        isActive &&
-        get().activeTableKey === key &&
-        get().whereClause === whereClause
-      ) {
-        set({ totalCountLoading: false });
-      }
+      applyTotalCountFailure(request);
       throw e;
     } finally {
       pendingTableRequests.delete(request);
@@ -1273,6 +1326,7 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
       executionTime: get().executionTime,
       lastSelectColumns: get().lastSelectColumns,
       totalCountStale: get().totalCountStale,
+      totalCountUnknown: get().totalCountUnknown,
       pagination: get().pagination,
       executedSql: get().executedSql,
       loadedPageContext: get()._loadedPageContext,
@@ -1290,6 +1344,8 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
     const cached = newCache[key];
     if (cached) {
       const ccKey = countCacheKey(key, cached.whereClause);
+      // 切走前发起的统计仍会写回本表，继续显示统计中并允许中断。
+      const counting = isCounting(key, cached.whereClause);
       set((s) => ({
         activeTableKey: key,
         tableDataCache: newCache,
@@ -1308,15 +1364,19 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
         executionTime: cached.executionTime,
         lastSelectColumns: cached.lastSelectColumns,
         dataLoading: false,
-        canCancelLoad: false,
-        totalCountLoading: false,
+        canCancelLoad: counting && canCancelTableLoad(key),
+        totalCountLoading: counting,
         totalCountStale: cached.totalCountStale ?? false,
+        totalCountUnknown: cached.totalCountUnknown ?? false,
         pagination: cached.pagination ?? null,
         executedSql: cached.executedSql ?? null,
         _loadedPageContext: cached.loadedPageContext ?? null,
         _pendingNavigation: null,
         countCache:
-          cached.total > 0 && !s.staleTableKeys[key]
+          cached.total > 0 &&
+          !cached.totalCountStale &&
+          !cached.totalCountUnknown &&
+          !s.staleTableKeys[key]
             ? { ...s.countCache, [ccKey]: cached.total }
             : s.countCache,
       }));
@@ -1342,6 +1402,8 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
   afterTableDataCleared: (connId, database, table) => {
     const tk = tableKey(connId, database, table);
     const prefix = `${tk}|`;
+    for (const request of pendingTableRequests)
+      if (request.key === tk) request.cancelled = true;
     set((s) => {
       const nextCount = { ...s.countCache };
       for (const k of Object.keys(nextCount)) {
