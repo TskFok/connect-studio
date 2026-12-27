@@ -225,7 +225,7 @@ fn import_preview_matches_shared_split_cases() {
 #[test]
 fn import_preview_keeps_statement_index_and_total_with_comments() {
     let sql =
-        "SELECT 1;\n/* a; b */ DROP DATABASE x;\n-- DROP DATABASE y;\nSELECT 2;\n-- c\nTRUNCATE t;";
+        "SELECT 1;\n/* a; b */ DROP DATABASE x;\n-- DROP DATABASE y;\nSELECT 2;\n-- c\nTRUNCATE t;\n-- 完成\n";
     let preview = preview_sql_file_dangerous_statements(SqlImportDialect::MySql, sql);
     assert_eq!(preview.statements_total, 4);
     assert_eq!(preview.dangerous_statements_total, 2);

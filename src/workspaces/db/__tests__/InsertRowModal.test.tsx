@@ -64,6 +64,30 @@ describe("InsertRowModal — SQLite 主键", () => {
     );
   });
 
+  it("全部留空时提交空数据，各列由数据库取默认值", async () => {
+    const { onSubmit, submit } = renderSqliteForm({ extra: "rowid" });
+    submit();
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledWith({}));
+  });
+
+  it("表结构未加载时不能提交", () => {
+    const onSubmit = vi.fn();
+    render(
+      <InsertRowModal
+        tableStructure={null}
+        currentDatabaseType="mysql"
+        onSubmit={onSubmit}
+        onCancel={vi.fn()}
+      />
+    );
+
+    expect(
+      screen.getByText("表结构尚未加载，暂时无法新增行")
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "插入" })).toBeDisabled();
+  });
+
   it("其他主键仍为必填", () => {
     const { onSubmit, fill, submit } = renderSqliteForm({ column_type: "INT" });
     fill("name", "小明");

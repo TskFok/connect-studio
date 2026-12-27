@@ -1424,7 +1424,7 @@ async fn mysql_live_explain_rejects_multiple_statements() {
         errors.push(live.explain(sql, false).await.map(|plan| plan.message));
     }
     let plan = live
-        .explain("SELECT * FROM t.adapter_explain;", false)
+        .explain("SELECT * FROM t.adapter_explain; -- 说明", false)
         .await;
     let count = single(
         live.run(None, "SELECT COUNT(*) FROM t.adapter_explain", None)

@@ -207,10 +207,6 @@ pub async fn insert_row(
     table: &str,
     mut values: HashMap<String, JsonValue>,
 ) -> Result<u64, String> {
-    if values.is_empty() {
-        return Err("没有提供要插入的数据".to_string());
-    }
-
     let mut conn = get_conn_with_retry(pool).await?;
     KeyColumns::load(&mut conn, database, table)
         .await?
@@ -223,6 +219,7 @@ pub async fn insert_row(
         .map(|k| json_to_mysql_value(&values[k]))
         .collect();
 
+    // 没有列时得到 `() VALUES ()`，即全部取默认值。
     let sql = format!(
         "INSERT INTO {}.{} ({}) VALUES ({})",
         esc_id(database),

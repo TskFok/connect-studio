@@ -9,8 +9,8 @@ use crate::db_ws::db::sql_execution::{
 };
 use crate::db_ws::db::sql_script::SqlImportDialect;
 use crate::db_ws::db::sql_utils::{
-    ensure_single_explain_statement, esc_id, explain_statement,
-    mysql_sql_editor_allowed_on_read_only_connection, validate_sql_input,
+    esc_id, explain_statement, mysql_sql_editor_allowed_on_read_only_connection,
+    single_explain_statement, validate_sql_input,
 };
 use crate::db_ws::models::types::{SessionInfo, SqlExecuteResult};
 use mysql_async::consts::StatusFlags;
@@ -335,7 +335,7 @@ pub async fn explain_sql(
         return Err(MYSQL_READ_ONLY_ERROR.to_string());
     }
     // 连接启用了多语句协议，服务器会依次执行所有语句。
-    ensure_single_explain_statement(SqlImportDialect::MySql, &explain_stmt)?;
+    let explain_stmt = single_explain_statement(SqlImportDialect::MySql, &explain_stmt)?;
 
     let mut conn = get_conn_with_retry(pool).await?;
     select_database(&mut conn, database).await?;

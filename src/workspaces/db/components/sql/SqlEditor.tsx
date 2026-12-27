@@ -572,6 +572,10 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
 
       const dialect = completionDialectRef.current;
       const statements = splitSqlStatements(sql, dialect);
+      if (statements.length === 0) {
+        toast.warning("没有可执行的 SQL 语句");
+        return;
+      }
       const skipDangerConfirm =
         activeConnection?.config.skip_dangerous_sql_confirm === true;
       const dangerousStmts = listDangerousSqlStatements(statements, dialect);

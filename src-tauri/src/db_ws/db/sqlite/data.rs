@@ -180,6 +180,14 @@ pub fn build_insert_statement(
     table: &str,
     entries: &[(String, SqliteValue)],
 ) -> (String, Vec<SqliteValue>) {
+    if entries.is_empty() {
+        let sql = format!(
+            "INSERT INTO {}.{} DEFAULT VALUES",
+            sqlite_id(database),
+            sqlite_id(table)
+        );
+        return (sql, Vec::new());
+    }
     let columns = entries
         .iter()
         .map(|(column, _)| sqlite_id(column))
@@ -267,9 +275,6 @@ pub async fn insert_row(
     table: &str,
     values: HashMap<String, JsonValue>,
 ) -> Result<u64, String> {
-    if values.is_empty() {
-        return Err("没有提供要插入的数据".to_string());
-    }
     reject_invalid_text_placeholders(values.values())?;
     let primary_key_columns = get_primary_keys(pool, database, table).await?;
     ensure_primary_key_table(&primary_key_columns)?;

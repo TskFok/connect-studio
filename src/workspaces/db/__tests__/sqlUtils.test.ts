@@ -164,11 +164,7 @@ describe("sqlUtils", () => {
               "DELIMITER //\nSELECT 1; SELECT 2//\nDELIMITER ;\n-- end",
               dialect
             )
-          ).toEqual([
-            "DELIMITER //\nSELECT 1",
-            "SELECT 2//\nDELIMITER",
-            "-- end",
-          ]);
+          ).toEqual(["DELIMITER //\nSELECT 1", "SELECT 2//\nDELIMITER"]);
         }
       );
     });

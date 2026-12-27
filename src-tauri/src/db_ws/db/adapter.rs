@@ -473,6 +473,7 @@ pub trait DatabaseAdapter: Send + Sync {
     ) -> DdlFuture<'a, SessionInfo>;
 
     /// 新增一行，返回影响行数；ClickHouse 不报告影响行数，成功时固定返回 1。
+    /// 新增一行。未提供的列由数据库取默认值，`values` 为空时全部取默认值。
     fn insert_row<'a>(
         &'a self,
         database: &'a str,

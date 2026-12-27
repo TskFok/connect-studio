@@ -916,5 +916,79 @@
       "SELECT 1 GO\nSELECT 2 AS\ngo_x\nGO;\nGO 0\nGO x\nGO 1 2\n@GO\n/**/ GO"
     ],
     "dangerous": []
+  },
+  {
+    "name": "末尾只有注释",
+    "dialects": [
+      "mysql",
+      "postgres",
+      "sqlite",
+      "clickhouse"
+    ],
+    "sql": "TRUNCATE TABLE t; -- 说明; a\n/* b; */\n",
+    "statements": [
+      "TRUNCATE TABLE t"
+    ],
+    "dangerous": [
+      "TRUNCATE TABLE t"
+    ],
+    "trailing_comment": true
+  },
+  {
+    "name": "语句之间只有注释",
+    "dialects": [
+      "mysql",
+      "postgres",
+      "sqlite",
+      "clickhouse"
+    ],
+    "sql": "SELECT 1; /* a */ ; -- b\n; -- c\nSELECT 2",
+    "statements": [
+      "SELECT 1",
+      "-- c\nSELECT 2"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "末尾未闭合的块注释留给服务器报错",
+    "dialects": [
+      "mysql",
+      "postgres",
+      "sqlite",
+      "clickhouse"
+    ],
+    "sql": "SELECT 1; /* a; SELECT 2",
+    "statements": [
+      "SELECT 1",
+      "/* a; SELECT 2"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "MySQL 条件注释会执行，不是只有注释",
+    "dialects": [
+      "mysql"
+    ],
+    "sql": "/*!40101 SET NAMES utf8 */; /*M!100100 SET a = 1 */; -- /*!50003 x */\n; /* a */ /*!50003 SET b = 1 */",
+    "statements": [
+      "/*!40101 SET NAMES utf8 */",
+      "/*M!100100 SET a = 1 */",
+      "/* a */ /*!50003 SET b = 1 */"
+    ],
+    "dangerous": []
+  },
+  {
+    "name": "其他方言没有条件注释",
+    "dialects": [
+      "postgres",
+      "sqlite",
+      "clickhouse"
+    ],
+    "sql": "SELECT 1; /*!40101 SET NAMES utf8 */",
+    "statements": [
+      "SELECT 1"
+    ],
+    "dangerous": [],
+    "trailing_comment": true
   }
 ]

@@ -5,6 +5,7 @@ use super::connection::DatabasePoolHandle;
 use super::postgres::{PostgresCancelTls, PostgresPoolHandle};
 use super::schema_compare::ColumnOrder;
 use super::schema_sync::load_sync_schema_snapshot;
+use super::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
 use super::sqlite::SqlitePoolHandle;
 use super::sqlserver::build_sqlserver_pool;
 use super::table_query::QueryRegistry;
@@ -2899,7 +2900,7 @@ fn change(primary_keys: serde_json::Value, updates: serde_json::Value) -> RowUpd
 
 const CLICKHOUSE_ROW_MUTATION_ERROR: &str = "ClickHouse 暂不支持表格行级更新/删除，请使用 SQL 编辑器执行明确的 ALTER TABLE ... UPDATE/DELETE mutation";
 
-/// 空参数在建立连接之前被拒绝；ClickHouse 除新增外一律返回不支持。
+/// 更新和删除的空参数在建立连接之前被拒绝；ClickHouse 一律返回不支持。
 #[tokio::test]
 async fn row_edits_are_validated_before_connecting() {
     for (database_type, adapter) in offline_adapters() {
@@ -2908,11 +2909,6 @@ async fn row_edits_are_validated_before_connecting() {
             _ => Err(message.to_string()),
         };
         let key = || row(json!({"id": 1}));
-        assert_eq!(
-            adapter.insert_row("app", "t", row(json!({}))).await,
-            Err("没有提供要插入的数据".to_string()),
-            "{database_type:?}"
-        );
         assert_eq!(
             adapter.update_row("app", "t", key(), row(json!({}))).await,
             expected("没有提供要更新的数据"),
@@ -3387,6 +3383,93 @@ async fn clickhouse_live_row_lifecycle() {
         .await
         .unwrap();
     assert_eq!(items, "1:it's 甲 | 2:b");
+    adapter.drop_database(database).await.unwrap();
+}
+
+/// 建表后插入一行空数据，各列应取默认值；末尾的注释不能算作一条语句。
+/// `columns` 须定义 id、name（默认 `d'x`）和可空的 note，`id` 为 `expected_id`。
+async fn assert_default_row(
+    adapter: &dyn DatabaseAdapter,
+    database: &str,
+    create: &str,
+    expected_id: i64,
+) {
+    adapter.execute_sync_statement(create).await.unwrap();
+    let inserted = adapter.insert_row(database, "defaults", row(json!({})));
+    assert_eq!(inserted.await, Ok(1));
+
+    let script = format!("SELECT id, name, note FROM {database}.defaults; -- 说明; a\n/* b */");
+    let dialect = SqlImportDialect::from(adapter.database_type());
+    let mut rows = Vec::new();
+    for sql in split_sql_statements_for_dialect(dialect, &script) {
+        let result = adapter.execute_sql(None, &sql, false, None).await.unwrap();
+        rows.push(result.rows.unwrap());
+    }
+    let id = match &rows[0][0][0] {
+        serde_json::Value::String(id) => id.parse().unwrap(),
+        id => id.as_i64().unwrap(),
+    };
+    assert_eq!(id, expected_id);
+    assert_eq!(rows, [[[rows[0][0][0].clone(), json!("d'x"), json!(null)]]]);
+}
+
+#[tokio::test]
+async fn sqlite_default_row() {
+    let pool = sqlite_pool();
+    let adapter = DatabasePoolHandle::Sqlite(SqlitePoolHandle { pool }).into_adapter();
+    let create =
+        "CREATE TABLE defaults (id INTEGER PRIMARY KEY, name TEXT DEFAULT 'd''x', note TEXT)";
+    assert_default_row(adapter.as_ref(), "main", create, 1).await;
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+async fn mysql_live_default_row() {
+    let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+    let (_, adapter) = mysql_adapter(&url);
+    let database = "adapter_defaults";
+    adapter.create_database(database, CHARSET).await.unwrap();
+    let create = "CREATE TABLE adapter_defaults.defaults \
+         (id int AUTO_INCREMENT PRIMARY KEY, name varchar(20) DEFAULT 'd''x', note text)";
+    assert_default_row(adapter.as_ref(), database, create, 1).await;
+    adapter.drop_database(database).await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_default_row() {
+    let url = std::env::var("DB_CONNECT_TEST_POSTGRES_URL").expect("isolated PostgreSQL URL");
+    let adapter = postgres_adapter(postgres_pool(&url, 1));
+    let ddl = |sql| adapter.execute_sync_statement(sql);
+    ddl("CREATE SCHEMA adapter_defaults").await.unwrap();
+    let create = "CREATE TABLE adapter_defaults.defaults \
+         (id serial PRIMARY KEY, name text DEFAULT 'd''x', note text)";
+    assert_default_row(adapter.as_ref(), "adapter_defaults", create, 1).await;
+    ddl("DROP SCHEMA adapter_defaults CASCADE").await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_default_row() {
+    let (_, adapter) = sqlserver_live_adapter();
+    let ddl = |sql| adapter.execute_sync_statement(sql);
+    ddl("CREATE SCHEMA adapter_defaults").await.unwrap();
+    let create = "CREATE TABLE adapter_defaults.defaults \
+         (id int IDENTITY PRIMARY KEY, name nvarchar(20) DEFAULT 'd''x', note nvarchar(20))";
+    assert_default_row(adapter.as_ref(), "adapter_defaults", create, 1).await;
+    ddl("DROP TABLE adapter_defaults.defaults").await.unwrap();
+    ddl("DROP SCHEMA adapter_defaults").await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "需要 CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD 指向隔离测试实例"]
+async fn clickhouse_live_default_row() {
+    let adapter = clickhouse_adapter(clickhouse_live_client());
+    let database = "adapter_defaults";
+    adapter.create_database(database, CHARSET).await.unwrap();
+    let create = "CREATE TABLE adapter_defaults.defaults \
+         (id UInt64, name String DEFAULT 'd\\'x', note Nullable(String)) ENGINE = MergeTree ORDER BY id";
+    assert_default_row(adapter.as_ref(), database, create, 0).await;
     adapter.drop_database(database).await.unwrap();
 }
 

@@ -10,8 +10,9 @@ use crate::db_ws::db::sql_execution::{
 };
 use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
 use crate::db_ws::db::sql_utils::{
-    ensure_single_explain_statement, explain_statement, pg_id, pg_str, postgres_count_query,
-    postgres_sql_editor_allowed_on_read_only_connection, validate_sql_input, validate_where_clause,
+    explain_statement, pg_id, pg_str, postgres_count_query,
+    postgres_sql_editor_allowed_on_read_only_connection, single_explain_statement,
+    validate_sql_input, validate_where_clause,
 };
 use crate::db_ws::db::table_query::TableQueryCancellation;
 
@@ -631,7 +632,7 @@ pub async fn explain_sql(
     if read_only && writes {
         return Err(POSTGRES_READ_ONLY_ERROR.to_string());
     }
-    ensure_single_explain_statement(SqlImportDialect::Postgres, &explain_stmt)?;
+    let explain_stmt = single_explain_statement(SqlImportDialect::Postgres, &explain_stmt)?;
 
     let mut client = get_client_with_retry(&handle.pool).await?;
     let cancel = PostgresCancelHandle::new(client.cancel_token(), handle.cancel_tls.clone());
@@ -1182,6 +1183,14 @@ pub fn build_insert_statement(
     table: &str,
     entries: &[(String, PgInputValue)],
 ) -> (String, Vec<PgInputValue>) {
+    if entries.is_empty() {
+        let sql = format!(
+            "INSERT INTO {}.{} DEFAULT VALUES",
+            pg_id(schema),
+            pg_id(table)
+        );
+        return (sql, Vec::new());
+    }
     let cols_sql = entries
         .iter()
         .map(|(c, _)| pg_id(c))
@@ -1310,9 +1319,6 @@ pub async fn insert_row(
     table: &str,
     values: HashMap<String, JsonValue>,
 ) -> Result<u64, String> {
-    if values.is_empty() {
-        return Err("没有提供要插入的数据".to_string());
-    }
     let entries = map_entries(&values);
     let (sql, params) = build_insert_statement(schema, table, &entries);
     let client = get_client_with_retry(pool).await?;

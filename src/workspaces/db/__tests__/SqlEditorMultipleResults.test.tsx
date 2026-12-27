@@ -187,6 +187,34 @@ describe("SqlEditor 多语句结果标签", () => {
 
   afterEach(() => vi.restoreAllMocks());
 
+  it("末尾只有注释时不多出一条语句", async () => {
+    vi.mocked(api.executeSql).mockResolvedValue(selectResult("ok"));
+    render(<SqlEditor tabId={openSqlTab("SELECT 1; -- 说明")} />);
+    await execute();
+
+    expect(vi.mocked(api.executeSql).mock.calls.map((call) => call[2])).toEqual(
+      ["SELECT 1"]
+    );
+    expect(await screen.findByText("ok")).toBeInTheDocument();
+  });
+
+  it("只有注释时提示没有可执行的语句，保留已有结果", async () => {
+    const tabId = openSqlTab("-- 说明");
+    useDatabaseStore
+      .getState()
+      .setSqlTabResult(connection.connId, tabId, selectResult("旧结果"), null, [
+        "SELECT 1",
+      ]);
+    render(<SqlEditor tabId={tabId} />);
+    await execute();
+
+    expect(
+      await screen.findByText("没有可执行的 SQL 语句")
+    ).toBeInTheDocument();
+    expect(api.executeSqlScript).not.toHaveBeenCalled();
+    expect(screen.getByText("旧结果")).toBeInTheDocument();
+  });
+
   it("已释放结果保留 SQL 和摘要，禁用导出且不自动重跑", async () => {
     const tabId = openSqlTab("SELECT 'released'");
     const result = { ...selectResult("released"), rows: [] };

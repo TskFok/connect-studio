@@ -11,6 +11,7 @@
 //!   [`SqlImportDialect::backslash_escapes`]。
 //! - MySQL：在标准分号规则基础上，支持客户端命令 `DELIMITER`。含 `BEGIN ... END` 的触发器、
 //!   事件和例程依靠它保持完整，切分器不解析复合语句。
+//! - 按分号拆分的方言不返回只有注释的片段，见 [`has_only_comments`]。
 //! - SQL Server：按独立行 `GO [count]` 批处理分隔符拆分，尊重引号、方括号标识符与注释。
 //! - ClickHouse：在标准分号规则基础上，保留 `INSERT ... FORMAT` 原始数据体中的非行尾分号。
 
@@ -293,29 +294,44 @@ fn block_comment_end(dialect: SqlImportDialect, rest: &str) -> Option<usize> {
     }
 }
 
-fn strip_leading_sql_comments(dialect: SqlImportDialect, mut sql: &str) -> &str {
-    loop {
-        let trimmed = sql.trim_start();
-        if dialect.starts_line_comment(trimmed) {
-            match trimmed.find('\n') {
-                Some(pos) => {
-                    sql = &trimmed[pos + 1..];
-                    continue;
-                }
-                None => return "",
-            }
-        }
-        if let Some(rest) = trimmed.strip_prefix("/*") {
-            match block_comment_end(dialect, rest) {
-                Some(end) => {
-                    sql = &rest[end..];
-                    continue;
-                }
-                None => return "",
-            }
-        }
-        return trimmed;
+/// `sql` 以完整的注释开头时返回其后的内容；不是注释或块注释未闭合时为 `None`。
+fn skip_comment(dialect: SqlImportDialect, sql: &str) -> Option<&str> {
+    if dialect.starts_line_comment(sql) {
+        return Some(sql.split_once('\n').map_or("", |(_, rest)| rest));
     }
+    let rest = sql.strip_prefix("/*")?;
+    block_comment_end(dialect, rest).map(|end| &rest[end..])
+}
+
+fn strip_leading_sql_comments(dialect: SqlImportDialect, sql: &str) -> &str {
+    let mut rest = sql.trim_start();
+    while let Some(after) = skip_comment(dialect, rest) {
+        rest = after.trim_start();
+    }
+    // 未闭合的块注释一直延续到末尾。
+    if rest.starts_with("/*") {
+        ""
+    } else {
+        rest
+    }
+}
+
+/// `sql` 是否只有空白与注释，发送后服务器无事可做，多数引擎还会报错。
+/// MySQL 的条件注释会被执行；未闭合的块注释可能吞掉了后面的语句，留给服务器报错。
+fn has_only_comments(dialect: SqlImportDialect, sql: &str) -> bool {
+    let mut rest = sql.trim_start();
+    while !rest.is_empty() {
+        if dialect == SqlImportDialect::MySql
+            && (rest.starts_with("/*!") || rest.starts_with("/*M!"))
+        {
+            return false;
+        }
+        match skip_comment(dialect, rest) {
+            Some(after) => rest = after.trim_start(),
+            None => return false,
+        }
+    }
+    true
 }
 
 /// 跳过空白与注释后的第一个单词及其后的内容；开头不是单词时返回空单词。
@@ -518,7 +534,7 @@ impl SemicolonSplitter {
 
     fn emit_current(&mut self, bytes_consumed: u64, out: &mut VecDeque<ReadyStatement>) {
         let trimmed = self.current.trim();
-        if !trimmed.is_empty() {
+        if !has_only_comments(self.dialect, trimmed) {
             out.push_back(ReadyStatement {
                 sql: trimmed.to_string(),
                 remaining: 1,
@@ -1293,6 +1309,9 @@ mod tests {
             dialects: Vec<DatabaseType>,
             sql: String,
             statements: Vec<String>,
+            /// 末尾有不返回的注释，最后一条语句不会读到文件末尾。
+            #[serde(default)]
+            trailing_comment: bool,
         }
         let cases: Vec<Case> = serde_json::from_str(include_str!(
             "../../../../src/workspaces/db/__tests__/splitSqlCases.json"
@@ -1306,11 +1325,13 @@ mod tests {
                     let actual: Vec<&str> = items.iter().map(|s| s.sql.as_str()).collect();
                     let label = format!("{dialect:?} {} chunk_size={chunk_size}", case.name);
                     assert_eq!(actual, case.statements, "{label}");
-                    assert_eq!(
-                        items.last().unwrap().bytes_consumed,
-                        case.sql.len() as u64,
-                        "{label}"
-                    );
+                    if !case.trailing_comment {
+                        assert_eq!(
+                            items.last().unwrap().bytes_consumed,
+                            case.sql.len() as u64,
+                            "{label}"
+                        );
+                    }
                 }
             }
         }
@@ -1538,7 +1559,6 @@ FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
                 "/*!50003 CREATE*/ /*!50003 TRIGGER t_ai AFTER INSERT ON t FOR EACH ROW \
                  BEGIN SET @a = 1; SET @b = 2; END */",
                 "/*!50003 SET sql_mode = @saved_sql_mode */",
-                "-- Dump completed on 2026-12-25",
             ],
         );
     }
@@ -1555,7 +1575,7 @@ FOR EACH ROW EXECUTE FUNCTION public.touch_updated_at();
                     dialect,
                     "DELIMITER //\nSELECT 1; SELECT 2//\nDELIMITER ;\n-- end"
                 ),
-                ["DELIMITER //\nSELECT 1", "SELECT 2//\nDELIMITER", "-- end"],
+                ["DELIMITER //\nSELECT 1", "SELECT 2//\nDELIMITER"],
                 "{dialect:?}"
             );
         }

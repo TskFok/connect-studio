@@ -686,21 +686,19 @@ pub(crate) fn build_insert_json_each_row(
     table: &str,
     values: &HashMap<String, JsonValue>,
 ) -> Result<(String, String), String> {
-    if values.is_empty() {
-        return Err("没有提供要插入的数据".to_string());
-    }
-
     let mut columns = values.keys().cloned().collect::<Vec<_>>();
     columns.sort();
 
+    // 列名列表不能为空；省略后空对象 `{}` 的各列都取默认值。
+    let column_list = if columns.is_empty() {
+        String::new()
+    } else {
+        let ids: Vec<_> = columns.iter().map(|column| clickhouse_id(column)).collect();
+        format!(" ({})", ids.join(", "))
+    };
     let sql = format!(
-        "INSERT INTO {} ({}) FORMAT JSONEachRow",
-        clickhouse_table_ref(database, table),
-        columns
-            .iter()
-            .map(|column| clickhouse_id(column))
-            .collect::<Vec<_>>()
-            .join(", ")
+        "INSERT INTO {}{column_list} FORMAT JSONEachRow",
+        clickhouse_table_ref(database, table)
     );
 
     let mut row = serde_json::Map::new();

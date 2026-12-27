@@ -1436,6 +1436,14 @@ pub fn build_insert_statement(
     table: &str,
     entries: &[(String, SqlServerInputValue)],
 ) -> (String, Vec<SqlServerInputValue>) {
+    if entries.is_empty() {
+        let sql = format!(
+            "INSERT INTO {}.{} DEFAULT VALUES",
+            sqlserver_id(schema),
+            sqlserver_id(table)
+        );
+        return (sql, Vec::new());
+    }
     let cols_sql = entries
         .iter()
         .map(|(column, _)| sqlserver_id(column))
@@ -1589,9 +1597,6 @@ pub async fn insert_row(
     table: &str,
     values: HashMap<String, JsonValue>,
 ) -> Result<u64, String> {
-    if values.is_empty() {
-        return Err("没有提供要插入的数据".to_string());
-    }
     let mut client = get_client_with_retry(pool).await?;
     ensure_editable_table_on_client(&mut client, schema, table).await?;
     let entries = map_entries(&values);

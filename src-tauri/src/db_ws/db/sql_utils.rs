@@ -426,14 +426,17 @@ pub fn explain_statement(sql: &str, analyze: bool) -> String {
 }
 
 /// 执行计划只接受一条语句：多条一起发送时，`EXPLAIN` 只作用于第一条，后面的会被真正执行。
-pub fn ensure_single_explain_statement(
+/// 返回去掉末尾分号及其后注释的语句，否则 MySQL 会为这段注释多返回一个空结果。
+pub fn single_explain_statement(
     dialect: SqlImportDialect,
     explain_stmt: &str,
-) -> Result<(), String> {
-    if split_sql_statements_for_dialect(dialect, explain_stmt).len() > 1 {
-        return Err("执行计划一次只支持一条语句，请选中要分析的语句后重试".to_string());
+) -> Result<String, String> {
+    let mut statements = split_sql_statements_for_dialect(dialect, explain_stmt);
+    match (statements.pop(), statements.is_empty()) {
+        (Some(statement), true) => Ok(statement),
+        (None, _) => Err("SQL 语句不能为空".to_string()),
+        _ => Err("执行计划一次只支持一条语句，请选中要分析的语句后重试".to_string()),
     }
-    Ok(())
 }
 
 /// 校验存储引擎名（防御深度）：仅允许字母、数字、下划线（如 InnoDB / MyISAM / MEMORY）。

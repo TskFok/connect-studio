@@ -57,6 +57,9 @@ function matchAt(pattern: RegExp, sql: string, index: number): string {
   return pattern.exec(sql)?.[0] ?? "";
 }
 
+/** MySQL 与 MariaDB 会执行其内容的条件注释。 */
+const MYSQL_CONDITIONAL_COMMENT = /\/\*M?!/y;
+
 /** `GO [次数]` 独占一行，后面可以有行注释。 */
 const GO_COMMAND = /GO(?:[^\S\n]+(\d+))?[^\S\n]*(?:--[^\n]*)?(?:\n|$)/iy;
 /** 超过时保留原文，由服务器报语法错误，避免一次生成过多语句。 */
@@ -91,6 +94,7 @@ function splitSqlServerBatches(sql: string): string[] {
  * 函数与过程的 `BEGIN ATOMIC … END` 定义体也保持完整，用未加引号的 `CASE` 和 `END` 配对找到结尾，与 psql 相同。
  * SQLite 的触发器定义按 sqlite3 命令行的规则整条保留：只有 `; END ;` 才结束定义，
  * `CASE … END;` 的 END 前面不是分号，不会误判。
+ * 按分号拆分的方言不返回只有注释的片段：服务器无事可做，多数引擎还会报错。未闭合的块注释除外，留给服务器报错。
  * MySQL 还支持客户端命令 `DELIMITER`，含 `BEGIN ... END` 的触发器、事件和例程依靠它保持完整。
  * 规则与后端 `sql_script.rs` 一致，修改时需同步；后端还支持 ClickHouse `INSERT ... FORMAT` 数据体。
  */
@@ -116,6 +120,8 @@ export function splitSqlStatements(
   let delimiter = ";";
   /** 当前语句是否已出现注释以外的内容 */
   let hasCode = false;
+  /** 当前语句是否含 MySQL 条件注释 */
+  let hasConditionalComment = false;
   /** SQLite 触发器体内最近一个分号之后的位置；-1 表示不在触发器定义中 */
   let triggerSegment = -1;
   let routine: RoutineState = "start";
@@ -181,10 +187,10 @@ export function splitSqlStatements(
         }
         triggerSegment = -1;
         routine = "start";
-        const stmt = current.trim();
-        if (stmt) result.push(stmt);
+        if (hasCode || hasConditionalComment) result.push(current.trim());
         current = "";
         hasCode = false;
+        hasConditionalComment = false;
         closedQuote = "";
         i += delimiter.length;
         continue;
@@ -196,6 +202,11 @@ export function splitSqlStatements(
         continue;
       }
       if (c === "/" && trimmed[i + 1] === "*") {
+        if (
+          dialect === "mysql" &&
+          matchAt(MYSQL_CONDITIONAL_COMMENT, trimmed, i)
+        )
+          hasConditionalComment = true;
         current += "/*";
         commentDepth = 1;
         i += 2;
@@ -253,8 +264,8 @@ export function splitSqlStatements(
     current += c;
     i++;
   }
-  const last = current.trim();
-  if (last) result.push(last);
+  if (hasCode || hasConditionalComment || commentDepth)
+    result.push(current.trim());
   return result;
 }
 
