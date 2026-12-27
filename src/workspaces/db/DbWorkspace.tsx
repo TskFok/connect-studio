@@ -295,18 +295,19 @@ function DbWorkspaceInner({
     onConnectionsChange?.(savedConnections);
   }, [savedConnections, onConnectionsChange]);
 
-  // 再次连接或打开编辑表单时，关闭之前停留的长报错，避免过时或挡住表单；
+  // 再次连接或打开连接表单时，关闭之前停留的长报错，避免过时或挡住表单；
   // 连接在开始时就关闭，不会误关并行连接稍后弹出的报错。
   const longErrorIds = useRef(new Set<string>());
   useEffect(
     () =>
       useConnectionStore.subscribe((state, previous) => {
         const connecting = state.connectAttempt !== previous.connectAttempt;
-        // 每次打开编辑表单都会载入一份新的配置。
-        const editing =
-          state.editingConnection !== null &&
-          state.editingConnection !== previous.editingConnection;
-        if (!connecting && !editing) return;
+        // 表单已打开时也可能换成新建或另一个连接，此时只有编辑对象会变。
+        const formOpened =
+          state.showConnectionForm &&
+          (!previous.showConnectionForm ||
+            state.editingConnection !== previous.editingConnection);
+        if (!connecting && !formOpened) return;
         longErrorIds.current.forEach(toast.dismiss);
         longErrorIds.current.clear();
       }),

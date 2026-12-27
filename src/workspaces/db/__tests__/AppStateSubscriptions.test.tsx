@@ -84,6 +84,7 @@ describe("App 根订阅和侧栏拖动", () => {
       loading: false,
       error: null,
       errorConnId: null,
+      editingConnection: null,
     });
     useDatabaseStore.getState().reset();
     useSettingsStore.setState({
@@ -461,6 +462,44 @@ describe("App 根订阅和侧栏拖动", () => {
     await settle();
     expect(screen.getByText(long)).toBeInTheDocument();
     await act(() => showEditConnectionForm("saved"));
+    await settle();
+    expect(screen.queryByText(long)).toBeNull();
+  });
+
+  it("打开新建表单时关掉之前的长报错，从编辑切换到新建时也关掉", async () => {
+    const long = `服务器证书未通过校验：${"请安装受信任的证书；".repeat(12)}`;
+    const { showNewConnectionForm, showEditConnectionForm, hideConnectionForm } =
+      useConnectionStore.getState();
+    await mountApp();
+    vi.useFakeTimers();
+    const showLongError = async () => {
+      act(() => useConnectionStore.setState({ error: long }));
+      await settle();
+      expect(screen.getAllByText(long)).toHaveLength(1);
+    };
+
+    await showLongError();
+    act(() => showNewConnectionForm());
+    await settle();
+    expect(screen.queryByText(long)).toBeNull();
+
+    // 新建表单打开期间和关闭表单时，新的长报错都要保留。
+    await showLongError();
+    act(() => hideConnectionForm());
+    await settle();
+    expect(screen.getByText(long)).toBeInTheDocument();
+
+    vi.mocked(api.getDecryptedConnection).mockResolvedValue({
+      id: "saved",
+      name: "测试库",
+      host: "database.internal",
+      port: 1433,
+      username: "sa",
+    });
+    await act(() => showEditConnectionForm("saved"));
+    await settle();
+    await showLongError();
+    act(() => showNewConnectionForm());
     await settle();
     expect(screen.queryByText(long)).toBeNull();
   });
