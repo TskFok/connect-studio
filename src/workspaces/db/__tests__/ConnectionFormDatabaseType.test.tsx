@@ -10,6 +10,7 @@ import { ConnectionForm } from "../components/connection/ConnectionForm";
 import { useConnectionStore } from "../stores/connectionStore";
 import * as api from "../services/tauriCommands";
 import { open } from "@tauri-apps/plugin-dialog";
+import { toast } from "../utils/toast";
 import { renderToaster } from "./renderToaster";
 import { selectOption } from "./selectOption";
 
@@ -500,11 +501,12 @@ describe("ConnectionForm database type defaults", () => {
       target: { value },
     });
 
-    // 提示容器异步挂载消息，多等一拍再判断有无。
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "保存" }));
-      await new Promise((resolve) => setTimeout(resolve, 50));
     });
+    // 提示按发出顺序异步显示；后发的标记出现时，保存的提示若有也已显示。
+    toast.info("标记");
+    await screen.findByText("标记");
 
     expect(mockApi.saveConnection).toHaveBeenCalledTimes(1);
     expect(screen.queryAllByText(/重新连接后生效/)).toHaveLength(hint ? 1 : 0);
