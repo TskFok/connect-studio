@@ -322,6 +322,7 @@ pub(crate) fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             db_ws::commands::connection::db_test_connection,
             db_ws::commands::connection::clear_ssh_known_host,
             db_ws::commands::connection::connect,
+            db_ws::commands::connection::reconnect,
             db_ws::commands::connection::disconnect,
             db_ws::commands::connection::ping_connection,
             db_ws::commands::connection::force_disconnect,

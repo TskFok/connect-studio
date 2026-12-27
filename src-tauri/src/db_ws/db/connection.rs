@@ -327,6 +327,42 @@ impl ConnectionManager {
         self.connections.insert(conn_id, active);
     }
 
+    /// 用新连接换下同一 ID 的现有连接，返回需要关闭的一方。
+    /// 原连接已断开时不注册新连接，避免留下前端不知道的后端连接。
+    fn swap(
+        &mut self,
+        conn_id: &str,
+        active: ActiveConnection,
+    ) -> (ActiveConnection, Result<(), String>) {
+        use crate::db_ws::db::table_pagination::{
+            activate_table_metadata_connection, close_table_metadata_connection,
+        };
+        let Some(current) = self.connections.get_mut(conn_id) else {
+            return (active, Err("原连接已断开，请重新连接".to_string()));
+        };
+        // 先关后开以更换连接代次，旧连接上在途的元数据读取不会写入新连接的缓存。
+        close_table_metadata_connection(conn_id);
+        activate_table_metadata_connection(conn_id);
+        (std::mem::replace(current, active), Ok(()))
+    }
+
+    /// 以新配置重建连接并保留连接 ID；建连失败时原连接不受影响。
+    pub(crate) async fn reconnect_managed(
+        manager: &tokio::sync::Mutex<Self>,
+        conn_id: &str,
+        config: ConnectionConfig,
+    ) -> Result<(), String> {
+        let (_, active) = Self::prepare_connection(config).await?;
+        let (retired, result) = manager.lock().await.swap(conn_id, active);
+        // 关闭会等待在途查询归还连接；切换已经完成，不让调用方等待。
+        tokio::spawn(async move {
+            if let Err(error) = retired.disconnect().await {
+                log::warn!("关闭被替换的数据库连接失败: {error}");
+            }
+        });
+        result
+    }
+
     fn take_for_disconnect(
         &mut self,
         conn_id: &str,
@@ -631,6 +667,68 @@ mod tests {
             manager.get_adapter_for_write("missing").err().as_deref(),
             Some("连接不存在")
         );
+    }
+
+    fn sqlite_config(path: &std::path::Path, read_only: bool) -> ConnectionConfig {
+        ConnectionConfig {
+            database_type: DatabaseType::Sqlite,
+            sqlite_path: Some(path.to_string_lossy().into_owned()),
+            read_only: Some(read_only),
+            ..sample_config()
+        }
+    }
+
+    #[tokio::test]
+    async fn reconnect_replaces_config_in_place_and_keeps_the_old_connection_on_failure() {
+        let path = std::env::temp_dir().join(format!("reconnect-{}.db", uuid::Uuid::new_v4()));
+        std::fs::File::create(&path).unwrap();
+        let manager = tokio::sync::Mutex::new(ConnectionManager::new());
+        let (conn_id, active) = ConnectionManager::prepare_connection(sqlite_config(&path, false))
+            .await
+            .unwrap();
+        manager.lock().await.register(conn_id.clone(), active);
+
+        let invalid = ConnectionConfig {
+            ssh: Some(crate::db_ws::models::types::SshConfig {
+                host: "jump".into(),
+                port: 22,
+                username: "u".into(),
+                password: None,
+                private_key_path: None,
+                terminal_ssh_connection_id: None,
+            }),
+            ..sqlite_config(&path, true)
+        };
+        assert!(
+            ConnectionManager::reconnect_managed(&manager, &conn_id, invalid)
+                .await
+                .is_err()
+        );
+        assert!(manager.lock().await.get_adapter_for_write(&conn_id).is_ok());
+        assert!(manager.lock().await.ping(&conn_id).await);
+
+        ConnectionManager::reconnect_managed(&manager, &conn_id, sqlite_config(&path, true))
+            .await
+            .unwrap();
+        let mut guard = manager.lock().await;
+        assert_eq!(guard.active_connection_ids(), vec![conn_id.clone()]);
+        assert_eq!(
+            guard.get_adapter_for_write(&conn_id).err().as_deref(),
+            Some("当前连接为只读模式，不允许执行写操作")
+        );
+        assert!(guard.ping(&conn_id).await);
+        guard.disconnect(&conn_id).await.unwrap();
+        drop(guard);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn reconnect_does_not_revive_a_connection_closed_meanwhile() {
+        let mut manager = ConnectionManager::new();
+        let (unused, result) = manager.swap("closed", lazy_active(Instant::now()));
+        assert!(result.is_err());
+        assert!(!manager.has_connection("closed"));
+        unused.disconnect().await.unwrap();
     }
 
     #[tokio::test]

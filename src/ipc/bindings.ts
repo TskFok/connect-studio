@@ -290,6 +290,8 @@ export const commands = {
 	clearSshKnownHost: (host: string, port: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("clear_ssh_known_host", { host, port }, options),
 	/** 建立数据库连接 */
 	connect: (config: ConnectionConfig_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("connect", { config }, options),
+	/** 以新配置重建连接并保留连接 ID；失败时原连接继续可用 */
+	reconnect: (connId: string, config: ConnectionConfig_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("reconnect", { connId, config }, options),
 	/** 断开数据库连接 */
 	disconnect: (connId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("disconnect", { connId }, options),
 	/**
