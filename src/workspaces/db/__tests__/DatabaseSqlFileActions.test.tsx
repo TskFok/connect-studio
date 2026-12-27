@@ -515,7 +515,10 @@ describe("DatabaseSqlFileActions", () => {
     const task = await startImport();
     task.unmount();
     await act(async () => task.reject(new Error("连接已断开")));
-    expect(await screen.findByText(/导入失败：.*连接已断开/)).toBeVisible();
+    // 提示插入页面时是透明的，下一次渲染后才可见。
+    await waitFor(() =>
+      expect(screen.getByText(/导入失败：.*连接已断开/)).toBeVisible()
+    );
   });
 
   it("SQL Server 导出弹窗展示 schema/GO 说明且不出现 MySQL 专属文案", () => {
