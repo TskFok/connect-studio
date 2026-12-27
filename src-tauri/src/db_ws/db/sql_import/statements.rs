@@ -349,7 +349,12 @@ pub fn is_explicit_transaction_statement(dialect: SqlImportDialect, stmt: &str) 
     }
 
     let is_mysql = dialect == SqlImportDialect::MySql;
-    let rules = CommentRules::basic(dialect);
+    let is_postgres = dialect == SqlImportDialect::Postgres;
+    let rules = if is_postgres {
+        CommentRules::for_dialect(dialect)
+    } else {
+        CommentRules::basic(dialect)
+    };
     if is_mysql {
         let parts = import_statement_parts(dialect, stmt);
         if parts.len() > 1 {
@@ -366,8 +371,11 @@ pub fn is_explicit_transaction_statement(dialect: SqlImportDialect, stmt: &str) 
         Some("COMMIT") => true,
         Some("END") => matches!(
             tokens.get(1).map(String::as_str),
-            None | Some("TRANSACTION" | "WORK")
+            None | Some("TRANSACTION" | "WORK" | "AND")
         ),
+        Some("ABORT") => is_postgres,
+        // 与预备语句 `PREPARE name AS ...` 不同，两阶段提交会结束当前事务。
+        Some("PREPARE") => is_postgres && tokens.get(1).map(String::as_str) == Some("TRANSACTION"),
         Some("ROLLBACK") => {
             let is_savepoint_rollback = tokens.get(1).map(String::as_str) == Some("TO")
                 || (matches!(

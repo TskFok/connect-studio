@@ -109,6 +109,34 @@ fn mysql_explicit_transaction_detection_looks_inside_custom_delimiter_batches() 
 }
 
 #[test]
+fn postgres_explicit_transaction_detection_covers_every_way_to_end_a_transaction() {
+    for sql in [
+        "ABORT",
+        "abort work",
+        "END AND CHAIN",
+        "PREPARE TRANSACTION 'x'",
+        "COMMIT PREPARED 'x'",
+        "/* a /* b */ c */ COMMIT",
+    ] {
+        assert!(
+            is_explicit_transaction_statement(SqlImportDialect::Postgres, sql),
+            "{sql}"
+        );
+    }
+    for sql in [
+        "PREPARE p AS SELECT 1",
+        "PREPARE transaction_report AS SELECT 1",
+        "/* a /* b */ COMMIT */ SELECT 1",
+        "RELEASE SAVEPOINT s",
+    ] {
+        assert!(
+            !is_explicit_transaction_statement(SqlImportDialect::Postgres, sql),
+            "{sql}"
+        );
+    }
+}
+
+#[test]
 fn transaction_controls_follow_each_dialect() {
     use SqlImportDialect::{MySql, Postgres};
     use TransactionControl::*;

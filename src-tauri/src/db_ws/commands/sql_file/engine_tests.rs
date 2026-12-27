@@ -1707,6 +1707,45 @@ async fn postgres_live_import_reports_uncommitted_transactions() {
     test.observer.exec(drop).await;
 }
 
+/// 脚本若能结束整体事务，之后的语句会逐条提交，无法再整体回滚。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_transactional_import_rejects_transaction_control() {
+    let drop = "DROP SCHEMA IF EXISTS sql_file_tx CASCADE";
+    let url = live_url("DB_CONNECT_TEST_POSTGRES_URL");
+    let setup = [
+        drop,
+        "CREATE SCHEMA sql_file_tx",
+        "CREATE TABLE sql_file_tx.t (id int PRIMARY KEY)",
+    ];
+    let test = ScriptTransactions::new("postgres", &url, ";\n", &setup).await;
+    let mut wrong = Vec::new();
+    for (index, control) in [
+        "ABORT",
+        "ABORT AND CHAIN",
+        "END AND CHAIN",
+        "/* a /* b */ c */ COMMIT",
+        "PREPARE TRANSACTION 'sql_file_tx'",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        test.observer.exec("TRUNCATE TABLE sql_file_tx.t").await;
+        let script = [ONE, control, TWO].join(";\n");
+        let result = test
+            .live
+            .import("sql_file_tx", &script, true, &format!("whole-{index}"))
+            .await;
+        let ids = test.ids().await;
+        let rejected = matches!(&result, Err(error) if error.contains("显式事务控制语句"));
+        if !rejected || !ids.is_empty() {
+            wrong.push(format!("{control}\n  已提交 {ids:?}\n  {result:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    test.observer.exec(drop).await;
+}
+
 #[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
 async fn mysql_live_import_reports_uncommitted_transactions() {
