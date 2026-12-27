@@ -707,6 +707,7 @@ pub async fn get_session_info(pool: &PgPool, schema: Option<&str>) -> Result<Ses
         max_execution_time_ms: 0,
         time_zone: row.get::<_, String>(3),
         database: row.get::<_, Option<String>>(4),
+        default_schema: None,
         connection_id: if pid >= 0 { pid as u64 } else { 0 },
         grant_write_capable,
     })

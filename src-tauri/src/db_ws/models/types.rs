@@ -804,6 +804,8 @@ pub struct SessionInfo {
     pub max_execution_time_ms: u64,
     pub time_zone: String,
     pub database: Option<String>,
+    /// SQL Server：没有写 schema 的对象名所使用的默认 schema，不能按会话切换。其他引擎为 `None`
+    pub default_schema: Option<String>,
     pub connection_id: u64,
     /// 根据 `SHOW GRANTS FOR CURRENT_USER()`：当前账号是否具有 DML/DDL/管理等写类权限（仅 SELECT/USAGE 等为 false）
     pub grant_write_capable: bool,
@@ -1246,6 +1248,7 @@ mod tests {
             max_execution_time_ms: 0,
             time_zone: "SYSTEM".into(),
             database: Some("app".into()),
+            default_schema: None,
             connection_id: 42,
             grant_write_capable: true,
         };

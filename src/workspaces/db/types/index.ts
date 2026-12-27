@@ -251,6 +251,8 @@ export interface SessionInfo {
   max_execution_time_ms: number;
   time_zone: string;
   database: string | null;
+  /** SQL Server：没有写 schema 的对象名所使用的默认 schema，不能按会话切换。 */
+  default_schema?: string | null;
   connection_id: number;
   /** SHOW GRANTS 推断：是否具有写类权限（仅 SELECT/USAGE 等为 false） */
   grant_write_capable: boolean;

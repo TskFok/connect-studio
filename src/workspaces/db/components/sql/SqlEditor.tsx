@@ -53,6 +53,7 @@ import {
   exportExcelWithDialog,
 } from "../../utils/excelExport";
 import { listDangerousSqlStatements } from "../../utils/dangerousSql";
+import { listUnqualifiedSqlServerNames } from "../../utils/sqlServerUnqualifiedNames";
 import { supportsExplainAnalyze } from "../../utils/mysqlVersion";
 import {
   resultCacheController,
@@ -66,6 +67,23 @@ const EMPTY_STATEMENT_RESULTS: SqlStatementResult[] = [];
 // EXPLAIN 只有前端归属标识，后端未登记可取消的查询令牌。
 const EXPLAIN_REQUEST_PREFIX = "explain:";
 let executionSequence = 0;
+
+/** 执行前等待用户确认的事项。 */
+type PendingConfirm =
+  | { kind: "dangerous"; statements: string[] }
+  | {
+      kind: "defaultSchema";
+      names: string[];
+      schema: string;
+      /** 账号的默认 schema；读取失败时为 null。 */
+      defaultSchema: string | null;
+    };
+
+const defaultSchemaLabel = ({
+  defaultSchema,
+}: {
+  defaultSchema: string | null;
+}) => (defaultSchema ? `默认 schema「${defaultSchema}」` : "账号的默认 schema");
 
 export interface SqlEditorProps {
   /** 独立 SQL 标签页 id，提供时从 store 读写内容 */
@@ -442,6 +460,72 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
     }
   }, []);
 
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(
+    null
+  );
+  const settleConfirmRef = useRef<((confirmed: boolean) => void) | null>(null);
+  const settleConfirm = useCallback((confirmed: boolean) => {
+    settleConfirmRef.current?.(confirmed);
+    settleConfirmRef.current = null;
+    setPendingConfirm(null);
+  }, []);
+  const requestConfirm = useCallback(
+    (pending: PendingConfirm) => {
+      // 再次触发执行时，以新的确认为准。
+      settleConfirm(false);
+      return new Promise<boolean>((resolve) => {
+        settleConfirmRef.current = resolve;
+        setPendingConfirm(pending);
+      });
+    },
+    [settleConfirm]
+  );
+  // 命令面板可在弹窗打开时切换连接或标签，此时视为取消，避免在离开后执行。
+  useEffect(() => {
+    return () => {
+      settleConfirm(false);
+      setSaveModalOpen(false);
+    };
+  }, [connId, settleConfirm]);
+
+  const schemaCheckRef = useRef(0);
+  /**
+   * SQL Server 不能按会话切换 schema：没有写 schema 的名称会按账号的默认 schema 解析，
+   * 与所选 schema 不同时先让用户确认，确认结果为 false 时调用方应放弃执行。
+   * 无需检查时返回 null，调用方不必等待，执行状态得以立即登记。
+   */
+  const confirmDefaultSchema = useCallback(
+    (statements: string[]): Promise<boolean> | null => {
+      const { connId: cid, currentDb: schema } = execParamsRef.current;
+      const check = ++schemaCheckRef.current;
+      if (completionDialectRef.current !== "sqlserver" || !schema) return null;
+      const names = listUnqualifiedSqlServerNames(statements);
+      if (names.length === 0) return null;
+      const confirm = async () => {
+        const defaultSchema = await api
+          .getSessionInfoCached(cid, schema)
+          .then((info) => info.default_schema ?? null)
+          .catch(() => null);
+        // 等待期间已再次触发执行，或切换了连接、schema。
+        if (
+          check !== schemaCheckRef.current ||
+          execParamsRef.current.connId !== cid ||
+          execParamsRef.current.currentDb !== schema
+        )
+          return false;
+        if (defaultSchema === schema) return true;
+        return requestConfirm({
+          kind: "defaultSchema",
+          names,
+          schema,
+          defaultSchema,
+        });
+      };
+      return confirm();
+    },
+    [requestConfirm]
+  );
+
   const doExplain = useCallback(
     async (analyze: boolean) => {
       const { connId: cid, currentDb: db } = execParamsRef.current;
@@ -452,6 +536,8 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
         return;
       }
       if (rejectMissingDatabase()) return;
+      const schemaConfirm = confirmDefaultSchema([sql]);
+      if (schemaConfirm && !(await schemaConfirm)) return;
       const requestId = `${EXPLAIN_REQUEST_PREFIX}${cid}:${tabId ?? "local"}:${++executionSequence}`;
       markExecution(cid, { executionId: requestId });
       if (tabId && cid) {
@@ -517,6 +603,7 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
     [
       getEditorSqlSnippet,
       rejectMissingDatabase,
+      confirmDefaultSchema,
       tabId,
       setSqlTabResult,
       markExecution,
@@ -524,35 +611,6 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
       clearLocalResults,
     ]
   );
-
-  /** 等待用户确认的高危语句。 */
-  const [dangerousSql, setDangerousSql] = useState<string[] | null>(null);
-  const settleDangerousRef = useRef<((confirmed: boolean) => void) | null>(
-    null
-  );
-  const settleDangerousSql = useCallback((confirmed: boolean) => {
-    settleDangerousRef.current?.(confirmed);
-    settleDangerousRef.current = null;
-    setDangerousSql(null);
-  }, []);
-  const confirmDangerousSql = useCallback(
-    (statements: string[]) => {
-      // 再次触发执行时，以新的确认为准。
-      settleDangerousSql(false);
-      return new Promise<boolean>((resolve) => {
-        settleDangerousRef.current = resolve;
-        setDangerousSql(statements);
-      });
-    },
-    [settleDangerousSql]
-  );
-  // 命令面板可在弹窗打开时切换连接或标签，此时视为取消，避免在离开后执行。
-  useEffect(() => {
-    return () => {
-      settleDangerousSql(false);
-      setSaveModalOpen(false);
-    };
-  }, [connId, settleDangerousSql]);
 
   const doExecute = useCallback(
     async () => {
@@ -576,11 +634,16 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
         toast.warning("没有可执行的 SQL 语句");
         return;
       }
+      const schemaConfirm = confirmDefaultSchema(statements);
+      if (schemaConfirm && !(await schemaConfirm)) return;
       const skipDangerConfirm =
         activeConnection?.config.skip_dangerous_sql_confirm === true;
       const dangerousStmts = listDangerousSqlStatements(statements, dialect);
       if (dangerousStmts.length > 0 && !skipDangerConfirm) {
-        const confirmed = await confirmDangerousSql(dangerousStmts);
+        const confirmed = await requestConfirm({
+          kind: "dangerous",
+          statements: dangerousStmts,
+        });
         if (!confirmed) return;
       }
 
@@ -759,7 +822,8 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
     },
     [
       rejectMissingDatabase,
-      confirmDangerousSql,
+      confirmDefaultSchema,
+      requestConfirm,
       clearLocalResults,
       tabId,
       setSqlTabResult,
@@ -1120,24 +1184,46 @@ export function SqlEditor({ tabId }: SqlEditorProps) {
       ) : null}
 
       <ConfirmDialog
-        open={dangerousSql !== null}
+        open={pendingConfirm?.kind === "dangerous"}
         title="确认执行高危语句"
         confirmLabel="仍要执行"
         destructive
-        onConfirm={() => settleDangerousSql(true)}
-        onCancel={() => settleDangerousSql(false)}
+        onConfirm={() => settleConfirm(true)}
+        onCancel={() => settleConfirm(false)}
       >
         <p className="m-0">
           以下语句可能造成数据或整库不可恢复地丢失，是否仍要执行？
         </p>
         <ul className="m-0 max-h-[220px] overflow-auto pl-5 font-mono text-xs [overflow-wrap:anywhere]">
-          {dangerousSql?.map((sql, index) => (
-            <li key={index}>
-              {sql.length > 500 ? `${sql.slice(0, 500)}…` : sql}
-            </li>
-          ))}
+          {pendingConfirm?.kind === "dangerous" &&
+            pendingConfirm.statements.map((sql, index) => (
+              <li key={index}>
+                {sql.length > 500 ? `${sql.slice(0, 500)}…` : sql}
+              </li>
+            ))}
         </ul>
       </ConfirmDialog>
+      {pendingConfirm?.kind === "defaultSchema" ? (
+        <ConfirmDialog
+          open
+          title="所选 schema 不会生效"
+          confirmLabel={`仍在${defaultSchemaLabel(pendingConfirm)}中执行`}
+          onConfirm={() => settleConfirm(true)}
+          onCancel={() => settleConfirm(false)}
+        >
+          <p className="m-0">
+            SQL Server 不能临时切换 schema。以下名称没有写 schema，会在
+            {defaultSchemaLabel(pendingConfirm)}中查找或创建，而不是所选的「
+            {pendingConfirm.schema}」。如需使用所选 schema，请取消后写成「
+            {pendingConfirm.schema}.名称」。
+          </p>
+          <ul className="m-0 max-h-[220px] overflow-auto pl-5 font-mono text-xs [overflow-wrap:anywhere]">
+            {pendingConfirm.names.map((name) => (
+              <li key={name}>{name}</li>
+            ))}
+          </ul>
+        </ConfirmDialog>
+      ) : null}
     </div>
   );
 }

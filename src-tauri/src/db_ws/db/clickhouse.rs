@@ -1441,6 +1441,7 @@ pub async fn get_session_info(
         max_execution_time_ms: 0,
         time_zone: row.time_zone,
         database: row.database,
+        default_schema: None,
         connection_id: 0,
         grant_write_capable,
     })

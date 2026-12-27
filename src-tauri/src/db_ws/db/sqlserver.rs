@@ -1031,6 +1031,7 @@ pub(crate) fn session_info_sql() -> &'static str {
     "SELECT CONVERT(nvarchar(max), @@VERSION) AS version, \
             CONVERT(nvarchar(256), @@SERVERNAME) AS hostname, \
             DB_NAME() AS database_name, \
+            SCHEMA_NAME() AS default_schema, \
             CAST(@@SPID AS bigint) AS connection_id, \
             CAST(CASE WHEN DATABASEPROPERTYEX(DB_NAME(), 'Updateability') = 'READ_ONLY' THEN 1 ELSE 0 END AS bit) AS server_read_only, \
             CONVERT(nvarchar(16), DATENAME(TzOffset, SYSDATETIMEOFFSET())) AS time_zone"
@@ -1077,6 +1078,10 @@ pub async fn get_session_info(
         time_zone: row_string(&row, "time_zone"),
         database: row
             .get::<&str, _>("database_name")
+            .map(str::to_string)
+            .filter(|s| !s.is_empty()),
+        default_schema: row
+            .get::<&str, _>("default_schema")
             .map(str::to_string)
             .filter(|s| !s.is_empty()),
         connection_id: row
@@ -2438,6 +2443,7 @@ mod tests {
         assert!(sql.contains("@@VERSION"));
         assert!(sql.contains("@@SERVERNAME"));
         assert!(sql.contains("DB_NAME()"));
+        assert!(sql.contains("SCHEMA_NAME() AS default_schema"));
         assert!(sql.contains("@@SPID"));
         assert!(sql.contains("DATABASEPROPERTYEX(DB_NAME(), 'Updateability')"));
     }

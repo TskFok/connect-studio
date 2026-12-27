@@ -290,6 +290,7 @@ pub async fn get_session_info(
         max_execution_time_ms: 0,
         time_zone: "local".to_string(),
         database,
+        default_schema: None,
         connection_id: 0,
         grant_write_capable: !read_only,
     })

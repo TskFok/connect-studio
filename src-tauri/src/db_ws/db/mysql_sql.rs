@@ -387,6 +387,7 @@ pub async fn get_session_info(pool: &Pool, database: Option<&str>) -> Result<Ses
                 }
             }
         },
+        default_schema: None,
         connection_id: mysql_scalar_as_u64(row.as_ref(5)),
         grant_write_capable,
     })

@@ -303,13 +303,20 @@ export function generateSqlCompletionCandidates(
             )
           : undefined;
     if (tableIndex) {
+      // SQL Server 不能按会话切换 schema，裸表名会按账号的默认 schema 解析，因此补全时写明所选 schema。
+      const schemaPrefix =
+        dialect === "sqlserver" &&
+        context.qualifierParts.length === 0 &&
+        currentNamespace !== null
+          ? `${quoteIdentifier(currentNamespace, dialect)}.`
+          : "";
       for (const table of tableIndex.tablesByName.values()) {
         if (cteNames.has(identifierKey(table.name, context))) continue;
         add(
           {
             label: table.name,
             filterText: table.name,
-            insertText: quoteIdentifier(table.name, dialect),
+            insertText: schemaPrefix + quoteIdentifier(table.name, dialect),
             kind: "table",
             detail: "表 / 视图",
           },

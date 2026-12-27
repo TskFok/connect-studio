@@ -1,4 +1,10 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import {
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { OnMount } from "@monaco-editor/react";
 import { SqlEditor } from "../components/sql/SqlEditor";
@@ -333,6 +339,116 @@ describe("SQL 标签的数据库", () => {
 
       render(<SqlEditor tabId={tabId} />);
       expect(await executedDatabase()).toBe("dbB");
+    });
+  });
+
+  describe("SQL Server 所选 schema 与账号默认 schema 不同", () => {
+    const sessionInfo = (default_schema: string | null) => ({
+      version: "16.0",
+      hostname: "localhost",
+      server_read_only: false,
+      grant_write_capable: true,
+      max_execution_time_ms: 0,
+      time_zone: "+00:00",
+      database: "app",
+      default_schema,
+      connection_id: 1,
+    });
+    const dialog = () =>
+      screen.findByRole("dialog", { name: "所选 schema 不会生效" });
+    const explain = () =>
+      fireEvent.click(
+        screen.getByRole("button", { name: "EXPLAIN 当前语句或选中内容" })
+      );
+
+    function openEditor(sql: string) {
+      const base = connection("conn-1");
+      useConnectionStore.setState({
+        activeConnection: {
+          ...base,
+          config: { ...base.config, database_type: "sqlserver" },
+        },
+      });
+      return render(<SqlEditor tabId={openSqlTab("conn-1", sql)} />);
+    }
+
+    beforeEach(() => {
+      vi.mocked(api.getSessionInfoCached).mockResolvedValue(sessionInfo("dbo"));
+    });
+
+    it("未写 schema 的语句先确认；取消不执行，确认后执行", async () => {
+      openEditor("DELETE FROM orders");
+      clickExecute();
+      const first = await dialog();
+      expect(first).toHaveTextContent("默认 schema「dbo」");
+      expect(first).toHaveTextContent("dbA.名称");
+      expect(within(first).getByRole("listitem")).toHaveTextContent("orders");
+      fireEvent.click(within(first).getByRole("button", { name: "取消" }));
+      await waitFor(() =>
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument()
+      );
+      expect(api.executeSqlScript).not.toHaveBeenCalled();
+
+      clickExecute();
+      fireEvent.click(
+        within(await dialog()).getByRole("button", {
+          name: "仍在默认 schema「dbo」中执行",
+        })
+      );
+      await waitFor(() =>
+        expect(api.executeSqlScript).toHaveBeenCalledTimes(1)
+      );
+    });
+
+    it("EXPLAIN 同样先确认", async () => {
+      openEditor("SELECT * FROM orders");
+      explain();
+      await dialog();
+      expect(api.explainSql).not.toHaveBeenCalled();
+    });
+
+    it("读不到默认 schema 时也先确认", async () => {
+      vi.mocked(api.getSessionInfoCached).mockRejectedValue("断开");
+      openEditor("DELETE FROM orders");
+      clickExecute();
+      expect(await dialog()).toHaveTextContent("账号的默认 schema");
+      expect(api.executeSqlScript).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ["已写 schema", "DELETE FROM dbA.orders", "dbo"],
+      ["所选就是默认 schema", "DELETE FROM orders", "dbA"],
+    ])("%s时直接执行", async (_, sql, defaultSchema) => {
+      vi.mocked(api.getSessionInfoCached).mockResolvedValue(
+        sessionInfo(defaultSchema)
+      );
+      openEditor(sql);
+      expect(await executedDatabase()).toBe("dbA");
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    it("不指定 schema 时直接执行", async () => {
+      openEditor("DELETE FROM orders");
+      const select = screen.getByRole("combobox", {
+        name: "执行 SQL 的schema",
+      });
+      expect(select).toHaveTextContent("dbA");
+      await selectOption("执行 SQL 的schema", "不指定schema");
+      expect(await executedDatabase()).toBeNull();
+    });
+
+    it("读取默认 schema 期间再次点击，只执行一次", async () => {
+      let resolve!: (info: ReturnType<typeof sessionInfo>) => void;
+      vi.mocked(api.getSessionInfoCached).mockReturnValue(
+        new Promise((done) => (resolve = done))
+      );
+      openEditor("DELETE FROM orders");
+      clickExecute();
+      clickExecute();
+      resolve(sessionInfo("dbA"));
+      await waitFor(() => expect(api.executeSqlScript).toHaveBeenCalled());
+      await screen.findByRole("button", { name: "执行" });
+      expect(api.executeSqlScript).toHaveBeenCalledTimes(1);
     });
   });
 

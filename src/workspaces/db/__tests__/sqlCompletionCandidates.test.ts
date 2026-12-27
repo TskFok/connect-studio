@@ -749,6 +749,14 @@ describe("上下文到候选的行为表", () => {
           : "`name`";
     expect(accepted).toBe(`SELECT * FROM users u WHERE u.${quoted}`);
   });
+  it("SQL Server 补全表名时写明所选 schema，已写限定符时不重复", () => {
+    const tables = (sql: string) =>
+      fromSql(sql, "sqlserver")
+        .items.filter((item) => item.kind === "table")
+        .map((item) => item.insertText);
+    expect(tables("SELECT * FROM use|")).toEqual(["[app].[users]"]);
+    expect(tables("SELECT * FROM app.use|")).toEqual(["[users]"]);
+  });
   it("无元数据时保留合法基础建议，空表不会泄漏字段", () => {
     const empty = { databases: [], tables: [], columns: [] };
     expect(
