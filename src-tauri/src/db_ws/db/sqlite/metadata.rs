@@ -88,6 +88,8 @@ pub async fn get_table_structure(
     let table = table.to_string();
 
     conn.interact(move |conn| {
+        // SQLite 为主键建立索引，唯独 rowid 别名不需要。据此判断可避免解析建表原文，
+        // 也涵盖 `INTEGER PRIMARY KEY DESC` 和 `WITHOUT ROWID` 这两种不是别名的情况。
         let mut stmt = conn
             .prepare(
                 "SELECT name, \
@@ -95,7 +97,10 @@ pub async fn get_table_structure(
                         \"notnull\", \
                         dflt_value, \
                         pk, \
-                        hidden \
+                        hidden, \
+                        pk > 0 AND NOT EXISTS ( \
+                            SELECT 1 FROM pragma_index_list(?1, ?2) WHERE origin = 'pk' \
+                        ) AS rowid_alias \
                  FROM pragma_table_xinfo(?1, ?2) \
                  ORDER BY cid",
             )
@@ -117,6 +122,9 @@ pub async fn get_table_structure(
                     default_value: row.get("dflt_value")?,
                     extra: if hidden != 0 {
                         "generated".to_string()
+                    } else if row.get("rowid_alias")? {
+                        // 不用 `auto_increment`：结构对比以它表示声明了 AUTOINCREMENT。
+                        "rowid".to_string()
                     } else {
                         String::new()
                     },

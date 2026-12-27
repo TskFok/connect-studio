@@ -1,5 +1,6 @@
 use super::*;
 use crate::db_ws::db::sql_execution::test_support;
+use crate::db_ws::db::sql_utils::sqlite_str;
 use crate::db_ws::db::table_request::TableDataRequest;
 use crate::db_ws::models::types::{
     AddColumnRequest, CreateIndexColumn, CreateIndexRequest, CreateTableColumnDef,
@@ -852,6 +853,113 @@ async fn sqlite_single_table_export_restores_only_selected_table_and_index() {
         .unwrap();
     assert_eq!(row, (1, "小明's".to_string(), "小明'S".to_string()));
     let _ = fs::remove_file(path);
+}
+
+/// 只有 rowid 别名在插入时可以省略，其余主键写法都不能标记为自动生成。
+#[tokio::test]
+async fn only_rowid_alias_primary_keys_are_marked_and_can_be_omitted() {
+    let path = std::env::temp_dir().join(format!("db-connect-rowid-{}.sqlite", Uuid::new_v4()));
+    let attached = path.with_extension("attached.sqlite");
+    let pool = SqliteConfig::new(path.to_str().unwrap())
+        .builder(Runtime::Tokio1)
+        .unwrap()
+        .max_size(1)
+        .build()
+        .unwrap();
+    let aliases = [
+        ("plain", "id INTEGER PRIMARY KEY, name TEXT"),
+        ("lower_case", "id integer primary key, name TEXT"),
+        ("ascending", "id INTEGER PRIMARY KEY ASC, name TEXT"),
+        (
+            "with_autoincrement",
+            "id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT",
+        ),
+        (
+            "table_constraint",
+            "id INTEGER, name TEXT UNIQUE, PRIMARY KEY (id)",
+        ),
+        // 只有写成列约束的 DESC 才不是别名。
+        (
+            "table_constraint_desc",
+            "id INTEGER, name TEXT, PRIMARY KEY (id DESC)",
+        ),
+    ];
+    let others = [
+        ("column_desc", "id INTEGER PRIMARY KEY DESC, name TEXT", ""),
+        ("int_key", "id INT PRIMARY KEY, name TEXT", ""),
+        ("sized_key", "id INTEGER(10) PRIMARY KEY, name TEXT", ""),
+        ("text_key", "id TEXT PRIMARY KEY, name TEXT", ""),
+        (
+            "composite",
+            "id INTEGER, name TEXT, PRIMARY KEY (id, name)",
+            "",
+        ),
+        (
+            "without_rowid",
+            "id INTEGER PRIMARY KEY, name TEXT",
+            " WITHOUT ROWID",
+        ),
+        ("no_key", "id INTEGER, name TEXT", ""),
+    ];
+    let mut schema = format!(
+        "ATTACH {} AS other;\
+         CREATE TABLE other.plain (id INT PRIMARY KEY, name TEXT);",
+        sqlite_str(attached.to_str().unwrap())
+    );
+    for (table, columns) in aliases {
+        schema.push_str(&format!("CREATE TABLE {table} ({columns});"));
+    }
+    for (table, columns, options) in others {
+        schema.push_str(&format!("CREATE TABLE {table} ({columns}){options};"));
+    }
+    let conn = pool.get().await.unwrap();
+    conn.interact(move |conn| conn.execute_batch(&schema))
+        .await
+        .unwrap()
+        .unwrap();
+    drop(conn);
+
+    for (table, _) in aliases {
+        let columns = get_table_structure(&pool, "main", table).await.unwrap();
+        assert_eq!(columns[0].extra, "rowid", "{table}");
+        assert_eq!(columns[0].key, "PRI", "{table}");
+        assert!(!columns[0].nullable, "{table}");
+        assert_eq!(columns[1].extra, "", "{table}");
+
+        let row = |entries: &[(&str, JsonValue)]| {
+            entries
+                .iter()
+                .map(|(name, value)| (name.to_string(), value.clone()))
+                .collect::<HashMap<_, _>>()
+        };
+        // 表单提交的值都是文本。
+        let explicit = row(&[("id", json!("41")), ("name", json!("explicit"))]);
+        insert_row(&pool, "main", table, explicit).await.unwrap();
+        let omitted = row(&[("name", json!("omitted"))]);
+        insert_row(&pool, "main", table, omitted).await.unwrap();
+        let conn = pool.get().await.unwrap();
+        let ids = conn
+            .interact(move |conn| {
+                conn.prepare(&format!("SELECT id FROM {table} ORDER BY id"))?
+                    .query_map([], |row| row.get(0))?
+                    .collect::<rusqlite::Result<Vec<i64>>>()
+            })
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(ids, [41, 42], "{table}");
+    }
+    for (table, _, _) in others {
+        let columns = get_table_structure(&pool, "main", table).await.unwrap();
+        assert!(columns.iter().all(|c| c.extra.is_empty()), "{table}");
+    }
+    // 同名表按所在的库判断。
+    let columns = get_table_structure(&pool, "other", "plain").await.unwrap();
+    assert_eq!(columns[0].extra, "");
+
+    drop(pool);
+    let _ = fs::remove_file(path);
+    let _ = fs::remove_file(attached);
 }
 
 #[tokio::test]
