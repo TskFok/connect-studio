@@ -112,6 +112,7 @@ impl ManageConnection for SqlServerConnectionManager {
     }
 }
 
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const JS_MAX_SAFE_INTEGER: i64 = 9_007_199_254_740_991;
 const JS_MIN_SAFE_INTEGER: i64 = -9_007_199_254_740_991;
 const DAYS_0001_TO_1970: i64 = 719_162;
@@ -186,20 +187,55 @@ pub fn build_sqlserver_pool(
     let manager = SqlServerConnectionManager::new(tds);
     let pool = Pool::builder()
         .max_size(5)
-        .connection_timeout(Duration::from_secs(10))
+        .connection_timeout(CONNECT_TIMEOUT)
         .build_unchecked(manager);
     Ok(SqlServerPoolHandle { pool })
 }
 
+/// 说明证书为何未通过校验以及如何处理；不是证书错误时原样返回。
+fn describe_connect_error(error: &str) -> String {
+    let Some((_, reason)) = error.split_once("invalid peer certificate: ") else {
+        return error.to_string();
+    };
+    let summary = if reason.contains("UnsupportedCertVersion") {
+        "证书是旧的 X.509 v1 格式，通常由 SQL Server 自动生成"
+    } else if reason.contains("UnknownIssuer") {
+        "签发者不受信任"
+    } else if reason.contains("not valid for name") || reason.contains("NotValidForName") {
+        "证书与主机名不匹配"
+    } else if reason.contains("expired") || reason.contains("Expired") {
+        "证书已过期"
+    } else {
+        "证书无效"
+    };
+    format!(
+        "服务器证书未通过校验：{summary}（{reason}）。\
+         即使未勾选「使用 SSL / TLS」，登录时也会校验证书。\
+         请为服务器安装受信任的证书；证书由自有 CA 签发时，可选择 VERIFY_CA 并填写 CA 证书；\
+         仅在可信内网调试时，可选择「加密但不校验证书」"
+    )
+}
+
+/// 直接建立首个连接并放入连接池。
+///
+/// `pool.get()` 会在后台反复重试，超时后只返回 "Timed out in bb8"，
+/// 证书、登录或网络错误的原因都会丢失。
 pub async fn test_pool(pool: &SqlServerPool) -> Result<(), String> {
-    let mut client = pool
-        .get()
+    let mut client = tokio::time::timeout(CONNECT_TIMEOUT, pool.dedicated_connection())
         .await
-        .map_err(|e| normalize_sqlserver_error("获取连接失败", e.to_string()))?;
+        .map_err(|_| {
+            let seconds = CONNECT_TIMEOUT.as_secs();
+            normalize_sqlserver_error("连接超时", format!("{seconds} 秒内未能完成连接"))
+        })?
+        .map_err(|e| {
+            normalize_sqlserver_error("建立连接失败", describe_connect_error(&e.to_string()))
+        })?;
     client
         .simple_query("SELECT 1")
         .await
         .map_err(|e| normalize_sqlserver_error("查询测试失败", e.to_string()))?;
+    // 连接池已满时丢弃该连接即可，不影响测试结果。
+    let _ = pool.add(client);
     Ok(())
 }
 
