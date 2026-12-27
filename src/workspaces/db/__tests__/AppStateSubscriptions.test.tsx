@@ -367,6 +367,37 @@ describe("App 根订阅和侧栏拖动", () => {
     expect(screen.getByText(long)).toBeInTheDocument();
   });
 
+  it.each([
+    [
+      "最长的登录报错",
+      "连接 PostgreSQL 失败: 服务器的 pg_hba.conf 不允许该账号从当前主机连接；若服务器要求加密，请勾选「使用 SSL / TLS」",
+      false,
+    ],
+    [
+      "最短的证书报错",
+      "连接 MySQL 失败: 服务器证书未通过校验：证书已过期。请为服务器安装受信任的证书；自有 CA 签发的证书可选 VERIFY_CA 并填写 CA 证书；仅在可信内网调试时，可选「加密但不校验证书」",
+      true,
+    ],
+    ["90 字的报错", "错".repeat(90), false],
+    ["91 字的报错", "错".repeat(91), true],
+  ])("%s按长度决定是否停留", async (_name, error, stays) => {
+    await mountApp();
+    vi.useFakeTimers();
+    await act(async () => {
+      useConnectionStore.setState({ error, errorConnId: null });
+      await vi.advanceTimersByTimeAsync(100);
+    });
+    expect(screen.getByText(error)).toBeInTheDocument();
+
+    await act(() => vi.advanceTimersByTimeAsync(9_000));
+    await settle();
+
+    expect(screen.queryAllByText(error)).toHaveLength(stays ? 1 : 0);
+    expect(
+      screen.queryAllByRole("button", { name: "关闭提示" })
+    ).toHaveLength(stays ? 1 : 0);
+  });
+
   it("再次连接时关掉之前的长报错，立即再次失败的相同报错仍会显示", async () => {
     const long = `服务器证书未通过校验：${"请安装受信任的证书；".repeat(12)}`;
     const config = {
