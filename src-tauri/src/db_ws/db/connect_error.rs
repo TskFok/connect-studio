@@ -12,6 +12,9 @@ const TLS_UNAVAILABLE: &str = "服务器未启用 SSL / TLS";
 const CLIENT_CERTIFICATE_REQUIRED: &str =
     "服务器要求有效的客户端证书，请检查填写的客户端 PKCS#12 证书";
 
+const MYSQL_OUTDATED_TLS: &str = "服务器的加密方式过旧，无法建立加密连接，常见于 MySQL 5.7。\
+    请升级 MySQL，或取消勾选「使用 SSL / TLS」并改用 SSH 隧道";
+
 /// 证书未通过校验时的处理建议。
 pub(super) const CERTIFICATE_ADVICE: &str = "请为服务器安装受信任的证书；\
     自有 CA 签发的证书可选 VERIFY_CA 并填写 CA 证书；\
@@ -46,6 +49,13 @@ pub(super) fn certificate_problem(reason: &str) -> String {
     problem.to_string()
 }
 
+/// 从 rustls 的报错中取出服务器发来的 TLS 告警名称。
+fn tls_alert(message: &str) -> Option<&str> {
+    message
+        .split_once("received fatal alert: ")
+        .map(|(_, alert)| alert)
+}
+
 /// 说明证书导致的握手失败；其他错误返回 `None`。
 fn describe_certificate_error(message: &str) -> Option<String> {
     if let Some(reason) = split_certificate_error(message) {
@@ -55,8 +65,7 @@ fn describe_certificate_error(message: &str) -> Option<String> {
         ));
     }
     // 服务器不认可客户端证书时，通过 TLS 告警说明原因。
-    let (_, alert) = message.split_once("received fatal alert: ")?;
-    match alert {
+    match tls_alert(message)? {
         "CertificateRequired" => Some(CLIENT_CERTIFICATE_REQUIRED.to_string()),
         "BadCertificate"
         | "UnsupportedCertificate"
@@ -126,9 +135,19 @@ pub(super) fn describe_mysql_connect_error(error: &mysql_async::Error) -> String
             format!("请先检查用户名是否正确；若正确，则该账号的认证方式 {name} 暂不支持")
         }
         _ => describe_certificate_error(&original)
+            .or_else(|| describe_mysql_outdated_tls(&original))
             .or_else(|| describe_io_source(error, "MySQL"))
             .unwrap_or(original),
     }
+}
+
+/// 说明双方没有共同的加密方式导致的握手失败；其他错误返回 `None`。
+///
+/// MySQL 5.7 只接受 RSA / DHE 密钥交换，或只启用了 TLS 1.0 / 1.1，rustls 都不支持。
+/// MySQL 缺少客户端证书时返回登录错误，不会发送这两种告警。
+fn describe_mysql_outdated_tls(message: &str) -> Option<String> {
+    matches!(tls_alert(message)?, "HandshakeFailure" | "ProtocolVersion")
+        .then(|| MYSQL_OUTDATED_TLS.to_string())
 }
 
 fn describe_mysql_login_error(code: u16, message: &str) -> String {
@@ -376,6 +395,62 @@ mod tests {
         let mut packet = vec![payload.len() as u8, 0, 0, 0];
         packet.extend(payload);
         packet
+    }
+
+    /// 启动同意加密、收到 ClientHello 后以 `alert` 拒绝握手的 MySQL 服务端，返回端口。
+    fn start_mysql_tls_alert_server(alert: rustls::AlertDescription) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                stream.write_all(&mysql_greeting()).unwrap();
+                stream.read_exact(&mut [0; 36]).unwrap();
+                // 读完整个 ClientHello 再断开，否则客户端可能只看到连接被重置。
+                let mut header = [0; 5];
+                stream.read_exact(&mut header).unwrap();
+                let length = u16::from_be_bytes([header[3], header[4]]);
+                stream.read_exact(&mut vec![0; length.into()]).unwrap();
+                // TLS 1.2 记录：致命告警
+                let record = [21, 3, 3, 0, 2, 2, alert.into()];
+                stream.write_all(&record).unwrap();
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn outdated_mysql_tls_is_explained_on_both_entry_points() {
+        use rustls::AlertDescription;
+
+        for (alert, expected) in [
+            (AlertDescription::HandshakeFailure, MYSQL_OUTDATED_TLS),
+            (AlertDescription::ProtocolVersion, MYSQL_OUTDATED_TLS),
+            // 其他告警原因不明，保留原文。
+            (
+                AlertDescription::InternalError,
+                "Input/output error: Input/output error: received fatal alert: InternalError",
+            ),
+        ] {
+            for ssl_mode in ["required", "required_insecure"] {
+                let port = start_mysql_tls_alert_server(alert);
+                let config: crate::db_ws::models::types::ConnectionConfig =
+                    serde_json::from_value(serde_json::json!({
+                        "database_type": "mysql", "name": "t", "host": "127.0.0.1",
+                        "port": port, "username": "u", "password": "p", "database": null,
+                        "ssl_mode": ssl_mode,
+                    }))
+                    .unwrap();
+
+                let tested = ConnectionManager::test_connection(&config).await;
+                assert_eq!(tested.unwrap_err(), expected);
+                let opened = ConnectionManager::prepare_connection(config).await;
+                assert_eq!(
+                    opened.err().unwrap(),
+                    format!("连接 MySQL 失败: {expected}")
+                );
+            }
+        }
     }
 
     #[tokio::test]
