@@ -3,6 +3,7 @@ use crate::db_ws::db::adapter::{
     SqlServerDatabaseAdapter, SqliteDatabaseAdapter,
 };
 use crate::db_ws::db::clickhouse::{self, ClickHousePoolHandle};
+use crate::db_ws::db::connect_error::describe_mysql_connect_error;
 use crate::db_ws::db::postgres::{self, PostgresPoolHandle};
 use crate::db_ws::db::sqlite;
 use crate::db_ws::db::sqlserver::{self, SqlServerPoolHandle};
@@ -267,7 +268,7 @@ impl ConnectionManager {
         let conn = pool
             .get_conn()
             .await
-            .map_err(|e| format!("连接 MySQL 失败: {}", e))?;
+            .map_err(|e| format!("连接 MySQL 失败: {}", describe_mysql_connect_error(&e)))?;
         drop(conn);
 
         Ok((DatabasePoolHandle::MySql(pool), endpoint.tunnel))
@@ -528,7 +529,7 @@ impl ConnectionManager {
         let mut conn = pool
             .get_conn()
             .await
-            .map_err(|e| format!("连接测试失败: {}", e))?;
+            .map_err(|e| describe_mysql_connect_error(&e))?;
 
         // 执行一个简单的查询验证连接
         let _: Vec<String> = conn

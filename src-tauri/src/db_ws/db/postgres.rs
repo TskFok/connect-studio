@@ -1,4 +1,5 @@
 use crate::db_ws::db::batch_update::{build_batch_update_statements, BatchDialect};
+use crate::db_ws::db::connect_error::describe_postgres_connect_error;
 use crate::db_ws::db::exact_decimal::exact_decimal_to_json;
 use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 use crate::db_ws::db::postgres_error::format_pg_error;
@@ -223,8 +224,12 @@ pub async fn ping_pool(pool: &PgPool) -> bool {
     )
 }
 
+/// 验证新建的连接池可用；建连错误不带前缀，由调用方说明是哪个连接失败。
 pub async fn test_pool(pool: &PgPool) -> Result<(), String> {
-    let client = get_client_with_retry(pool).await?;
+    let client = pool
+        .get()
+        .await
+        .map_err(|e| describe_postgres_connect_error(&e))?;
     client
         .simple_query("SELECT 1")
         .await

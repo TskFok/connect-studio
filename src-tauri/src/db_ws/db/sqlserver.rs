@@ -1,5 +1,6 @@
 pub use crate::db_ws::db::batch_update::RowUpdate as SqlServerRowUpdate;
 use crate::db_ws::db::batch_update::{build_batch_update_statements, BatchDialect};
+use crate::db_ws::db::connect_error::describe_network_error;
 use crate::db_ws::db::dialect::SQLSERVER_DIALECT;
 use crate::db_ws::db::metadata_batch::{group_tables, normalize_databases};
 use crate::db_ws::db::result_budget::{collect_rows, ResultBudget};
@@ -194,8 +195,6 @@ pub fn build_sqlserver_pool(
 
 /// 用简短中文说明建连失败的原因，驱动的原文只写日志；无法归类时保留原文。
 fn describe_connect_error(error: &bb8_tiberius::Error) -> String {
-    use std::io::ErrorKind;
-
     let original = error.to_string();
     log::warn!("SQL Server 建立连接失败: {original}");
     let kind = match error {
@@ -209,23 +208,7 @@ fn describe_connect_error(error: &bb8_tiberius::Error) -> String {
     if let Some((_, reason)) = original.split_once("invalid peer certificate: ") {
         return describe_certificate_error(reason);
     }
-    // 域名解析失败没有对应的 ErrorKind，只能按标准库在 macOS / Linux 上的固定文案识别。
-    if original.contains("failed to lookup address information") {
-        return "找不到该主机，请检查主机地址".to_string();
-    }
-    match kind {
-        ErrorKind::ConnectionRefused => {
-            "服务器拒绝连接，请检查主机、端口，以及 SQL Server 是否已启动".to_string()
-        }
-        ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable => {
-            "无法到达服务器，请检查网络和主机地址".to_string()
-        }
-        ErrorKind::UnexpectedEof
-        | ErrorKind::ConnectionReset
-        | ErrorKind::ConnectionAborted
-        | ErrorKind::BrokenPipe => "服务器中断了连接，请确认主机和端口指向 SQL Server".to_string(),
-        _ => original,
-    }
+    describe_network_error(kind, &original, "SQL Server").unwrap_or(original)
 }
 
 /// 服务器拒绝登录的原因；其他错误保留服务器给出的说明和错误号。
@@ -2350,22 +2333,10 @@ mod tests {
     }
 
     #[test]
-    fn network_errors_are_explained_and_others_keep_the_original_reason() {
-        use std::io::{Error, ErrorKind};
+    fn unrecognized_network_errors_keep_the_original_reason() {
+        let error = std::io::Error::other("unexpected failure");
 
-        for (error, expected) in [
-            (
-                Error::other("failed to lookup address information: nodename not known"),
-                "找不到该主机，请检查主机地址",
-            ),
-            (
-                ErrorKind::HostUnreachable.into(),
-                "无法到达服务器，请检查网络和主机地址",
-            ),
-            (Error::other("unexpected failure"), "unexpected failure"),
-        ] {
-            assert_eq!(describe_connect_error(&error.into()), expected);
-        }
+        assert_eq!(describe_connect_error(&error.into()), "unexpected failure");
     }
 
     #[test]

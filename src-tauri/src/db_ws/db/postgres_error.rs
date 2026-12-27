@@ -9,15 +9,20 @@ pub fn format_pg_error(action: &str, e: tokio_postgres::Error) -> String {
     if let Some(db_err) = e.as_db_error() {
         format_pg_db_error_message(action, db_err.code(), db_err.message())
     } else {
-        let mut detail = e.to_string();
-        let mut source = e.source();
-        while let Some(cause) = source {
-            detail.push_str(": ");
-            detail.push_str(&cause.to_string());
-            source = cause.source();
-        }
-        format!("{}失败: {}", action, detail)
+        format!("{}失败: {}", action, error_detail(&e))
     }
+}
+
+/// 拼接完整错误链；驱动自身的文案只有错误分类，不含原因。
+pub(crate) fn error_detail(e: &tokio_postgres::Error) -> String {
+    let mut detail = e.to_string();
+    let mut source = e.source();
+    while let Some(cause) = source {
+        detail.push_str(": ");
+        detail.push_str(&cause.to_string());
+        source = cause.source();
+    }
+    detail
 }
 
 /// 将 SQLState + message 映射为可读错误（便于单测，无需构造真实 `tokio_postgres::Error`）。

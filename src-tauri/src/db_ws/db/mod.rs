@@ -2,6 +2,7 @@ pub mod adapter;
 pub mod batch_update;
 pub mod clickhouse;
 pub mod clickhouse_ddl;
+mod connect_error;
 pub mod connection;
 pub mod dialect;
 pub mod exact_decimal;
