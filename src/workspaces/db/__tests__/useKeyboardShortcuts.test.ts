@@ -2,7 +2,7 @@ import React from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render } from "@testing-library/react";
 import { useConnectionStore } from "../stores/connectionStore";
-import { useDatabaseStore } from "../stores/databaseStore";
+import { emptyConnState, useDatabaseStore } from "../stores/databaseStore";
 import { useThemeStore } from "../stores/themeStore";
 import { useKeyboardShortcuts } from "../hooks/useKeyboardShortcuts";
 
@@ -20,6 +20,7 @@ vi.mock("../services/tauriCommands", () => ({
   testConnection: vi.fn(),
   connect: vi.fn(),
   disconnect: vi.fn(),
+  invalidateSessionInfoCache: vi.fn(),
   listDatabases: vi.fn(),
   listTables: vi.fn(),
   listTablesBatch: vi.fn().mockResolvedValue([]),
@@ -93,6 +94,46 @@ describe("键盘快捷键系统 (逻辑测试)", () => {
       // 无活跃连接直接 disconnect
       await useConnectionStore.getState().disconnect();
       expect(useConnectionStore.getState().activeConnection).toBeNull();
+    });
+
+    it("只清理被断开的连接，其他连接的 SQL 草稿保留", async () => {
+      const connection = (connId: string) => ({
+        connId,
+        config: { host: connId, port: 3306, name: connId, username: "root" },
+      });
+      const draft = (id: string) => ({
+        ...emptyConnState(),
+        openTabs: [{ type: "sql" as const, id }],
+        sqlTabContents: { [id]: `SELECT '${id}'` },
+      });
+      useConnectionStore.setState({
+        activeConnections: { a: connection("a"), b: connection("b") },
+        activeConnId: "a",
+        activeConnection: connection("a"),
+      });
+      useDatabaseStore.setState({
+        activeConnId: "a",
+        connectionStates: { a: draft("draft-a"), b: draft("draft-b") },
+      });
+      vi.mocked(api.disconnect).mockResolvedValue(undefined);
+      render(
+        React.createElement(() => {
+          useKeyboardShortcuts();
+          return null;
+        })
+      );
+
+      window.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true })
+      );
+
+      await vi.waitFor(() =>
+        expect(useConnectionStore.getState().activeConnId).toBe("b")
+      );
+      expect(api.disconnect).toHaveBeenCalledExactlyOnceWith("a");
+      const { connectionStates, sqlTabContents } = useDatabaseStore.getState();
+      expect(Object.keys(connectionStates)).toEqual(["b"]);
+      expect(sqlTabContents).toEqual({ "draft-b": "SELECT 'draft-b'" });
     });
   });
 

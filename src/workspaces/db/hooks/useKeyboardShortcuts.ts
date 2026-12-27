@@ -26,7 +26,6 @@ export function useKeyboardShortcuts() {
   const activeConnection = useConnectionStore((s) => s.activeConnection);
   const disconnectFn = useConnectionStore((s) => s.disconnect);
   const refresh = useDatabaseStore((s) => s.refresh);
-  const resetDb = useDatabaseStore((s) => s.reset);
   const selectedDatabase = useDatabaseStore((s) => s.selectedDatabase);
   const selectedTable = useDatabaseStore((s) => s.selectedTable);
   const tableContentActiveTab = useDatabaseStore((s) => s.tableContentActiveTab);
@@ -85,7 +84,6 @@ export function useKeyboardShortcuts() {
           if (isEditable) return; // 不在输入框中拦截
           e.preventDefault();
           if (activeConnection) {
-            resetDb();
             void disconnectFn();
           }
           break;
@@ -112,7 +110,6 @@ export function useKeyboardShortcuts() {
       activeConnection,
       disconnectFn,
       refresh,
-      resetDb,
       toggleTheme,
       selectedDatabase,
       selectedTable,
