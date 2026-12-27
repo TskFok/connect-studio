@@ -65,6 +65,13 @@ async function mountApp() {
   return { ...view, onRender, settingsWrites };
 }
 
+/** 状态在 act 结束时才提交，分段推进才能走完“标记关闭 → 退场动画 → 移除”。 */
+async function settle() {
+  for (let i = 0; i < 4; i++) {
+    await act(() => vi.advanceTimersByTimeAsync(500));
+  }
+}
+
 describe("App 根订阅和侧栏拖动", () => {
   beforeEach(() => {
     vi.mocked(api.listSavedConnections).mockResolvedValue([]);
@@ -369,12 +376,6 @@ describe("App 根订阅和侧栏拖动", () => {
     };
     await mountApp();
     vi.useFakeTimers();
-    // 状态在 act 结束时才提交，分段推进才能走完“标记关闭 → 退场动画 → 移除”。
-    const settle = async () => {
-      for (let i = 0; i < 4; i++) {
-        await act(() => vi.advanceTimersByTimeAsync(500));
-      }
-    };
 
     vi.mocked(api.connect).mockRejectedValue(long);
     await act(() => useConnectionStore.getState().connect(config));
@@ -421,6 +422,47 @@ describe("App 根订阅和侧栏拖动", () => {
     await settle();
     expect(useConnectionStore.getState().activeConnId).toBe("conn-new");
     expect(screen.getByText(unrelated)).toBeInTheDocument();
+  });
+
+  it("打开编辑表单时关掉之前的长报错，载入失败时保留", async () => {
+    const long = `服务器证书未通过校验：${"请安装受信任的证书；".repeat(12)}`;
+    const { showEditConnectionForm, hideConnectionForm } =
+      useConnectionStore.getState();
+    await mountApp();
+    vi.useFakeTimers();
+    const showLongError = async () => {
+      act(() => useConnectionStore.setState({ error: long }));
+      await settle();
+      expect(screen.getAllByText(long)).toHaveLength(1);
+    };
+    await showLongError();
+
+    vi.mocked(api.getDecryptedConnection).mockRejectedValueOnce("读取失败");
+    await act(() => showEditConnectionForm("saved"));
+    await settle();
+    expect(screen.getByText("读取失败")).toBeInTheDocument();
+    expect(screen.getByText(long)).toBeInTheDocument();
+
+    vi.mocked(api.getDecryptedConnection).mockResolvedValue({
+      id: "saved",
+      name: "测试库",
+      host: "database.internal",
+      port: 1433,
+      username: "sa",
+    });
+    await act(() => showEditConnectionForm("saved"));
+    await settle();
+    expect(useConnectionStore.getState().showConnectionForm).toBe(true);
+    expect(screen.queryByText(long)).toBeNull();
+
+    // 表单打开期间和关闭表单时，新的长报错都要保留；再次编辑才关闭。
+    await showLongError();
+    act(() => hideConnectionForm());
+    await settle();
+    expect(screen.getByText(long)).toBeInTheDocument();
+    await act(() => showEditConnectionForm("saved"));
+    await settle();
+    expect(screen.queryByText(long)).toBeNull();
   });
 
   it("100 次同帧移动预览不提交 App，松手只写一次真实 persist", async () => {
