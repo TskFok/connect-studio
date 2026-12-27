@@ -50,6 +50,18 @@ async function selectFile(name: string) {
   });
 }
 
+function fillRequiredFields() {
+  for (const [name, value] of [
+    ["连接名称", "新连接"],
+    ["主机地址", "db.example.com"],
+    ["用户名", "root"],
+  ]) {
+    fireEvent.change(screen.getByRole("textbox", { name }), {
+      target: { value },
+    });
+  }
+}
+
 describe("ConnectionForm database type defaults", () => {
   beforeEach(() => {
     renderToaster();
@@ -424,6 +436,78 @@ describe("ConnectionForm database type defaults", () => {
     await waitFor(() => {
       expect(mockApi.saveConnection).toHaveBeenCalledWith(config);
     });
+  });
+
+  it("新建连接保存并连接时，建立的连接对应到已保存的配置", async () => {
+    mockApi.saveConnection.mockResolvedValue(undefined);
+    mockApi.listSavedConnections.mockResolvedValue([]);
+    mockApi.getDecryptedConnection.mockImplementation(async () => {
+      return mockApi.saveConnection.mock.calls[0][0];
+    });
+    mockApi.connect.mockResolvedValue("conn-new");
+    render(<ConnectionForm />);
+    fillRequiredFields();
+
+    fireEvent.click(screen.getByRole("button", { name: "保存并连接" }));
+
+    await waitFor(() =>
+      expect(useConnectionStore.getState().activeConnId).toBe("conn-new")
+    );
+    const savedId = mockApi.saveConnection.mock.calls[0][0].id;
+    expect(savedId).toBeTruthy();
+    expect(useConnectionStore.getState().activeConnection?.config.id).toBe(
+      savedId
+    );
+  });
+
+  it("保存失败时不继续连接", async () => {
+    mockApi.saveConnection.mockRejectedValue("磁盘已满");
+    render(<ConnectionForm />);
+    fillRequiredFields();
+
+    fireEvent.click(screen.getByRole("button", { name: "保存并连接" }));
+
+    await waitFor(() =>
+      expect(useConnectionStore.getState().error).toBe("磁盘已满")
+    );
+    expect(mockApi.getDecryptedConnection).not.toHaveBeenCalled();
+    expect(mockApi.connect).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["连接名称", "新名称", false],
+    ["主机地址", "new-host", true],
+  ])("只保存已连接配置的%s时，按需提示重新连接", async (field, value, hint) => {
+    const config = {
+      id: "a",
+      database_type: "mysql" as const,
+      name: "A",
+      host: "a-host",
+      port: 3306,
+      username: "root",
+    };
+    const connection = { connId: "conn-a", config };
+    mockApi.saveConnection.mockResolvedValue(undefined);
+    mockApi.listSavedConnections.mockResolvedValue([config]);
+    useConnectionStore.setState({
+      editingConnection: config,
+      activeConnections: { "conn-a": connection },
+      activeConnId: "conn-a",
+      activeConnection: connection,
+    });
+    render(<ConnectionForm />);
+    fireEvent.change(screen.getByRole("textbox", { name: field }), {
+      target: { value },
+    });
+
+    // 提示容器异步挂载消息，多等一拍再判断有无。
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "保存" }));
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    expect(mockApi.saveConnection).toHaveBeenCalledTimes(1);
+    expect(screen.queryAllByText(/重新连接后生效/)).toHaveLength(hint ? 1 : 0);
   });
 
   it("提交时标出全部无效字段，改正后立即消除对应提示", () => {

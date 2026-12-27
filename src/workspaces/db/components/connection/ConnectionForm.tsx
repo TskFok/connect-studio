@@ -22,7 +22,11 @@ import {
 import { Plug, Save, Zap } from "lucide-react";
 import { useConnectionStore } from "../../stores/connectionStore";
 import type { ConnectionConfig, DatabaseType } from "../../types";
-import { defaultPortForDatabaseType } from "../../utils/connectionConfig";
+import {
+  defaultPortForDatabaseType,
+  sameConnectionSettings,
+} from "../../utils/connectionConfig";
+import { toast } from "../../utils/toast";
 import {
   ConnectionEditorBanner,
   ConnectionEditorField,
@@ -147,14 +151,25 @@ export function ConnectionForm() {
 
   const handleSave = async () => {
     const config = submitForm();
-    if (config) await saveConnection(config);
+    if (!config || !(await saveConnection(config))) return;
+    const awaitingReconnect = Object.values(
+      useConnectionStore.getState().activeConnections
+    ).some(
+      (conn) =>
+        conn.config.id === config.id &&
+        !sameConnectionSettings(conn.config, config)
+    );
+    if (config.id && awaitingReconnect) {
+      toast.info("已保存。当前连接仍使用原设置，重新连接后生效");
+    }
   };
 
   const handleSaveAndConnect = async () => {
     const config = submitForm();
     if (!config) return;
-    await saveConnection(config);
-    await connect(config);
+    // 先确定 ID：建立的连接要能对应到这份已保存的配置，之后编辑时才会重连它。
+    config.id ??= crypto.randomUUID();
+    if (await saveConnection(config)) await connect(config);
   };
 
   const safetyFields = (

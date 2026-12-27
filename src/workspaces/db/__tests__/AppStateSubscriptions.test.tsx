@@ -76,6 +76,7 @@ describe("App 根订阅和侧栏拖动", () => {
       showConnectionForm: false,
       loading: false,
       error: null,
+      errorConnId: null,
     });
     useDatabaseStore.getState().reset();
     useSettingsStore.setState({
@@ -245,6 +246,57 @@ describe("App 根订阅和侧栏拖动", () => {
     }
   );
 
+  it("新连接被拒绝时照常提示，不清理正在使用的连接", async () => {
+    const connectionA = {
+      connId: "conn-a",
+      config: { name: "A", host: "a", port: 3306, username: "root" },
+    };
+    useConnectionStore.setState({
+      activeConnections: { "conn-a": connectionA },
+      activeConnId: "conn-a",
+      activeConnection: connectionA,
+    });
+    const error =
+      "连接 MySQL 失败: Input/output error: Connection refused (os error 61)";
+    vi.mocked(api.connect).mockRejectedValueOnce(error);
+    await mountApp();
+
+    await act(async () => {
+      await useConnectionStore
+        .getState()
+        .connect({ name: "X", host: "x", port: 3306, username: "root" });
+    });
+
+    expect(screen.getByText(error)).toBeInTheDocument();
+    expect(api.forceDisconnect).not.toHaveBeenCalled();
+    expect(useConnectionStore.getState().activeConnId).toBe("conn-a");
+  });
+
+  it("断线错误属于非当前连接时只清理该连接", async () => {
+    const [connectionA, connectionB] = ["a", "b"].map((name) => ({
+      connId: `conn-${name}`,
+      config: { name, host: name, port: 3306, username: "root" },
+    }));
+    useConnectionStore.setState({
+      activeConnections: { "conn-a": connectionA, "conn-b": connectionB },
+      activeConnId: "conn-a",
+      activeConnection: connectionA,
+    });
+    vi.mocked(api.forceDisconnect).mockResolvedValue(undefined);
+    vi.mocked(api.disconnect).mockRejectedValueOnce("Broken pipe (os error 32)");
+    await mountApp();
+
+    await act(async () => {
+      await useConnectionStore.getState().disconnect("conn-b");
+    });
+
+    expect(api.forceDisconnect).toHaveBeenCalledExactlyOnceWith("conn-b");
+    expect(useConnectionStore.getState().activeConnId).toBe("conn-a");
+    expect(Object.keys(useConnectionStore.getState().activeConnections)).toEqual(
+      ["conn-a"]
+    );
+  });
+
   it("活跃会话真正断开时仍清理当前连接", async () => {
     const connection = {
       connId: "conn-dead",
@@ -266,6 +318,7 @@ describe("App 根订阅和侧栏拖动", () => {
     await act(async () => {
       useConnectionStore.setState({
         error: "获取连接失败: Connection reset by peer (os error 54)",
+        errorConnId: "conn-dead",
       });
     });
 
