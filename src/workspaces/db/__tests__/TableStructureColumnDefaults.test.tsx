@@ -160,6 +160,12 @@ describe("表结构新增列的类型默认值", () => {
     ["mysql", "int(10) unsigned zerofill"],
     ["postgres", "MyStatus"],
     ["postgres", "timestamp(6) with time zone"],
+    ["postgres", "text[]"],
+    ["postgres", "character varying(10)[]"],
+    ["postgres", "numeric(10,2)[]"],
+    ["postgres", '"Status"[]'],
+    ["postgres", 'public."MyEnum"'],
+    ["postgres", '"My(Enum"'],
   ] as const)("%s 未改类型时原样提交 %s", async (databaseType, columnType) => {
     renderStructure(databaseType, columnType);
     fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));

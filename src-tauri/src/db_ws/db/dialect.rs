@@ -124,6 +124,15 @@ fn dollar_quote_tag(sql: &str) -> Option<&str> {
     valid.then(|| &sql[..=end])
 }
 
+/// 去掉注释，其余的词以一个空格相连，供按文本判断 SQLite 和 SQL Server 语句。
+fn without_comments(sql: &str, nested_comments: bool) -> String {
+    sql_tokens(sql, nested_comments)
+        .filter(|token| token.kind != SqlTokenKind::Comment)
+        .map(|token| token.text)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 /// 一次提交的语句会全部执行，因此每一条都必须只读。
 fn every_statement(tokens: &[String], is_read_only: impl Fn(&[String]) -> bool) -> bool {
     tokens
@@ -225,12 +234,9 @@ impl PostgresDialect {
     }
 
     pub fn sql_editor_allowed_on_read_only_connection(&self, sql: &str) -> bool {
-        let upper = sql.trim().to_uppercase();
-        ["SELECT", "WITH", "SHOW", "EXPLAIN", "TABLE ", "VALUES"]
-            .iter()
-            .any(|keyword| upper.starts_with(keyword))
-            && statement_tokens(sql, true)
-                .is_some_and(|tokens| every_statement(&tokens, |s| self.statement_is_read_only(s)))
+        statement_tokens(sql, true).is_some_and(|tokens| {
+            !tokens.is_empty() && every_statement(&tokens, |s| self.statement_is_read_only(s))
+        })
     }
 
     fn statement_is_read_only(&self, statement: &[String]) -> bool {
@@ -324,7 +330,7 @@ impl SqliteDialect {
     }
 
     pub fn sql_editor_allowed_on_read_only_connection(&self, sql: &str) -> bool {
-        let upper = sql.trim().to_uppercase();
+        let upper = without_comments(sql, false).to_uppercase();
         if upper.starts_with("WITH") {
             return self.with_statement_main_is_select(&upper)
                 && !self.with_statement_contains_write(&upper);
@@ -589,8 +595,18 @@ impl SqlServerDialect {
     pub fn sql_editor_allowed_on_read_only_connection(&self, sql: &str) -> bool {
         // SQL Server 没有 EXPLAIN 语句：它被当作存储过程调用，报“找不到存储过程”后继续执行
         // 后面的语句，`EXPLAIN DELETE ...` 会真正删除数据。
-        let upper = self.trim_leading_statement_separators(sql).to_uppercase();
-        !self.starts_with_keyword(&upper, "EXPLAIN")
+        let statement = without_comments(sql, true);
+        let upper = self
+            .trim_leading_statement_separators(&statement)
+            .to_uppercase();
+        // 单独的回车是否结束行注释无法确定，其后可能是会执行的语句。
+        let ambiguous_comment = sql_tokens(sql, true).any(|token| {
+            token.kind == SqlTokenKind::Comment
+                && token.text.starts_with("--")
+                && token.text.trim_end_matches('\r').contains('\r')
+        });
+        !ambiguous_comment
+            && !self.starts_with_keyword(&upper, "EXPLAIN")
             && self.sql_editor_returns_result_set(sql)
             && !self.batch_contains_write(sql)
     }
@@ -667,7 +683,10 @@ impl SqlServerDialect {
     }
 
     pub fn sql_editor_returns_result_set(&self, sql: &str) -> bool {
-        let upper = self.trim_leading_statement_separators(sql).to_uppercase();
+        let statement = without_comments(sql, true);
+        let upper = self
+            .trim_leading_statement_separators(&statement)
+            .to_uppercase();
         if upper.is_empty() {
             return false;
         }
@@ -681,7 +700,8 @@ impl SqlServerDialect {
             return !self.with_statement_contains_write(&upper)
                 && !self.select_statement_contains_write(&upper[main_select_idx..]);
         }
-        if self.starts_with_keyword(&upper, "SELECT") {
+        // 查询可以放在括号里，但括号里不能使用 WITH。
+        if self.starts_with_keyword(upper.trim_start_matches(['(', ' ']), "SELECT") {
             return !self.select_statement_contains_write(&upper);
         }
         self.starts_with_keyword(&upper, "EXPLAIN")
@@ -1188,6 +1208,248 @@ mod tests {
                 "{sql} should be rejected on read-only connections"
             );
         }
+    }
+
+    /// 在 PostgreSQL、SQLite 和 SQL Server 上结论相同的语句。
+    fn read_only_checks() -> [(&'static str, fn(&str) -> bool); 3] {
+        [
+            ("postgres", |sql| {
+                POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection(sql)
+            }),
+            ("sqlite", |sql| {
+                SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(sql)
+            }),
+            ("sqlserver", |sql| {
+                SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql)
+            }),
+        ]
+    }
+
+    #[test]
+    fn read_only_queries_may_start_with_comments() {
+        for (database, allowed) in read_only_checks() {
+            for sql in [
+                "-- 注释\nSELECT 1",
+                "-- 注释\r\nSELECT 1",
+                "/* x */ SELECT 1",
+                "/* x */SELECT 1",
+                "\n  -- a\n/* b\n */\t-- c\nSELECT 1 -- d",
+                "-- c\nWITH a AS (SELECT 1) SELECT * FROM a",
+                "WITH a AS (SELECT 1) -- c\nSELECT * FROM a",
+                "WITH /* c */ a /* ( */ AS (/* ) */ SELECT 1), b AS (SELECT 2) SELECT * FROM a",
+                "/* DELETE FROM t; */ SELECT '-- x', '/* y' FROM t",
+                "/* - */ -- /*\nSELECT 1",
+            ] {
+                assert!(allowed(sql), "{database} should allow {sql}");
+            }
+        }
+    }
+
+    #[test]
+    fn read_only_comments_do_not_hide_writes() {
+        for (database, allowed) in read_only_checks() {
+            for sql in [
+                "-- SELECT 1\nINSERT INTO t VALUES (1)",
+                "/* SELECT 1 */ UPDATE t SET a = 1",
+                "/* SELECT */ DELETE FROM t",
+                "-- SELECT\nDROP TABLE t",
+                "-- c\nCREATE TABLE t (id int)",
+                "/**/ALTER TABLE t ADD b int",
+                "/* c */ TRUNCATE TABLE t",
+                "-- c\nWITH x AS (SELECT 1) DELETE FROM t",
+                "/* c */ WITH x AS (SELECT 1) INSERT INTO t SELECT * FROM x",
+                "WITH x AS (SELECT 1) /* SELECT */ UPDATE t SET a = 1",
+                "-- c\nWITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x",
+                "/* c */ WITH x AS (/* c */ UPDATE t SET a = 1 RETURNING *) SELECT * FROM x",
+                "WITH x AS/**/(/**/INSERT INTO t VALUES (1) RETURNING *) SELECT * FROM x",
+                // 注释里的括号和 SELECT 不能冒充主语句。
+                "WITH x AS (SELECT 1 /* ) SELECT */) DELETE FROM t",
+                "WITH x AS (SELECT 1 -- ) SELECT\n) DELETE FROM t",
+                // 括号、引号里的内容不是语句开头。
+                "(DELETE FROM t)",
+                "/* c */ (INSERT INTO t VALUES (1))",
+                "( -- SELECT\nUPDATE t SET a = 1)",
+                "(WITH x AS (SELECT 1) DELETE FROM t)",
+                "'SELECT' DELETE FROM t",
+                // `#` 不是注释。
+                "# c\nSELECT 1",
+                "#\nDELETE FROM t",
+                // 没有可执行的语句，或注释没有闭合。
+                "",
+                "-- SELECT 1",
+                "/* SELECT 1 */",
+                "/* SELECT 1",
+                "/* c */ (",
+                "()",
+            ] {
+                assert!(!allowed(sql), "{database} should reject {sql}");
+            }
+        }
+    }
+
+    #[test]
+    fn read_only_block_comments_nest_only_where_the_database_nests_them() {
+        // 嵌套时 `*/ SELECT 1 /* */` 仍在注释里，不嵌套时首个 `*/` 就结束注释。
+        let nested_select = "/* a /* b */ DELETE FROM t */ SELECT 1";
+        let nested_delete = "/* a /* b */ SELECT 1 /* */ */ DELETE FROM t";
+        let flat_select = "/* a /* b */ SELECT 1";
+        for (database, allowed) in read_only_checks() {
+            let nests = database != "sqlite";
+            assert_eq!(allowed(nested_select), nests, "{database}");
+            assert_eq!(allowed(flat_select), !nests, "{database}");
+        }
+        assert!(!POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection(nested_delete));
+        assert!(!SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(nested_delete));
+        assert!(!SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(
+            "/* a /* b */ DELETE FROM t -- */ SELECT 1"
+        ));
+    }
+
+    #[test]
+    fn read_only_parenthesized_queries_follow_database_grammar() {
+        for sql in [
+            "(SELECT 1)",
+            "((SELECT 1))",
+            "/* c */ ( -- c\n SELECT 1 )",
+            "(SELECT 1) UNION (SELECT 2)",
+            "(SELECT 1) ORDER BY 1",
+        ] {
+            assert!(
+                POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql}"
+            );
+            assert!(
+                SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql}"
+            );
+            assert!(
+                !SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql}"
+            );
+        }
+        for sql in [
+            "(SELECT 1); DELETE FROM t",
+            "(SELECT * INTO t2 FROM t)",
+            "((SELECT 1)); DROP TABLE t",
+        ] {
+            assert!(
+                !POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql}"
+            );
+            assert!(
+                !SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql}"
+            );
+        }
+        // PostgreSQL 允许括号里使用 WITH，SQL Server 不允许。
+        let with = "(WITH x AS (SELECT 1 AS a) SELECT * FROM x)";
+        assert!(POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection(with));
+        assert!(!SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(with));
+        assert!(
+            !POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection(
+                "(WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x)"
+            )
+        );
+    }
+
+    #[test]
+    fn postgres_read_only_explain_and_show_may_follow_comments() {
+        for sql in [
+            "-- c\nSHOW search_path",
+            "/* c */ EXPLAIN DELETE FROM t",
+            "-- c\nEXPLAIN ANALYZE SELECT 1",
+            "/* c */ TABLE t",
+            "-- c\nVALUES (1)",
+        ] {
+            assert!(
+                POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be allowed on read-only connections"
+            );
+        }
+        for sql in [
+            "-- c\nEXPLAIN ANALYZE DELETE FROM t",
+            "/* c */ EXPLAIN /* c */ (ANALYZE) UPDATE t SET a = 1",
+            "-- c\rDELETE FROM t",
+            "-- c\nSELECT 1; DELETE FROM t",
+            "(EXPLAIN ANALYZE DELETE FROM t)",
+            "/* c */ CALL p()",
+            "-- c\nDO $$ BEGIN DELETE FROM t; END $$",
+            "/* c */ COPY t FROM '/tmp/x'",
+            "-- c\nSET ROLE admin",
+        ] {
+            assert!(
+                !POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+        }
+    }
+
+    #[test]
+    fn sqlite_read_only_pragma_and_explain_may_follow_comments() {
+        for sql in [
+            "-- c\nPRAGMA table_info(users)",
+            "/* c */ PRAGMA /* c */ integrity_check",
+            "-- c\nEXPLAIN DELETE FROM t",
+            "WITH x AS (SELECT ']' AS [a b], \"c)\" FROM t) SELECT * FROM x",
+        ] {
+            assert!(
+                SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be allowed on read-only connections"
+            );
+        }
+        for sql in [
+            "-- c\nPRAGMA journal_mode=WAL",
+            "/* PRAGMA table_info(t) */ PRAGMA user_version = 1",
+            "-- c\nATTACH 'x' AS aux",
+            "/* c */ VACUUM",
+            "-- c\nREPLACE INTO t VALUES (1)",
+            "-- c\rSELECT 1",
+        ] {
+            assert!(
+                !SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+        }
+    }
+
+    #[test]
+    fn sqlserver_read_only_comments_and_parentheses_do_not_hide_writes() {
+        for sql in [
+            "/* c */ ;WITH x AS (SELECT 1 AS id) SELECT * FROM x",
+            "-- c\nSET SHOWPLAN_TEXT ON; /* c */ SELECT * FROM users; SET SHOWPLAN_TEXT OFF",
+        ] {
+            assert!(
+                SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be allowed on read-only connections"
+            );
+        }
+        for sql in [
+            "SELECT 1 DELETE FROM t",
+            "-- c\nSELECT 1 DELETE FROM t",
+            "(SELECT 1) DELETE FROM t",
+            "/* c */ (SELECT 1) EXEC sp_who2",
+            "(SELECT 1); DISABLE TRIGGER tr ON t",
+            "/* c */ EXEC sp_who2",
+            "-- c\nsp_rename 'a', 'b'",
+            "/* c */ MERGE t USING s ON 1 = 1 WHEN MATCHED THEN DELETE;",
+            "/* SELECT */ SELECT 1 /* c */ INTO t2",
+            "-- c\nSET NOCOUNT ON",
+            // EXPLAIN 会被当作存储过程名，后面的语句照常执行。
+            "-- c\nEXPLAIN DELETE FROM t",
+            "/* c */ EXPLAIN SELECT 1",
+            "; /* c */ EXPLAIN SELECT 1",
+            // 单独的回车是否结束行注释无法确定。
+            "-- c\rDELETE FROM t\nSELECT 1",
+            "SELECT 1 -- c\rDELETE FROM t",
+        ] {
+            assert!(
+                !SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+        }
+        assert!(SQLSERVER_DIALECT.leaves_session_unchanged("-- c\n(SELECT 1)"));
+        assert!(!SQLSERVER_DIALECT.leaves_session_unchanged("-- c\nSELECT 1 BEGIN TRAN"));
+        assert!(!SQLSERVER_DIALECT.leaves_session_unchanged("/* c */ USE app"));
     }
 
     #[test]

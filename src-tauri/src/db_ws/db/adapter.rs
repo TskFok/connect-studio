@@ -595,13 +595,17 @@ fn database_info_without_charset(database: &str) -> DatabaseInfo {
     }
 }
 
-fn validate_column(column_type: &str, extra: &str) -> Result<(), String> {
-    validate_column_type(column_type)?;
+fn validate_column(
+    database_type: DatabaseType,
+    column_type: &str,
+    extra: &str,
+) -> Result<(), String> {
+    validate_column_type(database_type, column_type)?;
     validate_column_extra(extra)
 }
 
 fn validate_postgres_alter_column(request: &AlterColumnRequest) -> Result<(), String> {
-    validate_column(&request.column_type, &request.extra)?;
+    validate_column(DatabaseType::Postgres, &request.column_type, &request.extra)?;
     // PostgreSQL 不支持像 MySQL 那样的 FIRST/AFTER 列重排。
     if request.column_placement.is_some() {
         return Err(POSTGRES_COLUMN_PLACEMENT_UNSUPPORTED.to_string());
@@ -808,7 +812,7 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
         request: &'a AddColumnRequest,
     ) -> DdlFuture<'a> {
         Box::pin(async move {
-            validate_column(&request.column_type, &request.extra)?;
+            validate_column(self.database_type(), &request.column_type, &request.extra)?;
             mysql_ddl::add_column(&self.pool, database, table, request).await
         })
     }
@@ -821,7 +825,7 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
         on_committed: &'a (dyn Fn() + Send + Sync),
     ) -> DdlFuture<'a> {
         Box::pin(async move {
-            validate_column(&request.column_type, &request.extra)?;
+            validate_column(self.database_type(), &request.column_type, &request.extra)?;
             mysql_ddl::alter_column(&self.pool, database, table, request, on_committed).await
         })
     }
@@ -869,7 +873,7 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
         table: &str,
         request: &AddColumnRequest,
     ) -> Result<Vec<String>, String> {
-        validate_column(&request.column_type, &request.extra)?;
+        validate_column(self.database_type(), &request.column_type, &request.extra)?;
         Ok(vec![mysql_ddl::build_add_column_sql(
             database, table, request,
         )])
@@ -882,7 +886,7 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
         request: &'a AlterColumnRequest,
     ) -> DdlFuture<'a, Vec<String>> {
         Box::pin(async move {
-            validate_column(&request.column_type, &request.extra)?;
+            validate_column(self.database_type(), &request.column_type, &request.extra)?;
             mysql_ddl::preview_alter_column(&self.pool, database, table, request).await
         })
     }
@@ -1506,7 +1510,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
     ) -> DdlFuture<'a> {
         // PostgreSQL 总是在末尾添加列，`after_column` 不生效。
         Box::pin(async move {
-            validate_column(&request.column_type, &request.extra)?;
+            validate_column(self.database_type(), &request.column_type, &request.extra)?;
             postgres_ddl::add_column(&self.handle.pool, database, table, request).await
         })
     }
@@ -1573,7 +1577,7 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
         table: &str,
         request: &AddColumnRequest,
     ) -> Result<Vec<String>, String> {
-        validate_column(&request.column_type, &request.extra)?;
+        validate_column(self.database_type(), &request.column_type, &request.extra)?;
         Ok(postgres_ddl::build_add_column_sqls(
             database, table, request,
         ))
@@ -2844,7 +2848,7 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
         request: &'a AddColumnRequest,
     ) -> DdlFuture<'a> {
         Box::pin(async move {
-            validate_column_type(&request.column_type)?;
+            validate_column_type(self.database_type(), &request.column_type)?;
             sqlserver_ddl::add_column(&self.pool, database, table, request).await
         })
     }
@@ -2857,7 +2861,7 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
         _on_committed: &'a (dyn Fn() + Send + Sync),
     ) -> DdlFuture<'a> {
         Box::pin(async move {
-            validate_column_type(&request.column_type)?;
+            validate_column_type(self.database_type(), &request.column_type)?;
             sqlserver_ddl::alter_column(&self.pool, database, table, request).await
         })
     }
@@ -2908,7 +2912,7 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
         table: &str,
         request: &AddColumnRequest,
     ) -> Result<Vec<String>, String> {
-        validate_column_type(&request.column_type)?;
+        validate_column_type(self.database_type(), &request.column_type)?;
         sqlserver_ddl::build_add_column_sqls(database, table, request)
     }
 
@@ -2919,7 +2923,7 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
         request: &'a AlterColumnRequest,
     ) -> DdlFuture<'a, Vec<String>> {
         Box::pin(async move {
-            validate_column_type(&request.column_type)?;
+            validate_column_type(self.database_type(), &request.column_type)?;
             sqlserver_ddl::preview_alter_column(&self.pool, database, table, request).await
         })
     }
@@ -3616,7 +3620,7 @@ impl DatabaseAdapter for ClickHouseDatabaseAdapter {
         request: &AddColumnRequest,
     ) -> Result<Vec<String>, String> {
         // 预览先报告列类型错误，执行则直接提示不支持。
-        validate_column_type(&request.column_type)?;
+        validate_column_type(self.database_type(), &request.column_type)?;
         Err(CLICKHOUSE_ADD_COLUMN_UNSUPPORTED.to_string())
     }
 

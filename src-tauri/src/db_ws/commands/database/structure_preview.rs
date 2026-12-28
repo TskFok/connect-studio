@@ -60,11 +60,11 @@ pub async fn preview_create_table(
     database: String,
     request: CreateTableRequest,
 ) -> Result<Vec<String>, String> {
-    super::validate_create_table_request(&request)?;
     let adapter = state
         .connection_manager
         .lock()
         .await
         .get_adapter_and_touch(&conn_id)?;
+    super::validate_create_table_request(adapter.database_type(), &request)?;
     adapter.create_table_sqls(&database, &request)
 }

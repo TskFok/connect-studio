@@ -2,6 +2,7 @@ use crate::db_ws::db::dialect::{
     MYSQL_DIALECT, POSTGRES_DIALECT, SQLITE_DIALECT, SQLSERVER_DIALECT,
 };
 use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
+use crate::db_ws::models::types::DatabaseType;
 use std::collections::HashSet;
 
 /// Escape a MySQL identifier by doubling internal backticks and wrapping in backticks.
@@ -456,30 +457,52 @@ pub fn validate_engine_name(engine: &str) -> Result<(), String> {
     }
 }
 
-/// 去掉单引号字符串后剩余的文本；引号没有闭合时返回 `None`。
-/// 双写的引号相当于两个相邻的字符串，不需要特殊处理。
-fn strip_string_literals(sql: &str) -> Option<String> {
+/// 列类型中需要逐字符检查的文本：去掉字符串，以及只有该数据库支持的写法。
+/// 引号或括号没有闭合，或内容会跳出当前列定义时返回 `None`。
+fn column_type_outside_quotes(database_type: DatabaseType, column_type: &str) -> Option<String> {
+    let postgres = database_type == DatabaseType::Postgres;
     let mut outside = String::new();
-    let mut chars = sql.chars();
+    let mut depth = 0usize;
+    let mut chars = column_type.chars();
     while let Some(c) = chars.next() {
-        if c != '\'' {
-            outside.push(c);
-            continue;
+        match c {
+            // 双写的引号相当于两个相邻的字符串或标识符，不需要特殊处理。
+            '\'' => {
+                skip_string_literal(&mut chars)?;
+                continue;
+            }
+            // 带引号的类型名，如 `public."MyEnum"`。
+            '"' if postgres => {
+                chars.find(|c| *c == '"')?;
+                continue;
+            }
+            // 数组维度，如 `text[]`、`integer[3]`。
+            '[' if postgres => {
+                chars.find(|c| !c.is_ascii_digit()).filter(|c| *c == ']')?;
+                continue;
+            }
+            // 枚举取值，如 `Enum8('a' = 1)`。
+            '=' if database_type == DatabaseType::ClickHouse && depth > 0 => continue,
+            '(' => depth += 1,
+            ')' => depth = depth.checked_sub(1)?,
+            // 括号外的逗号会开始另一列或另一个修改操作。
+            ',' if depth == 0 => return None,
+            _ => {}
         }
-        skip_string_literal(&mut chars)?;
+        outside.push(c);
     }
-    Some(outside)
+    (depth == 0).then_some(outside)
 }
 
 /// 校验列类型片段（防御深度）：如 `varchar(255)`、`int unsigned`、`decimal(10,2)`、`enum('a','b')`。
 /// column_type 是裸 SQL 片段无法转义，拒绝分号、反引号、反斜杠、注释符等危险字符；
-/// 枚举取值等字符串里的内容不会被当作 SQL，不受这些限制。
-pub fn validate_column_type(column_type: &str) -> Result<(), String> {
+/// 枚举取值等引号里的内容不会被当作 SQL，不受这些限制。
+pub fn validate_column_type(database_type: DatabaseType, column_type: &str) -> Result<(), String> {
     let t = column_type.trim();
     if t.is_empty() {
         return Err("列类型不能为空".to_string());
     }
-    let Some(t) = strip_string_literals(t) else {
+    let Some(t) = column_type_outside_quotes(database_type, t) else {
         return Err("列类型包含非法字符".to_string());
     };
     if t.len() > 255 {
@@ -822,43 +845,154 @@ mod tests {
         assert!(validate_engine_name("Inno DB").is_err());
     }
 
+    const ALL_DATABASES: [DatabaseType; 5] = [
+        DatabaseType::MySql,
+        DatabaseType::Postgres,
+        DatabaseType::Sqlite,
+        DatabaseType::SqlServer,
+        DatabaseType::ClickHouse,
+    ];
+
     #[test]
     fn test_validate_column_type() {
-        assert!(validate_column_type("varchar(255)").is_ok());
-        assert!(validate_column_type("int unsigned").is_ok());
-        assert!(validate_column_type("decimal(10,2)").is_ok());
-        assert!(validate_column_type("enum('a','b')").is_ok());
-        assert!(validate_column_type("bigint unsigned").is_ok());
-        assert!(validate_column_type("").is_err());
-        assert!(validate_column_type("int; DROP TABLE t").is_err());
-        assert!(validate_column_type("int`").is_err());
-        assert!(validate_column_type("int -- x").is_err());
-        assert!(validate_column_type("int/*x*/").is_err());
-        assert!(validate_column_type("varchar(255)中").is_err());
+        for database_type in ALL_DATABASES {
+            let validate = |column_type| validate_column_type(database_type, column_type);
+            assert!(validate("varchar(255)").is_ok());
+            assert!(validate("int unsigned").is_ok());
+            assert!(validate("decimal(10,2)").is_ok());
+            assert!(validate("enum('a','b')").is_ok());
+            assert!(validate("bigint unsigned").is_ok());
+            assert!(validate("").is_err());
+            assert!(validate("int; DROP TABLE t").is_err());
+            assert!(validate("int`").is_err());
+            assert!(validate("int -- x").is_err());
+            assert!(validate("int/*x*/").is_err());
+            assert!(validate("varchar(255)中").is_err());
+            // 括号外的逗号和多余的右括号会跳出当前列定义。
+            assert!(validate("int, DROP COLUMN b").is_err());
+            assert!(validate("int) ENGINE Memory AS SELECT (1").is_err());
+            assert!(validate("varchar(255").is_err());
+        }
     }
 
     #[test]
     fn column_type_allows_any_text_inside_string_literals() {
-        let many = vec!["'一个比较长的状态名称'"; 100].join(",");
+        let many = format!("enum({})", vec!["'一个比较长的状态名称'"; 100].join(","));
+        for database_type in ALL_DATABASES {
+            let validate = |column_type| validate_column_type(database_type, column_type);
+            for column_type in [
+                "enum('男','女')",
+                "set('a;b','`c`','-- d','/* e */')",
+                "enum('it''s','')",
+                r"enum('a\\','b\\''c','d\n')",
+                &many,
+            ] {
+                assert_eq!(validate(column_type), Ok(()), "{column_type}");
+            }
+            for column_type in [
+                "enum('a",
+                "enum('a''",
+                r"enum('a\'); DROP TABLE t; -- ')",
+                r"enum('a\\\'')",
+                "enum('a'); DROP TABLE t",
+                "enum('a''b';'c')",
+                "enum('a') COMMENT '中' \"",
+            ] {
+                assert!(validate(column_type).is_err(), "{column_type}");
+            }
+        }
+        assert!(validate_column_type(DatabaseType::MySql, "enum('a') COMMENT \"中\"").is_err());
+    }
+
+    #[test]
+    fn column_type_allows_postgres_arrays_and_quoted_names_only_for_postgres() {
         for column_type in [
-            "enum('男','女')",
-            "set('a;b','`c`','-- d','/* e */')",
-            "enum('it''s','')",
-            r"enum('a\\','b\\''c','d\n')",
-            &format!("enum({many})"),
+            "text[]",
+            "integer[]",
+            "integer[3]",
+            "integer[3][]",
+            "character varying(10)[]",
+            "numeric(10,2)[]",
+            "timestamp(3) without time zone[]",
+            "\"MyEnum\"",
+            "\"Status\"[]",
+            "public.\"MyEnum\"",
+            "\"My Schema\".\"订单状态\"[]",
+            // 双引号内除双引号外都是名称的一部分，包括单引号和反斜杠。
+            "\"a\"\"b\"",
+            "\"it's; -- /* \\\"",
         ] {
-            assert_eq!(validate_column_type(column_type), Ok(()), "{column_type}");
+            for database_type in ALL_DATABASES {
+                assert_eq!(
+                    validate_column_type(database_type, column_type).is_ok(),
+                    database_type == DatabaseType::Postgres,
+                    "{database_type:?} {column_type}"
+                );
+            }
         }
         for column_type in [
-            "enum('a",
-            "enum('a''",
-            r"enum('a\'); DROP TABLE t; -- ')",
-            r"enum('a\\\'')",
-            "enum('a'); DROP TABLE t",
-            "enum('a''b';'c')",
-            "enum('a') COMMENT \"中\"",
+            "\"MyEnum",
+            "MyEnum\"",
+            "\"a\"\"",
+            "\"a\"\"b",
+            "\"MyEnum\"; DROP TABLE t",
+            "\"MyEnum\" -- x",
+            "\"MyEnum\"/*x*/",
+            "\"MyEnum\", DROP COLUMN \"b\"",
+            "\"MyEnum\") AS SELECT (1",
+            "\"a\"中",
+            "'\"' ; \"'\"",
+            "text[",
+            "text]",
+            "text[[]]",
+            "text[a]",
+            "text[-1]",
+            "text[1;2]",
+            "text['a']",
+            "text[(1)]",
+            "text[\"a\"]",
+            "text[]; DROP TABLE t",
+            "Enum8('a' = 1)",
+            "$$a$$",
         ] {
-            assert!(validate_column_type(column_type).is_err(), "{column_type}");
+            assert!(
+                validate_column_type(DatabaseType::Postgres, column_type).is_err(),
+                "{column_type}"
+            );
+        }
+    }
+
+    #[test]
+    fn column_type_allows_enum_values_only_for_clickhouse() {
+        for column_type in [
+            "Enum8('a' = 1, 'b' = 2)",
+            "Enum16('a;b' = -1, '男'=1000)",
+            "Array(Nullable(Enum8('a' = 1)))",
+        ] {
+            for database_type in ALL_DATABASES {
+                assert_eq!(
+                    validate_column_type(database_type, column_type).is_ok(),
+                    database_type == DatabaseType::ClickHouse,
+                    "{database_type:?} {column_type}"
+                );
+            }
+        }
+        for column_type in [
+            "Enum8('a' = 1",
+            "Enum8('a = 1)",
+            "Enum8('a' = 1); DROP TABLE t",
+            "Enum8('a' = 1) -- x",
+            "Enum8('a' = 1 /* x */)",
+            "Enum8('a' = 1), b Int32",
+            "Int32) ENGINE = Memory AS SELECT (1",
+            "Int32 = 1",
+            "Array(String)[]",
+            "\"String\"",
+        ] {
+            assert!(
+                validate_column_type(DatabaseType::ClickHouse, column_type).is_err(),
+                "{column_type}"
+            );
         }
     }
 

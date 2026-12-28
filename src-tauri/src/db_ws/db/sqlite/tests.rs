@@ -2403,6 +2403,23 @@ async fn sqlite_run_sql_enforces_read_only_sql_allowlist() {
     .expect_err("readonly insert rejected");
     assert!(err.contains("只读模式"));
 
+    let count = "/* 说明 */ -- 总数\nSELECT COUNT(*) FROM users";
+    let before = run_sql_on_pool(&pool, count, true)
+        .await
+        .expect("readonly query after comments");
+    for sql in [
+        "-- SELECT\nDELETE FROM users",
+        // 注释里的括号和 SELECT 不能冒充主语句，去掉注释后这是一条 DELETE。
+        "WITH x AS (SELECT 1 /* ) SELECT */) DELETE FROM users",
+    ] {
+        let err = run_sql_on_pool(&pool, sql, true)
+            .await
+            .expect_err("readonly delete rejected");
+        assert!(err.contains("只读模式"), "{sql}: {err}");
+    }
+    let after = run_sql_on_pool(&pool, count, true).await.unwrap();
+    assert_eq!(after.rows, before.rows);
+
     let _ = fs::remove_file(path);
 }
 
