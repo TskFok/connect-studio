@@ -2623,6 +2623,71 @@ async fn sqlite_run_sql_returns_affected_rows_for_modify_statement() {
 }
 
 #[tokio::test]
+async fn sqlite_run_sql_counts_rows_only_for_statements_that_modify_rows() {
+    let (pool, path) = test_pool_with_schema().await;
+    let expected = [
+        ("CREATE TABLE parents (id INTEGER PRIMARY KEY)", 0),
+        (
+            "CREATE TABLE children (id INTEGER REFERENCES parents (id) ON DELETE CASCADE)",
+            0,
+        ),
+        ("CREATE TABLE log (id INTEGER)", 0),
+        ("CREATE VIEW parent_view AS SELECT id FROM parents", 0),
+        ("INSERT INTO parents VALUES (1), (2), (3)", 3),
+        ("CREATE TABLE scratch (id INTEGER)", 0),
+        ("DROP TABLE scratch", 0),
+        ("CREATE TABLE copied AS SELECT * FROM parents", 0),
+        ("ALTER TABLE copied ADD COLUMN note TEXT", 0),
+        ("PRAGMA foreign_keys = ON", 0),
+        ("BEGIN", 0),
+        ("INSERT INTO children VALUES (1), (1), (2)", 3),
+        ("COMMIT", 0),
+        (
+            "CREATE TRIGGER parents_ad AFTER DELETE ON parents
+             BEGIN INSERT INTO log VALUES (OLD.id), (OLD.id); END",
+            0,
+        ),
+        // 触发器和外键级联的改动不计入。
+        ("-- 注释\n/* DROP */ DELETE FROM parents WHERE id = 1", 1),
+        ("DELETE FROM parents WHERE id = 100", 0),
+        (
+            "WITH ids (id) AS (VALUES (2), (3)) UPDATE copied SET note = 'x' WHERE id IN ids",
+            2,
+        ),
+        ("REPLACE INTO parents VALUES (3)", 1),
+        (
+            "CREATE TRIGGER parent_view_ii INSTEAD OF INSERT ON parent_view
+             BEGIN INSERT INTO parents VALUES (NEW.id); END",
+            0,
+        ),
+        ("INSERT INTO parent_view VALUES (9)", 0),
+        // 启用外键时，删除父表会先隐式删除其中的行。
+        ("DELETE FROM children", 1),
+        ("DROP TABLE parents", 0),
+    ];
+    let statements = expected.map(|(sql, _)| sql);
+    let (script, results) = test_support::script(None, &statements, false);
+    let outcome = sql::run_script(&pool, script, &TableQueryCancellation::default())
+        .await
+        .unwrap();
+    assert_eq!(outcome.error, None);
+    let results = results.lock();
+    assert_eq!(results.len(), expected.len());
+    for (result, (sql, affected)) in results.iter().zip(expected) {
+        assert_eq!(result.affected_rows, Some(affected), "{sql}");
+        let message = format!("影响 {affected} 行");
+        assert!(
+            result.message.contains(&message),
+            "{sql}: {}",
+            result.message
+        );
+    }
+
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
 async fn sqlite_run_sql_enforces_read_only_sql_allowlist() {
     let (pool, path) = test_pool_with_schema().await;
 
