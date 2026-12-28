@@ -300,8 +300,6 @@ fn sqlserver_export_script_includes_schema_objects_insert_data_and_go_batches() 
             schema: "dbo".to_string(),
             tables: vec![SqlServerExportRelation {
                 name: "users".to_string(),
-                ddl: "CREATE TABLE [dbo].[users] (\n  [id] int IDENTITY(1,1) NOT NULL,\n  [name] nvarchar(100) NULL,\n  CONSTRAINT [PK_users] PRIMARY KEY ([id])\n)"
-                    .to_string(),
                 columns: vec![
                     SqlServerExportDataColumn {
                         name: "id".to_string(),
@@ -315,16 +313,23 @@ fn sqlserver_export_script_includes_schema_objects_insert_data_and_go_batches() 
                     },
                 ],
             }],
-            modules: vec![
-                SqlServerExportModule {
+            definitions: vec![
+                SqlServerExportDefinition {
                     object_id: 1,
-                    is_view: false,
+                    kind: SqlServerExportDefinitionKind::Table,
+                    name: "users".to_string(),
+                    ddl: "CREATE TABLE [dbo].[users] (\n  [id] int IDENTITY(1,1) NOT NULL,\n  [name] nvarchar(100) NULL,\n  CONSTRAINT [PK_users] PRIMARY KEY ([id])\n)"
+                        .to_string(),
+                },
+                SqlServerExportDefinition {
+                    object_id: 2,
+                    kind: SqlServerExportDefinitionKind::Routine,
                     name: "touch_user".to_string(),
                     ddl: "CREATE PROCEDURE [dbo].[touch_user] AS SELECT 1".to_string(),
                 },
-                SqlServerExportModule {
-                    object_id: 2,
-                    is_view: true,
+                SqlServerExportDefinition {
+                    object_id: 3,
+                    kind: SqlServerExportDefinitionKind::View,
                     name: "active_users".to_string(),
                     ddl: "CREATE VIEW [dbo].[active_users] AS SELECT [id], [name] FROM [dbo].[users]"
                         .to_string(),
@@ -348,7 +353,7 @@ fn sqlserver_export_script_includes_schema_objects_insert_data_and_go_batches() 
             triggers: [("users_ai", false), ("users]off", true)]
                 .map(|(name, disabled)| SqlServerExportTrigger {
                     name: name.to_string(),
-                    table_name: "users".to_string(),
+                    parent_name: "users".to_string(),
                     ddl: format!(
                         "CREATE TRIGGER [dbo].{} ON [dbo].[users] AFTER INSERT AS BEGIN SELECT 1; END",
                         sqlserver_id(name)
@@ -388,7 +393,7 @@ fn sqlserver_export_script_includes_schema_objects_insert_data_and_go_batches() 
     assert!(script.contains("ADD CONSTRAINT [FK_users_org]"));
     assert!(script.contains("CREATE TRIGGER [dbo].[users_ai]"));
     assert!(script.contains(
-        "SELECT 1; END;\nGO\nALTER TABLE [dbo].[users] DISABLE TRIGGER [users]]off];\nGO\n"
+        "SELECT 1; END;\nGO\nDISABLE TRIGGER [dbo].[users]]off] ON [dbo].[users];\nGO\n"
     ));
     assert_eq!(script.matches("DISABLE TRIGGER").count(), 1);
     assert!(script.contains("SET IDENTITY_INSERT [dbo].[users] ON;"));
@@ -405,18 +410,18 @@ fn sqlserver_export_script_includes_schema_objects_insert_data_and_go_batches() 
 }
 
 #[test]
-fn sqlserver_modules_follow_their_references() {
-    let module = |(object_id, name): (i32, &str)| SqlServerExportModule {
+fn sqlserver_definitions_follow_their_references() {
+    let definition = |(object_id, name): (i32, &str)| SqlServerExportDefinition {
         object_id,
-        is_view: true,
+        kind: SqlServerExportDefinitionKind::View,
         name: name.to_string(),
         ddl: String::new(),
     };
-    let modules = [(1, "a"), (2, "b"), (3, "c"), (4, "x"), (5, "y"), (6, "z")];
+    let definitions = [(1, "a"), (2, "b"), (3, "c"), (4, "x"), (5, "y"), (6, "z")];
     // 99 不在导出范围内；x 与 y 互相引用，仍要各输出一次。
     let references = HashMap::from([(1, vec![3, 99]), (3, vec![6]), (4, vec![5]), (5, vec![4])]);
-    let sorted = sort_sqlserver_modules(modules.map(module).to_vec(), &references);
-    let names: Vec<_> = sorted.iter().map(|module| module.name.as_str()).collect();
+    let sorted = sort_sqlserver_definitions(definitions.map(definition).to_vec(), &references);
+    let names: Vec<_> = sorted.iter().map(|d| d.name.as_str()).collect();
     assert_eq!(names, ["z", "c", "a", "b", "y", "x"]);
 }
 

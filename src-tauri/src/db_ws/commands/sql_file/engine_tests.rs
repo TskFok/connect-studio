@@ -1043,7 +1043,9 @@ const SQLSERVER: Engine = Engine {
     kind: "sqlserver",
     database: "sql_file_it",
     drop: &[
-        "DROP FUNCTION IF EXISTS sql_file_it.a_bound, sql_file_it.a_inline, sql_file_it.a_total",
+        "DROP TABLE IF EXISTS sql_file_it.a_calc",
+        "DROP FUNCTION IF EXISTS sql_file_it.a_bound, sql_file_it.a_inline, sql_file_it.a_total, \
+         sql_file_it.z_count, sql_file_it.z_twice",
         "DROP VIEW IF EXISTS sql_file_it.parent_names, sql_file_it.a_dep, sql_file_it.b_inline, \
          sql_file_it.y_total, sql_file_it.z_base, sql_file_it.z_bound",
         "DROP PROCEDURE IF EXISTS sql_file_it.touch",
@@ -1172,6 +1174,20 @@ const SQLSERVER: Engine = Engine {
                 "EXEC(N'CREATE TRIGGER sql_file_it.[parent]]off] ON sql_file_it.parent \
                  AFTER INSERT AS THROW 50000, ''已禁用'', 1 -- 结尾注释')",
                 "ALTER TABLE sql_file_it.parent DISABLE TRIGGER [parent]]off]",
+                "EXEC(N'CREATE TRIGGER sql_file_it.base_insert ON sql_file_it.z_base \
+                 INSTEAD OF INSERT AS SET NOCOUNT ON')",
+                "EXEC(N'CREATE TRIGGER sql_file_it.base_delete ON sql_file_it.z_base \
+                 INSTEAD OF DELETE AS SET NOCOUNT ON')",
+                "DISABLE TRIGGER sql_file_it.base_delete ON sql_file_it.z_base",
+                // 默认值和计算列用到的函数须先于表创建，绑定架构的函数又须后于它读取的表。
+                "EXEC(N'CREATE FUNCTION sql_file_it.z_count () RETURNS int WITH SCHEMABINDING AS BEGIN \
+                 RETURN (SELECT COUNT(*) FROM sql_file_it.parent) END')",
+                "EXEC(N'CREATE FUNCTION sql_file_it.z_twice (@value int) RETURNS int AS BEGIN \
+                 RETURN @value * 2 END')",
+                "CREATE TABLE sql_file_it.a_calc (id int CONSTRAINT a_calc_pk PRIMARY KEY, \
+                 total int CONSTRAINT a_calc_total DEFAULT sql_file_it.z_count(), \
+                 twice AS sql_file_it.z_twice(id))",
+                "INSERT INTO sql_file_it.a_calc (id) VALUES (4)",
             ],
             target: "sql_file_it",
             create_target: &["CREATE TYPE dbo.sql_file_it_alias FROM varchar(10)"],
@@ -1220,6 +1236,7 @@ const SQLSERVER: Engine = Engine {
                  delete_referential_action, update_referential_action, is_disabled, is_not_trusted) \
                  FROM sys.foreign_keys WHERE schema_id = SCHEMA_ID('{}') ORDER BY name",
                 "SELECT CONCAT_WS('|', name, {}.a_bound()) FROM {}.b_inline ORDER BY name",
+                "SELECT CONCAT_WS('|', id, total, twice) FROM {}.a_calc",
                 "SELECT CONCAT_WS('|', OBJECT_NAME(parent_id), name, is_disabled) FROM sys.triggers \
                  WHERE OBJECT_SCHEMA_NAME(object_id) = '{}' ORDER BY name",
             ],
@@ -2844,13 +2861,15 @@ async fn sqlserver_live_import_and_export() {
 /// 读取 sys.sql_expression_dependencies 默认需要 db_owner，只能查看定义的账号也要能导出并得到正确的顺序。
 #[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库（需 sysadmin），须加 --test-threads=1"]
-async fn sqlserver_live_export_orders_views_without_db_owner() {
+async fn sqlserver_live_export_orders_objects_without_db_owner() {
     let url = live_url("DB_CONNECT_TEST_SQLSERVER_URL");
     let config = live_config("sqlserver", &url, false);
     let live = Fixture::connect(config.clone()).await;
     let password = config["password"].as_str().unwrap().replace('\'', "''");
     let drop_schema = [
         "DROP VIEW IF EXISTS sql_file_reader.a_dep, sql_file_reader.z_base",
+        "DROP TABLE IF EXISTS sql_file_reader.a_items",
+        "DROP FUNCTION IF EXISTS sql_file_reader.z_one",
         "DROP SCHEMA IF EXISTS sql_file_reader",
     ];
     let drop_user = "DROP USER IF EXISTS sql_file_reader";
@@ -2864,6 +2883,8 @@ async fn sqlserver_live_export_orders_views_without_db_owner() {
         "CREATE SCHEMA sql_file_reader",
         "CREATE VIEW sql_file_reader.z_base AS SELECT 1 AS id",
         "CREATE VIEW sql_file_reader.a_dep AS SELECT id FROM sql_file_reader.z_base",
+        "CREATE FUNCTION sql_file_reader.z_one () RETURNS int AS BEGIN RETURN 1 END",
+        "CREATE TABLE sql_file_reader.a_items (id int DEFAULT sql_file_reader.z_one())",
         "GRANT SELECT, VIEW DEFINITION ON SCHEMA::sql_file_reader TO sql_file_reader",
     ] {
         live.exec(sql).await;
@@ -2900,6 +2921,12 @@ async fn sqlserver_live_export_orders_views_without_db_owner() {
     assert_eq!(imported.statements_failed, 0, "{}", exported.script);
     assert_eq!(
         live.column("SELECT id FROM sql_file_reader.a_dep").await,
+        ["1"]
+    );
+    live.exec("INSERT INTO sql_file_reader.a_items DEFAULT VALUES")
+        .await;
+    assert_eq!(
+        live.column("SELECT id FROM sql_file_reader.a_items").await,
         ["1"]
     );
     for sql in drop_schema {
