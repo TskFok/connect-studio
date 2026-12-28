@@ -11,6 +11,21 @@ export function unwrapClickHouseType(columnType: string): string {
   return unwrapClickHouseType(inner.replace(/^\w+,\s*/, ""));
 }
 
+/**
+ * 浮点列中的 nan 与 inf。后端以字符串返回它们，字面量不能加引号：
+ * 数组里字符串与数字混用时，服务器会报类型错误。
+ */
+export function isClickHouseNonFinite(
+  value: unknown,
+  columnType = ""
+): boolean {
+  return (
+    typeof value === "string" &&
+    /^-?(?:nan|inf)$/.test(value) &&
+    /^(?:Float(?:32|64)|BFloat16)$/.test(unwrapClickHouseType(columnType))
+  );
+}
+
 /** 几何类型是 Tuple 和 Array 的别名。 */
 const GEO_TYPES: Record<string, string> = {
   Point: "Tuple(Float64, Float64)",
@@ -65,12 +80,12 @@ function parseTupleField(declaration: string): { name?: string; type: string } {
 export function formatClickHouseComposite(
   value: object,
   columnType: string | undefined,
-  formatScalar: (value: unknown) => string
+  formatScalar: (value: unknown, columnType?: string) => string
 ): string {
   const format = (item: unknown, type?: string) =>
     typeof item === "object" && item !== null
       ? formatClickHouseComposite(item, type, formatScalar)
-      : formatScalar(item);
+      : formatScalar(item, type);
   const { name, args } = parseType(columnType);
   const fields = name === "Tuple" ? args.map(parseTupleField) : [];
 

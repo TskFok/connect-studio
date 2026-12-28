@@ -151,6 +151,21 @@ describe("数组与对象值的 INSERT 字面量", () => {
     expect(literal(value, type)).toBe(expected);
   });
 
+  // 服务器把非有限浮点数写成字符串；数组中的字符串不能与数字混用，NULL 则会变成 0。
+  it.each([
+    ["Float64", "nan", "nan"],
+    ["Nullable(Float32)", "-inf", "-inf"],
+    ["BFloat16", "inf", "inf"],
+    ["Array(Float64)", ["nan", "-nan", 1.5], "[nan, -nan, 1.5]"],
+    ["Map(String, Float64)", { a: "inf" }, "map('a', inf)"],
+    ["Tuple(String, Float64)", ["nan", "nan"], "tuple('nan', nan)"],
+    ["String", "nan", "'nan'"],
+    ["Array(String)", ["inf"], "['inf']"],
+    ["Float64", "1); DROP TABLE t", "'1); DROP TABLE t'"],
+  ])("非有限浮点数：%s %j", (type, value, expected) => {
+    expect(literal(value, type)).toBe(expected);
+  });
+
   it("值缺少类型声明的 Tuple 字段时不写入 NULL，交由服务器报类型错误", () => {
     expect(literal({ a: 1 }, "Tuple(a UInt8, b UInt8)")).toBe("map('a', 1)");
   });

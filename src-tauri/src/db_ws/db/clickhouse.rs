@@ -836,6 +836,8 @@ async fn request_json_result(client: &Client, sql: &str, context: &str) -> Resul
         .with_setting("max_result_bytes", MAX_RESULT_BYTES.to_string())
         .with_setting("result_overflow_mode", "throw")
         .with_setting("output_format_json_quote_64bit_integers", "1")
+        // 默认把浮点数 nan 和 inf 写成 null，与真正的 NULL 无法区分。
+        .with_setting("output_format_json_quote_denormals", "1")
         .fetch_bytes("JSON")
         .map_err(|e| format!("{}: {}", context, e))?;
     let mut bytes = Vec::new();
@@ -2108,6 +2110,48 @@ mod tests {
             .unwrap();
         assert_eq!(by_keys.rows, expected);
         run(format!("DROP DATABASE {database}")).await;
+    }
+
+    /// nan 与 inf 必须和 NULL 区分开；末尾的 INSERT 是前端复制时生成的写法。
+    #[tokio::test]
+    #[ignore = "需要 CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD 指向隔离测试实例"]
+    async fn clickhouse_live_non_finite_floats_round_trip() {
+        let database = format!("floats_{}", uuid::Uuid::new_v4().simple());
+        let client = live_client();
+        let run = |sql: String| {
+            let client = client.clone();
+            async move {
+                super::run_sql_on_client(&client, &sql, false, std::time::Instant::now())
+                    .await
+                    .unwrap_or_else(|error| panic!("{sql}: {error}"))
+                    .rows
+            }
+        };
+        run(format!("CREATE DATABASE {database}")).await;
+        run(format!(
+            "CREATE TABLE {database}.t (f Nullable(Float64), a Array(Float32), m Map(String, Float64), t Tuple(Float64)) ENGINE = Memory"
+        ))
+        .await;
+        for values in [
+            "nan, [nan, -nan, 1.5], map('a', inf), tuple(-inf)",
+            "-inf, [], map(), tuple(1)",
+            "NULL, [], map(), tuple(1)",
+        ] {
+            run(format!("INSERT INTO {database}.t VALUES ({values})")).await;
+        }
+        let rows = run(format!(
+            "SELECT * FROM {database}.t ORDER BY isNull(f), isNaN(f) DESC"
+        ))
+        .await;
+        run(format!("DROP DATABASE {database}")).await;
+        assert_eq!(
+            serde_json::json!(rows),
+            serde_json::json!([
+                ["nan", ["nan", "-nan", 1.5], {"a": "inf"}, ["-inf"]],
+                ["-inf", [], {}, [1]],
+                [null, [], {}, [1]],
+            ])
+        );
     }
 
     #[test]

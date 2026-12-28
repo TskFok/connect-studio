@@ -1,6 +1,9 @@
 import type { DatabaseType } from "../types";
 import { cellText, jsonSerializeReplacer } from "./cellText";
-import { formatClickHouseComposite } from "./clickHouseLiteral";
+import {
+  formatClickHouseComposite,
+  isClickHouseNonFinite,
+} from "./clickHouseLiteral";
 import { quoteIdentifier } from "./sqlCompletion";
 import {
   quoteUsesBackslashEscapes,
@@ -353,7 +356,7 @@ export function stringLiteralForDialect(
     : literal;
 }
 
-/** 将值格式化为 SQL 中的字面量；`columnType` 用于区分 ClickHouse 的 Map 与 Tuple 等。 */
+/** 将值格式化为 SQL 中的字面量；`columnType` 用于区分 ClickHouse 的 Map 与 Tuple、浮点数 nan 与文本 'nan' 等。 */
 export function formatSqlValue(
   value: unknown,
   dialect: DatabaseType = "mysql",
@@ -367,10 +370,13 @@ export function formatSqlValue(
     }
     return value ? "1" : "0";
   }
-  if (typeof value === "object" && dialect === "clickhouse") {
-    return formatClickHouseComposite(value, columnType, (item) =>
-      formatSqlValue(item, dialect)
-    );
+  if (dialect === "clickhouse") {
+    if (typeof value === "object") {
+      return formatClickHouseComposite(value, columnType, (item, type) =>
+        formatSqlValue(item, dialect, type)
+      );
+    }
+    if (isClickHouseNonFinite(value, columnType)) return String(value);
   }
   return stringLiteralForDialect(cellText(value), dialect);
 }
