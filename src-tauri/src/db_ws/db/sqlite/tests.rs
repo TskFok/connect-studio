@@ -1437,6 +1437,159 @@ async fn sqlite_query_full_rows_supports_composite_primary_keys() {
     let _ = fs::remove_file(path);
 }
 
+/// 读到第一张表的行时，由另一个连接执行 `write`，用来检查后续读取是否仍来自同一份快照。
+/// `setup` 中的表用生成列 `AS (touch(id))` 触发写入。
+async fn pool_with_concurrent_writer(setup: &str, write: &'static str) -> (Pool, PathBuf) {
+    use rusqlite::functions::FunctionFlags;
+    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    let (pool, path) = single_connection_test_pool_with_schema().await;
+    // WAL 模式下，读事务进行时其他连接仍可提交。
+    let writer = rusqlite::Connection::open(&path).unwrap();
+    writer
+        .create_scalar_function("touch", 1, flags, |context| context.get::<i64>(0))
+        .unwrap();
+    writer
+        .execute_batch(&format!("PRAGMA journal_mode = WAL; {setup}"))
+        .unwrap();
+    let conn = pool.get().await.unwrap();
+    conn.interact(move |conn| {
+        conn.create_scalar_function("touch", 1, flags, move |context| {
+            writer.execute_batch(write)?;
+            context.get::<i64>(0)
+        })
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    drop(conn);
+    (pool, path)
+}
+
+/// 单条语句的表达式深度上限为 1000，绑定参数上限为 32766。
+#[tokio::test]
+async fn sqlite_query_full_rows_reads_a_whole_page_with_composite_keys() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "CREATE TABLE wide_keys (a INTEGER, b TEXT, c INTEGER, d INTEGER, v INTEGER,
+             PRIMARY KEY (a, b, c, d));
+         WITH RECURSIVE ids(id) AS (VALUES (1) UNION ALL SELECT id + 1 FROM ids WHERE id < 10000)
+             INSERT INTO wide_keys SELECT id, 'k' || id, 0, 1, id * 2 FROM ids;
+         WITH RECURSIVE ids(id) AS (VALUES (3) UNION ALL SELECT id + 1 FROM ids WHERE id < 10000)
+             INSERT INTO users (id, name) SELECT id, 'user' || id FROM ids;",
+    )
+    .await;
+
+    for count in [999, 1000, 10_000] {
+        let ids = (1..=count).map(|id| json!(id)).collect();
+        let single = query_full_rows(&pool, "main", "users", "id", ids).await;
+        assert_eq!(single.map(|rows| rows.total), Ok(count));
+    }
+    let keys = (1..=10_000)
+        .map(|id| {
+            HashMap::from([
+                ("a".to_string(), json!(id)),
+                ("b".to_string(), json!(format!("k{id}"))),
+                ("c".to_string(), json!(0)),
+                ("d".to_string(), json!(1)),
+            ])
+        })
+        .collect();
+    let composite = query_full_rows_by_primary_keys(&pool, "main", "wide_keys", keys)
+        .await
+        .unwrap();
+    let expected: Vec<_> = (1..=10_000)
+        .map(|id| {
+            vec![
+                json!(id),
+                json!(format!("k{id}")),
+                json!(0),
+                json!(1),
+                json!(id * 2),
+            ]
+        })
+        .collect();
+    assert_eq!(composite.rows, expected);
+
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_query_full_rows_returns_each_row_once_within_one_budget() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "CREATE TABLE tags (name TEXT COLLATE NOCASE PRIMARY KEY);
+         INSERT INTO tags VALUES ('Alpha'), ('beta');
+         CREATE TABLE loose (k PRIMARY KEY);
+         INSERT INTO loose VALUES (1), ('1');
+         CREATE TABLE large (id INTEGER PRIMARY KEY, body TEXT);
+         INSERT INTO large VALUES (1, printf('%.*c', 20000000, 'x')), (2, printf('%.*c', 20000000, 'x'));",
+    )
+    .await;
+    // 超过一千个互不相邻的重复值。
+    let mut ids: Vec<_> = (0..1200).map(|_| json!(1)).collect();
+    ids.extend([json!("1"), json!(2), json!(1)]);
+    let users = query_full_rows(&pool, "main", "users", "id", ids)
+        .await
+        .unwrap();
+    assert_eq!((users.total, users.rows.len()), (2, 2));
+
+    // 是否为同一行由列类型和排序规则决定，不能只比较输入。
+    for (table, key, values, expected) in [
+        (
+            "tags",
+            "name",
+            vec![json!("ALPHA"), json!("beta"), json!("alpha")],
+            vec![json!("Alpha"), json!("beta")],
+        ),
+        (
+            "loose",
+            "k",
+            vec![json!(1), json!("1"), json!(1.0)],
+            vec![json!(1), json!("1")],
+        ),
+    ] {
+        let rows = query_full_rows(&pool, "main", table, key, values)
+            .await
+            .unwrap()
+            .rows;
+        assert_eq!(rows.concat(), expected, "{table}");
+    }
+
+    let one = query_full_rows(&pool, "main", "large", "id", vec![json!(1)]).await;
+    assert_eq!(one.unwrap().total, 1);
+    let both = query_full_rows(&pool, "main", "large", "id", vec![json!(1), json!(2)]).await;
+    assert!(both.unwrap_err().contains("最大字节数"));
+
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_query_full_rows_reads_all_rows_from_one_snapshot() {
+    let (pool, path) = pool_with_concurrent_writer(
+        "CREATE TABLE versions (id INTEGER PRIMARY KEY, v TEXT, t AS (touch(id)));
+         INSERT INTO versions (id, v) VALUES (1, 'old'), (2, 'old');",
+        "UPDATE versions SET v = 'new'",
+    )
+    .await;
+    let read = || query_full_rows(&pool, "main", "versions", "id", vec![json!(1), json!(2)]);
+    for version in ["old", "new"] {
+        assert_eq!(
+            read().await.unwrap().rows,
+            [
+                [json!(1), json!(version), json!(1)],
+                [json!(2), json!(version), json!(2)]
+            ]
+        );
+    }
+
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
 #[tokio::test]
 async fn sqlite_crud_binds_params_and_uses_table_primary_keys() {
     let (pool, path) = test_pool_with_schema().await;
