@@ -1320,6 +1320,52 @@ async fn sqlite_export_command_covers_scopes_limits_and_cancellation() {
     );
 }
 
+/// 表数超过一条复合查询的上限、列数超过表达式深度时，导出的脚本仍可完整还原，无穷大也不丢失。
+#[tokio::test]
+async fn sqlite_export_round_trips_many_tables_wide_rows_and_infinity() {
+    let (source_dir, target_dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let source_db = rusqlite::Connection::open(source_dir.path().join("db.sqlite")).unwrap();
+    let target_db = rusqlite::Connection::open(target_dir.path().join("db.sqlite")).unwrap();
+    let columns: Vec<_> = (0..600).map(|index| format!("c{index} REAL")).collect();
+    let mut setup = String::from("BEGIN;");
+    for index in 0..501 {
+        setup.push_str(&format!(
+            "CREATE TABLE t{index:03} (v INTEGER); INSERT INTO t{index:03} VALUES ({index});"
+        ));
+    }
+    setup.push_str(&format!(
+        "CREATE TABLE wide ({}); INSERT INTO wide (c0, c598, c599) VALUES (1.5, 9e999, -9e999); COMMIT;",
+        columns.join(", ")
+    ));
+    source_db.execute_batch(&setup).unwrap();
+
+    let source = sqlite_fixture(&source_dir, false).await;
+    let exported = source.export("main", None, true, 10, None).await.unwrap();
+    let target = sqlite_fixture(&target_dir, false).await;
+    let imported = target.import("main", &exported.script, false, "many").await;
+    assert_eq!(imported.unwrap().statements_failed, 0);
+
+    for index in [0, 250, 500] {
+        let sql = format!("SELECT v FROM t{index:03}");
+        assert_eq!(target_db.query_row(&sql, [], |row| row.get(0)), Ok(index));
+    }
+    let restored = target_db.query_row(
+        "SELECT (SELECT count(*) FROM sqlite_schema), c0, c1, c598, c599 FROM wide",
+        [],
+        |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+            ))
+        },
+    );
+    let expected = (502, 1.5, None::<f64>, f64::INFINITY, f64::NEG_INFINITY);
+    assert_eq!(restored, Ok(expected));
+}
+
 #[tokio::test]
 async fn sqlite_import_command_continues_after_failures_unless_transactional() {
     let dir = tempfile::tempdir().unwrap();

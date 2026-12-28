@@ -268,6 +268,15 @@ describe("sqlUtils", () => {
       expect(formatSqlValue(false, "sqlite")).toBe("false");
     });
 
+    // 数值列会把这段文本转换为无穷大，文本列则保留原文，不加引号反而会改变文本列的内容。
+    it.each(["REAL", "TEXT", undefined])(
+      "SQLite 的无穷大（%s 列）按文本字面量生成",
+      (type) => {
+        expect(formatSqlValue("9e999", "sqlite", type)).toBe("'9e999'");
+        expect(formatSqlValue("-9e999", "sqlite", type)).toBe("'-9e999'");
+      }
+    );
+
     it("字符串应加引号并转义", () => {
       expect(formatSqlValue("hello")).toBe("'hello'");
       expect(formatSqlValue("it's")).toBe("'it''s'");

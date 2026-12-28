@@ -856,6 +856,90 @@ async fn sqlite_single_table_export_restores_only_selected_table_and_index() {
 }
 
 /// 只有 rowid 别名在插入时可以省略，其余主键写法都不能标记为自动生成。
+/// 一条复合查询最多 500 个分支，表达式深度上限为 1000。
+#[tokio::test]
+async fn sqlite_export_reads_more_tables_and_columns_than_one_statement_allows() {
+    let (pool, path) = test_pool_with_schema().await;
+    let columns: Vec<_> = (0..2000).map(|index| format!("c{index}")).collect();
+    let mut setup: String = (0..501)
+        .map(|index| {
+            format!(
+                "CREATE TABLE many_{index:03} (v); INSERT INTO many_{index:03} VALUES ({index});"
+            )
+        })
+        .collect();
+    setup.push_str(&format!(
+        "CREATE TABLE wide ({}); INSERT INTO wide (c0, c1999) VALUES ('it''s', 9e999), (x'ff', -9e999);",
+        columns.join(", ")
+    ));
+    sqlite_batch_test_seed(&pool, &setup).await;
+
+    let cancellation = TableQueryCancellation::default();
+    let mut tables: Vec<_> = (0..501)
+        .map(|index| SqliteExportTable {
+            name: format!("many_{index:03}"),
+            columns: vec!["v".to_string()],
+            shadow_of: None,
+        })
+        .collect();
+    let (batches, total) = load_export_insert_batches(&pool, "main", &tables, 10, &cancellation)
+        .await
+        .unwrap();
+    assert_eq!(total, 501);
+    for (index, (batch, table)) in batches.iter().zip(&tables).enumerate() {
+        assert_eq!(
+            (&batch.table, &batch.rows),
+            (&table.name, &vec![index.to_string()])
+        );
+    }
+
+    tables.truncate(1);
+    tables[0].name = "wide".to_string();
+    tables[0].columns = columns;
+    let (batches, _) = load_export_insert_batches(&pool, "main", &tables, 10, &cancellation)
+        .await
+        .unwrap();
+    let nulls = "NULL, ".repeat(1998);
+    assert_eq!(
+        batches[0].rows,
+        [
+            format!("'it''s', {nulls}9.0e+999"),
+            format!("X'FF', {nulls}-9.0e+999"),
+        ]
+    );
+
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_export_reads_all_tables_from_one_snapshot() {
+    let (pool, path) = pool_with_concurrent_writer(
+        "CREATE TABLE first (id INTEGER PRIMARY KEY, t AS (touch(id)));
+         INSERT INTO first (id) VALUES (1);
+         CREATE TABLE second (id INTEGER);",
+        "INSERT INTO second VALUES (1)",
+    )
+    .await;
+    let tables = [("first", "t"), ("second", "id")].map(|(name, column)| SqliteExportTable {
+        name: name.to_string(),
+        columns: vec![column.to_string()],
+        shadow_of: None,
+    });
+    let cancellation = TableQueryCancellation::default();
+    // 第一次导出期间提交的行只出现在第二次导出中。
+    for expected in [vec!["first"], vec!["first", "second"]] {
+        let (batches, _) = load_export_insert_batches(&pool, "main", &tables, 10, &cancellation)
+            .await
+            .unwrap();
+        let exported: Vec<_> = batches.iter().map(|batch| &batch.table).collect();
+        assert_eq!(exported, expected);
+    }
+
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
 #[tokio::test]
 async fn only_rowid_alias_primary_keys_are_marked_and_can_be_omitted() {
     let path = std::env::temp_dir().join(format!("db-connect-rowid-{}.sqlite", Uuid::new_v4()));
@@ -1434,6 +1518,159 @@ async fn sqlite_query_full_rows_supports_composite_primary_keys() {
             && row[qty_idx] == serde_json::json!(5)
     }));
 
+    let _ = fs::remove_file(path);
+}
+
+/// 读到第一张表的行时，由另一个连接执行 `write`，用来检查后续读取是否仍来自同一份快照。
+/// `setup` 中的表用生成列 `AS (touch(id))` 触发写入。
+async fn pool_with_concurrent_writer(setup: &str, write: &'static str) -> (Pool, PathBuf) {
+    use rusqlite::functions::FunctionFlags;
+    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    let (pool, path) = single_connection_test_pool_with_schema().await;
+    // WAL 模式下，读事务进行时其他连接仍可提交。
+    let writer = rusqlite::Connection::open(&path).unwrap();
+    writer
+        .create_scalar_function("touch", 1, flags, |context| context.get::<i64>(0))
+        .unwrap();
+    writer
+        .execute_batch(&format!("PRAGMA journal_mode = WAL; {setup}"))
+        .unwrap();
+    let conn = pool.get().await.unwrap();
+    conn.interact(move |conn| {
+        conn.create_scalar_function("touch", 1, flags, move |context| {
+            writer.execute_batch(write)?;
+            context.get::<i64>(0)
+        })
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    drop(conn);
+    (pool, path)
+}
+
+/// 单条语句的表达式深度上限为 1000，绑定参数上限为 32766。
+#[tokio::test]
+async fn sqlite_query_full_rows_reads_a_whole_page_with_composite_keys() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "CREATE TABLE wide_keys (a INTEGER, b TEXT, c INTEGER, d INTEGER, v INTEGER,
+             PRIMARY KEY (a, b, c, d));
+         WITH RECURSIVE ids(id) AS (VALUES (1) UNION ALL SELECT id + 1 FROM ids WHERE id < 10000)
+             INSERT INTO wide_keys SELECT id, 'k' || id, 0, 1, id * 2 FROM ids;
+         WITH RECURSIVE ids(id) AS (VALUES (3) UNION ALL SELECT id + 1 FROM ids WHERE id < 10000)
+             INSERT INTO users (id, name) SELECT id, 'user' || id FROM ids;",
+    )
+    .await;
+
+    for count in [999, 1000, 10_000] {
+        let ids = (1..=count).map(|id| json!(id)).collect();
+        let single = query_full_rows(&pool, "main", "users", "id", ids).await;
+        assert_eq!(single.map(|rows| rows.total), Ok(count));
+    }
+    let keys = (1..=10_000)
+        .map(|id| {
+            HashMap::from([
+                ("a".to_string(), json!(id)),
+                ("b".to_string(), json!(format!("k{id}"))),
+                ("c".to_string(), json!(0)),
+                ("d".to_string(), json!(1)),
+            ])
+        })
+        .collect();
+    let composite = query_full_rows_by_primary_keys(&pool, "main", "wide_keys", keys)
+        .await
+        .unwrap();
+    let expected: Vec<_> = (1..=10_000)
+        .map(|id| {
+            vec![
+                json!(id),
+                json!(format!("k{id}")),
+                json!(0),
+                json!(1),
+                json!(id * 2),
+            ]
+        })
+        .collect();
+    assert_eq!(composite.rows, expected);
+
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_query_full_rows_returns_each_row_once_within_one_budget() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "CREATE TABLE tags (name TEXT COLLATE NOCASE PRIMARY KEY);
+         INSERT INTO tags VALUES ('Alpha'), ('beta');
+         CREATE TABLE loose (k PRIMARY KEY);
+         INSERT INTO loose VALUES (1), ('1');
+         CREATE TABLE large (id INTEGER PRIMARY KEY, body TEXT);
+         INSERT INTO large VALUES (1, printf('%.*c', 20000000, 'x')), (2, printf('%.*c', 20000000, 'x'));",
+    )
+    .await;
+    // 超过一千个互不相邻的重复值。
+    let mut ids: Vec<_> = (0..1200).map(|_| json!(1)).collect();
+    ids.extend([json!("1"), json!(2), json!(1)]);
+    let users = query_full_rows(&pool, "main", "users", "id", ids)
+        .await
+        .unwrap();
+    assert_eq!((users.total, users.rows.len()), (2, 2));
+
+    // 是否为同一行由列类型和排序规则决定，不能只比较输入。
+    for (table, key, values, expected) in [
+        (
+            "tags",
+            "name",
+            vec![json!("ALPHA"), json!("beta"), json!("alpha")],
+            vec![json!("Alpha"), json!("beta")],
+        ),
+        (
+            "loose",
+            "k",
+            vec![json!(1), json!("1"), json!(1.0)],
+            vec![json!(1), json!("1")],
+        ),
+    ] {
+        let rows = query_full_rows(&pool, "main", table, key, values)
+            .await
+            .unwrap()
+            .rows;
+        assert_eq!(rows.concat(), expected, "{table}");
+    }
+
+    let one = query_full_rows(&pool, "main", "large", "id", vec![json!(1)]).await;
+    assert_eq!(one.unwrap().total, 1);
+    let both = query_full_rows(&pool, "main", "large", "id", vec![json!(1), json!(2)]).await;
+    assert!(both.unwrap_err().contains("最大字节数"));
+
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_query_full_rows_reads_all_rows_from_one_snapshot() {
+    let (pool, path) = pool_with_concurrent_writer(
+        "CREATE TABLE versions (id INTEGER PRIMARY KEY, v TEXT, t AS (touch(id)));
+         INSERT INTO versions (id, v) VALUES (1, 'old'), (2, 'old');",
+        "UPDATE versions SET v = 'new'",
+    )
+    .await;
+    let read = || query_full_rows(&pool, "main", "versions", "id", vec![json!(1), json!(2)]);
+    for version in ["old", "new"] {
+        assert_eq!(
+            read().await.unwrap().rows,
+            [
+                [json!(1), json!(version), json!(1)],
+                [json!(2), json!(version), json!(2)]
+            ]
+        );
+    }
+
+    drop(pool);
     let _ = fs::remove_file(path);
 }
 
@@ -2386,6 +2623,71 @@ async fn sqlite_run_sql_returns_affected_rows_for_modify_statement() {
 }
 
 #[tokio::test]
+async fn sqlite_run_sql_counts_rows_only_for_statements_that_modify_rows() {
+    let (pool, path) = test_pool_with_schema().await;
+    let expected = [
+        ("CREATE TABLE parents (id INTEGER PRIMARY KEY)", 0),
+        (
+            "CREATE TABLE children (id INTEGER REFERENCES parents (id) ON DELETE CASCADE)",
+            0,
+        ),
+        ("CREATE TABLE log (id INTEGER)", 0),
+        ("CREATE VIEW parent_view AS SELECT id FROM parents", 0),
+        ("INSERT INTO parents VALUES (1), (2), (3)", 3),
+        ("CREATE TABLE scratch (id INTEGER)", 0),
+        ("DROP TABLE scratch", 0),
+        ("CREATE TABLE copied AS SELECT * FROM parents", 0),
+        ("ALTER TABLE copied ADD COLUMN note TEXT", 0),
+        ("PRAGMA foreign_keys = ON", 0),
+        ("BEGIN", 0),
+        ("INSERT INTO children VALUES (1), (1), (2)", 3),
+        ("COMMIT", 0),
+        (
+            "CREATE TRIGGER parents_ad AFTER DELETE ON parents
+             BEGIN INSERT INTO log VALUES (OLD.id), (OLD.id); END",
+            0,
+        ),
+        // 触发器和外键级联的改动不计入。
+        ("-- 注释\n/* DROP */ DELETE FROM parents WHERE id = 1", 1),
+        ("DELETE FROM parents WHERE id = 100", 0),
+        (
+            "WITH ids (id) AS (VALUES (2), (3)) UPDATE copied SET note = 'x' WHERE id IN ids",
+            2,
+        ),
+        ("REPLACE INTO parents VALUES (3)", 1),
+        (
+            "CREATE TRIGGER parent_view_ii INSTEAD OF INSERT ON parent_view
+             BEGIN INSERT INTO parents VALUES (NEW.id); END",
+            0,
+        ),
+        ("INSERT INTO parent_view VALUES (9)", 0),
+        // 启用外键时，删除父表会先隐式删除其中的行。
+        ("DELETE FROM children", 1),
+        ("DROP TABLE parents", 0),
+    ];
+    let statements = expected.map(|(sql, _)| sql);
+    let (script, results) = test_support::script(None, &statements, false);
+    let outcome = sql::run_script(&pool, script, &TableQueryCancellation::default())
+        .await
+        .unwrap();
+    assert_eq!(outcome.error, None);
+    let results = results.lock();
+    assert_eq!(results.len(), expected.len());
+    for (result, (sql, affected)) in results.iter().zip(expected) {
+        assert_eq!(result.affected_rows, Some(affected), "{sql}");
+        let message = format!("影响 {affected} 行");
+        assert!(
+            result.message.contains(&message),
+            "{sql}: {}",
+            result.message
+        );
+    }
+
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
 async fn sqlite_run_sql_enforces_read_only_sql_allowlist() {
     let (pool, path) = test_pool_with_schema().await;
 
@@ -2559,6 +2861,95 @@ async fn sqlite_explain_uses_query_plan_and_rejects_analyze() {
     .expect_err("analyze rejected");
     assert_eq!(err, "SQLite 暂不支持 EXPLAIN ANALYZE");
 
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn infinity_differs_from_null_and_survives_editing_and_locating() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "CREATE TABLE floats (id REAL PRIMARY KEY, n NUMERIC, i INTEGER, x TEXT);
+         INSERT INTO floats VALUES (9e999, -9e999, 9e999, '9e999'), (-9e999, NULL, 1, '-9e999'), (1, 2.5, 2, 'Inf');
+         CREATE TABLE strict_floats (id REAL PRIMARY KEY) STRICT;",
+    )
+    .await;
+    let types = "SELECT id, typeof(id), typeof(n), typeof(i), typeof(x), x FROM floats ORDER BY id";
+    let shown = json!([
+        ["-9e999", null, 1, "-9e999"],
+        [1.0, 2.5, 2, "Inf"],
+        ["9e999", "-9e999", "9e999", "9e999"],
+    ]);
+    let editor = run_sql_on_pool(&pool, "SELECT * FROM floats ORDER BY id", true).await;
+    assert_eq!(json!(editor.unwrap().rows), shown);
+    let row = |values: &[(&str, &str)]| -> HashMap<String, JsonValue> {
+        values
+            .iter()
+            .map(|(name, value)| (name.to_string(), json!(value)))
+            .collect()
+    };
+
+    // 作为定位键，并把显示内容原样写回：数值列得到无穷大，文本列仍是文本。
+    let full = query_full_rows(
+        &pool,
+        "main",
+        "floats",
+        "id",
+        vec![json!("9e999"), json!("-9e999")],
+    );
+    assert_eq!(json!(full.await.unwrap().rows), json!([shown[2], shown[0]]));
+    let updated = update_row(
+        &pool,
+        "main",
+        "floats",
+        row(&[("id", "-9e999")]),
+        row(&[("n", "9e999"), ("x", "9e999")]),
+    );
+    assert_eq!(updated.await, Ok(1));
+    let batch = [("9e999", "-9e999"), ("-9e999", "-9e999")]
+        .map(|(id, value)| SqliteRowUpdate {
+            primary_keys: row(&[("id", id)]),
+            updates: row(&[("n", value), ("x", value)]),
+        })
+        .to_vec();
+    assert_eq!(
+        batch_update_rows(&pool, "main", "floats", batch).await,
+        Ok(2)
+    );
+    assert_eq!(
+        json!(sqlite_batch_test_rows(&pool, types).await),
+        json!([
+            ["-9e999", "real", "real", "integer", "text", "-9e999"],
+            [1.0, "real", "real", "integer", "text", "Inf"],
+            ["9e999", "real", "real", "real", "text", "-9e999"],
+        ])
+    );
+
+    let deleted = delete_rows(&pool, "main", "floats", vec![row(&[("id", "9e999")])]);
+    assert_eq!(deleted.await, Ok(1));
+    let inserted = insert_row(
+        &pool,
+        "main",
+        "floats",
+        row(&[("id", "9e999"), ("x", "9e999")]),
+    );
+    assert_eq!(inserted.await, Ok(1));
+    // 前端生成的 INSERT 与 UPDATE 把显示内容写成文本字面量。
+    for sql in [
+        r#"INSERT INTO "strict_floats" ("id") VALUES ('9e999'), ('-9e999')"#,
+        r#"UPDATE "main"."floats" SET "n" = '-9e999', "x" = '-9e999' WHERE "id" = '9e999'"#,
+    ] {
+        let result = run_sql_on_pool(&pool, sql, false).await.unwrap();
+        assert!(result.affected_rows >= Some(1), "{sql}");
+    }
+    let counts = "SELECT (SELECT count(*) FROM strict_floats WHERE id IN (9e999, -9e999)),
+        (SELECT count(*) FROM floats WHERE id = 9e999 AND n = -9e999 AND x = '-9e999')";
+    assert_eq!(
+        sqlite_batch_test_rows(&pool, counts).await,
+        [[json!(2), json!(1)]]
+    );
+
+    drop(pool);
     let _ = fs::remove_file(path);
 }
 

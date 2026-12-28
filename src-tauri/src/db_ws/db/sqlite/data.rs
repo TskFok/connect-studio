@@ -13,7 +13,7 @@ use deadpool_sqlite::Pool;
 use rusqlite::params_from_iter;
 use rusqlite::types::Value as SqliteValue;
 use serde_json::Value as JsonValue;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::time::Instant;
 
 use super::*;
@@ -384,19 +384,16 @@ pub async fn query_full_rows_by_primary_keys(
         return Err("没有提供主键信息".to_string());
     }
     reject_invalid_text_placeholders(primary_keys.iter().flat_map(HashMap::values))?;
-    let primary_key_columns = get_primary_keys(pool, database, table).await?;
-    ensure_primary_key_table(&primary_key_columns)?;
 
     let start = Instant::now();
-    let (sql, params) =
-        build_query_full_rows_statement(database, table, &primary_key_columns, &primary_keys)?;
-
+    let database = database.to_string();
+    let table = table.to_string();
     let conn = pool
         .get()
         .await
         .map_err(|e| format!("获取 SQLite 连接失败: {}", e))?;
     let (columns, rows) = conn
-        .interact(move |conn| select_json_rows(conn, &sql, &params))
+        .interact(move |conn| select_full_rows(conn, &database, &table, &primary_keys))
         .await
         .map_err(|e| format!("SQLite 查询任务失败: {}", e))??;
 
@@ -408,41 +405,71 @@ pub async fn query_full_rows_by_primary_keys(
     })
 }
 
-pub(super) fn build_query_full_rows_statement(
+/// 用同一条预编译语句逐行按主键读取，行数不受表达式深度和绑定参数数量的限制。
+/// 全部读取位于一个事务中，结果来自同一份快照。
+fn select_full_rows(
+    conn: &mut rusqlite::Connection,
     database: &str,
     table: &str,
-    primary_key_columns: &[String],
-    rows: &[HashMap<String, JsonValue>],
-) -> Result<(String, Vec<SqliteValue>), String> {
-    let mut params = Vec::with_capacity(primary_key_columns.len() * rows.len());
-    let mut param_idx = 1usize;
-    let where_groups = rows
+    primary_keys: &[HashMap<String, JsonValue>],
+) -> Result<(Vec<String>, Vec<Vec<JsonValue>>), String> {
+    let query_error = |e: rusqlite::Error| format!("查询完整行数据失败: {}", e);
+    let tx = conn.transaction().map_err(query_error)?;
+    let primary_key_columns = get_primary_keys_on_conn(&tx, database, table)?;
+    let locators = primary_keys
         .iter()
-        .map(|row| {
-            let pk_entries =
-                ordered_primary_key_entries(primary_key_columns, row, "存在主键信息不完整的行")?;
-            let parts = pk_entries
-                .into_iter()
-                .map(|(column, value)| {
-                    let part = format!("{} = ?{}", sqlite_id(&column), param_idx);
-                    param_idx += 1;
-                    params.push(value);
-                    part
-                })
-                .collect::<Vec<_>>();
-            Ok(format!("({})", parts.join(" AND ")))
-        })
-        .collect::<Result<Vec<_>, String>>()?;
-
-    Ok((
-        format!(
+        .map(|row| ordered_primary_key_entries(&primary_key_columns, row, "存在主键信息不完整的行"))
+        .collect::<Result<Vec<_>, _>>()?;
+    let where_sql = primary_key_columns
+        .iter()
+        .map(|column| format!("{} = ?", sqlite_id(column)))
+        .collect::<Vec<_>>()
+        .join(" AND ");
+    let mut stmt = tx
+        .prepare(&format!(
             "SELECT * FROM {}.{} WHERE {}",
             sqlite_id(database),
             sqlite_id(table),
-            where_groups.join(" OR ")
-        ),
-        params,
-    ))
+            where_sql
+        ))
+        .map_err(query_error)?;
+    let columns = stmt.column_names().map(str::to_string).collect::<Vec<_>>();
+    let key_indexes = primary_key_columns
+        .iter()
+        .map(|key| columns.iter().position(|column| column == key))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| "查询结果缺少主键列，无法识别重复的行".to_string())?;
+
+    let mut budget = ResultBudget::default();
+    budget.add_columns(&columns)?;
+    let mut seen = HashSet::new();
+    let mut rows = Vec::new();
+    for locator in &locators {
+        let mut query = stmt
+            .query(params_from_iter(locator.iter().map(|(_, value)| value)))
+            .map_err(query_error)?;
+        while let Some(row) = query.next().map_err(query_error)? {
+            // 写法不同的主键值可能按列类型或排序规则指向同一行，因此比较实际存储的主键。
+            let stored_key = key_indexes
+                .iter()
+                .map(|&idx| row.get_ref(idx).map(|value| format!("{value:?}")))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(query_error)?;
+            if seen.insert(stored_key) {
+                let values = row_to_json(row, columns.len())?;
+                budget.add_row(&values)?;
+                rows.push(values);
+            }
+        }
+    }
+    Ok((columns, rows))
+}
+
+fn row_to_json(row: &rusqlite::Row<'_>, column_count: usize) -> Result<Vec<JsonValue>, String> {
+    (0..column_count)
+        .map(|idx| row.get_ref(idx).map(sqlite_value_to_json))
+        .collect::<Result<_, _>>()
+        .map_err(|e| format!("读取完整行数据失败: {}", e))
 }
 
 pub(super) fn select_json_rows(
@@ -465,13 +492,7 @@ pub(super) fn select_json_rows(
         .next()
         .map_err(|e| format!("查询完整行数据失败: {}", e))?
     {
-        let mut values = Vec::with_capacity(col_count);
-        for idx in 0..col_count {
-            let value = row
-                .get_ref(idx)
-                .map_err(|e| format!("读取完整行数据失败: {}", e))?;
-            values.push(sqlite_value_to_json(value));
-        }
+        let values = row_to_json(row, col_count)?;
         budget.add_row(&values)?;
         rows.push(values);
     }
@@ -511,7 +532,7 @@ pub(super) async fn execute_batch_updates_in_transaction(
             .transaction()
             .map_err(|e| format!("开启事务失败: {}", e))?;
         let result = (|| -> Result<u64, String> {
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = HashSet::new();
             // 先校验全部分组和分块，数据库按实际类型及排序规则识别重复目标。
             for statement in &statements {
                 let params = statement

@@ -5,6 +5,7 @@ use crate::db_ws::db::result_budget::ResultBudget;
 use crate::db_ws::db::sql_execution::{
     run_registered, RunningQuery, ScriptOutcome, SqlExecution, SqlScript, TransactionEnd,
 };
+use crate::db_ws::db::sql_tokens::{sql_tokens, SqlTokenKind};
 use crate::db_ws::db::sql_utils::sqlite_id;
 use crate::db_ws::db::table_query::QueryCancellation;
 use crate::db_ws::models::types::{
@@ -95,6 +96,20 @@ fn run_sql(
     run_sql_on_conn(conn, sql, Instant::now())
 }
 
+/// 语句是否为 INSERT、REPLACE、UPDATE 或 DELETE，包括以 WITH 开头的写法。
+///
+/// 只有它们的变更行数有意义：其他语句不重置 `sqlite3_changes`，得到的是上一条语句的行数；
+/// 外键启用时 DROP TABLE 还会计入隐式删除的行，因此也不能根据计数是否变化来判断。
+fn modifies_rows(sql: &str) -> bool {
+    sql_tokens(sql, false)
+        .find(|token| token.kind != SqlTokenKind::Comment && !token.is(";"))
+        .is_some_and(|token| {
+            ["INSERT", "REPLACE", "UPDATE", "DELETE", "WITH"]
+                .iter()
+                .any(|keyword| token.is(keyword))
+        })
+}
+
 pub(super) fn run_sql_on_conn(
     conn: &mut rusqlite::Connection,
     sql: &str,
@@ -137,9 +152,10 @@ pub(super) fn run_sql_on_conn(
         });
     }
 
-    let affected = stmt
+    let changes = stmt
         .execute([])
         .map_err(|e| format!("执行 SQL 失败: {}", e))? as u64;
+    let affected = if modifies_rows(sql) { changes } else { 0 };
     let elapsed = start.elapsed().as_millis() as u64;
 
     Ok(SqlExecuteResult {

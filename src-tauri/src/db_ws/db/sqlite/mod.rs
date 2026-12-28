@@ -129,6 +129,13 @@ pub async fn list_databases(pool: &Pool) -> Result<Vec<String>, String> {
     .map_err(|e| format!("SQLite 查询任务失败: {}", e))?
 }
 
+/// 无穷大的显示内容，也是 SQLite 表示无穷大的数值写法。
+///
+/// REAL、NUMERIC、INTEGER 列会把写入或参与比较的这段文本转换为无穷大，不会存有同样的文本，
+/// 因此写回、定位和生成的 SQL 都可以按普通文本处理；TEXT 列只存文本，内容保持不变。
+/// 没有类型的列不做转换，与超出安全范围的整数一样，写回后是文本。
+const INFINITY_LITERAL: &str = "9e999";
+
 pub fn sqlite_value_to_json(value: ValueRef<'_>) -> JsonValue {
     match value {
         ValueRef::Null => JsonValue::Null,
@@ -139,6 +146,9 @@ pub fn sqlite_value_to_json(value: ValueRef<'_>) -> JsonValue {
                 JsonValue::String(i.to_string())
             }
         }
+        // JSON 没有无穷大，直接转换会变成 null，与真正的 NULL 无法区分。
+        ValueRef::Real(f64::INFINITY) => JsonValue::String(INFINITY_LITERAL.to_string()),
+        ValueRef::Real(f64::NEG_INFINITY) => JsonValue::String(format!("-{INFINITY_LITERAL}")),
         ValueRef::Real(n) => serde_json::json!(n),
         ValueRef::Text(bytes) => JsonValue::String(match std::str::from_utf8(bytes) {
             Ok(text) => text.to_string(),
