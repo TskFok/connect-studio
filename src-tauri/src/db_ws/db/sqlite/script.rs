@@ -273,46 +273,60 @@ fn register_text_literal_function(conn: &rusqlite::Connection) -> rusqlite::Resu
     )
 }
 
-pub(super) fn build_sqlite_export_data_query(
+/// 每列的字面量作为单独的结果列返回：在 SQL 中用 `||` 拼接时，列数会受表达式深度限制。
+fn build_sqlite_export_data_query(
     schema: &str,
-    tables: &[SqliteExportTable],
+    table: &SqliteExportTable,
     max_rows: u64,
-) -> Option<String> {
-    let parts = tables
+) -> String {
+    let literals = table
+        .columns
         .iter()
-        .enumerate()
-        .filter(|(_, table)| !table.columns.is_empty())
-        .map(|(idx, table)| {
-            let values_sql = table
-                .columns
-                .iter()
-                .map(|column| {
-                    let column = sqlite_id(column);
-                    format!(
-                        "CASE typeof({column}) WHEN 'text' \
-                         THEN {TEXT_LITERAL_FUNCTION}({column}) ELSE quote({column}) END"
-                    )
-                })
-                .collect::<Vec<_>>()
-                .join(" || ', ' || ");
+        .map(|column| {
+            let column = sqlite_id(column);
             format!(
-                "SELECT * FROM (SELECT {} AS table_order, {} AS table_name, {} AS values_sql FROM {} LIMIT {})",
-                idx,
-                sqlite_str(&table.name),
-                values_sql,
-                sqlite_qualified_id(schema, &table.name),
-                // 影子表不能截断，多读一行用来判断是否超出上限。
-                max_rows.saturating_add(u64::from(table.shadow_of.is_some()))
+                "CASE typeof({column}) WHEN 'text' \
+                 THEN {TEXT_LITERAL_FUNCTION}({column}) ELSE quote({column}) END"
             )
         })
-        .collect::<Vec<_>>();
-    if parts.is_empty() {
-        return None;
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "SELECT {literals} FROM {} LIMIT {}",
+        sqlite_qualified_id(schema, &table.name),
+        // 影子表不能截断，多读一行用来判断是否超出上限。
+        max_rows.saturating_add(u64::from(table.shadow_of.is_some()))
+    )
+}
+
+fn load_export_rows(
+    conn: &rusqlite::Connection,
+    schema: &str,
+    table: &SqliteExportTable,
+    max_rows: u64,
+    cancellation: &TableQueryCancellation,
+) -> Result<Vec<String>, String> {
+    let read_error = |e: rusqlite::Error| format!("读取 SQLite 表数据失败: {}", e);
+    let mut stmt = conn
+        .prepare(&build_sqlite_export_data_query(schema, table, max_rows))
+        .map_err(|e| format!("导出 SQLite 表数据失败: {}", e))?;
+    let mut query = stmt
+        .query([])
+        .map_err(|e| format!("导出 SQLite 表数据失败: {}", e))?;
+    let mut rows = Vec::new();
+    while let Some(row) = query.next().map_err(read_error)? {
+        cancellation.check()?;
+        let mut values_sql = String::new();
+        for idx in 0..table.columns.len() {
+            if idx > 0 {
+                values_sql.push_str(", ");
+            }
+            let literal = row.get_ref(idx).map_err(read_error)?;
+            values_sql.push_str(literal.as_str().map_err(|e| read_error(e.into()))?);
+        }
+        rows.push(values_sql);
     }
-    Some(format!(
-        "SELECT table_name, values_sql FROM ({}) AS exported_rows ORDER BY table_order",
-        parts.join(" UNION ALL ")
-    ))
+    Ok(rows)
 }
 
 pub async fn load_export_insert_batches(
@@ -327,56 +341,35 @@ pub async fn load_export_insert_batches(
     let tables = tables.to_vec();
     let worker_cancellation = cancellation.clone();
     interact_cancellable(pool, cancellation, move |conn| {
-        let Some(sql) = build_sqlite_export_data_query(&schema, &tables, max_rows) else {
-            return Ok((Vec::new(), 0));
-        };
-        worker_cancellation.check()?;
         register_text_literal_function(conn)
             .map_err(|e| format!("导出 SQLite 表数据失败: {}", e))?;
-        let mut stmt = conn
-            .prepare(&sql)
+        // 逐表查询：合并成一条 UNION ALL 会受复合查询的分支数限制。同一事务保证各表来自同一份快照。
+        let tx = conn
+            .transaction()
             .map_err(|e| format!("导出 SQLite 表数据失败: {}", e))?;
-        let rows = stmt
-            .query_map([], |row| {
-                Ok((
-                    row.get::<_, String>("table_name")?,
-                    row.get::<_, String>("values_sql")?,
-                ))
-            })
-            .map_err(|e| format!("导出 SQLite 表数据失败: {}", e))?;
-        let mut rows_by_table: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        let mut batches = Vec::new();
         let mut total = 0u64;
-        for row in rows {
+        for table in tables {
             worker_cancellation.check()?;
-            let (table_name, values_sql) =
-                row.map_err(|e| format!("读取 SQLite 表数据失败: {}", e))?;
-            total += 1;
-            rows_by_table
-                .entry(table_name)
-                .or_default()
-                .push(values_sql);
-        }
-        for table in &tables {
-            let rows = rows_by_table.get(&table.name).map_or(0, Vec::len);
-            if let Some(owner) = table.shadow_of.as_ref().filter(|_| rows as u64 > max_rows) {
+            if table.columns.is_empty() {
+                continue;
+            }
+            let rows = load_export_rows(&tx, &schema, &table, max_rows, &worker_cancellation)?;
+            let count = rows.len() as u64;
+            if let Some(owner) = table.shadow_of.filter(|_| count > max_rows) {
                 return Err(format!(
                     "全文索引「{owner}」无法逐行读出，只能完整导出索引数据，其行数超过每表上限 {max_rows}；请调高上限后重试"
                 ));
             }
+            if count > 0 {
+                total += count;
+                batches.push(SqliteExportInsertBatch {
+                    table: table.name,
+                    columns: table.columns,
+                    rows,
+                });
+            }
         }
-        let batches = tables
-            .into_iter()
-            .filter_map(|table| {
-                rows_by_table
-                    .remove(&table.name)
-                    .filter(|rows| !rows.is_empty())
-                    .map(|rows| SqliteExportInsertBatch {
-                        table: table.name,
-                        columns: table.columns,
-                        rows,
-                    })
-            })
-            .collect();
         Ok((batches, total))
     })
     .await

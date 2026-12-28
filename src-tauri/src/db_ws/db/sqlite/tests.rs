@@ -856,6 +856,90 @@ async fn sqlite_single_table_export_restores_only_selected_table_and_index() {
 }
 
 /// 只有 rowid 别名在插入时可以省略，其余主键写法都不能标记为自动生成。
+/// 一条复合查询最多 500 个分支，表达式深度上限为 1000。
+#[tokio::test]
+async fn sqlite_export_reads_more_tables_and_columns_than_one_statement_allows() {
+    let (pool, path) = test_pool_with_schema().await;
+    let columns: Vec<_> = (0..2000).map(|index| format!("c{index}")).collect();
+    let mut setup: String = (0..501)
+        .map(|index| {
+            format!(
+                "CREATE TABLE many_{index:03} (v); INSERT INTO many_{index:03} VALUES ({index});"
+            )
+        })
+        .collect();
+    setup.push_str(&format!(
+        "CREATE TABLE wide ({}); INSERT INTO wide (c0, c1999) VALUES ('it''s', 9e999), (x'ff', -9e999);",
+        columns.join(", ")
+    ));
+    sqlite_batch_test_seed(&pool, &setup).await;
+
+    let cancellation = TableQueryCancellation::default();
+    let mut tables: Vec<_> = (0..501)
+        .map(|index| SqliteExportTable {
+            name: format!("many_{index:03}"),
+            columns: vec!["v".to_string()],
+            shadow_of: None,
+        })
+        .collect();
+    let (batches, total) = load_export_insert_batches(&pool, "main", &tables, 10, &cancellation)
+        .await
+        .unwrap();
+    assert_eq!(total, 501);
+    for (index, (batch, table)) in batches.iter().zip(&tables).enumerate() {
+        assert_eq!(
+            (&batch.table, &batch.rows),
+            (&table.name, &vec![index.to_string()])
+        );
+    }
+
+    tables.truncate(1);
+    tables[0].name = "wide".to_string();
+    tables[0].columns = columns;
+    let (batches, _) = load_export_insert_batches(&pool, "main", &tables, 10, &cancellation)
+        .await
+        .unwrap();
+    let nulls = "NULL, ".repeat(1998);
+    assert_eq!(
+        batches[0].rows,
+        [
+            format!("'it''s', {nulls}9.0e+999"),
+            format!("X'FF', {nulls}-9.0e+999"),
+        ]
+    );
+
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[tokio::test]
+async fn sqlite_export_reads_all_tables_from_one_snapshot() {
+    let (pool, path) = pool_with_concurrent_writer(
+        "CREATE TABLE first (id INTEGER PRIMARY KEY, t AS (touch(id)));
+         INSERT INTO first (id) VALUES (1);
+         CREATE TABLE second (id INTEGER);",
+        "INSERT INTO second VALUES (1)",
+    )
+    .await;
+    let tables = [("first", "t"), ("second", "id")].map(|(name, column)| SqliteExportTable {
+        name: name.to_string(),
+        columns: vec![column.to_string()],
+        shadow_of: None,
+    });
+    let cancellation = TableQueryCancellation::default();
+    // 第一次导出期间提交的行只出现在第二次导出中。
+    for expected in [vec!["first"], vec!["first", "second"]] {
+        let (batches, _) = load_export_insert_batches(&pool, "main", &tables, 10, &cancellation)
+            .await
+            .unwrap();
+        let exported: Vec<_> = batches.iter().map(|batch| &batch.table).collect();
+        assert_eq!(exported, expected);
+    }
+
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
 #[tokio::test]
 async fn only_rowid_alias_primary_keys_are_marked_and_can_be_omitted() {
     let path = std::env::temp_dir().join(format!("db-connect-rowid-{}.sqlite", Uuid::new_v4()));
