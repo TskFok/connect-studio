@@ -1531,9 +1531,21 @@ async fn mysql_live_index_and_foreign_key_lifecycle() {
          (id int, tenant int, PRIMARY KEY (tenant, id)) ENGINE = InnoDB",
         "CREATE TABLE adapter_objects.child \
          (parent_id int, tenant int, name varchar(64)) ENGINE = InnoDB",
+        "CREATE TABLE adapter_objects.descending (id int, INDEX (id DESC)) ENGINE = InnoDB",
     ] {
         conn.query_drop(sql).await.unwrap();
     }
+    // MySQL 5.7 接受但忽略 DESC，8.0 和 MariaDB 10.8 起才真正建成降序。
+    let (_, descending): (String, String) = conn
+        .query_first("SHOW CREATE TABLE adapter_objects.descending")
+        .await
+        .unwrap()
+        .unwrap();
+    let order = if descending.contains(" DESC") {
+        "D"
+    } else {
+        "A"
+    };
 
     let mut index = CreateIndexRequest {
         index_method: Some("BTREE".into()),
@@ -1541,13 +1553,12 @@ async fn mysql_live_index_and_foreign_key_lifecycle() {
         ..index_request("i`x", "UNIQUE", &[("name", "DESC"), ("parent_id", "ASC")])
     };
     index.columns[0].length = Some(8);
-    // MySQL 5.7 接受但忽略 DESC。
     assert_index_lifecycle(
         adapter.as_ref(),
         database,
         "child",
         &index,
-        "i`x BTREE unique (name(8) A, parent_id A) it's",
+        &format!("i`x BTREE unique (name(8) {order}, parent_id A) it's"),
         &[
             "ALTER TABLE `adapter_objects`.`child` DROP INDEX `i``x`, ADD UNIQUE INDEX `i``x` \
              (`name`(8) DESC, `parent_id` ASC) USING BTREE COMMENT 'it''s'",
@@ -2067,7 +2078,9 @@ async fn mysql_live_column_ddl_reports_commit_before_primary_key_change() {
     let on_committed = || {
         commits.fetch_add(1, Ordering::SeqCst);
     };
-    let columns = "SELECT GROUP_CONCAT(CONCAT(COLUMN_NAME, ' ', COLUMN_TYPE, ' ', COLUMN_KEY) \
+    // MySQL 8.0 不再返回整数的显示宽度，比较时一律去掉。
+    let columns = "SELECT GROUP_CONCAT(CONCAT(COLUMN_NAME, ' ', \
+                   REPLACE(COLUMN_TYPE, 'bigint(20)', 'bigint'), ' ', COLUMN_KEY) \
                    ORDER BY ORDINAL_POSITION SEPARATOR ',') FROM INFORMATION_SCHEMA.COLUMNS \
                    WHERE TABLE_SCHEMA = 'adapter_ddl_columns'";
 
@@ -2115,7 +2128,7 @@ async fn mysql_live_column_ddl_reports_commit_before_primary_key_change() {
     assert!(error.starts_with("修改主键失败: "), "{error}");
     assert_eq!(commits.swap(0, Ordering::SeqCst), 1);
     let state: Option<String> = conn.query_first(columns).await.unwrap();
-    assert_eq!(state.as_deref(), Some("code bigint(20) "));
+    assert_eq!(state.as_deref(), Some("code bigint "));
 
     // 列定义本身失败时没有任何提交需要上报。
     alter.old_name = "code".into();
@@ -2130,7 +2143,7 @@ async fn mysql_live_column_ddl_reports_commit_before_primary_key_change() {
     // 去掉重复值后主键设置成功，再取消主键。
     adapter.truncate_table(database, "items").await.unwrap();
     alter.default_value = None;
-    for (is_primary, expected) in [(true, "code bigint(20) PRI"), (false, "code bigint(20) ")] {
+    for (is_primary, expected) in [(true, "code bigint PRI"), (false, "code bigint ")] {
         alter.is_primary = Some(is_primary);
         adapter
             .alter_column(database, "items", &alter, &on_committed)
