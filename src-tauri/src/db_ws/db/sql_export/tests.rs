@@ -43,21 +43,32 @@ fn mysql_stored_programs_survive_import_splitting() {
         let program = MysqlStoredProgram {
             ddl: ddl.to_string(),
             sql_mode: "ANSI_QUOTES,NO_AUTO_CREATE_USER,STRICT_ALL_TABLES".to_string(),
+            time_zone: (kind == "EVENT").then(|| "Asia/Shanghai".to_string()),
         };
         write_mysql_stored_program(&mut script, "db", kind, name, &program).unwrap();
     }
     script.extend_from_slice(b"\nSET FOREIGN_KEY_CHECKS=1;\n");
 
     let mut expected = Vec::new();
-    for create in [
-        format!("/* procedure `p` */\n{procedure}"),
-        format!("/* trigger `t_ai` */\n{trigger}"),
-        format!("/* event `e` */\n{event}"),
+    for (create, time_zone) in [
+        (format!("/* procedure `p` */\n{procedure}"), None),
+        (format!("/* trigger `t_ai` */\n{trigger}"), None),
+        (
+            format!("/* event `e` */\n{event}"),
+            Some("SET time_zone = 'Asia/Shanghai'"),
+        ),
     ] {
         expected.push("SET @saved_sql_mode = @@sql_mode".to_string());
         expected.push("SET sql_mode = 'ANSI_QUOTES,STRICT_ALL_TABLES'".to_string());
+        if let Some(time_zone) = time_zone {
+            expected.push("SET @saved_time_zone = @@time_zone".to_string());
+            expected.push(time_zone.to_string());
+        }
         expected.push(create);
         expected.push("SET sql_mode = @saved_sql_mode".to_string());
+        if time_zone.is_some() {
+            expected.push("SET time_zone = @saved_time_zone".to_string());
+        }
     }
     expected.push("SET FOREIGN_KEY_CHECKS=1".to_string());
     assert_eq!(
@@ -75,6 +86,7 @@ fn mysql_export_rejects_programs_the_importer_would_split_wrongly() {
         let program = MysqlStoredProgram {
             ddl: ddl.to_string(),
             sql_mode: "NO_BACKSLASH_ESCAPES".to_string(),
+            time_zone: None,
         };
         write_mysql_stored_program(&mut Vec::new(), "db", "FUNCTION", "f", &program)
     };
@@ -588,12 +600,14 @@ fn clickhouse_export_script_includes_database_objects_and_values_data() {
                 relation_kind: ClickHouseExportRelationKind::Table,
                 ddl: "CREATE TABLE `analytics`.`events` (`id` UInt64, `payload` String) ENGINE = MergeTree ORDER BY id"
                     .to_string(),
+                data: ClickHouseExportData::Rows,
             }],
             views: vec![ClickHouseExportRelation {
                 name: "events_view".to_string(),
                 relation_kind: ClickHouseExportRelationKind::View,
                 ddl: "CREATE VIEW `analytics`.`events_view` AS SELECT id FROM `analytics`.`events`"
                     .to_string(),
+                data: ClickHouseExportData::None,
             }],
         };
     let data = vec![ClickHouseExportDataBlock {
@@ -614,4 +628,196 @@ fn clickhouse_export_script_includes_database_objects_and_values_data() {
     assert!(script.contains("(1,'Ada')"));
     assert!(script.contains("-- ClickHouse data export is a per-table business loop"));
     assert!(!script.contains("FOREIGN_KEY_CHECKS"));
+}
+
+fn clickhouse_row(
+    name: &str,
+    uuid: &str,
+    engine: &str,
+    ddl: &str,
+    as_select: &str,
+) -> ClickHouseExportTableRow {
+    let is_view = matches!(engine, "View" | "MaterializedView");
+    ClickHouseExportTableRow {
+        name: name.into(),
+        object_type: if is_view { "VIEW" } else { "TABLE" }.into(),
+        uuid: uuid.into(),
+        engine: engine.into(),
+        // 表函数建的表没有引擎定义。
+        engine_full: if is_view || ddl.contains(") AS ") {
+            ""
+        } else {
+            engine
+        }
+        .into(),
+        create_table_query: ddl.into(),
+        as_select: as_select.into(),
+    }
+}
+
+fn clickhouse_data(metadata: &ClickHouseExportMetadata) -> Vec<(&str, ClickHouseExportData)> {
+    metadata
+        .tables
+        .iter()
+        .chain(&metadata.views)
+        .map(|relation| (relation.name.as_str(), relation.data.clone()))
+        .collect()
+}
+
+#[test]
+fn clickhouse_materialized_views_own_the_rows_of_their_inner_tables() {
+    use ClickHouseExportData::{None, Rows};
+    let nil = "00000000-0000-0000-0000-000000000000";
+    let view = |name, uuid, ddl| clickhouse_row(name, uuid, "MaterializedView", ddl, "");
+    let table = |name| clickhouse_row(name, "t", "MergeTree", "CREATE TABLE", "");
+    let metadata = build_clickhouse_export_metadata(
+        "d",
+        Option::None,
+        vec![
+            table(".inner.old"),
+            table(".inner_id.u1"),
+            table(".inner_id.gone"),
+            table(".tmp.inner_id.u2"),
+            table("src"),
+            // 引用按名称整体匹配：`d.b2` 不是对 `d.b` 的引用。
+            view("a", "u1", "CREATE ... FROM d.b2 JOIN `d`.`c\\`d`"),
+            view("b", "u2", "CREATE ... TO d.src ... FROM d.a"),
+            view("b2", "u3", "CREATE ... FROM d.src"),
+            view("c`d", "u4", "CREATE ... FROM d.src"),
+            view("old", nil, "CREATE ... FROM d.src"),
+        ],
+    );
+    assert_eq!(
+        clickhouse_data(&metadata),
+        [
+            // 找不到所属视图的内部表按普通表保留，不丢数据。
+            (".inner_id.gone", Rows),
+            ("src", Rows),
+            ("b2", None),
+            ("c`d", None),
+            ("a", Rows),
+            ("b", None),
+            ("old", Rows),
+        ]
+    );
+}
+
+#[test]
+fn clickhouse_proxy_tables_export_rows_only_when_chosen() {
+    let rows = |engine| {
+        vec![clickhouse_row(
+            "t",
+            "u",
+            engine,
+            "CREATE TABLE d.t (id Int8)",
+            "",
+        )]
+    };
+    let data = |table, rows| {
+        let metadata = build_clickhouse_export_metadata("d", table, rows);
+        metadata.tables[0].data.clone()
+    };
+    let structure = |engine: &str| ClickHouseExportData::StructureOnly(engine.into());
+    let single = Some("t");
+    for engine in ["Distributed", "Merge", "Buffer", "MySQL", "S3"] {
+        assert_eq!(data(None, rows(engine)), structure(engine));
+        assert_eq!(data(single, rows(engine)), ClickHouseExportData::Rows);
+    }
+    // 读取会消费消息，单表导出也不读。
+    assert_eq!(data(None, rows("Kafka")), structure("Kafka"));
+    assert_eq!(data(single, rows("Kafka")), structure("Kafka"));
+    for engine in ["ReplicatedMergeTree", "Memory", "Log", "Join", "NewEngine"] {
+        assert_eq!(data(None, rows(engine)), ClickHouseExportData::Rows);
+    }
+    let function = "CREATE TABLE d.t (`id` Int8) AS remote('h', 'd', 's')";
+    let function = vec![clickhouse_row("t", "u", "StorageProxy", function, "")];
+    assert_eq!(data(None, function), structure("StorageProxy"));
+}
+
+#[test]
+fn clickhouse_refreshable_views_skip_the_refresh_on_creation() {
+    let ddl = |name: &str, ddl: &str, select: &str| {
+        let row = clickhouse_row(name, "u", "MaterializedView", ddl, select);
+        let metadata = build_clickhouse_export_metadata("d", None, vec![row]);
+        metadata.views[0].ddl.clone()
+    };
+    let select = "SELECT 1 AS id";
+    for (name, before, after) in [
+        (
+            "r",
+            "CREATE MATERIALIZED VIEW d.r REFRESH EVERY 1 HOUR (`id` UInt8) ENGINE = Log",
+            " DEFINER = t SQL SECURITY DEFINER AS SELECT 1 AS id",
+        ),
+        (
+            "r s",
+            "CREATE MATERIALIZED VIEW d.`r s` REFRESH AFTER 1 HOUR APPEND TO d.t (`id` UInt8)",
+            " AS (SELECT 1 AS id) COMMENT 'x AS y'",
+        ),
+    ] {
+        assert_eq!(
+            ddl(name, &format!("{before}{after}"), select),
+            format!("{before} EMPTY{after}")
+        );
+    }
+    let plain =
+        "CREATE MATERIALIZED VIEW d.r TO d.t (`id` UInt8 COMMENT ' REFRESH ') AS SELECT 1 AS id";
+    assert_eq!(ddl("r", plain, select), plain);
+}
+
+#[test]
+fn clickhouse_export_script_creates_views_after_the_rows_they_would_copy() {
+    let ddl = |name: &str| format!("CREATE {name}");
+    let relation = |name: &str, relation_kind, data| ClickHouseExportRelation {
+        name: name.into(),
+        relation_kind,
+        ddl: ddl(name),
+        data,
+    };
+    use ClickHouseExportRelationKind::{Table, View};
+    let metadata = ClickHouseExportMetadata {
+        database: "d".into(),
+        tables: vec![
+            relation(
+                "dist",
+                Table,
+                ClickHouseExportData::StructureOnly("Distributed".into()),
+            ),
+            relation("src", Table, ClickHouseExportData::Rows),
+        ],
+        views: vec![
+            relation("mv", View, ClickHouseExportData::Rows),
+            relation("chained", View, ClickHouseExportData::None),
+        ],
+    };
+    let blocks = ["src", "mv"].map(|table| ClickHouseExportDataBlock {
+        table: table.into(),
+        rows_sql: "(1)".into(),
+        row_count: 1,
+    });
+    let script = |include_data| {
+        let token = QueryCancellation::default();
+        build_clickhouse_export_script(&metadata, &blocks, include_data, 100, &token).unwrap()
+    };
+    let with_data = script(true);
+    let positions: Vec<_> = [
+        "CREATE dist;",
+        "CREATE src;",
+        "INSERT INTO `d`.`src`",
+        "CREATE mv;",
+        "INSERT INTO `d`.`mv`",
+        "CREATE chained;",
+    ]
+    .iter()
+    .map(|part| {
+        with_data
+            .find(part)
+            .unwrap_or_else(|| panic!("{part}\n{with_data}"))
+    })
+    .collect();
+    assert!(positions.is_sorted(), "{with_data}");
+    assert!(
+        with_data.contains("`dist` 的 Distributed 引擎"),
+        "{with_data}"
+    );
+    assert!(!script(false).contains("INSERT INTO"));
 }

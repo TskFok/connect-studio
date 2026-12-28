@@ -60,6 +60,31 @@ fn ensure_semicolon(sql: &str) -> String {
     }
 }
 
+/// 排列编号为 `0..references.len()` 的对象，`references[i]` 是 `i` 引用的对象：
+/// 被引用的在前，其余保持原来的顺序，循环引用不影响终止。
+fn references_first(references: &[Vec<usize>]) -> Vec<usize> {
+    fn visit(
+        index: usize,
+        references: &[Vec<usize>],
+        visited: &mut [bool],
+        order: &mut Vec<usize>,
+    ) {
+        if !std::mem::replace(&mut visited[index], true) {
+            for &reference in &references[index] {
+                visit(reference, references, visited, order);
+            }
+            order.push(index);
+        }
+    }
+
+    let mut visited = vec![false; references.len()];
+    let mut order = Vec::with_capacity(references.len());
+    for index in 0..references.len() {
+        visit(index, references, &mut visited, &mut order);
+    }
+    order
+}
+
 fn write_export_script(
     mut file: impl Write,
     script: &str,

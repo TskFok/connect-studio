@@ -107,9 +107,11 @@ pub async fn get_routine_definition(
 }
 
 /// `SHOW CREATE` 给出的例程、触发器或事件。`ddl` 须在 `sql_mode` 下解析，行为才与原来一致。
+/// 只有事件带 `time_zone`：`ddl` 中的时间按它显示，新建时则按会话时区解析并记录。
 pub(super) struct MysqlStoredProgram {
     pub ddl: String,
     pub sql_mode: String,
+    pub time_zone: Option<String>,
 }
 
 /// `kind` 为 `PROCEDURE`、`FUNCTION`、`TRIGGER` 或 `EVENT`。
@@ -140,7 +142,15 @@ pub(super) async fn show_create_program(
     })?;
     let sql_mode =
         field("sql_mode").ok_or_else(|| format!("无法读取{label} `{name}` 的 sql_mode"))?;
-    Ok(MysqlStoredProgram { ddl, sql_mode })
+    let time_zone = field("time_zone");
+    if kind == "EVENT" && time_zone.is_none() {
+        return Err(format!("无法读取事件 `{name}` 的时区"));
+    }
+    Ok(MysqlStoredProgram {
+        ddl,
+        sql_mode,
+        time_zone,
+    })
 }
 
 /// 删除存储过程或函数。
