@@ -1,6 +1,7 @@
 //! 会话状态、事务内报错、schema 列表与函数导出导入，只连接显式配置的 PostgreSQL 测试库。
 //! 运行：DB_CONNECT_TEST_POSTGRES_URL=... cargo test --lib postgres_live_ -- --ignored --test-threads=1
 use super::*;
+use crate::db_ws::db::schema_compare;
 use crate::db_ws::db::sql_execution::test_support;
 use crate::db_ws::db::sql_export::{self, SqlExportOptions};
 use crate::db_ws::db::sql_import::{
@@ -349,7 +350,7 @@ async fn postgres_live_atomic_routines_survive_export_and_import() {
 /// 主键对只有 SELECT 权限的角色同样可见，列序以约束为准。
 #[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
-async fn postgres_live_select_only_role_reads_full_rows() {
+async fn postgres_live_select_only_role_sees_primary_keys() {
     let fixture = Fixture::new("public").await;
     for sql in [
         "CREATE TABLE {}.items (id int, note text, tenant int, PRIMARY KEY (tenant, id) INCLUDE (note))",
@@ -370,15 +371,24 @@ async fn postgres_live_select_only_role_reads_full_rows() {
         let keyless = fetch_primary_keys(pool, schema, "keyless").await;
         let key = HashMap::from([("id".into(), json!(1)), ("tenant".into(), json!(8))]);
         let rows = query_full_rows_by_primary_keys(pool, schema, "items", vec![key]).await;
-        actual.push((keys, keyless, rows.map(|result| result.rows)));
+        let snapshot = schema_compare::postgres::load_snapshot(pool, schema).await;
+        let compared: Vec<_> = snapshot
+            .unwrap()
+            .into_iter()
+            .flat_map(|table| table.columns)
+            .filter(|(_, column)| column.primary_key)
+            .map(|(name, _)| name)
+            .collect();
+        actual.push((keys, keyless, rows.map(|result| result.rows), compared));
     }
     for sql in ["RESET ROLE", "DROP OWNED BY {}", "DROP ROLE {}"] {
         fixture.batch(sql).await;
     }
     fixture.drop_schema().await;
-    for (keys, keyless, rows) in actual {
+    for (keys, keyless, rows, compared) in actual {
         assert_eq!(keys, Ok(vec!["tenant".to_string(), "id".to_string()]));
         assert_eq!(keyless, Ok(vec![]));
         assert_eq!(rows, Ok(vec![vec![json!(1), json!("b"), json!(8)]]));
+        assert_eq!(compared, ["id", "tenant"], "结构对比");
     }
 }
