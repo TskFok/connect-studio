@@ -427,6 +427,25 @@ describe("表数据游标导航状态", () => {
     expect(state().pagination).toBeNull();
   });
 
+  it.each([
+    ["尚未返回", () => new Promise<TablePageResult>(() => {})],
+    ["已失败", () => Promise.reject("连接中断")],
+  ])("清空表后重新加载%s就切表，切回时不显示清空前的行", async (_, reload) => {
+    const errorLog = vi.spyOn(console, "error").mockImplementation(() => {});
+    state().setWhereClause("id > 1");
+    await load();
+    expect(state().rows).toHaveLength(1);
+    mockApi.queryTableData.mockImplementationOnce(reload);
+    state().afterTableDataCleared(...tableArgs);
+    await new Promise((resolve) => setTimeout(resolve));
+
+    state().switchToTable("conn", "db", "posts");
+    expect(state().switchToTable(...tableArgs)).toBe(false);
+    expect(state().rows).toEqual([]);
+    expect(state().whereClause).toBe("id > 1");
+    errorLog.mockRestore();
+  });
+
   it("旧筛选的 COUNT 迟到不能污染新筛选的快照总数", async () => {
     await load();
     const stale = deferred<number>();

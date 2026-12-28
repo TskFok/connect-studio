@@ -1358,15 +1358,15 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
       activeTableKey !== key &&
       (get().rows.length > 0 || get().columns.length > 0)
     ) {
-      // 缓存中是上次成功加载的快照，当前行即来自它；此后查询已变而新结果未返回时，
-      // 保留用户刚设置的条件，不保存与之不符的旧行，切回时重新加载。
+      // 缓存中是上次成功加载的快照，当前行即来自它。此后查询已变而新结果未返回，
+      // 或表已清空（快照随之移除）时，旧行不再有效：只保留查询条件，切回时重新加载。
       const lastLoaded = tableDataCache[activeTableKey];
       newCache = {
         ...tableDataCache,
         [activeTableKey]:
-          lastLoaded && !isSamePageQuery(lastLoaded, snapshot)
-            ? evictedSnapshot(snapshot)
-            : snapshot,
+          lastLoaded && isSamePageQuery(lastLoaded, snapshot)
+            ? snapshot
+            : evictedSnapshot(snapshot),
       };
     }
 
