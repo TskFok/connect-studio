@@ -8,6 +8,7 @@ import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import { cellText } from "../../utils/cellText";
 import { readSafeInputValue } from "../../utils/safeInputUtils";
 import {
+  cellEditText,
   getCellDisplayPreview,
   isLongFieldValue,
   normalizeValue,
@@ -78,6 +79,9 @@ export function EditableCell({
   const activeEditRef = useRef(false);
   const activeEditSessionRef = useRef<{
     value: unknown;
+    /** 打开编辑时展示的值（可能是待提交值）及其文本，文本未改变时沿用该值。 */
+    initialValue: unknown;
+    initialText: string;
     forceStringSemantics: boolean;
     temporalKind: TemporalKind | null;
     onEdit: (newValue: unknown, originalValue?: unknown) => void;
@@ -126,8 +130,8 @@ export function EditableCell({
     const isTemporal = Boolean(session?.temporalKind ?? temporalKind);
     const originalValue = session ? session.value : latestValueRef.current;
     const newVal =
-      isTemporal && text === String(originalValue ?? "")
-        ? originalValue
+      session && text === session.initialText
+        ? session.initialValue
         : isTemporal && text === ""
           ? null
           : normalizeValue(text, originalValue, {
@@ -148,10 +152,12 @@ export function EditableCell({
     const textValue = latestHasPendingRef.current
       ? latestPendingValueRef.current
       : fullValue;
-    const text = textValue === null ? "" : String(textValue);
+    const text = cellEditText(textValue);
     activeEditRef.current = !deferredViewOnly;
     activeEditSessionRef.current = {
       value: fullValue,
+      initialValue: textValue,
+      initialText: text,
       forceStringSemantics,
       temporalKind,
       onEdit,
@@ -260,10 +266,12 @@ export function EditableCell({
     }
     if (readOnly) return;
     editLeaseRef.current ??= acquireEditLease?.() ?? null;
-    const text = displayValue === null ? "" : cellText(displayValue);
+    const text = cellEditText(displayValue);
     activeEditRef.current = true;
     activeEditSessionRef.current = {
       value,
+      initialValue: displayValue,
+      initialText: text,
       forceStringSemantics,
       temporalKind,
       onEdit,

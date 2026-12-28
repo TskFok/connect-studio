@@ -20,6 +20,8 @@ const COLUMN_TYPES: Record<string, string> = {
   stock: "bigint",
   note: "varchar(20)",
   created_at: "datetime",
+  active: "bool",
+  founded: "year",
 };
 
 /** 与 TableData 相同的接线：弹窗读写真实的待提交状态。 */
@@ -163,6 +165,18 @@ describe("确认提交修改弹窗的输入", () => {
     type("price", "1e3");
     act(() => field("price").blur());
     expect(field("price").value).toBe("1000");
+  });
+
+  it.each([
+    ["布尔", "active", true, "false", "true"],
+    ["长小数", "price", 0.30000000000000004, 1, "0.30000000000000004"],
+    ["年份", "founded", 2026, "2025", "2026"],
+  ])("%s改回原值后失焦会移除该项", (_name, column, oldValue, newValue, text) => {
+    addPending(column, oldValue, newValue);
+    openReview();
+    type(column, text);
+    act(() => field(column).blur());
+    expect(pending().size).toBe(0);
   });
 
   it("清空数字列与网格编辑一致，提交空字符串", async () => {

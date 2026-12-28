@@ -1,13 +1,18 @@
 import type { Key } from "react";
 import { cellText } from "../../utils/cellText";
 
-/** 标准化输入值。超出 Number 安全范围的整数保留为字符串，避免 3258946454736595494 被转为 3258946454736595500 */
+/** 值在编辑框中的文本；NULL 与空字符串都显示为空，不能只凭文本区分。 */
+export function cellEditText(value: unknown): string {
+  return value === null || value === undefined ? "" : cellText(value);
+}
+
+/** 标准化输入值；文本与原值一致时返回原值，保留其类型。超出 Number 安全范围的整数保留为字符串，避免 3258946454736595494 被转为 3258946454736595500 */
 export function normalizeValue(
   inputValue: string,
   originalValue: unknown,
   options?: { forceString?: boolean }
 ): unknown {
-  if (inputValue === "" && originalValue === null) return null;
+  if (inputValue === cellEditText(originalValue)) return originalValue;
   if (inputValue === "") return "";
   // 原值是字符串时保持字符串语义，避免 "0200..." 失焦后被转数字吞掉前导 0
   // varchar/text 等列即使从 JSON 以 number 形式展示，编辑后也必须保持字符串，避免大整数经 Number/JSON 变成 98860078801500000000
