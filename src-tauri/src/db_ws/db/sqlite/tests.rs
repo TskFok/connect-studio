@@ -2864,6 +2864,95 @@ async fn sqlite_explain_uses_query_plan_and_rejects_analyze() {
     let _ = fs::remove_file(path);
 }
 
+#[tokio::test]
+async fn infinity_differs_from_null_and_survives_editing_and_locating() {
+    let (pool, path) = test_pool_with_schema().await;
+    sqlite_batch_test_seed(
+        &pool,
+        "CREATE TABLE floats (id REAL PRIMARY KEY, n NUMERIC, i INTEGER, x TEXT);
+         INSERT INTO floats VALUES (9e999, -9e999, 9e999, '9e999'), (-9e999, NULL, 1, '-9e999'), (1, 2.5, 2, 'Inf');
+         CREATE TABLE strict_floats (id REAL PRIMARY KEY) STRICT;",
+    )
+    .await;
+    let types = "SELECT id, typeof(id), typeof(n), typeof(i), typeof(x), x FROM floats ORDER BY id";
+    let shown = json!([
+        ["-9e999", null, 1, "-9e999"],
+        [1.0, 2.5, 2, "Inf"],
+        ["9e999", "-9e999", "9e999", "9e999"],
+    ]);
+    let editor = run_sql_on_pool(&pool, "SELECT * FROM floats ORDER BY id", true).await;
+    assert_eq!(json!(editor.unwrap().rows), shown);
+    let row = |values: &[(&str, &str)]| -> HashMap<String, JsonValue> {
+        values
+            .iter()
+            .map(|(name, value)| (name.to_string(), json!(value)))
+            .collect()
+    };
+
+    // 作为定位键，并把显示内容原样写回：数值列得到无穷大，文本列仍是文本。
+    let full = query_full_rows(
+        &pool,
+        "main",
+        "floats",
+        "id",
+        vec![json!("9e999"), json!("-9e999")],
+    );
+    assert_eq!(json!(full.await.unwrap().rows), json!([shown[2], shown[0]]));
+    let updated = update_row(
+        &pool,
+        "main",
+        "floats",
+        row(&[("id", "-9e999")]),
+        row(&[("n", "9e999"), ("x", "9e999")]),
+    );
+    assert_eq!(updated.await, Ok(1));
+    let batch = [("9e999", "-9e999"), ("-9e999", "-9e999")]
+        .map(|(id, value)| SqliteRowUpdate {
+            primary_keys: row(&[("id", id)]),
+            updates: row(&[("n", value), ("x", value)]),
+        })
+        .to_vec();
+    assert_eq!(
+        batch_update_rows(&pool, "main", "floats", batch).await,
+        Ok(2)
+    );
+    assert_eq!(
+        json!(sqlite_batch_test_rows(&pool, types).await),
+        json!([
+            ["-9e999", "real", "real", "integer", "text", "-9e999"],
+            [1.0, "real", "real", "integer", "text", "Inf"],
+            ["9e999", "real", "real", "real", "text", "-9e999"],
+        ])
+    );
+
+    let deleted = delete_rows(&pool, "main", "floats", vec![row(&[("id", "9e999")])]);
+    assert_eq!(deleted.await, Ok(1));
+    let inserted = insert_row(
+        &pool,
+        "main",
+        "floats",
+        row(&[("id", "9e999"), ("x", "9e999")]),
+    );
+    assert_eq!(inserted.await, Ok(1));
+    // 前端生成的 INSERT 与 UPDATE 把显示内容写成文本字面量。
+    for sql in [
+        r#"INSERT INTO "strict_floats" ("id") VALUES ('9e999'), ('-9e999')"#,
+        r#"UPDATE "main"."floats" SET "n" = '-9e999', "x" = '-9e999' WHERE "id" = '9e999'"#,
+    ] {
+        let result = run_sql_on_pool(&pool, sql, false).await.unwrap();
+        assert!(result.affected_rows >= Some(1), "{sql}");
+    }
+    let counts = "SELECT (SELECT count(*) FROM strict_floats WHERE id IN (9e999, -9e999)),
+        (SELECT count(*) FROM floats WHERE id = 9e999 AND n = -9e999 AND x = '-9e999')";
+    assert_eq!(
+        sqlite_batch_test_rows(&pool, counts).await,
+        [[json!(2), json!(1)]]
+    );
+
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
 #[test]
 fn sqlite_value_to_json_preserves_large_integers_and_binary_display() {
     assert_eq!(
