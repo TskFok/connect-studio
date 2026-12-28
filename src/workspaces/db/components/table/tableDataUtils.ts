@@ -1,12 +1,18 @@
 import type { Key } from "react";
+import { cellText } from "../../utils/cellText";
 
-/** 标准化输入值。超出 Number 安全范围的整数保留为字符串，避免 3258946454736595494 被转为 3258946454736595500 */
+/** 值在编辑框中的文本；NULL 与空字符串都显示为空，不能只凭文本区分。 */
+export function cellEditText(value: unknown): string {
+  return value === null || value === undefined ? "" : cellText(value);
+}
+
+/** 标准化输入值；文本与原值一致时返回原值，保留其类型。超出 Number 安全范围的整数保留为字符串，避免 3258946454736595494 被转为 3258946454736595500 */
 export function normalizeValue(
   inputValue: string,
   originalValue: unknown,
   options?: { forceString?: boolean }
 ): unknown {
-  if (inputValue === "" && originalValue === null) return null;
+  if (inputValue === cellEditText(originalValue)) return originalValue;
   if (inputValue === "") return "";
   // 原值是字符串时保持字符串语义，避免 "0200..." 失焦后被转数字吞掉前导 0
   // varchar/text 等列即使从 JSON 以 number 形式展示，编辑后也必须保持字符串，避免大整数经 Number/JSON 变成 98860078801500000000
@@ -42,14 +48,14 @@ export const LONG_TEXT_CELL_PREVIEW_LEN = LONG_TEXT_MODAL_MIN_LEN;
 /** 是否应使用弹窗编辑（null 用行内空编辑） */
 export function isLongFieldValue(displayValue: unknown): boolean {
   if (displayValue === null || displayValue === undefined) return false;
-  return String(displayValue).length > LONG_TEXT_MODAL_MIN_LEN;
+  return cellText(displayValue).length > LONG_TEXT_MODAL_MIN_LEN;
 }
 
 /** 格式化值用于显示 - 导出供单元测试使用 */
 export function displayVal(v: unknown): string {
   if (v === null) return "NULL";
   if (v === "") return "(空字符串)";
-  return String(v);
+  return cellText(v);
 }
 
 /** 单元格非编辑态只渲染短预览，避免极长文本进入 DOM 后拖慢布局和双击编辑反馈。 */

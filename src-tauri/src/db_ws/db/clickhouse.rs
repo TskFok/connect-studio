@@ -797,9 +797,38 @@ pub(crate) fn build_full_rows_sql_by_primary_keys(
     ))
 }
 
+/// 旧版本不认识该设置，或当前账号不能修改它。服务器在执行语句之前就会拒绝。
+fn setting_rejected(error: &str, setting: &str) -> bool {
+    error.contains(setting)
+        && [
+            // 21.x 及更早版本的报错没有末尾的错误名。
+            "Unknown setting",
+            "UNKNOWN_SETTING",
+            "READONLY",
+            "SETTING_CONSTRAINT_VIOLATION",
+            "CANNOT_SET",
+        ]
+        .iter()
+        .any(|kind| error.contains(kind))
+}
+
+/// Decimal 默认写成 JSON 数字，解析为 f64 会丢失精度，因此与 64 位整数一样要求加引号。
+/// 22.9 之前的版本没有这个设置，去掉后重试，保证仍能查出数据。
+const QUOTE_DECIMALS_SETTING: &str = "output_format_json_quote_decimals";
+
+async fn fetch_json_result(client: &Client, sql: &str, context: &str) -> Result<String, String> {
+    let quoting = client.clone().with_setting(QUOTE_DECIMALS_SETTING, "1");
+    match request_json_result(&quoting, sql, context).await {
+        Err(error) if setting_rejected(&error, QUOTE_DECIMALS_SETTING) => {
+            request_json_result(client, sql, context).await
+        }
+        result => result,
+    }
+}
+
 /// `sql` 是已拼好的完整语句，其中的 `?` 不是占位符，因此用 `query_raw` 原样发送；
 /// `query` 会对 `?` 报错，并把 `??` 静默改写成 `?`。
-async fn fetch_json_result(client: &Client, sql: &str, context: &str) -> Result<String, String> {
+async fn request_json_result(client: &Client, sql: &str, context: &str) -> Result<String, String> {
     let mut cursor = client
         .query_raw(sql)
         .with_setting("wait_end_of_query", "1")
@@ -1105,18 +1134,7 @@ where
     let mut result = cancellation
         .run(query(query_client.clone().with_setting(CLOSE_SETTING, "1")))
         .await;
-    let unsupported_setting = result.as_ref().err().is_some_and(|error| {
-        error.contains(CLOSE_SETTING)
-            && [
-                "UNKNOWN_SETTING",
-                "READONLY",
-                "SETTING_CONSTRAINT_VIOLATION",
-                "CANNOT_SET",
-            ]
-            .iter()
-            .any(|kind| error.contains(kind))
-    });
-    if unsupported_setting {
+    if matches!(&result, Err(error) if setting_rejected(error, CLOSE_SETTING)) {
         // 旧版本/受限账号可能禁止此设置，仅重试本次只读请求；仍使用原 query_id 主动 KILL。
         // 其他 SQL 错误不重试，取消后的请求也由 run 在执行前拒绝。
         result = cancellation.run(query(query_client)).await;
@@ -2045,6 +2063,53 @@ mod tests {
             .unwrap();
     }
 
+    /// 读出的 Decimal 是字符串，用它定位行、写回和放进数组都必须保持原值。
+    #[tokio::test]
+    #[ignore = "需要 CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD 指向隔离测试实例"]
+    async fn clickhouse_live_decimals_round_trip_exactly() {
+        const DECIMAL: &str = "12345678901234567.123456789";
+        let database = format!("decimals_{}", uuid::Uuid::new_v4().simple());
+        let client = live_client();
+        let run = |sql: String| {
+            let client = client.clone();
+            async move {
+                super::run_sql_on_client(&client, &sql, false, std::time::Instant::now())
+                    .await
+                    .unwrap_or_else(|error| panic!("{sql}: {error}"))
+                    .rows
+            }
+        };
+        run(format!("CREATE DATABASE {database}")).await;
+        run(format!(
+            "CREATE TABLE {database}.t (d Decimal(38, 10), a Array(Decimal(38, 10))) ENGINE = MergeTree ORDER BY d"
+        ))
+        .await;
+        let row = std::collections::HashMap::from([
+            ("d".to_string(), serde_json::json!(DECIMAL)),
+            ("a".to_string(), serde_json::json!([DECIMAL])),
+        ]);
+        super::insert_row(&client, &database, "t", row)
+            .await
+            .unwrap();
+
+        let expected = vec![vec![
+            serde_json::json!(DECIMAL),
+            serde_json::json!([DECIMAL]),
+        ]];
+        let key = serde_json::json!(DECIMAL);
+        let by_value =
+            super::query_full_rows(&client, &database, "t", "d", vec![key.clone()], None)
+                .await
+                .unwrap();
+        assert_eq!(by_value.rows, expected);
+        let keys = vec![std::collections::HashMap::from([("d".to_string(), key)])];
+        let by_keys = super::query_full_rows(&client, &database, "t", "d", vec![], Some(keys))
+            .await
+            .unwrap();
+        assert_eq!(by_keys.rows, expected);
+        run(format!("DROP DATABASE {database}")).await;
+    }
+
     #[test]
     fn clickhouse_json_result_preserves_meta_order_and_complex_values() {
         let body = serde_json::json!({
@@ -2434,5 +2499,98 @@ mod metadata_batch_tests {
         assert_eq!(mapped[2].tables[0].table_type, "VIEW");
         assert_eq!(mapped[2].tables[0].rows, None);
         assert_eq!(mapped[2].tables[0].comment, "注释");
+    }
+}
+
+#[cfg(test)]
+mod decimal_precision_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const DECIMAL: &str = "12345678901234567.123456789";
+
+    /// 模拟服务器：请求带加引号设置时按 `rejection` 拒绝，否则照设置决定 Decimal 是否加引号。
+    async fn decimal_server(rejection: Option<&'static str>) -> (Client, Arc<AtomicUsize>) {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let requests = Arc::new(AtomicUsize::new(0));
+        let seen = requests.clone();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                seen.fetch_add(1, Ordering::SeqCst);
+                let mut buffer = vec![0; 8192];
+                let read = stream.read(&mut buffer).await.unwrap();
+                let request = String::from_utf8_lossy(&buffer[..read]).to_string();
+                let quoted = request
+                    .lines()
+                    .next()
+                    .unwrap()
+                    .contains("output_format_json_quote_decimals=1");
+                let (status, body) = match rejection.filter(|_| quoted) {
+                    Some(error) => ("500 X", error.to_string()),
+                    None => {
+                        let value = if quoted {
+                            format!("\"{DECIMAL}\"")
+                        } else {
+                            DECIMAL.to_string()
+                        };
+                        let body = format!(
+                            r#"{{"meta":[{{"name":"d","type":"Decimal(38, 10)"}}],"data":[{{"d":{value}}}]}}"#
+                        );
+                        ("200 OK", body)
+                    }
+                };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        });
+        let client = Client::default()
+            .with_url(url)
+            .with_compression(clickhouse_rs::Compression::None);
+        (client, requests)
+    }
+
+    #[tokio::test]
+    async fn decimals_are_read_without_losing_digits() {
+        let (client, requests) = decimal_server(None).await;
+        let body = fetch_json_result(&client, "SELECT d FROM t", "查询失败")
+            .await
+            .unwrap();
+        let result = clickhouse_json_to_query_result(&body, 0, 0).unwrap();
+        assert_eq!(result.rows, vec![vec![serde_json::json!(DECIMAL)]]);
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
+    }
+
+    /// 22.9 之前没有这个设置，受限账号也可能禁止修改它；此时仍须能查出数据。
+    #[tokio::test]
+    async fn servers_rejecting_the_decimal_setting_still_return_rows() {
+        for error in [
+            "Code: 115, e.displayText() = DB::Exception: Unknown setting output_format_json_quote_decimals (version 21.8.15.7 (official build))",
+            "Code: 115. DB::Exception: Unknown setting output_format_json_quote_decimals. (UNKNOWN_SETTING) (version 22.8.1.2097)",
+            "Code: 452. DB::Exception: Setting output_format_json_quote_decimals should not be changed. (SETTING_CONSTRAINT_VIOLATION)",
+        ] {
+            let (client, requests) = decimal_server(Some(error)).await;
+            let body = fetch_json_result(&client, "SELECT d FROM t", "查询失败").await;
+            let result = clickhouse_json_to_query_result(&body.expect(error), 0, 0).unwrap();
+            assert_eq!(result.rows.len(), 1);
+            assert_eq!(requests.load(Ordering::SeqCst), 2);
+        }
+    }
+
+    #[tokio::test]
+    async fn ordinary_errors_are_not_retried_without_the_decimal_setting() {
+        let (client, requests) = decimal_server(Some(
+            "Code: 60. DB::Exception: Table d.t does not exist. (UNKNOWN_TABLE)",
+        ))
+        .await;
+        let error = fetch_json_result(&client, "SELECT d FROM t", "查询失败")
+            .await
+            .unwrap_err();
+        assert!(error.contains("UNKNOWN_TABLE"), "{error}");
+        assert_eq!(requests.load(Ordering::SeqCst), 1);
     }
 }

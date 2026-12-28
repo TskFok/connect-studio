@@ -1,4 +1,6 @@
 import type { DatabaseType } from "../types";
+import { cellText, jsonSerializeReplacer } from "./cellText";
+import { formatClickHouseComposite } from "./clickHouseLiteral";
 import { quoteIdentifier } from "./sqlCompletion";
 import {
   quoteUsesBackslashEscapes,
@@ -351,10 +353,11 @@ export function stringLiteralForDialect(
     : literal;
 }
 
-/** 将值格式化为 SQL 中的字面量 */
+/** 将值格式化为 SQL 中的字面量；`columnType` 用于区分 ClickHouse 的 Map 与 Tuple 等。 */
 export function formatSqlValue(
   value: unknown,
-  dialect: DatabaseType = "mysql"
+  dialect: DatabaseType = "mysql",
+  columnType?: string
 ): string {
   if (value === null || value === undefined) return "NULL";
   if (typeof value === "number") return String(value);
@@ -364,7 +367,12 @@ export function formatSqlValue(
     }
     return value ? "1" : "0";
   }
-  return stringLiteralForDialect(String(value), dialect);
+  if (typeof value === "object" && dialect === "clickhouse") {
+    return formatClickHouseComposite(value, columnType, (item) =>
+      formatSqlValue(item, dialect)
+    );
+  }
+  return stringLiteralForDialect(cellText(value), dialect);
 }
 
 /** MySQL 中部分文本值不能加引号的列。 */
@@ -399,7 +407,8 @@ function formatColumnValue(
   column: string,
   value: unknown,
   dialect: DatabaseType,
-  literals?: MysqlLiteralColumns
+  literals?: MysqlLiteralColumns,
+  columnType?: string
 ): string {
   if (typeof value === "string" && literals) {
     if (
@@ -412,7 +421,7 @@ function formatColumnValue(
       return value.trim();
     }
   }
-  return formatSqlValue(value, dialect);
+  return formatSqlValue(value, dialect, columnType);
 }
 
 /** 按表列顺序保留勾选列，忽略不在表结构中的名字。 */
@@ -442,6 +451,7 @@ export function columnsMissingInsertValues(
  * @param dialect 数据库方言，决定标识符引用与字面量格式
  * @param exportOptions SQL 文件可指定 schema 并保留标识列值
  * @param literals 见 {@link mysqlBinaryKeyColumns}
+ * @param columnType 查询列类型，见 {@link formatSqlValue}
  */
 export function generateInsertStatements(
   tableName: string,
@@ -450,7 +460,8 @@ export function generateInsertStatements(
   excludeColumns: string[] = [],
   dialect: DatabaseType = "mysql",
   exportOptions?: { schema?: string; preserveIdentity?: boolean },
-  literals?: MysqlLiteralColumns
+  literals?: MysqlLiteralColumns,
+  columnType?: (column: string) => string | undefined
 ): string {
   const cols = allColumns.filter((c) => !excludeColumns.includes(c));
   if (cols.length === 0 || rows.length === 0) return "";
@@ -469,7 +480,7 @@ export function generateInsertStatements(
 
   const statements = rows.map((row) => {
     const values = cols.map((col) =>
-      formatColumnValue(col, row[col], dialect, literals)
+      formatColumnValue(col, row[col], dialect, literals, columnType?.(col))
     );
     return `INSERT INTO ${tableRef} (${colsPart})${override} VALUES (${values.join(", ")});`;
   });
@@ -482,12 +493,6 @@ export function generateInsertStatements(
     ].join("\n");
   }
   return statements.join("\n");
-}
-
-/** JSON.stringify 的 replacer：避免 BigInt 导致序列化抛错 */
-function jsonSerializeReplacer(_key: string, value: unknown): unknown {
-  if (typeof value === "bigint") return value.toString();
-  return value;
 }
 
 /**

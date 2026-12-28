@@ -2,6 +2,7 @@ import {
   escapeIdentifierForDialect,
   stringLiteralForDialect,
 } from "./sqlUtils";
+import { unwrapClickHouseType } from "./clickHouseLiteral";
 import type { DatabaseType } from "../types";
 
 /** 支持的 WHERE 操作符 */
@@ -59,17 +60,6 @@ export function columnSupportsEmptyStringValue(
   const ct = columnTypes[column];
   if (ct === undefined || ct === "") return true;
   return isStringColumnType(ct);
-}
-
-const CLICKHOUSE_WRAPPER_TYPE =
-  /^(?:Nullable|LowCardinality|SimpleAggregateFunction)\((.+)\)$/;
-
-/** 去掉 ClickHouse 的 Nullable、LowCardinality 等外层，取出实际存储的类型。 */
-function unwrapClickHouseType(columnType: string): string {
-  const inner = CLICKHOUSE_WRAPPER_TYPE.exec(columnType.trim())?.[1];
-  if (inner === undefined) return columnType.trim();
-  // SimpleAggregateFunction 的第一个参数是聚合函数名。
-  return unwrapClickHouseType(inner.replace(/^\w+,\s*/, ""));
 }
 
 /** 判断列类型是否为字符串类型：筛选和编辑时，数字形式的输入应保持为文本。 */

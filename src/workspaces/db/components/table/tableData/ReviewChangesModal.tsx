@@ -114,7 +114,14 @@ export function ReviewChangesModal({
             label={colName}
             className="h-7"
             value={newValue == null ? "" : String(newValue)}
-            onChange={(next) => onUpdateValue(key, next === "" ? null : next)}
+            onChange={(next) =>
+              onUpdateValue(
+                key,
+                next === ""
+                  ? null
+                  : normalizeValue(next, oldValue, { forceString: true })
+              )
+            }
           />
         ) : (
           <NewValueInput

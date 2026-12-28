@@ -1,4 +1,5 @@
 import writeXlsxFile from "write-excel-file/universal";
+import { cellText } from "./cellText";
 import { assertCsvRowWithinLimit } from "./csvExport";
 
 export interface ExcelExportSheetInput {
@@ -25,7 +26,7 @@ export function cellValueForXlsx(value: unknown): string | number | boolean {
   if (typeof value === "number")
     return Number.isFinite(value) ? value : String(value);
   if (value instanceof Date) return value.toISOString();
-  return String(value);
+  return cellText(value);
 }
 
 async function blobToArrayBuffer(blob: Blob): Promise<ArrayBuffer> {

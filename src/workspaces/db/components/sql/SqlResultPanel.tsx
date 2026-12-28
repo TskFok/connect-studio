@@ -13,6 +13,7 @@ import { Tabs, TabsContent, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import type { SqlStatementResult } from "../../stores/databaseStoreState";
 import type { SqlExecuteResult } from "../../types";
+import { cellText } from "../../utils/cellText";
 import { DataTable, type DataColumn } from "../common/DataTable";
 import { IconButton } from "../common/IconButton";
 import { Pagination } from "../common/Pagination";
@@ -94,7 +95,7 @@ export function SqlResultPanel({
           values[index] === null ? (
             <span className="italic text-muted-foreground">NULL</span>
           ) : (
-            String(values[index])
+            cellText(values[index])
           ),
       })) ?? [],
     [result?.columns]
