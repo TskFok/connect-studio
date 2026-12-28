@@ -1411,12 +1411,15 @@ async fn sqlite_import_reports_uncommitted_statements_when_interrupted_or_unread
          WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n) SELECT count(*) FROM n;";
     let import = live.import("main", script, false, "stopped");
     let cancel = async {
-        // 事务内的写入取得写锁后，另一个连接无法写入。
+        // 第一条语句自动提交时也会短暂占用写锁，磁盘慢时会被误认为事务已开始。
+        // 先确认它已提交，此后另一个连接无法写入，才说明事务内的写入取得了写锁。
         eventually("导入开始事务", async || {
-            observer.execute_batch("BEGIN IMMEDIATE; ROLLBACK").is_err()
+            let committed = observer.query_row("SELECT count(*) FROM t", [], |row| row.get(0));
+            committed == Ok(1) && observer.execute_batch("BEGIN IMMEDIATE; ROLLBACK").is_err()
         })
         .await;
-        tokio::time::sleep(Duration::from_millis(50)).await;
+        // 留出时间让事务内的写入返回、慢语句开始执行；慢语句不会自行结束。
+        tokio::time::sleep(Duration::from_millis(200)).await;
         cancel_sql_import(live.state(), "stopped".into()).await
     };
     let (import, cancelled) = tokio::join!(import, cancel);
