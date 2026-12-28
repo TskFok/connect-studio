@@ -1030,7 +1030,9 @@ const SQLSERVER: Engine = Engine {
     kind: "sqlserver",
     database: "sql_file_it",
     drop: &[
-        "DROP VIEW IF EXISTS sql_file_it.parent_names",
+        "DROP FUNCTION IF EXISTS sql_file_it.a_bound, sql_file_it.a_inline, sql_file_it.a_total",
+        "DROP VIEW IF EXISTS sql_file_it.parent_names, sql_file_it.a_dep, sql_file_it.b_inline, \
+         sql_file_it.y_total, sql_file_it.z_base, sql_file_it.z_bound",
         "DROP PROCEDURE IF EXISTS sql_file_it.touch",
         "DROP TABLE IF EXISTS sql_file_it.member, sql_file_it.account, sql_file_it.child, sql_file_it.parent, \
          sql_file_it.zz_items, sql_file_it.types",
@@ -1141,6 +1143,19 @@ const SQLSERVER: Engine = Engine {
                 "ALTER TABLE sql_file_it.member ADD CONSTRAINT member_fk_disabled \
                  FOREIGN KEY (seat) REFERENCES sql_file_it.parent (id)",
                 "ALTER TABLE sql_file_it.member NOCHECK CONSTRAINT member_fk_disabled",
+                // 视图、内联函数和绑定架构的函数在创建时就要求被引用的对象存在，与名称顺序相反。
+                "EXEC(N'CREATE VIEW sql_file_it.z_base AS SELECT name FROM sql_file_it.parent')",
+                "EXEC(N'CREATE VIEW sql_file_it.a_dep AS SELECT name FROM z_base')",
+                "EXEC(N'CREATE FUNCTION sql_file_it.a_inline () RETURNS TABLE AS \
+                 RETURN SELECT name FROM sql_file_it.a_dep')",
+                "EXEC(N'CREATE VIEW sql_file_it.b_inline AS SELECT name FROM sql_file_it.a_inline()')",
+                "EXEC(N'CREATE VIEW sql_file_it.z_bound WITH SCHEMABINDING AS SELECT id FROM sql_file_it.parent')",
+                "EXEC(N'CREATE FUNCTION sql_file_it.a_bound () RETURNS int WITH SCHEMABINDING AS BEGIN \
+                 RETURN (SELECT COUNT(*) FROM sql_file_it.z_bound) END')",
+                // 普通函数执行时才解析引用，与视图互相引用时必须先创建函数。
+                "EXEC(N'CREATE FUNCTION sql_file_it.a_total () RETURNS int AS BEGIN \
+                 RETURN (SELECT COUNT(*) FROM sql_file_it.y_total) END')",
+                "EXEC(N'CREATE VIEW sql_file_it.y_total AS SELECT sql_file_it.a_total() AS total')",
             ],
             target: "sql_file_it",
             create_target: &["CREATE TYPE dbo.sql_file_it_alias FROM varchar(10)"],
@@ -1188,6 +1203,7 @@ const SQLSERVER: Engine = Engine {
                 "SELECT CONCAT_WS('|', OBJECT_NAME(parent_object_id), name, OBJECT_NAME(referenced_object_id), \
                  delete_referential_action, update_referential_action, is_disabled, is_not_trusted) \
                  FROM sys.foreign_keys WHERE schema_id = SCHEMA_ID('{}') ORDER BY name",
+                "SELECT CONCAT_WS('|', name, {}.a_bound()) FROM {}.b_inline ORDER BY name",
             ],
         },
     }),
@@ -2639,6 +2655,72 @@ async fn sqlserver_live_import_and_export() {
     SQLSERVER
         .assert_live(&live_url("DB_CONNECT_TEST_SQLSERVER_URL"))
         .await;
+}
+
+/// 读取 sys.sql_expression_dependencies 默认需要 db_owner，只能查看定义的账号也要能导出并得到正确的顺序。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库（需 sysadmin），须加 --test-threads=1"]
+async fn sqlserver_live_export_orders_views_without_db_owner() {
+    let url = live_url("DB_CONNECT_TEST_SQLSERVER_URL");
+    let config = live_config("sqlserver", &url, false);
+    let live = Fixture::connect(config.clone()).await;
+    let password = config["password"].as_str().unwrap().replace('\'', "''");
+    let drop_schema = [
+        "DROP VIEW IF EXISTS sql_file_reader.a_dep, sql_file_reader.z_base",
+        "DROP SCHEMA IF EXISTS sql_file_reader",
+    ];
+    let drop_user = "DROP USER IF EXISTS sql_file_reader";
+    let drop_login = "IF SUSER_ID(N'sql_file_reader') IS NOT NULL DROP LOGIN sql_file_reader";
+    for sql in drop_schema.into_iter().chain([drop_user, drop_login]) {
+        live.exec(sql).await;
+    }
+    for sql in [
+        &format!("CREATE LOGIN sql_file_reader WITH PASSWORD = N'{password}'"),
+        "CREATE USER sql_file_reader FOR LOGIN sql_file_reader",
+        "CREATE SCHEMA sql_file_reader",
+        "CREATE VIEW sql_file_reader.z_base AS SELECT 1 AS id",
+        "CREATE VIEW sql_file_reader.a_dep AS SELECT id FROM sql_file_reader.z_base",
+        "GRANT SELECT, VIEW DEFINITION ON SCHEMA::sql_file_reader TO sql_file_reader",
+    ] {
+        live.exec(sql).await;
+    }
+
+    let mut reader_config = config;
+    reader_config["username"] = "sql_file_reader".into();
+    let reader = Fixture::connect(reader_config).await;
+    let exported = reader
+        .export("sql_file_reader", None, true, 100, None)
+        .await
+        .unwrap();
+    let state = reader.state();
+    let mut manager = state.connection_manager.lock().await;
+    manager.disconnect(&reader.id).await.unwrap();
+    drop(manager);
+
+    for sql in drop_schema.into_iter().chain([drop_user]) {
+        live.exec(sql).await;
+    }
+    let sessions =
+        "SELECT count(*) FROM sys.dm_exec_sessions WHERE login_name = N'sql_file_reader'";
+    eventually("登录的连接关闭", async || {
+        live.column(sessions).await == ["0"]
+    })
+    .await;
+    live.exec(drop_login).await;
+
+    assert_eq!(exported.result.views_exported, 2);
+    let imported = live
+        .import("sql_file_reader", &exported.script, false, "reader")
+        .await
+        .unwrap();
+    assert_eq!(imported.statements_failed, 0, "{}", exported.script);
+    assert_eq!(
+        live.column("SELECT id FROM sql_file_reader.a_dep").await,
+        ["1"]
+    );
+    for sql in drop_schema {
+        live.exec(sql).await;
+    }
 }
 
 #[tokio::test]

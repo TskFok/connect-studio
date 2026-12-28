@@ -7,6 +7,7 @@ use super::sqlserver::*;
 use super::*;
 use crate::db_ws::db::mysql_routines::MysqlStoredProgram;
 use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
+use std::collections::HashMap;
 
 #[test]
 fn mysql_views_follow_their_references() {
@@ -301,11 +302,21 @@ fn sqlserver_export_script_includes_schema_objects_insert_data_and_go_batches() 
                     },
                 ],
             }],
-            views: vec![SqlServerExportObject {
-                name: "active_users".to_string(),
-                ddl: "CREATE VIEW [dbo].[active_users] AS SELECT [id], [name] FROM [dbo].[users]"
-                    .to_string(),
-            }],
+            modules: vec![
+                SqlServerExportModule {
+                    object_id: 1,
+                    is_view: false,
+                    name: "touch_user".to_string(),
+                    ddl: "CREATE PROCEDURE [dbo].[touch_user] AS SELECT 1".to_string(),
+                },
+                SqlServerExportModule {
+                    object_id: 2,
+                    is_view: true,
+                    name: "active_users".to_string(),
+                    ddl: "CREATE VIEW [dbo].[active_users] AS SELECT [id], [name] FROM [dbo].[users]"
+                        .to_string(),
+                },
+            ],
             indexes: vec![SqlServerExportObject {
                 name: "IX_users_name".to_string(),
                 ddl: "CREATE UNIQUE NONCLUSTERED INDEX [IX_users_name] ON [dbo].[users] ([name] ASC)"
@@ -325,10 +336,6 @@ fn sqlserver_export_script_includes_schema_objects_insert_data_and_go_batches() 
                 name: "users_ai".to_string(),
                 ddl: "CREATE TRIGGER [dbo].[users_ai] ON [dbo].[users] AFTER INSERT AS BEGIN SELECT 1; END"
                     .to_string(),
-            }],
-            routines: vec![SqlServerExportObject {
-                name: "touch_user".to_string(),
-                ddl: "CREATE PROCEDURE [dbo].[touch_user] AS SELECT 1".to_string(),
             }],
         };
     let inserts = vec![SqlServerExportInsertBatch {
@@ -372,6 +379,22 @@ fn sqlserver_export_script_includes_schema_objects_insert_data_and_go_batches() 
     assert!(script.matches("\nGO\n").count() >= 5, "{}", script);
     assert!(!script.contains("FOREIGN_KEY_CHECKS"));
     assert!(!script.contains("SET search_path"));
+}
+
+#[test]
+fn sqlserver_modules_follow_their_references() {
+    let module = |(object_id, name): (i32, &str)| SqlServerExportModule {
+        object_id,
+        is_view: true,
+        name: name.to_string(),
+        ddl: String::new(),
+    };
+    let modules = [(1, "a"), (2, "b"), (3, "c"), (4, "x"), (5, "y"), (6, "z")];
+    // 99 不在导出范围内；x 与 y 互相引用，仍要各输出一次。
+    let references = HashMap::from([(1, vec![3, 99]), (3, vec![6]), (4, vec![5]), (5, vec![4])]);
+    let sorted = sort_sqlserver_modules(modules.map(module).to_vec(), &references);
+    let names: Vec<_> = sorted.iter().map(|module| module.name.as_str()).collect();
+    assert_eq!(names, ["z", "c", "a", "b", "y", "x"]);
 }
 
 #[test]
