@@ -922,17 +922,41 @@ pub(super) async fn load_postgres_export_metadata(
         .collect();
 
     // `tgparentid` 从 13 版起才有，经 `to_jsonb` 读取以兼容旧版本；旧版本把分区上的副本标为内部触发器。
+    // 新建的触发器总是启用的，修改父表上的状态又会传给所有下级分区的副本，因此从上到下
+    // 只写出与上一级不同的状态。导入后副本与父表的触发器同名。
     let trigger_rows = client
         .query(
-            "SELECT t.tgname AS name, pg_catalog.pg_get_triggerdef(t.oid, true) AS ddl \
-             FROM pg_catalog.pg_trigger t \
-             JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid \
-             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
-             WHERE n.nspname = $1 AND NOT t.tgisinternal \
-               AND $2::text IS NULL \
-               AND NOT (t.tgrelid = ANY($3) \
-                        AND COALESCE(pg_catalog.to_jsonb(t) ->> 'tgparentid', '0') <> '0') \
-             ORDER BY c.relname, t.tgname",
+            "WITH RECURSIVE copies AS ( \
+                 SELECT t.oid AS root, t.oid, t.tgrelid, t.tgenabled, \
+                        'O'::\"char\" AS initial_state, 0 AS depth \
+                 FROM pg_catalog.pg_trigger t \
+                 JOIN pg_catalog.pg_class c ON c.oid = t.tgrelid \
+                 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE n.nspname = $1 AND NOT t.tgisinternal \
+                   AND $2::text IS NULL \
+                   AND NOT (t.tgrelid = ANY($3) \
+                            AND COALESCE(pg_catalog.to_jsonb(t) ->> 'tgparentid', '0') <> '0') \
+                 UNION ALL \
+                 SELECT parent.root, t.oid, t.tgrelid, t.tgenabled, parent.tgenabled, parent.depth + 1 \
+                 FROM copies parent \
+                 JOIN pg_catalog.pg_trigger t \
+                     ON pg_catalog.to_jsonb(t) ->> 'tgparentid' = parent.oid::text \
+                 WHERE t.tgrelid = ANY($3) \
+             ) \
+             SELECT t.tgname AS name, \
+                    concat_ws(E';\\n', pg_catalog.pg_get_triggerdef(t.oid, true), \
+                        string_agg(pg_catalog.format('ALTER TABLE %I %s TRIGGER %I', c.relname, \
+                                CASE copies.tgenabled WHEN 'D' THEN 'DISABLE' \
+                                    WHEN 'R' THEN 'ENABLE REPLICA' \
+                                    WHEN 'A' THEN 'ENABLE ALWAYS' ELSE 'ENABLE' END, t.tgname), \
+                            E';\\n' ORDER BY copies.depth, c.relname) \
+                        FILTER (WHERE copies.tgenabled <> copies.initial_state)) AS ddl \
+             FROM copies \
+             JOIN pg_catalog.pg_trigger t ON t.oid = copies.root \
+             JOIN pg_catalog.pg_class root ON root.oid = t.tgrelid \
+             JOIN pg_catalog.pg_class c ON c.oid = copies.tgrelid \
+             GROUP BY t.oid, t.tgname, root.relname \
+             ORDER BY root.relname, t.tgname",
             &[&schema, &table, &attached],
         )
         .await
