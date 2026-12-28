@@ -10,7 +10,7 @@
 use crate::db_ws::db::sql_utils::{sqlserver_id, sqlserver_str, validate_column_type};
 use crate::db_ws::db::sqlserver::{normalize_sqlserver_error, SqlServerPool};
 use crate::db_ws::models::types::{
-    AddColumnRequest, AlterColumnRequest, ColumnInfo, CreateTableRequest,
+    AddColumnRequest, AlterColumnRequest, ColumnInfo, CreateTableRequest, DatabaseType,
 };
 use sha2::{Digest, Sha256};
 
@@ -285,7 +285,7 @@ fn validate_decimal_args(args: Option<&str>) -> Result<(), String> {
 }
 
 fn validate_sqlserver_column_type(column_type: &str) -> Result<(), String> {
-    validate_column_type(column_type)?;
+    validate_column_type(DatabaseType::SqlServer, column_type)?;
     let (base, args) = parse_type_parts(column_type)?;
     let base = base.to_ascii_lowercase();
     match base.as_str() {

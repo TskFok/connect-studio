@@ -2,7 +2,7 @@
 
 use crate::db_ws::db::clickhouse::{clickhouse_id, clickhouse_str, clickhouse_table_ref};
 use crate::db_ws::db::sql_utils::{validate_column_type, validate_engine_name};
-use crate::db_ws::models::types::{CreateTableColumnDef, CreateTableRequest};
+use crate::db_ws::models::types::{CreateTableColumnDef, CreateTableRequest, DatabaseType};
 use clickhouse_rs::Client;
 
 fn validate_database_name_for_drop(database: &str) -> Result<(), String> {
@@ -102,7 +102,7 @@ fn nullable_column_type(column_type: &str, nullable: bool) -> String {
 }
 
 fn build_column_definition(col: &CreateTableColumnDef) -> Result<String, String> {
-    validate_column_type(&col.column_type)?;
+    validate_column_type(DatabaseType::ClickHouse, &col.column_type)?;
     if !col.extra.trim().is_empty() {
         return Err("ClickHouse 暂不支持列 extra 属性".to_string());
     }
@@ -115,7 +115,8 @@ fn build_column_definition(col: &CreateTableColumnDef) -> Result<String, String>
     if let Some(default_value) = col.default_value.as_deref() {
         let default_value = default_value.trim();
         if !default_value.is_empty() {
-            validate_column_type(default_value).map_err(|_| "列默认值包含非法字符".to_string())?;
+            validate_column_type(DatabaseType::ClickHouse, default_value)
+                .map_err(|_| "列默认值包含非法字符".to_string())?;
             parts.push(format!("DEFAULT {}", default_value));
         }
     }
@@ -352,5 +353,40 @@ mod tests {
             sql,
             "CREATE TABLE `analytics`.`events` (\n  `tenant_id` String,\n  `created_at` DateTime DEFAULT now()\n) ENGINE = ReplacingMergeTree ORDER BY (`tenant_id`, `created_at`)"
         );
+    }
+
+    #[test]
+    fn create_table_accepts_enum_values_and_rejects_escaping_the_column_definition() {
+        let mut request = CreateTableRequest {
+            table_name: "events".to_string(),
+            columns: vec![CreateTableColumnDef {
+                name: "status".to_string(),
+                column_type: "Enum8('a' = 1, 'b' = 2)".to_string(),
+                nullable: true,
+                default_value: Some("'a'".to_string()),
+                extra: String::new(),
+                comment: String::new(),
+            }],
+            primary_keys: vec![],
+            engine: String::new(),
+            order_by: None,
+            comment: String::new(),
+        };
+        assert_eq!(
+            build_create_table_sql("analytics", &request).unwrap(),
+            "CREATE TABLE `analytics`.`events` (\n  `status` Nullable(Enum8('a' = 1, 'b' = 2)) DEFAULT 'a'\n) ENGINE = MergeTree ORDER BY tuple()"
+        );
+        for default_value in [
+            "1; DROP TABLE t",
+            "1) ENGINE = Memory AS SELECT (1",
+            "1, b Int32",
+        ] {
+            request.columns[0].default_value = Some(default_value.to_string());
+            assert_eq!(
+                build_create_table_sql("analytics", &request),
+                Err("列默认值包含非法字符".to_string()),
+                "{default_value}"
+            );
+        }
     }
 }

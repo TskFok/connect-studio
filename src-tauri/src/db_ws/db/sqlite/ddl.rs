@@ -2,7 +2,7 @@
 
 use crate::db_ws::db::sql_tokens::sql_tokens;
 use crate::db_ws::db::sql_utils::{sqlite_id, sqlite_str, validate_column_type};
-use crate::db_ws::models::types::{AddColumnRequest, CreateTableRequest};
+use crate::db_ws::models::types::{AddColumnRequest, CreateTableRequest, DatabaseType};
 use deadpool_sqlite::Pool;
 
 use super::*;
@@ -12,7 +12,7 @@ pub fn build_sqlite_column_definition(
     nullable: bool,
     default_value: &Option<String>,
 ) -> Result<String, String> {
-    validate_column_type(column_type)?;
+    validate_column_type(DatabaseType::Sqlite, column_type)?;
     let mut parts = vec![column_type.trim().to_string()];
     if !nullable {
         parts.push("NOT NULL".to_string());

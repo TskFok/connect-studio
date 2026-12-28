@@ -8,8 +8,8 @@ use crate::db_ws::db::table_pagination::{
     invalidate_table_metadata, with_table_metadata_invalidation,
 };
 use crate::db_ws::models::types::{
-    ColumnInfo, CreateTableRequest, DatabaseInfo, DatabaseTableList, SqlCompletionMetadata,
-    TableInfo,
+    ColumnInfo, CreateTableRequest, DatabaseInfo, DatabaseTableList, DatabaseType,
+    SqlCompletionMetadata, TableInfo,
 };
 use crate::db_ws::AppState;
 use tauri::State;
@@ -357,12 +357,15 @@ pub async fn truncate_table(
 }
 
 /// 建表请求的通用校验，预览和执行共用。
-fn validate_create_table_request(request: &CreateTableRequest) -> Result<(), String> {
+fn validate_create_table_request(
+    database_type: DatabaseType,
+    request: &CreateTableRequest,
+) -> Result<(), String> {
     if request.columns.is_empty() {
         return Err("至少需要定义一个列".to_string());
     }
     for column in &request.columns {
-        validate_column_type(&column.column_type)?;
+        validate_column_type(database_type, &column.column_type)?;
         validate_column_extra(&column.extra)?;
     }
     Ok(())
@@ -380,12 +383,12 @@ pub async fn create_table(
         &conn_id,
         &[(Some(&database), Some(&request.table_name))],
         async {
-            validate_create_table_request(&request)?;
             let adapter = state
                 .connection_manager
                 .lock()
                 .await
                 .get_adapter_for_write(&conn_id)?;
+            validate_create_table_request(adapter.database_type(), &request)?;
             adapter.create_table(&database, &request).await
         },
     )
@@ -443,7 +446,7 @@ mod tests {
             comment: String::new(),
         };
         assert_eq!(
-            validate_create_table_request(&request),
+            validate_create_table_request(DatabaseType::MySql, &request),
             Err("至少需要定义一个列".to_string())
         );
         request.columns.push(CreateTableColumnDef {
@@ -454,8 +457,17 @@ mod tests {
             extra: String::new(),
             comment: String::new(),
         });
-        assert!(validate_create_table_request(&request).is_err());
+        assert!(validate_create_table_request(DatabaseType::MySql, &request).is_err());
         request.columns[0].column_type = "int".to_string();
-        assert!(validate_create_table_request(&request).is_ok());
+        assert!(validate_create_table_request(DatabaseType::MySql, &request).is_ok());
+
+        for (column_type, database_type) in [
+            ("\"Status\"[]", DatabaseType::Postgres),
+            ("Enum8('a' = 1, 'b' = 2)", DatabaseType::ClickHouse),
+        ] {
+            request.columns[0].column_type = column_type.to_string();
+            assert!(validate_create_table_request(database_type, &request).is_ok());
+            assert!(validate_create_table_request(DatabaseType::MySql, &request).is_err());
+        }
     }
 }
