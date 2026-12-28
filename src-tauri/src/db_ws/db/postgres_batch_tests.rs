@@ -414,3 +414,59 @@ async fn postgres_batch_live_does_not_update_rows_inserted_after_validation() {
     assert_eq!(rows[1].get::<_, String>(2), "updated");
     assert_eq!(result.unwrap(), 1);
 }
+
+/// 其他客户端修改列类型后，参数必须按新类型解析，包括定位键列。
+#[tokio::test]
+#[ignore = "requires DB_CONNECT_TEST_POSTGRES_URL"]
+async fn postgres_batch_live_follows_column_types_changed_by_another_connection() {
+    let first = "2026-01-02";
+    let mut actual = Vec::new();
+    let cases = [
+        ("ALTER value TYPE text", ["1", "2"], ["abc", "def"]),
+        // 仍按 date 解析时不会报错，但时间部分会丢失。
+        (
+            "ALTER value TYPE timestamp",
+            ["1", "2"],
+            ["2026-01-02 03:04:05", "2026-01-03 04:05:06"],
+        ),
+        (
+            "ALTER id TYPE text USING 'k' || id",
+            ["k1", "k2"],
+            ["2026-01-03", "2026-01-04"],
+        ),
+    ];
+    for (alter, keys, values) in cases {
+        let fixture = Fixture::new(
+            "CREATE TABLE $schema.items (id integer PRIMARY KEY, value date); \
+             INSERT INTO $schema.items VALUES (1), (2);",
+        )
+        .await;
+        let write = async |keys: [&str; 2], values: [&str; 2]| {
+            let rows = keys
+                .iter()
+                .zip(values)
+                .map(|(id, value)| update(&[("id", json!(id))], &[("value", json!(value))]))
+                .collect();
+            batch_update_rows(&fixture.pool, &fixture.schema, "items", rows).await
+        };
+        assert_eq!(write(["1", "2"], [first, first]).await, Ok(2));
+
+        let writer = fixture.pool.get().await.unwrap();
+        let other = fixture.pool.get().await.unwrap();
+        let sql = format!("ALTER TABLE {}.items {alter}", fixture.schema);
+        other.batch_execute(&sql).await.unwrap();
+        // 池中只留下之前写入过的连接。
+        drop(deadpool_postgres::Client::take(other));
+        drop(writer);
+
+        let result = write(keys, values).await;
+        let rows = fixture
+            .query("SELECT value::text FROM $schema.items ORDER BY id")
+            .await;
+        fixture.cleanup().await;
+        let stored: Vec<String> = rows.iter().map(|row| row.get(0)).collect();
+        actual.push((alter, result, stored));
+    }
+    let expected = cases.map(|(alter, _, values)| (alter, Ok(2), values.map(String::from).into()));
+    assert_eq!(actual, expected);
+}

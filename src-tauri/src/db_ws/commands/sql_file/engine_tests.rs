@@ -873,6 +873,18 @@ const POSTGRES: Engine = Engine {
                 "CREATE INDEX orders_a_qty ON sql_file_it.orders_a (qty)",
                 "CREATE TRIGGER orders_bi BEFORE INSERT ON sql_file_it.orders \
                  FOR EACH ROW EXECUTE FUNCTION sql_file_it.touch()",
+                // 各级分区上的触发器副本可以有自己的启用状态；父表的修改会传给所有下级。
+                "ALTER TABLE sql_file_it.orders DISABLE TRIGGER orders_bi",
+                "ALTER TABLE sql_file_it.archive ENABLE ALWAYS TRIGGER orders_bi",
+                "ALTER TABLE sql_file_it.archive_low ENABLE REPLICA TRIGGER orders_bi",
+                "ALTER TABLE sql_file_it.orders_a ENABLE TRIGGER orders_bi",
+                "CREATE TRIGGER \"Own; Trigger\" BEFORE INSERT ON sql_file_it.orders_a \
+                 FOR EACH ROW EXECUTE FUNCTION sql_file_it.touch()",
+                "ALTER TABLE sql_file_it.orders_a ENABLE REPLICA TRIGGER \"Own; Trigger\"",
+                "ALTER TABLE sql_file_it.child DISABLE TRIGGER child_bi",
+                "CREATE TRIGGER child_always BEFORE UPDATE ON sql_file_it.child \
+                 FOR EACH ROW EXECUTE FUNCTION sql_file_it.touch()",
+                "ALTER TABLE sql_file_it.child ENABLE ALWAYS TRIGGER child_always",
                 "INSERT INTO sql_file_it.orders (region, state, qty, parent_id) VALUES \
                  ('b', 'paid', 1, 1), ('a', 'it''s \\', 2, NULL), ('b', 'done', 3, 2)",
                 "CREATE TABLE sql_file_it.items (id int, region text, order_id bigint, \
@@ -999,7 +1011,8 @@ const POSTGRES: Engine = Engine {
                  JOIN pg_class c ON c.oid = i.indexrelid \
                  LEFT JOIN pg_inherits h ON h.inhrelid = i.indexrelid \
                  WHERE c.relnamespace = '{}'::regnamespace ORDER BY 1",
-                "SELECT concat_ws('|', t.tgrelid::regclass, t.tgname, t.tgparentid <> 0) FROM pg_trigger t \
+                "SELECT concat_ws('|', t.tgrelid::regclass, t.tgname, t.tgenabled, t.tgparentid <> 0) \
+                 FROM pg_trigger t \
                  JOIN pg_class c ON c.oid = t.tgrelid \
                  WHERE c.relnamespace = '{}'::regnamespace AND NOT t.tgisinternal ORDER BY 1",
                 "SELECT concat_ws('|', id, state) FROM {}.a_top ORDER BY id",

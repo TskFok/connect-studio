@@ -6,11 +6,15 @@ use super::{rows_to_tables, ColumnOrder, SnapshotRow, TableSnapshot};
 
 pub(crate) const COLUMN_ORDER: ColumnOrder = ColumnOrder::Relative;
 
+/// 主键从 `pg_constraint` 读取：information_schema 不显示当前角色只有 SELECT 权限的表的约束。
 pub(crate) fn snapshot_sql() -> &'static str {
     "SELECT cls.relname AS table_name, cols.column_name, cols.ordinal_position, \
             pg_catalog.format_type(attr.atttypid, attr.atttypmod) AS column_type, \
             cols.is_nullable = 'YES' AS nullable, cols.column_default, \
-            pk.column_name IS NOT NULL AS primary_key, \
+            EXISTS ( \
+              SELECT 1 FROM pg_catalog.pg_constraint pk \
+              WHERE pk.conrelid = cls.oid AND pk.contype = 'p' AND attr.attnum = ANY(pk.conkey) \
+            ) AS primary_key, \
             trim(concat_ws(' ', \
               CASE WHEN cols.is_identity = 'YES' THEN 'identity' END, \
               CASE WHEN cols.is_generated <> 'NEVER' THEN lower(cols.is_generated) || ' generated' END \
@@ -20,17 +24,6 @@ pub(crate) fn snapshot_sql() -> &'static str {
      JOIN pg_catalog.pg_namespace ns ON ns.oid = cls.relnamespace \
      JOIN information_schema.columns cols \
        ON cols.table_schema = ns.nspname AND cols.table_name = cls.relname \
-     LEFT JOIN ( \
-       SELECT kcu.table_schema, kcu.table_name, kcu.column_name \
-       FROM information_schema.table_constraints tc \
-       JOIN information_schema.key_column_usage kcu \
-         ON kcu.constraint_schema = tc.constraint_schema \
-        AND kcu.constraint_name = tc.constraint_name \
-        AND kcu.table_schema = tc.table_schema \
-        AND kcu.table_name = tc.table_name \
-       WHERE tc.constraint_type = 'PRIMARY KEY' \
-     ) pk ON pk.table_schema = cols.table_schema \
-         AND pk.table_name = cols.table_name AND pk.column_name = cols.column_name \
      JOIN pg_catalog.pg_attribute attr \
        ON attr.attrelid = cls.oid AND attr.attname = cols.column_name \
       AND attr.attnum > 0 AND NOT attr.attisdropped \

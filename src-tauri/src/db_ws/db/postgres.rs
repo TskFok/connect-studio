@@ -929,17 +929,15 @@ async fn fetch_primary_keys_on_client(
 ) -> Result<Vec<String>, String> {
     let rows = client
         .query(
-            "SELECT kcu.column_name \
-             FROM information_schema.table_constraints tc \
-             JOIN information_schema.key_column_usage kcu \
-               ON kcu.constraint_schema = tc.constraint_schema \
-              AND kcu.constraint_name = tc.constraint_name \
-              AND kcu.table_schema = tc.table_schema \
-              AND kcu.table_name = tc.table_name \
-             WHERE tc.constraint_type = 'PRIMARY KEY' \
-               AND kcu.table_schema = $1 \
-               AND kcu.table_name = $2 \
-             ORDER BY kcu.ordinal_position",
+            // information_schema 不显示当前角色只有 SELECT 权限的表的约束。
+            "SELECT a.attname \
+             FROM pg_catalog.pg_constraint con \
+             JOIN pg_catalog.pg_class c ON c.oid = con.conrelid \
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+             CROSS JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS key (attnum, position) \
+             JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = key.attnum \
+             WHERE con.contype = 'p' AND n.nspname = $1 AND c.relname = $2 \
+             ORDER BY key.position",
             &[&schema, &table],
         )
         .await
@@ -1132,7 +1130,10 @@ async fn execute_with_text_params(
         .map_err(|e| format_pg_error("执行写操作", e))
 }
 
-/// 在事务中执行带 UNKNOWN 参数的 SQL，复用同一份 prepare_typed 逻辑。
+/// 在事务中执行带 UNKNOWN 参数的 SQL，与 [`execute_with_text_params`] 一样每次重新预编译。
+///
+/// 不能缓存预编译语句：参数类型在预编译时就已固定，其他客户端修改列类型后，
+/// 缓存的语句仍按旧类型解析参数，会一直报错，或悄悄丢失数据（`date` 改为 `timestamp` 后丢掉时间）。
 async fn execute_with_text_params_in_tx(
     tx: &deadpool_postgres::Transaction<'_>,
     sql: &str,
@@ -1140,7 +1141,7 @@ async fn execute_with_text_params_in_tx(
 ) -> Result<u64, String> {
     let param_types: Vec<Type> = vec![Type::UNKNOWN; values.len()];
     let stmt = tx
-        .prepare_typed_cached(sql, &param_types)
+        .prepare_typed(sql, &param_types)
         .await
         .map_err(|e| format_pg_error("准备 SQL", e))?;
     let params: Vec<&(dyn ToSql + Sync)> = values
@@ -1159,7 +1160,7 @@ async fn validate_batch_targets_in_tx(
     seen: &mut HashSet<String>,
 ) -> Result<usize, String> {
     let stmt = tx
-        .prepare_typed_cached(sql, &vec![Type::UNKNOWN; values.len()])
+        .prepare_typed(sql, &vec![Type::UNKNOWN; values.len()])
         .await
         .map_err(|e| format_pg_error("准备批量更新校验", e))?;
     let params: Vec<&(dyn ToSql + Sync)> = values
