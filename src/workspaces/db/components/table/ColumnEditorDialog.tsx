@@ -20,6 +20,7 @@ import {
   COLUMN_TYPE_OPTIONS,
   getColumnTypeChangeValues,
   parseColumnType,
+  splitArrayDimensions,
 } from "../../utils/columnTypeUtils";
 import { bindTextField } from "../../utils/formState";
 import { toast } from "../../utils/toast";
@@ -148,8 +149,10 @@ export function ColumnEditorDialog({
   } = COLUMN_TYPE_OPTIONS[databaseType];
   const isSqlite = databaseType === "sqlite";
   const isSqlServer = databaseType === "sqlserver";
-  const hasScale = scaleTypes.has(values.data_type);
-  const hasLength = hasScale || lengthTypes.has(values.data_type);
+  // 数组的长度和精度属于元素类型。
+  const [elementType] = splitArrayDimensions(values.data_type);
+  const hasScale = scaleTypes.has(elementType);
+  const hasLength = hasScale || lengthTypes.has(elementType);
   const hasUnsigned = unsignedTypes.has(values.data_type);
 
   const name = values.name.trim();

@@ -173,6 +173,26 @@ describe("表结构新增列的类型默认值", () => {
     expect(await saveAndGetColumnType()).toBe(columnType);
   });
 
+  it.each([
+    ["numeric(10,2)[]", "numeric(12,2)[]"],
+    ["numeric(10,2)[3][]", "numeric(12,2)[3][]"],
+  ])("PostgreSQL 数组列 %s 只改精度时仍是数组", async (columnType, expected) => {
+    renderStructure("postgres", columnType);
+    fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));
+    expect(screen.getByLabelText("小数位数 (D)")).toHaveValue("2");
+    fireEvent.change(screen.getByLabelText("总位数 (M)"), {
+      target: { value: "12" },
+    });
+    expect(await saveAndGetColumnType()).toBe(expected);
+  });
+
+  it("PostgreSQL 数组列换成其他类型时使用所选类型", async () => {
+    renderStructure("postgres", "numeric(10,2)[]");
+    fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));
+    await selectOption("数据类型", "text");
+    expect(await saveAndGetColumnType()).toBe("text");
+  });
+
   it("只改显示宽度时保留 UNSIGNED 与 ZEROFILL", async () => {
     renderStructure("mysql", "int(10) unsigned zerofill");
     fireEvent.click(screen.getByRole("button", { name: "编辑列 id" }));

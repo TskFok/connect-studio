@@ -377,11 +377,18 @@ export interface ParsedColumnType {
   zerofill?: true;
 }
 
+/** 拆出 PostgreSQL 数组维度：`numeric[3][]` -> `["numeric", "[3][]"]`；不是数组时维度为空。 */
+export function splitArrayDimensions(type: string): [string, string] {
+  const dimensions = /(?:\[\d*\])+$/.exec(type)?.[0] ?? "";
+  return [type.slice(0, type.length - dimensions.length), dimensions];
+}
+
 /**
  * 将完整的列类型字符串解析为结构化对象
  * 例如: "varchar(255)" -> { dataType: "varchar", length: "255", scale: "", unsigned: false }
  *       "bigint(20) unsigned" -> { dataType: "bigint", length: "20", scale: "", unsigned: true }
  *       "decimal(10,2) unsigned" -> { dataType: "decimal", length: "10", scale: "2", unsigned: true }
+ *       "numeric(10,2)[]" -> { dataType: "numeric[]", length: "10", scale: "2", unsigned: false }
  * 类型名统一为小写；括号内的参数原样保留，因为 enum/set 的取值区分大小写。
  */
 export function parseColumnType(columnType: string): ParsedColumnType {
@@ -393,20 +400,23 @@ export function parseColumnType(columnType: string): ParsedColumnType {
     unsigned: modifier !== null,
     ...(modifier?.[1] ? { zerofill: true } : {}),
   };
-  const baseType = modifier ? trimmed.slice(0, modifier.index) : trimmed;
+  const [baseType, dimensions] = splitArrayDimensions(
+    modifier ? trimmed.slice(0, modifier.index) : trimmed
+  );
 
   // 提取基础类型和长度
   const parenStart = baseType.indexOf("(");
   if (parenStart === -1) {
     return {
-      dataType: baseType.toLowerCase(),
+      dataType: baseType.toLowerCase() + dimensions,
       length: "",
       scale: "",
       ...modifiers,
     };
   }
 
-  const dataType = baseType.slice(0, parenStart).trim().toLowerCase();
+  const typeName = baseType.slice(0, parenStart).trim().toLowerCase();
+  const dataType = typeName + dimensions;
   const parenEnd = baseType.lastIndexOf(")");
   const rawContent =
     parenEnd > parenStart
@@ -415,7 +425,7 @@ export function parseColumnType(columnType: string): ParsedColumnType {
 
   // 对精确/浮点数类型拆分精度和小数位数，包含 PostgreSQL/SQL Server 的 numeric。
   if (
-    (SCALE_TYPES.has(dataType) || POSTGRES_SCALE_TYPES.has(dataType)) &&
+    (SCALE_TYPES.has(typeName) || POSTGRES_SCALE_TYPES.has(typeName)) &&
     rawContent.includes(",")
   ) {
     const parts = rawContent.split(",");
@@ -457,7 +467,8 @@ export function buildColumnTypeWithConfig(
     unsignedTypes?: ReadonlySet<string>;
   } = {}
 ): string {
-  let result = dataType;
+  const [typeName, dimensions] = splitArrayDimensions(dataType);
+  let result = typeName;
   const scaleTypes = config.scaleTypes ?? SCALE_TYPES;
   const unsignedTypes = config.unsignedTypes ?? UNSIGNED_TYPES;
 
@@ -465,16 +476,16 @@ export function buildColumnTypeWithConfig(
   const trimScale = scale.trim();
 
   if (trimLength) {
-    if (trimScale && scaleTypes.has(dataType.toLowerCase())) {
+    if (trimScale && scaleTypes.has(typeName.toLowerCase())) {
       result += `(${trimLength},${trimScale})`;
     } else {
       result += `(${trimLength})`;
     }
   }
 
-  if (unsigned && unsignedTypes.has(dataType.toLowerCase())) {
+  if (unsigned && unsignedTypes.has(typeName.toLowerCase())) {
     result += " unsigned";
   }
 
-  return result;
+  return result + dimensions;
 }
