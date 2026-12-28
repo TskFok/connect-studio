@@ -596,8 +596,48 @@ impl SqlServerInputValue {
 }
 
 #[derive(Debug, Clone)]
-struct SqlServerRowLocator {
-    columns: Vec<String>,
+struct SqlServerEditTarget {
+    locator_columns: Vec<String>,
+    /// 类型为 `datetime` 或 `smalldatetime` 的列，包括以它们为基础的别名类型。
+    datetime_columns: HashSet<String>,
+}
+
+impl SqlServerEditTarget {
+    /// 值都以文本传入。转换为 `datetime` 和 `smalldatetime` 时，`2024-03-04` 的月日顺序取决于登录的语言，
+    /// 因此改写成不受语言影响的写法；其他类型没有这种歧义，文本列中形似日期的内容也不能改动。
+    fn fix_date_order(&self, values: &mut HashMap<String, JsonValue>) {
+        for column in &self.datetime_columns {
+            if let Some(JsonValue::String(text)) = values.get_mut(column) {
+                if let Some(fixed) = unambiguous_datetime(text) {
+                    *text = fixed;
+                }
+            }
+        }
+    }
+}
+
+/// 把年份在前的日期改写成 `YYYYMMDD`，时间部分保持不变；不是这种写法时返回 `None`。
+/// 用 `T` 分隔日期和时间的写法本来就没有歧义，不需要改写。
+fn unambiguous_datetime(text: &str) -> Option<String> {
+    let text = text.trim();
+    let (date, time) = text.split_once(' ').unwrap_or((text, ""));
+    let separator = date.chars().find(|c| matches!(c, '-' | '/' | '.'))?;
+    let parts: Vec<_> = date.split(separator).collect();
+    let [year, month, day] = parts[..] else {
+        return None;
+    };
+    let is_number = |part: &str, digits: std::ops::RangeInclusive<usize>| {
+        digits.contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit())
+    };
+    if !is_number(year, 4..=4) || !is_number(month, 1..=2) || !is_number(day, 1..=2) {
+        return None;
+    }
+    let date = format!("{year}{month:0>2}{day:0>2}");
+    Some(if time.is_empty() {
+        date
+    } else {
+        format!("{date} {time}")
+    })
 }
 
 const SQLSERVER_NO_ROW_LOCATOR_EDIT_ERROR: &str =
@@ -1232,6 +1272,10 @@ const SORTABLE_COLUMN_FILTER: &str = " AND COALESCE(TYPE_NAME(c.system_type_id),
         SELECT 1 FROM sys.assembly_types at \
         WHERE at.user_type_id = c.user_type_id AND at.is_binary_ordered = 1))";
 
+/// 别名类型按其基础类型判断。
+const DATETIME_COLUMN_FILTER: &str =
+    " AND TYPE_NAME(c.system_type_id) IN (N'datetime', N'smalldatetime')";
+
 /// `filter` 是追加在 WHERE 后的条件，空字符串表示全部列。
 async fn fetch_column_names_on_client(
     client: &mut SqlServerPooledConnection<'_>,
@@ -1267,7 +1311,7 @@ async fn ensure_editable_table_on_client(
     client: &mut SqlServerPooledConnection<'_>,
     schema: &str,
     table: &str,
-) -> Result<SqlServerRowLocator, String> {
+) -> Result<SqlServerEditTarget, String> {
     // type 是 char(2)，不去掉补齐的空格会得到 "U "。
     let object_sql = format!(
         "SELECT RTRIM(o.type) AS type \
@@ -1339,11 +1383,19 @@ async fn ensure_editable_table_on_client(
         )
     });
 
-    let Some((_, columns)) = candidates.into_iter().next() else {
+    let Some((_, locator_columns)) = candidates.into_iter().next() else {
         return Err(SQLSERVER_NO_ROW_LOCATOR_EDIT_ERROR.to_string());
     };
+    let datetime_columns =
+        fetch_column_names_on_client(client, schema, table, DATETIME_COLUMN_FILTER)
+            .await?
+            .into_iter()
+            .collect();
 
-    Ok(SqlServerRowLocator { columns })
+    Ok(SqlServerEditTarget {
+        locator_columns,
+        datetime_columns,
+    })
 }
 
 async fn fetch_row_locator_columns_on_client(
@@ -1435,7 +1487,7 @@ pub async fn fetch_edit_locator(
     let mut client = get_client_with_retry(pool).await?;
     Ok(ensure_editable_table_on_client(&mut client, schema, table)
         .await?
-        .columns)
+        .locator_columns)
 }
 
 fn map_entries(values: &HashMap<String, JsonValue>) -> Vec<(String, SqlServerInputValue)> {
@@ -1657,10 +1709,11 @@ pub async fn insert_row(
     pool: &SqlServerPool,
     schema: &str,
     table: &str,
-    values: HashMap<String, JsonValue>,
+    mut values: HashMap<String, JsonValue>,
 ) -> Result<u64, String> {
     let mut client = get_client_with_retry(pool).await?;
-    ensure_editable_table_on_client(&mut client, schema, table).await?;
+    let target = ensure_editable_table_on_client(&mut client, schema, table).await?;
+    target.fix_date_order(&mut values);
     let entries = map_entries(&values);
     let (sql, params) = build_insert_statement(schema, table, &entries);
     execute_with_text_params(&mut client, &sql, &params).await
@@ -1670,8 +1723,8 @@ pub async fn update_row(
     pool: &SqlServerPool,
     schema: &str,
     table: &str,
-    primary_keys: HashMap<String, JsonValue>,
-    updates: HashMap<String, JsonValue>,
+    mut primary_keys: HashMap<String, JsonValue>,
+    mut updates: HashMap<String, JsonValue>,
 ) -> Result<u64, String> {
     if updates.is_empty() {
         return Err("没有提供要更新的数据".to_string());
@@ -1680,9 +1733,14 @@ pub async fn update_row(
         return Err("没有提供主键信息".to_string());
     }
     let mut client = get_client_with_retry(pool).await?;
-    let locator = ensure_editable_table_on_client(&mut client, schema, table).await?;
-    let pk_entries =
-        ordered_locator_entries(&locator.columns, &primary_keys, "存在缺少主键信息的行")?;
+    let target = ensure_editable_table_on_client(&mut client, schema, table).await?;
+    target.fix_date_order(&mut primary_keys);
+    target.fix_date_order(&mut updates);
+    let pk_entries = ordered_locator_entries(
+        &target.locator_columns,
+        &primary_keys,
+        "存在缺少主键信息的行",
+    )?;
     let upd_entries = map_entries(&updates);
     let (sql, params) = build_update_statement(schema, table, &pk_entries, &upd_entries);
     execute_with_text_params(&mut client, &sql, &params).await
@@ -1794,7 +1852,7 @@ pub async fn batch_update_rows(
     pool: &SqlServerPool,
     schema: &str,
     table: &str,
-    rows: Vec<SqlServerRowUpdate>,
+    mut rows: Vec<SqlServerRowUpdate>,
 ) -> Result<u64, String> {
     if rows.is_empty() {
         return Err("没有提供要更新的数据".to_string());
@@ -1809,8 +1867,13 @@ pub async fn batch_update_rows(
     }
 
     let mut client = get_client_with_retry(pool).await?;
-    let locator = ensure_editable_table_on_client(&mut client, schema, table).await?;
-    let statements = prepare_batch_update_statements(schema, table, &locator.columns, &rows)?;
+    let target = ensure_editable_table_on_client(&mut client, schema, table).await?;
+    for row in &mut rows {
+        target.fix_date_order(&mut row.primary_keys);
+        target.fix_date_order(&mut row.updates);
+    }
+    let statements =
+        prepare_batch_update_statements(schema, table, &target.locator_columns, &rows)?;
     drain_simple_query(&mut client, "BEGIN TRANSACTION", "开启事务失败").await?;
 
     let result = async {
@@ -1877,16 +1940,19 @@ pub async fn delete_rows(
     pool: &SqlServerPool,
     schema: &str,
     table: &str,
-    primary_keys: Vec<HashMap<String, JsonValue>>,
+    mut primary_keys: Vec<HashMap<String, JsonValue>>,
 ) -> Result<u64, String> {
     let mut client = get_client_with_retry(pool).await?;
-    let locator = ensure_editable_table_on_client(&mut client, schema, table).await?;
-    let rows = map_locator_rows(&locator.columns, &primary_keys)?;
+    let target = ensure_editable_table_on_client(&mut client, schema, table).await?;
+    for keys in &mut primary_keys {
+        target.fix_date_order(keys);
+    }
+    let rows = map_locator_rows(&target.locator_columns, &primary_keys)?;
     drain_simple_query(&mut client, "BEGIN TRANSACTION", "开启事务失败").await?;
 
     let result = async {
         let mut deleted = 0;
-        for batch in locator_batches(&locator.columns, &rows) {
+        for batch in locator_batches(&target.locator_columns, &rows) {
             let (sql, params) = build_delete_statement(schema, table, batch);
             deleted += execute_with_text_params(&mut client, &sql, &params).await?;
         }
@@ -1918,12 +1984,15 @@ pub async fn query_full_rows_by_primary_keys(
     pool: &SqlServerPool,
     schema: &str,
     table: &str,
-    primary_keys: Vec<HashMap<String, JsonValue>>,
+    mut primary_keys: Vec<HashMap<String, JsonValue>>,
 ) -> Result<QueryResult, String> {
     let start = Instant::now();
     let mut client = get_client_with_retry(pool).await?;
-    let locator = ensure_editable_table_on_client(&mut client, schema, table).await?;
-    let mut locators = map_locator_rows(&locator.columns, &primary_keys)?;
+    let target = ensure_editable_table_on_client(&mut client, schema, table).await?;
+    for keys in &mut primary_keys {
+        target.fix_date_order(keys);
+    }
+    let mut locators = map_locator_rows(&target.locator_columns, &primary_keys)?;
     // 重复的主键落在不同批次时会重复返回同一行。
     let mut seen = HashSet::new();
     locators.retain(|row| seen.insert(row.clone()));
@@ -1932,7 +2001,7 @@ pub async fn query_full_rows_by_primary_keys(
         let mut budget = ResultBudget::default();
         let mut columns = Vec::new();
         let mut rows = Vec::new();
-        for batch in locator_batches(&locator.columns, &locators) {
+        for batch in locator_batches(&target.locator_columns, &locators) {
             let mut params = Vec::new();
             let where_sql = build_or_locator_predicate(batch, &mut 1, &mut params);
             let sql = format!(
@@ -2481,6 +2550,46 @@ mod tests {
                 serde_json::json!(expected)
             );
         }
+    }
+
+    #[test]
+    fn sqlserver_datetime_values_do_not_depend_on_the_login_language() {
+        for (input, expected) in [
+            ("2024-03-04 05:06:07.123", Some("20240304 05:06:07.123")),
+            ("2024-03-04", Some("20240304")),
+            (" 2024/3/4 5:06 PM ", Some("20240304 5:06 PM")),
+            ("2024.12.31", Some("20241231")),
+            ("2024-03-04T05:06:07", None),
+            ("20240304 05:06", None),
+            ("04-03-2024", None),
+            ("2024-03", None),
+            ("2024-03/04", None),
+            ("05:06:07.123", None),
+            ("Mar 4 2024", None),
+            ("", None),
+        ] {
+            assert_eq!(unambiguous_datetime(input).as_deref(), expected, "{input}");
+        }
+    }
+
+    #[test]
+    fn sqlserver_only_datetime_columns_are_rewritten() {
+        let target = SqlServerEditTarget {
+            locator_columns: vec!["at".to_string()],
+            datetime_columns: HashSet::from(["at".to_string(), "missing".to_string()]),
+        };
+        let mut values = HashMap::from([
+            ("at".to_string(), serde_json::json!("2024-03-04 05:06:07")),
+            ("note".to_string(), serde_json::json!("2024-03-04 05:06:07")),
+        ]);
+        target.fix_date_order(&mut values);
+        assert_eq!(values["at"], serde_json::json!("20240304 05:06:07"));
+        assert_eq!(values["note"], serde_json::json!("2024-03-04 05:06:07"));
+        assert_eq!(values.len(), 2);
+
+        values.insert("at".to_string(), JsonValue::Null);
+        target.fix_date_order(&mut values);
+        assert_eq!(values["at"], JsonValue::Null);
     }
 
     #[test]

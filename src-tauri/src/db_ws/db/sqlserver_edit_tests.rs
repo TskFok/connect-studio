@@ -1,5 +1,5 @@
 //! 在真实 SQL Server 上验证表数据编辑与清空表；结果用独立的 SQL 读取，不经过被测的读取函数。
-use super::adapter_tests::sqlserver_live_adapter;
+use super::adapter_tests::{sqlserver_live_adapter, sqlserver_live_adapter_as};
 use super::sqlserver::{
     batch_update_rows, delete_rows, fetch_edit_locator, insert_row,
     query_full_rows_by_primary_keys, query_table_data, update_row, SqlServerPool,
@@ -183,6 +183,201 @@ async fn sqlserver_live_row_edits() {
             .await
             .unwrap_err();
         assert!(error.contains(message), "{table}: {error}");
+    }
+}
+
+/// British 登录按日月年解释 `2024-03-04`，写回界面显示的值或用它定位行都不能对调月日。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库（需 sysadmin），须加 --test-threads=1"]
+async fn sqlserver_live_edits_keep_dates_for_day_first_logins() {
+    let (admin, _) = sqlserver_live_adapter();
+    let url = std::env::var("DB_CONNECT_TEST_SQLSERVER_URL").unwrap();
+    let password = reqwest::Url::parse(&url).unwrap();
+    let password = password.password().unwrap().replace('\'', "''");
+    let drop_login = "DROP USER IF EXISTS adapter_british; \
+                      IF SUSER_ID(N'adapter_british') IS NOT NULL DROP LOGIN adapter_british";
+    run(&admin, drop_login).await;
+    for sql in [
+        &format!(
+            "CREATE LOGIN adapter_british WITH PASSWORD = N'{password}', DEFAULT_LANGUAGE = British"
+        ),
+        "CREATE USER adapter_british FOR LOGIN adapter_british",
+        "ALTER ROLE db_owner ADD MEMBER adapter_british",
+        "CREATE SCHEMA adapter_dates",
+        "CREATE TYPE adapter_dates.stamp FROM datetime",
+        "CREATE TYPE adapter_dates.small_stamp FROM smalldatetime",
+        "CREATE TABLE adapter_dates.items (id int PRIMARY KEY, dt datetime, sdt smalldatetime, \
+           alias adapter_dates.stamp, small_alias adapter_dates.small_stamp, \
+           d date, dt2 datetime2(3), dto datetimeoffset(3), note nvarchar(40))",
+        "CREATE TABLE adapter_dates.keyed (at datetime, minute adapter_dates.small_stamp, \
+           name nvarchar(10), PRIMARY KEY (at, minute))",
+        "CREATE TABLE adapter_dates.single (at datetime PRIMARY KEY, name nvarchar(10))",
+        // 每一行的月日对调后就是另一行。
+        "INSERT INTO adapter_dates.keyed VALUES \
+           ('2024-03-04T05:06:07.123', '2024-03-04T05:06:00', N'march'), \
+           ('2024-04-03T05:06:07.123', '2024-04-03T05:06:00', N'april')",
+        "INSERT INTO adapter_dates.single VALUES \
+           ('2024-03-04T05:06:07', N'march'), ('2024-04-03T05:06:07', N'april')",
+    ] {
+        run(&admin, sql).await;
+    }
+    let schema = "adapter_dates";
+    let (pool, _) = sqlserver_live_adapter_as(Some("adapter_british"));
+    let session = "SELECT CONCAT(@@LANGUAGE, ' ', \
+                   CONVERT(varchar(10), CAST('2024-03-04' AS datetime), 126))";
+    assert_eq!(text(&pool, session).await, "British 2024-04-03");
+
+    let stored = async || {
+        text(
+            &pool,
+            "SELECT STRING_AGG(CONCAT_WS(' ', id, CONVERT(varchar(30), dt, 126), \
+                    CONVERT(varchar(30), sdt, 126), CONVERT(varchar(30), alias, 126), \
+                    CONVERT(varchar(30), small_alias, 126), CONVERT(varchar(30), d, 126), \
+                    CONVERT(varchar(30), dt2, 126), CONVERT(varchar(40), dto, 126), note), N' | ') \
+             FROM adapter_dates.items",
+        )
+        .await
+    };
+    let shown = json!({
+        "dt": "2024-03-04 05:06:07.123", "sdt": "2024-03-04 05:06:00",
+        "alias": "2024-03-04 05:06:07", "small_alias": "2024-03-04 05:06:00",
+        "d": "2024-03-04", "dt2": "2024-03-04 05:06:07.123",
+        "dto": "2024-03-04 05:06:07.123 +08:00", "note": "2024-03-04 05:06:07",
+    });
+    let expected = "1 2024-03-04T05:06:07.123 2024-03-04T05:06:00 2024-03-04T05:06:07 \
+                    2024-03-04T05:06:00 2024-03-04 2024-03-04T05:06:07.123 \
+                    2024-03-04T05:06:07.123+08:00 2024-03-04 05:06:07";
+    let mut values = row(shown.clone());
+    values.insert("id".into(), json!(1));
+    let inserted = insert_row(&pool, schema, "items", values).await;
+    assert_eq!(inserted.unwrap(), 1);
+    assert_eq!(stored().await, expected);
+
+    // 把界面显示的内容原样写回。
+    let displayed = page(&pool, schema, "items", 1).await.remove(0);
+    let columns = [
+        "id",
+        "dt",
+        "sdt",
+        "alias",
+        "small_alias",
+        "d",
+        "dt2",
+        "dto",
+        "note",
+    ];
+    let mut displayed: HashMap<_, _> = columns
+        .map(String::from)
+        .into_iter()
+        .zip(displayed)
+        .collect();
+    displayed.remove("id");
+    assert_eq!(displayed, row(shown));
+    let key = || row(json!({"id": 1}));
+    let updated = update_row(&pool, schema, "items", key(), displayed.clone()).await;
+    assert_eq!(updated.unwrap(), 1);
+    assert_eq!(stored().await, expected);
+    let change_all = SqlServerRowUpdate {
+        primary_keys: key(),
+        updates: displayed,
+    };
+    let updated = batch_update_rows(&pool, schema, "items", vec![change_all]).await;
+    assert_eq!(updated.unwrap(), 1);
+    assert_eq!(stored().await, expected);
+
+    // 手工输入的常见写法；日大于 12 时对调会报错。
+    for (input, saved) in [
+        ("2024-03-24", "2024-03-24T00:00:00"),
+        ("2024/3/4 5:06", "2024-03-04T05:06:00"),
+        ("2024-03-04T05:06:07", "2024-03-04T05:06:07"),
+        ("20240304 05:06", "2024-03-04T05:06:00"),
+    ] {
+        let updated = update_row(&pool, schema, "items", key(), row(json!({"dt": input}))).await;
+        assert_eq!(updated.unwrap(), 1, "{input}");
+        let dt = "SELECT CONVERT(varchar(30), dt, 126) FROM adapter_dates.items";
+        assert_eq!(text(&pool, dt).await, saved, "{input}");
+    }
+
+    let names = async |table: &str| {
+        text(
+            &pool,
+            &format!(
+                "SELECT STRING_AGG(CONCAT(CONVERT(varchar(30), at, 126), '=', name), ' ') \
+                   WITHIN GROUP (ORDER BY at) FROM adapter_dates.{table}"
+            ),
+        )
+        .await
+    };
+    let march = || json!({"at": "2024-03-04 05:06:07.123", "minute": "2024-03-04 05:06:00"});
+    let updated = update_row(
+        &pool,
+        schema,
+        "keyed",
+        row(march()),
+        row(json!({"name": "a"})),
+    )
+    .await;
+    assert_eq!(updated.unwrap(), 1);
+    assert_eq!(
+        names("keyed").await,
+        "2024-03-04T05:06:07.123=a 2024-04-03T05:06:07.123=april"
+    );
+    let updated = batch_update_rows(
+        &pool,
+        schema,
+        "keyed",
+        vec![change(march(), json!({"name": "b"}))],
+    )
+    .await;
+    assert_eq!(updated.unwrap(), 1);
+    assert_eq!(
+        names("keyed").await,
+        "2024-03-04T05:06:07.123=b 2024-04-03T05:06:07.123=april"
+    );
+    let full = query_full_rows_by_primary_keys(&pool, schema, "keyed", vec![row(march())]).await;
+    assert_eq!(
+        full.unwrap().rows,
+        [[
+            json!("2024-03-04 05:06:07.123"),
+            json!("2024-03-04 05:06:00"),
+            json!("b")
+        ]]
+    );
+    // 批量修改定位键本身。
+    let moved = batch_update_rows(
+        &pool,
+        schema,
+        "keyed",
+        vec![change(march(), json!({"at": "2024-05-06 00:00:00"}))],
+    )
+    .await;
+    assert_eq!(moved.unwrap(), 1);
+    assert_eq!(
+        names("keyed").await,
+        "2024-04-03T05:06:07.123=april 2024-05-06T00:00:00=b"
+    );
+    let moved = json!({"at": "2024-05-06 00:00:00", "minute": "2024-03-04 05:06:00"});
+    let deleted = delete_rows(&pool, schema, "keyed", vec![row(moved)]).await;
+    assert_eq!(deleted.unwrap(), 1);
+    assert_eq!(names("keyed").await, "2024-04-03T05:06:07.123=april");
+    let single = vec![row(json!({"at": "2024-03-04 05:06:07"}))];
+    let deleted = delete_rows(&pool, schema, "single", single).await;
+    assert_eq!(deleted.unwrap(), 1);
+    assert_eq!(names("single").await, "2024-04-03T05:06:07=april");
+
+    // 会话的语言设置不变，SQL 编辑器中的语句含义不受影响。
+    assert_eq!(text(&pool, session).await, "British 2024-04-03");
+
+    drop(pool);
+    for attempt in 0.. {
+        // 连接关闭后服务器才允许删除登录。
+        let mut client = admin.get().await.unwrap();
+        let dropped = client.simple_query(drop_login).await.unwrap();
+        match dropped.into_results().await {
+            Ok(_) => break,
+            Err(error) if attempt == 50 => panic!("{error}"),
+            Err(_) => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
+        }
     }
 }
 

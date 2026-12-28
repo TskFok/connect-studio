@@ -3,7 +3,7 @@
 use crate::db_ws::db::sql_utils::{sqlserver_id, sqlserver_str};
 use crate::db_ws::db::sqlserver;
 use crate::db_ws::db::table_query::QueryCancellation;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
 
 use super::*;
@@ -29,15 +29,32 @@ pub(super) struct SqlServerExportObject {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SqlServerExportTrigger {
+    pub(super) name: String,
+    pub(super) table_name: String,
+    pub(super) ddl: String,
+    pub(super) disabled: bool,
+}
+
+/// 视图、函数或存储过程。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SqlServerExportModule {
+    pub(super) object_id: i32,
+    pub(super) is_view: bool,
+    pub(super) name: String,
+    pub(super) ddl: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SqlServerExportMetadata {
     pub(super) schema: String,
     pub(super) tables: Vec<SqlServerExportRelation>,
-    pub(super) views: Vec<SqlServerExportObject>,
+    /// 按创建顺序排列。
+    pub(super) modules: Vec<SqlServerExportModule>,
     pub(super) indexes: Vec<SqlServerExportObject>,
     pub(super) checks: Vec<SqlServerExportObject>,
     pub(super) foreign_keys: Vec<SqlServerExportObject>,
-    pub(super) triggers: Vec<SqlServerExportObject>,
-    pub(super) routines: Vec<SqlServerExportObject>,
+    pub(super) triggers: Vec<SqlServerExportTrigger>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -376,6 +393,38 @@ pub(super) fn build_sqlserver_foreign_key_ddl(
     sqlserver_add_constraint_ddl(schema, &fk.table_name, &fk.name, &body, fk.state)
 }
 
+/// 被引用的对象排在前面，其余保持原有顺序；`references` 从引用方指向被引用的对象。
+pub(super) fn sort_sqlserver_modules(
+    modules: Vec<SqlServerExportModule>,
+    references: &HashMap<i32, Vec<i32>>,
+) -> Vec<SqlServerExportModule> {
+    fn visit(
+        object_id: i32,
+        pending: &mut HashMap<i32, SqlServerExportModule>,
+        references: &HashMap<i32, Vec<i32>>,
+        sorted: &mut Vec<SqlServerExportModule>,
+    ) {
+        let Some(module) = pending.remove(&object_id) else {
+            return;
+        };
+        for reference in references.get(&object_id).into_iter().flatten() {
+            visit(*reference, pending, references, sorted);
+        }
+        sorted.push(module);
+    }
+
+    let object_ids: Vec<_> = modules.iter().map(|module| module.object_id).collect();
+    let mut pending = modules
+        .into_iter()
+        .map(|module| (module.object_id, module))
+        .collect();
+    let mut sorted = Vec::with_capacity(object_ids.len());
+    for object_id in object_ids {
+        visit(object_id, &mut pending, references, &mut sorted);
+    }
+    sorted
+}
+
 pub(super) fn append_sqlserver_batch(out: &mut String, ddl: &str) {
     let trimmed = ddl.trim();
     if trimmed.is_empty() {
@@ -418,12 +467,16 @@ pub(super) fn build_sqlserver_export_script(
         }
     }
 
-    if !metadata.routines.is_empty() {
-        out.push_str("/* Functions and procedures */\n");
-        for routine in &metadata.routines {
+    if !metadata.modules.is_empty() {
+        out.push_str("/* Functions, procedures and views */\n");
+        for module in &metadata.modules {
             token.check()?;
-            out.push_str(&format!("/* routine {} */\n", routine.name));
-            append_sqlserver_batch(&mut out, &routine.ddl);
+            if module.is_view {
+                out.push_str(&format!("/* view {} */\n", sqlserver_id(&module.name)));
+            } else {
+                out.push_str(&format!("/* routine {} */\n", module.name));
+            }
+            append_sqlserver_batch(&mut out, &module.ddl);
         }
         out.push('\n');
     }
@@ -469,16 +522,6 @@ pub(super) fn build_sqlserver_export_script(
         }
     }
 
-    if !metadata.views.is_empty() {
-        out.push_str("/* Views */\n");
-        for view in &metadata.views {
-            token.check()?;
-            out.push_str(&format!("/* view {} */\n", sqlserver_id(&view.name)));
-            append_sqlserver_batch(&mut out, &view.ddl);
-            out.push('\n');
-        }
-    }
-
     if !metadata.indexes.is_empty() {
         out.push_str("/* Indexes */\n");
         for idx in &metadata.indexes {
@@ -519,6 +562,16 @@ pub(super) fn build_sqlserver_export_script(
             token.check()?;
             out.push_str(&format!("/* trigger {} */\n", sqlserver_id(&trigger.name)));
             append_sqlserver_batch(&mut out, &trigger.ddl);
+            // 同一批次中的后续语句会成为触发器的内容，因此单独成批。
+            if trigger.disabled {
+                let disable = format!(
+                    "ALTER TABLE {}.{} DISABLE TRIGGER {}",
+                    sqlserver_id(&metadata.schema),
+                    sqlserver_id(&trigger.table_name),
+                    sqlserver_id(&trigger.name)
+                );
+                append_sqlserver_batch(&mut out, &disable);
+            }
         }
         out.push('\n');
     }
@@ -732,7 +785,9 @@ pub(super) async fn load_sqlserver_export_metadata(
                 columns: data_columns,
             });
         } else if let Some(ddl) = definition.as_ref().filter(|ddl| !ddl.trim().is_empty()) {
-            views.push(SqlServerExportObject {
+            views.push(SqlServerExportModule {
+                object_id: *object_id,
+                is_view: true,
                 name: name.clone(),
                 ddl: ddl.clone(),
             });
@@ -897,7 +952,8 @@ pub(super) async fn load_sqlserver_export_metadata(
         client,
         "查询 SQL Server 触发器",
         format!(
-            "SELECT tr.name, m.definition \
+            "SELECT tr.name, t.name AS table_name, m.definition, \
+                    CAST(tr.is_disabled AS bit) AS is_disabled \
              FROM sys.triggers tr \
              JOIN sys.tables t ON t.object_id = tr.parent_id \
              JOIN sys.schemas s ON s.schema_id = t.schema_id \
@@ -912,9 +968,11 @@ pub(super) async fn load_sqlserver_export_metadata(
         .iter()
         .filter_map(|row| {
             let ddl = sqlserver_row_opt_string(row, "definition")?;
-            Some(SqlServerExportObject {
+            Some(SqlServerExportTrigger {
                 name: sqlserver_row_string(row, "name"),
+                table_name: sqlserver_row_string(row, "table_name"),
                 ddl,
+                disabled: row.get::<bool, _>("is_disabled").unwrap_or(false),
             })
         })
         .collect::<Vec<_>>();
@@ -923,7 +981,7 @@ pub(super) async fn load_sqlserver_export_metadata(
         client,
         "查询 SQL Server 函数/过程",
         format!(
-            "SELECT o.name, m.definition \
+            "SELECT CAST(o.object_id AS int) AS object_id, o.name, m.definition \
              FROM sys.objects o \
              JOIN sys.schemas s ON s.schema_id = o.schema_id \
              JOIN sys.sql_modules m ON m.object_id = o.object_id \
@@ -933,26 +991,66 @@ pub(super) async fn load_sqlserver_export_metadata(
         ),
     )
     .await?;
-    let routines = routine_rows
+    let mut modules = routine_rows
         .iter()
         .filter_map(|row| {
             let ddl = sqlserver_row_opt_string(row, "definition")?;
-            Some(SqlServerExportObject {
+            Some(SqlServerExportModule {
+                object_id: row.get::<i32, _>("object_id")?,
+                is_view: false,
                 name: sqlserver_row_string(row, "name"),
                 ddl,
             })
         })
         .collect::<Vec<_>>();
+    modules.extend(views);
+
+    // 只有视图、内联函数和绑定架构的引用要求对象在创建时已存在。其余例程在执行时才解析引用，
+    // 计入它们会与视图形成循环，反而可能让视图排到所用函数的前面。
+    // 读取 sys.sql_expression_dependencies 默认需要 db_owner；没有权限时改用任何人可读的旧视图，
+    // 它在被引用的对象重建后可能缺少记录。
+    let reference_rows = query_sqlserver_rows(
+        client,
+        "查询 SQL Server 视图与例程的依赖",
+        format!(
+            "IF HAS_PERMS_BY_NAME(N'sys.sql_expression_dependencies', N'OBJECT', N'SELECT') = 1 \
+               SELECT DISTINCT CAST(d.referencing_id AS int) AS referencing_id, \
+                      CAST(d.referenced_id AS int) AS referenced_id \
+               FROM sys.sql_expression_dependencies d \
+               JOIN sys.objects o ON o.object_id = d.referencing_id \
+               WHERE o.schema_id = SCHEMA_ID({schema_lit}) AND {table_lit} IS NULL \
+                 AND d.referencing_class = 1 AND d.referenced_class = 1 \
+                 AND d.referenced_id IS NOT NULL \
+                 AND (o.type IN ('V', 'IF') OR d.is_schema_bound_reference = 1) \
+             ELSE \
+               SELECT DISTINCT CAST(d.object_id AS int) AS referencing_id, \
+                      CAST(d.referenced_major_id AS int) AS referenced_id \
+               FROM sys.sql_dependencies d \
+               JOIN sys.objects o ON o.object_id = d.object_id \
+               WHERE o.schema_id = SCHEMA_ID({schema_lit}) AND {table_lit} IS NULL \
+                 AND d.class IN (0, 1) AND (o.type IN ('V', 'IF') OR d.class = 1)"
+        ),
+    )
+    .await?;
+    let mut references: HashMap<i32, Vec<i32>> = HashMap::new();
+    for row in &reference_rows {
+        if let (Some(referencing), Some(referenced)) = (
+            row.get::<i32, _>("referencing_id"),
+            row.get::<i32, _>("referenced_id"),
+        ) {
+            references.entry(referencing).or_default().push(referenced);
+        }
+    }
+    let modules = sort_sqlserver_modules(modules, &references);
 
     Ok(SqlServerExportMetadata {
         schema: schema.to_string(),
         tables,
-        views,
+        modules,
         indexes,
         checks,
         foreign_keys,
         triggers,
-        routines,
     })
 }
 
@@ -1077,12 +1175,11 @@ async fn export_on_client(
     let metadata = load_sqlserver_export_metadata(client, schema, table).await?;
     ensure_export_table_exists(table, !metadata.tables.is_empty())?;
     let metadata_steps = metadata.tables.len()
-        + metadata.views.len()
+        + metadata.modules.len()
         + metadata.indexes.len()
         + metadata.checks.len()
         + metadata.foreign_keys.len()
-        + metadata.triggers.len()
-        + metadata.routines.len();
+        + metadata.triggers.len();
     let data_steps = if include_data {
         metadata.tables.len()
     } else {
@@ -1102,10 +1199,11 @@ async fn export_on_client(
 
     progress(total_steps_u32, total_steps_u32);
 
+    let views = metadata.modules.iter().filter(|m| m.is_view).count();
     Ok(SqlExportSummary {
         tables_exported: metadata.tables.len() as u32,
-        views_exported: metadata.views.len() as u32,
-        routines_exported: metadata.routines.len() as u32,
+        views_exported: views as u32,
+        routines_exported: (metadata.modules.len() - views) as u32,
         triggers_exported: metadata.triggers.len() as u32,
         events_exported: 0,
         insert_rows,
