@@ -195,6 +195,8 @@ export function useInsertStatementOutput({
         throw new Error("页面或所选行已变化，请重新发起导出");
       }
     };
+    const columnType = (col: string) =>
+      columnMetadataByName.get(col)?.column_type;
     let release: (() => void) | undefined;
 
     try {
@@ -264,7 +266,7 @@ export function useInsertStatementOutput({
         selectedCols,
         insertRows,
         currentDatabaseType,
-        (col) => columnMetadataByName.get(col)?.column_type
+        columnType
       );
       if (!stillCurrent()) return;
       if (path) checkExportSelection();
@@ -292,9 +294,10 @@ export function useInsertStatementOutput({
           : undefined,
         mysqlBinaryKeyColumns(
           primaryKeyColumns,
-          (col) => columnMetadataByName.get(col)?.column_type,
+          columnType,
           currentDatabaseType
-        )
+        ),
+        columnType
       );
       if (!sql) {
         toast.warning("无法生成 INSERT 语句");

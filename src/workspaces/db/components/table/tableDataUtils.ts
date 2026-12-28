@@ -1,4 +1,5 @@
 import type { Key } from "react";
+import { cellText } from "../../utils/cellText";
 
 /** 标准化输入值。超出 Number 安全范围的整数保留为字符串，避免 3258946454736595494 被转为 3258946454736595500 */
 export function normalizeValue(
@@ -42,14 +43,14 @@ export const LONG_TEXT_CELL_PREVIEW_LEN = LONG_TEXT_MODAL_MIN_LEN;
 /** 是否应使用弹窗编辑（null 用行内空编辑） */
 export function isLongFieldValue(displayValue: unknown): boolean {
   if (displayValue === null || displayValue === undefined) return false;
-  return String(displayValue).length > LONG_TEXT_MODAL_MIN_LEN;
+  return cellText(displayValue).length > LONG_TEXT_MODAL_MIN_LEN;
 }
 
 /** 格式化值用于显示 - 导出供单元测试使用 */
 export function displayVal(v: unknown): string {
   if (v === null) return "NULL";
   if (v === "") return "(空字符串)";
-  return String(v);
+  return cellText(v);
 }
 
 /** 单元格非编辑态只渲染短预览，避免极长文本进入 DOM 后拖慢布局和双击编辑反馈。 */

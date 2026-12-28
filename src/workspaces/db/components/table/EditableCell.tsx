@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { cellText } from "../../utils/cellText";
 import { readSafeInputValue } from "../../utils/safeInputUtils";
 import {
   getCellDisplayPreview,
@@ -113,7 +114,7 @@ export function EditableCell({
   );
   const renderedText = deferredDisplayValue
     ? getCellDisplayPreview(displayText ?? deferredDisplayValue.preview)
-    : getCellDisplayPreview(displayText ?? String(displayValue));
+    : getCellDisplayPreview(displayText ?? cellText(displayValue));
   latestValueRef.current = value;
   latestForceStringSemanticsRef.current = forceStringSemantics;
   latestPendingValueRef.current = pendingValue;
@@ -259,7 +260,7 @@ export function EditableCell({
     }
     if (readOnly) return;
     editLeaseRef.current ??= acquireEditLease?.() ?? null;
-    const text = displayValue === null ? "" : String(displayValue);
+    const text = displayValue === null ? "" : cellText(displayValue);
     activeEditRef.current = true;
     activeEditSessionRef.current = {
       value,
