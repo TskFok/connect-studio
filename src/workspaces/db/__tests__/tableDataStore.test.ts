@@ -1448,6 +1448,11 @@ describe("tableDataStore", () => {
         { column: "status", operator: "=" as const, value: "1" },
       ];
       useTableDataStore.getState().setWhereClause("status = 1", filterRows);
+      void useTableDataStore.getState().loadData("conn-1", "mydb", "users");
+      await vi.waitFor(
+        () => expect(useTableDataStore.getState().dataLoading).toBe(false),
+        { timeout: 2000 }
+      );
 
       useTableDataStore.getState().switchToTable("conn-1", "mydb", "posts");
       const postsResult = {
