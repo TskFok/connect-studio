@@ -41,21 +41,32 @@ fn mysql_stored_programs_survive_import_splitting() {
         let program = MysqlStoredProgram {
             ddl: ddl.to_string(),
             sql_mode: "ANSI_QUOTES,NO_AUTO_CREATE_USER,STRICT_ALL_TABLES".to_string(),
+            time_zone: (kind == "EVENT").then(|| "Asia/Shanghai".to_string()),
         };
         write_mysql_stored_program(&mut script, "db", kind, name, &program).unwrap();
     }
     script.extend_from_slice(b"\nSET FOREIGN_KEY_CHECKS=1;\n");
 
     let mut expected = Vec::new();
-    for create in [
-        format!("/* procedure `p` */\n{procedure}"),
-        format!("/* trigger `t_ai` */\n{trigger}"),
-        format!("/* event `e` */\n{event}"),
+    for (create, time_zone) in [
+        (format!("/* procedure `p` */\n{procedure}"), None),
+        (format!("/* trigger `t_ai` */\n{trigger}"), None),
+        (
+            format!("/* event `e` */\n{event}"),
+            Some("SET time_zone = 'Asia/Shanghai'"),
+        ),
     ] {
         expected.push("SET @saved_sql_mode = @@sql_mode".to_string());
         expected.push("SET sql_mode = 'ANSI_QUOTES,STRICT_ALL_TABLES'".to_string());
+        if let Some(time_zone) = time_zone {
+            expected.push("SET @saved_time_zone = @@time_zone".to_string());
+            expected.push(time_zone.to_string());
+        }
         expected.push(create);
         expected.push("SET sql_mode = @saved_sql_mode".to_string());
+        if time_zone.is_some() {
+            expected.push("SET time_zone = @saved_time_zone".to_string());
+        }
     }
     expected.push("SET FOREIGN_KEY_CHECKS=1".to_string());
     assert_eq!(
@@ -73,6 +84,7 @@ fn mysql_export_rejects_programs_the_importer_would_split_wrongly() {
         let program = MysqlStoredProgram {
             ddl: ddl.to_string(),
             sql_mode: "NO_BACKSLASH_ESCAPES".to_string(),
+            time_zone: None,
         };
         write_mysql_stored_program(&mut Vec::new(), "db", "FUNCTION", "f", &program)
     };

@@ -93,7 +93,7 @@ pub(super) fn write_mysql_export_header(
 
 /// 触发器、事件、存储过程和函数可能含 `BEGIN ... END`，用 `DELIMITER` 避免导入时在语句体的分号处切断。
 /// 结束符另起一行，不会落入语句体末尾的行注释。服务器按创建时的 `sql_mode` 解析和执行它们，
-/// 因此新建前切换到原来的模式，之后恢复。
+/// 因此新建前切换到原来的模式，之后恢复；事件还会记录创建时的会话时区，同样处理。
 pub(super) fn write_mysql_stored_program(
     file: &mut impl Write,
     database: &str,
@@ -122,9 +122,20 @@ pub(super) fn write_mysql_stored_program(
             "`{name}` 的定义在 NO_BACKSLASH_ESCAPES 模式下以反斜杠结束字符串，导入时无法正确拆分，已停止导出"
         ));
     }
+    let (set_time_zone, restore_time_zone) = match &program.time_zone {
+        Some(time_zone) => (
+            format!(
+                "SET @saved_time_zone = @@time_zone;\nSET time_zone = {};\n",
+                esc_str(time_zone)
+            ),
+            "\nSET time_zone = @saved_time_zone;",
+        ),
+        None => (String::new(), ""),
+    };
     writeln!(
         file,
-        "\nSET @saved_sql_mode = @@sql_mode;\nSET sql_mode = {};\n{create}\nSET sql_mode = @saved_sql_mode;",
+        "\nSET @saved_sql_mode = @@sql_mode;\nSET sql_mode = {};\n{set_time_zone}{create}\n\
+         SET sql_mode = @saved_sql_mode;{restore_time_zone}",
         esc_str(&sql_mode)
     )
     .map_err(|e| format_fs_err("写入导出文件失败", e))
@@ -135,6 +146,12 @@ pub(super) fn write_mysql_stored_program(
 const KEEP_ZERO_IDS: &str =
     "SET @OLD_SQL_MODE=@@SQL_MODE, SQL_MODE=CONCAT(@@SQL_MODE, ',NO_AUTO_VALUE_ON_ZERO');";
 const RESTORE_SQL_MODE: &str = "SET SQL_MODE=@OLD_SQL_MODE;";
+
+/// `TIMESTAMP` 的数据和建表语句中的默认值都按会话时区显示和解析，导出和导入须使用同一时区。
+/// 只包住表：事件会记录创建时的会话时区，不能在文件开头统一设置。
+const EXPORT_TIME_ZONE: &str = "SET time_zone = '+00:00'";
+const USE_EXPORT_TIME_ZONE: &str = "SET @OLD_TIME_ZONE=@@TIME_ZONE, TIME_ZONE='+00:00';";
+const RESTORE_TIME_ZONE: &str = "SET TIME_ZONE=@OLD_TIME_ZONE;";
 
 /// 按引用关系排列视图，被引用的在前，其余保持原来的顺序；传入名称和去掉库名的定义。
 pub(super) fn sort_mysql_views(views: Vec<(String, String)>) -> Vec<(String, String)> {
@@ -302,13 +319,14 @@ pub(super) async fn export_mysql_table_to_file(
         .await?
         .ok_or_else(|| format!("找不到可导出的表「{}」", table))?;
     write_mysql_export_header(&mut file, options)?;
-    writeln!(file, "{}", ensure_semicolon(&ddl))
+    writeln!(file, "{USE_EXPORT_TIME_ZONE}\n{}", ensure_semicolon(&ddl))
         .map_err(|e| format_fs_err("写入导出文件失败", e))?;
 
     let mut insert_rows = 0;
     if options.include_data {
         insert_rows = write_mysql_export_data(conn, &mut file, options, table).await?;
     }
+    writeln!(file, "{RESTORE_TIME_ZONE}").map_err(|e| format_fs_err("写入导出文件失败", e))?;
     finish_mysql_export(file)?;
     Ok(SqlExportSummary {
         tables_exported: 1,
@@ -346,6 +364,10 @@ async fn export_on_conn(
         progress,
         ..
     } = options;
+    // 归还连接池时会重置会话并重放用户的初始化语句；失败和取消时连接直接丢弃。
+    conn.query_drop(EXPORT_TIME_ZONE)
+        .await
+        .map_err(|e| format!("设置导出时区失败: {}", e))?;
     if let Some(table) = table {
         return export_mysql_table_to_file(conn, options, table, file).await;
     }
@@ -436,6 +458,7 @@ async fn export_on_conn(
     let mut events_exported: u32 = 0;
     let mut step: u32 = 0;
 
+    writeln!(file, "{USE_EXPORT_TIME_ZONE}").map_err(|e| format_fs_err("写入导出文件失败", e))?;
     for t in tables.iter().filter(|t| t.table_type == "TABLE") {
         token.check()?;
         if let Some(ddl) = load_mysql_create_relation(conn, database, &t.name, true).await? {
@@ -449,6 +472,7 @@ async fn export_on_conn(
         step += 1;
         progress(step, total_steps_u32.max(1));
     }
+    writeln!(file, "\n{RESTORE_TIME_ZONE}").map_err(|e| format_fs_err("写入导出文件失败", e))?;
 
     // 视图可以调用函数，创建视图时函数必须已存在；函数体引用的对象在创建时不检查。
     for (kind, name) in &routines {

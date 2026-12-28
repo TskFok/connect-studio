@@ -2551,6 +2551,126 @@ async fn mysql_live_stored_programs_keep_their_sql_mode() {
 }
 
 #[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+async fn mysql_live_export_keeps_timestamps_across_time_zones() {
+    let url = live_url("DB_CONNECT_TEST_MYSQL_URL");
+    let connect = async |time_zone: &str| {
+        let mut config = live_config("mysql", &url, false);
+        config["session_init_commands"] = json!([format!("SET time_zone = '{time_zone}'")]);
+        Fixture::connect(config).await
+    };
+    let source = connect("+08:00").await;
+    let target = connect("-05:00").await;
+    let cleanup = async || {
+        for database in ["time_zone_it", "time_zone_it_copy"] {
+            let drop = format!("DROP DATABASE IF EXISTS {database}");
+            source.exec(&drop).await;
+        }
+    };
+    cleanup().await;
+    for sql in [
+        "CREATE DATABASE time_zone_it",
+        "CREATE TABLE time_zone_it.t (id INT PRIMARY KEY, \
+         ts TIMESTAMP(3) NOT NULL DEFAULT '2024-01-01 08:00:00.000', \
+         dt DATETIME NOT NULL DEFAULT '2024-01-01 08:00:00')",
+        "INSERT INTO time_zone_it.t VALUES \
+         (1, '2024-06-01 12:30:00.125', '2024-06-01 12:30:00')",
+        "INSERT INTO time_zone_it.t (id) VALUES (2)",
+        "CREATE EVENT time_zone_it.fixed ON SCHEDULE EVERY 1 DAY \
+         STARTS '2037-01-01 00:00:00' DO SELECT 1",
+        "CREATE TRIGGER time_zone_it.t_bi BEFORE INSERT ON time_zone_it.t \
+         FOR EACH ROW SET NEW.id = NEW.id",
+    ] {
+        source.exec(sql).await;
+    }
+    // 事件记录的是创建时的会话时区，与导出所用的会话无关。
+    let system = live_config("mysql", &url, false);
+    let system = Fixture::connect(system).await;
+    let create = "SET time_zone = 'SYSTEM';\nCREATE EVENT later \
+                  ON SCHEDULE AT '2037-01-01 00:00:00' DO SELECT 1;";
+    let created = system.import("time_zone_it", create, false, "event").await;
+    assert_eq!(created.unwrap().statements_failed, 0);
+
+    let rows = |database: &str| {
+        format!("SELECT CONCAT_WS('|', id, UNIX_TIMESTAMP(ts), dt) FROM {database}.t ORDER BY id")
+    };
+    let events = |database: &str| {
+        format!(
+            "SELECT CONCAT_WS('|', event_name, time_zone, IFNULL(execute_at, starts)) \
+             FROM information_schema.events WHERE event_schema = '{database}' ORDER BY event_name"
+        )
+    };
+    let expected = source.column(&rows("time_zone_it")).await;
+    assert_eq!(
+        expected,
+        [
+            "1|1717216200.125|2024-06-01 12:30:00",
+            "2|1704067200.000|2024-01-01 08:00:00"
+        ]
+    );
+    let expected_events = target.column(&events("time_zone_it")).await;
+    assert_eq!(expected_events.len(), 2, "{expected_events:?}");
+
+    for (table, include_data) in [(None, true), (Some("t"), true), (None, false)] {
+        let exported = source
+            .export("time_zone_it", table, include_data, 100, None)
+            .await;
+        let script = exported.unwrap().script;
+        for sql in [
+            "DROP DATABASE IF EXISTS time_zone_it_copy",
+            "CREATE DATABASE time_zone_it_copy",
+        ] {
+            target.exec(sql).await;
+        }
+        // 脚本执行完毕后会话时区恢复，后面的语句不受影响。
+        let probe = format!(
+            "{script}\nCREATE TABLE probe (tz VARCHAR(64));\nINSERT INTO probe VALUES (@@time_zone);"
+        );
+        let id = format!("time-zone-{table:?}-{include_data}");
+        let imported = target.import("time_zone_it_copy", &probe, false, &id).await;
+        let imported = imported.unwrap();
+        assert_eq!(
+            imported.statements_failed, 0,
+            "{:#?}\n{script}",
+            imported.failures
+        );
+        let probe = "SELECT tz FROM time_zone_it_copy.probe";
+        assert_eq!(target.column(probe).await, ["-05:00"]);
+
+        // 默认值也表示同一时刻。
+        target
+            .exec("INSERT INTO time_zone_it_copy.t (id) VALUES (3)")
+            .await;
+        let default = "3|1704067200.000|2024-01-01 08:00:00".to_string();
+        let mut rows_expected = if include_data {
+            expected.clone()
+        } else {
+            vec![]
+        };
+        rows_expected.push(default);
+        assert_eq!(
+            target.column(&rows("time_zone_it_copy")).await,
+            rows_expected,
+            "{script}"
+        );
+        if table.is_none() {
+            let copied = target.column(&events("time_zone_it_copy")).await;
+            assert_eq!(copied, expected_events, "{script}");
+        }
+        // 归还连接池的会话恢复为用户设置的时区。
+        for (live, time_zone) in [(&source, "+08:00"), (&target, "-05:00")] {
+            assert_eq!(live.column("SELECT @@time_zone").await, [time_zone]);
+        }
+    }
+    let missing = source
+        .export("time_zone_it", Some("missing"), true, 100, None)
+        .await;
+    assert!(missing.is_err());
+    assert_eq!(source.column("SELECT @@time_zone").await, ["+08:00"]);
+    cleanup().await;
+}
+
+#[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
 async fn postgres_live_import_and_export() {
     POSTGRES
