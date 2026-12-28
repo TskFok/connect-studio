@@ -883,6 +883,13 @@ async fn mysql_live_triggers_beyond_the_form_cannot_be_edited() {
         ],
     )
     .await;
+    // MySQL 8.0 保存定义时重新生成头部并丢掉其中的注释，5.7 和 MariaDB 则原样保留。
+    let row: mysql_async::Row = root
+        .query_first("SHOW CREATE TRIGGER comment")
+        .await
+        .unwrap()
+        .unwrap();
+    let keeps_comment = row.get::<String, _>(2).unwrap().contains('#');
     let assert_blocked = |expected: Vec<(&'static str, Option<&'static str>)>| async {
         let triggers = fixture.triggers().await;
         assert_eq!(triggers.len(), expected.len());
@@ -896,7 +903,7 @@ async fn mysql_live_triggers_beyond_the_form_cannot_be_edited() {
         ("last", None),
         ("plain", None),
         ("definer", Some("定义者不是当前用户")),
-        ("comment", Some("无法识别的定义")),
+        ("comment", keeps_comment.then_some("无法识别的定义")),
     ])
     .await;
     mysql_execute(
