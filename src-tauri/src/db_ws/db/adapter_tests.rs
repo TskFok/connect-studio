@@ -1885,6 +1885,13 @@ async fn postgres_live_index_and_foreign_key_lifecycle() {
 
 pub(super) fn sqlserver_live_adapter() -> (super::sqlserver::SqlServerPool, Box<dyn DatabaseAdapter>)
 {
+    sqlserver_live_adapter_as(None)
+}
+
+/// `login` 指定的登录名须与地址中的用户使用相同的密码。
+pub(super) fn sqlserver_live_adapter_as(
+    login: Option<&str>,
+) -> (super::sqlserver::SqlServerPool, Box<dyn DatabaseAdapter>) {
     let url = std::env::var("DB_CONNECT_TEST_SQLSERVER_URL").expect("isolated SQL Server URL");
     let url = reqwest::Url::parse(&url).unwrap();
     let (host, port) = (url.host_str().unwrap(), url.port().unwrap());
@@ -1893,7 +1900,7 @@ pub(super) fn sqlserver_live_adapter() -> (super::sqlserver::SqlServerPool, Box<
         "name": "t",
         "host": host,
         "port": port,
-        "username": url.username(),
+        "username": login.unwrap_or(url.username()),
         "password": url.password().unwrap(),
         "database": url.path().trim_start_matches('/'),
         "ssl_mode": "required_insecure",
