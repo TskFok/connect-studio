@@ -2644,11 +2644,198 @@ async fn sqlserver_live_import_and_export() {
 #[tokio::test]
 #[ignore = "需要 CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD 指向隔离测试实例"]
 async fn clickhouse_live_import_and_export() {
+    CLICKHOUSE.assert_live(&clickhouse_live_url()).await;
+}
+
+fn clickhouse_live_url() -> String {
     let mut url = reqwest::Url::parse(&live_url("CLICKHOUSE_URL")).unwrap();
     let user = std::env::var("CLICKHOUSE_USER").unwrap_or_else(|_| "default".into());
     url.set_username(&user).unwrap();
     let password = std::env::var("CLICKHOUSE_PASSWORD").unwrap_or_default();
     url.set_password(Some(&password)).unwrap();
     url.set_path("default");
-    CLICKHOUSE.assert_live(url.as_str()).await;
+    url.into()
+}
+
+/// 库中每个对象及其行数；内部表的名称含 UUID，重建后会变，统一写作 `.inner`。
+/// Kafka 表不可读取，只列出名称。
+async fn clickhouse_row_counts(live: &Fixture, database: &str) -> Vec<String> {
+    let names =
+        format!("SELECT name FROM system.tables WHERE database = '{database}' ORDER BY name");
+    let mut counts = Vec::new();
+    for name in live.column(&names).await {
+        let count = if name == "kafka" {
+            "-".into()
+        } else {
+            let count = format!("SELECT toString(count()) FROM {database}.`{name}`");
+            live.column(&count).await.remove(0)
+        };
+        let shown = if name.starts_with(".inner_id.") {
+            ".inner"
+        } else {
+            &name
+        };
+        counts.push(format!("{shown}|{count}"));
+    }
+    counts.sort();
+    counts
+}
+
+#[tokio::test]
+#[ignore = "需要 CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD 指向隔离测试实例"]
+async fn clickhouse_live_export_restores_every_row_once() {
+    let live = Fixture::connect(live_config("clickhouse", &clickhouse_live_url(), false)).await;
+    let drop = "DROP DATABASE IF EXISTS sql_file_rows SYNC";
+    live.exec(drop).await;
+    for sql in [
+        "CREATE DATABASE sql_file_rows",
+        "CREATE TABLE sql_file_rows.src (id Int32) ENGINE = MergeTree ORDER BY id",
+        "CREATE TABLE sql_file_rows.tgt (id Int32) ENGINE = MergeTree ORDER BY id",
+        "CREATE TABLE sql_file_rows.mem (id Int32) ENGINE = Memory",
+        // 视图存在之前的行：内部表的行数与来源表不同，只能靠自己的数据恢复。
+        "INSERT INTO sql_file_rows.src VALUES (1), (2), (3)",
+        "INSERT INTO sql_file_rows.mem VALUES (1)",
+        "CREATE MATERIALIZED VIEW sql_file_rows.to_tgt TO sql_file_rows.tgt \
+         AS SELECT id FROM sql_file_rows.src",
+        "CREATE MATERIALIZED VIEW sql_file_rows.z_own ENGINE = MergeTree ORDER BY id \
+         AS SELECT id FROM sql_file_rows.src",
+        "CREATE VIEW sql_file_rows.y_ids AS SELECT id FROM sql_file_rows.z_own",
+        // 名称排在前面，创建时却需要后面的视图已存在。
+        "CREATE MATERIALIZED VIEW sql_file_rows.a_chain ENGINE = MergeTree ORDER BY id \
+         AS SELECT z.id AS id FROM sql_file_rows.z_own z \
+         LEFT JOIN sql_file_rows.y_ids y ON y.id = z.id",
+        "CREATE MATERIALIZED VIEW sql_file_rows.refreshed REFRESH EVERY 1 YEAR \
+         ENGINE = MergeTree ORDER BY id EMPTY AS SELECT id FROM sql_file_rows.src",
+        "CREATE MATERIALIZED VIEW sql_file_rows.appended REFRESH EVERY 1 YEAR APPEND \
+         TO sql_file_rows.tgt EMPTY AS SELECT id FROM sql_file_rows.src",
+        "INSERT INTO sql_file_rows.src VALUES (4), (5)",
+        "INSERT INTO sql_file_rows.a_chain VALUES (7)",
+        "INSERT INTO sql_file_rows.refreshed VALUES (8), (9)",
+        "CREATE TABLE sql_file_rows.dist AS sql_file_rows.src \
+         ENGINE = Distributed('default', 'sql_file_rows', 'src')",
+        "CREATE TABLE sql_file_rows.merged AS sql_file_rows.src \
+         ENGINE = Merge('sql_file_rows', '^(src|tgt)$')",
+        "CREATE TABLE sql_file_rows.buffered AS sql_file_rows.src \
+         ENGINE = Buffer('sql_file_rows', 'src', 1, 10, 100, 10000, 1000000, 10000000, 100000000)",
+        "CREATE TABLE sql_file_rows.func AS numbers(5)",
+        "CREATE TABLE sql_file_rows.kafka (id Int32) ENGINE = Kafka SETTINGS \
+         kafka_broker_list = '127.0.0.1:1', kafka_topic_list = 't', \
+         kafka_group_name = 'g', kafka_format = 'CSV'",
+    ] {
+        live.exec(sql).await;
+    }
+    let expected = clickhouse_row_counts(&live, "sql_file_rows").await;
+    for part in [
+        "src|5",
+        "tgt|2",
+        "z_own|2",
+        "a_chain|1",
+        "refreshed|2",
+        "dist|5",
+    ] {
+        assert!(expected.contains(&part.to_string()), "{part} {expected:?}");
+    }
+
+    let whole = live.export("sql_file_rows", None, true, 100, None).await;
+    let whole = whole.unwrap();
+    // 内部表随视图重建，不单独计数。
+    assert_eq!(whole.result.tables_exported, 8);
+    assert_eq!(whole.result.views_exported, 6);
+    // src 5、tgt 2、mem 1，以及三个自有数据的物化视图 2 + 1 + 2。
+    assert_eq!(whole.result.insert_rows, 13);
+    // 14 个对象的结构，加 6 份数据。
+    let mut progress = vec![(0, 20)];
+    progress.extend((15..=20).map(|current| (current, 20)));
+    progress.push((20, 20));
+    assert_eq!(whole.progress, progress);
+    let capped = live.export("sql_file_rows", None, true, 1, None).await;
+    let capped = capped.unwrap();
+    assert_eq!(capped.result.insert_rows, 6);
+
+    // 用户明确选择的表带数据导出；读取会消费消息的表除外。
+    let mut singles = Vec::new();
+    for table in ["dist", "kafka"] {
+        let single = live
+            .export("sql_file_rows", Some(table), true, 100, None)
+            .await;
+        let single = single.unwrap().result;
+        singles.push((single.tables_exported, single.insert_rows));
+    }
+    assert_eq!(singles, [(1, 5), (1, 0)]);
+
+    let import = async |script: &str, id: &str| {
+        live.exec(drop).await;
+        live.exec("CREATE DATABASE sql_file_rows").await;
+        let imported = live.import("sql_file_rows", script, false, id).await;
+        let imported = imported.unwrap();
+        assert_eq!(
+            imported.statements_failed, 0,
+            "{:#?}\n{script}",
+            imported.failures
+        );
+        // 若创建时会刷新，留出时间让它写入。
+        live.exec("SELECT sleep(1)").await;
+    };
+    import(&whole.script, "rows").await;
+    assert_eq!(
+        clickhouse_row_counts(&live, "sql_file_rows").await,
+        expected
+    );
+    // 导入后的视图照常工作，每行只写入一次。
+    live.exec("INSERT INTO sql_file_rows.src VALUES (6)").await;
+    let counts = clickhouse_row_counts(&live, "sql_file_rows").await;
+    for part in ["src|6", "tgt|3", "z_own|3"] {
+        assert!(counts.contains(&part.to_string()), "{part} {counts:?}");
+    }
+
+    // 截断按每个对象自己的行数计算，不会由来源表的写入带出更多行。
+    import(&capped.script, "capped").await;
+    let counts = clickhouse_row_counts(&live, "sql_file_rows").await;
+    for part in [
+        "src|1",
+        "tgt|1",
+        "z_own|1",
+        "a_chain|1",
+        "refreshed|1",
+        "dist|1",
+    ] {
+        assert!(counts.contains(&part.to_string()), "{part} {counts:?}");
+    }
+    live.exec(drop).await;
+}
+
+/// `Ordinary` 与 `Memory` 库的对象没有 UUID，内部表按视图名命名为 `.inner.<视图名>`。
+/// 前者已弃用且默认不能创建，这里用后者。
+#[tokio::test]
+#[ignore = "需要 CLICKHOUSE_URL / CLICKHOUSE_USER / CLICKHOUSE_PASSWORD 指向隔离测试实例"]
+async fn clickhouse_live_export_restores_views_without_uuids() {
+    let live = Fixture::connect(live_config("clickhouse", &clickhouse_live_url(), false)).await;
+    let drop = "DROP DATABASE IF EXISTS sql_file_no_uuid SYNC";
+    for sql in [
+        drop,
+        "CREATE DATABASE sql_file_no_uuid ENGINE = Memory",
+        "CREATE TABLE sql_file_no_uuid.src (id Int32) ENGINE = Memory",
+        "CREATE MATERIALIZED VIEW sql_file_no_uuid.own ENGINE = Memory \
+         AS SELECT id FROM sql_file_no_uuid.src",
+        "INSERT INTO sql_file_no_uuid.src VALUES (1), (2)",
+    ] {
+        live.exec(sql).await;
+    }
+    let counts = clickhouse_row_counts(&live, "sql_file_no_uuid").await;
+    assert_eq!(counts, [".inner.own|2", "own|2", "src|2"]);
+    let exported = live.export("sql_file_no_uuid", None, true, 100, None).await;
+    let exported = exported.unwrap();
+    assert_eq!(exported.result.tables_exported, 1);
+    assert_eq!(exported.result.insert_rows, 4);
+
+    live.exec(drop).await;
+    live.exec("CREATE DATABASE sql_file_no_uuid").await;
+    let imported = live
+        .import("sql_file_no_uuid", &exported.script, false, "no-uuid")
+        .await;
+    let imported = imported.unwrap();
+    assert_eq!(imported.statements_failed, 0, "{:#?}", imported.failures);
+    let counts = clickhouse_row_counts(&live, "sql_file_no_uuid").await;
+    assert_eq!(counts, [".inner|2", "own|2", "src|2"]);
+    live.exec(drop).await;
 }

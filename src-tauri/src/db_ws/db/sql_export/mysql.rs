@@ -12,7 +12,6 @@ use crate::db_ws::db::sql_utils::{
 use crate::db_ws::models::types::TableInfo;
 use mysql_async::prelude::*;
 use mysql_async::{Pool, Value as MyValue};
-use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::time::Instant;
 
@@ -139,42 +138,20 @@ const RESTORE_SQL_MODE: &str = "SET SQL_MODE=@OLD_SQL_MODE;";
 
 /// 按引用关系排列视图，被引用的在前，其余保持原来的顺序；传入名称和去掉库名的定义。
 pub(super) fn sort_mysql_views(views: Vec<(String, String)>) -> Vec<(String, String)> {
-    fn visit<'a>(
-        name: &'a str,
-        references: &HashMap<&'a str, Vec<&'a str>>,
-        visited: &mut HashSet<&'a str>,
-        order: &mut Vec<&'a str>,
-    ) {
-        if visited.insert(name) {
-            for reference in &references[name] {
-                visit(reference, references, visited, order);
-            }
-            order.push(name);
-        }
-    }
-
-    let references: HashMap<&str, Vec<&str>> = views
+    let references: Vec<Vec<usize>> = views
         .iter()
         .map(|(name, ddl)| {
             let used = mysql_view_references(ddl);
-            let others = views.iter().map(|(other, _)| other.as_str());
-            let used = others.filter(|other| other != name && used.contains(*other));
-            (name.as_str(), used.collect())
+            let is_reference =
+                |other: &usize| views[*other].0 != *name && used.contains(&views[*other].0);
+            (0..views.len()).filter(is_reference).collect()
         })
         .collect();
-    let mut visited = HashSet::new();
-    let mut order = Vec::new();
-    for (name, _) in &views {
-        visit(name, &references, &mut visited, &mut order);
-    }
-    let positions: HashMap<String, usize> = order
-        .iter()
-        .enumerate()
-        .map(|(i, name)| (name.to_string(), i))
-        .collect();
-    let mut views = views;
-    views.sort_by_key(|(name, _)| positions[name]);
-    views
+    let mut views: Vec<_> = views.into_iter().map(Some).collect();
+    references_first(&references)
+        .into_iter()
+        .filter_map(|index| views[index].take())
+        .collect()
 }
 
 /// 列出库中的存储过程和函数，返回类型（`FUNCTION` 或 `PROCEDURE`）和名称。

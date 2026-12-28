@@ -124,7 +124,7 @@ export function buildExportSqlDescription(
     return "将生成当前 SQLite database 的表、视图、索引、触发器定义，及可选 INSERT；导入时请选中目标 SQLite 连接后执行。";
   }
   if (normalizedType === "clickhouse") {
-    return "将通过 ClickHouse system.tables 生成 CREATE DATABASE、表和视图定义；可选数据导出按表执行 SELECT ... FORMAT Values，并受每表最多行数上限保护。";
+    return "将通过 ClickHouse system.tables 生成 CREATE DATABASE、表和视图定义；可选数据导出按表执行 SELECT ... FORMAT Values，并受每表最多行数上限保护；整库导出时，Distributed、Merge、Buffer、Kafka 与外部表等自身不保存数据的表只导出结构。";
   }
   return "将生成表/视图的 CREATE、存储过程/函数、触发器与事件定义，及可选的 INSERT；语句使用当前默认库（无 USE 源库名、INSERT 不带库前缀），导入时在左侧选中目标库即可迁入其它库名。非 mysqldump。";
 }
