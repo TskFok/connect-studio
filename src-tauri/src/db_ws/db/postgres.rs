@@ -929,17 +929,15 @@ async fn fetch_primary_keys_on_client(
 ) -> Result<Vec<String>, String> {
     let rows = client
         .query(
-            "SELECT kcu.column_name \
-             FROM information_schema.table_constraints tc \
-             JOIN information_schema.key_column_usage kcu \
-               ON kcu.constraint_schema = tc.constraint_schema \
-              AND kcu.constraint_name = tc.constraint_name \
-              AND kcu.table_schema = tc.table_schema \
-              AND kcu.table_name = tc.table_name \
-             WHERE tc.constraint_type = 'PRIMARY KEY' \
-               AND kcu.table_schema = $1 \
-               AND kcu.table_name = $2 \
-             ORDER BY kcu.ordinal_position",
+            // information_schema 不显示当前角色只有 SELECT 权限的表的约束。
+            "SELECT a.attname \
+             FROM pg_catalog.pg_constraint con \
+             JOIN pg_catalog.pg_class c ON c.oid = con.conrelid \
+             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+             CROSS JOIN LATERAL unnest(con.conkey) WITH ORDINALITY AS key (attnum, position) \
+             JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = key.attnum \
+             WHERE con.contype = 'p' AND n.nspname = $1 AND c.relname = $2 \
+             ORDER BY key.position",
             &[&schema, &table],
         )
         .await

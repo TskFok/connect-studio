@@ -345,3 +345,40 @@ async fn postgres_live_atomic_routines_survive_export_and_import() {
     }
     fixture.drop_schema().await;
 }
+
+/// 主键对只有 SELECT 权限的角色同样可见，列序以约束为准。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_select_only_role_reads_full_rows() {
+    let fixture = Fixture::new("public").await;
+    for sql in [
+        "CREATE TABLE {}.items (id int, note text, tenant int, PRIMARY KEY (tenant, id) INCLUDE (note))",
+        "INSERT INTO {}.items VALUES (1, 'a', 7), (1, 'b', 8)",
+        "CREATE TABLE {}.keyless (id int UNIQUE)",
+        "CREATE ROLE {}",
+        "GRANT USAGE ON SCHEMA {} TO {}",
+        "GRANT SELECT ON ALL TABLES IN SCHEMA {} TO {}",
+    ] {
+        fixture.batch(sql).await;
+    }
+    let pool = &fixture.handle.pool;
+    let schema = &fixture.schema;
+    let mut actual = Vec::new();
+    for role in ["RESET ROLE", "SET ROLE {}"] {
+        fixture.batch(role).await;
+        let keys = fetch_primary_keys(pool, schema, "items").await;
+        let keyless = fetch_primary_keys(pool, schema, "keyless").await;
+        let key = HashMap::from([("id".into(), json!(1)), ("tenant".into(), json!(8))]);
+        let rows = query_full_rows_by_primary_keys(pool, schema, "items", vec![key]).await;
+        actual.push((keys, keyless, rows.map(|result| result.rows)));
+    }
+    for sql in ["RESET ROLE", "DROP OWNED BY {}", "DROP ROLE {}"] {
+        fixture.batch(sql).await;
+    }
+    fixture.drop_schema().await;
+    for (keys, keyless, rows) in actual {
+        assert_eq!(keys, Ok(vec!["tenant".to_string(), "id".to_string()]));
+        assert_eq!(keyless, Ok(vec![]));
+        assert_eq!(rows, Ok(vec![vec![json!(1), json!("b"), json!(8)]]));
+    }
+}
