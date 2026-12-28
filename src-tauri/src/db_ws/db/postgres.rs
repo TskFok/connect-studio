@@ -1132,7 +1132,10 @@ async fn execute_with_text_params(
         .map_err(|e| format_pg_error("执行写操作", e))
 }
 
-/// 在事务中执行带 UNKNOWN 参数的 SQL，复用同一份 prepare_typed 逻辑。
+/// 在事务中执行带 UNKNOWN 参数的 SQL，与 [`execute_with_text_params`] 一样每次重新预编译。
+///
+/// 不能缓存预编译语句：参数类型在预编译时就已固定，其他客户端修改列类型后，
+/// 缓存的语句仍按旧类型解析参数，会一直报错，或悄悄丢失数据（`date` 改为 `timestamp` 后丢掉时间）。
 async fn execute_with_text_params_in_tx(
     tx: &deadpool_postgres::Transaction<'_>,
     sql: &str,
@@ -1140,7 +1143,7 @@ async fn execute_with_text_params_in_tx(
 ) -> Result<u64, String> {
     let param_types: Vec<Type> = vec![Type::UNKNOWN; values.len()];
     let stmt = tx
-        .prepare_typed_cached(sql, &param_types)
+        .prepare_typed(sql, &param_types)
         .await
         .map_err(|e| format_pg_error("准备 SQL", e))?;
     let params: Vec<&(dyn ToSql + Sync)> = values
@@ -1159,7 +1162,7 @@ async fn validate_batch_targets_in_tx(
     seen: &mut HashSet<String>,
 ) -> Result<usize, String> {
     let stmt = tx
-        .prepare_typed_cached(sql, &vec![Type::UNKNOWN; values.len()])
+        .prepare_typed(sql, &vec![Type::UNKNOWN; values.len()])
         .await
         .map_err(|e| format_pg_error("准备批量更新校验", e))?;
     let params: Vec<&(dyn ToSql + Sync)> = values
