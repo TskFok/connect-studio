@@ -429,7 +429,7 @@ mod tests {
 
         // 连接管理器保持锁定；越界请求必须在首次轮询就完成，而不是等待锁或连接。
         for page_size in [0, 10_001, u32::MAX] {
-            let mut query = Box::pin(query_table_data(
+            let mut query = std::pin::pin!(query_table_data(
                 state.clone(),
                 "missing-connection".into(),
                 "fixture".into(),
