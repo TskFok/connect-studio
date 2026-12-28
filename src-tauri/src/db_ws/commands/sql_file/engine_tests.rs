@@ -1156,6 +1156,9 @@ const SQLSERVER: Engine = Engine {
                 "EXEC(N'CREATE FUNCTION sql_file_it.a_total () RETURNS int AS BEGIN \
                  RETURN (SELECT COUNT(*) FROM sql_file_it.y_total) END')",
                 "EXEC(N'CREATE VIEW sql_file_it.y_total AS SELECT sql_file_it.a_total() AS total')",
+                "EXEC(N'CREATE TRIGGER sql_file_it.[parent]]off] ON sql_file_it.parent \
+                 AFTER INSERT AS THROW 50000, ''已禁用'', 1 -- 结尾注释')",
+                "ALTER TABLE sql_file_it.parent DISABLE TRIGGER [parent]]off]",
             ],
             target: "sql_file_it",
             create_target: &["CREATE TYPE dbo.sql_file_it_alias FROM varchar(10)"],
@@ -1204,6 +1207,8 @@ const SQLSERVER: Engine = Engine {
                  delete_referential_action, update_referential_action, is_disabled, is_not_trusted) \
                  FROM sys.foreign_keys WHERE schema_id = SCHEMA_ID('{}') ORDER BY name",
                 "SELECT CONCAT_WS('|', name, {}.a_bound()) FROM {}.b_inline ORDER BY name",
+                "SELECT CONCAT_WS('|', OBJECT_NAME(parent_id), name, is_disabled) FROM sys.triggers \
+                 WHERE OBJECT_SCHEMA_NAME(object_id) = '{}' ORDER BY name",
             ],
         },
     }),

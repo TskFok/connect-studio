@@ -7,6 +7,7 @@ use super::sqlserver::*;
 use super::*;
 use crate::db_ws::db::mysql_routines::MysqlStoredProgram;
 use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
+use crate::db_ws::db::sql_utils::sqlserver_id;
 use std::collections::HashMap;
 
 #[test]
@@ -332,11 +333,17 @@ fn sqlserver_export_script_includes_schema_objects_insert_data_and_go_batches() 
                 ddl: "ALTER TABLE [dbo].[users] WITH CHECK ADD CONSTRAINT [FK_users_org] FOREIGN KEY ([org_id]) REFERENCES [dbo].[orgs] ([id])"
                     .to_string(),
             }],
-            triggers: vec![SqlServerExportObject {
-                name: "users_ai".to_string(),
-                ddl: "CREATE TRIGGER [dbo].[users_ai] ON [dbo].[users] AFTER INSERT AS BEGIN SELECT 1; END"
-                    .to_string(),
-            }],
+            triggers: [("users_ai", false), ("users]off", true)]
+                .map(|(name, disabled)| SqlServerExportTrigger {
+                    name: name.to_string(),
+                    table_name: "users".to_string(),
+                    ddl: format!(
+                        "CREATE TRIGGER [dbo].{} ON [dbo].[users] AFTER INSERT AS BEGIN SELECT 1; END",
+                        sqlserver_id(name)
+                    ),
+                    disabled,
+                })
+                .to_vec(),
         };
     let inserts = vec![SqlServerExportInsertBatch {
         table: "users".to_string(),
@@ -368,6 +375,10 @@ fn sqlserver_export_script_includes_schema_objects_insert_data_and_go_batches() 
     assert!(script.contains("CREATE UNIQUE NONCLUSTERED INDEX [IX_users_name]"));
     assert!(script.contains("ADD CONSTRAINT [FK_users_org]"));
     assert!(script.contains("CREATE TRIGGER [dbo].[users_ai]"));
+    assert!(script.contains(
+        "SELECT 1; END;\nGO\nALTER TABLE [dbo].[users] DISABLE TRIGGER [users]]off];\nGO\n"
+    ));
+    assert_eq!(script.matches("DISABLE TRIGGER").count(), 1);
     assert!(script.contains("SET IDENTITY_INSERT [dbo].[users] ON;"));
     assert!(script
         .contains("INSERT INTO [dbo].[users] ([id], [name]) VALUES (1, N'Ada'), (2, N'Bob');"));

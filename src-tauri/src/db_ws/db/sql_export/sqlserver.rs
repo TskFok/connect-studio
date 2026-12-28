@@ -28,6 +28,14 @@ pub(super) struct SqlServerExportObject {
     pub(super) ddl: String,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) struct SqlServerExportTrigger {
+    pub(super) name: String,
+    pub(super) table_name: String,
+    pub(super) ddl: String,
+    pub(super) disabled: bool,
+}
+
 /// 视图、函数或存储过程。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SqlServerExportModule {
@@ -46,7 +54,7 @@ pub(super) struct SqlServerExportMetadata {
     pub(super) indexes: Vec<SqlServerExportObject>,
     pub(super) checks: Vec<SqlServerExportObject>,
     pub(super) foreign_keys: Vec<SqlServerExportObject>,
-    pub(super) triggers: Vec<SqlServerExportObject>,
+    pub(super) triggers: Vec<SqlServerExportTrigger>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -554,6 +562,16 @@ pub(super) fn build_sqlserver_export_script(
             token.check()?;
             out.push_str(&format!("/* trigger {} */\n", sqlserver_id(&trigger.name)));
             append_sqlserver_batch(&mut out, &trigger.ddl);
+            // 同一批次中的后续语句会成为触发器的内容，因此单独成批。
+            if trigger.disabled {
+                let disable = format!(
+                    "ALTER TABLE {}.{} DISABLE TRIGGER {}",
+                    sqlserver_id(&metadata.schema),
+                    sqlserver_id(&trigger.table_name),
+                    sqlserver_id(&trigger.name)
+                );
+                append_sqlserver_batch(&mut out, &disable);
+            }
         }
         out.push('\n');
     }
@@ -934,7 +952,8 @@ pub(super) async fn load_sqlserver_export_metadata(
         client,
         "查询 SQL Server 触发器",
         format!(
-            "SELECT tr.name, m.definition \
+            "SELECT tr.name, t.name AS table_name, m.definition, \
+                    CAST(tr.is_disabled AS bit) AS is_disabled \
              FROM sys.triggers tr \
              JOIN sys.tables t ON t.object_id = tr.parent_id \
              JOIN sys.schemas s ON s.schema_id = t.schema_id \
@@ -949,9 +968,11 @@ pub(super) async fn load_sqlserver_export_metadata(
         .iter()
         .filter_map(|row| {
             let ddl = sqlserver_row_opt_string(row, "definition")?;
-            Some(SqlServerExportObject {
+            Some(SqlServerExportTrigger {
                 name: sqlserver_row_string(row, "name"),
+                table_name: sqlserver_row_string(row, "table_name"),
                 ddl,
+                disabled: row.get::<bool, _>("is_disabled").unwrap_or(false),
             })
         })
         .collect::<Vec<_>>();
