@@ -6,6 +6,7 @@ import type { TablePageResult } from "../types";
 vi.mock("../services/tauriCommands", () => ({
   queryTableData: vi.fn(),
   queryTableCount: vi.fn(),
+  cancelTableQuery: vi.fn(),
   updateRow: vi.fn(),
   batchUpdateRows: vi.fn(),
   insertRow: vi.fn(),
@@ -230,6 +231,105 @@ describe("表数据游标导航状态", () => {
     pending.resolve(result(2, "stale"));
     await Promise.resolve();
     expect(state().executedSql).toBe("page 2 of users");
+  });
+
+  describe("查询条件已变、新结果未返回便切表", () => {
+    const filterRows = [{ column: "id", operator: "=" as const, value: "5" }];
+    const changes: [string, () => void, object][] = [
+      [
+        "筛选",
+        () => state().setWhereClause("id = 5", filterRows),
+        { whereClause: "id = 5", filterRows },
+      ],
+      [
+        "排序",
+        () => state().setSort("id", "DESC"),
+        { sortFields: [{ column: "id", order: "DESC" }] },
+      ],
+      ["每页行数", () => state().setPageSize(100), { pageSize: 100 }],
+    ];
+
+    /** 加载完成后改条件，新请求挂起时切到 posts。 */
+    async function leaveDuringReload(change: () => void) {
+      await load();
+      const pending = deferred<TablePageResult>();
+      mockApi.queryTableData.mockReturnValueOnce(pending.promise);
+      change();
+      void state().loadData(...tableArgs);
+      state().switchToTable("conn", "db", "posts");
+      return pending;
+    }
+
+    it.each(changes)(
+      "%s：切回保留新条件，不显示旧行并要求重新加载",
+      async (_label, change, query) => {
+        const pending = await leaveDuringReload(change);
+        expect(state().switchToTable(...tableArgs)).toBe(false);
+        expect(state()).toMatchObject({ ...query, page: 1, rows: [] });
+
+        pending.resolve(result(1, "stale"));
+        await Promise.resolve();
+        expect(state().rows).toEqual([]);
+
+        await load(5);
+        expect(state()).toMatchObject({ ...query, rows: [[250]] });
+        state().switchToTable("conn", "db", "posts");
+        expect(state().switchToTable(...tableArgs)).toBe(true);
+        expect(state()).toMatchObject({ ...query, rows: [[250]] });
+      }
+    );
+
+    it("切回后重新加载未完成又切走，再次切回仍要求重新加载", async () => {
+      await leaveDuringReload(() => state().setWhereClause("id = 5"));
+      state().switchToTable(...tableArgs);
+      mockApi.queryTableData.mockReturnValueOnce(new Promise(() => {}));
+      void state().loadData(...tableArgs);
+      state().switchToTable("conn", "db", "posts");
+      expect(state().switchToTable(...tableArgs)).toBe(false);
+      expect(state()).toMatchObject({ whereClause: "id = 5", rows: [] });
+    });
+
+    it("切回后中断重新加载，不会把旧行当作新条件的结果", async () => {
+      await leaveDuringReload(() => state().setWhereClause("id = 5"));
+      state().switchToTable(...tableArgs);
+      mockApi.queryTableData.mockReturnValueOnce(new Promise(() => {}));
+      void state().loadData(...tableArgs);
+      await state().cancelLoad();
+      expect(state()).toMatchObject({
+        whereClause: "id = 5",
+        rows: [],
+        retention: "evicted",
+      });
+    });
+
+    it("保留待提交修改", async () => {
+      const change = {
+        rowKey: 0,
+        colName: "id",
+        oldValue: 50,
+        newValue: 51,
+        primaryKeys: { id: 50 },
+      };
+      await leaveDuringReload(() => {
+        state().setWhereClause("id = 5");
+        state().setPendingChange(...tableArgs, "k", change);
+      });
+      expect(state().switchToTable(...tableArgs)).toBe(false);
+      await load(5);
+      expect(state().pendingChangesCache["conn|db|users"]).toEqual({
+        k: change,
+      });
+    });
+
+    it("刷新分页缩页后尚未加载便切表，切回同样要求重新加载", async () => {
+      state().setPage(20);
+      await load(20);
+      mockApi.queryTableCount.mockResolvedValueOnce(30);
+      await state().refreshPagination(...tableArgs);
+      state().switchToTable("conn", "db", "posts");
+      expect(state().switchToTable(...tableArgs)).toBe(false);
+      expect(state()).toMatchObject({ page: 1, rows: [] });
+    });
   });
 
   it.each(["update", "batch", "insert", "delete"] as const)(

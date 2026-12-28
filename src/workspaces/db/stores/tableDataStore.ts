@@ -337,6 +337,26 @@ function pageQueryKey(
   ]);
 }
 
+/** 只保留查询条件等上下文，释放行和游标；恢复时须重新加载。 */
+function evictedSnapshot(snapshot: TableDataSnapshot): TableDataSnapshot {
+  return {
+    ...snapshot,
+    rows: [],
+    retention: "evicted",
+    pagination: null,
+    loadedPageContext: null,
+  };
+}
+
+/** 两份快照的页码、每页行数、排序、筛选和查询列是否都相同。 */
+function isSamePageQuery(a: TableDataSnapshot, b: TableDataSnapshot) {
+  return (
+    a.page === b.page &&
+    pageQueryKey("", a, a.lastSelectColumns) ===
+      pageQueryKey("", b, b.lastSelectColumns)
+  );
+}
+
 function clearPageContext() {
   return {
     pagination: null,
@@ -1338,7 +1358,16 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
       activeTableKey !== key &&
       (get().rows.length > 0 || get().columns.length > 0)
     ) {
-      newCache = { ...tableDataCache, [activeTableKey]: snapshot };
+      // 缓存中是上次成功加载的快照，当前行即来自它；此后查询已变而新结果未返回时，
+      // 保留用户刚设置的条件，不保存与之不符的旧行，切回时重新加载。
+      const lastLoaded = tableDataCache[activeTableKey];
+      newCache = {
+        ...tableDataCache,
+        [activeTableKey]:
+          lastLoaded && !isSamePageQuery(lastLoaded, snapshot)
+            ? evictedSnapshot(snapshot)
+            : snapshot,
+      };
     }
 
     const cached = newCache[key];
@@ -1691,15 +1720,11 @@ function evictTableResult(tableIdentity: string, cacheKey: string) {
     snapshot.rows.length = 0;
     const rowSelectionCache = { ...state.rowSelectionCache };
     delete rowSelectionCache[tableIdentity];
-    const evicted = {
-      ...snapshot,
-      rows: [],
-      retention: "evicted" as const,
-      pagination: null,
-      loadedPageContext: null,
-    };
     return {
-      tableDataCache: { ...state.tableDataCache, [tableIdentity]: evicted },
+      tableDataCache: {
+        ...state.tableDataCache,
+        [tableIdentity]: evictedSnapshot(snapshot),
+      },
       rowSelectionCache,
       ...(state.cacheKey === cacheKey
         ? {

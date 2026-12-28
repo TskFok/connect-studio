@@ -759,6 +759,56 @@ describe("TableData 行勾选隔离", () => {
     view.unmount();
   });
 
+  it("筛选结果未返回便切表，切回后按新条件重新加载并保留未提交修改", async () => {
+    let view = render(<TableData />);
+    await screen.findByText("Bob");
+
+    mockApi.queryTableData.mockReturnValueOnce(new Promise(() => {}));
+    act(() => useTableDataStore.getState().setWhereClause("`id` = 1"));
+    expect(mockApi.queryTableData).toHaveBeenCalledTimes(1);
+    act(() =>
+      useTableDataStore
+        .getState()
+        .setPendingChange(
+          "conn-1",
+          "mydb",
+          "users",
+          buildPendingChangeKey({ id: 1 }, "name"),
+          {
+            rowKey: 0,
+            colName: "name",
+            oldValue: "Alice",
+            newValue: "Alicia",
+            primaryKeys: { id: 1 },
+          }
+        )
+    );
+
+    view.unmount();
+    act(() => switchToTable("posts", postsStructure));
+    view = render(<TableData />);
+    await screen.findByText("Post A");
+    expect(mockApi.queryTableData).toHaveBeenCalledTimes(1);
+
+    mockApi.queryTableData.mockResolvedValueOnce({
+      columns: ["id", "name"],
+      rows: [[1, "Alice"]],
+      total: 0,
+      execution_time_ms: 1,
+    });
+    view.unmount();
+    act(() => switchToTable("users", usersStructure));
+    render(<TableData />);
+
+    expect(await screen.findByText("Alicia")).toBeInTheDocument();
+    expect(screen.queryByText("Bob")).not.toBeInTheDocument();
+    expect(mockApi.queryTableData).toHaveBeenCalledTimes(2);
+    const [, , table, , , , whereClause] =
+      mockApi.queryTableData.mock.lastCall!;
+    expect([table, whereClause]).toEqual(["users", "`id` = 1"]);
+    expect(usersPendingChanges().size).toBe(1);
+  });
+
   it("通过顶部表标签切换时，筛选状态下仍应恢复未提交修改", async () => {
     const filteredRows = [
       { column: "id", operator: "=" as const, value: "1", enabled: true },
