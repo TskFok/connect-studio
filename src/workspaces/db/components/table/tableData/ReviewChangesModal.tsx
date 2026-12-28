@@ -99,6 +99,9 @@ export function ReviewChangesModal({
       isRealChange(change) && Object.keys(change.primaryKeys).length > 0
   );
 
+  const columnTypeOf = (column: string): string | undefined =>
+    columnTypesByName[column];
+
   const renderNewValue = ({ key, colName, oldValue, newValue }: ReviewRow) => {
     const columnType = columnTypesByName[colName] ?? "";
     const temporalKind = getTemporalKind(columnType, currentDatabaseType);
@@ -237,9 +240,10 @@ export function ReviewChangesModal({
                 currentDatabaseType,
                 mysqlBinaryKeyColumns(
                   Object.keys(locatedChanges[0]?.primaryKeys ?? {}),
-                  (column) => columnTypesByName[column],
+                  columnTypeOf,
                   currentDatabaseType
-                )
+                ),
+                columnTypeOf
               )}
             />
           </div>

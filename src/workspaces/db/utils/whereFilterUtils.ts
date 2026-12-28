@@ -1,5 +1,6 @@
 import {
   escapeIdentifierForDialect,
+  sqlServerDatetimeText,
   stringLiteralForDialect,
 } from "./sqlUtils";
 import { unwrapClickHouseType } from "./clickHouseLiteral";
@@ -140,6 +141,15 @@ export function buildWhereClause(
   const forceString = operator === "LIKE" || isStringColumnType(columnType);
   const isNull = (input: string) =>
     !forceString && input.toLowerCase() === "null";
+  const format = (input: string) => {
+    // LIKE 匹配的是列转换成的文本，匹配内容不能改写。
+    const text =
+      operator === "LIKE"
+        ? input
+        : sqlServerDatetimeText(input, dialect, columnType);
+    // 改写后的 `20240304` 不加引号会被当作天数。
+    return formatValue(text, forceString || text !== input, dialect);
+  };
 
   if (NO_VALUE_OPERATORS.includes(operator as WhereOperator)) {
     return `${col} ${operator}`;
@@ -149,8 +159,8 @@ export function buildWhereClause(
     const v1 = value.trim();
     const v2 = (config.value2 ?? "").trim();
     if (!v1 || !v2 || isNull(v1) || isNull(v2)) return "";
-    const fmt1 = formatValue(v1, forceString, dialect);
-    const fmt2 = formatValue(v2, forceString, dialect);
+    const fmt1 = format(v1);
+    const fmt2 = format(v2);
     return `${col} BETWEEN ${fmt1} AND ${fmt2}`;
   }
 
@@ -161,9 +171,7 @@ export function buildWhereClause(
       .filter(Boolean);
     if (parts.length === 0) return "";
     const values = parts.filter((v) => !isNull(v));
-    const inList = `${col} IN (${values
-      .map((v) => formatValue(v, forceString, dialect))
-      .join(", ")})`;
+    const inList = `${col} IN (${values.map(format).join(", ")})`;
     if (values.length === parts.length) return inList;
     return values.length === 0
       ? `${col} IS NULL`
@@ -189,7 +197,7 @@ export function buildWhereClause(
     if (operator === "!=") return `${col} IS NOT NULL`;
     return "";
   }
-  const formatted = formatValue(v, forceString, dialect);
+  const formatted = format(v);
   return `${operand} ${operator} ${formatted}`;
 }
 

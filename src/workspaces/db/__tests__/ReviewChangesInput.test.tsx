@@ -255,6 +255,14 @@ describe("确认提交修改弹窗的输入", () => {
     ]);
   });
 
+  it("SQL Server 预览的日期不依赖登录语言", () => {
+    addPending("created_at", "2024-03-01 00:00:00", "2024-03-04 05:06:07");
+    openReview("sqlserver");
+    expect(document.body.textContent).toContain(
+      "SET [created_at] = '20240304 05:06:07'"
+    );
+  });
+
   it("提交失败后保留最后输入的内容", async () => {
     mockApi.batchUpdateRows.mockRejectedValueOnce("连接超时");
     addPending("stock", 7, 8);

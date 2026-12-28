@@ -356,7 +356,35 @@ export function stringLiteralForDialect(
     : literal;
 }
 
-/** 将值格式化为 SQL 中的字面量；`columnType` 用于区分 ClickHouse 的 Map 与 Tuple、浮点数 nan 与文本 'nan' 等。 */
+/**
+ * SQL Server 把文本转换为 `datetime`、`smalldatetime` 时，`2024-03-04` 的月日顺序取决于登录的语言，
+ * 因此把年份在前的日期改写成不受语言影响的 `YYYYMMDD`，时间部分不变，与后端提交编辑时的写法一致。
+ * 其他类型没有这种歧义，文本列中形似日期的内容也不能改动，均原样返回。
+ */
+export function sqlServerDatetimeText(
+  text: string,
+  dialect: DatabaseType,
+  columnType = ""
+): string {
+  if (
+    dialect !== "sqlserver" ||
+    !/^(?:small)?datetime$/i.test(columnType.trim())
+  ) {
+    return text;
+  }
+  return text
+    .trim()
+    .replace(
+      /^(\d{4})([-/.])(\d{1,2})\2(\d{1,2})(?= |$)/,
+      (_, year: string, _separator, month: string, day: string) =>
+        `${year}${month.padStart(2, "0")}${day.padStart(2, "0")}`
+    );
+}
+
+/**
+ * 将值格式化为 SQL 中的字面量；`columnType` 用于区分 ClickHouse 的 Map 与 Tuple、浮点数 nan 与文本 'nan'，
+ * 以及 SQL Server 中月日顺序有歧义的日期等。
+ */
 export function formatSqlValue(
   value: unknown,
   dialect: DatabaseType = "mysql",
@@ -378,7 +406,10 @@ export function formatSqlValue(
     }
     if (isClickHouseNonFinite(value, columnType)) return String(value);
   }
-  return stringLiteralForDialect(cellText(value), dialect);
+  return stringLiteralForDialect(
+    sqlServerDatetimeText(cellText(value), dialect, columnType),
+    dialect
+  );
 }
 
 /** MySQL 中部分文本值不能加引号的列。 */
@@ -534,6 +565,7 @@ function primaryKeysToRowKey(primaryKeys: Record<string, unknown>): string {
  * @param changes 待提交修改列表，每项包含 primaryKeys、colName、newValue
  * @param dialect 数据库方言，决定标识符引用与字面量格式
  * @param literals 见 {@link mysqlBinaryKeyColumns}
+ * @param columnType 查询列类型，见 {@link formatSqlValue}
  */
 export function generateUpdateStatements(
   database: string,
@@ -544,7 +576,8 @@ export function generateUpdateStatements(
     newValue: unknown;
   }>,
   dialect: DatabaseType = "mysql",
-  literals?: MysqlLiteralColumns
+  literals?: MysqlLiteralColumns,
+  columnType?: (column: string) => string | undefined
 ): string {
   const tableRef = `${escapeIdentifierForDialect(database, dialect)}.${escapeIdentifierForDialect(table, dialect)}`;
   const byRow = new Map<
@@ -572,13 +605,13 @@ export function generateUpdateStatements(
         .sort(([a], [b]) => a.localeCompare(b))
         .map(
           ([k, v]) =>
-            `${escapeIdentifierForDialect(k, dialect)} = ${formatColumnValue(k, v, dialect, literals)}`
+            `${escapeIdentifierForDialect(k, dialect)} = ${formatColumnValue(k, v, dialect, literals, columnType?.(k))}`
         )
         .join(" AND ");
       const setClause = cols
         .map(
           (c) =>
-            `${escapeIdentifierForDialect(c.colName, dialect)} = ${formatColumnValue(c.colName, c.newValue, dialect, literals)}`
+            `${escapeIdentifierForDialect(c.colName, dialect)} = ${formatColumnValue(c.colName, c.newValue, dialect, literals, columnType?.(c.colName))}`
         )
         .join(", ");
       return `UPDATE ${tableRef} SET ${setClause} WHERE ${whereClause};`;

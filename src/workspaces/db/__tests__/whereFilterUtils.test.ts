@@ -355,6 +355,43 @@ describe("whereFilterUtils", () => {
       expect(build("IN", "中文, abc")).toBe("[name] IN (N'中文', 'abc')");
       expect(build("BETWEEN", "a", "中")).toBe("[name] BETWEEN 'a' AND N'中'");
     });
+
+    it("SQL Server 的 datetime 筛选值不依赖登录语言", () => {
+      const build = (
+        type: string,
+        operator: WhereOperator,
+        value: string,
+        value2?: string
+      ) =>
+        buildWhereClause(
+          { column: "at", operator, value, value2 },
+          ["at"],
+          { at: type },
+          "sqlserver"
+        );
+      expect(build("datetime", "=", "2024-03-04 05:06:07")).toBe(
+        "[at] = '20240304 05:06:07'"
+      );
+      // 只有日期时也必须加引号，否则 SQL Server 会把它当作天数。
+      expect(build("smalldatetime", ">=", "2024-03-04")).toBe(
+        "[at] >= '20240304'"
+      );
+      expect(build("datetime", "IN", "2024-03-04, 2024/3/5, null")).toBe(
+        "([at] IN ('20240304', '20240305') OR [at] IS NULL)"
+      );
+      expect(
+        build("datetime", "BETWEEN", "2024-03-04", "2024-03-05 01:02:03")
+      ).toBe("[at] BETWEEN '20240304' AND '20240305 01:02:03'");
+      expect(build("datetime", "LIKE", "2024-03-04")).toBe(
+        "[at] LIKE '2024-03-04'"
+      );
+      expect(build("datetime2(7)", "=", "2024-03-04")).toBe(
+        "[at] = '2024-03-04'"
+      );
+      expect(build("varchar(30)", "=", "2024-03-04")).toBe(
+        "[at] = '2024-03-04'"
+      );
+    });
   });
 
   describe("buildWhereClauseFromFilters (OR 分组)", () => {

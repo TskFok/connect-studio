@@ -268,6 +268,33 @@ describe("sqlUtils", () => {
       expect(formatSqlValue(false, "sqlite")).toBe("false");
     });
 
+    // SQL Server 按登录语言解析 `2024-03-04` 的月日顺序，`20240304` 则不受影响。
+    it.each([
+      ["2024-03-04 05:06:07.123", "'20240304 05:06:07.123'"],
+      ["2024-03-04", "'20240304'"],
+      ["2024/3/4 5:06", "'20240304 5:06'"],
+      ["2024-03-04T05:06:07", "'2024-03-04T05:06:07'"],
+      ["04-03-2024", "'04-03-2024'"],
+      ["2024-03/04", "'2024-03/04'"],
+    ])("SQL Server 的 datetime 值 %s 不依赖登录语言", (value, expected) => {
+      expect(formatSqlValue(value, "sqlserver", "datetime")).toBe(expected);
+      expect(formatSqlValue(value, "sqlserver", "smalldatetime")).toBe(
+        expected
+      );
+    });
+
+    it.each([
+      ["sqlserver", "varchar(30)"],
+      ["sqlserver", "date"],
+      ["sqlserver", "datetime2(7)"],
+      ["sqlserver", "datetimeoffset(7)"],
+      ["sqlserver", undefined],
+      ["mysql", "datetime"],
+      ["sqlite", "datetime"],
+    ] as const)("%s 的 %s 列不改写日期", (dialect, type) => {
+      expect(formatSqlValue("2024-03-04", dialect, type)).toBe("'2024-03-04'");
+    });
+
     // 数值列会把这段文本转换为无穷大，文本列则保留原文，不加引号反而会改变文本列的内容。
     it.each(["REAL", "TEXT", undefined])(
       "SQLite 的无穷大（%s 列）按文本字面量生成",
@@ -380,6 +407,27 @@ describe("sqlUtils", () => {
       );
       expect(result).toBe(
         "INSERT INTO [users] ([id], [name]) VALUES (1, 'Alice');"
+      );
+    });
+
+    it("SQL Server 按列类型改写 datetime 列的日期", () => {
+      const types: Record<string, string> = {
+        at: "datetime",
+        note: "varchar(30)",
+      };
+      expect(
+        generateInsertStatements(
+          "t",
+          ["at", "note"],
+          [{ at: "2024-03-04 05:06:07", note: "2024-03-04" }],
+          [],
+          "sqlserver",
+          undefined,
+          undefined,
+          (column) => types[column]
+        )
+      ).toBe(
+        "INSERT INTO [t] ([at], [note]) VALUES ('20240304 05:06:07', '2024-03-04');"
       );
     });
 
@@ -733,6 +781,30 @@ describe("sqlUtils", () => {
       );
       expect(result).toBe(
         "UPDATE [dbo].[users] SET [name] = 'Alice' WHERE [id] = 1;"
+      );
+    });
+
+    it("SQL Server 的新值和定位键都按列类型改写日期", () => {
+      const types: Record<string, string> = {
+        at: "datetime",
+        due: "smalldatetime",
+        note: "varchar(30)",
+      };
+      const primaryKeys = { at: "2024-03-04 00:00:00" };
+      expect(
+        generateUpdateStatements(
+          "dbo",
+          "t",
+          [
+            { primaryKeys, colName: "due", newValue: "2024-05-06 07:08:00" },
+            { primaryKeys, colName: "note", newValue: "2024-05-06" },
+          ],
+          "sqlserver",
+          undefined,
+          (column) => types[column]
+        )
+      ).toBe(
+        "UPDATE [dbo].[t] SET [due] = '20240506 07:08:00', [note] = '2024-05-06' WHERE [at] = '20240304 00:00:00';"
       );
     });
 
