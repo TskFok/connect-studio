@@ -11,14 +11,17 @@ use crate::db_ws::db::sql_utils::esc_id;
 use crate::db_ws::models::types::ColumnSnapshot;
 use mysql_async::{params, prelude::Queryable, Pool};
 use std::borrow::Cow;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::{
-    exact_name, rows_to_tables, ColumnOrder, NameKey, NameKeys, SchemaNames, SnapshotRow,
-    TableSnapshot,
+    column_names, exact_name, rows_to_tables, ColumnOrder, ColumnRules, NameKey, NameKeys,
+    SchemaNames, SnapshotRow, TableSnapshot,
 };
 
-pub(crate) const COLUMN_ORDER: ColumnOrder = ColumnOrder::Position;
+pub(crate) const COLUMN_RULES: ColumnRules = ColumnRules {
+    order: ColumnOrder::Position,
+    comparable_expression: comparable_generation_expression,
+};
 
 /// 表名区分大小写时的规则；字段名始终不区分。
 pub(crate) const CASE_SENSITIVE_NAME_KEYS: NameKeys = NameKeys {
@@ -205,6 +208,19 @@ pub(crate) fn comparable_expression(expression: &str, columns: &[String]) -> Str
     result
 }
 
+/// 生成列表达式用于比较的形式。
+///
+/// 除字段引用的大小写外，各版本保存同一表达式的写法也不同：MySQL 8.0 会补上 `_utf8mb4`，
+/// MariaDB 省略最外层的括号。
+pub(crate) fn comparable_generation_expression(expression: &str, columns: &[String]) -> String {
+    let expression = strip_introducers(expression);
+    let mut expression = expression.trim();
+    while expression.starts_with('(') && is_one_token(expression) {
+        expression = expression[1..expression.len() - 1].trim();
+    }
+    comparable_expression(expression, columns)
+}
+
 /// 用于比较的默认值：表达式不区分字段引用的大小写，字面量保持原文。
 ///
 /// 只有本模块生成的快照带 `EXPRESSION_DEFAULT` 标记，其他引擎的默认值总是原样返回。
@@ -220,10 +236,7 @@ pub(super) fn comparable_default<'a>(
     if !is_expression {
         return Some(Cow::Borrowed(default));
     }
-    let names = columns
-        .iter()
-        .map(|(name, _)| name.clone())
-        .collect::<Vec<_>>();
+    let names = column_names(columns);
     Some(Cow::Owned(comparable_expression(default, &names)))
 }
 
@@ -344,8 +357,14 @@ fn normalize_default(
 
 /// MariaDB 与 MySQL 5.7 的 `information_schema` 比较名称时忽略大小写，`Users` 与 `users` 并存时
 /// 须再按字节比较，否则两张表的字段会混在一起。
-pub(crate) fn snapshot_sql() -> &'static str {
-    "SELECT t.TABLE_NAME AS table_name, \
+pub(crate) fn snapshot_sql(has_generation_expression: bool) -> String {
+    let generation_expression = if has_generation_expression {
+        "c.GENERATION_EXPRESSION"
+    } else {
+        "NULL"
+    };
+    format!(
+        "SELECT t.TABLE_NAME AS table_name, \
             c.COLUMN_NAME AS column_name, \
             c.ORDINAL_POSITION AS ordinal_position, \
             c.COLUMN_TYPE AS column_type, \
@@ -353,6 +372,7 @@ pub(crate) fn snapshot_sql() -> &'static str {
             c.COLUMN_DEFAULT AS default_value, \
             c.COLUMN_KEY = 'PRI' AS primary_key, \
             c.EXTRA AS extra, \
+            {generation_expression} AS generation_expression, \
             c.COLUMN_COMMENT AS comment \
      FROM information_schema.TABLES t \
      JOIN information_schema.COLUMNS c \
@@ -361,19 +381,57 @@ pub(crate) fn snapshot_sql() -> &'static str {
      WHERE t.TABLE_SCHEMA = :schema \
        AND t.TABLE_TYPE = 'BASE TABLE' \
      ORDER BY t.TABLE_NAME, c.ORDINAL_POSITION, c.COLUMN_NAME"
+    )
+}
+
+/// 主键字段的序号。MySQL 5.7 逐行匹配关联的 `information_schema` 表，合并到快照查询会慢数倍。
+const PRIMARY_KEY_SQL: &str = "SELECT TABLE_NAME, COLUMN_NAME, SEQ_IN_INDEX \
+     FROM information_schema.STATISTICS \
+     WHERE TABLE_SCHEMA = :schema AND INDEX_NAME = 'PRIMARY'";
+
+/// MySQL 5.6 与 MariaDB 10.2 之前没有 `GENERATION_EXPRESSION`。
+pub(crate) async fn supports_generation_expression(
+    conn: &mut mysql_async::Conn,
+) -> Result<bool, String> {
+    let rows: Vec<mysql_async::Row> = conn
+        .exec(
+            "SELECT 1 \
+             FROM information_schema.COLUMNS \
+             WHERE TABLE_SCHEMA = 'information_schema' \
+               AND TABLE_NAME = 'COLUMNS' \
+               AND COLUMN_NAME = 'GENERATION_EXPRESSION' \
+             LIMIT 1",
+            (),
+        )
+        .await
+        .map_err(|error| format!("查询 MySQL 生成列元数据能力失败: {error}"))?;
+    Ok(!rows.is_empty())
 }
 
 pub(crate) async fn load_snapshot(pool: &Pool, schema: &str) -> Result<Vec<TableSnapshot>, String> {
     let mut conn = get_conn_with_retry(pool).await?;
+    let has_generation_expression = supports_generation_expression(&mut conn).await?;
     let rows: Vec<mysql_async::Row> = conn
-        .exec(snapshot_sql(), params! { "schema" => schema })
+        .exec(
+            snapshot_sql(has_generation_expression),
+            params! { "schema" => schema },
+        )
         .await
         .map_err(|e| format!("查询 MySQL 对比元数据失败: {}", e))?;
+    let primary_keys: Vec<(String, String, u32)> = conn
+        .exec(PRIMARY_KEY_SQL, params! { "schema" => schema })
+        .await
+        .map_err(|e| format!("查询 MySQL 主键字段顺序失败: {}", e))?;
+    let primary_keys = primary_keys
+        .into_iter()
+        .map(|(table, column, ordinal)| ((table, column), ordinal))
+        .collect::<BTreeMap<_, _>>();
     let version: Option<String> = conn
         .query_first("SELECT VERSION()")
         .await
         .map_err(|e| format!("查询 MySQL 版本失败: {}", e))?;
-    let style = DefaultStyle::from_version(&version.unwrap_or_default());
+    let version = version.unwrap_or_default();
+    let style = DefaultStyle::from_version(&version);
     let mapped = rows
         .into_iter()
         .map(|row| {
@@ -384,16 +442,28 @@ pub(crate) async fn load_snapshot(pool: &Pool, schema: &str) -> Result<Vec<Table
                 row.get::<Option<String>, _>("default_value").flatten(),
                 &row.get::<String, _>("extra").unwrap_or_default(),
             );
+            let generation_expression = row
+                .get::<Option<String>, _>("generation_expression")
+                .flatten()
+                .filter(|expression| !expression.is_empty())
+                .map(|expression| generation_expression_sql(&version, expression));
+            let name = (
+                row.get::<String, _>("table_name").unwrap_or_default(),
+                row.get::<String, _>("column_name").unwrap_or_default(),
+            );
+            let primary_key_ordinal = primary_keys.get(&name).copied();
             SnapshotRow {
-                table_name: row.get::<String, _>("table_name").unwrap_or_default(),
-                column_name: row.get::<String, _>("column_name").unwrap_or_default(),
+                table_name: name.0,
+                column_name: name.1,
                 details: ColumnSnapshot {
                     ordinal_position: row.get::<u32, _>("ordinal_position").unwrap_or_default(),
                     column_type,
                     nullable: row.get::<i8, _>("nullable").unwrap_or_default() != 0,
                     default_value,
                     primary_key: row.get::<i8, _>("primary_key").unwrap_or_default() != 0,
+                    primary_key_ordinal,
                     extra,
+                    generation_expression,
                     comment: row.get::<String, _>("comment").unwrap_or_default(),
                 },
             }
@@ -462,6 +532,41 @@ mod tests {
             ("ucase(`name`)", "ucase(`upper`)"),
         ] {
             assert!(!same(left, right), "{left} / {right}");
+        }
+    }
+
+    /// 同一条建表语句在 MySQL 5.7、MySQL 8.0 和 MariaDB 11.4 上保存的表达式，取自各服务器的实际输出。
+    #[test]
+    fn comparable_generation_expressions_ignore_how_each_version_stores_them() {
+        let columns = ["a", "x", "doc"].map(str::to_string);
+        let comparable = |version: &str, expression: &str| {
+            let expression = generation_expression_sql(version, expression.to_string());
+            comparable_generation_expression(&expression, &columns)
+        };
+        for (mysql57, mysql8, mariadb) in [
+            (
+                r"concat(`a`,'it\'s')",
+                r"concat(`a`,_utf8mb4\'it\\\'s\')",
+                r"concat(`a`,'it\'s')",
+            ),
+            ("(`X` + 1)", "(`X` + 1)", "`X` + 1"),
+            (
+                "json_unquote(json_extract(`doc`,'$.a'))",
+                r"json_unquote(json_extract(`doc`,_utf8mb4\'$.a\'))",
+                "json_unquote(json_extract(`doc`,'$.a'))",
+            ),
+        ] {
+            let expected = comparable("5.7.44", mysql57);
+            assert_eq!(comparable("8.0.46", mysql8), expected);
+            assert_eq!(comparable("11.4.14-MariaDB-ubu2404", mariadb), expected);
+        }
+        for (left, right) in [
+            ("(`x` + 1)", "(`x` * 100)"),
+            ("concat(`a`,'A')", "concat(`a`,'a')"),
+            ("concat(`a`,'_utf8mb4')", "concat(`a`,'')"),
+            ("((`a` + `x`) * 2)", "(`a` + (`x` * 2))"),
+        ] {
+            assert_ne!(comparable("5.7.44", left), comparable("5.7.44", right));
         }
     }
 
@@ -660,11 +765,13 @@ mod tests {
 
     #[test]
     fn mysql_snapshot_query_reads_all_base_table_columns_once() {
-        let sql = snapshot_sql();
+        let sql = snapshot_sql(true);
         assert!(sql.contains("information_schema.TABLES"));
         assert!(sql.contains("information_schema.COLUMNS"));
         assert!(sql.contains("TABLE_TYPE = 'BASE TABLE'"));
         assert!(sql.contains("t.TABLE_SCHEMA = :schema"));
         assert!(!sql.contains(":table"));
+        assert!(sql.contains("c.GENERATION_EXPRESSION AS generation_expression"));
+        assert!(snapshot_sql(false).contains("NULL AS generation_expression"));
     }
 }

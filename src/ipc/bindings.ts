@@ -1411,7 +1411,11 @@ export type ColumnSnapshot_Deserialize = {
 	nullable: boolean,
 	default_value?: string | null,
 	primary_key: boolean,
+	/**  在主键中的位置，从 1 开始。 */
+	primary_key_ordinal?: number | null,
 	extra: string,
+	/**  生成列表达式的 SQL 原文；SQL Server 与 ClickHouse 分别放在 `extra` 和 `default_value` 中。 */
+	generation_expression?: string | null,
 	comment: string,
 };
 
@@ -1421,7 +1425,11 @@ export type ColumnSnapshot_Serialize = {
 	nullable: boolean,
 	default_value: string | null,
 	primary_key: boolean,
+	/**  在主键中的位置，从 1 开始。 */
+	primary_key_ordinal: number | null,
 	extra: string,
+	/**  生成列表达式的 SQL 原文；SQL Server 与 ClickHouse 分别放在 `extra` 和 `default_value` 中。 */
+	generation_expression: string | null,
 	comment: string,
 };
 

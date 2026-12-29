@@ -2,8 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use tiberius::Row;
 
-use crate::db_ws::db::schema_compare::sqlserver::COLUMN_ORDER;
-use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnOrder, TableSnapshot};
+use crate::db_ws::db::schema_compare::sqlserver::COLUMN_RULES;
+use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnRules, TableSnapshot};
 use crate::db_ws::db::sql_utils::{sqlserver_id, sqlserver_str};
 use crate::db_ws::db::sqlserver::{
     build_sqlserver_column_extra, normalize_sqlserver_error, SqlServerPool,
@@ -245,8 +245,8 @@ impl SyncDialect for SqlServerSyncDialect {
         "SQL Server"
     }
 
-    fn column_order(&self) -> ColumnOrder {
-        COLUMN_ORDER
+    fn column_rules(&self) -> ColumnRules {
+        COLUMN_RULES
     }
 
     fn owns_table_metadata(&self, metadata: &TableSyncMetadata) -> bool {
@@ -917,7 +917,7 @@ fn plan_changed_table(
     if !plan.blockers.is_empty() {
         return;
     }
-    let differences = compare_table_columns(COLUMN_ORDER, source, target);
+    let differences = compare_table_columns(COLUMN_RULES, source, target);
     let primary_key_definition_changed = differences.iter().any(|difference| {
         difference.status == SchemaDiffStatus::Changed
             && difference
@@ -1113,7 +1113,10 @@ fn plan_changed_table(
                     continue;
                 }
                 let requires_alter = difference.changed_fields.iter().any(|field| {
-                    field != "ordinal_position" && field != "primary_key" && field != "extra"
+                    !matches!(
+                        field.as_str(),
+                        "ordinal_position" | "primary_key" | "primary_key_ordinal" | "extra"
+                    )
                 });
                 if !requires_alter {
                     continue;
@@ -1495,7 +1498,9 @@ mod tests {
             nullable,
             default_value: default_value.map(str::to_string),
             primary_key,
+            primary_key_ordinal: None,
             extra: extra.to_string(),
+            generation_expression: None,
             comment: comment.to_string(),
         }
     }

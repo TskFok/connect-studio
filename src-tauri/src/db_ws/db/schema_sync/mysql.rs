@@ -6,9 +6,10 @@ use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::mysql_column_definition::is_one_token;
 use crate::db_ws::db::mysql_ddl::{is_bit_value, is_column_type, is_datetime_type};
 use crate::db_ws::db::schema_compare::mysql::{
-    comparable_expression, generation_expression_sql, COLUMN_ORDER, EXPRESSION_DEFAULT,
+    comparable_generation_expression, generation_expression_sql, supports_generation_expression,
+    COLUMN_RULES, EXPRESSION_DEFAULT,
 };
-use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnOrder, TableSnapshot};
+use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnRules, TableSnapshot};
 use crate::db_ws::db::sql_utils::{
     esc_id, esc_str, validate_column_extra, validate_column_type, validate_engine_name,
 };
@@ -185,22 +186,6 @@ pub(crate) async fn execute_statement(pool: &Pool, sql: &str) -> Result<(), Stri
         .map_err(|error| format!("MySQL 同步 DDL 执行失败: {error}"))
 }
 
-async fn supports_generation_expression(conn: &mut mysql_async::Conn) -> Result<bool, String> {
-    let rows: Vec<mysql_async::Row> = conn
-        .exec(
-            "SELECT 1 \
-             FROM information_schema.COLUMNS \
-             WHERE TABLE_SCHEMA = 'information_schema' \
-               AND TABLE_NAME = 'COLUMNS' \
-               AND COLUMN_NAME = 'GENERATION_EXPRESSION' \
-             LIMIT 1",
-            (),
-        )
-        .await
-        .map_err(|error| format!("查询 MySQL 同步元数据能力失败: {error}"))?;
-    Ok(!rows.is_empty())
-}
-
 fn validate_supported_table_shape(metadata: &TableSyncMetadata) -> Result<(), String> {
     let TableSyncMetadata::MySql {
         engine,
@@ -233,8 +218,8 @@ impl SyncDialect for MySqlSyncDialect {
         "MySQL"
     }
 
-    fn column_order(&self) -> ColumnOrder {
-        COLUMN_ORDER
+    fn column_rules(&self) -> ColumnRules {
+        COLUMN_RULES
     }
 
     fn owns_table_metadata(&self, metadata: &TableSyncMetadata) -> bool {
@@ -271,7 +256,8 @@ fn comparable_metadata(metadata: Option<&TableSyncMetadata>) -> Option<TableSync
                 ..
             } = column
             {
-                *generation_expression = comparable_expression(generation_expression, &names);
+                *generation_expression =
+                    comparable_generation_expression(generation_expression, &names);
             }
         }
     }
@@ -494,11 +480,7 @@ fn plan_changed_table(
     let mut adds_auto_increment = false;
     let mut alter_columns = Vec::new();
     let mut dropped_auto_increment = None;
-    let mut publicly_changed_columns = BTreeSet::new();
     let mut blocked_generated_columns = BTreeSet::new();
-    let mut generation_expression_changes = BTreeSet::new();
-    let source_names = column_names(source);
-    let target_names = column_names(target);
 
     for (name, source_column) in &source.columns {
         let Some((_, target_column)) = target
@@ -538,46 +520,17 @@ fn plan_changed_table(
         if target_storage.is_none() {
             continue;
         }
-        let source_expression = match mysql_generation_expression(
-            source_column,
-            context.source_metadata,
-            &source.name,
-            name,
-        ) {
-            Ok(Some(expression)) => expression,
-            Ok(None) => unreachable!("生成列必须返回生成表达式或错误"),
-            Err(reason) => {
-                plan.block(
-                    &source.name,
-                    &format!("无法比较生成列表达式 {}.{}", source.name, name),
-                    &reason,
-                );
-                blocked_generated_columns.insert(name.clone());
-                continue;
-            }
-        };
-        let target_expression = match mysql_generation_expression(
-            target_column,
-            context.target_metadata,
-            &target.name,
-            name,
-        ) {
-            Ok(Some(expression)) => expression,
-            Ok(None) => unreachable!("生成列必须返回生成表达式或错误"),
-            Err(reason) => {
-                plan.block(
-                    &source.name,
-                    &format!("无法比较生成列表达式 {}.{}", source.name, name),
-                    &reason,
-                );
-                blocked_generated_columns.insert(name.clone());
-                continue;
-            }
-        };
-        if comparable_expression(source_expression, &source_names)
-            != comparable_expression(target_expression, &target_names)
-        {
-            generation_expression_changes.insert(name.clone());
+        let validated = validate_generation_expression(context.source_metadata, &source.name, name)
+            .and_then(|()| {
+                validate_generation_expression(context.target_metadata, &target.name, name)
+            });
+        if let Err(reason) = validated {
+            plan.block(
+                &source.name,
+                &format!("无法比较生成列表达式 {}.{}", source.name, name),
+                &reason,
+            );
+            blocked_generated_columns.insert(name.clone());
         }
     }
 
@@ -596,7 +549,7 @@ fn plan_changed_table(
     }
     .filter(|(source, target)| source != target);
 
-    for difference in compare_table_columns(COLUMN_ORDER, source, target) {
+    for difference in compare_table_columns(COLUMN_RULES, source, target) {
         match difference.status {
             SchemaDiffStatus::SourceOnly => {
                 let Some(column) = difference.source.as_ref() else {
@@ -635,8 +588,10 @@ fn plan_changed_table(
                 }
             }
             SchemaDiffStatus::Changed => {
-                publicly_changed_columns.insert(difference.name.clone());
-                if blocked_generated_columns.contains(&difference.name) {
+                // 主键顺序由后面的替换主键语句统一处理，字段定义没有变化。
+                if blocked_generated_columns.contains(&difference.name)
+                    || difference.changed_fields == ["primary_key_ordinal"]
+                {
                     continue;
                 }
                 let Some(column) = difference.source.as_ref() else {
@@ -697,31 +652,6 @@ fn plan_changed_table(
                     );
                 }
             }
-        }
-    }
-
-    for name in generation_expression_changes {
-        if publicly_changed_columns.contains(&name) || blocked_generated_columns.contains(&name) {
-            continue;
-        }
-        let Some((_, column)) = source
-            .columns
-            .iter()
-            .find(|(source_name, _)| source_name == &name)
-        else {
-            continue;
-        };
-        match source_column_definition(context, &source.name, &name, column) {
-            Ok(definition) => alter_columns.push((
-                column.ordinal_position,
-                name.clone(),
-                format!("MODIFY COLUMN {} {}", esc_id(&name), definition),
-            )),
-            Err(reason) => plan.block(
-                &source.name,
-                &format!("无法修改生成列表达式 {}.{}", source.name, name),
-                &reason,
-            ),
         }
     }
 
@@ -819,43 +749,37 @@ fn plan_changed_table(
     }
 }
 
-fn column_names(table: &TableSnapshot) -> Vec<String> {
-    table.columns.iter().map(|(name, _)| name.clone()).collect()
-}
-
 fn is_auto_increment(column: &ColumnSnapshot) -> bool {
     column.extra.to_ascii_lowercase().contains("auto_increment")
 }
 
-fn mysql_generation_expression<'a>(
-    column: &ColumnSnapshot,
-    metadata: Option<&'a TableSyncMetadata>,
+/// 生成列的原生表达式必须存在，否则无法生成定义。
+fn validate_generation_expression(
+    metadata: Option<&TableSyncMetadata>,
     table_name: &str,
     column_name: &str,
-) -> Result<Option<&'a str>, String> {
-    if generated_storage(&column.extra)?.is_none() {
-        return Ok(None);
-    }
-    let Some(TableSyncMetadata::MySql { columns, .. }) = metadata else {
+) -> Result<(), String> {
+    let expression = match metadata {
+        Some(TableSyncMetadata::MySql { columns, .. }) => match columns.get(column_name) {
+            Some(ColumnSyncMetadata::MySql {
+                generation_expression,
+                ..
+            }) => Some(generation_expression),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(expression) = expression else {
         return Err(format!(
             "生成列 {table_name}.{column_name} 缺少 MySQL 生成列表达式元数据，无法无损比较"
         ));
     };
-    let Some(ColumnSyncMetadata::MySql {
-        generation_expression,
-        ..
-    }) = columns.get(column_name)
-    else {
-        return Err(format!(
-            "生成列 {table_name}.{column_name} 缺少 MySQL 生成列表达式元数据，无法无损比较"
-        ));
-    };
-    if generation_expression.trim().is_empty() {
+    if expression.trim().is_empty() {
         return Err(format!(
             "生成列 {table_name}.{column_name} 的 MySQL 生成列表达式元数据为空，无法无损比较"
         ));
     }
-    Ok(Some(generation_expression.as_str()))
+    Ok(())
 }
 
 fn source_column_definition(
@@ -1096,7 +1020,9 @@ mod tests {
                             nullable: false,
                             default_value: None,
                             primary_key,
+                            primary_key_ordinal: None,
                             extra: String::new(),
+                            generation_expression: None,
                             comment: String::new(),
                         },
                     )
@@ -1669,7 +1595,9 @@ mod tests {
     fn modifies_column_when_only_generation_expression_changes() {
         let mut source = table("totals", vec![("total", 1, "decimal(10,2)", false)]);
         source.columns[0].1.extra = "STORED GENERATED".to_string();
-        let target = source.clone();
+        source.columns[0].1.generation_expression = Some("price * quantity".to_string());
+        let mut target = source.clone();
+        target.columns[0].1.generation_expression = Some("price + quantity".to_string());
         let source_metadata = TableSyncMetadata::MySql {
             engine: "InnoDB".to_string(),
             create_options: String::new(),
@@ -1767,6 +1695,7 @@ mod tests {
             {
                 if !expression.is_empty() {
                     details.extra = "STORED GENERATED".to_string();
+                    details.generation_expression = Some(expression.to_string());
                 }
                 columns.insert(
                     column.clone(),
@@ -1862,7 +1791,7 @@ mod tests {
         };
         let compared = compare_schema_snapshots(
             DatabaseType::MySql,
-            COLUMN_ORDER,
+            COLUMN_RULES,
             &CASE_SENSITIVE_NAME_KEYS,
             compared_endpoint(),
             compared_endpoint(),

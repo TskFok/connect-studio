@@ -270,7 +270,11 @@ export function DatabaseCompareResults({
       />
 
       {result.tables.length === 0 ? (
-        <StatusMessage tone="success" title="两个数据库结构一致" />
+        <StatusMessage
+          tone="success"
+          title="未发现表和字段差异"
+          description="未对比索引、外键、CHECK、排序规则和表引擎等"
+        />
       ) : (
         <>
           <div className="flex items-center gap-4">

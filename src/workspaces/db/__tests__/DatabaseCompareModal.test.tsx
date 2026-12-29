@@ -104,7 +104,9 @@ function sampleCompareResult(): DatabaseCompareResult {
               nullable: false,
               default_value: null,
               primary_key: false,
+              primary_key_ordinal: null,
               extra: "",
+              generation_expression: null,
               comment: "",
             },
             target: {
@@ -113,7 +115,9 @@ function sampleCompareResult(): DatabaseCompareResult {
               nullable: true,
               default_value: null,
               primary_key: false,
+              primary_key_ordinal: null,
               extra: "",
+              generation_expression: null,
               comment: "",
             },
           },
@@ -246,7 +250,7 @@ async function finishCompare(
   vi.mocked(api.compareDatabases).mockResolvedValue(result);
   await configureEndpoints();
   fireEvent.click(screen.getByRole("button", { name: "开始对比" }));
-  await screen.findByText(result.tables[0]?.name ?? "两个数据库结构一致");
+  await screen.findByText(result.tables[0]?.name ?? "未发现表和字段差异");
 }
 
 async function openSafePreview(): Promise<void> {
@@ -565,7 +569,7 @@ describe("DatabaseCompareModal", () => {
     expect(screen.queryByText("events")).not.toBeInTheDocument();
   });
 
-  it("结构一致时显示成功态", async () => {
+  it("没有差异时显示成功态", async () => {
     vi.mocked(api.compareDatabases).mockResolvedValue({
       ...sampleCompareResult(),
       summary: {
@@ -580,7 +584,7 @@ describe("DatabaseCompareModal", () => {
     await configureEndpoints();
     fireEvent.click(screen.getByRole("button", { name: "开始对比" }));
 
-    expect(await screen.findByText("两个数据库结构一致")).toBeInTheDocument();
+    expect(await screen.findByText("未发现表和字段差异")).toBeInTheDocument();
   });
 
   it("导出按钮保存当前对比结果", async () => {
@@ -1066,7 +1070,7 @@ describe("DatabaseCompareModal", () => {
     fireEvent.click(screen.getByRole("button", { name: "重新对比" }));
 
     expect(screen.queryByText("同步执行结果")).not.toBeInTheDocument();
-    expect(screen.getByText("两个数据库结构一致")).toBeInTheDocument();
+    expect(screen.getByText("未发现表和字段差异")).toBeInTheDocument();
     expect(api.compareDatabases).toHaveBeenCalledTimes(1);
     expect(
       screen.queryByRole("button", { name: /预览同步/ })
@@ -1089,7 +1093,7 @@ describe("DatabaseCompareModal", () => {
     expect(screen.getByText("目标端临时连接清理失败")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "重新对比" }));
-    expect(await screen.findByText("两个数据库结构一致")).toBeInTheDocument();
+    expect(await screen.findByText("未发现表和字段差异")).toBeInTheDocument();
     expect(api.compareDatabases).toHaveBeenCalledTimes(2);
     expect(screen.queryByText("同步执行结果")).not.toBeInTheDocument();
   });
@@ -1138,7 +1142,7 @@ describe("DatabaseCompareModal", () => {
         });
       }
 
-      expect(await screen.findByText("两个数据库结构一致")).toBeInTheDocument();
+      expect(await screen.findByText("未发现表和字段差异")).toBeInTheDocument();
       expect(api.compareDatabases).toHaveBeenCalledTimes(2);
       expect(screen.queryByText("同步执行结果")).not.toBeInTheDocument();
     }

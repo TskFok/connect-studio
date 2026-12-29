@@ -693,7 +693,7 @@ async fn execute_database_sync_on_adapters(
                 Ok(compared_at) => {
                     result.latest_compare_result = Some(compare_schema_snapshots(
                         database_type,
-                        dialect.column_order(),
+                        dialect.column_rules(),
                         &name_keys,
                         compare_endpoint(&request.source, source_name),
                         compare_endpoint(&request.target, target_name),
@@ -1762,6 +1762,128 @@ mod tests {
         .await;
     }
 
+    /// 仅生成列表达式或主键顺序不同的表须出现在对比结果中，并能进入同步预览；相同的结构没有差异。
+    async fn assert_live_compare_finds_expressions_and_key_order(database_type: DatabaseType) {
+        let suffix = Uuid::new_v4().simple().to_string();
+        let source = &format!("cmp_src_{suffix}");
+        let target = &format!("cmp_dst_{suffix}");
+        let (saved, request) = live_fixture(database_type, source, target, vec!["keys_t"]);
+        let connection = TemporaryDatabaseConnection::open(saved[0].clone())
+            .await
+            .unwrap();
+        let adapter = connection.adapter();
+        // SQL Server 的表达式在 `extra` 中，由已有的比较负责。
+        let (generated, stored, field) = match database_type {
+            DatabaseType::SqlServer => ("AS", "PERSISTED", "extra"),
+            DatabaseType::Postgres => {
+                ("int GENERATED ALWAYS AS", "STORED", "generation_expression")
+            }
+            _ => ("int AS", "STORED", "generation_expression"),
+        };
+        for (schema, expression, key) in [(source, "x + 1", "p, q"), (target, "x * 100", "q, p")] {
+            live_execute(
+                adapter.as_ref(),
+                &[
+                    &format!("CREATE SCHEMA {schema}"),
+                    &format!(
+                        "CREATE TABLE {schema}.expr (x int, y {generated} ({expression}) {stored})"
+                    ),
+                    &format!(
+                        "CREATE TABLE {schema}.keys_t \
+                           (p int NOT NULL, q int NOT NULL, note int, PRIMARY KEY ({key}))"
+                    ),
+                    &format!(
+                        "CREATE TABLE {schema}.same (p int NOT NULL, q int NOT NULL, \
+                           y {generated} ((p + 1) * q) {stored}, CONSTRAINT same_key PRIMARY KEY (q, p))"
+                    ),
+                    &format!("INSERT INTO {schema}.keys_t VALUES (1, 2, 3)"),
+                ],
+            )
+            .await;
+        }
+
+        let tables = compared_tables(&saved, &request).await;
+        assert_eq!(
+            live_summary(&tables),
+            ["expr Changed y", "keys_t Changed p,q"]
+        );
+        let y = &tables[0].columns[0];
+        assert_eq!(y.changed_fields, [field]);
+        if field == "generation_expression" {
+            for (side, operator) in [(&y.source, "+ 1"), (&y.target, "* 100")] {
+                let expression = side.as_ref().unwrap().generation_expression.as_deref();
+                assert!(expression.unwrap().contains(operator), "{expression:?}");
+            }
+        }
+        for (column, ordinals) in tables[1].columns.iter().zip([(1, 2), (2, 1)]) {
+            assert_eq!(column.changed_fields, ["primary_key_ordinal"]);
+            let ordinal = |side: &Option<crate::db_ws::models::types::ColumnSnapshot>| {
+                side.as_ref().unwrap().primary_key_ordinal
+            };
+            assert_eq!(ordinal(&column.source), Some(ordinals.0));
+            assert_eq!(ordinal(&column.target), Some(ordinals.1));
+        }
+
+        // 主键顺序可以同步；没有变化的字段定义不必修改。
+        let preview = preview_database_sync_with_saved(&saved, &request)
+            .await
+            .expect("preview");
+        let sql = preview.operations[0].sql.join("; ");
+        assert!(
+            !sql.contains("MODIFY") && !sql.contains("ALTER COLUMN"),
+            "{sql}"
+        );
+        let remaining = live_sync(&saved, &request).await;
+        assert_eq!(live_summary(&remaining), ["expr Changed y"]);
+
+        let mut request = request;
+        request.selected_tables = vec!["expr".to_string()];
+        if database_type == DatabaseType::MySql {
+            let remaining = live_sync(&saved, &request).await;
+            assert!(remaining.is_empty(), "{remaining:#?}");
+        } else {
+            let preview = preview_database_sync_with_saved(&saved, &request)
+                .await
+                .expect("preview");
+            assert!(!preview.can_execute);
+            assert!(
+                preview.blockers[0].summary.contains("expr.y"),
+                "{preview:#?}"
+            );
+        }
+        request.selected_tables = vec!["same".to_string()];
+        let error = preview_database_sync_with_saved(&saved, &request)
+            .await
+            .unwrap_err();
+        assert_eq!(error, "所选表 same 已不存在差异，请重新对比");
+
+        for schema in [source, target] {
+            for table in ["expr", "keys_t", "same"] {
+                live_execute(adapter.as_ref(), &[&format!("DROP TABLE {schema}.{table}")]).await;
+            }
+            live_execute(adapter.as_ref(), &[&format!("DROP SCHEMA {schema}")]).await;
+        }
+        connection.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+    async fn mysql_live_compare_finds_expressions_and_key_order() {
+        assert_live_compare_finds_expressions_and_key_order(DatabaseType::MySql).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+    async fn postgres_live_compare_finds_expressions_and_key_order() {
+        assert_live_compare_finds_expressions_and_key_order(DatabaseType::Postgres).await;
+    }
+
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库"]
+    async fn sqlserver_live_compare_finds_expressions_and_key_order() {
+        assert_live_compare_finds_expressions_and_key_order(DatabaseType::SqlServer).await;
+    }
+
     #[tokio::test]
     async fn successful_command_reports_validating_executing_and_refreshing_in_order() {
         let (saved, request, source_path, target_path) = sqlite_add_column_fixture();
@@ -2249,6 +2371,50 @@ mod tests {
         remove_sqlite_fixture(source_path, target_path);
     }
 
+    /// 只有生成列表达式或主键顺序不同的表须能选中，并说明不能同步的原因。
+    #[tokio::test]
+    async fn sqlite_compare_lists_generated_expression_and_key_order_differences() {
+        let (saved, source_path, target_path) = sqlite_databases(
+            "CREATE TABLE expr (x INT, y INT GENERATED ALWAYS AS (x + 1) STORED);\
+             CREATE TABLE keys (p INT NOT NULL, q INT NOT NULL, PRIMARY KEY (p, q));\
+             CREATE TABLE same (Name TEXT, x INT, y TEXT AS (upper(Name) || 'A' || x) VIRTUAL,\
+               PRIMARY KEY (x, Name));",
+            "CREATE TABLE expr (x INT, y INT GENERATED ALWAYS AS (x * 100) STORED);\
+             CREATE TABLE keys (p INT NOT NULL, q INT NOT NULL, PRIMARY KEY (q, p));\
+             CREATE TABLE same (name TEXT, x INT,\
+               y TEXT AS (UPPER( \"name\" )||'A'||[X]) VIRTUAL, PRIMARY KEY (X, NAME));",
+        );
+        let request = sqlite_request(vec!["same"], true);
+        let tables = compared_tables(&saved, &request).await;
+        assert_eq!(
+            live_summary(&tables),
+            ["expr Changed y", "keys Changed p,q"]
+        );
+        let y = &tables[0].columns[0];
+        assert_eq!(y.changed_fields, ["generation_expression"]);
+        for (side, expected) in [(&y.source, "x + 1"), (&y.target, "x * 100")] {
+            let expression = &side.as_ref().unwrap().generation_expression;
+            assert_eq!(expression.as_deref(), Some(expected));
+        }
+        for column in &tables[1].columns {
+            assert_eq!(column.changed_fields, ["primary_key_ordinal"]);
+        }
+        for (table, reason) in [("expr", "不重建表修改已有字段"), ("keys", "主键顺序")]
+        {
+            let request = sqlite_request(vec![table], true);
+            let preview = preview_database_sync_with_saved(&saved, &request)
+                .await
+                .expect("preview");
+            assert!(!preview.can_execute && preview.operations.is_empty());
+            assert!(preview.blockers[0].reason.contains(reason), "{preview:#?}");
+        }
+        let error = preview_database_sync_with_saved(&saved, &request)
+            .await
+            .unwrap_err();
+        assert_eq!(error, "所选表 same 已不存在差异，请重新对比");
+        remove_sqlite_fixture(source_path, target_path);
+    }
+
     #[tokio::test]
     async fn sqlite_sync_applies_real_differences_to_case_variant_names() {
         let (saved, source_path, target_path) = sqlite_databases(
@@ -2327,7 +2493,7 @@ mod tests {
         );
         let request = sqlite_request(vec!["items", "pairs"], true);
         let compared = compared_tables(&saved, &request).await;
-        assert_eq!(compared.len(), 1);
+        assert_eq!(live_summary(&compared)[1..], ["pairs Changed a,b"]);
         let changes = compared[0]
             .columns
             .iter()
@@ -3549,7 +3715,9 @@ mod tests {
                                             nullable: false,
                                             default_value: None,
                                             primary_key: true,
+                                            primary_key_ordinal: None,
                                             extra: String::new(),
+                                            generation_expression: None,
                                             comment: String::new(),
                                         },
                                     )],

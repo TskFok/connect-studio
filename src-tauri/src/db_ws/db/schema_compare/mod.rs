@@ -34,6 +34,19 @@ pub enum ColumnOrder {
     Relative,
 }
 
+/// 各引擎比较两端共有字段的规则。
+#[derive(Debug, Clone, Copy)]
+pub struct ColumnRules {
+    pub order: ColumnOrder,
+    /// 生成列表达式用于比较的形式，参数为表达式原文和本表的字段名；含义相同的写法须得到相同结果。
+    pub comparable_expression: fn(&str, &[String]) -> String,
+}
+
+/// 服务器已统一表达式的写法，直接比较原文。
+pub(crate) fn exact_expression(expression: &str, _columns: &[String]) -> String {
+    expression.to_string()
+}
+
 /// 目标端判断两个名称是否指向同一对象的规则，由目标端适配器的 `name_keys` 提供：键相同即为同一名称。
 ///
 /// 建表、删表都发生在目标端，因此无论源端如何设置都以目标端为准。
@@ -290,7 +303,26 @@ fn reordered_columns(
         .collect()
 }
 
+fn generation_expressions_equal(
+    comparable_expression: fn(&str, &[String]) -> String,
+    source: &ColumnSnapshot,
+    target: &ColumnSnapshot,
+    source_columns: &[(String, ColumnSnapshot)],
+    target_columns: &[(String, ColumnSnapshot)],
+) -> bool {
+    let comparable = |column: &ColumnSnapshot, columns: &[(String, ColumnSnapshot)]| {
+        let expression = column.generation_expression.as_deref()?;
+        Some(comparable_expression(expression, &column_names(columns)))
+    };
+    comparable(source, source_columns) == comparable(target, target_columns)
+}
+
+pub(crate) fn column_names(columns: &[(String, ColumnSnapshot)]) -> Vec<String> {
+    columns.iter().map(|(name, _)| name.clone()).collect()
+}
+
 fn changed_fields(
+    rules: ColumnRules,
     source: &ColumnSnapshot,
     target: &ColumnSnapshot,
     source_columns: &[(String, ColumnSnapshot)],
@@ -309,7 +341,25 @@ fn changed_fields(
             ),
         ),
         ("primary_key", source.primary_key != target.primary_key),
+        (
+            "primary_key_ordinal",
+            // 只有一端是主键时已由 `primary_key` 说明。
+            matches!(
+                (source.primary_key_ordinal, target.primary_key_ordinal),
+                (Some(source), Some(target)) if source != target
+            ),
+        ),
         ("extra", source.extra != target.extra),
+        (
+            "generation_expression",
+            !generation_expressions_equal(
+                rules.comparable_expression,
+                source,
+                target,
+                source_columns,
+                target_columns,
+            ),
+        ),
         ("comment", source.comment != target.comment),
     ];
     checks
@@ -322,7 +372,7 @@ fn changed_fields(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn compare_schema_snapshots(
     database_type: DatabaseType,
-    column_order: ColumnOrder,
+    rules: ColumnRules,
     name_keys: &NameKeys,
     source: CompareEndpointInfo,
     target: CompareEndpointInfo,
@@ -362,7 +412,7 @@ pub(crate) fn compare_schema_snapshots(
                 });
             }
             (Some(source_columns), Some(target_columns)) => {
-                let columns = compare_columns(column_order, &source_columns, &target_columns);
+                let columns = compare_columns(rules, &source_columns, &target_columns);
                 if !columns.is_empty() {
                     summary.changed_tables += 1;
                     summary.different_columns += columns.len();
@@ -388,7 +438,7 @@ pub(crate) fn compare_schema_snapshots(
 }
 
 fn compare_columns(
-    column_order: ColumnOrder,
+    rules: ColumnRules,
     source_columns: &[(String, ColumnSnapshot)],
     target_columns: &[(String, ColumnSnapshot)],
 ) -> Vec<ColumnDiff> {
@@ -403,23 +453,25 @@ fn compare_columns(
     }
 
     build_column_differences(
+        rules,
         columns,
         source_columns,
         target_columns,
-        &reordered_columns(column_order, source_columns, target_columns),
+        &reordered_columns(rules.order, source_columns, target_columns),
     )
 }
 
 /// 两端名称须已由 `align_source_names` 对齐。
 pub(crate) fn compare_table_columns(
-    column_order: ColumnOrder,
+    rules: ColumnRules,
     source: &TableSnapshot,
     target: &TableSnapshot,
 ) -> Vec<ColumnDiff> {
-    compare_columns(column_order, &source.columns, &target.columns)
+    compare_columns(rules, &source.columns, &target.columns)
 }
 
 fn build_column_differences(
+    rules: ColumnRules,
     columns: BTreeMap<String, (Option<ColumnSnapshot>, Option<ColumnSnapshot>)>,
     source_columns: &[(String, ColumnSnapshot)],
     target_columns: &[(String, ColumnSnapshot)],
@@ -430,6 +482,7 @@ fn build_column_differences(
         .filter_map(|(name, (source, target))| match (&source, &target) {
             (Some(source_details), Some(target_details)) => {
                 let changed_fields = changed_fields(
+                    rules,
                     source_details,
                     target_details,
                     source_columns,
@@ -502,7 +555,9 @@ mod tests {
                 nullable: false,
                 default_value: None,
                 primary_key: column == "id",
+                primary_key_ordinal: (column == "id").then_some(1),
                 extra: String::new(),
+                generation_expression: None,
                 comment: String::new(),
             },
         }
@@ -574,7 +629,7 @@ mod tests {
         ] {
             let result = compare_schema_snapshots(
                 DatabaseType::MySql,
-                mysql::COLUMN_ORDER,
+                mysql::COLUMN_RULES,
                 &mysql::CASE_SENSITIVE_NAME_KEYS,
                 endpoint("source", "源端", "app"),
                 endpoint("target", "目标端", "app"),
@@ -599,7 +654,7 @@ mod tests {
         ] {
             let result = compare_schema_snapshots(
                 DatabaseType::MySql,
-                mysql::COLUMN_ORDER,
+                mysql::COLUMN_RULES,
                 &mysql::CASE_SENSITIVE_NAME_KEYS,
                 endpoint("source", "源端", "app"),
                 endpoint("target", "目标端", "app"),
@@ -631,7 +686,7 @@ mod tests {
 
         let result = compare_schema_snapshots(
             DatabaseType::MySql,
-            mysql::COLUMN_ORDER,
+            mysql::COLUMN_RULES,
             &mysql::CASE_SENSITIVE_NAME_KEYS,
             endpoint("source", "源端", "app"),
             endpoint("target", "目标端", "app"),
@@ -657,6 +712,40 @@ mod tests {
     }
 
     #[test]
+    fn key_order_is_reported_only_between_key_columns() {
+        let table = |ordinals: [Option<u32>; 2]| {
+            let rows = ["p", "q"].into_iter().zip(ordinals).zip(1..);
+            let rows = rows.map(|((name, ordinal), position)| {
+                let mut row = row("memberships", name, position, "int");
+                row.details.primary_key = ordinal.is_some();
+                row.details.primary_key_ordinal = ordinal;
+                row
+            });
+            rows_to_tables(rows.collect()).remove(0)
+        };
+        let changes = |source, target| {
+            compare_table_columns(sqlite::COLUMN_RULES, &table(source), &table(target))
+                .into_iter()
+                .map(|column| (column.name, column.changed_fields.join(",")))
+                .collect::<Vec<_>>()
+        };
+        let forward = [Some(1), Some(2)];
+        let changed = |name: &str, field: &str| (name.to_string(), field.to_string());
+        assert!(changes(forward, forward).is_empty());
+        assert_eq!(
+            changes(forward, [Some(2), Some(1)]),
+            [
+                changed("p", "primary_key_ordinal"),
+                changed("q", "primary_key_ordinal")
+            ]
+        );
+        assert_eq!(
+            changes(forward, [Some(1), None]),
+            [changed("q", "primary_key")]
+        );
+    }
+
+    #[test]
     fn column_order_ignores_position_offsets_only_where_columns_cannot_be_reordered() {
         let table = |columns: &[(&str, u32)]| {
             let rows = columns
@@ -664,37 +753,34 @@ mod tests {
                 .map(|(name, position)| row("users", name, *position, "bigint"));
             rows_to_tables(rows.collect()).remove(0)
         };
-        let reordered = |column_order, source: &[(&str, u32)], target: &[(&str, u32)]| {
-            compare_table_columns(column_order, &table(source), &table(target))
+        let reordered = |rules, source: &[(&str, u32)], target: &[(&str, u32)]| {
+            compare_table_columns(rules, &table(source), &table(target))
                 .into_iter()
                 .filter(|column| column.changed_fields == ["ordinal_position"])
                 .map(|column| column.name)
                 .collect::<Vec<_>>()
         };
         let gapped = [("a", 1), ("b", 3)];
-        for column_order in [
-            postgres::COLUMN_ORDER,
-            sqlserver::COLUMN_ORDER,
-            sqlite::COLUMN_ORDER,
+        for rules in [
+            postgres::COLUMN_RULES,
+            sqlserver::COLUMN_RULES,
+            sqlite::COLUMN_RULES,
         ] {
             for target in [
                 &[("a", 1), ("b", 2)][..],
                 &[("a", 1), ("x", 2), ("b", 3)],
                 &[("x", 1), ("a", 2), ("b", 4), ("y", 5)],
             ] {
-                assert!(reordered(column_order, &gapped, target).is_empty());
-                assert!(reordered(column_order, target, &gapped).is_empty());
+                assert!(reordered(rules, &gapped, target).is_empty());
+                assert!(reordered(rules, target, &gapped).is_empty());
             }
-            assert_eq!(
-                reordered(column_order, &gapped, &[("b", 1), ("a", 3)]),
-                ["a", "b"]
-            );
+            assert_eq!(reordered(rules, &gapped, &[("b", 1), ("a", 3)]), ["a", "b"]);
         }
         // 可以调整字段位置的数据库按实际位置比较。
-        for column_order in [mysql::COLUMN_ORDER, clickhouse::COLUMN_ORDER] {
+        for rules in [mysql::COLUMN_RULES, clickhouse::COLUMN_RULES] {
             assert_eq!(
                 reordered(
-                    column_order,
+                    rules,
                     &[("a", 1), ("b", 2)],
                     &[("a", 1), ("x", 2), ("b", 3)]
                 ),
@@ -713,13 +799,15 @@ mod tests {
             nullable: true,
             default_value: Some("0".to_string()),
             primary_key: false,
+            primary_key_ordinal: None,
             extra: "identity".to_string(),
+            generation_expression: Some("a + 1".to_string()),
             comment: "新注释".to_string(),
         };
 
         let result = compare_schema_snapshots(
             DatabaseType::MySql,
-            mysql::COLUMN_ORDER,
+            mysql::COLUMN_RULES,
             &mysql::CASE_SENSITIVE_NAME_KEYS,
             endpoint("source", "源端", "app"),
             endpoint("target", "目标端", "app"),
@@ -738,13 +826,14 @@ mod tests {
                 "default_value",
                 "primary_key",
                 "extra",
+                "generation_expression",
                 "comment"
             ]
         );
 
         let identical = compare_schema_snapshots(
             DatabaseType::MySql,
-            mysql::COLUMN_ORDER,
+            mysql::COLUMN_RULES,
             &mysql::CASE_SENSITIVE_NAME_KEYS,
             endpoint("source", "源端", "app"),
             endpoint("target", "目标端", "app"),

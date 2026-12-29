@@ -5,7 +5,7 @@ use sha2::{Digest, Sha256};
 
 use crate::db_ws::db::adapter::DatabaseAdapter;
 use crate::db_ws::db::schema_compare::{
-    align_source_names, compare_table_columns, ColumnOrder, NameConflicts, NameKeys, TableSnapshot,
+    align_source_names, compare_table_columns, ColumnRules, NameConflicts, NameKeys, TableSnapshot,
 };
 use crate::db_ws::models::types::{
     DatabaseSyncBlocker, DatabaseSyncOperation, DatabaseSyncOperationKind, DatabaseSyncPlanSummary,
@@ -239,7 +239,7 @@ pub trait SyncDialect: Send + Sync {
     /// 错误信息中使用的引擎名称。
     fn name(&self) -> &'static str;
 
-    fn column_order(&self) -> ColumnOrder;
+    fn column_rules(&self) -> ColumnRules;
 
     /// 元数据是否由本引擎读取。
     fn owns_table_metadata(&self, metadata: &TableSyncMetadata) -> bool;
@@ -369,7 +369,7 @@ pub(crate) fn build_database_sync_preview(
         let target_metadata = target.metadata.get(table_name);
         let public_difference = match (source_table, target_table) {
             (Some(source_table), Some(target_table)) => {
-                !compare_table_columns(dialect.column_order(), source_table, target_table)
+                !compare_table_columns(dialect.column_rules(), source_table, target_table)
                     .is_empty()
             }
             _ => true,
@@ -688,7 +688,9 @@ mod tests {
                     nullable: false,
                     default_value: None,
                     primary_key: true,
+                    primary_key_ordinal: None,
                     extra: String::new(),
+                    generation_expression: None,
                     comment: String::new(),
                 },
             )],
@@ -853,7 +855,9 @@ mod tests {
             nullable: true,
             default_value: None,
             primary_key: false,
+            primary_key_ordinal: None,
             extra: String::new(),
+            generation_expression: None,
             comment: String::new(),
         };
         assert_eq!(
@@ -951,7 +955,9 @@ mod tests {
                 nullable: false,
                 default_value: None,
                 primary_key: false,
+                primary_key_ordinal: None,
                 extra: String::new(),
+                generation_expression: None,
                 comment: String::new(),
             },
         ));
@@ -1095,7 +1101,7 @@ mod tests {
                 let case = format!("{database_type:?} {source_names:?} {target_names:?}");
                 let compared = compare_schema_snapshots(
                     database_type,
-                    dialect.column_order(),
+                    dialect.column_rules(),
                     keys,
                     endpoint(),
                     endpoint(),
@@ -1117,6 +1123,107 @@ mod tests {
                     assert_eq!(drops, 1, "{case}: {preview:#?}");
                 }
             }
+        }
+    }
+
+    /// 只有主键顺序不同：各引擎都须在对比中列出，并得到可执行的计划或明确的阻断原因。
+    #[test]
+    fn compare_and_preview_agree_on_primary_key_order() {
+        for (database_type, can_execute) in [
+            (DatabaseType::MySql, true),
+            (DatabaseType::Postgres, true),
+            (DatabaseType::SqlServer, true),
+            (DatabaseType::Sqlite, false),
+            (DatabaseType::ClickHouse, false),
+        ] {
+            let with_key = |keys: [(&str, u32); 2]| {
+                let mut table = table("users", "bigint");
+                let details = table.columns.remove(0).1;
+                let mut metadata = native_metadata(database_type);
+                let native = metadata_columns_mut(&mut metadata).remove("id").unwrap();
+                for ((name, ordinal), position) in keys.into_iter().zip(1..) {
+                    let mut details = details.clone();
+                    details.ordinal_position = position;
+                    details.primary_key_ordinal = Some(ordinal);
+                    table.columns.push((name.to_string(), details));
+                    let mut native = native.clone();
+                    if let ColumnSyncMetadata::MySql {
+                        primary_key_ordinal,
+                        ..
+                    }
+                    | ColumnSyncMetadata::Postgres {
+                        primary_key_ordinal,
+                        ..
+                    }
+                    | ColumnSyncMetadata::Sqlite {
+                        primary_key_ordinal,
+                        ..
+                    }
+                    | ColumnSyncMetadata::SqlServer {
+                        primary_key_ordinal,
+                        ..
+                    } = &mut native
+                    {
+                        *primary_key_ordinal = Some(ordinal);
+                    }
+                    metadata_columns_mut(&mut metadata).insert(name.to_string(), native);
+                }
+                if let TableSyncMetadata::ClickHouse {
+                    primary_key,
+                    sorting_key,
+                    engine_full,
+                    ..
+                } = &mut metadata
+                {
+                    let key = if keys[0].1 == 1 { "p, q" } else { "q, p" };
+                    *primary_key = key.to_string();
+                    *sorting_key = key.to_string();
+                    *engine_full = format!("MergeTree ORDER BY ({key})");
+                }
+                SyncSchemaSnapshot {
+                    tables: vec![table],
+                    metadata: BTreeMap::from([("users".to_string(), metadata)]),
+                }
+            };
+            let dialect = dialect(database_type);
+            let source = with_key([("p", 1), ("q", 2)]);
+            let target = with_key([("p", 2), ("q", 1)]);
+            let differences =
+                compare_table_columns(dialect.column_rules(), &source.tables[0], &target.tables[0]);
+            assert_eq!(differences.len(), 2, "{database_type:?}");
+            for difference in differences {
+                assert_eq!(difference.changed_fields, ["primary_key_ordinal"]);
+            }
+            let preview = |target| {
+                build_database_sync_preview(
+                    dialect,
+                    &name_keys(database_type),
+                    &request(vec!["users"], true),
+                    &source,
+                    target,
+                )
+            };
+            let changed = preview(&target).unwrap();
+            assert_eq!(changed.can_execute, can_execute, "{changed:#?}");
+            if can_execute {
+                assert_eq!(changed.operations.len(), 1, "{changed:#?}");
+                assert_eq!(
+                    changed.operations[0].kind,
+                    DatabaseSyncOperationKind::ReplacePrimaryKey
+                );
+                let sql = changed.operations[0].sql.join(";");
+                // 字段定义没有变化，不需要修改字段。
+                assert!(
+                    !sql.contains("MODIFY") && !sql.contains("ALTER COLUMN"),
+                    "{sql}"
+                );
+            } else {
+                assert!(changed.blockers[0].reason.contains("主键"), "{changed:#?}");
+            }
+            assert_eq!(
+                preview(&source).unwrap_err(),
+                "所选表 users 已不存在差异，请重新对比"
+            );
         }
     }
 
@@ -1161,7 +1268,7 @@ mod tests {
                 let (source, target) = (with_default(source), with_default(target));
                 let compared = compare_schema_snapshots(
                     database_type,
-                    dialect.column_order(),
+                    dialect.column_rules(),
                     keys,
                     endpoint(),
                     endpoint(),
@@ -1248,10 +1355,12 @@ mod tests {
     }
 
     #[test]
-    fn build_preview_dispatches_metadata_only_difference_to_mysql_planner() {
+    fn build_preview_dispatches_generation_expression_difference_to_mysql_planner() {
         let mut source_table = table("users", "bigint");
         source_table.columns[0].1.extra = "STORED GENERATED".to_string();
-        let target_table = source_table.clone();
+        source_table.columns[0].1.generation_expression = Some("price * quantity".to_string());
+        let mut target_table = source_table.clone();
+        target_table.columns[0].1.generation_expression = Some("price + quantity".to_string());
         let source = SyncSchemaSnapshot {
             tables: vec![source_table],
             metadata: mysql_metadata("price * quantity", "InnoDB"),
@@ -1314,7 +1423,9 @@ mod tests {
                 nullable: true,
                 default_value: None,
                 primary_key: false,
+                primary_key_ordinal: None,
                 extra: String::new(),
+                generation_expression: None,
                 comment: String::new(),
             },
         ));
@@ -1877,7 +1988,9 @@ mod tests {
                 nullable: false,
                 default_value: None,
                 primary_key: true,
+                primary_key_ordinal: None,
                 extra: String::new(),
+                generation_expression: None,
                 comment: String::new(),
             },
         );
@@ -1889,7 +2002,9 @@ mod tests {
                 nullable: false,
                 default_value: None,
                 primary_key: false,
+                primary_key_ordinal: None,
                 extra: String::new(),
+                generation_expression: None,
                 comment: String::new(),
             },
         );

@@ -57,7 +57,11 @@ pub struct ColumnSnapshot {
     pub nullable: bool,
     pub default_value: Option<String>,
     pub primary_key: bool,
+    /// 在主键中的位置，从 1 开始。
+    pub primary_key_ordinal: Option<u32>,
     pub extra: String,
+    /// 生成列表达式的 SQL 原文；SQL Server 与 ClickHouse 分别放在 `extra` 和 `default_value` 中。
+    pub generation_expression: Option<String>,
     pub comment: String,
 }
 
