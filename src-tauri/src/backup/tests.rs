@@ -1,4 +1,5 @@
 use super::*;
+use crate::{api_ws::vault::ApiVault, redis_ws::RedisAppState};
 
 #[test]
 fn encrypted_backup_rejects_wrong_password_tampering_and_versions() {
@@ -461,7 +462,8 @@ fn merge_appends_database_and_redis_entries_after_existing_ones() {
     let mut imported = fixture();
     imported.remap(Mode::Merge).unwrap();
     let redis_id = imported.redis.profiles[0].id.clone();
-    imported.append_existing(&existing.database, &existing.redis);
+    imported.database.append(&existing.database);
+    imported.redis.append(&existing.redis);
 
     let database = &imported.database;
     assert_eq!(database.groups.len(), 2);

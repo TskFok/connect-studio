@@ -1,3 +1,4 @@
+pub(crate) mod backup;
 pub mod commands;
 pub mod db;
 pub mod diagnostic;

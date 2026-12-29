@@ -1,9 +1,13 @@
-use crate::api_ws::vault::ApiVault;
+//! 接口工作台的整体备份接口。
+//!
+//! 接口数据库以 `api_backup` 的名称附加到终端库的连接上，两者在同一个事务中写入。
+
+use super::vault::ApiVault;
+use crate::shared::backup::{invalid, sql_error, Mode};
 use rusqlite::Connection;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
-
-use super::{invalid, Mode};
+use tauri::{AppHandle, Manager, Runtime};
 
 macro_rules! row {
     ($name:ident, $fields:ident, {$($field:ident: $type:ty),+ $(,)?}) => {
@@ -46,9 +50,56 @@ struct Module {
 }
 
 #[derive(Default, Serialize, Deserialize, specta::Type)]
-pub(super) struct ApiBackup {
+pub(crate) struct ApiBackup {
     projects: Vec<Project>,
     favorites: Vec<FavoriteRow>,
+}
+
+/// 把接口数据库附加到 `conn` 后执行 `operation`，结束时分离。
+pub(crate) fn with_attached<R: Runtime, T>(
+    app: &AppHandle<R>,
+    conn: &mut Connection,
+    operation: impl FnOnce(&mut Connection) -> Result<T, String>,
+) -> Result<T, String> {
+    let path = app
+        .path()
+        .app_config_dir()
+        .map_err(|_| "无法定位接口项目数据库。")?
+        .join("connect-studio.db");
+    if !path.is_file() {
+        return Err("接口项目数据库尚未初始化。".into());
+    }
+    conn.execute(
+        "ATTACH DATABASE ?1 AS api_backup",
+        [path.to_str().ok_or("接口数据库路径无效。")?],
+    )
+    .map_err(sql_error)?;
+    let result = operation(conn);
+    let detached = conn
+        .execute_batch("DETACH DATABASE api_backup")
+        .map_err(sql_error);
+    match result {
+        Ok(value) => detached.map(|()| value),
+        Err(error) => Err(error),
+    }
+}
+
+/// 读取附加的接口数据库，敏感字段已解密。
+pub(crate) fn export<R: Runtime>(
+    app: &AppHandle<R>,
+    conn: &Connection,
+) -> Result<ApiBackup, String> {
+    read(conn, &app.state::<ApiVault>())
+}
+
+/// 写入附加的接口数据库，敏感字段用本机密钥重新加密。
+pub(crate) fn import<R: Runtime>(
+    app: &AppHandle<R>,
+    conn: &Connection,
+    backup: ApiBackup,
+    mode: Mode,
+) -> Result<(), String> {
+    write(conn, backup, mode, &app.state::<ApiVault>())
 }
 
 fn read_rows<T: DeserializeOwned>(
@@ -69,7 +120,7 @@ fn read_rows<T: DeserializeOwned>(
     serde_json::from_str(&json).map_err(|_| invalid("接口数据库记录"))
 }
 
-pub(super) fn read(conn: &Connection, vault: &ApiVault) -> Result<ApiBackup, String> {
+pub(crate) fn read(conn: &Connection, vault: &ApiVault) -> Result<ApiBackup, String> {
     let projects: Vec<ProjectRow> = read_rows(conn, "projects", PROJECT, "sort_order, id")?;
     let modules: Vec<ModuleRow> = read_rows(conn, "modules", MODULE, "sort_order, id")?;
     let endpoints: Vec<EndpointRow> = read_rows(conn, "api_endpoints", ENDPOINT, "sort_order, id")?;
@@ -133,7 +184,8 @@ impl ApiBackup {
         Ok(())
     }
 
-    pub(super) fn counts(&self) -> (usize, usize, usize, usize) {
+    /// 项目数、模块数、接口数、收藏数。
+    pub(crate) fn counts(&self) -> (usize, usize, usize, usize) {
         let modules = self.projects.iter().flat_map(|p| &p.modules);
         (
             self.projects.len(),
@@ -143,7 +195,7 @@ impl ApiBackup {
         )
     }
 
-    pub(super) fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         let (mut projects, mut modules, mut endpoints, mut favorites) = Default::default();
         for project in &self.projects {
             if !valid_id(&mut projects, project.row.id)
@@ -210,7 +262,7 @@ fn next(value: &mut i64) -> Result<i64, String> {
     Ok(*value)
 }
 
-pub(super) fn write(
+pub(crate) fn write(
     conn: &Connection,
     mut backup: ApiBackup,
     mode: Mode,

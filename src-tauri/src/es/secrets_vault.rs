@@ -357,7 +357,7 @@ impl EsSecretsVault {
         })
     }
 
-    pub(crate) fn backup_values(
+    pub(super) fn backup_values(
         &self,
     ) -> Result<std::collections::BTreeMap<String, String>, String> {
         self.with_read(|vault| {
@@ -369,7 +369,7 @@ impl EsSecretsVault {
         })
     }
 
-    pub(crate) fn restore_backup_values(
+    pub(super) fn restore_backup_values(
         &self,
         values: &std::collections::BTreeMap<String, String>,
     ) -> Result<(), String> {

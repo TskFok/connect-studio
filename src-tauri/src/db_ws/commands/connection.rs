@@ -20,7 +20,7 @@ struct StorageFile {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
-pub(crate) struct ConnectionStorageData {
+pub(in crate::db_ws) struct ConnectionStorageData {
     #[serde(default)]
     pub connections: Vec<ConnectionConfig>,
     #[serde(default)]
@@ -192,11 +192,11 @@ where
 /// 从文件加载已保存的连接配置（内部使用，返回解密后的完整配置）
 static CONNECTION_STORAGE_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
 
-pub(crate) fn lock_connection_storage() -> parking_lot::MutexGuard<'static, ()> {
+pub(in crate::db_ws) fn lock_connection_storage() -> parking_lot::MutexGuard<'static, ()> {
     CONNECTION_STORAGE_LOCK.lock()
 }
 
-pub(crate) fn load_connection_storage_internal<R: Runtime>(
+pub(in crate::db_ws) fn load_connection_storage_internal<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<ConnectionStorageData, String> {
     let file_path = get_connections_file(app)?;
@@ -215,7 +215,7 @@ pub(crate) fn load_saved_connections_internal(
 }
 
 /// 保存连接配置到文件（加密存储）
-pub(crate) fn save_connection_storage_to_file<R: Runtime>(
+pub(in crate::db_ws) fn save_connection_storage_to_file<R: Runtime>(
     app: &AppHandle<R>,
     storage_data: &ConnectionStorageData,
 ) -> Result<(), String> {

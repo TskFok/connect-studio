@@ -1,4 +1,5 @@
 mod ai_stream;
+pub(crate) mod backup;
 mod http_client_pool;
 mod http_response_reader;
 mod secrets_vault;

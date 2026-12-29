@@ -7,6 +7,7 @@ use tauri::Manager;
 
 use crate::shared::{master_key::MasterKeyProvider, terminal_hosts::TerminalHosts};
 
+pub(crate) mod backup;
 pub mod commands;
 pub mod domain;
 pub mod error;

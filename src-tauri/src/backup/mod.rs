@@ -1,7 +1,9 @@
-mod api;
-mod es;
-mod redis;
-mod terminal;
+//! 整体备份：文件格式与加密、跨工作台的 ID 映射、执行顺序和失败恢复。
+//!
+//! 各工作台的数据只通过其 `backup` 模块读写，`module_dependencies` 测试会检查这一点。
+//!
+//! 加锁顺序固定为：整体备份操作 → Redis CLI（仅还原）→ Redis 连接配置 → 数据库连接文件
+//! → Redis 连接标签 → 终端库。
 
 use aes_gcm::{
     aead::{Aead, KeyInit, Payload as AeadPayload},
@@ -12,27 +14,22 @@ use parking_lot::Mutex;
 use rand_core::{OsRng, RngCore};
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::BTreeSet;
 use tauri::{AppHandle, Manager, Runtime};
 use uuid::Uuid;
 
 use crate::{
-    api_ws::vault::ApiVault,
-    db_ws::{
-        commands::connection::{
-            load_connection_storage_internal, lock_connection_storage,
-            save_connection_storage_to_file, ConnectionStorageData,
-        },
-        db::connection::{ConnectionManager, DisconnectMode},
-        DbAppState,
+    api_ws::backup as api,
+    db_ws::backup as database,
+    es::backup as es,
+    redis_ws::backup as redis,
+    shared::{
+        backup::{id_map, invalid, sql_error, Mode},
+        local_paths::LocalPathGrants,
+        private_files::write_private_file,
     },
-    es::EsSecretsVault,
-    redis_ws::{
-        commands::local_products::CONNECTION_TAGS_LOCK, redis::RedisOperations, RedisAppState,
-    },
-    shared::{local_paths::LocalPathGrants, private_files::write_private_file},
     startup::StartupReport,
-    terminal::db::Database,
+    terminal::backup as terminal,
 };
 
 const FORMAT: &str = "connect-studio-backup";
@@ -40,16 +37,6 @@ const ENCRYPTED_FORMAT: &str = "connect-studio-backup-encrypted";
 const VERSION: u32 = 1;
 const SALT: usize = 16;
 const NONCE: usize = 12;
-
-type IdMap = HashMap<String, String>;
-
-#[derive(Clone, Copy, Deserialize, PartialEq, Eq, specta::Type)]
-#[serde(rename = "BackupMode")]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum Mode {
-    Merge,
-    Replace,
-}
 
 #[derive(Serialize, Deserialize, specta::Type)]
 struct Envelope {
@@ -68,26 +55,10 @@ struct Backup {
     // Existing profiles may reference a host that was deleted before export.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     missing_terminal_hosts: Vec<String>,
-    #[serde(deserialize_with = "read_database_backup")]
-    database: ConnectionStorageData,
+    database: database::DatabaseBackup,
     redis: redis::RedisBackup,
     elasticsearch: es::EsBackup,
     api: api::ApiBackup,
-}
-
-fn read_database_backup<'de, D: serde::Deserializer<'de>>(
-    de: D,
-) -> Result<ConnectionStorageData, D::Error> {
-    #[derive(Deserialize, specta::Type)]
-    struct DatabaseBackup {
-        connections: Vec<crate::db_ws::models::types::ConnectionConfig>,
-        groups: Vec<crate::db_ws::models::types::ConnectionGroup>,
-    }
-    let backup = DatabaseBackup::deserialize(de)?;
-    Ok(ConnectionStorageData {
-        groups: backup.groups,
-        connections: backup.connections,
-    })
 }
 
 #[derive(Serialize, specta::Type)]
@@ -113,67 +84,23 @@ pub(crate) struct BackupState {
     operation: tokio::sync::Mutex<()>,
 }
 
-fn invalid(field: &str) -> String {
-    format!("备份内容无效，请检查{field}。")
-}
-
-fn id_map<'a>(
-    ids: impl Iterator<Item = &'a str>,
-    mode: Mode,
-    field: &str,
-) -> Result<IdMap, String> {
-    let mut map = IdMap::new();
-    for id in ids {
-        if id.trim().is_empty() || id.chars().any(char::is_control) || map.contains_key(id) {
-            return Err(invalid(&format!("{field}的 ID 存在空值或重复")));
-        }
-        map.insert(
-            id.to_owned(),
-            match mode {
-                Mode::Merge => Uuid::new_v4().to_string(),
-                Mode::Replace => id.to_owned(),
-            },
-        );
-    }
-    Ok(map)
-}
-
-fn reference<'a>(ids: &'a IdMap, id: &str, field: &str) -> Result<&'a String, String> {
-    ids.get(id)
-        .ok_or_else(|| invalid(&format!("{field}关联的记录不存在")))
-}
-
-fn map_optional_ref(id: &mut Option<String>, ids: &IdMap, field: &str) -> Result<(), String> {
-    if let Some(id) = id {
-        *id = reference(ids, id, field)?.clone();
-    }
-    Ok(())
-}
-
-fn map_entries<T>(
-    entries: BTreeMap<String, T>,
-    ids: &IdMap,
-    field: &str,
-) -> Result<BTreeMap<String, T>, String> {
-    entries
-        .into_iter()
-        .map(|(id, value)| Ok((reference(ids, &id, field)?.clone(), value)))
-        .collect()
-}
-
 impl Backup {
     fn counts(&self) -> BackupCounts {
+        let (terminal_groups, terminal_connections) = self.terminal.counts();
+        let (database_groups, database_connections) = self.database.counts();
+        let (redis_profiles, redis_tags) = self.redis.counts();
+        let (es_connections, es_ssh_profiles, es_requests) = self.elasticsearch.counts();
         let (api_projects, api_modules, api_endpoints, api_favorites) = self.api.counts();
         BackupCounts {
-            terminal_groups: self.terminal.groups.len(),
-            terminal_connections: self.terminal.connections.len(),
-            database_groups: self.database.groups.len(),
-            database_connections: self.database.connections.len(),
-            redis_profiles: self.redis.profiles.len(),
-            redis_tags: self.redis.connection_tags.values().map(Vec::len).sum(),
-            es_connections: self.elasticsearch.connections.len(),
-            es_ssh_profiles: self.elasticsearch.ssh_profiles.len(),
-            es_requests: self.elasticsearch.requests.len(),
+            terminal_groups,
+            terminal_connections,
+            database_groups,
+            database_connections,
+            redis_profiles,
+            redis_tags,
+            es_connections,
+            es_ssh_profiles,
+            es_requests,
             api_projects,
             api_modules,
             api_endpoints,
@@ -183,26 +110,14 @@ impl Backup {
 
     fn terminal_references(&self) -> BTreeSet<&str> {
         self.database
-            .connections
-            .iter()
-            .filter_map(|c| c.ssh.as_ref()?.terminal_ssh_connection_id.as_deref())
-            .chain(
-                self.redis
-                    .profiles
-                    .iter()
-                    .filter_map(|p| p.ssh.as_ref()?.terminal_ssh_connection_id.as_deref()),
-            )
+            .terminal_references()
+            .chain(self.redis.terminal_references())
             .chain(self.elasticsearch.terminal_references())
             .collect()
     }
 
     fn identify_missing_terminal_hosts(&mut self) {
-        let ids: BTreeSet<_> = self
-            .terminal
-            .connections
-            .iter()
-            .map(|connection| connection.id.as_str())
-            .collect();
+        let ids: BTreeSet<_> = self.terminal.host_ids().collect();
         self.missing_terminal_hosts = self
             .terminal_references()
             .difference(&ids)
@@ -211,11 +126,7 @@ impl Backup {
     }
 
     fn remap(&mut self, mode: Mode) -> Result<(), String> {
-        let groups = id_map(
-            self.terminal.groups.iter().map(|g| g.id.as_str()),
-            mode,
-            "终端分组",
-        )?;
+        let groups = self.terminal.group_ids(mode)?;
         let referenced_hosts = self.terminal_references();
         if self
             .missing_terminal_hosts
@@ -226,9 +137,7 @@ impl Backup {
         }
         let terminals = id_map(
             self.terminal
-                .connections
-                .iter()
-                .map(|c| c.id.as_str())
+                .host_ids()
                 .chain(self.missing_terminal_hosts.iter().map(String::as_str)),
             mode,
             "终端连接",
@@ -236,53 +145,11 @@ impl Backup {
         for id in &mut self.missing_terminal_hosts {
             *id = terminals[id].clone();
         }
-        for group in &mut self.terminal.groups {
-            group.id = groups[&group.id].clone();
-        }
-        for connection in &mut self.terminal.connections {
-            map_optional_ref(&mut connection.group_id, &groups, "终端连接分组")?;
-            connection.id = terminals[&connection.id].clone();
-        }
-
-        let groups = id_map(
-            self.database.groups.iter().map(|g| g.id.as_str()),
-            mode,
-            "数据库分组",
-        )?;
-        let connections = id_map(
-            self.database
-                .connections
-                .iter()
-                .map(|c| c.id.as_deref().unwrap_or_default()),
-            mode,
-            "数据库连接",
-        )?;
-        for group in &mut self.database.groups {
-            group.id = groups[&group.id].clone();
-        }
-        for connection in &mut self.database.connections {
-            map_optional_ref(&mut connection.id, &connections, "数据库连接")?;
-            map_optional_ref(&mut connection.group_id, &groups, "数据库连接分组")?;
-            if let Some(ssh) = &mut connection.ssh {
-                map_optional_ref(
-                    &mut ssh.terminal_ssh_connection_id,
-                    &terminals,
-                    "数据库终端 SSH 主机",
-                )?;
-            }
-        }
+        self.terminal.remap(&groups, &terminals)?;
+        self.database.remap(&terminals, mode)?;
         self.redis.remap(&terminals, mode)?;
         self.elasticsearch.remap(&terminals, mode)?;
         self.api.validate()
-    }
-
-    /// 合并还原时保留本机已有的数据库与 Redis 记录，备份内容追加在其后。
-    fn append_existing(&mut self, database: &ConnectionStorageData, redis: &redis::RedisBackup) {
-        let mut merged = database.clone();
-        merged.connections.append(&mut self.database.connections);
-        merged.groups.append(&mut self.database.groups);
-        self.database = merged;
-        self.redis.append(redis);
     }
 }
 
@@ -369,50 +236,21 @@ fn decrypt(content: &str, password: &str) -> Result<Backup, String> {
     Ok(backup)
 }
 
-fn sql_error(error: rusqlite::Error) -> String {
-    format!("备份数据库操作失败：{error}")
-}
-
+/// 终端库与附加的接口数据库共用一个连接，因此可以在同一个事务中读写。
 fn with_databases<R: Runtime, T>(
     app: &AppHandle<R>,
     operation: impl FnOnce(&mut Connection) -> Result<T, String>,
 ) -> Result<T, String> {
-    let state = app.state::<Database>();
-    let mut conn = state.0.lock();
-    let path = app
-        .path()
-        .app_config_dir()
-        .map_err(|_| "无法定位接口项目数据库。")?
-        .join("connect-studio.db");
-    if !path.is_file() {
-        return Err("接口项目数据库尚未初始化。".into());
-    }
-    conn.execute(
-        "ATTACH DATABASE ?1 AS api_backup",
-        [path.to_str().ok_or("接口数据库路径无效。")?],
-    )
-    .map_err(sql_error)?;
-    let result = operation(&mut conn);
-    let detached = conn
-        .execute_batch("DETACH DATABASE api_backup")
-        .map_err(sql_error);
-    match result {
-        Ok(value) => detached.map(|()| value),
-        Err(error) => Err(error),
-    }
+    terminal::with_connection(app, |conn| api::with_attached(app, conn, operation))
 }
 
 fn snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<Backup, String> {
-    let _db_storage = lock_connection_storage();
-    let _tags = CONNECTION_TAGS_LOCK.lock();
-    let redis_state = app.state::<RedisAppState>();
-    let mut redis = redis::RedisBackup::read(&redis_state, false)?;
-    redis
-        .connection_tags
-        .retain(|id, _| redis.profiles.iter().any(|profile| &profile.id == id));
-    let mut elasticsearch = es::EsStore::open(app)?.read()?;
-    elasticsearch.capture_secrets(app.state::<EsSecretsVault>().backup_values()?);
-    let database = load_connection_storage_internal(app)?;
+    // 两个存储的锁持有到函数结束，各部分内容来自同一时刻。
+    let database = database::Storage::lock(app);
+    let redis = redis::Storage::lock(app);
+    let redis_backup = redis.read()?;
+    let elasticsearch = es::Storage::open(app)?.read()?;
+    let database_backup = database.read()?;
     with_databases(app, |conn| {
         let transaction = conn.transaction().map_err(sql_error)?;
         let mut backup = Backup {
@@ -421,10 +259,10 @@ fn snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<Backup, String> {
             exported_at: time::OffsetDateTime::now_utc().unix_timestamp(),
             terminal: terminal::read(&transaction)?,
             missing_terminal_hosts: Vec::new(),
-            database,
-            redis,
+            database: database_backup,
+            redis: redis_backup,
             elasticsearch,
-            api: api::read(&transaction, &app.state::<ApiVault>())?,
+            api: api::export(app, &transaction)?,
         };
         transaction.commit().map_err(sql_error)?;
         backup.identify_missing_terminal_hosts();
@@ -435,32 +273,15 @@ fn snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<Backup, String> {
 
 fn restore<R: Runtime>(
     app: &AppHandle<R>,
-    mut backup: Backup,
+    backup: Backup,
     mode: Mode,
 ) -> Result<Vec<String>, String> {
-    let _db_storage = lock_connection_storage();
-    let _tags = CONNECTION_TAGS_LOCK.lock();
-    let redis_state = app.state::<RedisAppState>();
-    let es_vault = app.state::<EsSecretsVault>();
-    let es_store = es::EsStore::open(app)?;
-    let old_es_secrets = es_vault.backup_values()?;
-    let new_es_secrets = es::import_secrets(&old_es_secrets, &backup.elasticsearch.secrets, mode);
-    let old_redis = redis::RedisBackup::read(&redis_state, mode == Mode::Replace)?;
-    let old_redis_ids: Vec<_> = old_redis
-        .profiles
-        .iter()
-        .map(|profile| profile.id.clone())
-        .collect();
-    let imported_redis_ids: Vec<_> = backup
-        .redis
-        .profiles
-        .iter()
-        .map(|profile| profile.id.clone())
-        .collect();
-    let old_database = load_connection_storage_internal(app)?;
-    if mode == Mode::Merge {
-        backup.append_existing(&old_database, &old_redis);
-    }
+    let database = database::Storage::lock(app);
+    let redis = redis::Storage::lock(app);
+    let mut elasticsearch = es::Storage::open(app)?.begin_restore()?;
+    let mut redis = redis.begin_restore(mode)?;
+    let mut database = database.begin_restore()?;
+    let old_redis_ids = redis.previous_ids();
 
     with_databases(app, |conn| {
         // Stage both SQLite databases in a single transaction. Apply the other
@@ -469,41 +290,20 @@ fn restore<R: Runtime>(
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(sql_error)?;
         terminal::write(&tx, &backup.terminal, mode)?;
-        api::write(&tx, backup.api, mode, &app.state::<ApiVault>())?;
-        let mut db_written = false;
-        let mut redis_started = false;
-        let mut es_vault_written = false;
-        let mut es_store_started = false;
+        api::import(app, &tx, backup.api, mode)?;
         let result = (|| {
-            save_connection_storage_to_file(app, &backup.database)?;
-            db_written = true;
-            redis_started = true;
-            backup.redis.write(
-                &redis_state,
-                if mode == Mode::Replace {
-                    &old_redis_ids
-                } else {
-                    &[]
-                },
-                mode == Mode::Replace,
-            )?;
-            es_vault.restore_backup_values(&new_es_secrets)?;
-            es_vault_written = true;
-            es_store_started = true;
-            es_store.write(&backup.elasticsearch, mode)?;
+            database.write(backup.database, mode)?;
+            redis.write(backup.redis)?;
+            elasticsearch.write(&backup.elasticsearch, mode)?;
             tx.commit().map_err(sql_error)
         })();
         if let Err(error) = result {
             let mut rollback_errors = Vec::new();
             for rollback in [
-                es_store_started.then(|| es_store.rollback()),
-                es_vault_written.then(|| es_vault.restore_backup_values(&old_es_secrets)),
-                redis_started.then(|| old_redis.write(&redis_state, &imported_redis_ids, false)),
-                db_written.then(|| save_connection_storage_to_file(app, &old_database)),
-            ]
-            .into_iter()
-            .flatten()
-            {
+                elasticsearch.rollback(),
+                redis.rollback(),
+                database.rollback(),
+            ] {
                 if let Err(error) = rollback {
                     rollback_errors.push(error);
                 }
@@ -532,8 +332,7 @@ pub(crate) async fn export_global_backup(
     let path = app.state::<LocalPathGrants>().take_save_file(&path)?;
     let state = app.state::<BackupState>();
     let _operation = state.operation.lock().await;
-    let redis = app.state::<RedisAppState>();
-    let _profiles = redis.redis.profile_transaction().await;
+    let _profiles = redis::lock_profiles(&app).await;
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let backup = snapshot(&handle)?;
@@ -601,9 +400,7 @@ pub(crate) async fn apply_global_backup(
         pending.take().ok_or("备份校验已失效。")?.1
     };
     let counts = backup.counts();
-    let redis = app.state::<RedisAppState>();
-    let _cli = redis.cli.lifecycle_guard().await;
-    let _profiles = redis.redis.profile_transaction().await;
+    let _connections = redis::lock_connections(&app).await;
     let handle = app.clone();
     let old_redis_ids = tauri::async_runtime::spawn_blocking(move || {
         if mode == Mode::Merge {
@@ -614,24 +411,8 @@ pub(crate) async fn apply_global_backup(
     .await
     .map_err(|_| "还原备份任务被中断。")??;
     if mode == Mode::Replace {
-        for id in old_redis_ids {
-            redis
-                .redis
-                .close_connection(&id)
-                .await
-                .map_err(redis::redis_error)?;
-            redis.cli.close_connection(&id).await;
-        }
-        let db = app.state::<DbAppState>();
-        let active_ids = db.connection_manager.lock().await.active_connection_ids();
-        for id in active_ids {
-            ConnectionManager::disconnect_managed(
-                &db.connection_manager,
-                &id,
-                DisconnectMode::Force,
-            )
-            .await?;
-        }
+        redis::close_connections(&app, &old_redis_ids).await?;
+        database::disconnect_all(&app).await?;
     }
     Ok(counts)
 }

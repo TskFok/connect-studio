@@ -1,3 +1,12 @@
+//! Elasticsearch 工作台的整体备份接口。
+//!
+//! 连接、SSH 通道和保存的请求由前端写入 store 插件的文件，凭据在 Rust 管理的金库中。
+
+use super::EsSecretsVault;
+use crate::shared::{
+    backup::{id_map, invalid, reference, IdMap, Mode},
+    private_files::write_private_file,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -5,12 +14,8 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 use tauri_plugin_store::{resolve_store_path, Store, StoreExt};
-
-use crate::shared::private_files::write_private_file;
-
-use super::{id_map, invalid, reference, IdMap, Mode};
 
 const COLD: &str = "app-state-v2";
 const HOT: &str = "app-state-hot-v2";
@@ -18,11 +23,11 @@ const LEGACY: &str = "app-state";
 const AI_KEY: &str = "ai:api-key";
 const AI_ORIGIN: &str = "ai:api-key-origin";
 
-pub(super) type Secrets = BTreeMap<String, String>;
+pub(crate) type Secrets = BTreeMap<String, String>;
 
 #[derive(Default, Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub(super) struct EsBackup {
+pub(crate) struct EsBackup {
     pub connections: Vec<Value>,
     pub ssh_profiles: Vec<Value>,
     pub requests: Vec<Value>,
@@ -97,7 +102,16 @@ fn remap_secret_key(key: &str, connections: &IdMap, ssh_profiles: &IdMap) -> Opt
 }
 
 impl EsBackup {
-    pub(super) fn remap(&mut self, terminal_ids: &IdMap, mode: Mode) -> Result<(), String> {
+    /// 连接数、SSH 通道数、请求数。
+    pub(crate) fn counts(&self) -> (usize, usize, usize) {
+        (
+            self.connections.len(),
+            self.ssh_profiles.len(),
+            self.requests.len(),
+        )
+    }
+
+    pub(crate) fn remap(&mut self, terminal_ids: &IdMap, mode: Mode) -> Result<(), String> {
         let connections = id_map(self.connections.iter().map(id), mode, "Elasticsearch 连接")?;
         let mut profiles = id_map(
             self.ssh_profiles.iter().map(id),
@@ -223,7 +237,7 @@ impl EsBackup {
         Ok(())
     }
 
-    pub(super) fn terminal_references(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn terminal_references(&self) -> impl Iterator<Item = &str> {
         let legacy: HashSet<_> = self.ssh_profiles.iter().map(id).collect();
         self.connections
             .iter()
@@ -244,7 +258,7 @@ impl EsBackup {
             )
     }
 
-    pub(super) fn capture_secrets(&mut self, secrets: Secrets) {
+    fn capture_secrets(&mut self, secrets: Secrets) {
         let connections = self
             .connections
             .iter()
@@ -262,7 +276,7 @@ impl EsBackup {
     }
 }
 
-pub(super) struct EsStore<R: Runtime> {
+struct EsStore<R: Runtime> {
     cold: Arc<Store<R>>,
     hot: Arc<Store<R>>,
     cold_path: PathBuf,
@@ -283,7 +297,7 @@ fn local_error(error: impl std::fmt::Display) -> String {
 }
 
 impl<R: Runtime> EsStore<R> {
-    pub(super) fn open(app: &AppHandle<R>) -> Result<Self, String> {
+    fn open(app: &AppHandle<R>) -> Result<Self, String> {
         let cold_path = resolve_store_path(app, "cs-es-store.json").map_err(local_error)?;
         let hot_path = resolve_store_path(app, "cs-es-hot.json").map_err(local_error)?;
         let cold = app
@@ -313,7 +327,7 @@ impl<R: Runtime> EsStore<R> {
         })
     }
 
-    pub(super) fn read(&self) -> Result<EsBackup, String> {
+    fn read(&self) -> Result<EsBackup, String> {
         let Some(cold) = self
             .previous_cold
             .as_ref()
@@ -339,7 +353,7 @@ impl<R: Runtime> EsStore<R> {
         })
     }
 
-    pub(super) fn write(&self, backup: &EsBackup, mode: Mode) -> Result<(), String> {
+    fn write(&self, backup: &EsBackup, mode: Mode) -> Result<(), String> {
         let mut current = self.read()?;
         let mut cold = self
             .previous_cold
@@ -398,7 +412,7 @@ impl<R: Runtime> EsStore<R> {
         save(&self.cold, &self.cold_path)
     }
 
-    pub(super) fn rollback(&self) -> Result<(), String> {
+    fn rollback(&self) -> Result<(), String> {
         fn restore<R: Runtime>(store: &Store<R>, key: &str, value: &Option<Value>) {
             match value {
                 Some(value) => store.set(key, value.clone()),
@@ -416,7 +430,7 @@ impl<R: Runtime> EsStore<R> {
     }
 }
 
-pub(super) fn import_secrets(current: &Secrets, incoming: &Secrets, mode: Mode) -> Secrets {
+pub(crate) fn import_secrets(current: &Secrets, incoming: &Secrets, mode: Mode) -> Secrets {
     if mode == Mode::Replace {
         return incoming.clone();
     }
@@ -428,4 +442,70 @@ pub(super) fn import_secrets(current: &Secrets, incoming: &Secrets, mode: Mode) 
             .map(|(key, value)| (key.clone(), value.clone())),
     );
     merged
+}
+
+pub(crate) struct Storage<'a, R: Runtime> {
+    store: EsStore<R>,
+    vault: &'a EsSecretsVault,
+}
+
+impl<'a, R: Runtime> Storage<'a, R> {
+    pub(crate) fn open(app: &'a AppHandle<R>) -> Result<Self, String> {
+        Ok(Self {
+            store: EsStore::open(app)?,
+            vault: app.state::<EsSecretsVault>().inner(),
+        })
+    }
+
+    pub(crate) fn read(&self) -> Result<EsBackup, String> {
+        let mut backup = self.store.read()?;
+        backup.capture_secrets(self.vault.backup_values()?);
+        Ok(backup)
+    }
+
+    /// 读取现有凭据，供合并和回滚使用；其余数据已在 `open` 时读取。
+    pub(crate) fn begin_restore(self) -> Result<Restore<'a, R>, String> {
+        Ok(Restore {
+            previous_secrets: self.vault.backup_values()?,
+            storage: self,
+            secrets_written: false,
+        })
+    }
+}
+
+pub(crate) struct Restore<'a, R: Runtime> {
+    storage: Storage<'a, R>,
+    previous_secrets: Secrets,
+    secrets_written: bool,
+}
+
+impl<R: Runtime> Restore<'_, R> {
+    pub(crate) fn write(&mut self, backup: &EsBackup, mode: Mode) -> Result<(), String> {
+        let secrets = import_secrets(&self.previous_secrets, &backup.secrets, mode);
+        // 金库整体替换，失败时仍是原内容；此后的失败需要同时恢复金库和两个 store 文件。
+        self.storage.vault.restore_backup_values(&secrets)?;
+        self.secrets_written = true;
+        self.storage.store.write(backup, mode)
+    }
+
+    /// 恢复写入前的数据；尚未写入时不做任何事。其中一处失败时仍会恢复另一处。
+    pub(crate) fn rollback(&self) -> Result<(), String> {
+        if !self.secrets_written {
+            return Ok(());
+        }
+        let errors: Vec<_> = [
+            self.storage.store.rollback(),
+            self.storage
+                .vault
+                .restore_backup_values(&self.previous_secrets),
+        ]
+        .into_iter()
+        .filter_map(Result::err)
+        .collect();
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("；"))
+        }
+    }
 }
