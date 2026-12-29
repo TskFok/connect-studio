@@ -10,7 +10,7 @@ use crate::db_ws::db::sql_import::{
 use crate::db_ws::db::sql_script::{SqlImportDialect, SqlStatementStream, StreamedSqlStatement};
 use crate::db_ws::models::types::{DatabaseType, ImportSqlFileResult, ImportSqlStatementFailure};
 use crate::db_ws::AppState;
-use crate::local_paths::LocalPathGrants;
+use crate::shared::local_paths::LocalPathGrants;
 use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;

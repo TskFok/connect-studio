@@ -1,7 +1,7 @@
 use super::*;
 use crate::db_ws::models::types::DatabaseType;
 use crate::db_ws::AppState;
-use crate::local_paths::LocalPathGrants;
+use crate::shared::local_paths::LocalPathGrants;
 use std::path::Path;
 use tauri::State;
 use tauri::{Listener, Manager};

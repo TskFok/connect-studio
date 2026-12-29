@@ -8,7 +8,6 @@ mod es;
 mod http_client;
 #[cfg(target_os = "macos")]
 mod local_network;
-mod local_paths;
 mod logging;
 #[cfg(target_os = "macos")]
 mod macos_menu;
@@ -109,9 +108,9 @@ pub(crate) fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             api_files::api_open_text_file,
             api_files::api_pick_request_files,
             api_files::api_read_request_file,
-            local_paths::local_pick_save_path,
-            local_paths::local_pick_open_file,
-            local_paths::local_pick_directory,
+            shared::local_paths::local_pick_save_path,
+            shared::local_paths::local_pick_open_file,
+            shared::local_paths::local_pick_directory,
             backup::export_global_backup,
             backup::prepare_global_backup,
             backup::apply_global_backup,
@@ -465,7 +464,7 @@ pub fn run() {
         .manage(file_transfer_commands::TransferCancellationManager::new())
         .manage(db_ws::DbAppState::new())
         .manage(backup::BackupState::default())
-        .manage(local_paths::LocalPathGrants::default())
+        .manage(shared::local_paths::LocalPathGrants::default())
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if !db_ws::confirm_data_task_exit(window.app_handle()) {

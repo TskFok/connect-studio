@@ -3,7 +3,7 @@
 use crate::db_ws::db::sql_export::SqlExportOptions;
 use crate::db_ws::models::types::ExportSqlFileResult;
 use crate::db_ws::AppState;
-use crate::local_paths::LocalPathGrants;
+use crate::shared::local_paths::LocalPathGrants;
 use std::io::BufWriter;
 use tauri::AppHandle;
 use tauri::Emitter;

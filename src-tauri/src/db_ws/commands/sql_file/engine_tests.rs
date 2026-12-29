@@ -7,7 +7,7 @@ use crate::db_ws::models::types::{
     ConnectionConfig, ExportSqlFileResult, ImportSqlFileResult, SqlExecuteResult,
 };
 use crate::db_ws::AppState;
-use crate::local_paths::LocalPathGrants;
+use crate::shared::local_paths::LocalPathGrants;
 use parking_lot::Mutex;
 use serde_json::{json, Value as JsonValue};
 use std::sync::Arc;

@@ -27,11 +27,11 @@ use crate::{
         DbAppState,
     },
     es::EsSecretsVault,
-    local_paths::LocalPathGrants,
     redis_ws::{
         commands::local_products::CONNECTION_TAGS_LOCK,
         persistence::private_file::write_private_file, redis::RedisOperations, RedisAppState,
     },
+    shared::local_paths::LocalPathGrants,
     startup::StartupReport,
     terminal::db::Database,
 };

@@ -1,4 +1,4 @@
-use crate::local_paths::{blocking, confirm_native, LocalPathGrants};
+use crate::shared::local_paths::{blocking, confirm_native, LocalPathGrants};
 use crate::terminal::commands::transfer_progress::ProgressGate;
 use crate::terminal::commands::transfer_targets::validate_file_name;
 use crate::terminal::db::{file_transfer, Database};

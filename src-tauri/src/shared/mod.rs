@@ -3,5 +3,6 @@
 //! 依赖方向为 外壳 / 启动 / 整体备份 → 各工作台 → 公共层。
 //! 公共层不引用任何工作台；需要某个工作台提供的能力时，在此定义接口，由启动时注入实现。
 
+pub(crate) mod local_paths;
 pub(crate) mod master_key;
 pub(crate) mod ssh_transport;

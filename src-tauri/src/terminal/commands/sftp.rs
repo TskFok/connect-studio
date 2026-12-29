@@ -1,4 +1,4 @@
-use crate::local_paths::LocalPathGrants;
+use crate::shared::local_paths::LocalPathGrants;
 use crate::terminal::models::{RemoteDirSnapshot, SftpSessionIdRequest, SftpTransferRequest};
 use crate::terminal::ssh::manager::SessionManager;
 use tauri::State;
