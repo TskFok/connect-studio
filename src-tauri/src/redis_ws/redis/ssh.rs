@@ -16,7 +16,7 @@ use crate::redis_ws::{
     error::AppError,
     persistence::{ConnectionSecrets, HostKeySource, SshHostKeyStore},
 };
-use crate::ssh_transport::{
+use crate::shared::ssh_transport::{
     ChannelOpener, ConnectOptions, Handshake, LocalForward, ProxyStream, SshClient, SshCredential,
     SshError, SshHost,
 };
@@ -452,8 +452,10 @@ pub(super) fn test_forwarding_transport(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ssh_transport::known_hosts::{clear_host_keys, fixtures, fixtures::Verdict};
-    use crate::ssh_transport::test_server::{random_ecdsa_key, random_key, Require, TestServer};
+    use crate::shared::ssh_transport::known_hosts::{clear_host_keys, fixtures, fixtures::Verdict};
+    use crate::shared::ssh_transport::test_server::{
+        random_ecdsa_key, random_key, Require, TestServer,
+    };
     use std::{future::pending, path::PathBuf, sync::atomic::Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 

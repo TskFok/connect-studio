@@ -5,7 +5,7 @@
 use super::db::{connection, require_database, Database};
 use super::models::{AuthType, ConnectionInfo};
 use super::ssh::auth::expand_tilde;
-use crate::ssh_transport::{read_private_key_file, SshCredential, SshHost, SshHostError};
+use crate::shared::ssh_transport::{read_private_key_file, SshCredential, SshHost, SshHostError};
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
@@ -140,7 +140,7 @@ fn unlock(id: &str, text: &str, passphrase: Option<&str>) -> Result<SshCredentia
 #[cfg(test)]
 pub(crate) mod fixtures {
     use super::*;
-    use crate::ssh_transport::test_server::{random_key, Require, TestServer};
+    use crate::shared::ssh_transport::test_server::{random_key, Require, TestServer};
     use crate::terminal::db::create_test_db;
     use crate::terminal::models::CreateConnectionRequest;
     use russh::keys::ssh_key::{Cipher, Kdf, LineEnding};
@@ -249,7 +249,7 @@ pub(crate) mod fixtures {
 mod tests {
     use super::fixtures::*;
     use super::*;
-    use crate::ssh_transport::test_server::random_key;
+    use crate::shared::ssh_transport::test_server::random_key;
 
     fn identities(host: &SshHost) -> Vec<Vec<u8>> {
         host.credentials

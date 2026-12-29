@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 use super::private_file::{lock_private_file, open_private_file, write_private_file};
 use crate::redis_ws::error::AppError;
-use crate::ssh_transport::known_hosts::{
+use crate::shared::ssh_transport::known_hosts::{
     matches_target, save_confirmed_key, HostKeyStatus, KnownHost,
 };
 
@@ -438,8 +438,8 @@ fn supported_algorithm(algorithm: &str) -> bool {
 mod tests {
     use super::*;
 
-    use crate::ssh_transport::known_hosts::{clear_host_keys, fixtures, fixtures::Verdict};
-    use crate::ssh_transport::test_server::{random_ecdsa_key, random_key};
+    use crate::shared::ssh_transport::known_hosts::{clear_host_keys, fixtures, fixtures::Verdict};
+    use crate::shared::ssh_transport::test_server::{random_ecdsa_key, random_key};
     use HostKeySource::{Manual, Terminal};
 
     struct Fixture {

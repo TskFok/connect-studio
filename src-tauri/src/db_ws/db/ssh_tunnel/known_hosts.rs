@@ -89,8 +89,11 @@ pub(super) fn legacy_json_key_changed(
 
 fn clear_known_host_in_dir(dir: &Path, host: &str, port: u16) -> Result<bool, String> {
     let legacy = clear_legacy_json_host(dir, host, port)?;
-    let openssh =
-        crate::ssh_transport::known_hosts::clear_host_keys(&dir.join(OPENSSH_FILE), host, port)?;
+    let openssh = crate::shared::ssh_transport::known_hosts::clear_host_keys(
+        &dir.join(OPENSSH_FILE),
+        host,
+        port,
+    )?;
     Ok(legacy || openssh > 0)
 }
 

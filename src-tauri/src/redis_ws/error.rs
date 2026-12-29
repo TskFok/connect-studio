@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 use thiserror::Error;
 
-use crate::ssh_transport::{known_hosts::KnownHostsError, SshHostError};
+use crate::shared::ssh_transport::{known_hosts::KnownHostsError, SshHostError};
 use crate::terminal::db::DATABASE_UNAVAILABLE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -13,7 +13,7 @@ use crate::redis_ws::{
     persistence::{ConnectionSecrets, SshHostKeyStore},
 };
 
-use crate::ssh_transport::SshHost;
+use crate::shared::ssh_transport::SshHost;
 
 use crate::redis_ws::redis::{
     routed_connection::RoutedClient,

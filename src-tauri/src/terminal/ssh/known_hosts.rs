@@ -1,6 +1,6 @@
 //! 终端工作台的 known_hosts 位置，数据库、Redis 与 ES 复用终端主机时共用此文件。
 //!
-//! 解析、校验、写入与加锁都在 `ssh_transport::known_hosts`。
+//! 解析、校验、写入与加锁都在 `shared::ssh_transport::known_hosts`。
 
 use std::path::PathBuf;
 use tauri::Manager;
@@ -17,8 +17,8 @@ pub(crate) async fn load_known_host(
     app: &tauri::AppHandle,
     host: &str,
     port: u16,
-) -> Result<crate::ssh_transport::known_hosts::KnownHost, String> {
-    use crate::ssh_transport::known_hosts::{ensure_known_hosts_file, KnownHost};
+) -> Result<crate::shared::ssh_transport::known_hosts::KnownHost, String> {
+    use crate::shared::ssh_transport::known_hosts::{ensure_known_hosts_file, KnownHost};
     let path = app_known_hosts_path(app)?;
     let host = host.to_owned();
     tokio::task::spawn_blocking(move || {

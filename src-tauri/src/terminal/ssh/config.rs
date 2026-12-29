@@ -1,4 +1,4 @@
-use crate::ssh_transport::host_key_preference;
+use crate::shared::ssh_transport::host_key_preference;
 use russh::cipher;
 use russh::kex;
 use russh::keys::{Algorithm, EcdsaCurve, HashAlg};

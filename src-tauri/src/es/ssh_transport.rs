@@ -83,7 +83,7 @@ mod tests {
 #[cfg(test)]
 use super::SshTunnelConfig;
 use super::{SshAuthMethod, SshTarget};
-use crate::ssh_transport::{ConnectOptions, Handshake, SshClient};
+use crate::shared::ssh_transport::{ConnectOptions, Handshake, SshClient};
 use parking_lot::Mutex;
 use ring::{
     hmac,
@@ -352,7 +352,7 @@ impl Connection {
     fn fixture() -> Self {
         Self {
             client: None,
-            host_key: crate::ssh_transport::test_server::random_key()
+            host_key: crate::shared::ssh_transport::test_server::random_key()
                 .public_key()
                 .clone(),
         }

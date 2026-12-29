@@ -11,7 +11,7 @@ use super::{
     ssh_transport::{self, guard, stage_deadline, CancellationToken, Connection, Response},
     ConnectionTlsConfig, ConnectionTlsMode, SshHttpRequest,
 };
-use crate::ssh_transport::{ProxyStream, SshClient, SshError};
+use crate::shared::ssh_transport::{ProxyStream, SshClient, SshError};
 use hyper::{client::conn::http1, Request};
 use hyper_util::rt::TokioIo;
 use reqwest::{Body, Url};

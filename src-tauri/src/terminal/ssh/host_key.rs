@@ -1,5 +1,5 @@
 use super::host_key_prompt::cancellation::HostKeyCancellation;
-use crate::ssh_transport::known_hosts::{
+use crate::shared::ssh_transport::known_hosts::{
     classify_server_key, ensure_known_hosts_file, save_confirmed_key, HostKeyStatus,
     KnownHostsError,
 };

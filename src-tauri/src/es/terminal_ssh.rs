@@ -5,10 +5,10 @@ use super::{
     perform_ssh_http_request_registered, ssh_transport, ConnectionAuthConfig, ConnectionTlsConfig,
     HttpResponsePayload, SshHttpRequest, SshTarget,
 };
-use crate::ssh_transport::known_hosts::{
+use crate::shared::ssh_transport::known_hosts::{
     save_confirmed_key, HostKeyStatus, KnownHost, KnownHostsError,
 };
-use crate::ssh_transport::{ConnectOptions, Handshake, SshHost};
+use crate::shared::ssh_transport::{ConnectOptions, Handshake, SshHost};
 use crate::terminal::ssh::known_hosts::app_known_hosts_path;
 use crate::terminal::tunnel_host;
 use russh::keys::{HashAlg, PublicKey};
@@ -163,7 +163,7 @@ fn check_terminal_host(
                 client.disconnect().await;
                 Ok(())
             })
-            .map_err(|error: crate::ssh_transport::SshError| {
+            .map_err(|error: crate::shared::ssh_transport::SshError| {
                 HostCheckError::Ssh(error.to_string())
             })?;
         diagnostics.push("终端 SSH 主机认证成功。".into());
@@ -323,9 +323,11 @@ pub(crate) async fn execute_es_terminal_ssh_http_request(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ssh_transport::known_hosts::{clear_host_keys, fixtures, fixtures::Verdict};
-    use crate::ssh_transport::test_server::{random_ecdsa_key, random_key, Require, TestServer};
-    use crate::ssh_transport::SshCredential;
+    use crate::shared::ssh_transport::known_hosts::{clear_host_keys, fixtures, fixtures::Verdict};
+    use crate::shared::ssh_transport::test_server::{
+        random_ecdsa_key, random_key, Require, TestServer,
+    };
+    use crate::shared::ssh_transport::SshCredential;
     use russh::keys::PrivateKey;
     use std::path::PathBuf;
 

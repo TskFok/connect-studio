@@ -9,7 +9,7 @@ pub async fn ssh_host_key_clear(
 ) -> Result<usize, String> {
     let path = crate::terminal::ssh::known_hosts::app_known_hosts_path(&app)?;
     tokio::task::spawn_blocking(move || {
-        crate::ssh_transport::known_hosts::clear_host_keys(&path, &host, port)
+        crate::shared::ssh_transport::known_hosts::clear_host_keys(&path, &host, port)
     })
     .await
     .map_err(|error| format!("清除 SSH 主机密钥缓存失败：{error}"))?

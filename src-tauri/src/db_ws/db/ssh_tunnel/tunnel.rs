@@ -5,10 +5,10 @@
 
 use crate::db_ws::models::types::{ConnectionConfig, SshConfig};
 use crate::db_ws::terminal_ssh;
-use crate::ssh_transport::known_hosts::{
+use crate::shared::ssh_transport::known_hosts::{
     save_confirmed_key, HostKeyStatus, KnownHost, KnownHostsError,
 };
-use crate::ssh_transport::{
+use crate::shared::ssh_transport::{
     ChannelOpener, ConnectOptions, Handshake, LocalForward, ProxyStream, SshClient, SshCredential,
     SshError, SshHost,
 };
@@ -517,8 +517,8 @@ mod tests {
 
     #[tokio::test]
     async fn shared_trust_cases_are_decided_before_credentials_are_sent() {
-        use crate::ssh_transport::known_hosts::{classify_server_key, fixtures};
-        use crate::ssh_transport::test_server::{Require, TestServer};
+        use crate::shared::ssh_transport::known_hosts::{classify_server_key, fixtures};
+        use crate::shared::ssh_transport::test_server::{Require, TestServer};
         use fixtures::Verdict;
 
         let server = TestServer::start(Require::Password("secret".into())).await;
@@ -560,7 +560,7 @@ mod tests {
 
     #[tokio::test]
     async fn hosts_with_several_keys_negotiate_the_recorded_one() {
-        use crate::ssh_transport::test_server::{
+        use crate::shared::ssh_transport::test_server::{
             random_ecdsa_key, random_key, Require, TestServer,
         };
         let ecdsa = random_ecdsa_key();

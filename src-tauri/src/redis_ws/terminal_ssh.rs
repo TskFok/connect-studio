@@ -5,7 +5,7 @@ use std::sync::Arc;
 use futures_util::future::BoxFuture;
 use tauri::AppHandle;
 
-use crate::ssh_transport::{SshHost, SshHostError};
+use crate::shared::ssh_transport::{SshHost, SshHostError};
 
 pub(crate) trait TerminalSshResolver: Send + Sync {
     fn resolve<'a>(

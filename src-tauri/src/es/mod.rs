@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::Manager;
 
-use crate::ssh_transport::known_hosts::{HostKeyStatus, KnownHost};
-use crate::ssh_transport::{SshCredential, SshHost};
+use crate::shared::ssh_transport::known_hosts::{HostKeyStatus, KnownHost};
+use crate::shared::ssh_transport::{SshCredential, SshHost};
 use russh::keys::{Algorithm, HashAlg, PublicKey};
 
 pub use secrets_vault::EsSecretsVault;

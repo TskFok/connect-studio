@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 use tauri::AppHandle;
 
 use crate::db_ws::models::types::SshConfig;
-use crate::ssh_transport::SshHost;
+use crate::shared::ssh_transport::SshHost;
 
 static APP_HANDLE: OnceLock<AppHandle> = OnceLock::new();
 

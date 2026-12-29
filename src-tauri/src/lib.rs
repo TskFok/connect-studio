@@ -14,7 +14,7 @@ mod logging;
 mod macos_menu;
 pub(crate) mod master_key;
 pub mod redis_ws;
-mod ssh_transport;
+pub(crate) mod shared;
 mod startup;
 mod system_proxy;
 mod terminal;

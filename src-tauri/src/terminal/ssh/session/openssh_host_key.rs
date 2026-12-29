@@ -32,7 +32,7 @@ pub(super) fn app_host_key_options(
     let path = known_hosts_path
         .to_str()
         .ok_or("SSHX 主机密钥缓存路径编码无效。")?;
-    let lookup = crate::ssh_transport::known_hosts::host_key_target(host, port)?;
+    let lookup = crate::shared::ssh_transport::known_hosts::host_key_target(host, port)?;
     let options = [
         format!("UserKnownHostsFile={}", quote_native_argument(path)?),
         "GlobalKnownHostsFile=none".into(),
@@ -622,7 +622,7 @@ pub(super) async fn confirm_unknown_host(
     .await?;
     // 与清缓存及其他保存操作串行；不能在用户查看指纹期间开始。
     let known_hosts_path = crate::terminal::ssh::known_hosts::app_known_hosts_path(app)?;
-    crate::ssh_transport::known_hosts::with_external_writer(
+    crate::shared::ssh_transport::known_hosts::with_external_writer(
         &known_hosts_path,
         save_and_verify(ssh_args, context, &pin, &candidate),
     )
@@ -1081,8 +1081,8 @@ mod tests {
     /// 终端由系统 OpenSSH 判断信任，须与其他工作台共用的解析器得出相同结论。
     #[tokio::test]
     async fn system_ssh_follows_the_shared_trust_cases() {
-        use crate::ssh_transport::known_hosts::{fixtures, fixtures::Verdict, KnownHost};
-        use crate::ssh_transport::test_server::{random_key, Require, TestServer};
+        use crate::shared::ssh_transport::known_hosts::{fixtures, fixtures::Verdict, KnownHost};
+        use crate::shared::ssh_transport::test_server::{random_key, Require, TestServer};
 
         let server =
             TestServer::start_with_keys(Require::Password("secret".into()), vec![random_key()])
@@ -1427,7 +1427,7 @@ mod tests {
             tokio::task::spawn_blocking({
                 let known_hosts = known_hosts.clone();
                 move || {
-                    crate::ssh_transport::known_hosts::clear_host_keys(
+                    crate::shared::ssh_transport::known_hosts::clear_host_keys(
                         &known_hosts,
                         "FIXTURE.LOGICAL.INVALID",
                         port,

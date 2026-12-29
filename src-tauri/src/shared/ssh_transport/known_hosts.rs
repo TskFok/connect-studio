@@ -502,7 +502,7 @@ pub(crate) mod fixtures {
 
     /// `key` 是监听 `127.0.0.1:port` 的服务器出示的密钥。
     pub(crate) fn cases(port: u16, key: &PublicKey) -> Vec<Case> {
-        use crate::ssh_transport::test_server::{random_ecdsa_key, random_key};
+        use crate::shared::ssh_transport::test_server::{random_ecdsa_key, random_key};
         let target = format!("[127.0.0.1]:{port}");
         let wildcard = format!("[127.0.0.*]:{port}");
         let hashed = hashed(&target);

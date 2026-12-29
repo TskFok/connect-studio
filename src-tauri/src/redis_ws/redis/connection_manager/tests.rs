@@ -22,7 +22,7 @@ use crate::redis_ws::{
     persistence::{ConnectionSecrets, ProfileRepository, SecretStore},
 };
 
-use crate::ssh_transport::{SshCredential, SshHost, SshHostError};
+use crate::shared::ssh_transport::{SshCredential, SshHost, SshHostError};
 
 use super::{
     build_client, build_standalone_client, command_result, connection_url,

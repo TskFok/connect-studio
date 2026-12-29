@@ -6,7 +6,7 @@ use crate::es::{
     security_tests::ephemeral_certificate, DiagnosticFailure, ExecuteSshHttpRequestPayload,
     HttpResponsePayload, SshTarget,
 };
-use crate::ssh_transport::known_hosts::KnownHost;
+use crate::shared::ssh_transport::known_hosts::KnownHost;
 use parking_lot::Mutex;
 use russh::{
     keys::{ssh_key::private::Ed25519Keypair, HashAlg, PrivateKey},
@@ -467,7 +467,7 @@ fn terminal_request(url: &str) -> SshHttpRequest {
 /// 只信任 `key` 的信任记录。
 fn known_host(
     directory: &tempfile::TempDir,
-    host: &crate::ssh_transport::SshHost,
+    host: &crate::shared::ssh_transport::SshHost,
     key: &russh::keys::PublicKey,
 ) -> KnownHost {
     let path = directory.path().join("known_hosts");
@@ -512,7 +512,7 @@ fn terminal_hosts_forward_with_every_auth_type_without_sending_the_passphrase() 
 
 #[test]
 fn terminal_sessions_are_reused_only_while_every_credential_is_unchanged() {
-    use crate::ssh_transport::SshCredential;
+    use crate::shared::ssh_transport::SshCredential;
     use crate::terminal::tunnel_host::fixtures;
     let case = &fixtures::cases()[3];
     let (server, mut host) = ssh_transport::SSH_RUNTIME.block_on(fixtures::start(case));
@@ -520,7 +520,7 @@ fn terminal_sessions_are_reused_only_while_every_credential_is_unchanged() {
     let trusted = known_host(&directory, &host, &server.host_key);
     let pool = ssh_transport::SshSessionPool::default();
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let checkout = |host: &crate::ssh_transport::SshHost, known_host: &KnownHost| {
+    let checkout = |host: &crate::shared::ssh_transport::SshHost, known_host: &KnownHost| {
         let target = SshTarget::Terminal { host, known_host };
         pool.checkout_until(target, &cancel, Instant::now() + Duration::from_secs(20))
             .map(|mut lease| lease.reuse())
@@ -540,7 +540,7 @@ fn terminal_sessions_are_reused_only_while_every_credential_is_unchanged() {
     assert!(checkout(&host, &unknown.unwrap())
         .unwrap_err()
         .contains("可信指纹"));
-    let other = crate::ssh_transport::test_server::random_key();
+    let other = crate::shared::ssh_transport::test_server::random_key();
     let changed = known_host(&directory, &host, other.public_key());
     assert!(checkout(&host, &changed).unwrap_err().contains("不符"));
     assert!(server.take_passwords().is_empty());
