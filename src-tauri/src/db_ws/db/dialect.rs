@@ -26,6 +26,8 @@ fn statement_tokens(sql: &str, postgres: bool) -> Option<Vec<String>> {
     let has_comment_mark = |text: &[u8]| text.windows(2).any(|w| w == b"/*" || w == b"*/");
     let mut tokens = Vec::new();
     let mut in_conditional = false;
+    // 上一个未加引号的名称的结束位置，紧随其后的 `.` 是分隔符而不是小数点。
+    let mut name_end = None;
     let mut i = 0;
     while let Some(&byte) = bytes.get(i) {
         let rest = &bytes[i..];
@@ -44,9 +46,14 @@ fn statement_tokens(sql: &str, postgres: bool) -> Option<Vec<String>> {
         if line_comment {
             i += rest
                 .iter()
-                .position(|b| matches!(b, b'\n' | b'\r'))
+                .position(|b| *b == b'\n' || (postgres && *b == b'\r'))
                 .unwrap_or(rest.len());
-            if in_conditional && has_comment_mark(&bytes[start..i]) {
+            let comment = &bytes[start..i];
+            if in_conditional && has_comment_mark(comment) {
+                return None;
+            }
+            // MySQL 的行注释不在单独的回车处结束，但用户可能以为其后的语句会执行。
+            if !postgres && comment.trim_ascii_end().contains(&b'\r') {
                 return None;
             }
             continue;
@@ -71,8 +78,25 @@ fn statement_tokens(sql: &str, postgres: bool) -> Option<Vec<String>> {
             }
             in_conditional = true;
             i += len;
+            // 版本号末尾的数字可能属于内容，并与后面的小数点或指数组成数字。
+            if decimal_end(bytes, i - 1).is_some() {
+                return None;
+            }
             tokens.push(sql[start..i].to_string());
             continue;
+        }
+
+        // MySQL 的 `1.5INTO` 是数字和关键字；`t.1e5into` 中 `.` 之后的则是名称。
+        let may_be_decimal = match byte {
+            b'.' => name_end != Some(i) && rest.get(1).is_some_and(u8::is_ascii_digit),
+            _ => byte.is_ascii_digit() && !bytes[..i].ends_with(b"."),
+        };
+        if !postgres && may_be_decimal {
+            if let Some(end) = decimal_end(bytes, i) {
+                i = end;
+                tokens.push(sql[start..i].to_string());
+                continue;
+            }
         }
 
         if is_word(byte) {
@@ -90,6 +114,7 @@ fn statement_tokens(sql: &str, postgres: bool) -> Option<Vec<String>> {
                 tokens.push(sql[start..i].to_string());
             } else {
                 tokens.push(sql[start..i].to_uppercase());
+                name_end = Some(i);
             }
             continue;
         }
@@ -111,6 +136,27 @@ fn statement_tokens(sql: &str, postgres: bool) -> Option<Vec<String>> {
         tokens.push(sql[start..i].to_string());
     }
     (!in_conditional).then_some(tokens)
+}
+
+/// `start` 处是带小数点或指数的数字时返回其结束位置；整数、十六进制数和以数字开头的名称返回 `None`。
+fn decimal_end(bytes: &[u8], start: usize) -> Option<usize> {
+    let digits_end = |from: usize| {
+        let digits = bytes[from..].iter().take_while(|b| b.is_ascii_digit());
+        from + digits.count()
+    };
+    let mut end = digits_end(start);
+    let has_point = bytes.get(end) == Some(&b'.');
+    if has_point {
+        end = digits_end(end + 1);
+    }
+    let signed = matches!(bytes.get(end + 1), Some(b'+' | b'-'));
+    let exponent = end + 1 + usize::from(signed);
+    let has_exponent = matches!(bytes.get(end), Some(b'e' | b'E'))
+        && bytes.get(exponent).is_some_and(u8::is_ascii_digit);
+    if has_exponent {
+        end = digits_end(exponent);
+    }
+    (has_point || has_exponent).then_some(end)
 }
 
 fn quoted_end(bytes: &[u8], start: usize, backslash_escapes: bool) -> Option<usize> {
@@ -793,6 +839,7 @@ mod tests {
             "/*!50000SELECT f FROM t */",
             "SELECT @@/*!50000ERROR_COUNT */",
             "SELECT 1 /*!99999 ' */, @@error_count -- '",
+            "SELECT 1 -- c\r'\n, @@error_count -- '",
             "SELECT f FROM t WHERE id = :id",
             r"SELECT f, '\', ':a' FROM t",
             "SELECT @@session.Error_Count",
@@ -1117,6 +1164,80 @@ mod tests {
                 "{sql} should be rejected on read-only connections"
             );
         }
+    }
+
+    /// 带小数点或指数的数字到此为止，紧跟的词另算；以数字开头的名称是一个词。
+    #[test]
+    fn mysql_read_only_separates_numbers_from_following_words() {
+        for sql in [
+            "SELECT 1.5, .5, 1., 1e5, 1E+5, 1.5e-1, 0x1F, 0b1 FROM t",
+            "SELECT 1.5a, 1e5 AS b, 1-.5 FROM t WHERE a>.5",
+            "SELECT 1into, t.1into, t.1e5into, d.1.into, 2024_t.5 FROM d.1",
+            "SELECT * FROM 2024_logs WHERE 1a = 1.5",
+            "SELECT 1.5INTO @v",
+            "WITH 1e AS (SELECT 1.5) SELECT * FROM 1e",
+        ] {
+            assert!(
+                MYSQL_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be allowed on read-only connections"
+            );
+        }
+        for sql in [
+            "SELECT 1.5INTO OUTFILE '/tmp/x'",
+            "SELECT 1.INTO OUTFILE '/tmp/x'",
+            "SELECT .5INTO OUTFILE '/tmp/x'",
+            "SELECT 1e5INTO OUTFILE '/tmp/x'",
+            "SELECT 1e+5INTO OUTFILE '/tmp/x'",
+            "SELECT 1.5E-1INTO OUTFILE '/tmp/x'",
+            "SELECT 1.e1INTO OUTFILE '/tmp/x'",
+            "SELECT a+.5INTO OUTFILE '/tmp/x' FROM t",
+            "SELECT 0x1F INTO OUTFILE '/tmp/x'",
+            // 版本号后的数字可能属于内容。
+            "SELECT 1+/*!50000.5INTO OUTFILE '/tmp/x' */",
+            "SELECT /*!5000.INTO OUTFILE '/tmp/x' */",
+            "SELECT /*!500001.INTO OUTFILE '/tmp/x' */",
+            "SELECT /*!500001e1INTO OUTFILE '/tmp/x' */",
+            "SELECT 1./*!50000INTO OUTFILE '/tmp/x' */",
+        ] {
+            assert!(
+                !MYSQL_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+        }
+    }
+
+    /// MySQL 的行注释只在换行符结束。只用回车换行的脚本会被服务器当成一整行，一律拒绝。
+    #[test]
+    fn mysql_read_only_line_comments_do_not_end_at_carriage_return() {
+        for sql in [
+            "-- 说明\r\nSELECT 1 -- a\r\n, 2 # b\r\n",
+            "--\r\nSELECT 1",
+            "#\r\nSELECT 1 # c\r",
+            "SELECT 1,\r2",
+        ] {
+            assert!(
+                MYSQL_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql:?} should be allowed on read-only connections"
+            );
+        }
+        for sql in [
+            "SELECT 1 -- c\r'\nINTO OUTFILE '/tmp/x' -- '",
+            "SELECT 1 # c\r'\nINTO OUTFILE '/tmp/x' -- '",
+            "SELECT 1 --\r'\nINTO OUTFILE '/tmp/x' -- '",
+            "SELECT 1 -- c\r/*\n; DELETE FROM t -- */",
+            "SELECT 1 -- c\r\nINTO OUTFILE '/tmp/x'",
+            "SELECT 1 -- c\rINTO OUTFILE '/tmp/x'",
+            "-- c\rDELETE FROM t",
+            "-- c\rSELECT 1",
+        ] {
+            assert!(
+                !MYSQL_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql:?} should be rejected on read-only connections"
+            );
+        }
+        // PostgreSQL 的行注释在回车处也会结束。
+        assert!(POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection("-- c\rSELECT 1"));
+        assert!(!POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection("-- c\rDELETE FROM t"));
     }
 
     #[test]
