@@ -1652,6 +1652,116 @@ mod tests {
         assert_live_sync_ignores_dropped_column_gaps(DatabaseType::Postgres).await;
     }
 
+    /// 同步修改目标端已有字段时保留其原排序规则；两端仅排序规则不同不算差异。
+    async fn assert_live_sync_keeps_target_collation(
+        database_type: DatabaseType,
+        [source_collation, target_collation]: [&str; 2],
+        expected_collate: &str,
+        collations_sql: &str,
+    ) {
+        let (saved, request) = live_fixture(
+            database_type,
+            "sync_coll_src",
+            "sync_coll_dst",
+            vec!["items"],
+        );
+        let connection = TemporaryDatabaseConnection::open(saved[0].clone())
+            .await
+            .unwrap();
+        let adapter = connection.adapter();
+        live_execute(
+            adapter.as_ref(),
+            &[
+                "CREATE SCHEMA sync_coll_src",
+                "CREATE SCHEMA sync_coll_dst",
+                &format!(
+                    "CREATE TABLE sync_coll_src.items (\
+                       code varchar(40) COLLATE {source_collation} NOT NULL, \
+                       amount int NULL)"
+                ),
+                &format!(
+                    "CREATE TABLE sync_coll_dst.items (\
+                       code varchar(20) COLLATE {target_collation} NOT NULL, \
+                       amount smallint NULL)"
+                ),
+                &format!(
+                    "CREATE TABLE sync_coll_src.same (code varchar(20) COLLATE {source_collation})"
+                ),
+                &format!(
+                    "CREATE TABLE sync_coll_dst.same (code varchar(20) COLLATE {target_collation})"
+                ),
+            ],
+        )
+        .await;
+
+        let preview = preview_database_sync_with_saved(&saved, &request)
+            .await
+            .expect("preview");
+        let sql = preview
+            .operations
+            .iter()
+            .flat_map(|operation| &operation.sql)
+            .cloned()
+            .collect::<Vec<_>>()
+            .join(";\n");
+        assert_eq!(sql.matches(" COLLATE ").count(), 1, "{sql}");
+        assert!(sql.contains(expected_collate), "{sql}");
+        assert!(live_sync(&saved, &request).await.is_empty());
+        // 目标端字段的排序规则由独立查询核对，不依赖同步自身读取的元数据。
+        live_execute(adapter.as_ref(), &[collations_sql]).await;
+
+        let mut same = request.clone();
+        same.selected_tables = vec!["same".to_string()];
+        let error = preview_database_sync_with_saved(&saved, &same)
+            .await
+            .expect_err("仅排序规则不同");
+        assert!(format!("{error:?}").contains("已不存在差异"), "{error:?}");
+
+        for schema in ["sync_coll_src", "sync_coll_dst"] {
+            live_execute(
+                adapter.as_ref(),
+                &[
+                    &format!("DROP TABLE {schema}.items"),
+                    &format!("DROP TABLE {schema}.same"),
+                    &format!("DROP SCHEMA {schema}"),
+                ],
+            )
+            .await;
+        }
+        connection.close().await.unwrap();
+    }
+
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库"]
+    async fn sqlserver_live_ddl_sync_keeps_target_collation() {
+        assert_live_sync_keeps_target_collation(
+            DatabaseType::SqlServer,
+            ["Latin1_General_100_CS_AS", "Latin1_General_BIN2"],
+            "ALTER COLUMN [code] varchar(40) COLLATE Latin1_General_BIN2 NOT NULL",
+            "IF NOT EXISTS (SELECT 1 FROM sys.columns \
+               WHERE object_id = OBJECT_ID(N'sync_coll_dst.items') AND name = N'code' \
+                 AND max_length = 40 AND collation_name = N'Latin1_General_BIN2') \
+             THROW 50000, N'collation lost', 1",
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+    async fn postgres_live_ddl_sync_keeps_target_collation() {
+        assert_live_sync_keeps_target_collation(
+            DatabaseType::Postgres,
+            [r#""POSIX""#, r#""C""#],
+            r#"ALTER COLUMN "code" TYPE character varying(40) COLLATE "pg_catalog"."C""#,
+            "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_attribute \
+               WHERE attrelid = 'sync_coll_dst.items'::regclass AND attname = 'code' \
+                 AND format_type(atttypid, atttypmod) = 'character varying(40)' \
+                 AND attcollation = '\"C\"'::regcollation) \
+             THEN RAISE 'collation lost'; END IF; END $$",
+        )
+        .await;
+    }
+
     #[tokio::test]
     async fn successful_command_reports_validating_executing_and_refreshing_in_order() {
         let (saved, request, source_path, target_path) = sqlite_add_column_fixture();

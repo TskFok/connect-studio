@@ -40,7 +40,8 @@ pub(crate) fn metadata_sql(schema: &str) -> String {
                 default_constraints.name AS default_constraint_name, \
                 CAST(default_constraints.is_system_named AS bit) AS default_constraint_is_system_named, \
                 types.is_user_defined, SCHEMA_NAME(types.schema_id) AS type_schema, \
-                types.name AS type_name, CAST(primary_columns.key_ordinal AS int) AS primary_key_ordinal \
+                types.name AS type_name, columns.collation_name, \
+                CAST(primary_columns.key_ordinal AS int) AS primary_key_ordinal \
          FROM sys.tables tables \
          JOIN sys.schemas schemas ON schemas.schema_id = tables.schema_id \
          JOIN sys.columns columns ON columns.object_id = tables.object_id \
@@ -92,6 +93,7 @@ struct MetadataRow {
     is_user_defined: bool,
     type_schema: String,
     type_name: String,
+    collation: Option<String>,
     primary_key_ordinal: Option<u32>,
     is_hidden: bool,
     generated_always_type: i32,
@@ -135,6 +137,7 @@ fn aggregate_metadata_rows(rows: Vec<MetadataRow>) -> BTreeMap<String, TableSync
                 is_user_defined: row.is_user_defined,
                 type_schema: row.type_schema,
                 type_name: row.type_name,
+                collation: row.collation,
                 primary_key_ordinal: row.primary_key_ordinal,
                 is_hidden: row.is_hidden,
                 generated_always_type: row.generated_always_type,
@@ -192,6 +195,7 @@ pub(crate) async fn load_metadata(
             is_user_defined: row.get::<bool, _>("is_user_defined").unwrap_or(false),
             type_schema: row_string(row, "type_schema"),
             type_name: row_string(row, "type_name"),
+            collation: row_optional_string(row, "collation_name"),
             primary_key_ordinal: row
                 .get::<i32, _>("primary_key_ordinal")
                 .and_then(|value| u32::try_from(value).ok()),
@@ -258,7 +262,8 @@ impl SyncDialect for SqlServerSyncDialect {
         source: Option<&TableSyncMetadata>,
         target: Option<&TableSyncMetadata>,
     ) -> bool {
-        source != target
+        source.map(TableSyncMetadata::without_collations)
+            != target.map(TableSyncMetadata::without_collations)
     }
 
     fn plan_table(&self, context: TablePlanContext<'_>) -> PlanFragments {
@@ -318,6 +323,7 @@ struct SqlServerColumnMetadataRef<'a> {
     is_user_defined: bool,
     type_schema: &'a str,
     type_name: &'a str,
+    collation: Option<&'a str>,
     primary_key_ordinal: Option<u32>,
     is_hidden: bool,
     generated_always_type: i32,
@@ -374,6 +380,7 @@ fn column_metadata<'a>(
         is_user_defined,
         type_schema,
         type_name,
+        collation,
         primary_key_ordinal,
         is_hidden,
         generated_always_type,
@@ -400,6 +407,7 @@ fn column_metadata<'a>(
         is_user_defined: *is_user_defined,
         type_schema,
         type_name,
+        collation: collation.as_deref(),
         primary_key_ordinal: *primary_key_ordinal,
         is_hidden: *is_hidden,
         generated_always_type: *generated_always_type,
@@ -1118,18 +1126,22 @@ fn plan_changed_table(
                     .target
                     .as_ref()
                     .expect("变化字段必须包含目标端定义");
-                let source_native =
-                    match column_metadata(source_metadata, &source.name, &difference.name) {
-                        Ok(native) => native,
-                        Err(reason) => {
-                            plan.block(
-                                &source.name,
-                                &format!("无法修改字段 {}.{}", source.name, difference.name),
-                                &reason,
-                            );
-                            continue;
-                        }
-                    };
+                let natives = column_metadata(source_metadata, &source.name, &difference.name)
+                    .and_then(|native| {
+                        column_metadata(target_metadata, &target.name, &difference.name)
+                            .map(|target| (native, target))
+                    });
+                let (source_native, target_native) = match natives {
+                    Ok(natives) => natives,
+                    Err(reason) => {
+                        plan.block(
+                            &source.name,
+                            &format!("无法修改字段 {}.{}", source.name, difference.name),
+                            &reason,
+                        );
+                        continue;
+                    }
+                };
                 let definition_changed = difference.changed_fields.iter().any(|field| {
                     matches!(field.as_str(), "column_type" | "nullable" | "default_value")
                 });
@@ -1258,6 +1270,7 @@ fn plan_changed_table(
                     context.target_database,
                     &source.name,
                     &current,
+                    target_native.collation,
                     &request,
                     default_constraint_name,
                 ) {
@@ -1528,6 +1541,7 @@ mod tests {
             } else {
                 "bigint".to_string()
             },
+            collation: None,
             primary_key_ordinal,
             is_hidden: false,
             generated_always_type: 0,
@@ -1610,6 +1624,7 @@ mod tests {
             is_user_defined: false,
             type_schema: "sys".to_string(),
             type_name: "bigint".to_string(),
+            collation: None,
             primary_key_ordinal: Some(2),
             is_hidden: false,
             generated_always_type: 0,
@@ -2305,6 +2320,7 @@ mod tests {
             is_user_defined: false,
             type_schema: "sys".to_string(),
             type_name: type_name.to_string(),
+            collation: None,
             primary_key_ordinal: None,
             is_hidden: false,
             generated_always_type: 0,
@@ -2357,6 +2373,7 @@ mod tests {
                     is_user_defined: false,
                     type_schema: "sys".to_string(),
                     type_name: "bigint".to_string(),
+                    collation: None,
                     primary_key_ordinal: None,
                     is_hidden: true,
                     generated_always_type: 2,
@@ -2915,5 +2932,49 @@ mod tests {
         assert!(plan.operations.is_empty());
         assert_eq!(plan.blockers.len(), 1);
         assert!(plan.blockers[0].reason.contains("默认约束"));
+    }
+
+    #[test]
+    fn altered_columns_keep_target_collation_and_collation_alone_is_no_difference() {
+        let collated = |name: &str| {
+            let mut native = native_builtin("varchar");
+            let ColumnSyncMetadata::SqlServer { collation, .. } = &mut native else {
+                unreachable!("SQL Server 测试元数据");
+            };
+            *collation = Some(name.to_string());
+            metadata("", None, vec![("code", native)])
+        };
+        let (source_metadata, target_metadata) = (
+            collated("Latin1_General_CI_AS"),
+            collated("Latin1_General_BIN2"),
+        );
+        assert!(!SqlServerSyncDialect
+            .native_metadata_differs(Some(&source_metadata), Some(&target_metadata)));
+
+        let snapshot = |column_type| {
+            let code = column(1, column_type, false, None, false, "", "");
+            table("users", vec![("code", code)])
+        };
+        for (to, expected) in [
+            (
+                "varchar(40)",
+                "ALTER TABLE [dbo].[users] ALTER COLUMN [code] varchar(40) COLLATE Latin1_General_BIN2 NOT NULL",
+            ),
+            (
+                "int",
+                "ALTER TABLE [dbo].[users] ALTER COLUMN [code] int NOT NULL",
+            ),
+        ] {
+            let plan = plan_table(TablePlanContext {
+                target_database: "dbo",
+                source: Some(&snapshot(to)),
+                target: Some(&snapshot("varchar(20)")),
+                source_metadata: Some(&source_metadata),
+                target_metadata: Some(&target_metadata),
+                include_drops: false,
+            });
+            assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+            assert_eq!(all_sql(&plan), [expected]);
+        }
     }
 }

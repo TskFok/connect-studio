@@ -32,6 +32,8 @@ pub enum ColumnSyncMetadata {
         is_user_defined: bool,
         type_schema: String,
         type_name: String,
+        /// 带 schema 的排序规则名；类型不支持排序规则时为 `None`。
+        collation: Option<String>,
         primary_key_ordinal: Option<u32>,
     },
     Sqlite {
@@ -49,6 +51,7 @@ pub enum ColumnSyncMetadata {
         is_user_defined: bool,
         type_schema: String,
         type_name: String,
+        collation: Option<String>,
         primary_key_ordinal: Option<u32>,
         is_hidden: bool,
         generated_always_type: i32,
@@ -115,6 +118,23 @@ pub enum TableSyncMetadata {
         comment: String,
         columns: BTreeMap<String, ColumnSyncMetadata>,
     },
+}
+
+impl TableSyncMetadata {
+    /// 排序规则只用于在修改字段时保留目标端原值，不作为两端的差异。
+    fn without_collations(&self) -> Self {
+        let mut metadata = self.clone();
+        if let Self::Postgres { columns, .. } | Self::SqlServer { columns, .. } = &mut metadata {
+            for column in columns.values_mut() {
+                if let ColumnSyncMetadata::Postgres { collation, .. }
+                | ColumnSyncMetadata::SqlServer { collation, .. } = column
+                {
+                    *collation = None;
+                }
+            }
+        }
+        metadata
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
@@ -723,6 +743,7 @@ mod tests {
                         is_user_defined: false,
                         type_schema: "pg_catalog".to_string(),
                         type_name: "int8".to_string(),
+                        collation: None,
                         primary_key_ordinal: Some(1),
                     },
                 )]),
@@ -758,6 +779,7 @@ mod tests {
                         is_user_defined: false,
                         type_schema: "sys".to_string(),
                         type_name: "bigint".to_string(),
+                        collation: None,
                         primary_key_ordinal: Some(1),
                         is_hidden: false,
                         generated_always_type: 0,
@@ -1353,6 +1375,7 @@ mod tests {
                 is_user_defined: false,
                 type_schema: "pg_catalog".to_string(),
                 type_name: "varchar".to_string(),
+                collation: None,
                 primary_key_ordinal: None,
             },
         );
@@ -1431,6 +1454,7 @@ mod tests {
                                 is_user_defined: false,
                                 type_schema: "pg_catalog".to_string(),
                                 type_name: "int8".to_string(),
+                                collation: None,
                                 primary_key_ordinal: Some(1),
                             },
                         )]),
