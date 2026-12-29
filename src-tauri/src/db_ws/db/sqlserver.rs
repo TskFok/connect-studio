@@ -309,6 +309,8 @@ pub async fn list_schemas(pool: &SqlServerPool) -> Result<Vec<String>, String> {
         .collect())
 }
 
+/// 统计取自普通账号可读的目录视图，口径与 `sys.dm_db_partition_stats` 相同；
+/// 该 DMV 需要 VIEW DATABASE STATE，只读账号会因此列不出任何表。
 pub(crate) fn list_tables_batch_sql(request_count: usize) -> String {
     let requested = (0..request_count)
         .map(|index| {
@@ -320,42 +322,62 @@ pub(crate) fn list_tables_batch_sql(request_count: usize) -> String {
         })
         .collect::<Vec<_>>()
         .join(" UNION ALL ");
+    // 内存优化的聚集列存储表在 sys.partitions 中主索引行数为 NULL，此时取其他索引的行数。
+    // 目录视图的行数估计偏差很大，不指定哈希连接时，数千张表就会选中耗时数十秒的嵌套循环。
+    let query = |internal_partitions: &str| {
+        format!(
+            "WITH requested AS ({requested}), objects AS ( \
+               SELECT r.request_order, t.object_id, t.name, CAST('TABLE' AS varchar(5)) AS table_type \
+               FROM sys.tables t \
+               JOIN sys.schemas s ON s.schema_id = t.schema_id \
+               JOIN requested r ON r.database_name = s.name \
+               WHERE t.is_ms_shipped = 0 \
+               UNION ALL \
+               SELECT r.request_order, v.object_id, v.name, CAST('VIEW' AS varchar(5)) AS table_type \
+               FROM sys.views v \
+               JOIN sys.schemas s ON s.schema_id = v.schema_id \
+               JOIN requested r ON r.database_name = s.name \
+               WHERE v.is_ms_shipped = 0 \
+             ), partitions AS ( \
+               SELECT object_id, index_id, partition_id, rows FROM sys.partitions{internal_partitions} \
+             ), pages AS ( \
+               SELECT container_id, \
+                      SUM(CASE WHEN type = 1 THEN data_pages ELSE used_pages END) AS data_pages, \
+                      SUM(CASE WHEN type = 1 AND used_pages > data_pages THEN used_pages - data_pages ELSE 0 END) AS index_pages \
+               FROM sys.allocation_units \
+               WHERE type IN (1, 2, 3) \
+               GROUP BY container_id \
+             ), stats AS ( \
+               SELECT p.object_id, \
+                      COALESCE(SUM(CASE WHEN p.index_id IN (0, 1) THEN p.rows END), MAX(p.rows)) AS rows_est, \
+                      SUM(COALESCE(a.data_pages, 0)) * 8192 AS data_length, \
+                      SUM(COALESCE(a.index_pages, 0)) * 8192 AS index_length \
+               FROM partitions p \
+               LEFT HASH JOIN pages a ON a.container_id = p.partition_id \
+               GROUP BY p.object_id \
+             ) \
+             SELECT o.request_order, o.name, o.table_type, \
+                    CASE WHEN o.table_type = 'TABLE' THEN 'SQL Server' ELSE NULL END AS engine, \
+                    CASE WHEN o.table_type = 'TABLE' THEN CAST(st.rows_est AS bigint) ELSE NULL END AS rows_est, \
+                    CASE WHEN o.table_type = 'TABLE' THEN CAST(st.data_length AS bigint) ELSE NULL END AS data_length, \
+                    CASE WHEN o.table_type = 'TABLE' THEN CAST(st.index_length AS bigint) ELSE NULL END AS index_length, \
+                    COALESCE(CONVERT(nvarchar(4000), ep.value), N'') AS comment \
+             FROM objects o \
+             LEFT HASH JOIN stats st ON st.object_id = o.object_id \
+             LEFT JOIN sys.extended_properties ep \
+               ON ep.class = 1 AND ep.major_id = o.object_id AND ep.minor_id = 0 AND ep.name = N'MS_Description' \
+             ORDER BY o.request_order, o.name"
+        )
+    };
+    // 列存储的删除位图、增量存储与删除缓冲区单独列在 SQL Server 2016 新增的视图中。
     format!(
-        "WITH requested AS ({}), objects AS ( \
-           SELECT r.request_order, t.object_id, t.name, CAST('TABLE' AS varchar(5)) AS table_type \
-           FROM sys.tables t \
-           JOIN sys.schemas s ON s.schema_id = t.schema_id \
-           JOIN requested r ON r.database_name = s.name \
-           WHERE t.is_ms_shipped = 0 \
-           UNION ALL \
-           SELECT r.request_order, v.object_id, v.name, CAST('VIEW' AS varchar(5)) AS table_type \
-           FROM sys.views v \
-           JOIN sys.schemas s ON s.schema_id = v.schema_id \
-           JOIN requested r ON r.database_name = s.name \
-           WHERE v.is_ms_shipped = 0 \
-         ), stats AS ( \
-           SELECT object_id, \
-                  SUM(CASE WHEN index_id IN (0, 1) THEN row_count ELSE 0 END) AS rows_est, \
-                  SUM(in_row_data_page_count + lob_used_page_count + row_overflow_used_page_count) * 8192 AS data_length, \
-                  SUM(CASE WHEN used_page_count > in_row_data_page_count + lob_used_page_count + row_overflow_used_page_count \
-                           THEN used_page_count - in_row_data_page_count - lob_used_page_count - row_overflow_used_page_count \
-                           ELSE 0 END) * 8192 AS index_length \
-           FROM sys.dm_db_partition_stats \
-           WHERE object_id IN (SELECT object_id FROM objects) \
-           GROUP BY object_id \
-         ) \
-         SELECT o.request_order, o.name, o.table_type, \
-                CASE WHEN o.table_type = 'TABLE' THEN 'SQL Server' ELSE NULL END AS engine, \
-                CASE WHEN o.table_type = 'TABLE' THEN CAST(COALESCE(st.rows_est, 0) AS bigint) ELSE NULL END AS rows_est, \
-                CASE WHEN o.table_type = 'TABLE' THEN CAST(COALESCE(st.data_length, 0) AS bigint) ELSE NULL END AS data_length, \
-                CASE WHEN o.table_type = 'TABLE' THEN CAST(COALESCE(st.index_length, 0) AS bigint) ELSE NULL END AS index_length, \
-                COALESCE(CONVERT(nvarchar(4000), ep.value), N'') AS comment \
-         FROM objects o \
-         LEFT JOIN stats st ON st.object_id = o.object_id \
-         LEFT JOIN sys.extended_properties ep \
-           ON ep.class = 1 AND ep.major_id = o.object_id AND ep.minor_id = 0 AND ep.name = N'MS_Description' \
-         ORDER BY o.request_order, o.name",
-        requested
+        "IF OBJECT_ID(N'sys.internal_partitions') IS NULL {} ELSE {}",
+        query(""),
+        query(
+            " UNION ALL \
+             SELECT object_id, NULL, partition_id, NULL FROM sys.internal_partitions \
+             WHERE internal_object_type IN (2, 3, 4)"
+        )
     )
 }
 
@@ -3042,6 +3064,6 @@ mod metadata_batch_tests {
         assert!(sql.contains("FROM sys.tables"));
         assert!(sql.contains("FROM sys.views"));
         assert!(sql.contains("o.request_order"));
-        assert!(sql.contains("WHERE object_id IN (SELECT object_id FROM objects)"));
+        assert!(!sql.contains("sys.dm_"), "统计不能依赖额外授权");
     }
 }
