@@ -1011,6 +1011,7 @@ dependencies = [
  "p12-keystore",
  "parking_lot",
  "portable-pty",
+ "proc-macro2",
  "rand_core 0.6.4",
  "redis",
  "regex",

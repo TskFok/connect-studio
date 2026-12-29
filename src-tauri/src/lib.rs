@@ -10,6 +10,8 @@ mod http_client;
 mod local_network;
 #[cfg(target_os = "macos")]
 mod macos_menu;
+#[cfg(test)]
+mod module_dependencies;
 pub mod redis_ws;
 pub(crate) mod shared;
 mod startup;

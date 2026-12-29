@@ -95,6 +95,8 @@ tauri-plugin-window-state = "2.5.1"
 windows-sys = { version = "0.61", default-features = false, features = ["Win32_Foundation", "Win32_Security_Authorization", "Win32_Storage_FileSystem"] }
 
 [dev-dependencies]
+# 依赖方向测试用它把源码转为词法单元。
+proc-macro2 = { version = "1", features = ["span-locations"] }
 rusqlite = { version = "0.43", features = ["trace"] }
 tauri = { version = "2.13", features = ["protocol-asset", "specta", "test"] }
 
