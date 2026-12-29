@@ -120,7 +120,7 @@ impl CommentRules {
 }
 
 /// `/*!50003 ` 或 MariaDB `/*M!100100 ` 开头标记的长度。
-fn conditional_comment_marker_len(rest: &str) -> Option<usize> {
+pub fn conditional_comment_marker_len(rest: &str) -> Option<usize> {
     let after = rest
         .strip_prefix("/*!")
         .or_else(|| rest.strip_prefix("/*M!"))?;
