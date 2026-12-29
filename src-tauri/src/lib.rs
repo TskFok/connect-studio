@@ -8,7 +8,6 @@ mod es;
 mod http_client;
 #[cfg(target_os = "macos")]
 mod local_network;
-mod logging;
 #[cfg(target_os = "macos")]
 mod macos_menu;
 pub mod redis_ws;
@@ -71,7 +70,7 @@ pub(crate) fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             get_app_info,
             finish_window_close,
             startup::get_startup_failures,
-            logging::open_log_directory,
+            shared::logging::open_log_directory,
             api_store::api_init,
             api_store::api_add_history,
             api_store::api_update_history,
@@ -421,7 +420,7 @@ pub(crate) fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context = tauri::generate_context!();
-    logging::init(logging::app_log_dir(&context.config().identifier));
+    shared::logging::init(shared::logging::app_log_dir(&context.config().identifier));
 
     #[cfg(target_os = "macos")]
     {

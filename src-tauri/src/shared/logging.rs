@@ -3,7 +3,7 @@
 //! - 写到 stderr，开发构建记录 Debug 及以上，发布构建记录 Info 及以上；
 //! - 脱敏后写入应用日志目录下的滚动文件，panic 也会写入（见 [`install_panic_hook`]）；
 //! - 依赖库只保留 Warn 及以上，避免详细日志刷屏或带出认证数据；
-//! - 诊断面板开启收集时，同时转发给 [`crate::terminal::diagnostic`] 缓冲。
+//! - 同时转发给已注册的接收者（见 [`register_receiver`]），诊断面板由此收集日志。
 //!
 //! 业务代码统一使用 `log::{error, warn, info, debug}!`，不要直接 `println!`/`eprintln!`。
 //! 日志文件会长期保留，也可能被用户发给他人：脱敏只能兜底，不要记录凭据、SQL、
@@ -40,6 +40,7 @@ const FILE_EXCLUDED_CRATES: [&str; 1] = ["tiberius"];
 
 static LOGGER: AppLogger = AppLogger;
 static LOG_FILE: OnceLock<RollingFile> = OnceLock::new();
+static RECEIVER: OnceLock<fn(&Record)> = OnceLock::new();
 
 /// 安装全局 logger 和 panic 钩子。应在 `run()` 最开始调用；重复调用或已有 logger 时静默忽略。
 /// `log_dir` 为 `None` 时只写 stderr。
@@ -59,6 +60,14 @@ pub fn init(log_dir: Option<PathBuf>) {
         std::env::consts::ARCH,
         std::process::id()
     );
+}
+
+/// 注册日志接收者，此后按全局级别放行的每条日志都会转交给它，内容未经脱敏。
+///
+/// 注册之前的日志只写 stderr 和文件。接收者在记录日志的线程上同步执行，不能再记日志；
+/// 只能注册一个，重复注册时保留原有的。
+pub(crate) fn register_receiver(receiver: fn(&Record)) {
+    let _ = RECEIVER.set(receiver);
 }
 
 /// 应用日志目录，与 Tauri 的 `app_log_dir` 相同。
@@ -183,7 +192,9 @@ impl Log for AppLogger {
         if !is_file_excluded(record.target()) {
             write_to_file(record.level(), record.target(), &message, false);
         }
-        crate::terminal::diagnostic::capture_log(record);
+        if let Some(receiver) = RECEIVER.get() {
+            receiver(record);
+        }
     }
 
     fn flush(&self) {
@@ -266,7 +277,7 @@ mod tests {
         use tauri::Manager;
         let mut context = tauri::test::mock_context(tauri::test::noop_assets());
         *context.config_mut() =
-            serde_json::from_str(include_str!("../tauri.conf.json")).expect("解析 Tauri 配置");
+            serde_json::from_str(include_str!("../../tauri.conf.json")).expect("解析 Tauri 配置");
         let identifier = context.config().identifier.clone();
         assert_eq!(identifier, "com.connectstudio.desktop");
         // 只比较路径，不创建窗口。
@@ -291,7 +302,7 @@ mod tests {
     #[test]
     fn records_reach_file_with_existing_filters() {
         let Some(run) = run_isolated(
-            "logging::tests::records_reach_file_with_existing_filters",
+            "shared::logging::tests::records_reach_file_with_existing_filters",
             || {
                 log::error!("连接失败 redis://:hunter2@10.0.0.1:6379");
                 log::warn!(target: "russh::client", "依赖警告");
@@ -321,9 +332,32 @@ mod tests {
     }
 
     #[test]
+    fn receiver_gets_every_accepted_record_after_registration() {
+        static RECEIVED: parking_lot::Mutex<Vec<String>> = parking_lot::Mutex::new(Vec::new());
+        let Some(run) = run_isolated(
+            "shared::logging::tests::receiver_gets_every_accepted_record_after_registration",
+            || {
+                log::info!("注册之前");
+                register_receiver(|record| RECEIVED.lock().push(record.args().to_string()));
+                register_receiver(|_| panic!("不应替换已注册的接收者"));
+                log::info!("注册之后 password=hunter2");
+                log::info!(target: "russh::client", "依赖详情");
+                // 不写入文件的依赖日志仍会转交，由接收者自行筛选。
+                log::error!(target: "tiberius::tds::stream::token", "键值");
+                assert_eq!(*RECEIVED.lock(), ["注册之后 password=hunter2", "键值"]);
+            },
+        ) else {
+            return;
+        };
+        assert!(run.success, "{}", run.stderr);
+        assert!(run.log.contains("注册之前"), "{}", run.log);
+        assert!(!run.log.contains("hunter2"), "{}", run.log);
+    }
+
+    #[test]
     fn panic_is_written_to_file_and_default_hook_still_runs() {
         let Some(run) = run_isolated(
-            "logging::tests::panic_is_written_to_file_and_default_hook_still_runs",
+            "shared::logging::tests::panic_is_written_to_file_and_default_hook_still_runs",
             || {
                 std::thread::Builder::new()
                     .name("worker-7".into())
@@ -358,7 +392,7 @@ mod tests {
     #[test]
     fn panic_while_holding_log_locks_does_not_deadlock() {
         let Some(run) = run_isolated(
-            "logging::tests::panic_while_holding_log_locks_does_not_deadlock",
+            "shared::logging::tests::panic_while_holding_log_locks_does_not_deadlock",
             || {
                 let caught = std::panic::catch_unwind(|| log::error!("{PanicsOnDisplay}"));
                 assert!(caught.is_err());
@@ -380,15 +414,18 @@ mod tests {
 
     #[test]
     fn tauri_build_failure_reaches_file() {
-        let Some(run) = run_isolated("logging::tests::tauri_build_failure_reaches_file", || {
-            let broken = tauri::plugin::Builder::<tauri::test::MockRuntime>::new("broken")
-                .setup(|_, _| Err("插件初始化失败".into()))
-                .build();
-            tauri::test::mock_builder()
-                .plugin(broken)
-                .build(tauri::test::mock_context(tauri::test::noop_assets()))
-                .expect("error while building Connect Studio");
-        }) else {
+        let Some(run) = run_isolated(
+            "shared::logging::tests::tauri_build_failure_reaches_file",
+            || {
+                let broken = tauri::plugin::Builder::<tauri::test::MockRuntime>::new("broken")
+                    .setup(|_, _| Err("插件初始化失败".into()))
+                    .build();
+                tauri::test::mock_builder()
+                    .plugin(broken)
+                    .build(tauri::test::mock_context(tauri::test::noop_assets()))
+                    .expect("error while building Connect Studio");
+            },
+        ) else {
             return;
         };
         assert!(!run.success);

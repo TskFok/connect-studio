@@ -334,7 +334,7 @@ mod tests {
 
     #[test]
     fn startup_failure_reaches_log_file() {
-        let Some(run) = crate::logging::test_support::run_isolated(
+        let Some(run) = crate::shared::logging::test_support::run_isolated(
             "startup::tests::startup_failure_reaches_log_file",
             || {
                 let dir = tempfile::tempdir().unwrap();

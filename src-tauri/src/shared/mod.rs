@@ -4,6 +4,7 @@
 //! 公共层不引用任何工作台；需要某个工作台提供的能力时，在此定义接口，由启动时注入实现。
 
 pub(crate) mod local_paths;
+pub(crate) mod logging;
 pub(crate) mod master_key;
 pub(crate) mod private_files;
 pub(crate) mod ssh_transport;

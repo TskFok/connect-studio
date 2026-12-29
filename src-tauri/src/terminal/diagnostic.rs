@@ -104,14 +104,15 @@ fn global_buffer() -> Option<Arc<DiagnosticBuffer>> {
     GLOBAL.lock().as_ref().map(|sink| sink.buffer.clone())
 }
 
-/// 绑定诊断缓冲与窗口事件出口。全局 logger 由 [`crate::logging::init`] 负责安装，
-/// 在此之前产生的日志只写 stderr，不进入诊断缓冲。
+/// 绑定诊断缓冲与窗口事件出口，并注册为全局 logger 的接收者。
+/// 在此之前产生的日志只写 stderr 和文件，不进入诊断缓冲。
 pub fn init(app: &AppHandle, cap: usize, capture_on: bool) {
     CAPTURE_ENABLED.store(capture_on, Ordering::SeqCst);
     *GLOBAL.lock() = Some(DiagnosticSink {
         buffer: Arc::new(DiagnosticBuffer::new(cap)),
         app: app.clone(),
     });
+    crate::shared::logging::register_receiver(capture_log);
 
     if capture_on {
         record_event(Some(app), "app", "诊断日志已初始化（收集已开启）");
@@ -134,8 +135,8 @@ struct DiagnosticSink {
     app: AppHandle,
 }
 
-/// 由全局 logger 调用：收集开启且 target 符合规则时写入诊断缓冲并推送给前端。
-pub(crate) fn capture_log(record: &Record) {
+/// 日志接收者：收集开启且 target 符合规则时写入诊断缓冲并推送给前端。
+fn capture_log(record: &Record) {
     if !capture_enabled() || !should_capture(record.level(), record.target()) {
         return;
     }
@@ -152,7 +153,7 @@ pub(crate) fn capture_log(record: &Record) {
 }
 
 fn should_capture(level: Level, target: &str) -> bool {
-    if crate::logging::is_app_target(target) {
+    if crate::shared::logging::is_app_target(target) {
         return true;
     }
     // 依赖的详细日志可能包含认证数据，仅记录 Warn 和 Error。
