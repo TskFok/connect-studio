@@ -1,6 +1,6 @@
 //! 接口工作台的本地数据层。前端只能调用这里的固定命令，不能直接对
 //! `connect-studio.db` 执行 SQL；敏感字段的加解密也只在 Rust 内完成。
-use crate::api_vault::ApiVault;
+use crate::api_ws::vault::ApiVault;
 use parking_lot::Mutex;
 use rusqlite::{params, params_from_iter, types::ValueRef, Connection, OptionalExtension};
 use serde::Deserialize;
@@ -614,10 +614,10 @@ pub(crate) fn import_project(
             *body = limit_response_body(body);
         }
     }
-    crate::api_import::insert_project(
+    crate::api_ws::import::insert_project(
         conn,
         vault.clone(),
-        crate::api_import::ProjectImport {
+        crate::api_ws::import::ProjectImport {
             target: data.target,
             name: data.name,
             global_config: data.global_config,

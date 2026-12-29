@@ -17,7 +17,7 @@ use tauri::{AppHandle, Manager, Runtime};
 use uuid::Uuid;
 
 use crate::{
-    api_vault::ApiVault,
+    api_ws::vault::ApiVault,
     db_ws::{
         commands::connection::{
             load_connection_storage_internal, lock_connection_storage,

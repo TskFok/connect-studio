@@ -1,7 +1,7 @@
 //! 接口工作台的本地文件读写。前端不持有文件系统权限：
 //! 保存与导入的路径只能由用户在 Rust 弹出的系统对话框中选择；
 //! 请求体引用的本地文件需经对话框选择或原生确认授权后才能读取。
-use crate::api_store::{self, ApiStore};
+use crate::api_ws::store::{file_granted, grant_files, ApiStore};
 use crate::shared::local_paths::{blocking, confirm_native, with_filters, DialogFilter};
 use crate::shared::private_files::stage_file_replacement;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
@@ -119,7 +119,7 @@ pub(crate) async fn api_pick_request_files(
                 canonical(&path.to_string_lossy()).map(|p| p.to_string_lossy().into_owned())
             })
             .collect::<Result<Vec<_>, _>>()?;
-        api_store::grant_files(&store, &granted)?;
+        grant_files(&store, &granted)?;
         Ok(paths
             .into_iter()
             .map(|p| p.to_string_lossy().into_owned())
@@ -139,7 +139,7 @@ pub(crate) async fn api_read_request_file(
     blocking(move || {
         let resolved = canonical(&path)?;
         let key = resolved.to_string_lossy().into_owned();
-        if !api_store::file_granted(&store, &key)? {
+        if !file_granted(&store, &key)? {
             let allowed = confirm_native(
                 &app,
                 "允许读取文件？",
@@ -149,7 +149,7 @@ pub(crate) async fn api_read_request_file(
             if !allowed {
                 return Err(format!("未授权读取文件：{path}"));
             }
-            api_store::grant_files(&store, std::slice::from_ref(&key))?;
+            grant_files(&store, std::slice::from_ref(&key))?;
         }
         let metadata = std::fs::metadata(&resolved).map_err(|e| format!("读取文件失败：{e}"))?;
         if !metadata.is_file() {

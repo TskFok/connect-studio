@@ -5,8 +5,10 @@
 
 use super::*;
 use crate::{
-    api_store::{self, ApiStore},
-    api_vault::ApiVault,
+    api_ws::{
+        store::{self as api_store, ApiStore},
+        vault::ApiVault,
+    },
     db_ws::crypto,
     es::EsSecretsVault,
     redis_ws::{

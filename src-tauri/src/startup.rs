@@ -12,7 +12,7 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use crate::{
-    api_store, api_vault, db_ws, es, redis_ws,
+    api_ws, db_ws, es, redis_ws,
     shared::{
         master_key::{MasterKeyError, MasterKeyProvider},
         terminal_hosts::TerminalHosts,
@@ -186,9 +186,9 @@ fn initialize_workspaces(
         wallpaper::migrate_legacy_wallpaper(app);
     });
     let api = with_key(&|| {
-        let vault = api_vault::ApiVault::new(&master_key)?;
-        app.manage(api_store::ApiStore::new(
-            api_store::database_path(app)?,
+        let vault = api_ws::vault::ApiVault::new(&master_key)?;
+        app.manage(api_ws::store::ApiStore::new(
+            api_ws::store::database_path(app)?,
             vault.clone(),
         ));
         app.manage(vault);

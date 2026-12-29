@@ -1,5 +1,5 @@
 //! OpenAPI 解析后的项目数据。所有写入共用同一连接和事务。
-use crate::api_vault::ApiVault;
+use crate::api_ws::vault::ApiVault;
 use rusqlite::{functions::FunctionFlags, params, Connection, TransactionBehavior};
 use std::collections::HashSet;
 

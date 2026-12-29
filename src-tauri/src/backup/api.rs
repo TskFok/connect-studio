@@ -1,4 +1,4 @@
-use crate::api_vault::ApiVault;
+use crate::api_ws::vault::ApiVault;
 use rusqlite::Connection;
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
