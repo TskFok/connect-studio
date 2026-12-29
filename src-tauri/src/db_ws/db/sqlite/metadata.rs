@@ -424,8 +424,8 @@ fn index_key_expression(definition: &str, position: usize, descending: bool) -> 
     Some(strip_key_order(key, descending))
 }
 
-/// 建索引原文中各键列的定义。
-pub(super) fn index_key_definitions(sql: &str) -> Vec<&str> {
+/// 建索引原文中各键列的定义，也用于拆分建表原文中的字段和约束。
+pub(in crate::db_ws::db) fn index_key_definitions(sql: &str) -> Vec<&str> {
     let mut tokens = sql_tokens(sql, false);
     let mut keys = Vec::new();
     let Some(open) = tokens.find(|token| token.is("(")) else {

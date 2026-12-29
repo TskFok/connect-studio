@@ -6,8 +6,8 @@ use serde::Deserialize;
 use crate::db_ws::db::clickhouse::{
     clickhouse_id, clickhouse_str, clickhouse_table_ref, fetch_json_each_rows,
 };
-use crate::db_ws::db::schema_compare::clickhouse::COLUMN_ORDER;
-use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnOrder, TableSnapshot};
+use crate::db_ws::db::schema_compare::clickhouse::COLUMN_RULES;
+use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnRules, TableSnapshot};
 use crate::db_ws::models::types::{
     ColumnSnapshot, DatabaseSyncOperationKind, DatabaseSyncRisk, SchemaDiffStatus,
 };
@@ -727,8 +727,8 @@ impl SyncDialect for ClickHouseSyncDialect {
         "ClickHouse"
     }
 
-    fn column_order(&self) -> ColumnOrder {
-        COLUMN_ORDER
+    fn column_rules(&self) -> ColumnRules {
+        COLUMN_RULES
     }
 
     fn owns_table_metadata(&self, metadata: &TableSyncMetadata) -> bool {
@@ -977,7 +977,7 @@ fn plan_changed_table(
         return;
     }
 
-    let differences = compare_table_columns(COLUMN_ORDER, source, target);
+    let differences = compare_table_columns(COLUMN_RULES, source, target);
     let mut add_columns = Vec::new();
     let mut add_risk = DatabaseSyncRisk::Normal;
     let mut alter_columns = Vec::new();
@@ -1604,7 +1604,9 @@ mod tests {
                 _ => None,
             },
             primary_key,
+            primary_key_ordinal: None,
             extra: extra.to_string(),
+            generation_expression: None,
             comment: comment.to_string(),
         }
     }

@@ -40,7 +40,9 @@ function compareResult(): DatabaseCompareResult {
               nullable: false,
               default_value: null,
               primary_key: false,
+              primary_key_ordinal: null,
               extra: "",
+              generation_expression: null,
               comment: "",
             },
             target: {
@@ -49,7 +51,9 @@ function compareResult(): DatabaseCompareResult {
               nullable: true,
               default_value: null,
               primary_key: false,
+              primary_key_ordinal: null,
               extra: "",
+              generation_expression: null,
               comment: "",
             },
           },
@@ -130,6 +134,49 @@ function tableItems() {
 }
 
 describe("DatabaseCompareResults", () => {
+  it("没有差异时不声称整个结构一致，并说明未对比的内容", () => {
+    render(
+      <DatabaseCompareResults
+        {...baseProps}
+        result={{ ...compareResult(), tables: [] }}
+      />
+    );
+
+    expect(screen.getByText("未发现表和字段差异")).toBeInTheDocument();
+    expect(
+      screen.getByText("未对比索引、外键、CHECK、排序规则和表引擎等")
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/结构一致/)).not.toBeInTheDocument();
+  });
+
+  it("只有生成列表达式和主键顺序不同的表可以选择，并展示两端的值", () => {
+    const result = compareResult();
+    const column = result.tables[1].columns[0];
+    column.changed_fields = ["primary_key_ordinal", "generation_expression"];
+    Object.assign(column.source!, {
+      primary_key_ordinal: 1,
+      generation_expression: "(x + 1)",
+    });
+    Object.assign(column.target!, {
+      primary_key_ordinal: 2,
+      generation_expression: "(x * 100)",
+    });
+    render(<ControlledResults result={result} />);
+
+    fireEvent.click(screen.getByRole("button", { name: "users 字段差异" }));
+    expect(screen.getByText("主键顺序、生成列表达式")).toBeInTheDocument();
+    expect(
+      screen.getByText("主键顺序=1；生成列表达式=(x + 1)")
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("主键顺序=2；生成列表达式=(x * 100)")
+    ).toBeInTheDocument();
+
+    const checkbox = screen.getByRole("checkbox", { name: "选择 users" });
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+  });
+
   it("筛选后点击全选仍选择全部符合条件的表", () => {
     const onSelectionChange = vi.fn();
     render(

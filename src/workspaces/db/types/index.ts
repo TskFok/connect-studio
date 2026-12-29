@@ -40,7 +40,9 @@ export type ColumnChangedField =
   | "nullable"
   | "default_value"
   | "primary_key"
+  | "primary_key_ordinal"
   | "extra"
+  | "generation_expression"
   | "comment";
 
 export interface DatabaseCompareEndpointRequest {
@@ -60,7 +62,11 @@ export interface ColumnSnapshot {
   nullable: boolean;
   default_value: string | null;
   primary_key: boolean;
+  /** 在主键中的位置，从 1 开始；不是主键时为 null */
+  primary_key_ordinal: number | null;
   extra: string;
+  /** 不是生成列时为 null */
+  generation_expression: string | null;
   comment: string;
 }
 

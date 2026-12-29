@@ -83,7 +83,7 @@ fn virtual_table_options(sql: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-fn unquoted(text: &str) -> String {
+pub(in crate::db_ws::db) fn unquoted(text: &str) -> String {
     let Some(quote) = text.chars().next().filter(|c| "'\"`[".contains(*c)) else {
         return text.to_string();
     };

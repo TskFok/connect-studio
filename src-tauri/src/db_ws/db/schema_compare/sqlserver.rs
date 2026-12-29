@@ -8,10 +8,14 @@ use std::collections::BTreeMap;
 use tiberius::Row;
 
 use super::{
-    rows_to_tables, ColumnOrder, NameKey, NameKeys, SchemaNames, SnapshotRow, TableSnapshot,
+    exact_expression, rows_to_tables, ColumnOrder, ColumnRules, NameKey, NameKeys, SchemaNames,
+    SnapshotRow, TableSnapshot,
 };
 
-pub(crate) const COLUMN_ORDER: ColumnOrder = ColumnOrder::Relative;
+pub(crate) const COLUMN_RULES: ColumnRules = ColumnRules {
+    order: ColumnOrder::Relative,
+    comparable_expression: exact_expression,
+};
 
 /// `INSERT ... VALUES` 单条语句的行数上限。
 const MAX_VALUES_ROWS: usize = 1000;
@@ -83,7 +87,8 @@ fn listed_name_key(names: &[&String], groups: &[(i32, i32)]) -> Result<NameKey, 
 pub(crate) fn snapshot_sql(schema: &str) -> String {
     format!(
         "WITH primary_columns AS ( \
-           SELECT index_columns.object_id, index_columns.column_id \
+           SELECT index_columns.object_id, index_columns.column_id, \
+                  CAST(index_columns.key_ordinal AS int) AS key_ordinal \
            FROM sys.indexes indexes \
            JOIN sys.index_columns index_columns \
              ON index_columns.object_id = indexes.object_id \
@@ -98,6 +103,7 @@ pub(crate) fn snapshot_sql(schema: &str) -> String {
                 SCHEMA_NAME(types.schema_id) AS type_schema, \
                 columns.is_nullable, defaults.definition AS default_value, \
                 CAST(CASE WHEN primary_columns.column_id IS NULL THEN 0 ELSE 1 END AS bit) AS primary_key, \
+                primary_columns.key_ordinal AS primary_key_ordinal, \
                 columns.is_identity, computed.definition AS computed_definition, \
                 COALESCE(CONVERT(nvarchar(4000), properties.value), N'') AS comment \
          FROM sys.tables tables \
@@ -156,11 +162,15 @@ pub(crate) async fn load_snapshot(
                     nullable: row.get::<bool, _>("is_nullable").unwrap_or(false),
                     default_value: row.get::<&str, _>("default_value").map(str::to_string),
                     primary_key: row.get::<bool, _>("primary_key").unwrap_or(false),
+                    primary_key_ordinal: row
+                        .get::<i32, _>("primary_key_ordinal")
+                        .and_then(|ordinal| u32::try_from(ordinal).ok()),
                     extra: build_sqlserver_column_extra(
                         row.get::<bool, _>("is_identity").unwrap_or(false),
                         row.get::<&str, _>("computed_definition")
                             .map(str::to_string),
                     ),
+                    generation_expression: None,
                     comment: row_string(row, "comment"),
                 },
             }
@@ -229,6 +239,7 @@ mod tests {
         assert!(sql.contains("JOIN sys.columns"));
         assert!(sql.contains(" SCHEMA_NAME(types.schema_id) AS type_schema"));
         assert!(sql.contains("indexes.is_primary_key = 1"));
+        assert!(sql.contains("primary_columns.key_ordinal AS primary_key_ordinal"));
         assert!(sql.contains("schemas.name = N'dbo'"));
         assert!(!sql.contains("sys.views"));
     }

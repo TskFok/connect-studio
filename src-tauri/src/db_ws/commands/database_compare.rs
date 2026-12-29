@@ -196,7 +196,7 @@ pub(super) async fn compare_databases_with_saved(
         .and_then(|name_keys| {
             Ok(compare_schema_snapshots(
                 database_type,
-                dialect.column_order(),
+                dialect.column_rules(),
                 &name_keys,
                 source_endpoint,
                 target_endpoint,

@@ -18,7 +18,9 @@ function sampleChangedColumn(): ColumnDiff {
       nullable: false,
       default_value: null,
       primary_key: true,
+      primary_key_ordinal: 1,
       extra: "auto_increment",
+      generation_expression: null,
       comment: "主键",
     },
     target: {
@@ -27,7 +29,9 @@ function sampleChangedColumn(): ColumnDiff {
       nullable: true,
       default_value: null,
       primary_key: true,
+      primary_key_ordinal: 1,
       extra: "auto_increment",
+      generation_expression: null,
       comment: "主键",
     },
   };
@@ -58,7 +62,7 @@ describe("databaseCompare", () => {
     );
   });
 
-  it("格式化单侧字段时输出七项完整属性并明确展示 NULL 默认值", () => {
+  it("格式化单侧字段时输出完整属性并明确展示 NULL 默认值", () => {
     const column: ColumnDiff = {
       name: "email",
       status: "target_only",
@@ -70,7 +74,9 @@ describe("databaseCompare", () => {
         nullable: true,
         default_value: null,
         primary_key: false,
+        primary_key_ordinal: null,
         extra: "",
+        generation_expression: null,
         comment: "",
       },
     };
@@ -90,6 +96,33 @@ describe("databaseCompare", () => {
     expect(formatColumnSideValues(expressionColumn, "target")).toContain(
       "默认值=CURRENT_TIMESTAMP"
     );
+  });
+
+  it("以中文名称展示主键顺序和生成列表达式的两端值", () => {
+    const base = sampleChangedColumn();
+    const column: ColumnDiff = {
+      ...base,
+      changed_fields: ["primary_key_ordinal", "generation_expression"],
+      source: { ...base.source!, generation_expression: "(`x` + 1)" },
+      target: {
+        ...base.target!,
+        primary_key_ordinal: 2,
+        generation_expression: "(`x` * 100)",
+      },
+    };
+
+    expect(formatChangedFields(column.changed_fields)).toBe(
+      "主键顺序、生成列表达式"
+    );
+    expect(formatColumnSideValues(column, "source")).toBe(
+      "主键顺序=1；生成列表达式=(`x` + 1)"
+    );
+    expect(formatColumnSideValues(column, "target")).toBe(
+      "主键顺序=2；生成列表达式=(`x` * 100)"
+    );
+    expect(
+      formatColumnSideValues({ ...column, status: "source_only" }, "source")
+    ).toContain("主键=是；主键顺序=1；额外属性=auto_increment；生成列表达式=");
   });
 
   it("格式化差异状态为中文", () => {

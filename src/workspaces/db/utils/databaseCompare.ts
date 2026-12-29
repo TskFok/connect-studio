@@ -18,7 +18,9 @@ export const COLUMN_CHANGED_FIELD_LABELS: Record<ColumnChangedField, string> = {
   nullable: "允许为空",
   default_value: "默认值",
   primary_key: "主键",
+  primary_key_ordinal: "主键顺序",
   extra: "额外属性",
+  generation_expression: "生成列表达式",
   comment: "注释",
 };
 
@@ -28,7 +30,9 @@ const ALL_COLUMN_FIELDS: ColumnChangedField[] = [
   "nullable",
   "default_value",
   "primary_key",
+  "primary_key_ordinal",
   "extra",
+  "generation_expression",
   "comment",
 ];
 
@@ -66,6 +70,17 @@ function formatSnapshotValue(
   return String(value);
 }
 
+/** 只有主键字段和生成列才有的属性，其余字段不必列出。 */
+function isNotApplicable(
+  snapshot: ColumnSnapshot,
+  field: ColumnChangedField
+): boolean {
+  return (
+    (field === "primary_key_ordinal" || field === "generation_expression") &&
+    snapshot[field] === null
+  );
+}
+
 export function formatColumnSideValues(
   column: ColumnDiff,
   side: "source" | "target"
@@ -74,7 +89,11 @@ export function formatColumnSideValues(
   if (snapshot === null) return "";
 
   const fields =
-    column.status === "changed" ? column.changed_fields : ALL_COLUMN_FIELDS;
+    column.status === "changed"
+      ? column.changed_fields
+      : ALL_COLUMN_FIELDS.filter(
+          (field) => !isNotApplicable(snapshot, field)
+        );
   return fields
     .map(
       (field) =>

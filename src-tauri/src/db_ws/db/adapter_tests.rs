@@ -230,7 +230,7 @@ async fn sync_dialect_matches_engine_and_column_order() {
         };
         let dialect = adapter.sync_dialect();
         assert_eq!(dialect.name(), name);
-        assert_eq!(dialect.column_order(), column_order);
+        assert_eq!(dialect.column_rules().order, column_order);
     }
 }
 

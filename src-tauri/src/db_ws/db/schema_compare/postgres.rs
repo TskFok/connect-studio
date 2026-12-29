@@ -3,10 +3,14 @@ use crate::db_ws::models::types::ColumnSnapshot;
 use deadpool_postgres::Pool as PgPool;
 
 use super::{
-    exact_name, rows_to_tables, ColumnOrder, NameKey, NameKeys, SnapshotRow, TableSnapshot,
+    exact_expression, exact_name, rows_to_tables, ColumnOrder, ColumnRules, NameKey, NameKeys,
+    SnapshotRow, TableSnapshot,
 };
 
-pub(crate) const COLUMN_ORDER: ColumnOrder = ColumnOrder::Relative;
+pub(crate) const COLUMN_RULES: ColumnRules = ColumnRules {
+    order: ColumnOrder::Relative,
+    comparable_expression: exact_expression,
+};
 
 pub(crate) const NAME_KEYS: NameKeys = NameKeys {
     table: NameKey::Rule(exact_name),
@@ -18,10 +22,12 @@ pub(crate) fn snapshot_sql() -> &'static str {
     "SELECT cls.relname AS table_name, cols.column_name, cols.ordinal_position, \
             pg_catalog.format_type(attr.atttypid, attr.atttypmod) AS column_type, \
             cols.is_nullable = 'YES' AS nullable, cols.column_default, \
-            EXISTS ( \
-              SELECT 1 FROM pg_catalog.pg_constraint pk \
-              WHERE pk.conrelid = cls.oid AND pk.contype = 'p' AND attr.attnum = ANY(pk.conkey) \
-            ) AS primary_key, \
+            ( \
+              SELECT pg_catalog.array_position(pk.conkey, attr.attnum) \
+              FROM pg_catalog.pg_constraint pk \
+              WHERE pk.conrelid = cls.oid AND pk.contype = 'p' \
+            ) AS primary_key_ordinal, \
+            cols.generation_expression, \
             trim(concat_ws(' ', \
               CASE WHEN cols.is_identity = 'YES' THEN 'identity' END, \
               CASE WHEN cols.is_generated <> 'NEVER' THEN lower(cols.is_generated) || ' generated' END \
@@ -54,6 +60,9 @@ pub(crate) async fn load_snapshot(
         .into_iter()
         .map(|row| {
             let ordinal_position = row.get::<_, i32>("ordinal_position");
+            let primary_key_ordinal = row
+                .get::<_, Option<i32>>("primary_key_ordinal")
+                .and_then(|ordinal| u32::try_from(ordinal).ok());
             SnapshotRow {
                 table_name: row.get("table_name"),
                 column_name: row.get("column_name"),
@@ -62,8 +71,10 @@ pub(crate) async fn load_snapshot(
                     column_type: row.get("column_type"),
                     nullable: row.get("nullable"),
                     default_value: row.get("column_default"),
-                    primary_key: row.get("primary_key"),
+                    primary_key: primary_key_ordinal.is_some(),
+                    primary_key_ordinal,
                     extra: row.get("extra"),
+                    generation_expression: row.get("generation_expression"),
                     comment: row.get("comment"),
                 },
             }
@@ -87,5 +98,7 @@ mod tests {
         assert!(sql.contains("cols.table_schema = $1"));
         assert!(sql.contains("description.classoid = 'pg_catalog.pg_class'::regclass"));
         assert!(!sql.contains("table_name = $2"));
+        assert!(sql.contains("array_position(pk.conkey, attr.attnum)"));
+        assert!(sql.contains("cols.generation_expression"));
     }
 }

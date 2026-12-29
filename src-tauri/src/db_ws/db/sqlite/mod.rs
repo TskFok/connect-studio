@@ -28,6 +28,7 @@ pub use metadata::*;
 pub use script::*;
 pub use sql::*;
 pub use triggers::*;
+pub(in crate::db_ws::db) use virtual_tables::unquoted;
 
 const JS_MAX_SAFE_INTEGER: i64 = 9007199254740991;
 const JS_MIN_SAFE_INTEGER: i64 = -9007199254740991;

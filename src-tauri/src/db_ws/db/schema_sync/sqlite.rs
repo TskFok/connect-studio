@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use deadpool_sqlite::Pool;
 
-use crate::db_ws::db::schema_compare::sqlite::COLUMN_ORDER;
-use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnOrder, TableSnapshot};
+use crate::db_ws::db::schema_compare::sqlite::COLUMN_RULES;
+use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnRules, TableSnapshot};
 use crate::db_ws::db::sql_utils::{sqlite_id, sqlite_str};
 use crate::db_ws::db::sqlite::{build_add_column_sql, build_create_table_sql, sqlite_default_sql};
 use crate::db_ws::models::types::{
@@ -127,8 +127,8 @@ impl SyncDialect for SqliteSyncDialect {
         "SQLite"
     }
 
-    fn column_order(&self) -> ColumnOrder {
-        COLUMN_ORDER
+    fn column_rules(&self) -> ColumnRules {
+        COLUMN_RULES
     }
 
     fn owns_table_metadata(&self, metadata: &TableSyncMetadata) -> bool {
@@ -630,7 +630,7 @@ fn plan_changed_table(
         );
         return;
     }
-    let differences = compare_table_columns(COLUMN_ORDER, source, target);
+    let differences = compare_table_columns(COLUMN_RULES, source, target);
     let last_common_position = last_common_source_position(source, target);
     let mut add_columns = Vec::new();
     let mut add_risk = DatabaseSyncRisk::Normal;
@@ -921,7 +921,9 @@ mod tests {
             nullable,
             default_value: default_value.map(str::to_string),
             primary_key,
+            primary_key_ordinal: None,
             extra: extra.to_string(),
+            generation_expression: None,
             comment: String::new(),
         }
     }
