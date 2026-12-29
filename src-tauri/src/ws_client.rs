@@ -231,7 +231,7 @@ mod tests {
 
     #[tokio::test]
     async fn untrusted_certificate_is_accepted_only_when_errors_are_ignored() {
-        let (certificate, key) = crate::es::security_tests::ephemeral_certificate();
+        let (certificate, key) = crate::shared::test_support::ephemeral_certificate();
         #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = rustls::ServerConfig::builder_with_provider(provider)

@@ -8,4 +8,6 @@ pub(crate) mod master_key;
 pub(crate) mod private_files;
 pub(crate) mod ssh_transport;
 pub(crate) mod system_proxy;
+#[cfg(test)]
+pub(crate) mod test_support;
 pub(crate) mod tls;

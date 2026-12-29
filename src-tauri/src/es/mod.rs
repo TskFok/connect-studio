@@ -1666,7 +1666,7 @@ pub(crate) async fn validate_ssh_tunnel(
 }
 
 #[cfg(test)]
-pub(crate) mod security_tests;
+mod security_tests;
 
 #[cfg(test)]
 mod tests {

@@ -3,10 +3,10 @@
 use super::*;
 use crate::es::{
     base64_encode, perform_ssh_http_request, perform_ssh_http_request_registered,
-    security_tests::ephemeral_certificate, DiagnosticFailure, ExecuteSshHttpRequestPayload,
-    HttpResponsePayload, SshTarget,
+    DiagnosticFailure, ExecuteSshHttpRequestPayload, HttpResponsePayload, SshTarget,
 };
 use crate::shared::ssh_transport::known_hosts::KnownHost;
+use crate::shared::test_support::ephemeral_certificate;
 use parking_lot::Mutex;
 use russh::{
     keys::{ssh_key::private::Ed25519Keypair, HashAlg, PrivateKey},

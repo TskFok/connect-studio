@@ -539,7 +539,7 @@ mod tests {
 
     #[tokio::test]
     async fn verifying_client_never_reuses_an_unverified_tls_connection() {
-        let (certificate, key) = crate::es::security_tests::ephemeral_certificate();
+        let (certificate, key) = crate::shared::test_support::ephemeral_certificate();
         #[allow(deprecated)]
         let provider = std::sync::Arc::new(rustls::crypto::ring::default_provider());
         let config = std::sync::Arc::new(
