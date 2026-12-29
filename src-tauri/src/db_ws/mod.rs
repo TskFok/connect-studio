@@ -62,7 +62,7 @@ impl Default for DbAppState {
 }
 
 /// 获取数据库工作台专属数据目录（`app_data_dir/db`），确保与其他工作台物理隔离。
-pub(crate) fn db_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn db_data_dir<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_data_dir()

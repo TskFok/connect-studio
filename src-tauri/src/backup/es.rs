@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use tauri::AppHandle;
+use tauri::{AppHandle, Runtime};
 use tauri_plugin_store::{resolve_store_path, Store, StoreExt};
 
 use crate::shared::private_files::write_private_file;
@@ -262,9 +262,9 @@ impl EsBackup {
     }
 }
 
-pub(super) struct EsStore {
-    cold: Arc<Store<tauri::Wry>>,
-    hot: Arc<Store<tauri::Wry>>,
+pub(super) struct EsStore<R: Runtime> {
+    cold: Arc<Store<R>>,
+    hot: Arc<Store<R>>,
     cold_path: PathBuf,
     hot_path: PathBuf,
     previous_cold: Option<Value>,
@@ -272,7 +272,7 @@ pub(super) struct EsStore {
     previous_legacy: Option<Value>,
 }
 
-fn save(store: &Store<tauri::Wry>, path: &Path) -> Result<(), String> {
+fn save<R: Runtime>(store: &Store<R>, path: &Path) -> Result<(), String> {
     let entries: BTreeMap<_, _> = store.entries().into_iter().collect();
     let json = serde_json::to_vec_pretty(&entries).map_err(local_error)?;
     write_private_file(path, &json).map_err(local_error)
@@ -282,8 +282,8 @@ fn local_error(error: impl std::fmt::Display) -> String {
     format!("Elasticsearch 本地存储操作失败：{error}")
 }
 
-impl EsStore {
-    pub(super) fn open(app: &AppHandle) -> Result<Self, String> {
+impl<R: Runtime> EsStore<R> {
+    pub(super) fn open(app: &AppHandle<R>) -> Result<Self, String> {
         let cold_path = resolve_store_path(app, "cs-es-store.json").map_err(local_error)?;
         let hot_path = resolve_store_path(app, "cs-es-hot.json").map_err(local_error)?;
         let cold = app
@@ -399,7 +399,7 @@ impl EsStore {
     }
 
     pub(super) fn rollback(&self) -> Result<(), String> {
-        fn restore(store: &Store<tauri::Wry>, key: &str, value: &Option<Value>) {
+        fn restore<R: Runtime>(store: &Store<R>, key: &str, value: &Option<Value>) {
             match value {
                 Some(value) => store.set(key, value.clone()),
                 None => {

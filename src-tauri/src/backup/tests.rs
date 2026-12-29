@@ -40,6 +40,18 @@ fn encrypted_backup_rejects_wrong_password_tampering_and_versions() {
         .contains("篡改"));
 }
 
+/// `v1.0.1.json` 由 v1.0.1 的代码把 `v1.0.1-content.json` 还原到空白数据目录后重新导出，
+/// 内容均为虚构。旧版备份必须始终可以导入，因此不要重新生成。
+#[test]
+fn v1_0_1_backup_keeps_its_format_and_can_still_be_imported() {
+    let content: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/v1.0.1-content.json")).unwrap();
+    let mut backup = decrypt(include_str!("fixtures/v1.0.1.json"), "示例密码").unwrap();
+    assert_eq!(serde_json::to_value(&backup).unwrap(), content);
+    backup.remap(Mode::Merge).unwrap();
+    assert_ne!(backup.terminal.connections[0].id, "term-password");
+}
+
 #[test]
 fn merge_remaps_every_ssh_reference_and_its_credentials() {
     let mut payload = fixture();

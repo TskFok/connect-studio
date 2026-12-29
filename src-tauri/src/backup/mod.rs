@@ -13,7 +13,7 @@ use rand_core::{OsRng, RngCore};
 use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Manager, Runtime};
 use uuid::Uuid;
 
 use crate::{
@@ -373,8 +373,8 @@ fn sql_error(error: rusqlite::Error) -> String {
     format!("备份数据库操作失败：{error}")
 }
 
-fn with_databases<T>(
-    app: &AppHandle,
+fn with_databases<R: Runtime, T>(
+    app: &AppHandle<R>,
     operation: impl FnOnce(&mut Connection) -> Result<T, String>,
 ) -> Result<T, String> {
     let state = app.state::<Database>();
@@ -402,7 +402,7 @@ fn with_databases<T>(
     }
 }
 
-fn snapshot(app: &AppHandle) -> Result<Backup, String> {
+fn snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<Backup, String> {
     let _db_storage = lock_connection_storage();
     let _tags = CONNECTION_TAGS_LOCK.lock();
     let redis_state = app.state::<RedisAppState>();
@@ -433,7 +433,11 @@ fn snapshot(app: &AppHandle) -> Result<Backup, String> {
     })
 }
 
-fn restore(app: &AppHandle, mut backup: Backup, mode: Mode) -> Result<Vec<String>, String> {
+fn restore<R: Runtime>(
+    app: &AppHandle<R>,
+    mut backup: Backup,
+    mode: Mode,
+) -> Result<Vec<String>, String> {
     let _db_storage = lock_connection_storage();
     let _tags = CONNECTION_TAGS_LOCK.lock();
     let redis_state = app.state::<RedisAppState>();
@@ -632,5 +636,7 @@ pub(crate) async fn apply_global_backup(
     Ok(counts)
 }
 
+#[cfg(all(test, unix))]
+mod restore_tests;
 #[cfg(test)]
 mod tests;

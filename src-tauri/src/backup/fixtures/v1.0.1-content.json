@@ -1,0 +1,542 @@
+{
+  "format": "connect-studio-backup",
+  "version": 1,
+  "exported_at": 1,
+  "terminal": {
+    "groups": [
+      {
+        "id": "term-group",
+        "name": "生产",
+        "color": "#336699",
+        "createdAt": 1,
+        "sortOrder": 0
+      }
+    ],
+    "connections": [
+      {
+        "id": "term-password",
+        "name": "主机 term-password",
+        "host": "term-password.example.com",
+        "port": 22,
+        "username": "user",
+        "authType": "password",
+        "password": "term-password-secret",
+        "privateKey": null,
+        "privateKeyPassphrase": null,
+        "groupId": "term-group",
+        "keepaliveIntervalSecs": 30,
+        "keepaliveMax": 3,
+        "isImportant": true,
+        "createdAt": 1,
+        "updatedAt": 2,
+        "sortOrder": 0
+      },
+      {
+        "id": "term-key",
+        "name": "主机 term-key",
+        "host": "term-key.example.com",
+        "port": 22,
+        "username": "user",
+        "authType": "key",
+        "password": null,
+        "privateKey": "fake-private-key",
+        "privateKeyPassphrase": "fake-passphrase",
+        "groupId": null,
+        "keepaliveIntervalSecs": 45,
+        "keepaliveMax": 4,
+        "isImportant": false,
+        "createdAt": 1,
+        "updatedAt": 2,
+        "sortOrder": 1
+      },
+      {
+        "id": "term-both",
+        "name": "主机 term-both",
+        "host": "term-both.example.com",
+        "port": 22,
+        "username": "user",
+        "authType": "key_password",
+        "password": "term-both-secret",
+        "privateKey": "fake-private-key-2",
+        "privateKeyPassphrase": "fake-passphrase-2",
+        "groupId": "term-group",
+        "keepaliveIntervalSecs": 30,
+        "keepaliveMax": 3,
+        "isImportant": false,
+        "createdAt": 1,
+        "updatedAt": 2,
+        "sortOrder": 2
+      }
+    ]
+  },
+  "missing_terminal_hosts": [
+    "term-deleted"
+  ],
+  "database": {
+    "connections": [
+      {
+        "id": "db-mysql",
+        "database_type": "mysql",
+        "name": "mysql 示例",
+        "host": "db.example.com",
+        "port": 3306,
+        "username": "user",
+        "password": "db-mysql-password",
+        "database": "appdb",
+        "sqlite_path": null,
+        "ssh": {
+          "host": "",
+          "port": 22,
+          "username": "",
+          "password": null,
+          "private_key_path": null,
+          "terminal_ssh_connection_id": "term-both"
+        },
+        "ssl_mode": "verify_identity",
+        "ssl_ca_path": "/example/ca.pem",
+        "ssl_pkcs12_path": "/example/client.p12",
+        "ssl_pkcs12_password": "fake-pkcs12-password",
+        "ssl_tls_hostname": "db.example.com",
+        "client_charset": "utf8mb4",
+        "session_init_commands": [
+          "SET SESSION max_execution_time = 30000"
+        ],
+        "read_only": null,
+        "skip_dangerous_sql_confirm": null,
+        "group_id": "db-group"
+      },
+      {
+        "id": "db-postgres",
+        "database_type": "postgres",
+        "name": "postgres 示例",
+        "host": "db.example.com",
+        "port": 5432,
+        "username": "user",
+        "password": "db-postgres-password",
+        "database": "appdb",
+        "sqlite_path": null,
+        "ssh": {
+          "host": "ssh.example.com",
+          "port": 2222,
+          "username": "user",
+          "password": "fake-ssh-password",
+          "private_key_path": "/example/id_ed25519",
+          "terminal_ssh_connection_id": null
+        },
+        "ssl_mode": null,
+        "ssl_ca_path": null,
+        "ssl_pkcs12_path": null,
+        "ssl_pkcs12_password": null,
+        "ssl_tls_hostname": null,
+        "client_charset": null,
+        "session_init_commands": null,
+        "read_only": true,
+        "skip_dangerous_sql_confirm": null,
+        "group_id": null
+      },
+      {
+        "id": "db-sqlite",
+        "database_type": "sqlite",
+        "name": "sqlite 示例",
+        "host": "",
+        "port": 0,
+        "username": "",
+        "password": null,
+        "database": null,
+        "sqlite_path": "/example/app.sqlite",
+        "ssh": null,
+        "ssl_mode": null,
+        "ssl_ca_path": null,
+        "ssl_pkcs12_path": null,
+        "ssl_pkcs12_password": null,
+        "ssl_tls_hostname": null,
+        "client_charset": null,
+        "session_init_commands": null,
+        "read_only": null,
+        "skip_dangerous_sql_confirm": null,
+        "group_id": null
+      },
+      {
+        "id": "db-sqlserver",
+        "database_type": "sqlserver",
+        "name": "sqlserver 示例",
+        "host": "db.example.com",
+        "port": 1433,
+        "username": "user",
+        "password": "db-sqlserver-password",
+        "database": "appdb",
+        "sqlite_path": null,
+        "ssh": null,
+        "ssl_mode": null,
+        "ssl_ca_path": null,
+        "ssl_pkcs12_path": null,
+        "ssl_pkcs12_password": null,
+        "ssl_tls_hostname": null,
+        "client_charset": null,
+        "session_init_commands": null,
+        "read_only": null,
+        "skip_dangerous_sql_confirm": true,
+        "group_id": null
+      },
+      {
+        "id": "db-clickhouse",
+        "database_type": "clickhouse",
+        "name": "clickhouse 示例",
+        "host": "db.example.com",
+        "port": 8123,
+        "username": "user",
+        "password": "db-clickhouse-password",
+        "database": "appdb",
+        "sqlite_path": null,
+        "ssh": {
+          "host": "",
+          "port": 22,
+          "username": "",
+          "password": null,
+          "private_key_path": null,
+          "terminal_ssh_connection_id": "term-deleted"
+        },
+        "ssl_mode": null,
+        "ssl_ca_path": null,
+        "ssl_pkcs12_path": null,
+        "ssl_pkcs12_password": null,
+        "ssl_tls_hostname": null,
+        "client_charset": null,
+        "session_init_commands": null,
+        "read_only": null,
+        "skip_dangerous_sql_confirm": null,
+        "group_id": null
+      }
+    ],
+    "groups": [
+      {
+        "id": "db-group",
+        "name": "业务库",
+        "collapsed": true
+      }
+    ]
+  },
+  "redis": {
+    "profiles": [
+      {
+        "id": "redis-tls",
+        "name": "Redis redis-tls",
+        "host": "redis.example.com",
+        "port": 6379,
+        "username": "default",
+        "database": 0,
+        "has_password": true,
+        "tls": true,
+        "verify_server_cert": true,
+        "ca_certificate_name": "ca.pem",
+        "client_certificate_name": "client.pem",
+        "has_ca_certificate": true,
+        "has_client_certificate": true,
+        "ssh": {
+          "host": "",
+          "port": 22,
+          "username": "",
+          "auth_method": "agent",
+          "has_password": false,
+          "has_private_key": false,
+          "has_passphrase": false,
+          "has_identity_file": false,
+          "has_known_hosts_file": false,
+          "terminal_ssh_connection_id": "term-key"
+        }
+      },
+      {
+        "id": "redis-sentinel",
+        "name": "Redis redis-sentinel",
+        "host": "redis.example.com",
+        "port": 6379,
+        "username": null,
+        "database": 0,
+        "has_password": true,
+        "tls": false,
+        "verify_server_cert": true,
+        "ca_certificate_name": null,
+        "client_certificate_name": null,
+        "has_ca_certificate": false,
+        "has_client_certificate": false,
+        "sentinel": {
+          "master_name": "mymaster",
+          "nodes": [
+            {
+              "host": "sentinel.example.com",
+              "port": 26379
+            }
+          ],
+          "username": null,
+          "has_password": true,
+          "tls": false
+        },
+        "ssh": {
+          "host": "ssh.example.com",
+          "port": 22,
+          "username": "user",
+          "auth_method": "private_key",
+          "has_password": false,
+          "has_private_key": true,
+          "has_passphrase": true,
+          "has_identity_file": false,
+          "has_known_hosts_file": false
+        }
+      },
+      {
+        "id": "redis-cluster",
+        "name": "Redis redis-cluster",
+        "host": "redis.example.com",
+        "port": 6379,
+        "username": null,
+        "database": 0,
+        "has_password": false,
+        "tls": false,
+        "verify_server_cert": true,
+        "ca_certificate_name": null,
+        "client_certificate_name": null,
+        "has_ca_certificate": false,
+        "has_client_certificate": false,
+        "cluster": {
+          "nodes": [
+            {
+              "host": "redis.example.com",
+              "port": 6379
+            }
+          ],
+          "read_from_replicas": true
+        }
+      }
+    ],
+    "connection_tags": {
+      "redis-tls": [
+        {
+          "key": "env",
+          "value": "prod"
+        }
+      ]
+    },
+    "secrets": {
+      "redis-tls": {
+        "password": "fake-redis-password",
+        "ca_certificate": "CA PEM",
+        "client_certificate": "Client PEM",
+        "client_key": "Key PEM"
+      },
+      "redis-sentinel": {
+        "sentinel_password": "fake-sentinel-password",
+        "password": "fake-redis-password-2",
+        "ssh_private_key": "fake-private-key-3",
+        "ssh_passphrase": "fake-passphrase-3"
+      }
+    }
+  },
+  "elasticsearch": {
+    "connections": [
+      {
+        "id": "es-bearer",
+        "name": "搜索 es-bearer",
+        "baseUrl": "https://es.example.com:9200",
+        "username": "",
+        "auth": {
+          "type": "bearer"
+        },
+        "tls": {
+          "mode": "default"
+        },
+        "environment": "dev",
+        "readonly": false,
+        "insecureTls": false,
+        "createdAt": "2026-12-11T00:00:00Z",
+        "updatedAt": "2026-12-11T00:00:00Z",
+        "lastUsedAt": "2026-12-11T00:00:00Z",
+        "sshProfileId": "term-password",
+        "sshTunnel": {
+          "host": "ssh.example.com",
+          "port": 22,
+          "username": "user",
+          "authMethod": "password",
+          "privateKeyPath": "",
+          "terminalSshConnectionId": "term-password"
+        }
+      },
+      {
+        "id": "es-legacy",
+        "name": "搜索 es-legacy",
+        "baseUrl": "https://es.example.com:9200",
+        "username": "elastic",
+        "auth": {
+          "type": "basic"
+        },
+        "tls": {
+          "mode": "certificateFingerprint",
+          "certificateFingerprint": "AA:BB"
+        },
+        "environment": "dev",
+        "readonly": true,
+        "insecureTls": false,
+        "createdAt": "2026-12-11T00:00:00Z",
+        "updatedAt": "2026-12-11T00:00:00Z",
+        "lastUsedAt": "2026-12-11T00:00:00Z",
+        "sshProfileId": "es-ssh"
+      },
+      {
+        "id": "es-inline",
+        "name": "搜索 es-inline",
+        "baseUrl": "https://es.example.com:9200",
+        "username": "",
+        "auth": {
+          "type": "apiKey"
+        },
+        "tls": {
+          "mode": "default"
+        },
+        "environment": "dev",
+        "readonly": false,
+        "insecureTls": false,
+        "createdAt": "2026-12-11T00:00:00Z",
+        "updatedAt": "2026-12-11T00:00:00Z",
+        "lastUsedAt": "2026-12-11T00:00:00Z",
+        "sshProfileId": "es-inline",
+        "sshTunnel": {
+          "host": "ssh.example.com",
+          "port": 22,
+          "username": "user",
+          "authMethod": "privateKey",
+          "privateKeyPath": "/example/id_rsa"
+        }
+      }
+    ],
+    "sshProfiles": [
+      {
+        "id": "es-ssh",
+        "name": "旧版通道",
+        "hostKeyPolicy": "strict",
+        "createdAt": "2026-12-11T00:00:00Z",
+        "updatedAt": "2026-12-11T00:00:00Z",
+        "lastVerifiedAt": "2026-12-11T00:00:00Z",
+        "tunnel": {
+          "host": "ssh.example.com",
+          "port": 22,
+          "username": "user",
+          "authMethod": "password",
+          "privateKeyPath": ""
+        }
+      }
+    ],
+    "requests": [
+      {
+        "id": "es-request",
+        "connectionId": "es-bearer",
+        "name": "健康检查",
+        "method": "GET",
+        "path": "/_cluster/health",
+        "body": "",
+        "tags": [
+          "health"
+        ],
+        "sortOrder": 1,
+        "updatedAt": "2026-12-11T00:00:00Z",
+        "lastResponse": {
+          "status": 200
+        }
+      }
+    ],
+    "secrets": {
+      "sec:es-bearer:bearer-token": "fake-token",
+      "pwd:es-legacy:elastic": "fake-es-password",
+      "sec:es-ssh:ssh-auth-secret": "fake-ssh-secret",
+      "sec:es-inline:api-key": "fake-api-key",
+      "sec:es-inline:ssh-auth-secret": "fake-inline-passphrase",
+      "ai:api-key": "fake-ai-key",
+      "ai:api-key-origin": "https://ai.example.com"
+    },
+    "aiSettings": {
+      "baseUrl": "https://ai.example.com",
+      "model": "example"
+    }
+  },
+  "api": {
+    "projects": [
+      {
+        "id": 1,
+        "name": "示例项目",
+        "sort_order": 0,
+        "global_config": "{\"headers\":[],\"variables\":[{\"key\":\"token\",\"value\":\"fake-variable\"}]}",
+        "created_at": 1,
+        "updated_at": 2,
+        "modules": [
+          {
+            "id": 1,
+            "project_id": 1,
+            "name": "默认模块",
+            "sort_order": 0,
+            "created_at": 1,
+            "updated_at": 2,
+            "endpoints": [
+              {
+                "id": 1,
+                "module_id": 1,
+                "name": "请求 1",
+                "protocol": "http",
+                "method": "GET",
+                "url": "https://api.example.com/health",
+                "headers": "[{\"key\":\"Authorization\",\"value\":\"fake-header\"}]",
+                "params": "[]",
+                "body": "{\"a\":1}",
+                "sort_order": 0,
+                "created_at": 1,
+                "updated_at": 2,
+                "response_status": 200,
+                "response_time_ms": 12.0,
+                "response_headers": "{}",
+                "response_body": "{\"ok\":true}"
+              },
+              {
+                "id": 2,
+                "module_id": 1,
+                "name": "请求 2",
+                "protocol": "ws",
+                "method": null,
+                "url": "wss://api.example.com/ws",
+                "headers": null,
+                "params": null,
+                "body": null,
+                "sort_order": 1,
+                "created_at": 1,
+                "updated_at": 2,
+                "response_status": null,
+                "response_time_ms": null,
+                "response_headers": null,
+                "response_body": null
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "id": 2,
+        "name": "空项目",
+        "sort_order": 1,
+        "global_config": "{}",
+        "created_at": 1,
+        "updated_at": 2,
+        "modules": []
+      }
+    ],
+    "favorites": [
+      {
+        "id": 1,
+        "name": "收藏 1",
+        "protocol": "http",
+        "method": "POST",
+        "url": "https://api.example.com/items",
+        "headers": "[]",
+        "params": null,
+        "body": "fake-favorite-body",
+        "created_at": 1,
+        "updated_at": 2
+      }
+    ]
+  }
+}

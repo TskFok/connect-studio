@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::Write;
 use std::path::Path;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Runtime, State};
 
 /// 存储文件格式：版本 2 为加密格式
 #[derive(Debug, Serialize, Deserialize, specta::Type)]
@@ -44,7 +44,7 @@ pub(crate) fn mask_passwords(config: &mut ConnectionConfig) {
 }
 
 /// 获取连接配置文件路径
-fn get_connections_file(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+fn get_connections_file<R: Runtime>(app: &AppHandle<R>) -> Result<std::path::PathBuf, String> {
     let data_dir = crate::db_ws::db_data_dir(app)?;
     Ok(data_dir.join("connections.json"))
 }
@@ -196,8 +196,8 @@ pub(crate) fn lock_connection_storage() -> parking_lot::MutexGuard<'static, ()> 
     CONNECTION_STORAGE_LOCK.lock()
 }
 
-pub(crate) fn load_connection_storage_internal(
-    app: &AppHandle,
+pub(crate) fn load_connection_storage_internal<R: Runtime>(
+    app: &AppHandle<R>,
 ) -> Result<ConnectionStorageData, String> {
     let file_path = get_connections_file(app)?;
     load_connection_storage_from_path_with(
@@ -215,8 +215,8 @@ pub(crate) fn load_saved_connections_internal(
 }
 
 /// 保存连接配置到文件（加密存储）
-pub(crate) fn save_connection_storage_to_file(
-    app: &AppHandle,
+pub(crate) fn save_connection_storage_to_file<R: Runtime>(
+    app: &AppHandle<R>,
     storage_data: &ConnectionStorageData,
 ) -> Result<(), String> {
     let file_path = get_connections_file(app)?;

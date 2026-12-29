@@ -133,6 +133,24 @@ impl EsSecretsVault {
         }
     }
 
+    /// 供整体备份的还原测试使用，不读取系统钥匙串。
+    #[cfg(all(test, unix))]
+    pub(crate) fn without_legacy_keychain(
+        path: PathBuf,
+        master_key: Arc<MasterKeyProvider>,
+    ) -> Self {
+        struct Empty;
+        impl LegacyEsKeychain for Empty {
+            fn read_unified_vault(&self) -> Result<Option<SecretsVault>, String> {
+                Ok(None)
+            }
+            fn read_scoped_secret(&self, _: &str, _: &str) -> Result<Option<String>, String> {
+                Ok(None)
+            }
+        }
+        Self::with_legacy(path, master_key, Arc::new(Empty))
+    }
+
     fn lock_path(&self) -> PathBuf {
         self.path.with_extension("lock")
     }
