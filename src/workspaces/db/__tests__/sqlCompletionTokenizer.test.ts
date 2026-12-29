@@ -43,6 +43,10 @@ describe("SQL completion tokenizer", () => {
         .map((t) => t.text)
     ).toEqual(["# y"]);
     expect(tokenizeSql("-- x\r\nSELECT 1", "mysql")[0].kind).toBe("comment");
+    for (const dialect of ["postgres", "sqlserver"] as const)
+      expect(tokenizeSql("-- x\rSELECT", dialect)).toHaveLength(2);
+    for (const dialect of ["mysql", "sqlite", "clickhouse"] as const)
+      expect(tokenizeSql("-- x\rSELECT", dialect)).toHaveLength(1);
     expect(tokenizeSql("# x", "postgres")[0].kind).not.toBe("comment");
     for (const comment of ["# x", "#!x", "//x", "/* a /* b */ c */"])
       expect(tokenizeSql(comment, "clickhouse")).toMatchObject([

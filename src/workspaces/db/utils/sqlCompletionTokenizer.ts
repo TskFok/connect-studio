@@ -71,6 +71,9 @@ export function scanSqlTokens(
   startOffset: number,
   onToken: (token: SqlToken) => boolean | void
 ): void {
+  // 只有 PostgreSQL 和 SQL Server 的行注释会在单独的回车处结束。
+  const carriageReturnEndsComment =
+    dialect === "postgres" || dialect === "sqlserver";
   let i = startOffset;
   const push = (start: number, kind: SqlToken["kind"], quoted = false) =>
     onToken({ kind, text: sql.slice(start, i), start, end: i, quoted });
@@ -85,7 +88,12 @@ export function scanSqlTokens(
       startsSqlLineComment(sql, i, dialect) ||
       (dialect === "clickhouse" && sql.startsWith("//", i))
     ) {
-      while (i < sql.length && sql[i] !== "\n" && sql[i] !== "\r") i++;
+      while (
+        i < sql.length &&
+        sql[i] !== "\n" &&
+        !(carriageReturnEndsComment && sql[i] === "\r")
+      )
+        i++;
       if (push(start, "comment") === false) return;
       continue;
     }

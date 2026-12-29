@@ -35,6 +35,17 @@ describe("dangerousSql", () => {
     ).toEqual(["truncate a", "drop database x"]);
   });
 
+  it("行注释中的回车不会藏住 MySQL 的高危语句", () => {
+    const sql = "-- c\r'\nDROP DATABASE x -- '";
+    expect(listDangerousSqlStatements([sql], "mysql")).toEqual([
+      "DROP DATABASE x",
+    ]);
+    // 服务器把回车之后的内容也当作注释。
+    expect(
+      listDangerousSqlStatements(["-- c\rDROP DATABASE x"], "mysql")
+    ).toEqual([]);
+  });
+
   // 后端 sql_file/tests.rs 使用同一份用例，保证导入预检与编辑器规则一致。
   it.each(
     cases.flatMap(({ name, dialects, sql, dangerous }) =>
