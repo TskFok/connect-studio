@@ -936,6 +936,157 @@ async fn sqlite_export_script_includes_schema_data_and_sqlite_literals() {
     let _ = fs::remove_file(path);
 }
 
+#[test]
+fn sqlite_semicolon_is_written_outside_trailing_line_comments() {
+    for (sql, expected) in [
+        ("SELECT a FROM t", "SELECT a FROM t;"),
+        ("SELECT a FROM t;\n", "SELECT a FROM t;"),
+        ("SELECT a FROM t -- note", "SELECT a FROM t -- note\n;"),
+        ("SELECT a FROM t -- note;", "SELECT a FROM t -- note;\n;"),
+        ("SELECT a -- note\nFROM t", "SELECT a -- note\nFROM t;"),
+        ("SELECT '-- note'", "SELECT '-- note';"),
+        ("SELECT a AS \"x -- y\"", "SELECT a AS \"x -- y\";"),
+        ("SELECT a AS [x -- y]", "SELECT a AS [x -- y];"),
+        ("SELECT a /* -- note; */", "SELECT a /* -- note; */;"),
+    ] {
+        assert_eq!(script::ensure_sqlite_semicolon(sql), expected);
+    }
+}
+
+#[tokio::test]
+async fn sqlite_export_with_trailing_comments_round_trips_through_import() {
+    use crate::db_ws::db::sql_export::{self, SqlExportOptions};
+    use crate::db_ws::db::sql_import::{self, CommitGate, OpenedImportStream, SqlImportRequest};
+    use crate::db_ws::db::sql_script::{SqlImportDialect, SqlStatementStream};
+    use crate::db_ws::db::table_query::QueryRegistry;
+    use std::sync::Arc;
+
+    // SQLite 不保留普通表右括号后的注释，表选项之后的会保留。
+    // 视图和索引的定义以分号结尾时，SQLite 会去掉一个，注释里的也不例外，因此写两个。
+    const DEFINITIONS: [&str; 10] = [
+        "CREATE TABLE plain(a, b) -- note",
+        "CREATE TABLE table_note(a PRIMARY KEY, b) WITHOUT ROWID -- note",
+        "CREATE TABLE table_semicolon(a PRIMARY KEY, b) WITHOUT ROWID -- note;",
+        "CREATE VIEW view_block AS SELECT a FROM plain /* note; */",
+        "CREATE VIEW view_note AS SELECT a FROM plain -- note",
+        "CREATE VIEW view_semicolon AS SELECT a FROM plain -- note;;",
+        "CREATE VIEW view_text AS SELECT a FROM plain WHERE b <> '-- note'",
+        "CREATE INDEX index_note ON plain(a) WHERE b > 1 -- note",
+        "CREATE INDEX index_semicolon ON plain(a) WHERE b > 1 -- note;;",
+        "CREATE TRIGGER trigger_note AFTER INSERT ON plain BEGIN SELECT 1; END -- note",
+    ];
+    let definitions = |path: &std::path::Path| {
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .prepare("SELECT name, sql FROM sqlite_schema WHERE sql IS NOT NULL ORDER BY name")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<Result<Vec<(String, String)>, _>>()
+            .unwrap()
+    };
+    let open_pool = |path: &std::path::Path| {
+        SqliteConfig::new(path)
+            .create_pool(Runtime::Tokio1)
+            .unwrap()
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.sqlite");
+    let conn = rusqlite::Connection::open(&source).unwrap();
+    for sql in DEFINITIONS {
+        conn.execute_batch(sql).unwrap();
+    }
+    conn.execute_batch(
+        "INSERT INTO plain VALUES (1, 2);
+         INSERT INTO table_note VALUES (3, 4);
+         INSERT INTO table_semicolon VALUES (5, 6);",
+    )
+    .unwrap();
+    drop(conn);
+    let original = definitions(&source);
+    assert_eq!(original.len(), DEFINITIONS.len());
+    for name in ["index_semicolon", "table_semicolon", "view_semicolon"] {
+        let (_, sql) = original.iter().find(|(n, _)| n == name).unwrap();
+        assert!(sql.ends_with("-- note;"), "{sql}");
+    }
+
+    let file = dir.path().join("export.sql");
+    let cancellation = TableQueryCancellation::default();
+    let options = SqlExportOptions {
+        token: &cancellation,
+        database: "main",
+        table: None,
+        include_data: true,
+        max_rows: 100,
+        progress: &|_, _| {},
+    };
+    let writer = std::io::BufWriter::new(fs::File::create(&file).unwrap());
+    sql_export::sqlite::export(&open_pool(&source), options, writer)
+        .await
+        .unwrap();
+    let script = fs::read_to_string(&file).unwrap();
+
+    let dialect = SqlImportDialect::Sqlite;
+    let mut stream = SqlStatementStream::new(fs::File::open(&file).unwrap(), dialect);
+    let first = stream.next_statement().unwrap().unwrap();
+    let errors = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let recorded = errors.clone();
+    let guard = QueryRegistry::default().register("import", None).unwrap();
+    let request = SqlImportRequest {
+        database: None,
+        script: OpenedImportStream {
+            dialect,
+            first,
+            stream,
+            bytes_total: script.len() as u64,
+        },
+        transactional: false,
+        gate: Arc::new(CommitGate::new(guard)),
+        record: Box::new(move |statement, result| {
+            if let Err(error) = result {
+                recorded.lock().push(format!("{}: {error}", statement.sql));
+            }
+        }),
+        on_eof: Box::new(|| {}),
+    };
+    let target = dir.path().join("target.sqlite");
+    fs::File::create(&target).unwrap();
+    sql_import::sqlite::import(&open_pool(&target), request)
+        .await
+        .unwrap();
+    assert_eq!(*errors.lock(), [""; 0], "{script}");
+
+    // 导入时 SQLite 同样会去掉视图和索引注释末尾的分号。
+    let imported = definitions(&target);
+    let expected: Vec<_> = original
+        .into_iter()
+        .map(|(name, sql)| match name.as_str() {
+            "index_semicolon" | "view_semicolon" => {
+                (name, sql.strip_suffix(';').unwrap().to_string())
+            }
+            _ => (name, sql),
+        })
+        .collect();
+    assert_eq!(imported, expected);
+    let conn = rusqlite::Connection::open(&target).unwrap();
+    for (table, row) in [
+        ("plain", (1, 2)),
+        ("table_note", (3, 4)),
+        ("table_semicolon", (5, 6)),
+    ] {
+        let select = format!("SELECT a, b FROM {table}");
+        let actual: (i64, i64) = conn
+            .query_row(&select, [], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap();
+        assert_eq!(actual, row, "{table}");
+    }
+
+    // sqlite3 命令行一类的工具由 SQLite 自己断句。
+    let other = rusqlite::Connection::open_in_memory().unwrap();
+    other.execute_batch(&script).unwrap();
+}
+
 #[tokio::test]
 async fn sqlite_single_table_export_restores_only_selected_table_and_index() {
     let (pool, path) = test_pool_with_schema().await;

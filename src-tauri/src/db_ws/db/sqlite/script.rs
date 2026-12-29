@@ -1,5 +1,6 @@
 //! SQL 脚本导入语句执行与数据库导出。
 
+use crate::db_ws::db::sql_tokens::{sql_tokens, SqlTokenKind};
 use crate::db_ws::db::sql_utils::{sqlite_id, sqlite_str};
 use crate::db_ws::db::table_query::TableQueryCancellation;
 use deadpool_sqlite::Pool;
@@ -380,12 +381,15 @@ pub async fn load_export_insert_batches(
     .await
 }
 
+/// SQLite 按原文保存定义，末尾可能是行注释：写在同一行的分号会落入注释，注释自带的分号也不能断句。
 pub(super) fn ensure_sqlite_semicolon(sql: &str) -> String {
     let trimmed = sql.trim();
-    if trimmed.ends_with(';') {
-        trimmed.to_string()
-    } else {
-        format!("{};", trimmed)
+    match sql_tokens(trimmed, false).last() {
+        Some(last) if last.is(";") => trimmed.to_string(),
+        Some(last) if last.kind == SqlTokenKind::Comment && last.text.starts_with("--") => {
+            format!("{trimmed}\n;")
+        }
+        _ => format!("{trimmed};"),
     }
 }
 
