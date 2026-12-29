@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use super::private_file::{read_private_file, write_private_file};
+use crate::shared::private_files::{read_private_file, write_private_file};
 
 use serde::{de::DeserializeOwned, Serialize};
 

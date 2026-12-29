@@ -1,6 +1,6 @@
-use crate::db_ws::util::secure_fs::stage_file_replacement;
 use crate::db_ws::AppState;
 use crate::shared::local_paths::LocalPathGrants;
+use crate::shared::private_files::stage_file_replacement;
 use parking_lot::Mutex;
 use std::io::Write;
 use std::path::PathBuf;

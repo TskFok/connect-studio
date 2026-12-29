@@ -7,7 +7,7 @@ use std::{
 #[cfg(unix)]
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
 
-use crate::redis_ws::error::AppError;
+use super::parent_directory;
 
 /// Restrict only the application-owned directory, never an arbitrary store's parent.
 pub(crate) fn prepare_private_dir_and_files(
@@ -20,26 +20,6 @@ pub(crate) fn prepare_private_dir_and_files(
         prepare_file(&data_dir.join(name))?;
     }
     Ok(())
-}
-
-/// Restrict only the application-owned directory, never an arbitrary store's parent.
-pub fn prepare_sensitive_storage(data_dir: &Path) -> Result<(), AppError> {
-    prepare_private_dir_and_files(
-        data_dir,
-        &[
-            "workbench-history.json",
-            "analysis-history.json",
-            "connections.json",
-            "connection-secrets.json",
-            "connection-secrets.lock",
-            "known_hosts",
-            "known_hosts.lock",
-            "query-library.json",
-            "connection-tags.json",
-            "settings.json",
-        ],
-    )
-    .map_err(|_| AppError::PersistenceFailed)
 }
 
 fn create_parent(path: &Path) -> io::Result<()> {
@@ -79,7 +59,7 @@ fn prepare_file(path: &Path) -> io::Result<()> {
     cleanup_abandoned_files(path)
 }
 
-pub(super) fn open_private_file(path: &Path) -> io::Result<File> {
+pub(crate) fn open_private_file(path: &Path) -> io::Result<File> {
     prepare_file(path)?;
     File::open(path)
 }
@@ -92,10 +72,7 @@ pub(crate) fn read_private_file(path: &Path) -> io::Result<String> {
 
 /// Keep a separate, stable lock file: the data file is atomically replaced on save.
 pub(crate) fn lock_private_file(path: &Path) -> io::Result<File> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let parent = parent_directory(path);
     create_parent(parent)?;
     prepare_file(path)?;
     let mut options = OpenOptions::new();
@@ -109,10 +86,7 @@ pub(crate) fn lock_private_file(path: &Path) -> io::Result<File> {
 }
 
 pub(crate) fn write_private_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let parent = parent_directory(path);
     create_parent(parent)?;
     prepare_file(path)?;
     let mut temporary = create_private_temporary(path, parent)?;
@@ -171,10 +145,7 @@ fn cleanup_abandoned_files(path: &Path) -> io::Result<()> {
     let Some(target) = path.file_name().and_then(|name| name.to_str()) else {
         return Ok(());
     };
-    let parent = path
-        .parent()
-        .filter(|p| !p.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
+    let parent = parent_directory(path);
     let entries = match fs::read_dir(parent) {
         Ok(entries) => entries,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -278,7 +249,7 @@ mod tests {
         let status = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
-                "redis_ws::persistence::private_file::tests::abrupt_exit_writer",
+                "shared::private_files::store::tests::abrupt_exit_writer",
             ])
             .env("REDIX_PRIVATE_TEMP_CRASH_DIR", directory.path())
             .status()

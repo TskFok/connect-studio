@@ -14,11 +14,11 @@ use ring::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    redis_ws::persistence::private_file::{
+use crate::shared::{
+    master_key::{KeyDomain, MasterKeyProvider, KEYRING_SERVICE},
+    private_files::{
         lock_private_file, prepare_private_dir_and_files, read_private_file, write_private_file,
     },
-    shared::master_key::{KeyDomain, MasterKeyProvider, KEYRING_SERVICE},
 };
 
 use super::{

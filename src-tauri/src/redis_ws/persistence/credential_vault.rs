@@ -15,13 +15,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     redis_ws::error::AppError,
-    shared::master_key::{KeyDomain, MasterKeyError, MasterKeyProvider, KEYRING_SERVICE},
+    shared::{
+        master_key::{KeyDomain, MasterKeyError, MasterKeyProvider, KEYRING_SERVICE},
+        private_files::{lock_private_file, read_private_file, write_private_file},
+    },
 };
 
-use super::{
-    private_file::{lock_private_file, read_private_file, write_private_file},
-    ConnectionSecrets, SecretStore,
-};
+use super::{ConnectionSecrets, SecretStore};
 
 const VAULT_VERSION_V1: u32 = 1;
 const VAULT_AAD_V1: &[u8] = b"redix.connection-secrets.v1";

@@ -3,7 +3,7 @@
 //! 每次写入都重新打开文件。日志量很小，这样不必维护句柄：多个应用实例同时运行，
 //! 或日志在运行期间被用户删除、被其他实例滚动时，都会写入当前文件。
 
-use crate::db_ws::util::secure_fs::{
+use crate::shared::private_files::{
     append_secure_file, create_secure_file, set_secure_dir_permissions,
 };
 use parking_lot::ReentrantMutex;

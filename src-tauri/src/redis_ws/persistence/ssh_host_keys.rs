@@ -10,8 +10,8 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use russh::keys::{Algorithm, HashAlg, PublicKey};
 use uuid::Uuid;
 
-use super::private_file::{lock_private_file, open_private_file, write_private_file};
 use crate::redis_ws::error::AppError;
+use crate::shared::private_files::{lock_private_file, open_private_file, write_private_file};
 use crate::shared::ssh_transport::known_hosts::{
     matches_target, save_confirmed_key, HostKeyStatus, KnownHost,
 };

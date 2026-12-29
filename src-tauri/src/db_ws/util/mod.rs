@@ -1,7 +1,5 @@
 use std::io::ErrorKind;
 
-pub mod secure_fs;
-
 /// 在系统错误前说明正在做什么，并对常见原因给出提示。
 pub fn format_fs_err(context: &str, e: std::io::Error) -> String {
     let hint = match e.kind() {

@@ -1,5 +1,5 @@
-use crate::db_ws::util::secure_fs::stage_file_replacement;
 use crate::shared::local_paths::blocking;
+use crate::shared::private_files::stage_file_replacement;
 use std::io::Write;
 use std::path::Path;
 use tauri::AppHandle;

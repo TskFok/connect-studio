@@ -8,7 +8,7 @@ use std::{
 use tauri::AppHandle;
 use tauri_plugin_store::{resolve_store_path, Store, StoreExt};
 
-use crate::redis_ws::persistence::private_file::write_private_file;
+use crate::shared::private_files::write_private_file;
 
 use super::{id_map, invalid, reference, IdMap, Mode};
 

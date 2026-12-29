@@ -3,9 +3,9 @@ use crate::db_ws::db::connection::{ConnectionManager, DisconnectMode};
 use crate::db_ws::models::types::{
     redact_connection_secrets, ConnectionConfig, ConnectionGroup, TestResult, PASSWORD_REDACTED,
 };
-#[cfg(not(unix))]
-use crate::db_ws::util::secure_fs::set_secure_file_permissions;
 use crate::db_ws::AppState;
+#[cfg(not(unix))]
+use crate::shared::private_files::set_secure_file_permissions;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::io::Write;

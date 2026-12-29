@@ -5,8 +5,8 @@ use crate::db_ws::db::data_tasks::{
 };
 use crate::db_ws::models::types::DatabaseType;
 use crate::db_ws::models::{data_tasks::*, types::ConnectionConfig};
-use crate::db_ws::util::secure_fs::set_secure_dir_permissions;
 use crate::db_ws::AppState;
+use crate::shared::private_files::set_secure_dir_permissions;
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use std::{
@@ -82,7 +82,7 @@ fn internal_error() -> DataTaskError {
     DataTaskError::new("task_failed", "数据任务执行中断，请重新预览或核对目标")
 }
 fn lock_directory(directory: &Path) -> Result<std::fs::File, DataTaskError> {
-    let file = crate::db_ws::util::secure_fs::create_secure_file(&directory.join("runtime.lock"))
+    let file = crate::shared::private_files::create_secure_file(&directory.join("runtime.lock"))
         .map_err(|_| file_error())?;
     file.try_lock().map_err(|_| {
         DataTaskError::new(

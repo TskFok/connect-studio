@@ -2,7 +2,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use super::ensure_db_connect_data_dir;
-use crate::db_ws::util::secure_fs::{create_secure_file, set_secure_file_permissions};
+use crate::shared::private_files::{create_secure_file, set_secure_file_permissions};
 
 pub async fn clear_known_host(host: String, port: u16) -> Result<bool, String> {
     let host = host.trim();

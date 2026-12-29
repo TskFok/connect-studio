@@ -2,6 +2,8 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
+use super::parent_directory;
+
 /// 在目标目录创建私有临时文件，写入完成后可用 `persist` 原子替换目标文件。
 pub fn stage_file_replacement(path: &Path) -> io::Result<tempfile::NamedTempFile> {
     match std::fs::symlink_metadata(path) {
@@ -15,11 +17,7 @@ pub fn stage_file_replacement(path: &Path) -> io::Result<tempfile::NamedTempFile
         Err(error) if error.kind() == ErrorKind::NotFound => {}
         Err(error) => return Err(error),
     }
-    let parent = path
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or(Path::new("."));
-    tempfile::NamedTempFile::new_in(parent)
+    tempfile::NamedTempFile::new_in(parent_directory(path))
 }
 
 /// 打开一个仅当前用户可读写的普通文件，并在返回前清空已有内容。

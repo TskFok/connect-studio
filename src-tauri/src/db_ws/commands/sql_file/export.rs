@@ -62,7 +62,7 @@ pub async fn export_database_to_file<R: tauri::Runtime>(
     };
     let path = grants.take_save_file(&file_path)?;
     let file_path = path.to_string_lossy().into_owned();
-    let temp_file = crate::db_ws::util::secure_fs::stage_file_replacement(&path)
+    let temp_file = crate::shared::private_files::stage_file_replacement(&path)
         .map_err(|e| format_fs_err("创建导出文件失败", e))?;
     let file = temp_file
         .reopen()

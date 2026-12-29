@@ -1,5 +1,5 @@
 use crate::db_ws::models::data_tasks::*;
-use crate::db_ws::util::secure_fs::create_secure_file;
+use crate::shared::private_files::create_secure_file;
 use std::io::Write;
 use std::path::Path;
 

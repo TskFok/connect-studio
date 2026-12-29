@@ -28,10 +28,9 @@ use crate::{
     },
     es::EsSecretsVault,
     redis_ws::{
-        commands::local_products::CONNECTION_TAGS_LOCK,
-        persistence::private_file::write_private_file, redis::RedisOperations, RedisAppState,
+        commands::local_products::CONNECTION_TAGS_LOCK, redis::RedisOperations, RedisAppState,
     },
-    shared::local_paths::LocalPathGrants,
+    shared::{local_paths::LocalPathGrants, private_files::write_private_file},
     startup::StartupReport,
     terminal::db::Database,
 };

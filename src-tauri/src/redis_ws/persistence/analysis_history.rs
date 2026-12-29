@@ -10,6 +10,7 @@ use crate::redis_ws::{
     domain::{AnalyzeDatabaseInput, DatabaseAnalysisReport},
     error::AppError,
 };
+use crate::shared::private_files::open_private_file;
 use serde::{Deserialize, Serialize};
 
 pub const MAX_HISTORY_PER_DATABASE: usize = 20;
@@ -116,7 +117,7 @@ impl AnalysisHistoryStore {
     }
 
     fn load(&self) -> Result<HistoryDocument, AppError> {
-        let file = match super::private_file::open_private_file(&self.path) {
+        let file = match open_private_file(&self.path) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 return Ok(HistoryDocument::default())

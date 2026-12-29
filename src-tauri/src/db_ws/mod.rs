@@ -6,7 +6,7 @@ pub mod models;
 pub mod terminal_ssh;
 pub mod util;
 
-use crate::shared::master_key::MasterKeyProvider;
+use crate::shared::{master_key::MasterKeyProvider, private_files::set_secure_dir_permissions};
 use db::connection::ConnectionManager;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -66,7 +66,7 @@ pub(crate) fn db_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
         .map_err(|e| format!("获取应用数据目录失败: {}", e))?
         .join("db");
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建数据库数据目录失败: {}", e))?;
-    util::secure_fs::set_secure_dir_permissions(&dir)?;
+    set_secure_dir_permissions(&dir)?;
     Ok(dir)
 }
 
@@ -74,7 +74,7 @@ pub(crate) fn db_data_dir(app: &AppHandle) -> Result<PathBuf, String> {
 pub(crate) fn configured_db_data_dir() -> Result<PathBuf, String> {
     if let Some(dir) = DB_DATA_DIR.get() {
         std::fs::create_dir_all(dir).map_err(|e| format!("创建数据库数据目录失败: {}", e))?;
-        util::secure_fs::set_secure_dir_permissions(dir)?;
+        set_secure_dir_permissions(dir)?;
         return Ok(dir.clone());
     }
     let home = std::env::var("HOME")
@@ -82,7 +82,7 @@ pub(crate) fn configured_db_data_dir() -> Result<PathBuf, String> {
         .map_err(|_| "无法获取用户主目录".to_string())?;
     let dir = PathBuf::from(home).join(".connect-studio").join("db");
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建数据库数据目录失败: {}", e))?;
-    util::secure_fs::set_secure_dir_permissions(&dir)?;
+    set_secure_dir_permissions(&dir)?;
     Ok(dir)
 }
 

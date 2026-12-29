@@ -1,6 +1,6 @@
 //! 每行一个认证加密块；游标只持有当前块，排序使用有界初始段与二路归并。
 use super::value::{decode_row, CanonicalRow};
-use crate::db_ws::util::secure_fs::{create_secure_file, set_secure_dir_permissions};
+use crate::shared::private_files::{create_secure_file, set_secure_dir_permissions};
 use aes_gcm::{aead::AeadInPlace, Aes256Gcm, KeyInit, Nonce};
 use rand_core::{OsRng, RngCore};
 use sha2::{Digest, Sha256};

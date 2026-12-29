@@ -2,8 +2,8 @@
 //! 保存与导入的路径只能由用户在 Rust 弹出的系统对话框中选择；
 //! 请求体引用的本地文件需经对话框选择或原生确认授权后才能读取。
 use crate::api_store::{self, ApiStore};
-use crate::db_ws::util::secure_fs::stage_file_replacement;
 use crate::shared::local_paths::{blocking, confirm_native, with_filters, DialogFilter};
+use crate::shared::private_files::stage_file_replacement;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use serde::Deserialize;
 use std::io::Write;
