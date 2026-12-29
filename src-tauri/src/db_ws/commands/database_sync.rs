@@ -2466,6 +2466,8 @@ mod tests {
         source
             .execute_batch("ALTER TABLE Users DROP COLUMN Later")
             .unwrap();
+        // Windows 不能删除仍被打开的文件，清理前须先关闭。
+        drop(source);
 
         let remaining = live_sync(&saved, &request).await;
         assert!(remaining.is_empty(), "{remaining:#?}");
