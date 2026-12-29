@@ -28,6 +28,7 @@ pub(crate) fn metadata_sql() -> &'static str {
              cols.udt_schema NOT IN ('pg_catalog', 'information_schema')) AS is_user_defined, \
             COALESCE(cols.domain_schema, cols.udt_schema, '') AS type_schema, \
             COALESCE(cols.domain_name, cols.udt_name, '') AS type_name, \
+            collation_ns.nspname AS collation_schema, collations.collname AS collation_name, \
             primary_key.ordinal_position::int AS primary_key_ordinal \
      FROM pg_catalog.pg_class cls \
      JOIN pg_catalog.pg_namespace ns ON ns.oid = cls.relnamespace \
@@ -36,6 +37,8 @@ pub(crate) fn metadata_sql() -> &'static str {
      JOIN pg_catalog.pg_attribute attr \
        ON attr.attrelid = cls.oid AND attr.attname = cols.column_name \
       AND attr.attnum > 0 AND NOT attr.attisdropped \
+     LEFT JOIN pg_catalog.pg_collation collations ON collations.oid = attr.attcollation \
+     LEFT JOIN pg_catalog.pg_namespace collation_ns ON collation_ns.oid = collations.collnamespace \
      LEFT JOIN pg_catalog.pg_constraint primary_constraint \
        ON primary_constraint.conrelid = cls.oid AND primary_constraint.contype = 'p' \
      LEFT JOIN LATERAL unnest(primary_constraint.conkey) WITH ORDINALITY \
@@ -58,6 +61,7 @@ struct MetadataRow {
     is_user_defined: bool,
     type_schema: String,
     type_name: String,
+    collation: Option<String>,
     primary_key_ordinal: Option<u32>,
 }
 
@@ -85,6 +89,7 @@ fn aggregate_metadata_rows(rows: Vec<MetadataRow>) -> BTreeMap<String, TableSync
                 is_user_defined: row.is_user_defined,
                 type_schema: row.type_schema,
                 type_name: row.type_name,
+                collation: row.collation,
                 primary_key_ordinal: row.primary_key_ordinal,
             },
         );
@@ -116,6 +121,9 @@ pub(crate) async fn load_metadata(
             is_user_defined: row.get("is_user_defined"),
             type_schema: row.get("type_schema"),
             type_name: row.get("type_name"),
+            collation: row
+                .get::<_, Option<&str>>("collation_name")
+                .map(|name| postgres_ddl::qualified_collation(row.get("collation_schema"), name)),
             primary_key_ordinal: row
                 .get::<_, Option<i32>>("primary_key_ordinal")
                 .and_then(|value| u32::try_from(value).ok()),
@@ -158,7 +166,8 @@ impl SyncDialect for PostgresSyncDialect {
         source: Option<&TableSyncMetadata>,
         target: Option<&TableSyncMetadata>,
     ) -> bool {
-        source != target
+        source.map(TableSyncMetadata::without_collations)
+            != target.map(TableSyncMetadata::without_collations)
     }
 
     fn plan_table(&self, context: TablePlanContext<'_>) -> PlanFragments {
@@ -259,6 +268,7 @@ struct PostgresColumnMetadataRef<'a> {
     is_user_defined: bool,
     type_schema: &'a str,
     type_name: &'a str,
+    collation: Option<&'a str>,
     primary_key_ordinal: Option<u32>,
 }
 
@@ -296,6 +306,7 @@ fn column_metadata<'a>(
         is_user_defined,
         type_schema,
         type_name,
+        collation,
         primary_key_ordinal,
     }) = metadata.columns.get(column_name)
     else {
@@ -311,6 +322,7 @@ fn column_metadata<'a>(
         is_user_defined: *is_user_defined,
         type_schema,
         type_name,
+        collation: collation.as_deref(),
         primary_key_ordinal: *primary_key_ordinal,
     })
 }
@@ -862,18 +874,23 @@ fn plan_changed_table(
                     );
                     continue;
                 }
-                let source_native =
-                    match column_metadata(source_table_metadata, &source.name, &difference.name) {
-                        Ok(native) => native,
-                        Err(reason) => {
-                            plan.block(
-                                &source.name,
-                                &format!("无法修改字段 {}.{}", source.name, difference.name),
-                                &reason,
-                            );
-                            continue;
-                        }
-                    };
+                let natives =
+                    column_metadata(source_table_metadata, &source.name, &difference.name)
+                        .and_then(|native| {
+                            column_metadata(target_table_metadata, &target.name, &difference.name)
+                                .map(|target| (native, target))
+                        });
+                let (source_native, target_native) = match natives {
+                    Ok(natives) => natives,
+                    Err(reason) => {
+                        plan.block(
+                            &source.name,
+                            &format!("无法修改字段 {}.{}", source.name, difference.name),
+                            &reason,
+                        );
+                        continue;
+                    }
+                };
                 if let Err(reason) = validate_column_for_builder(
                     source_column,
                     source_native,
@@ -917,6 +934,10 @@ fn plan_changed_table(
                     context.target_database,
                     &source.name,
                     &current,
+                    // 源端字段有排序规则，说明新类型支持排序规则。
+                    target_native
+                        .collation
+                        .filter(|_| source_native.collation.is_some()),
                     &request,
                 );
                 if !sql.is_empty() {
@@ -1133,6 +1154,7 @@ mod tests {
             } else {
                 String::new()
             },
+            collation: None,
             primary_key_ordinal,
         }
     }
@@ -1223,6 +1245,7 @@ mod tests {
                 is_user_defined: false,
                 type_schema: "pg_catalog".to_string(),
                 type_name: "int8".to_string(),
+                collation: None,
                 primary_key_ordinal: Some(1),
             },
             MetadataRow {
@@ -1238,6 +1261,7 @@ mod tests {
                 is_user_defined: false,
                 type_schema: "pg_catalog".to_string(),
                 type_name: "int8".to_string(),
+                collation: None,
                 primary_key_ordinal: Some(2),
             },
         ]);
@@ -2022,5 +2046,50 @@ mod tests {
             .blockers
             .iter()
             .any(|blocker| blocker.reason.contains("主键约束名与字段快照不一致")));
+    }
+
+    #[test]
+    fn altered_columns_keep_target_collation_and_collation_alone_is_no_difference() {
+        let collated = |name: Option<&str>| {
+            let mut native = native_column("", "NEVER", None, None, false, None);
+            let ColumnSyncMetadata::Postgres { collation, .. } = &mut native else {
+                unreachable!("PostgreSQL 测试元数据");
+            };
+            *collation = name.map(str::to_string);
+            metadata("r", "", None, vec![("code", native)])
+        };
+        let source_metadata = collated(Some(r#""pg_catalog"."default""#));
+        let target_metadata = collated(Some(r#""pg_catalog"."C""#));
+        assert!(!PostgresSyncDialect
+            .native_metadata_differs(Some(&source_metadata), Some(&target_metadata)));
+
+        let snapshot = |column_type| {
+            let code = column(1, column_type, true, None, false, "", "");
+            table("users", vec![("code", code)])
+        };
+        for (to, source_metadata, expected) in [
+            (
+                "text",
+                &source_metadata,
+                r#"ALTER TABLE "public"."users" ALTER COLUMN "code" TYPE text COLLATE "pg_catalog"."C""#,
+            ),
+            // 源端类型不支持排序规则。
+            (
+                "integer",
+                &collated(None),
+                r#"ALTER TABLE "public"."users" ALTER COLUMN "code" TYPE integer"#,
+            ),
+        ] {
+            let plan = plan_table(TablePlanContext {
+                target_database: "public",
+                source: Some(&snapshot(to)),
+                target: Some(&snapshot("character varying(20)")),
+                source_metadata: Some(source_metadata),
+                target_metadata: Some(&target_metadata),
+                include_drops: false,
+            });
+            assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+            assert_eq!(all_sql(&plan), [expected]);
+        }
     }
 }

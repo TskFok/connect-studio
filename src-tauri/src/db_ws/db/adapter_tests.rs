@@ -2269,6 +2269,245 @@ async fn mysql_live_alter_column_keeps_unedited_attributes() {
     adapter.drop_database(database).await.unwrap();
 }
 
+/// 依次预览并执行每项修改；预览中的 `COLLATE` 须与预期一致，`None` 表示不应出现。
+async fn assert_alter_columns_collate(
+    adapter: &dyn DatabaseAdapter,
+    schema: &str,
+    cases: Vec<(AlterColumnRequest, Option<&str>)>,
+) {
+    for (request, collation) in cases {
+        let name = &request.old_name;
+        let sql = adapter
+            .alter_column_sqls(schema, "items", &request)
+            .await
+            .unwrap()
+            .join(";\n");
+        let actual = sql.split_once(" COLLATE ").map(|(_, rest)| rest);
+        assert_eq!(actual.is_some(), collation.is_some(), "{name}: {sql}");
+        if let (Some(actual), Some(expected)) = (actual, collation) {
+            assert!(actual.starts_with(expected), "{name}: {sql}");
+        }
+        adapter
+            .alter_column(schema, "items", &request, &|| ())
+            .await
+            .unwrap_or_else(|error| panic!("{name}: {error}\n{sql}"));
+    }
+}
+
+/// 改类型、长度或可空性时，列保留原排序规则。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库，须加 --test-threads=1"]
+async fn sqlserver_live_alter_column_keeps_collation() {
+    let (pool, adapter) = sqlserver_live_adapter();
+    let schema = "adapter_collation";
+    for sql in [
+        "CREATE SCHEMA adapter_collation",
+        "CREATE TYPE adapter_collation.phone FROM varchar(20)",
+        "CREATE TABLE adapter_collation.items (\
+           longer varchar(20) COLLATE Latin1_General_BIN2 NOT NULL PRIMARY KEY, \
+           nullable varchar(20) COLLATE Latin1_General_BIN2 NOT NULL, \
+           number varchar(20) COLLATE Latin1_General_BIN2 NULL, \
+           text_from_number int NULL, \
+           rebuilt varchar(20) COLLATE Latin1_General_BIN2 NOT NULL \
+             CONSTRAINT df_rebuilt DEFAULT 'a', \
+           old_name varchar(20) COLLATE Latin1_General_BIN2 NULL, \
+           alias adapter_collation.phone NULL, \
+           renamed_only varchar(20) COLLATE Latin1_General_BIN2 NULL)",
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
+    let database_default = "SQL_Latin1_General_CP1_CI_AS";
+    let required = |request| AlterColumnRequest {
+        nullable: false,
+        ..request
+    };
+    let binary = Some("Latin1_General_BIN2");
+    assert_alter_columns_collate(
+        adapter.as_ref(),
+        schema,
+        vec![
+            (
+                required(alter_request("longer", "longer", "varchar(40)")),
+                binary,
+            ),
+            (alter_request("nullable", "nullable", "varchar(20)"), binary),
+            (alter_request("number", "number", "int"), None),
+            (
+                alter_request("text_from_number", "text_from_number", "varchar(20)"),
+                None,
+            ),
+            (
+                AlterColumnRequest {
+                    default_value: Some("('a')".into()),
+                    ..required(alter_request("rebuilt", "rebuilt", "nvarchar(30)"))
+                },
+                binary,
+            ),
+            (alter_request("old_name", "new_name", "nchar(30)"), binary),
+            (
+                alter_request("alias", "alias", "varchar(40)"),
+                Some(database_default),
+            ),
+            (
+                alter_request("renamed_only", "renamed", "varchar(20)"),
+                None,
+            ),
+        ],
+    )
+    .await;
+
+    let rows = pool
+        .get()
+        .await
+        .unwrap()
+        .simple_query(
+            "SELECT CONCAT(c.name, N'|', t.name, N'|', c.max_length, N'|', c.is_nullable, N'|', \
+                    c.collation_name, N'|', dc.name, dc.definition) AS item \
+             FROM sys.columns c JOIN sys.types t ON t.user_type_id = c.user_type_id \
+             LEFT JOIN sys.default_constraints dc ON dc.object_id = c.default_object_id \
+             WHERE c.object_id = OBJECT_ID(N'adapter_collation.items') ORDER BY c.column_id",
+        )
+        .await
+        .unwrap()
+        .into_first_result()
+        .await
+        .unwrap();
+    let columns = rows.iter().map(|row| row.get::<&str, _>("item").unwrap());
+    assert_eq!(
+        columns.collect::<Vec<_>>(),
+        [
+            "longer|varchar|40|0|Latin1_General_BIN2|",
+            "nullable|varchar|20|1|Latin1_General_BIN2|",
+            "number|int|4|1||",
+            "text_from_number|varchar|20|1|SQL_Latin1_General_CP1_CI_AS|",
+            "rebuilt|nvarchar|60|0|Latin1_General_BIN2|df_rebuilt('a')",
+            "new_name|nchar|60|1|Latin1_General_BIN2|",
+            "alias|varchar|40|1|SQL_Latin1_General_CP1_CI_AS|",
+            "renamed|varchar|20|1|Latin1_General_BIN2|",
+        ]
+    );
+    for sql in [
+        "DROP TABLE adapter_collation.items",
+        "DROP TYPE adapter_collation.phone",
+        "DROP SCHEMA adapter_collation",
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
+}
+
+/// 改类型或长度时，列保留原排序规则；类型文本中自带的 `COLLATE` 优先。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
+async fn postgres_live_alter_column_keeps_collation() {
+    let url = std::env::var("DB_CONNECT_TEST_POSTGRES_URL").expect("isolated PostgreSQL URL");
+    let pool = postgres_pool(&url, 4);
+    let adapter = postgres_adapter(pool.clone());
+    let schema = "adapter collation";
+    for sql in [
+        r#"DROP SCHEMA IF EXISTS "adapter collation" CASCADE"#,
+        r#"CREATE SCHEMA "adapter collation""#,
+        r#"CREATE COLLATION "adapter collation"."My ""C""" FROM "C""#,
+        r#"CREATE DOMAIN "adapter collation".code AS text COLLATE "POSIX""#,
+        r#"CREATE TABLE "adapter collation".items (
+             longer varchar(20) COLLATE "C" PRIMARY KEY,
+             custom varchar(20) COLLATE "adapter collation"."My ""C""" DEFAULT 'a',
+             number varchar(20) COLLATE "C",
+             text_from_number int,
+             old_name varchar(20) COLLATE "C",
+             listed varchar(20)[] COLLATE "C",
+             domain "adapter collation".code,
+             plain varchar(20),
+             explicit varchar(20) COLLATE "C",
+             nullable varchar(20) COLLATE "C" NOT NULL)"#,
+    ] {
+        adapter.execute_sync_statement(sql).await.unwrap();
+    }
+    let c = Some(r#""pg_catalog"."C""#);
+    assert_alter_columns_collate(
+        adapter.as_ref(),
+        schema,
+        vec![
+            (
+                AlterColumnRequest {
+                    nullable: false,
+                    ..alter_request("longer", "longer", "varchar(40)")
+                },
+                c,
+            ),
+            (
+                AlterColumnRequest {
+                    default_value: Some("'a'::character varying".into()),
+                    ..alter_request("custom", "custom", "text")
+                },
+                Some(r#""adapter collation"."My ""C""""#),
+            ),
+            (
+                alter_request("text_from_number", "text_from_number", "text"),
+                None,
+            ),
+            (alter_request("old_name", "new_name", "char(30)"), c),
+            (alter_request("listed", "listed", "text[]"), c),
+            (
+                alter_request("domain", "domain", "varchar(40)"),
+                Some(r#""pg_catalog"."POSIX""#),
+            ),
+            (alter_request("plain", "plain", "varchar(40)"), None),
+            (
+                alter_request("explicit", "explicit", r#"varchar(40) COLLATE "POSIX""#),
+                Some(r#""POSIX""#),
+            ),
+            (
+                alter_request("nullable", "nullable", "character varying(20)"),
+                None,
+            ),
+        ],
+    )
+    .await;
+    // varchar 不能自动转换为 int，只检查预览。
+    let sqls = adapter
+        .alter_column_sqls(schema, "items", &alter_request("number", "number", "int"))
+        .await
+        .unwrap();
+    assert_eq!(
+        sqls,
+        [r#"ALTER TABLE "adapter collation"."items" ALTER COLUMN "number" TYPE int"#]
+    );
+
+    let rows = pool
+        .get()
+        .await
+        .unwrap()
+        .query(
+            "SELECT concat_ws('|', a.attname, format_type(a.atttypid, a.atttypmod), \
+                    a.attnotnull, c.collname) \
+             FROM pg_attribute a LEFT JOIN pg_collation c ON c.oid = a.attcollation \
+             WHERE a.attrelid = '\"adapter collation\".items'::regclass AND a.attnum > 0 \
+             ORDER BY a.attnum",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.iter().map(|row| row.get(0)).collect::<Vec<String>>(),
+        [
+            "longer|character varying(40)|t|C",
+            "custom|text|f|My \"C\"",
+            "number|character varying(20)|f|C",
+            "text_from_number|text|f|default",
+            "new_name|character(30)|f|C",
+            "listed|text[]|f|C",
+            "domain|character varying(40)|f|POSIX",
+            "plain|character varying(40)|f|default",
+            "explicit|character varying(40)|f|POSIX",
+            "nullable|character varying(20)|f|C",
+        ]
+    );
+    adapter
+        .execute_sync_statement(r#"DROP SCHEMA "adapter collation" CASCADE"#)
+        .await
+        .unwrap();
+}
+
 #[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
 async fn mysql_live_ddl_reports_each_committed_rename_step() {

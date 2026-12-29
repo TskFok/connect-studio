@@ -282,6 +282,11 @@ pub fn build_add_column_sqls(schema: &str, table: &str, request: &AddColumnReque
     sqls
 }
 
+/// 带 schema 并加引号的排序规则名，可直接用于 `COLLATE`。
+pub(crate) fn qualified_collation(schema: &str, name: &str) -> String {
+    format!("{}.{}", pg_id(schema), pg_id(name))
+}
+
 /// 计算修改列时需要执行的 SQL 列表。
 ///
 /// 包含：
@@ -291,11 +296,15 @@ pub fn build_add_column_sqls(schema: &str, table: &str, request: &AddColumnReque
 /// - 改默认值：`SET/DROP DEFAULT`
 /// - 改注释：`COMMENT ON COLUMN ... IS ...`
 ///
+/// `collation` 是列当前的排序规则（见 `qualified_collation`），仅在新类型支持排序规则时传入。
+/// 改类型时省略 `COLLATE` 会改用新类型的默认值，因此须写出原值。
+///
 /// 主键变化由调用方根据 `current_pk_columns` 单独处理（保持与 MySQL 调用路径一致）。
 pub fn build_alter_column_sqls(
     schema: &str,
     table: &str,
     current: &ColumnInfo,
+    collation: Option<&str>,
     request: &AlterColumnRequest,
 ) -> Vec<String> {
     let mut sqls: Vec<String> = Vec::new();
@@ -319,12 +328,18 @@ pub fn build_alter_column_sqls(
     if !new_type.is_empty() && new_type != current.column_type {
         // USING 子句让 PostgreSQL 在改类型时自动转换；常用类型间一般能直接 cast。
         // 这里不提供 USING 表达式，调用方在数据无法转换时收到错误后可改用原生 SQL 处理。
+        // `default` 表示列未指定排序规则，由新类型决定。
+        let collate = collation
+            .filter(|collation| *collation != qualified_collation("pg_catalog", "default"))
+            .map(|collation| format!(" COLLATE {collation}"))
+            .unwrap_or_default();
         sqls.push(format!(
-            "ALTER TABLE {}.{} ALTER COLUMN {} TYPE {}",
+            "ALTER TABLE {}.{} ALTER COLUMN {} TYPE {}{}",
             pg_id(schema),
             pg_id(table),
             pg_id(&target_name),
-            new_type
+            new_type,
+            collate
         ));
     }
 
@@ -534,12 +549,13 @@ pub fn build_complete_alter_column_sqls(
     schema: &str,
     table: &str,
     current: &ColumnInfo,
+    collation: Option<&str>,
     request: &AlterColumnRequest,
     current_pk_columns: &[String],
     pk_constraint: Option<&str>,
 ) -> Vec<String> {
     // 3) 计算改列 SQL
-    let mut sqls = build_alter_column_sqls(schema, table, current, request);
+    let mut sqls = build_alter_column_sqls(schema, table, current, collation, request);
 
     // 4) 处理主键调整
     if let Some(is_primary) = request.is_primary {
@@ -576,6 +592,36 @@ pub fn build_complete_alter_column_sqls(
     }
 
     sqls
+}
+
+/// 列当前的排序规则；`new_type` 不支持排序规则时返回 `None`。
+async fn collation_for_type(
+    client: &deadpool_postgres::Client,
+    schema: &str,
+    table: &str,
+    column: &str,
+    new_type: &str,
+) -> Result<Option<String>, String> {
+    let row = client
+        .query_opt(
+            "SELECT cn.nspname, co.collname \
+             FROM pg_catalog.pg_class cls \
+             JOIN pg_catalog.pg_namespace n ON n.oid = cls.relnamespace \
+             JOIN pg_catalog.pg_attribute a ON a.attrelid = cls.oid \
+             JOIN pg_catalog.pg_collation co ON co.oid = a.attcollation \
+             JOIN pg_catalog.pg_namespace cn ON cn.oid = co.collnamespace \
+             JOIN pg_catalog.pg_type t ON t.oid = pg_catalog.to_regtype($4::text) \
+             WHERE n.nspname = $1 AND cls.relname = $2 AND a.attname = $3 \
+               AND t.typcollation <> 0",
+            &[&schema, &table, &column, &new_type],
+        )
+        .await;
+    match row {
+        Ok(row) => Ok(row.map(|row| qualified_collation(row.get(0), row.get(1)))),
+        // 类型后还有 `COLLATE` 等子句，不能再追加。
+        Err(e) if e.code() == Some(&tokio_postgres::error::SqlState::SYNTAX_ERROR) => Ok(None),
+        Err(e) => Err(format_pg_error("查询列排序规则", e)),
+    }
 }
 
 /// 只读取元数据，不执行 DDL；实际执行复用这份计划。
@@ -621,10 +667,18 @@ pub async fn preview_alter_column(
         None => (None, Vec::new()),
     };
 
+    let new_type = request.column_type.trim();
+    let collation = if new_type == current.column_type {
+        None
+    } else {
+        collation_for_type(&client, schema, table, &request.old_name, new_type).await?
+    };
+
     Ok(build_complete_alter_column_sqls(
         schema,
         table,
         &current,
+        collation.as_deref(),
         request,
         &current_pk_columns,
         pk_constraint.as_deref(),
@@ -806,6 +860,7 @@ mod tests {
             "public",
             "users",
             &current,
+            None,
             &request,
             &["id".into()],
             Some("custom_pk"),
@@ -1096,7 +1151,7 @@ mod tests {
             is_primary: None,
             column_placement: None,
         };
-        let sqls = build_alter_column_sqls("public", "users", &current, &req);
+        let sqls = build_alter_column_sqls("public", "users", &current, None, &req);
         assert_eq!(sqls.len(), 5);
         assert_eq!(
             sqls[0],
@@ -1121,6 +1176,47 @@ mod tests {
     }
 
     #[test]
+    fn alter_column_type_keeps_explicit_collation() {
+        let alter = |new_name: &str, to: &str, nullable: bool, collation: &str| {
+            let current = col("code", "varchar(20)", true, None, "");
+            let request = AlterColumnRequest {
+                old_name: "code".to_string(),
+                new_name: new_name.to_string(),
+                column_type: to.to_string(),
+                nullable,
+                default_value: None,
+                extra: String::new(),
+                comment: String::new(),
+                is_primary: None,
+                column_placement: None,
+            };
+            build_alter_column_sqls("public", "users", &current, Some(collation), &request)
+        };
+        let custom = qualified_collation("my schema", "a\"b");
+        let prefix = r#"ALTER TABLE "public"."users" ALTER COLUMN"#;
+        let collated = r#"TYPE varchar(40) COLLATE "my schema"."a""b""#;
+        assert_eq!(
+            alter("code", "varchar(40)", true, &custom),
+            [format!(r#"{prefix} "code" {collated}"#)]
+        );
+        assert_eq!(
+            alter("name", "varchar(40)", true, &custom)[1..],
+            [format!(r#"{prefix} "name" {collated}"#)]
+        );
+        // 列未指定排序规则时不必写出；未改类型时排序规则不受影响。
+        let default = qualified_collation("pg_catalog", "default");
+        assert_eq!(
+            alter("code", "varchar(40)", true, &default),
+            [format!(r#"{prefix} "code" TYPE varchar(40)"#)]
+        );
+        assert_eq!(
+            alter("code", "varchar(20)", false, &custom),
+            [format!(r#"{prefix} "code" SET NOT NULL"#)]
+        );
+        assert!(alter("code", "varchar(20)", true, &custom).is_empty());
+    }
+
+    #[test]
     fn alter_column_no_changes_returns_empty() {
         let current = col("name", "varchar(100)", true, Some("guest"), "用户名");
         let req = AlterColumnRequest {
@@ -1134,7 +1230,7 @@ mod tests {
             is_primary: None,
             column_placement: None,
         };
-        assert!(build_alter_column_sqls("public", "users", &current, &req).is_empty());
+        assert!(build_alter_column_sqls("public", "users", &current, None, &req).is_empty());
     }
 
     #[test]
@@ -1151,7 +1247,7 @@ mod tests {
             is_primary: None,
             column_placement: None,
         };
-        let sqls = build_alter_column_sqls("public", "users", &current, &req);
+        let sqls = build_alter_column_sqls("public", "users", &current, None, &req);
         assert_eq!(sqls.len(), 1);
         assert_eq!(
             sqls[0],

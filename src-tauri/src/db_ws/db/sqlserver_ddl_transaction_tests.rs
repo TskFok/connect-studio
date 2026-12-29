@@ -250,7 +250,7 @@ fn alter_sqls() -> Vec<String> {
         is_primary: None,
         column_placement: None,
     };
-    let sqls = build_alter_column_sqls("dbo", "items", &current, &request).unwrap();
+    let sqls = build_alter_column_sqls("dbo", "items", &current, None, &request).unwrap();
     assert_eq!(sqls.len(), 3, "{sqls:?}");
     assert!(sqls[1].contains("BEGIN CATCH"), "{sqls:?}");
     sqls
@@ -826,6 +826,7 @@ async fn sqlserver_live_ddl_rebuilds_defaults_in_combined_sync_batch() {
             schema,
             table,
             current,
+            None,
             &request,
             name.map_or(
                 DefaultConstraintName::Unspecified,

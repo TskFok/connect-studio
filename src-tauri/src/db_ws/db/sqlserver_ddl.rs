@@ -306,6 +306,16 @@ fn validate_sqlserver_column_type(column_type: &str) -> Result<(), String> {
     }
 }
 
+/// 接受 `COLLATE` 子句的内置字符类型。
+fn supports_collation(column_type: &str) -> bool {
+    parse_type_parts(column_type).is_ok_and(|(base, _)| {
+        matches!(
+            base.to_ascii_lowercase().as_str(),
+            "char" | "varchar" | "nchar" | "nvarchar"
+        )
+    })
+}
+
 /// 用于判断默认值是否变化：忽略外层括号以及关键字、函数名的大小写，字符串内容保持原样。
 fn normalize_default(default: Option<&str>) -> String {
     let mut in_string = false;
@@ -744,21 +754,26 @@ pub fn build_alter_column_sqls(
     schema: &str,
     table: &str,
     current: &ColumnInfo,
+    collation: Option<&str>,
     request: &AlterColumnRequest,
 ) -> Result<Vec<String>, String> {
     build_alter_column_sqls_with_default_constraint_name(
         schema,
         table,
         current,
+        collation,
         request,
         DefaultConstraintName::Unspecified,
     )
 }
 
+/// `collation` 是列当前的排序规则。`ALTER COLUMN` 省略 `COLLATE` 时会改用数据库默认值，
+/// 因此新类型支持排序规则时总是写出原值。
 pub(crate) fn build_alter_column_sqls_with_default_constraint_name(
     schema: &str,
     table: &str,
     current: &ColumnInfo,
+    collation: Option<&str>,
     request: &AlterColumnRequest,
     default_constraint_name: DefaultConstraintName<'_>,
 ) -> Result<Vec<String>, String> {
@@ -801,12 +816,18 @@ pub(crate) fn build_alter_column_sqls_with_default_constraint_name(
     let mut default_rebuilt = false;
     if request.column_type.trim() != current.column_type || request.nullable != current.nullable {
         validate_sqlserver_column_type(&request.column_type)?;
+        // 排序规则名不能加引号。
+        let collate = collation
+            .filter(|_| supports_collation(&request.column_type))
+            .map(|collation| format!(" COLLATE {collation}"))
+            .unwrap_or_default();
         let alter_column = format!(
-            "ALTER TABLE {}.{} ALTER COLUMN {} {} {}",
+            "ALTER TABLE {}.{} ALTER COLUMN {} {}{} {}",
             sqlserver_id(schema),
             sqlserver_id(table),
             sqlserver_id(&target_name),
             request.column_type.trim(),
+            collate,
             if request.nullable { "NULL" } else { "NOT NULL" }
         );
         default_rebuilt = current.default_value.is_some()
@@ -1134,6 +1155,36 @@ pub async fn drop_column(
     .await
 }
 
+async fn column_collation(
+    pool: &SqlServerPool,
+    schema: &str,
+    table: &str,
+    column: &str,
+) -> Result<Option<String>, String> {
+    let mut client = pool
+        .get()
+        .await
+        .map_err(|e| normalize_sqlserver_error("获取连接失败", e.to_string()))?;
+    let sql = format!(
+        "SELECT c.collation_name \
+         FROM sys.columns c \
+         JOIN sys.objects o ON o.object_id = c.object_id \
+         JOIN sys.schemas s ON s.schema_id = o.schema_id \
+         WHERE s.name = {} AND o.name = {} AND c.name = {}",
+        n_str(schema),
+        n_str(table),
+        n_str(column)
+    );
+    let row = client
+        .simple_query(sql)
+        .await
+        .map_err(|e| normalize_sqlserver_error("查询列排序规则失败", e.to_string()))?
+        .into_row()
+        .await
+        .map_err(|e| normalize_sqlserver_error("读取列排序规则失败", e.to_string()))?;
+    Ok(row.and_then(|row| row.get::<&str, _>("collation_name").map(str::to_string)))
+}
+
 /// 只读取元数据，不执行 DDL；实际执行复用这份计划。
 pub async fn preview_alter_column(
     pool: &SqlServerPool,
@@ -1146,7 +1197,8 @@ pub async fn preview_alter_column(
         .into_iter()
         .find(|c| c.name == request.old_name)
         .ok_or_else(|| format!("列 `{}` 不存在", request.old_name))?;
-    build_alter_column_sqls(schema, table, &current, request)
+    let collation = column_collation(pool, schema, table, &request.old_name).await?;
+    build_alter_column_sqls(schema, table, &current, collation.as_deref(), request)
 }
 
 pub async fn alter_column(
@@ -1334,7 +1386,7 @@ mod tests {
             column_placement: None,
         };
         assert_eq!(
-            build_alter_column_sqls("d'bo", "us]e'rs", &current, &request).unwrap(),
+            build_alter_column_sqls("d'bo", "us]e'rs", &current, None, &request).unwrap(),
             ["EXEC sp_rename N'[d''bo].[us]]e''rs].[na''me]', N'n]e''w', N'COLUMN'"]
         );
     }
@@ -1369,7 +1421,7 @@ mod tests {
             is_primary: None,
             column_placement: None,
         };
-        let alter_sqls = build_alter_column_sqls("dbo", "users", &current, &req).unwrap();
+        let alter_sqls = build_alter_column_sqls("dbo", "users", &current, None, &req).unwrap();
         assert_eq!(
             alter_sqls[0],
             "EXEC sp_rename N'[dbo].[users].[name]', N'display_name', N'COLUMN'"
@@ -1389,7 +1441,7 @@ mod tests {
         let mut reorder_req = req.clone();
         reorder_req.column_placement =
             Some(crate::db_ws::models::types::AlterColumnPlacement::First);
-        assert!(build_alter_column_sqls("dbo", "users", &current, &reorder_req).is_err());
+        assert!(build_alter_column_sqls("dbo", "users", &current, None, &reorder_req).is_err());
 
         let mut positioned_add = add;
         positioned_add.after_column = Some("name".to_string());
@@ -1398,7 +1450,7 @@ mod tests {
         let mut primary_req = req;
         primary_req.is_primary = Some(true);
         assert_eq!(
-            build_alter_column_sqls("dbo", "users", &current, &primary_req)
+            build_alter_column_sqls("dbo", "users", &current, None, &primary_req)
                 .expect_err("SQL Server should reject primary key changes in alter column"),
             "SQL Server 暂不支持通过修改列入口调整主键，请使用专门的索引/约束管理功能"
         );
@@ -1447,7 +1499,7 @@ mod tests {
             column_placement: None,
         };
 
-        let sql = build_alter_column_sqls("dbo", "users", &current, &request)
+        let sql = build_alter_column_sqls("dbo", "users", &current, None, &request)
             .expect("默认约束替换应可生成 SQL");
         assert_eq!(sql.len(), 1);
         assert!(sql[0].contains("SET XACT_ABORT ON"));
@@ -1473,7 +1525,7 @@ mod tests {
                 is_primary: None,
                 column_placement: None,
             };
-            build_alter_column_sqls("dbo", "users", &current, &request).unwrap()
+            build_alter_column_sqls("dbo", "users", &current, None, &request).unwrap()
         };
         for (current, requested, expected) in [
             ("(N'A')", "(N'a')", "DEFAULT N'a' FOR"),
@@ -1543,6 +1595,77 @@ mod tests {
     }
 
     #[test]
+    fn altered_character_columns_keep_their_collation() {
+        let alter = |new_name: &str, to: &str, nullable: bool, default: Option<&str>| {
+            let current = col("code", "varchar(20)", false, default, "", "");
+            let request = AlterColumnRequest {
+                old_name: "code".to_string(),
+                new_name: new_name.to_string(),
+                column_type: to.to_string(),
+                nullable,
+                default_value: default.map(str::to_string),
+                extra: String::new(),
+                comment: String::new(),
+                is_primary: None,
+                column_placement: None,
+            };
+            let collation = Some("Latin1_General_BIN2");
+            build_alter_column_sqls("dbo", "users", &current, collation, &request).unwrap()
+        };
+        let prefix = "ALTER TABLE [dbo].[users] ALTER COLUMN";
+        for (to, nullable, expected) in [
+            (
+                "varchar(40)",
+                false,
+                "varchar(40) COLLATE Latin1_General_BIN2 NOT NULL",
+            ),
+            (
+                "varchar(20)",
+                true,
+                "varchar(20) COLLATE Latin1_General_BIN2 NULL",
+            ),
+            (
+                "NCHAR (5)",
+                false,
+                "NCHAR (5) COLLATE Latin1_General_BIN2 NOT NULL",
+            ),
+            (
+                "nvarchar(max)",
+                false,
+                "nvarchar(max) COLLATE Latin1_General_BIN2 NOT NULL",
+            ),
+            ("int", false, "int NOT NULL"),
+            ("varbinary(20)", false, "varbinary(20) NOT NULL"),
+            ("xml", false, "xml NOT NULL"),
+        ] {
+            assert_eq!(
+                alter("code", to, nullable, None),
+                [format!("{prefix} [code] {expected}")]
+            );
+        }
+
+        let renamed = alter("name", "varchar(40)", false, None);
+        assert_eq!(renamed.len(), 2, "{renamed:?}");
+        assert_eq!(
+            renamed[1],
+            format!("{prefix} [name] varchar(40) COLLATE Latin1_General_BIN2 NOT NULL")
+        );
+
+        let rebuilt = alter("code", "nvarchar(20)", false, Some("('a')"));
+        assert_eq!(rebuilt.len(), 1, "{rebuilt:?}");
+        assert!(rebuilt[0].contains("EXEC(@addDefault_"), "{rebuilt:?}");
+        assert!(
+            rebuilt[0].contains(&format!(
+                "{prefix} [code] nvarchar(20) COLLATE Latin1_General_BIN2 NOT NULL;"
+            )),
+            "{rebuilt:?}"
+        );
+
+        assert!(alter("code", "varchar(20)", false, None).is_empty());
+        assert_eq!(alter("name", "varchar(20)", false, None).len(), 1);
+    }
+
+    #[test]
     fn default_constraint_is_rebuilt_only_when_the_type_change_requires_it() {
         let alter = |from: &str, to: &str, default: Option<&str>, name: Option<&str>| {
             let current = col("value", from, true, Some("((1))"), "", "");
@@ -1561,6 +1684,7 @@ mod tests {
                 "dbo",
                 "users",
                 &current,
+                None,
                 &request,
                 name.map_or(
                     DefaultConstraintName::Unspecified,
