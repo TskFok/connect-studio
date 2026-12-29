@@ -99,6 +99,21 @@ fn statement_tokens(sql: &str, postgres: bool) -> Option<Vec<String>> {
             }
         }
 
+        // MySQL 的用户变量名可以含 `.`，`@a. INTO` 中的点不是分隔符。
+        if !postgres && byte == b'@' && rest.get(1) != Some(&b'@') && !bytes[..i].ends_with(b"@") {
+            tokens.push("@".to_string());
+            i += 1;
+            let name = bytes[i..].iter();
+            let length = name
+                .take_while(|b| is_word(**b) || matches!(b, b'.' | b'$'))
+                .count();
+            if length > 0 {
+                tokens.push(sql[i..i + length].to_uppercase());
+                i += length;
+            }
+            continue;
+        }
+
         if is_word(byte) {
             // 标识符可以含 `$`，数字不可以，后者紧跟的 `$` 可能是美元引号。
             let dollar = !byte.is_ascii_digit();
@@ -314,7 +329,7 @@ fn starts_with_query(statement: &[String]) -> bool {
 ///
 /// INTO 是保留字，INSERT 和 MERGE 必带 INTO。DELETE、UPDATE 只有在含 WITH 的语句里才可能是写操作；
 /// PostgreSQL 允许它们不加引号当列名，无法区分时按写操作处理，加引号后可正常使用。
-fn is_read_only_query(statement: &[String]) -> bool {
+fn is_read_only_query(statement: &[String], postgres: bool) -> bool {
     let has_with = statement.iter().any(|token| token == "WITH");
     starts_with_query(statement)
         && !statement.iter().enumerate().any(|(i, token)| {
@@ -327,8 +342,17 @@ fn is_read_only_query(statement: &[String]) -> bool {
             // 这些词之后的 DELETE、UPDATE 只能是名称，不会开始一条语句。
             let may_be_dml =
                 has_with && !matches!(before.first(), Some(&("." | "AS" | "SELECT" | ",")));
+            let into_is_name = match before[..] {
+                // MySQL 的 `@.` 是变量名。
+                [".", "@", ..] => false,
+                // PostgreSQL 的 `1. INTO` 是数字和关键字；MySQL 的数字已包含小数点。
+                [".", name, ..] => !(postgres && name.starts_with(|c: char| c.is_ascii_digit())),
+                // 只有 PostgreSQL 允许 `AS into`；`t.as INTO`、`1 AS as INTO` 中的 as 是名称。
+                ["AS", previous, ..] => postgres && !matches!(previous, "." | "AS"),
+                _ => false,
+            };
             match token.as_str() {
-                "INTO" if matches!(before.first(), Some(&("." | "AS"))) => false,
+                "INTO" if into_is_name => false,
                 // MySQL 的 SELECT ... INTO @var 只写会话变量。
                 "INTO" => statement.get(i + 1).is_none_or(|next| next != "@"),
                 "DELETE" => may_be_dml,
@@ -385,7 +409,7 @@ impl MySqlDialect {
         matches!(
             statement.first().map(String::as_str),
             Some("SHOW" | "DESCRIBE" | "DESC" | "EXPLAIN" | "USE")
-        ) || is_read_only_query(statement)
+        ) || is_read_only_query(statement, false)
     }
 }
 
@@ -424,7 +448,7 @@ impl PostgresDialect {
             [keyword, explained @ ..] if keyword == "EXPLAIN" => {
                 self.explain_is_read_only(explained)
             }
-            _ => is_read_only_query(statement),
+            _ => is_read_only_query(statement, true),
         }
     }
 
@@ -433,14 +457,14 @@ impl PostgresDialect {
         match explained.first().map(String::as_str) {
             Some("ANALYZE" | "ANALYSE") => {
                 let verbose = explained.get(1).is_some_and(|token| token == "VERBOSE");
-                is_read_only_query(&explained[1 + usize::from(verbose)..])
+                is_read_only_query(&explained[1 + usize::from(verbose)..], true)
             }
             Some("(") => {
                 let Some(close) = explained.iter().position(|token| token == ")") else {
                     return false;
                 };
                 !self.explain_options_enable_analyze(&explained[1..close])
-                    || is_read_only_query(&explained[close + 1..])
+                    || is_read_only_query(&explained[close + 1..], true)
             }
             _ => true,
         }
@@ -1238,6 +1262,57 @@ mod tests {
         // PostgreSQL 的行注释在回车处也会结束。
         assert!(POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection("-- c\rSELECT 1"));
         assert!(!POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection("-- c\rDELETE FROM t"));
+    }
+
+    /// `AS` 和 `.` 之后的 INTO 只有在它们是关键字和分隔符时才是名称。
+    #[test]
+    fn read_only_checks_into_after_names_ending_with_as_or_dot() {
+        for sql in [
+            "SELECT t.into, `t`.INTO, t.as, @a.b FROM t",
+            "SELECT @as, @a. AS b INTO @v",
+            "SELECT @a.into",
+        ] {
+            assert!(
+                MYSQL_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be allowed on read-only connections"
+            );
+        }
+        for sql in [
+            "SELECT t.as INTO OUTFILE '/tmp/x' FROM t",
+            "SELECT @as INTO OUTFILE '/tmp/x'",
+            "SELECT 1 $as INTO OUTFILE '/tmp/x'",
+            // 用户变量名可以含 `.`。
+            "SELECT @a. INTO OUTFILE '/tmp/x'",
+            "SELECT @. INTO OUTFILE '/tmp/x'",
+            "SELECT @a.as INTO OUTFILE '/tmp/x'",
+        ] {
+            assert!(
+                !MYSQL_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+        }
+        for sql in [
+            "SELECT 1 AS into, t.into, t. into FROM t",
+            "SELECT 1.5 AS into",
+            "SELECT t.as, 1 AS as FROM t",
+        ] {
+            assert!(
+                POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be allowed on read-only connections"
+            );
+        }
+        for sql in [
+            "SELECT t.as INTO t2 FROM t",
+            "SELECT 1 AS as INTO t2",
+            // `1.` 是数字。
+            "SELECT 1. INTO t2",
+            "EXPLAIN ANALYZE SELECT t.as INTO t2 FROM t",
+        ] {
+            assert!(
+                !POSTGRES_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+        }
     }
 
     #[test]
