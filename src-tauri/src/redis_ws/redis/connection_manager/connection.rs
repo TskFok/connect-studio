@@ -24,32 +24,19 @@ impl RedisService {
         profile: &ConnectionProfile,
         secrets: &ConnectionSecrets,
     ) -> Result<(ConnectionHandle, Option<ConnectionEndpoint>), AppError> {
-        let resolved = self.resolve_terminal_ssh_overlay(profile, secrets)?;
-        let (effective_profile, effective_secrets) = match resolved.as_ref() {
-            Some((resolved_profile, resolved_secrets)) => (resolved_profile, resolved_secrets),
-            None => (profile, secrets),
-        };
+        let terminal_host = self.resolve_terminal_ssh(profile).await?;
         #[cfg(test)]
-        if let Some(transport) = self.test_ssh_transport.as_ref() {
-            let (mut handle, endpoint) = connect_handle_with_transport(
-                effective_profile,
-                effective_secrets,
-                self.ssh_host_keys.clone(),
-                Some(transport.clone()),
-            )
-            .await?;
-            handle.profile = profile.clone();
-            return Ok((handle, endpoint));
-        }
-        let (mut handle, endpoint) = connect_handle_with_transport(
-            effective_profile,
-            effective_secrets,
+        let injected_ssh = self.test_ssh_transport.clone();
+        #[cfg(not(test))]
+        let injected_ssh = None;
+        connect_handle_with_transport(
+            profile,
+            secrets,
+            terminal_host,
             self.ssh_host_keys.clone(),
-            None,
+            injected_ssh,
         )
-        .await?;
-        handle.profile = profile.clone();
-        Ok((handle, endpoint))
+        .await
     }
 
     // Shared with commands so profile and keyring writes, including rollback, are atomic

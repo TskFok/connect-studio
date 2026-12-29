@@ -18,6 +18,14 @@ it("未知错误不会把原始消息或未经识别的诊断写入连接提示"
   expect(JSON.stringify(result)).not.toMatch(/UNKNOWN_SECRET|password|private-key/);
 });
 
+it("终端 SSH 主机不可用时显示后端给出的具体原因", () => {
+  const result = connectionFailureFeedback({
+    code: "TERMINAL_SSH_HOST_UNUSABLE", diagnostics: "所选终端 SSH 主机缺少账号密码，请在终端工作台补全。",
+  }, profile, "打开连接失败");
+  expect(result.message).toBe("所选终端 SSH 主机无法使用，请在终端工作台检查该主机的配置。");
+  expect(result.details).toContain("失败原因：所选终端 SSH 主机缺少账号密码，请在终端工作台补全。");
+});
+
 it("Sentinel 失败提示包含发现节点、独立 TLS 和 SSH 地址，不包含凭据元数据", () => {
   const result = connectionFailureFeedback({ code: "AUTHENTICATION_FAILED" }, {
     ...profile,

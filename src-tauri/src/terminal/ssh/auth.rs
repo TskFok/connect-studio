@@ -162,15 +162,14 @@ fn prefer_ssh_rsa_for_rsa_key(key: Arc<PrivateKey>) -> PrivateKeyWithHashAlg {
     }
 }
 
-fn expand_tilde(path: &str) -> String {
-    if path.starts_with("~/") || path == "~" {
-        if let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) {
-            let home = home.to_string_lossy();
-            return if path == "~" {
-                home.to_string()
-            } else {
-                format!("{}{}", home, &path[1..])
-            };
+pub(crate) fn expand_tilde(path: &str) -> String {
+    if path == "~" || path.starts_with("~/") || path.starts_with("~\\") {
+        let home = ["HOME", "USERPROFILE"]
+            .into_iter()
+            .filter_map(std::env::var_os)
+            .find(|home| !home.is_empty());
+        if let Some(home) = home {
+            return format!("{}{}", home.to_string_lossy(), &path[1..]);
         }
     }
     path.to_string()

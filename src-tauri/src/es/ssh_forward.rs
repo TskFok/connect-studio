@@ -9,7 +9,7 @@ use super::{
     http_response_reader::ReadMode,
     read_es_response, resolve_tls_mode,
     ssh_transport::{self, guard, stage_deadline, CancellationToken, Connection, Response},
-    ConnectionTlsConfig, ConnectionTlsMode, ExecuteSshHttpRequestPayload,
+    ConnectionTlsConfig, ConnectionTlsMode, SshHttpRequest,
 };
 use crate::ssh_transport::{ProxyStream, SshClient, SshError};
 use hyper::{client::conn::http1, Request};
@@ -152,10 +152,7 @@ impl ServerCertVerifier for InsecureVerifier {
     }
 }
 
-pub(super) fn build_request(
-    url: &Url,
-    payload: &ExecuteSshHttpRequestPayload,
-) -> Result<Request<Body>, String> {
+pub(super) fn build_request(url: &Url, payload: &SshHttpRequest) -> Result<Request<Body>, String> {
     let mut target = url.path().to_string();
     if let Some(query) = url.query() {
         target.push('?');

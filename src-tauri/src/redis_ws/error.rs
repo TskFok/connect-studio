@@ -1,6 +1,7 @@
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 use thiserror::Error;
 
+use crate::ssh_transport::SshHostError;
 use crate::terminal::db::DATABASE_UNAVAILABLE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +49,8 @@ pub enum AppError {
     SshTunnelFailed,
     #[error("{DATABASE_UNAVAILABLE}")]
     TerminalWorkspaceUnavailable,
+    #[error("{0}")]
+    TerminalSshHostUnusable(SshHostError),
     #[error("首次连接此 SSH 主机，请确认主机指纹")]
     SshHostKeyUnknown(uuid::Uuid),
     #[error("SSH 主机密钥已变化，连接已拒绝，请联系服务器管理员核实")]
@@ -89,6 +92,7 @@ impl AppError {
             Self::ConnectionFailed | Self::ConnectionDiagnostic(_) => "CONNECTION_FAILED",
             Self::SshTunnelFailed => "SSH_TUNNEL_FAILED",
             Self::TerminalWorkspaceUnavailable => "TERMINAL_WORKSPACE_UNAVAILABLE",
+            Self::TerminalSshHostUnusable(_) => "TERMINAL_SSH_HOST_UNUSABLE",
             Self::SshHostKeyUnknown(_) => "SSH_HOST_KEY_UNKNOWN",
             Self::SshHostKeyChanged => "SSH_HOST_KEY_CHANGED",
             Self::SshHostKeyStoreFailed => "SSH_HOST_KEY_STORE_FAILED",
@@ -114,6 +118,7 @@ impl AppError {
             Self::ConnectionFailed | Self::ConnectionDiagnostic(_) => "无法连接到 Redis 服务器",
             Self::SshTunnelFailed => "SSH 隧道建立失败，请检查 SSH 网络连接及认证凭据",
             Self::TerminalWorkspaceUnavailable => DATABASE_UNAVAILABLE,
+            Self::TerminalSshHostUnusable(reason) => reason.message(),
             Self::SshHostKeyUnknown(_) => "首次连接此 SSH 主机，请确认主机指纹",
             Self::SshHostKeyChanged => "SSH 主机密钥已变化，连接已拒绝，请联系服务器管理员核实",
             Self::SshHostKeyStoreFailed => {
@@ -138,8 +143,18 @@ impl AppError {
     pub fn diagnostics(&self) -> Option<&'static str> {
         match self {
             Self::ConnectionDiagnostic(reason) => Some(reason.diagnostics()),
+            Self::TerminalSshHostUnusable(reason) => Some(reason.message()),
             Self::AuthenticationFailed => Some("Redis 身份验证未通过。请检查用户名和密码、账号是否启用，以及 Redis ACL 或 requirepass 配置；使用 Sentinel 时还需核对 Sentinel 的独立凭据。"),
             _ => None,
+        }
+    }
+}
+
+impl From<SshHostError> for AppError {
+    fn from(error: SshHostError) -> Self {
+        match error {
+            SshHostError::Unavailable(_) => Self::TerminalWorkspaceUnavailable,
+            error => Self::TerminalSshHostUnusable(error),
         }
     }
 }

@@ -48,7 +48,7 @@ impl RedisAppState {
         Self::with_data_dir_and_integrations(profiles, secrets, data_dir, None, None)
     }
 
-    pub fn with_data_dir_and_integrations(
+    pub(crate) fn with_data_dir_and_integrations(
         profiles: Arc<dyn ProfileRepository>,
         secrets: Arc<dyn SecretStore>,
         data_dir: PathBuf,

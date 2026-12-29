@@ -22,6 +22,8 @@ use crate::redis_ws::{
     persistence::{ConnectionSecrets, ProfileRepository, SecretStore},
 };
 
+use crate::ssh_transport::{SshCredential, SshHost, SshHostError};
+
 use super::{
     build_client, build_standalone_client, command_result, connection_url,
     discover_sentinel_client, validate_ttl, ConnectionHandle, RedisClusterScanBackend,
@@ -1874,33 +1876,38 @@ async fn stale_observability_prepare_cannot_register_after_replace() {
     assert!(!registered.load(std::sync::atomic::Ordering::SeqCst));
 }
 
-#[tokio::test]
-async fn open_connection_with_terminal_ssh_overlay_publishes_and_preserves_persisted_profile() {
-    struct StubTerminalSshResolver;
-    impl crate::redis_ws::terminal_ssh::TerminalSshResolver for StubTerminalSshResolver {
-        fn resolve(
-            &self,
-            connection_id: &str,
-        ) -> Result<(crate::redis_ws::domain::SshConfig, ConnectionSecrets), AppError> {
-            assert_eq!(connection_id, "term-bastion");
-            let ssh: crate::redis_ws::domain::SshConfig =
-                serde_json::from_value(serde_json::json!({
-                    "terminal_ssh_connection_id": "term-bastion",
-                    "host": "106.14.192.55",
-                    "port": 10022,
-                    "username": "ops",
-                    "auth_method": "password",
-                    "has_password": true
-                }))
-                .unwrap();
-            let secrets = ConnectionSecrets {
-                ssh_password: Some("terminal-db-secret".into()),
-                ..ConnectionSecrets::default()
-            };
-            Ok((ssh, secrets))
-        }
-    }
+/// 固定返回一台终端主机或一个错误。
+struct StubTerminalSshResolver(Result<SshHost, SshHostError>);
 
+impl crate::redis_ws::terminal_ssh::TerminalSshResolver for StubTerminalSshResolver {
+    fn resolve<'a>(
+        &'a self,
+        connection_id: &'a str,
+    ) -> futures_util::future::BoxFuture<'a, Result<SshHost, SshHostError>> {
+        assert_eq!(connection_id, "term-bastion");
+        Box::pin(async { self.0.clone() })
+    }
+}
+
+fn terminal_ssh_profile(host: &str, port: u16) -> ConnectionProfile {
+    let mut profile = valid_profile();
+    profile.host = host.into();
+    profile.port = port;
+    profile.ssh = Some(
+        serde_json::from_value(serde_json::json!({
+            "terminal_ssh_connection_id": "term-bastion",
+            "host": "106.14.192.55",
+            "port": 10022,
+            "username": "ops",
+            "auth_method": "agent",
+            "has_password": false
+        }))
+        .unwrap(),
+    );
+    profile
+}
+
+async fn spawn_standalone_redis() -> (SocketAddr, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server_addr = listener.local_addr().unwrap();
     let server_task = tokio::spawn(async move {
@@ -1947,21 +1954,78 @@ async fn open_connection_with_terminal_ssh_overlay_publishes_and_preserves_persi
             });
         }
     });
+    (server_addr, server_task)
+}
 
-    let mut profile = valid_profile();
-    profile.host = "redis.internal".into();
-    profile.port = 6379;
-    profile.ssh = Some(
-        serde_json::from_value(serde_json::json!({
-            "terminal_ssh_connection_id": "term-bastion",
-            "host": "106.14.192.55",
-            "port": 10022,
-            "username": "ops",
-            "auth_method": "agent",
-            "has_password": false
-        }))
-        .unwrap(),
-    );
+#[tokio::test]
+async fn terminal_ssh_hosts_open_with_every_auth_type_without_sending_the_passphrase() {
+    use crate::redis_ws::persistence::SshHostKeyStore;
+    use crate::terminal::tunnel_host::fixtures;
+
+    let (redis, server_task) = spawn_standalone_redis().await;
+    for case in fixtures::cases() {
+        let (server, host) = fixtures::start(&case).await;
+        let directory = tempfile::tempdir().unwrap();
+        let host_keys = Arc::new(SshHostKeyStore::new(directory.path().join("known_hosts")));
+        let profile = terminal_ssh_profile("127.0.0.1", redis.port());
+        let service = RedisService::with_ssh_host_keys(
+            Arc::new(MutableProfiles(Mutex::new(vec![profile]))),
+            Arc::new(EmptySecrets),
+            host_keys.clone(),
+        )
+        .with_terminal_ssh(Arc::new(StubTerminalSshResolver(Ok(host))));
+
+        let Err(AppError::SshHostKeyUnknown(challenge)) = service.open_connection("local").await
+        else {
+            panic!("{}：未知主机必须先确认指纹", case.name);
+        };
+        assert!(server.take_passwords().is_empty(), "{}", case.name);
+        host_keys.trust(challenge).unwrap();
+
+        let info = service
+            .open_connection("local")
+            .await
+            .unwrap_or_else(|error| panic!("{}：{error}", case.name));
+        assert_eq!(info.server_version, "7.0.0");
+        assert_eq!(
+            server.take_passwords(),
+            case.expected_passwords(),
+            "{}",
+            case.name
+        );
+    }
+    server_task.abort();
+}
+
+#[tokio::test]
+async fn unusable_terminal_ssh_hosts_report_a_specific_reason() {
+    for (error, code) in [
+        (SshHostError::NotFound, "TERMINAL_SSH_HOST_UNUSABLE"),
+        (SshHostError::MissingPassword, "TERMINAL_SSH_HOST_UNUSABLE"),
+        (SshHostError::RelativeKeyPath, "TERMINAL_SSH_HOST_UNUSABLE"),
+        (
+            SshHostError::Unavailable(crate::terminal::db::DATABASE_UNAVAILABLE),
+            "TERMINAL_WORKSPACE_UNAVAILABLE",
+        ),
+    ] {
+        let profile = terminal_ssh_profile("redis.internal", 6379);
+        let service = RedisService::new(
+            Arc::new(MutableProfiles(Mutex::new(vec![profile]))),
+            Arc::new(EmptySecrets),
+        )
+        .with_terminal_ssh(Arc::new(StubTerminalSshResolver(Err(error))));
+        let failure = service.open_connection("local").await.unwrap_err();
+        let wire = serde_json::to_value(failure).unwrap();
+        assert_eq!(wire["code"], code);
+        assert_eq!(wire["message"], error.message());
+    }
+}
+
+#[tokio::test]
+async fn open_connection_with_terminal_ssh_overlay_publishes_and_preserves_persisted_profile() {
+    let (server_addr, server_task) = spawn_standalone_redis().await;
+
+    let profile = terminal_ssh_profile("redis.internal", 6379);
     let persisted_profile = profile.clone();
 
     let (transport, _backend) = crate::redis_ws::redis::ssh::test_forwarding_transport(vec![(
@@ -1974,7 +2038,12 @@ async fn open_connection_with_terminal_ssh_overlay_publishes_and_preserves_persi
     let profiles = Arc::new(MutableProfiles(Mutex::new(vec![profile])));
     let service = Arc::new(
         RedisService::new(profiles.clone(), Arc::new(EmptySecrets))
-            .with_terminal_ssh(Arc::new(StubTerminalSshResolver))
+            .with_terminal_ssh(Arc::new(StubTerminalSshResolver(Ok(SshHost {
+                host: "106.14.192.55".into(),
+                port: 10022,
+                username: "ops".into(),
+                credentials: vec![SshCredential::Password("terminal-db-secret".into())],
+            }))))
             .with_test_ssh_transport(transport),
     );
 

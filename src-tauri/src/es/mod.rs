@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::Manager;
 
+use crate::ssh_transport::{SshCredential, SshHost};
+
 pub use secrets_vault::EsSecretsVault;
 
 const AI_CONFIG_SCOPE: &str = "__ai_analysis__";
@@ -419,6 +421,124 @@ pub(crate) struct ExecuteSshHttpRequestPayload {
     preview_bytes: Option<usize>,
 }
 
+/// 经 SSH 主机发送的 ES 请求，与 SSH 主机来自手动配置还是终端工作台无关。
+struct SshHttpRequest {
+    request_id: Option<String>,
+    base_url: String,
+    url: String,
+    method: String,
+    auth: Option<ConnectionAuthConfig>,
+    username: String,
+    password: String,
+    auth_secret: Option<String>,
+    body_text: String,
+    content_type: Option<String>,
+    insecure_tls: bool,
+    tls: Option<ConnectionTlsConfig>,
+    read_mode: Option<String>,
+    preview_bytes: Option<usize>,
+}
+
+impl ExecuteSshHttpRequestPayload {
+    fn into_parts(self) -> (SshHttpRequest, SshTunnelConfig, Option<String>) {
+        let request = SshHttpRequest {
+            request_id: self.request_id,
+            base_url: self.base_url,
+            url: self.url,
+            method: self.method,
+            auth: self.auth,
+            username: self.username,
+            password: self.password,
+            auth_secret: self.auth_secret,
+            body_text: self.body_text,
+            content_type: self.content_type,
+            insecure_tls: self.insecure_tls,
+            tls: self.tls,
+            read_mode: self.read_mode,
+            preview_bytes: self.preview_bytes,
+        };
+        (request, self.ssh_tunnel, self.ssh_secret)
+    }
+}
+
+/// SSH 会话的目标主机与凭据来源。
+#[derive(Clone, Copy)]
+enum SshTarget<'a> {
+    /// 手动填写的配置：检出会话时读取私钥文件，主机密钥通过后才解析。
+    Manual {
+        config: &'a SshTunnelConfig,
+        secret: Option<&'a str>,
+    },
+    /// 终端工作台的主机：凭据已解析，只接受 `trusted_pins`（逗号分隔）中的主机密钥。
+    Terminal {
+        host: &'a SshHost,
+        trusted_pins: &'a str,
+    },
+}
+
+impl SshTarget<'_> {
+    fn address(&self) -> (&str, u16) {
+        match self {
+            Self::Manual { config, .. } => (&config.host, config.port),
+            Self::Terminal { host, .. } => (&host.host, host.port),
+        }
+    }
+
+    fn username(&self) -> &str {
+        match self {
+            Self::Manual { config, .. } => &config.username,
+            Self::Terminal { host, .. } => &host.username,
+        }
+    }
+
+    fn auth_label(&self) -> String {
+        match self {
+            Self::Manual { config, .. } => match config.auth_method {
+                SshAuthMethod::Password => "密码".into(),
+                SshAuthMethod::PrivateKey => "私钥".into(),
+            },
+            Self::Terminal { host, .. } => host
+                .credentials
+                .iter()
+                .map(|credential| match credential {
+                    SshCredential::Password(_) => "密码",
+                    SshCredential::PrivateKey(_) => "私钥",
+                    SshCredential::Agent => "SSH agent",
+                })
+                .collect::<Vec<_>>()
+                .join(" + "),
+        }
+    }
+
+    fn require_trusted_key(&self, allow_first_use: bool) -> Result<(), String> {
+        match self {
+            Self::Manual { config, .. } => require_ssh_trusted_key(config, allow_first_use),
+            Self::Terminal { trusted_pins, .. } if trusted_pins.trim().is_empty() => {
+                Err(MISSING_TRUSTED_KEY.into())
+            }
+            Self::Terminal { .. } => Ok(()),
+        }
+    }
+
+    fn verify_host_key(&self, digest: &[u8], allow_first_use: bool) -> Result<(), String> {
+        self.require_trusted_key(allow_first_use)?;
+        match self {
+            Self::Manual { config, .. } => {
+                verify_ssh_host_key(config, Some(digest), allow_first_use).map(|_| ())
+            }
+            Self::Terminal { trusted_pins, .. } => match_host_key_pins(trusted_pins, digest),
+        }
+    }
+
+    /// `private_key` 为检出时读取的私钥文件内容，仅手动配置使用。
+    fn credentials(&self, private_key: Option<&[u8]>) -> Result<Vec<SshCredential>, String> {
+        match self {
+            Self::Manual { config, secret } => ssh_credentials(config, *secret, private_key),
+            Self::Terminal { host, .. } => Ok(host.credentials.clone()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ValidateSshTunnelPayload {
@@ -502,6 +622,20 @@ fn base64_encode(bytes: &[u8]) -> String {
     output
 }
 
+const MISSING_TRUSTED_KEY: &str = "SSH 连接缺少可信指纹，请先验证并保存 SSH 主机。";
+
+fn match_host_key_pins(pins: &str, digest: &[u8]) -> Result<(), String> {
+    let matched = pins
+        .split(',')
+        .map(str::trim)
+        .filter(|candidate| !candidate.is_empty())
+        .any(|candidate| fingerprint_matches(candidate, digest));
+    if !matched {
+        return Err("SSH 主机指纹发生变化，已在发送认证凭据前终止连接。".into());
+    }
+    Ok(())
+}
+
 fn require_ssh_trusted_key(config: &SshTunnelConfig, allow_first_use: bool) -> Result<(), String> {
     let has_pin = config
         .trusted_host_key_sha256
@@ -510,7 +644,7 @@ fn require_ssh_trusted_key(config: &SshTunnelConfig, allow_first_use: bool) -> R
     if !has_pin
         && (!allow_first_use || matches!(config.host_key_policy, Some(SshHostKeyPolicy::Strict)))
     {
-        return Err("SSH 连接缺少可信指纹，请先验证并保存 SSH 主机。".into());
+        return Err(MISSING_TRUSTED_KEY.into());
     }
     Ok(())
 }
@@ -527,14 +661,7 @@ fn verify_ssh_host_key(
         .as_deref()
         .filter(|value| !value.trim().is_empty())
     {
-        let matched = expected
-            .split(',')
-            .map(str::trim)
-            .filter(|candidate| !candidate.is_empty())
-            .any(|candidate| fingerprint_matches(candidate, digest));
-        if !matched {
-            return Err("SSH 主机指纹发生变化，已在发送认证凭据前终止连接。".into());
-        }
+        match_host_key_pins(expected, digest)?;
     }
     Ok(format!("SHA256:{}", base64_encode(digest)))
 }
@@ -797,8 +924,7 @@ fn ssh_credentials(
     config: &SshTunnelConfig,
     ssh_secret: Option<&str>,
     private_key: Option<&[u8]>,
-) -> Result<Vec<crate::ssh_transport::SshCredential>, String> {
-    use crate::ssh_transport::SshCredential;
+) -> Result<Vec<SshCredential>, String> {
     match config.auth_method {
         SshAuthMethod::Password => {
             let password = ssh_secret
@@ -846,8 +972,10 @@ fn perform_ssh_validation_until(
     let result = (|| -> Result<(), String> {
         require_ssh_trusted_key(&payload.ssh_tunnel, true)?;
         let lease = ssh_transport::POOL.validation_until(
-            &payload.ssh_tunnel,
-            payload.ssh_secret.as_deref(),
+            SshTarget::Manual {
+                config: &payload.ssh_tunnel,
+                secret: payload.ssh_secret.as_deref(),
+            },
             cancel,
             deadline,
         )?;
@@ -885,7 +1013,7 @@ fn perform_ssh_validation_until(
     }
 }
 
-fn build_remote_curl_command(payload: &ExecuteSshHttpRequestPayload) -> String {
+fn build_remote_curl_command(payload: &SshHttpRequest) -> String {
     let _ = payload;
     "sh -s".into()
 }
@@ -910,7 +1038,7 @@ fn heredoc_delimiter(prefix: &str, content: &str) -> String {
     delimiter
 }
 
-fn build_remote_curl_script(payload: &ExecuteSshHttpRequestPayload) -> String {
+fn build_remote_curl_script(payload: &SshHttpRequest) -> String {
     let authorization = format!(
         "Authorization: {}",
         build_authorization_header(
@@ -1283,15 +1411,21 @@ fn perform_ssh_http_request(
 ) -> Result<HttpResponsePayload, DiagnosticFailure> {
     let registration = ssh_transport::Registration::new(payload.request_id.clone())
         .map_err(|error| DiagnosticFailure::new(error, vec![]))?;
+    let (request, tunnel, secret) = payload.into_parts();
     perform_ssh_http_request_registered(
-        payload,
+        request,
+        SshTarget::Manual {
+            config: &tunnel,
+            secret: secret.as_deref(),
+        },
         registration,
         std::time::Instant::now() + ssh_transport::TOTAL_TIMEOUT,
     )
 }
 
 fn perform_ssh_http_request_registered(
-    payload: ExecuteSshHttpRequestPayload,
+    payload: SshHttpRequest,
+    target: SshTarget<'_>,
     registration: ssh_transport::Registration,
     deadline: std::time::Instant,
 ) -> Result<HttpResponsePayload, DiagnosticFailure> {
@@ -1301,19 +1435,17 @@ fn perform_ssh_http_request_registered(
     if matches!(tls_mode, ConnectionTlsMode::CertificateFingerprint) && url.scheme() != "https" {
         return Err(DiagnosticFailure::new(FINGERPRINT_REQUIRES_HTTPS, vec![]));
     }
-    require_ssh_trusted_key(&payload.ssh_tunnel, false)
+    target
+        .require_trusted_key(false)
         .map_err(|error| DiagnosticFailure::new(error, vec![]))?;
-    let auth_label = match payload.ssh_tunnel.auth_method {
-        SshAuthMethod::Password => "密码",
-        SshAuthMethod::PrivateKey => "私钥",
-    };
+    let (ssh_host, ssh_port) = target.address();
     let mut diagnostics = vec![format!(
         "准备通过 SSH 通道访问 {}，SSH 主机 {}@{}:{}，认证方式：{}",
         format!("{}{}", url.origin().ascii_serialization(), url.path()),
-        payload.ssh_tunnel.username,
-        payload.ssh_tunnel.host,
-        payload.ssh_tunnel.port,
-        auth_label
+        target.username(),
+        ssh_host,
+        ssh_port,
+        target.auth_label()
     )];
 
     let host = url
@@ -1354,12 +1486,7 @@ fn perform_ssh_http_request_registered(
     let request = ssh_forward::build_request(&url, &payload)
         .map_err(|error| DiagnosticFailure::new(error, diagnostics.clone()))?;
     let mut lease = ssh_transport::POOL
-        .checkout_until(
-            &payload.ssh_tunnel,
-            payload.ssh_secret.as_deref(),
-            &registration.cancel,
-            deadline,
-        )
+        .checkout_until(target, &registration.cancel, deadline)
         .map_err(|error| DiagnosticFailure::new(error, diagnostics.clone()))?;
     let forwarded = ssh_forward::execute(
         lease.session(),
@@ -1489,7 +1616,12 @@ pub(crate) async fn execute_ssh_http_request(
     let wait_cancel = registration.cancel.clone();
     let work = tauri::async_runtime::spawn_blocking(move || {
         let _permit = permit;
-        match perform_ssh_http_request_registered(payload, registration, deadline) {
+        let (request, tunnel, secret) = payload.into_parts();
+        let target = SshTarget::Manual {
+            config: &tunnel,
+            secret: secret.as_deref(),
+        };
+        match perform_ssh_http_request_registered(request, target, registration, deadline) {
             Ok(response) => response,
             Err(error) => build_request_failed_payload(error.message, error.diagnostics),
         }
@@ -1742,7 +1874,7 @@ mod tests {
             ssh_secret: Some("ssh-password".into()),
         };
 
-        let command = build_remote_curl_command(&payload);
+        let command = build_remote_curl_command(&payload.into_parts().0);
 
         assert_eq!(command, "sh -s");
         assert!(!command.contains("Authorization"));
@@ -1758,7 +1890,7 @@ mod ssh_timeout_tests {
             "baseUrl":"http://localhost:9200", "url":"http://localhost:9200", "method":"GET", "username":"", "password":"", "bodyText":"", "insecureTls":false,
             "sshTunnel": { "host":"localhost", "port":22, "username":"test", "authMethod":"password", "privateKeyPath":"" }
         })).unwrap();
-        let script = super::build_remote_curl_script(&payload);
+        let script = super::build_remote_curl_script(&payload.into_parts().0);
         assert!(script.contains("connect-timeout = 10"));
         assert!(script.contains("max-time = 60"));
     }

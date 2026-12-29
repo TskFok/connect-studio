@@ -80,7 +80,9 @@ mod tests {
     }
 }
 
-use super::{require_ssh_trusted_key, ssh_credentials, verify_ssh_host_key, SshTunnelConfig};
+#[cfg(test)]
+use super::SshTunnelConfig;
+use super::{SshAuthMethod, SshTarget};
 use crate::ssh_transport::{ConnectOptions, Handshake, SshClient};
 use parking_lot::Mutex;
 use ring::{
@@ -277,16 +279,26 @@ pub(crate) async fn guard<T>(
     }
 }
 const MAX_PRIVATE_KEY_BYTES: u64 = 1024 * 1024;
+/// 手动配置的私钥路径；终端主机的私钥已解析，不再读取文件。
+fn manual_key_path(target: SshTarget<'_>) -> Option<&str> {
+    match target {
+        SshTarget::Manual { config, .. }
+            if matches!(config.auth_method, SshAuthMethod::PrivateKey) =>
+        {
+            Some(config.private_key_path.trim())
+        }
+        _ => None,
+    }
+}
 fn read_private_key(
-    config: &SshTunnelConfig,
+    target: SshTarget<'_>,
     cancel: &CancellationToken,
     deadline: Instant,
 ) -> Result<Option<Vec<u8>>, String> {
     check(cancel, deadline)?;
-    if !matches!(config.auth_method, super::SshAuthMethod::PrivateKey) {
+    let Some(path) = manual_key_path(target) else {
         return Ok(None);
-    }
-    let path = config.private_key_path.trim();
+    };
     let validate = |metadata: &std::fs::Metadata| {
         if !metadata.is_file() {
             return Err("SSH 私钥必须为普通文件。".to_string());
@@ -352,17 +364,16 @@ impl Drop for Connection {
     }
 }
 fn connect_with_key(
-    config: &SshTunnelConfig,
-    secret: Option<&str>,
+    target: SshTarget<'_>,
     cancel: &CancellationToken,
     deadline: Instant,
     validation: bool,
     private_key: Option<&[u8]>,
 ) -> Result<Connection, String> {
-    require_ssh_trusted_key(config, validation)?;
+    target.require_trusted_key(validation)?;
     check(cancel, deadline)?;
-    let host = config.host.clone();
-    let port = config.port;
+    let (host, port) = target.address();
+    let host = host.to_owned();
     let addresses = SSH_RUNTIME.block_on(resolve_with(
         DNS_SLOTS.clone(),
         cancel,
@@ -388,8 +399,9 @@ fn connect_with_key(
         .await?
         .map_err(|error| error.to_string())?;
         let host_key_sha256 = handshake.server_key_sha256();
-        let credentials = verify_ssh_host_key(config, Some(&host_key_sha256), validation)
-            .and_then(|_| ssh_credentials(config, secret, private_key));
+        let credentials = target
+            .verify_host_key(&host_key_sha256, validation)
+            .and_then(|_| target.credentials(private_key));
         let credentials = match credentials {
             Ok(credentials) => credentials,
             Err(error) => {
@@ -401,7 +413,7 @@ fn connect_with_key(
             cancel,
             deadline,
             handshake.authenticate(
-                &config.username,
+                target.username(),
                 &credentials,
                 blocking_timeout(Instant::now(), deadline),
             ),
@@ -442,10 +454,20 @@ impl Default for SshSessionPool {
     }
 }
 pub static POOL: LazyLock<SshSessionPool> = LazyLock::new(SshSessionPool::default);
-fn pool_key(config: &SshTunnelConfig) -> Result<String, String> {
-    let version = if matches!(config.auth_method, super::SshAuthMethod::PrivateKey) {
-        let metadata = std::fs::metadata(config.private_key_path.trim())
-            .map_err(|e| format!("读取 SSH 私钥版本失败：{e}"))?;
+/// 会话所属的主机与信任记录。凭据本身由 `tag_for_key` 区分，不写入此处。
+fn pool_key(target: SshTarget<'_>) -> Result<String, String> {
+    let config = match target {
+        SshTarget::Manual { config, .. } => config,
+        SshTarget::Terminal { host, trusted_pins } => {
+            return Ok(format!(
+                "terminal:{:?}",
+                (&host.host, host.port, &host.username, trusted_pins)
+            ))
+        }
+    };
+    let version = if let Some(path) = manual_key_path(target) {
+        let metadata =
+            std::fs::metadata(path).map_err(|e| format!("读取 SSH 私钥版本失败：{e}"))?;
         format!(
             "{}:{:?}",
             metadata.len(),
@@ -455,6 +477,14 @@ fn pool_key(config: &SshTunnelConfig) -> Result<String, String> {
         String::new()
     };
     Ok(format!("{config:?}:{version}"))
+}
+#[cfg(test)]
+fn manual_pool_key(config: &SshTunnelConfig) -> String {
+    pool_key(SshTarget::Manual {
+        config,
+        secret: None,
+    })
+    .unwrap()
 }
 pub struct SshLease<'a> {
     pool: &'a SshSessionPool,
@@ -495,20 +525,31 @@ impl SshSessionPool {
         config: &SshTunnelConfig,
         secret: Option<&str>,
     ) -> Result<Vec<u8>, String> {
+        let target = SshTarget::Manual { config, secret };
         let private_key = read_private_key(
-            config,
+            target,
             &Arc::new(AtomicBool::new(false)),
             Instant::now() + TOTAL_TIMEOUT,
         )?;
-        Ok(self.tag_for_key(secret, private_key.as_deref()))
+        Ok(self.tag_for_key(target, private_key.as_deref()))
     }
-    fn tag_for_key(&self, secret: Option<&str>, private_key: Option<&[u8]>) -> Vec<u8> {
+    /// 覆盖全部凭据：任何一项变化后都不会复用以旧凭据认证的会话。
+    fn tag_for_key(&self, target: SshTarget<'_>, private_key: Option<&[u8]>) -> Vec<u8> {
         let mut context = hmac::Context::with_key(&self.hmac_key);
-        let secret = secret.unwrap_or("").as_bytes();
-        context.update(&(secret.len() as u64).to_be_bytes());
-        context.update(secret);
-        if let Some(bytes) = private_key {
+        let mut update = |bytes: &[u8]| {
+            context.update(&(bytes.len() as u64).to_be_bytes());
             context.update(bytes);
+        };
+        match target {
+            SshTarget::Manual { secret, .. } => {
+                update(secret.unwrap_or("").as_bytes());
+                update(private_key.unwrap_or_default());
+            }
+            SshTarget::Terminal { host, .. } => {
+                for credential in &host.credentials {
+                    update(&credential.identity());
+                }
+            }
         }
         context.sign().as_ref().to_vec()
     }
@@ -519,44 +560,40 @@ impl SshSessionPool {
         secret: Option<&str>,
         cancel: &CancellationToken,
     ) -> Result<SshLease<'_>, String> {
-        self.checkout_until(config, secret, cancel, Instant::now() + TOTAL_TIMEOUT)
+        self.checkout_until(
+            SshTarget::Manual { config, secret },
+            cancel,
+            Instant::now() + TOTAL_TIMEOUT,
+        )
     }
-    pub fn checkout_until(
+    pub(super) fn checkout_until(
         &self,
-        config: &SshTunnelConfig,
-        secret: Option<&str>,
+        target: SshTarget<'_>,
         cancel: &CancellationToken,
         deadline: Instant,
     ) -> Result<SshLease<'_>, String> {
         self.checkout_with_policy(
             false,
-            config,
-            secret,
+            target,
             cancel,
             deadline,
-            |private_key| connect_with_key(config, secret, cancel, deadline, false, private_key),
-            |session| {
-                verify_ssh_host_key(config, Some(session.host_key_sha256()), false).map(|_| ())
-            },
+            |private_key| connect_with_key(target, cancel, deadline, false, private_key),
+            |session| target.verify_host_key(session.host_key_sha256(), false),
         )
     }
-    pub fn validation_until(
+    pub(super) fn validation_until(
         &self,
-        config: &SshTunnelConfig,
-        secret: Option<&str>,
+        target: SshTarget<'_>,
         cancel: &CancellationToken,
         deadline: Instant,
     ) -> Result<SshLease<'_>, String> {
         self.checkout_with_policy(
             true,
-            config,
-            secret,
+            target,
             cancel,
             deadline,
-            |private_key| connect_with_key(config, secret, cancel, deadline, true, private_key),
-            |session| {
-                verify_ssh_host_key(config, Some(session.host_key_sha256()), true).map(|_| ())
-            },
+            |private_key| connect_with_key(target, cancel, deadline, true, private_key),
+            |session| target.verify_host_key(session.host_key_sha256(), true),
         )
     }
     #[cfg(test)]
@@ -569,23 +606,29 @@ impl SshSessionPool {
         connector: impl FnMut(Option<&[u8]>) -> Result<Connection, String>,
         verifier: impl Fn(&Connection) -> Result<(), String>,
     ) -> Result<SshLease<'_>, String> {
-        self.checkout_with_policy(false, config, secret, cancel, deadline, connector, verifier)
+        self.checkout_with_policy(
+            false,
+            SshTarget::Manual { config, secret },
+            cancel,
+            deadline,
+            connector,
+            verifier,
+        )
     }
     fn checkout_with_policy(
         &self,
         allow_first_use: bool,
-        config: &SshTunnelConfig,
-        secret: Option<&str>,
+        target: SshTarget<'_>,
         cancel: &CancellationToken,
         deadline: Instant,
         mut connector: impl FnMut(Option<&[u8]>) -> Result<Connection, String>,
         verifier: impl Fn(&Connection) -> Result<(), String>,
     ) -> Result<SshLease<'_>, String> {
-        require_ssh_trusted_key(config, allow_first_use)?;
+        target.require_trusted_key(allow_first_use)?;
         check(cancel, deadline)?;
-        let private_key = read_private_key(config, cancel, deadline)?;
-        let key = pool_key(config)?;
-        let tag = self.tag_for_key(secret, private_key.as_deref());
+        let private_key = read_private_key(target, cancel, deadline)?;
+        let key = pool_key(target)?;
+        let tag = self.tag_for_key(target, private_key.as_deref());
         let wait_until = stage_deadline(Instant::now(), deadline, Duration::from_secs(2));
         loop {
             check(cancel, wait_until)?;
@@ -901,7 +944,7 @@ mod pool_tests {
             state.total = 1;
             state.idle.push(Idle {
                 session: Connection::fixture(),
-                key: pool_key(&config).unwrap(),
+                key: manual_pool_key(&config),
                 tag: hmac::sign(&pool.hmac_key, b"secret").as_ref().to_vec(),
                 since: Instant::now() - Duration::from_secs(61),
             });
@@ -934,15 +977,15 @@ mod isolation_tests {
         let path = std::env::temp_dir().join(format!("esx-key-version-{}", std::process::id()));
         std::fs::write(&path, b"placeholder").unwrap();
         let mut config: SshTunnelConfig = serde_json::from_value(serde_json::json!({"host":"localhost", "port":22, "username":"test", "authMethod":"privateKey", "privateKeyPath":path.to_str().unwrap(), "hostKeyPolicy":"strict", "trustedHostKeySha256":"a"})).unwrap();
-        let first = pool_key(&config).unwrap();
+        let first = manual_pool_key(&config);
         config.trusted_host_key_sha256 = Some("b".into());
-        assert_ne!(first, pool_key(&config).unwrap());
+        assert_ne!(first, manual_pool_key(&config));
         config.trusted_host_key_sha256 = Some("a".into());
         config.port = 2222;
-        assert_ne!(first, pool_key(&config).unwrap());
+        assert_ne!(first, manual_pool_key(&config));
         config.port = 22;
         std::fs::write(&path, b"new-placeholder-key").unwrap();
-        assert_ne!(first, pool_key(&config).unwrap());
+        assert_ne!(first, manual_pool_key(&config));
         std::fs::remove_file(path).unwrap();
     }
     #[test]
@@ -1208,8 +1251,10 @@ mod resource_review_tests {
         let calls = std::cell::Cell::new(0);
         let result = pool.checkout_with_policy(
             true,
-            &config,
-            None,
+            SshTarget::Manual {
+                config: &config,
+                secret: None,
+            },
             &Arc::new(AtomicBool::new(false)),
             Instant::now() + Duration::from_millis(25),
             |_| {
@@ -1314,7 +1359,10 @@ mod resource_review_tests {
         }))
         .unwrap();
         let result = read_private_key(
-            &config,
+            SshTarget::Manual {
+                config: &config,
+                secret: None,
+            },
             &Arc::new(AtomicBool::new(false)),
             Instant::now() + TOTAL_TIMEOUT,
         );
@@ -1381,7 +1429,7 @@ mod execution_review_tests {
             "method":method, "username":"fixture", "password":"", "bodyText":"{}", "insecureTls":false,
             "sshTunnel":{"host":"localhost","port":22,"username":"fixture","authMethod":"password","privateKeyPath":""}
         })).unwrap();
-        crate::es::build_remote_curl_script(&payload)
+        crate::es::build_remote_curl_script(&payload.into_parts().0)
     }
     fn run(channel: &mut ScriptChannel, method: &str) -> Result<Response, String> {
         let cancel = channel.cancel.clone();

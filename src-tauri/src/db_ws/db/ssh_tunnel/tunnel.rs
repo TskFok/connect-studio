@@ -4,12 +4,13 @@
 //! 会话断开后，下一条新连接会透明地重新建立会话（重新校验主机密钥）。
 
 use crate::db_ws::models::types::{ConnectionConfig, SshConfig};
+use crate::db_ws::terminal_ssh;
 use crate::ssh_transport::known_hosts::{
     classify_server_key, ensure_known_hosts_file, save_confirmed_key, HostKeyStatus,
 };
 use crate::ssh_transport::{
     ChannelOpener, ConnectOptions, Handshake, LocalForward, ProxyStream, SshClient, SshCredential,
-    SshError,
+    SshError, SshHost,
 };
 use futures_util::future::BoxFuture;
 use russh::keys::PublicKey;
@@ -35,8 +36,23 @@ impl SshTunnel {
         remote_host: &str,
         remote_port: u16,
     ) -> Result<Self, String> {
-        let resolved = crate::db_ws::terminal_ssh::resolve_ssh_config(ssh_config)?;
-        let connector = Arc::new(Connector::new(resolved.into_owned())?);
+        let target = match terminal_ssh::bound_host_id(ssh_config) {
+            Some(id) => terminal_ssh::resolve_host(id).await?,
+            None => manual_host(ssh_config)?,
+        };
+        let connector = Connector {
+            target,
+            host_keys: host_key_store(ssh_config)?,
+        };
+        Self::open(connector, remote_host, remote_port).await
+    }
+
+    async fn open(
+        connector: Connector,
+        remote_host: &str,
+        remote_port: u16,
+    ) -> Result<Self, String> {
+        let connector = Arc::new(connector);
         // 先同步建立首个会话，让主机密钥与认证错误在连接时直接返回给用户。
         let client = connector.connect().await?;
         let opener = Arc::new(ReconnectingOpener {
@@ -119,29 +135,18 @@ struct HostKeyStore {
 }
 
 struct Connector {
-    config: SshConfig,
-    credentials: Vec<SshCredential>,
+    target: SshHost,
     host_keys: HostKeyStore,
 }
 
 impl Connector {
-    fn new(config: SshConfig) -> Result<Self, String> {
-        let credentials = credentials_for(&config)?;
-        let host_keys = host_key_store(&config)?;
-        Ok(Self {
-            config,
-            credentials,
-            host_keys,
-        })
-    }
-
     async fn connect(&self) -> Result<SshClient, String> {
         let options = ConnectOptions {
             timeout: CONNECT_TIMEOUT,
             keepalive_interval: Some(KEEPALIVE_INTERVAL),
             ..ConnectOptions::default()
         };
-        let handshake = Handshake::connect(&self.config.host, self.config.port, &options)
+        let handshake = Handshake::connect(&self.target.host, self.target.port, &options)
             .await
             .map_err(|e| e.to_string())?;
         if let Err(error) = self.verify_host_key(handshake.server_key().clone()).await {
@@ -149,7 +154,11 @@ impl Connector {
             return Err(error);
         }
         handshake
-            .authenticate(&self.config.username, &self.credentials, AUTH_TIMEOUT)
+            .authenticate(
+                &self.target.username,
+                &self.target.credentials,
+                AUTH_TIMEOUT,
+            )
             .await
             .map_err(|e| e.to_string())
     }
@@ -165,8 +174,8 @@ impl Connector {
         } else {
             None
         };
-        let host = self.config.host.clone();
-        let port = self.config.port;
+        let host = self.target.host.clone();
+        let port = self.target.port;
         let path = self.host_keys.path.clone();
         let legacy_json = self.host_keys.legacy_json.clone();
         tokio::task::spawn_blocking(move || {
@@ -204,11 +213,8 @@ fn accept_new_host_key(
 
 fn host_key_store(config: &SshConfig) -> Result<HostKeyStore, String> {
     let data_dir = ensure_db_connect_data_dir()?;
-    let terminal_path = config
-        .terminal_ssh_connection_id
-        .as_deref()
-        .filter(|id| !id.trim().is_empty())
-        .and_then(|_| crate::db_ws::terminal_ssh::terminal_known_hosts_path());
+    let terminal_path =
+        terminal_ssh::bound_host_id(config).and_then(|_| terminal_ssh::terminal_known_hosts_path());
     let legacy_json = Some(data_dir.join(known_hosts::LEGACY_JSON_FILE));
     Ok(match terminal_path {
         Some(path) => HostKeyStore {
@@ -224,7 +230,16 @@ fn host_key_store(config: &SshConfig) -> Result<HostKeyStore, String> {
     })
 }
 
-/// 与此前 OpenSSH + askpass 的行为一致：配置了私钥时先用私钥（密码兼作私钥口令），
+fn manual_host(config: &SshConfig) -> Result<SshHost, String> {
+    Ok(SshHost {
+        host: config.host.clone(),
+        port: config.port,
+        username: config.username.clone(),
+        credentials: credentials_for(config)?,
+    })
+}
+
+/// 仅用于手动填写的配置。与此前 OpenSSH + askpass 的行为一致：配置了私钥时先用私钥（密码兼作私钥口令），
 /// 被拒绝后再以同一密码尝试密码 / keyboard-interactive 认证。
 fn credentials_for(config: &SshConfig) -> Result<Vec<SshCredential>, String> {
     let password = config.password.as_deref().filter(|p| !p.is_empty());
@@ -398,5 +413,63 @@ mod tests {
             [SshCredential::PrivateKey(_), SshCredential::Password(_)]
         ));
         assert!(credentials_for(&config(None, Some("/nonexistent/id_ed25519"))).is_err());
+    }
+
+    #[tokio::test]
+    async fn terminal_hosts_forward_with_every_auth_type_without_sending_the_passphrase() {
+        use crate::terminal::tunnel_host::fixtures;
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let database = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = database.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            while let Ok((mut socket, _)) = database.accept().await {
+                tokio::spawn(async move {
+                    let (mut reader, mut writer) = socket.split();
+                    let _ = tokio::io::copy(&mut reader, &mut writer).await;
+                });
+            }
+        });
+        for case in fixtures::cases() {
+            let (server, target) = fixtures::start(&case).await;
+            let directory = tempfile::tempdir().unwrap();
+            let connector = Connector {
+                target,
+                host_keys: HostKeyStore {
+                    path: directory.path().join("known_hosts"),
+                    shared_with_terminal: false,
+                    legacy_json: None,
+                },
+            };
+            let tunnel = SshTunnel::open(connector, "127.0.0.1", port)
+                .await
+                .unwrap_or_else(|error| panic!("{}：{error}", case.name));
+            let mut socket = tokio::net::TcpStream::connect(("127.0.0.1", tunnel.local_port()))
+                .await
+                .unwrap();
+            socket.write_all(b"ping").await.unwrap();
+            let mut reply = [0; 4];
+            socket.read_exact(&mut reply).await.unwrap();
+            assert_eq!(&reply, b"ping", "{}", case.name);
+            assert_eq!(
+                server.take_passwords(),
+                case.expected_passwords(),
+                "{}",
+                case.name
+            );
+        }
+    }
+
+    #[test]
+    fn blank_terminal_host_id_is_a_manual_configuration() {
+        let mut manual = config(Some("pw"), None);
+        for id in [None, Some("  ")] {
+            manual.terminal_ssh_connection_id = id.map(str::to_owned);
+            assert_eq!(terminal_ssh::bound_host_id(&manual), None);
+        }
+        manual.terminal_ssh_connection_id = Some(" term-1 ".into());
+        assert_eq!(terminal_ssh::bound_host_id(&manual), Some("term-1"));
     }
 }

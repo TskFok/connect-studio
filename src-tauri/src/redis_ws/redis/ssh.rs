@@ -18,7 +18,7 @@ use crate::redis_ws::{
 };
 use crate::ssh_transport::{
     ChannelOpener, ConnectOptions, Handshake, LocalForward, ProxyStream, SshClient, SshCredential,
-    SshError,
+    SshError, SshHost,
 };
 
 const SSH_CONNECT_TIMEOUT: Duration = Duration::from_secs(6);
@@ -130,9 +130,54 @@ impl ChannelOpener for SessionOpener {
     }
 }
 
+/// 隧道的目标主机与凭据来源；重连沿用建立隧道时的全部凭据。
+#[derive(Clone)]
+pub(super) enum SshTarget {
+    /// 手动填写的配置：每次建连时读取私钥文件。
+    Manual {
+        config: SshConfig,
+        secrets: ConnectionSecrets,
+    },
+    /// 终端工作台的主机：凭据已解析。
+    Terminal(SshHost),
+}
+
+impl SshTarget {
+    pub fn manual(config: &SshConfig, secrets: &ConnectionSecrets) -> Result<Self, AppError> {
+        // 绑定终端主机的配置只含展示信息，不能当作手动配置连接。
+        if config.terminal_ssh_connection_id.is_some() || config.validate().is_err() {
+            return Err(AppError::SshTunnelFailed);
+        }
+        Ok(Self::Manual {
+            config: config.clone(),
+            secrets: ssh_connection_secrets(secrets),
+        })
+    }
+
+    fn address(&self) -> (&str, u16) {
+        match self {
+            Self::Manual { config, .. } => (&config.host, config.port),
+            Self::Terminal(host) => (&host.host, host.port),
+        }
+    }
+
+    fn username(&self) -> &str {
+        match self {
+            Self::Manual { config, .. } => &config.username,
+            Self::Terminal(host) => &host.username,
+        }
+    }
+
+    fn credentials(&self) -> Result<Vec<SshCredential>, AppError> {
+        match self {
+            Self::Manual { config, secrets } => credentials_for(config, secrets),
+            Self::Terminal(host) => Ok(host.credentials.clone()),
+        }
+    }
+}
+
 struct SshReconnectMaterial {
-    config: SshConfig,
-    secrets: ConnectionSecrets,
+    target: SshTarget,
     host_keys: Arc<SshHostKeyStore>,
 }
 
@@ -144,14 +189,11 @@ pub(super) struct SshTransport {
 
 impl SshTransport {
     pub async fn connect(
-        config: &SshConfig,
-        secrets: &ConnectionSecrets,
+        target: SshTarget,
         host_keys: Arc<SshHostKeyStore>,
     ) -> Result<Self, AppError> {
-        config.validate().map_err(|_| AppError::SshTunnelFailed)?;
         connect_with_resolver(
-            config.clone(),
-            secrets.clone(),
+            target,
             host_keys,
             SSH_CONNECT_TIMEOUT,
             |host, port| async move {
@@ -165,12 +207,7 @@ impl SshTransport {
 
     pub(super) async fn reconnect(&self) -> Result<Self, AppError> {
         let material = self.reconnect.as_ref().ok_or(AppError::SshTunnelFailed)?;
-        Self::connect(
-            &material.config,
-            &material.secrets,
-            material.host_keys.clone(),
-        )
-        .await
+        Self::connect(material.target.clone(), material.host_keys.clone()).await
     }
 
     pub async fn forward(&self, target: &ConnectionEndpoint) -> Result<Arc<SshForward>, AppError> {
@@ -215,8 +252,7 @@ fn remaining_before(deadline: Instant) -> Result<Duration, AppError> {
 }
 
 async fn connect_with_resolver<R, F>(
-    config: SshConfig,
-    secrets: ConnectionSecrets,
+    target: SshTarget,
     host_keys: Arc<SshHostKeyStore>,
     timeout: Duration,
     resolver: R,
@@ -227,11 +263,12 @@ where
 {
     let deadline = Instant::now() + timeout;
     let reconnect = Arc::new(SshReconnectMaterial {
-        config: config.clone(),
-        secrets: ssh_connection_secrets(&secrets),
+        target: target.clone(),
         host_keys: host_keys.clone(),
     });
-    let addresses = tokio::time::timeout(timeout, resolver(config.host.clone(), config.port))
+    let (host, port) = target.address();
+    let (host, port) = (host.to_owned(), port);
+    let addresses = tokio::time::timeout(timeout, resolver(host.clone(), port))
         .await
         .map_err(|_| AppError::SshTunnelFailed)?
         .map_err(|_| AppError::SshTunnelFailed)?
@@ -244,9 +281,9 @@ where
 
     // 主机密钥存储会读文件并持有终端侧的同步锁，必须离开异步线程执行。
     let store = host_keys.clone();
-    let (host, port) = (config.host.clone(), config.port);
+    let key_host = host.clone();
     let preferred_host_key_algorithms =
-        tokio::task::spawn_blocking(move || store.preferred_host_key_algorithms(&host, port))
+        tokio::task::spawn_blocking(move || store.preferred_host_key_algorithms(&key_host, port))
             .await
             .ok()
             .flatten()
@@ -264,7 +301,6 @@ where
 
     // 未信任的主机在发送任何凭据前断开；未知主机返回确认挑战。
     let store = host_keys.clone();
-    let (host, port) = (config.host.clone(), config.port);
     let key = handshake.server_key_blob();
     let verified = tokio::task::spawn_blocking(move || store.verify(&host, port, &key))
         .await
@@ -275,21 +311,20 @@ where
         return Err(error);
     }
 
-    let auth_config = config.clone();
-    let credentials =
-        match tokio::task::spawn_blocking(move || credentials_for(&auth_config, &secrets)).await {
-            Ok(Ok(credentials)) => credentials,
-            Ok(Err(error)) => {
-                handshake.close().await;
-                return Err(error);
-            }
-            Err(_) => {
-                handshake.close().await;
-                return Err(AppError::SshTunnelFailed);
-            }
-        };
+    let username = target.username().to_owned();
+    let credentials = match tokio::task::spawn_blocking(move || target.credentials()).await {
+        Ok(Ok(credentials)) => credentials,
+        Ok(Err(error)) => {
+            handshake.close().await;
+            return Err(error);
+        }
+        Err(_) => {
+            handshake.close().await;
+            return Err(AppError::SshTunnelFailed);
+        }
+    };
     let client = handshake
-        .authenticate(&config.username, &credentials, remaining_before(deadline)?)
+        .authenticate(&username, &credentials, remaining_before(deadline)?)
         .await
         .map_err(|_| AppError::SshTunnelFailed)?;
     Ok(SshTransport {
@@ -422,6 +457,14 @@ mod tests {
         .unwrap()
     }
 
+    fn manual_agent_target() -> SshTarget {
+        SshTarget::manual(
+            &ssh_config(SshAuthMethod::Agent),
+            &ConnectionSecrets::default(),
+        )
+        .unwrap()
+    }
+
     fn absolute_test_path(name: &str) -> PathBuf {
         let path = std::env::temp_dir().join(name);
         assert!(path.is_absolute());
@@ -461,8 +504,7 @@ mod tests {
     #[tokio::test]
     async fn dns_timeout_fails_closed() {
         let result = connect_with_resolver(
-            ssh_config(SshAuthMethod::Agent),
-            ConnectionSecrets::default(),
+            manual_agent_target(),
             unused_host_key_store(),
             Duration::from_millis(50),
             |_, _| async { pending::<io::Result<Vec<SocketAddr>>>().await },
@@ -483,8 +525,7 @@ mod tests {
         });
         let started = Instant::now();
         let result = connect_with_resolver(
-            ssh_config(SshAuthMethod::Agent),
-            ConnectionSecrets::default(),
+            manual_agent_target(),
             unused_host_key_store(),
             Duration::from_millis(100),
             move |_, _| async move { Ok(vec![address]) },
@@ -641,6 +682,36 @@ mod tests {
                 ..ConnectionSecrets::default()
             }
         );
+    }
+
+    #[tokio::test]
+    async fn reconnect_repeats_two_step_authentication_with_all_terminal_credentials() {
+        use crate::terminal::tunnel_host::fixtures;
+        let case = &fixtures::cases()[4];
+        let (server, host) = fixtures::start(case).await;
+        let directory = tempfile::tempdir().unwrap();
+        let store = Arc::new(SshHostKeyStore::new(directory.path().join("known_hosts")));
+        let target = SshTarget::Terminal(host);
+        let Err(AppError::SshHostKeyUnknown(id)) =
+            SshTransport::connect(target.clone(), store.clone()).await
+        else {
+            panic!("an unknown host must require confirmation");
+        };
+        store.trust(id).unwrap();
+        let transport = SshTransport::connect(target, store).await.unwrap();
+        assert_eq!(server.take_passwords(), case.expected_passwords());
+        transport.reconnect().await.unwrap();
+        assert_eq!(server.take_passwords(), case.expected_passwords());
+    }
+
+    #[test]
+    fn terminal_bound_config_is_never_used_as_a_manual_target() {
+        let mut config = ssh_config(SshAuthMethod::Agent);
+        config.terminal_ssh_connection_id = Some("term-1".into());
+        assert!(matches!(
+            SshTarget::manual(&config, &ConnectionSecrets::default()),
+            Err(AppError::SshTunnelFailed)
+        ));
     }
 
     #[test]
@@ -839,17 +910,16 @@ mod tests {
             ssh_identity_file: Some(required("REDIX_TEST_SSH_IDENTITY_FILE")),
             ..ConnectionSecrets::default()
         };
+        let target = SshTarget::manual(&config, &secrets).unwrap();
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("known_hosts");
         let store = Arc::new(SshHostKeyStore::new(path.clone()));
-        let result = SshTransport::connect(&config, &secrets, store.clone()).await;
+        let result = SshTransport::connect(target.clone(), store.clone()).await;
         let Err(AppError::SshHostKeyUnknown(id)) = result else {
             panic!("an empty application store must require confirmation");
         };
         store.trust(id).unwrap();
-        let transport = SshTransport::connect(&config, &secrets, store)
-            .await
-            .unwrap();
+        let transport = SshTransport::connect(target, store).await.unwrap();
         transport.reconnect().await.unwrap();
 
         let wrong_path = directory.path().join("replacement_known_hosts");

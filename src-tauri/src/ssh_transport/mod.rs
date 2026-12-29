@@ -9,8 +9,12 @@
 mod auth;
 mod client;
 mod forward;
+mod host;
 pub(crate) mod known_hosts;
+#[cfg(test)]
+pub(crate) mod test_server;
 
-pub(crate) use auth::SshCredential;
+pub(crate) use auth::{read_private_key_file, SshCredential};
 pub(crate) use client::{ConnectOptions, Handshake, SshClient, SshError};
 pub(crate) use forward::{ChannelOpener, LocalForward, ProxyStream};
+pub(crate) use host::{SshHost, SshHostError};

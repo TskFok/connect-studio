@@ -2,8 +2,9 @@
 
 use super::*;
 use crate::es::{
-    base64_encode, perform_ssh_http_request, security_tests::ephemeral_certificate,
-    DiagnosticFailure, HttpResponsePayload,
+    base64_encode, perform_ssh_http_request, perform_ssh_http_request_registered,
+    security_tests::ephemeral_certificate, DiagnosticFailure, ExecuteSshHttpRequestPayload,
+    HttpResponsePayload, SshTarget,
 };
 use parking_lot::Mutex;
 use russh::{
@@ -449,4 +450,79 @@ fn preview_limits_the_forwarded_body_and_honours_charset() {
     assert_eq!((response.status, response.ok), (400, false));
     assert_eq!(response.body_text, "中");
     assert_eq!((response.total_bytes, response.truncated), (4, true));
+}
+
+fn terminal_request(url: &str) -> SshHttpRequest {
+    let payload: ExecuteSshHttpRequestPayload = serde_json::from_value(json!({
+        "baseUrl": url, "url": url, "method": "GET", "username": "", "password": "",
+        "bodyText": "", "insecureTls": false,
+        "sshTunnel": { "host": "", "port": 0, "username": "", "authMethod": "password",
+            "privateKeyPath": "" }
+    }))
+    .unwrap();
+    payload.into_parts().0
+}
+
+#[test]
+fn terminal_hosts_forward_with_every_auth_type_without_sending_the_passphrase() {
+    use crate::terminal::tunnel_host::fixtures;
+    for case in fixtures::cases() {
+        let (upstream, server, host) = ssh_transport::SSH_RUNTIME.block_on(async {
+            let (server, host) = fixtures::start(&case).await;
+            (start_upstream(None, Some(OK)).await, server, host)
+        });
+        let pin = server.host_key_pin();
+        let url = format!("http://127.0.0.1:{}/", upstream.address.port());
+        for _ in 0..2 {
+            let target = SshTarget::Terminal {
+                host: &host,
+                trusted_pins: &pin,
+            };
+            let response = perform_ssh_http_request_registered(
+                terminal_request(&url),
+                target,
+                ssh_transport::Registration::new(None).unwrap(),
+                Instant::now() + ssh_transport::TOTAL_TIMEOUT,
+            )
+            .unwrap_or_else(|failure| panic!("{}：{}", case.name, failure.message));
+            assert_eq!(response.body_text, "from-tunnel", "{}", case.name);
+        }
+        assert_eq!(
+            server.take_passwords(),
+            case.expected_passwords(),
+            "{}",
+            case.name
+        );
+    }
+}
+
+#[test]
+fn terminal_sessions_are_reused_only_while_every_credential_is_unchanged() {
+    use crate::ssh_transport::SshCredential;
+    use crate::terminal::tunnel_host::fixtures;
+    let case = &fixtures::cases()[3];
+    let (server, mut host) = ssh_transport::SSH_RUNTIME.block_on(fixtures::start(case));
+    let pin = server.host_key_pin();
+    let pool = ssh_transport::SshSessionPool::default();
+    let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let checkout = |host: &crate::ssh_transport::SshHost, trusted_pins: &str| {
+        let target = SshTarget::Terminal { host, trusted_pins };
+        pool.checkout_until(target, &cancel, Instant::now() + Duration::from_secs(20))
+            .map(|mut lease| lease.reuse())
+    };
+    checkout(&host, &pin).unwrap();
+    checkout(&host, &pin).unwrap();
+    assert_eq!(server.connections(), 1);
+
+    // 账号密码变化后重新认证，并由服务端拒绝，而不是沿用旧会话。
+    host.credentials[1] = SshCredential::Password("changed".into());
+    assert!(checkout(&host, &pin).is_err());
+    assert_eq!(server.connections(), 2);
+    assert_eq!(server.take_passwords(), [fixtures::PASSWORD, "changed"]);
+
+    // 缺少可信指纹或指纹不符时，不发送任何凭据。
+    assert!(checkout(&host, "").unwrap_err().contains("可信指纹"));
+    let other = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
+    assert!(checkout(&host, other).unwrap_err().contains("发生变化"));
+    assert!(server.take_passwords().is_empty());
 }

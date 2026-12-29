@@ -30,6 +30,8 @@ use crate::redis_ws::{
     persistence::{ConnectionSecrets, ProfileRepository, SecretStore, SshHostKeyStore},
 };
 
+use crate::ssh_transport::SshHost;
+
 use crate::redis_ws::redis::{
     observability::{ProfilerManager, PubSubManager},
     routed_connection::{RoutedClient, RoutedConnection},
@@ -399,7 +401,7 @@ impl RedisService {
         }
     }
 
-    pub fn with_terminal_ssh(
+    pub(crate) fn with_terminal_ssh(
         mut self,
         resolver: Arc<dyn crate::redis_ws::terminal_ssh::TerminalSshResolver>,
     ) -> Self {
@@ -407,12 +409,12 @@ impl RedisService {
         self
     }
 
-    fn resolve_terminal_ssh_overlay(
+    /// 绑定终端主机时读取其当前凭据；手动填写的 SSH 配置返回 `None`。
+    async fn resolve_terminal_ssh(
         &self,
         profile: &ConnectionProfile,
-        secrets: &ConnectionSecrets,
-    ) -> Result<Option<(ConnectionProfile, ConnectionSecrets)>, AppError> {
-        let Some(term_id) = profile
+    ) -> Result<Option<SshHost>, AppError> {
+        let Some(id) = profile
             .ssh
             .as_ref()
             .and_then(|ssh| ssh.terminal_ssh_connection_id.as_deref())
@@ -423,16 +425,7 @@ impl RedisService {
             .terminal_ssh
             .as_ref()
             .ok_or(AppError::SshTunnelFailed)?;
-        let (resolved_ssh, ssh_secrets) = resolver.resolve(term_id)?;
-        let mut merged_profile = profile.clone();
-        merged_profile.ssh = Some(resolved_ssh);
-        let mut merged_secrets = secrets.clone();
-        merged_secrets.ssh_password = ssh_secrets.ssh_password;
-        merged_secrets.ssh_private_key = ssh_secrets.ssh_private_key;
-        merged_secrets.ssh_passphrase = ssh_secrets.ssh_passphrase;
-        merged_secrets.ssh_identity_file = ssh_secrets.ssh_identity_file;
-        merged_secrets.ssh_known_hosts_file = None;
-        Ok(Some((merged_profile, merged_secrets)))
+        Ok(Some(resolver.resolve(id).await?))
     }
 
     #[cfg(test)]

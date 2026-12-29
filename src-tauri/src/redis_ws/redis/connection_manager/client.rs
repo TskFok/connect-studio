@@ -13,8 +13,11 @@ use crate::redis_ws::{
     persistence::{ConnectionSecrets, SshHostKeyStore},
 };
 
+use crate::ssh_transport::SshHost;
+
 use crate::redis_ws::redis::{
     routed_connection::RoutedClient,
+    ssh::{SshTarget, SshTransport},
     standalone_transport::{StandaloneClient, TlsClientMaterial, TunneledClient},
     ClusterNodeConnectionFactory,
 };
@@ -31,8 +34,9 @@ pub fn connection_url(
 pub(super) async fn connect_handle_with_transport(
     profile: &ConnectionProfile,
     secrets: &ConnectionSecrets,
+    terminal_host: Option<SshHost>,
     ssh_host_keys: Arc<SshHostKeyStore>,
-    injected_ssh: Option<crate::redis_ws::redis::ssh::SshTransport>,
+    injected_ssh: Option<SshTransport>,
 ) -> Result<(ConnectionHandle, Option<ConnectionEndpoint>), AppError> {
     profile.validate()?;
     let target = ConnectionTarget::try_from(profile)?;
@@ -53,10 +57,11 @@ pub(super) async fn connect_handle_with_transport(
     let ssh = if injected_ssh.is_some() {
         injected_ssh
     } else if let Some(config) = profile.ssh.as_ref() {
-        Some(
-            crate::redis_ws::redis::ssh::SshTransport::connect(config, secrets, ssh_host_keys)
-                .await?,
-        )
+        let target = match terminal_host {
+            Some(host) => SshTarget::Terminal(host),
+            None => SshTarget::manual(config, secrets)?,
+        };
+        Some(SshTransport::connect(target, ssh_host_keys).await?)
     } else {
         None
     };
@@ -79,7 +84,7 @@ pub(super) async fn discover_client(
     profile: &ConnectionProfile,
     secrets: &ConnectionSecrets,
     target: &ConnectionTarget,
-    ssh: Option<&crate::redis_ws::redis::ssh::SshTransport>,
+    ssh: Option<&SshTransport>,
     cluster_tls: Option<TlsClientMaterial>,
 ) -> Result<(RoutedClient, Option<ConnectionEndpoint>), AppError> {
     match target {
@@ -107,7 +112,7 @@ pub(super) async fn discover_sentinel_client(
     profile: &ConnectionProfile,
     secrets: &ConnectionSecrets,
     sentinel: &crate::redis_ws::domain::SentinelConfig,
-    ssh: Option<&crate::redis_ws::redis::ssh::SshTransport>,
+    ssh: Option<&SshTransport>,
 ) -> Result<(RoutedClient, Option<ConnectionEndpoint>), AppError> {
     let mut last_error = AppError::ConnectionFailed;
     for node in &sentinel.nodes {
@@ -166,7 +171,7 @@ pub(super) async fn discover_sentinel_client(
 pub(super) async fn build_standalone_client(
     profile: &ConnectionProfile,
     secrets: &ConnectionSecrets,
-    ssh: Option<&crate::redis_ws::redis::ssh::SshTransport>,
+    ssh: Option<&SshTransport>,
 ) -> Result<StandaloneClient, AppError> {
     let direct = build_client(profile, secrets)?;
     let Some(ssh) = ssh else {

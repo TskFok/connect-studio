@@ -55,9 +55,24 @@ impl SshCredential {
         let text = read_private_key_file(path)?;
         Self::private_key_from_text(&text, passphrase)
     }
+
+    /// 区分凭据的字节串，供会话复用判断。含密码原文，只能作为带密钥摘要的输入。
+    ///
+    /// 私钥以公钥指纹代表：同一把私钥更换口令后仍是同一凭据。
+    pub fn identity(&self) -> Vec<u8> {
+        match self {
+            Self::Password(password) => [b"password:", password.as_bytes()].concat(),
+            Self::PrivateKey(key) => {
+                let fingerprint = key.public_key().fingerprint(HashAlg::Sha256);
+                [b"private-key:", fingerprint.as_bytes()].concat()
+            }
+            Self::Agent => b"agent".to_vec(),
+        }
+    }
 }
 
-fn read_private_key_file(path: &Path) -> Result<String, SshError> {
+/// 读取私钥文件；必须为普通文件且不超过 1 MiB。
+pub(crate) fn read_private_key_file(path: &Path) -> Result<String, SshError> {
     let fail = |message: String| SshError::Auth(message);
     let metadata = std::fs::metadata(path)
         .map_err(|error| fail(format!("读取 SSH 私钥 {} 失败：{error}", path.display())))?;
