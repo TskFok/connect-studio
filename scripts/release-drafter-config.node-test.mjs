@@ -77,6 +77,23 @@ test("release workflow publishes only after CI and all builds succeed", () => {
   for (const job of Object.values(jobs)) assert.equal(job.if, undefined);
 });
 
+test("publishing does not require workflow write permission", () => {
+  const { jobs } = parseYaml(readFileSync(releaseWorkflowPath, "utf8"));
+  const steps = jobs.publish.steps;
+  const publish = steps.findIndex((step) => step.name === "Publish release");
+  const verifyTag = steps.findIndex(
+    (step) => step.name === "Verify tag still points to the built commit",
+  );
+
+  assert.equal(
+    steps[publish].env.DEFAULT_BRANCH,
+    "${{ github.event.repository.default_branch }}",
+  );
+  assert.match(steps[publish].run, /-f target_commitish="\$DEFAULT_BRANCH"/);
+  // 不传提交 SHA 的前提是标签已存在且指向构建的提交。
+  assert.ok(verifyTag >= 0 && verifyTag < publish);
+});
+
 test("CI skips the release commit on branches but not on tags", () => {
   const { jobs } = parseYaml(readFileSync(ciWorkflowPath, "utf8"));
   const releaseScript = readFileSync(

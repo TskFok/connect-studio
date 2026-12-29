@@ -206,11 +206,15 @@ jobs:
         run: node scripts/release-notes.mjs "$RELEASE_TAG" > release-notes.md
 
       # 一次写入全部元数据并公开，覆盖构建期间 Release Drafter 可能写入的内容。
+      # target_commitish 用默认分支而非提交 SHA：标签已存在时不影响版本指向；若传 SHA，
+      # 构建期间 main 改过工作流文件，GitHub 会要求 GITHUB_TOKEN 无法拥有的 workflows 权限并返回 403。
       - name: Publish release
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" --silent \
             -f tag_name="$RELEASE_TAG" \
-            -f target_commitish="$(git rev-parse HEAD)" \
+            -f target_commitish="$DEFAULT_BRANCH" \
             -f name="Connect Studio $RELEASE_TAG" \
             -F body=@release-notes.md \
             -F draft=false \
