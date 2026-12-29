@@ -1,7 +1,7 @@
 {
   "name": "connect-studio",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "scripts": {
     "postinstall": "node scripts/security/patch-monaco-dompurify.mjs",
