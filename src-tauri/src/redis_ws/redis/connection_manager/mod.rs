@@ -371,9 +371,10 @@ impl RedisService {
         Self::with_ssh_host_keys(
             profiles,
             secrets,
-            Arc::new(SshHostKeyStore::new(std::path::PathBuf::from(
-                "known_hosts",
-            ))),
+            Arc::new(SshHostKeyStore::new(
+                "known_hosts".into(),
+                "terminal_known_hosts".into(),
+            )),
         )
     }
 

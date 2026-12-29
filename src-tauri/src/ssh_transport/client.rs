@@ -1,10 +1,9 @@
 use parking_lot::Mutex;
 use russh::client::{self, Handle};
-use russh::keys::{Algorithm, HashAlg, PublicKey, PublicKeyOrCertificate};
+use russh::keys::{Algorithm, PublicKey, PublicKeyOrCertificate};
 use russh::{ChannelOpenFailure, Disconnect};
 use std::borrow::Cow;
 use std::net::SocketAddr;
-use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpStream;
@@ -43,9 +42,9 @@ pub(crate) struct ConnectOptions {
     pub keepalive_interval: Option<Duration>,
     /// 连续多少次 keepalive 无应答后断开；0 表示不因此断开。
     pub keepalive_max: usize,
-    /// 已信任的主机密钥算法（OpenSSH 名称），排在协商列表最前，
+    /// 已信任的主机密钥算法，排在协商列表最前，
     /// 避免服务端有多把主机密钥时协商出一把尚未信任的。
-    pub preferred_host_key_algorithms: Vec<String>,
+    pub trusted_host_key_algorithms: Vec<Algorithm>,
 }
 
 impl Default for ConnectOptions {
@@ -54,7 +53,7 @@ impl Default for ConnectOptions {
             timeout: DEFAULT_CONNECT_TIMEOUT,
             keepalive_interval: Some(DEFAULT_KEEPALIVE_INTERVAL),
             keepalive_max: DEFAULT_KEEPALIVE_MAX,
-            preferred_host_key_algorithms: Vec::new(),
+            trusted_host_key_algorithms: Vec::new(),
         }
     }
 }
@@ -62,7 +61,7 @@ impl Default for ConnectOptions {
 impl ConnectOptions {
     fn client_config(&self) -> Arc<client::Config> {
         let mut preferred = russh::Preferred::default();
-        preferred.key = host_key_preference(&self.preferred_host_key_algorithms, &preferred.key);
+        preferred.key = host_key_preference(&self.trusted_host_key_algorithms, &preferred.key);
         Arc::new(client::Config {
             keepalive_interval: self.keepalive_interval,
             keepalive_max: self.keepalive_max,
@@ -73,21 +72,19 @@ impl ConnectOptions {
     }
 }
 
-fn host_key_preference(names: &[String], defaults: &[Algorithm]) -> Cow<'static, [Algorithm]> {
-    let mut ordered: Vec<Algorithm> = Vec::with_capacity(defaults.len());
-    for name in names {
-        let Ok(algorithm) = Algorithm::from_str(name) else {
-            continue;
-        };
-        if defaults.contains(&algorithm) && !ordered.contains(&algorithm) {
-            ordered.push(algorithm);
-        }
-    }
-    for algorithm in defaults {
-        if !ordered.contains(algorithm) {
-            ordered.push(algorithm.clone());
-        }
-    }
+/// 把已信任密钥的算法移到 `defaults` 最前，其余顺序不变，也不增加 `defaults` 之外的算法。
+pub(crate) fn host_key_preference(
+    trusted: &[Algorithm],
+    defaults: &[Algorithm],
+) -> Cow<'static, [Algorithm]> {
+    // 公钥只标明 RSA，同一把密钥可用任意 RSA 签名算法协商。
+    let is_rsa = |algorithm: &Algorithm| matches!(algorithm, Algorithm::Rsa { .. });
+    let same_key = |a: &Algorithm, b: &Algorithm| a == b || (is_rsa(a) && is_rsa(b));
+    let (mut ordered, rest): (Vec<_>, Vec<_>) = defaults
+        .iter()
+        .cloned()
+        .partition(|candidate| trusted.iter().any(|known| same_key(known, candidate)));
+    ordered.extend(rest);
     Cow::Owned(ordered)
 }
 
@@ -170,19 +167,6 @@ impl Handshake {
         &self.server_key
     }
 
-    /// 主机公钥的 SSH 线格式编码（与 known_hosts 第三列 base64 解码后相同）。
-    pub fn server_key_blob(&self) -> Vec<u8> {
-        key_blob(&self.server_key)
-    }
-
-    /// SHA-256(主机公钥线格式)，与 OpenSSH `SHA256:` 指纹相同的摘要。
-    pub fn server_key_sha256(&self) -> Vec<u8> {
-        self.server_key
-            .fingerprint(HashAlg::Sha256)
-            .as_bytes()
-            .to_vec()
-    }
-
     /// 按顺序尝试凭据，任一成功即返回。部分成功（如密钥 + 密码双因子）会继续尝试后续凭据。
     pub async fn authenticate(
         mut self,
@@ -233,10 +217,6 @@ async fn connect_tcp(addresses: Vec<SocketAddr>, deadline: Instant) -> Result<Tc
         }
     }
     Err(SshError::Connect(last_error.unwrap_or_default()))
-}
-
-fn key_blob(key: &PublicKey) -> Vec<u8> {
-    key.to_bytes().unwrap_or_default()
 }
 
 /// 已认证的 SSH 连接，可克隆共享；最后一个克隆释放时断开连接。
@@ -302,22 +282,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn trusted_algorithms_are_negotiated_first_and_unknown_names_are_ignored() {
+    fn trusted_algorithms_are_negotiated_first_without_adding_new_ones() {
         let defaults = russh::Preferred::default().key;
-        let ordered = host_key_preference(
-            &[
-                "rsa-sha2-512".to_string(),
-                "not-an-algorithm".to_string(),
-                "rsa-sha2-512".to_string(),
-            ],
-            &defaults,
-        );
-        assert_eq!(
-            ordered.first(),
-            Some(&Algorithm::Rsa {
-                hash: Some(HashAlg::Sha512)
-            })
-        );
+        let ordered =
+            host_key_preference(&[Algorithm::Rsa { hash: None }, Algorithm::Dsa], &defaults);
+        let rsa = defaults
+            .iter()
+            .filter(|name| matches!(name, Algorithm::Rsa { .. }))
+            .count();
+        assert!(rsa > 1);
+        assert!(ordered[..rsa]
+            .iter()
+            .all(|algorithm| matches!(algorithm, Algorithm::Rsa { .. })));
         assert_eq!(ordered.len(), defaults.len());
         for algorithm in defaults.iter() {
             assert!(ordered.contains(algorithm));

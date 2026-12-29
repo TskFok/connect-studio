@@ -349,8 +349,8 @@ export function ConnectionForm({
     setClearHostsState("confirming");
     try {
       const accepted = await confirmClearHosts(
-        "将清除应用内全部已信任的 SSH 主机。所有 SSH 主机下次新建连接时，都需要重新确认主机指纹；当前已建立的连接不受影响。此操作立即生效，无需保存连接。",
-        { title: "清除全部已信任的 SSH 主机", confirmLabel: "确认清除", danger: true },
+        "将清除 Redis 连接中全部手动填写且已信任的 SSH 主机。这些主机下次新建连接时，都需要重新确认主机指纹；终端工作台的主机和当前已建立的连接不受影响。此操作立即生效，无需保存连接。",
+        { title: "清除手动 SSH 主机的信任记录", confirmLabel: "确认清除", danger: true },
       );
       if (!accepted || activeClearScope.current !== clearScope) return;
       setClearHostsState("clearing");
@@ -360,7 +360,7 @@ export function ConnectionForm({
       setHostTrustStatus(null);
       await clearSshKnownHosts();
       if (activeClearScope.current === clearScope) {
-        setHostTrustStatus("已清除全部 SSH 主机信任记录，下次新建 SSH 连接时请重新核对指纹。");
+        setHostTrustStatus("已清除手动 SSH 主机的信任记录，下次新建连接时请重新核对指纹。");
       }
     } catch {
       if (activeClearScope.current === clearScope) setError("SSH 主机信任记录清除失败，请稍后重试。");
@@ -896,26 +896,9 @@ export function ConnectionForm({
                   终端工作台尚未配置 SSH 主机，请先点击「前往终端管理」创建主机后再刷新选择。
                 </p>
               ) : null}
-              {initial ? (
-                <div className="cs-conn-toggle-card">
-                  <div className="cs-conn-toggle-meta">
-                    <div>
-                      <span className="cs-conn-toggle-title">SSH 主机信任缓存</span>
-                      <span className="cs-conn-toggle-desc">
-                        可清除 Redis 侧已缓存的 SSH 主机信任记录（已建立的连接不受影响）。
-                      </span>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="cs-conn-btn is-sm is-danger"
-                    onClick={() => void handleClearHosts()}
-                    disabled={busy}
-                  >
-                    {clearHostsState === "clearing" ? "清除中…" : "清除全部已信任的 SSH 主机"}
-                  </button>
-                </div>
-              ) : null}
+              <p className="cs-conn-hint">
+                主机指纹与终端工作台共用，如需清除，请在终端工作台编辑该主机并点击「清除主机密钥缓存」。
+              </p>
             </>
           ) : null}
 
@@ -1084,7 +1067,7 @@ export function ConnectionForm({
                     <div>
                       <span className="cs-conn-toggle-title">SSH 主机信任缓存</span>
                       <span className="cs-conn-toggle-desc">
-                        可清除 Redix 内全部 SSH 主机的信任记录。所有 SSH 主机下次新建连接时都需要重新确认指纹，当前已建立的连接不受影响。清除立即生效，无需保存连接。
+                        可清除 Redis 连接中全部手动填写的 SSH 主机的信任记录，这些主机下次新建连接时需要重新确认指纹。终端工作台的主机和当前已建立的连接不受影响。清除立即生效，无需保存连接。
                       </span>
                     </div>
                   </div>
@@ -1094,7 +1077,7 @@ export function ConnectionForm({
                     onClick={() => void handleClearHosts()}
                     disabled={busy}
                   >
-                    {clearHostsState === "clearing" ? "清除中…" : "清除全部已信任的 SSH 主机"}
+                    {clearHostsState === "clearing" ? "清除中…" : "清除手动 SSH 主机的信任记录"}
                   </button>
                 </div>
               ) : null}

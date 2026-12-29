@@ -6,6 +6,7 @@ use crate::es::{
     security_tests::ephemeral_certificate, DiagnosticFailure, ExecuteSshHttpRequestPayload,
     HttpResponsePayload, SshTarget,
 };
+use crate::ssh_transport::known_hosts::KnownHost;
 use parking_lot::Mutex;
 use russh::{
     keys::{ssh_key::private::Ed25519Keypair, HashAlg, PrivateKey},
@@ -463,6 +464,18 @@ fn terminal_request(url: &str) -> SshHttpRequest {
     payload.into_parts().0
 }
 
+/// 只信任 `key` 的信任记录。
+fn known_host(
+    directory: &tempfile::TempDir,
+    host: &crate::ssh_transport::SshHost,
+    key: &russh::keys::PublicKey,
+) -> KnownHost {
+    let path = directory.path().join("known_hosts");
+    let record = key.to_openssh().unwrap();
+    std::fs::write(&path, format!("[{}]:{} {record}\n", host.host, host.port)).unwrap();
+    KnownHost::load(&path, &host.host, host.port).unwrap()
+}
+
 #[test]
 fn terminal_hosts_forward_with_every_auth_type_without_sending_the_passphrase() {
     use crate::terminal::tunnel_host::fixtures;
@@ -471,12 +484,13 @@ fn terminal_hosts_forward_with_every_auth_type_without_sending_the_passphrase() 
             let (server, host) = fixtures::start(&case).await;
             (start_upstream(None, Some(OK)).await, server, host)
         });
-        let pin = server.host_key_pin();
+        let directory = tempfile::tempdir().unwrap();
+        let known_host = known_host(&directory, &host, &server.host_key);
         let url = format!("http://127.0.0.1:{}/", upstream.address.port());
         for _ in 0..2 {
             let target = SshTarget::Terminal {
                 host: &host,
-                trusted_pins: &pin,
+                known_host: &known_host,
             };
             let response = perform_ssh_http_request_registered(
                 terminal_request(&url),
@@ -502,27 +516,32 @@ fn terminal_sessions_are_reused_only_while_every_credential_is_unchanged() {
     use crate::terminal::tunnel_host::fixtures;
     let case = &fixtures::cases()[3];
     let (server, mut host) = ssh_transport::SSH_RUNTIME.block_on(fixtures::start(case));
-    let pin = server.host_key_pin();
+    let directory = tempfile::tempdir().unwrap();
+    let trusted = known_host(&directory, &host, &server.host_key);
     let pool = ssh_transport::SshSessionPool::default();
     let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let checkout = |host: &crate::ssh_transport::SshHost, trusted_pins: &str| {
-        let target = SshTarget::Terminal { host, trusted_pins };
+    let checkout = |host: &crate::ssh_transport::SshHost, known_host: &KnownHost| {
+        let target = SshTarget::Terminal { host, known_host };
         pool.checkout_until(target, &cancel, Instant::now() + Duration::from_secs(20))
             .map(|mut lease| lease.reuse())
     };
-    checkout(&host, &pin).unwrap();
-    checkout(&host, &pin).unwrap();
+    checkout(&host, &trusted).unwrap();
+    checkout(&host, &trusted).unwrap();
     assert_eq!(server.connections(), 1);
 
     // 账号密码变化后重新认证，并由服务端拒绝，而不是沿用旧会话。
     host.credentials[1] = SshCredential::Password("changed".into());
-    assert!(checkout(&host, &pin).is_err());
+    assert!(checkout(&host, &trusted).is_err());
     assert_eq!(server.connections(), 2);
     assert_eq!(server.take_passwords(), [fixtures::PASSWORD, "changed"]);
 
-    // 缺少可信指纹或指纹不符时，不发送任何凭据。
-    assert!(checkout(&host, "").unwrap_err().contains("可信指纹"));
-    let other = "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
-    assert!(checkout(&host, other).unwrap_err().contains("发生变化"));
+    // 没有信任记录或密钥不符时，不发送任何凭据。
+    let unknown = KnownHost::load(&directory.path().join("missing"), &host.host, host.port);
+    assert!(checkout(&host, &unknown.unwrap())
+        .unwrap_err()
+        .contains("可信指纹"));
+    let other = crate::ssh_transport::test_server::random_key();
+    let changed = known_host(&directory, &host, other.public_key());
+    assert!(checkout(&host, &changed).unwrap_err().contains("不符"));
     assert!(server.take_passwords().is_empty());
 }

@@ -6,15 +6,15 @@ use std::{
     time::{Duration, Instant},
 };
 
-use base64::{
-    engine::general_purpose::{STANDARD, STANDARD_NO_PAD},
-    Engine,
-};
-use ring::digest::{digest, SHA256};
+use base64::{engine::general_purpose::STANDARD, Engine};
+use russh::keys::{Algorithm, HashAlg, PublicKey};
 use uuid::Uuid;
 
 use super::private_file::{lock_private_file, open_private_file, write_private_file};
 use crate::redis_ws::error::AppError;
+use crate::ssh_transport::known_hosts::{
+    matches_target, save_confirmed_key, HostKeyStatus, KnownHost,
+};
 
 const CHALLENGE_TTL: Duration = Duration::from_secs(5 * 60);
 const MAX_PENDING_CHALLENGES: usize = 128;
@@ -31,108 +31,140 @@ pub struct SshHostKeyChallenge {
     pub fingerprint: String,
 }
 
+/// SSH 主机来自哪里，决定信任记录存放的位置；两处记录互不通用。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostKeySource {
+    /// Redis 连接中手动填写的主机，使用 Redis 自己的记录。
+    Manual,
+    /// 终端工作台的主机，使用终端与各工作台共用的 known_hosts。
+    Terminal,
+}
+
 struct PendingHostKey {
     challenge: SshHostKeyChallenge,
-    key: Vec<u8>,
+    key: PublicKey,
     created: Instant,
-    reset_epoch: Option<Uuid>,
+    origin: ChallengeOrigin,
+}
+
+/// 确认后写入哪份记录。
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ChallengeOrigin {
+    /// 附带发起时的重置标记；此后清除过记录则确认作废。
+    Manual {
+        reset_epoch: Option<Uuid>,
+    },
+    Terminal,
 }
 
 pub struct SshHostKeyStore {
+    /// 手动主机的私有记录。
     path: PathBuf,
-    shared_known_hosts: Option<PathBuf>,
+    terminal_known_hosts: PathBuf,
     pending: Mutex<HashMap<Uuid, PendingHostKey>>,
 }
 
+/// 除查询与丢弃确认请求外都是阻塞操作，异步代码须放进阻塞线程调用。
 impl SshHostKeyStore {
-    pub fn new(path: PathBuf) -> Self {
+    pub fn new(path: PathBuf, terminal_known_hosts: PathBuf) -> Self {
         Self {
             path,
-            shared_known_hosts: None,
+            terminal_known_hosts,
             pending: Mutex::new(HashMap::new()),
         }
     }
 
-    pub fn with_shared_known_hosts(path: PathBuf, shared_known_hosts: PathBuf) -> Self {
-        Self {
-            path,
-            shared_known_hosts: Some(shared_known_hosts),
-            pending: Mutex::new(HashMap::new()),
-        }
-    }
-
-    /// `key` 为主机公钥的 SSH 线格式编码。
-    pub fn verify(&self, host: &str, port: u16, key: &[u8]) -> Result<(), AppError> {
-        let algorithm = key_algorithm(key)?;
-        if !valid_host(host) || port == 0 || !valid_key(key, algorithm) {
-            return Err(AppError::SshTunnelFailed);
-        }
-        let (known_hosts, raw) = self.load()?;
-        let reset_epoch = reset_epoch(&raw)?;
-        match check_port(&known_hosts, host, port, key) {
-            CheckResult::Match => Ok(()),
-            CheckResult::Mismatch => Err(AppError::SshHostKeyChanged),
-            CheckResult::NotFound => {
-                if let Some(shared_path) = self.shared_known_hosts.as_ref() {
-                    let _shared_guard =
-                        crate::terminal::ssh::known_hosts::KNOWN_HOSTS_LOCK.blocking_lock();
-                    if let Ok(pins) =
-                        crate::es::terminal_ssh::read_known_host_pins(shared_path, host, port)
-                    {
-                        let key_digest = digest(&SHA256, key);
-                        if pins
-                            .revoked_sha256
-                            .iter()
-                            .any(|pin| fingerprint_pin_matches(pin, key_digest.as_ref()))
-                        {
-                            return Err(AppError::SshHostKeyChanged);
-                        }
-                        if pins
-                            .trusted_sha256
-                            .iter()
-                            .any(|pin| fingerprint_pin_matches(pin, key_digest.as_ref()))
-                        {
-                            return Ok(());
-                        }
-                        if !pins.trusted_sha256.is_empty() {
-                            return Err(AppError::SshHostKeyChanged);
-                        }
-                    }
-                }
-                let now = Instant::now();
-                let mut pending = self.pending.lock();
-                pending.retain(|_, value| now.duration_since(value.created) < CHALLENGE_TTL);
-                if pending.len() >= MAX_PENDING_CHALLENGES {
-                    if let Some(oldest) = pending
-                        .iter()
-                        .min_by_key(|(_, value)| value.created)
-                        .map(|(id, _)| *id)
-                    {
-                        pending.remove(&oldest);
-                    }
-                }
-                let id = Uuid::new_v4();
-                pending.insert(
-                    id,
-                    PendingHostKey {
-                        challenge: SshHostKeyChallenge {
-                            challenge_id: id.to_string(),
-                            host: host.to_owned(),
-                            port,
-                            algorithm: algorithm.to_owned(),
-                            fingerprint: format!(
-                                "SHA256:{}",
-                                STANDARD_NO_PAD.encode(digest(&SHA256, key).as_ref())
-                            ),
-                        },
-                        key: key.to_vec(),
-                        created: now,
-                        reset_epoch,
-                    },
-                );
-                Err(AppError::SshHostKeyUnknown(id))
+    /// 已信任密钥的算法，握手时应优先协商。记录无法读取时在连接前就失败。
+    pub fn trusted_algorithms(
+        &self,
+        source: HostKeySource,
+        host: &str,
+        port: u16,
+    ) -> Result<Vec<Algorithm>, AppError> {
+        match source {
+            HostKeySource::Manual => {
+                let (known_hosts, _) = self.load()?;
+                Ok(matching_entries(&known_hosts, host, port)
+                    .filter_map(|entry| Algorithm::new(&entry.algorithm).ok())
+                    .collect())
+            }
+            HostKeySource::Terminal => {
+                Ok(KnownHost::load(&self.terminal_known_hosts, host, port)?.trusted_algorithms())
             }
         }
+    }
+
+    pub fn verify(
+        &self,
+        source: HostKeySource,
+        host: &str,
+        port: u16,
+        key: &PublicKey,
+    ) -> Result<(), AppError> {
+        let origin = match source {
+            HostKeySource::Manual => {
+                if !valid_host(host) || port == 0 || !supported_algorithm(key.algorithm().as_str())
+                {
+                    return Err(AppError::SshTunnelFailed);
+                }
+                let (known_hosts, raw) = self.load()?;
+                match check_port(&known_hosts, host, port, &encode_key(key)?) {
+                    CheckResult::Match => return Ok(()),
+                    CheckResult::Mismatch => return Err(AppError::SshHostKeyChanged),
+                    CheckResult::NotFound => ChallengeOrigin::Manual {
+                        reset_epoch: reset_epoch(&raw)?,
+                    },
+                }
+            }
+            HostKeySource::Terminal => {
+                let known_host = KnownHost::load(&self.terminal_known_hosts, host, port)?;
+                match known_host.classify(key)? {
+                    HostKeyStatus::Trusted => return Ok(()),
+                    HostKeyStatus::Unknown => ChallengeOrigin::Terminal,
+                }
+            }
+        };
+        Err(AppError::SshHostKeyUnknown(
+            self.add_challenge(host, port, key, origin),
+        ))
+    }
+
+    fn add_challenge(
+        &self,
+        host: &str,
+        port: u16,
+        key: &PublicKey,
+        origin: ChallengeOrigin,
+    ) -> Uuid {
+        let now = Instant::now();
+        let mut pending = self.pending.lock();
+        pending.retain(|_, value| now.duration_since(value.created) < CHALLENGE_TTL);
+        if pending.len() >= MAX_PENDING_CHALLENGES {
+            if let Some(oldest) = pending
+                .iter()
+                .min_by_key(|(_, value)| value.created)
+                .map(|(id, _)| *id)
+            {
+                pending.remove(&oldest);
+            }
+        }
+        let id = Uuid::new_v4();
+        pending.insert(
+            id,
+            PendingHostKey {
+                challenge: SshHostKeyChallenge {
+                    challenge_id: id.to_string(),
+                    host: host.to_owned(),
+                    port,
+                    algorithm: key.algorithm().to_string(),
+                    fingerprint: key.fingerprint(HashAlg::Sha256).to_string(),
+                },
+                key: key.clone(),
+                created: now,
+                origin,
+            },
+        );
+        id
     }
 
     pub fn get_challenge(&self, id: Uuid) -> Result<SshHostKeyChallenge, AppError> {
@@ -152,6 +184,23 @@ impl SshHostKeyStore {
             .remove(&id)
             .filter(|value| value.created.elapsed() < CHALLENGE_TTL)
             .ok_or(AppError::SshHostKeyChallengeExpired)?;
+        match value.origin {
+            ChallengeOrigin::Manual { reset_epoch } => self.trust_manual(&value, reset_epoch),
+            ChallengeOrigin::Terminal => Ok(save_confirmed_key(
+                &value.challenge.host,
+                value.challenge.port,
+                &value.key,
+                &self.terminal_known_hosts,
+            )?),
+        }
+    }
+
+    fn trust_manual(
+        &self,
+        value: &PendingHostKey,
+        expected_epoch: Option<Uuid>,
+    ) -> Result<(), AppError> {
+        let key = encode_key(&value.key)?;
         let _lock = lock_private_file(&self.path.with_extension("lock"))
             .map_err(|_| AppError::SshHostKeyStoreFailed)?;
         if value.created.elapsed() >= CHALLENGE_TTL {
@@ -160,14 +209,14 @@ impl SshHostKeyStore {
         let (known_hosts, mut raw) = self.load()?;
         // A reset in this or another application instance invalidates older dialogs,
         // including a trust operation that was already waiting for the file lock.
-        if reset_epoch(&raw)? != value.reset_epoch {
+        if reset_epoch(&raw)? != expected_epoch {
             return Err(AppError::SshHostKeyChallengeExpired);
         }
         match check_port(
             &known_hosts,
             &value.challenge.host,
             value.challenge.port,
-            &value.key,
+            &key,
         ) {
             CheckResult::Match => return Ok(()),
             CheckResult::Mismatch => return Err(AppError::SshHostKeyChanged),
@@ -181,26 +230,15 @@ impl SshHostKeyStore {
             value.challenge.host,
             value.challenge.port,
             value.challenge.algorithm,
-            STANDARD.encode(&value.key)
+            STANDARD.encode(&key)
         ));
         if raw.len() as u64 > MAX_STORE_BYTES {
             return Err(AppError::SshHostKeyStoreFailed);
         }
-        write_private_file(&self.path, raw.as_bytes())
-            .map_err(|_| AppError::SshHostKeyStoreFailed)?;
-        if let Some(shared_path) = self.shared_known_hosts.as_ref() {
-            let _shared_guard = crate::terminal::ssh::known_hosts::KNOWN_HOSTS_LOCK.blocking_lock();
-            let _ = crate::es::terminal_ssh::append_trusted_host_key(
-                shared_path,
-                &value.challenge.host,
-                value.challenge.port,
-                &value.challenge.algorithm,
-                &value.key,
-            );
-        }
-        Ok(())
+        write_private_file(&self.path, raw.as_bytes()).map_err(|_| AppError::SshHostKeyStoreFailed)
     }
 
+    /// 只清除手动主机的记录；终端主机的记录由终端工作台管理，其确认请求也不受影响。
     pub fn clear(&self) -> Result<(), AppError> {
         let _lock = lock_private_file(&self.path.with_extension("lock"))
             .map_err(|_| AppError::SshHostKeyStoreFailed)?;
@@ -210,57 +248,13 @@ impl SshHostKeyStore {
         let empty_store = format!("{RESET_MARKER}{}\n", Uuid::new_v4());
         write_private_file(&self.path, empty_store.as_bytes())
             .map_err(|_| AppError::SshHostKeyStoreFailed)?;
-        pending.clear();
+        pending.retain(|_, value| value.origin == ChallengeOrigin::Terminal);
         Ok(())
     }
 
     pub fn discard(&self, id: Uuid) -> Result<(), AppError> {
         self.pending.lock().remove(&id);
         Ok(())
-    }
-
-    pub fn preferred_host_key_algorithms(&self, host: &str, port: u16) -> Option<String> {
-        if !valid_host(host) || port == 0 {
-            return None;
-        }
-        let mut algorithms: Vec<String> = Vec::new();
-        if let Ok(target) = crate::terminal::ssh::known_hosts::host_key_target(host, port) {
-            let bracketed_target = format!("[{}]:{}", host.to_ascii_lowercase(), port);
-            if let Ok((_, raw)) = self.load() {
-                for line in raw
-                    .lines()
-                    .map(str::trim)
-                    .filter(|line| !line.is_empty() && !line.starts_with('#'))
-                {
-                    let mut fields = line.split_whitespace();
-                    let Some(host_field) = fields.next() else {
-                        continue;
-                    };
-                    let Some(algorithm) = fields.next() else {
-                        continue;
-                    };
-                    let matched = host_field.split(',').any(|pattern| {
-                        crate::terminal::ssh::known_hosts::matches_target(pattern, &target)
-                            || pattern.eq_ignore_ascii_case(&bracketed_target)
-                    });
-                    if matched && !algorithms.iter().any(|existing| existing == algorithm) {
-                        algorithms.push(algorithm.to_owned());
-                    }
-                }
-            }
-        }
-        if let Some(shared_path) = self.shared_known_hosts.as_ref() {
-            let _shared_guard = crate::terminal::ssh::known_hosts::KNOWN_HOSTS_LOCK.blocking_lock();
-            if let Ok(pins) = crate::es::terminal_ssh::read_known_host_pins(shared_path, host, port)
-            {
-                for algorithm in pins.trusted_algorithms {
-                    if !algorithms.contains(&algorithm) {
-                        algorithms.push(algorithm);
-                    }
-                }
-            }
-        }
-        crate::es::terminal_ssh::build_host_key_method_pref(&algorithms)
     }
 
     fn load(&self) -> Result<(Vec<KnownHostEntry>, String), AppError> {
@@ -299,6 +293,7 @@ impl SshHostKeyStore {
             }
             known_hosts.push(KnownHostEntry {
                 host_field: host.to_owned(),
+                algorithm: algorithm.to_owned(),
                 key,
             });
         }
@@ -308,6 +303,7 @@ impl SshHostKeyStore {
 
 struct KnownHostEntry {
     host_field: String,
+    algorithm: String,
     key: Vec<u8>,
 }
 
@@ -317,32 +313,37 @@ enum CheckResult {
     NotFound,
 }
 
-/// Same lookup as the libssh2 store this replaces: `[host]:port` first, then the bare
-/// host name; any recorded key for a matching name that differs is a mismatch, whatever
-/// its algorithm (the connection prefers recorded algorithms to avoid false mismatches).
-fn check_port(entries: &[KnownHostEntry], host: &str, port: u16, key: &[u8]) -> CheckResult {
+/// Same lookup as the libssh2 store this replaces: `[host]:port` or the bare host name,
+/// which applies to every port.
+fn matching_entries<'a>(
+    entries: &'a [KnownHostEntry],
+    host: &'a str,
+    port: u16,
+) -> impl Iterator<Item = &'a KnownHostEntry> {
     let bracketed = format!("[{host}]:{port}");
-    let mut mismatch = false;
-    for name in [bracketed.as_str(), host] {
-        for entry in entries {
-            let matched = entry
-                .host_field
-                .split(',')
-                .any(|pattern| crate::ssh_transport::known_hosts::matches_target(pattern, name));
-            if !matched {
-                continue;
-            }
-            if entry.key == key {
-                return CheckResult::Match;
-            }
-            mismatch = true;
+    entries.iter().filter(move |entry| {
+        entry
+            .host_field
+            .split(',')
+            .any(|pattern| matches_target(pattern, &bracketed) || matches_target(pattern, host))
+    })
+}
+
+/// Any recorded key for a matching name that differs is a mismatch, whatever its
+/// algorithm (the connection prefers recorded algorithms to avoid false mismatches).
+fn check_port(entries: &[KnownHostEntry], host: &str, port: u16, key: &[u8]) -> CheckResult {
+    let mut result = CheckResult::NotFound;
+    for entry in matching_entries(entries, host, port) {
+        if entry.key == key {
+            return CheckResult::Match;
         }
+        result = CheckResult::Mismatch;
     }
-    if mismatch {
-        CheckResult::Mismatch
-    } else {
-        CheckResult::NotFound
-    }
+    result
+}
+
+fn encode_key(key: &PublicKey) -> Result<Vec<u8>, AppError> {
+    key.to_bytes().map_err(|_| AppError::SshTunnelFailed)
 }
 
 fn reset_epoch(raw: &str) -> Result<Option<Uuid>, AppError> {
@@ -433,37 +434,43 @@ fn supported_algorithm(algorithm: &str) -> bool {
     )
 }
 
-fn fingerprint_pin_matches(pin: &str, sha256_digest: &[u8]) -> bool {
-    let trimmed = pin.trim();
-    let expected = STANDARD_NO_PAD.encode(sha256_digest);
-    trimmed
-        .get(.."SHA256:".len())
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("SHA256:"))
-        && trimmed["SHA256:".len()..].trim_end_matches('=') == expected
-}
-
-fn key_algorithm(key: &[u8]) -> Result<&'static str, AppError> {
-    let mut remaining = key;
-    let name = take_key_field(&mut remaining).ok_or(AppError::SshTunnelFailed)?;
-    [
-        "ssh-rsa",
-        "ssh-dss",
-        "ecdsa-sha2-nistp256",
-        "ecdsa-sha2-nistp384",
-        "ecdsa-sha2-nistp521",
-        "ssh-ed25519",
-    ]
-    .into_iter()
-    .find(|algorithm| algorithm.as_bytes() == name)
-    .ok_or(AppError::SshTunnelFailed)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn key() -> Vec<u8> {
-        key_with_byte(7)
+    use crate::ssh_transport::known_hosts::{clear_host_keys, fixtures, fixtures::Verdict};
+    use crate::ssh_transport::test_server::{random_ecdsa_key, random_key};
+    use HostKeySource::{Manual, Terminal};
+
+    struct Fixture {
+        store: SshHostKeyStore,
+        private: PathBuf,
+        terminal: PathBuf,
+        // 随夹具存活，否则目录会被提前删除。
+        _directory: tempfile::TempDir,
+    }
+
+    fn fixture() -> Fixture {
+        let directory = tempfile::tempdir().unwrap();
+        let private = directory.path().join("redis_known_hosts");
+        let terminal = directory.path().join("known_hosts");
+        Fixture {
+            store: SshHostKeyStore::new(private.clone(), terminal.clone()),
+            private,
+            terminal,
+            _directory: directory,
+        }
+    }
+
+    fn random_public_key() -> PublicKey {
+        random_key().public_key().clone()
+    }
+
+    fn challenge(result: Result<(), AppError>) -> Uuid {
+        match result {
+            Err(AppError::SshHostKeyUnknown(id)) => id,
+            result => panic!("expected challenge, got {result:?}"),
+        }
     }
 
     fn key_with_byte(byte: u8) -> Vec<u8> {
@@ -475,35 +482,216 @@ mod tests {
         key
     }
 
-    fn challenge_id(store: &SshHostKeyStore, host: &str) -> Uuid {
-        match store.verify(host, 22, &key()) {
-            Err(AppError::SshHostKeyUnknown(id)) => id,
-            result => panic!("expected challenge, got {result:?}"),
+    fn record(target: &str, key: &PublicKey) -> String {
+        format!("{target} {}\n", key.to_openssh().unwrap())
+    }
+
+    #[test]
+    fn terminal_hosts_follow_the_shared_trust_cases() {
+        let fixture = fixture();
+        let Fixture {
+            store, terminal, ..
+        } = &fixture;
+        let key = random_public_key();
+        for case in fixtures::cases(2222, &key) {
+            std::fs::write(terminal, &case.contents).unwrap();
+            let actual = match store.verify(Terminal, "127.0.0.1", 2222, &key) {
+                Ok(()) => Verdict::Trusted,
+                Err(AppError::SshHostKeyUnknown(_)) => Verdict::Unknown,
+                Err(AppError::SshHostKeyChanged) => Verdict::Changed,
+                Err(AppError::SshHostKeyRevoked) => Verdict::Revoked,
+                Err(error @ AppError::SshKnownHostsMalformed(_)) => {
+                    assert!(error.diagnostics().unwrap().contains("修正或删除该行"));
+                    Verdict::Malformed
+                }
+                Err(error) => panic!("{}：{error}", case.name),
+            };
+            assert_eq!(actual, case.expected, "{}", case.name);
         }
     }
 
     #[test]
+    fn each_source_reads_and_writes_only_its_own_records() {
+        let fixture = fixture();
+        let Fixture {
+            store,
+            private,
+            terminal,
+            ..
+        } = &fixture;
+        let key = random_public_key();
+
+        let manual = challenge(store.verify(Manual, "db.example", 2222, &key));
+        store.trust(manual).unwrap();
+        assert!(!terminal.exists());
+        assert_eq!(store.verify(Manual, "db.example", 2222, &key), Ok(()));
+
+        // 手动主机的信任不适用于终端主机，反之亦然。
+        let shared = challenge(store.verify(Terminal, "db.example", 2222, &key));
+        let private_records = std::fs::read(private).unwrap();
+        store.trust(shared).unwrap();
+        assert_eq!(std::fs::read(private).unwrap(), private_records);
+        assert_eq!(store.verify(Terminal, "db.example", 2222, &key), Ok(()));
+        std::fs::remove_file(private).unwrap();
+        challenge(store.verify(Manual, "db.example", 2222, &key));
+
+        // 终端清除或撤销后，下一次连接不再放行。
+        clear_host_keys(terminal, "db.example", 2222).unwrap();
+        challenge(store.verify(Terminal, "db.example", 2222, &key));
+        std::fs::write(terminal, record("@revoked *", &key)).unwrap();
+        assert_eq!(
+            store.verify(Terminal, "db.example", 2222, &key),
+            Err(AppError::SshHostKeyRevoked)
+        );
+        // 终端文件损坏不影响手动主机。
+        std::fs::write(terminal, "broken\n").unwrap();
+        challenge(store.verify(Manual, "db.example", 2222, &key));
+    }
+
+    #[test]
+    fn existing_private_records_stay_trusted_without_confirmation() {
+        let fixture = fixture();
+        let Fixture { store, private, .. } = &fixture;
+        let key = random_public_key();
+        for target in [
+            "[db.example]:2222",
+            "DB.example",
+            "other.example,db.example",
+        ] {
+            std::fs::write(private, record(target, &key)).unwrap();
+            assert_eq!(
+                store.verify(Manual, "db.example", 2222, &key),
+                Ok(()),
+                "{target}"
+            );
+            assert_eq!(
+                store.verify(Manual, "db.example", 2222, &random_public_key()),
+                Err(AppError::SshHostKeyChanged)
+            );
+        }
+    }
+
+    #[test]
+    fn failing_to_save_is_reported_for_both_sources() {
+        for source in [Manual, Terminal] {
+            let fixture = fixture();
+            let Fixture {
+                store,
+                private,
+                terminal,
+                ..
+            } = &fixture;
+            let id = challenge(store.verify(source, "db.example", 22, &random_public_key()));
+            let path = if source == Manual { private } else { terminal };
+            std::fs::create_dir(path).unwrap();
+            assert_eq!(store.trust(id), Err(AppError::SshHostKeyStoreFailed));
+        }
+    }
+
+    #[test]
+    fn confirming_rechecks_records_added_while_the_dialog_was_open() {
+        let fixture = fixture();
+        let Fixture {
+            store, terminal, ..
+        } = &fixture;
+        let key = random_public_key();
+        let id = challenge(store.verify(Terminal, "db.example", 22, &key));
+        std::fs::write(terminal, record("@revoked *", &key)).unwrap();
+        assert_eq!(store.trust(id), Err(AppError::SshHostKeyRevoked));
+
+        std::fs::write(terminal, "").unwrap();
+        let id = challenge(store.verify(Terminal, "db.example", 22, &key));
+        let other = record("db.example", &random_public_key());
+        std::fs::write(terminal, &other).unwrap();
+        assert_eq!(store.trust(id), Err(AppError::SshHostKeyChanged));
+        assert_eq!(std::fs::read_to_string(terminal).unwrap(), other);
+    }
+
+    #[test]
+    fn clearing_resets_only_manual_hosts() {
+        let fixture = fixture();
+        let Fixture {
+            store,
+            private,
+            terminal,
+            ..
+        } = &fixture;
+        let key = random_public_key();
+        for source in [Manual, Terminal] {
+            store
+                .trust(challenge(store.verify(source, "db.example", 22, &key)))
+                .unwrap();
+        }
+        let manual = challenge(store.verify(Manual, "new.example", 22, &key));
+        let shared = challenge(store.verify(Terminal, "new.example", 22, &key));
+        // 另一个应用实例的确认请求凭重置标记失效。
+        let other_instance = SshHostKeyStore::new(private.clone(), terminal.clone());
+        let elsewhere = challenge(other_instance.verify(Manual, "new.example", 22, &key));
+
+        store.clear().unwrap();
+        challenge(store.verify(Manual, "db.example", 22, &key));
+        assert_eq!(store.verify(Terminal, "db.example", 22, &key), Ok(()));
+        assert_eq!(
+            store.trust(manual),
+            Err(AppError::SshHostKeyChallengeExpired)
+        );
+        assert_eq!(
+            other_instance.trust(elsewhere),
+            Err(AppError::SshHostKeyChallengeExpired)
+        );
+        store.trust(shared).unwrap();
+        assert_eq!(store.verify(Terminal, "new.example", 22, &key), Ok(()));
+    }
+
+    #[test]
+    fn trusted_algorithms_come_from_the_records_of_the_source() {
+        let fixture = fixture();
+        let Fixture {
+            store,
+            private,
+            terminal,
+            ..
+        } = &fixture;
+        let ed25519 = random_public_key();
+        let ecdsa = random_ecdsa_key().public_key().clone();
+        std::fs::write(private, record("db.example", &ecdsa)).unwrap();
+        std::fs::write(terminal, record("[db.example]:2222", &ed25519)).unwrap();
+        let algorithms = |source| {
+            store
+                .trusted_algorithms(source, "db.example", 2222)
+                .unwrap()
+        };
+        assert_eq!(algorithms(Manual), [ecdsa.algorithm()]);
+        assert_eq!(algorithms(Terminal), [ed25519.algorithm()]);
+        assert!(store
+            .trusted_algorithms(Terminal, "elsewhere", 22)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[test]
     fn expired_challenges_cannot_be_displayed_or_confirmed() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("known_hosts");
-        let store = SshHostKeyStore::new(path.clone());
-        let id = challenge_id(&store, "example.com");
+        let fixture = fixture();
+        let Fixture { store, private, .. } = &fixture;
+        let id = challenge(store.verify(Manual, "example.com", 22, &random_public_key()));
         store.pending.lock().get_mut(&id).unwrap().created = Instant::now() - CHALLENGE_TTL;
         assert_eq!(
             store.get_challenge(id),
             Err(AppError::SshHostKeyChallengeExpired)
         );
         assert_eq!(store.trust(id), Err(AppError::SshHostKeyChallengeExpired));
-        assert!(!path.exists());
+        assert!(!private.exists());
     }
 
     #[test]
     fn too_many_pending_challenges_expire_the_oldest_without_trusting_it() {
-        let directory = tempfile::tempdir().unwrap();
-        let store = SshHostKeyStore::new(directory.path().join("known_hosts"));
-        let oldest = challenge_id(&store, "oldest.example");
+        let fixture = fixture();
+        let Fixture { store, .. } = &fixture;
+        let key = random_public_key();
+        let add = |host: &str| challenge(store.verify(Manual, host, 22, &key));
+        let oldest = add("oldest.example");
         for index in 0..MAX_PENDING_CHALLENGES {
-            challenge_id(&store, &format!("host-{index}.example"));
+            add(&format!("host-{index}.example"));
         }
         assert_eq!(
             store.trust(oldest),
@@ -512,92 +700,12 @@ mod tests {
         assert_eq!(store.pending.lock().len(), MAX_PENDING_CHALLENGES);
     }
 
-    #[test]
-    fn shared_known_hosts_matches_trusted_key_and_rejects_mismatched_or_revoked() {
-        let directory = tempfile::tempdir().unwrap();
-        let redis_known_hosts = directory.path().join("redis_known_hosts");
-        let shared_known_hosts = directory.path().join("shared_known_hosts");
-        let trusted = key_with_byte(7);
-        let other = key_with_byte(9);
-
-        crate::es::terminal_ssh::append_trusted_host_key(
-            &shared_known_hosts,
-            "106.14.192.55",
-            10022,
-            "ssh-ed25519",
-            &trusted,
-        )
-        .unwrap();
-
-        let store =
-            SshHostKeyStore::with_shared_known_hosts(redis_known_hosts, shared_known_hosts.clone());
-
-        assert_eq!(store.verify("106.14.192.55", 10022, &trusted), Ok(()));
-        assert_eq!(
-            store.verify("106.14.192.55", 10022, &other),
-            Err(AppError::SshHostKeyChanged)
-        );
-
-        let revoked_line = format!(
-            "@revoked [106.14.192.55]:10022 ssh-ed25519 {}\n",
-            STANDARD.encode(&trusted)
-        );
-        std::fs::write(&shared_known_hosts, revoked_line).unwrap();
-        assert_eq!(
-            store.verify("106.14.192.55", 10022, &trusted),
-            Err(AppError::SshHostKeyChanged)
-        );
-    }
-
-    #[test]
-    fn preferred_host_key_algorithms_prioritizes_shared_known_hosts_algorithm() {
-        let directory = tempfile::tempdir().unwrap();
-        let redis_known_hosts = directory.path().join("redis_known_hosts");
-        let shared_known_hosts = directory.path().join("shared_known_hosts");
-
-        let mut rsa_key = Vec::new();
-        rsa_key.extend_from_slice(&7_u32.to_be_bytes());
-        rsa_key.extend_from_slice(b"ssh-rsa");
-        rsa_key.extend_from_slice(&3_u32.to_be_bytes());
-        rsa_key.extend_from_slice(&[1, 0, 1]);
-        rsa_key.extend_from_slice(&4_u32.to_be_bytes());
-        rsa_key.extend_from_slice(&[9, 9, 9, 9]);
-
-        crate::es::terminal_ssh::append_trusted_host_key(
-            &shared_known_hosts,
-            "106.14.192.55",
-            10022,
-            "ssh-rsa",
-            &rsa_key,
-        )
-        .unwrap();
-
-        let store = SshHostKeyStore::with_shared_known_hosts(redis_known_hosts, shared_known_hosts);
-        let prefs = store
-            .preferred_host_key_algorithms("106.14.192.55", 10022)
-            .unwrap();
-        assert!(
-            prefs.starts_with("rsa-sha2-512,rsa-sha2-256,ssh-rsa,"),
-            "unexpected prefs: {prefs}"
-        );
-    }
-
     fn entry(host_field: &str, key: Vec<u8>) -> KnownHostEntry {
         KnownHostEntry {
             host_field: host_field.to_owned(),
+            algorithm: "ssh-ed25519".to_owned(),
             key,
         }
-    }
-
-    fn hashed(target: &str) -> String {
-        use hmac::{Hmac, Mac};
-        let salt = [5_u8; 20];
-        let hash = Hmac::<sha1::Sha1>::new_from_slice(&salt)
-            .unwrap()
-            .chain_update(target.as_bytes())
-            .finalize()
-            .into_bytes();
-        format!("|1|{}|{}", STANDARD.encode(salt), STANDARD.encode(hash))
     }
 
     #[test]
@@ -614,7 +722,10 @@ mod tests {
             check_port(&bare, "db.example", 2222, &trusted),
             CheckResult::Match
         ));
-        let hashed_entry = [entry(&hashed("[db.example]:2222"), trusted.clone())];
+        let hashed_entry = [entry(
+            &fixtures::hashed("[db.example]:2222"),
+            trusted.clone(),
+        )];
         assert!(matches!(
             check_port(&hashed_entry, "db.example", 2222, &trusted),
             CheckResult::Match

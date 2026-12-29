@@ -19,4 +19,4 @@ pub use document_store::{JsonDocumentStore, VersionedJsonDocument};
 pub use private_file::prepare_sensitive_storage;
 pub use profile_store::{migrate_legacy_ssh_paths, JsonProfileRepository, ProfileRepository};
 pub use secret_store::{decode_stored_secret, ConnectionSecrets, SecretStore, SystemKeyring};
-pub use ssh_host_keys::{SshHostKeyChallenge, SshHostKeyStore};
+pub use ssh_host_keys::{HostKeySource, SshHostKeyChallenge, SshHostKeyStore};

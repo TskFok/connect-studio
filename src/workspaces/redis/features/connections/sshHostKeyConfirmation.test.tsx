@@ -137,7 +137,7 @@ describe("SSH 主机指纹确认", () => {
     expect(calls("open_connection")).toHaveLength(2);
   });
 
-  it.each(["SSH_HOST_KEY_CHANGED", "SSH_HOST_KEY_STORE_FAILED", "SSH_HOST_KEY_CHALLENGE_EXPIRED"])("%s 显示明确错误且不能首次信任覆盖", async (code) => {
+  it.each(["SSH_HOST_KEY_CHANGED", "SSH_HOST_KEY_REVOKED", "SSH_KNOWN_HOSTS_MALFORMED", "SSH_HOST_KEY_STORE_FAILED", "SSH_HOST_KEY_CHALLENGE_EXPIRED"])("%s 显示明确错误且不能首次信任覆盖", async (code) => {
     overrideCommand("open_connection", () => { throw { code, message: "SSH 失败" }; });
     render(<ConnectionPage onOpenConnection={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "连接" }));

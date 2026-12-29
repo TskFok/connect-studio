@@ -45,23 +45,27 @@ impl RedisAppState {
         secrets: Arc<dyn SecretStore>,
         data_dir: PathBuf,
     ) -> Self {
-        Self::with_data_dir_and_integrations(profiles, secrets, data_dir, None, None)
+        let terminal_known_hosts = data_dir.join("terminal_known_hosts");
+        Self::with_data_dir_and_integrations(
+            profiles,
+            secrets,
+            data_dir,
+            terminal_known_hosts,
+            None,
+        )
     }
 
     pub(crate) fn with_data_dir_and_integrations(
         profiles: Arc<dyn ProfileRepository>,
         secrets: Arc<dyn SecretStore>,
         data_dir: PathBuf,
-        shared_known_hosts: Option<PathBuf>,
+        terminal_known_hosts: PathBuf,
         terminal_ssh: Option<Arc<dyn terminal_ssh::TerminalSshResolver>>,
     ) -> Self {
-        let ssh_host_keys = Arc::new(match shared_known_hosts {
-            Some(shared) => persistence::SshHostKeyStore::with_shared_known_hosts(
-                data_dir.join("known_hosts"),
-                shared,
-            ),
-            None => persistence::SshHostKeyStore::new(data_dir.join("known_hosts")),
-        });
+        let ssh_host_keys = Arc::new(persistence::SshHostKeyStore::new(
+            data_dir.join("known_hosts"),
+            terminal_known_hosts,
+        ));
         let mut redis_service = redis::RedisService::with_ssh_host_keys(
             profiles.clone(),
             secrets.clone(),
@@ -122,13 +126,13 @@ pub fn init_redis_state(
     vault
         .initialize(&SystemVaultKeyStore)
         .map_err(|_| "初始化 Redis 凭据金库失败，请检查系统钥匙串及金库文件后重新启动")?;
-    let shared_known_hosts = app_data_dir.join("known_hosts");
+    let terminal_known_hosts = crate::terminal::ssh::known_hosts::app_known_hosts_path(app_handle)?;
     let resolver = terminal_ssh::app_handle_resolver(app_handle.clone());
     app_handle.manage(RedisAppState::with_data_dir_and_integrations(
         profiles,
         Arc::new(vault),
         redis_data_dir,
-        Some(shared_known_hosts),
+        terminal_known_hosts,
         Some(resolver),
     ));
     Ok(())

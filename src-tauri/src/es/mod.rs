@@ -18,7 +18,9 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::Manager;
 
+use crate::ssh_transport::known_hosts::{HostKeyStatus, KnownHost};
 use crate::ssh_transport::{SshCredential, SshHost};
+use russh::keys::{Algorithm, HashAlg, PublicKey};
 
 pub use secrets_vault::EsSecretsVault;
 
@@ -469,10 +471,10 @@ enum SshTarget<'a> {
         config: &'a SshTunnelConfig,
         secret: Option<&'a str>,
     },
-    /// 终端工作台的主机：凭据已解析，只接受 `trusted_pins`（逗号分隔）中的主机密钥。
+    /// 终端工作台的主机：凭据已解析，只接受共用 known_hosts 中已信任的主机密钥。
     Terminal {
         host: &'a SshHost,
-        trusted_pins: &'a str,
+        known_host: &'a KnownHost,
     },
 }
 
@@ -513,20 +515,33 @@ impl SshTarget<'_> {
     fn require_trusted_key(&self, allow_first_use: bool) -> Result<(), String> {
         match self {
             Self::Manual { config, .. } => require_ssh_trusted_key(config, allow_first_use),
-            Self::Terminal { trusted_pins, .. } if trusted_pins.trim().is_empty() => {
+            Self::Terminal { known_host, .. } if known_host.trusted_algorithms().is_empty() => {
                 Err(MISSING_TRUSTED_KEY.into())
             }
             Self::Terminal { .. } => Ok(()),
         }
     }
 
-    fn verify_host_key(&self, digest: &[u8], allow_first_use: bool) -> Result<(), String> {
+    /// 握手时优先协商的算法。手动配置只保存了指纹，不知道对应的算法。
+    fn trusted_algorithms(&self) -> Vec<Algorithm> {
+        match self {
+            Self::Manual { .. } => Vec::new(),
+            Self::Terminal { known_host, .. } => known_host.trusted_algorithms(),
+        }
+    }
+
+    fn verify_host_key(&self, key: &PublicKey, allow_first_use: bool) -> Result<(), String> {
         self.require_trusted_key(allow_first_use)?;
         match self {
             Self::Manual { config, .. } => {
-                verify_ssh_host_key(config, Some(digest), allow_first_use).map(|_| ())
+                let digest = key.fingerprint(HashAlg::Sha256);
+                verify_ssh_host_key(config, Some(digest.as_bytes()), allow_first_use).map(|_| ())
             }
-            Self::Terminal { trusted_pins, .. } => match_host_key_pins(trusted_pins, digest),
+            Self::Terminal { known_host, .. } => match known_host.classify(key) {
+                Ok(HostKeyStatus::Trusted) => Ok(()),
+                Ok(HostKeyStatus::Unknown) => Err(MISSING_TRUSTED_KEY.into()),
+                Err(error) => Err(terminal_ssh::rejection_message(&error)),
+            },
         }
     }
 
@@ -980,8 +995,8 @@ fn perform_ssh_validation_until(
             deadline,
         )?;
         let session = lease.session();
-        let fingerprint =
-            verify_ssh_host_key(&payload.ssh_tunnel, Some(session.host_key_sha256()), true)?;
+        let digest = session.host_key().fingerprint(HashAlg::Sha256);
+        let fingerprint = verify_ssh_host_key(&payload.ssh_tunnel, Some(digest.as_bytes()), true)?;
         diagnostics.push(format!("SSH 主机指纹：{fingerprint}"));
         diagnostics.push("SSH 认证成功。".into());
         session.disconnect();

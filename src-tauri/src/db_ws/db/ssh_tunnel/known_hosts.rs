@@ -23,14 +23,9 @@ pub async fn clear_known_host(host: String, port: u16) -> Result<bool, String> {
 }
 
 async fn clear_known_host_at(dir: PathBuf, host: String, port: u16) -> Result<bool, String> {
-    let guard = super::KNOWN_HOSTS_LOCK.lock().await;
-    tokio::task::spawn_blocking(move || {
-        // 即使调用方取消等待，后台文件操作结束前仍保持互斥。
-        let _guard = guard;
-        clear_known_host_in_dir(&dir, &host, port)
-    })
-    .await
-    .map_err(|e| format!("清除 SSH 主机密钥缓存任务失败: {e}"))?
+    tokio::task::spawn_blocking(move || clear_known_host_in_dir(&dir, &host, port))
+        .await
+        .map_err(|e| format!("清除 SSH 主机密钥缓存任务失败: {e}"))?
 }
 
 struct TemporaryCacheDir(PathBuf);
@@ -63,7 +58,18 @@ pub(super) const OPENSSH_FILE: &str = "ssh_openssh_known_hosts";
 /// 旧版 Windows 隧道的 JSON 缓存（`[host]:port` → base64 主机公钥）。
 pub(super) const LEGACY_JSON_FILE: &str = "ssh_known_hosts.json";
 
-/// 旧 JSON 缓存中记录了该主机且与当前密钥不同；文件缺失或损坏时不作判断。
+/// 清除会改写整个旧 JSON 缓存，同时清除多台主机时须依次进行。
+static LEGACY_JSON_LOCK: parking_lot::Mutex<()> = parking_lot::Mutex::new(());
+
+/// 旧 JSON 缓存中该主机的公钥（base64 线格式）；文件缺失或损坏时不作判断。
+pub(super) fn legacy_json_key(path: &Path, host: &str, port: u16) -> Option<String> {
+    let contents = std::fs::read(path).ok()?;
+    serde_json::from_slice::<std::collections::HashMap<String, String>>(&contents)
+        .ok()?
+        .remove(&format!("[{host}]:{port}"))
+}
+
+/// 旧 JSON 缓存中记录了该主机且与当前密钥不同。
 pub(super) fn legacy_json_key_changed(
     path: &Path,
     host: &str,
@@ -71,27 +77,21 @@ pub(super) fn legacy_json_key_changed(
     key: &russh::keys::PublicKey,
 ) -> bool {
     use base64::Engine;
-    let Ok(contents) = std::fs::read(path) else {
-        return false;
-    };
-    let Ok(hosts) = serde_json::from_slice::<std::collections::HashMap<String, String>>(&contents)
-    else {
-        return false;
-    };
-    let Some(stored) = hosts.get(&format!("[{host}]:{port}")) else {
+    let Some(stored) = legacy_json_key(path, host, port) else {
         return false;
     };
     let current = key
         .to_bytes()
         .map(|bytes| base64::engine::general_purpose::STANDARD.encode(bytes))
         .unwrap_or_default();
-    stored != &current
+    stored != current
 }
 
 fn clear_known_host_in_dir(dir: &Path, host: &str, port: u16) -> Result<bool, String> {
     let legacy = clear_legacy_json_host(dir, host, port)?;
-    let openssh = clear_openssh_known_host(dir, host, port)?;
-    Ok(legacy || openssh)
+    let openssh =
+        crate::ssh_transport::known_hosts::clear_host_keys(&dir.join(OPENSSH_FILE), host, port)?;
+    Ok(legacy || openssh > 0)
 }
 
 fn check_regular_cache_file(path: &Path) -> Result<bool, String> {
@@ -107,6 +107,7 @@ fn check_regular_cache_file(path: &Path) -> Result<bool, String> {
 
 fn clear_legacy_json_host(dir: &Path, host: &str, port: u16) -> Result<bool, String> {
     let path = dir.join(LEGACY_JSON_FILE);
+    let _guard = LEGACY_JSON_LOCK.lock();
     if !check_regular_cache_file(&path)? {
         return Ok(false);
     }
@@ -136,132 +137,6 @@ fn replace_cache_file(
         return Err("SSH 主机密钥缓存已发生变化，请重试清理".to_string());
     }
     std::fs::rename(&staging_path, path).map_err(|e| format!("保存 SSH 主机密钥缓存失败: {e}"))
-}
-
-#[cfg(target_os = "windows")]
-fn clear_openssh_known_host(dir: &Path, host: &str, port: u16) -> Result<bool, String> {
-    // Windows 不保证有 ssh-keygen；此文件只由应用自身按规范写入，直接用共享实现清理。
-    crate::ssh_transport::known_hosts::clear_host_keys(&dir.join(OPENSSH_FILE), host, port)
-        .map(|removed| removed > 0)
-}
-
-#[cfg(not(target_os = "windows"))]
-fn clear_openssh_known_host(dir: &Path, host: &str, port: u16) -> Result<bool, String> {
-    let path = dir.join(OPENSSH_FILE);
-    if !check_regular_cache_file(&path)? {
-        return Ok(false);
-    }
-    let original = std::fs::read(&path).map_err(|e| format!("读取 SSH 主机密钥缓存失败: {e}"))?;
-
-    // 仅在私有临时副本上调用 ssh-keygen；成功后原子替换，工具失败不会破坏原记录。
-    let staging_dir = TemporaryCacheDir::create(dir)?;
-    let staging_path = staging_dir.0.join(OPENSSH_FILE);
-    create_secure_file(&staging_path)?
-        .write_all(&original)
-        .map_err(|e| format!("写入 SSH 主机密钥缓存临时文件失败: {e}"))?;
-
-    let host_id = if port == 22 {
-        host.to_string()
-    } else {
-        format!("[{host}]:{port}")
-    };
-    let program = if cfg!(target_os = "macos") {
-        "/usr/bin/ssh-keygen"
-    } else {
-        "ssh-keygen"
-    };
-    let matched = std::process::Command::new(program)
-        .arg("-F")
-        .arg(&host_id)
-        .arg("-f")
-        .arg(&staging_path)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("查找 SSH 主机密钥缓存失败，请确认 ssh-keygen 可用: {e}"))?;
-    if !matched.status.success() {
-        if matched.status.code() == Some(1) && matched.stderr.is_empty() {
-            return Ok(false);
-        }
-        return Err(format!(
-            "查找 SSH 主机密钥缓存失败: {}",
-            String::from_utf8_lossy(&matched.stderr).trim()
-        ));
-    }
-    // 通配符/否定模式可能代表多台服务器，无法仅忘记其中一台，保留原记录。
-    if String::from_utf8_lossy(&matched.stdout)
-        .lines()
-        .any(|line| {
-            host_list_range(line).is_some_and(|range| line[range].contains(['*', '?', '!']))
-        })
-    {
-        return Err(
-            "匹配的主机密钥记录包含通配符或排除规则，请手动编辑应用的 known_hosts 文件；未修改缓存"
-                .to_string(),
-        );
-    }
-    // ssh-keygen -R 会删除整行，先拆分普通多主机列表，保留同行的其他主机与端口。
-    let contents = std::str::from_utf8(&original)
-        .map_err(|e| format!("SSH 主机密钥缓存编码无效，未修改原文件: {e}"))?;
-    let mut expanded = String::new();
-    for line in contents.lines() {
-        match host_list_range(line) {
-            Some(range)
-                if line[range.clone()].contains(',')
-                    && !line[range.clone()].contains(['*', '?', '!']) =>
-            {
-                for host in line[range.clone()].split(',') {
-                    expanded.push_str(&line[..range.start]);
-                    expanded.push_str(host);
-                    expanded.push_str(&line[range.end..]);
-                    expanded.push('\n');
-                }
-            }
-            _ => {
-                expanded.push_str(line);
-                expanded.push('\n');
-            }
-        }
-    }
-    create_secure_file(&staging_path)?
-        .write_all(expanded.as_bytes())
-        .map_err(|e| format!("准备 SSH 主机密钥缓存清理失败: {e}"))?;
-    let output = std::process::Command::new(program)
-        .arg("-R")
-        .arg(&host_id)
-        .arg("-f")
-        .arg(&staging_path)
-        .stdin(std::process::Stdio::null())
-        .output()
-        .map_err(|e| format!("清除 SSH 主机密钥缓存失败，请确认 ssh-keygen 可用: {e}"))?;
-    if !output.status.success() {
-        return Err(format!(
-            "清除 SSH 主机密钥缓存失败: {}",
-            String::from_utf8_lossy(&output.stderr).trim()
-        ));
-    }
-    let updated = std::fs::read(&staging_path)
-        .map_err(|e| format!("读取更新后的 SSH 主机密钥缓存失败: {e}"))?;
-    if updated == original {
-        return Ok(false);
-    }
-    replace_cache_file(dir, &path, &original, &updated)?;
-    Ok(true)
-}
-
-#[cfg(not(target_os = "windows"))]
-fn host_list_range(line: &str) -> Option<std::ops::Range<usize>> {
-    let trimmed = line.trim_start();
-    if trimmed.is_empty() || trimmed.starts_with('#') {
-        return None;
-    }
-    let mut start = line.len() - trimmed.len();
-    if trimmed.starts_with('@') {
-        let marker_end = trimmed.find(char::is_whitespace)?;
-        let rest = trimmed[marker_end..].trim_start();
-        start = line.len() - rest.len();
-    }
-    let length = line[start..].find(char::is_whitespace)?;
-    Some(start..start + length)
 }
 
 fn cleared_json_hosts(contents: &[u8], host: &str, port: u16) -> Result<Option<Vec<u8>>, String> {
@@ -411,11 +286,7 @@ mod tests {
         let path = fixture.write_hosts(&["example.com,other.example.com,[example.com]:2222"]);
         assert!(clear_known_host_in_dir(&fixture.0, "example.com", 22).unwrap());
         let remaining = fs::read_to_string(path).unwrap();
-        assert!(remaining.contains("other.example.com "));
-        assert!(remaining.contains("[example.com]:2222 "));
-        assert!(!remaining
-            .lines()
-            .any(|line| line.starts_with("example.com ")));
+        assert!(remaining.starts_with("other.example.com,[example.com]:2222 "));
     }
 
     #[test]
@@ -454,24 +325,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn clearing_waits_for_in_progress_host_verification() {
+    async fn clearing_different_hosts_at_once_removes_all_of_them() {
         let fixture = Fixture::new();
-        let path = fixture.write_hosts(&["example.com"]);
-        let original = fs::read(&path).unwrap();
-        let verification = super::super::KNOWN_HOSTS_LOCK.lock().await;
-        let mut clear = tokio::spawn(clear_known_host_at(
-            fixture.0.clone(),
-            "example.com".to_string(),
-            22,
-        ));
-        assert!(
-            tokio::time::timeout(std::time::Duration::from_millis(50), &mut clear)
-                .await
-                .is_err()
-        );
-        assert_eq!(fs::read(&path).unwrap(), original);
-        drop(verification);
-        assert!(clear.await.unwrap().unwrap());
+        let names: Vec<_> = (0..12).map(|index| format!("db-{index}.example")).collect();
+        let hosts: Vec<_> = names.iter().map(String::as_str).collect();
+        let path = fixture.write_hosts(&hosts);
+        let legacy = fixture.0.join(LEGACY_JSON_FILE);
+        let entries: std::collections::HashMap<_, _> = names
+            .iter()
+            .map(|name| (format!("[{name}]:22"), "key"))
+            .collect();
+        fs::write(&legacy, serde_json::to_vec(&entries).unwrap()).unwrap();
+        let tasks: Vec<_> = names
+            .iter()
+            .map(|name| tokio::spawn(clear_known_host_at(fixture.0.clone(), name.clone(), 22)))
+            .collect();
+        for task in tasks {
+            assert!(task.await.unwrap().unwrap());
+        }
+        assert_eq!(fs::read_to_string(&path).unwrap().trim(), "");
+        assert_eq!(fs::read_to_string(&legacy).unwrap(), "{}");
     }
 
     #[test]

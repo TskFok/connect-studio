@@ -139,9 +139,16 @@ pub async fn ssh_connect(
 
     #[cfg(not(target_os = "macos"))]
     {
+        let known_host = crate::terminal::ssh::known_hosts::load_known_host(
+            &app,
+            &connection.host,
+            connection.port,
+        )
+        .await?;
         let config = crate::terminal::ssh::config::build_client_config(
             connection.keepalive_interval_secs,
             connection.keepalive_max,
+            &known_host.trusted_algorithms(),
         );
         let handler = ClientHandler::new(connection.host.clone(), connection.port)
             .with_host_key_prompt(app.clone());
@@ -539,9 +546,13 @@ pub async fn test_connection(
     #[cfg(not(target_os = "macos"))]
     {
         let _ = &auth_prompts;
+        let known_host =
+            crate::terminal::ssh::known_hosts::load_known_host(&app, &request.host, request.port)
+                .await?;
         let config = crate::terminal::ssh::config::build_client_config(
             request.keepalive_interval_secs,
             request.keepalive_max,
+            &known_host.trusted_algorithms(),
         );
         let handler = ClientHandler::new(request.host.clone(), request.port)
             .with_host_key_prompt(app.clone());

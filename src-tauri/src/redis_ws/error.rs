@@ -1,7 +1,9 @@
+use std::borrow::Cow;
+
 use serde::ser::{Serialize, SerializeStruct, Serializer};
 use thiserror::Error;
 
-use crate::ssh_transport::SshHostError;
+use crate::ssh_transport::{known_hosts::KnownHostsError, SshHostError};
 use crate::terminal::db::DATABASE_UNAVAILABLE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,6 +57,11 @@ pub enum AppError {
     SshHostKeyUnknown(uuid::Uuid),
     #[error("SSH 主机密钥已变化，连接已拒绝，请联系服务器管理员核实")]
     SshHostKeyChanged,
+    #[error("SSH 主机密钥已被撤销，连接已拒绝，请联系服务器管理员核实")]
+    SshHostKeyRevoked,
+    /// 终端共用的 known_hosts 中无法解析的行号。
+    #[error("终端 known_hosts 第 {0} 行格式错误，连接已拒绝")]
+    SshKnownHostsMalformed(usize),
     #[error("无法读取或保存 SSH 主机信任记录，请检查应用数据目录权限")]
     SshHostKeyStoreFailed,
     #[error("SSH 主机指纹确认已过期，请重新连接")]
@@ -95,6 +102,8 @@ impl AppError {
             Self::TerminalSshHostUnusable(_) => "TERMINAL_SSH_HOST_UNUSABLE",
             Self::SshHostKeyUnknown(_) => "SSH_HOST_KEY_UNKNOWN",
             Self::SshHostKeyChanged => "SSH_HOST_KEY_CHANGED",
+            Self::SshHostKeyRevoked => "SSH_HOST_KEY_REVOKED",
+            Self::SshKnownHostsMalformed(_) => "SSH_KNOWN_HOSTS_MALFORMED",
             Self::SshHostKeyStoreFailed => "SSH_HOST_KEY_STORE_FAILED",
             Self::SshHostKeyChallengeExpired => "SSH_HOST_KEY_CHALLENGE_EXPIRED",
             Self::ClusterTopologyFailed => "CLUSTER_TOPOLOGY_FAILED",
@@ -121,6 +130,8 @@ impl AppError {
             Self::TerminalSshHostUnusable(reason) => reason.message(),
             Self::SshHostKeyUnknown(_) => "首次连接此 SSH 主机，请确认主机指纹",
             Self::SshHostKeyChanged => "SSH 主机密钥已变化，连接已拒绝，请联系服务器管理员核实",
+            Self::SshHostKeyRevoked => "SSH 主机密钥已被撤销，连接已拒绝，请联系服务器管理员核实",
+            Self::SshKnownHostsMalformed(_) => "终端 known_hosts 存在格式错误的记录，连接已拒绝",
             Self::SshHostKeyStoreFailed => {
                 "无法读取或保存 SSH 主机信任记录，请检查应用数据目录权限"
             }
@@ -140,11 +151,14 @@ impl AppError {
         }
     }
 
-    pub fn diagnostics(&self) -> Option<&'static str> {
+    pub fn diagnostics(&self) -> Option<Cow<'static, str>> {
         match self {
-            Self::ConnectionDiagnostic(reason) => Some(reason.diagnostics()),
-            Self::TerminalSshHostUnusable(reason) => Some(reason.message()),
-            Self::AuthenticationFailed => Some("Redis 身份验证未通过。请检查用户名和密码、账号是否启用，以及 Redis ACL 或 requirepass 配置；使用 Sentinel 时还需核对 Sentinel 的独立凭据。"),
+            Self::ConnectionDiagnostic(reason) => Some(reason.diagnostics().into()),
+            Self::TerminalSshHostUnusable(reason) => Some(reason.message().into()),
+            Self::SshKnownHostsMalformed(line) => Some(
+                format!("应用数据目录中的 known_hosts 第 {line} 行格式错误。请用文本编辑器修正或删除该行后重试。").into(),
+            ),
+            Self::AuthenticationFailed => Some("Redis 身份验证未通过。请检查用户名和密码、账号是否启用，以及 Redis ACL 或 requirepass 配置；使用 Sentinel 时还需核对 Sentinel 的独立凭据。".into()),
             _ => None,
         }
     }
@@ -155,6 +169,20 @@ impl From<SshHostError> for AppError {
         match error {
             SshHostError::Unavailable(_) => Self::TerminalWorkspaceUnavailable,
             error => Self::TerminalSshHostUnusable(error),
+        }
+    }
+}
+
+impl From<KnownHostsError> for AppError {
+    fn from(error: KnownHostsError) -> Self {
+        match error {
+            KnownHostsError::Changed => Self::SshHostKeyChanged,
+            KnownHostsError::Revoked => Self::SshHostKeyRevoked,
+            KnownHostsError::Malformed { line, .. } => Self::SshKnownHostsMalformed(line),
+            KnownHostsError::InvalidTarget => Self::SshTunnelFailed,
+            KnownHostsError::SharedPattern(_) | KnownHostsError::Storage(_) => {
+                Self::SshHostKeyStoreFailed
+            }
         }
     }
 }
@@ -194,7 +222,7 @@ impl Serialize for AppError {
         state.serialize_field("code", self.code())?;
         state.serialize_field("message", self.message())?;
         if let Some(diagnostics) = diagnostics {
-            state.serialize_field("diagnostics", diagnostics)?;
+            state.serialize_field("diagnostics", &diagnostics)?;
         }
         if let Some(challenge_id) = challenge_id {
             state.serialize_field("challenge_id", &challenge_id)?;

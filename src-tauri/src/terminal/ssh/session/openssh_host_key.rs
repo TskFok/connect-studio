@@ -32,7 +32,7 @@ pub(super) fn app_host_key_options(
     let path = known_hosts_path
         .to_str()
         .ok_or("SSHX 主机密钥缓存路径编码无效。")?;
-    let lookup = crate::terminal::ssh::known_hosts::host_key_target(host, port)?;
+    let lookup = crate::ssh_transport::known_hosts::host_key_target(host, port)?;
     let options = [
         format!("UserKnownHostsFile={}", quote_native_argument(path)?),
         "GlobalKnownHostsFile=none".into(),
@@ -620,13 +620,23 @@ pub(super) async fn confirm_unknown_host(
         &candidate.fingerprint,
     )
     .await?;
-    // 与清缓存及其他保存操作串行；不能在用户查看指纹期间持有锁。
-    let _cache_guard = crate::terminal::ssh::known_hosts::KNOWN_HOSTS_LOCK
-        .lock()
-        .await;
-    crate::terminal::ssh::known_hosts::ensure_known_hosts_file(
-        &crate::terminal::ssh::known_hosts::app_known_hosts_path(app)?,
-    )?;
+    // 与清缓存及其他保存操作串行；不能在用户查看指纹期间开始。
+    let known_hosts_path = crate::terminal::ssh::known_hosts::app_known_hosts_path(app)?;
+    crate::ssh_transport::known_hosts::with_external_writer(
+        &known_hosts_path,
+        save_and_verify(ssh_args, context, &pin, &candidate),
+    )
+    .await?;
+    Ok(Some(pin))
+}
+
+/// 由系统 OpenSSH 保存已确认的密钥，再用严格模式验证确已写入。
+async fn save_and_verify(
+    ssh_args: &[String],
+    context: &HostTrustContext,
+    pin: &HostKeyPin,
+    candidate: &Candidate,
+) -> Result<(), String> {
     context.ensure_unchanged(ssh_args).await?;
     let directory = &pin.directory;
     let helper = directory.file("askpass", ASKPASS_SCRIPT.as_bytes(), 0o700)?;
@@ -647,7 +657,7 @@ pub(super) async fn confirm_unknown_host(
         &candidate.fingerprint,
     )
     .await?;
-    if native_candidate(&log)? != candidate
+    if native_candidate(&log)? != *candidate
         || !once.is_dir()
         || !log.lines().any(|line| {
             line.starts_with("Warning: Permanently added '")
@@ -676,7 +686,7 @@ pub(super) async fn confirm_unknown_host(
         &candidate.fingerprint,
     )
     .await?;
-    if native_candidate(&log)? != candidate
+    if native_candidate(&log)? != *candidate
         || !log.lines().any(|line| {
             line.starts_with("debug1: Host '")
                 && line.contains(" is known and matches the ")
@@ -689,7 +699,7 @@ pub(super) async fn confirm_unknown_host(
     {
         return Err("保存后的主机指纹未通过 OpenSSH 严格校验，已拒绝连接。".into());
     }
-    Ok(Some(pin))
+    Ok(())
 }
 
 #[cfg(test)]
@@ -1068,6 +1078,61 @@ mod tests {
         }
     }
 
+    /// 终端由系统 OpenSSH 判断信任，须与其他工作台共用的解析器得出相同结论。
+    #[tokio::test]
+    async fn system_ssh_follows_the_shared_trust_cases() {
+        use crate::ssh_transport::known_hosts::{fixtures, fixtures::Verdict, KnownHost};
+        use crate::ssh_transport::test_server::{random_key, Require, TestServer};
+
+        let server =
+            TestServer::start_with_keys(Require::Password("secret".into()), vec![random_key()])
+                .await;
+        let directory = PrivateDirectory::new().unwrap();
+        let helper = directory
+            .file("askpass", b"#!/bin/sh\nexit 1\n", 0o700)
+            .unwrap();
+        let known_hosts = directory.file("known_hosts", b"", 0o600).unwrap();
+        for (index, case) in fixtures::cases(server.port, &server.host_key)
+            .into_iter()
+            .enumerate()
+        {
+            std::fs::write(&known_hosts, &case.contents).unwrap();
+            // 与连接入口一致：先严格解析，格式错误时不启动 ssh。
+            if let Err(error) = KnownHost::load(&known_hosts, "127.0.0.1", server.port) {
+                assert_eq!(Verdict::of(Err(error)), case.expected, "{}", case.name);
+                continue;
+            }
+            let mut args = vec!["-F".to_owned(), "/dev/null".to_owned()];
+            args.extend(app_host_key_options(&known_hosts, "127.0.0.1", server.port).unwrap());
+            args.extend([
+                "-p".into(),
+                server.port.to_string(),
+                "ops@127.0.0.1".to_owned(),
+            ]);
+            let log_path = directory.file(&format!("{index}.log"), b"", 0o600).unwrap();
+            let args = probe_arguments(&args, log_path.to_str().unwrap(), "yes").unwrap();
+            let once = directory.0.join(format!("{index}-once"));
+            let log = run_probe(&args, &log_path, &helper, &once, "", "")
+                .await
+                .unwrap();
+            let verdict = match unknown_candidate(&log) {
+                Ok(Some(_)) => Verdict::Unknown,
+                Ok(None) => {
+                    assert!(
+                        log.contains("is known and matches the"),
+                        "{}：{log}",
+                        case.name
+                    );
+                    Verdict::Trusted
+                }
+                Err(_) if log.contains("REVOKED HOST KEY") => Verdict::Revoked,
+                Err(_) => Verdict::Changed,
+            };
+            assert_eq!(verdict, case.expected, "{}：{log}", case.name);
+        }
+        assert!(server.take_passwords().is_empty());
+    }
+
     #[tokio::test]
     #[ignore = "需要允许本地回环监听；只使用自动生成的临时配置和密钥"]
     async fn isolated_sshd_verifies_persistence_and_rejects_replacement_revocation_and_other_algorithms(
@@ -1359,11 +1424,18 @@ mod tests {
         }
 
         assert_eq!(
-            crate::terminal::ssh::known_hosts::clear_host_keys(
-                &known_hosts,
-                "FIXTURE.LOGICAL.INVALID",
-                port
-            )
+            tokio::task::spawn_blocking({
+                let known_hosts = known_hosts.clone();
+                move || {
+                    crate::ssh_transport::known_hosts::clear_host_keys(
+                        &known_hosts,
+                        "FIXTURE.LOGICAL.INVALID",
+                        port,
+                    )
+                }
+            })
+            .await
+            .unwrap()
             .unwrap(),
             1
         );

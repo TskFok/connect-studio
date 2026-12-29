@@ -1070,6 +1070,7 @@ mod tests {
 
     #[test]
     fn ssh_host_key_ipc_confirms_only_backend_challenges_and_discards_cancelled_ones() {
+        use crate::redis_ws::persistence::HostKeySource;
         let directory = tempfile::tempdir().unwrap();
         let (_, profiles, secrets) = state_with(vec![], None);
         let state = AppState::with_data_dir(profiles, secrets, directory.path().to_owned());
@@ -1079,7 +1080,8 @@ mod tests {
         key.extend_from_slice(b"ssh-ed25519");
         key.extend_from_slice(&32_u32.to_be_bytes());
         key.extend_from_slice(&[7_u8; 32]);
-        let pending_id = |host| match store.verify(host, 22, &key) {
+        let key = russh::keys::PublicKey::from_bytes(&key).unwrap();
+        let pending_id = |host| match store.verify(HostKeySource::Manual, host, 22, &key) {
             Err(AppError::SshHostKeyUnknown(id)) => id.to_string(),
             result => panic!("expected challenge, got {result:?}"),
         };
@@ -1129,7 +1131,10 @@ mod tests {
         assert_eq!(challenge.as_object().unwrap().len(), 5);
         assert!(!directory.path().join("known_hosts").exists());
         invoke("trust_ssh_host_key", &accepted).unwrap();
-        assert_eq!(store.verify("accepted.example", 22, &key), Ok(()));
+        assert_eq!(
+            store.verify(HostKeySource::Manual, "accepted.example", 22, &key),
+            Ok(())
+        );
         invoke("discard_ssh_host_key", &cancelled).unwrap();
         assert_eq!(
             invoke("trust_ssh_host_key", &cancelled).unwrap_err()["code"],
@@ -1146,7 +1151,7 @@ mod tests {
         let stale = pending_id("stale.example");
         invoke("clear_ssh_known_hosts", "").unwrap();
         assert!(matches!(
-            store.verify("accepted.example", 22, &key),
+            store.verify(HostKeySource::Manual, "accepted.example", 22, &key),
             Err(AppError::SshHostKeyUnknown(_))
         ));
         assert_eq!(

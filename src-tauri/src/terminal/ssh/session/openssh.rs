@@ -579,7 +579,9 @@ pub async fn connect_openssh(
     terminal_charset: &str,
 ) -> Result<SshSession, String> {
     let known_hosts_path = crate::terminal::ssh::known_hosts::app_known_hosts_path(&app)?;
-    crate::terminal::ssh::known_hosts::ensure_known_hosts_file(&known_hosts_path)?;
+    // 系统 OpenSSH 会跳过格式错误的记录，先按与其他工作台相同的规则检查。
+    // 主机密钥算法无需指定：OpenSSH 会自行优先协商 known_hosts 中已有的算法。
+    crate::terminal::ssh::known_hosts::load_known_host(&app, host, port).await?;
     let log_path = temp_log_path()?;
     record_event(
         Some(&app),
@@ -759,7 +761,9 @@ pub async fn connect_openssh_test(
     keepalive_max: u32,
 ) -> Result<String, String> {
     let known_hosts_path = crate::terminal::ssh::known_hosts::app_known_hosts_path(&app)?;
-    crate::terminal::ssh::known_hosts::ensure_known_hosts_file(&known_hosts_path)?;
+    // 系统 OpenSSH 会跳过格式错误的记录，先按与其他工作台相同的规则检查。
+    // 主机密钥算法无需指定：OpenSSH 会自行优先协商 known_hosts 中已有的算法。
+    crate::terminal::ssh::known_hosts::load_known_host(&app, host, port).await?;
     let log_path = temp_log_path()?;
     record_event(
         Some(&app),

@@ -1,18 +1,54 @@
-//! OpenSSH 格式 known_hosts 的解析、校验、追加与清除。
+//! OpenSSH 格式 known_hosts 的唯一解析、校验、追加与清除实现。
 //!
-//! 终端（russh 路径）与 DB 隧道共用同一份实现，保证同一台主机在两个工作台
-//! 得到相同的信任判断。读取整份快照后统一分类，解析失败、撤销记录、
-//! 证书授权记录与模式冲突一律拒绝，而不是悄悄忽略。
+//! 四个工作台复用终端主机时都经过这里，保证同一台主机得到相同的信任判断。
+//! 任何一行无法解析都会拒绝连接，撤销记录、证书授权记录与模式冲突同样拒绝，
+//! 而不是悄悄忽略。
+//!
+//! 写入由模块内的锁串行化，调用方无需加锁。查询不加锁：追加只有一次写入，
+//! 清除以重命名替换文件，读到的总是完整记录；写入前会在锁内重新判断。
+//! 除 [`with_external_writer`] 外都是阻塞操作，异步代码须放进阻塞线程调用。
 
 use base64::Engine;
 use hmac::{Hmac, Mac};
-use parking_lot::Mutex;
 use russh::keys::ssh_key::known_hosts::{Entry, HostPatterns, Marker};
+use russh::keys::ssh_key::public::KeyData;
+use russh::keys::{Algorithm, HashAlg, PublicKey};
+use std::future::Future;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-// 锁只覆盖读、复核和落盘，不跨用户确认的 await。
-static KNOWN_HOSTS_WRITE_LOCK: Mutex<()> = Mutex::new(());
+/// 保护所有 known_hosts 文件的写入。用异步锁是因为 macOS 由系统 OpenSSH 写入，
+/// 需要跨 await 持有；不得跨用户确认持有。
+static WRITE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub(crate) enum KnownHostsError {
+    #[error("SSH 主机密钥与 known_hosts 中的记录不符，已在发送凭据前拒绝连接。请先向服务器管理员核实密钥变更，程序不会覆盖已有记录。")]
+    Changed,
+    #[error(
+        "SSH 主机密钥已在 known_hosts 中撤销，已在发送凭据前拒绝连接。请联系服务器管理员独立核验。"
+    )]
+    Revoked,
+    #[error("known_hosts 第 {line} 行格式错误，已拒绝连接。请用文本编辑器打开 {}，修正或删除该行后重试。", path.display())]
+    Malformed { path: PathBuf, line: usize },
+    #[error("SSH 主机名无效或端口无效，无法安全操作主机密钥缓存。")]
+    InvalidTarget,
+    #[error("匹配的主机密钥记录包含通配符，可能同时用于其他服务器。请手动编辑 {}；未修改缓存。", .0.display())]
+    SharedPattern(PathBuf),
+    /// 文件无法读取、写入，或不是普通文件。
+    #[error("{0}")]
+    Storage(String),
+}
+
+impl From<KnownHostsError> for String {
+    fn from(error: KnownHostsError) -> Self {
+        error.to_string()
+    }
+}
+
+fn storage(action: &str, error: impl std::fmt::Display) -> KnownHostsError {
+    KnownHostsError::Storage(format!("{action}：{error}"))
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum HostKeyStatus {
@@ -20,116 +56,135 @@ pub(crate) enum HostKeyStatus {
     Unknown,
 }
 
-/// 严格校验：只接受已记录的密钥，从不自动信任或写入新记录。
-pub(crate) fn verify_trusted_key(
-    host: &str,
-    port: u16,
-    key: &russh::keys::PublicKey,
-    path: &Path,
-) -> Result<bool, String> {
-    match classify_server_key(host, port, key, path, false)? {
-        HostKeyStatus::Trusted => Ok(true),
-        HostKeyStatus::Unknown => {
-            Err("SSH 主机密钥未受信任，已拒绝连接。请独立核验并确认服务器指纹。".to_string())
+/// 某台主机在读取时刻的信任记录。
+#[derive(Debug, Clone)]
+pub(crate) struct KnownHost {
+    /// 匹配该主机的全部记录，包含带标记的记录。
+    entries: Vec<Entry>,
+    /// 撤销按公钥全局生效，不限于记录中的主机名。
+    revoked: Vec<KeyData>,
+}
+
+impl KnownHost {
+    /// 读取并校验整个文件；文件不存在等同于没有记录。
+    pub fn load(path: &Path, host: &str, port: u16) -> Result<Self, KnownHostsError> {
+        let canonical_target = host_key_target(host, port)?;
+        // 兼容此前按原始大小写保存的散列记录。
+        let raw_target = target_name(host, port);
+        let mut entries = Vec::new();
+        let mut revoked = Vec::new();
+        for entry in read_entries(path)? {
+            if entry.marker() == Some(&Marker::Revoked) {
+                revoked.push(entry.public_key().key_data().clone());
+            }
+            if host_patterns_match(entry.host_patterns(), &canonical_target)
+                || host_patterns_match(entry.host_patterns(), &raw_target)
+            {
+                entries.push(entry);
+            }
         }
+        Ok(Self { entries, revoked })
+    }
+
+    /// 判断服务器出示的密钥。只有完全没有记录的主机才是 `Unknown`；
+    /// 已有其他密钥或受限记录的主机视为换钥。
+    pub fn classify(&self, key: &PublicKey) -> Result<HostKeyStatus, KnownHostsError> {
+        if self.revoked.contains(key.key_data()) {
+            return Err(KnownHostsError::Revoked);
+        }
+        if self.entries.is_empty() {
+            return Ok(HostKeyStatus::Unknown);
+        }
+        let mut same_algorithm = self
+            .entries
+            .iter()
+            .filter(|entry| entry.marker().is_none())
+            .map(Entry::public_key)
+            .filter(|known| known.algorithm() == key.algorithm())
+            .peekable();
+        if same_algorithm.peek().is_some()
+            && same_algorithm.all(|known| known.key_data() == key.key_data())
+        {
+            Ok(HostKeyStatus::Trusted)
+        } else {
+            Err(KnownHostsError::Changed)
+        }
+    }
+
+    fn trusted_keys(&self) -> impl Iterator<Item = &PublicKey> {
+        self.entries
+            .iter()
+            .filter(|entry| entry.marker().is_none())
+            .map(Entry::public_key)
+            .filter(|key| !self.revoked.contains(key.key_data()))
+    }
+
+    /// 已信任密钥的算法，握手时应优先协商；否则有多把密钥的主机可能出示未记录的那把。
+    pub fn trusted_algorithms(&self) -> Vec<Algorithm> {
+        self.trusted_keys().map(PublicKey::algorithm).collect()
+    }
+
+    /// 已信任密钥的指纹；清除、撤销或更换密钥后随之变化。
+    pub fn trusted_fingerprints(&self) -> Vec<String> {
+        self.trusted_keys()
+            .map(|key| key.fingerprint(HashAlg::Sha256).to_string())
+            .collect()
     }
 }
 
+/// 读取当前记录并判断服务器出示的密钥。
 pub(crate) fn classify_server_key(
     host: &str,
     port: u16,
-    key: &russh::keys::PublicKey,
+    key: &PublicKey,
     path: &Path,
-    allow_missing: bool,
-) -> Result<HostKeyStatus, String> {
-    let canonical_target = host_key_target(host, port)?;
+) -> Result<HostKeyStatus, KnownHostsError> {
+    KnownHost::load(path, host, port)?.classify(key)
+}
+
+fn read_entries(path: &Path) -> Result<Vec<Entry>, KnownHostsError> {
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
-        Err(error) if allow_missing && error.kind() == std::io::ErrorKind::NotFound => {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             // 悬空符号链接不是一个尚未创建的信任文件。
-            if std::fs::symlink_metadata(path).is_ok() {
-                return Err("known_hosts 路径不可读取，已拒绝连接。".to_string());
-            }
-            return Ok(HostKeyStatus::Unknown);
+            check_cache_file(path)?;
+            return Ok(Vec::new());
         }
-        Err(_) => {
-            return Err("无法读取 known_hosts，已拒绝连接。请检查文件权限和内容。".to_string())
-        }
+        Err(error) => return Err(storage("无法读取 known_hosts，已拒绝连接", error)),
     };
-    // 使用库解析完整快照；普通匹配器会吞掉读取错误并忽略 marker，不可用于首次信任分类。
     let mut entries = Vec::new();
-    for line in contents.lines() {
+    for (index, line) in contents.lines().enumerate() {
         let line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let normalized = line.split_whitespace().collect::<Vec<_>>().join(" ");
-        let entry: Entry = normalized.parse().map_err(|_| {
-            "known_hosts 记录无法解析，已拒绝连接。请检查记录并独立核验服务器指纹。".to_string()
-        })?;
-        match entry.host_patterns() {
-            HostPatterns::Patterns(patterns)
-                if patterns.is_empty()
-                    || patterns.iter().any(|pattern| {
-                        pattern.is_empty() || pattern == "!" || pattern.contains('|')
-                    }) =>
-            {
-                return Err("known_hosts 主机模式无效，已拒绝连接。".to_string());
-            }
-            HostPatterns::HashedName { salt, .. } => {
-                let host_field = normalized
-                    .split_whitespace()
-                    .nth(usize::from(entry.marker().is_some()))
-                    .unwrap_or_default();
-                if salt.is_empty() || entry.host_patterns().to_string() != host_field {
-                    return Err("known_hosts 散列记录无效，已拒绝连接。".to_string());
-                }
-            }
-            _ => {}
-        }
-        // 延续原严格策略：同一公钥的撤销全局生效，并先于任何普通信任记录。
-        if entry.marker() == Some(&Marker::Revoked)
-            && entry.public_key().key_data() == key.key_data()
-        {
-            return Err(
-                "SSH 主机密钥已在 known_hosts 中撤销，已拒绝连接。请联系服务器管理员独立核验。"
-                    .to_string(),
-            );
-        }
-        entries.push(entry);
+        entries.push(parse_entry(line).ok_or_else(|| KnownHostsError::Malformed {
+            path: path.to_path_buf(),
+            line: index + 1,
+        })?);
     }
-    let target = if port == 22 {
-        host.to_string()
-    } else {
-        format!("[{host}]:{port}")
+    Ok(entries)
+}
+
+fn parse_entry(line: &str) -> Option<Entry> {
+    let normalized = line.split_whitespace().collect::<Vec<_>>().join(" ");
+    let entry: Entry = normalized.parse().ok()?;
+    let valid = match entry.host_patterns() {
+        HostPatterns::Patterns(patterns) => {
+            !patterns.is_empty()
+                && !patterns
+                    .iter()
+                    .any(|pattern| pattern.is_empty() || pattern == "!" || pattern.contains('|'))
+        }
+        HostPatterns::HashedName { salt, .. } => {
+            let host_field = normalized
+                .split_whitespace()
+                .nth(usize::from(entry.marker().is_some()))
+                .unwrap_or_default();
+            !salt.is_empty() && entry.host_patterns().to_string() == host_field
+        }
     };
-    let mut target_known = false;
-    let mut trusted = false;
-    for entry in entries {
-        // 优先按规范化主机名匹配，并兼容此前按原始大小写保存的散列记录。
-        if !host_patterns_match(entry.host_patterns(), &canonical_target)
-            && !host_patterns_match(entry.host_patterns(), &target)
-        {
-            continue;
-        }
-        target_known = true;
-        if entry.marker().is_some() {
-            continue;
-        }
-        if entry.public_key().algorithm() == key.algorithm() {
-            if entry.public_key().key_data() != key.key_data() {
-                return Err("SSH 主机密钥与 known_hosts 不符，已拒绝连接。请独立核验密钥变更，程序不会覆盖已有记录。".to_string());
-            }
-            trusted = true;
-        }
-    }
-    if trusted {
-        Ok(HostKeyStatus::Trusted)
-    } else if target_known {
-        Err("known_hosts 已有该主机的其他密钥或受限记录，当前主机密钥未受信任，已拒绝连接。请独立核验后更新记录。".to_string())
-    } else {
-        Ok(HostKeyStatus::Unknown)
-    }
+    valid.then_some(entry)
 }
 
 fn host_patterns_match(patterns: &HostPatterns, host: &str) -> bool {
@@ -180,66 +235,89 @@ fn glob_matches(pattern: &str, host: &str) -> bool {
     p == pattern.len()
 }
 
-/// 追加一条 `host[:port] key` 记录；落盘前复核，已存在相同密钥时直接复用。
+/// 追加一条 `host[:port] key` 记录。判断与写入在同一把锁内完成：等待期间其他连接
+/// 保存了相同密钥则直接复用，冲突、撤销或格式错误一律拒绝。
 pub(crate) fn save_confirmed_key(
     host: &str,
     port: u16,
-    key: &russh::keys::PublicKey,
+    key: &PublicKey,
     path: &Path,
-) -> Result<bool, String> {
+) -> Result<(), KnownHostsError> {
     let target = host_key_target(host, port)?;
-    let _write_guard = KNOWN_HOSTS_WRITE_LOCK.lock();
+    let _guard = WRITE_LOCK.blocking_lock();
     // 用户确认期间缓存路径可能被替换，落盘前仍须拒绝符号链接和目录。
     ensure_known_hosts_file(path)?;
-    // 等待期间可能已有其他连接保存密钥：相同则复用，冲突、撤销或格式错误一律拒绝。
-    if classify_server_key(host, port, key, path, true)? == HostKeyStatus::Trusted {
-        return Ok(true);
+    if classify_server_key(host, port, key, path)? == HostKeyStatus::Trusted {
+        return Ok(());
     }
     let mut file = std::fs::OpenOptions::new()
         .append(true)
         .open(path)
-        .map_err(|error| format!("写入主机密钥缓存失败：{error}"))?;
-    let record = format!(
-        "\n{target} {}\n",
-        key.to_openssh()
-            .map_err(|_| "无法编码 SSH 主机公钥，已拒绝连接。".to_string())?
-    );
-    file.write_all(record.as_bytes())
-        .map_err(|error| format!("写入主机密钥缓存失败：{error}"))?;
+        .map_err(|error| storage("写入主机密钥缓存失败", error))?;
+    let encoded = key
+        .to_openssh()
+        .map_err(|error| storage("无法编码 SSH 主机公钥", error))?;
+    // 以换行开头：手动编辑过的文件末行可能没有换行。
+    file.write_all(format!("\n{target} {encoded}\n").as_bytes())
+        .map_err(|error| storage("写入主机密钥缓存失败", error))?;
     file.sync_data()
-        .map_err(|error| format!("同步主机密钥缓存失败：{error}"))?;
-    verify_trusted_key(host, port, key, path)
+        .map_err(|error| storage("同步主机密钥缓存失败", error))?;
+    match classify_server_key(host, port, key, path)? {
+        HostKeyStatus::Trusted => Ok(()),
+        HostKeyStatus::Unknown => Err(KnownHostsError::Storage(
+            "主机密钥未能写入缓存，已拒绝连接。".into(),
+        )),
+    }
 }
 
-pub(crate) fn host_key_target(host: &str, port: u16) -> Result<String, String> {
+/// 执行由外部程序（系统 OpenSSH）写入 known_hosts 的操作，期间阻止本模块的其他写入。
+///
+/// `operation` 内不得调用本模块的写入函数，否则会互相等待。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub(crate) async fn with_external_writer<T>(
+    path: &Path,
+    operation: impl Future<Output = Result<T, String>>,
+) -> Result<T, String> {
+    let _guard = WRITE_LOCK.lock().await;
+    let path = path.to_path_buf();
+    tokio::task::spawn_blocking(move || ensure_known_hosts_file(&path))
+        .await
+        .map_err(|error| format!("准备 SSH 主机密钥缓存失败：{error}"))??;
+    operation.await
+}
+
+fn target_name(host: &str, port: u16) -> String {
+    if port == 22 {
+        host.to_string()
+    } else {
+        format!("[{host}]:{port}")
+    }
+}
+
+pub(crate) fn host_key_target(host: &str, port: u16) -> Result<String, KnownHostsError> {
     if host.is_empty()
         || port == 0
         || host
             .chars()
             .any(|ch| ch.is_whitespace() || ch.is_control() || "*,?!|[]#\\/".contains(ch))
     {
-        return Err("SSH 主机名无效或端口无效，无法安全操作主机密钥缓存。".into());
+        return Err(KnownHostsError::InvalidTarget);
     }
-    let host = host.to_ascii_lowercase();
-    Ok(if port == 22 {
-        host
-    } else {
-        format!("[{host}]:{port}")
-    })
+    Ok(target_name(&host.to_ascii_lowercase(), port))
 }
 
-fn check_cache_file(path: &Path) -> Result<(), String> {
+fn check_cache_file(path: &Path) -> Result<(), KnownHostsError> {
     match std::fs::symlink_metadata(path) {
-        Ok(metadata) if !metadata.file_type().is_file() => {
-            Err("SSH 主机密钥缓存必须为普通文件，不能使用符号链接或目录。".into())
-        }
+        Ok(metadata) if !metadata.file_type().is_file() => Err(KnownHostsError::Storage(
+            "SSH 主机密钥缓存必须为普通文件，不能使用符号链接或目录。".into(),
+        )),
         Ok(_) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("无法读取 SSH 主机密钥缓存：{error}")),
+        Err(error) => Err(storage("无法读取 SSH 主机密钥缓存", error)),
     }
 }
 
-pub(crate) fn ensure_known_hosts_file(path: &Path) -> Result<(), String> {
+pub(crate) fn ensure_known_hosts_file(path: &Path) -> Result<(), KnownHostsError> {
     check_cache_file(path)?;
     if let Some(parent) = path.parent() {
         let mut builder = std::fs::DirBuilder::new();
@@ -251,7 +329,7 @@ pub(crate) fn ensure_known_hosts_file(path: &Path) -> Result<(), String> {
         }
         builder
             .create(parent)
-            .map_err(|error| format!("创建 SSH 主机密钥缓存目录失败：{error}"))?;
+            .map_err(|error| storage("创建 SSH 主机密钥缓存目录失败", error))?;
     }
     let mut options = std::fs::OpenOptions::new();
     options.append(true).create(true);
@@ -262,7 +340,7 @@ pub(crate) fn ensure_known_hosts_file(path: &Path) -> Result<(), String> {
     }
     options
         .open(path)
-        .map_err(|error| format!("创建 SSH 主机密钥缓存失败：{error}"))?;
+        .map_err(|error| storage("创建 SSH 主机密钥缓存失败", error))?;
     Ok(())
 }
 
@@ -290,14 +368,23 @@ pub(crate) fn matches_target(pattern: &str, target: &str) -> bool {
             .unwrap_or(false)
 }
 
-/// 调用者持有 KNOWN_HOSTS_LOCK。只重写应用文件，保留其他主机及端口。
-pub(crate) fn clear_host_keys(path: &Path, host: &str, port: u16) -> Result<usize, String> {
+/// 清除该主机的记录，返回清除的条数。保留其他主机及端口，也不要求其余行格式正确，
+/// 以便用户清除有问题的记录。
+///
+/// 清除后仍有通配符记录信任该主机时返回错误且不修改文件，避免误报“已清除”。
+pub(crate) fn clear_host_keys(
+    path: &Path,
+    host: &str,
+    port: u16,
+) -> Result<usize, KnownHostsError> {
     let target = host_key_target(host, port)?;
+    let raw_target = target_name(host, port);
+    let _guard = WRITE_LOCK.blocking_lock();
     check_cache_file(path)?;
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-        Err(error) => return Err(format!("读取 SSH 主机密钥缓存失败：{error}")),
+        Err(error) => return Err(storage("读取 SSH 主机密钥缓存失败", error)),
     };
     let mut retained = String::with_capacity(contents.len());
     let mut removed = 0;
@@ -318,7 +405,7 @@ pub(crate) fn clear_host_keys(path: &Path, host: &str, port: u16) -> Result<usiz
         let remaining: Vec<_> = names
             .iter()
             .copied()
-            .filter(|name| !matches_target(name, &target))
+            .filter(|name| !matches_target(name, &target) && !matches_target(name, &raw_target))
             .collect();
         if names.len() == remaining.len() {
             retained.push_str(line);
@@ -331,6 +418,17 @@ pub(crate) fn clear_host_keys(path: &Path, host: &str, port: u16) -> Result<usiz
                 retained.push_str(&rest[field.len()..]);
             }
         }
+    }
+    let still_trusted = retained
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(parse_entry)
+        .any(|entry| {
+            entry.marker().is_none() && host_patterns_match(entry.host_patterns(), &target)
+        });
+    if still_trusted {
+        return Err(KnownHostsError::SharedPattern(path.to_path_buf()));
     }
     if removed == 0 {
         return Ok(0);
@@ -353,9 +451,116 @@ pub(crate) fn clear_host_keys(path: &Path, host: &str, port: u16) -> Result<usiz
     })();
     if let Err(error) = result {
         let _ = std::fs::remove_file(&temporary);
-        return Err(format!("清除 SSH 主机密钥缓存失败：{error}"));
+        return Err(storage("清除 SSH 主机密钥缓存失败", error));
     }
     Ok(removed)
+}
+
+/// 四个工作台共用的信任判断测试数据。
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use super::*;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Verdict {
+        Trusted,
+        Unknown,
+        Changed,
+        Revoked,
+        Malformed,
+    }
+
+    impl Verdict {
+        pub fn of(result: Result<HostKeyStatus, KnownHostsError>) -> Self {
+            match result {
+                Ok(HostKeyStatus::Trusted) => Self::Trusted,
+                Ok(HostKeyStatus::Unknown) => Self::Unknown,
+                Err(KnownHostsError::Changed) => Self::Changed,
+                Err(KnownHostsError::Revoked) => Self::Revoked,
+                Err(KnownHostsError::Malformed { .. }) => Self::Malformed,
+                Err(error) => panic!("意外的错误：{error}"),
+            }
+        }
+    }
+
+    pub(crate) struct Case {
+        pub name: &'static str,
+        pub contents: String,
+        pub expected: Verdict,
+    }
+
+    pub(crate) fn hashed(target: &str) -> String {
+        let base64 = base64::engine::general_purpose::STANDARD;
+        let salt = [5_u8; 20];
+        let hash = Hmac::<sha1::Sha1>::new_from_slice(&salt)
+            .unwrap()
+            .chain_update(target.as_bytes())
+            .finalize()
+            .into_bytes();
+        format!("|1|{}|{}", base64.encode(salt), base64.encode(hash))
+    }
+
+    /// `key` 是监听 `127.0.0.1:port` 的服务器出示的密钥。
+    pub(crate) fn cases(port: u16, key: &PublicKey) -> Vec<Case> {
+        use crate::ssh_transport::test_server::{random_ecdsa_key, random_key};
+        let target = format!("[127.0.0.1]:{port}");
+        let wildcard = format!("[127.0.0.*]:{port}");
+        let hashed = hashed(&target);
+        let key = key.to_openssh().unwrap();
+        let other = random_key().public_key().to_openssh().unwrap();
+        let ecdsa = random_ecdsa_key().public_key().to_openssh().unwrap();
+        let case = |name, contents: String, expected| Case {
+            name,
+            contents,
+            expected,
+        };
+        vec![
+            case("已信任", format!("{target} {key}\n"), Verdict::Trusted),
+            case("没有记录", String::new(), Verdict::Unknown),
+            case(
+                "只有其他端口的记录",
+                format!("127.0.0.1 {key}\n"),
+                Verdict::Unknown,
+            ),
+            case("换钥", format!("{target} {other}\n"), Verdict::Changed),
+            case(
+                "只有其他算法的密钥",
+                format!("{target} {ecdsa}\n"),
+                Verdict::Changed,
+            ),
+            case(
+                "已撤销",
+                format!("{target} {key}\n@revoked {target} {key}\n"),
+                Verdict::Revoked,
+            ),
+            case(
+                "通配符撤销",
+                format!("{target} {key}\n@revoked * {key}\n"),
+                Verdict::Revoked,
+            ),
+            case(
+                "通配符信任",
+                format!("{wildcard} {key}\n"),
+                Verdict::Trusted,
+            ),
+            case(
+                "通配符排除",
+                format!("{wildcard},!{target} {key}\n"),
+                Verdict::Unknown,
+            ),
+            case("散列主机名", format!("{hashed} {key}\n"), Verdict::Trusted),
+            case(
+                "散列主机名换钥",
+                format!("{hashed} {other}\n"),
+                Verdict::Changed,
+            ),
+            case(
+                "格式错误",
+                format!("{target} {key}\nother.example ssh-ed25519 broken\n"),
+                Verdict::Malformed,
+            ),
+        ]
+    }
 }
 
 #[cfg(test)]
@@ -488,13 +693,13 @@ mod classify_tests {
             Self(path)
         }
 
+        /// 只接受已信任的密钥，未知主机也视为拒绝。
         fn verify(&self, host: &str, port: u16, key: &str) -> Result<bool, String> {
-            verify_trusted_key(
-                host,
-                port,
-                &russh::keys::parse_public_key_base64(key).unwrap(),
-                &self.0,
-            )
+            let key = russh::keys::parse_public_key_base64(key).unwrap();
+            match classify_server_key(host, port, &key, &self.0)? {
+                HostKeyStatus::Trusted => Ok(true),
+                HostKeyStatus::Unknown => Err("未受信任".into()),
+            }
         }
     }
 
@@ -583,20 +788,20 @@ mod classify_tests {
         let fixture = KnownHostsFixture::new("");
         let key = russh::keys::parse_public_key_base64(KEY).unwrap();
         assert_eq!(
-            classify_server_key("new.example", 22, &key, &fixture.0, true).unwrap(),
+            classify_server_key("new.example", 22, &key, &fixture.0).unwrap(),
             HostKeyStatus::Unknown
         );
         std::fs::remove_file(&fixture.0).unwrap();
         assert_eq!(
-            classify_server_key("new.example", 22, &key, &fixture.0, true).unwrap(),
+            classify_server_key("new.example", 22, &key, &fixture.0).unwrap(),
             HostKeyStatus::Unknown
         );
         assert!(!fixture.0.exists());
         std::fs::create_dir(&fixture.0).unwrap();
-        assert!(classify_server_key("new.example", 22, &key, &fixture.0, true).is_err());
+        assert!(classify_server_key("new.example", 22, &key, &fixture.0).is_err());
         std::fs::remove_dir(&fixture.0).unwrap();
         std::fs::write(&fixture.0, "broken known hosts record").unwrap();
-        assert!(classify_server_key("new.example", 22, &key, &fixture.0, true).is_err());
+        assert!(classify_server_key("new.example", 22, &key, &fixture.0).is_err());
     }
 
     #[test]
@@ -605,9 +810,9 @@ mod classify_tests {
         let fixture =
             KnownHostsFixture::new(&format!("known.example ecdsa-sha2-nistp256 {ecdsa}\n"));
         let key = russh::keys::parse_public_key_base64(KEY).unwrap();
-        assert!(classify_server_key("known.example", 22, &key, &fixture.0, true).is_err());
+        assert!(classify_server_key("known.example", 22, &key, &fixture.0).is_err());
         assert_eq!(
-            classify_server_key("new.example", 22, &key, &fixture.0, true).unwrap(),
+            classify_server_key("new.example", 22, &key, &fixture.0).unwrap(),
             HostKeyStatus::Unknown
         );
     }
@@ -617,7 +822,7 @@ mod classify_tests {
         let fixture = KnownHostsFixture::new("");
         std::fs::remove_file(&fixture.0).unwrap();
         let key = russh::keys::parse_public_key_base64(KEY).unwrap();
-        assert!(save_confirmed_key("new.example", 2222, &key, &fixture.0).unwrap());
+        save_confirmed_key("new.example", 2222, &key, &fixture.0).unwrap();
         assert!(fixture.verify("new.example", 2222, KEY).unwrap());
         assert!(fixture.verify("new.example", 22, KEY).is_err());
         assert!(fixture.verify("new.example", 2222, OTHER_KEY).is_err());
@@ -637,7 +842,7 @@ mod classify_tests {
         let separate_original = std::fs::read(&separate.0).unwrap();
         let key = russh::keys::parse_public_key_base64(KEY).unwrap();
 
-        assert!(save_confirmed_key("new.example", 2222, &key, &fixture.0).unwrap());
+        save_confirmed_key("new.example", 2222, &key, &fixture.0).unwrap();
         assert!(fixture.verify("new.example", 2222, KEY).unwrap());
         assert!(fixture.verify("new.example", 22, OTHER_KEY).unwrap());
         assert!(fixture.verify("other.example", 22, OTHER_KEY).unwrap());
@@ -648,7 +853,7 @@ mod classify_tests {
 
         assert_eq!(clear_host_keys(&fixture.0, "new.example", 2222).unwrap(), 1);
         assert_eq!(
-            classify_server_key("new.example", 2222, &key, &fixture.0, true).unwrap(),
+            classify_server_key("new.example", 2222, &key, &fixture.0).unwrap(),
             HostKeyStatus::Unknown
         );
         assert!(fixture.verify("new.example", 2222, KEY).is_err());
@@ -662,7 +867,7 @@ mod classify_tests {
         let original = format!("[known.example]:0 ssh-ed25519 {KEY}\n");
         let fixture = KnownHostsFixture::new(&original);
         let key = russh::keys::parse_public_key_base64(KEY).unwrap();
-        assert!(classify_server_key("known.example", 0, &key, &fixture.0, true).is_err());
+        assert!(classify_server_key("known.example", 0, &key, &fixture.0).is_err());
         assert!(save_confirmed_key("new.example", 0, &key, &fixture.0).is_err());
         assert_eq!(std::fs::read_to_string(&fixture.0).unwrap(), original);
     }
@@ -698,7 +903,7 @@ mod classify_tests {
                 std::thread::spawn(move || {
                     let key = russh::keys::parse_public_key_base64(encoded).unwrap();
                     assert_eq!(
-                        classify_server_key("new.example", 22, &key, &path, true).unwrap(),
+                        classify_server_key("new.example", 22, &key, &path).unwrap(),
                         HostKeyStatus::Unknown
                     );
                     barrier.wait();
@@ -744,12 +949,12 @@ mod classify_tests {
         let key = russh::keys::parse_public_key_base64(KEY).unwrap();
         let other = russh::keys::parse_public_key_base64(OTHER_KEY).unwrap();
         assert_eq!(
-            classify_server_key("known.example", 22, &key, &fixture.0, true).unwrap(),
+            classify_server_key("known.example", 22, &key, &fixture.0).unwrap(),
             HostKeyStatus::Trusted
         );
-        assert!(classify_server_key("known.example", 22, &other, &fixture.0, true).is_err());
+        assert!(classify_server_key("known.example", 22, &other, &fixture.0).is_err());
         assert_eq!(
-            classify_server_key("excluded.example", 22, &key, &fixture.0, true).unwrap(),
+            classify_server_key("excluded.example", 22, &key, &fixture.0).unwrap(),
             HostKeyStatus::Unknown
         );
     }
@@ -800,10 +1005,10 @@ mod classify_tests {
             );
             let fixture = KnownHostsFixture::new(&record);
             assert_eq!(
-                classify_server_key("EXAMPLE.COM", port, &key, &fixture.0, true).unwrap(),
+                classify_server_key("EXAMPLE.COM", port, &key, &fixture.0).unwrap(),
                 HostKeyStatus::Trusted
             );
-            assert!(classify_server_key("EXAMPLE.COM", port, &changed, &fixture.0, true).is_err());
+            assert!(classify_server_key("EXAMPLE.COM", port, &changed, &fixture.0).is_err());
             assert!(save_confirmed_key("EXAMPLE.COM", port, &changed, &fixture.0).is_err());
             assert_eq!(std::fs::read_to_string(&fixture.0).unwrap(), record);
         }
@@ -824,7 +1029,166 @@ mod classify_tests {
             "host.example,|1|invalid|invalid",
         ] {
             std::fs::write(&fixture.0, format!("{host_pattern} ssh-ed25519 {KEY}\n")).unwrap();
-            assert!(classify_server_key("new.example", 22, &key, &fixture.0, true).is_err());
+            assert!(classify_server_key("new.example", 22, &key, &fixture.0).is_err());
         }
+    }
+
+    #[test]
+    fn shared_cases_have_the_expected_verdicts() {
+        let key = russh::keys::parse_public_key_base64(KEY).unwrap();
+        for case in fixtures::cases(2222, &key) {
+            let fixture = KnownHostsFixture::new(&case.contents);
+            let verdict = classify_server_key("127.0.0.1", 2222, &key, &fixture.0);
+            assert_eq!(
+                fixtures::Verdict::of(verdict),
+                case.expected,
+                "{}",
+                case.name
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_records_report_where_to_fix_them() {
+        let fixture = KnownHostsFixture::new(&format!(
+            "# note\nknown.example ssh-ed25519 {KEY}\nbroken\n"
+        ));
+        let error = KnownHost::load(&fixture.0, "known.example", 22).unwrap_err();
+        assert_eq!(
+            error,
+            KnownHostsError::Malformed {
+                path: fixture.0.clone(),
+                line: 3
+            }
+        );
+        let message = error.to_string();
+        assert!(message.contains("第 3 行"), "{message}");
+        assert!(message.contains(fixture.0.to_str().unwrap()), "{message}");
+    }
+
+    #[test]
+    fn trusted_algorithms_and_fingerprints_follow_matching_unrevoked_records() {
+        let ecdsa = "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBHwf2HMM5TRXvo2SQJjsNkiDD5KqiiNjrGVv3UUh+mMT5RHxiRtOnlqvjhQtBq0VpmpCV/PwUdhOig4vkbqAcEc=";
+        let trusted = format!("*.example ecdsa-sha2-nistp256 {ecdsa}\nknown.example ssh-ed25519 {KEY}\nother.invalid ssh-ed25519 {OTHER_KEY}\n");
+        let fixture = KnownHostsFixture::new(&trusted);
+        let load = |host| KnownHost::load(&fixture.0, host, 22).unwrap();
+        let ecdsa_key = russh::keys::parse_public_key_base64(ecdsa).unwrap();
+        assert_eq!(
+            load("known.example").trusted_algorithms(),
+            [ecdsa_key.algorithm(), Algorithm::Ed25519]
+        );
+        assert_eq!(load("known.example").trusted_fingerprints().len(), 2);
+        assert!(load("unknown.invalid").trusted_algorithms().is_empty());
+
+        // 撤销记录即使写在其他主机名下，也不再视为已信任。
+        std::fs::write(
+            &fixture.0,
+            format!("{trusted}@revoked elsewhere ssh-ed25519 {KEY}\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            load("known.example").trusted_algorithms(),
+            [ecdsa_key.algorithm()]
+        );
+        clear_host_keys(&fixture.0, "other.invalid", 22).unwrap();
+        assert!(load("other.invalid").trusted_fingerprints().is_empty());
+    }
+
+    #[test]
+    fn concurrent_saves_and_clears_keep_every_other_record() {
+        const HOSTS: usize = 24;
+        let fixture = KnownHostsFixture::new("");
+        let key = russh::keys::parse_public_key_base64(KEY).unwrap();
+        for index in 0..HOSTS {
+            save_confirmed_key(&format!("old-{index}.example"), 22, &key, &fixture.0).unwrap();
+        }
+        let barrier = std::sync::Barrier::new(HOSTS * 2);
+        std::thread::scope(|scope| {
+            for index in 0..HOSTS {
+                let (path, key, barrier) = (&fixture.0, &key, &barrier);
+                scope.spawn(move || {
+                    barrier.wait();
+                    save_confirmed_key(&format!("new-{index}.example"), 22, key, path).unwrap();
+                });
+                scope.spawn(move || {
+                    barrier.wait();
+                    let removed =
+                        clear_host_keys(path, &format!("old-{index}.example"), 22).unwrap();
+                    assert_eq!(removed, 1);
+                });
+            }
+        });
+        let status = |host: String| classify_server_key(&host, 22, &key, &fixture.0).unwrap();
+        for index in 0..HOSTS {
+            assert_eq!(
+                status(format!("new-{index}.example")),
+                HostKeyStatus::Trusted
+            );
+            assert_eq!(
+                status(format!("old-{index}.example")),
+                HostKeyStatus::Unknown
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn external_writer_excludes_other_writes_until_it_finishes() {
+        let fixture = KnownHostsFixture::new(&format!("old.example ssh-ed25519 {KEY}\n"));
+        let path = fixture.0.clone();
+        let clear = with_external_writer(&fixture.0, async {
+            let clearing = path.clone();
+            let mut clear =
+                tokio::task::spawn_blocking(move || clear_host_keys(&clearing, "old.example", 22));
+            let blocked =
+                tokio::time::timeout(std::time::Duration::from_millis(50), &mut clear).await;
+            assert!(blocked.is_err());
+            let mut contents = std::fs::read_to_string(&path).unwrap();
+            contents.push_str(&format!("native.example ssh-ed25519 {KEY}\n"));
+            std::fs::write(&path, contents).unwrap();
+            Ok(clear)
+        })
+        .await
+        .unwrap();
+        assert_eq!(clear.await.unwrap().unwrap(), 1);
+        assert_eq!(
+            std::fs::read_to_string(&fixture.0).unwrap(),
+            format!("native.example ssh-ed25519 {KEY}\n")
+        );
+    }
+
+    #[test]
+    fn clearing_never_reports_success_while_a_pattern_still_trusts_the_host() {
+        let pattern = format!("*.example ssh-ed25519 {KEY}\n");
+        for contents in [
+            pattern.clone(),
+            format!("db.example ssh-ed25519 {KEY}\n{pattern}"),
+        ] {
+            let fixture = KnownHostsFixture::new(&contents);
+            assert_eq!(
+                clear_host_keys(&fixture.0, "db.example", 22),
+                Err(KnownHostsError::SharedPattern(fixture.0.clone()))
+            );
+            assert_eq!(std::fs::read_to_string(&fixture.0).unwrap(), contents);
+        }
+        // 通配符撤销和排除该主机的模式都不表示信任。
+        let fixture = KnownHostsFixture::new(&format!(
+            "db.example ssh-ed25519 {KEY}\n@revoked * ssh-ed25519 {OTHER_KEY}\n*.example,!db.example ssh-ed25519 {KEY}\n"
+        ));
+        assert_eq!(clear_host_keys(&fixture.0, "db.example", 22), Ok(1));
+        // 清除一台主机不要求其他行格式正确。
+        let fixture = KnownHostsFixture::new(&format!("broken\ndb.example ssh-ed25519 {KEY}\n"));
+        assert_eq!(clear_host_keys(&fixture.0, "db.example", 22), Ok(1));
+        assert_eq!(std::fs::read_to_string(&fixture.0).unwrap(), "broken\n");
+    }
+
+    #[test]
+    fn clearing_removes_hashes_saved_with_the_original_host_name_case() {
+        let fixture = KnownHostsFixture::new(&format!(
+            "{} ssh-ed25519 {KEY}\n",
+            fixtures::hashed("DB.Example")
+        ));
+        assert!(fixture.verify("DB.Example", 22, KEY).unwrap());
+        assert_eq!(clear_host_keys(&fixture.0, "DB.Example", 22), Ok(1));
+        assert!(fixture.verify("DB.Example", 22, KEY).is_err());
     }
 }

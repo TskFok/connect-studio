@@ -1966,7 +1966,10 @@ async fn terminal_ssh_hosts_open_with_every_auth_type_without_sending_the_passph
     for case in fixtures::cases() {
         let (server, host) = fixtures::start(&case).await;
         let directory = tempfile::tempdir().unwrap();
-        let host_keys = Arc::new(SshHostKeyStore::new(directory.path().join("known_hosts")));
+        let host_keys = Arc::new(SshHostKeyStore::new(
+            directory.path().join("redis_known_hosts"),
+            directory.path().join("known_hosts"),
+        ));
         let profile = terminal_ssh_profile("127.0.0.1", redis.port());
         let service = RedisService::with_ssh_host_keys(
             Arc::new(MutableProfiles(Mutex::new(vec![profile]))),
@@ -1980,7 +1983,10 @@ async fn terminal_ssh_hosts_open_with_every_auth_type_without_sending_the_passph
             panic!("{}：未知主机必须先确认指纹", case.name);
         };
         assert!(server.take_passwords().is_empty(), "{}", case.name);
-        host_keys.trust(challenge).unwrap();
+        tokio::task::spawn_blocking(move || host_keys.trust(challenge))
+            .await
+            .unwrap()
+            .unwrap();
 
         let info = service
             .open_connection("local")

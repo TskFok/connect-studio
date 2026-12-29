@@ -1,7 +1,7 @@
 //! 测试用的进程内 SSH 服务端：按指定要求认证，允许端口转发，并记录收到的每个密码。
 
 use parking_lot::Mutex;
-use russh::keys::{Algorithm, HashAlg, PrivateKey, PublicKey};
+use russh::keys::{Algorithm, PrivateKey, PublicKey};
 use russh::server::{self, Auth, ChannelOpenHandle, Msg, Session, VerifiedPublicKey};
 use russh::{Channel, MethodKind, MethodSet};
 use std::sync::Arc;
@@ -31,10 +31,14 @@ pub(crate) struct TestServer {
 impl TestServer {
     /// 在当前 tokio 运行时中启动，随运行时结束。
     pub async fn start(require: Require) -> Self {
-        let key = random_key();
-        let host_key = key.public_key().clone();
+        Self::start_with_keys(require, vec![random_key()]).await
+    }
+
+    /// 同时提供多把主机密钥；`host_key` 是其中第一把。
+    pub async fn start_with_keys(require: Require, keys: Vec<PrivateKey>) -> Self {
+        let host_key = keys[0].public_key().clone();
         let config = Arc::new(server::Config {
-            keys: vec![key],
+            keys,
             auth_rejection_time: std::time::Duration::ZERO,
             ..Default::default()
         });
@@ -64,10 +68,6 @@ impl TestServer {
         }
     }
 
-    pub fn host_key_pin(&self) -> String {
-        self.host_key.fingerprint(HashAlg::Sha256).to_string()
-    }
-
     pub fn connections(&self) -> usize {
         self.log.lock().connections
     }
@@ -80,6 +80,13 @@ impl TestServer {
 
 pub(crate) fn random_key() -> PrivateKey {
     PrivateKey::random(&mut russh::keys::key::safe_rng(), Algorithm::Ed25519).unwrap()
+}
+
+pub(crate) fn random_ecdsa_key() -> PrivateKey {
+    let algorithm = Algorithm::Ecdsa {
+        curve: russh::keys::EcdsaCurve::NistP256,
+    };
+    PrivateKey::random(&mut russh::keys::key::safe_rng(), algorithm).unwrap()
 }
 
 #[derive(Clone)]

@@ -89,6 +89,7 @@ use ring::{
     hmac,
     rand::{SecureRandom, SystemRandom},
 };
+use russh::keys::PublicKey;
 use std::{
     collections::HashMap,
     io::Read,
@@ -331,7 +332,7 @@ fn read_private_key(
 /// 因此按凭据标签复用会话不会跨越私钥轮换。
 pub struct Connection {
     client: Option<SshClient>,
-    host_key_sha256: Vec<u8>,
+    host_key: PublicKey,
 }
 impl Connection {
     pub(super) fn client(&self) -> Result<&SshClient, String> {
@@ -339,8 +340,8 @@ impl Connection {
             .as_ref()
             .ok_or_else(|| "SSH 会话不可用。".to_string())
     }
-    pub fn host_key_sha256(&self) -> &[u8] {
-        &self.host_key_sha256
+    pub fn host_key(&self) -> &PublicKey {
+        &self.host_key
     }
     pub fn disconnect(&self) {
         if let Some(client) = self.client.clone() {
@@ -351,7 +352,9 @@ impl Connection {
     fn fixture() -> Self {
         Self {
             client: None,
-            host_key_sha256: Vec::new(),
+            host_key: crate::ssh_transport::test_server::random_key()
+                .public_key()
+                .clone(),
         }
     }
 }
@@ -389,6 +392,7 @@ fn connect_with_key(
         let options = ConnectOptions {
             timeout: stage_deadline(Instant::now(), deadline, Duration::from_secs(25))
                 .saturating_duration_since(Instant::now()),
+            trusted_host_key_algorithms: target.trusted_algorithms(),
             ..ConnectOptions::default()
         };
         let handshake = guard(
@@ -398,9 +402,9 @@ fn connect_with_key(
         )
         .await?
         .map_err(|error| error.to_string())?;
-        let host_key_sha256 = handshake.server_key_sha256();
+        let host_key = handshake.server_key().clone();
         let credentials = target
-            .verify_host_key(&host_key_sha256, validation)
+            .verify_host_key(&host_key, validation)
             .and_then(|_| target.credentials(private_key));
         let credentials = match credentials {
             Ok(credentials) => credentials,
@@ -422,7 +426,7 @@ fn connect_with_key(
         .map_err(|error| error.to_string())?;
         Ok(Connection {
             client: Some(client),
-            host_key_sha256,
+            host_key,
         })
     })
 }
@@ -458,10 +462,15 @@ pub static POOL: LazyLock<SshSessionPool> = LazyLock::new(SshSessionPool::defaul
 fn pool_key(target: SshTarget<'_>) -> Result<String, String> {
     let config = match target {
         SshTarget::Manual { config, .. } => config,
-        SshTarget::Terminal { host, trusted_pins } => {
+        SshTarget::Terminal { host, known_host } => {
             return Ok(format!(
                 "terminal:{:?}",
-                (&host.host, host.port, &host.username, trusted_pins)
+                (
+                    &host.host,
+                    host.port,
+                    &host.username,
+                    known_host.trusted_fingerprints()
+                )
             ))
         }
     };
@@ -578,7 +587,7 @@ impl SshSessionPool {
             cancel,
             deadline,
             |private_key| connect_with_key(target, cancel, deadline, false, private_key),
-            |session| target.verify_host_key(session.host_key_sha256(), false),
+            |session| target.verify_host_key(session.host_key(), false),
         )
     }
     pub(super) fn validation_until(
@@ -593,7 +602,7 @@ impl SshSessionPool {
             cancel,
             deadline,
             |private_key| connect_with_key(target, cancel, deadline, true, private_key),
-            |session| target.verify_host_key(session.host_key_sha256(), true),
+            |session| target.verify_host_key(session.host_key(), true),
         )
     }
     #[cfg(test)]

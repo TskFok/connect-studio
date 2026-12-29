@@ -1,7 +1,7 @@
 //! 终端工作台 SSH 主机桥接：数据库隧道复用终端主机时，凭据由 `terminal::tunnel_host` 解析。
 
 use std::sync::OnceLock;
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
 
 use crate::db_ws::models::types::SshConfig;
 use crate::ssh_transport::SshHost;
@@ -29,9 +29,10 @@ pub(crate) async fn resolve_host(id: &str) -> Result<SshHost, String> {
         .map_err(|error| error.to_string())
 }
 
-/// 若连接配置绑定了终端 SSH 主机，返回终端工作台共享的 `app_data_dir/known_hosts` 路径。
-pub(crate) fn terminal_known_hosts_path() -> Option<std::path::PathBuf> {
-    let app = APP_HANDLE.get()?;
-    let data_dir = app.path().app_data_dir().ok()?;
-    Some(data_dir.join("known_hosts"))
+/// 终端工作台共用的 known_hosts 路径。
+pub(crate) fn terminal_known_hosts_path() -> Result<std::path::PathBuf, String> {
+    let app = APP_HANDLE
+        .get()
+        .ok_or_else(|| "数据库工作台尚未初始化，无法读取终端主机信任记录".to_string())?;
+    crate::terminal::ssh::known_hosts::app_known_hosts_path(app)
 }

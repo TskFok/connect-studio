@@ -7,12 +7,13 @@ pub async fn ssh_host_key_clear(
     host: String,
     port: u16,
 ) -> Result<usize, String> {
-    use crate::terminal::ssh::known_hosts::{
-        app_known_hosts_path, clear_host_keys, KNOWN_HOSTS_LOCK,
-    };
-    let path = app_known_hosts_path(&app)?;
-    let _guard = KNOWN_HOSTS_LOCK.lock().await;
-    clear_host_keys(&path, &host, port)
+    let path = crate::terminal::ssh::known_hosts::app_known_hosts_path(&app)?;
+    tokio::task::spawn_blocking(move || {
+        crate::ssh_transport::known_hosts::clear_host_keys(&path, &host, port)
+    })
+    .await
+    .map_err(|error| format!("清除 SSH 主机密钥缓存失败：{error}"))?
+    .map_err(String::from)
 }
 
 #[tauri::command]

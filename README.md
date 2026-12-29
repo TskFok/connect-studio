@@ -13,13 +13,18 @@
   - **终端设置与诊断日志**：字体/光标/历史行数（1,000～500,000 行）/多字符集（UTF-8/GBK/GB2312/GB18030/Big5）、全套 Symphony 配色与动态壁纸 Matugen 自动取色预览，以及实时诊断日志采集与导出
   - **SSH 主机复用**：数据库、Redis、Elasticsearch 的 SSH 隧道复用终端主机时，支持密码、密钥（含带口令的私钥）和「密钥 + 密码」两步认证。私钥口令只在本机解密私钥，不会发送给服务器；私钥路径须为绝对路径或以 `~/` 开头。主机缺少凭据、私钥不可用或已被删除时，会提示具体原因
   - **安全存储与信任**：独立 `terminal.db` + 统一系统钥匙串主密钥 AES-256-GCM 凭据加密 + 独立应用级 `known_hosts` 主机指纹核验与单主机缓存清除
+  - **主机信任规则**：
+    - 复用终端主机时，终端、数据库、Redis、Elasticsearch 共用应用数据目录中的 `known_hosts`，对同一把密钥的判断一致。在终端清除或撤销密钥后，其他工作台下次连接也不再放行。各工作台中手动填写的 SSH 主机使用各自的信任记录，与终端互不影响
+    - 首次连接未知主机时，终端、Redis、Elasticsearch 会要求核对指纹。**数据库不弹窗，会自动信任并记录密钥**；如果是终端主机，密钥写入共用的 `known_hosts`，之后其他工作台也不再询问。需要核对指纹的主机，请先在终端连接一次
+    - 密钥与记录不符、密钥已撤销，或 `known_hosts` 中有格式错误的行时，所有工作台都会在发送凭据前拒绝连接。格式错误会提示行号，修正或删除该行后即可重试
+    - Redis 中手动填写的主机如果以前只在终端确认过指纹，升级后需要在 Redis 中重新确认一次
 - **数据库工作台（Database）**
   - **五大引擎与连接管理**：原生支持 **MySQL / MariaDB**、**PostgreSQL**、**SQLite**、**SQL Server**、**ClickHouse**；支持连接分组与拖拽排序、TLS/SSL（CA PEM / PKCS#12 / 主机名覆盖）、空闲超时断开与休眠/断网恢复探测、只读连接与服务端只读感知；**SSH 隧道支持直接复用「终端」工作台已维护的 SSH 主机**（并保留手动 SSH 配置兼容）
   - **对象浏览、表数据与结构管理**：虚拟滚动对象树与表收藏、数据库/Schema 概览（搜索、新建表、修改/重命名库、例程/事件、带进度的 `.sql` 导入与导出）；多标签表内容页（数据/结构/索引/触发器/外键/创建表/SQL），支持虚拟滚动分页/排序/多条件 Where 筛选、列宽/隐藏偏好持久化、大字段按需加载、单元格行内编辑批量提交与删除、复制 INSERT/JSON、独立 Web Worker 原始二进制流式导出 Excel、外键关系图（可复制 Mermaid 源码）与结构变更 SQL 预览
   - **Monaco SQL 编辑器**：多 SQL 标签独立状态、上下文感知 SQL 自动补全、SQL 格式化、多语句执行与取消查询、EXPLAIN / EXPLAIN ANALYZE、高危语句二次确认与常用 SQL 片段收藏
   - **数据库对比、结构同步与数据任务**：跨连接数据库表/字段结构对比（支持导出 3 表 Excel）与带 SHA-256 计划指纹漂移校验的结构同步；跨连接/跨类型事务安全数据同步（合并/镜像）与数据传输（追加/替换），支持预览冻结加密快照、后台执行进度推送、安全取消与退出拦截保护
 - **Redis 工作台（Redis）**
-  - **连接与安全传输**：支持 Standalone / Sentinel / Cluster 三种拓扑、TLS / 自定义 CA PEM / 双向 mTLS，SSH 隧道直接复用「终端」工作台已维护的 SSH 主机并共享主机密钥信任库；支持连接标签与独立 `app_data_dir/redis/` AES-256-GCM 凭据金库
+  - **连接与安全传输**：支持 Standalone / Sentinel / Cluster 三种拓扑、TLS / 自定义 CA PEM / 双向 mTLS，SSH 隧道直接复用「终端」工作台已维护的 SSH 主机及其主机密钥信任记录；支持连接标签与独立 `app_data_dir/redis/` AES-256-GCM 凭据金库
   - **全二进制安全 Key Browser 与多格式解码**：支持任意字节键名与集合元素、可配置分隔符键树与虚拟滚动、定时自动刷新、DB 0–15 切换、String 多格式编解码（UTF-8/ASCII/Hex/Binary/Base64/JSON + Gzip/Zlib/Deflate + 隔离 Worker 只读解码 MessagePack/PHP Serialized/无 Schema Protobuf）、Hash/List/Set/ZSet/Stream（含 Consumer Groups & Pending/XCLAIM）/RedisJSON 树/Array/VectorSet 深度读写及后台并发批量删除
   - **RediSearch / Workbench / CLI / 拓扑与运维观测**：RediSearch 索引管理、可视化查询构建、向量 KNN 与 FT.AGGREGATE 聚合查询；Workbench 批处理/命令补全/TimeSeries & Geo 可视化图表与命令历史；独立持久 CLI 会话；Cluster 槽位拓扑；实例概览趋势与可取消后台键空间分析；Slow Log / PubSub / Profiler 实时观测、Query Library 查询包导入导出与 `Ctrl/Cmd+K` 快捷操作面板
 - **Elasticsearch 工作台（Elasticsearch）**
