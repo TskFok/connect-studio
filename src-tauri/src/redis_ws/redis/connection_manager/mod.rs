@@ -30,7 +30,7 @@ use crate::redis_ws::{
     persistence::{ConnectionSecrets, ProfileRepository, SecretStore, SshHostKeyStore},
 };
 
-use crate::shared::ssh_transport::SshHost;
+use crate::shared::{ssh_transport::SshHost, terminal_hosts::TerminalHosts};
 
 use crate::redis_ws::redis::{
     observability::{ProfilerManager, PubSubManager},
@@ -266,7 +266,7 @@ pub trait RedisOperations: Send + Sync {
 
 pub struct RedisService {
     ssh_host_keys: Arc<SshHostKeyStore>,
-    terminal_ssh: Option<Arc<dyn crate::redis_ws::terminal_ssh::TerminalSshResolver>>,
+    terminal_hosts: Option<Arc<dyn TerminalHosts>>,
     profiles: Arc<dyn ProfileRepository>,
     secrets: Arc<dyn SecretStore>,
     profile_transaction: Mutex<()>,
@@ -385,7 +385,7 @@ impl RedisService {
     ) -> Self {
         Self {
             ssh_host_keys,
-            terminal_ssh: None,
+            terminal_hosts: None,
             profiles,
             secrets,
             profile_transaction: Mutex::new(()),
@@ -402,11 +402,8 @@ impl RedisService {
         }
     }
 
-    pub(crate) fn with_terminal_ssh(
-        mut self,
-        resolver: Arc<dyn crate::redis_ws::terminal_ssh::TerminalSshResolver>,
-    ) -> Self {
-        self.terminal_ssh = Some(resolver);
+    pub(crate) fn with_terminal_hosts(mut self, hosts: Arc<dyn TerminalHosts>) -> Self {
+        self.terminal_hosts = Some(hosts);
         self
     }
 
@@ -423,7 +420,7 @@ impl RedisService {
             return Ok(None);
         };
         let resolver = self
-            .terminal_ssh
+            .terminal_hosts
             .as_ref()
             .ok_or(AppError::SshTunnelFailed)?;
         Ok(Some(resolver.resolve(id).await?))

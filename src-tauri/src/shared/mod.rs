@@ -9,6 +9,7 @@ pub(crate) mod master_key;
 pub(crate) mod private_files;
 pub(crate) mod ssh_transport;
 pub(crate) mod system_proxy;
+pub(crate) mod terminal_hosts;
 #[cfg(test)]
 pub(crate) mod test_support;
 pub(crate) mod tls;

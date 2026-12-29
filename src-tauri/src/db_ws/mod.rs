@@ -6,7 +6,10 @@ pub mod models;
 pub mod terminal_ssh;
 pub mod util;
 
-use crate::shared::{master_key::MasterKeyProvider, private_files::set_secure_dir_permissions};
+use crate::shared::{
+    master_key::MasterKeyProvider, private_files::set_secure_dir_permissions,
+    terminal_hosts::TerminalHosts,
+};
 use db::connection::ConnectionManager;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -86,12 +89,13 @@ pub(crate) fn configured_db_data_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-pub fn init_db_state(
+pub(crate) fn init_db_state(
     app_handle: &AppHandle,
     master_key: &Arc<MasterKeyProvider>,
+    terminal_hosts: &Arc<dyn TerminalHosts>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     crypto::init_master_key(Arc::clone(master_key));
-    terminal_ssh::init_app_handle(app_handle.clone());
+    terminal_ssh::init_terminal_hosts(Arc::clone(terminal_hosts));
 
     let data_dir = db_data_dir(app_handle).map_err(Box::<dyn std::error::Error>::from)?;
     let _ = DB_DATA_DIR.set(data_dir);

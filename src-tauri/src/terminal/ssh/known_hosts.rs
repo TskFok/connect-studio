@@ -3,9 +3,9 @@
 //! 解析、校验、写入与加锁都在 `shared::ssh_transport::known_hosts`。
 
 use std::path::PathBuf;
-use tauri::Manager;
+use tauri::{AppHandle, Manager, Runtime};
 
-pub(crate) fn app_known_hosts_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+pub(crate) fn app_known_hosts_path<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
     app.path()
         .app_data_dir()
         .map(|directory| directory.join("known_hosts"))
@@ -14,7 +14,7 @@ pub(crate) fn app_known_hosts_path(app: &tauri::AppHandle) -> Result<PathBuf, St
 
 /// 连接前读取该主机的信任记录；文件中有格式错误的记录时返回错误。
 pub(crate) async fn load_known_host(
-    app: &tauri::AppHandle,
+    app: &AppHandle,
     host: &str,
     port: u16,
 ) -> Result<crate::shared::ssh_transport::known_hosts::KnownHost, String> {

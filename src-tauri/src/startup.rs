@@ -13,7 +13,10 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use crate::{
     api_store, api_vault, db_ws, es, redis_ws,
-    shared::master_key::{MasterKeyError, MasterKeyProvider},
+    shared::{
+        master_key::{MasterKeyError, MasterKeyProvider},
+        terminal_hosts::TerminalHosts,
+    },
     terminal::{
         self,
         commands::{settings, wallpaper},
@@ -158,7 +161,10 @@ fn open_credentials(
     (terminal, key)
 }
 
-fn initialize_workspaces(app: &AppHandle) -> StartupReport {
+fn initialize_workspaces(
+    app: &AppHandle,
+    terminal_hosts: &Arc<dyn TerminalHosts>,
+) -> StartupReport {
     let app_data_dir = match app.path().app_data_dir() {
         Ok(dir) => dir,
         Err(error) => {
@@ -189,8 +195,8 @@ fn initialize_workspaces(app: &AppHandle) -> StartupReport {
         Ok(())
     });
     // 数据库连接文件整体加密，没有主密钥时无法读取或保存任何连接。
-    let db = with_key(&|| db_ws::init_db_state(app, &master_key));
-    let redis = with_key(&|| redis_ws::init_redis_state(app, &master_key));
+    let db = with_key(&|| db_ws::init_db_state(app, &master_key, terminal_hosts));
+    let redis = with_key(&|| redis_ws::init_redis_state(app, &master_key, terminal_hosts));
     // ES 只有凭据依赖主密钥，不可用时由工作台自行提示，匿名连接与本地请求仍可使用。
     let es = es::init_es_vault(app, &master_key).map_err(|error| error.to_string());
 
@@ -205,7 +211,10 @@ fn initialize_workspaces(app: &AppHandle) -> StartupReport {
 
 /// 初始化全部工作台并登记结果；单个工作台失败不会中断应用启动。
 pub(crate) fn initialize(app: &AppHandle) {
-    app.manage(initialize_workspaces(app));
+    // ES 命令直接读取该状态，必须先于可能提前返回的工作台初始化登记。
+    let terminal_hosts = terminal::tunnel_host::provider(app);
+    app.manage(Arc::clone(&terminal_hosts));
+    app.manage(initialize_workspaces(app, &terminal_hosts));
     let capture_on = app
         .try_state::<Database>()
         .is_some_and(|db| settings::read_diagnostic_logging_enabled(&db.0.lock()));

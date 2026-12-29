@@ -1,4 +1,4 @@
-//! 终端工作台 SSH 主机桥接：复用 `terminal.db` 中的加密 SSH 凭据与终端的 `known_hosts`。
+//! 终端工作台 SSH 主机桥接：经 [`TerminalHosts`] 复用终端已保存的 SSH 凭据与 `known_hosts`。
 
 use super::{
     base64_encode, build_request_failed_payload, fingerprint_matches,
@@ -9,15 +9,14 @@ use crate::shared::ssh_transport::known_hosts::{
     save_confirmed_key, HostKeyStatus, KnownHost, KnownHostsError,
 };
 use crate::shared::ssh_transport::{ConnectOptions, Handshake, SshHost};
-use crate::terminal::ssh::known_hosts::app_known_hosts_path;
-use crate::terminal::tunnel_host;
+use crate::shared::terminal_hosts::TerminalHosts;
 use russh::keys::{HashAlg, PublicKey};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::AppHandle;
+use tauri::State;
 
 #[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -203,14 +202,15 @@ fn display_fingerprint(key: &PublicKey) -> String {
 }
 
 async fn run_host_check(
-    app: &AppHandle,
+    hosts: &dyn TerminalHosts,
     terminal_ssh_connection_id: &str,
     confirmed: Option<String>,
 ) -> Result<TerminalSshValidationResponse, String> {
-    let host = tunnel_host::resolve(app, terminal_ssh_connection_id)
+    let host = hosts
+        .resolve(terminal_ssh_connection_id)
         .await
         .map_err(|error| error.to_string())?;
-    let known_hosts_path = app_known_hosts_path(app)?;
+    let known_hosts_path = hosts.known_hosts_path()?;
     let deadline = Instant::now() + ssh_transport::TOTAL_TIMEOUT;
     let cancel = Arc::new(AtomicBool::new(false));
     let permit = ssh_transport::admit(&cancel, deadline).await?;
@@ -230,20 +230,20 @@ async fn run_host_check(
 
 #[tauri::command]
 pub(crate) async fn validate_terminal_ssh_tunnel(
-    app: AppHandle,
+    hosts: State<'_, Arc<dyn TerminalHosts>>,
     terminal_ssh_connection_id: String,
 ) -> Result<TerminalSshValidationResponse, String> {
-    run_host_check(&app, &terminal_ssh_connection_id, None).await
+    run_host_check(hosts.as_ref(), &terminal_ssh_connection_id, None).await
 }
 
 #[tauri::command]
 pub(crate) async fn trust_terminal_ssh_host_key(
-    app: AppHandle,
+    hosts: State<'_, Arc<dyn TerminalHosts>>,
     terminal_ssh_connection_id: String,
     expected_host_key_sha256: String,
 ) -> Result<TerminalSshValidationResponse, String> {
     run_host_check(
-        &app,
+        hosts.as_ref(),
         &terminal_ssh_connection_id,
         Some(expected_host_key_sha256),
     )
@@ -281,14 +281,14 @@ fn perform_terminal_request(
 
 #[tauri::command]
 pub(crate) async fn execute_es_terminal_ssh_http_request(
-    app: AppHandle,
+    hosts: State<'_, Arc<dyn TerminalHosts>>,
     payload: ExecuteTerminalSshHttpRequestPayload,
 ) -> Result<HttpResponsePayload, String> {
-    let host = match tunnel_host::resolve(&app, &payload.terminal_ssh_connection_id).await {
+    let host = match hosts.resolve(&payload.terminal_ssh_connection_id).await {
         Ok(host) => host,
         Err(error) => return Ok(build_request_failed_payload(error.to_string(), vec![])),
     };
-    let known_hosts_path = match app_known_hosts_path(&app) {
+    let known_hosts_path = match hosts.known_hosts_path() {
         Ok(path) => path,
         Err(error) => return Ok(build_request_failed_payload(error, vec![])),
     };

@@ -9,20 +9,16 @@ use rusqlite::Connection;
 use std::path::Path;
 use tauri::{AppHandle, Manager, Runtime, State};
 
-use crate::shared::master_key::MasterKeyProvider;
+use crate::shared::{master_key::MasterKeyProvider, terminal_hosts::TERMINAL_UNAVAILABLE};
 
 pub struct Database(pub Mutex<Connection>);
-
-/// 终端工作台启动失败时，其他工作台读取 SSH 主机统一给出的原因，可直接展示给用户。
-pub(crate) const DATABASE_UNAVAILABLE: &str =
-    "终端工作台未能启动，无法读取 SSH 主机。请解决启动问题并重新启动后再试。";
 
 /// 取终端库。终端工作台启动失败时终端库没有登记，供其他工作台调用的入口须经此处取用，
 /// 不能用 `State<Database>` 参数，否则前端只会收到 Tauri 的英文技术错误。
 pub(crate) fn require_database<R: Runtime>(
     app: &AppHandle<R>,
 ) -> Result<State<'_, Database>, &'static str> {
-    app.try_state().ok_or(DATABASE_UNAVAILABLE)
+    app.try_state().ok_or(TERMINAL_UNAVAILABLE)
 }
 
 /// 在阻塞线程池中访问终端库。等锁与 SQLite 读写都可能很慢，不能占用主线程或异步线程。
@@ -81,7 +77,7 @@ mod tests {
         let app = tauri::test::mock_app();
         assert_eq!(
             require_database(app.handle()).err(),
-            Some(DATABASE_UNAVAILABLE)
+            Some(TERMINAL_UNAVAILABLE)
         );
 
         app.manage(Database(Mutex::new(create_test_db())));
@@ -97,7 +93,7 @@ mod tests {
         let handle = app.handle().clone();
         assert_eq!(
             with_database(handle.clone(), |_| Ok(())).await,
-            Err(DATABASE_UNAVAILABLE.to_owned())
+            Err(TERMINAL_UNAVAILABLE.to_owned())
         );
 
         app.manage(Database(Mutex::new(create_test_db())));

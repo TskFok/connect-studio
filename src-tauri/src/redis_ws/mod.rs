@@ -5,14 +5,13 @@ use std::{
 
 use tauri::Manager;
 
-use crate::shared::master_key::MasterKeyProvider;
+use crate::shared::{master_key::MasterKeyProvider, terminal_hosts::TerminalHosts};
 
 pub mod commands;
 pub mod domain;
 pub mod error;
 pub mod persistence;
 pub mod redis;
-pub mod terminal_ssh;
 
 use persistence::{
     CredentialVault, JsonProfileRepository, NoopSecretStore, ProfileRepository, SecretStore,
@@ -60,7 +59,7 @@ impl RedisAppState {
         secrets: Arc<dyn SecretStore>,
         data_dir: PathBuf,
         terminal_known_hosts: PathBuf,
-        terminal_ssh: Option<Arc<dyn terminal_ssh::TerminalSshResolver>>,
+        terminal_hosts: Option<Arc<dyn TerminalHosts>>,
     ) -> Self {
         let ssh_host_keys = Arc::new(persistence::SshHostKeyStore::new(
             data_dir.join("known_hosts"),
@@ -71,8 +70,8 @@ impl RedisAppState {
             secrets.clone(),
             ssh_host_keys.clone(),
         );
-        if let Some(resolver) = terminal_ssh {
-            redis_service = redis_service.with_terminal_ssh(resolver);
+        if let Some(hosts) = terminal_hosts {
+            redis_service = redis_service.with_terminal_hosts(hosts);
         }
         Self {
             analysis_tasks: redis::analysis_tasks::AnalysisTaskManager::default(),
@@ -104,9 +103,10 @@ pub(crate) fn require_existing_master_key(
     Ok(())
 }
 
-pub fn init_redis_state(
+pub(crate) fn init_redis_state(
     app_handle: &tauri::AppHandle,
     master_key: &Arc<MasterKeyProvider>,
+    terminal_hosts: &Arc<dyn TerminalHosts>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let app_data_dir = app_handle
         .path()
@@ -126,14 +126,13 @@ pub fn init_redis_state(
     vault
         .initialize(&SystemVaultKeyStore)
         .map_err(|_| "初始化 Redis 凭据金库失败，请检查系统钥匙串及金库文件后重新启动")?;
-    let terminal_known_hosts = crate::terminal::ssh::known_hosts::app_known_hosts_path(app_handle)?;
-    let resolver = terminal_ssh::app_handle_resolver(app_handle.clone());
+    let terminal_known_hosts = terminal_hosts.known_hosts_path()?;
     app_handle.manage(RedisAppState::with_data_dir_and_integrations(
         profiles,
         Arc::new(vault),
         redis_data_dir,
         terminal_known_hosts,
-        Some(resolver),
+        Some(Arc::clone(terminal_hosts)),
     ));
     Ok(())
 }

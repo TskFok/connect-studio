@@ -23,6 +23,7 @@ use crate::redis_ws::{
 };
 
 use crate::shared::ssh_transport::{SshCredential, SshHost, SshHostError};
+use crate::shared::terminal_hosts::{TerminalHosts, TERMINAL_UNAVAILABLE};
 
 use super::{
     build_client, build_standalone_client, command_result, connection_url,
@@ -1877,15 +1878,19 @@ async fn stale_observability_prepare_cannot_register_after_replace() {
 }
 
 /// 固定返回一台终端主机或一个错误。
-struct StubTerminalSshResolver(Result<SshHost, SshHostError>);
+struct StubTerminalHosts(Result<SshHost, SshHostError>);
 
-impl crate::redis_ws::terminal_ssh::TerminalSshResolver for StubTerminalSshResolver {
+impl TerminalHosts for StubTerminalHosts {
     fn resolve<'a>(
         &'a self,
         connection_id: &'a str,
     ) -> futures_util::future::BoxFuture<'a, Result<SshHost, SshHostError>> {
         assert_eq!(connection_id, "term-bastion");
         Box::pin(async { self.0.clone() })
+    }
+
+    fn known_hosts_path(&self) -> Result<std::path::PathBuf, String> {
+        unreachable!("Redis 只在初始化时读取 known_hosts 路径")
     }
 }
 
@@ -1976,7 +1981,7 @@ async fn terminal_ssh_hosts_open_with_every_auth_type_without_sending_the_passph
             Arc::new(EmptySecrets),
             host_keys.clone(),
         )
-        .with_terminal_ssh(Arc::new(StubTerminalSshResolver(Ok(host))));
+        .with_terminal_hosts(Arc::new(StubTerminalHosts(Ok(host))));
 
         let Err(AppError::SshHostKeyUnknown(challenge)) = service.open_connection("local").await
         else {
@@ -2010,7 +2015,7 @@ async fn unusable_terminal_ssh_hosts_report_a_specific_reason() {
         (SshHostError::MissingPassword, "TERMINAL_SSH_HOST_UNUSABLE"),
         (SshHostError::RelativeKeyPath, "TERMINAL_SSH_HOST_UNUSABLE"),
         (
-            SshHostError::Unavailable(crate::terminal::db::DATABASE_UNAVAILABLE),
+            SshHostError::Unavailable(TERMINAL_UNAVAILABLE),
             "TERMINAL_WORKSPACE_UNAVAILABLE",
         ),
     ] {
@@ -2019,7 +2024,7 @@ async fn unusable_terminal_ssh_hosts_report_a_specific_reason() {
             Arc::new(MutableProfiles(Mutex::new(vec![profile]))),
             Arc::new(EmptySecrets),
         )
-        .with_terminal_ssh(Arc::new(StubTerminalSshResolver(Err(error))));
+        .with_terminal_hosts(Arc::new(StubTerminalHosts(Err(error))));
         let failure = service.open_connection("local").await.unwrap_err();
         let wire = serde_json::to_value(failure).unwrap();
         assert_eq!(wire["code"], code);
@@ -2044,7 +2049,7 @@ async fn open_connection_with_terminal_ssh_overlay_publishes_and_preserves_persi
     let profiles = Arc::new(MutableProfiles(Mutex::new(vec![profile])));
     let service = Arc::new(
         RedisService::new(profiles.clone(), Arc::new(EmptySecrets))
-            .with_terminal_ssh(Arc::new(StubTerminalSshResolver(Ok(SshHost {
+            .with_terminal_hosts(Arc::new(StubTerminalHosts(Ok(SshHost {
                 host: "106.14.192.55".into(),
                 port: 10022,
                 username: "ops".into(),

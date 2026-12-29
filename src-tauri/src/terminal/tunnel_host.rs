@@ -1,23 +1,40 @@
-//! 终端主机到隧道凭据的唯一转换，数据库、Redis、ES 复用终端主机时都由此取得结果。
+//! 终端主机到隧道凭据的唯一转换，数据库、Redis、ES 复用终端主机时都经
+//! [`TerminalHosts`] 由此取得结果。
 //!
 //! 私钥口令只在此处用于解密私钥，不会进入凭据列表；账号密码只用于密码认证。
 
 use super::db::{connection, require_database, Database};
 use super::models::{AuthType, ConnectionInfo};
-use super::ssh::auth::expand_tilde;
+use super::ssh::{auth::expand_tilde, known_hosts::app_known_hosts_path};
 use crate::shared::ssh_transport::{read_private_key_file, SshCredential, SshHost, SshHostError};
+use crate::shared::terminal_hosts::TerminalHosts;
+use futures_util::future::BoxFuture;
 use parking_lot::Mutex;
 use sha2::{Digest, Sha256};
 use std::collections::HashMap;
-use std::path::Path;
-use std::sync::LazyLock;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, LazyLock};
 use tauri::{AppHandle, Runtime};
 
+struct AppTerminalHosts<R: Runtime>(AppHandle<R>);
+
+impl<R: Runtime> TerminalHosts for AppTerminalHosts<R> {
+    fn resolve<'a>(&'a self, id: &'a str) -> BoxFuture<'a, Result<SshHost, SshHostError>> {
+        Box::pin(resolve(&self.0, id))
+    }
+
+    fn known_hosts_path(&self) -> Result<PathBuf, String> {
+        app_known_hosts_path(&self.0)
+    }
+}
+
+/// 供启动时注入其他工作台。终端库在每次读取时查找，因此可以早于终端工作台初始化。
+pub(crate) fn provider<R: Runtime>(app: &AppHandle<R>) -> Arc<dyn TerminalHosts> {
+    Arc::new(AppTerminalHosts(app.clone()))
+}
+
 /// 读取终端主机并转换。读库、读文件与解密私钥都会阻塞，因此在阻塞线程中执行。
-pub(crate) async fn resolve<R: Runtime>(
-    app: &AppHandle<R>,
-    id: &str,
-) -> Result<SshHost, SshHostError> {
+async fn resolve<R: Runtime>(app: &AppHandle<R>, id: &str) -> Result<SshHost, SshHostError> {
     let app = app.clone();
     let id = id.trim().to_owned();
     tauri::async_runtime::spawn_blocking(move || {
@@ -400,20 +417,27 @@ mod tests {
     async fn resolve_reads_the_registered_database() {
         use tauri::Manager;
         let app = tauri::test::mock_app();
+        let hosts = provider(app.handle());
+        // 终端库未登记，即终端工作台未能启动。
+        let error = hosts.resolve("any").await.unwrap_err();
         assert_eq!(
-            resolve(app.handle(), "any").await.unwrap_err(),
-            SshHostError::Unavailable(crate::terminal::db::DATABASE_UNAVAILABLE)
+            error.to_string(),
+            "终端工作台未能启动，无法读取 SSH 主机。请解决启动问题并重新启动后再试。"
+        );
+        assert_eq!(
+            hosts.known_hosts_path().unwrap(),
+            app.path().app_data_dir().unwrap().join("known_hosts")
         );
         let db = test_database();
         let id = save(&db, |request| request.host = " bastion.internal ".into());
         app.manage(db);
-        let host = resolve(app.handle(), &format!(" {id} ")).await.unwrap();
+        let host = hosts.resolve(&format!(" {id} ")).await.unwrap();
         assert_eq!(
             (host.host.as_str(), host.port, host.username.as_str()),
             ("bastion.internal", 22, "ops")
         );
         assert_eq!(
-            resolve(app.handle(), "deleted").await.unwrap_err(),
+            hosts.resolve("deleted").await.unwrap_err(),
             SshHostError::NotFound
         );
     }

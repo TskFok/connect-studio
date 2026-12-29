@@ -4,7 +4,7 @@ use serde::ser::{Serialize, SerializeStruct, Serializer};
 use thiserror::Error;
 
 use crate::shared::ssh_transport::{known_hosts::KnownHostsError, SshHostError};
-use crate::terminal::db::DATABASE_UNAVAILABLE;
+use crate::shared::terminal_hosts::TERMINAL_UNAVAILABLE;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionFailureReason {
@@ -49,7 +49,7 @@ pub enum AppError {
     ConnectionDiagnostic(ConnectionFailureReason),
     #[error("SSH 隧道建立失败，请检查 SSH 网络连接及认证凭据")]
     SshTunnelFailed,
-    #[error("{DATABASE_UNAVAILABLE}")]
+    #[error("{TERMINAL_UNAVAILABLE}")]
     TerminalWorkspaceUnavailable,
     #[error("{0}")]
     TerminalSshHostUnusable(SshHostError),
@@ -126,7 +126,7 @@ impl AppError {
             Self::InvalidConnection => "连接配置无效",
             Self::ConnectionFailed | Self::ConnectionDiagnostic(_) => "无法连接到 Redis 服务器",
             Self::SshTunnelFailed => "SSH 隧道建立失败，请检查 SSH 网络连接及认证凭据",
-            Self::TerminalWorkspaceUnavailable => DATABASE_UNAVAILABLE,
+            Self::TerminalWorkspaceUnavailable => TERMINAL_UNAVAILABLE,
             Self::TerminalSshHostUnusable(reason) => reason.message(),
             Self::SshHostKeyUnknown(_) => "首次连接此 SSH 主机，请确认主机指纹",
             Self::SshHostKeyChanged => "SSH 主机密钥已变化，连接已拒绝，请联系服务器管理员核实",
