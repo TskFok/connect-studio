@@ -387,6 +387,10 @@ impl ProtocolServer {
                                         write_packet(&mut stream, 1, &ok).await?;
                                     }
                                 }
+                                // 不支持预处理：查询改由文本协议执行。
+                                Some(22) => {
+                                    write_packet(&mut stream, 1, b"\xff\x0f\x05#HY000synthetic unsupported").await?;
+                                }
                                 _ => write_packet(&mut stream, 1, &ok).await?,
                             }
                         }

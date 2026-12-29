@@ -365,7 +365,7 @@ mod tests {
             _ => (Vec::new(), 8, b"S"),
         };
         let key = PrivateKeyDer::from_pem_file(fixture("server-key.pem")).unwrap();
-        let tls = server_tls_config(cert, key);
+        let tls = server_tls_config(cert, key, rustls::DEFAULT_VERSIONS);
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
         std::thread::spawn(move || {

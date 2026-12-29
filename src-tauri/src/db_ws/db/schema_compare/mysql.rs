@@ -7,8 +7,10 @@
 use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::mysql_column_definition::{is_one_token, token_end};
 use crate::db_ws::db::mysql_ddl::{is_bit_value, is_column_type, is_datetime_type};
+use crate::db_ws::db::sql_utils::esc_id;
 use crate::db_ws::models::types::ColumnSnapshot;
 use mysql_async::{params, prelude::Queryable, Pool};
+use std::borrow::Cow;
 use std::collections::BTreeSet;
 
 use super::{
@@ -161,6 +163,68 @@ fn unescape(text: &str) -> String {
         });
     }
     result
+}
+
+/// 把 `GENERATION_EXPRESSION` 还原为 SQL 原文：MySQL 8.0 转义了其中的引号和反斜杠。
+pub(crate) fn generation_expression_sql(version: &str, expression: String) -> String {
+    match DefaultStyle::from_version(version) {
+        DefaultStyle::MySql8 => unescape(&expression),
+        DefaultStyle::Literal | DefaultStyle::Sql => expression,
+    }
+}
+
+/// 把表达式中对 `columns` 的引用统一大小写，字符串、函数名等其他内容保持原文。
+///
+/// 服务器查找字段时不区分大小写，但保存的写法不同：MySQL 保留输入的写法，MariaDB 改为字段的实际名称。
+/// 因此两端写法不同不代表表达式不同，执行修改也未必能让它们一致，还可能重建整张表。
+pub(crate) fn comparable_expression(expression: &str, columns: &[String]) -> String {
+    let mut result = String::with_capacity(expression.len());
+    let mut at = 0;
+    while at < expression.len() {
+        // `token_end` 把括号连同内容算作一个词，这里需要逐个查看其中的词。
+        let end = if expression[at..].starts_with('(') {
+            at + 1
+        } else {
+            token_end(expression, at)
+        };
+        let word = &expression[at..end];
+        let key = column_name_key(word);
+        let is_reference = match word.chars().next() {
+            Some('`') => columns
+                .iter()
+                .any(|name| column_name_key(&esc_id(name)) == key),
+            Some('\'' | '"') => false,
+            _ => {
+                !expression[end..].trim_start().starts_with('(')
+                    && columns.iter().any(|name| column_name_key(name) == key)
+            }
+        };
+        result.push_str(if is_reference { &key } else { word });
+        at = end;
+    }
+    result
+}
+
+/// 用于比较的默认值：表达式不区分字段引用的大小写，字面量保持原文。
+///
+/// 只有本模块生成的快照带 `EXPRESSION_DEFAULT` 标记，其他引擎的默认值总是原样返回。
+pub(super) fn comparable_default<'a>(
+    column: &'a ColumnSnapshot,
+    columns: &[(String, ColumnSnapshot)],
+) -> Option<Cow<'a, str>> {
+    let default = column.default_value.as_deref()?;
+    let is_expression = column
+        .extra
+        .split_whitespace()
+        .any(|word| word == EXPRESSION_DEFAULT);
+    if !is_expression {
+        return Some(Cow::Borrowed(default));
+    }
+    let names = columns
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect::<Vec<_>>();
+    Some(Cow::Owned(comparable_expression(default, &names)))
 }
 
 /// 去掉字符串前的 `_utf8mb4`：MySQL 8.0 会补上建表连接的字符集，MariaDB 不会。
@@ -341,6 +405,65 @@ pub(crate) async fn load_snapshot(pool: &Pool, schema: &str) -> Result<Vec<Table
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restores_generation_expressions_escaped_by_mysql_8() {
+        let escaped = r"concat(`a`,_utf8mb4\'it\\\'s \\\\ `A`\',_utf8mb4\'\')";
+        let plain = r"concat(`a`,_utf8mb4'it\'s \\ `A`',_utf8mb4'')";
+        assert_eq!(
+            generation_expression_sql("8.0.46", escaped.to_string()),
+            plain
+        );
+        for version in ["5.7.44-log", "11.4.14-MariaDB-ubu2404"] {
+            assert_eq!(generation_expression_sql(version, plain.to_string()), plain);
+        }
+    }
+
+    #[test]
+    fn comparable_expressions_ignore_case_only_in_column_references() {
+        let columns = ["name", "upper", "a`b", "É", "'a'"].map(str::to_string);
+        let same = |left: &str, right: &str| {
+            comparable_expression(left, &columns) == comparable_expression(right, &columns)
+        };
+        for (left, right) in [
+            ("ucase(`Name`)", "ucase(`name`)"),
+            ("ucase(Name)", "ucase(name)"),
+            ("Name + (1 * NAME)", "name + (1 * name)"),
+            // 函数与字段同名。
+            ("upper(`Upper`)", "upper(`upper`)"),
+            ("upper(Upper)", "upper(upper)"),
+            ("`A``B` + 1", "`a``b` + 1"),
+            ("ucase(`É`)", "ucase(`é`)"),
+            (
+                "concat(`Name`,'it\\'s `Name`')",
+                "concat(`name`,'it\\'s `Name`')",
+            ),
+        ] {
+            assert!(same(left, right), "{left} / {right}");
+        }
+        for (left, right) in [
+            ("concat(`name`,'A')", "concat(`name`,'a')"),
+            ("concat(`name`,\"A\")", "concat(`name`,\"a\")"),
+            ("concat(`name`,'Name')", "concat(`name`,'name')"),
+            ("concat(`name`,'`Name`')", "concat(`name`,'`name`')"),
+            (
+                "concat(`name`,'it\\'s `Name`')",
+                "concat(`name`,'it\\'s `name`')",
+            ),
+            ("concat(`name`,_latin1'A')", "concat(`name`,_latin1'a')"),
+            (
+                "json_extract(`name`,'$.Name')",
+                "json_extract(`name`,'$.name')",
+            ),
+            // 不是本表字段的名称，以及与字段同名的函数，都保持原文。
+            ("ucase(`Other`)", "ucase(`other`)"),
+            ("UPPER(`name`)", "upper(`name`)"),
+            ("ucase(`name`)", "lcase(`name`)"),
+            ("ucase(`name`)", "ucase(`upper`)"),
+        ] {
+            assert!(!same(left, right), "{left} / {right}");
+        }
+    }
 
     #[test]
     fn table_case_follows_the_server_setting() {

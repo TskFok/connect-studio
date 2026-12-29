@@ -2338,6 +2338,266 @@ mod tests {
         conn.disconnect().await.unwrap();
     }
 
+    /// 生成列表达式中的字段引用只有大小写不同时不需要同步，字符串内容不同时必须同步。
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+    async fn mysql_live_sync_ignores_column_case_in_generation_expressions() {
+        use mysql_async::prelude::Queryable;
+
+        let suffix = Uuid::new_v4().simple().to_string();
+        let source = &format!("case_src_{suffix}");
+        let target = &format!("case_dst_{suffix}");
+        let (saved, request) =
+            live_fixture(DatabaseType::MySql, source, target, vec!["changed", "same"]);
+        let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").unwrap();
+        let mut conn = mysql_async::Conn::from_url(url).await.unwrap();
+        conn.query_drop("SET NAMES utf8mb4").await.unwrap();
+        for sql in [
+            format!("CREATE DATABASE {source} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"),
+            format!("CREATE DATABASE {target} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"),
+            format!(
+                "CREATE TABLE {source}.same (Id int PRIMARY KEY, Name varchar(20), `Upper` varchar(20), \
+                 s varchar(40) AS (upper(`Name`)) STORED, v varchar(40) AS (upper(`Name`)) VIRTUAL, \
+                 f varchar(40) AS (upper(`Upper`)) VIRTUAL, \
+                 q varchar(80) AS (concat(NAME, 'it''s \\\\ `Name`')) VIRTUAL, Added int)"
+            ),
+            format!(
+                "CREATE TABLE {target}.same (id int PRIMARY KEY, name varchar(20), `upper` varchar(20), \
+                 s varchar(40) AS (upper(`name`)) STORED, v varchar(40) AS (upper(`name`)) VIRTUAL, \
+                 f varchar(40) AS (upper(`upper`)) VIRTUAL, \
+                 q varchar(80) AS (concat(name, 'it''s \\\\ `Name`')) VIRTUAL)"
+            ),
+            // MySQL 执行之后的 `ALTER` 时会把 `_latin1'A'` 改写为 `_utf8mb4'A'`，`charset` 须最后修改。
+            format!(
+                "CREATE TABLE {source}.changed (Id int PRIMARY KEY, Name varchar(20), Doc varchar(80), \
+                 same varchar(40) AS (upper(`Name`)) STORED, \
+                 text varchar(40) AS (concat(`Name`, 'A')) STORED, \
+                 quoted varchar(40) AS (concat(`Name`, '`Name`')) VIRTUAL, \
+                 path varchar(40) AS (json_unquote(json_extract(`Doc`, '$.Name'))) VIRTUAL, \
+                 func varchar(40) AS (upper(`Name`)) VIRTUAL, \
+                 charset varchar(40) AS (concat(`Name`, _latin1'A')) VIRTUAL)"
+            ),
+            format!(
+                "CREATE TABLE {target}.changed (id int PRIMARY KEY, name varchar(20), doc varchar(80), \
+                 same varchar(40) AS (upper(`name`)) STORED, \
+                 text varchar(40) AS (concat(`name`, 'a')) STORED, \
+                 quoted varchar(40) AS (concat(`name`, '`name`')) VIRTUAL, \
+                 path varchar(40) AS (json_unquote(json_extract(`doc`, '$.name'))) VIRTUAL, \
+                 func varchar(40) AS (lower(`name`)) VIRTUAL, \
+                 charset varchar(40) AS (concat(`name`, _latin1'a')) VIRTUAL)"
+            ),
+            format!("INSERT INTO {target}.same (id, name, `upper`) VALUES (1, 'x', 'y')"),
+            format!(
+                "INSERT INTO {target}.changed (id, name, doc) \
+                 VALUES (1, 'x', '{{\"name\": \"low\", \"Name\": \"cap\"}}')"
+            ),
+        ] {
+            conn.query_drop(&sql)
+                .await
+                .unwrap_or_else(|error| panic!("{sql}: {error}"));
+        }
+
+        let preview = preview_database_sync_with_saved(&saved, &request)
+            .await
+            .expect("preview");
+        let clauses = preview
+            .operations
+            .iter()
+            .flat_map(|operation| &operation.sql)
+            .map(|sql| {
+                let words = sql.split_whitespace().collect::<Vec<_>>();
+                words[2..6].join(" ").replace(&format!("`{target}`."), "")
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            clauses,
+            [
+                "`same` ADD COLUMN `Added`",
+                "`changed` MODIFY COLUMN `text`",
+                "`changed` MODIFY COLUMN `quoted`",
+                "`changed` MODIFY COLUMN `path`",
+                "`changed` MODIFY COLUMN `func`",
+                "`changed` MODIFY COLUMN `charset`",
+            ],
+            "{:#?}",
+            preview.operations
+        );
+
+        let remaining = live_sync(&saved, &request).await;
+        assert!(remaining.is_empty(), "{remaining:#?}");
+        for table in ["changed", "same"] {
+            let mut request = request.clone();
+            request.selected_tables = vec![table.to_string()];
+            let error = preview_database_sync_with_saved(&saved, &request)
+                .await
+                .unwrap_err();
+            assert_eq!(error, format!("所选表 {table} 已不存在差异，请重新对比"));
+        }
+        let rows: Vec<(i32, String, String, String, String, Option<i32>)> = conn
+            .query(format!(
+                "SELECT id, name, s, v, concat(f, q), Added FROM {target}.same"
+            ))
+            .await
+            .unwrap();
+        let [name, s, v, text] = ["x", "X", "X", "Yxit's \\ `Name`"].map(str::to_string);
+        assert_eq!(rows, [(1, name, s, v, text, None)]);
+        let rows: Vec<(String, String, String, String, String, String)> = conn
+            .query(format!(
+                "SELECT same, text, quoted, path, func, charset FROM {target}.changed"
+            ))
+            .await
+            .unwrap();
+        let [same, text, quoted, path, func, charset] =
+            ["X", "xA", "x`Name`", "cap", "X", "xA"].map(str::to_string);
+        assert_eq!(rows, [(same, text, quoted, path, func, charset)]);
+        for database in [source, target] {
+            let sql = format!("DROP DATABASE {database}");
+            conn.query_drop(sql).await.unwrap();
+        }
+        conn.disconnect().await.unwrap();
+    }
+
+    /// 默认值表达式中的字段引用只有大小写不同时不算差异，字符串等内容不同时必须同步。
+    /// MySQL 5.7 不支持表达式默认值。
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向 MySQL 8.0 或 MariaDB 隔离测试数据库"]
+    async fn mysql_live_sync_ignores_column_case_in_default_expressions() {
+        use mysql_async::prelude::Queryable;
+
+        let suffix = Uuid::new_v4().simple().to_string();
+        let source = &format!("case_src_{suffix}");
+        let target = &format!("case_dst_{suffix}");
+        let (saved, request) =
+            live_fixture(DatabaseType::MySql, source, target, vec!["changed", "same"]);
+        let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").unwrap();
+        let mut conn = mysql_async::Conn::from_url(url).await.unwrap();
+        conn.query_drop("SET NAMES utf8mb4").await.unwrap();
+        let same = "e varchar(40) DEFAULT (upper(`Name`)), \
+                    q varchar(80) DEFAULT (concat(NAME, 'it''s \\\\ `Name`'))";
+        for sql in [
+            format!("CREATE DATABASE {source} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"),
+            format!("CREATE DATABASE {target} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"),
+            format!("CREATE TABLE {source}.only_case (Id int PRIMARY KEY, Name varchar(20), {same})"),
+            format!(
+                "CREATE TABLE {target}.only_case (id int PRIMARY KEY, name varchar(20), {})",
+                same.replace("(`Name`)", "(`name`)").replace("NAME", "name")
+            ),
+            format!(
+                "CREATE TABLE {source}.same (Id int PRIMARY KEY, Name varchar(20), {same}, Added int)"
+            ),
+            format!(
+                "CREATE TABLE {target}.same (id int PRIMARY KEY, name varchar(20), {})",
+                same.replace("(`Name`)", "(`name`)").replace("NAME", "name")
+            ),
+            // `literal` 的默认值是文本，恰好与字段同名。
+            format!(
+                "CREATE TABLE {source}.changed (Id int PRIMARY KEY, Name varchar(20), \
+                 same varchar(40) DEFAULT (upper(`Name`)), \
+                 literal varchar(40) DEFAULT 'Name', \
+                 text varchar(40) DEFAULT (concat(`Name`, 'A')), \
+                 quoted varchar(40) DEFAULT (concat(`Name`, '`Name`')), \
+                 func varchar(40) DEFAULT (upper(`Name`)), \
+                 charset varchar(40) DEFAULT (concat(`Name`, _latin1'A')))"
+            ),
+            format!(
+                "CREATE TABLE {target}.changed (id int PRIMARY KEY, name varchar(20), \
+                 same varchar(40) DEFAULT (upper(`name`)), \
+                 literal varchar(40) DEFAULT 'name', \
+                 text varchar(40) DEFAULT (concat(`name`, 'a')), \
+                 quoted varchar(40) DEFAULT (concat(`name`, '`name`')), \
+                 func varchar(40) DEFAULT (lower(`name`)), \
+                 charset varchar(40) DEFAULT (concat(`name`, _latin1'a')))"
+            ),
+            format!("INSERT INTO {target}.same (id, name) VALUES (1, 'x')"),
+            format!("INSERT INTO {target}.changed (id, name) VALUES (1, 'x')"),
+        ] {
+            conn.query_drop(&sql)
+                .await
+                .unwrap_or_else(|error| panic!("{sql}: {error}"));
+        }
+
+        let changed = ["literal", "text", "quoted", "func", "charset"];
+        let compared = compared_tables(&saved, &request).await;
+        assert_eq!(
+            live_summary(&compared),
+            [
+                format!("changed Changed {}", changed.join(",")),
+                "same Changed Added".to_string()
+            ],
+            "{compared:#?}"
+        );
+        for column in &compared[0].columns {
+            assert_eq!(column.changed_fields, ["default_value"], "{}", column.name);
+        }
+
+        let preview = preview_database_sync_with_saved(&saved, &request)
+            .await
+            .expect("preview");
+        let clauses = preview
+            .operations
+            .iter()
+            .flat_map(|operation| &operation.sql)
+            .map(|sql| {
+                let words = sql.split_whitespace().collect::<Vec<_>>();
+                words[2..6].join(" ").replace(&format!("`{target}`."), "")
+            })
+            .collect::<Vec<_>>();
+        let mut expected = vec!["`same` ADD COLUMN `Added`".to_string()];
+        expected.extend(changed.map(|name| format!("`changed` MODIFY COLUMN `{name}`")));
+        assert_eq!(clauses, expected, "{:#?}", preview.operations);
+
+        let remaining = live_sync(&saved, &request).await;
+        assert!(remaining.is_empty(), "{remaining:#?}");
+        assert!(compared_tables(&saved, &request).await.is_empty());
+        for table in ["changed", "same", "only_case"] {
+            let mut request = request.clone();
+            request.selected_tables = vec![table.to_string()];
+            let error = preview_database_sync_with_saved(&saved, &request)
+                .await
+                .unwrap_err();
+            assert_eq!(error, format!("所选表 {table} 已不存在差异，请重新对比"));
+        }
+
+        // 已有数据不变，新插入的行使用同步后的默认值。
+        for table in ["same", "changed"] {
+            conn.query_drop(format!(
+                "INSERT INTO {target}.{table} (id, name) VALUES (2, 'y')"
+            ))
+            .await
+            .unwrap();
+        }
+        let rows: Vec<(i32, String, String, String, Option<i32>)> = conn
+            .query(format!(
+                "SELECT id, name, e, q, Added FROM {target}.same ORDER BY id"
+            ))
+            .await
+            .unwrap();
+        let text = |value: &str| value.to_string();
+        assert_eq!(
+            rows,
+            [
+                (1, text("x"), text("X"), text("xit's \\ `Name`"), None),
+                (2, text("y"), text("Y"), text("yit's \\ `Name`"), None),
+            ]
+        );
+        let rows: Vec<String> = conn
+            .query(format!(
+                "SELECT concat_ws('|', id, name, same, literal, text, quoted, func, charset) \
+                 FROM {target}.changed ORDER BY id"
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            rows,
+            ["1|x|X|name|xa|x`name`|x|xa", "2|y|Y|Name|yA|y`Name`|Y|yA"]
+        );
+        for database in [source, target] {
+            let sql = format!("DROP DATABASE {database}");
+            conn.query_drop(sql).await.unwrap();
+        }
+        conn.disconnect().await.unwrap();
+    }
+
     /// 名称冲突的表只能得到阻断项，按该计划执行必须被拒绝。
     async fn assert_live_name_conflict(
         saved: &[ConnectionConfig],

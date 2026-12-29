@@ -1098,6 +1098,64 @@ mod tests {
         }
     }
 
+    /// 只有 MySQL 的表达式默认值忽略字段引用的大小写，其余一律按原文比较。
+    #[test]
+    fn compare_and_preview_ignore_column_case_only_in_mysql_default_expressions() {
+        use crate::db_ws::db::schema_compare::compare_schema_snapshots;
+        use crate::db_ws::models::types::CompareEndpointInfo;
+
+        let endpoint = || CompareEndpointInfo {
+            connection_id: String::new(),
+            connection_name: String::new(),
+            database: "app".to_string(),
+        };
+        let expression = schema_compare::mysql::EXPRESSION_DEFAULT;
+        for (database_type, extra, matches) in [
+            (DatabaseType::MySql, expression, true),
+            (DatabaseType::MySql, "", false),
+            (DatabaseType::Postgres, "", false),
+            (DatabaseType::Sqlite, "", false),
+            (DatabaseType::SqlServer, "", false),
+            (DatabaseType::ClickHouse, "default", false),
+        ] {
+            let with_default = |default: &str| {
+                let mut table = table("users", "bigint");
+                let mut details = table.columns[0].1.clone();
+                details.ordinal_position = 2;
+                details.primary_key = false;
+                details.default_value = Some(default.to_string());
+                details.extra = extra.to_string();
+                table.columns.push(("label".to_string(), details));
+                let metadata = native_metadata(database_type);
+                SyncSchemaSnapshot {
+                    tables: vec![table],
+                    metadata: BTreeMap::from([("users".to_string(), metadata)]),
+                }
+            };
+            let dialect = dialect(database_type);
+            let keys = &name_keys(database_type);
+            for (source, target) in [("abs(Id)", "abs(id)"), ("abs(`Id`)", "abs(`id`)")] {
+                let case = format!("{database_type:?} {extra:?} {source}");
+                let (source, target) = (with_default(source), with_default(target));
+                let compared = compare_schema_snapshots(
+                    database_type,
+                    dialect.column_order(),
+                    keys,
+                    endpoint(),
+                    endpoint(),
+                    String::new(),
+                    source.tables.clone(),
+                    target.tables.clone(),
+                );
+                assert_eq!(compared.tables.is_empty(), matches, "{case}");
+                let request = request(vec!["users"], true);
+                let preview =
+                    build_database_sync_preview(dialect, keys, &request, &source, &target);
+                assert_eq!(preview.is_err(), matches, "{case}: {preview:#?}");
+            }
+        }
+    }
+
     /// 源端区分大小写、目标端不区分：`Users` 与 `users` 在目标端只能是同一张表。
     #[test]
     fn preview_blocks_source_names_that_share_one_target_name() {

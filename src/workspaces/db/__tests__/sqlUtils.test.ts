@@ -1,4 +1,5 @@
 import { describe, it, expect } from "vitest";
+import type { DatabaseType } from "../types";
 import {
   BULK_EXECUTED_SQL_PREVIEW_CAP,
   BULK_EXECUTED_SQL_UI_THRESHOLD,
@@ -782,6 +783,76 @@ describe("sqlUtils", () => {
       expect(result).toBe(
         "UPDATE [dbo].[users] SET [name] = 'Alice' WHERE [id] = 1;"
       );
+    });
+
+    describe("单精度主键", () => {
+      const where = (
+        dialect: DatabaseType,
+        type: string,
+        key: unknown
+      ): string =>
+        generateUpdateStatements(
+          "d",
+          "t",
+          [{ primaryKeys: { k: key }, colName: "s", newValue: "x" }],
+          dialect,
+          undefined,
+          (column) => (column === "k" ? type : "varchar(20)")
+        ).split(" WHERE ")[1];
+
+      it.each<[DatabaseType, string, string]>([
+        ["mysql", "float", "`k`"],
+        ["mysql", "FLOAT unsigned", "`k`"],
+        ["mysql", "float(10,2)", "`k`"],
+        ["postgres", "real", '"k"'],
+        ["sqlserver", "real", "[k]"],
+      ])("%s 的 %s 列按实际存储的值定位", (dialect, type, name) => {
+        expect(where(dialect, type, 0.1)).toBe(
+          `${name} = 0.10000000149011612;`
+        );
+        expect(where(dialect, type, 1e-7)).toBe(
+          `${name} = 1.0000000116860974e-7;`
+        );
+        // 单精度能精确表示的值不变。
+        expect(where(dialect, type, 16777216)).toBe(`${name} = 16777216;`);
+      });
+
+      it.each<[DatabaseType, string]>([
+        ["mysql", "double"],
+        ["mysql", "decimal(10,2)"],
+        ["postgres", "double precision"],
+        ["sqlite", "REAL"],
+        ["sqlite", "FLOAT"],
+        ["sqlserver", "float"],
+        ["clickhouse", "Float64"],
+      ])("%s 的 %s 列保持原值", (dialect, type) => {
+        expect(where(dialect, type, 0.1)).toMatch(/ = 0\.1;$/);
+      });
+
+      it("ZEROFILL 文本换算为数值，非数值文本保持原样", () => {
+        expect(where("mysql", "float(8,2) unsigned zerofill", "00000.10")).toBe(
+          "`k` = 0.10000000149011612;"
+        );
+        expect(where("mysql", "float unsigned zerofill", "000000000012")).toBe(
+          "`k` = '000000000012';"
+        );
+        expect(where("postgres", "real", "NaN")).toBe("\"k\" = 'NaN';");
+      });
+
+      it("新值按填写的内容显示", () => {
+        expect(
+          generateUpdateStatements(
+            "d",
+            "t",
+            [{ primaryKeys: { k: 0.1 }, colName: "k", newValue: 0.2 }],
+            "mysql",
+            undefined,
+            () => "float"
+          )
+        ).toBe(
+          "UPDATE `d`.`t` SET `k` = 0.2 WHERE `k` = 0.10000000149011612;"
+        );
+      });
     });
 
     it("SQL Server 的新值和定位键都按列类型改写日期", () => {

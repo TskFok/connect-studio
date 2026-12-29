@@ -461,6 +461,33 @@ function formatColumnValue(
   return formatSqlValue(value, dialect, columnType);
 }
 
+/** 单精度浮点列的类型名。SQLite 的 REAL 与 SQL Server 的 float 是双精度，不在其中。 */
+const SINGLE_PRECISION_TYPES: Partial<Record<DatabaseType, RegExp>> = {
+  mysql: /^float\b/i,
+  postgres: /^(?:real|float4)$/i,
+  sqlserver: /^real$/i,
+};
+
+/**
+ * 单精度主键的显示值对应的实际存储值，其他值原样返回。
+ *
+ * 数据库按双精度比较：显示为 0.1 的单精度值实际是 0.10000000149011612，与字面量 0.1 不相等。
+ * 换算规则与后端 `float_key_param` 一致。
+ */
+function storedKeyValue(
+  value: unknown,
+  dialect: DatabaseType,
+  columnType = ""
+): unknown {
+  if (!SINGLE_PRECISION_TYPES[dialect]?.test(columnType.trim())) return value;
+  // MySQL 的 ZEROFILL 等显示为文本。
+  const shown =
+    typeof value === "string" && value.trim() ? Number(value) : value;
+  if (typeof shown !== "number") return value;
+  const stored = Math.fround(shown);
+  return Number.isFinite(stored) && stored !== shown ? stored : value;
+}
+
 /** 按表列顺序保留勾选列，忽略不在表结构中的名字。 */
 export function orderedSelectedColumns(
   allColumns: readonly string[],
@@ -603,10 +630,11 @@ export function generateUpdateStatements(
       const primaryKeys = primaryKeysByKey.get(rowKey)!;
       const whereClause = Object.entries(primaryKeys)
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(
-          ([k, v]) =>
-            `${escapeIdentifierForDialect(k, dialect)} = ${formatColumnValue(k, v, dialect, literals, columnType?.(k))}`
-        )
+        .map(([k, v]) => {
+          const type = columnType?.(k);
+          const stored = storedKeyValue(v, dialect, type);
+          return `${escapeIdentifierForDialect(k, dialect)} = ${formatColumnValue(k, stored, dialect, literals, type)}`;
+        })
         .join(" AND ");
       const setClause = cols
         .map(

@@ -165,7 +165,12 @@ pub(crate) fn build_tiberius_config(
     }
 
     match DbTlsMode::from_config(config)? {
-        None => tds.encryption(EncryptionLevel::Off),
+        // 未启用 TLS 时登录过程仍会加密，但用户没有要求校验服务器，
+        // 否则使用自动生成证书的服务器无法连接。
+        None => {
+            tds.encryption(EncryptionLevel::Off);
+            tds.trust_cert();
+        }
         // tiberius 的 trust_cert 在 TLS 1.2 下不校验握手签名，可兼容旧版 SQL Server
         // 自动生成的弱密钥自签证书；该模式本就不认证服务端。
         Some(DbTlsMode::RequiredInsecure) => {
@@ -236,10 +241,7 @@ fn describe_certificate_error(reason: &str) -> String {
     } else {
         certificate_problem(reason)
     };
-    format!(
-        "服务器证书未通过校验：{problem}。\
-         未勾选「使用 SSL / TLS」时，登录也会校验证书。{CERTIFICATE_ADVICE}"
-    )
+    format!("服务器证书未通过校验：{problem}。{CERTIFICATE_ADVICE}")
 }
 
 /// 直接建立首个连接并放入连接池。

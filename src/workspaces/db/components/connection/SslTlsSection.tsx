@@ -35,6 +35,8 @@ const SSL_MODE_OPTIONS = [
 interface SslTlsSectionProps {
   enabled: boolean;
   databaseBrand: string;
+  /** 未启用时代替默认描述，说明该数据库此时的特殊行为。 */
+  disabledDescription?: string;
   values: SslFormValues;
   errors: FormErrors<SslFormValues>;
   onEnabledChange: (enabled: boolean) => void;
@@ -44,6 +46,7 @@ interface SslTlsSectionProps {
 export function SslTlsSection({
   enabled,
   databaseBrand,
+  disabledDescription,
   values,
   errors,
   onEnabledChange,
@@ -52,7 +55,10 @@ export function SslTlsSection({
   return (
     <ConnectionEditorSection
       title={enabled ? `SSL / TLS 配置（${databaseBrand}）` : "SSL / TLS 加密"}
-      description="配置服务端证书校验模式与双向 TLS 客户端证书。"
+      description={
+        (!enabled && disabledDescription) ||
+        "配置服务端证书校验模式与双向 TLS 客户端证书。"
+      }
       showBody={enabled}
       action={
         <label className="cs-conn-check">

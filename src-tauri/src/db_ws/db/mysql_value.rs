@@ -2,8 +2,8 @@
 
 use crate::db_ws::db::exact_decimal::exact_decimal_to_json;
 use crate::db_ws::db::sql_utils::esc_id;
-use mysql_async::consts::ColumnType;
-use mysql_async::{Row, Value as MyValue};
+use mysql_async::consts::{ColumnFlags, ColumnType};
+use mysql_async::{Column, Row, Value as MyValue};
 use serde_json::Value as JsonValue;
 
 /// JavaScript Number.MAX_SAFE_INTEGER (2^53 - 1)，超出此范围的整数在 JSON 中以字符串形式保留，避免前端精度丢失
@@ -135,6 +135,21 @@ pub(crate) fn exact_float_to_json(value: &JsonValue, zerofill: bool) -> Option<J
     Some(single_to_json(single))
 }
 
+/// `FLOAT` 主键的显示值对应的定位参数，即列中实际存储的单精度值；已经相等或不是数值时返回 `None`。
+///
+/// 服务器以双精度比较 `FLOAT` 列：0.1 在列中是 0.10000000149011612，与参数 0.1 不相等。
+/// 不能反过来在 SQL 中转换列，否则用不到主键索引。
+pub(crate) fn float_key_param(value: &JsonValue) -> Option<JsonValue> {
+    let shown: f64 = match value {
+        JsonValue::Number(number) => number.as_f64()?,
+        // `ZEROFILL` 和很大的 `FLOAT(M,D)` 显示为文本。
+        JsonValue::String(text) => text.parse().ok()?,
+        _ => return None,
+    };
+    let stored = f64::from(shown as f32);
+    (stored.is_finite() && stored != shown).then(|| serde_json::json!(stored))
+}
+
 /// 在已知列类型时转换单个值：
 /// 对文本/二进制等「非数值」列，即使其字节内容全为数字也保留为字符串，
 /// 避免 VARCHAR 电话号码、邮编等被错误地转成数字（丢失前导 0 / 改变主键比较语义）。
@@ -247,6 +262,74 @@ pub(crate) fn mysql_row_to_json(row: &Row, col_count: usize) -> Vec<JsonValue> {
                 .unwrap_or_else(|| mysql_value_to_json_typed(value, col_type))
         })
         .collect()
+}
+
+/// 列的小数位数不固定，此时服务器按有效数字输出浮点数。
+fn has_floating_decimals(column: &Column) -> bool {
+    column.decimals() >= 31
+}
+
+/// 文本协议会把该列的值舍入到约 6 位有效数字。`FLOAT(M,D)` 按 D 位小数输出，不受影响。
+pub(crate) fn is_rounded_float(column: &Column) -> bool {
+    column.column_type() == ColumnType::MYSQL_TYPE_FLOAT && has_floating_decimals(column)
+}
+
+/// 服务器按固定的小数位数输出浮点数。整数很大时在最短写法后补零，不会写出双精度的全部数字。
+fn fixed_decimal_text(value: f64, digits: usize) -> String {
+    if value.fract() == 0.0 && digits == 0 {
+        value.to_string()
+    } else {
+        format!("{value:.digits$}")
+    }
+}
+
+/// 二进制协议返回的数值按列定义写成与文本协议相同的文本，包括小数位数和 `ZEROFILL` 的前导零；
+/// `YEAR` 列也带有 `ZEROFILL` 标志。会被舍入的 `FLOAT` 由调用方处理。
+fn numeric_text(value: &MyValue, column: &Column) -> Option<String> {
+    let digits = usize::from(column.decimals());
+    let text = match value {
+        MyValue::Int(n) => n.to_string(),
+        MyValue::UInt(n) => n.to_string(),
+        MyValue::Float(n) => fixed_decimal_text(f64::from(*n), digits),
+        MyValue::Double(n) if !has_floating_decimals(column) => fixed_decimal_text(*n, digits),
+        // 服务器从 1e15 起改用指数写法。
+        MyValue::Double(n) if n.abs() < 1e15 => n.to_string(),
+        MyValue::Double(n) => format!("{n:e}"),
+        _ => return None,
+    };
+    let width = if column.flags().contains(ColumnFlags::ZEROFILL_FLAG) {
+        column.column_length() as usize
+    } else {
+        0
+    };
+    Some(format!("{text:0>width$}"))
+}
+
+/// SQL 编辑器和完整行回查的结果行。两种协议的显示相同，只有 [`is_rounded_float`] 的列在二进制协议下给出完整的值。
+pub(crate) fn mysql_result_row_to_json(row: &Row) -> Vec<JsonValue> {
+    let columns = row.columns_ref();
+    let mut values = mysql_row_to_json(row, columns.len());
+    for (index, column) in columns.iter().enumerate() {
+        let Some(value) = row.as_ref(index) else {
+            continue;
+        };
+        let converted = match value {
+            MyValue::Float(single) if is_rounded_float(column) => {
+                let zerofill = column.flags().contains(ColumnFlags::ZEROFILL_FLAG);
+                exact_float_to_json(&serde_json::json!(f64::from(*single)), zerofill)
+            }
+            _ => numeric_text(value, column).map(|text| {
+                mysql_value_to_json_typed(
+                    &MyValue::Bytes(text.into_bytes()),
+                    Some(column.column_type()),
+                )
+            }),
+        };
+        if let Some(converted) = converted {
+            values[index] = converted;
+        }
+    }
+    values
 }
 
 /// 从结果行集中提取列名（取首行的列元数据）并一并转换为 JSON 行矩阵。
@@ -488,6 +571,48 @@ mod tests {
     }
 
     #[test]
+    fn float_keys_are_located_by_the_stored_value() {
+        // 覆盖全部指数，以及每个指数下相邻的值。
+        let mut singles = vec![f32::MAX, f32::from_bits(0x15ae43fd), 0.1, 123456.79];
+        for exponent in 0..255_u32 {
+            singles.extend(
+                [0, 1, 2, 0x2a_aaab, 0x7f_ffff].map(|m| f32::from_bits(exponent << 23 | m)),
+            );
+        }
+        for single in singles.into_iter().flat_map(|single| [single, -single]) {
+            let stored = f64::from(single);
+            for zerofill in [false, single >= 0.0] {
+                let shown = exact_float_to_json(&serde_json::json!(stored), zerofill).unwrap();
+                let shown: JsonValue = serde_json::from_str(&shown.to_string()).unwrap();
+                let param = float_key_param(&shown);
+                let number = |value: &JsonValue| match value {
+                    JsonValue::String(text) => text.parse().unwrap(),
+                    number => number.as_f64().unwrap(),
+                };
+                // 已经相等时保持原样，沿用原来的绑定方式。
+                assert_eq!(param.is_none(), number(&shown) == stored, "{shown}");
+                assert_eq!(number(param.as_ref().unwrap_or(&shown)), stored, "{shown}");
+            }
+        }
+        // 大于 1e10 且最短写法有舍入的 ZEROFILL 值、很大的 FLOAT(M,D) 是文本。
+        assert_eq!(
+            float_key_param(&serde_json::json!("099999998000")),
+            Some(serde_json::json!(99999997952.0))
+        );
+        for value in [
+            JsonValue::Null,
+            serde_json::json!(true),
+            serde_json::json!("abc"),
+            serde_json::json!("nan"),
+            serde_json::json!(1e39),
+            serde_json::json!(16777216),
+            serde_json::json!("000000000000"),
+        ] {
+            assert_eq!(float_key_param(&value), None, "{value}");
+        }
+    }
+
+    #[test]
     fn bit_column_is_shown_as_a_number() {
         for (bytes, expected) in [
             (&[1][..], serde_json::json!(1)),
@@ -543,6 +668,66 @@ mod tests {
             temporal_text(&MyValue::Int(1), ColumnType::MYSQL_TYPE_LONG, 0),
             None
         );
+    }
+
+    #[test]
+    fn binary_numbers_match_text_protocol() {
+        let column = |ty| Column::new(ty).with_decimals(31);
+        let zerofill = |column: Column, length| {
+            column
+                .with_flags(ColumnFlags::ZEROFILL_FLAG)
+                .with_column_length(length)
+        };
+        let double = column(ColumnType::MYSQL_TYPE_DOUBLE);
+        let float = column(ColumnType::MYSQL_TYPE_FLOAT);
+        let int = Column::new(ColumnType::MYSQL_TYPE_LONG);
+        for (value, column, expected) in [
+            (MyValue::Int(-42), int.clone(), "-42"),
+            (MyValue::UInt(42), zerofill(int, 8), "00000042"),
+            (
+                MyValue::UInt(0),
+                zerofill(Column::new(ColumnType::MYSQL_TYPE_YEAR), 4),
+                "0000",
+            ),
+            (
+                MyValue::UInt(0),
+                Column::new(ColumnType::MYSQL_TYPE_YEAR),
+                "0",
+            ),
+            (MyValue::Double(0.1), double.clone(), "0.1"),
+            (MyValue::Double(1e14), double.clone(), "100000000000000"),
+            (MyValue::Double(1e15), double.clone(), "1e15"),
+            (
+                MyValue::Double(9007199254740992.0),
+                double.clone(),
+                "9.007199254740992e15",
+            ),
+            (
+                MyValue::Double(std::f64::consts::PI),
+                double.clone().with_decimals(6),
+                "3.141593",
+            ),
+            (
+                MyValue::Double(1.2345678901234567e20),
+                double.clone().with_decimals(0),
+                "123456789012345670000",
+            ),
+            (
+                MyValue::Double(1.5),
+                zerofill(double, 22),
+                "00000000000000000001.5",
+            ),
+            (
+                MyValue::Float(1234.568),
+                float.clone().with_decimals(3),
+                "1234.568",
+            ),
+        ] {
+            assert_eq!(numeric_text(&value, &column).unwrap(), expected);
+        }
+        assert_eq!(numeric_text(&MyValue::NULL, &float), None);
+        assert!(is_rounded_float(&float));
+        assert!(!is_rounded_float(&float.with_decimals(3)));
     }
 
     #[test]

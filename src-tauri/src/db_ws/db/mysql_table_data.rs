@@ -3,7 +3,9 @@
 use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::mysql_deferred_fields::{self, MysqlColumn, Projection};
 use crate::db_ws::db::mysql_rows::{binary_key_param, bit_param, json_to_mysql_value};
-use crate::db_ws::db::mysql_value::{mysql_binary_key_to_json, mysql_row_to_json};
+use crate::db_ws::db::mysql_value::{
+    float_key_param, mysql_binary_key_to_json, mysql_result_row_to_json,
+};
 use crate::db_ws::db::result_budget::ResultBudget;
 use crate::db_ws::db::sql_utils::{esc_id, mysql_count_query, validate_where_clause};
 use crate::db_ws::db::table_pagination::{
@@ -113,12 +115,16 @@ pub(crate) async fn fetch_table_page_metadata(
 
 /// 主键定位值对应的参数。
 fn key_param(metadata: &TableMetadata, key: &str, value: &JsonValue) -> MyValue {
-    let is_bit = metadata
-        .mysql_columns
-        .iter()
-        .any(|column| column.name == key && column.is_bit());
-    let converted = if is_bit {
+    let is = |matches: fn(&MysqlColumn) -> bool| {
+        metadata
+            .mysql_columns
+            .iter()
+            .any(|column| column.name == key && matches(column))
+    };
+    let converted = if is(MysqlColumn::is_bit) {
         bit_param(value)
+    } else if is(MysqlColumn::is_float) {
+        float_key_param(value)
     } else if is_binary_key(metadata, key) {
         binary_key_param(value)
     } else {
@@ -136,12 +142,9 @@ fn is_binary_key(metadata: &TableMetadata, name: &str) -> bool {
 }
 
 /// 表数据的行；二进制主键写成可以原样用于定位的形式。
-fn table_row_to_json(
-    row: &mysql_async::Row,
-    width: usize,
-    binary_keys: &[usize],
-) -> Vec<JsonValue> {
-    let mut values = mysql_row_to_json(row, width);
+/// 完整行以二进制协议读取，数值须与表格的写法相同，前端才能用主键对应到原来的行。
+fn table_row_to_json(row: &mysql_async::Row, binary_keys: &[usize]) -> Vec<JsonValue> {
+    let mut values = mysql_result_row_to_json(row);
     for &index in binary_keys {
         if let Some(value) = row.as_ref(index) {
             values[index] = mysql_binary_key_to_json(value);
@@ -316,7 +319,7 @@ pub async fn query_table_data(
                     first = boundary;
                 }
                 last = boundary;
-                let mut values = table_row_to_json(&row, raw_columns.len(), &binary_keys);
+                let mut values = table_row_to_json(&row, &binary_keys);
                 finish_row(&mut values);
                 // 按实际返回的预览标记计数，辅助长度列不计入结果预算。
                 budget.add_row(&values)?;
@@ -389,7 +392,7 @@ pub async fn query_full_rows(pool: &Pool, request: FullRowsRequest) -> Result<Qu
             .await
             .map_err(|e| format!("查询完整行数据失败: {}", e))?
         {
-            let values = table_row_to_json(&row, columns.len(), &binary_keys);
+            let values = table_row_to_json(&row, &binary_keys);
             budget.add_row(&values)?;
             rows.push(values);
         }

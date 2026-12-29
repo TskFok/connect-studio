@@ -1,4 +1,5 @@
 //! 按字段集合规划集合 UPDATE；所有 SQL 块必须在同一事务中校验、执行。
+use crate::db_ws::db::mysql_value::float_key_param;
 use serde::Deserialize;
 use serde_json::Value as JsonValue;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -10,8 +11,11 @@ pub struct RowUpdate {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BatchDialect {
-    MySql,
+pub enum BatchDialect<'a> {
+    MySql {
+        /// 主键中的 FLOAT 列，比较和区分行时要用实际存储的值。
+        float_keys: &'a [String],
+    },
     Postgres,
     SqlServer,
     Sqlite,
@@ -28,7 +32,7 @@ pub struct BatchUpdateStatement {
 }
 
 pub fn build_batch_update_statements(
-    dialect: BatchDialect,
+    dialect: BatchDialect<'_>,
     schema: &str,
     table: &str,
     locator_columns: &[String],
@@ -168,10 +172,10 @@ fn destination(keys: &[String], row: &RowUpdate) -> Option<RowUpdate> {
     })
 }
 
-impl BatchDialect {
+impl BatchDialect<'_> {
     fn parameter_limit(self) -> usize {
         match self {
-            Self::MySql | Self::Postgres => 65_535,
+            Self::MySql { .. } | Self::Postgres => 65_535,
             // sp_executesql 自身也使用参数，给 2100 上限留余量。
             Self::SqlServer => 2_000,
             Self::Sqlite => 999,
@@ -180,7 +184,7 @@ impl BatchDialect {
 
     fn quote(self, name: &str) -> String {
         match self {
-            Self::MySql => format!("`{}`", name.replace('`', "``")),
+            Self::MySql { .. } => format!("`{}`", name.replace('`', "``")),
             Self::SqlServer => format!("[{}]", name.replace(']', "]]")),
             Self::Postgres | Self::Sqlite => format!("\"{}\"", name.replace('"', "\"\"")),
         }
@@ -191,13 +195,26 @@ impl BatchDialect {
         match self {
             Self::Postgres => format!("${}", params.len()),
             Self::SqlServer => format!("@P{}", params.len()),
-            Self::MySql | Self::Sqlite => "?".into(),
+            Self::MySql { .. } | Self::Sqlite => "?".into(),
         }
+    }
+
+    fn is_float_key(self, column: &str) -> bool {
+        matches!(self, Self::MySql { float_keys } if float_keys.iter().any(|key| key == column))
+    }
+
+    /// 绑定与主键列比较的值。
+    fn bind_key(self, params: &mut Vec<JsonValue>, column: &str, value: &JsonValue) -> String {
+        let stored = self
+            .is_float_key(column)
+            .then(|| float_key_param(value))
+            .flatten();
+        self.bind(params, stored.as_ref().unwrap_or(value))
     }
 }
 
 fn predicate(
-    dialect: BatchDialect,
+    dialect: BatchDialect<'_>,
     columns: &[String],
     row: &RowUpdate,
     params: &mut Vec<JsonValue>,
@@ -212,7 +229,7 @@ fn predicate(
                 format!(
                     "{} = {}",
                     dialect.quote(column),
-                    dialect.bind(params, value)
+                    dialect.bind_key(params, column, value)
                 )
             }
         })
@@ -221,7 +238,7 @@ fn predicate(
 }
 
 fn predicates(
-    dialect: BatchDialect,
+    dialect: BatchDialect<'_>,
     keys: &[String],
     rows: &[&RowUpdate],
     params: &mut Vec<JsonValue>,
@@ -233,7 +250,7 @@ fn predicates(
 }
 
 fn build_statement(
-    dialect: BatchDialect,
+    dialect: BatchDialect<'_>,
     schema: &str,
     table: &str,
     keys: &[String],
@@ -265,7 +282,7 @@ fn build_statement(
         })
         .collect();
     let filter = predicates(dialect, keys, rows, &mut params);
-    let sql = if dialect == BatchDialect::MySql {
+    let sql = if matches!(dialect, BatchDialect::MySql { .. }) {
         // DISTINCT 强制物化，冻结完整旧主键和所有新值；SET 更新主键也不会
         // 改变后续 CASE 的定位，并避免 MySQL 合并派生表后报 1093。
         let mut projection: Vec<_> = keys
@@ -342,7 +359,7 @@ fn build_statement(
     } else {
         ""
     };
-    let lock = if matches!(dialect, BatchDialect::MySql | BatchDialect::Postgres) {
+    let lock = if matches!(dialect, BatchDialect::MySql { .. } | BatchDialect::Postgres) {
         " FOR UPDATE"
     } else {
         ""
@@ -361,14 +378,18 @@ fn build_statement(
 }
 
 /// 用实际存储的主键编码身份；不依赖客户端对类型/排序规则的猜测。
-fn target_identity(dialect: BatchDialect, keys: &[String]) -> String {
+fn target_identity(dialect: BatchDialect<'_>, keys: &[String]) -> String {
     let columns: Vec<_> = keys.iter().map(|key| dialect.quote(key)).collect();
     match dialect {
         BatchDialect::Postgres => format!("json_build_array({})::text", columns.iter().map(|c| format!("{}::text", c)).collect::<Vec<_>>().join(", ")),
-        BatchDialect::MySql => {
+        BatchDialect::MySql { .. } => {
             // 兼容不支持 JSON_ARRAY 的服务器；HEX 不含分号，复合键边界不会混淆。
             // 显式区分 NULL 与空值，也避免 CONCAT 因 NULL 参数返回 NULL。
-            let parts = columns.iter().map(|c| format!("CASE WHEN {0} IS NULL THEN 'N;' ELSE CONCAT('V', HEX(CAST({0} AS BINARY)), ';') END", c)).collect::<Vec<_>>();
+            let parts = keys.iter().zip(&columns).map(|(key, c)| {
+                // FLOAT 直接转成文本只有 6 位有效数字，相邻的值会被当成同一行。
+                let value = if dialect.is_float_key(key) { format!("{c} * 1e0") } else { c.clone() };
+                format!("CASE WHEN {c} IS NULL THEN 'N;' ELSE CONCAT('V', HEX(CAST({value} AS BINARY)), ';') END")
+            }).collect::<Vec<_>>();
             format!("CONCAT({})", parts.join(", "))
         }
         BatchDialect::Sqlite => columns.iter().map(|c| format!("typeof({0}) || ':' || CASE WHEN typeof({0}) IN ('text', 'blob') THEN hex({0}) ELSE quote({0}) END", c)).collect::<Vec<_>>().join(" || ';' || "),
@@ -384,6 +405,8 @@ fn target_identity(dialect: BatchDialect, keys: &[String]) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    const MYSQL: BatchDialect<'static> = BatchDialect::MySql { float_keys: &[] };
 
     fn row(id: JsonValue, values: &[(&str, JsonValue)]) -> RowUpdate {
         RowUpdate {
@@ -457,18 +480,11 @@ mod tests {
                 updates: HashMap::from([("v".into(), json!(1))]),
             }],
         ] {
-            assert!(build_batch_update_statements(
-                BatchDialect::MySql,
-                "d",
-                "t",
-                &["id".into()],
-                &rows
-            )
-            .is_err());
+            assert!(build_batch_update_statements(MYSQL, "d", "t", &["id".into()], &rows).is_err());
         }
         let rows = vec![row(json!(1), &[("v", json!(1))])];
         assert!(build_batch_update_statements(
-            BatchDialect::MySql,
+            MYSQL,
             "d",
             "t",
             &["id".into(), "tenant".into()],
@@ -488,7 +504,7 @@ mod tests {
             })
             .collect();
         for (dialect, limit) in [
-            (BatchDialect::MySql, 65535),
+            (MYSQL, 65535),
             (BatchDialect::Postgres, 65535),
             (BatchDialect::SqlServer, 2000),
             (BatchDialect::Sqlite, 999),
@@ -557,21 +573,13 @@ mod tests {
             row(json!(1), &[("id", json!(2))]),
             row(json!(2), &[("id", json!(3))]),
         ];
-        assert!(build_batch_update_statements(
-            BatchDialect::MySql,
-            "d",
-            "t",
-            &["id".into()],
-            &rows
-        )
-        .is_err());
+        assert!(build_batch_update_statements(MYSQL, "d", "t", &["id".into()], &rows).is_err());
         let rows = vec![
             row(json!(1), &[("id", json!(11))]),
             row(json!(2), &[("id", json!(12))]),
         ];
         let statements =
-            build_batch_update_statements(BatchDialect::MySql, "d", "t", &["id".into()], &rows)
-                .unwrap();
+            build_batch_update_statements(MYSQL, "d", "t", &["id".into()], &rows).unwrap();
         assert_eq!(statements.len(), 1);
         assert!(statements[0].sql.contains("JOIN (SELECT DISTINCT"));
         assert!(statements[0].sql.contains("<=>"));
@@ -580,7 +588,7 @@ mod tests {
     #[test]
     fn mysql_batch_validation_supports_servers_without_json_functions() {
         let statements = build_batch_update_statements(
-            BatchDialect::MySql,
+            MYSQL,
             "legacy",
             "items",
             &["id".into()],
@@ -598,7 +606,7 @@ mod tests {
     #[test]
     fn mysql_batch_validation_encodes_each_composite_key_and_quotes_identifiers() {
         let statements = build_batch_update_statements(
-            BatchDialect::MySql,
+            MYSQL,
             "legacy",
             "items",
             &["tenant`key".into(), "id".into()],
@@ -619,6 +627,51 @@ mod tests {
         assert_eq!(statements[0].validation_params, vec![json!(""), json!("")]);
     }
 
+    #[test]
+    fn mysql_float_keys_are_compared_as_stored_but_written_as_given() {
+        let dialect = BatchDialect::MySql {
+            float_keys: &["k".into()],
+        };
+        let rows = [RowUpdate {
+            primary_keys: HashMap::from([("k".into(), json!(0.1)), ("d".into(), json!(0.1))]),
+            updates: HashMap::from([("k".into(), json!("0.2")), ("v".into(), json!(0.1))]),
+        }];
+        let keys = ["k".to_string(), "d".to_string()];
+        let statements = build_batch_update_statements(dialect, "d", "t", &keys, &rows).unwrap();
+        let (old_k, new_k) = (json!(f64::from(0.1_f32)), json!(f64::from(0.2_f32)));
+        let d = json!(0.1);
+        assert_eq!(
+            statements[0].params,
+            [
+                &old_k,
+                &d,
+                &json!("0.2"),
+                &old_k,
+                &d,
+                &json!(0.1),
+                &old_k,
+                &d
+            ]
+            .map(Clone::clone)
+        );
+        // 依次为原位置、新位置、原位置，以及 WHERE 中的原位置和新位置。
+        assert_eq!(
+            statements[0].validation_params,
+            [&old_k, &d, &new_k, &d, &old_k, &d, &old_k, &d, &new_k, &d].map(Clone::clone)
+        );
+        let sql = &statements[0].validation_sql;
+        assert!(sql.contains("HEX(CAST(`k` * 1e0 AS BINARY))"));
+        assert!(sql.contains("HEX(CAST(`d` AS BINARY))"));
+
+        // 主键互换仍在执行前被拒绝。
+        let swapped = [(0.1, 0.2), (0.2, 0.1)].map(|(old, new)| RowUpdate {
+            primary_keys: HashMap::from([("k".into(), json!(old))]),
+            updates: HashMap::from([("k".into(), json!(new))]),
+        });
+        let result = build_batch_update_statements(dialect, "d", "t", &keys[..1], &swapped);
+        assert!(result.unwrap_err().contains("冲突"));
+    }
+
     #[tokio::test]
     #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
     async fn mysql_batch_live_identity_distinguishes_null_empty_and_composite_boundaries() {
@@ -627,7 +680,7 @@ mod tests {
         let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
         let pool = mysql_async::Pool::new(mysql_async::Opts::from_url(&url).unwrap());
         let mut conn = pool.get_conn().await.unwrap();
-        let identity = target_identity(BatchDialect::MySql, &["a".into(), "b".into()]);
+        let identity = target_identity(MYSQL, &["a".into(), "b".into()]);
         // 一次查询覆盖 NULL、空串、复合键边界、分隔符、内嵌 NUL 和非 UTF-8 字节。
         let identities: Vec<String> = conn
             .query(format!(

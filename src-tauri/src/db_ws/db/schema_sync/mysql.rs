@@ -5,7 +5,9 @@ use mysql_async::{params, prelude::Queryable, Pool};
 use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::mysql_column_definition::is_one_token;
 use crate::db_ws::db::mysql_ddl::{is_bit_value, is_column_type, is_datetime_type};
-use crate::db_ws::db::schema_compare::mysql::{COLUMN_ORDER, EXPRESSION_DEFAULT};
+use crate::db_ws::db::schema_compare::mysql::{
+    comparable_expression, generation_expression_sql, COLUMN_ORDER, EXPRESSION_DEFAULT,
+};
 use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnOrder, TableSnapshot};
 use crate::db_ws::db::sql_utils::{
     esc_id, esc_str, validate_column_extra, validate_column_type, validate_engine_name,
@@ -148,6 +150,11 @@ pub(crate) async fn load_metadata(
         )
         .await
         .map_err(|error| format!("查询 MySQL 同步表元数据失败: {error}"))?;
+    let version: Option<String> = conn
+        .query_first("SELECT VERSION()")
+        .await
+        .map_err(|error| format!("查询 MySQL 版本失败: {error}"))?;
+    let version = version.unwrap_or_default();
     let mapped = rows
         .into_iter()
         .map(|row| MetadataRow {
@@ -157,9 +164,11 @@ pub(crate) async fn load_metadata(
             partitioned: row.get::<u64, _>("is_partitioned").unwrap_or_default() != 0,
             comment: row.get::<String, _>("comment").unwrap_or_default(),
             column_name: row.get::<String, _>("column_name").unwrap_or_default(),
-            generation_expression: row
-                .get::<String, _>("generation_expression")
-                .unwrap_or_default(),
+            generation_expression: generation_expression_sql(
+                &version,
+                row.get::<String, _>("generation_expression")
+                    .unwrap_or_default(),
+            ),
             primary_key_ordinal: row.get::<Option<u32>, _>("primary_key_ordinal").flatten(),
         })
         .collect();
@@ -241,7 +250,7 @@ impl SyncDialect for MySqlSyncDialect {
         source: Option<&TableSyncMetadata>,
         target: Option<&TableSyncMetadata>,
     ) -> bool {
-        source != target
+        comparable_metadata(source) != comparable_metadata(target)
     }
 
     fn plan_table(&self, context: TablePlanContext<'_>) -> PlanFragments {
@@ -249,6 +258,24 @@ impl SyncDialect for MySqlSyncDialect {
         block_unplanned_table_metadata(&context, &mut plan);
         plan
     }
+}
+
+/// 用于比较的元数据，其中的生成列表达式不区分字段引用的大小写。
+fn comparable_metadata(metadata: Option<&TableSyncMetadata>) -> Option<TableSyncMetadata> {
+    let mut metadata = metadata.cloned()?;
+    if let TableSyncMetadata::MySql { columns, .. } = &mut metadata {
+        let names = columns.keys().cloned().collect::<Vec<_>>();
+        for column in columns.values_mut() {
+            if let ColumnSyncMetadata::MySql {
+                generation_expression,
+                ..
+            } = column
+            {
+                *generation_expression = comparable_expression(generation_expression, &names);
+            }
+        }
+    }
+    Some(metadata)
 }
 
 /// 计划器不修改存储引擎和表注释，两端不一致时阻断。
@@ -470,6 +497,8 @@ fn plan_changed_table(
     let mut publicly_changed_columns = BTreeSet::new();
     let mut blocked_generated_columns = BTreeSet::new();
     let mut generation_expression_changes = BTreeSet::new();
+    let source_names = column_names(source);
+    let target_names = column_names(target);
 
     for (name, source_column) in &source.columns {
         let Some((_, target_column)) = target
@@ -545,7 +574,9 @@ fn plan_changed_table(
                 continue;
             }
         };
-        if source_expression != target_expression {
+        if comparable_expression(source_expression, &source_names)
+            != comparable_expression(target_expression, &target_names)
+        {
             generation_expression_changes.insert(name.clone());
         }
     }
@@ -786,6 +817,10 @@ fn plan_changed_table(
                 .collect(),
         );
     }
+}
+
+fn column_names(table: &TableSnapshot) -> Vec<String> {
+    table.columns.iter().map(|(name, _)| name.clone()).collect()
 }
 
 fn is_auto_increment(column: &ColumnSnapshot) -> bool {
@@ -1036,13 +1071,15 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    use crate::db_ws::db::schema_compare::TableSnapshot;
+    use crate::db_ws::db::schema_compare::mysql::CASE_SENSITIVE_NAME_KEYS;
+    use crate::db_ws::db::schema_compare::{compare_schema_snapshots, TableSnapshot};
     use crate::db_ws::db::schema_sync::{
-        finalize_preview, SyncSchemaSnapshot, TablePlanContext, TableSyncMetadata,
+        build_database_sync_preview, finalize_preview, SyncSchemaSnapshot, TablePlanContext,
+        TableSyncMetadata,
     };
     use crate::db_ws::models::types::{
-        ColumnSnapshot, DatabaseCompareEndpointRequest, DatabaseSyncOperationKind,
-        DatabaseSyncRequest, DatabaseSyncRisk,
+        ColumnSnapshot, CompareEndpointInfo, DatabaseCompareEndpointRequest,
+        DatabaseSyncOperationKind, DatabaseSyncRequest, DatabaseSyncRisk, DatabaseType,
     };
 
     fn table(name: &str, columns: Vec<(&str, u32, &str, bool)>) -> TableSnapshot {
@@ -1705,6 +1742,208 @@ mod tests {
 
         assert!(all_sql(&plan).is_empty());
         assert!(plan.blockers.is_empty());
+    }
+
+    /// 源端字段为 `Name`、目标端为 `name`，另有生成列 `label` 与 `code`，表达式依次给出。
+    fn preview_generated_columns(
+        source: [&str; 2],
+        target: [&str; 2],
+    ) -> Result<crate::db_ws::models::types::DatabaseSyncPreview, String> {
+        let snapshot = |name: &str, expressions: [&str; 2]| {
+            let mut table = table(
+                "users",
+                vec![
+                    (name, 1, "varchar(20)", false),
+                    ("label", 2, "varchar(40)", false),
+                    ("code", 3, "varchar(40)", false),
+                ],
+            );
+            let mut columns = BTreeMap::new();
+            for ((column, details), expression) in
+                table
+                    .columns
+                    .iter_mut()
+                    .zip(["", expressions[0], expressions[1]])
+            {
+                if !expression.is_empty() {
+                    details.extra = "STORED GENERATED".to_string();
+                }
+                columns.insert(
+                    column.clone(),
+                    ColumnSyncMetadata::MySql {
+                        generation_expression: expression.to_string(),
+                        primary_key_ordinal: None,
+                    },
+                );
+            }
+            let metadata = TableSyncMetadata::MySql {
+                engine: "InnoDB".to_string(),
+                create_options: String::new(),
+                partitioned: false,
+                comment: String::new(),
+                columns,
+            };
+            SyncSchemaSnapshot {
+                tables: vec![table],
+                metadata: BTreeMap::from([("users".to_string(), metadata)]),
+            }
+        };
+        let endpoint = |id: &str| DatabaseCompareEndpointRequest {
+            saved_connection_id: id.to_string(),
+            database: id.to_string(),
+        };
+        build_database_sync_preview(
+            &MySqlSyncDialect,
+            &CASE_SENSITIVE_NAME_KEYS,
+            &DatabaseSyncRequest {
+                source: endpoint("source"),
+                target: endpoint("target"),
+                selected_tables: vec!["users".to_string()],
+                include_drops: false,
+            },
+            &snapshot("Name", source),
+            &snapshot("name", target),
+        )
+    }
+
+    #[test]
+    fn preview_ignores_column_case_in_generation_expressions() {
+        let error = preview_generated_columns(
+            ["upper(`Name`)", "concat(`Label`,'A')"],
+            ["upper(`name`)", "concat(`label`,'A')"],
+        )
+        .unwrap_err();
+        assert_eq!(error, "所选表 users 已不存在差异，请重新对比");
+    }
+
+    #[test]
+    fn preview_modifies_only_columns_whose_expression_really_changes() {
+        let preview = preview_generated_columns(
+            ["upper(`Name`)", "concat(`Name`,'A')"],
+            ["upper(`name`)", "concat(`name`,'a')"],
+        )
+        .unwrap();
+        assert!(preview.can_execute, "{:#?}", preview.blockers);
+        let sql = preview.operations.iter().flat_map(|item| &item.sql);
+        assert_eq!(
+            sql.collect::<Vec<_>>(),
+            [
+                "ALTER TABLE `target`.`users` MODIFY COLUMN `code` varchar(40) \
+                 GENERATED ALWAYS AS (concat(`Name`,'A')) STORED NOT NULL"
+            ]
+        );
+    }
+
+    /// 源端字段为 `Name`、目标端为 `name`，`label` 的默认值和 `extra` 依次给出。
+    /// 返回对比得到的差异字段和同步计划的 SQL，并确认两者一致。
+    fn compare_and_preview_default(source: (&str, &str), target: (&str, &str)) -> Vec<String> {
+        let snapshot = |name: &str, (default, extra): (&str, &str)| {
+            let columns = vec![
+                (name, 1, "varchar(20)", false),
+                ("label", 2, "varchar(40)", false),
+            ];
+            let mut table = table("users", columns);
+            table.columns[1].1.default_value = Some(default.to_string());
+            table.columns[1].1.extra = extra.to_string();
+            SyncSchemaSnapshot {
+                tables: vec![table],
+                metadata: BTreeMap::new(),
+            }
+        };
+        let (source, target) = (snapshot("Name", source), snapshot("name", target));
+        let endpoint = |id: &str| DatabaseCompareEndpointRequest {
+            saved_connection_id: id.to_string(),
+            database: id.to_string(),
+        };
+        let compared_endpoint = || CompareEndpointInfo {
+            connection_id: String::new(),
+            connection_name: String::new(),
+            database: String::new(),
+        };
+        let compared = compare_schema_snapshots(
+            DatabaseType::MySql,
+            COLUMN_ORDER,
+            &CASE_SENSITIVE_NAME_KEYS,
+            compared_endpoint(),
+            compared_endpoint(),
+            String::new(),
+            source.tables.clone(),
+            target.tables.clone(),
+        );
+        let preview = build_database_sync_preview(
+            &MySqlSyncDialect,
+            &CASE_SENSITIVE_NAME_KEYS,
+            &DatabaseSyncRequest {
+                source: endpoint("source"),
+                target: endpoint("target"),
+                selected_tables: vec!["users".to_string()],
+                include_drops: false,
+            },
+            &source,
+            &target,
+        );
+        if compared.tables.is_empty() {
+            let error = preview.unwrap_err();
+            assert_eq!(error, "所选表 users 已不存在差异，请重新对比");
+            return Vec::new();
+        }
+        let preview = preview.unwrap();
+        assert!(preview.can_execute, "{:#?}", preview.blockers);
+        // 对比结果显示服务器返回的原文。
+        let [column] = compared.tables[0].columns.as_slice() else {
+            panic!("{:#?}", compared.tables);
+        };
+        assert_eq!(column.source, Some(source.tables[0].columns[1].1.clone()));
+        assert_eq!(column.target, Some(target.tables[0].columns[1].1.clone()));
+        let sql = preview.operations.into_iter().flat_map(|item| item.sql);
+        column.changed_fields.iter().cloned().chain(sql).collect()
+    }
+
+    #[test]
+    fn default_expressions_ignore_only_the_case_of_column_references() {
+        let expression = EXPRESSION_DEFAULT;
+        for (source, target) in [
+            ("upper(`Name`)", "upper(`name`)"),
+            ("upper(Name)", "upper(name)"),
+            ("concat(`Name`,'`Name`')", "concat(`name`,'`Name`')"),
+        ] {
+            let changes = compare_and_preview_default((source, expression), (target, expression));
+            assert!(changes.is_empty(), "{changes:#?}");
+        }
+        // 字段引用的大小写与真实变化并存时，SQL 使用源端的原文。
+        for (source, target) in [
+            ("concat(`Name`,'A')", "concat(`name`,'a')"),
+            ("concat(`Name`,'`Name`')", "concat(`name`,'`name`')"),
+            ("concat(`Name`,_latin1'A')", "concat(`name`,_latin1'a')"),
+            ("upper(`Name`)", "lower(`name`)"),
+            ("`Name` + 1", "`name` - 1"),
+        ] {
+            assert_eq!(
+                compare_and_preview_default((source, expression), (target, expression)),
+                [
+                    "default_value".to_string(),
+                    format!(
+                        "ALTER TABLE `target`.`users` MODIFY COLUMN `label` varchar(40) \
+                         NOT NULL DEFAULT ({source})"
+                    )
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn literal_defaults_named_like_a_column_stay_case_sensitive() {
+        let sql = "ALTER TABLE `target`.`users` MODIFY COLUMN `label` varchar(40) \
+                   NOT NULL DEFAULT 'Name'";
+        assert_eq!(
+            compare_and_preview_default(("Name", ""), ("name", "")),
+            ["default_value", sql]
+        );
+        // 目标端是引用该字段的表达式，与文本不是同一个默认值。
+        assert_eq!(
+            compare_and_preview_default(("Name", ""), ("`name`", EXPRESSION_DEFAULT)),
+            ["default_value", "extra", sql]
+        );
     }
 
     #[test]

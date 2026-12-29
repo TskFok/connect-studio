@@ -5,7 +5,7 @@ use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
 use rustls::sign::CertifiedKey;
-use rustls::{ServerConfig, ServerConnection};
+use rustls::{ServerConfig, ServerConnection, SupportedProtocolVersion};
 use std::io::{self, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -102,12 +102,13 @@ fn serve(
 pub(super) fn server_tls_config(
     cert: CertificateDer<'static>,
     key: PrivateKeyDer<'static>,
+    versions: &[&'static SupportedProtocolVersion],
 ) -> Arc<ServerConfig> {
     #[allow(deprecated)]
     let provider = Arc::new(rustls::crypto::ring::default_provider());
     let key = provider.key_provider.load_private_key(key).unwrap();
     let mut tls = ServerConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
+        .with_protocol_versions(versions)
         .unwrap()
         .with_no_client_auth()
         .with_cert_resolver(Arc::new(FixedCert(Arc::new(CertifiedKey::new(
@@ -125,7 +126,8 @@ fn start_server(
     key: PrivateKeyDer<'static>,
     login_reply: Option<Vec<u8>>,
 ) -> u16 {
-    let tls = server_tls_config(cert, key);
+    // SQL Server 在预登录包内握手时最高只用 TLS 1.2。
+    let tls = server_tls_config(cert, key, &[&rustls::version::TLS12]);
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
@@ -159,12 +161,21 @@ async fn connect_error(port: u16, ssl_mode: Option<&str>, ca: Option<&str>) -> S
 }
 
 #[tokio::test]
-async fn auto_generated_certificate_is_reported_even_when_ssl_is_off() {
+async fn auto_generated_certificate_is_only_checked_when_ssl_is_on() {
     let cert = std::fs::read(fixture("legacy-v1.der")).unwrap();
     let key = std::fs::read(fixture("legacy-key.der")).unwrap();
     let port = start_server(cert.into(), PrivatePkcs8KeyDer::from(key).into(), None);
 
-    let error = connect_error(port, None, None).await;
+    // 未启用时接受证书并发出登录请求，服务端收到后才断开。
+    for ssl_mode in [None, Some("disabled")] {
+        let error = connect_error(port, ssl_mode, None).await;
+        assert_eq!(
+            error, "服务器中断了连接，请确认主机和端口指向 SQL Server",
+            "{ssl_mode:?}"
+        );
+    }
+
+    let error = connect_error(port, Some("required"), None).await;
 
     assert!(
         error.starts_with("服务器证书未通过校验：证书是旧的 X.509 v1 格式"),
@@ -172,7 +183,6 @@ async fn auto_generated_certificate_is_reported_even_when_ssl_is_off() {
     );
     // 驱动的内部错误代码只写日志，不展示给用户。
     assert!(!error.contains("UnsupportedCertVersion"), "{error}");
-    assert!(error.contains("未勾选「使用 SSL / TLS」"), "{error}");
     assert!(error.contains("「加密但不校验证书」"), "{error}");
 }
 

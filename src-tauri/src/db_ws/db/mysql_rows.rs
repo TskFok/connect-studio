@@ -3,7 +3,7 @@
 use crate::db_ws::db::batch_update::{build_batch_update_statements, BatchDialect, RowUpdate};
 use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::mysql_metadata::fetch_key_and_bit_columns_on_conn;
-use crate::db_ws::db::mysql_value::binary_key_bytes;
+use crate::db_ws::db::mysql_value::{binary_key_bytes, float_key_param};
 use crate::db_ws::db::row_locator::{primary_key_entries, primary_key_rows};
 use crate::db_ws::db::sql_utils::esc_id;
 use mysql_async::prelude::*;
@@ -15,6 +15,9 @@ use std::collections::{HashMap, HashSet};
 #[cfg(test)]
 #[path = "mysql_rows_batch_tests.rs"]
 mod batch_tests;
+#[cfg(test)]
+#[path = "mysql_float_key_tests.rs"]
+mod float_key_tests;
 
 /// 将 serde_json::Value 转换为 mysql_async::Value (用于参数化查询)
 /// 支持前端传来的大整数字符串 (如 "3258946454736595494")
@@ -82,6 +85,8 @@ struct KeyColumns {
     binary: Vec<String>,
     /// 表中全部 BIT 列，不限于主键。
     bit: Vec<String>,
+    /// 定位时需要换成实际存储值的 FLOAT 主键列。
+    float: Vec<String>,
 }
 
 impl KeyColumns {
@@ -90,6 +95,7 @@ impl KeyColumns {
             names: vec![],
             binary: vec![],
             bit: vec![],
+            float: vec![],
         };
         for (name, data_type, is_key) in
             fetch_key_and_bit_columns_on_conn(conn, database, table).await?
@@ -101,6 +107,9 @@ impl KeyColumns {
             if is_key {
                 if data_type.ends_with("binary") || data_type.ends_with("blob") {
                     result.binary.push(name.clone());
+                }
+                if data_type == "float" {
+                    result.float.push(name.clone());
                 }
                 result.names.push(name);
             }
@@ -120,6 +129,19 @@ impl KeyColumns {
         for name in &self.binary {
             if let Some(value) = values.get_mut(name) {
                 if let Some(param) = binary_key_param(value) {
+                    *value = param;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// 把界面上的主键值转换为定位用的参数。FLOAT 只在定位时转换，写入的值保持原样。
+    fn restore_locator(&self, primary_keys: &mut HashMap<String, JsonValue>) -> Result<(), String> {
+        self.restore(primary_keys)?;
+        for name in &self.float {
+            if let Some(value) = primary_keys.get_mut(name) {
+                if let Some(param) = float_key_param(value) {
                     *value = param;
                 }
             }
@@ -255,7 +277,7 @@ pub async fn update_row(
 
     let mut conn = get_conn_with_retry(pool).await?;
     let keys = KeyColumns::load(&mut conn, database, table).await?;
-    keys.restore(&mut primary_keys)?;
+    keys.restore_locator(&mut primary_keys)?;
     keys.restore(&mut updates)?;
     let key = primary_key_entries(
         &keys.names,
@@ -298,8 +320,11 @@ pub async fn batch_update_rows(
         keys.restore(&mut row.primary_keys)?;
         keys.restore(&mut row.updates)?;
     }
-    let statements =
-        build_batch_update_statements(BatchDialect::MySql, database, table, &keys.names, &rows)?;
+    // FLOAT 主键由构建器转换：它先按显示值检查重复和冲突，再生成定位条件。
+    let dialect = BatchDialect::MySql {
+        float_keys: &keys.float,
+    };
+    let statements = build_batch_update_statements(dialect, database, table, &keys.names, &rows)?;
     // 固定 RR，使 FOR UPDATE 也保护尚不存在定位键的间隙；不能依赖会话默认隔离级别。
     let mut tx_options = mysql_async::TxOpts::default();
     tx_options.with_isolation_level(mysql_async::IsolationLevel::RepeatableRead);
@@ -375,7 +400,7 @@ pub async fn delete_rows(
     let mut conn = get_conn_with_retry(pool).await?;
     let keys = KeyColumns::load(&mut conn, database, table).await?;
     for row in &mut primary_keys {
-        keys.restore(row)?;
+        keys.restore_locator(row)?;
     }
     let rows = primary_key_rows(&keys.names, &primary_keys, json_to_mysql_value)?;
     let (sql, params) = build_delete_statement(database, table, &rows);

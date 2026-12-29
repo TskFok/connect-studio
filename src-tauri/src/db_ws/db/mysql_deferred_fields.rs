@@ -34,8 +34,13 @@ impl MysqlColumn {
     pub fn is_bit(&self) -> bool {
         self.data_type == "bit"
     }
+    /// FLOAT 主键按显示值定位时要换成实际存储的值，见 `float_key_param`。
+    pub fn is_float(&self) -> bool {
+        self.data_type == "float"
+    }
     fn can_locate(&self) -> bool {
-        // 仅允许现有 JSON 展示转换可无损往返的主键；小数、时间和二进制保守回退。
+        // 仅允许现有 JSON 展示转换可无损往返的主键；DOUBLE、DECIMAL、时间和二进制保守回退。
+        // FLOAT 的显示值转回单精度就是原值，对全部单精度值验证过。
         matches!(
             self.data_type.as_str(),
             "tinyint"
@@ -44,6 +49,7 @@ impl MysqlColumn {
                 | "int"
                 | "bigint"
                 | "bit"
+                | "float"
                 | "char"
                 | "varchar"
                 | "tinytext"
@@ -617,7 +623,6 @@ mod tests {
     fn lossy_numeric_or_binary_primary_keys_disable_lazy_loading() {
         for kind in [
             "decimal",
-            "float",
             "double",
             "varbinary",
             "datetime",
@@ -652,7 +657,7 @@ mod tests {
 
     #[test]
     fn floats_are_read_exactly_without_a_usable_primary_key() {
-        for (primary, reliable) in [(vec![], true), (vec!["id".to_string()], true)] {
+        for (primary, reliable) in [(vec![], true), (vec!["d".to_string()], true)] {
             let p = Projection::new(&float_cols(), &primary, reliable, None);
             assert_eq!(
                 p.sql,
@@ -666,6 +671,27 @@ mod tests {
         let selected = ["m".to_string(), "d".to_string()];
         let p = Projection::new(&float_cols(), &[], false, Some(&selected));
         assert_eq!(p.sql, "`m`, `d`");
+    }
+
+    #[test]
+    fn float_primary_keys_can_reload_deferred_fields() {
+        let key = ["id".to_string()];
+        let p = Projection::new(&float_cols(), &key, true, None);
+        assert_eq!(p.deferred.len(), 1);
+        assert!(p.sql.starts_with("`id` * 1e0 AS `id`, "));
+        let selected = ["body".to_string()];
+        for (value, valid) in [
+            (json!(0.1), true),
+            (json!("000016777216"), true),
+            (json!("x"), false),
+            (json!("nan"), false),
+        ] {
+            let locators = [HashMap::from([("id".into(), value)])];
+            let columns = float_cols();
+            let result =
+                full_rows_query("db", "t", &columns, &key, true, &locators, Some(&selected));
+            assert_eq!(result.is_ok(), valid);
+        }
     }
 
     #[test]

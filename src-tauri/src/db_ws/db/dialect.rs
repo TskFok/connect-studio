@@ -144,8 +144,10 @@ fn upper_text(tokens: &[SqlToken]) -> String {
 /// SQLite 或 SQL Server 语句是否以 WITH 开头，且各个 CTE 之后的主语句是 SELECT。
 ///
 /// 只有 SQLite 支持 RECURSIVE 和 MATERIALIZED；SQL Server 遇到它们会报语法错误，不会执行。
-/// 只有 SQL Server 支持 `XMLNAMESPACES (...)`，由 `xml_namespaces` 开启：它没有 AS，只能是 WITH 后的第一项。
-fn with_main_statement_is_select(tokens: &[SqlToken], xml_namespaces: bool) -> bool {
+/// 以下两种写法只有 SQL Server 支持，由 `sqlserver` 开启：
+/// - `XMLNAMESPACES (...)`：没有 AS，只能是 WITH 后的第一项。
+/// - 主查询以括号开头，如 `(SELECT ...) UNION ALL (SELECT ...)`；此时其后的括号都必须配对。
+fn with_main_statement_is_select(tokens: &[SqlToken], sqlserver: bool) -> bool {
     /// 跳过已读入的左括号对应的内容，包括右括号。
     fn skip_parentheses<'a>(tokens: &mut impl Iterator<Item = &'a SqlToken<'a>>) -> bool {
         let mut depth = 1;
@@ -162,13 +164,22 @@ fn with_main_statement_is_select(tokens: &[SqlToken], xml_namespaces: bool) -> b
         false
     }
 
+    fn parentheses_match<'a>(tokens: &mut impl Iterator<Item = &'a SqlToken<'a>>) -> bool {
+        while let Some(token) = tokens.next() {
+            if token.is(")") || (token.is("(") && !skip_parentheses(tokens)) {
+                return false;
+            }
+        }
+        true
+    }
+
     let mut tokens = tokens.iter().peekable();
     if tokens.next_if(|token| token.is("WITH")).is_none() {
         return false;
     }
     let mut name = tokens.next();
     // 加了引号的 `[XMLNAMESPACES]` 是普通 CTE 名称。
-    let mut may_omit_as = xml_namespaces && name.is_some_and(|token| token.is("XMLNAMESPACES"));
+    let mut may_omit_as = sqlserver && name.is_some_and(|token| token.is("XMLNAMESPACES"));
     // SQL Server 的 CTE 可以就叫 recursive，此时其后是 AS 或列名。
     if name.is_some_and(|token| token.is("RECURSIVE")) {
         name = tokens
@@ -194,7 +205,13 @@ fn with_main_statement_is_select(tokens: &[SqlToken], xml_namespaces: bool) -> b
         }
         may_omit_as = false;
         if tokens.next_if(|token| token.is(",")).is_none() {
-            return tokens.next().is_some_and(|token| token.is("SELECT"));
+            let mut main = tokens.clone();
+            let mut parenthesized = false;
+            while sqlserver && tokens.next_if(|token| token.is("(")).is_some() {
+                parenthesized = true;
+            }
+            return tokens.next().is_some_and(|token| token.is("SELECT"))
+                && (!parenthesized || parentheses_match(&mut main));
         }
         name = tokens.next();
     }
@@ -208,17 +225,21 @@ fn every_statement(tokens: &[String], is_read_only: impl Fn(&[String]) -> bool) 
         .all(is_read_only)
 }
 
+/// 语句以查询的关键字开头，前面可以有左括号。
+fn starts_with_query(statement: &[String]) -> bool {
+    statement
+        .iter()
+        .find(|token| *token != "(")
+        .is_some_and(|token| matches!(token.as_str(), "SELECT" | "WITH" | "TABLE" | "VALUES"))
+}
+
 /// 语句是查询，且不含会写入的部分：SELECT INTO、可写 CTE、WITH 之后的 DML 主语句。
 ///
 /// INTO 是保留字，INSERT 和 MERGE 必带 INTO。DELETE、UPDATE 只有在含 WITH 的语句里才可能是写操作；
 /// PostgreSQL 允许它们不加引号当列名，无法区分时按写操作处理，加引号后可正常使用。
 fn is_read_only_query(statement: &[String]) -> bool {
-    let is_query = statement
-        .iter()
-        .find(|token| *token != "(")
-        .is_some_and(|token| matches!(token.as_str(), "SELECT" | "WITH" | "TABLE" | "VALUES"));
     let has_with = statement.iter().any(|token| token == "WITH");
-    is_query
+    starts_with_query(statement)
         && !statement.iter().enumerate().any(|(i, token)| {
             let before = statement[..i]
                 .iter()
@@ -266,6 +287,20 @@ impl MySqlDialect {
         statement_tokens(sql, false).is_some_and(|tokens| {
             !tokens.is_empty() && every_statement(&tokens, |s| self.statement_is_read_only(s))
         })
+    }
+
+    /// 先预处理这条语句、再以文本协议或二进制协议执行时，结果是否与直接执行相同。只考虑查询。
+    pub fn query_can_be_prepared(&self, sql: &str) -> bool {
+        // 驱动把 `:name` 换成参数，而且不了解 sql_mode，可能连字符串里的内容也换掉。
+        let has_named_parameter = sql
+            .as_bytes()
+            .windows(2)
+            .any(|pair| pair[0] == b':' && matches!(pair[1], b'a'..=b'z' | b'_'));
+        !has_named_parameter
+            && statement_tokens(sql, false).is_some_and(|tokens| {
+                // MySQL 预处理语句后，@@error_count 会把上一条语句的警告也算作错误。
+                starts_with_query(&tokens) && !tokens.iter().any(|token| token == "ERROR_COUNT")
+            })
     }
 
     /// EXPLAIN 及其同义词 DESCRIBE、DESC 不会写入 DML 的目标表，带 ANALYZE 也一样。
@@ -547,14 +582,57 @@ impl SqlServerDialect {
             is_literal(token) || (i >= 2 && tokens[i - 1].is(".") && is_literal(&tokens[i - 2]));
         token.kind == SqlTokenKind::Word
             && keywords.iter().any(|keyword| {
-                token.is(keyword)
-                    || (after_literal && token.text.to_ascii_uppercase().ends_with(keyword))
+                let text = token.text.to_ascii_uppercase();
+                // ADD 全由十六进制数字组成，`0xADD` 整个是二进制常量。
+                let hexadecimal = *keyword == "ADD" && text.starts_with("0X");
+                text == *keyword || (after_literal && !hexadecimal && text.ends_with(keyword))
             })
     }
 
+    /// 第 `i` 个词是否开始一条须结合前后的词才能识别的写语句。
+    ///
+    /// CONVERSATION、SEND、RECEIVE、MOVE、LOG 不是保留字，可以不加引号作名称。SEND、RECEIVE、MOVE 不能
+    /// 直接跟在查询后面，但在 BEGIN、IF、ELSE、WHILE 和标签之后不需要分号，RECEIVE 还能放在 WAITFOR 的括号里。
+    fn is_contextual_write_at(&self, tokens: &[SqlToken], i: usize) -> bool {
+        // 名称后面可以出现、语句的参数不能以其开头的词。
+        const AFTER_NAME: &[&str] = &[
+            ",",
+            ")",
+            ";",
+            "FROM",
+            "WHERE",
+            "ORDER",
+            "FOR",
+            "OPTION",
+            "UNION",
+            "EXCEPT",
+            "INTERSECT",
+            "SELECT",
+        ];
+        let is = |i: usize, words: &[&str]| {
+            tokens
+                .get(i)
+                .is_some_and(|token| words.iter().any(|word| token.is(word)))
+        };
+        let has_argument = |i: usize| i < tokens.len() && !is(i, AFTER_NAME);
+        let follows = |keywords: &[&str]| (0..i).any(|j| self.is_keyword_at(tokens, j, keywords));
+        let nested =
+            || follows(&["BEGIN", "IF", "WHILE", "WAITFOR"]) || (0..i).any(|j| tokens[j].is(":"));
+        let starts = |keyword| self.is_keyword_at(tokens, i, &[keyword]);
+
+        // `CASE ... END conversation` 中的 conversation 是别名。
+        (starts("END") && is(i + 1, &["CONVERSATION"]) && has_argument(i + 2))
+            || (starts("BEGIN") && is(i + 1, &["DIALOG", "CONVERSATION"]))
+            || (starts("SEND") && is(i + 1, &["ON"]) && is(i + 2, &["CONVERSATION"]) && nested())
+            || (starts("MOVE") && is(i + 1, &["CONVERSATION"]) && has_argument(i + 2) && nested())
+            || (starts("RECEIVE") && has_argument(i + 1) && nested())
+            // RAISERROR ... WITH LOG 写入服务器错误日志。
+            || (i > 0 && starts("LOG") && is(i - 1, &["WITH", ","]) && follows(&["RAISERROR"]))
+    }
+
     /// T-SQL 语句之间可以不写分号，`SELECT 1 DELETE FROM t` 是两条语句，因此检查整个批处理。
-    /// 下列关键字都是保留字，未加引号出现即为语句。少数写语句以非保留字开头（如 DISABLE TRIGGER），
-    /// 它们前面必须有分号，由分号后的首个关键字拦截。
+    /// 下列关键字都是保留字，未加引号出现即为语句，其中 TRIGGER 用来识别 ENABLE/DISABLE TRIGGER。
+    /// 其余写语句由 `is_contextual_write_at` 识别；分号之后则只允许以查询、DECLARE 和 SET 开头。
     pub fn batch_contains_write(&self, sql: &str) -> bool {
         const WRITE_KEYWORDS: &[&str] = &[
             "INSERT",
@@ -579,6 +657,11 @@ impl SqlServerDialect {
             "RECONFIGURE",
             "WRITETEXT",
             "UPDATETEXT",
+            "ADD",
+            "TRIGGER",
+            "CHECKPOINT",
+            "SETUSER",
+            "REVERT",
         ];
         let text = self.with_ascii_separators(sql);
         let tokens = tokens_without_comments(&text, true);
@@ -601,7 +684,9 @@ impl SqlServerDialect {
                 && tokens
                     .get(i + 1)
                     .is_some_and(|next| next.is("JOIN") || next.is("UNION"));
-            if !hint && self.is_keyword_at(&tokens, i, WRITE_KEYWORDS) {
+            if (!hint && self.is_keyword_at(&tokens, i, WRITE_KEYWORDS))
+                || self.is_contextual_write_at(&tokens, i)
+            {
                 return true;
             }
         }
@@ -655,6 +740,32 @@ pub const SQLSERVER_DIALECT: SqlServerDialect = SqlServerDialect;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mysql_prepares_only_queries_unaffected_by_it() {
+        for sql in [
+            "SELECT f FROM t",
+            "-- 注释\n(select f from t)",
+            "WITH c AS (SELECT 1) SELECT * FROM c",
+            "TABLE t",
+            "SELECT f, '10:20', DATE_FORMAT(d, '%H:%i'), @n := 1 FROM t",
+        ] {
+            assert!(MYSQL_DIALECT.query_can_be_prepared(sql), "{sql}");
+        }
+        for sql in [
+            "",
+            "SHOW TABLES",
+            "CALL p()",
+            "UPDATE t SET f = 1",
+            "EXPLAIN SELECT f FROM t",
+            "/*!50000 SELECT f FROM t */",
+            "SELECT f FROM t WHERE id = :id",
+            r"SELECT f, '\', ':a' FROM t",
+            "SELECT @@session.Error_Count",
+        ] {
+            assert!(!MYSQL_DIALECT.query_can_be_prepared(sql), "{sql}");
+        }
+    }
 
     #[test]
     fn postgres_identifier_uses_double_quotes_and_escapes_quotes() {
@@ -942,6 +1053,97 @@ mod tests {
             assert!(
                 !SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
                 "{sql} should be rejected on read-only connections"
+            );
+        }
+    }
+
+    /// 均在 SQL Server 2022 上确认：查询之后不写分号也会执行。
+    #[test]
+    fn sqlserver_read_only_rejects_writes_without_separator() {
+        for sql in [
+            "SELECT 1 ADD SENSITIVITY CLASSIFICATION TO dbo.t.a WITH (LABEL = 'x')",
+            "SELECT 1ADD SENSITIVITY CLASSIFICATION TO dbo.t.a WITH (LABEL = 'x')",
+            "SELECT 1.ADD SENSITIVITY CLASSIFICATION TO dbo.t.a WITH (LABEL = 'x')",
+            "SELECT 1.e5ADD SENSITIVITY CLASSIFICATION TO dbo.t.a WITH (LABEL = 'x')",
+            "SELECT 0xADD ADD SIGNATURE TO p BY CERTIFICATE c",
+            "SELECT 1 a ADD COUNTER SIGNATURE TO p BY CERTIFICATE c",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c) ADD SIGNATURE TO p BY CERTIFICATE c",
+            "SELECT 1 CHECKPOINT",
+            "SELECT 1 SETUSER 'u'",
+            "SELECT 1 REVERT",
+            "SELECT 1 a RAISERROR('x', 1, 1) WITH LOG",
+            "SELECT 1 a RAISERROR('x', 1, 1) WITH NOWAIT, log SELECT 2",
+            // 会话句柄可以是任意常量表达式。
+            "SELECT 1 a END CONVERSATION @h",
+            "SELECT 1 a END /* c */ conversation -- c\n@h WITH CLEANUP",
+            "SELECT 1 a　END　CONVERSATION　@h",
+            "SELECT 1 a END CONVERSATION '00000000-0000-0000-0000-000000000000'",
+            "SELECT 1 a END CONVERSATION N'00000000-0000-0000-0000-000000000000'",
+            "SELECT 1 a END CONVERSATION (@h)",
+            "SELECT 1 a END CONVERSATION CAST(@h AS uniqueidentifier)",
+            "SELECT 1e5END CONVERSATION @h",
+            "SELECT $1END CONVERSATION @h",
+            "SELECT CASE WHEN 1 = 1 THEN 1 END conversation END CONVERSATION @h",
+            // `a‿case` 是一个标识符，不是 CASE 表达式的开头。
+            "SELECT 1 a‿case END CONVERSATION @h",
+            "SELECT 1 a BEGIN DIALOG @h FROM SERVICE s TO SERVICE 's'",
+            "SELECT 1BEGIN DIALOG CONVERSATION @h FROM SERVICE s TO SERVICE 's'",
+            "SELECT 1 a BEGIN CONVERSATION TIMER (@h) TIMEOUT = 5",
+            // 以下语句的首个词不是保留字，只能跟在流程控制之后。
+            "SELECT 1 a BEGIN SEND ON CONVERSATION @h ('m') END",
+            "SELECT 1 a IF 1 = 1SEND ON CONVERSATION (@h, @g) ('m')",
+            "SELECT 1 a IF 1 = 1 MOVE CONVERSATION @h TO @g",
+            "SELECT 1 a WHILE 1 = 1 RECEIVE * FROM q",
+            "SELECT 1 a IF 1 = 1.RECEIVE TOP (1) message_body FROM q",
+            "SELECT 1 a IF 1 = @a‿select RECEIVE @m = message_body FROM q",
+            "SELECT 1 a IF 1 = 0 SELECT 2 ELSE RECEIVE message_body FROM q",
+            "SELECT 1 a BEGIN TRY RECEIVE * FROM q END TRY BEGIN CATCH END CATCH",
+            "SELECT 1 a BEGIN TRY SELECT 1 END TRY BEGIN CATCH RECEIVE * FROM q END CATCH",
+            "SELECT 1 a WAITFOR (RECEIVE * FROM q), TIMEOUT 10",
+            "SELECT 1 a x: RECEIVE * FROM q",
+            "SELECT 1 a BEGIN DISABLE TRIGGER tr ON t END",
+            "SELECT 1 a IF 1 = 1 ENABLE TRIGGER ALL ON ALL SERVER",
+        ] {
+            assert!(
+                !SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+            assert!(SQLSERVER_DIALECT.batch_contains_write(sql), "{sql}");
+            assert!(!SQLSERVER_DIALECT.leaves_session_unchanged(sql), "{sql}");
+        }
+    }
+
+    /// 均在 SQL Server 2022 上确认语法有效。
+    #[test]
+    fn sqlserver_read_only_queries_may_use_unreserved_words_as_names() {
+        for sql in [
+            "SELECT CASE WHEN 1 = 1 THEN 1 END conversation",
+            "SELECT CASE WHEN 1 = 1 THEN 1 END conversation;",
+            "SELECT CASE WHEN 1 = 1 THEN 1e5END conversation, 2 b",
+            "SELECT CASE WHEN 1 = 1 THEN 1 END conversation FROM t ORDER BY conversation",
+            "SELECT CASE WHEN 1 = 1 THEN 1 END conversation WHERE 1 = 1",
+            "SELECT CASE WHEN 1 = 1 THEN 1 END conversation UNION SELECT 1",
+            "SELECT CASE WHEN 1 = 1 THEN 1 END conversation FOR XML PATH",
+            "SELECT CASE WHEN 1 = 1 THEN 1 END conversation OPTION (MAXDOP 1)",
+            "SELECT CASE WHEN 1 = 1 THEN 1 END conversation SELECT 2",
+            "SELECT * FROM (SELECT CASE WHEN 1 = 1 THEN 1 END conversation) x",
+            "SELECT CASE WHEN 1 = 1 THEN 1 END AS conversation, CASE WHEN 1 = 1 THEN 1 END [END]",
+            "SELECT send, receive, move, get, conversation, dialog, enable, disable FROM t",
+            "SELECT 1 send, 2 AS receive, t.move conversation, log(2) log FROM t",
+            "SELECT * FROM send JOIN receive ON receive.id = send.id",
+            "SELECT * FROM a JOIN b send ON conversation = 1",
+            "SELECT receive * 2 FROM t receive",
+            "SELECT * FROM t conversation (NOLOCK)",
+            "WITH receive AS (SELECT 1 a), conversation (id) AS (SELECT 2) SELECT * FROM receive",
+            "SELECT 'END CONVERSATION @h', [ADD], \"trigger\" -- ADD SIGNATURE\nFROM t /* CHECKPOINT */",
+            "SELECT 0xADD, 0x0add a",
+            "SELECT 1 last_add, t.address, @revert, #add.a FROM #add",
+            "SELECT 1 a IF 1 = 1 SELECT receive, move conversation FROM t",
+            "SELECT 1 a WAITFOR DELAY '0:0:0' PRINT 'x' RAISERROR('x', 1, 1) WITH NOWAIT",
+        ] {
+            assert!(
+                SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be allowed on read-only connections"
             );
         }
     }
@@ -1329,6 +1531,88 @@ mod tests {
             assert!(
                 !SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
                 "{sql} should be rejected on read-only connections"
+            );
+        }
+    }
+
+    #[test]
+    fn only_sqlserver_read_only_queries_may_parenthesize_the_query_after_ctes() {
+        for sql in [
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c)",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c);",
+            "WITH c AS (SELECT 1 n) (((SELECT * FROM c)))",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c) ORDER BY n",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c) UNION ALL (SELECT 2)",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c) UNION ALL SELECT 2 ORDER BY n DESC",
+            "WITH c AS (SELECT 1 n) ((SELECT * FROM c) UNION ALL (SELECT 2)) EXCEPT (SELECT 1)",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c) OPTION (MAXDOP 1)",
+            "WITH c (n) AS (SELECT 1), d AS (SELECT 2 n) (SELECT * FROM c, d)",
+            "WITH XMLNAMESPACES ('urn:a' AS a) (SELECT 1 AS n)",
+            "WITH XMLNAMESPACES ('urn:a' AS a), c AS (SELECT 1 n) (SELECT * FROM c) FOR XML PATH('r')",
+            // 注释、字符串和带引号的名称中的括号与写语句不影响判断。
+            "WITH c AS (SELECT 1 n)/* ) */(-- (\n(SELECT ') DELETE FROM t' [)], \"(\" FROM c))",
+        ] {
+            assert!(
+                SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql}"
+            );
+            assert!(SQLSERVER_DIALECT.leaves_session_unchanged(sql), "{sql}");
+            assert!(
+                !SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql}"
+            );
+        }
+        assert!(!SQLSERVER_DIALECT
+            .leaves_session_unchanged("WITH c AS (SELECT 1 n) (SELECT * FROM c) BEGIN TRAN"));
+    }
+
+    #[test]
+    fn read_only_parenthesized_queries_after_ctes_do_not_hide_writes() {
+        for sql in [
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c) DELETE FROM t",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c); DELETE FROM t",
+            "WITH c AS (SELECT 1 n) ((SELECT * FROM c)) UNION ALL (SELECT 2) DELETE FROM t",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c) ORDER BY n UPDATE t SET a = 1",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c)\nEXEC sp_rename 'a', 'b'",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c); DISABLE TRIGGER tr ON t",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c)　DELETE　FROM t",
+            "WITH c AS (SELECT 1 n) (SELECT 1DELETE FROM t)",
+            "WITH c AS (SELECT 1 n) (SELECT * INTO t2 FROM c)",
+            "WITH c AS (SELECT 1 n) ((SELECT * INTO t2 FROM c))",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c) UNION ALL (SELECT * INTO t2 FROM c)",
+            "WITH c AS (SELECT 1 n) DELETE FROM t",
+            "WITH c AS (SELECT 1 n) (DELETE FROM t)",
+            "WITH c AS (SELECT 1 n) (/* SELECT */ DELETE FROM t)",
+            "WITH c AS (SELECT 1 n) (SELECT ')' FROM c /* ) */) -- (\nDELETE FROM t",
+            "WITH c AS (SELECT ') (SELECT 1)') DELETE FROM t",
+            "WITH c AS (SELECT 1 n /* ) (SELECT 1) */) DELETE FROM t",
+            "WITH c AS (DELETE FROM t) (SELECT * FROM c)",
+            "WITH XMLNAMESPACES ('urn:a' AS a) (SELECT 1 AS n) DELETE FROM t",
+            "WITH XMLNAMESPACES ('urn:a' AS a) (SELECT 1 AS n INTO t2)",
+            // 括号不配对，或括号中不是查询。
+            "WITH c AS (SELECT 1 n (SELECT * FROM c)",
+            "WITH c AS (SELECT 1 n)) (SELECT * FROM c)",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c",
+            "WITH c AS (SELECT 1 n) ((SELECT * FROM c)",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c))",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c) UNION ALL (SELECT 2",
+            "WITH c AS (SELECT 1 n) (SELECT * FROM c /* ) */",
+            "WITH c AS (SELECT 1 n) (SELECT ')' FROM c",
+            "WITH c AS (SELECT 1 n), (SELECT * FROM c)",
+            "WITH c (SELECT * FROM c)",
+            "WITH c AS (SELECT 1 n) ()",
+            "WITH c AS (SELECT 1 n) (",
+            "WITH c AS (SELECT 1 n) (VALUES (1))",
+            "WITH c AS (SELECT 1 n) (WITH d AS (SELECT 2 m) SELECT * FROM d)",
+        ] {
+            assert!(
+                !SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql}"
+            );
+            assert!(!SQLSERVER_DIALECT.leaves_session_unchanged(sql), "{sql}");
+            assert!(
+                !SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql}"
             );
         }
     }

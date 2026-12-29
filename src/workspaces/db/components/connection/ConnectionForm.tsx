@@ -408,6 +408,11 @@ export function ConnectionForm() {
           <SslTlsSection
             enabled={values.useSsl}
             databaseBrand={typeMeta.label}
+            disabledDescription={
+              databaseType === "sqlserver"
+                ? "未勾选时，SQL Server 只加密登录过程，且不校验服务器证书，仅建议在可信内网使用。"
+                : undefined
+            }
             values={values}
             errors={errors}
             onEnabledChange={(useSsl) => update({ useSsl })}

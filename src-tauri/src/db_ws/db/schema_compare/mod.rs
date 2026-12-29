@@ -293,6 +293,8 @@ fn reordered_columns(
 fn changed_fields(
     source: &ColumnSnapshot,
     target: &ColumnSnapshot,
+    source_columns: &[(String, ColumnSnapshot)],
+    target_columns: &[(String, ColumnSnapshot)],
     reordered: bool,
 ) -> Vec<String> {
     let checks = [
@@ -302,8 +304,8 @@ fn changed_fields(
         (
             "default_value",
             !default_values_equal(
-                source.default_value.as_deref(),
-                target.default_value.as_deref(),
+                mysql::comparable_default(source, source_columns).as_deref(),
+                mysql::comparable_default(target, target_columns).as_deref(),
             ),
         ),
         ("primary_key", source.primary_key != target.primary_key),
@@ -402,6 +404,8 @@ fn compare_columns(
 
     build_column_differences(
         columns,
+        source_columns,
+        target_columns,
         &reordered_columns(column_order, source_columns, target_columns),
     )
 }
@@ -417,14 +421,21 @@ pub(crate) fn compare_table_columns(
 
 fn build_column_differences(
     columns: BTreeMap<String, (Option<ColumnSnapshot>, Option<ColumnSnapshot>)>,
+    source_columns: &[(String, ColumnSnapshot)],
+    target_columns: &[(String, ColumnSnapshot)],
     reordered: &BTreeSet<String>,
 ) -> Vec<ColumnDiff> {
     let mut differences = columns
         .into_iter()
         .filter_map(|(name, (source, target))| match (&source, &target) {
             (Some(source_details), Some(target_details)) => {
-                let changed_fields =
-                    changed_fields(source_details, target_details, reordered.contains(&name));
+                let changed_fields = changed_fields(
+                    source_details,
+                    target_details,
+                    source_columns,
+                    target_columns,
+                    reordered.contains(&name),
+                );
                 (!changed_fields.is_empty()).then_some(ColumnDiff {
                     name,
                     status: SchemaDiffStatus::Changed,

@@ -1,8 +1,9 @@
 //! MySQL 的 SQL 编辑器：执行语句、执行计划与会话信息。
 
 use crate::db_ws::db::connection::get_conn_with_retry;
+use crate::db_ws::db::dialect::MYSQL_DIALECT;
 use crate::db_ws::db::mysql_query::{finish_mysql_execution, MysqlQueryGuard};
-use crate::db_ws::db::mysql_value::mysql_row_to_json;
+use crate::db_ws::db::mysql_value::{is_rounded_float, mysql_result_row_to_json};
 use crate::db_ws::db::result_budget::ResultBudget;
 use crate::db_ws::db::sql_execution::{
     ResultSink, ScriptOutcome, SqlExecution, SqlScript, StatementResults, TransactionEnd,
@@ -15,7 +16,7 @@ use crate::db_ws::db::sql_utils::{
 use crate::db_ws::models::types::{SessionInfo, SqlExecuteResult};
 use mysql_async::consts::StatusFlags;
 use mysql_async::prelude::*;
-use mysql_async::{ChangeUserOpts, Pool, Row, Value as MyValue};
+use mysql_async::{ChangeUserOpts, Pool, QueryResult, Row, Statement, Value as MyValue};
 use std::future::Future;
 use std::sync::Arc;
 
@@ -142,15 +143,55 @@ async fn fetch_grant_write_capable(conn: &mut mysql_async::Conn) -> bool {
     false
 }
 
-/// 执行语句并依次回传服务器返回的每个结果。是否为查询以服务器返回的列为准：
-/// CALL、CHECK TABLE 等语句同样返回行，语句开头还可能是注释或括号。
+fn execution_failed(error: mysql_async::Error) -> String {
+    format!("执行 SQL 失败: {}", error)
+}
+
+/// 查询的结果含有会被文本协议舍入的 `FLOAT` 列时，返回预处理好的语句，供改用二进制协议执行。
+/// 预处理不会执行语句。服务器不能预处理时返回 `None`，由文本协议执行并给出原本的结果或错误。
+async fn prepare_rounded_float_query(
+    conn: &mut mysql_async::Conn,
+    sql: &str,
+) -> Result<Option<Statement>, String> {
+    if !MYSQL_DIALECT.query_can_be_prepared(sql) {
+        return Ok(None);
+    }
+    let statement = match conn.prep(sql).await {
+        Ok(statement) => statement,
+        Err(mysql_async::Error::Server(_)) => return Ok(None),
+        Err(error) => return Err(execution_failed(error)),
+    };
+    // 原文中的 `?` 在文本协议下是语法错误，不能当作参数。
+    if statement.num_params() == 0 && statement.columns().iter().any(is_rounded_float) {
+        return Ok(Some(statement));
+    }
+    conn.close(statement).await.map_err(execution_failed)?;
+    Ok(None)
+}
+
+/// 执行语句并依次回传服务器返回的每个结果。
 async fn run_statement(
     conn: &mut mysql_async::Conn,
     sql: &str,
     results: &mut StatementResults<'_>,
 ) -> Result<(), String> {
-    let failed = |e: mysql_async::Error| format!("执行 SQL 失败: {}", e);
-    let mut result = conn.query_iter(sql).await.map_err(failed)?;
+    let Some(statement) = prepare_rounded_float_query(conn, sql).await? else {
+        let result = conn.query_iter(sql).await.map_err(execution_failed)?;
+        return push_results(result, results).await;
+    };
+    let result = conn
+        .exec_iter(&statement, ())
+        .await
+        .map_err(execution_failed)?;
+    push_results(result, results).await?;
+    conn.close(statement).await.map_err(execution_failed)
+}
+
+/// 是否为查询以服务器返回的列为准：CALL、CHECK TABLE 等语句同样返回行，语句开头还可能是注释或括号。
+async fn push_results<P: Protocol>(
+    mut result: QueryResult<'_, 'static, P>,
+    results: &mut StatementResults<'_>,
+) -> Result<(), String> {
     while let Some(columns) = result.columns() {
         // 须在继续读取之前取得，否则会变成下一个结果的影响行数。
         let affected = result.affected_rows();
@@ -158,8 +199,8 @@ async fn run_statement(
         let mut budget = ResultBudget::default();
         budget.add_columns(&columns)?;
         let mut rows = Vec::new();
-        while let Some(row) = result.next().await.map_err(failed)? {
-            let values = mysql_row_to_json(&row, columns.len());
+        while let Some(row) = result.next().await.map_err(execution_failed)? {
+            let values = mysql_result_row_to_json(&row);
             budget.add_row(&values)?;
             rows.push(values);
         }
@@ -170,7 +211,7 @@ async fn run_statement(
         }
     }
     // 驱动读完一个结果集时会接着读下一个的开头，此时的错误（如 CALL 中途失败）留到再次读取才返回。
-    result.next().await.map_err(failed)?;
+    result.next().await.map_err(execution_failed)?;
     Ok(())
 }
 
@@ -439,3 +480,7 @@ mod tests {
         ));
     }
 }
+
+#[cfg(test)]
+#[path = "mysql_sql_float_tests.rs"]
+mod float_tests;

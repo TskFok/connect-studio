@@ -542,6 +542,18 @@ describe("ConnectionForm database type defaults", () => {
     expect(screen.queryByText("请输入连接名称")).toBeNull();
   });
 
+  it("只有 SQL Server 未勾选 SSL 时，说明不校验服务器证书", async () => {
+    const note = /SQL Server 只加密登录过程，且不校验服务器证书/;
+    render(<ConnectionForm />);
+    expect(screen.queryByText(note)).toBeNull();
+
+    await selectOption("数据库类型", "SQL Server");
+    expect(screen.getByText(note)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("checkbox", { name: "使用 SSL / TLS" }));
+    expect(screen.queryByText(note)).toBeNull();
+  });
+
   it("切换到不需要 CA 的 SSL 模式后，不再提示缺少 CA 证书", async () => {
     render(<ConnectionForm />);
     fireEvent.click(screen.getByRole("checkbox", { name: "使用 SSL / TLS" }));
