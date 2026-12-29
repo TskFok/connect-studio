@@ -6,3 +6,4 @@
 pub(crate) mod local_paths;
 pub(crate) mod master_key;
 pub(crate) mod ssh_transport;
+pub(crate) mod system_proxy;

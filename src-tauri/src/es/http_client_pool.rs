@@ -112,7 +112,7 @@ impl HttpClientPool {
         if let Some(client) = self.state.lock().ai.clone() {
             return Ok(client);
         }
-        let client = crate::system_proxy::client_builder()
+        let client = crate::shared::system_proxy::client_builder()
             .timeout(Duration::from_secs(120))
             .connect_timeout(Duration::from_secs(15))
             .redirect(reqwest::redirect::Policy::none())

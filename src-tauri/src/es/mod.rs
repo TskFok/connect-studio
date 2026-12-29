@@ -857,7 +857,7 @@ fn es_http_client_builder_with_ca(
     ca_bytes: Option<&[u8]>,
 ) -> Result<reqwest::ClientBuilder, String> {
     let mode = resolve_tls_mode(tls, insecure_tls);
-    let mut builder = crate::system_proxy::client_builder()
+    let mut builder = crate::shared::system_proxy::client_builder()
         .timeout(Duration::from_secs(60))
         .connect_timeout(Duration::from_secs(15))
         .redirect(reqwest::redirect::Policy::none());

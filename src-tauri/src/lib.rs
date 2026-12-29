@@ -14,7 +14,6 @@ mod macos_menu;
 pub mod redis_ws;
 pub(crate) mod shared;
 mod startup;
-mod system_proxy;
 mod terminal;
 mod ws_client;
 

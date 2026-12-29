@@ -81,7 +81,7 @@ fn build_http_client(
     kind: ClientKind,
     ignore_tls_certificate_errors: bool,
 ) -> Result<reqwest::Client, reqwest::Error> {
-    let builder = crate::system_proxy::client_builder();
+    let builder = crate::shared::system_proxy::client_builder();
     // 测试只访问本机服务，不受开发机代理环境变量影响；经代理转发会改变连接数等断言结果。
     #[cfg(test)]
     let builder = builder.no_proxy();
