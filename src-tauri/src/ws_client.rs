@@ -3,7 +3,7 @@
 //! 与 HTTP / SSE 一样由 Rust 发起，并按连接决定是否校验证书；
 //! `tauri-plugin-websocket` 的 TLS 配置在插件初始化时就已固定，无法按连接切换。
 
-use crate::db_ws::db::tls::insecure_client_config;
+use crate::shared::tls::insecure_client_config;
 use base64::{engine::general_purpose::STANDARD, Engine as _};
 use futures_util::{
     stream::{SplitSink, SplitStream},

@@ -1,9 +1,15 @@
 //! 共享数据库 TLS 策略的回归测试：在内存中执行真实 rustls 握手，不监听端口、不连接数据库。
 use super::*;
-use rustls::server::{ResolvesServerCert, WebPkiClientVerifier};
+use crate::shared::tls::{parse_pkcs12_identity, ring_provider};
+use rustls::pki_types::{
+    pem::PemObject, CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName,
+};
+use rustls::server::{ParsedCertificate, ResolvesServerCert, WebPkiClientVerifier};
 use rustls::sign::CertifiedKey;
 use rustls::{ServerConfig, SupportedProtocolVersion};
+use std::fs;
 use std::io::{Cursor, Write as _};
+use std::sync::Arc;
 
 const HOST: &str = "db-connect.test";
 const PKCS12_PASSWORD: &str = "fixture-pass";
