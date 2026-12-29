@@ -14,11 +14,11 @@ vi.mock("monaco-editor/esm/vs/editor/editor.worker.js?worker", () => ({
   },
 }));
 
-import { configureMonaco, monaco } from "../../../../utils/monaco-runtime";
+import { configureMonaco, monaco } from "../utils/monaco-runtime";
 
 it("ES 和 DB 只配置一次 Monaco loader，并共用本地 Worker 工厂", async () => {
   configureMonaco();
-  const { setupMonacoEditor } = await import("@db/utils/monacoSetup");
+  const { setupMonacoEditor } = await import("../workspaces/db/utils/monacoSetup");
   setupMonacoEditor();
   configureMonaco();
 

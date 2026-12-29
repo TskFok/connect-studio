@@ -109,7 +109,7 @@ connect-studio/
 ├── tsconfig.json              # TypeScript 编译配置
 ├── vite.config.ts             # Vite 开发、构建与 Vitest 配置（默认端口 1420）
 ├── docs/plans/                # 各工作台迁移与 UI 收敛方案
-├── scripts/                   # 发布脚本与依赖安全补丁
+├── scripts/                   # 发布脚本、ESLint 规则与依赖安全补丁
 ├── src/
 │   ├── main.ts                # 应用启动、工作台切换、快捷键与 URL 调试参数
 │   ├── components/            # 跨工作台共用的 UI 组件库（ui）、连接管理、连接编辑与错误边界组件

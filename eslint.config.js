@@ -1,6 +1,7 @@
 import globals from "globals";
 import reactHooks from "eslint-plugin-react-hooks";
 import tseslint from "typescript-eslint";
+import layerBoundaries from "./scripts/eslint/layer-boundaries.mjs";
 
 const ANTD_RESTRICTIONS = [
   {
@@ -30,6 +31,7 @@ export default tseslint.config(
     plugins: {
       "@typescript-eslint": tseslint.plugin,
       "react-hooks": reactHooks,
+      studio: { rules: { "layer-boundaries": layerBoundaries } },
     },
     rules: {
       // Hooks 调用顺序与依赖数组：tsc 查不出来，写错会导致闭包过期或无限渲染。
@@ -47,6 +49,8 @@ export default tseslint.config(
           ],
         },
       ],
+      // 依赖方向：外壳 → 各工作台 → 共享目录。测试代码不例外，跨工作台的测试放在 src/views。
+      "studio/layer-boundaries": "error",
       // UI 技术栈收敛（docs/plans/ui-stack-convergence.md）：组件库为 Radix + Tailwind，图标统一用 lucide。
       "no-restricted-imports": ["error", { patterns: ANTD_RESTRICTIONS }],
     },
