@@ -1,4 +1,4 @@
-use crate::master_key::{KeyDomain, MasterKeyProvider};
+use crate::shared::master_key::{KeyDomain, MasterKeyProvider};
 use aes_gcm::{
     aead::{Aead, KeyInit, Payload},
     Aes256Gcm, Nonce,
@@ -130,7 +130,7 @@ impl ApiVault {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::master_key::test_support::MemoryMasterKeyStore;
+    use crate::shared::master_key::test_support::MemoryMasterKeyStore;
     use std::sync::Arc;
 
     fn vault() -> ApiVault {

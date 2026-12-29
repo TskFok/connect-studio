@@ -37,7 +37,7 @@ struct SecretsVault {
 
 pub fn init_es_vault(
     app_handle: &tauri::AppHandle,
-    master_key: &Arc<crate::master_key::MasterKeyProvider>,
+    master_key: &Arc<crate::shared::master_key::MasterKeyProvider>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let app_data_dir = app_handle
         .path()

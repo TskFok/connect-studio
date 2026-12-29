@@ -12,7 +12,6 @@ mod local_paths;
 mod logging;
 #[cfg(target_os = "macos")]
 mod macos_menu;
-pub(crate) mod master_key;
 pub mod redis_ws;
 pub(crate) mod shared;
 mod startup;

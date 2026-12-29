@@ -9,7 +9,7 @@ use rusqlite::Connection;
 use std::path::Path;
 use tauri::{AppHandle, Manager, Runtime, State};
 
-use crate::master_key::MasterKeyProvider;
+use crate::shared::master_key::MasterKeyProvider;
 
 pub struct Database(pub Mutex<Connection>);
 

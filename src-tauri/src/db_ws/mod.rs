@@ -6,7 +6,7 @@ pub mod models;
 pub mod terminal_ssh;
 pub mod util;
 
-use crate::master_key::MasterKeyProvider;
+use crate::shared::master_key::MasterKeyProvider;
 use db::connection::ConnectionManager;
 use std::collections::HashMap;
 use std::path::PathBuf;

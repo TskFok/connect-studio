@@ -14,8 +14,8 @@ use ring::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    master_key::{KeyDomain, MasterKeyError, MasterKeyProvider, KEYRING_SERVICE},
     redis_ws::error::AppError,
+    shared::master_key::{KeyDomain, MasterKeyError, MasterKeyProvider, KEYRING_SERVICE},
 };
 
 use super::{
@@ -406,7 +406,7 @@ pub(crate) mod test_support {
 #[cfg(test)]
 mod tests {
     use super::{test_support::MemoryKeys, *};
-    use crate::master_key::test_support::MemoryMasterKeyStore;
+    use crate::shared::master_key::test_support::MemoryMasterKeyStore;
     use std::sync::atomic::Ordering;
 
     struct EmptyLegacy;

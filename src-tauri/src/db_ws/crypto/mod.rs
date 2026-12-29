@@ -1,7 +1,7 @@
 //! 连接凭证加密模块
 //!
 //! 使用 AES-256-GCM 加密敏感数据，密钥由 Connect Studio 统一进程主密钥
-//! (`crate::master_key::MasterKeyProvider`) 通过 HKDF-SHA256 派生 (`KeyDomain::DbVault`)。
+//! (`crate::shared::master_key::MasterKeyProvider`) 通过 HKDF-SHA256 派生 (`KeyDomain::DbVault`)。
 
 use aes_gcm::{
     aead::{Aead, KeyInit},
@@ -11,7 +11,7 @@ use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
 use rand_core::RngCore;
 use std::sync::{Arc, OnceLock};
 
-use crate::master_key::{KeyDomain, MasterKeyProvider};
+use crate::shared::master_key::{KeyDomain, MasterKeyProvider};
 
 const NONCE_SIZE: usize = 12;
 const KEY_SIZE: usize = 32;

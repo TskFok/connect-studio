@@ -1128,7 +1128,7 @@ fn ensure_grants(conn: &Connection) -> Result<(), String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::master_key::{test_support::MemoryMasterKeyStore, MasterKeyProvider};
+    use crate::shared::master_key::{test_support::MemoryMasterKeyStore, MasterKeyProvider};
 
     pub(crate) fn vault() -> ApiVault {
         ApiVault::new(&MasterKeyProvider::new(Arc::new(

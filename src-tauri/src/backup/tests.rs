@@ -356,7 +356,7 @@ fn es_credentials_append_in_merge_and_replace_completely_in_replace() {
 }
 
 fn test_api_vault(byte: u8) -> ApiVault {
-    use crate::master_key::{test_support::MemoryMasterKeyStore, MasterKeyProvider};
+    use crate::shared::master_key::{test_support::MemoryMasterKeyStore, MasterKeyProvider};
     let provider = MasterKeyProvider::new(std::sync::Arc::new(MemoryMasterKeyStore::with_key(
         vec![byte; 32],
     )));

@@ -5,7 +5,7 @@ use std::{
 
 use tauri::Manager;
 
-use crate::master_key::MasterKeyProvider;
+use crate::shared::master_key::MasterKeyProvider;
 
 pub mod commands;
 pub mod domain;

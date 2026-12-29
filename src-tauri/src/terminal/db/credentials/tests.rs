@@ -1,5 +1,7 @@
 use super::*;
-use crate::master_key::{test_support::MemoryMasterKeyStore, MasterKeyError, MasterKeyStore};
+use crate::shared::master_key::{
+    test_support::MemoryMasterKeyStore, MasterKeyError, MasterKeyStore,
+};
 use crate::terminal::db::{connection, migration};
 use crate::terminal::models::UpdateConnectionRequest;
 use std::path::{Path, PathBuf};

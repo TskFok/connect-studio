@@ -94,7 +94,7 @@ pub(crate) fn insert_project(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::master_key::{test_support::MemoryMasterKeyStore, MasterKeyProvider};
+    use crate::shared::master_key::{test_support::MemoryMasterKeyStore, MasterKeyProvider};
     use serde_json::json;
     use std::sync::Arc;
 

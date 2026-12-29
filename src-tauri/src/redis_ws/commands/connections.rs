@@ -1343,9 +1343,11 @@ mod tests {
 
     #[tokio::test]
     async fn connection_commands_use_initialized_vault_without_keychain_access() {
-        use crate::master_key::{test_support::MemoryMasterKeyStore, KeyDomain, MasterKeyProvider};
         use crate::redis_ws::persistence::{
             CredentialVault, MemoryKeys, NoopSecretStore, SharedMasterVaultKeyStore,
+        };
+        use crate::shared::master_key::{
+            test_support::MemoryMasterKeyStore, KeyDomain, MasterKeyProvider,
         };
         use tauri::Manager;
 

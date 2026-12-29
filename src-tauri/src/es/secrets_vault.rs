@@ -15,10 +15,10 @@ use ring::{
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    master_key::{KeyDomain, MasterKeyProvider, KEYRING_SERVICE},
     redis_ws::persistence::private_file::{
         lock_private_file, prepare_private_dir_and_files, read_private_file, write_private_file,
     },
+    shared::master_key::{KeyDomain, MasterKeyProvider, KEYRING_SERVICE},
 };
 
 use super::{
@@ -394,11 +394,11 @@ mod tests {
     use super::*;
     use crate::{
         es::ConnectionPasswordHint,
-        master_key::test_support::MemoryMasterKeyStore,
         redis_ws::persistence::{
             ConnectionSecrets, CredentialVault, MemoryKeys, NoopSecretStore, SecretStore,
             SharedMasterVaultKeyStore,
         },
+        shared::master_key::test_support::MemoryMasterKeyStore,
         terminal::db::{connection, migration},
     };
     use std::sync::atomic::{AtomicUsize, Ordering};

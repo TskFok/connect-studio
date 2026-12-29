@@ -12,9 +12,8 @@ use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
 use crate::{
-    api_store, api_vault, db_ws, es,
-    master_key::{MasterKeyError, MasterKeyProvider},
-    redis_ws,
+    api_store, api_vault, db_ws, es, redis_ws,
+    shared::master_key::{MasterKeyError, MasterKeyProvider},
     terminal::{
         self,
         commands::{settings, wallpaper},
@@ -238,7 +237,7 @@ pub(crate) fn show_failures(app: &AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::master_key::{test_support::MemoryMasterKeyStore, KeyDomain, KEY_BYTES};
+    use crate::shared::master_key::{test_support::MemoryMasterKeyStore, KeyDomain, KEY_BYTES};
     use std::sync::atomic::Ordering;
 
     fn provider(store: MemoryMasterKeyStore) -> (Arc<MemoryMasterKeyStore>, MasterKeyProvider) {

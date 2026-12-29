@@ -7,7 +7,7 @@ use rusqlite::{functions::FunctionFlags, Connection, OptionalExtension, Transact
 use std::sync::Arc;
 use thiserror::Error;
 
-use crate::master_key::{KeyDomain, MasterKeyError, MasterKeyProvider, KEYRING_SERVICE};
+use crate::shared::master_key::{KeyDomain, MasterKeyError, MasterKeyProvider, KEYRING_SERVICE};
 
 const VERSION_KEY: &str = "credential_encryption_version";
 const VERSION_LEGACY: &str = "1";
@@ -328,7 +328,7 @@ pub(super) fn initialize_test(conn: &Connection) {
         }
     }
     let master_key = MasterKeyProvider::new(Arc::new(
-        crate::master_key::test_support::MemoryMasterKeyStore::default(),
+        crate::shared::master_key::test_support::MemoryMasterKeyStore::default(),
     ));
     initialize_with_providers(conn, &master_key, &EmptyLegacyReader).unwrap();
 }
