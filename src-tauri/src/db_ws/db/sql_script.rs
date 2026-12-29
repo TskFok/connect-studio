@@ -15,6 +15,7 @@
 //! - SQL Server：按独立行 `GO [count]` 批处理分隔符拆分，尊重引号、方括号标识符与注释。
 //! - ClickHouse：在标准分号规则基础上，保留 `INSERT ... FORMAT` 原始数据体中的非行尾分号。
 
+use crate::db_ws::db::clickhouse::{clickhouse_tokens, ClickHouseToken, ClickHouseTokenKind};
 use crate::db_ws::models::types::DatabaseType;
 use std::collections::VecDeque;
 use std::io::{ErrorKind, Read};
@@ -408,11 +409,119 @@ fn current_line_is_only_whitespace(s: &str) -> bool {
     tail.chars().all(char::is_whitespace)
 }
 
+/// ClickHouse `INSERT ... FORMAT <格式名>` 的识别进度。
+///
+/// 列名、表名、别名和函数也可以叫 `format`。与服务器相同，只有括号外、前一个名称或表达式
+/// 已经结束时，`FORMAT` 才开始子句；`VALUES` 之后都是数据，不再有子句。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ClickHouseFormatState {
-    Unknown,
+    Start,
+    /// 位于 `INSERT` 之后、数据之前，`depth` 为括号层数。
+    Header {
+        depth: usize,
+        previous: ClickHouseHeaderToken,
+    },
     NotFormatInsert,
     FormatInsert,
+}
+
+/// `INSERT` 语句头中前一个词的作用，决定下一个词是名称还是关键字。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ClickHouseHeaderToken {
+    /// 之后应为名称或表达式。
+    ExpectsOperand,
+    Dot,
+    /// 名称或表达式已经结束。
+    OperandEnd,
+    /// `FORMAT` 子句的关键字，之后应为格式名。
+    Format,
+}
+
+impl ClickHouseFormatState {
+    /// 读到下一个词后的状态。
+    fn next(self, token: ClickHouseToken<'_>) -> Self {
+        use ClickHouseHeaderToken::{Dot, ExpectsOperand, Format, OperandEnd};
+        /// 这些词之后是名称或表达式，如 `ORDER BY format`。
+        const OPERAND_FOLLOWS: &[&str] = &[
+            "INSERT",
+            "INTO",
+            "TABLE",
+            "FUNCTION",
+            "WITH",
+            "RECURSIVE",
+            "SELECT",
+            "DISTINCT",
+            "EXCEPT",
+            "AS",
+            "FROM",
+            "JOIN",
+            "ON",
+            "USING",
+            "WHERE",
+            "PREWHERE",
+            "HAVING",
+            "QUALIFY",
+            "BY",
+            "WINDOW",
+            "OVER",
+            "INTERVAL",
+            "AND",
+            "OR",
+            "NOT",
+            "IN",
+            "LIKE",
+            "ILIKE",
+            "REGEXP",
+            "BETWEEN",
+            "DIV",
+            "MOD",
+            "CASE",
+            "WHEN",
+            "THEN",
+            "ELSE",
+        ];
+
+        let (mut depth, previous) = match self {
+            Self::Header { depth, previous } => (depth, previous),
+            Self::Start if token.is_word("INSERT") => (0, ExpectsOperand),
+            Self::Start => return Self::NotFormatInsert,
+            Self::NotFormatInsert | Self::FormatInsert => return self,
+        };
+        let starts_clause = depth == 0 && previous == OperandEnd;
+        let previous = match token.kind {
+            // `DISTINCT ON (a) format FROM t` 与 `TOP 1 format FROM t` 中的 format 是列名。
+            ClickHouseTokenKind::Word | ClickHouseTokenKind::Quoted
+                if previous == Format && !token.is_word("FROM") && !token.is_word("AS") =>
+            {
+                return Self::FormatInsert;
+            }
+            ClickHouseTokenKind::Word if starts_clause && token.is_word("VALUES") => {
+                return Self::NotFormatInsert;
+            }
+            ClickHouseTokenKind::Word if starts_clause && token.is_word("FORMAT") => Format,
+            ClickHouseTokenKind::Word
+                if previous != Dot && OPERAND_FOLLOWS.iter().any(|word| token.is_word(word)) =>
+            {
+                ExpectsOperand
+            }
+            ClickHouseTokenKind::Word | ClickHouseTokenKind::Quoted => OperandEnd,
+            ClickHouseTokenKind::Symbol if token.is_symbol("([{") => {
+                depth += 1;
+                ExpectsOperand
+            }
+            ClickHouseTokenKind::Symbol if token.is_symbol(")]}") => {
+                depth = depth.saturating_sub(1);
+                OperandEnd
+            }
+            ClickHouseTokenKind::Symbol if token.is_symbol(".") => Dot,
+            // `SELECT *` 的星号代表所有列，`a * b` 的是乘号。
+            ClickHouseTokenKind::Symbol if token.is_symbol("*") && previous != OperandEnd => {
+                OperandEnd
+            }
+            ClickHouseTokenKind::Symbol => ExpectsOperand,
+        };
+        Self::Header { depth, previous }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -455,6 +564,7 @@ struct SemicolonSplitter {
     escaped: bool,
     pending: SemicolonPending,
     clickhouse_format_state: ClickHouseFormatState,
+    /// `current` 中已计入 `clickhouse_format_state` 的长度。
     clickhouse_format_scanned_len: usize,
     /// SQLite 触发器体内最近一个分号之后的位置；不在触发器定义中时为 `None`。
     sqlite_trigger_segment: Option<usize>,
@@ -479,7 +589,7 @@ impl SemicolonSplitter {
             comment_depth: 0,
             escaped: false,
             pending: SemicolonPending::None,
-            clickhouse_format_state: ClickHouseFormatState::Unknown,
+            clickhouse_format_state: ClickHouseFormatState::Start,
             clickhouse_format_scanned_len: 0,
             sqlite_trigger_segment: None,
             routine: RoutineState::Start,
@@ -490,7 +600,7 @@ impl SemicolonSplitter {
     fn reset_statement_state(&mut self) {
         clear_and_maybe_shrink(&mut self.current);
         self.quote_end = None;
-        self.clickhouse_format_state = ClickHouseFormatState::Unknown;
+        self.clickhouse_format_state = ClickHouseFormatState::Start;
         self.clickhouse_format_scanned_len = 0;
         self.sqlite_trigger_segment = None;
         self.routine = RoutineState::Start;
@@ -599,51 +709,25 @@ impl SemicolonSplitter {
         Ok(())
     }
 
+    /// 当前语句是否已进入 `INSERT ... FORMAT` 数据体。
+    ///
+    /// 只在引号与注释之外遇到 `;` 或 `#` 时调用，此时 `current` 末尾的词已经完整。
+    /// 每次只读取新增内容，得出结论后不再读取，长数据体的总时间为 O(N)。
     fn is_clickhouse_format_insert(&mut self) -> bool {
-        match self.clickhouse_format_state {
-            ClickHouseFormatState::FormatInsert => return true,
-            ClickHouseFormatState::NotFormatInsert => return false,
-            ClickHouseFormatState::Unknown => {}
-        }
+        use ClickHouseFormatState::{FormatInsert, NotFormatInsert};
 
-        let stripped = strip_leading_sql_comments(self.dialect, &self.current);
-        if stripped.is_empty() {
-            return false;
-        }
-        let first_word_end = stripped
-            .find(|c: char| !c.is_ascii_alphabetic())
-            .unwrap_or(stripped.len());
-        let first_word = &stripped[..first_word_end];
-        if !first_word.eq_ignore_ascii_case("INSERT") {
-            if first_word_end < stripped.len() || first_word.len() >= 6 {
-                self.clickhouse_format_state = ClickHouseFormatState::NotFormatInsert;
-            }
-            return false;
-        }
-
-        // 只增量扫描尚未检查过的尾部片段，保证长 FORMAT 数据体下总时间复杂度为 O(N)。
-        let stripped_start = self.current.len() - stripped.len();
-        let mut scan_from = self.clickhouse_format_scanned_len.max(stripped_start);
-        while scan_from > stripped_start {
-            let prev = self.current[..scan_from].chars().next_back();
-            match prev {
-                Some(ch) if ch.is_ascii_alphanumeric() || ch == '_' => {
-                    scan_from -= ch.len_utf8();
+        let mut state = self.clickhouse_format_state;
+        if !matches!(state, FormatInsert | NotFormatInsert) {
+            for token in clickhouse_tokens(&self.current[self.clickhouse_format_scanned_len..]) {
+                state = state.next(token);
+                if matches!(state, FormatInsert | NotFormatInsert) {
+                    break;
                 }
-                _ => break,
             }
+            self.clickhouse_format_state = state;
+            self.clickhouse_format_scanned_len = self.current.len();
         }
-
-        let found = self.current[scan_from..]
-            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-            .any(|token| token.eq_ignore_ascii_case("FORMAT"));
-        self.clickhouse_format_scanned_len = self.current.len();
-        if found {
-            self.clickhouse_format_state = ClickHouseFormatState::FormatInsert;
-            true
-        } else {
-            false
-        }
+        state == FormatInsert
     }
 
     fn feed_chunk(
@@ -1351,6 +1435,87 @@ mod tests {
                     "INSERT INTO t FORMAT TabSeparated\n#1 can't;x\n5--1;y",
                     "TRUNCATE t"
                 ]
+            );
+        }
+    }
+
+    fn assert_clickhouse_split(sql: &str, expected: &[&str]) {
+        for chunk_size in 1..=sql.len() + 1 {
+            let items =
+                collect_with_chunk_size(SqlImportDialect::ClickHouse, sql.as_bytes(), chunk_size)
+                    .unwrap();
+            let actual: Vec<&str> = items.iter().map(|s| s.sql.as_str()).collect();
+            assert_eq!(actual, expected, "chunk_size={chunk_size}");
+        }
+    }
+
+    #[test]
+    fn clickhouse_format_word_outside_format_clause_does_not_merge_statements() {
+        assert_clickhouse_split(
+            "INSERT INTO t VALUES ('pdf format');\nINSERT INTO t VALUES ('b');\nTRUNCATE TABLE x;",
+            &[
+                "INSERT INTO t VALUES ('pdf format')",
+                "INSERT INTO t VALUES ('b')",
+                "TRUNCATE TABLE x",
+            ],
+        );
+        for insert in [
+            "INSERT INTO t (format) VALUES (1)",
+            "INSERT INTO t (`format`, \"format\") VALUES (1, 2)",
+            "INSERT INTO t VALUES (format('{}', 'a')), ('x') -- format CSV\n, ('y')",
+            "INSERT INTO t /* format CSV */ VALUES (1)",
+            "INSERT INTO t -- format CSV\nVALUES (1)",
+            "INSERT INTO t # format CSV\nVALUES (1)",
+            "INSERT INTO format VALUES (1)",
+            "INSERT INTO db.format (a) VALUES (1)",
+            "INSERT INTO `format` SELECT 1",
+            "INSERT INTO format SELECT 1",
+            "INSERT INTO TABLE FUNCTION format(CSV, 'a') VALUES (1)",
+            "INSERT INTO t SETTINGS log_comment = 'format CSV' VALUES (1)",
+            "INSERT INTO t SELECT format('{}', a) FROM s",
+            "INSERT INTO t SELECT format FROM s",
+            "INSERT INTO t SELECT a, format FROM s",
+            "INSERT INTO t SELECT s.format FROM s",
+            "INSERT INTO t SELECT a AS format FROM s",
+            "INSERT INTO t SELECT DISTINCT ON (a) format FROM s",
+            "INSERT INTO t SELECT a FROM format WHERE a = 1",
+            "INSERT INTO t SELECT a FROM s WHERE format = 1 AND format IN (1)",
+            "INSERT INTO t SELECT a FROM s WHERE a = 2 * format GROUP BY a",
+            "INSERT INTO t SELECT a FROM s ORDER BY format DESC",
+            "INSERT INTO t WITH format AS (SELECT 1) SELECT * FROM format",
+            "INSERT INTO t FORMAT",
+        ] {
+            assert_clickhouse_split(
+                &format!("{insert};\nDROP TABLE s;"),
+                &[insert, "DROP TABLE s"],
+            );
+        }
+    }
+
+    #[test]
+    fn clickhouse_format_clause_keeps_payload_whole() {
+        for header in [
+            "INSERT INTO t FORMAT Values",
+            "insert into t format Values",
+            "INSERT INTO t FORMAT `TabSeparated`",
+            "INSERT INTO t(a, format) FORMAT TabSeparated",
+            "INSERT INTO t (* EXCEPT(b)) FORMAT TabSeparated",
+            "INSERT INTO format FORMAT TabSeparated",
+            "INSERT INTO db.values FORMAT TabSeparated",
+            "INSERT INTO db.table FORMAT TabSeparated",
+            "INSERT INTO `a;b` /* ; */ FORMAT /* CSV */ TabSeparated",
+            "INSERT INTO t FORMAT # CSV\nTabSeparated",
+            "INSERT INTO t SETTINGS async_insert = 1 FORMAT TabSeparated",
+            "INSERT INTO t SETTINGS log_comment = 'x' FORMAT TabSeparated",
+            "INSERT INTO TABLE FUNCTION file('a', CSV) FORMAT TabSeparated",
+            "INSERT INTO t SELECT * FROM input('a String') FORMAT TabSeparated",
+            "INSERT INTO t SELECT format FROM input('format String') FORMAT TabSeparated",
+            "INSERT INTO t SELECT 2 * a, * FROM input('a Int8') AS s WHERE a > 1 FORMAT TabSeparated",
+        ] {
+            let insert = format!("{header}\n('a;b'), (1);\n#1 can't;x\nTRUNCATE TABLE x;y");
+            assert_clickhouse_split(
+                &format!("{insert}\n;\nDROP TABLE s;"),
+                &[&insert, "DROP TABLE s"],
             );
         }
     }

@@ -399,7 +399,7 @@ fn readonly_setting_sql() -> &'static str {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ClickHouseTokenKind {
+pub(super) enum ClickHouseTokenKind {
     /// 未加引号的标识符、关键字或数字。
     Word,
     /// 字符串或带引号的标识符。
@@ -409,19 +409,19 @@ enum ClickHouseTokenKind {
 }
 
 #[derive(Debug, Clone, Copy)]
-struct ClickHouseToken<'a> {
-    kind: ClickHouseTokenKind,
+pub(super) struct ClickHouseToken<'a> {
+    pub(super) kind: ClickHouseTokenKind,
     text: &'a str,
     /// 在原文中的字节位置。
     start: usize,
 }
 
 impl ClickHouseToken<'_> {
-    fn is_word(&self, word: &str) -> bool {
+    pub(super) fn is_word(&self, word: &str) -> bool {
         self.kind == ClickHouseTokenKind::Word && self.text.eq_ignore_ascii_case(word)
     }
 
-    fn is_symbol(&self, symbols: &str) -> bool {
+    pub(super) fn is_symbol(&self, symbols: &str) -> bool {
         self.kind == ClickHouseTokenKind::Symbol && symbols.contains(self.text)
     }
 }
@@ -430,7 +430,7 @@ impl ClickHouseToken<'_> {
 ///
 /// 只读判断依赖它：引号或注释的边界若与服务器不一致，写语句可能被当成字符串内容而放行，
 /// 因此也要识别弯引号、heredoc（`$tag$…$tag$`）、嵌套注释和零宽空格。
-fn clickhouse_tokens(sql: &str) -> impl Iterator<Item = ClickHouseToken<'_>> {
+pub(super) fn clickhouse_tokens(sql: &str) -> impl Iterator<Item = ClickHouseToken<'_>> {
     let mut position = 0;
     std::iter::from_fn(move || loop {
         let rest = &sql[position..];
