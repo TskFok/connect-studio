@@ -1,4 +1,6 @@
-//! 仅在专属 SQL Server 2022 隔离容器显式运行；不读取应用连接配置。
+//! 仅在 SQL Server 隔离测试实例显式运行；不读取应用连接配置。
+use super::adapter_tests::{sqlserver_live_adapter, sqlserver_live_adapter_as};
+use super::sqlserver_edit_tests::{run, run_after_disconnect};
 use crate::db_ws::db::sql_utils::sqlserver_str;
 use crate::db_ws::db::sqlserver::{
     build_sqlserver_pool, build_tiberius_config, list_tables_batch, SqlServerPool,
@@ -419,14 +421,30 @@ async fn metadata_access_isolated_sqlserver2022() {
     };
     assert!(blocked_read, "受限账号不得读取未授权 schema 的数据");
     drop(limited_client);
+    // 缺少 DMV 权限只影响原语句；现有统计不依赖该权限，可见的表须与普通账号逐项一致。
     assert!(
         legacy_tables(&denied, "metadata_a").await.is_err(),
         "原语义应报告 DMV 权限错误"
     );
-    assert!(
-        list_tables_batch(&denied, &requested).await.is_err(),
-        "混合请求权限失败不得返回部分成功"
+    let without_dmv = checked(
+        list_tables_batch(&denied, &requested).await,
+        "无 DMV 权限账号集合读取",
     );
+    assert_eq!(without_dmv.len(), groups.len());
+    assert!(
+        without_dmv.iter().any(|group| !group.tables.is_empty()),
+        "无 DMV 权限账号须能看到已授权的表"
+    );
+    for (actual, full) in without_dmv.iter().zip(&groups) {
+        assert_eq!(actual.database, full.database);
+        for table in &actual.tables {
+            let expected = full.tables.iter().find(|item| item.name == table.name);
+            assert_tables(
+                std::slice::from_ref(table),
+                expected.map(std::slice::from_ref).unwrap_or_default(),
+            );
+        }
+    }
 
     println!(
         "METADATA_SQLSERVER_VALIDATION {}",
@@ -440,10 +458,102 @@ async fn metadata_access_isolated_sqlserver2022() {
             "catalog_query_deltas": {"owner_multi": after-before, "owner_single": 1, "reader_multi": reader_after-reader_before},
             "empty_total_sql_delta": 0, "oversized_total_sql_delta": 0,
             "limited_group_sizes": limited.iter().map(|group| group.tables.len()).collect::<Vec<_>>(),
-            "assertions_passed": ["ordinary_and_restricted_logins", "empty_missing_special_schema", "same_table_names_remain_grouped", "table_view_and_null_statistics", "deduplicate_preserve_order", "empty_and_257_zero_sql", "one_and_five_schemas_one_catalog_query", "independent_legacy_single_schema_equivalence", "restricted_ungranted_table_read_denied", "missing_dmv_permission_fails_without_partial_success"],
+            "assertions_passed": ["ordinary_and_restricted_logins", "empty_missing_special_schema", "same_table_names_remain_grouped", "table_view_and_null_statistics", "deduplicate_preserve_order", "empty_and_257_zero_sql", "one_and_five_schemas_one_catalog_query", "independent_legacy_single_schema_equivalence", "restricted_ungranted_table_read_denied", "missing_dmv_permission_keeps_complete_statistics"],
             "not_measured": ["native_x86_64_supported_host", "other_sqlserver_versions", "SSH", "verified_TLS", "IPC", "UI", "performance_latency"]
         })
     );
+}
+
+/// 只有读取数据的权限时，表列表与统计须和有 DMV 权限的账号一致。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库（需 sysadmin），须加 --test-threads=1"]
+async fn sqlserver_live_table_list_works_for_data_readers() {
+    let (admin, admin_adapter) = sqlserver_live_adapter();
+    let url = std::env::var("DB_CONNECT_TEST_SQLSERVER_URL").unwrap();
+    let password = reqwest::Url::parse(&url).unwrap();
+    let password = password.password().unwrap().replace('\'', "''");
+    let schema = "adapter_tables";
+    for sql in [
+        &format!("CREATE LOGIN adapter_reader WITH PASSWORD = N'{password}'"),
+        "CREATE USER adapter_reader FOR LOGIN adapter_reader",
+        "ALTER ROLE db_datareader ADD MEMBER adapter_reader",
+        "CREATE SCHEMA adapter_tables",
+        "CREATE PARTITION FUNCTION adapter_tables_pf (int) AS RANGE RIGHT FOR VALUES (500, 1000)",
+        "CREATE PARTITION SCHEME adapter_tables_ps \
+           AS PARTITION adapter_tables_pf ALL TO ([PRIMARY])",
+        "SELECT TOP 2000 CAST(ROW_NUMBER() OVER (ORDER BY (SELECT 1)) AS int) AS id \
+           INTO adapter_tables.heap FROM sys.all_columns a CROSS JOIN sys.all_columns b",
+        "CREATE TABLE adapter_tables.empty (id int PRIMARY KEY)",
+        // LOB、行溢出与非聚集索引（含包含列中的 LOB）。
+        "CREATE TABLE adapter_tables.wide (id int PRIMARY KEY, body varchar(max), \
+           a varchar(8000), b varchar(8000), INDEX idx_a (id) INCLUDE (body))",
+        "INSERT INTO adapter_tables.wide \
+           SELECT id, REPLICATE(CAST('x' AS varchar(max)), 20000), \
+                  REPLICATE('a', 6000), REPLICATE('b', 6000) \
+           FROM adapter_tables.heap WHERE id <= 50",
+        "CREATE TABLE adapter_tables.partitioned (id int PRIMARY KEY, a int, INDEX idx_a (a)) \
+           ON adapter_tables_ps (id)",
+        "INSERT INTO adapter_tables.partitioned SELECT id, id FROM adapter_tables.heap",
+        // 列存储：压缩行组、增量存储与删除位图都有数据。
+        "CREATE TABLE adapter_tables.columnar (id int, INDEX idx CLUSTERED COLUMNSTORE)",
+        "INSERT INTO adapter_tables.columnar SELECT id FROM adapter_tables.heap",
+        "ALTER INDEX idx ON adapter_tables.columnar REBUILD",
+        "DELETE FROM adapter_tables.columnar WHERE id <= 100",
+        "INSERT INTO adapter_tables.columnar SELECT id FROM adapter_tables.heap",
+        "CREATE INDEX idx_id ON adapter_tables.columnar (id)",
+        "CREATE VIEW adapter_tables.v AS SELECT id FROM adapter_tables.heap",
+    ] {
+        run(&admin, sql).await;
+    }
+    let (reader, reader_adapter) = sqlserver_live_adapter_as(Some("adapter_reader"));
+    assert!(
+        legacy_tables(&reader, schema).await.is_err(),
+        "该账号不应有读取 DMV 的权限"
+    );
+
+    let expected = legacy_tables(&admin, schema).await.unwrap();
+    let stats = |name: &str| {
+        let table = expected.iter().find(|table| table.name == name).unwrap();
+        (table.rows, table.data_length, table.index_length)
+    };
+    assert_eq!(stats("empty"), (Some(0), Some(0), Some(0)));
+    assert_eq!(stats("v"), (None, None, None));
+    for (name, rows) in [
+        ("heap", 2000),
+        ("wide", 50),
+        ("partitioned", 2000),
+        ("columnar", 3900),
+    ] {
+        let (actual, data, index) = stats(name);
+        assert_eq!(actual, Some(rows), "{name}");
+        assert!(data > Some(0) && index > Some(0), "{name}");
+    }
+
+    let requested = [schema.to_string()];
+    let listed = admin_adapter.list_tables_batch(&requested).await.unwrap();
+    assert_tables(&listed[0].tables, &expected);
+    let listed = reader_adapter.list_tables_batch(&requested).await.unwrap();
+    assert_tables(&listed[0].tables, &expected);
+
+    // 统计所用的目录视图不可读时须报错，不能返回缺少统计的表列表。
+    run(&admin, "DENY SELECT ON sys.partitions TO adapter_reader").await;
+    let error = reader_adapter.list_tables_batch(&requested).await;
+    let error = error.unwrap_err();
+    assert!(error.contains("'partitions'"), "{error}");
+
+    drop((reader, reader_adapter));
+    for sql in [
+        "DROP VIEW adapter_tables.v",
+        "DROP TABLE adapter_tables.heap, adapter_tables.empty, adapter_tables.wide, \
+           adapter_tables.partitioned, adapter_tables.columnar",
+        "DROP SCHEMA adapter_tables",
+        "DROP PARTITION SCHEME adapter_tables_ps",
+        "DROP PARTITION FUNCTION adapter_tables_pf",
+        "DROP USER adapter_reader",
+    ] {
+        run(&admin, sql).await;
+    }
+    run_after_disconnect(&admin, "DROP LOGIN adapter_reader").await;
 }
 
 // 优化前独立对照：b8eae76de751ea26d33830dc7f0823ec9b2b8479。

@@ -23,10 +23,23 @@ fn change(primary_keys: Value, updates: Value) -> SqlServerRowUpdate {
     }
 }
 
-async fn run(pool: &SqlServerPool, sql: &str) {
+pub(super) async fn run(pool: &SqlServerPool, sql: &str) {
     let mut client = pool.get().await.unwrap();
     let result = client.simple_query(sql).await.unwrap();
     result.into_results().await.unwrap();
+}
+
+/// 连接关闭后服务器才允许删除登录，失败时短暂重试。
+pub(super) async fn run_after_disconnect(pool: &SqlServerPool, drop_login: &str) {
+    for attempt in 0.. {
+        let mut client = pool.get().await.unwrap();
+        let dropped = client.simple_query(drop_login).await.unwrap();
+        match dropped.into_results().await {
+            Ok(_) => break,
+            Err(error) if attempt == 50 => panic!("{error}"),
+            Err(_) => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
+        }
+    }
 }
 
 /// 首行首列的文本；没有行或值为 NULL 时返回空字符串。
@@ -369,16 +382,7 @@ async fn sqlserver_live_edits_keep_dates_for_day_first_logins() {
     assert_eq!(text(&pool, session).await, "British 2024-04-03");
 
     drop(pool);
-    for attempt in 0.. {
-        // 连接关闭后服务器才允许删除登录。
-        let mut client = admin.get().await.unwrap();
-        let dropped = client.simple_query(drop_login).await.unwrap();
-        match dropped.into_results().await {
-            Ok(_) => break,
-            Err(error) if attempt == 50 => panic!("{error}"),
-            Err(_) => tokio::time::sleep(std::time::Duration::from_millis(100)).await,
-        }
-    }
+    run_after_disconnect(&admin, drop_login).await;
 }
 
 #[tokio::test]
