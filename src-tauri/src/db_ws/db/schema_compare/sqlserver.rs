@@ -4,11 +4,81 @@ use crate::db_ws::db::sqlserver::{
     SqlServerPool,
 };
 use crate::db_ws::models::types::ColumnSnapshot;
+use std::collections::BTreeMap;
 use tiberius::Row;
 
-use super::{rows_to_tables, ColumnOrder, SnapshotRow, TableSnapshot};
+use super::{
+    rows_to_tables, ColumnOrder, NameKey, NameKeys, SchemaNames, SnapshotRow, TableSnapshot,
+};
 
 pub(crate) const COLUMN_ORDER: ColumnOrder = ColumnOrder::Relative;
+
+/// `INSERT ... VALUES` 单条语句的行数上限。
+const MAX_VALUES_ROWS: usize = 1000;
+
+/// 查询每个名称所在同名组中最小的序号。
+///
+/// 对象名按目录排序规则比较：通常就是数据库的排序规则，包含数据库则固定为另一种。除大小写外，
+/// 重音、全半角、`ß` 与 `ss`、尾随空格是否相同也由它决定，因此交给服务器比较。
+fn name_groups_sql(names: &[&String]) -> String {
+    let mut sql = "SET NOCOUNT ON; \
+         DECLARE @names TABLE (id int, name nvarchar(128) COLLATE CATALOG_DEFAULT);"
+        .to_string();
+    for (chunk, names) in names.chunks(MAX_VALUES_ROWS).enumerate() {
+        let rows = names
+            .iter()
+            .enumerate()
+            .map(|(index, name)| {
+                let id = chunk * MAX_VALUES_ROWS + index;
+                format!("({id}, N{})", sqlserver_str(name))
+            })
+            .collect::<Vec<_>>();
+        sql.push_str(&format!(" INSERT @names VALUES {};", rows.join(", ")));
+    }
+    sql.push_str(" SELECT id, MIN(id) OVER (PARTITION BY name) AS group_id FROM @names");
+    sql
+}
+
+/// 表名和字段名使用同一规则，合并后只查询一次。
+pub(crate) async fn load_name_keys(
+    pool: &SqlServerPool,
+    names: &SchemaNames,
+) -> Result<NameKeys, String> {
+    let names = names.tables.union(&names.columns).collect::<Vec<_>>();
+    let mut client = pool
+        .get()
+        .await
+        .map_err(|e| normalize_sqlserver_error("获取连接失败", e.to_string()))?;
+    let rows = client
+        .simple_query(name_groups_sql(&names))
+        .await
+        .map_err(|e| normalize_sqlserver_error("查询名称比较规则失败", e.to_string()))?
+        .into_first_result()
+        .await
+        .map_err(|e| normalize_sqlserver_error("读取名称比较规则失败", e.to_string()))?;
+    let groups = rows
+        .iter()
+        .map(|row| Some((row.get::<i32, _>("id")?, row.get::<i32, _>("group_id")?)))
+        .collect::<Option<Vec<_>>>()
+        .unwrap_or_default();
+    let key = listed_name_key(&names, &groups)?;
+    Ok(NameKeys {
+        table: key.clone(),
+        column: key,
+    })
+}
+
+/// 以同名组中第一个名称作为键。
+fn listed_name_key(names: &[&String], groups: &[(i32, i32)]) -> Result<NameKey, String> {
+    let name = |id: i32| Some((*names.get(usize::try_from(id).ok()?)?).clone());
+    let keys = groups
+        .iter()
+        .map(|(id, group)| Some((name(*id)?, name(*group)?)))
+        .collect::<Option<BTreeMap<_, _>>>()
+        .filter(|keys| keys.len() == names.len())
+        .ok_or("服务器返回的名称比较结果不完整")?;
+    Ok(NameKey::Listed(keys))
+}
 
 pub(crate) fn snapshot_sql(schema: &str) -> String {
     format!(
@@ -124,6 +194,33 @@ fn row_string(row: &Row, column: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn name_groups_query_uses_the_catalog_collation_and_splits_long_lists() {
+        let names = (0..1001).map(|id| format!("t{id}'")).collect::<Vec<_>>();
+        let sql = name_groups_sql(&names.iter().collect::<Vec<_>>());
+        assert!(sql.contains("COLLATE CATALOG_DEFAULT"));
+        assert!(sql.contains("(999, N't999''');"));
+        assert!(sql.contains(" INSERT @names VALUES (1000, N't1000''');"));
+        assert_eq!(sql.matches("INSERT @names").count(), 2);
+        assert!(!name_groups_sql(&[]).contains("INSERT"));
+    }
+
+    #[test]
+    fn name_groups_from_the_server_must_be_complete() {
+        let names = ["Users", "straße", "strasse", "users"].map(str::to_string);
+        let names = names.iter().collect::<Vec<_>>();
+        let key = listed_name_key(&names, &[(3, 0), (0, 0), (2, 1), (1, 1)]).unwrap();
+        assert_eq!(key.of("users"), "Users");
+        assert_eq!(key.of("strasse"), key.of("straße"));
+        for incomplete in [
+            &[][..],
+            &[(0, 0), (1, 1), (2, 2)],
+            &[(0, 0), (1, 1), (2, 2), (3, 9)],
+        ] {
+            assert!(listed_name_key(&names, incomplete).is_err());
+        }
+    }
 
     #[test]
     fn sqlserver_snapshot_query_filters_one_schema_and_physical_tables() {

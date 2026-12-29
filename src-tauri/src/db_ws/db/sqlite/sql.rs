@@ -5,8 +5,9 @@ use crate::db_ws::db::result_budget::ResultBudget;
 use crate::db_ws::db::sql_execution::{
     run_registered, RunningQuery, ScriptOutcome, SqlExecution, SqlScript, TransactionEnd,
 };
+use crate::db_ws::db::sql_script::SqlImportDialect;
 use crate::db_ws::db::sql_tokens::{sql_tokens, SqlTokenKind};
-use crate::db_ws::db::sql_utils::sqlite_id;
+use crate::db_ws::db::sql_utils::{explain_statement, sqlite_id};
 use crate::db_ws::db::table_query::QueryCancellation;
 use crate::db_ws::models::types::{
     SessionInfo, SqlCompletionColumn, SqlCompletionMetadata, SqlCompletionTable, SqlExecuteResult,
@@ -179,12 +180,7 @@ pub async fn explain_sql_on_pool(
         return Err("SQLite 暂不支持 EXPLAIN ANALYZE".to_string());
     }
 
-    let trimmed = sql.trim();
-    let explain_sql = if trimmed.to_uppercase().starts_with("EXPLAIN") {
-        trimmed.to_string()
-    } else {
-        format!("EXPLAIN QUERY PLAN {}", trimmed)
-    };
+    let explain_sql = explain_statement(SqlImportDialect::Sqlite, sql.trim(), analyze);
     let conn = pool
         .get()
         .await

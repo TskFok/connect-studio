@@ -1,4 +1,4 @@
-use crate::db_ws::db::sql_tokens::{sql_tokens, SqlTokenKind};
+use crate::db_ws::db::sql_tokens::{sql_tokens, SqlToken, SqlTokenKind};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MySqlDialect;
@@ -124,13 +124,80 @@ fn dollar_quote_tag(sql: &str) -> Option<&str> {
     valid.then(|| &sql[..=end])
 }
 
-/// 去掉注释，其余的词以一个空格相连，供按文本判断 SQLite 和 SQL Server 语句。
-fn without_comments(sql: &str, nested_comments: bool) -> String {
+/// 供判断 SQLite 和 SQL Server 语句。两者都接受垂直制表符作空白，`sql_tokens` 则把它当作符号，一并去掉。
+fn tokens_without_comments(sql: &str, nested_comments: bool) -> Vec<SqlToken<'_>> {
     sql_tokens(sql, nested_comments)
-        .filter(|token| token.kind != SqlTokenKind::Comment)
+        .filter(|token| token.kind != SqlTokenKind::Comment && !token.is("\u{b}"))
+        .collect()
+}
+
+/// 各词以一个空格相连并转为大写，供按文本判断 SQLite 和 SQL Server 语句的开头。
+fn upper_text(tokens: &[SqlToken]) -> String {
+    tokens
+        .iter()
         .map(|token| token.text)
         .collect::<Vec<_>>()
         .join(" ")
+        .to_uppercase()
+}
+
+/// SQLite 或 SQL Server 语句是否以 WITH 开头，且各个 CTE 之后的主语句是 SELECT。
+///
+/// 只有 SQLite 支持 RECURSIVE 和 MATERIALIZED；SQL Server 遇到它们会报语法错误，不会执行。
+/// 只有 SQL Server 支持 `XMLNAMESPACES (...)`，由 `xml_namespaces` 开启：它没有 AS，只能是 WITH 后的第一项。
+fn with_main_statement_is_select(tokens: &[SqlToken], xml_namespaces: bool) -> bool {
+    /// 跳过已读入的左括号对应的内容，包括右括号。
+    fn skip_parentheses<'a>(tokens: &mut impl Iterator<Item = &'a SqlToken<'a>>) -> bool {
+        let mut depth = 1;
+        for token in tokens {
+            if token.is("(") {
+                depth += 1;
+            } else if token.is(")") {
+                depth -= 1;
+                if depth == 0 {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    let mut tokens = tokens.iter().peekable();
+    if tokens.next_if(|token| token.is("WITH")).is_none() {
+        return false;
+    }
+    let mut name = tokens.next();
+    // 加了引号的 `[XMLNAMESPACES]` 是普通 CTE 名称。
+    let mut may_omit_as = xml_namespaces && name.is_some_and(|token| token.is("XMLNAMESPACES"));
+    // SQL Server 的 CTE 可以就叫 recursive，此时其后是 AS 或列名。
+    if name.is_some_and(|token| token.is("RECURSIVE")) {
+        name = tokens
+            .next_if(|token| token.is_name() && !token.is("AS"))
+            .or(name);
+    }
+    loop {
+        if !name.is_some_and(SqlToken::is_name) {
+            return false;
+        }
+        let parenthesized = tokens.next_if(|token| token.is("(")).is_some();
+        if parenthesized && !skip_parentheses(&mut tokens) {
+            return false;
+        }
+        if tokens.next_if(|token| token.is("AS")).is_some() {
+            tokens.next_if(|token| token.is("NOT"));
+            tokens.next_if(|token| token.is("MATERIALIZED"));
+            if tokens.next_if(|token| token.is("(")).is_none() || !skip_parentheses(&mut tokens) {
+                return false;
+            }
+        } else if !(may_omit_as && parenthesized) {
+            return false;
+        }
+        may_omit_as = false;
+        if tokens.next_if(|token| token.is(",")).is_none() {
+            return tokens.next().is_some_and(|token| token.is("SELECT"));
+        }
+        name = tokens.next();
+    }
 }
 
 /// 一次提交的语句会全部执行，因此每一条都必须只读。
@@ -330,11 +397,12 @@ impl SqliteDialect {
     }
 
     pub fn sql_editor_allowed_on_read_only_connection(&self, sql: &str) -> bool {
-        let upper = without_comments(sql, false).to_uppercase();
-        if upper.starts_with("WITH") {
-            return self.with_statement_main_is_select(&upper)
-                && !self.with_statement_contains_write(&upper);
+        let tokens = tokens_without_comments(sql, false);
+        if tokens.first().is_some_and(|token| token.is("WITH")) {
+            return with_main_statement_is_select(&tokens, false)
+                && !self.cte_contains_write(&tokens);
         }
+        let upper = upper_text(&tokens);
         upper.starts_with("SELECT")
             || upper.starts_with("EXPLAIN")
             || self.is_readonly_pragma(&upper)
@@ -356,189 +424,15 @@ impl SqliteDialect {
         allowed.iter().any(|prefix| upper_sql.starts_with(prefix))
     }
 
-    fn with_statement_contains_write(&self, upper_sql: &str) -> bool {
-        let normalized = upper_sql.split_whitespace().collect::<Vec<_>>().join(" ");
-        let compact = normalized.replace("( ", "(");
-        [
-            " AS (INSERT ",
-            " AS (UPDATE ",
-            " AS (DELETE ",
-            " AS (REPLACE ",
-            " AS MATERIALIZED (INSERT ",
-            " AS MATERIALIZED (UPDATE ",
-            " AS MATERIALIZED (DELETE ",
-            " AS MATERIALIZED (REPLACE ",
-            " AS NOT MATERIALIZED (INSERT ",
-            " AS NOT MATERIALIZED (UPDATE ",
-            " AS NOT MATERIALIZED (DELETE ",
-            " AS NOT MATERIALIZED (REPLACE ",
-        ]
-        .iter()
-        .any(|marker| compact.contains(marker))
-    }
-
-    fn with_statement_main_is_select(&self, upper_sql: &str) -> bool {
-        let Some(mut idx) = self.consume_keyword(upper_sql, 0, "WITH") else {
-            return false;
-        };
-        idx = self.skip_ws(upper_sql, idx);
-        if let Some(next) = self.consume_keyword(upper_sql, idx, "RECURSIVE") {
-            idx = self.skip_ws(upper_sql, next);
-        }
-
-        loop {
-            idx = self.skip_ws(upper_sql, idx);
-            let Some(next) = self.skip_identifier(upper_sql, idx) else {
-                return false;
-            };
-            idx = self.skip_ws(upper_sql, next);
-
-            if upper_sql.as_bytes().get(idx) == Some(&b'(') {
-                let Some(next) = self.skip_balanced_parentheses(upper_sql, idx) else {
-                    return false;
-                };
-                idx = self.skip_ws(upper_sql, next);
-            }
-
-            let Some(next) = self.consume_keyword(upper_sql, idx, "AS") else {
-                return false;
-            };
-            idx = self.skip_ws(upper_sql, next);
-
-            if let Some(next) = self.consume_keyword(upper_sql, idx, "NOT") {
-                idx = self.skip_ws(upper_sql, next);
-                let Some(next) = self.consume_keyword(upper_sql, idx, "MATERIALIZED") else {
-                    return false;
-                };
-                idx = self.skip_ws(upper_sql, next);
-            } else if let Some(next) = self.consume_keyword(upper_sql, idx, "MATERIALIZED") {
-                idx = self.skip_ws(upper_sql, next);
-            }
-
-            if upper_sql.as_bytes().get(idx) != Some(&b'(') {
-                return false;
-            }
-            let Some(next) = self.skip_balanced_parentheses(upper_sql, idx) else {
-                return false;
-            };
-            idx = self.skip_ws(upper_sql, next);
-
-            if upper_sql.as_bytes().get(idx) == Some(&b',') {
-                idx += 1;
-                continue;
-            }
-            break;
-        }
-
-        upper_sql[idx..].trim_start().starts_with("SELECT")
-    }
-
-    fn consume_keyword(&self, sql: &str, idx: usize, keyword: &str) -> Option<usize> {
-        let rest = sql.get(idx..)?;
-        if !rest.starts_with(keyword) {
-            return None;
-        }
-        let end = idx + keyword.len();
-        match sql.as_bytes().get(end) {
-            Some(b) if b.is_ascii_alphanumeric() || *b == b'_' => None,
-            _ => Some(end),
-        }
-    }
-
-    fn skip_ws(&self, sql: &str, mut idx: usize) -> usize {
-        let bytes = sql.as_bytes();
-        while bytes.get(idx).is_some_and(|b| b.is_ascii_whitespace()) {
-            idx += 1;
-        }
-        idx
-    }
-
-    fn skip_identifier(&self, sql: &str, idx: usize) -> Option<usize> {
-        match sql.as_bytes().get(idx)? {
-            b'"' | b'`' => self.skip_quoted(sql, idx, *sql.as_bytes().get(idx)?),
-            b'[' => self.skip_bracket_quoted(sql, idx),
-            _ => {
-                let bytes = sql.as_bytes();
-                let mut end = idx;
-                while bytes
-                    .get(end)
-                    .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$')
-                {
-                    end += 1;
-                }
-                if end == idx {
-                    None
-                } else {
-                    Some(end)
-                }
-            }
-        }
-    }
-
-    fn skip_balanced_parentheses(&self, sql: &str, idx: usize) -> Option<usize> {
-        let bytes = sql.as_bytes();
-        if bytes.get(idx) != Some(&b'(') {
-            return None;
-        }
-
-        let mut depth = 0usize;
-        let mut i = idx;
-        while i < bytes.len() {
-            match bytes[i] {
-                b'\'' | b'"' | b'`' => {
-                    i = self.skip_quoted(sql, i, bytes[i])?;
-                    continue;
-                }
-                b'[' => {
-                    i = self.skip_bracket_quoted(sql, i)?;
-                    continue;
-                }
-                b'(' => depth += 1,
-                b')' => {
-                    depth = depth.checked_sub(1)?;
-                    if depth == 0 {
-                        return Some(i + 1);
-                    }
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        None
-    }
-
-    fn skip_quoted(&self, sql: &str, idx: usize, quote: u8) -> Option<usize> {
-        let bytes = sql.as_bytes();
-        if bytes.get(idx) != Some(&quote) {
-            return None;
-        }
-        let mut i = idx + 1;
-        while i < bytes.len() {
-            if bytes[i] == quote {
-                if bytes.get(i + 1) == Some(&quote) {
-                    i += 2;
-                    continue;
-                }
-                return Some(i + 1);
-            }
-            i += 1;
-        }
-        None
-    }
-
-    fn skip_bracket_quoted(&self, sql: &str, idx: usize) -> Option<usize> {
-        let bytes = sql.as_bytes();
-        if bytes.get(idx) != Some(&b'[') {
-            return None;
-        }
-        let mut i = idx + 1;
-        while i < bytes.len() {
-            if bytes[i] == b']' {
-                return Some(i + 1);
-            }
-            i += 1;
-        }
-        None
+    /// 任意一层 CTE 的内容以写语句开头。
+    fn cte_contains_write(&self, tokens: &[SqlToken]) -> bool {
+        tokens.windows(3).any(|window| {
+            (window[0].is("AS") || window[0].is("MATERIALIZED"))
+                && window[1].is("(")
+                && ["INSERT", "UPDATE", "DELETE", "REPLACE"]
+                    .iter()
+                    .any(|keyword| window[2].is(keyword))
+        })
     }
 }
 
@@ -595,30 +489,66 @@ impl SqlServerDialect {
     pub fn sql_editor_allowed_on_read_only_connection(&self, sql: &str) -> bool {
         // SQL Server 没有 EXPLAIN 语句：它被当作存储过程调用，报“找不到存储过程”后继续执行
         // 后面的语句，`EXPLAIN DELETE ...` 会真正删除数据。
-        let statement = without_comments(sql, true);
-        let upper = self
-            .trim_leading_statement_separators(&statement)
-            .to_uppercase();
+        let text = self.with_ascii_separators(sql);
         // 单独的回车是否结束行注释无法确定，其后可能是会执行的语句。
-        let ambiguous_comment = sql_tokens(sql, true).any(|token| {
+        let ambiguous_comment = sql_tokens(&text, true).any(|token| {
             token.kind == SqlTokenKind::Comment
                 && token.text.starts_with("--")
                 && token.text.trim_end_matches('\r').contains('\r')
         });
         !ambiguous_comment
-            && !self.starts_with_keyword(&upper, "EXPLAIN")
+            && !self.is_explain(&tokens_without_comments(&text, true))
             && self.sql_editor_returns_result_set(sql)
-            && !self.batch_contains_write(sql)
+    }
+
+    /// 把 `sql_tokens` 不识别的分隔符换成空格，结果只用于判断语句类型。
+    ///
+    /// SQL Server 的标识符只能含字母、数字和少数 ASCII 符号，`sql_tokens` 则把非 ASCII 字符都算作单词的一部分，
+    /// 会漏掉用全角空格分隔的 `SELECT *　INTO　t2`。反引号在 SQL Server 中不是引号，其中的内容同样要检查。
+    fn with_ascii_separators(&self, sql: &str) -> String {
+        sql.replace(
+            |c: char| c == '`' || !(c.is_ascii() || c.is_alphanumeric()),
+            " ",
+        )
+    }
+
+    fn is_explain(&self, tokens: &[SqlToken]) -> bool {
+        tokens
+            .iter()
+            .find(|token| !token.is(";"))
+            .is_some_and(|token| token.is("EXPLAIN"))
     }
 
     /// 查询是否不会留下会话状态。只读检查允许 SET SHOWPLAN，也不拦截省略分号的 `SELECT 1 BEGIN TRAN`。
     pub fn leaves_session_unchanged(&self, sql: &str) -> bool {
         self.sql_editor_allowed_on_read_only_connection(sql)
-            && !sql_tokens(sql, true).any(|token| {
-                token.kind == SqlTokenKind::Word
-                    && ["SET", "USE", "BEGIN"]
-                        .iter()
-                        .any(|keyword| token.is(keyword))
+            && !self.contains_keyword(sql, &["SET", "USE", "BEGIN"])
+    }
+
+    fn contains_keyword(&self, sql: &str, keywords: &[&str]) -> bool {
+        let text = self.with_ascii_separators(sql);
+        let tokens = tokens_without_comments(&text, true);
+        (0..tokens.len()).any(|i| self.is_keyword_at(&tokens, i, keywords))
+    }
+
+    /// 第 `i` 个词是否为未加引号的关键字。
+    ///
+    /// 数字和金额之后可以紧跟关键字，`SELECT 1INTO t` 等于 `SELECT 1 INTO t`，因此还要看这类词的结尾。
+    fn is_keyword_at(&self, tokens: &[SqlToken], i: usize, keywords: &[&str]) -> bool {
+        let is_literal = |token: &SqlToken| {
+            token.kind == SqlTokenKind::Word
+                && !token
+                    .text
+                    .starts_with(|c: char| c.is_alphabetic() || matches!(c, '_' | '#' | '@'))
+        };
+        let token = &tokens[i];
+        // `1.e5` 会拆成 `1`、`.`、`e5`。
+        let after_literal =
+            is_literal(token) || (i >= 2 && tokens[i - 1].is(".") && is_literal(&tokens[i - 2]));
+        token.kind == SqlTokenKind::Word
+            && keywords.iter().any(|keyword| {
+                token.is(keyword)
+                    || (after_literal && token.text.to_ascii_uppercase().ends_with(keyword))
             })
     }
 
@@ -650,11 +580,10 @@ impl SqlServerDialect {
             "WRITETEXT",
             "UPDATETEXT",
         ];
-        let mut tokens = sql_tokens(sql, true)
-            .filter(|token| token.kind != SqlTokenKind::Comment)
-            .peekable();
+        let text = self.with_ascii_separators(sql);
+        let tokens = tokens_without_comments(&text, true);
         let mut statement_start = true;
-        while let Some(token) = tokens.next() {
+        for (i, token) in tokens.iter().enumerate() {
             if token.is(";") {
                 statement_start = true;
                 continue;
@@ -670,45 +599,32 @@ impl SqlServerDialect {
             // MERGE JOIN、MERGE UNION 是查询提示。
             let hint = token.is("MERGE")
                 && tokens
-                    .peek()
+                    .get(i + 1)
                     .is_some_and(|next| next.is("JOIN") || next.is("UNION"));
-            if token.kind == SqlTokenKind::Word
-                && !hint
-                && WRITE_KEYWORDS.iter().any(|keyword| token.is(keyword))
-            {
+            if !hint && self.is_keyword_at(&tokens, i, WRITE_KEYWORDS) {
                 return true;
             }
         }
         false
     }
 
+    /// 批处理是否为不写入数据的查询。EXPLAIN 只看开头，只读连接须另行拦截。
     pub fn sql_editor_returns_result_set(&self, sql: &str) -> bool {
-        let statement = without_comments(sql, true);
-        let upper = self
-            .trim_leading_statement_separators(&statement)
-            .to_uppercase();
-        if upper.is_empty() {
-            return false;
-        }
-        if self.showplan_statement_is_readonly(&upper) {
+        let text = self.with_ascii_separators(sql);
+        let tokens = tokens_without_comments(&text, true);
+        if self.is_explain(&tokens) {
             return true;
         }
-        if self.starts_with_keyword(&upper, "WITH") {
-            let Some(main_select_idx) = self.with_statement_main_select_start(&upper) else {
-                return false;
-            };
-            return !self.with_statement_contains_write(&upper)
-                && !self.select_statement_contains_write(&upper[main_select_idx..]);
-        }
+        let start = tokens.iter().take_while(|token| token.is(";")).count();
+        let statement = &tokens[start..];
         // 查询可以放在括号里，但括号里不能使用 WITH。
-        if self.starts_with_keyword(upper.trim_start_matches(['(', ' ']), "SELECT") {
-            return !self.select_statement_contains_write(&upper);
-        }
-        self.starts_with_keyword(&upper, "EXPLAIN")
-    }
-
-    fn trim_leading_statement_separators<'a>(&self, sql: &'a str) -> &'a str {
-        sql.trim_start().trim_start_matches(';').trim_start()
+        let is_query = statement
+            .iter()
+            .find(|token| !token.is("("))
+            .is_some_and(|token| token.is("SELECT"))
+            || with_main_statement_is_select(statement, true)
+            || self.showplan_statement_is_readonly(&upper_text(statement));
+        is_query && !self.batch_contains_write(sql)
     }
 
     fn showplan_statement_is_readonly(&self, upper_sql: &str) -> bool {
@@ -731,186 +647,6 @@ impl SqlServerDialect {
 
         let inner = statements[1..statements.len() - 1].join("; ");
         self.sql_editor_returns_result_set(&inner)
-    }
-
-    fn select_statement_contains_write(&self, upper_sql: &str) -> bool {
-        let normalized = upper_sql.split_whitespace().collect::<Vec<_>>().join(" ");
-        let padded = format!(" {} ", normalized);
-        padded.contains(" INTO ")
-    }
-
-    fn with_statement_contains_write(&self, upper_sql: &str) -> bool {
-        let normalized = upper_sql.split_whitespace().collect::<Vec<_>>().join(" ");
-        let compact = normalized.replace("( ", "(");
-        [
-            " AS (INSERT ",
-            " AS (UPDATE ",
-            " AS (DELETE ",
-            " AS (MERGE ",
-            " AS MATERIALIZED (INSERT ",
-            " AS MATERIALIZED (UPDATE ",
-            " AS MATERIALIZED (DELETE ",
-            " AS MATERIALIZED (MERGE ",
-            " AS NOT MATERIALIZED (INSERT ",
-            " AS NOT MATERIALIZED (UPDATE ",
-            " AS NOT MATERIALIZED (DELETE ",
-            " AS NOT MATERIALIZED (MERGE ",
-        ]
-        .iter()
-        .any(|marker| compact.contains(marker))
-    }
-
-    fn with_statement_main_select_start(&self, upper_sql: &str) -> Option<usize> {
-        let mut idx = self.consume_keyword(upper_sql, 0, "WITH")?;
-
-        loop {
-            idx = self.skip_ws(upper_sql, idx);
-            let next = self.skip_identifier(upper_sql, idx)?;
-            idx = self.skip_ws(upper_sql, next);
-
-            if upper_sql.as_bytes().get(idx) == Some(&b'(') {
-                let next = self.skip_balanced_parentheses(upper_sql, idx)?;
-                idx = self.skip_ws(upper_sql, next);
-            }
-
-            let next = self.consume_keyword(upper_sql, idx, "AS")?;
-            idx = self.skip_ws(upper_sql, next);
-
-            if upper_sql.as_bytes().get(idx) != Some(&b'(') {
-                return None;
-            }
-            let next = self.skip_balanced_parentheses(upper_sql, idx)?;
-            idx = self.skip_ws(upper_sql, next);
-
-            if upper_sql.as_bytes().get(idx) == Some(&b',') {
-                idx += 1;
-                continue;
-            }
-            break;
-        }
-
-        let main_sql = upper_sql[idx..].trim_start();
-        if self.starts_with_keyword(main_sql, "SELECT") {
-            Some(upper_sql.len() - main_sql.len())
-        } else {
-            None
-        }
-    }
-
-    fn starts_with_keyword(&self, sql: &str, keyword: &str) -> bool {
-        self.consume_keyword(sql, 0, keyword).is_some()
-    }
-
-    fn consume_keyword(&self, sql: &str, idx: usize, keyword: &str) -> Option<usize> {
-        let rest = sql.get(idx..)?;
-        if !rest.starts_with(keyword) {
-            return None;
-        }
-        let end = idx + keyword.len();
-        match sql.as_bytes().get(end) {
-            Some(b) if b.is_ascii_alphanumeric() || *b == b'_' => None,
-            _ => Some(end),
-        }
-    }
-
-    fn skip_ws(&self, sql: &str, mut idx: usize) -> usize {
-        let bytes = sql.as_bytes();
-        while bytes.get(idx).is_some_and(|b| b.is_ascii_whitespace()) {
-            idx += 1;
-        }
-        idx
-    }
-
-    fn skip_identifier(&self, sql: &str, idx: usize) -> Option<usize> {
-        match sql.as_bytes().get(idx)? {
-            b'"' | b'\'' => self.skip_quoted(sql, idx, *sql.as_bytes().get(idx)?),
-            b'[' => self.skip_bracket_quoted(sql, idx),
-            _ => {
-                let bytes = sql.as_bytes();
-                let mut end = idx;
-                while bytes
-                    .get(end)
-                    .is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'$')
-                {
-                    end += 1;
-                }
-                if end == idx {
-                    None
-                } else {
-                    Some(end)
-                }
-            }
-        }
-    }
-
-    fn skip_balanced_parentheses(&self, sql: &str, idx: usize) -> Option<usize> {
-        let bytes = sql.as_bytes();
-        if bytes.get(idx) != Some(&b'(') {
-            return None;
-        }
-
-        let mut depth = 0usize;
-        let mut i = idx;
-        while i < bytes.len() {
-            match bytes[i] {
-                b'\'' | b'"' => {
-                    i = self.skip_quoted(sql, i, bytes[i])?;
-                    continue;
-                }
-                b'[' => {
-                    i = self.skip_bracket_quoted(sql, i)?;
-                    continue;
-                }
-                b'(' => depth += 1,
-                b')' => {
-                    depth = depth.checked_sub(1)?;
-                    if depth == 0 {
-                        return Some(i + 1);
-                    }
-                }
-                _ => {}
-            }
-            i += 1;
-        }
-        None
-    }
-
-    fn skip_quoted(&self, sql: &str, idx: usize, quote: u8) -> Option<usize> {
-        let bytes = sql.as_bytes();
-        if bytes.get(idx) != Some(&quote) {
-            return None;
-        }
-        let mut i = idx + 1;
-        while i < bytes.len() {
-            if bytes[i] == quote {
-                if bytes.get(i + 1) == Some(&quote) {
-                    i += 2;
-                    continue;
-                }
-                return Some(i + 1);
-            }
-            i += 1;
-        }
-        None
-    }
-
-    fn skip_bracket_quoted(&self, sql: &str, idx: usize) -> Option<usize> {
-        let bytes = sql.as_bytes();
-        if bytes.get(idx) != Some(&b'[') {
-            return None;
-        }
-        let mut i = idx + 1;
-        while i < bytes.len() {
-            if bytes[i] == b']' {
-                if bytes.get(i + 1) == Some(&b']') {
-                    i += 2;
-                    continue;
-                }
-                return Some(i + 1);
-            }
-            i += 1;
-        }
-        None
     }
 }
 
@@ -1450,6 +1186,229 @@ mod tests {
         assert!(SQLSERVER_DIALECT.leaves_session_unchanged("-- c\n(SELECT 1)"));
         assert!(!SQLSERVER_DIALECT.leaves_session_unchanged("-- c\nSELECT 1 BEGIN TRAN"));
         assert!(!SQLSERVER_DIALECT.leaves_session_unchanged("/* c */ USE app"));
+    }
+
+    #[test]
+    fn read_only_queries_may_quote_writes_and_use_any_cte_name() {
+        for (database, allowed) in read_only_checks() {
+            for sql in [
+                "SELECT * FROM logs WHERE msg = 'insert into t'",
+                "SELECT \"x into y\" FROM t",
+                "WITH c AS (SELECT 1 a) SELECT * FROM c WHERE s = ' as (insert x'",
+                "WITH c AS (SELECT ' as (delete ' a) SELECT * FROM c",
+                "WITH 订单 AS (SELECT 1 a) SELECT * FROM 订单",
+                "WITH c AS (SELECT 1 a)\n\u{b}SELECT * FROM c",
+                "WITH c订单 (列) AS (SELECT 1), 明细 AS (SELECT 2 a) SELECT * FROM c订单, 明细",
+            ] {
+                assert!(allowed(sql), "{database} should allow {sql}");
+            }
+        }
+        for sql in [
+            "WITH a#b AS (SELECT 1 a), a@b (x) AS (SELECT 1) SELECT * FROM a#b, a@b",
+            "WITH #c AS (SELECT 1 a) SELECT * FROM #c",
+            "WITH [a]]) b] AS (SELECT 1 a) SELECT * FROM [a]]) b]",
+            "WITH recursive AS (SELECT 1 a) SELECT * FROM recursive",
+            "WITH recursive (a) AS (SELECT 1) SELECT * FROM recursive",
+            "SELECT [a into b] FROM t",
+            "SELECT 1 last_update, t1.no_delete, 1a FROM t1",
+            // SQL Server 把全角空格当作分隔符。
+            "　SELECT　1",
+        ] {
+            assert!(
+                SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be allowed on read-only connections"
+            );
+            assert!(SQLSERVER_DIALECT.leaves_session_unchanged(sql), "{sql}");
+        }
+        for sql in [
+            "WITH RECURSIVE 数 (n) AS NOT MATERIALIZED (SELECT 1) SELECT n FROM 数",
+            "WITH `a)` AS MATERIALIZED (SELECT 1 a) SELECT replace(a, 1, 2) FROM `a)`",
+        ] {
+            assert!(
+                SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be allowed on read-only connections"
+            );
+        }
+    }
+
+    #[test]
+    fn only_sqlserver_read_only_queries_may_declare_xml_namespaces() {
+        for sql in [
+            "WITH XMLNAMESPACES ('urn:a' AS a) SELECT x.value('(/a:b)[1]', 'int') FROM t",
+            "WITH XMLNAMESPACES (DEFAULT 'urn:a') SELECT 1 AS n FOR XML PATH('r')",
+            "WITH XMLNAMESPACES ('urn:a' AS a), c AS (SELECT 1 n) SELECT * FROM c",
+            "WITH XMLNAMESPACES ('urn:a' AS a), c (n) AS (SELECT 1), d AS (SELECT 2 n) SELECT * FROM c, d",
+            "WITH XMLNAMESPACES (DEFAULT 'urn:d', 'urn:a' AS a, N'urn:b' AS [b]) SELECT 1 AS [a:n] FOR XML PATH('r')",
+            "with XmlNamespaces('urn:a' as a)select 1",
+            "-- c\n;WITH/* ( */XMLNAMESPACES -- )\n( /* ) */ 'urn:a' AS a -- )\n)\n/* , */ SELECT 1",
+            // 字符串和注释里的括号、写关键字不是语句。
+            "WITH XMLNAMESPACES ('urn:) DELETE FROM t' AS a /* ; DELETE FROM t */) SELECT 1",
+            // 加方括号后是普通 CTE 名称。
+            "WITH XMLNAMESPACES ('urn:a' AS a), [XMLNAMESPACES] AS (SELECT 1 n) SELECT * FROM [XMLNAMESPACES]",
+        ] {
+            assert!(
+                SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be allowed on read-only connections"
+            );
+            assert!(SQLSERVER_DIALECT.leaves_session_unchanged(sql), "{sql}");
+            assert!(
+                !SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "sqlite should reject {sql}"
+            );
+        }
+        for sql in [
+            "WITH [XMLNAMESPACES] AS (SELECT 1 n) SELECT * FROM [XMLNAMESPACES]",
+            "WITH [XMLNAMESPACES] (n) AS (SELECT 1) SELECT * FROM [XMLNAMESPACES]",
+        ] {
+            assert!(
+                SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql}"
+            );
+            assert!(
+                SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql}"
+            );
+        }
+        // XMLNAMESPACES 在 SQLite 中没有特殊含义。
+        assert!(SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(
+            "WITH XMLNAMESPACES (n) AS (SELECT 1) SELECT * FROM XMLNAMESPACES"
+        ));
+    }
+
+    #[test]
+    fn sqlserver_read_only_xml_namespaces_do_not_hide_writes() {
+        for sql in [
+            "WITH XMLNAMESPACES ('urn:a' AS a) INSERT INTO t SELECT 1",
+            "WITH XMLNAMESPACES ('urn:a' AS a) INSERT t VALUES (1)",
+            "WITH XMLNAMESPACES ('urn:a' AS a) UPDATE t SET a = 1",
+            "WITH XMLNAMESPACES ('urn:a' AS a) DELETE FROM t",
+            "WITH XMLNAMESPACES ('urn:a' AS a) MERGE t USING s ON 1 = 1 WHEN MATCHED THEN DELETE;",
+            "WITH XMLNAMESPACES ('urn:a' AS a) SELECT * INTO t2 FROM t",
+            "WITH XMLNAMESPACES ('urn:a' AS a) SELECT *　INTO　t2 FROM t",
+            "WITH XMLNAMESPACES ('urn:a' AS a), c AS (SELECT 1 n) DELETE FROM t",
+            "WITH XMLNAMESPACES ('urn:a' AS a), c AS (SELECT 1 n) SELECT * INTO t2 FROM c",
+            "WITH XMLNAMESPACES ('urn:a' AS a), c AS (DELETE FROM t) SELECT * FROM c",
+            "WITH [XMLNAMESPACES] AS (SELECT 1 n) DELETE FROM t",
+            // 同一批次中的后续语句。
+            "WITH XMLNAMESPACES ('urn:a' AS a) SELECT 1; DELETE FROM t",
+            "WITH XMLNAMESPACES ('urn:a' AS a) SELECT 1 DELETE FROM t",
+            "WITH XMLNAMESPACES ('urn:a' AS a) SELECT 1\nEXEC sp_rename 'a', 'b'",
+            "WITH XMLNAMESPACES ('urn:a' AS a) SELECT 1; DISABLE TRIGGER tr ON t",
+            "SELECT 1; WITH XMLNAMESPACES ('urn:a' AS a) DELETE FROM t",
+            // 注释和引号里的内容不能冒充主语句或括号。
+            "WITH XMLNAMESPACES ('urn:a' AS a) /* SELECT */ DELETE FROM t",
+            "WITH XMLNAMESPACES ('urn:a' AS a) -- SELECT\nDELETE FROM t",
+            "WITH XMLNAMESPACES ('urn:a' AS a /* ) SELECT 1 */) DELETE FROM t",
+            "WITH XMLNAMESPACES ('urn:) SELECT 1' AS a) DELETE FROM t",
+            "WITH XMLNAMESPACES ('urn:a' AS [)]) DELETE FROM t",
+        ] {
+            assert!(
+                !SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+            assert!(SQLSERVER_DIALECT.batch_contains_write(sql), "{sql}");
+        }
+        // 不含写关键字，因结构不符合语法而拒绝。
+        for sql in [
+            "WITH XMLNAMESPACES ('urn:a' AS a SELECT 1",
+            "WITH XMLNAMESPACES ('urn:a' AS a)) SELECT 1",
+            "WITH XMLNAMESPACES ('urn:a AS a) SELECT 1",
+            "WITH XMLNAMESPACES ('urn:a' AS a)",
+            "WITH XMLNAMESPACES ('urn:a' AS a), SELECT 1",
+            "WITH XMLNAMESPACES ('urn:a' AS a) c AS (SELECT 1 n) SELECT * FROM c",
+            "WITH XMLNAMESPACES SELECT 1",
+            "WITH RECURSIVE XMLNAMESPACES ('urn:a' AS a) SELECT 1",
+            // 只有未加引号且位于第一项时才能省略 AS。
+            "WITH c AS (SELECT 1 n), XMLNAMESPACES ('urn:a' AS a) SELECT * FROM c",
+            "WITH XMLNAMESPACES ('urn:a' AS a), XMLNAMESPACES ('urn:b' AS b) SELECT 1",
+            "WITH XMLNAMESPACES ('urn:a' AS a), c (n) SELECT * FROM c",
+            "WITH [XMLNAMESPACES] ('urn:a' AS a) SELECT 1",
+            "WITH \"XMLNAMESPACES\" ('urn:a' AS a) SELECT 1",
+            "WITH c ('urn:a' AS a) SELECT 1",
+        ] {
+            assert!(
+                !SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+        }
+    }
+
+    #[test]
+    fn read_only_quotes_and_names_do_not_hide_writes() {
+        for (database, allowed) in read_only_checks() {
+            for sql in [
+                "WITH c AS (SELECT 1 a) DELETE FROM t",
+                "WITH 订单 AS (SELECT 1 a) DELETE FROM t",
+                "WITH c AS (SELECT 1 a)\n\u{b}DELETE FROM t",
+                "WITH 订单 AS (SELECT 1 a) INSERT INTO t SELECT * FROM 订单",
+                "WITH 订单 AS (SELECT 1 a) UPDATE t SET a = 1",
+                "WITH 订单 AS (DELETE FROM t RETURNING *) SELECT * FROM 订单",
+                "WITH a AS (SELECT 1), 订单 AS (/* c */ UPDATE t SET a = 1) SELECT 1",
+                "WITH a AS (WITH b AS (DELETE FROM t RETURNING *) SELECT * FROM b) SELECT 1",
+                // 引号里的括号和 SELECT 不能冒充主语句。
+                "WITH c AS (SELECT ')' a) DELETE FROM t WHERE s = ') SELECT 1'",
+                "WITH \")\" AS (SELECT 1 a) DELETE FROM t",
+                "WITH c AS (SELECT ') SELECT 1",
+            ] {
+                assert!(!allowed(sql), "{database} should reject {sql}");
+            }
+        }
+        for sql in [
+            "WITH 订单 AS (SELECT 1 a) REPLACE INTO t SELECT * FROM 订单",
+            "WITH 订单 AS MATERIALIZED (REPLACE INTO t VALUES (1)) SELECT 1",
+            "WITH [)] AS (SELECT 1 a) DELETE FROM t",
+            "WITH `)` AS (SELECT 1 a) DELETE FROM t",
+        ] {
+            assert!(
+                !SQLITE_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+        }
+        for sql in [
+            "SELECT * INTO t2 FROM t",
+            "SELECT *\nINTO\nt2 FROM t",
+            "SELECT */**/INTO/**/t2 FROM t",
+            "SELECT * -- c\nINTO t2 FROM t",
+            "SELECT [a]INTO[t2]FROM t",
+            "SELECT 'a'INTO t2",
+            "SELECT 名称 INTO 订单2 FROM 订单",
+            "WITH c AS (SELECT 1 a) SELECT * INTO t2 FROM c",
+            "WITH 订单 AS (SELECT 1 a) SELECT * -- c\nINTO t2 FROM 订单",
+            "WITH 订单 AS (SELECT 1 a) MERGE t USING 订单 ON 1 = 1 WHEN MATCHED THEN DELETE;",
+            "WITH [)] AS (SELECT 1 a) DELETE FROM t",
+            "WITH 订单 AS (SELECT 1 a) SELECT * FROM 订单 DELETE FROM t",
+            "SET SHOWPLAN_TEXT ON; SELECT 1 DELETE FROM t; SET SHOWPLAN_TEXT OFF",
+            "SET SHOWPLAN_TEXT ON; EXPLAIN DELETE FROM t; SET SHOWPLAN_TEXT OFF",
+            // 全角空格、不换行空格、零宽空格和垂直制表符不会成为单词的一部分。
+            "SELECT *　INTO　t2 FROM t",
+            "SELECT *\u{a0}INTO\u{a0}t2 FROM t",
+            "SELECT *\u{b}INTO\u{b}t2 FROM t",
+            "SELECT *\u{200b}INTO\u{200b}t2 FROM t",
+            "WITH 订单 AS (SELECT 1 a) SELECT *　INTO　t2 FROM 订单",
+            "SELECT 1　DELETE FROM t",
+            // 反引号不是引号。
+            "SELECT ` INTO t2 FROM t `",
+            // 数字和金额之后可以紧跟关键字。
+            "SELECT 1INTO t2",
+            "SELECT 1.5e3INTO t2",
+            "SELECT 1.e5INTO t2",
+            "SELECT 0x1DELETE FROM t",
+            "SELECT $DELETE FROM t",
+            "SELECT 1 SELECT£1UPDATE t SET a = 1",
+            "WITH 订单 AS (SELECT 1 a) SELECT 1INTO t2",
+        ] {
+            assert!(
+                !SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql),
+                "{sql} should be rejected on read-only connections"
+            );
+            assert!(
+                !SQLSERVER_DIALECT.sql_editor_returns_result_set(sql),
+                "{sql}"
+            );
+            assert!(SQLSERVER_DIALECT.batch_contains_write(sql), "{sql}");
+        }
+        assert!(!SQLSERVER_DIALECT.leaves_session_unchanged("SELECT 1　SET NOCOUNT ON"));
+        assert!(!SQLSERVER_DIALECT.leaves_session_unchanged("SELECT 1BEGIN TRAN"));
     }
 
     #[test]

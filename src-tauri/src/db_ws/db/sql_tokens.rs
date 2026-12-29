@@ -26,7 +26,7 @@ impl SqlToken<'_> {
         self.text.eq_ignore_ascii_case(text)
     }
 
-    fn is_name(&self) -> bool {
+    pub fn is_name(&self) -> bool {
         matches!(self.kind, SqlTokenKind::Word | SqlTokenKind::Quoted)
     }
 }

@@ -1030,6 +1030,87 @@ describe("TableData 大字段按需加载", () => {
     ]);
   });
 
+  it.each([
+    ["有主键", "PRI"],
+    ["无主键", ""],
+  ])(
+    "%s的表复制和导出直接使用页面中完整的 FLOAT 值，不需要回查",
+    async (_name, key) => {
+      const floats = [16777216, 123456.79, -0.1, 1e-30, 3.4e38, null];
+      const pageSnapshot = {
+        ...snapshot,
+        columns: ["id", "f", "z"],
+        rows: floats.map((value, index) => [index, value, "000016777216"]),
+        total: floats.length,
+      };
+      useDatabaseStore.setState({
+        tableStructure: [
+          { ...structure[0]!, key },
+          { ...structure[2]!, name: "f", column_type: "float" },
+          {
+            ...structure[2]!,
+            name: "z",
+            column_type: "float unsigned zerofill",
+          },
+        ],
+      });
+      useTableDataStore.setState({
+        ...pageSnapshot,
+        activeTableKey: tableKey,
+        tableDataCache: { [tableKey]: pageSnapshot },
+      });
+      vi.mocked(save).mockResolvedValue("/tmp/floats.sql");
+      render(<TableData />);
+      await screen.findByText("123456.79");
+      for (const box of screen.getAllByRole("checkbox", { name: /^选择行 / }))
+        fireEvent.click(box);
+
+      const sql = ["16777216", "123456.79", "-0.1", "1e-30", "3.4e+38", "NULL"]
+        .map(
+          (value, index) =>
+            `INSERT INTO \`articles\` (\`id\`, \`f\`, \`z\`) VALUES (${index}, ${value}, '000016777216');`
+        )
+        .join("\n");
+      fireEvent.click(
+        screen.getByRole("button", { name: "复制为 INSERT 语句" })
+      );
+      fireEvent.click(
+        within(
+          await screen.findByRole("dialog", { name: "复制为 INSERT 语句" })
+        ).getByRole("button", { name: "复制" })
+      );
+      await waitFor(() => expect(mockedWriteText).toHaveBeenCalledTimes(1));
+      expect(mockedWriteText.mock.calls[0]![0]).toBe(sql);
+
+      fireEvent.click(screen.getByRole("button", { name: "导出选中行为 SQL" }));
+      fireEvent.click(
+        within(
+          await screen.findByRole("dialog", { name: "导出选中行为 SQL" })
+        ).getByRole("button", { name: "选择保存路径" })
+      );
+      await waitFor(() =>
+        expect(mockApi.writeTextFile).toHaveBeenCalledWith(
+          "/tmp/floats.sql",
+          `${sql}\n`
+        )
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "复制为 JSON 数组" }));
+      await waitFor(() => expect(mockedWriteText).toHaveBeenCalledTimes(2));
+      expect(JSON.parse(mockedWriteText.mock.calls[1]![0])).toEqual(
+        floats.map((f, id) => ({ id, f, z: "000016777216" }))
+      );
+
+      fireEvent.click(screen.getByRole("button", { name: "导出本页为 Excel" }));
+      await waitFor(() => expect(exportedSheets).toHaveLength(1));
+      expect(exportedSheets[0]![0]!.data).toEqual([
+        ["id", "f", "z"],
+        ...pageSnapshot.rows,
+      ]);
+      expect(mockApi.queryFullRows).not.toHaveBeenCalled();
+    }
+  );
+
   it("完整值请求失败时不把标记或预览写入剪贴板", async () => {
     mockApi.queryFullRows.mockRejectedValue(new Error("完整值读取失败"));
     render(<TableData />);

@@ -1,4 +1,5 @@
-//! MySQL 表浏览的大字段投影及完整值回查。所有计划都只生成单次集合查询。
+//! MySQL 表浏览的查询列（大字段预览、完整的 FLOAT 值）及完整值回查。所有计划都只生成单次集合查询。
+use crate::db_ws::db::mysql_value::{exact_float_expression, exact_float_to_json};
 use crate::db_ws::db::sql_utils::esc_id;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -7,6 +8,8 @@ use std::collections::{HashMap, HashSet};
 pub struct MysqlColumn {
     pub name: String,
     pub data_type: String,
+    /// 小写的完整类型，如 `float(10,3) unsigned`。
+    pub column_type: String,
     pub unsigned: bool,
     pub invisible: bool,
 }
@@ -81,6 +84,8 @@ pub struct Projection {
     pub sql: String,
     pub columns: Vec<String>,
     deferred: Vec<(usize, String, &'static str)>,
+    /// 以双精度读取的 FLOAT 列及其是否补零。
+    floats: Vec<(usize, bool)>,
 }
 
 impl Projection {
@@ -105,16 +110,15 @@ impl Projection {
             sql: fallback,
             columns: names,
             deferred: vec![],
+            floats: vec![],
         };
-        if !reliable
-            || primary.is_empty()
-            || !primary.iter().all(|key| {
+        // 预览的大字段要按主键回查；FLOAT 直接读取完整值，与主键无关。
+        let can_defer = reliable
+            && !primary.is_empty()
+            && primary.iter().all(|key| {
                 result.columns.contains(key)
                     && columns.iter().any(|c| c.name == *key && c.can_locate())
-            })
-        {
-            return result;
-        }
+            });
         let mut parts = Vec::new();
         let mut length_parts = Vec::new();
         let mut used: HashSet<String> = columns
@@ -123,11 +127,10 @@ impl Projection {
             .collect();
         for (index, name) in result.columns.iter().enumerate() {
             let quoted = esc_id(name);
-            let kind = columns
-                .iter()
-                .find(|c| c.name == *name)
+            let column = columns.iter().find(|c| c.name == *name);
+            let kind = column
                 .and_then(MysqlColumn::deferred_kind)
-                .filter(|_| !primary.contains(name));
+                .filter(|_| can_defer && !primary.contains(name));
             if let Some(kind) = kind {
                 let mut alias = format!("__deferred_length_{index}");
                 while !used.insert(alias.to_ascii_lowercase()) {
@@ -145,11 +148,17 @@ impl Projection {
                 parts.push(format!("CASE WHEN OCTET_LENGTH({quoted}) > 4096 THEN LEFT({value}, 120) ELSE {value} END AS {quoted}"));
                 length_parts.push(format!("OCTET_LENGTH({quoted}) AS {}", esc_id(&alias)));
                 result.deferred.push((index, alias, kind));
+            } else if let Some((column, expression)) =
+                column.and_then(|c| Some((c, exact_float_expression(name, &c.column_type)?)))
+            {
+                parts.push(format!("{expression} AS {quoted}"));
+                let zerofill = column.column_type.contains("zerofill");
+                result.floats.push((index, zerofill));
             } else {
                 parts.push(quoted);
             }
         }
-        if !result.deferred.is_empty() {
+        if !result.deferred.is_empty() || !result.floats.is_empty() {
             parts.extend(length_parts);
             result.sql = parts.join(", ");
         }
@@ -171,7 +180,21 @@ impl Projection {
         if let Some(width) = width {
             columns.truncate(width);
         }
+        let floats = self.floats.clone();
+        // 别名会丢掉列名开头的空格。
+        for (index, _) in &floats {
+            if let Some(column) = columns.get_mut(*index) {
+                column.clone_from(&self.columns[*index]);
+            }
+        }
         move |row| {
+            for (index, zerofill) in &floats {
+                if let Some(value) = row.get_mut(*index) {
+                    if let Some(exact) = exact_float_to_json(value, *zerofill) {
+                        *value = exact;
+                    }
+                }
+            }
             for (index, length_index, kind) in &deferred {
                 let length = row.get(*length_index).and_then(|value| {
                     value
@@ -325,6 +348,7 @@ mod tests {
         .map(|(name, data_type, invisible)| MysqlColumn {
             name: name.into(),
             data_type: data_type.into(),
+            column_type: data_type.into(),
             unsigned: true,
             invisible,
         })
@@ -384,6 +408,7 @@ mod tests {
         c.push(MysqlColumn {
             name: "tenant".into(),
             data_type: "varchar".into(),
+            column_type: "varchar(20)".into(),
             unsigned: false,
             invisible: false,
         });
@@ -473,6 +498,7 @@ mod tests {
         c.push(MysqlColumn {
             name: "__deferred_length_1".into(),
             data_type: "text".into(),
+            column_type: "text".into(),
             unsigned: false,
             invisible: false,
         });
@@ -500,6 +526,7 @@ mod tests {
             MysqlColumn {
                 name: "tenant".into(),
                 data_type: "varchar".into(),
+                column_type: "varchar(20)".into(),
                 unsigned: false,
                 invisible: false,
             },
@@ -601,6 +628,82 @@ mod tests {
             c[0].data_type = kind.into();
             assert_eq!(Projection::new(&c, &["id".into()], true, None).sql, "*");
         }
+    }
+
+    fn float_cols() -> Vec<MysqlColumn> {
+        [
+            ("id", "float"),
+            (" f`", "float unsigned"),
+            ("z", "float unsigned zerofill"),
+            ("m", "float(10,3) unsigned zerofill"),
+            ("d", "double"),
+            ("body", "text"),
+        ]
+        .into_iter()
+        .map(|(name, column_type)| MysqlColumn {
+            name: name.into(),
+            data_type: column_type.split(['(', ' ']).next().unwrap().into(),
+            column_type: column_type.into(),
+            unsigned: column_type.contains("unsigned"),
+            invisible: false,
+        })
+        .collect()
+    }
+
+    #[test]
+    fn floats_are_read_exactly_without_a_usable_primary_key() {
+        for (primary, reliable) in [(vec![], true), (vec!["id".to_string()], true)] {
+            let p = Projection::new(&float_cols(), &primary, reliable, None);
+            assert_eq!(
+                p.sql,
+                "`id` * 1e0 AS `id`, ` f``` * 1e0 AS ` f```, `z` * 1e0 AS `z`, `m`, `d`, `body`"
+            );
+            assert!(p.deferred.is_empty());
+        }
+        let selected = ["m".to_string(), "z".to_string()];
+        let p = Projection::new(&float_cols(), &[], false, Some(&selected));
+        assert_eq!(p.sql, "`m`, `z` * 1e0 AS `z`");
+        let selected = ["m".to_string(), "d".to_string()];
+        let p = Projection::new(&float_cols(), &[], false, Some(&selected));
+        assert_eq!(p.sql, "`m`, `d`");
+    }
+
+    #[test]
+    fn exact_floats_are_shortened_next_to_deferred_fields() {
+        let mut c = float_cols();
+        c[0].data_type = "int".into();
+        c[0].column_type = "int".into();
+        let p = Projection::new(&c, &["id".into()], true, None);
+        assert_eq!(p.deferred.len(), 1);
+        let mut columns: Vec<String> = ["id", "f`", "z", "m", "d", "body", "__deferred_length_5"]
+            .map(String::from)
+            .into();
+        let mut rows = vec![
+            vec![
+                json!(1),
+                json!(123456.7890625),
+                json!(16777216),
+                json!("000016.500"),
+                json!(0.10000000149011612),
+                json!("短文本"),
+                json!(9),
+            ],
+            vec![Value::Null; 7],
+        ];
+        p.finish(&mut columns, &mut rows);
+        assert_eq!(columns, ["id", " f`", "z", "m", "d", "body"]);
+        assert_eq!(
+            rows[0],
+            [
+                json!(1),
+                json!(123456.79),
+                json!("000016777216"),
+                json!("000016.500"),
+                json!(0.10000000149011612),
+                json!("短文本"),
+            ]
+        );
+        assert_eq!(rows[1], vec![Value::Null; 6]);
     }
 
     #[test]

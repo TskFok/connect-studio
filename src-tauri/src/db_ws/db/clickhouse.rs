@@ -5,6 +5,7 @@ use crate::db_ws::db::result_budget::{
 use crate::db_ws::db::sql_execution::{
     run_registered, RunningQuery, ScriptOutcome, SqlExecution, SqlScript, TransactionEnd,
 };
+use crate::db_ws::db::sql_script::SqlImportDialect;
 use crate::db_ws::db::sql_utils::{explain_statement, validate_sql_input, validate_where_clause};
 use crate::db_ws::db::table_query::TableQueryCancellation;
 use crate::db_ws::db::table_request::TableDataRequest;
@@ -1373,7 +1374,7 @@ pub async fn explain_sql(
     database: Option<&str>,
     sql: &str,
 ) -> Result<SqlExecuteResult, String> {
-    let explain_stmt = explain_statement(sql, false);
+    let explain_stmt = explain_statement(SqlImportDialect::ClickHouse, sql, false);
     validate_sql_input(&explain_stmt)?;
     let client = client_for_database(client, database);
     run_sql_on_client(&client, &explain_stmt, false, Instant::now()).await

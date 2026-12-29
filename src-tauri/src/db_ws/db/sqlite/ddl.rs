@@ -1,7 +1,9 @@
 //! 建表、改列、重命名、清空等 DDL。
 
 use crate::db_ws::db::sql_tokens::sql_tokens;
-use crate::db_ws::db::sql_utils::{sqlite_id, sqlite_str, validate_column_type};
+use crate::db_ws::db::sql_utils::{
+    is_numeric_default, sqlite_id, sqlite_str, validate_column_type,
+};
 use crate::db_ws::models::types::{AddColumnRequest, CreateTableRequest, DatabaseType};
 use deadpool_sqlite::Pool;
 
@@ -27,7 +29,7 @@ pub fn build_sqlite_column_definition(
 
 /// 用户填写的默认值对应的 SQL：关键字、数字、字面量和表达式按 SQL 解析，其余视为文本并加上引号。
 /// 非常量默认值能否用于 `ADD COLUMN` 由 SQLite 判断并报错。
-pub(super) fn sqlite_default_sql(default: &str) -> Result<String, String> {
+pub(in crate::db_ws::db) fn sqlite_default_sql(default: &str) -> Result<String, String> {
     if default.contains(';')
         || default.contains("--")
         || default.contains("/*")
@@ -42,7 +44,7 @@ pub(super) fn sqlite_default_sql(default: &str) -> Result<String, String> {
         || upper.starts_with("CURRENT_TIMESTAMP")
         || upper.starts_with("CURRENT_DATE")
         || upper.starts_with("CURRENT_TIME")
-        || default.parse::<f64>().is_ok()
+        || is_numeric_default(default)
         || is_blob_literal(default)
         || is_string_literal(default)
         || is_parenthesized(default);

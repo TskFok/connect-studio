@@ -631,7 +631,7 @@ pub async fn explain_sql(
     analyze: bool,
     read_only: bool,
 ) -> Result<SqlExecuteResult, String> {
-    let explain_stmt = explain_statement(sql, analyze);
+    let explain_stmt = explain_statement(SqlImportDialect::Postgres, sql, analyze);
     validate_sql_input(&explain_stmt)?;
     let writes = !sql_editor_allowed_on_read_only_connection(&explain_stmt);
     if read_only && writes {

@@ -137,6 +137,18 @@ async fn read_only_commands_reject_writing_explain_before_connecting() {
         pg.explain("EXPLAIN (ANALYZE, BUFFERS) DELETE FROM t", false)
             .await,
         pg.explain("SELECT 1; DELETE FROM t", false).await,
+        pg.explain("-- c\nDELETE FROM t", true).await,
+        pg.explain("-- c\nEXPLAIN ANALYZE DELETE FROM t", false)
+            .await,
+        pg.explain(
+            "/* a /* b */ */ -- c\nEXPLAIN (ANALYZE) DELETE FROM t",
+            false,
+        )
+        .await,
+        pg.explain("-- c\nEXPLAIN SELECT 1; DELETE FROM t", false)
+            .await,
+        // PostgreSQL 的行注释到回车为止，后面的 EXPLAIN 是表的别名。
+        pg.explain("-- c\rDELETE FROM t\nEXPLAIN", false).await,
         pg.execute("EXPLAIN ANALYZE DELETE FROM t").await,
     ] {
         assert_eq!(rejection(result), POSTGRES_READ_ONLY_ERROR);
@@ -145,6 +157,12 @@ async fn read_only_commands_reject_writing_explain_before_connecting() {
     let mysql = Fixture::new("mysql", mysql(mysql_async::Opts::default()), true).await;
     for result in [
         mysql.explain("SELECT 1; DELETE FROM t", false).await,
+        mysql
+            .explain("-- c\nEXPLAIN SELECT 1; DELETE FROM t", false)
+            .await,
+        mysql
+            .explain("# c\nEXPLAIN SELECT 1 /*!; DELETE FROM t */", false)
+            .await,
         mysql.execute("EXPLAIN SELECT 1; DELETE FROM t").await,
     ] {
         assert_eq!(rejection(result), MYSQL_READ_ONLY_ERROR);
@@ -187,7 +205,15 @@ async fn sqlite_explain_never_executes_statements() {
     let database = sqlite("CREATE TABLE t (id); INSERT INTO t VALUES (1);").await;
     let sqlite = Fixture::new("sqlite", database, true).await;
 
-    assert!(sqlite.explain("DELETE FROM t", false).await.is_ok());
+    for sql in [
+        "DELETE FROM t",
+        "-- c\nDELETE FROM t",
+        "-- c\nEXPLAIN DELETE FROM t",
+        "/* a */ /* b */\nEXPLAIN QUERY PLAN DELETE FROM t",
+    ] {
+        let plan = sqlite.explain(sql, false).await;
+        assert_eq!(plan.unwrap().result_type, "select", "{sql}");
+    }
     // 多条语句可能报错也可能只处理第一条，两种结果都不得写入。
     let _ = sqlite.explain("SELECT 1; DELETE FROM t", false).await;
     let _ = sqlite.execute("EXPLAIN SELECT 1; DELETE FROM t").await;
@@ -334,6 +360,13 @@ async fn sqlserver_live_read_only_rejects_writes() {
             "SELECT 1 DELETE FROM read_only_guard",
             "SELECT 1; DELETE FROM read_only_guard",
             "SELECT 1 EXEC('DELETE FROM read_only_guard')",
+            "WITH XMLNAMESPACES ('urn:a' AS a) DELETE FROM read_only_guard",
+            "WITH XMLNAMESPACES ('urn:a' AS a), c AS (SELECT 1 n) DELETE FROM read_only_guard",
+            "WITH XMLNAMESPACES ('urn:a' AS a) MERGE read_only_guard USING (SELECT 1 n) s \
+             ON 1 = 1 WHEN MATCHED THEN DELETE;",
+            "WITH XMLNAMESPACES ('urn:a' AS a) SELECT 1 DELETE FROM read_only_guard",
+            "WITH XMLNAMESPACES ('urn:a' AS a) SELECT 1; DELETE FROM read_only_guard",
+            "WITH XMLNAMESPACES ('urn:) SELECT 1' AS a /* ) SELECT 1 */) DELETE FROM read_only_guard",
         ],
     )
     .await;
@@ -341,4 +374,75 @@ async fn sqlserver_live_read_only_rejects_writes() {
     let read_only = Fixture::new("sqlserver", sqlserver(&url), true).await;
     let error = rejection(read_only.execute("EXPLAIN DELETE FROM t").await);
     assert!(error.contains("只读模式"), "{error}");
+}
+
+/// 编辑器查询首行首列的文本。
+async fn first_value(fixture: &Fixture, sql: &str) -> String {
+    let result = fixture.execute(sql).await;
+    let rows = result.unwrap_or_else(|e| panic!("{sql}: {e}")).rows;
+    match &rows.unwrap()[0][0] {
+        serde_json::Value::String(text) => text.clone(),
+        value => value.to_string(),
+    }
+}
+
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库"]
+async fn sqlserver_live_read_only_allows_queries() {
+    let url = std::env::var("DB_CONNECT_TEST_SQLSERVER_URL").expect("isolated SQL Server URL");
+    let writable = Fixture::new("sqlserver", sqlserver(&url), false).await;
+    let read_only = Fixture::new("sqlserver", sqlserver(&url), true).await;
+    writable
+        .execute(
+            "CREATE TABLE read_only_订单 (名称 nvarchar(40), x xml);
+             INSERT INTO read_only_订单 VALUES (N'insert into t', '<b xmlns=\"urn:a\">7</b>')",
+        )
+        .await
+        .unwrap();
+
+    for (sql, expected) in [
+        (
+            "WITH XMLNAMESPACES ('urn:a' AS a) SELECT x.value('(/a:b)[1]', 'int') FROM read_only_订单",
+            "7",
+        ),
+        (
+            "WITH XMLNAMESPACES (DEFAULT 'urn:a') SELECT 1 AS n FOR XML PATH('r')",
+            r#"<r xmlns="urn:a"><n>1</n></r>"#,
+        ),
+        (
+            "WITH XMLNAMESPACES ('urn:a' AS a), c AS (SELECT 1 n) SELECT * FROM c",
+            "1",
+        ),
+        (
+            "with/* ( */xmlnamespaces -- )\n(DEFAULT 'urn:d', 'urn:)' as a -- )\n) select 2 as [a:n] for xml path('r')",
+            r#"<r xmlns:a="urn:)" xmlns="urn:d"><a:n>2</a:n></r>"#,
+        ),
+        (
+            "WITH XMLNAMESPACES ('urn:a' AS a), [XMLNAMESPACES] (n) AS (SELECT 3) SELECT n FROM [XMLNAMESPACES]",
+            "3",
+        ),
+        (
+            "SELECT 名称 FROM read_only_订单 WHERE 名称 = 'insert into t'",
+            "insert into t",
+        ),
+        (
+            "WITH 订单 (列) AS (SELECT ' as (delete '), 明细 AS (SELECT 2 a) SELECT 列 FROM 订单, 明细",
+            " as (delete ",
+        ),
+        ("WITH recursive AS (SELECT 1 a) SELECT * FROM recursive", "1"),
+        ("SELECT 'a' [a into b]", "a"),
+        ("　SELECT　1", "1"),
+    ] {
+        assert_eq!(first_value(&read_only, sql).await, expected, "{sql}");
+        assert_eq!(first_value(&writable, sql).await, expected, "{sql}");
+    }
+
+    let select_into =
+        "WITH XMLNAMESPACES ('urn:a' AS a) SELECT 名称 INTO read_only_copy FROM read_only_订单";
+    let error = rejection(read_only.execute(select_into).await);
+    assert!(error.contains("只读模式"), "{error}");
+    let copied = "SELECT count(*) FROM sys.tables WHERE name = 'read_only_copy'";
+    assert_eq!(first_value(&read_only, copied).await, "0");
+
+    writable.execute("DROP TABLE read_only_订单").await.unwrap();
 }

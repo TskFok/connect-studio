@@ -1,6 +1,7 @@
 use crate::db_ws::db::dialect::{
     MYSQL_DIALECT, POSTGRES_DIALECT, SQLITE_DIALECT, SQLSERVER_DIALECT,
 };
+use crate::db_ws::db::sql_import::statements::starts_with_explain;
 use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
 use crate::db_ws::models::types::DatabaseType;
 use std::collections::HashSet;
@@ -110,6 +111,12 @@ pub fn sqlserver_count_query(schema: &str, table: &str, where_sql: &str) -> Stri
 
 pub fn sqlserver_sql_editor_allowed_on_read_only_connection(sql: &str) -> bool {
     SQLSERVER_DIALECT.sql_editor_allowed_on_read_only_connection(sql)
+}
+
+/// 默认值是否为数字字面量。
+/// Rust 的 `f64` 解析还接受 `inf`、`infinity`、`nan`，它们在 SQL 中不是数字；这些写法都不含数字字符。
+pub(crate) fn is_numeric_default(value: &str) -> bool {
+    value.contains(|c: char| c.is_ascii_digit()) && value.parse::<f64>().is_ok()
 }
 
 #[cfg(test)]
@@ -415,15 +422,18 @@ pub fn validate_sql_input(sql: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// 拼出 MySQL、PostgreSQL 与 ClickHouse 实际执行的 EXPLAIN 语句；已经是 EXPLAIN 的原样使用。
-pub fn explain_statement(sql: &str, analyze: bool) -> String {
-    if sql.to_uppercase().starts_with("EXPLAIN") {
-        sql.to_string()
-    } else if analyze {
-        format!("EXPLAIN ANALYZE {}", sql)
-    } else {
-        format!("EXPLAIN {}", sql)
+/// 拼出实际执行的 EXPLAIN 语句；已经是 EXPLAIN 的（前面可以有注释）原样使用。
+/// SQL Server 没有 EXPLAIN 语句，不使用此函数；SQLite 不支持 `analyze`，由调用方拒绝。
+pub fn explain_statement(dialect: SqlImportDialect, sql: &str, analyze: bool) -> String {
+    if starts_with_explain(dialect, sql) {
+        return sql.to_string();
     }
+    let prefix = match (dialect, analyze) {
+        (SqlImportDialect::Sqlite, _) => "EXPLAIN QUERY PLAN",
+        (_, true) => "EXPLAIN ANALYZE",
+        (_, false) => "EXPLAIN",
+    };
+    format!("{prefix} {sql}")
 }
 
 /// 执行计划只接受一条语句：多条一起发送时，`EXPLAIN` 只作用于第一条，后面的会被真正执行。
@@ -559,6 +569,30 @@ pub fn validate_column_extra(extra: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numeric_defaults_exclude_words_accepted_by_f64() {
+        for number in [
+            "1.5", "-3", "+5", "1e5", ".5", "5.", "-1.5E-3", "1e400", "007",
+        ] {
+            assert!(is_numeric_default(number), "{number}");
+        }
+        for text in [
+            "inf",
+            "-inf",
+            "+Infinity",
+            "INFINITY",
+            "nan",
+            "NaN",
+            "-nan",
+            "",
+            ".",
+            "1a",
+            "0x10",
+        ] {
+            assert!(!is_numeric_default(text), "{text}");
+        }
+    }
 
     #[test]
     fn test_esc_id_simple() {
@@ -825,13 +859,100 @@ mod tests {
 
     #[test]
     fn explain_statement_keeps_existing_prefix() {
-        for (sql, analyze, expected) in [
-            ("SELECT 1", false, "EXPLAIN SELECT 1"),
-            ("SELECT 1", true, "EXPLAIN ANALYZE SELECT 1"),
-            ("explain SELECT 1", true, "explain SELECT 1"),
-        ] {
-            assert_eq!(explain_statement(sql, analyze), expected);
+        for (dialect, prefix) in EXPLAIN_DIALECTS {
+            assert_eq!(
+                explain_statement(dialect, "SELECT 1", false),
+                format!("{prefix} SELECT 1")
+            );
+            for sql in [
+                "explain SELECT 1",
+                "EXPLAIN(SELECT 1)",
+                "EXPLAIN/* c */SELECT 1",
+            ] {
+                assert_eq!(explain_statement(dialect, sql, false), sql);
+            }
         }
+        let postgres = |sql| explain_statement(SqlImportDialect::Postgres, sql, true);
+        assert_eq!(postgres("SELECT 1"), "EXPLAIN ANALYZE SELECT 1");
+        assert_eq!(postgres("-- c\nSELECT 1"), "EXPLAIN ANALYZE -- c\nSELECT 1");
+        assert_eq!(postgres("-- c\nEXPLAIN SELECT 1"), "-- c\nEXPLAIN SELECT 1");
+    }
+
+    const EXPLAIN_DIALECTS: [(SqlImportDialect, &str); 4] = [
+        (SqlImportDialect::MySql, "EXPLAIN"),
+        (SqlImportDialect::Postgres, "EXPLAIN"),
+        (SqlImportDialect::ClickHouse, "EXPLAIN"),
+        (SqlImportDialect::Sqlite, "EXPLAIN QUERY PLAN"),
+    ];
+
+    /// 注释之后是 EXPLAIN 的不再补前缀，是其他语句的照常补上；两种情况都保留原文。
+    #[test]
+    fn explain_statement_looks_past_leading_comments() {
+        use SqlImportDialect::{ClickHouse, MySql, Postgres};
+        let check = |dialect, prefix, comment: &str| {
+            let explained = format!("{comment}Explain SELECT 1");
+            assert_eq!(explain_statement(dialect, &explained, false), explained);
+            for statement in ["SELECT 1", "EXPLAINED", "EXPLAIN_x()", "'EXPLAIN'"] {
+                let sql = format!("{comment}{statement}");
+                assert_eq!(
+                    explain_statement(dialect, &sql, false),
+                    format!("{prefix} {sql}")
+                );
+            }
+        };
+        for (dialect, prefix) in EXPLAIN_DIALECTS {
+            for comment in [
+                "-- 说明\n",
+                "-- EXPLAIN\r\n",
+                "/* 说明 */",
+                "/* a\n * EXPLAIN */\n\t",
+                "-- a\n\n/* b */ -- c\n/**/ ",
+            ] {
+                check(dialect, prefix, comment);
+            }
+        }
+        for (dialect, comment) in [
+            (MySql, "# 说明\n"),
+            (MySql, "#说明\n-- b\n"),
+            (MySql, "/* a /* b */"),
+            (ClickHouse, "# 说明\n"),
+            (ClickHouse, "#!说明\n"),
+            (ClickHouse, "// 说明\n"),
+            (ClickHouse, "/* a /* b */ c */"),
+            (Postgres, "/* a /* b */ c */"),
+            (Postgres, "/*! c */"),
+        ] {
+            check(dialect, "EXPLAIN", comment);
+        }
+    }
+
+    /// 误判为已带 EXPLAIN 会让后面的语句真正执行。
+    #[test]
+    fn explain_statement_adds_prefix_when_explain_is_not_executed() {
+        use SqlImportDialect::{ClickHouse, MySql, Postgres, Sqlite};
+        for (dialect, sql) in [
+            (MySql, "/*!99999 EXPLAIN */ DELETE FROM t"),
+            (MySql, "/*! EXPLAIN */ DELETE FROM t"),
+            (MySql, "/*M!999999 EXPLAIN */ DELETE FROM t"),
+            (MySql, "-- c\n/*!99999 c */ EXPLAIN SELECT 1"),
+            (MySql, "--1 EXPLAIN SELECT 1"),
+            (Postgres, "/* /* */ EXPLAIN */ DELETE FROM t"),
+            (ClickHouse, "/* /* */ EXPLAIN */ DROP TABLE t"),
+            (Postgres, "# c\nEXPLAIN SELECT 1"),
+            (Postgres, "/* EXPLAIN SELECT 1"),
+            (Postgres, "-- EXPLAIN SELECT 1"),
+            (Postgres, "DELETE FROM t -- c\nEXPLAIN"),
+        ] {
+            assert_eq!(
+                explain_statement(dialect, sql, false),
+                format!("EXPLAIN {sql}")
+            );
+        }
+        let sql = "/* /* */ DELETE FROM t -- */ EXPLAIN";
+        assert_eq!(
+            explain_statement(Sqlite, sql, false),
+            format!("EXPLAIN QUERY PLAN {sql}")
+        );
     }
 
     #[test]

@@ -10,7 +10,7 @@
 //! - 错误信息走 `format_pg_error` 转中文，常见 SQLState 给出场景化提示。
 
 use crate::db_ws::db::postgres::{esc_pg_str_external, get_client_with_retry};
-use crate::db_ws::db::sql_utils::pg_id;
+use crate::db_ws::db::sql_utils::{is_numeric_default, pg_id};
 use crate::db_ws::models::types::{
     AddColumnRequest, AlterColumnRequest, ColumnInfo, CreateTableRequest,
 };
@@ -87,7 +87,7 @@ fn default_value_sql(value: &str) -> String {
         || upper.starts_with("CURRENT_DATE")
         || upper.starts_with("CURRENT_TIME")
         || upper.starts_with("NOW(")
-        || value.parse::<f64>().is_ok()
+        || is_numeric_default(value)
         || is_default_expression(value);
     if raw {
         value.to_string()
@@ -906,6 +906,11 @@ mod tests {
             "(now() AT TIME ZONE 'utc'::text)",
             "ARRAY['a', 'b']::text[]",
             "localtimestamp",
+            "1.5",
+            "-3",
+            "+5",
+            "1e5",
+            ".5",
         ] {
             assert_eq!(default_value_sql(expression), expression);
         }
@@ -921,6 +926,12 @@ mod tests {
             "1(a)",
             "a[0]",
             "f(x)::t; y",
+            "inf",
+            "nan",
+            "infinity",
+            "-inf",
+            "+Infinity",
+            "NaN",
         ] {
             assert_eq!(default_value_sql(text), esc_pg_str_external(text));
         }

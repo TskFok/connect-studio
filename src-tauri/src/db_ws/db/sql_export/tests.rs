@@ -1,6 +1,7 @@
 use super::clickhouse::*;
 use super::mysql::{
-    ensure_mysql_routines_exportable, sort_mysql_views, write_mysql_stored_program,
+    ensure_mysql_routines_exportable, export_column_expression, sort_mysql_views,
+    write_mysql_stored_program,
 };
 use super::postgres::*;
 use super::sqlserver::*;
@@ -105,6 +106,34 @@ fn mysql_export_rejects_routine_kinds_it_cannot_write() {
     assert_eq!(ensure_mysql_routines_exportable(&supported), Ok(()));
     let error = ensure_mysql_routines_exportable(&[routine("FUNCTION"), routine("PACKAGE BODY")]);
     assert!(error.unwrap_err().contains("PACKAGE BODY `r`"));
+}
+
+#[test]
+fn mysql_export_reads_only_plain_float_columns_as_double() {
+    for column_type in [
+        "float",
+        "FLOAT",
+        "float unsigned",
+        "float unsigned zerofill",
+    ] {
+        let expression = export_column_expression("a`b", column_type);
+        assert_eq!(expression, "`a``b` * 1e0", "{column_type}");
+    }
+    for column_type in [
+        "float(10,3)",
+        "float(10,3) unsigned zerofill",
+        "double",
+        "double unsigned",
+        "decimal(20,6)",
+        "int(11)",
+        "bigint unsigned",
+        "varchar(20)",
+        "enum('float ')",
+        "",
+    ] {
+        let expression = export_column_expression("a`b", column_type);
+        assert_eq!(expression, "`a``b`", "{column_type}");
+    }
 }
 
 fn postgres_definition(key: (u32, u32), label: &str, ddl: &str) -> PgExportDefinition {

@@ -230,6 +230,20 @@ fn extract_sql_keyword_tokens(sql: &str, limit: Option<usize>, rules: CommentRul
         .collect()
 }
 
+/// 跳过开头的空白与注释后，`sql` 是否以 `EXPLAIN` 开头。
+/// MySQL 条件注释里的内容是否执行取决于服务器版本，以它开头的一律视为不是。
+pub fn starts_with_explain(dialect: SqlImportDialect, sql: &str) -> bool {
+    let rules = CommentRules::for_dialect(dialect);
+    SqlLexer::new(sql, rules)
+        .find(|lexeme| {
+            lexeme.kind != LexemeKind::Comment
+                || (rules.run_conditional && conditional_comment_marker_len(lexeme.text).is_some())
+        })
+        .is_some_and(|first| {
+            first.kind == LexemeKind::Word && first.text.eq_ignore_ascii_case("EXPLAIN")
+        })
+}
+
 fn is_sqlserver_routine_definition(tokens: &[String]) -> bool {
     let first = tokens.first().map(String::as_str);
     let target = match first {

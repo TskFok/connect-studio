@@ -5,7 +5,9 @@ use super::temporary_database::{
     TemporaryDatabaseConnection,
 };
 use crate::db_ws::db::adapter::DatabaseAdapter;
-use crate::db_ws::db::schema_compare::{compare_schema_snapshots, TableSnapshot};
+use crate::db_ws::db::schema_compare::{
+    compare_schema_snapshots, NameKeys, SchemaNames, TableSnapshot,
+};
 use crate::db_ws::models::types::{
     CompareEndpointInfo, ConnectionConfig, DatabaseCompareEndpointRequest, DatabaseCompareResult,
 };
@@ -56,6 +58,18 @@ async fn load_selected_snapshot(
     })
 }
 
+/// 目标端判断两端名称是否相同的规则；读取失败时不能继续对比或同步。
+pub(super) async fn load_target_name_keys(
+    target_name: &str,
+    target: Arc<dyn DatabaseAdapter>,
+    names: SchemaNames,
+) -> Result<NameKeys, String> {
+    target
+        .name_keys(&names)
+        .await
+        .map_err(|error| format!("目标端连接「{target_name}」读取名称比较规则失败: {error}"))
+}
+
 #[tauri::command]
 pub async fn list_compare_databases(
     app: AppHandle,
@@ -102,7 +116,7 @@ pub async fn compare_databases(
     redact_command_result(result, &saved)
 }
 
-async fn compare_databases_with_saved(
+pub(super) async fn compare_databases_with_saved(
     saved: &[ConnectionConfig],
     source: DatabaseCompareEndpointRequest,
     target: DatabaseCompareEndpointRequest,
@@ -156,7 +170,7 @@ async fn compare_databases_with_saved(
         }
     };
 
-    let column_order = source_connection.adapter().sync_dialect().column_order();
+    let dialect = source_connection.adapter().sync_dialect();
     let (source_snapshot, target_snapshot) = tokio::join!(
         load_selected_snapshot(
             "源端",
@@ -173,16 +187,23 @@ async fn compare_databases_with_saved(
     );
 
     let operation = match (source_snapshot, target_snapshot) {
-        (Ok(source_tables), Ok(target_tables)) => generate_compared_at().map(|compared_at| {
-            compare_schema_snapshots(
+        (Ok(source_tables), Ok(target_tables)) => load_target_name_keys(
+            &target_name,
+            target_connection.adapter(),
+            SchemaNames::new(&source_tables, &target_tables),
+        )
+        .await
+        .and_then(|name_keys| {
+            Ok(compare_schema_snapshots(
                 database_type,
-                column_order,
+                dialect.column_order(),
+                &name_keys,
                 source_endpoint,
                 target_endpoint,
-                compared_at,
+                generate_compared_at()?,
                 source_tables,
                 target_tables,
-            )
+            ))
         }),
         (Err(source_error), Ok(_)) => Err(source_error),
         (Ok(_), Err(target_error)) => Err(target_error),

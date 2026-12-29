@@ -4,7 +4,9 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 use crate::db_ws::db::adapter::DatabaseAdapter;
-use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnOrder, TableSnapshot};
+use crate::db_ws::db::schema_compare::{
+    align_source_names, compare_table_columns, ColumnOrder, NameConflicts, NameKeys, TableSnapshot,
+};
 use crate::db_ws::models::types::{
     DatabaseSyncBlocker, DatabaseSyncOperation, DatabaseSyncOperationKind, DatabaseSyncPlanSummary,
     DatabaseSyncPreview, DatabaseSyncRequest, DatabaseSyncRisk, DatabaseSyncSkippedItem,
@@ -253,6 +255,41 @@ fn metadata_columns(metadata: &TableSyncMetadata) -> &BTreeMap<String, ColumnSyn
     }
 }
 
+fn metadata_columns_mut(
+    metadata: &mut TableSyncMetadata,
+) -> &mut BTreeMap<String, ColumnSyncMetadata> {
+    match metadata {
+        TableSyncMetadata::MySql { columns, .. }
+        | TableSyncMetadata::Postgres { columns, .. }
+        | TableSyncMetadata::Sqlite { columns, .. }
+        | TableSyncMetadata::SqlServer { columns, .. }
+        | TableSyncMetadata::ClickHouse { columns, .. } => columns,
+    }
+}
+
+/// 与对比使用同一规则对齐源端名称，原生元数据中的表名和字段名随快照一起改写。
+fn align_source_snapshot(
+    keys: &NameKeys,
+    source: &SyncSchemaSnapshot,
+    target: &SyncSchemaSnapshot,
+) -> (SyncSchemaSnapshot, NameConflicts) {
+    let mut aligned = source.clone();
+    let conflicts = align_source_names(keys, &mut aligned.tables, &target.tables);
+    for (original, table) in source.tables.iter().zip(&aligned.tables) {
+        let Some(mut metadata) = aligned.metadata.remove(&original.name) else {
+            continue;
+        };
+        let columns = metadata_columns_mut(&mut metadata);
+        for ((original, _), (name, _)) in original.columns.iter().zip(&table.columns) {
+            if let Some(column) = columns.remove(original) {
+                columns.insert(name.clone(), column);
+            }
+        }
+        aligned.metadata.insert(table.name.clone(), metadata);
+    }
+    (aligned, conflicts)
+}
+
 fn validate_snapshot_metadata(
     dialect: &dyn SyncDialect,
     endpoint: &str,
@@ -280,6 +317,7 @@ fn validate_snapshot_metadata(
 
 pub(crate) fn build_database_sync_preview(
     dialect: &dyn SyncDialect,
+    name_keys: &NameKeys,
     request: &DatabaseSyncRequest,
     source: &SyncSchemaSnapshot,
     target: &SyncSchemaSnapshot,
@@ -287,6 +325,7 @@ pub(crate) fn build_database_sync_preview(
     let selected = normalize_selected_tables(&request.selected_tables)?;
     validate_snapshot_metadata(dialect, "源端", source)?;
     validate_snapshot_metadata(dialect, "目标端", target)?;
+    let (source, conflicts) = &align_source_snapshot(name_keys, source, target);
 
     let source_tables = source
         .tables
@@ -318,6 +357,11 @@ pub(crate) fn build_database_sync_preview(
         let native_difference = dialect.native_metadata_differs(source_metadata, target_metadata);
         if !public_difference && !native_difference {
             return Err(format!("所选表 {table_name} 已不存在差异，请重新对比"));
+        }
+
+        if let Some(reason) = conflicts.get(table_name) {
+            fragments.block(table_name, &format!("无法同步表 {table_name}"), reason);
+            continue;
         }
 
         let context = TablePlanContext {
@@ -561,6 +605,7 @@ pub(crate) fn add_column_risk(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db_ws::db::schema_compare::{self, NameKey};
     use crate::db_ws::models::types::{
         ColumnSnapshot, DatabaseCompareEndpointRequest, DatabaseSyncOperationKind,
         DatabaseSyncRequest, DatabaseSyncRisk, DatabaseType,
@@ -574,6 +619,27 @@ mod tests {
             DatabaseType::SqlServer => &sqlserver::SqlServerSyncDialect,
             DatabaseType::ClickHouse => &clickhouse::ClickHouseSyncDialect,
         }
+    }
+
+    /// 服务器区分大小写时的规则。
+    fn name_keys(database_type: DatabaseType) -> NameKeys {
+        match database_type {
+            DatabaseType::MySql => schema_compare::mysql::CASE_SENSITIVE_NAME_KEYS,
+            DatabaseType::Postgres => schema_compare::postgres::NAME_KEYS,
+            DatabaseType::Sqlite => schema_compare::sqlite::NAME_KEYS,
+            DatabaseType::SqlServer => NameKeys {
+                table: NameKey::Rule(schema_compare::exact_name),
+                column: NameKey::Rule(schema_compare::exact_name),
+            },
+            DatabaseType::ClickHouse => schema_compare::clickhouse::NAME_KEYS,
+        }
+    }
+
+    /// 服务器不区分大小写时逐个给出的规则：这里列出的名称按小写归为一组，其余互不相同。
+    fn listed_key() -> NameKey {
+        let names = ["Users", "users", "Name", "name", "Id", "id"];
+        let keys = names.map(|name| (name.to_string(), name.to_lowercase()));
+        NameKey::Listed(BTreeMap::from(keys))
     }
 
     fn request(selected_tables: Vec<&str>, include_drops: bool) -> DatabaseSyncRequest {
@@ -746,6 +812,7 @@ mod tests {
         ] {
             let error = build_database_sync_preview(
                 dialect(database_type),
+                &name_keys(database_type),
                 &request(vec!["users"], false),
                 &snapshot(vec![table("users", "bigint")]),
                 &snapshot(vec![table("users", "bigint")]),
@@ -889,6 +956,7 @@ mod tests {
 
         let high = build_database_sync_preview(
             dialect(DatabaseType::MySql),
+            &name_keys(DatabaseType::MySql),
             &request(vec!["users"], false),
             &source,
             &target,
@@ -901,6 +969,7 @@ mod tests {
         nullable_source.tables[0].columns[1].1.nullable = true;
         let normal = build_database_sync_preview(
             dialect(DatabaseType::MySql),
+            &name_keys(DatabaseType::MySql),
             &request(vec!["users"], false),
             &nullable_source,
             &target,
@@ -911,9 +980,177 @@ mod tests {
     }
 
     #[test]
+    fn compare_and_preview_match_names_by_the_same_engine_rule() {
+        use crate::db_ws::db::schema_compare::compare_schema_snapshots;
+        use crate::db_ws::models::types::CompareEndpointInfo;
+
+        let endpoint = || CompareEndpointInfo {
+            connection_id: String::new(),
+            connection_name: String::new(),
+            database: "app".to_string(),
+        };
+        // 主键字段 `id` 之外再加一个待比较的字段。
+        let with_column = |table_name: &str, column: &str, database_type| {
+            let mut table = table(table_name, "bigint");
+            let mut details = table.columns[0].1.clone();
+            details.ordinal_position = 2;
+            details.nullable = true;
+            details.primary_key = false;
+            table.columns.push((column.to_string(), details));
+            let mut metadata = native_metadata(database_type);
+            let columns = metadata_columns_mut(&mut metadata);
+            let mut native = columns["id"].clone();
+            match &mut native {
+                ColumnSyncMetadata::MySql {
+                    primary_key_ordinal,
+                    ..
+                }
+                | ColumnSyncMetadata::Postgres {
+                    primary_key_ordinal,
+                    ..
+                }
+                | ColumnSyncMetadata::Sqlite {
+                    primary_key_ordinal,
+                    ..
+                }
+                | ColumnSyncMetadata::SqlServer {
+                    primary_key_ordinal,
+                    ..
+                } => *primary_key_ordinal = None,
+                ColumnSyncMetadata::ClickHouse {
+                    is_in_sorting_key,
+                    is_in_primary_key,
+                    ..
+                } => (*is_in_sorting_key, *is_in_primary_key) = (false, false),
+            }
+            columns.insert(column.to_string(), native);
+            SyncSchemaSnapshot {
+                tables: vec![table],
+                metadata: BTreeMap::from([(table_name.to_string(), metadata)]),
+            }
+        };
+        let case_insensitive_mysql = NameKeys {
+            table: listed_key(),
+            ..name_keys(DatabaseType::MySql)
+        };
+        let case_insensitive_sqlserver = NameKeys {
+            table: listed_key(),
+            column: listed_key(),
+        };
+        // 依次为：表名 ASCII、字段名 ASCII、字段名 `É` 是否视为同名。
+        for (database_type, keys, table_matches, column_matches, accented_matches) in [
+            (DatabaseType::Sqlite, None, true, true, false),
+            (DatabaseType::MySql, None, false, true, true),
+            (
+                DatabaseType::MySql,
+                Some(case_insensitive_mysql),
+                true,
+                true,
+                true,
+            ),
+            (DatabaseType::Postgres, None, false, false, false),
+            (DatabaseType::SqlServer, None, false, false, false),
+            (
+                DatabaseType::SqlServer,
+                Some(case_insensitive_sqlserver),
+                true,
+                true,
+                false,
+            ),
+            (DatabaseType::ClickHouse, None, false, false, false),
+        ] {
+            let dialect = dialect(database_type);
+            let keys = &keys.unwrap_or_else(|| name_keys(database_type));
+            for (source_names, target_names, matches) in [
+                (("Users", "name"), ("users", "name"), table_matches),
+                (("users", "Name"), ("users", "name"), column_matches),
+                (("users", "É"), ("users", "é"), accented_matches),
+                // 重音不同始终是不同名称。
+                (("users", "e"), ("users", "é"), false),
+            ] {
+                let source = with_column(source_names.0, source_names.1, database_type);
+                let target = with_column(target_names.0, target_names.1, database_type);
+                let case = format!("{database_type:?} {source_names:?} {target_names:?}");
+                let compared = compare_schema_snapshots(
+                    database_type,
+                    dialect.column_order(),
+                    keys,
+                    endpoint(),
+                    endpoint(),
+                    String::new(),
+                    source.tables.clone(),
+                    target.tables.clone(),
+                );
+                assert_eq!(compared.tables.is_empty(), matches, "{case}");
+
+                let request = request(vec!["users"], true);
+                let preview =
+                    build_database_sync_preview(dialect, keys, &request, &source, &target);
+                if matches {
+                    let error = preview.unwrap_err();
+                    assert_eq!(error, "所选表 users 已不存在差异，请重新对比", "{case}");
+                } else {
+                    let preview = preview.unwrap();
+                    let drops = preview.summary.destructive_operations;
+                    assert_eq!(drops, 1, "{case}: {preview:#?}");
+                }
+            }
+        }
+    }
+
+    /// 源端区分大小写、目标端不区分：`Users` 与 `users` 在目标端只能是同一张表。
+    #[test]
+    fn preview_blocks_source_names_that_share_one_target_name() {
+        let keys = NameKeys {
+            table: listed_key(),
+            column: listed_key(),
+        };
+        let table_with = |name: &str, columns: &[&str]| {
+            let mut table = table(name, "bigint");
+            let details = table.columns.remove(0).1;
+            table.columns = columns
+                .iter()
+                .map(|column| (column.to_string(), details.clone()))
+                .collect();
+            table
+        };
+        let assert_blocked = |source: Vec<TableSnapshot>, target, table: &str, reason: &str| {
+            let preview = build_database_sync_preview(
+                dialect(DatabaseType::SqlServer),
+                &keys,
+                &request(vec![table], true),
+                &snapshot(source),
+                &snapshot(target),
+            )
+            .unwrap();
+            assert!(!preview.can_execute);
+            assert!(preview.operations.is_empty(), "{:#?}", preview.operations);
+            assert_eq!(preview.blockers.len(), 1);
+            assert_eq!(preview.blockers[0].table_name, table);
+            assert!(preview.blockers[0].reason.contains(reason), "{preview:#?}");
+        };
+
+        for selected in ["Users", "users"] {
+            for target in [vec![], vec![table_with("users", &["id"])]] {
+                let source = vec![
+                    table_with("Users", &["id"]),
+                    table_with("users", &["id", "other"]),
+                ];
+                assert_blocked(source, target, selected, "表名 Users、users");
+            }
+        }
+        // 字段名冲突时不能新增、删除其中任何一个。
+        let source = || vec![table_with("Users", &["Name", "name"])];
+        let target = vec![table_with("users", &["name"])];
+        assert_blocked(source(), target, "users", "字段名 Name、name");
+        assert_blocked(source(), vec![], "Users", "字段名 Name、name");
+    }
+
+    #[test]
     fn delete_disabled_preview_contains_skipped_item_and_no_drop_sql() {
         let preview = build_database_sync_preview(
             dialect(DatabaseType::MySql),
+            &name_keys(DatabaseType::MySql),
             &request(vec!["legacy"], false),
             &snapshot(Vec::new()),
             &snapshot(vec![table("legacy", "bigint")]),
@@ -946,6 +1183,7 @@ mod tests {
 
         let preview = build_database_sync_preview(
             dialect(DatabaseType::MySql),
+            &name_keys(DatabaseType::MySql),
             &request(vec!["users"], false),
             &source,
             &target,
@@ -971,6 +1209,7 @@ mod tests {
 
         let preview = build_database_sync_preview(
             dialect(DatabaseType::MySql),
+            &name_keys(DatabaseType::MySql),
             &request(vec!["users"], false),
             &source,
             &target,
@@ -1016,6 +1255,7 @@ mod tests {
 
         let mysql_preview = build_database_sync_preview(
             dialect(DatabaseType::MySql),
+            &name_keys(DatabaseType::MySql),
             &request(vec!["users"], false),
             &SyncSchemaSnapshot {
                 tables: vec![source_table.clone()],
@@ -1060,6 +1300,7 @@ mod tests {
         );
         let postgres_preview = build_database_sync_preview(
             dialect(DatabaseType::Postgres),
+            &name_keys(DatabaseType::Postgres),
             &request(vec!["users"], false),
             &SyncSchemaSnapshot {
                 tables: vec![source_table],
@@ -1100,6 +1341,7 @@ mod tests {
 
         let error = build_database_sync_preview(
             dialect(DatabaseType::MySql),
+            &name_keys(DatabaseType::MySql),
             &request(vec!["users"], false),
             &source,
             &snapshot(Vec::new()),
@@ -1149,6 +1391,7 @@ mod tests {
 
             let error = build_database_sync_preview(
                 dialect(DatabaseType::MySql),
+                &name_keys(DatabaseType::MySql),
                 &request(vec!["users"], false),
                 source,
                 target,
@@ -1179,6 +1422,7 @@ mod tests {
 
             let preview = build_database_sync_preview(
                 dialect(database_type),
+                &name_keys(database_type),
                 &request(vec!["users"], false),
                 &source,
                 &snapshot(Vec::new()),
@@ -1214,6 +1458,7 @@ mod tests {
         let preview = |expression| {
             build_database_sync_preview(
                 dialect(DatabaseType::MySql),
+                &name_keys(DatabaseType::MySql),
                 &request(vec!["users"], false),
                 &SyncSchemaSnapshot {
                     tables: vec![source_table.clone()],

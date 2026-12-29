@@ -2768,6 +2768,84 @@ async fn mysql_live_export_keeps_timestamps_across_time_zones() {
 }
 
 #[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+async fn mysql_live_export_keeps_float_values() {
+    let url = live_url("DB_CONNECT_TEST_MYSQL_URL");
+    let live = Fixture::connect(live_config("mysql", &url, false)).await;
+    let cleanup = async || {
+        for database in ["float_it", "float_it_copy"] {
+            live.exec(&format!("DROP DATABASE IF EXISTS {database}"))
+                .await;
+        }
+    };
+    cleanup().await;
+    for sql in [
+        "CREATE DATABASE float_it",
+        "CREATE DATABASE float_it_copy",
+        // 列名开头的空格和反引号也要原样保留。
+        "CREATE TABLE float_it.t (id INT PRIMARY KEY, ` f``` FLOAT, \
+         u FLOAT UNSIGNED, z FLOAT UNSIGNED ZEROFILL, md FLOAT(10,3), \
+         d DOUBLE, n DECIMAL(20,6), s VARCHAR(20), g FLOAT AS (u) STORED)",
+        "INSERT INTO float_it.t (id, ` f```, u, z, md, d, n, s) VALUES \
+         (1, 16777216, 16777216, 16777216, 16777.216, 16777217, 16777217.5, '16777217'), \
+         (2, 123456.789, 123456.789, 123456.789, 123456.789, 123456.789, 123456.789, '1.50'), \
+         (3, NULL, NULL, NULL, NULL, NULL, NULL, NULL), \
+         (4, 3.4028234663852886e38, 3.4028234663852886e38, 3.4028234663852886e38, \
+          999999.999, 1.7976931348623157e308, 99999999999999.999999, ''), \
+         (5, -3.4028234663852886e38, 0, 0, -999999.999, -1.7976931348623157e308, 0, ''), \
+         (6, 1.401298464324817e-45, 1.401298464324817e-45, 1.1754943508222875e-38, \
+          0.001, 2.2250738585072014e-308, 0.000001, ''), \
+         (7, -1.401298464324817e-45, 0.1, 0.1, -0.001, 0.1, -0.1, ''), \
+         (8, '-0', 0, 0, '-0', '-0', 0, '-0'), \
+         (9, -8388607.5, 0.33333334, 1.0000001, -0.125, 1e23, 1, '')",
+    ] {
+        live.exec(sql).await;
+    }
+
+    // FLOAT 能精确转成双精度，双精度的文本能精确还原；`ATAN2` 用来区分正负零。
+    let rows = |database: &str| {
+        let exact = ["` f```", "u", "z", "md", "d", "g"]
+            .map(|c| format!("IFNULL(CONCAT({c} * 1e0, '/', ATAN2({c}, -1)), 'NULL')"));
+        format!(
+            "SELECT CONCAT_WS('|', id, {}, IFNULL(n, 'NULL'), IFNULL(s, 'NULL')) \
+             FROM {database}.t ORDER BY id",
+            exact.join(", ")
+        )
+    };
+    let expected = live.column(&rows("float_it")).await;
+    assert_eq!(expected.len(), 9);
+    assert!(expected[0].starts_with("1|16777216/"), "{expected:?}");
+    assert!(expected[1].starts_with("2|123456.7890625/"), "{expected:?}");
+
+    for table in [None, Some("t")] {
+        let exported = live.export("float_it", table, true, 100, None).await;
+        let script = exported.unwrap().script;
+        let names = "INSERT INTO `t` (`id`, ` f```, `u`, `z`, `md`, `d`, `n`, `s`) VALUES ";
+        assert!(script.contains(names), "{script}");
+        // 其他类型仍是服务器给出的文本。
+        let first = "('1', '16777216', '16777216', '16777216', '16777.217', \
+                     '16777217', '16777217.500000', '16777217')";
+        assert!(script.contains(first), "{script}");
+
+        live.exec("DROP TABLE IF EXISTS float_it_copy.t").await;
+        let id = format!("float-{table:?}");
+        let imported = live.import("float_it_copy", &script, false, &id).await;
+        let imported = imported.unwrap();
+        assert_eq!(
+            imported.statements_failed, 0,
+            "{:#?}\n{script}",
+            imported.failures
+        );
+        assert_eq!(
+            live.column(&rows("float_it_copy")).await,
+            expected,
+            "{script}"
+        );
+    }
+    cleanup().await;
+}
+
+#[tokio::test]
 #[ignore = "需要 DB_CONNECT_TEST_POSTGRES_URL 指向隔离测试数据库"]
 async fn postgres_live_import_and_export() {
     POSTGRES

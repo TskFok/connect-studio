@@ -5,7 +5,7 @@ use deadpool_sqlite::Pool;
 use crate::db_ws::db::schema_compare::sqlite::COLUMN_ORDER;
 use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnOrder, TableSnapshot};
 use crate::db_ws::db::sql_utils::{sqlite_id, sqlite_str};
-use crate::db_ws::db::sqlite::{build_add_column_sql, build_create_table_sql};
+use crate::db_ws::db::sqlite::{build_add_column_sql, build_create_table_sql, sqlite_default_sql};
 use crate::db_ws::models::types::{
     AddColumnRequest, CreateTableColumnDef, CreateTableRequest, DatabaseSyncOperationKind,
     DatabaseSyncRisk, SchemaDiffStatus,
@@ -824,18 +824,15 @@ fn normalize_default_for_builder(
         return Err("SQLite 默认表达式为空，无法无损表达".to_string());
     }
 
-    if let Some(literal) = parse_single_quoted_literal(default_value)? {
-        if literal.trim() != literal
-            || literal.is_empty()
-            || builder_treats_as_raw_default(&literal)
-            || contains_rejected_default_text(&literal)
-        {
+    // 直接传递带引号的原文，并由 builder 自身的规则确认会原样输出，避免文本被当成表达式。
+    if default_value.starts_with('\'') {
+        if sqlite_default_sql(default_value).as_deref() != Ok(default_value) {
             return Err(format!(
                 "SQLite 文本默认值 `{default_value}` 无法由当前 builder 无损表达"
             ));
         }
         return Ok(NormalizedSqliteDefault {
-            value: Some(literal),
+            value: Some(default_value.to_string()),
             kind: SqliteDefaultKind::Constant,
         });
     }
@@ -860,46 +857,6 @@ fn normalize_default_for_builder(
         value: Some(default_value.to_string()),
         kind,
     })
-}
-
-fn parse_single_quoted_literal(value: &str) -> Result<Option<String>, String> {
-    if !value.starts_with('\'') && !value.ends_with('\'') {
-        return Ok(None);
-    }
-    let Some(body) = value
-        .strip_prefix('\'')
-        .and_then(|value| value.strip_suffix('\''))
-    else {
-        return Err(format!("SQLite 文本默认值 `{value}` 引号不完整"));
-    };
-    let mut decoded = String::with_capacity(body.len());
-    let mut chars = body.chars().peekable();
-    while let Some(character) = chars.next() {
-        if character == '\'' {
-            if chars.next_if_eq(&'\'').is_none() {
-                return Err(format!("SQLite 文本默认值 `{value}` 包含未转义单引号"));
-            }
-            decoded.push('\'');
-        } else {
-            decoded.push(character);
-        }
-    }
-    Ok(Some(decoded))
-}
-
-fn contains_rejected_default_text(value: &str) -> bool {
-    value.contains(';') || value.contains("--") || value.contains("/*") || value.contains("*/")
-}
-
-fn builder_treats_as_raw_default(value: &str) -> bool {
-    let upper = value.to_ascii_uppercase();
-    upper == "NULL"
-        || upper == "TRUE"
-        || upper == "FALSE"
-        || upper.starts_with("CURRENT_TIMESTAMP")
-        || upper.starts_with("CURRENT_DATE")
-        || upper.starts_with("CURRENT_TIME")
-        || value.parse::<f64>().is_ok()
 }
 
 fn is_sqlite_numeric_literal(value: &str) -> bool {
@@ -1533,7 +1490,15 @@ mod tests {
 
     #[test]
     fn blocks_defaults_that_builder_cannot_recreate_losslessly() {
-        for default_value in ["lower('x')", "'42'", "(42)", "X'CAFE'"] {
+        for default_value in [
+            "lower('x')",
+            "(42)",
+            "X'CAFE'",
+            "'a' || 'b'",
+            "'a;b'",
+            "'a--b'",
+            "'/* a */'",
+        ] {
             let source = table(
                 "users",
                 vec![(
@@ -1552,6 +1517,82 @@ mod tests {
             });
             assert!(plan.operations.is_empty(), "default={default_value}");
             assert_eq!(plan.blockers.len(), 1, "default={default_value}");
+        }
+    }
+
+    /// 按源库中的默认值生成计划，在内存 SQLite 中执行后返回源端与目标端插入的默认值。
+    fn sync_text_default(literal: &str, add_column: bool) -> (String, String) {
+        let source_db = rusqlite::Connection::open_in_memory().expect("open source");
+        let create_sql =
+            format!("CREATE TABLE t (id INTEGER, value TEXT NOT NULL DEFAULT {literal})");
+        source_db.execute_batch(&create_sql).expect("create source");
+        let default_value: String = source_db
+            .query_row(
+                "SELECT dflt_value FROM pragma_table_xinfo('t') WHERE name = 'value'",
+                [],
+                |row| row.get(0),
+            )
+            .expect("read default");
+
+        let id = ("id", column(1, "INTEGER", true, None, false, ""));
+        let value = column(2, "TEXT", false, Some(&default_value), false, "");
+        let source = table("t", vec![id.clone(), ("value", value)]);
+        let source_native = metadata(&create_sql, vec![("id", 0), ("value", 0)]);
+        let target = table("t", vec![id]);
+        let target_sql = "CREATE TABLE t (id INTEGER)";
+        let target_native = metadata(target_sql, vec![("id", 0)]);
+        let target_db = rusqlite::Connection::open_in_memory().expect("open target");
+        if add_column {
+            target_db.execute_batch(target_sql).expect("create target");
+        }
+        let plan = plan_table(TablePlanContext {
+            target_database: "main",
+            source: Some(&source),
+            target: add_column.then_some(&target),
+            source_metadata: Some(&source_native),
+            target_metadata: add_column.then_some(&target_native),
+            include_drops: false,
+        });
+        assert!(plan.blockers.is_empty(), "{literal}: {:?}", plan.blockers);
+        for sql in all_sql(&plan) {
+            target_db
+                .execute_batch(sql)
+                .unwrap_or_else(|error| panic!("{sql}: {error}"));
+        }
+
+        let inserted = |db: &rusqlite::Connection| {
+            db.execute("INSERT INTO t (id) VALUES (1)", [])
+                .expect("insert default row");
+            db.query_row("SELECT value FROM t", [], |row| row.get::<_, String>(0))
+                .expect("read inserted default")
+        };
+        (inserted(&source_db), inserted(&target_db))
+    }
+
+    #[test]
+    fn text_defaults_keep_their_value_after_sync() {
+        for (literal, expected) in [
+            ("'(1+1)'", "(1+1)"),
+            ("'''a'''", "'a'"),
+            ("'now()'", "now()"),
+            ("'(none)'", "(none)"),
+            ("'plain'", "plain"),
+            ("'x''41'''", "x'41'"),
+            ("'it''s'", "it's"),
+            ("'NULL'", "NULL"),
+            ("'CURRENT_TIMESTAMP'", "CURRENT_TIMESTAMP"),
+            ("'1.5'", "1.5"),
+            ("'42'", "42"),
+            ("''", ""),
+            ("' padded '", " padded "),
+        ] {
+            for add_column in [false, true] {
+                assert_eq!(
+                    sync_text_default(literal, add_column),
+                    (expected.to_string(), expected.to_string()),
+                    "literal={literal}, add_column={add_column}"
+                );
+            }
         }
     }
 

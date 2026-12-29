@@ -116,10 +116,11 @@ pub(super) fn list_triggers_on_conn(
         })
         .map_err(|e| format!("查询 SQLite 触发器失败: {}", e))?;
 
+    // `tbl_name` 保留 `CREATE TRIGGER` 中书写的大小写，不一定与表的实际名称一致。
     let mut triggers = Vec::new();
     for row in rows {
         let trigger = row.map_err(|e| format!("读取 SQLite 触发器失败: {}", e))?;
-        if table.is_none_or(|table| trigger.table_name == table) {
+        if table.is_none_or(|table| trigger.table_name.eq_ignore_ascii_case(table)) {
             triggers.push(trigger);
         }
     }
@@ -146,7 +147,7 @@ pub async fn get_trigger_definition(
              FROM {}.sqlite_schema
              WHERE type = 'trigger'
                AND name = ?1
-               AND (?2 IS NULL OR tbl_name = ?2)",
+               AND (?2 IS NULL OR tbl_name = ?2 COLLATE NOCASE)",
             sqlite_id(&database)
         );
         conn.query_row(&sql, (&trigger_name, table.as_deref()), |row| {

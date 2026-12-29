@@ -2,7 +2,7 @@ use crate::db_ws::db::batch_update::RowUpdate;
 use crate::db_ws::db::clickhouse::{self, ClickHousePoolHandle};
 use crate::db_ws::db::connection::DatabasePoolHandle;
 use crate::db_ws::db::postgres::PostgresPoolHandle;
-use crate::db_ws::db::schema_compare::TableSnapshot;
+use crate::db_ws::db::schema_compare::{NameKeys, SchemaNames, TableSnapshot};
 use crate::db_ws::db::schema_sync::{SyncDialect, TableSyncMetadata};
 use crate::db_ws::db::sql_execution::{ScriptOutcome, SqlExecution, SqlScript};
 use crate::db_ws::db::sql_export::{self, SqlExportFile, SqlExportOptions, SqlExportSummary};
@@ -101,6 +101,10 @@ pub trait DatabaseAdapter: Send + Sync {
 
     /// 结构对比用的字段快照。
     fn schema_snapshot<'a>(&'a self, database: &'a str) -> DdlFuture<'a, Vec<TableSnapshot>>;
+
+    /// 本库判断 `names` 中哪些名称相同的规则；对比和同步使用目标端的规则。
+    /// 取决于服务器设置的引擎读取失败时必须返回错误，不能退回其他规则。
+    fn name_keys<'a>(&'a self, names: &'a SchemaNames) -> DdlFuture<'a, NameKeys>;
 
     /// 对比字段顺序与生成同步计划的规则。
     fn sync_dialect(&self) -> &'static dyn SyncDialect;
@@ -707,6 +711,10 @@ impl DatabaseAdapter for MySqlDatabaseAdapter {
 
     fn schema_snapshot<'a>(&'a self, database: &'a str) -> DdlFuture<'a, Vec<TableSnapshot>> {
         Box::pin(schema_compare::mysql::load_snapshot(&self.pool, database))
+    }
+
+    fn name_keys<'a>(&'a self, names: &'a SchemaNames) -> DdlFuture<'a, NameKeys> {
+        Box::pin(schema_compare::mysql::load_name_keys(&self.pool, names))
     }
 
     fn sync_dialect(&self) -> &'static dyn SyncDialect {
@@ -1398,6 +1406,10 @@ impl DatabaseAdapter for PostgresDatabaseAdapter {
             &self.handle.pool,
             database,
         ))
+    }
+
+    fn name_keys<'a>(&'a self, _names: &'a SchemaNames) -> DdlFuture<'a, NameKeys> {
+        Box::pin(ready(Ok(schema_compare::postgres::NAME_KEYS)))
     }
 
     fn sync_dialect(&self) -> &'static dyn SyncDialect {
@@ -2135,6 +2147,10 @@ impl DatabaseAdapter for SqliteDatabaseAdapter {
         Box::pin(schema_compare::sqlite::load_snapshot(&self.pool, database))
     }
 
+    fn name_keys<'a>(&'a self, _names: &'a SchemaNames) -> DdlFuture<'a, NameKeys> {
+        Box::pin(ready(Ok(schema_compare::sqlite::NAME_KEYS)))
+    }
+
     fn sync_dialect(&self) -> &'static dyn SyncDialect {
         &schema_sync::sqlite::SqliteSyncDialect
     }
@@ -2758,6 +2774,10 @@ impl DatabaseAdapter for SqlServerDatabaseAdapter {
         Box::pin(schema_compare::sqlserver::load_snapshot(
             &self.pool, database,
         ))
+    }
+
+    fn name_keys<'a>(&'a self, names: &'a SchemaNames) -> DdlFuture<'a, NameKeys> {
+        Box::pin(schema_compare::sqlserver::load_name_keys(&self.pool, names))
     }
 
     fn sync_dialect(&self) -> &'static dyn SyncDialect {
@@ -3449,6 +3469,10 @@ impl DatabaseAdapter for ClickHouseDatabaseAdapter {
             &self.handle.client,
             database,
         ))
+    }
+
+    fn name_keys<'a>(&'a self, _names: &'a SchemaNames) -> DdlFuture<'a, NameKeys> {
+        Box::pin(ready(Ok(schema_compare::clickhouse::NAME_KEYS)))
     }
 
     fn sync_dialect(&self) -> &'static dyn SyncDialect {

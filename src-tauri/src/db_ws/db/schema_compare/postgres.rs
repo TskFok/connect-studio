@@ -2,9 +2,16 @@ use crate::db_ws::db::postgres::get_client_with_retry;
 use crate::db_ws::models::types::ColumnSnapshot;
 use deadpool_postgres::Pool as PgPool;
 
-use super::{rows_to_tables, ColumnOrder, SnapshotRow, TableSnapshot};
+use super::{
+    exact_name, rows_to_tables, ColumnOrder, NameKey, NameKeys, SnapshotRow, TableSnapshot,
+};
 
 pub(crate) const COLUMN_ORDER: ColumnOrder = ColumnOrder::Relative;
+
+pub(crate) const NAME_KEYS: NameKeys = NameKeys {
+    table: NameKey::Rule(exact_name),
+    column: NameKey::Rule(exact_name),
+};
 
 /// 主键从 `pg_constraint` 读取：information_schema 不显示当前角色只有 SELECT 权限的表的约束。
 pub(crate) fn snapshot_sql() -> &'static str {

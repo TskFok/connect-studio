@@ -350,3 +350,191 @@ async fn mysql_live_bit_columns_round_trip_as_numbers() {
         .await
         .unwrap();
 }
+
+/// 表格显示的 FLOAT 是能还原原值的短写法，写成 INSERT 后不改变数据，没有主键的表也一样。
+#[tokio::test]
+#[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+async fn mysql_live_table_page_floats_round_trip() {
+    use crate::db_ws::db::mysql_table_data::{query_full_rows, query_table_data};
+    use crate::db_ws::db::table_query::TableQueryCancellation;
+    use crate::db_ws::db::table_request::{FullRowsRequest, TableDataRequest};
+    use crate::db_ws::models::types::{TablePageNavigation, TableSortField};
+
+    let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+    let pool = mysql_async::Pool::new(mysql_async::Opts::from_url(&url).unwrap());
+    let mut conn = pool.get_conn().await.unwrap();
+    let database = format!("float_test_{}", uuid::Uuid::new_v4().simple());
+    let columns = "id INT, ` f` FLOAT, u FLOAT UNSIGNED, z FLOAT UNSIGNED ZEROFILL, \
+                   m FLOAT(10,3), mz FLOAT(10,3) ZEROFILL, d DOUBLE";
+    let values = "(1, 16777216, 16777216, 16777216, 16777.216, 16777.216, 16777217), \
+                  (2, 123456.789, 123456.789, 123456.789, 123456.789, 123456.789, 123456.789), \
+                  (3, 0.1, 0.1, 0.1, 0.1, 0.1, 0.1), \
+                  (4, 1e-30, 1e-30, 1e-30, 0, 0, 1e-30), \
+                  (5, 3.4e38, 3.4e38, 3.4e38, 9999999, 9999999, 3.4e38), \
+                  (6, -123456.789, 0, 0, -1234567.891, 0, -16777217), \
+                  (7, NULL, NULL, NULL, NULL, NULL, NULL), \
+                  (8, -16777216, 36028797018963968, 1e10, 7, 7, 1e15), \
+                  (9, 1.401298464324817e-45, 3.4028234663852886e38, 1.5, -0.001, 0.001, 1), \
+                  (10, 7.038530691851209e-26, 7.038530691851209e-26, 1, 1, 1, 1)";
+    for sql in [
+        format!("CREATE DATABASE {database}"),
+        format!("CREATE TABLE {database}.plain ({columns})"),
+        format!("CREATE TABLE {database}.keyed ({columns}, note TEXT, PRIMARY KEY (id))"),
+        format!("CREATE TABLE {database}.copied ({columns}, note TEXT)"),
+        format!("CREATE VIEW {database}.viewed AS SELECT id, u FROM {database}.plain"),
+        format!("CREATE TABLE {database}.float_key (k FLOAT PRIMARY KEY, v INT)"),
+        format!("INSERT INTO {database}.plain VALUES {values}"),
+        format!("INSERT INTO {database}.keyed SELECT p.*, 'x' FROM {database}.plain p"),
+        format!("INSERT INTO {database}.float_key VALUES (1.5, 0), (16777216, 0)"),
+    ] {
+        conn.query_drop(sql).await.unwrap();
+    }
+    let request = |table: &str| TableDataRequest {
+        connection: database.clone(),
+        database: database.clone(),
+        table: table.into(),
+        page: 1,
+        page_size: 50,
+        ..Default::default()
+    };
+    let read = async |request: TableDataRequest| {
+        query_table_data(&pool, &request, &TableQueryCancellation::default())
+            .await
+            .unwrap()
+    };
+    let stored = async |conn: &mut Conn, table: &str| -> Vec<Vec<Option<String>>> {
+        let rows: Vec<mysql_async::Row> = conn
+            .query(format!(
+                "SELECT id, ` f` * 1e0, u * 1e0, z * 1e0, m * 1e0, mz * 1e0, d \
+                 FROM {database}.{table} ORDER BY id"
+            ))
+            .await
+            .unwrap();
+        rows.iter()
+            .map(|row| (0..row.len()).map(|i| row.get(i).unwrap()).collect())
+            .collect()
+    };
+
+    let original = stored(&mut conn, "plain").await;
+    for table in ["plain", "keyed"] {
+        let page = read(request(table)).await.result;
+        assert_eq!(page.columns[..7], ["id", " f", "u", "z", "m", "mz", "d"]);
+        let shown = |column: usize| -> Vec<JsonValue> {
+            page.rows.iter().map(|row| row[column].clone()).collect()
+        };
+        assert_eq!(
+            shown(1)[..9],
+            [
+                json!(16777216.0),
+                json!(123456.79),
+                json!(0.1),
+                json!(1e-30),
+                json!(3.4e38),
+                json!(-123456.79),
+                JsonValue::Null,
+                json!(-16777216.0),
+                json!(1e-45),
+            ]
+        );
+        assert_eq!(shown(3)[0], json!("000016777216"));
+        assert_eq!(shown(3)[1], json!(123456.79));
+        assert_eq!(shown(4)[1], json!(123456.789));
+
+        conn.query_drop(format!("TRUNCATE TABLE {database}.copied"))
+            .await
+            .unwrap();
+        for row in &page.rows {
+            let literals: Vec<String> = row
+                .iter()
+                .map(|value| match value {
+                    JsonValue::Null => "NULL".into(),
+                    JsonValue::String(text) => format!("'{text}'"),
+                    other => other.to_string(),
+                })
+                .collect();
+            let names: Vec<String> = page.columns.iter().map(|name| esc_id(name)).collect();
+            conn.query_drop(format!(
+                "INSERT INTO {database}.copied ({}) VALUES ({})",
+                names.join(", "),
+                literals.join(", ")
+            ))
+            .await
+            .unwrap();
+        }
+        assert_eq!(stored(&mut conn, "copied").await, original, "{table}");
+    }
+
+    // 视图和按主键回查得到与表格相同的值。
+    let page = read(request("keyed")).await.result;
+    let viewed = read(request("viewed")).await.result;
+    for (viewed, shown) in viewed.rows.iter().zip(&page.rows) {
+        assert_eq!(viewed[1], shown[2]);
+    }
+    let full = query_full_rows(
+        &pool,
+        FullRowsRequest {
+            database: database.clone(),
+            table: "keyed".into(),
+            primary_key_column: "id".into(),
+            primary_key_values: page.rows.iter().map(|row| row[0].clone()).collect(),
+            primary_keys: None,
+            select_columns: Some(vec![" f".into(), "u".into()]),
+        },
+    )
+    .await
+    .unwrap();
+    for (full, shown) in full.rows.iter().zip(&page.rows) {
+        assert_eq!(full[..2], shown[1..3]);
+    }
+
+    // 排序和筛选使用原列；翻页的游标不受影响。
+    let ids = |rows: &[Vec<JsonValue>]| -> Vec<i64> {
+        rows.iter().map(|row| row[0].as_i64().unwrap()).collect()
+    };
+    let sorted = read(TableDataRequest {
+        sort_fields: vec![TableSortField {
+            column: "u".into(),
+            order: "DESC".into(),
+        }],
+        where_clause: Some("` f` > 1".into()),
+        ..request("plain")
+    })
+    .await;
+    assert_eq!(ids(&sorted.result.rows), [5, 1, 2]);
+    let small = TableDataRequest {
+        page_size: 4,
+        ..request("keyed")
+    };
+    let first = read(small.clone()).await;
+    let next = read(TableDataRequest {
+        page: 2,
+        navigation: Some(TablePageNavigation {
+            cursor: first.pagination.unwrap().next_cursor.unwrap(),
+            direction: "next".into(),
+        }),
+        ..small
+    })
+    .await;
+    assert_eq!(next.pagination.unwrap().mode, "keyset");
+    assert_eq!(ids(&next.result.rows), [5, 6, 7, 8]);
+
+    // 表格显示的 FLOAT 主键可以定位到原来的行。
+    for key in read(request("float_key")).await.result.rows {
+        let edit = row(&[("k", key[0].clone())], &[("v", json!(1))]);
+        let updated = update_row(
+            &pool,
+            &database,
+            "float_key",
+            edit.primary_keys,
+            edit.updates,
+        )
+        .await;
+        assert_eq!(updated, Ok(1), "{}", key[0]);
+    }
+
+    conn.query_drop(format!("DROP DATABASE {database}"))
+        .await
+        .unwrap();
+    drop(conn);
+    pool.disconnect().await.unwrap();
+}

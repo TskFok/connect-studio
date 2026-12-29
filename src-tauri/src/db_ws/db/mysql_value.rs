@@ -1,6 +1,7 @@
 //! MySQL 值到 JSON 的转换，表数据查询、SQL 编辑器与完整行读取共用。
 
 use crate::db_ws::db::exact_decimal::exact_decimal_to_json;
+use crate::db_ws::db::sql_utils::esc_id;
 use mysql_async::consts::ColumnType;
 use mysql_async::{Row, Value as MyValue};
 use serde_json::Value as JsonValue;
@@ -76,10 +77,7 @@ pub fn mysql_value_to_json(v: &MyValue) -> JsonValue {
                 JsonValue::String(u.to_string())
             }
         }
-        // 直接转为 f64 会带出 1.1 -> 1.100000023841858 这样的误差，按最短的十进制文本转换。
-        MyValue::Float(f) => {
-            serde_json::json!(f.to_string().parse::<f64>().unwrap_or(f64::from(*f)))
-        }
+        MyValue::Float(f) => single_to_json(*f),
         MyValue::Double(d) => serde_json::json!(*d),
         MyValue::Date(y, m, d, h, mi, s, _us) => {
             if *h == 0 && *mi == 0 && *s == 0 {
@@ -97,6 +95,44 @@ pub fn mysql_value_to_json(v: &MyValue) -> JsonValue {
             JsonValue::String(format!("{}{}:{:02}:{:02}", sign, total_hours, mi, s))
         }
     }
+}
+
+/// 直接转为 f64 会带出 1.1 -> 1.100000023841858 这样的误差，按能还原该值的最短十进制文本转换。
+/// 服务器先把文本读成双精度再转单精度：7.038531e-26 因此还原不出原值，最大值的 3.4028235e38
+/// 则超出范围而被拒绝，这两种情况保留双精度的写法。
+fn single_to_json(value: f32) -> JsonValue {
+    let shortest = value.to_string().parse::<f64>().ok();
+    let exact =
+        shortest.filter(|&double| double as f32 == value && double.abs() <= f64::from(f32::MAX));
+    serde_json::json!(exact.unwrap_or(f64::from(value)))
+}
+
+/// 以文本协议完整读取 `FLOAT` 列的表达式；其他列直接读取即可，返回 `None`。
+///
+/// 服务器把 `FLOAT` 转成文本时只保留约 6 位有效数字，乘以 `1e0` 转成双精度后才会给出完整的值；
+/// 加 `0e0` 会丢掉负零的符号，而 `CAST(... AS DOUBLE)` 在 MySQL 5.7 上是语法错误。
+/// `FLOAT(M,D)` 按 D 位小数输出，写回后能还原，不需要转换。
+pub(crate) fn exact_float_expression(name: &str, column_type: &str) -> Option<String> {
+    // 类型后面可能还有 `unsigned`、`zerofill`。
+    let base = column_type.split_whitespace().next()?;
+    base.eq_ignore_ascii_case("float")
+        .then(|| format!("{} * 1e0", esc_id(name)))
+}
+
+/// 把 [`exact_float_expression`] 读到的双精度值写成单精度的最短形式，如 123456.7890625 -> 123456.79。
+/// `ZEROFILL` 列的整数保留服务器补足 12 位的前导零。
+pub(crate) fn exact_float_to_json(value: &JsonValue, zerofill: bool) -> Option<JsonValue> {
+    let double = match value {
+        JsonValue::Number(number) => number.as_f64()?,
+        // 超出 JS 安全范围的整数是字符串。
+        JsonValue::String(text) => text.parse().ok()?,
+        _ => return None,
+    };
+    let single = double as f32;
+    if zerofill && single.fract() == 0.0 && single < 1e11 {
+        return Some(JsonValue::String(format!("{single:012}")));
+    }
+    Some(single_to_json(single))
 }
 
 /// 在已知列类型时转换单个值：
@@ -397,6 +433,58 @@ mod tests {
             mysql_value_to_json(&MyValue::Float(1.1)),
             serde_json::json!(1.1)
         );
+    }
+
+    #[test]
+    fn exact_float_is_short_and_restores_the_same_single() {
+        // 左侧是服务器给出的双精度文本。
+        for (text, single, expected) in [
+            ("16777216", 16777216_f32, serde_json::json!(16777216.0)),
+            ("123456.7890625", 123456.79, serde_json::json!(123456.79)),
+            ("0.10000000149011612", 0.1, serde_json::json!(0.1)),
+            ("-0.10000000149011612", -0.1, serde_json::json!(-0.1)),
+            ("1.0000000031710769e-30", 1e-30, serde_json::json!(1e-30)),
+            ("3.3999999521443642e38", 3.4e38, serde_json::json!(3.4e38)),
+            // 超出 JS 安全范围的整数先被转成字符串。
+            (
+                "36028797018963968",
+                36028797018963968.0,
+                serde_json::json!(36028797000000000.0),
+            ),
+            ("0", 0.0, serde_json::json!(0.0)),
+        ] {
+            let read = mysql_value_to_json_typed(
+                &MyValue::Bytes(text.into()),
+                Some(ColumnType::MYSQL_TYPE_DOUBLE),
+            );
+            let json = exact_float_to_json(&read, false).unwrap();
+            assert_eq!(json, expected);
+            assert_eq!(json.as_f64().unwrap() as f32, single);
+            // 按主键回查走二进制协议，得到相同的写法。
+            assert_eq!(mysql_value_to_json(&MyValue::Float(single)), json);
+        }
+        // 最短写法 7.038531e-26 经双精度转换后会变成相邻的单精度值。
+        let tie = f32::from_bits(0x15ae43fd);
+        assert_eq!("7.038531e-26".parse::<f32>().unwrap(), tie);
+        assert_ne!("7.038531e-26".parse::<f64>().unwrap() as f32, tie);
+        // 最大值的最短写法 3.4028235e38 超出单精度范围。
+        for single in [tie, f32::MAX, f32::MIN] {
+            let double = serde_json::json!(f64::from(single));
+            assert_eq!(exact_float_to_json(&double, false), Some(double));
+        }
+
+        assert_eq!(exact_float_to_json(&JsonValue::Null, true), None);
+        for (value, expected) in [
+            (0.0, serde_json::json!("000000000000")),
+            (16777216.0, serde_json::json!("000016777216")),
+            (1.5, serde_json::json!(1.5)),
+            (123456790528.0, serde_json::json!(123456790000.0)),
+        ] {
+            assert_eq!(
+                exact_float_to_json(&serde_json::json!(value), true),
+                Some(expected)
+            );
+        }
     }
 
     #[test]

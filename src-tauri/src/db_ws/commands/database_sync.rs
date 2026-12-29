@@ -1,11 +1,12 @@
 use super::connection::load_saved_connections_internal;
+use super::database_compare::load_target_name_keys;
 use super::temporary_database::{
     find_saved_connection, merge_operation_and_cleanup, merge_single_operation_and_cleanup,
     redact_error_text, temporary_connection_error, validate_endpoint_configs, validate_sync_target,
     TemporaryDatabaseConnection,
 };
 use crate::db_ws::db::adapter::DatabaseAdapter;
-use crate::db_ws::db::schema_compare::compare_schema_snapshots;
+use crate::db_ws::db::schema_compare::{compare_schema_snapshots, NameKeys, SchemaNames};
 use crate::db_ws::db::schema_sync::{
     build_database_sync_preview, load_sync_schema_snapshot, normalize_selected_tables, SyncDialect,
     SyncSchemaSnapshot,
@@ -425,7 +426,15 @@ where
 }
 
 #[allow(clippy::too_many_arguments)]
-async fn build_preview_with_loaders<P, List, ListFuture, Load, LoadFuture>(
+async fn build_preview_with_loaders<
+    P,
+    List,
+    ListFuture,
+    Load,
+    LoadFuture,
+    LoadKeys,
+    LoadKeysFuture,
+>(
     dialect: &dyn SyncDialect,
     source_name: &str,
     target_name: &str,
@@ -434,6 +443,7 @@ async fn build_preview_with_loaders<P, List, ListFuture, Load, LoadFuture>(
     request: &DatabaseSyncRequest,
     list_databases: List,
     load_snapshot: Load,
+    load_name_keys: LoadKeys,
 ) -> Result<DatabaseSyncPreview, String>
 where
     P: Clone,
@@ -441,6 +451,8 @@ where
     ListFuture: Future<Output = Result<Vec<String>, String>>,
     Load: Fn(P, String) -> LoadFuture,
     LoadFuture: Future<Output = Result<SyncSchemaSnapshot, String>>,
+    LoadKeys: FnOnce(P, SchemaNames) -> LoadKeysFuture,
+    LoadKeysFuture: Future<Output = Result<NameKeys, String>>,
 {
     let (source_databases, target_databases) = tokio::join!(
         list_databases(source_pool.clone()),
@@ -471,7 +483,7 @@ where
 
     let (source_snapshot, target_snapshot) = tokio::join!(
         load_snapshot(source_pool, request.source.database.clone()),
-        load_snapshot(target_pool, request.target.database.clone())
+        load_snapshot(target_pool.clone(), request.target.database.clone())
     );
     let source_snapshot = source_snapshot.map_err(|error| {
         selected_database_error("源端", source_name, &request.source.database, &error)
@@ -481,7 +493,15 @@ where
     });
     let (source_snapshot, target_snapshot) =
         combine_endpoint_results(source_snapshot, target_snapshot)?;
-    build_database_sync_preview(dialect, request, &source_snapshot, &target_snapshot)
+    let names = SchemaNames::new(&source_snapshot.tables, &target_snapshot.tables);
+    let name_keys = load_name_keys(target_pool, names).await?;
+    build_database_sync_preview(
+        dialect,
+        &name_keys,
+        request,
+        &source_snapshot,
+        &target_snapshot,
+    )
 }
 
 async fn list_adapter_databases(adapter: Arc<dyn DatabaseAdapter>) -> Result<Vec<String>, String> {
@@ -520,6 +540,7 @@ async fn preview_database_sync_with_saved(
                 &request,
                 list_adapter_databases,
                 load_adapter_snapshot,
+                |target, names| load_target_name_keys(&target_name, target, names),
             )
             .await
         },
@@ -603,6 +624,7 @@ async fn execute_database_sync_on_adapters(
         request,
         list_adapter_databases,
         load_adapter_snapshot,
+        |target, names| load_target_name_keys(target_name, target, names),
     )
     .await?;
     validate_plan_fingerprint(confirmed_fingerprint, &preview.plan_fingerprint)?;
@@ -652,8 +674,18 @@ async fn execute_database_sync_on_adapters(
     let target_snapshot = target_snapshot.map_err(|error| {
         selected_database_error("目标端", target_name, &request.target.database, &error)
     });
-    match combine_endpoint_results(source_snapshot, target_snapshot) {
-        Ok((source_snapshot, target_snapshot)) => {
+    let snapshots = match combine_endpoint_results(source_snapshot, target_snapshot) {
+        Ok((source, target)) => load_target_name_keys(
+            target_name,
+            target_adapter,
+            SchemaNames::new(&source.tables, &target.tables),
+        )
+        .await
+        .map(|name_keys| (source, target, name_keys)),
+        Err(error) => Err(error),
+    };
+    match snapshots {
+        Ok((source_snapshot, target_snapshot, name_keys)) => {
             let compared_at = OffsetDateTime::now_utc()
                 .format(&Rfc3339)
                 .map_err(|_| "生成对比时间失败".to_string());
@@ -662,6 +694,7 @@ async fn execute_database_sync_on_adapters(
                     result.latest_compare_result = Some(compare_schema_snapshots(
                         database_type,
                         dialect.column_order(),
+                        &name_keys,
                         compare_endpoint(&request.source, source_name),
                         compare_endpoint(&request.target, target_name),
                         compared_at,
@@ -716,7 +749,8 @@ fn add_execution_failure_context(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db_ws::db::schema_compare::TableSnapshot;
+    use crate::db_ws::db::adapter::MySqlDatabaseAdapter;
+    use crate::db_ws::db::schema_compare::{mysql, TableSnapshot};
     use crate::db_ws::db::schema_sync::mysql::MySqlSyncDialect;
     use crate::db_ws::models::types::{
         ColumnSnapshot, ConnectionConfig, DatabaseCompareEndpointRequest,
@@ -1179,6 +1213,22 @@ mod tests {
         remove_sqlite_fixture(source_path, target_path);
     }
 
+    /// 由环境变量 `variable` 中的地址得到保存连接。
+    fn live_config(id: &str, database_type: DatabaseType, variable: &str) -> ConnectionConfig {
+        let url = std::env::var(variable).expect(variable);
+        let url = reqwest::Url::parse(&url).unwrap();
+        let mut config = config(id, database_type, false);
+        config.host = url.host_str().unwrap().to_string();
+        config.port = url.port().unwrap();
+        config.username = url.username().to_string();
+        config.password = url.password().map(str::to_string);
+        config.database = Some(url.path().trim_start_matches('/').to_string());
+        if database_type == DatabaseType::SqlServer {
+            config.ssl_mode = Some("required_insecure".to_string());
+        }
+        config
+    }
+
     /// 源端和目标端是同一测试库中的两个 schema，各用一个保存连接，与界面的用法一致。
     fn live_fixture(
         database_type: DatabaseType,
@@ -1186,23 +1236,13 @@ mod tests {
         target_schema: &str,
         selected_tables: Vec<&str>,
     ) -> (Vec<ConnectionConfig>, DatabaseSyncRequest) {
-        let (variable, ssl_mode) = match database_type {
-            DatabaseType::SqlServer => ("DB_CONNECT_TEST_SQLSERVER_URL", Some("required_insecure")),
-            DatabaseType::Postgres => ("DB_CONNECT_TEST_POSTGRES_URL", None),
+        let variable = match database_type {
+            DatabaseType::SqlServer => "DB_CONNECT_TEST_SQLSERVER_URL",
+            DatabaseType::Postgres => "DB_CONNECT_TEST_POSTGRES_URL",
+            DatabaseType::MySql => "DB_CONNECT_TEST_MYSQL_URL",
             _ => unreachable!("没有对应的真实库测试"),
         };
-        let url = std::env::var(variable).expect(variable);
-        let url = reqwest::Url::parse(&url).unwrap();
-        let saved = ["source", "target"].map(|id| {
-            let mut config = config(id, database_type, false);
-            config.host = url.host_str().unwrap().to_string();
-            config.port = url.port().unwrap();
-            config.username = url.username().to_string();
-            config.password = url.password().map(str::to_string);
-            config.database = Some(url.path().trim_start_matches('/').to_string());
-            config.ssl_mode = ssl_mode.map(str::to_string);
-            config
-        });
+        let saved = ["source", "target"].map(|id| live_config(id, database_type, variable));
         let mut request = request(selected_tables, true);
         request.source.database = source_schema.to_string();
         request.target.database = target_schema.to_string();
@@ -2032,6 +2072,659 @@ mod tests {
         remove_sqlite_fixture(source_path, target_path);
     }
 
+    fn sqlite_databases(source: &str, target: &str) -> (Vec<ConnectionConfig>, PathBuf, PathBuf) {
+        let (source_path, target_path) = sqlite_fixture_paths();
+        for (path, sql) in [(&source_path, source), (&target_path, target)] {
+            let connection = rusqlite::Connection::open(path).unwrap();
+            connection.execute_batch(sql).unwrap();
+        }
+        let saved = vec![
+            sqlite_config("source", &source_path),
+            sqlite_config("target", &target_path),
+        ];
+        (saved, source_path, target_path)
+    }
+
+    /// 走对比命令的路径，返回仍有差异的表。
+    async fn compared_tables(
+        saved: &[ConnectionConfig],
+        request: &DatabaseSyncRequest,
+    ) -> Vec<crate::db_ws::models::types::TableDiff> {
+        super::super::database_compare::compare_databases_with_saved(
+            saved,
+            request.source.clone(),
+            request.target.clone(),
+        )
+        .await
+        .expect("compare")
+        .tables
+    }
+
+    fn sqlite_text(path: &Path, sql: &str) -> String {
+        rusqlite::Connection::open(path)
+            .unwrap()
+            .query_row(sql, [], |row| row.get(0))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn sqlite_names_differing_only_in_ascii_case_are_not_differences() {
+        let (saved, source_path, target_path) = sqlite_databases(
+            "CREATE TABLE Users (id INTEGER PRIMARY KEY, name TEXT);\
+             CREATE TABLE t (id INTEGER PRIMARY KEY, Name TEXT);",
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT);\
+             INSERT INTO users VALUES (1, 'kept');\
+             CREATE TABLE t (id INTEGER PRIMARY KEY, name TEXT);\
+             INSERT INTO t VALUES (1, 'kept');",
+        );
+        let remaining = compared_tables(&saved, &sqlite_request(vec!["t"], true)).await;
+        assert!(remaining.is_empty(), "{remaining:#?}");
+
+        // 无论按哪一端的写法选择，都不能得到建表、删表或增删字段的计划。
+        for (table, reason) in [
+            ("Users", "已不存在，请重新对比"),
+            ("users", "已不存在差异，请重新对比"),
+            ("t", "已不存在差异，请重新对比"),
+        ] {
+            let request = sqlite_request(vec![table], true);
+            let error = preview_database_sync_with_saved(&saved, &request)
+                .await
+                .unwrap_err();
+            assert_eq!(error, format!("所选表 {table} {reason}"));
+        }
+        for table in ["users", "t"] {
+            let sql = format!("SELECT name FROM {table} WHERE id = 1");
+            assert_eq!(sqlite_text(&target_path, &sql), "kept");
+        }
+        remove_sqlite_fixture(source_path, target_path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_sync_applies_real_differences_to_case_variant_names() {
+        let (saved, source_path, target_path) = sqlite_databases(
+            "CREATE TABLE Users (ID INTEGER PRIMARY KEY, Name TEXT, Email TEXT DEFAULT 'none');",
+            "CREATE TABLE users (id INTEGER PRIMARY KEY, legacy TEXT, name TEXT);\
+             INSERT INTO users VALUES (7, 'old', 'kept');",
+        );
+        let request = sqlite_request(vec!["users"], true);
+        let compared = compared_tables(&saved, &request).await;
+        assert_eq!(compared.len(), 1);
+        assert_eq!(compared[0].name, "users");
+        let columns = compared[0].columns.iter().map(|item| item.name.as_str());
+        assert_eq!(columns.collect::<Vec<_>>(), ["legacy", "Email"]);
+
+        // 关闭删除开关时，独有字段只能跳过。
+        let without_drops =
+            preview_database_sync_with_saved(&saved, &sqlite_request(vec!["users"], false))
+                .await
+                .expect("preview without drops");
+        assert_eq!(without_drops.summary.destructive_operations, 0);
+        assert_eq!(without_drops.skipped_items.len(), 1);
+
+        let preview = preview_database_sync_with_saved(&saved, &request)
+            .await
+            .expect("preview");
+        let sql = preview.operations.iter().flat_map(|item| &item.sql);
+        assert_eq!(
+            sql.collect::<Vec<_>>(),
+            [
+                "ALTER TABLE \"main\".\"users\" ADD COLUMN \"Email\" TEXT DEFAULT 'none'",
+                "ALTER TABLE \"main\".\"users\" DROP COLUMN \"legacy\"",
+            ]
+        );
+        assert_eq!(preview.operations[1].risk, DatabaseSyncRisk::Destructive);
+
+        // 源表名与所选名称的大小写不同，它的变化仍须使已确认的计划失效。
+        let source = rusqlite::Connection::open(&source_path).unwrap();
+        source
+            .execute_batch("ALTER TABLE Users ADD COLUMN Later TEXT")
+            .unwrap();
+        let input = ExecuteDatabaseSyncRequest {
+            request: request.clone(),
+            plan_fingerprint: preview.plan_fingerprint,
+        };
+        let error = execute_database_sync_with_saved(&saved, input, None)
+            .await
+            .unwrap_err();
+        assert_eq!(error, "数据库结构已变化，请重新对比并预览同步计划");
+        source
+            .execute_batch("ALTER TABLE Users DROP COLUMN Later")
+            .unwrap();
+
+        let remaining = live_sync(&saved, &request).await;
+        assert!(remaining.is_empty(), "{remaining:#?}");
+        assert_eq!(
+            sqlite_column_names(&target_path, "users"),
+            ["id", "name", "Email"]
+        );
+        assert_eq!(
+            sqlite_text(
+                &target_path,
+                "SELECT id || name || Email FROM users WHERE id = 7"
+            ),
+            "7keptnone"
+        );
+        remove_sqlite_fixture(source_path, target_path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_case_variant_columns_still_report_definition_differences() {
+        let (saved, source_path, target_path) = sqlite_databases(
+            "CREATE TABLE Items (A TEXT, B TEXT DEFAULT 'x', C TEXT NOT NULL, PRIMARY KEY (A));\
+             CREATE TABLE Pairs (A TEXT, B TEXT, PRIMARY KEY (A, B));",
+            "CREATE TABLE items (a INTEGER, b TEXT DEFAULT 'y', c TEXT, PRIMARY KEY (c));\
+             CREATE TABLE pairs (a TEXT, b TEXT, PRIMARY KEY (b, a));",
+        );
+        let request = sqlite_request(vec!["items", "pairs"], true);
+        let compared = compared_tables(&saved, &request).await;
+        assert_eq!(compared.len(), 1);
+        let changes = compared[0]
+            .columns
+            .iter()
+            .map(|column| (column.name.as_str(), column.changed_fields.join(",")))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            changes,
+            [
+                ("a", "column_type,primary_key".to_string()),
+                ("b", "default_value".to_string()),
+                ("c", "nullable,primary_key".to_string()),
+            ]
+        );
+
+        let preview = preview_database_sync_with_saved(&saved, &request)
+            .await
+            .expect("preview");
+        assert!(preview.operations.is_empty(), "{:#?}", preview.operations);
+        let blockers = preview.blockers.iter().map(|item| item.summary.as_str());
+        assert_eq!(
+            blockers.collect::<Vec<_>>(),
+            ["无法修改表 items 的主键顺序", "无法修改表 pairs 的主键顺序"]
+        );
+        remove_sqlite_fixture(source_path, target_path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_names_differing_in_non_ascii_case_stay_distinct() {
+        let (saved, source_path, target_path) = sqlite_databases(
+            "CREATE TABLE \"É\" (id INTEGER PRIMARY KEY);\
+             CREATE TABLE t (id INTEGER PRIMARY KEY, \"Ü\" TEXT);",
+            "CREATE TABLE \"é\" (id INTEGER PRIMARY KEY);\
+             CREATE TABLE T (id INTEGER PRIMARY KEY, \"ü\" TEXT);",
+        );
+        let request = sqlite_request(vec!["É", "é", "T"], true);
+        let compared = compared_tables(&saved, &request).await;
+        let names = compared.iter().map(|table| table.name.as_str());
+        assert_eq!(names.collect::<Vec<_>>(), ["T", "É", "é"]);
+
+        let remaining = live_sync(&saved, &request).await;
+        assert!(remaining.is_empty(), "{remaining:#?}");
+        assert_eq!(sqlite_column_names(&target_path, "T"), ["id", "Ü"]);
+        assert_eq!(
+            sqlite_text(
+                &target_path,
+                "SELECT group_concat(name) FROM \
+                 (SELECT name FROM sqlite_schema WHERE type = 'table' ORDER BY name)"
+            ),
+            "T,É"
+        );
+        remove_sqlite_fixture(source_path, target_path);
+    }
+
+    /// MySQL 的字段名不区分大小写。自增主键尤其危险：旧字段和“新”字段在同一条 `ALTER TABLE`
+    /// 中先删后加，语句会成功，但原有编号全部丢失。
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+    async fn mysql_live_sync_matches_columns_ignoring_case() {
+        use mysql_async::prelude::Queryable;
+
+        let suffix = Uuid::new_v4().simple().to_string();
+        let source = &format!("case_src_{suffix}");
+        let target = &format!("case_dst_{suffix}");
+        let (saved, request) = live_fixture(
+            DatabaseType::MySql,
+            source,
+            target,
+            vec!["changed", "keyed"],
+        );
+        let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").unwrap();
+        let mut conn = mysql_async::Conn::from_url(url).await.unwrap();
+        conn.query_drop("SET NAMES utf8mb4").await.unwrap();
+        for sql in [
+            format!("CREATE DATABASE {source} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"),
+            format!("CREATE DATABASE {target} CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci"),
+            format!("CREATE TABLE {source}.same (Id int PRIMARY KEY, `É` int, `Имя` int)"),
+            format!("CREATE TABLE {target}.same (id int PRIMARY KEY, `é` int, `имя` int)"),
+            format!(
+                "CREATE TABLE {source}.changed \
+                 (Id int PRIMARY KEY, Name varchar(100) NOT NULL, Added int, Later int)"
+            ),
+            format!(
+                "CREATE TABLE {target}.changed \
+                 (id int PRIMARY KEY, name varchar(50), later int, legacy int)"
+            ),
+            format!("INSERT INTO {target}.changed VALUES (1, 'kept', 3, 4)"),
+            format!("CREATE TABLE {source}.keyed (Id int AUTO_INCREMENT PRIMARY KEY, Note int)"),
+            format!("CREATE TABLE {target}.keyed (id int AUTO_INCREMENT PRIMARY KEY)"),
+            format!("INSERT INTO {target}.keyed VALUES (5), (9)"),
+        ] {
+            conn.query_drop(sql).await.unwrap();
+        }
+
+        let compared = compared_tables(&saved, &request).await;
+        let names = compared.iter().map(|table| table.name.as_str());
+        assert_eq!(names.collect::<Vec<_>>(), ["changed", "keyed"]);
+
+        let remaining = live_sync(&saved, &request).await;
+        assert!(remaining.is_empty(), "{remaining:#?}");
+        let rows = conn
+            .query_iter(format!("SELECT * FROM {target}.changed"))
+            .await
+            .unwrap();
+        let columns = rows.columns().unwrap();
+        let names = columns.iter().map(|column| column.name_str().into_owned());
+        assert_eq!(names.collect::<Vec<_>>(), ["id", "name", "Added", "later"]);
+        let rows: Vec<(i32, String, Option<i32>, i32)> = rows.collect_and_drop().await.unwrap();
+        assert_eq!(rows, [(1, "kept".to_string(), None, 3)]);
+        let ids: Vec<i32> = conn
+            .query(format!("SELECT id FROM {target}.keyed ORDER BY id"))
+            .await
+            .unwrap();
+        assert_eq!(ids, [5, 9]);
+        for database in [source, target] {
+            let sql = format!("DROP DATABASE {database}");
+            conn.query_drop(sql).await.unwrap();
+        }
+        conn.disconnect().await.unwrap();
+    }
+
+    /// 名称冲突的表只能得到阻断项，按该计划执行必须被拒绝。
+    async fn assert_live_name_conflict(
+        saved: &[ConnectionConfig],
+        request: &DatabaseSyncRequest,
+        tables: &[&str],
+        reason: &str,
+    ) {
+        for table in tables {
+            let mut request = request.clone();
+            request.selected_tables = vec![table.to_string()];
+            let preview = preview_database_sync_with_saved(saved, &request)
+                .await
+                .expect("preview");
+            assert!(preview.operations.is_empty(), "{:#?}", preview.operations);
+            assert_eq!(preview.blockers.len(), 1);
+            assert!(preview.blockers[0].reason.contains(reason), "{preview:#?}");
+            let input = ExecuteDatabaseSyncRequest {
+                request,
+                plan_fingerprint: preview.plan_fingerprint,
+            };
+            let error = execute_database_sync_with_saved(saved, input, None)
+                .await
+                .unwrap_err();
+            assert_eq!(error, "同步计划包含阻塞项，不能执行");
+        }
+    }
+
+    /// 每张有差异的表的名称、状态和差异字段。
+    fn live_summary(tables: &[crate::db_ws::models::types::TableDiff]) -> Vec<String> {
+        tables
+            .iter()
+            .map(|table| {
+                let columns = table.columns.iter().map(|column| column.name.as_str());
+                let columns = columns.collect::<Vec<_>>().join(",");
+                format!("{} {:?} {columns}", table.name, table.status)
+            })
+            .collect()
+    }
+
+    /// 选择目标端的 `users` 并开启删除时，计划中的操作类型。
+    async fn live_operation_kinds(
+        saved: &[ConnectionConfig],
+        request: &DatabaseSyncRequest,
+    ) -> Vec<DatabaseSyncOperationKind> {
+        let mut request = request.clone();
+        request.selected_tables = vec!["users".to_string()];
+        let preview = preview_database_sync_with_saved(saved, &request)
+            .await
+            .expect("preview");
+        assert!(preview.can_execute, "{:#?}", preview.blockers);
+        request.include_drops = false;
+        let without_drops = preview_database_sync_with_saved(saved, &request)
+            .await
+            .expect("preview without drops");
+        assert_eq!(without_drops.summary.destructive_operations, 0);
+        assert_eq!(without_drops.skipped_items.len(), 1);
+        preview.operations.iter().map(|item| item.kind).collect()
+    }
+
+    /// 源端和目标端可以是设置不同的服务器，表名是否相同只取决于目标端的 `lower_case_table_names`。
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 与 DB_CONNECT_TEST_MYSQL_TARGET_URL 指向隔离测试数据库"]
+    async fn mysql_live_sync_matches_table_names_by_target_setting() {
+        use mysql_async::prelude::Queryable;
+
+        const VARIABLES: [&str; 2] = [
+            "DB_CONNECT_TEST_MYSQL_URL",
+            "DB_CONNECT_TEST_MYSQL_TARGET_URL",
+        ];
+        let suffix = Uuid::new_v4().simple();
+        let databases = [format!("case_src_{suffix}"), format!("case_dst_{suffix}")];
+        let saved = [("source", VARIABLES[0]), ("target", VARIABLES[1])]
+            .map(|(id, variable)| live_config(id, DatabaseType::MySql, variable));
+        let mut request = request(vec!["users"], true);
+        request.source.database.clone_from(&databases[0]);
+        request.target.database.clone_from(&databases[1]);
+        let mut connections = Vec::new();
+        let mut settings = Vec::new();
+        for (variable, database) in VARIABLES.into_iter().zip(&databases) {
+            let url = std::env::var(variable).expect(variable);
+            let mut conn = mysql_async::Conn::from_url(url).await.unwrap();
+            conn.query_drop("SET NAMES utf8mb4").await.unwrap();
+            conn.query_drop(format!("CREATE DATABASE {database}"))
+                .await
+                .unwrap();
+            conn.query_drop(format!("USE {database}")).await.unwrap();
+            let setting: Option<u8> = conn
+                .query_first("SELECT @@lower_case_table_names")
+                .await
+                .unwrap();
+            settings.push(setting.unwrap());
+            connections.push(conn);
+        }
+        // 不使用 `int`：各版本对显示宽度的写法不同，会被视为字段差异。
+        for (index, sql) in [
+            (0, "CREATE TABLE Same (id decimal(9,0) PRIMARY KEY)"),
+            (1, "CREATE TABLE same (id decimal(9,0) PRIMARY KEY)"),
+            (0, "CREATE TABLE `Été` (id decimal(9,0) PRIMARY KEY)"),
+            (1, "CREATE TABLE `été` (id decimal(9,0) PRIMARY KEY)"),
+            (
+                0,
+                "CREATE TABLE Users \
+                 (Id decimal(9,0) PRIMARY KEY, Name varchar(100), Added decimal(9,0))",
+            ),
+            (
+                1,
+                "CREATE TABLE users \
+                 (id decimal(9,0) PRIMARY KEY, name varchar(50), legacy decimal(9,0))",
+            ),
+            (1, "INSERT INTO users VALUES (5, 'kept', 1)"),
+            (0, "CREATE TABLE Fresh (id decimal(9,0) PRIMARY KEY)"),
+            (1, "CREATE TABLE extra (id decimal(9,0) PRIMARY KEY)"),
+        ] {
+            connections[index].query_drop(sql).await.unwrap();
+        }
+
+        let compared = live_summary(&compared_tables(&saved, &request).await);
+        let fresh = if settings[0] == 1 { "fresh" } else { "Fresh" };
+        let matches = settings[0] == 1 || settings[1] != 0;
+        if matches {
+            let mut expected = [
+                format!("{fresh} SourceOnly "),
+                "extra TargetOnly ".to_string(),
+                "users Changed name,Added,legacy".to_string(),
+            ];
+            expected.sort();
+            assert_eq!(compared, expected);
+            let kinds = live_operation_kinds(&saved, &request).await;
+            assert!(kinds.contains(&DatabaseSyncOperationKind::DropColumn));
+            assert!(!kinds.contains(&DatabaseSyncOperationKind::DropTable));
+            assert!(!kinds.contains(&DatabaseSyncOperationKind::CreateTable));
+
+            request.selected_tables = ["extra", fresh, "users"].map(str::to_string).to_vec();
+            let remaining = live_sync(&saved, &request).await;
+            assert!(remaining.is_empty(), "{remaining:#?}");
+            let rows: Vec<(i32, String, Option<i32>)> = connections[1]
+                .query("SELECT CAST(id AS SIGNED), name, CAST(Added AS SIGNED) FROM users")
+                .await
+                .unwrap();
+            assert_eq!(rows, [(5, "kept".to_string(), None)]);
+            let tables: Vec<String> = connections[1].query("SHOW TABLES").await.unwrap();
+            let mut tables = tables.iter().map(|name| name.to_lowercase());
+            assert_eq!(tables.len(), 4);
+            assert!(!tables.any(|name| name == "extra"));
+        } else {
+            // 目标端区分大小写，`Users` 与 `users` 确实是两张表。
+            assert_eq!(
+                compared,
+                [
+                    "Fresh SourceOnly ",
+                    "Same SourceOnly ",
+                    "Users SourceOnly ",
+                    "extra TargetOnly ",
+                    "same TargetOnly ",
+                    "users TargetOnly ",
+                    "Été SourceOnly ",
+                    "été TargetOnly ",
+                ]
+            );
+            let kinds = live_operation_kinds(&saved, &request).await;
+            assert_eq!(kinds, [DatabaseSyncOperationKind::DropTable]);
+        }
+
+        // 只有区分大小写的源端才能同时存在 `Pair` 与 `pair`。
+        if settings[0] == 0 {
+            for (index, sql) in [
+                (0, "CREATE TABLE Pair (id decimal(9,0) PRIMARY KEY, a decimal(9,0))"),
+                (0, "CREATE TABLE pair (id decimal(9,0), b decimal(9,0) PRIMARY KEY)"),
+                (1, "CREATE TABLE pair (id decimal(9,0), b decimal(9,0) PRIMARY KEY, c decimal(9,0))"),
+                (1, "INSERT INTO pair VALUES (1, 2, 3)"),
+            ] {
+                connections[index].query_drop(sql).await.unwrap();
+            }
+            let compared = live_summary(&compared_tables(&saved, &request).await);
+            for expected in ["Pair SourceOnly ", "pair Changed c"] {
+                assert!(compared.contains(&expected.to_string()), "{compared:?}");
+            }
+            if matches {
+                assert_live_name_conflict(
+                    &saved,
+                    &request,
+                    &["Pair", "pair"],
+                    "表名 Pair、pair 视为同一个名称",
+                )
+                .await;
+            } else {
+                request.selected_tables = ["Pair", "pair"].map(str::to_string).to_vec();
+                let remaining = live_summary(&live_sync(&saved, &request).await);
+                assert!(!remaining
+                    .iter()
+                    .any(|table| table.to_lowercase().starts_with("pair")));
+            }
+            let kept: Vec<(i32, i32)> = connections[1]
+                .query("SELECT CAST(id AS SIGNED), CAST(b AS SIGNED) FROM pair")
+                .await
+                .unwrap();
+            assert_eq!(kept, [(1, 2)]);
+        }
+
+        for (mut conn, database) in connections.into_iter().zip(&databases) {
+            conn.query_drop(format!("DROP DATABASE {database}"))
+                .await
+                .unwrap();
+            conn.disconnect().await.unwrap();
+        }
+    }
+
+    /// 对象名按目标数据库的目录排序规则比较，与服务器和源端数据库的排序规则无关。
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_SQLSERVER_URL 指向隔离测试数据库"]
+    async fn sqlserver_live_sync_matches_names_by_target_catalog_collation() {
+        const CI: &str = "COLLATE Latin1_General_100_CI_AS";
+        const CS: &str = "COLLATE Latin1_General_100_CS_AS";
+        const CI_AI: &str = "COLLATE Latin1_General_100_CI_AI";
+        // 包含数据库的对象名始终不区分大小写，与数据库的排序规则无关。
+        const CONTAINED_CS: &str = "CONTAINMENT = PARTIAL COLLATE Latin1_General_100_CS_AS";
+
+        let server = live_config(
+            "source",
+            DatabaseType::SqlServer,
+            "DB_CONNECT_TEST_SQLSERVER_URL",
+        );
+        let server = TemporaryDatabaseConnection::open(server).await.unwrap();
+        live_execute(
+            server.adapter().as_ref(),
+            &["EXEC sp_configure 'contained database authentication', 1; RECONFIGURE"],
+        )
+        .await;
+        for (source_options, target_options) in [
+            (CI, CI),
+            (CS, CI),
+            (CI, CS),
+            (CS, CS),
+            (CS, CONTAINED_CS),
+            (CI, CI_AI),
+        ] {
+            let case = format!("{source_options} -> {target_options}");
+            let matches = target_options != CS;
+            let suffix = Uuid::new_v4().simple();
+            let mut saved = ["source", "target"].map(|id| {
+                live_config(id, DatabaseType::SqlServer, "DB_CONNECT_TEST_SQLSERVER_URL")
+            });
+            let mut connections = Vec::new();
+            for (config, options) in saved.iter_mut().zip([source_options, target_options]) {
+                let database = format!("case_{}_{suffix}", config.id.as_deref().unwrap());
+                let sql = format!("CREATE DATABASE {database} {options}");
+                live_execute(server.adapter().as_ref(), &[&sql]).await;
+                config.database = Some(database);
+                let connection = TemporaryDatabaseConnection::open(config.clone()).await;
+                connections.push(connection.unwrap());
+            }
+            let mut request = request(vec!["users"], true);
+            request.source.database = "dbo".to_string();
+            request.target.database = "dbo".to_string();
+            live_execute(
+                connections[0].adapter().as_ref(),
+                &[
+                    "CREATE TABLE [Café] (id int)",
+                    "CREATE TABLE cols (Id int, Name int)",
+                    "CREATE TABLE Fresh (id int)",
+                    "CREATE TABLE Same (id int)",
+                    "CREATE TABLE Users (Id int NOT NULL, Name nvarchar(100), Added int, \
+                     CONSTRAINT pk_users PRIMARY KEY (Id))",
+                ],
+            )
+            .await;
+            live_execute(
+                connections[1].adapter().as_ref(),
+                &[
+                    "CREATE TABLE [cafe] (id int)",
+                    "CREATE TABLE cols (id int, name int)",
+                    "INSERT cols VALUES (1, 2)",
+                    "CREATE TABLE extra (id int)",
+                    "CREATE TABLE same (id int)",
+                    "CREATE TABLE users (id int NOT NULL, name nvarchar(50), legacy int, \
+                     CONSTRAINT pk_users PRIMARY KEY (id))",
+                    "INSERT users VALUES (5, N'kept', 1)",
+                ],
+            )
+            .await;
+
+            let compared = live_summary(&compared_tables(&saved, &request).await);
+            let accents: &[&str] = if target_options == CI_AI {
+                &[]
+            } else {
+                &["Café SourceOnly ", "cafe TargetOnly "]
+            };
+            let others: &[&str] = if matches {
+                &[
+                    "Fresh SourceOnly ",
+                    "extra TargetOnly ",
+                    "users Changed name,Added,legacy",
+                ]
+            } else {
+                &[
+                    "Fresh SourceOnly ",
+                    "Same SourceOnly ",
+                    "Users SourceOnly ",
+                    "cols Changed Id,id,Name,name",
+                    "extra TargetOnly ",
+                    "same TargetOnly ",
+                    "users TargetOnly ",
+                ]
+            };
+            let mut expected = [accents, others].concat();
+            expected.sort_unstable();
+            assert_eq!(compared, expected, "{case}");
+
+            let kinds = live_operation_kinds(&saved, &request).await;
+            if matches {
+                assert!(kinds.contains(&DatabaseSyncOperationKind::DropColumn));
+                assert!(!kinds.contains(&DatabaseSyncOperationKind::DropTable));
+                assert!(!kinds.contains(&DatabaseSyncOperationKind::CreateTable));
+                request.selected_tables = ["Fresh", "extra", "users"].map(str::to_string).to_vec();
+                let remaining = live_summary(&live_sync(&saved, &request).await);
+                assert_eq!(remaining, accents, "{case}");
+                live_execute(
+                    connections[1].adapter().as_ref(),
+                    &[
+                        "IF NOT EXISTS (SELECT 1 FROM users WHERE id = 5 AND name = N'kept' \
+                         AND Added IS NULL) THROW 50000, 'users 数据丢失', 1",
+                        "IF NOT EXISTS (SELECT 1 FROM cols WHERE id = 1 AND name = 2) \
+                         THROW 50000, 'cols 数据丢失', 1",
+                        "IF OBJECT_ID('extra') IS NOT NULL THROW 50000, 'extra 未删除', 1",
+                    ],
+                )
+                .await;
+            } else {
+                assert_eq!(kinds, [DatabaseSyncOperationKind::DropTable], "{case}");
+            }
+
+            if source_options == CS && matches {
+                live_execute(
+                    connections[0].adapter().as_ref(),
+                    &[
+                        "CREATE TABLE Pair (id int)",
+                        "CREATE TABLE pair (id int, b int)",
+                        "CREATE TABLE twins (Name int, name int)",
+                    ],
+                )
+                .await;
+                live_execute(
+                    connections[1].adapter().as_ref(),
+                    &[
+                        "CREATE TABLE pair (id int)",
+                        "INSERT pair VALUES (1)",
+                        "CREATE TABLE twins (name int)",
+                        "INSERT twins VALUES (1)",
+                    ],
+                )
+                .await;
+                assert_live_name_conflict(
+                    &saved,
+                    &request,
+                    &["Pair", "pair"],
+                    "表名 Pair、pair 视为同一个名称",
+                )
+                .await;
+                assert_live_name_conflict(
+                    &saved,
+                    &request,
+                    &["twins"],
+                    "字段名 Name、name 视为同一个名称",
+                )
+                .await;
+                live_execute(
+                    connections[1].adapter().as_ref(),
+                    &["IF (SELECT COUNT(*) FROM pair, twins) <> 1 THROW 50000, '数据丢失', 1"],
+                )
+                .await;
+            }
+
+            for connection in connections {
+                connection.close().await.unwrap();
+            }
+            for config in &saved {
+                let database = config.database.as_deref().unwrap();
+                let sql = format!(
+                    "ALTER DATABASE {database} SET SINGLE_USER WITH ROLLBACK IMMEDIATE; \
+                     DROP DATABASE {database}"
+                );
+                live_execute(server.adapter().as_ref(), &[&sql]).await;
+            }
+        }
+        server.close().await.unwrap();
+    }
+
     #[test]
     fn resolve_sync_configs_rejects_read_only_target() {
         let saved = vec![
@@ -2400,6 +3093,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn preview_fails_when_the_target_name_rule_cannot_be_read() {
+        let error = build_preview_with_loaders(
+            &MySqlSyncDialect,
+            "连接-source",
+            "连接-target",
+            (),
+            (),
+            &request(vec!["users"], true),
+            |()| async { Ok(vec!["app".to_string(), "app_copy".to_string()]) },
+            |(), _database| async {
+                Ok(SyncSchemaSnapshot {
+                    tables: Vec::new(),
+                    metadata: BTreeMap::new(),
+                })
+            },
+            |(), names| async move {
+                let options = mysql_async::OptsBuilder::default()
+                    .ip_or_hostname("127.0.0.1")
+                    .tcp_port(1);
+                let pool = mysql_async::Pool::new(options);
+                let target = Arc::new(MySqlDatabaseAdapter::new(pool));
+                load_target_name_keys("连接-target", target, names).await
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            error.starts_with("目标端连接「连接-target」读取名称比较规则失败: "),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
     async fn preview_loads_each_endpoint_once_and_runs_endpoint_io_concurrently() {
         let request = request(vec!["legacy"], false);
         let list_barrier = Arc::new(tokio::sync::Barrier::new(2));
@@ -2465,6 +3191,12 @@ mod tests {
                             })
                         }
                     }
+                },
+                |side, names| async move {
+                    assert_eq!(side, "目标端");
+                    assert_eq!(names.tables, ["legacy".to_string()].into());
+                    assert_eq!(names.columns, ["id".to_string()].into());
+                    Ok(mysql::CASE_SENSITIVE_NAME_KEYS)
                 },
             ),
         )

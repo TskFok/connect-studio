@@ -4,6 +4,7 @@ use crate::db_ws::db::connection::get_conn_with_retry;
 use crate::db_ws::db::data_tasks::adapters::mysql::is_generated_column;
 use crate::db_ws::db::mysql_routines::{show_create_program, MysqlStoredProgram};
 use crate::db_ws::db::mysql_table_data::finish_mysql_table_query;
+use crate::db_ws::db::mysql_value::exact_float_expression;
 use crate::db_ws::db::sql_script::{split_sql_statements_for_dialect, SqlImportDialect};
 use crate::db_ws::db::sql_utils::{
     esc_id, esc_str, mysql_view_references, strip_export_schema_qualifiers,
@@ -241,6 +242,11 @@ pub(super) async fn load_mysql_create_relation(
         .map(|ddl| strip_export_schema_qualifiers(&ddl, database)))
 }
 
+/// 导出数据时读取一列所用的表达式。
+pub(super) fn export_column_expression(name: &str, column_type: &str) -> String {
+    exact_float_expression(name, column_type).unwrap_or_else(|| esc_id(name))
+}
+
 /// 生成列不接受显式值，不写入 INSERT。
 pub(super) async fn write_mysql_export_data(
     conn: &mut mysql_async::Conn,
@@ -261,29 +267,27 @@ pub(super) async fn write_mysql_export_data(
             !row.get::<String, _>("Extra")
                 .is_some_and(|extra| is_generated_column(&extra))
         })
-        .filter_map(|row| row.get::<String, _>("Field"))
-        .map(|name| esc_id(&name))
+        .filter_map(|row| {
+            let name = row.get::<String, _>("Field")?;
+            let column_type = row.get::<String, _>("Type").unwrap_or_default();
+            Some((esc_id(&name), export_column_expression(&name, &column_type)))
+        })
         .collect::<Vec<_>>();
     if columns.is_empty() {
         return Ok(0);
     }
+    // 表达式在结果集中的列名不是原列名，INSERT 的列名因此取自表结构。
+    let (names, expressions): (Vec<_>, Vec<_>) = columns.into_iter().unzip();
+    let cols_sql = names.join(", ");
     let query = format!(
         "SELECT {} FROM {table_ref} LIMIT {}",
-        columns.join(", "),
+        expressions.join(", "),
         options.max_rows
     );
     token.check()?;
     let data_error = |e| format!("导出表 `{}` 数据失败: {}", table, e);
     // 逐行读取结果集，按固定大小写入文件。
     let mut result = conn.query_iter(query).await.map_err(data_error)?;
-    let Some(columns) = result.columns() else {
-        return Ok(0);
-    };
-    let cols_sql = columns
-        .iter()
-        .map(|col| esc_id(&col.name_str()))
-        .collect::<Vec<_>>()
-        .join(", ");
     let mut batch = Vec::with_capacity(EXPORT_INSERT_BATCH);
     let mut count = 0;
     while let Some(row) = result.next().await.map_err(data_error)? {
@@ -293,13 +297,13 @@ pub(super) async fn write_mysql_export_data(
             writeln!(file, "{KEEP_ZERO_IDS}").map_err(|e| format_fs_err("写入导出文件失败", e))?;
         }
         if batch.len() == EXPORT_INSERT_BATCH {
-            write_insert_batch(file, table, columns.len(), &cols_sql, &batch)?;
+            write_insert_batch(file, table, names.len(), &cols_sql, &batch)?;
             count += batch.len() as u64;
             batch.clear();
         }
     }
     if !batch.is_empty() {
-        write_insert_batch(file, table, columns.len(), &cols_sql, &batch)?;
+        write_insert_batch(file, table, names.len(), &cols_sql, &batch)?;
         count += batch.len() as u64;
     }
     if count > 0 {

@@ -8,7 +8,9 @@ use crate::db_ws::db::sql_utils::{sqlserver_id, sqlserver_str};
 use crate::db_ws::db::sqlserver::{
     build_sqlserver_column_extra, normalize_sqlserver_error, SqlServerPool,
 };
-use crate::db_ws::db::sqlserver_ddl::{self, strip_outer_parentheses, DefaultConstraintName};
+use crate::db_ws::db::sqlserver_ddl::{
+    self, is_raw_default, strip_outer_parentheses, DefaultConstraintName,
+};
 use crate::db_ws::models::types::{
     AddColumnRequest, AlterColumnRequest, ColumnInfo, ColumnSnapshot, CreateTableColumnDef,
     CreateTableRequest, DatabaseSyncOperationKind, DatabaseSyncRisk, SchemaDiffStatus,
@@ -599,32 +601,16 @@ fn convert_default_expression(expression: &str) -> Result<String, String> {
     if normalized.is_empty() {
         return Err("表达式为空".to_string());
     }
-    if builder_treats_as_raw_default(normalized) {
+    if is_raw_default(normalized) {
         return Ok(normalized.to_string());
     }
     let parsed = parse_unicode_string_literal(normalized)
         .ok_or_else(|| format!("不支持表达式 `{normalized}`"))?;
-    if parsed.is_empty() || parsed.trim() != parsed || builder_treats_as_raw_default(&parsed) {
+    if parsed.is_empty() || parsed.trim() != parsed || is_raw_default(&parsed) {
         return Err("字符串值会被当前 builder 去空白或解释成裸表达式".to_string());
     }
     // 传递完整字面量，避免形如 `(1)` 的字符串内容被 builder 当作表达式。
     Ok(normalized.to_string())
-}
-
-fn builder_treats_as_raw_default(value: &str) -> bool {
-    let upper = value.to_ascii_uppercase();
-    matches!(
-        upper.as_str(),
-        "NULL"
-            | "CURRENT_TIMESTAMP"
-            | "GETDATE()"
-            | "SYSDATETIME()"
-            | "SYSUTCDATETIME()"
-            | "SYSDATETIMEOFFSET()"
-            | "NEWID()"
-            | "NEWSEQUENTIALID()"
-    ) || value.parse::<i64>().is_ok()
-        || value.parse::<f64>().is_ok()
 }
 
 fn parse_unicode_string_literal(value: &str) -> Option<String> {
@@ -2431,6 +2417,7 @@ mod tests {
         for (source_expression, target_expression, expected) in [
             ("(N'Admin')", "(N'admin')", "DEFAULT N'Admin'"),
             ("(N'(x)')", "(N'x')", "DEFAULT N'(x)'"),
+            ("(N'NaN')", "(N'x')", "DEFAULT N'NaN'"),
         ] {
             let source = table(
                 "users",

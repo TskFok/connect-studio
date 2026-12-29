@@ -9,10 +9,77 @@ use crate::db_ws::db::mysql_column_definition::{is_one_token, token_end};
 use crate::db_ws::db::mysql_ddl::{is_bit_value, is_column_type, is_datetime_type};
 use crate::db_ws::models::types::ColumnSnapshot;
 use mysql_async::{params, prelude::Queryable, Pool};
+use std::collections::BTreeSet;
 
-use super::{rows_to_tables, ColumnOrder, SnapshotRow, TableSnapshot};
+use super::{
+    exact_name, rows_to_tables, ColumnOrder, NameKey, NameKeys, SchemaNames, SnapshotRow,
+    TableSnapshot,
+};
 
 pub(crate) const COLUMN_ORDER: ColumnOrder = ColumnOrder::Position;
+
+/// 表名区分大小写时的规则；字段名始终不区分。
+pub(crate) const CASE_SENSITIVE_NAME_KEYS: NameKeys = NameKeys {
+    table: NameKey::Rule(exact_name),
+    column: NameKey::Rule(column_name_key),
+};
+
+/// 表名是否区分大小写取决于服务器的 `lower_case_table_names`。
+pub(crate) async fn load_name_keys(pool: &Pool, names: &SchemaNames) -> Result<NameKeys, String> {
+    let mut conn = get_conn_with_retry(pool).await?;
+    let setting: Option<u8> = conn
+        .query_first("SELECT @@lower_case_table_names")
+        .await
+        .map_err(|e| format!("查询 lower_case_table_names 失败: {e}"))?;
+    if !ignores_table_case(setting)? {
+        return Ok(CASE_SENSITIVE_NAME_KEYS);
+    }
+    // 服务器的大小写对照表与 Unicode 不同，由它自己转换；名称中不可能出现 `\0`。
+    let sent = names.tables.iter().map(String::as_str).collect::<Vec<_>>();
+    let lowered: Option<Option<String>> = conn
+        .exec_first(
+            "SELECT LOWER(CONVERT(:names USING utf8mb3))",
+            params! { "names" => sent.join("\0") },
+        )
+        .await
+        .map_err(|e| format!("查询表名的小写形式失败: {e}"))?;
+    Ok(NameKeys {
+        table: listed_table_key(&names.tables, &lowered.flatten().unwrap_or_default())?,
+        ..CASE_SENSITIVE_NAME_KEYS
+    })
+}
+
+/// 1 按小写存储，2 保留写法但按小写比较，判断是否同名的结果一致。
+fn ignores_table_case(setting: Option<u8>) -> Result<bool, String> {
+    match setting {
+        Some(0) => Ok(false),
+        Some(1 | 2) => Ok(true),
+        _ => Err(format!("无法识别 lower_case_table_names 的值 {setting:?}")),
+    }
+}
+
+/// `lowered` 是服务器返回的、以 `\0` 分隔且顺序不变的小写名称。
+fn listed_table_key(names: &BTreeSet<String>, lowered: &str) -> Result<NameKey, String> {
+    let lowered = lowered.split('\0').map(str::to_string).collect::<Vec<_>>();
+    if !names.is_empty() && lowered.len() != names.len() {
+        return Err("服务器返回的小写表名数量不一致".to_string());
+    }
+    Ok(NameKey::Listed(
+        names.iter().cloned().zip(lowered).collect(),
+    ))
+}
+
+/// 服务器的大小写对照表比 Unicode 旧，这里只折叠它与 Unicode 一致的常用拉丁、希腊和西里尔字母。
+fn column_name_key(name: &str) -> String {
+    name.chars()
+        .map(|character| match character {
+            '\0'..='\u{21F}' | '\u{386}'..='\u{3CE}' | '\u{400}'..='\u{481}' => {
+                character.to_lowercase().next().unwrap_or(character)
+            }
+            _ => character,
+        })
+        .collect()
+}
 
 pub(crate) const EXPRESSION_DEFAULT: &str = "DEFAULT_GENERATED";
 
@@ -211,6 +278,8 @@ fn normalize_default(
     (Some(default), attributes)
 }
 
+/// MariaDB 与 MySQL 5.7 的 `information_schema` 比较名称时忽略大小写，`Users` 与 `users` 并存时
+/// 须再按字节比较，否则两张表的字段会混在一起。
 pub(crate) fn snapshot_sql() -> &'static str {
     "SELECT t.TABLE_NAME AS table_name, \
             c.COLUMN_NAME AS column_name, \
@@ -224,6 +293,7 @@ pub(crate) fn snapshot_sql() -> &'static str {
      FROM information_schema.TABLES t \
      JOIN information_schema.COLUMNS c \
        ON c.TABLE_SCHEMA = t.TABLE_SCHEMA AND c.TABLE_NAME = t.TABLE_NAME \
+      AND CAST(c.TABLE_NAME AS BINARY) = CAST(t.TABLE_NAME AS BINARY) \
      WHERE t.TABLE_SCHEMA = :schema \
        AND t.TABLE_TYPE = 'BASE TABLE' \
      ORDER BY t.TABLE_NAME, c.ORDINAL_POSITION, c.COLUMN_NAME"
@@ -271,6 +341,29 @@ pub(crate) async fn load_snapshot(pool: &Pool, schema: &str) -> Result<Vec<Table
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn table_case_follows_the_server_setting() {
+        assert_eq!(ignores_table_case(Some(0)), Ok(false));
+        assert_eq!(ignores_table_case(Some(1)), Ok(true));
+        assert_eq!(ignores_table_case(Some(2)), Ok(true));
+        for unknown in [None, Some(3)] {
+            assert!(ignores_table_case(unknown).is_err(), "{unknown:?}");
+        }
+    }
+
+    #[test]
+    fn lowercase_table_names_from_the_server_must_be_complete() {
+        let names = ["Users", "users", "É"].map(str::to_string).into();
+        let key = listed_table_key(&names, "users\0users\0é").unwrap();
+        assert_eq!(key.of("Users"), key.of("users"));
+        assert_eq!(key.of("É"), "é");
+        // 查询没有返回内容，或数量不符时不能猜测。
+        for incomplete in ["", "users\0users"] {
+            assert!(listed_table_key(&names, incomplete).is_err());
+        }
+        assert!(listed_table_key(&BTreeSet::new(), "").is_ok());
+    }
 
     #[test]
     fn default_style_follows_the_server_version() {

@@ -122,7 +122,12 @@ pub(super) fn load_export_metadata_on_conn(
             "「{table}」是虚拟表的内部表，不能单独导出，请导出它所属的虚拟表"
         ));
     }
-    objects.retain(|object| !shadows.contains(&object.table_name));
+    // 触发器的 `tbl_name` 保留书写时的大小写，不一定与影子表的实际名称一致。
+    objects.retain(|object| {
+        !shadows
+            .iter()
+            .any(|shadow| shadow.eq_ignore_ascii_case(&object.table_name))
+    });
 
     let mut table_data = BTreeMap::new();
     for object in &mut objects {

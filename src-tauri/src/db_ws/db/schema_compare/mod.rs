@@ -34,6 +34,161 @@ pub enum ColumnOrder {
     Relative,
 }
 
+/// 目标端判断两个名称是否指向同一对象的规则，由目标端适配器的 `name_keys` 提供：键相同即为同一名称。
+///
+/// 建表、删表都发生在目标端，因此无论源端如何设置都以目标端为准。
+/// 只能合并服务器确实视为同名的名称，否则会漏掉差异；把同名对象当成两个则可能误删目标端的数据。
+#[derive(Debug, Clone)]
+pub struct NameKeys {
+    pub table: NameKey,
+    pub column: NameKey,
+}
+
+#[derive(Debug, Clone)]
+pub enum NameKey {
+    /// 由名称直接算出。
+    Rule(fn(&str) -> String),
+    /// 由服务器对 `SchemaNames` 中的每个名称给出。
+    Listed(BTreeMap<String, String>),
+}
+
+impl NameKey {
+    fn of(&self, name: &str) -> String {
+        match self {
+            Self::Rule(rule) => rule(name),
+            Self::Listed(keys) => keys.get(name).map_or(name, String::as_str).to_string(),
+        }
+    }
+}
+
+/// 两端快照中出现的全部名称，交给目标端服务器判断哪些相同。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SchemaNames {
+    pub tables: BTreeSet<String>,
+    pub columns: BTreeSet<String>,
+}
+
+impl SchemaNames {
+    pub(crate) fn new(source: &[TableSnapshot], target: &[TableSnapshot]) -> Self {
+        let tables = || source.iter().chain(target);
+        Self {
+            tables: tables().map(|table| table.name.clone()).collect(),
+            columns: tables()
+                .flat_map(|table| table.columns.iter().map(|(name, _)| name.clone()))
+                .collect(),
+        }
+    }
+}
+
+/// 名称必须完全一致。
+pub(crate) fn exact_name(name: &str) -> String {
+    name.to_string()
+}
+
+/// 名称无法与目标端一一对应的表及原因，键为 `align_source_names` 处理后的表名。
+pub(crate) type NameConflicts = BTreeMap<String, String>;
+
+/// 把源端的表名和字段名改写为目标端同一对象的实际名称，目标端没有的名称保持不变。
+///
+/// 对比和同步都先经过这里，之后按名称精确匹配即可，生成的 SQL 也会使用目标端的名称。
+/// 目标端把多个名称视为同一个时不改写其中任何一个，对比仍会逐个列出，同步须阻断返回的表。
+pub(crate) fn align_source_names(
+    keys: &NameKeys,
+    source: &mut [TableSnapshot],
+    target: &[TableSnapshot],
+) -> NameConflicts {
+    let mut conflicts = NameConflicts::new();
+    let matched = match_names(
+        &keys.table,
+        source.iter().map(|table| table.name.as_str()),
+        target.iter().map(|table| table.name.as_str()),
+    );
+    for group in &matched.ambiguous {
+        for name in group {
+            conflicts.insert(name.clone(), conflict_reason("表名", group));
+        }
+    }
+    let target_tables = target
+        .iter()
+        .map(|table| (table.name.as_str(), table))
+        .collect::<BTreeMap<_, _>>();
+    for table in source {
+        if let Some(name) = matched.renamed.get(&table.name) {
+            table.name.clone_from(name);
+        }
+        let target_columns = target_tables
+            .get(table.name.as_str())
+            .map_or(&[][..], |table| &table.columns);
+        let matched = match_names(
+            &keys.column,
+            table.columns.iter().map(|(name, _)| name.as_str()),
+            target_columns.iter().map(|(name, _)| name.as_str()),
+        );
+        if let Some(group) = matched.ambiguous.first() {
+            conflicts
+                .entry(table.name.clone())
+                .or_insert_with(|| conflict_reason("字段名", group));
+        }
+        for (name, _) in &mut table.columns {
+            if let Some(target_name) = matched.renamed.get(name) {
+                name.clone_from(target_name);
+            }
+        }
+    }
+    conflicts
+}
+
+struct MatchedNames {
+    /// 源端名称到目标端实际名称。
+    renamed: BTreeMap<String, String>,
+    /// 目标端视为同一个、但任一端存在多个的名称。
+    ambiguous: Vec<BTreeSet<String>>,
+}
+
+fn match_names<'a>(
+    key: &NameKey,
+    source: impl Iterator<Item = &'a str>,
+    target: impl Iterator<Item = &'a str>,
+) -> MatchedNames {
+    let mut groups: BTreeMap<String, (Vec<&str>, Vec<&str>)> = BTreeMap::new();
+    for name in source {
+        groups.entry(key.of(name)).or_default().0.push(name);
+    }
+    for name in target {
+        groups.entry(key.of(name)).or_default().1.push(name);
+    }
+    let mut matched = MatchedNames {
+        renamed: BTreeMap::new(),
+        ambiguous: Vec::new(),
+    };
+    for (source, target) in groups.into_values() {
+        match (source.as_slice(), target.as_slice()) {
+            ([source], [target]) => {
+                matched
+                    .renamed
+                    .insert((*source).to_string(), (*target).to_string());
+            }
+            ([] | [_], [] | [_]) => {}
+            _ => matched.ambiguous.push(
+                source
+                    .into_iter()
+                    .chain(target)
+                    .map(str::to_string)
+                    .collect(),
+            ),
+        }
+    }
+    matched
+}
+
+fn conflict_reason(kind: &str, names: &BTreeSet<String>) -> String {
+    let names = names.iter().map(String::as_str).collect::<Vec<_>>();
+    format!(
+        "目标端把{kind} {} 视为同一个名称，无法一一对应，请先重命名后再对比",
+        names.join("、")
+    )
+}
+
 type ComparedTableColumns = (
     Option<Vec<(String, ColumnSnapshot)>>,
     Option<Vec<(String, ColumnSnapshot)>>,
@@ -162,15 +317,18 @@ fn changed_fields(
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn compare_schema_snapshots(
     database_type: DatabaseType,
     column_order: ColumnOrder,
+    name_keys: &NameKeys,
     source: CompareEndpointInfo,
     target: CompareEndpointInfo,
     compared_at: String,
-    source_tables: Vec<TableSnapshot>,
+    mut source_tables: Vec<TableSnapshot>,
     target_tables: Vec<TableSnapshot>,
 ) -> DatabaseCompareResult {
+    align_source_names(name_keys, &mut source_tables, &target_tables);
     let mut tables: BTreeMap<String, ComparedTableColumns> = BTreeMap::new();
 
     for table in source_tables {
@@ -248,6 +406,7 @@ fn compare_columns(
     )
 }
 
+/// 两端名称须已由 `align_source_names` 对齐。
 pub(crate) fn compare_table_columns(
     column_order: ColumnOrder,
     source: &TableSnapshot,
@@ -345,6 +504,57 @@ mod tests {
     }
 
     #[test]
+    fn names_sharing_one_target_name_are_reported_instead_of_merged() {
+        let keys = NameKeys {
+            table: NameKey::Rule(str::to_lowercase),
+            column: NameKey::Rule(str::to_lowercase),
+        };
+        let align = |source: &[(&str, &str)], target: &[(&str, &str)]| {
+            let tables = |rows: &[(&str, &str)]| {
+                let rows = rows
+                    .iter()
+                    .map(|(table, column)| row(table, column, 1, "int"));
+                rows_to_tables(rows.collect())
+            };
+            let mut source = tables(source);
+            let conflicts = align_source_names(&keys, &mut source, &tables(target));
+            let mut names = Vec::new();
+            for table in source {
+                for (column, _) in table.columns {
+                    names.push(format!("{}.{column}", table.name));
+                }
+            }
+            (names, conflicts.into_keys().collect::<Vec<_>>())
+        };
+
+        // 一一对应时使用目标端的写法。
+        let (names, conflicts) = align(&[("Users", "Id"), ("Only", "Id")], &[("USERS", "ID")]);
+        assert_eq!(names, ["Only.Id", "USERS.ID"]);
+        assert!(conflicts.is_empty());
+
+        // 无论目标端是否已有这张表、写法是否恰好相同，都不改写任何一个。
+        let source = [("Users", "id"), ("users", "id")];
+        for (target, expected) in [
+            (&[][..], &["Users", "users"][..]),
+            (&[("users", "id")], &["Users", "users"]),
+            (&[("USERS", "id")], &["USERS", "Users", "users"]),
+        ] {
+            let (names, conflicts) = align(&source, target);
+            assert_eq!(names, ["Users.id", "users.id"]);
+            assert_eq!(conflicts, expected);
+        }
+        let (_, conflicts) = align(&[("users", "id")], &[("Users", "id"), ("USERS", "id")]);
+        assert_eq!(conflicts, ["USERS", "Users", "users"]);
+
+        // 字段名冲突记在目标端的表名上；目标端没有这张表时同样无法创建。
+        let source = [("Users", "Id"), ("Users", "id")];
+        let (names, conflicts) = align(&source, &[("users", "ID")]);
+        assert_eq!(names, ["users.Id", "users.id"]);
+        assert_eq!(conflicts, ["users"]);
+        assert_eq!(align(&source, &[]).1, ["Users"]);
+    }
+
+    #[test]
     fn compare_treats_only_semantic_null_defaults_as_equal() {
         for (source_default, target_default) in [
             (None, Some("NULL")),
@@ -354,6 +564,7 @@ mod tests {
             let result = compare_schema_snapshots(
                 DatabaseType::MySql,
                 mysql::COLUMN_ORDER,
+                &mysql::CASE_SENSITIVE_NAME_KEYS,
                 endpoint("source", "源端", "app"),
                 endpoint("target", "目标端", "app"),
                 "2026-07-19T00:00:00Z".to_string(),
@@ -378,6 +589,7 @@ mod tests {
             let result = compare_schema_snapshots(
                 DatabaseType::MySql,
                 mysql::COLUMN_ORDER,
+                &mysql::CASE_SENSITIVE_NAME_KEYS,
                 endpoint("source", "源端", "app"),
                 endpoint("target", "目标端", "app"),
                 "2026-07-19T00:00:00Z".to_string(),
@@ -409,6 +621,7 @@ mod tests {
         let result = compare_schema_snapshots(
             DatabaseType::MySql,
             mysql::COLUMN_ORDER,
+            &mysql::CASE_SENSITIVE_NAME_KEYS,
             endpoint("source", "源端", "app"),
             endpoint("target", "目标端", "app"),
             "2026-07-14T00:00:00Z".to_string(),
@@ -496,6 +709,7 @@ mod tests {
         let result = compare_schema_snapshots(
             DatabaseType::MySql,
             mysql::COLUMN_ORDER,
+            &mysql::CASE_SENSITIVE_NAME_KEYS,
             endpoint("source", "源端", "app"),
             endpoint("target", "目标端", "app"),
             "2026-07-14T00:00:00Z".to_string(),
@@ -520,6 +734,7 @@ mod tests {
         let identical = compare_schema_snapshots(
             DatabaseType::MySql,
             mysql::COLUMN_ORDER,
+            &mysql::CASE_SENSITIVE_NAME_KEYS,
             endpoint("source", "源端", "app"),
             endpoint("target", "目标端", "app"),
             "2026-07-14T00:00:00Z".to_string(),

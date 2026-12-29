@@ -19,6 +19,7 @@ use super::{
     SyncDialect, TablePlanContext, TableSyncMetadata,
 };
 
+/// 与对比快照的查询一样，关联表名时还须按字节比较。
 pub(crate) fn metadata_sql(has_generation_expression: bool) -> String {
     let generation_expression = if has_generation_expression {
         "COALESCE(columns.GENERATION_EXPRESSION, '')"
@@ -36,20 +37,22 @@ pub(crate) fn metadata_sql(has_generation_expression: bool) -> String {
      JOIN information_schema.COLUMNS columns \
        ON columns.TABLE_SCHEMA = tables.TABLE_SCHEMA \
       AND columns.TABLE_NAME = tables.TABLE_NAME \
+      AND CAST(columns.TABLE_NAME AS BINARY) = CAST(tables.TABLE_NAME AS BINARY) \
      LEFT JOIN information_schema.STATISTICS statistics \
        ON statistics.TABLE_SCHEMA = columns.TABLE_SCHEMA \
       AND statistics.TABLE_NAME = columns.TABLE_NAME \
+      AND CAST(statistics.TABLE_NAME AS BINARY) = CAST(columns.TABLE_NAME AS BINARY) \
       AND statistics.COLUMN_NAME = columns.COLUMN_NAME \
       AND statistics.INDEX_NAME = 'PRIMARY' \
      LEFT JOIN ( \
-       SELECT TABLE_SCHEMA, TABLE_NAME, \
+       SELECT TABLE_SCHEMA, CAST(TABLE_NAME AS BINARY) AS table_key, \
               MAX(CASE WHEN PARTITION_NAME IS NOT NULL THEN 1 ELSE 0 END) AS is_partitioned \
        FROM information_schema.PARTITIONS \
        WHERE TABLE_SCHEMA = :schema \
-       GROUP BY TABLE_SCHEMA, TABLE_NAME \
+       GROUP BY TABLE_SCHEMA, table_key \
      ) partition_info \
        ON partition_info.TABLE_SCHEMA = tables.TABLE_SCHEMA \
-      AND partition_info.TABLE_NAME = tables.TABLE_NAME \
+      AND partition_info.table_key = CAST(tables.TABLE_NAME AS BINARY) \
      WHERE tables.TABLE_SCHEMA = :schema AND tables.TABLE_TYPE = 'BASE TABLE' \
      ORDER BY tables.TABLE_NAME, columns.ORDINAL_POSITION"
     )
@@ -453,9 +456,17 @@ fn plan_changed_table(
     source: &TableSnapshot,
     target: &TableSnapshot,
 ) {
-    let mut add_column_sql = Vec::new();
+    let alter_table = format!(
+        "ALTER TABLE {}.{}",
+        esc_id(context.target_database),
+        esc_id(&source.name)
+    );
+    // 以下均为 `ALTER TABLE` 的子句；新增和修改字段带有源端序号与字段名，用于排序。
+    let mut add_columns = Vec::new();
     let mut add_risk = DatabaseSyncRisk::Normal;
-    let mut alter_column_sql = Vec::new();
+    let mut adds_auto_increment = false;
+    let mut alter_columns = Vec::new();
+    let mut dropped_auto_increment = None;
     let mut publicly_changed_columns = BTreeSet::new();
     let mut blocked_generated_columns = BTreeSet::new();
     let mut generation_expression_changes = BTreeSet::new();
@@ -539,6 +550,21 @@ fn plan_changed_table(
         }
     }
 
+    let changed_primary_keys = match mysql_primary_key_columns(source, context.source_metadata) {
+        Ok(source_columns) => match mysql_primary_key_columns(target, context.target_metadata) {
+            Ok(target_columns) => Some((source_columns, target_columns)),
+            Err(reason) => {
+                plan.block(&source.name, "无法规划目标端主键", &reason);
+                None
+            }
+        },
+        Err(reason) => {
+            plan.block(&source.name, "无法规划源端主键", &reason);
+            None
+        }
+    }
+    .filter(|(source, target)| source != target);
+
     for difference in compare_table_columns(COLUMN_ORDER, source, target) {
         match difference.status {
             SchemaDiffStatus::SourceOnly => {
@@ -558,13 +584,16 @@ fn plan_changed_table(
                         {
                             add_risk = DatabaseSyncRisk::High;
                         }
-                        add_column_sql.push(format!(
-                            "ALTER TABLE {}.{} ADD COLUMN {} {}{}",
-                            esc_id(context.target_database),
-                            esc_id(&source.name),
-                            esc_id(&difference.name),
-                            definition,
-                            source_position_clause(source, &difference.name)
+                        adds_auto_increment |= is_auto_increment(column);
+                        add_columns.push((
+                            column.ordinal_position,
+                            difference.name.clone(),
+                            format!(
+                                "ADD COLUMN {} {}{}",
+                                esc_id(&difference.name),
+                                definition,
+                                source_position_clause(source, &difference.name)
+                            ),
                         ));
                     }
                     Err(reason) => plan.block(
@@ -593,13 +622,11 @@ fn plan_changed_table(
                         } else {
                             String::new()
                         };
-                        alter_column_sql.push((
+                        alter_columns.push((
                             column.ordinal_position,
                             difference.name.clone(),
                             format!(
-                                "ALTER TABLE {}.{} MODIFY COLUMN {} {}{}",
-                                esc_id(context.target_database),
-                                esc_id(&source.name),
+                                "MODIFY COLUMN {} {}{}",
                                 esc_id(&difference.name),
                                 definition,
                                 position
@@ -614,7 +641,12 @@ fn plan_changed_table(
                 }
             }
             SchemaDiffStatus::TargetOnly => {
-                if context.include_drops {
+                if context.include_drops
+                    && changed_primary_keys.is_some()
+                    && difference.target.as_ref().is_some_and(is_auto_increment)
+                {
+                    dropped_auto_increment = Some(difference.name);
+                } else if context.include_drops {
                     plan.operation(
                         OperationPhase::DropColumn,
                         &source.name,
@@ -622,9 +654,7 @@ fn plan_changed_table(
                         DatabaseSyncRisk::Destructive,
                         &format!("删除目标端独有字段 {}.{}", source.name, difference.name),
                         vec![format!(
-                            "ALTER TABLE {}.{} DROP COLUMN {}",
-                            esc_id(context.target_database),
-                            esc_id(&source.name),
+                            "{alter_table} DROP COLUMN {}",
                             esc_id(&difference.name)
                         )],
                     );
@@ -651,16 +681,10 @@ fn plan_changed_table(
             continue;
         };
         match source_column_definition(context, &source.name, &name, column) {
-            Ok(definition) => alter_column_sql.push((
+            Ok(definition) => alter_columns.push((
                 column.ordinal_position,
                 name.clone(),
-                format!(
-                    "ALTER TABLE {}.{} MODIFY COLUMN {} {}",
-                    esc_id(context.target_database),
-                    esc_id(&source.name),
-                    esc_id(&name),
-                    definition
-                ),
+                format!("MODIFY COLUMN {} {}", esc_id(&name), definition),
             )),
             Err(reason) => plan.block(
                 &source.name,
@@ -670,41 +694,34 @@ fn plan_changed_table(
         }
     }
 
-    alter_column_sql.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
-    let mut modify_column_sql = alter_column_sql
-        .into_iter()
-        .map(|(_, _, sql)| sql)
-        .collect::<Vec<_>>();
+    alter_columns.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
 
-    if !add_column_sql.is_empty() {
+    let drop_required = changed_primary_keys
+        .as_ref()
+        .is_some_and(|(_, target_primary_keys)| !target_primary_keys.is_empty());
+    let replacement_blocked = drop_required && !context.include_drops;
+    // 自增列在语句结束时必须是键，不能先于新主键单独新增。其余新增字段的位置可能依赖它，一并合并。
+    let mut replacement_columns = Vec::new();
+    if changed_primary_keys.is_some() && !replacement_blocked && adds_auto_increment {
+        replacement_columns.append(&mut add_columns);
+    }
+
+    if !add_columns.is_empty() {
         plan.operation(
             OperationPhase::AddColumn,
             &source.name,
             DatabaseSyncOperationKind::AddColumn,
             add_risk,
-            &format!("新增表 {} 的 {} 个字段", source.name, add_column_sql.len()),
-            add_column_sql,
+            &format!("新增表 {} 的 {} 个字段", source.name, add_columns.len()),
+            add_columns
+                .into_iter()
+                .map(|(_, _, clause)| format!("{alter_table} {clause}"))
+                .collect(),
         );
     }
 
-    let primary_keys = match mysql_primary_key_columns(source, context.source_metadata) {
-        Ok(source_columns) => match mysql_primary_key_columns(target, context.target_metadata) {
-            Ok(target_columns) => Some((source_columns, target_columns)),
-            Err(reason) => {
-                plan.block(&source.name, "无法规划目标端主键", &reason);
-                None
-            }
-        },
-        Err(reason) => {
-            plan.block(&source.name, "无法规划源端主键", &reason);
-            None
-        }
-    };
-
-    if let Some((source_primary_keys, target_primary_keys)) =
-        primary_keys.filter(|(source, target)| source != target)
-    {
-        if !target_primary_keys.is_empty() && !context.include_drops {
+    if let Some((source_primary_keys, _)) = changed_primary_keys {
+        if replacement_blocked {
             plan.block(
                 &source.name,
                 &format!("无法替换表 {} 的主键", source.name),
@@ -712,20 +729,22 @@ fn plan_changed_table(
             );
             return;
         }
-        let mut sql = Vec::new();
-        if !target_primary_keys.is_empty() {
-            sql.push(format!(
-                "ALTER TABLE {}.{} DROP PRIMARY KEY",
-                esc_id(context.target_database),
-                esc_id(&source.name)
-            ));
+        // MySQL 的 DDL 逐条隐式提交，分开执行时中途失败会让表失去主键。
+        let mut clauses = Vec::new();
+        if drop_required {
+            clauses.push("DROP PRIMARY KEY".to_string());
         }
-        sql.append(&mut modify_column_sql);
+        if let Some(name) = &dropped_auto_increment {
+            clauses.push(format!("DROP COLUMN {}", esc_id(name)));
+        }
+        // `AFTER` 引用源端的前一个字段，按源端顺序排列才能保证它已经就位。
+        replacement_columns.append(&mut alter_columns);
+        replacement_columns
+            .sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
+        clauses.extend(replacement_columns.into_iter().map(|(_, _, clause)| clause));
         if !source_primary_keys.is_empty() {
-            sql.push(format!(
-                "ALTER TABLE {}.{} ADD PRIMARY KEY ({})",
-                esc_id(context.target_database),
-                esc_id(&source.name),
+            clauses.push(format!(
+                "ADD PRIMARY KEY ({})",
                 source_primary_keys
                     .iter()
                     .map(|name| esc_id(name))
@@ -733,28 +752,44 @@ fn plan_changed_table(
                     .join(", ")
             ));
         }
+        let (risk, summary) = match &dropped_auto_increment {
+            Some(name) => (
+                DatabaseSyncRisk::Destructive,
+                format!(
+                    "替换表 {} 的主键并同步相关字段，同时删除目标端独有字段 {}.{}",
+                    source.name, source.name, name
+                ),
+            ),
+            None => (
+                DatabaseSyncRisk::High,
+                format!("替换表 {} 的主键并同步相关字段", source.name),
+            ),
+        };
         plan.operation(
             OperationPhase::AlterColumn,
             &source.name,
             DatabaseSyncOperationKind::ReplacePrimaryKey,
-            DatabaseSyncRisk::High,
-            &format!("替换表 {} 的主键并同步相关字段", source.name),
-            sql,
+            risk,
+            &summary,
+            vec![format!("{alter_table} {}", clauses.join(", "))],
         );
-    } else if !modify_column_sql.is_empty() {
+    } else if !alter_columns.is_empty() {
         plan.operation(
             OperationPhase::AlterColumn,
             &source.name,
             DatabaseSyncOperationKind::AlterColumn,
             DatabaseSyncRisk::High,
-            &format!(
-                "修改表 {} 的 {} 个字段",
-                source.name,
-                modify_column_sql.len()
-            ),
-            modify_column_sql,
+            &format!("修改表 {} 的 {} 个字段", source.name, alter_columns.len()),
+            alter_columns
+                .into_iter()
+                .map(|(_, _, clause)| format!("{alter_table} {clause}"))
+                .collect(),
         );
     }
+}
+
+fn is_auto_increment(column: &ColumnSnapshot) -> bool {
+    column.extra.to_ascii_lowercase().contains("auto_increment")
 }
 
 fn mysql_generation_expression<'a>(
@@ -1273,10 +1308,10 @@ mod tests {
         });
         let sql = all_sql(&plan);
 
-        assert!(sql.iter().any(|sql| sql.ends_with("DROP PRIMARY KEY")));
-        assert!(sql
-            .iter()
-            .any(|sql| sql.contains("ADD PRIMARY KEY (`b`, `a`)")));
+        assert_eq!(
+            sql,
+            ["ALTER TABLE `copy`.`orders` DROP PRIMARY KEY, ADD PRIMARY KEY (`b`, `a`)"]
+        );
     }
 
     #[test]
@@ -2234,7 +2269,7 @@ mod tests {
     }
 
     #[test]
-    fn drops_old_primary_key_before_altering_columns_and_adds_new_key_afterward() {
+    fn replaces_primary_key_and_alters_columns_in_one_statement() {
         let mut source = table(
             "users",
             vec![
@@ -2291,21 +2326,13 @@ mod tests {
             .filter(|operation| operation.kind == DatabaseSyncOperationKind::ReplacePrimaryKey)
             .collect::<Vec<_>>();
         assert_eq!(replacement_operations.len(), 1);
-        let sql = &replacement_operations[0].sql;
-        let drop_index = sql
-            .iter()
-            .position(|sql| sql.ends_with("DROP PRIMARY KEY"))
-            .unwrap();
-        let alter_index = sql
-            .iter()
-            .position(|sql| sql.contains("MODIFY COLUMN `id` bigint NULL"))
-            .unwrap();
-        let add_index = sql
-            .iter()
-            .position(|sql| sql.contains("ADD PRIMARY KEY (`code`)"))
-            .unwrap();
-
-        assert!(drop_index < alter_index && alter_index < add_index);
+        assert_eq!(
+            replacement_operations[0].sql,
+            [
+                "ALTER TABLE `copy`.`users` DROP PRIMARY KEY, MODIFY COLUMN `id` bigint NULL, \
+              MODIFY COLUMN `code` varchar(32) NOT NULL, ADD PRIMARY KEY (`code`)"
+            ]
+        );
         assert!(!preview
             .operations
             .iter()
@@ -2327,5 +2354,251 @@ mod tests {
             .unwrap();
         assert!(add_operation_index < replace_operation_index);
         assert!(replace_operation_index < drop_operation_index);
+    }
+
+    fn auto_increment(mut table: TableSnapshot, column_name: &str) -> TableSnapshot {
+        for (name, column) in &mut table.columns {
+            if name == column_name {
+                column.extra = "auto_increment".to_string();
+            }
+        }
+        table
+    }
+
+    fn plan_with_drops(source: &TableSnapshot, target: &TableSnapshot) -> PlanFragments {
+        plan_table(TablePlanContext {
+            target_database: "copy",
+            source: Some(source),
+            target: Some(target),
+            source_metadata: None,
+            target_metadata: None,
+            include_drops: true,
+        })
+    }
+
+    #[test]
+    fn moves_primary_key_between_common_auto_increment_columns_in_one_statement() {
+        let keyed_by_x = table("t", vec![("id", 1, "int", false), ("x", 2, "int", true)]);
+        let keyed_by_id = auto_increment(
+            table("t", vec![("id", 1, "int", true), ("x", 2, "int", false)]),
+            "id",
+        );
+
+        assert_eq!(
+            all_sql(&plan_with_drops(&keyed_by_id, &keyed_by_x)),
+            ["ALTER TABLE `copy`.`t` DROP PRIMARY KEY, \
+              MODIFY COLUMN `id` int NOT NULL auto_increment, \
+              MODIFY COLUMN `x` int NOT NULL, ADD PRIMARY KEY (`id`)"]
+        );
+        assert_eq!(
+            all_sql(&plan_with_drops(&keyed_by_x, &keyed_by_id)),
+            [
+                "ALTER TABLE `copy`.`t` DROP PRIMARY KEY, MODIFY COLUMN `id` int NOT NULL, \
+              MODIFY COLUMN `x` int NOT NULL, ADD PRIMARY KEY (`x`)"
+            ]
+        );
+    }
+
+    #[test]
+    fn adds_auto_increment_primary_key_together_with_the_replacement() {
+        let source = auto_increment(
+            table(
+                "t",
+                vec![
+                    ("x", 1, "int", false),
+                    ("id", 2, "int", true),
+                    ("note", 3, "text", false),
+                    ("y", 4, "int", false),
+                ],
+            ),
+            "id",
+        );
+        let target = table("t", vec![("y", 1, "int", true), ("x", 2, "int", false)]);
+        let plan = plan_with_drops(&source, &target);
+
+        assert_eq!(plan.operations.len(), 1);
+        assert_eq!(plan.operations[0].risk, DatabaseSyncRisk::High);
+        assert_eq!(
+            all_sql(&plan),
+            [
+                "ALTER TABLE `copy`.`t` DROP PRIMARY KEY, MODIFY COLUMN `x` int NOT NULL FIRST, \
+              ADD COLUMN `id` int NOT NULL auto_increment AFTER `x`, \
+              ADD COLUMN `note` text NOT NULL AFTER `id`, \
+              MODIFY COLUMN `y` int NOT NULL AFTER `note`, ADD PRIMARY KEY (`id`)"
+            ]
+        );
+    }
+
+    #[test]
+    fn drops_target_only_auto_increment_key_together_with_the_replacement() {
+        let source = auto_increment(
+            table("t", vec![("id", 1, "int", true), ("x", 2, "int", false)]),
+            "id",
+        );
+        let target = auto_increment(
+            table(
+                "t",
+                vec![
+                    ("old_id", 1, "int", true),
+                    ("x", 2, "int", false),
+                    ("legacy", 3, "text", false),
+                ],
+            ),
+            "old_id",
+        );
+        let plan = plan_with_drops(&source, &target);
+
+        let replacement = plan
+            .operations
+            .iter()
+            .find(|operation| operation.kind == DatabaseSyncOperationKind::ReplacePrimaryKey)
+            .unwrap();
+        assert_eq!(replacement.risk, DatabaseSyncRisk::Destructive);
+        assert!(replacement.summary.contains("t.old_id"));
+        assert_eq!(
+            replacement.sql,
+            [
+                "ALTER TABLE `copy`.`t` DROP PRIMARY KEY, DROP COLUMN `old_id`, \
+              ADD COLUMN `id` int NOT NULL auto_increment FIRST, ADD PRIMARY KEY (`id`)"
+            ]
+        );
+        let dropped = plan
+            .operations
+            .iter()
+            .filter(|operation| operation.kind == DatabaseSyncOperationKind::DropColumn)
+            .flat_map(|operation| &operation.sql)
+            .collect::<Vec<_>>();
+        assert_eq!(dropped, ["ALTER TABLE `copy`.`t` DROP COLUMN `legacy`"]);
+
+        // 未开启包含删除操作时仍然阻断，不删除主键或字段。
+        let protected = plan_table(TablePlanContext {
+            target_database: "copy",
+            source: Some(&source),
+            target: Some(&target),
+            source_metadata: None,
+            target_metadata: None,
+            include_drops: false,
+        });
+        assert_eq!(protected.blockers.len(), 1);
+        assert!(!all_sql(&protected).iter().any(|sql| sql.contains("DROP")));
+    }
+
+    /// 在真实服务器上替换主键：成功时与源端一致，失败时目标表保持原样。
+    #[tokio::test]
+    #[ignore = "需要 DB_CONNECT_TEST_MYSQL_URL 指向隔离测试数据库"]
+    async fn mysql_live_sync_replaces_primary_keys_atomically() {
+        use crate::db_ws::db::schema_compare::mysql::load_snapshot;
+
+        let url = std::env::var("DB_CONNECT_TEST_MYSQL_URL").expect("isolated MySQL URL");
+        let pool = Pool::new(mysql_async::Opts::from_url(&url).unwrap());
+        let suffix = uuid::Uuid::new_v4().simple().to_string();
+        let source_db = format!("sync_pk_source_{suffix}");
+        let target_db = format!("sync_pk_target_{suffix}");
+        let auto_id = "id int NOT NULL AUTO_INCREMENT PRIMARY KEY";
+        // 源端字段、目标端字段、目标端数据、同步能否成功。
+        let cases = [
+            (
+                format!("{auto_id}, x int NOT NULL"),
+                "id int NOT NULL, x int NOT NULL PRIMARY KEY".to_string(),
+                "(1, 5), (2, 6)",
+                true,
+            ),
+            (
+                "id int NOT NULL, x int NOT NULL PRIMARY KEY".to_string(),
+                format!("{auto_id}, x int NOT NULL"),
+                "(1, 5), (2, 6)",
+                true,
+            ),
+            (
+                format!("x int NOT NULL, {auto_id}, note varchar(9) NOT NULL, y int NOT NULL"),
+                "y int NOT NULL PRIMARY KEY, x int NOT NULL".to_string(),
+                "(1, 5), (2, 6)",
+                true,
+            ),
+            (
+                format!("{auto_id}, x int NOT NULL"),
+                "old_id int NOT NULL AUTO_INCREMENT PRIMARY KEY, x int NOT NULL, legacy int"
+                    .to_string(),
+                "(1, 5, 0), (2, 6, 0)",
+                true,
+            ),
+            (
+                "a int NOT NULL, b int NOT NULL, PRIMARY KEY (b, a)".to_string(),
+                "a int NOT NULL, b int NOT NULL, PRIMARY KEY (a, b)".to_string(),
+                "(1, 5), (2, 6)",
+                true,
+            ),
+            // 新主键列有重复值，替换必须整体失败。
+            (
+                format!("{auto_id}, x int NOT NULL"),
+                "id int NOT NULL, x int NOT NULL PRIMARY KEY".to_string(),
+                "(1, 5), (1, 6)",
+                false,
+            ),
+        ];
+        for database in [&source_db, &target_db] {
+            execute_statement(&pool, &format!("CREATE DATABASE {database}"))
+                .await
+                .unwrap();
+        }
+        let load = async |database: &str| {
+            let table = load_snapshot(&pool, database).await.unwrap().remove(0);
+            let metadata = load_metadata(&pool, database).await.unwrap();
+            (table, metadata.into_values().next().unwrap())
+        };
+        for (source_columns, target_columns, rows, succeeds) in cases {
+            for sql in [
+                format!("CREATE TABLE {source_db}.t ({source_columns}) ENGINE=InnoDB"),
+                format!("CREATE TABLE {target_db}.t ({target_columns}) ENGINE=InnoDB"),
+                format!("INSERT INTO {target_db}.t VALUES {rows}"),
+            ] {
+                execute_statement(&pool, &sql).await.unwrap();
+            }
+            let (source, source_metadata) = load(&source_db).await;
+            let before = load(&target_db).await;
+            let mut plan = plan_table(TablePlanContext {
+                target_database: &target_db,
+                source: Some(&source),
+                target: Some(&before.0),
+                source_metadata: Some(&source_metadata),
+                target_metadata: Some(&before.1),
+                include_drops: true,
+            });
+            assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+            plan.operations.sort_by_key(|operation| operation.phase);
+            let mut result = Ok(());
+            for sql in all_sql(&plan) {
+                result = execute_statement(&pool, sql).await;
+                if result.is_err() {
+                    break;
+                }
+            }
+            assert_eq!(result.is_ok(), succeeds, "{target_columns}: {result:?}");
+            let after = load(&target_db).await;
+            let expected = if succeeds {
+                (source, source_metadata)
+            } else {
+                before
+            };
+            assert_eq!(after, expected, "{target_columns}");
+            let count: Option<u64> = pool
+                .get_conn()
+                .await
+                .unwrap()
+                .query_first(format!("SELECT COUNT(*) FROM {target_db}.t"))
+                .await
+                .unwrap();
+            assert_eq!(count, Some(2));
+            for database in [&source_db, &target_db] {
+                execute_statement(&pool, &format!("DROP TABLE {database}.t"))
+                    .await
+                    .unwrap();
+            }
+        }
+        for database in [&source_db, &target_db] {
+            execute_statement(&pool, &format!("DROP DATABASE {database}"))
+                .await
+                .unwrap();
+        }
     }
 }

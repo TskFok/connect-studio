@@ -27,6 +27,16 @@ pub(super) fn escape_sqlite_completion_fk_id_part(value: &str) -> String {
     value.replace('%', "%25").replace('.', "%2E")
 }
 
+/// `pragma_foreign_key_list` 的 `table` 保留 `REFERENCES` 中书写的大小写。
+/// 用这段 JOIN 查出父表，以 `COALESCE(parent.name, fk."table")` 取其实际名称；父表不存在时保留原文。
+fn join_parent_table_sql(database: &str) -> String {
+    format!(
+        "LEFT JOIN {}.sqlite_schema AS parent
+                ON parent.type = 'table' AND parent.name = fk.\"table\" COLLATE NOCASE",
+        sqlite_id(database)
+    )
+}
+
 /// 一次表值 pragma 查询读取所选 attached database 的全部显式列外键。
 /// `REFERENCES parent` 未声明目标列时，pragma 的 `to` 为 NULL，本期跳过整条约束。
 pub async fn list_sql_completion_foreign_keys(
@@ -50,13 +60,16 @@ pub(super) fn list_sql_completion_foreign_keys_on_conn(
     validate_sqlite_object_name("数据库名", namespace)?;
     let sql = format!(
         "SELECT m.name AS table_name, fk.id, fk.seq, \
-                fk.\"table\" AS referenced_table, fk.\"from\" AS child_column, \
+                COALESCE(parent.name, fk.\"table\") AS referenced_table, \
+                fk.\"from\" AS child_column, \
                 fk.\"to\" AS parent_column \
          FROM {}.sqlite_schema AS m \
          JOIN pragma_foreign_key_list(m.name, ?1) AS fk \
+         {} \
          WHERE m.type = 'table' AND lower(m.name) NOT GLOB 'sqlite_*' \
          ORDER BY m.name, fk.id, fk.seq",
-        sqlite_id(namespace)
+        sqlite_id(namespace),
+        join_parent_table_sql(namespace)
     );
     let mut stmt = conn
         .prepare(&sql)
@@ -150,16 +163,18 @@ pub(super) fn list_foreign_keys_on_conn(
         "SELECT m.name AS table_name,
                 fk.id,
                 fk.seq,
-                fk.\"table\" AS referenced_table,
+                COALESCE(parent.name, fk.\"table\") AS referenced_table,
                 fk.\"from\" AS column_name,
                 fk.\"to\" AS referenced_column,
                 fk.on_update,
                 fk.on_delete
          FROM {}.sqlite_schema AS m
          JOIN pragma_foreign_key_list(m.name, ?1) AS fk
+         {}
          WHERE m.type = 'table'
          ORDER BY m.name, fk.id, fk.seq",
-        sqlite_id(database)
+        sqlite_id(database),
+        join_parent_table_sql(database)
     );
     let mut stmt = conn
         .prepare(&sql)
@@ -198,9 +213,9 @@ pub(super) fn list_foreign_keys_on_conn(
 
     let mut result = Vec::new();
     for mut agg in map.into_values() {
-        let direction = if agg.table_name == table {
+        let direction = if agg.table_name.eq_ignore_ascii_case(table) {
             "outgoing"
-        } else if agg.referenced_table_name == table {
+        } else if agg.referenced_table_name.eq_ignore_ascii_case(table) {
             "incoming"
         } else {
             continue;

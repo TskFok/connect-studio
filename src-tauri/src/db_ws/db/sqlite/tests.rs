@@ -613,6 +613,141 @@ async fn sqlite_triggers_list_definition_create_and_drop() {
     let _ = fs::remove_file(path);
 }
 
+/// 外键的（方向, 子表, 父表）。
+fn foreign_key_tables(conn: &rusqlite::Connection, table: &str) -> Vec<(String, String, String)> {
+    foreign_keys::list_foreign_keys_on_conn(conn, "main", table)
+        .unwrap()
+        .into_iter()
+        .map(|fk| (fk.direction, fk.table_name, fk.referenced_table_name))
+        .collect()
+}
+
+#[test]
+fn sqlite_foreign_keys_match_table_names_ignoring_ascii_case() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE Users (id INTEGER PRIMARY KEY);
+         CREATE TABLE orders (id INTEGER PRIMARY KEY, uid INT REFERENCES users (id));
+         CREATE TABLE Staff (id INTEGER PRIMARY KEY, manager INT REFERENCES sTAFF (id));
+         CREATE TABLE orphans (id INTEGER PRIMARY KEY, gone INT REFERENCES Missing (id));
+         CREATE TABLE É (id INTEGER PRIMARY KEY);
+         CREATE TABLE é (id INTEGER PRIMARY KEY, up INT REFERENCES É (id));",
+    )
+    .unwrap();
+    let key = |direction: &str, child: &str, parent: &str| {
+        vec![(direction.to_string(), child.to_string(), parent.to_string())]
+    };
+
+    // 父表返回实际名称，而不是 `REFERENCES` 中的写法。
+    for table in ["Users", "users"] {
+        assert_eq!(
+            foreign_key_tables(&conn, table),
+            key("incoming", "orders", "Users")
+        );
+    }
+    for table in ["orders", "ORDERS"] {
+        assert_eq!(
+            foreign_key_tables(&conn, table),
+            key("outgoing", "orders", "Users")
+        );
+    }
+    // 自引用只算一条，方向为 outgoing。
+    for table in ["Staff", "staff"] {
+        assert_eq!(
+            foreign_key_tables(&conn, table),
+            key("outgoing", "Staff", "Staff")
+        );
+    }
+    // 父表不存在时保留原文。
+    assert_eq!(
+        foreign_key_tables(&conn, "orphans"),
+        key("outgoing", "orphans", "Missing")
+    );
+    // SQLite 只忽略 ASCII 大小写，`É` 和 `é` 是两张表。
+    assert_eq!(foreign_key_tables(&conn, "É"), key("incoming", "é", "É"));
+    assert_eq!(foreign_key_tables(&conn, "é"), key("outgoing", "é", "É"));
+
+    let completion = foreign_keys::list_sql_completion_foreign_keys_on_conn(&conn, "main").unwrap();
+    let parents: Vec<_> = completion
+        .iter()
+        .map(|fk| (fk.table_name.as_str(), fk.referenced_table.as_str()))
+        .collect();
+    assert_eq!(
+        parents,
+        [
+            ("Staff", "Staff"),
+            ("orders", "Users"),
+            ("orphans", "Missing"),
+            ("é", "É"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn sqlite_triggers_match_table_names_ignoring_ascii_case() {
+    let (pool, path) = test_pool_with_schema().await;
+    let conn = pool.get().await.unwrap();
+    conn.interact(|conn| {
+        conn.execute_batch(
+            "CREATE TABLE Items (id INTEGER PRIMARY KEY);
+             CREATE TRIGGER items_ai AFTER INSERT ON items BEGIN SELECT 1; END;
+             CREATE TABLE É (id INTEGER PRIMARY KEY);
+             CREATE TABLE é (id INTEGER PRIMARY KEY);
+             CREATE TRIGGER accent_ai AFTER INSERT ON é BEGIN SELECT 1; END;",
+        )
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    drop(conn);
+
+    for (table, expected) in [
+        ("Items", vec!["items_ai"]),
+        ("items", vec!["items_ai"]),
+        ("é", vec!["accent_ai"]),
+        ("É", vec![]),
+    ] {
+        let triggers = list_triggers(&pool, "main", Some(table)).await.unwrap();
+        let names: Vec<_> = triggers.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, expected, "{table}");
+    }
+
+    let definition = |name: &'static str, table: &'static str| {
+        let pool = &pool;
+        async move { get_trigger_definition(pool, "main", name, Some(table)).await }
+    };
+    assert!(definition("items_ai", "Items")
+        .await
+        .unwrap()
+        .contains("AFTER INSERT ON items"));
+    assert!(definition("accent_ai", "é").await.is_ok());
+    assert!(definition("accent_ai", "É").await.is_err());
+    assert!(definition("items_ai", "users").await.is_err());
+
+    drop(pool);
+    let _ = fs::remove_file(path);
+}
+
+#[test]
+fn sqlite_export_skips_shadow_table_triggers_ignoring_ascii_case() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE VIRTUAL TABLE Docs USING fts5(title);
+         CREATE TRIGGER same_case AFTER INSERT ON Docs_content BEGIN SELECT 1; END;
+         CREATE TRIGGER other_case AFTER INSERT ON docs_CONTENT BEGIN SELECT 1; END;",
+    )
+    .unwrap();
+    let metadata = script::load_export_metadata_on_conn(
+        &conn,
+        "main",
+        None,
+        &TableQueryCancellation::default(),
+    )
+    .unwrap();
+    let names: Vec<_> = metadata.objects.iter().map(|o| o.name.as_str()).collect();
+    assert_eq!(names, ["Docs"]);
+}
+
 #[tokio::test]
 async fn sqlite_import_statement_runner_executes_sql_and_reports_failures() {
     let (pool, path) = test_pool_with_schema().await;
@@ -3071,6 +3206,50 @@ fn default_expressions_are_not_quoted_as_text() {
             sqlite_default_sql(rejected).unwrap_err(),
             "SQLite 默认值包含非法字符"
         );
+    }
+}
+
+#[test]
+fn infinity_and_nan_defaults_are_text_while_numbers_stay_numeric() {
+    let conn = rusqlite::Connection::open_in_memory().unwrap();
+    for (default, stored) in [
+        ("inf", "'inf'"),
+        ("nan", "'nan'"),
+        ("infinity", "'infinity'"),
+        ("-inf", "'-inf'"),
+        ("+Infinity", "'+Infinity'"),
+        ("NaN", "'NaN'"),
+        ("1.5", "1.5"),
+        ("-3", "-3"),
+        ("+5", "5"),
+        ("1e5", "100000.0"),
+        (".5", "0.5"),
+    ] {
+        // BLOB 列不转换类型，能区分写入的是文本还是数字。
+        let request = CreateTableRequest {
+            table_name: "defaults".to_string(),
+            columns: vec![CreateTableColumnDef {
+                name: "value".to_string(),
+                column_type: "BLOB".to_string(),
+                nullable: true,
+                default_value: Some(default.to_string()),
+                extra: String::new(),
+                comment: String::new(),
+            }],
+            primary_keys: Vec::new(),
+            engine: String::new(),
+            order_by: None,
+            comment: String::new(),
+        };
+        conn.execute_batch("DROP TABLE IF EXISTS defaults").unwrap();
+        conn.execute_batch(&build_create_table_sql("main", &request).unwrap())
+            .unwrap_or_else(|error| panic!("{default}: {error}"));
+        conn.execute("INSERT INTO defaults DEFAULT VALUES", [])
+            .unwrap();
+        let actual: String = conn
+            .query_row("SELECT quote(value) FROM defaults", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(actual, stored, "{default}");
     }
 }
 

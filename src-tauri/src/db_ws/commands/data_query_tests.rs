@@ -527,8 +527,14 @@ impl Engine {
         assert_eq!(plan.result_type, "select");
         assert!(!plan.rows.unwrap().is_empty());
         if !matches!(self.kind, "sqlserver") {
-            let prefixed = explain("explain SELECT * FROM adapter_query", false).await;
-            assert!(!prefixed.unwrap().rows.unwrap().is_empty());
+            for comment in ["", "-- 说明\n", "/* a */ -- b\n/* c */ "] {
+                let prefixed = format!("{comment}explain SELECT * FROM adapter_query");
+                let prefixed = explain(&prefixed, false).await;
+                assert!(!prefixed.unwrap().rows.unwrap().is_empty());
+                let plain = format!("{comment}SELECT * FROM adapter_query");
+                let plain = explain(&plain, false).await;
+                assert!(!plain.unwrap().rows.unwrap().is_empty());
+            }
         }
         // MySQL 5.7 没有 EXPLAIN ANALYZE，因此只断言语句确实带上了 ANALYZE。
         let analyzed = explain(sql, true).await;
@@ -1367,6 +1373,10 @@ async fn postgres_live_explain_does_not_change_data() {
         ("SELECT 1; DELETE FROM adapter_explain.t", false),
         ("SELECT 1; DELETE FROM adapter_explain.t", true),
         ("EXPLAIN SELECT 1; DELETE FROM adapter_explain.t;", false),
+        (
+            "-- c\nEXPLAIN SELECT 1; DELETE FROM adapter_explain.t",
+            false,
+        ),
         ("SELECT 1; COMMIT; DELETE FROM adapter_explain.t", true),
     ] {
         let error = error(live.explain(sql, analyze).await);
@@ -1378,6 +1388,10 @@ async fn postgres_live_explain_does_not_change_data() {
         ("ANALYZE DELETE FROM adapter_explain.t", false),
         (
             "EXPLAIN (ANALYZE, BUFFERS) DELETE FROM adapter_explain.t;",
+            false,
+        ),
+        (
+            "/* a /* b */ */ -- c\nEXPLAIN ANALYZE DELETE FROM adapter_explain.t",
             false,
         ),
         (
@@ -1420,12 +1434,24 @@ async fn mysql_live_explain_rejects_multiple_statements() {
     for sql in [
         "SELECT 1; DELETE FROM t.adapter_explain",
         "EXPLAIN SELECT 1; DELETE FROM t.adapter_explain;",
+        "# c\nEXPLAIN SELECT 1; DELETE FROM t.adapter_explain",
     ] {
         errors.push(live.explain(sql, false).await.map(|plan| plan.message));
     }
     let plan = live
         .explain("SELECT * FROM t.adapter_explain; -- 说明", false)
         .await;
+    let commented = live
+        .explain("# a\n-- b\nEXPLAIN SELECT * FROM t.adapter_explain", false)
+        .await;
+    // 有的版本不支持对写语句使用 ANALYZE；无论是否报错都不得写入。
+    for sql in [
+        "-- c\nEXPLAIN ANALYZE DELETE FROM t.adapter_explain",
+        "-- c\nEXPLAIN ANALYZE DELETE a FROM t.adapter_explain a JOIN t.adapter_explain b USING (id)",
+        "/*!99999 EXPLAIN */ DELETE FROM t.adapter_explain",
+    ] {
+        let _ = live.explain(sql, false).await;
+    }
     let count = single(
         live.run(None, "SELECT COUNT(*) FROM t.adapter_explain", None)
             .await,
@@ -1434,7 +1460,9 @@ async fn mysql_live_explain_rejects_multiple_statements() {
         .await
         .unwrap();
     assert_eq!(count, "2");
-    assert!(!plan.unwrap().rows.unwrap().is_empty());
+    for plan in [plan, commented] {
+        assert!(!plan.unwrap().rows.unwrap().is_empty());
+    }
     for error in errors {
         assert!(error.unwrap_err().contains("一次只支持一条语句"));
     }

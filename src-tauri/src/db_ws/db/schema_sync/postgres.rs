@@ -6,6 +6,7 @@ use crate::db_ws::db::postgres::get_client_with_retry;
 use crate::db_ws::db::postgres_ddl;
 use crate::db_ws::db::schema_compare::postgres::COLUMN_ORDER;
 use crate::db_ws::db::schema_compare::{compare_table_columns, ColumnOrder, TableSnapshot};
+use crate::db_ws::db::sql_utils::is_numeric_default;
 use crate::db_ws::models::types::{
     AddColumnRequest, AlterColumnRequest, ColumnInfo, ColumnSnapshot, CreateTableColumnDef,
     CreateTableRequest, DatabaseSyncOperationKind, DatabaseSyncRisk, SchemaDiffStatus,
@@ -398,7 +399,7 @@ fn safe_default_for_builder(default_expression: Option<&str>) -> bool {
         || upper.starts_with("NOW(")
         || upper == "TRUE"
         || upper == "FALSE"
-        || trimmed.parse::<f64>().is_ok()
+        || is_numeric_default(trimmed)
 }
 
 fn validate_column_for_builder(

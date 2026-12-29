@@ -7,7 +7,9 @@
 //! - schema 重命名通过 `CREATE SCHEMA` + `ALTER SCHEMA ... TRANSFER` + `DROP SCHEMA`
 //!   实现；对象列表一次性查询，不在遍历中查询 SQL。
 
-use crate::db_ws::db::sql_utils::{sqlserver_id, sqlserver_str, validate_column_type};
+use crate::db_ws::db::sql_utils::{
+    is_numeric_default, sqlserver_id, sqlserver_str, validate_column_type,
+};
 use crate::db_ws::db::sqlserver::{normalize_sqlserver_error, SqlServerPool};
 use crate::db_ws::models::types::{
     AddColumnRequest, AlterColumnRequest, ColumnInfo, CreateTableRequest, DatabaseType,
@@ -88,13 +90,14 @@ fn validate_default_fragment(default: &str) -> Result<(), String> {
     Ok(())
 }
 
-fn is_raw_default(default: &str) -> bool {
+/// 默认值是否为 `NULL`、数字或已知的函数，可不加引号直接使用。
+pub(crate) fn is_raw_default(default: &str) -> bool {
     let d = default.trim();
     let upper = d.to_ascii_uppercase();
     if upper == "NULL" {
         return true;
     }
-    if d.parse::<i64>().is_ok() || d.parse::<f64>().is_ok() {
+    if is_numeric_default(d) {
         return true;
     }
     matches!(
@@ -1508,6 +1511,17 @@ mod tests {
             ("(N'A')", "(a) or (b)", "DEFAULT N'(a) or (b)' FOR"),
             ("(N'A')", "other(none)", "DEFAULT N'other(none)' FOR"),
             ("(N'A')", "'(f(x))'", "DEFAULT '(f(x))' FOR"),
+            ("(N'A')", "inf", "DEFAULT N'inf' FOR"),
+            ("(N'A')", "nan", "DEFAULT N'nan' FOR"),
+            ("(N'A')", "infinity", "DEFAULT N'infinity' FOR"),
+            ("(N'A')", "-inf", "DEFAULT N'-inf' FOR"),
+            ("(N'A')", "+Infinity", "DEFAULT N'+Infinity' FOR"),
+            ("(N'A')", "NaN", "DEFAULT N'NaN' FOR"),
+            ("(N'A')", "1.5", "DEFAULT 1.5 FOR"),
+            ("(N'A')", "-3", "DEFAULT -3 FOR"),
+            ("(N'A')", "+5", "DEFAULT +5 FOR"),
+            ("(N'A')", "1e5", "DEFAULT 1e5 FOR"),
+            ("(N'A')", ".5", "DEFAULT .5 FOR"),
             ("(N'A')", "'a' 'b'", "DEFAULT N'''a'' ''b''' FOR"),
         ] {
             let sqls = alter(current, requested);

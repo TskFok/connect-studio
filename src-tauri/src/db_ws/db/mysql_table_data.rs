@@ -71,6 +71,10 @@ pub(crate) async fn fetch_table_page_metadata(
                 .get::<String, _>("data_type")
                 .unwrap_or_default()
                 .to_ascii_lowercase(),
+            column_type: row
+                .get::<String, _>("column_type")
+                .unwrap_or_default()
+                .to_ascii_lowercase(),
             unsigned: row
                 .get::<String, _>("column_type")
                 .unwrap_or_default()
