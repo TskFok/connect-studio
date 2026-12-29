@@ -1,6 +1,6 @@
 import { discardPendingRequestWrites, pauseRequestWrites } from './lib/requestPersistence';
 import { flushSavedEndpointDraft } from './lib/persistProjectEndpoint';
-import type { BackupMode } from "../../views/backup";
+import type { BackupMode } from "../../ipc/bindings";
 import { message } from '@tauri-apps/plugin-dialog';
 import {
   forwardRef,

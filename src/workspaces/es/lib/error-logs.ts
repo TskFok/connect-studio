@@ -1,5 +1,5 @@
 import { parseConsoleRequest } from "./console-parser";
-import { redactSensitiveValue } from "./log-redaction";
+import { redactSensitiveValue } from "../../../utils/logRedaction";
 import type { ConnectionFormValues, ConnectionProfile, SshProfile, SshProfileFormValues } from "../types/connections";
 import type { ErrorLogConnectionContext, ErrorLogRequestContext } from "../types/logs";
 

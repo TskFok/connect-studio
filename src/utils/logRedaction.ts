@@ -177,3 +177,15 @@ export function redactSensitiveValue<T>(value: T): T {
 export function redactSensitiveList(items: string[]) {
   return items.map(redactSensitiveText);
 }
+
+/** 错误日志的脱敏文本：在 `redactSensitiveText` 的基础上去掉认证信息、URL 参数和主目录，并限制长度。 */
+export function sanitize(text: string, limit: number) {
+  return redactSensitiveText(text)
+    .replace(/(\b(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*)[^\r\n]+/gi, "$1[REDACTED]")
+    .replace(/\b(?:Basic|Bearer|ApiKey)\s+[\w.~+/=-]+/gi, "[REDACTED]")
+    .replace(/\b(?:https?|wss?|tauri|file):\/\/[^\s<>]+/gi, (url) => url
+      .replace(/(:\/\/)[^/\s]*@/, "$1")
+      .replace(/[?#].*$/, ""))
+    .replace(/(?:\/Users\/|\/home\/|[A-Z]:\\Users\\)[^/\\\s]+/gi, "[主目录]")
+    .slice(0, limit);
+}

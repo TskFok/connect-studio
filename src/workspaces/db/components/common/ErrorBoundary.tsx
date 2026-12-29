@@ -2,7 +2,7 @@ import React from "react";
 import { Bug, CloudUpload, Copy, RotateCw } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
-import { getAppVersion } from "../../appVersion";
+import { getAppVersion } from "../../../../utils/appVersion";
 import { getCrashBreadcrumbs } from "../../utils/crashBreadcrumbs";
 import { copyTextWithBreadcrumb } from "../../utils/crashBreadcrumbs";
 import {
@@ -71,7 +71,7 @@ export class ErrorBoundary extends React.Component<Props, State> {
   }
 
   componentDidCatch(_error: Error, errorInfo: React.ErrorInfo) {
-    // 日志由工作台挂载根的 onCaughtError 统一上报（见 views/workspaceRoot）。
+    // 日志由工作台挂载根的 onCaughtError 统一上报（见 components/workspace-error-boundary/workspaceRoot）。
     this.setState({ errorInfo });
   }
 

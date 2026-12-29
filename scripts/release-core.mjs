@@ -49,7 +49,7 @@ export const VERSION_PATHS = {
   tauriConfig: "src-tauri/tauri.conf.json",
   cargoToml: "src-tauri/Cargo.toml",
   cargoLock: "src-tauri/Cargo.lock",
-  appVersion: "src/workspaces/db/appVersion.ts",
+  appVersion: "src/utils/appVersion.ts",
   readme: "README.md",
 };
 

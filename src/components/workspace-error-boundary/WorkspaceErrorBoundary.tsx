@@ -13,7 +13,7 @@ interface State {
 
 /**
  * 工作台根级错误边界：兜住整个工作台的渲染错误，避免白屏。
- * 不在此处记录日志，统一由挂载根的 onCaughtError 上报（见 views/workspaceRoot）。
+ * 不在此处记录日志，统一由挂载根的 onCaughtError 上报（见 workspaceRoot）。
  */
 export class WorkspaceErrorBoundary extends Component<Props, State> {
   state: State = { error: null, hasError: false };

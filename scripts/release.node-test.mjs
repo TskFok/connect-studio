@@ -199,7 +199,7 @@ function releaseHarness(
     ["/repo/src-tauri/tauri.conf.json", manifests.tauriConfig],
     ["/repo/src-tauri/Cargo.toml", manifests.cargoToml],
     ["/repo/src-tauri/Cargo.lock", manifests.cargoLock],
-    ["/repo/src/workspaces/db/appVersion.ts", manifests.appVersion],
+    ["/repo/src/utils/appVersion.ts", manifests.appVersion],
     ["/repo/README.md", manifests.readme],
   ]);
   const calls = [];
@@ -373,13 +373,13 @@ describe("发布编排", () => {
           call[0] === "git" &&
           call[1] === "restore" &&
           call.includes("package.json") &&
-          call.includes("src/workspaces/db/appVersion.ts") &&
+          call.includes("src/utils/appVersion.ts") &&
           call.includes("README.md"),
       ),
     );
     assert.equal(state.files.get("/repo/package.json"), manifests.packageJson);
     assert.equal(
-      state.files.get("/repo/src/workspaces/db/appVersion.ts"),
+      state.files.get("/repo/src/utils/appVersion.ts"),
       manifests.appVersion,
     );
     assert.equal(state.files.get("/repo/README.md"), manifests.readme);

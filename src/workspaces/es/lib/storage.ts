@@ -8,7 +8,7 @@ import type { OperationsStatusSnapshot } from "../types/status";
 import type { ConnectionSearchMetadata, ConsoleDraft, SavedRequest } from "../types/requests";
 import { DEFAULT_ERROR_LOG_SETTINGS } from "./error-log-settings";
 import { sanitizeStoredConnectionUrl } from "./connection-url";
-import { redactSensitiveText, redactSensitiveValue } from "./log-redaction";
+import { redactSensitiveText, redactSensitiveValue } from "../../../utils/logRedaction";
 import { applyPersistedPreviewBudget } from "./response-retention";
 import { isRecord, stableStringify } from "./utils";
 

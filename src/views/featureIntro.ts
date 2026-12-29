@@ -1,6 +1,6 @@
 import type { WorkspaceId } from "../types";
 import { $req } from "../utils/dom";
-import { getAppVersion } from "../workspaces/db/appVersion";
+import { getAppVersion } from "../utils/appVersion";
 import { createOpenLogDirectory } from "./openLogDirectory";
 
 interface FeatureSection {

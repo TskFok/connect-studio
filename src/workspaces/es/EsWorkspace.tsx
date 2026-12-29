@@ -1,4 +1,4 @@
-import type { BackupMode } from "../../views/backup";
+import type { BackupMode } from "../../ipc/bindings";
 import "./styles/es-workspace.css";
 import { QueryClientProvider } from "@tanstack/react-query";
 import {

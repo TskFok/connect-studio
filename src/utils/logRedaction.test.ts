@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { redactSensitiveText, redactSensitiveValue } from "../log-redaction";
+import { redactSensitiveText, redactSensitiveValue } from "./logRedaction";
 
 describe("redactSensitiveText", () => {
   it("redacts authorization headers and sensitive json fields", () => {

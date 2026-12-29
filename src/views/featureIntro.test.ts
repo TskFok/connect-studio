@@ -1,6 +1,6 @@
 import { fireEvent, screen, within } from "@testing-library/dom";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import { getAppVersion } from "../workspaces/db/appVersion";
+import { getAppVersion } from "../utils/appVersion";
 import { FEATURE_TOPICS, initFeatureIntro } from "./featureIntro";
 import { APP_TEMPLATE } from "./template";
 

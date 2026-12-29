@@ -1,4 +1,4 @@
-import { isSensitiveKey, stripUrlCredentialsFromUrl } from "./log-redaction";
+import { isSensitiveKey, stripUrlCredentialsFromUrl } from "../../../utils/logRedaction";
 
 export function normalizeConnectionBaseUrl(baseUrl: string): string {
   const trimmed = baseUrl.trim();

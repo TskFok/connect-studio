@@ -120,7 +120,7 @@ connect-studio/
 │   ├── styles/                # 全局样式、设计变量与浅/深色主题
 │   ├── test/                  # 测试初始化与 Monaco 模拟
 │   ├── types/index.ts         # 外壳公共类型定义
-│   ├── utils/                 # DOM 工具与 Monaco 运行时
+│   ├── utils/                 # DOM 工具、日志脱敏、应用版本与 Monaco 运行时
 │   ├── views/                 # 外壳模板、工作台挂载、全局搜索与整体备份
 │   └── workspaces/            # terminal / db / redis / es / api
 └── src-tauri/
@@ -190,7 +190,7 @@ npm run release -- 0.2.0
 npm run release -- --current
 ```
 
-发布前会先检查工作区干净、当前分支与 `origin` 完全同步，并在本地执行 `npm test`、`npm run build`、`cargo test`；通过后同步更新 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src/workspaces/db/appVersion.ts` 与 `README.md` 中的“当前版本”，创建 `发布：vX.Y.Z` 提交并推送分支及附注标签 `vX.Y.Z`。
+发布前会先检查工作区干净、当前分支与 `origin` 完全同步，并在本地执行 `npm test`、`npm run build`、`cargo test`；通过后同步更新 `package.json`、`package-lock.json`、`src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`、`src/utils/appVersion.ts` 与 `README.md` 中的“当前版本”，创建 `发布：vX.Y.Z` 提交并推送分支及附注标签 `vX.Y.Z`。
 
 标签推送后，`release.yml` 依次执行三平台 CI、把各平台安装包上传到 Draft Release，并在安装包齐全后才公开。任一步失败时 Release 保持 Draft：偶发错误可在 GitHub Actions 中重跑失败的任务；需要改代码时，推送修复后执行 `npm run release -- --current`。已公开的版本不能重新发布，请发布新版本。
 

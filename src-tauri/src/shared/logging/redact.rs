@@ -1,5 +1,5 @@
 //! 日志写入文件前的脱敏，规则取前端两处日志脱敏的并集
-//! （`src/workspaces/es/lib/log-redaction.ts` 与 `src/workspaces/api/lib/errorLogSanitizer.ts`）。
+//! （`src/utils/logRedaction.ts` 与 `src/workspaces/api/lib/errorLogSanitizer.ts`）。
 //!
 //! 这里只按格式识别凭据，是最后一道兜底：没有字段名的裸密码、含空格且未加引号的值等无法识别。
 //! 新增日志时仍不得写入凭据、SQL、命令输出或请求内容。

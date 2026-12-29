@@ -1,7 +1,7 @@
 import { createElement, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
-import { WorkspaceErrorBoundary } from "../components/workspace-error-boundary/WorkspaceErrorBoundary";
-import { sanitize } from "../workspaces/es/components/page-load-boundary";
+import { WorkspaceErrorBoundary } from "./WorkspaceErrorBoundary";
+import { sanitize } from "../../utils/logRedaction";
 
 export type WorkspaceErrorKind = "caught" | "uncaught" | "recoverable";
 

@@ -1,6 +1,6 @@
 import { createElement, createRef } from "react";
 import { $req } from "../utils/dom";
-import { mountWorkspaceRoot } from "./workspaceRoot";
+import { mountWorkspaceRoot } from "../components/workspace-error-boundary/workspaceRoot";
 import {
   TerminalWorkspace,
   type TerminalWorkspaceHandle,

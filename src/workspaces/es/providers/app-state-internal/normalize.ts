@@ -28,7 +28,7 @@ import {
   redactSensitiveList,
   redactSensitiveText,
   redactSensitiveValue,
-} from "../../lib/log-redaction";
+} from "../../../../utils/logRedaction";
 import {
   normalizeClusterMetadata,
 } from "../../lib/console-autocomplete/capabilities";

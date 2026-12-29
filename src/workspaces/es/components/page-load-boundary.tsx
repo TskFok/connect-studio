@@ -1,7 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { Component, type ErrorInfo, type ReactNode } from "react";
-import { redactSensitiveText } from "../lib/log-redaction";
+import { sanitize } from "../../../utils/logRedaction";
 import { LazyLoadError } from "../lib/retryable-lazy";
 
 type LoadDiagnostic = {
@@ -10,17 +10,6 @@ type LoadDiagnostic = {
   stack?: string;
   componentStack?: string;
 };
-
-export function sanitize(text: string, limit: number) {
-  return redactSensitiveText(text)
-    .replace(/(\b(?:Authorization|Proxy-Authorization|Cookie|Set-Cookie)\s*:\s*)[^\r\n]+/gi, "$1[REDACTED]")
-    .replace(/\b(?:Basic|Bearer|ApiKey)\s+[\w.~+/=-]+/gi, "[REDACTED]")
-    .replace(/\b(?:https?|wss?|tauri|file):\/\/[^\s<>]+/gi, (url) => url
-      .replace(/(:\/\/)[^/\s]*@/, "$1")
-      .replace(/[?#].*$/, ""))
-    .replace(/(?:\/Users\/|\/home\/|[A-Z]:\\Users\\)[^/\\\s]+/gi, "[主目录]")
-    .slice(0, limit);
-}
 
 export function describeLoadFailure(error: unknown, pathname: string, componentStack?: string | null): LoadDiagnostic {
   const original = error instanceof LazyLoadError ? error.original : error;

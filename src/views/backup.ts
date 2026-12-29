@@ -1,8 +1,7 @@
-import { commands, type BackupCounts } from "../ipc/bindings";
+import { commands, type BackupCounts, type BackupMode } from "../ipc/bindings";
 import { pickOpenFile, pickSavePath } from "../services/localPaths";
 import { $req } from "../utils/dom";
 
-export type BackupMode = "merge" | "replace";
 type BackupTab = "export" | "import";
 
 type BackupCommands = Pick<
