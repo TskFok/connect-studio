@@ -14,6 +14,8 @@ use std::str::FromStr;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Layer {
     /// 可以引用任何模块。`lib.rs` 自身的内容也属于外壳。
+    /// 例外是整体备份 `backup`：只能引用各工作台的 `backup` 模块，
+    /// 不能直接使用工作台的存储函数、锁和文件格式；测试代码不受此限制。
     Shell,
     /// 只能引用公共层和同名工作台；测试代码可以引用其他工作台。
     Workspace(&'static str),
@@ -399,6 +401,17 @@ fn load_sources(root: &Path) -> SourceTree {
 }
 
 fn is_allowed(layers: &BTreeMap<&str, Layer>, reference: &Reference) -> bool {
+    if reference.from.first().map(String::as_str) == Some("backup") && !reference.test {
+        // `lib.rs` 会引入工作台的内容，因此 crate 根和未登记的名称也不能引用。
+        let target = reference.target.first();
+        return match target.and_then(|name| layers.get(name.as_str())) {
+            Some(Layer::Workspace(_)) => {
+                reference.target.get(1).map(String::as_str) == Some("backup")
+            }
+            Some(_) => true,
+            None => false,
+        };
+    }
     let layer = |path: &[String]| {
         path.first()
             .and_then(|name| layers.get(name.as_str()).copied())
@@ -702,7 +715,17 @@ mod tests {
     #[test]
     fn only_downward_references_are_allowed() {
         for (from, target, production, test) in [
-            ("backup", "es::a", true, true),
+            ("startup", "es::a", true, true),
+            ("backup", "es::backup", true, true),
+            ("backup::a", "es::backup::b", true, true),
+            ("backup", "shared::backup", true, true),
+            ("backup", "startup", true, true),
+            ("backup", "es", false, true),
+            ("backup", "es::a", false, true),
+            ("backup", "es::backup_a", false, true),
+            ("backup::a", "es::a::backup", false, true),
+            ("backup", "settings", false, true),
+            ("backup", "", false, true),
             ("", "terminal", true, true),
             ("es", "shared::tls", true, true),
             ("es::a", "es::b", true, true),
