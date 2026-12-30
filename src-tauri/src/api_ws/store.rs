@@ -1101,6 +1101,17 @@ pub(crate) async fn api_list_endpoints(
         .await
 }
 
+/// 接口总数，供接口工作台打开前显示在顶栏，与项目树中的接口一一对应。
+#[tauri::command]
+pub(crate) async fn api_count_endpoints(store: Store<'_>) -> Result<i64, String> {
+    store
+        .run(|c, _| {
+            c.query_row("SELECT COUNT(*) FROM api_endpoints", [], |row| row.get(0))
+                .map_err(db_error)
+        })
+        .await
+}
+
 #[tauri::command]
 pub(crate) async fn api_get_endpoint(
     store: Store<'_>,
@@ -1536,20 +1547,31 @@ pub(crate) mod tests {
             serde_json::from_str(&serde_json::to_string(&value).unwrap()).unwrap()
         }
         let state = || app.state::<ApiStore>();
-        let (history, item, missing, favorites, projects, modules, endpoints, endpoint, hits) =
-            tauri::async_runtime::block_on(async {
-                (
-                    json(api_get_history(state(), None).await.unwrap()),
-                    json(api_get_history_item(state(), 2).await.unwrap()),
-                    json(api_get_history_item(state(), 99).await.unwrap()),
-                    json(api_get_favorites(state(), None).await.unwrap()),
-                    json(api_list_projects(state()).await.unwrap()),
-                    json(api_list_modules(state(), vec![1, 2]).await.unwrap()),
-                    json(api_list_endpoints(state(), vec![1]).await.unwrap()),
-                    json(api_get_endpoint(state(), 2).await.unwrap()),
-                    json(api_search_project_tree(state(), "o".into()).await.unwrap()),
-                )
-            });
+        let (
+            history,
+            item,
+            missing,
+            favorites,
+            projects,
+            modules,
+            endpoints,
+            endpoint,
+            hits,
+            count,
+        ) = tauri::async_runtime::block_on(async {
+            (
+                json(api_get_history(state(), None).await.unwrap()),
+                json(api_get_history_item(state(), 2).await.unwrap()),
+                json(api_get_history_item(state(), 99).await.unwrap()),
+                json(api_get_favorites(state(), None).await.unwrap()),
+                json(api_list_projects(state()).await.unwrap()),
+                json(api_list_modules(state(), vec![1, 2]).await.unwrap()),
+                json(api_list_endpoints(state(), vec![1]).await.unwrap()),
+                json(api_get_endpoint(state(), 2).await.unwrap()),
+                json(api_search_project_tree(state(), "o".into()).await.unwrap()),
+                api_count_endpoints(state()).await.unwrap(),
+            )
+        });
 
         let history_rows = [
             serde_json::json!({
@@ -1620,6 +1642,7 @@ pub(crate) mod tests {
             }),
         ];
         assert_eq!(endpoint, endpoint_rows[1]);
+        assert_eq!(count, 2);
         assert_eq!(
             endpoints,
             serde_json::json!({ "1": endpoint_rows.to_vec() })

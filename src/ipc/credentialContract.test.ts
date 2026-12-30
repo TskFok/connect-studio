@@ -195,6 +195,27 @@ describe("命令的返回类型", () => {
     expect(plaintextCredentials(program, "commands", names)).toEqual([]);
   });
 
+  // 未打开工作台时，外壳用这些命令显示数量和全局搜索结果。
+  it("目录查询使用的命令不含明文凭据", () => {
+    const source = readFileSync(
+      path.join(root, "src/views/directory.ts"),
+      "utf-8",
+    );
+    const names = [
+      ...new Set(
+        [...source.matchAll(/commands\.(\w+)/g)].map(([, name]) => name),
+      ),
+    ];
+    expect(names.sort()).toEqual([
+      "apiCountEndpoints",
+      "listConnectionSummaries",
+      "listConnections",
+      "listSavedConnections",
+      "loadEsConnections",
+    ]);
+    expect(plaintextCredentials(program, "commands", names)).toEqual([]);
+  });
+
   it("读取 AI 的 API Key 只得到是否已保存", () => {
     const source = readFileSync(bindingsPath, "utf-8");
     expect(source).toMatch(

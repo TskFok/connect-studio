@@ -58,6 +58,12 @@ export interface WorkspaceController {
   flushBackupState?: () => Promise<() => void>;
 }
 
+/** 不加载工作台也能得到的目录：顶栏数量与可从全局搜索打开的连接，不含任何凭据。 */
+export interface WorkspaceDirectory {
+  count: number;
+  connections?: PaletteItem[];
+}
+
 /** 注册表中的一项：外壳在工作台创建之前就需要知道的信息。 */
 export interface WorkspaceDefinition {
   id: WorkspaceId;
@@ -65,6 +71,8 @@ export interface WorkspaceDefinition {
   /** 挂载容器的选择器。 */
   root: string;
   init: (host: WorkspaceHost) => WorkspaceController;
+  /** 工作台加载之前，由后端查询目录；加载后以工作台上报的数据为准。 */
+  directory: () => Promise<WorkspaceDirectory>;
   /** 可从全局搜索打开连接。 */
   hasConnections?: boolean;
   /** 管理供其他工作台复用的 SSH 主机。 */

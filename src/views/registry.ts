@@ -1,5 +1,6 @@
 import { initApiWorkspace } from "./api";
 import { initDbWorkspace } from "./db";
+import { apiDirectory, dbDirectory, esDirectory, redisDirectory, terminalDirectory } from "./directory";
 import { initEsWorkspace } from "./es";
 import { initRedisWorkspace } from "./redis";
 import { initTerminalWorkspace } from "./terminal";
@@ -12,6 +13,7 @@ export const WORKSPACES: readonly WorkspaceDefinition[] = [
     label: "终端",
     root: "#terminalWorkspaceRoot",
     init: initTerminalWorkspace,
+    directory: terminalDirectory,
     providesSshHosts: true,
     shortcuts: { passesCtrlToTerminal: true },
   },
@@ -20,6 +22,7 @@ export const WORKSPACES: readonly WorkspaceDefinition[] = [
     label: "数据库",
     root: "#dbWorkspaceRoot",
     init: initDbWorkspace,
+    directory: dbDirectory,
     hasConnections: true,
     shortcuts: { ownsCommandPalette: true },
   },
@@ -28,6 +31,7 @@ export const WORKSPACES: readonly WorkspaceDefinition[] = [
     label: "Redis",
     root: "#redisWorkspaceRoot",
     init: initRedisWorkspace,
+    directory: redisDirectory,
     hasConnections: true,
     shortcuts: { ownsCommandPalette: true },
   },
@@ -36,6 +40,7 @@ export const WORKSPACES: readonly WorkspaceDefinition[] = [
     label: "Elasticsearch",
     root: "#esWorkspaceRoot",
     init: initEsWorkspace,
+    directory: esDirectory,
     hasConnections: true,
     shortcuts: { ownsSidebarToggle: true },
   },
@@ -44,6 +49,7 @@ export const WORKSPACES: readonly WorkspaceDefinition[] = [
     label: "接口",
     root: "#apiWorkspaceRoot",
     init: initApiWorkspace,
+    directory: apiDirectory,
     environment: {
       label: "未选项目",
       title: "未选项目（请先在项目树中选择项目或接口）",

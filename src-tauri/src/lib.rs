@@ -109,6 +109,7 @@ pub(crate) fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             api_ws::store::api_update_module,
             api_ws::store::api_delete_module,
             api_ws::store::api_list_endpoints,
+            api_ws::store::api_count_endpoints,
             api_ws::store::api_get_endpoint,
             api_ws::store::api_add_endpoint,
             api_ws::store::api_update_endpoint,

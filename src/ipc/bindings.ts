@@ -44,6 +44,8 @@ export const commands = {
 	apiUpdateModule: (id: number, patch: ModulePatch_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_update_module", { id, patch }, options),
 	apiDeleteModule: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_delete_module", { id }, options),
 	apiListEndpoints: (moduleIds: number[], options?: InvokeOptions) => __TAURI_INVOKE<{ [key in number]: ApiEndpointRow[] }>("api_list_endpoints", { moduleIds }, options),
+	/** 接口总数，供接口工作台打开前显示在顶栏，与项目树中的接口一一对应。 */
+	apiCountEndpoints: (options?: InvokeOptions) => __TAURI_INVOKE<number>("api_count_endpoints", undefined, options),
 	apiGetEndpoint: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<ApiEndpointRow | null>("api_get_endpoint", { id }, options),
 	apiAddEndpoint: (endpoint: EndpointInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<number>("api_add_endpoint", { endpoint }, options),
 	apiUpdateEndpoint: (id: number, patch: { [key in string]: Value }, response: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_update_endpoint", { id, patch, response }, options),
