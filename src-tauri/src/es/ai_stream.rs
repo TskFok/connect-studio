@@ -1,6 +1,4 @@
-use super::{
-    build_ai_http_client, map_reqwest_error, validate_http_url, ExecuteAiHttpRequestPayload,
-};
+use super::{build_ai_http_client, map_reqwest_error, validate_http_url, AiHttpRequest};
 use parking_lot::Mutex;
 use serde::Serialize;
 use std::{
@@ -93,11 +91,7 @@ async fn permit(state: &StreamState, rx: &mut watch::Receiver<bool>) -> Result<(
     }
 }
 
-pub(crate) async fn run<F>(
-    payload: ExecuteAiHttpRequestPayload,
-    id: String,
-    send: F,
-) -> Result<(), String>
+pub(super) async fn run<F>(payload: AiHttpRequest, id: String, send: F) -> Result<(), String>
 where
     F: FnMut(AiStreamEvent) -> Result<(), String> + Send,
 {
@@ -105,7 +99,7 @@ where
 }
 
 async fn run_with_budget<F>(
-    payload: ExecuteAiHttpRequestPayload,
+    payload: AiHttpRequest,
     id: String,
     mut send: F,
     budget: Duration,
@@ -282,8 +276,8 @@ mod tests {
         });
         (url, handle)
     }
-    fn payload(url: String) -> crate::es::ExecuteAiHttpRequestPayload {
-        crate::es::ExecuteAiHttpRequestPayload {
+    fn payload(url: String) -> crate::es::AiHttpRequest {
+        crate::es::AiHttpRequest {
             url,
             method: "GET".into(),
             api_key: None,

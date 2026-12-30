@@ -26,11 +26,11 @@ import {
 import { normalizeResponsePreviewBytes } from "../lib/response-snapshot";
 import { getAiCredentialScope } from "../types/ai-settings";
 import { terminalSshHostsErrorMessage } from "../../../services/terminalSshHosts";
-import { finishWindowClose, listTerminalSshHosts, loadSecretsVault } from "../lib/tauri";
+import { finishWindowClose, getAiApiKeyStatus, listTerminalSshHosts, loadEsConnections } from "../lib/tauri";
 import { useEsHost } from "./workspace-context";
 import { getConnectionRequests } from "../lib/request-list";
 import { isErrorLoggingEnabled } from "../lib/error-log-settings";
-import { buildSecretsMigrationHint } from "../lib/secrets-vault";
+import { extractUnknownErrorMessage } from "../lib/errors";
 import type { SshProfile } from "../types/connections";
 import type { ConnectionSearchMetadata } from "../types/requests";
 import {
@@ -104,9 +104,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
     return [...terminalSshProfiles, ...legacyProfiles];
   }, [terminalSshProfiles, state.sshProfiles]);
 
-  const mergedSshProfilesRef = useRef(mergedSshProfiles);
-  useLayoutEffect(() => { mergedSshProfilesRef.current = mergedSshProfiles; }, [mergedSshProfiles]);
-
   const refreshTerminalSshHosts = useCallback(async () => {
     if (!isTauri()) return null;
     try {
@@ -140,8 +137,16 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   useEffect(() => {
     let cancelled = false;
 
-    initialLoad.current = readAppStorage()
-      .then(async (loaded) => {
+    const browserPreview = typeof window !== "undefined" && import.meta.env.MODE !== "test" && !isTauri();
+    const loadState = async () => {
+      if (browserPreview) return { loaded: createEmptyStorage(), secretsAvailable: false };
+      // 连接以 Rust 保存的为准；读取失败时不继续，以免把关联的请求当作无主数据丢弃。
+      const { secretsAvailable, ...saved } = await loadEsConnections();
+      return { loaded: await readAppStorage(saved), secretsAvailable };
+    };
+
+    initialLoad.current = loadState()
+      .then(async ({ loaded, secretsAvailable }) => {
         if (cancelled) {
           return;
         }
@@ -149,19 +154,13 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         const normalized = normalizeState(loaded);
         setState(normalized);
         setStorageLoaded(true);
-        const browserPreview = typeof window !== "undefined" && import.meta.env.MODE !== "test" && !isTauri();
         if (!browserPreview) {
           try {
-            const vaultStatus = await loadSecretsVault(
-              buildSecretsMigrationHint({
-                connections: normalized.connections,
-                sshProfiles: normalized.sshProfiles,
-                aiBaseUrl: normalized.aiSettings.baseUrl,
-              }),
-            );
+            if (!secretsAvailable) throw new Error("凭据金库不可用");
+            const configured = await getAiApiKeyStatus(normalized.aiSettings.baseUrl) === "saved";
             if (cancelled) return;
-            aiKeyScope.current = vaultStatus.aiApiKeyConfigured ? getAiCredentialScope(normalized.aiSettings) : null;
-            setAiApiKeyConfigured(vaultStatus.aiApiKeyConfigured);
+            aiKeyScope.current = configured ? getAiCredentialScope(normalized.aiSettings) : null;
+            setAiApiKeyConfigured(configured);
           } catch {
             if (cancelled) return;
             aiKeyScope.current = null;
@@ -178,7 +177,7 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         console.error(error);
         if (!cancelled) {
           setReady(true);
-          toast.error(`本地数据读取失败，已保留磁盘数据：${error instanceof Error ? error.message : "请恢复本地数据后重新启动。"}`);
+          toast.error(`本地数据读取失败，已保留磁盘数据：${extractUnknownErrorMessage(error, "请恢复本地数据后重新启动。")}`);
         }
       });
 
@@ -188,22 +187,20 @@ export function AppStateProvider({ children }: PropsWithChildren) {
   }, []);
 
   const reloadBackupState = useCallback(async () => {
-    const normalized = normalizeState(await readAppStorage());
+    const { secretsAvailable, ...saved } = await loadEsConnections();
+    if (!secretsAvailable) throw new Error("ES 凭据金库暂不可用，请解锁系统钥匙串后重新启动。");
+    const normalized = normalizeState(await readAppStorage(saved));
     for (const id of metadataFetchInFlight.current.keys()) {
       metadataGeneration.current.set(id, (metadataGeneration.current.get(id) ?? 0) + 1);
     }
     metadataFetchInFlight.current.clear();
     indexFieldFetchInFlight.current.clear();
-    const vault = await loadSecretsVault(buildSecretsMigrationHint({
-      connections: normalized.connections,
-      sshProfiles: normalized.sshProfiles,
-      aiBaseUrl: normalized.aiSettings.baseUrl,
-    }));
-    aiKeyScope.current = vault.aiApiKeyConfigured ? getAiCredentialScope(normalized.aiSettings) : null;
+    const configured = await getAiApiKeyStatus(normalized.aiSettings.baseUrl) === "saved";
+    aiKeyScope.current = configured ? getAiCredentialScope(normalized.aiSettings) : null;
     lastScheduledState.current = normalized;
     flushSync(() => {
       setState(normalized);
-      setAiApiKeyConfigured(vault.aiApiKeyConfigured);
+      setAiApiKeyConfigured(configured);
     });
     await refreshTerminalSshHosts();
   }, [refreshTerminalSshHosts]);
@@ -294,7 +291,6 @@ export function AppStateProvider({ children }: PropsWithChildren) {
         metadataFetchInFlight,
         metadataGeneration,
         committedState,
-        mergedSshProfilesRef,
       };
       return {
         ready,

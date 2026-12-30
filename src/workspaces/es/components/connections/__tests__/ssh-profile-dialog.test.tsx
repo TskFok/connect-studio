@@ -47,7 +47,7 @@ describe("SshProfileDialog", () => {
           ...defaultSshForm,
           sshHost: "bastion.example.com",
           sshUsername: "ubuntu",
-          sshPassword: "secret",
+          sshSecrets: { ...defaultSshForm.sshSecrets, password: { saved: true, cleared: false, value: "" } },
         }}
         saving={false}
         incomplete={false}

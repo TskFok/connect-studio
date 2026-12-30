@@ -3,9 +3,9 @@ import { act, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConnectionProfile } from "../../types/connections";
 
-const { readStorage, writeStorage, loadVault } = vi.hoisted(() => ({ readStorage: vi.fn(), writeStorage: vi.fn(), loadVault: vi.fn() }));
+const { readStorage, writeStorage } = vi.hoisted(() => ({ readStorage: vi.fn(), writeStorage: vi.fn() }));
 vi.mock("../../lib/storage", async (original) => ({ ...await original<typeof import("../../lib/storage")>(), readAppStorage: readStorage, writeAppStorage: writeStorage }));
-vi.mock("../../lib/tauri", () => ({ loadSecretsVault: loadVault }));
+vi.mock("../../lib/tauri", () => ({ loadEsConnections: async () => ({ connections: [], sshProfiles: [], secretsAvailable: true }), getAiApiKeyStatus: async () => "none", markEsConnectionUsed: async () => undefined }));
 import { AppStateProvider, useAppActions, useAppStateField } from "../app-state";
 import { createDefaultDraft, createEmptyStorage } from "../../lib/storage";
 import { buildOperationsStatus } from "../../lib/status";
@@ -24,7 +24,6 @@ beforeEach(() => {
   stored.drafts = { a: { ...createDefaultDraft("a"), content: "GET /a" }, b: { ...createDefaultDraft("b"), content: "GET /b" } };
   readStorage.mockResolvedValue(stored);
   writeStorage.mockResolvedValue(undefined);
-  loadVault.mockResolvedValue({ aiApiKeyConfigured: false, migratedLegacyEntries: 0 });
 });
 
 describe("application field subscriptions", () => {

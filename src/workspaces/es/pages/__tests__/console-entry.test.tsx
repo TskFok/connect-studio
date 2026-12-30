@@ -84,8 +84,6 @@ beforeEach(() => {
     refreshSearchMetadata: vi.fn().mockResolvedValue(undefined),
     ensureIndexFields: vi.fn().mockResolvedValue(undefined),
     ensureTargetFields: vi.fn().mockResolvedValue(undefined),
-    getPassword: vi.fn().mockResolvedValue(null),
-    getSshSecret: vi.fn().mockResolvedValue(null),
     getSshProfileForConnection: vi.fn(() => null),
     aiSettings: { ...DEFAULT_AI_ANALYSIS_SETTINGS },
     aiApiKeyConfigured: false,

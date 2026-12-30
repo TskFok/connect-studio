@@ -3,7 +3,7 @@
 use super::*;
 use crate::es::{
     base64_encode, perform_ssh_http_request, perform_ssh_http_request_registered,
-    DiagnosticFailure, ExecuteSshHttpRequestPayload, HttpResponsePayload, SshTarget,
+    DiagnosticFailure, HttpResponsePayload, ManualSshRequest, SshTarget,
 };
 use crate::shared::ssh_transport::known_hosts::KnownHost;
 use crate::shared::test_support::ephemeral_certificate;
@@ -195,6 +195,7 @@ struct Fixture {
     upstream: Upstream,
     log: Arc<Mutex<Log>>,
     tunnel: Value,
+    _pool: parking_lot::ReentrantMutexGuard<'static, ()>,
 }
 
 fn start(
@@ -202,6 +203,7 @@ fn start(
     response: Option<&'static [u8]>,
     rejection: Option<ChannelOpenFailure>,
 ) -> Fixture {
+    let pool = ssh_transport::POOL_TESTS.lock();
     ssh_transport::SSH_RUNTIME.block_on(async {
         let upstream = start_upstream(identity, response).await;
         let key = PrivateKey::from(Ed25519Keypair::from_seed(&[7; 32]));
@@ -235,12 +237,13 @@ fn start(
                 "host": "127.0.0.1", "port": port, "username": "ops", "authMethod": "password",
                 "privateKeyPath": "", "hostKeyPolicy": "strict", "trustedHostKeySha256": pin
             }),
+            _pool: pool,
         }
     })
 }
 
 impl Fixture {
-    fn payload(&self, method: &str, url: &str, tls: Value) -> ExecuteSshHttpRequestPayload {
+    fn payload(&self, method: &str, url: &str, tls: Value) -> ManualSshRequest {
         let mut base = Url::parse(url).unwrap();
         base.set_path("");
         base.set_query(None);
@@ -271,8 +274,8 @@ fn forwards_the_original_request_and_reuses_the_ssh_session() {
     // 域名只需在跳板机上可解析。
     let url = "http://es.internal.invalid:9200/orders/_search?q=a%20b&size=1";
     let mut payload = fixture.payload("POST", url, Value::Null);
-    payload.body_text = "{\"query\":\"中文\"}".into();
-    payload.content_type = Some("application/x-ndjson".into());
+    payload.request.body_text = "{\"query\":\"中文\"}".into();
+    payload.request.content_type = Some("application/x-ndjson".into());
     let response = perform_ssh_http_request(payload).unwrap();
     assert_eq!((response.status, response.ok), (200, true));
     assert_eq!(response.body_text, "from-tunnel");
@@ -426,7 +429,7 @@ fn unreachable_target_and_interrupted_requests_are_not_retried_with_curl() {
 fn cancellation_stops_a_forwarded_request() {
     let fixture = start(None, None, None);
     let mut payload = fixture.payload("GET", "http://es.internal.invalid/", Value::Null);
-    payload.request_id = Some("ssh-forward-cancel-test".into());
+    payload.request.request_id = Some("ssh-forward-cancel-test".into());
     let worker = std::thread::spawn(move || perform_ssh_http_request(payload));
     let started = Instant::now();
     while fixture.upstream.requests.lock().is_empty() {
@@ -445,23 +448,23 @@ fn preview_limits_the_forwarded_body_and_honours_charset() {
     let response = b"HTTP/1.1 400 Bad Request\r\nContent-Type: text/plain; charset=gbk\r\nContent-Length: 4\r\n\r\n\xd6\xd0\xce\xc4";
     let fixture = start(None, Some(response), None);
     let mut payload = fixture.payload("GET", "http://es.internal.invalid/", Value::Null);
-    payload.read_mode = Some("preview".into());
-    payload.preview_bytes = Some(3);
+    payload.request.read_mode = Some("preview".into());
+    payload.request.preview_bytes = Some(3);
     let response = perform_ssh_http_request(payload).unwrap();
     assert_eq!((response.status, response.ok), (400, false));
     assert_eq!(response.body_text, "中");
     assert_eq!((response.total_bytes, response.truncated), (4, true));
 }
 
-fn terminal_request(url: &str) -> SshHttpRequest {
-    let payload: ExecuteSshHttpRequestPayload = serde_json::from_value(json!({
+fn terminal_request(url: &str) -> EsHttpRequest {
+    let payload: ManualSshRequest = serde_json::from_value(json!({
         "baseUrl": url, "url": url, "method": "GET", "username": "", "password": "",
         "bodyText": "", "insecureTls": false,
         "sshTunnel": { "host": "", "port": 0, "username": "", "authMethod": "password",
             "privateKeyPath": "" }
     }))
     .unwrap();
-    payload.into_parts().0
+    payload.request
 }
 
 /// 只信任 `key` 的信任记录。
@@ -479,6 +482,7 @@ fn known_host(
 #[test]
 fn terminal_hosts_forward_with_every_auth_type_without_sending_the_passphrase() {
     use crate::terminal::tunnel_host::fixtures;
+    let _pool = ssh_transport::POOL_TESTS.lock();
     for case in fixtures::cases() {
         let (upstream, server, host) = ssh_transport::SSH_RUNTIME.block_on(async {
             let (server, host) = fixtures::start(&case).await;

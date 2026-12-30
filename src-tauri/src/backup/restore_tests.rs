@@ -10,7 +10,7 @@ use crate::{
         vault::ApiVault,
     },
     db_ws::crypto,
-    es::EsSecretsVault,
+    es::{EsConnectionStore, EsSecretsVault},
     redis_ws::{
         domain::ConnectionProfile,
         error::AppError,
@@ -107,6 +107,7 @@ impl Studio {
             )),
             redis_dir,
         ));
+        app.manage(EsConnectionStore::new(&data_dir));
         app.manage(EsSecretsVault::without_legacy_keychain(
             data_dir.join("es/secrets-vault.json"),
             master_key,
@@ -137,11 +138,12 @@ impl Studio {
     }
 
     /// 备份内容，以及不在备份中的 ES 草稿等本地状态。
-    fn state(&self) -> [Value; 3] {
+    fn state(&self) -> [Value; 4] {
         [
             self.exported(),
             self.es_file("cs-es-store.json"),
             self.es_file("cs-es-hot.json"),
+            self.es_file("es/connections.json"),
         ]
     }
 

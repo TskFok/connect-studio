@@ -19,7 +19,6 @@ import {
 } from "lucide-react";
 import { useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
-import { getSshTunnelForProfile } from "../../lib/connection-security";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -464,8 +463,6 @@ export function AdminPanel({
   const currentConnection = useAppStateField("currentConnection");
   const {
     updateDraft,
-    getPassword,
-    getSshSecret,
     getSshProfileForConnection,
     recordErrorLog,
     recordAuditLog,
@@ -586,13 +583,7 @@ export function AdminPanel({
       throw new Error("当前没有可用连接。");
     }
 
-    const sshProfile = getSshProfileForConnection(targetConnection);
-    const [password, sshSecret] = await Promise.all([getPassword(targetConnection), getSshSecret(sshProfile)]);
-    if (!password) {
-      throw new Error("当前连接未找到已保存密码，请回到连接页重新保存。");
-    }
-
-    return executeAdminOperation(targetConnection, { password, sshSecret }, operation, getSshTunnelForProfile(sshProfile));
+    return executeAdminOperation(targetConnection, operation);
   }
 
   const executeMutation = useMutation({

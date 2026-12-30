@@ -3,7 +3,6 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AiSettingsDialog } from "../ai-settings-dialog";
 import { fetchAiModels, testAiConnection } from "../../../lib/ai-analysis-client";
-import { getAiApiKey } from "../../../lib/tauri";
 import { DEFAULT_AI_ANALYSIS_SETTINGS } from "../../../types/ai-settings";
 
 const { invoke } = vi.hoisted(() => ({ invoke: vi.fn() }));
@@ -20,7 +19,6 @@ function renderSettings() {
       onSave={onSave}
       onTestConnection={testAiConnection}
       onFetchModels={fetchAiModels}
-      onLoadStoredApiKey={() => getAiApiKey(DEFAULT_AI_ANALYSIS_SETTINGS.baseUrl)}
     />,
   );
   return { onSave };
@@ -33,14 +31,13 @@ function apiKeyInput() {
 function sentRequests() {
   return invoke.mock.calls
     .filter(([command]) => command === "execute_ai_http_request")
-    .map(([, args]) => ({ url: args.payload.url as string, apiKey: args.payload.apiKey as string }));
+    .map(([, args]) => ({ url: args.input.url as string, apiKey: args.input.apiKey }));
 }
 
 describe("AI settings credential isolation", () => {
   beforeEach(() => {
     invoke.mockReset();
     invoke.mockImplementation(async (command: string) => {
-      if (command === "get_ai_api_key") return "demo-openai-key";
       if (command === "execute_ai_http_request") {
         return {
           ok: true,
@@ -66,8 +63,8 @@ describe("AI settings credential isolation", () => {
 
     await waitFor(() => expect(sentRequests()).toHaveLength(2));
     expect(sentRequests()).toEqual([
-      { url: "https://api.deepseek.com/v1/chat/completions", apiKey: "demo-deepseek-key" },
-      { url: "https://api.deepseek.com/v1/models", apiKey: "demo-deepseek-key" },
+      { url: "https://api.deepseek.com/v1/chat/completions", apiKey: { action: "set", value: "demo-deepseek-key" } },
+      { url: "https://api.deepseek.com/v1/models", apiKey: { action: "set", value: "demo-deepseek-key" } },
     ]);
   });
 
@@ -86,7 +83,7 @@ describe("AI settings credential isolation", () => {
     fireEvent.click(screen.getByRole("button", { name: "刷新模型" }));
 
     await waitFor(() => expect(sentRequests()).toHaveLength(1));
-    expect(sentRequests()[0]).toMatchObject({ url: "http://localhost:11434/v1/models", apiKey: "" });
+    expect(sentRequests()[0]).toMatchObject({ url: "http://localhost:11434/v1/models", apiKey: { action: "clear" } });
 
     fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ apiKey: null, clearApiKey: true })));
@@ -111,7 +108,7 @@ describe("AI settings credential isolation", () => {
     fireEvent.click(screen.getByRole("button", { name: "刷新模型" }));
 
     await waitFor(() => expect(sentRequests()).toHaveLength(1));
-    expect(sentRequests()[0]).toMatchObject({ url: "https://api.openai.com:443/v2/models", apiKey: "demo-openai-key" });
+    expect(sentRequests()[0]).toMatchObject({ url: "https://api.openai.com:443/v2/models", apiKey: { action: "keep" } });
     fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
     await waitFor(() => expect(onSave).toHaveBeenCalledWith(expect.objectContaining({ apiKey: null, clearApiKey: false })));
   });
@@ -123,6 +120,6 @@ describe("AI settings credential isolation", () => {
     fireEvent.click(screen.getByRole("button", { name: "刷新模型" }));
 
     await waitFor(() => expect(sentRequests()).toHaveLength(1));
-    expect(sentRequests()[0]).toMatchObject({ url: "https://api.openai.com/v1/models", apiKey: "demo-unsaved-openai-key" });
+    expect(sentRequests()[0]).toMatchObject({ url: "https://api.openai.com/v1/models", apiKey: { action: "set", value: "demo-unsaved-openai-key" } });
   });
 });

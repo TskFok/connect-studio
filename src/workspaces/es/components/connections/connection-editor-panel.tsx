@@ -10,6 +10,7 @@ import {
   ConnectionEditorSegmented,
   ConnectionEditorShell,
 } from "../../../../components/connection-editor/ConnectionEditor";
+import { SecretField } from "../../../../components/connection-editor/SecretField";
 
 export type ConnectionEditorPanelProps = {
   mode: ConnectionEditorMode;
@@ -163,39 +164,32 @@ export function ConnectionEditorPanel({
               />
             </label>
 
-            <label className="cs-conn-field">
-              <span className="cs-conn-field-label">Elasticsearch 密码</span>
-              <input
-                className="cs-conn-input"
-                type="password"
-                placeholder="请输入密码"
-                value={values.password}
-                onChange={(event) => onChange({ ...values, password: event.target.value })}
-              />
-            </label>
+            <SecretField
+              label="Elasticsearch 密码"
+              clearLabel="清空已保存的 Elasticsearch 密码"
+              placeholder="请输入密码"
+              draft={values.secrets.basic}
+              onChange={(basic) => onChange({ ...values, secrets: { ...values.secrets, basic } })}
+            />
           </div>
         ) : values.authType === "apiKey" ? (
-          <label className="cs-conn-field">
-            <span className="cs-conn-field-label">API Key</span>
-            <input
-              className="cs-conn-input"
-              type="password"
-              placeholder="请输入 Elasticsearch API Key"
-              value={values.apiKey}
-              onChange={(event) => onChange({ ...values, apiKey: event.target.value })}
-            />
-          </label>
+          <SecretField
+            key="apiKey"
+            label="API Key"
+            clearLabel="清空已保存的 API Key"
+            placeholder="请输入 Elasticsearch API Key"
+            draft={values.secrets.apiKey}
+            onChange={(apiKey) => onChange({ ...values, secrets: { ...values.secrets, apiKey } })}
+          />
         ) : (
-          <label className="cs-conn-field">
-            <span className="cs-conn-field-label">Bearer Token</span>
-            <input
-              className="cs-conn-input"
-              type="password"
-              placeholder="请输入 Bearer Token"
-              value={values.bearerToken}
-              onChange={(event) => onChange({ ...values, bearerToken: event.target.value })}
-            />
-          </label>
+          <SecretField
+            key="bearer"
+            label="Bearer Token"
+            clearLabel="清空已保存的 Bearer Token"
+            placeholder="请输入 Bearer Token"
+            draft={values.secrets.bearer}
+            onChange={(bearer) => onChange({ ...values, secrets: { ...values.secrets, bearer } })}
+          />
         )}
       </ConnectionEditorSection>
 
@@ -397,13 +391,7 @@ export function ConnectionEditorPanel({
         <ConnectionEditorSegmented
           ariaLabel="TLS 校验策略"
           value={values.tlsMode}
-          onChange={(tlsMode) =>
-            onChange({
-              ...values,
-              tlsMode,
-              insecureTls: tlsMode === "insecure",
-            })
-          }
+          onChange={(tlsMode) => onChange({ ...values, tlsMode })}
           options={[
             { value: "default", label: "默认" },
             { value: "insecure", label: "跳过校验" },

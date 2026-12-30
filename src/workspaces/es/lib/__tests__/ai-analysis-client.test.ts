@@ -88,7 +88,7 @@ describe("resolveChatCompletionsUrl", () => {
 
 describe("isAiAnalysisConfigured", () => {
   it.each(["https://", "https://demo-user:demo-password@ai.example.invalid/v1"])("does not enable AI requests for an invalid credential scope: %s", (baseUrl) => {
-    expect(isAiAnalysisConfigured({ ...kimiSettings, baseUrl }, "demo-key")).toBe(false);
+    expect(isAiAnalysisConfigured({ ...kimiSettings, baseUrl }, true)).toBe(false);
   });
   it("returns true when ai settings and api key are complete", () => {
     expect(
@@ -101,7 +101,7 @@ describe("isAiAnalysisConfigured", () => {
           apiKeyRequired: true,
           thinkingModeEnabled: false,
         },
-        "sk-test",
+        true,
       ),
     ).toBe(true);
   });
@@ -117,7 +117,7 @@ describe("isAiAnalysisConfigured", () => {
           apiKeyRequired: false,
           thinkingModeEnabled: false,
         },
-        "",
+        false,
       ),
     ).toBe(true);
   });
@@ -133,7 +133,7 @@ describe("isAiAnalysisConfigured", () => {
           apiKeyRequired: true,
           thinkingModeEnabled: false,
         },
-        "sk-test",
+        true,
       ),
     ).toBe(false);
 
@@ -147,7 +147,7 @@ describe("isAiAnalysisConfigured", () => {
           apiKeyRequired: true,
           thinkingModeEnabled: false,
         },
-        "",
+        false,
       ),
     ).toBe(false);
   });
@@ -201,7 +201,7 @@ describe("fetchAiModels", () => {
         apiKeyRequired: true,
         thinkingModeEnabled: false,
       },
-      apiKey: "sk-test",
+      apiKey: { action: "keep" },
     });
 
     expect(models).toEqual(["gpt-4o", "gpt-4o-mini"]);
@@ -242,7 +242,7 @@ describe("testAiConnection", () => {
           apiKeyRequired: true,
           thinkingModeEnabled: false,
         },
-        apiKey: "sk-test",
+        apiKey: { action: "keep" },
       }),
     ).resolves.toEqual({ models: ["gpt-4o-mini"] });
   });
@@ -268,7 +268,7 @@ describe("testAiConnection", () => {
 
     await testAiConnection({
       settings: kimiSettings,
-      apiKey: "sk-test",
+      apiKey: { action: "keep" },
     });
 
     const requestBody = JSON.parse(String(mockExecuteAiHttpRequest.mock.calls[0]?.[0]?.bodyText));
@@ -301,7 +301,7 @@ describe("testAiConnection", () => {
         ...kimiSettings,
         thinkingModeEnabled: true,
       },
-      apiKey: "sk-test",
+      apiKey: { action: "keep" },
     });
 
     const requestBody = JSON.parse(String(mockExecuteAiHttpRequest.mock.calls[0]?.[0]?.bodyText));

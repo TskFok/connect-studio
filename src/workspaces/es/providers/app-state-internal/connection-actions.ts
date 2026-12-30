@@ -1,80 +1,56 @@
 import { createDefaultDraft } from "../../lib/storage";
 import {
-  buildSshTunnelConfig,
-  getSshSecretFromForm,
-} from "../../lib/connections";
-import {
-  getAuthSecretFromForm,
-  getAuthSecretKey,
-  normalizeConnectionProfileSecurity,
-  normalizeSshProfileSecurity,
-} from "../../lib/connection-security";
-import {
-  deleteConnectionSecret,
-  deleteConnectionSshSecret,
-  deleteConnectionPassword,
-  getConnectionSecret,
-  getConnectionSshSecret,
-  getConnectionPassword,
-  saveConnectionSecret,
-  saveConnectionSshSecret,
-  saveConnectionPassword,
+  deleteEsConnection,
+  deleteEsSshProfile,
+  markEsConnectionUsed,
+  saveEsConnection,
+  saveEsSshProfile,
 } from "../../lib/tauri";
-import { normalizeBaseUrl } from "../../lib/http-client";
-import type { ConnectionProfile, SshProfile } from "../../types/connections";
+import { DetailedError } from "../../lib/errors";
 import { AppStateContextValue } from "./types";
 import { now, removeConnectionsFromState, normalizeState } from "./normalize";
 import type { AppStateActionContext } from "./action-context";
 
 type ConnectionActionsKeys =
+  | "setCurrentConnection"
   | "upsertSshProfile"
   | "upsertConnection"
   | "deleteSshProfile"
-  | "deleteConnection"
-  | "getPassword"
-  | "getSshSecret";
+  | "deleteConnection";
 
-/** 连接与 SSH 配置的保存、删除以及凭据读取。 */
+/** 连接与 SSH 配置的保存和删除。先由 Rust 保存定义与凭据，成功后才更新界面及关联的请求、草稿。 */
 export function createConnectionActions({
   state,
   setState,
 }: AppStateActionContext): Pick<AppStateContextValue, ConnectionActionsKeys> {
   return {
-  async upsertSshProfile(formValues, existingProfileId, trustedHostKeySha256) {
-    const timestamp = now();
-    const tunnel = buildSshTunnelConfig(formValues);
-    const previous = existingProfileId ? state.sshProfiles.find((item) => item.id === existingProfileId) ?? null : null;
-    const normalizedPrevious = previous ? normalizeSshProfileSecurity(previous) : null;
-    const profileId = previous?.id ?? crypto.randomUUID();
-    const sshSecret = getSshSecretFromForm(formValues);
-
-    if (sshSecret) {
-      await saveConnectionSshSecret(profileId, sshSecret);
-    } else {
-      await deleteConnectionSshSecret(profileId);
+  setCurrentConnection(connectionId) {
+    setState((current) =>
+      normalizeState({
+        ...current,
+        currentConnectionId: connectionId,
+        connections: current.connections.map((connection) =>
+          connection.id === connectionId ? { ...connection, lastUsedAt: now() } : connection,
+        ),
+      }),
+    );
+    // 只影响下次启动时的排序，失败时不打断当前操作。
+    markEsConnectionUsed(connectionId).catch((error) => console.warn("未能记录连接的使用时间：", error));
+  },
+  async upsertSshProfile(input) {
+    const { profile, errorMessage, diagnostics } = await saveEsSshProfile(input);
+    if (!profile) {
+      throw new DetailedError(errorMessage?.trim() || "SSH 通道验证失败", diagnostics);
     }
 
-    const profile = {
-      id: profileId,
-      name: formValues.name.trim() || `${tunnel.username}@${tunnel.host}`,
-      tunnel,
-      createdAt: previous?.createdAt ?? timestamp,
-      updatedAt: timestamp,
-      lastVerifiedAt: timestamp,
-      hostKeyPolicy: normalizedPrevious?.hostKeyPolicy ?? "trustOnFirstUse",
-      trustedHostKeySha256: trustedHostKeySha256 ?? normalizedPrevious?.trustedHostKeySha256 ?? null,
-    } satisfies SshProfile;
-
     setState((current) => {
-      const nextProfiles = current.sshProfiles.filter((item) => item.id !== profileId);
-      nextProfiles.unshift(profile);
       const affectedConnectionIds = new Set(
-        current.connections.filter((connection) => connection.sshProfileId === profileId).map((connection) => connection.id),
+        current.connections.filter((connection) => connection.sshProfileId === profile.id).map((connection) => connection.id),
       );
 
       return {
         ...current,
-        sshProfiles: nextProfiles,
+        sshProfiles: [profile, ...current.sshProfiles.filter((item) => item.id !== profile.id)],
         searchMetadata: Object.fromEntries(
           Object.entries(current.searchMetadata).filter(([connectionId]) => !affectedConnectionIds.has(connectionId)),
         ),
@@ -83,77 +59,33 @@ export function createConnectionActions({
 
     return profile;
   },
-  async upsertConnection(formValues, existingConnectionId) {
-    const timestamp = now();
-    const normalizedBaseUrl = normalizeBaseUrl(formValues.baseUrl);
-    const auth = { type: formValues.authType };
-    const previous = existingConnectionId
-      ? state.connections.find((item) => item.id === existingConnectionId) ?? null
-      : null;
-    const connectionId = previous?.id ?? crypto.randomUUID();
-
-    if (previous) {
-      await deleteConnectionSecret(previous.id, getAuthSecretKey(previous.auth, previous.username));
-      if (previous.username !== formValues.username) {
-        await deleteConnectionPassword(previous.id, previous.username);
-      }
-    }
-
-    const authSecret = getAuthSecretFromForm(formValues);
-    await saveConnectionSecret(connectionId, getAuthSecretKey(auth, formValues.username), authSecret);
-    if (auth.type === "basic") {
-      await saveConnectionPassword(connectionId, formValues.username, formValues.password);
-    }
-
-    const profile = {
-      id: connectionId,
-      name: formValues.name.trim() || normalizedBaseUrl,
-      baseUrl: normalizedBaseUrl,
-      username: formValues.username.trim(),
-      auth,
-      tls: {
-        mode: formValues.tlsMode,
-        caPath: formValues.tlsCaPath.trim() || undefined,
-        fingerprint: formValues.tlsFingerprint.trim() || undefined,
-      },
-      environment: formValues.environment,
-      readonly: formValues.readonly,
-      insecureTls: formValues.tlsMode === "insecure" || formValues.insecureTls,
-      sshProfileId: formValues.sshProfileId.trim() || null,
-      sshTunnel: null,
-      createdAt: previous?.createdAt ?? timestamp,
-      updatedAt: timestamp,
-      lastUsedAt: timestamp,
-    } satisfies ConnectionProfile;
+  async upsertConnection(input) {
+    const connection = await saveEsConnection(input);
 
     setState((current) => {
-      const nextConnections = current.connections.filter((item) => item.id !== connectionId);
-      nextConnections.unshift(profile);
-      const nextDrafts = {
-        ...current.drafts,
-        [connectionId]: current.drafts[connectionId] ?? createDefaultDraft(connectionId),
-      };
       const nextSearchMetadata = { ...current.searchMetadata };
-      delete nextSearchMetadata[connectionId];
+      delete nextSearchMetadata[connection.id];
 
       return normalizeState({
         ...current,
-        connections: nextConnections,
+        connections: [connection, ...current.connections.filter((item) => item.id !== connection.id)],
         searchMetadata: nextSearchMetadata,
-        drafts: nextDrafts,
-        currentConnectionId: connectionId,
+        drafts: {
+          ...current.drafts,
+          [connection.id]: current.drafts[connection.id] ?? createDefaultDraft(connection.id),
+        },
+        currentConnectionId: connection.id,
       });
     });
 
-    return profile;
+    return connection;
   },
   async deleteSshProfile(profileId) {
-    const target = state.sshProfiles.find((item) => item.id === profileId);
-    if (!target) {
+    if (!state.sshProfiles.some((item) => item.id === profileId)) {
       return;
     }
 
-    await deleteConnectionSshSecret(profileId);
+    await deleteEsSshProfile(profileId);
 
     setState((current) =>
       normalizeState({
@@ -166,40 +98,19 @@ export function createConnectionActions({
           ),
         ),
         connections: current.connections.map((connection) =>
-          connection.sshProfileId === profileId
-            ? {
-                ...connection,
-                sshProfileId: null,
-              }
-            : connection,
+          connection.sshProfileId === profileId ? { ...connection, sshProfileId: null } : connection,
         ),
       }),
     );
   },
   async deleteConnection(connectionId) {
-    const target = state.connections.find((item) => item.id === connectionId);
-    if (!target) {
+    if (!state.connections.some((item) => item.id === connectionId)) {
       return;
     }
 
-    await deleteConnectionPassword(target.id, target.username);
-    await deleteConnectionSecret(target.id, getAuthSecretKey(target.auth, target.username));
+    await deleteEsConnection(connectionId);
 
     setState((current) => removeConnectionsFromState(current, new Set([connectionId])));
-  },
-  async getPassword(connection) {
-    const normalized = normalizeConnectionProfileSecurity(connection);
-    const authSecret = await getConnectionSecret(connection.id, getAuthSecretKey(normalized.auth, normalized.username));
-    if (authSecret) {
-      return normalized.auth.type === "basic" ? authSecret.split(":", 2)[1] ?? authSecret : authSecret;
-    }
-    return getConnectionPassword(connection.id, connection.username);
-  },
-  async getSshSecret(sshProfile) {
-    if (!sshProfile || sshProfile.source === "terminal") {
-      return null;
-    }
-    return getConnectionSshSecret(sshProfile.id);
   },
   };
 }

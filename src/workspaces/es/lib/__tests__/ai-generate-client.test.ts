@@ -87,7 +87,7 @@ describe("generateRequestContentWithAi", () => {
 
     const result = await generateRequestContentWithAi({
       settings,
-      apiKey: "sk-test",
+      apiKey: { action: "keep" },
       description: "搜索 active 用户",
     });
 
@@ -106,7 +106,7 @@ describe("generateRequestContentWithAi", () => {
     await expect(
       generateRequestContentWithAi({
         settings,
-        apiKey: "bad-key",
+        apiKey: { action: "keep" },
         description: "查询 users",
       }),
     ).rejects.toThrow("invalid api key");
@@ -123,7 +123,7 @@ describe("generateRequestContent", () => {
       generateRequestContent({
         description: "查询 users",
         aiSettings: { ...settings, enabled: false },
-        apiKey: "sk-test",
+        apiKeyConfigured: true,
       }),
     ).rejects.toThrow("AI 未配置");
   });
@@ -135,8 +135,8 @@ it("generates from a cancellable stream without calling non-streaming transport"
   const signal = new AbortController().signal;
   mockOpenAiHttpStream.mockResolvedValue(new Response('data: {"choices":[{"delta":{"content":"GET /users/_search"}}]}\n\n'));
   const onStreamDelta = vi.fn();
-  expect(await generateRequestContent({ description: "查询", aiSettings: settings, apiKey: "fixture", signal, onStreamDelta })).toBe("GET /users/_search");
-  expect(mockOpenAiHttpStream).toHaveBeenCalledWith(expect.any(Object), signal);
+  expect(await generateRequestContent({ description: "查询", aiSettings: settings, apiKeyConfigured: true, signal, onStreamDelta })).toBe("GET /users/_search");
+  expect(mockOpenAiHttpStream).toHaveBeenCalledWith(expect.objectContaining({ apiKey: { action: "keep" } }), signal);
   expect(mockExecuteAiHttpRequest).not.toHaveBeenCalled();
   expect(onStreamDelta).toHaveBeenCalledWith({ kind: "content", text: "GET /users/_search" });
 });

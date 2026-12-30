@@ -133,8 +133,8 @@ impl EsSecretsVault {
         }
     }
 
-    /// 供整体备份的还原测试使用，不读取系统钥匙串。
-    #[cfg(all(test, unix))]
+    /// 供测试使用，不读取系统钥匙串。
+    #[cfg(test)]
     pub(crate) fn without_legacy_keychain(
         path: PathBuf,
         master_key: Arc<MasterKeyProvider>,

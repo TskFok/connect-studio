@@ -18,8 +18,9 @@ const METHODS = new Set([...READ_METHODS, "POST", "PUT", "PATCH", "DELETE"]);
 /**
  * 可视为读取的 POST 端点，与 Rust 的 `READ_POST_ROUTES` 一致。必须整条路径匹配：
  * `/索引/_doc/_search` 会写入 ID 为 `_search` 的文档，只看其中一段会误判为搜索。
+ *
+ * `{name}` 为索引或旧版类型名，不能以下划线开头；`{id}` 为文档、管道或模板的标识。
  */
-// {name} 为索引或旧版类型名，不能以下划线开头；{id} 为文档、管道或模板的标识。
 const READ_POST_ROUTES = [
   "_search",
   "{name}/_search",

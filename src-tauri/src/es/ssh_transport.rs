@@ -458,6 +458,10 @@ impl Default for SshSessionPool {
     }
 }
 pub static POOL: LazyLock<SshSessionPool> = LazyLock::new(SshSessionPool::default);
+/// 使用 `POOL` 的测试依次运行：池容量有限，并行时会挤掉其他测试等待复用的会话。
+#[cfg(test)]
+pub(super) static POOL_TESTS: parking_lot::ReentrantMutex<()> =
+    parking_lot::ReentrantMutex::new(());
 /// 会话所属的主机与信任记录。凭据本身由 `tag_for_key` 区分，不写入此处。
 fn pool_key(target: SshTarget<'_>) -> Result<String, String> {
     let config = match target {
@@ -1433,12 +1437,12 @@ mod execution_review_tests {
         }
     }
     fn script(method: &str) -> String {
-        let payload: crate::es::ExecuteSshHttpRequestPayload = serde_json::from_value(serde_json::json!({
+        let payload: crate::es::ManualSshRequest = serde_json::from_value(serde_json::json!({
             "baseUrl":"https://example.invalid", "url":"https://example.invalid/index/_doc/1",
             "method":method, "username":"fixture", "password":"", "bodyText":"{}", "insecureTls":false,
             "sshTunnel":{"host":"localhost","port":22,"username":"fixture","authMethod":"password","privateKeyPath":""}
         })).unwrap();
-        crate::es::build_remote_curl_script(&payload.into_parts().0)
+        crate::es::build_remote_curl_script(&payload.request)
     }
     fn run(channel: &mut ScriptChannel, method: &str) -> Result<Response, String> {
         let cancel = channel.cancel.clone();

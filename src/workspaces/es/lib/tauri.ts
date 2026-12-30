@@ -1,127 +1,63 @@
 import { Channel } from "@tauri-apps/api/core";
-import { commands, type AiStreamEvent_Serialize as AiStreamEvent } from "../../../ipc/bindings";
-import type { SecretsMigrationHint, SecretsVaultStatus } from "./secrets-vault";
-import type { ConnectionAuthConfig, ConnectionTlsConfig, SshTunnelConfig } from "../types/connections";
+import {
+  commands,
+  type AiRequestInput_Deserialize as AiRequestInput,
+  type AiStreamEvent_Serialize as AiStreamEvent,
+  type EsConnectionInput_Deserialize as EsConnectionInput,
+  type EsProbe,
+  type EsRequestInput_Deserialize as EsRequestInput,
+  type EsSshProfileInput_Deserialize as EsSshProfileInput,
+} from "../../../ipc/bindings";
 
 import { checkRequestAbort, requestAbortError } from "./request-cancellation";
-
-const SSH_AUTH_SECRET_KEY = "ssh-auth-secret";
 
 /** 落盘后请求关闭窗口；仍有数据任务时由 Rust 端保留窗口并返回 false。 */
 export async function finishWindowClose(): Promise<boolean> {
   return commands.finishWindowClose();
 }
 
-export async function loadSecretsVault(hint: SecretsMigrationHint): Promise<SecretsVaultStatus> {
-  return commands.loadSecretsVault(hint);
+/** 连接与 SSH 通道，不含凭据；首次启动时由 Rust 从旧版数据迁移。 */
+export async function loadEsConnections() {
+  return commands.loadEsConnections();
 }
 
-export async function saveConnectionPassword(connectionId: string, username: string, password: string) {
-  await commands.saveConnectionPassword(connectionId, username, password);
+export async function saveEsConnection(input: EsConnectionInput) {
+  return commands.saveEsConnection(input);
 }
 
-export async function getConnectionPassword(connectionId: string, username: string) {
-  return commands.getConnectionPassword(connectionId, username);
+export async function deleteEsConnection(connectionId: string) {
+  await commands.deleteEsConnection(connectionId);
 }
 
-export async function deleteConnectionPassword(connectionId: string, username: string) {
-  await commands.deleteConnectionPassword(connectionId, username);
+export async function markEsConnectionUsed(connectionId: string) {
+  await commands.markEsConnectionUsed(connectionId);
 }
 
-export async function saveConnectionSecret(connectionId: string, secretKey: string, secret: string) {
-  await commands.saveConnectionSecret(connectionId, secretKey, secret);
+/** 验证通道，通过后保存；未通过时 `profile` 为空。 */
+export async function saveEsSshProfile(input: EsSshProfileInput) {
+  return commands.saveEsSshProfile(input);
 }
 
-export async function getConnectionSecret(connectionId: string, secretKey: string) {
-  return commands.getConnectionSecret(connectionId, secretKey);
+export async function testEsSshProfile(profileId: string) {
+  return commands.testEsSshProfile(profileId);
 }
 
-export async function deleteConnectionSecret(connectionId: string, secretKey: string) {
-  await commands.deleteConnectionSecret(connectionId, secretKey);
+export async function deleteEsSshProfile(profileId: string) {
+  await commands.deleteEsSshProfile(profileId);
 }
 
-export async function saveConnectionSshSecret(connectionId: string, secret: string) {
-  await saveConnectionSecret(connectionId, SSH_AUTH_SECRET_KEY, secret);
-}
-
-export async function getConnectionSshSecret(connectionId: string) {
-  return getConnectionSecret(connectionId, SSH_AUTH_SECRET_KEY);
-}
-
-export async function deleteConnectionSshSecret(connectionId: string) {
-  await deleteConnectionSecret(connectionId, SSH_AUTH_SECRET_KEY);
+/** 是否已为该服务地址保存 AI 的 API Key。 */
+export async function getAiApiKeyStatus(baseUrl: string) {
+  return commands.getAiApiKeyStatus(baseUrl);
 }
 
 export async function saveAiApiKey(apiKey: string, baseUrl: string) {
   await commands.saveAiApiKey(apiKey, baseUrl);
 }
 
-export async function getAiApiKey(baseUrl: string) {
-  return commands.getAiApiKey(baseUrl);
-}
-
 export async function deleteAiApiKey() {
   await commands.deleteAiApiKey();
 }
-
-type ExecuteSshHttpRequestPayload = {
-  baseUrl: string;
-  url: string;
-  method: string;
-  auth: ConnectionAuthConfig;
-  username: string;
-  password: string;
-  authSecret: string;
-  bodyText: string;
-  contentType?: string | null;
-  insecureTls: boolean;
-  tls: ConnectionTlsConfig;
-  sshTunnel: SshTunnelConfig;
-  sshSecret?: string | null;
-  requestId?: string;
-  readMode?: "full" | "preview";
-  previewBytes?: number;
-};
-
-type ExecuteEsHttpRequestPayload = {
-  baseUrl: string;
-  url: string;
-  method: string;
-  auth: ConnectionAuthConfig;
-  username: string;
-  password: string;
-  authSecret: string;
-  bodyText: string;
-  contentType?: string | null;
-  insecureTls: boolean;
-  tls: ConnectionTlsConfig;
-  readMode?: "full" | "preview";
-  previewBytes?: number;
-};
-
-type ValidateEsConnectionPayload = {
-  baseUrl: string;
-  auth: ConnectionAuthConfig;
-  username: string;
-  password: string;
-  authSecret: string;
-  insecureTls: boolean;
-  tls: ConnectionTlsConfig;
-};
-
-export type ExecuteAiHttpRequestPayload = {
-  url: string;
-  method: string;
-  apiKey?: string | null;
-  bodyText?: string | null;
-  contentType?: string | null;
-  accept?: string | null;
-};
-
-type ValidateSshTunnelPayload = {
-  sshTunnel: SshTunnelConfig;
-  sshSecret?: string | null;
-};
 
 export type TauriHttpResponse = {
   ok: boolean;
@@ -130,13 +66,6 @@ export type TauriHttpResponse = {
   bodyText: string;
   totalBytes?: number;
   truncated?: boolean;
-  errorMessage?: string | null;
-  diagnostics?: string[];
-};
-
-export type TauriTunnelValidationResponse = {
-  ok: boolean;
-  hostKeySha256?: string | null;
   errorMessage?: string | null;
   diagnostics?: string[];
 };
@@ -166,24 +95,6 @@ export type TerminalSshValidationResponse = {
   diagnostics: string[];
 };
 
-type ExecuteTerminalSshHttpRequestPayload = {
-  terminalSshConnectionId: string;
-  baseUrl: string;
-  url: string;
-  method: string;
-  auth: ConnectionAuthConfig;
-  username: string;
-  password: string;
-  authSecret: string;
-  bodyText: string;
-  contentType?: string | null;
-  insecureTls: boolean;
-  tls: ConnectionTlsConfig;
-  requestId?: string;
-  readMode?: "full" | "preview";
-  previewBytes?: number;
-};
-
 export async function listTerminalSshHosts(): Promise<TerminalSshHostSummary[]> {
   return commands.listConnectionSummaries();
 }
@@ -201,13 +112,14 @@ export async function trustTerminalSshHostKey(
   return commands.trustTerminalSshHostKey(terminalSshConnectionId, expectedHostKeySha256);
 }
 
-export async function executeTerminalSshHttpRequest(
-  payload: ExecuteTerminalSshHttpRequestPayload,
+/** 向已保存的连接发送请求；地址、凭据和 SSH 设置由 Rust 读取。取消只对经 SSH 发送的请求有效。 */
+export async function sendEsRequest(
+  input: Omit<EsRequestInput, "requestId">,
   signal?: AbortSignal,
-) {
+): Promise<TauriHttpResponse> {
   checkRequestAbort(signal);
   const requestId = crypto.randomUUID();
-  const request = commands.executeEsTerminalSshHttpRequest({ ...payload, requestId });
+  const request = commands.sendEsRequest({ ...input, requestId });
   if (!signal) return request;
   return new Promise<TauriHttpResponse>((resolve, reject) => {
     const onAbort = () => {
@@ -221,40 +133,16 @@ export async function executeTerminalSshHttpRequest(
   });
 }
 
-export async function executeSshHttpRequest(payload: ExecuteSshHttpRequestPayload, signal?: AbortSignal) {
-  checkRequestAbort(signal);
-  const requestId = crypto.randomUUID();
-  const request = commands.executeSshHttpRequest({ ...payload, requestId });
-  if (!signal) return request;
-  return new Promise<TauriHttpResponse>((resolve, reject) => {
-    const onAbort = () => {
-      signal.removeEventListener("abort", onAbort);
-      void commands.cancelSshHttpRequest(requestId).catch(() => undefined);
-      reject(requestAbortError());
-    };
-    signal.addEventListener("abort", onAbort, { once: true });
-    if (signal.aborted) onAbort();
-    request.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
-  });
+/** 用尚未保存的设置请求一个固定的只读接口。 */
+export async function probeEsConnection(input: EsConnectionInput, probe: EsProbe): Promise<TauriHttpResponse> {
+  return commands.probeEsConnection(input, probe);
 }
 
-export async function executeEsHttpRequest(payload: ExecuteEsHttpRequestPayload): Promise<TauriHttpResponse> {
-  return commands.executeEsHttpRequest(payload);
+export async function executeAiHttpRequest(input: AiRequestInput): Promise<TauriHttpResponse> {
+  return commands.executeAiHttpRequest(input);
 }
 
-export async function validateEsConnection(payload: ValidateEsConnectionPayload): Promise<TauriHttpResponse> {
-  return commands.validateEsConnection(payload);
-}
-
-export async function executeAiHttpRequest(payload: ExecuteAiHttpRequestPayload): Promise<TauriHttpResponse> {
-  return commands.executeAiHttpRequest(payload);
-}
-
-export async function validateSshTunnel(payload: ValidateSshTunnelPayload): Promise<TauriTunnelValidationResponse> {
-  return commands.validateSshTunnel(payload);
-}
-
-export async function openAiHttpStream(payload: ExecuteAiHttpRequestPayload, signal?: AbortSignal): Promise<Response> {
+export async function openAiHttpStream(input: AiRequestInput, signal?: AbortSignal): Promise<Response> {
   checkRequestAbort(signal);
   const requestId = crypto.randomUUID();
   const channel = new Channel<AiStreamEvent>();
@@ -357,7 +245,7 @@ export async function openAiHttpStream(payload: ExecuteAiHttpRequestPayload, sig
       fail(new Error(event.text || "AI 流式请求失败。"));
     }
   };
-  const request = commands.executeAiHttpRequestStream(payload, requestId, channel);
+  const request = commands.executeAiHttpRequestStream(input, requestId, channel);
   signal?.addEventListener("abort", onAbort, { once: true });
   if (signal?.aborted) onAbort();
   // invoke 可先于 Channel 的异步 IPC 交付完成；终态只由 Channel 事件决定。

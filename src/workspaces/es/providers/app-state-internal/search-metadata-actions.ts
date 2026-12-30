@@ -8,8 +8,6 @@ import {
   fetchConnectionSearchMetadata,
   fetchTargetMappingFields,
 } from "../../lib/http-client";
-import { getSshTunnelForProfile } from "../../lib/connection-security";
-import { getConnectionSshSecret, getConnectionPassword } from "../../lib/tauri";
 import type { ConnectionProfile } from "../../types/connections";
 import type { ConnectionSearchMetadata } from "../../types/requests";
 import { AppStateContextValue } from "./types";
@@ -29,7 +27,6 @@ export function createSearchMetadataActions({
   metadataFetchInFlight,
   metadataGeneration,
   committedState,
-  mergedSshProfilesRef,
 }: AppStateActionContext): Pick<AppStateContextValue, SearchMetadataActionsKeys> {
   async function ensureTargetFields(connection: ConnectionProfile, targets: string[], options?: { force?: boolean }): Promise<string[] | null> {
     const names = [...new Set(targets.map((name) => name.trim()).filter((name) => name && !name.startsWith("_") && !/[*?,/]/.test(name)))].sort();
@@ -47,13 +44,7 @@ export function createSearchMetadataActions({
       && (metadataGeneration.current.get(connection.id) ?? 0) === generation;
     const run = (async (): Promise<string[] | null> => {
       try {
-        const sshProfile = mergedSshProfilesRef.current.find((profile) => profile.id === connection.sshProfileId) ?? null;
-        const [password, sshSecret] = await Promise.all([
-          getConnectionPassword(connection.id, connection.username),
-          sshProfile && sshProfile.source !== "terminal" ? getConnectionSshSecret(sshProfile.id) : Promise.resolve(null),
-        ]);
-        if (!password || !valid()) return null;
-        const result = await fetchTargetMappingFields(connection, { password, sshSecret }, names, getSshTunnelForProfile(sshProfile));
+        const result = await fetchTargetMappingFields(connection, names);
         if (!valid()) return null;
         const emptyCache = { ...buildSearchMetadataCache(connection.id, { indices: [], aliases: [], fields: [] }), expiresAt: new Date(0).toISOString(), connectionUpdatedAt: connection.updatedAt };
         const timestamp = Date.now();
@@ -95,13 +86,7 @@ export function createSearchMetadataActions({
     const generation = (metadataGeneration.current.get(connection.id) ?? 0) + 1;
     metadataGeneration.current.set(connection.id, generation);
     const run = (async () => {
-      const sshProfile = mergedSshProfilesRef.current.find((profile) => profile.id === connection.sshProfileId) ?? null;
-      const [password, sshSecret] = await Promise.all([
-        getConnectionPassword(connection.id, connection.username),
-        sshProfile && sshProfile.source !== "terminal" ? getConnectionSshSecret(sshProfile.id) : Promise.resolve(null),
-      ]);
-      if (!password) throw new Error("当前连接未找到已保存密码，请回到连接页重新保存。");
-      const metadata = await fetchConnectionSearchMetadata(connection, { password, sshSecret }, getSshTunnelForProfile(sshProfile));
+      const metadata = await fetchConnectionSearchMetadata(connection);
       const cache = { ...buildSearchMetadataCache(connection.id, metadata), connectionUpdatedAt: connection.updatedAt };
       const completedGeneration = generation + 1;
       if (metadataGeneration.current.get(connection.id) !== generation) return cache;

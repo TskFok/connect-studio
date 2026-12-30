@@ -60,14 +60,13 @@ import {
 import { getConnectionRequests } from "../lib/request-list";
 import type { RequestTemplate } from "../lib/request-templates";
 import { formatConsoleRequest } from "../lib/console-parser";
-import { fetchAiModels, testAiConnection } from "../lib/ai-analysis-client";
+import { fetchAiModels, testAiConnection, type AiConnectionTestRequest } from "../lib/ai-analysis-client";
 import { MIN_RESPONSE_PREVIEW_BYTES } from "../lib/response-snapshot";
 import { getSearchSizeWarning } from "../lib/search-size-warning";
 import { formatShanghaiDateTime } from "../lib/time";
 import { formatBytes } from "../lib/utils";
 import { useAppActions, useAppStateField } from "../providers/app-state";
 import { useEsHost } from "../providers/workspace-context";
-import { getAiCredentialScope } from "../types/ai-settings";
 import { useConsoleLayout } from "./console-page-internal/use-console-layout";
 import {
   useConsoleSplitPane,
@@ -132,13 +131,10 @@ export function ConsolePage() {
     importConnectionRequests,
     refreshSearchMetadata,
     ensureTargetFields,
-    getPassword,
-    getSshSecret,
     getSshProfileForConnection,
     recordErrorLog,
     recordAuditLog,
     saveAiSettings,
-    getAiApiKey,
     recordAiAnalysisHistory,
     clearAiAnalysisHistory,
   } = useAppActions();
@@ -198,7 +194,7 @@ export function ConsolePage() {
     setSelectedHistoryId,
     closeAnalysis,
     runAnalysis,
-  } = useAiAnalysis({ analysisControllerRef, aiSettings, currentConnection, getAiApiKey, recordAiAnalysisHistory });
+  } = useAiAnalysis({ analysisControllerRef, aiSettings, currentConnection, aiApiKeyConfigured, recordAiAnalysisHistory });
   const {
     generateDialogOpen,
     setGenerateDialogOpen,
@@ -212,7 +208,7 @@ export function ConsolePage() {
     closeGeneration,
     runGeneration,
     handleOpenGenerateDialog,
-  } = useAiGeneration({ generateControllerRef, aiSettings, getAiApiKey });
+  } = useAiGeneration({ generateControllerRef, aiSettings, aiApiKeyConfigured });
   const aiSettingsDialogMounted = useHasOpened(aiSettingsDialogOpen);
   useEffect(() => {
     const context = { connectionId: currentConnection?.id, requestId: currentDraft?.activeSavedRequestId };
@@ -240,8 +236,6 @@ export function ConsolePage() {
     savedRunContextRef,
     responsePreviewBytes,
     getSshProfileForConnection,
-    getPassword,
-    getSshSecret,
     flushAppState,
     saveRequestFromDraft,
     recordErrorLog,
@@ -414,11 +408,11 @@ export function ConsolePage() {
     }
   }
 
-  async function handleTestAiConnection(payload: { settings: typeof aiSettings; apiKey: string }) {
+  async function handleTestAiConnection(payload: AiConnectionTestRequest) {
     return testAiConnection(payload);
   }
 
-  async function handleFetchAiModels(payload: { settings: typeof aiSettings; apiKey: string }) {
+  async function handleFetchAiModels(payload: AiConnectionTestRequest) {
     return fetchAiModels(payload);
   }
 
@@ -822,7 +816,6 @@ export function ConsolePage() {
           onSave={handleSaveAiSettings}
           onTestConnection={handleTestAiConnection}
           onFetchModels={handleFetchAiModels}
-          onLoadStoredApiKey={() => getAiApiKey(getAiCredentialScope(aiSettings))}
         />
       </Suspense> : null}
 

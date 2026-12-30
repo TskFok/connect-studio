@@ -1,8 +1,12 @@
 //! Elasticsearch 工作台的整体备份接口。
 //!
-//! 连接、SSH 通道和保存的请求由前端写入 store 插件的文件，凭据在 Rust 管理的金库中。
+//! 连接与 SSH 通道在 Rust 管理的连接存储中，凭据在金库中；保存的请求与 AI 设置由前端写入
+//! store 插件的文件。该文件还保留一份连接的副本供旧版本读取，还原时一并更新。
 
-use super::EsSecretsVault;
+use super::{
+    connection_store::{Document, StoreGuard, MIRROR_MARK},
+    EsConnectionStore, EsSecretsVault,
+};
 use crate::shared::{
     backup::{id_map, invalid, reference, IdMap, Mode},
     private_files::write_private_file,
@@ -276,7 +280,10 @@ impl EsBackup {
     }
 }
 
-struct EsStore<R: Runtime> {
+struct EsStore<'a, R: Runtime> {
+    /// 持有到备份或还原结束，期间不能修改连接。
+    connections: StoreGuard<'a>,
+    previous_connections: Document,
     cold: Arc<Store<R>>,
     hot: Arc<Store<R>>,
     cold_path: PathBuf,
@@ -296,8 +303,10 @@ fn local_error(error: impl std::fmt::Display) -> String {
     format!("Elasticsearch 本地存储操作失败：{error}")
 }
 
-impl<R: Runtime> EsStore<R> {
-    fn open(app: &AppHandle<R>) -> Result<Self, String> {
+impl<'a, R: Runtime> EsStore<'a, R> {
+    fn open(app: &'a AppHandle<R>) -> Result<Self, String> {
+        // 尚未迁移时先完成迁移，此后连接只以该存储为准。
+        let connections = app.state::<EsConnectionStore>().inner().lock()?;
         let cold_path = resolve_store_path(app, "cs-es-store.json").map_err(local_error)?;
         let hot_path = resolve_store_path(app, "cs-es-hot.json").map_err(local_error)?;
         let cold = app
@@ -317,6 +326,8 @@ impl<R: Runtime> EsStore<R> {
             return Err(invalid("Elasticsearch 本地热数据"));
         }
         Ok(Self {
+            previous_connections: (*connections).clone(),
+            connections,
             cold,
             hot,
             cold_path,
@@ -328,32 +339,37 @@ impl<R: Runtime> EsStore<R> {
     }
 
     fn read(&self) -> Result<EsBackup, String> {
+        let mut backup = EsBackup {
+            connections: self.connections.connections.clone(),
+            ssh_profiles: self.connections.ssh_profiles.clone(),
+            ..EsBackup::default()
+        };
         let Some(cold) = self
             .previous_cold
             .as_ref()
             .or(self.previous_legacy.as_ref())
         else {
-            return Ok(EsBackup::default());
+            return Ok(backup);
         };
         if !cold.is_object() || (self.previous_cold.is_some() && cold["version"] != 2) {
             return Err(invalid("Elasticsearch 本地冷数据"));
         }
-        let list = |key: &str| {
-            cold[key]
-                .as_array()
-                .cloned()
-                .ok_or_else(|| invalid("Elasticsearch 本地配置"))
-        };
-        Ok(EsBackup {
-            connections: list("connections")?,
-            ssh_profiles: list("sshProfiles")?,
-            requests: list("requests")?,
-            ai_settings: cold.get("aiSettings").cloned(),
-            secrets: Secrets::new(),
-        })
+        backup.requests = cold["requests"]
+            .as_array()
+            .cloned()
+            .ok_or_else(|| invalid("Elasticsearch 本地配置"))?;
+        // 连接先于前端数据删除；前端尚未保存时，已删除连接的请求不再导出。
+        let ids: HashSet<_> = backup.connections.iter().map(id).collect();
+        backup.requests.retain(|request| {
+            request["connectionId"]
+                .as_str()
+                .is_none_or(|id| ids.contains(id))
+        });
+        backup.ai_settings = cold.get("aiSettings").cloned();
+        Ok(backup)
     }
 
-    fn write(&self, backup: &EsBackup, mode: Mode) -> Result<(), String> {
+    fn write(&mut self, backup: &EsBackup, mode: Mode) -> Result<(), String> {
         let mut current = self.read()?;
         let mut cold = self
             .previous_cold
@@ -396,6 +412,7 @@ impl<R: Runtime> EsStore<R> {
         cold["sshProfiles"] = json!(current.ssh_profiles);
         cold["requests"] = json!(current.requests);
         cold["version"] = json!(2);
+        cold[MIRROR_MARK] = json!(1);
         if let Some(settings) = current.ai_settings {
             cold["aiSettings"] = settings;
         } else if mode == Mode::Replace {
@@ -403,6 +420,8 @@ impl<R: Runtime> EsStore<R> {
                 cold.remove("aiSettings");
             }
         }
+        self.connections
+            .replace(Document::new(current.connections, current.ssh_profiles))?;
         self.hot.set(HOT, hot);
         save(&self.hot, &self.hot_path)?;
         self.cold.set(COLD, cold);
@@ -412,7 +431,7 @@ impl<R: Runtime> EsStore<R> {
         save(&self.cold, &self.cold_path)
     }
 
-    fn rollback(&self) -> Result<(), String> {
+    fn rollback(&mut self) -> Result<(), String> {
         fn restore<R: Runtime>(store: &Store<R>, key: &str, value: &Option<Value>) {
             match value {
                 Some(value) => store.set(key, value.clone()),
@@ -426,7 +445,8 @@ impl<R: Runtime> EsStore<R> {
         restore(&self.hot, HOT, &self.previous_hot);
         let cold = save(&self.cold, &self.cold_path);
         let hot = save(&self.hot, &self.hot_path);
-        cold.and(hot)
+        let connections = self.connections.replace(self.previous_connections.clone());
+        cold.and(hot).and(connections)
     }
 }
 
@@ -445,7 +465,7 @@ pub(crate) fn import_secrets(current: &Secrets, incoming: &Secrets, mode: Mode) 
 }
 
 pub(crate) struct Storage<'a, R: Runtime> {
-    store: EsStore<R>,
+    store: EsStore<'a, R>,
     vault: &'a EsSecretsVault,
 }
 
@@ -482,14 +502,14 @@ pub(crate) struct Restore<'a, R: Runtime> {
 impl<R: Runtime> Restore<'_, R> {
     pub(crate) fn write(&mut self, backup: &EsBackup, mode: Mode) -> Result<(), String> {
         let secrets = import_secrets(&self.previous_secrets, &backup.secrets, mode);
-        // 金库整体替换，失败时仍是原内容；此后的失败需要同时恢复金库和两个 store 文件。
+        // 金库整体替换，失败时仍是原内容；此后的失败需要同时恢复金库、连接存储和两个 store 文件。
         self.storage.vault.restore_backup_values(&secrets)?;
         self.secrets_written = true;
         self.storage.store.write(backup, mode)
     }
 
     /// 恢复写入前的数据；尚未写入时不做任何事。其中一处失败时仍会恢复另一处。
-    pub(crate) fn rollback(&self) -> Result<(), String> {
+    pub(crate) fn rollback(&mut self) -> Result<(), String> {
         if !self.secrets_written {
             return Ok(());
         }

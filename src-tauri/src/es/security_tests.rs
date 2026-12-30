@@ -102,6 +102,7 @@ fn ssh_config(policy: Option<SshHostKeyPolicy>, pin: Option<&str>) -> SshTunnelC
         private_key_path: String::new(),
         host_key_policy: policy,
         trusted_host_key_sha256: pin.map(str::to_string),
+        trusted_host_key_algorithm: None,
     }
 }
 
@@ -157,7 +158,7 @@ fn request_boundary_allows_only_same_origin_http_urls_without_credentials() {
 
 #[tokio::test]
 async fn ai_rejects_url_credentials_before_request_or_diagnostics() {
-    let result = perform_ai_http_request(ExecuteAiHttpRequestPayload {
+    let result = perform_ai_http_request(AiHttpRequest {
         url: "https://fixture-user:fixture-password@ai.example.invalid/".into(),
         method: "GET".into(),
         api_key: Some("fixture-api-key".into()),

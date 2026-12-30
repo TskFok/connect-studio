@@ -1,16 +1,12 @@
 import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { createAiStreamFrame } from "../../lib/ai-stream-frame";
-import {
-  checkRequestAbort,
-  isRequestAbort,
-} from "../../lib/request-cancellation";
+import { isRequestAbort } from "../../lib/request-cancellation";
 import {
   analyzeRequestContent,
   type RequestAnalysisResult,
 } from "../../lib/request-analysis";
 import { isAiAnalysisConfigured } from "../../lib/ai-analysis-client";
-import { getAiCredentialScope } from "../../types/ai-settings";
 import type { MutableRefObject } from "react";
 import type { AppStateActions, AppStateView } from "../../providers/app-state";
 import { useHasOpened } from "./lazy-panels";
@@ -20,13 +16,13 @@ export function useAiAnalysis({
   analysisControllerRef,
   aiSettings,
   currentConnection,
-  getAiApiKey,
+  aiApiKeyConfigured,
   recordAiAnalysisHistory,
 }: {
   analysisControllerRef: MutableRefObject<AbortController | null>;
   aiSettings: AppStateView["aiSettings"];
   currentConnection: AppStateView["currentConnection"];
-  getAiApiKey: AppStateActions["getAiApiKey"];
+  aiApiKeyConfigured: boolean;
   recordAiAnalysisHistory: AppStateActions["recordAiAnalysisHistory"];
 }) {
   const [analysisDialogOpen, setAnalysisDialogOpen] = useState(false);
@@ -67,13 +63,11 @@ export function useAiAnalysis({
     setAnalysisDialogOpen(true);
 
     try {
-      const apiKey = await getAiApiKey(getAiCredentialScope(aiSettings));
-      checkRequestAbort(controller.signal);
-      const useAiStream = isAiAnalysisConfigured(aiSettings, apiKey);
+      const useAiStream = isAiAnalysisConfigured(aiSettings, aiApiKeyConfigured);
       const result = await analyzeRequestContent({
         content,
         aiSettings,
-        apiKey,
+        apiKeyConfigured: aiApiKeyConfigured,
         signal: controller.signal,
         onStreamDelta: useAiStream ? streamFrame.push : undefined,
       });
@@ -94,7 +88,7 @@ export function useAiAnalysis({
           requestContent: content,
           result,
         });
-      } else if (aiSettings.enabled && isAiAnalysisConfigured(aiSettings, apiKey)) {
+      } else if (aiSettings.enabled && isAiAnalysisConfigured(aiSettings, aiApiKeyConfigured)) {
         toast.message("AI 分析失败，已回退到本地规则分析。");
       }
     } catch (error) {

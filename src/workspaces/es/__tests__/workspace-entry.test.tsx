@@ -4,7 +4,8 @@ import { EsWorkspace } from "../EsWorkspace";
 import { createDefaultDraft, createEmptyStorage } from "../lib/storage";
 import type { ConnectionProfile } from "../types/connections";
 
-const { store, editorFailure, toolbarFailure } = vi.hoisted(() => ({
+const { store, savedConnections, editorFailure, toolbarFailure } = vi.hoisted(() => ({
+  savedConnections: [] as ConnectionProfile[],
   store: new Map<string, unknown>(),
   editorFailure: { current: false },
   toolbarFailure: { current: false },
@@ -20,8 +21,9 @@ vi.mock("@tauri-apps/plugin-store", () => ({
 }));
 
 vi.mock("../lib/tauri", () => ({
-  loadSecretsVault: vi.fn().mockResolvedValue({ aiApiKeyConfigured: false }),
-  getConnectionPassword: vi.fn().mockResolvedValue(null),
+  loadEsConnections: async () => ({ connections: savedConnections, sshProfiles: [], secretsAvailable: true }),
+  getAiApiKeyStatus: async () => "none",
+  markEsConnectionUsed: async () => undefined,
 }));
 
 vi.mock("../components/console/console-request-toolbar", async (importOriginal) => {
@@ -51,6 +53,7 @@ const connection: ConnectionProfile = {
 
 beforeEach(() => {
   store.clear();
+  savedConnections.splice(0, savedConnections.length, connection);
   editorFailure.current = false;
   toolbarFailure.current = false;
   vi.stubGlobal("matchMedia", () => ({
@@ -94,7 +97,7 @@ it("仅在打开连接时才读取的损坏草稿使用默认值", async () => {
 it("水合异常旧记录后仍能进入 Console", async () => {
   store.set("app-state-v2", {
     ...createEmptyStorage(), version: 2,
-    connections: [connection, { ...connection, id: "conn-2", name: "另一连接", lastUsedAt: 5 }],
+    connections: [connection],
     requests: [{ id: "r1", connectionId: connection.id, name: {}, method: 123, tags: [null, "标签"] }],
     searchMetadata: {
       [connection.id]: {

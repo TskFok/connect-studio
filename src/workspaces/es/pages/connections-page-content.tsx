@@ -14,19 +14,17 @@ import { SshProfileDialog } from "../components/connections/ssh-profile-dialog";
 import { EsSheetNavigation, type EsWorkspaceSection } from "../components/es-sheet-navigation";
 import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import {
-  getAuthSecretFromForm,
-  getSshTunnelForProfile,
-  validateConnectionSecurity,
-  validateSshHostKey,
-} from "../lib/connection-security";
-import { buildSshTunnelConfig, getSshSecretFromForm } from "../lib/connections";
-import {
+  connectionToForm,
   defaultConnectionForm,
   defaultSshForm,
+  formToConnectionInput,
+  formToSshProfileInput,
   getConnectionEditorLeaveBehavior,
   isConnectionFormDirty,
   isConnectionFormIncomplete,
   isSshFormIncomplete,
+  savedConnectionInput,
+  sshProfileToForm,
   type ConnectionEditorLeaveReason,
   type ConnectionEditorMode,
 } from "../lib/connection-form";
@@ -48,8 +46,8 @@ import {
 } from "../lib/errors";
 import { testConnection } from "../lib/http-client";
 import {
+  testEsSshProfile,
   trustTerminalSshHostKey,
-  validateSshTunnel,
   validateTerminalSshTunnel,
 } from "../lib/tauri";
 import { useAppState } from "../providers/app-state";
@@ -73,30 +71,6 @@ function compareConnections(left: ConnectionProfile, right: ConnectionProfile) {
   return asString(right.lastUsedAt).localeCompare(asString(left.lastUsedAt)) || zhNameSorter.compare(asString(left.name), asString(right.name));
 }
 
-function buildConnectionFormValues(
-  connection: ConnectionProfile,
-  password: string | null,
-): ConnectionFormValues {
-  const authType = connection.auth?.type ?? "basic";
-  return {
-    name: connection.name,
-    baseUrl: connection.baseUrl,
-    authType,
-    username: connection.username,
-    password: authType === "basic" ? password ?? "" : "",
-    apiKey: authType === "apiKey" ? password ?? "" : "",
-    bearerToken: authType === "bearer" ? password ?? "" : "",
-    tlsMode: connection.tls?.mode ?? (connection.insecureTls ? "insecure" : "default"),
-    tlsCaPath: connection.tls?.caPath ?? "",
-    tlsFingerprint: connection.tls?.fingerprint ?? "",
-    insecureTls: connection.insecureTls || connection.tls?.mode === "insecure",
-    environment: connection.environment ?? "dev",
-    readonly: connection.readonly ?? false,
-    allowInsecureProductionTls: false,
-    sshProfileId: connection.sshProfileId ?? "",
-  };
-}
-
 export function ConnectionsPage() {
   const navigate = useNavigate();
   const location = useLocation();
@@ -112,8 +86,6 @@ export function ConnectionsPage() {
     deleteConnection,
     deleteSshProfile,
     setCurrentConnection,
-    getPassword,
-    getSshSecret,
     getSshProfileForConnection,
     refreshTerminalSshHosts,
     recordErrorLog,
@@ -161,41 +133,8 @@ export function ConnectionsPage() {
   const editorDirty = isConnectionFormDirty(connectionFormValues, formSnapshot);
 
   const sshSaveMutation = useMutation({
-    mutationFn: async (payload: typeof sshFormValues) => {
-      const sshTunnel = buildSshTunnelConfig(payload);
-      const sshSecret = getSshSecretFromForm(payload) || null;
-      const result = await validateSshTunnel({
-        sshTunnel: {
-          ...sshTunnel,
-          hostKeyPolicy: editingSshProfile?.hostKeyPolicy ?? "trustOnFirstUse",
-          trustedHostKeySha256: editingSshProfile?.trustedHostKeySha256 ?? null,
-        },
-        sshSecret,
-      });
-
-      if (!result.ok) {
-        throw new DetailedError(result.errorMessage?.trim() || "SSH 通道验证失败", result.diagnostics ?? []);
-      }
-
-      const timestamp = new Date().toISOString();
-      const profileForValidation: SshProfile =
-        editingSshProfile ?? {
-          id: "temporary",
-          name: payload.name.trim() || sshTunnel.host,
-          tunnel: sshTunnel,
-          createdAt: timestamp,
-          updatedAt: timestamp,
-          lastVerifiedAt: timestamp,
-          hostKeyPolicy: "trustOnFirstUse",
-          trustedHostKeySha256: null,
-        };
-      const hostKeyValidation = validateSshHostKey(profileForValidation, result.hostKeySha256 ?? null);
-      if (!hostKeyValidation.ok) {
-        throw new DetailedError(hostKeyValidation.errorMessage ?? "SSH 主机指纹校验失败", result.diagnostics ?? []);
-      }
-
-      return upsertSshProfile(payload, editingSshProfile?.id, hostKeyValidation.trustedHostKeySha256);
-    },
+    mutationFn: async (payload: typeof sshFormValues) =>
+      upsertSshProfile(formToSshProfileInput(payload, editingSshProfile?.id)),
     onSuccess(profile) {
       toast.success(editingSshProfile ? "SSH 通道已更新。" : "SSH 通道已验证并保存。");
       setConnectionFormValues((current) => ({ ...current, sshProfileId: profile.id }));
@@ -218,55 +157,9 @@ export function ConnectionsPage() {
 
   const saveMutation = useMutation({
     mutationFn: async (payload: ConnectionFormValues) => {
-      const sshProfile = payload.sshProfileId.trim()
-        ? sshProfiles.find((item) => item.id === payload.sshProfileId.trim()) ?? null
-        : null;
-      const sshSecret = await getSshSecret(sshProfile);
-      const securityValidation = validateConnectionSecurity({
-        id: editingConnection?.id ?? "temporary",
-        name: payload.name.trim() || payload.baseUrl.trim(),
-        baseUrl: payload.baseUrl,
-        username: payload.username,
-        auth: { type: payload.authType },
-        tls: {
-          mode: payload.tlsMode,
-          caPath: payload.tlsCaPath.trim() || undefined,
-          fingerprint: payload.tlsFingerprint.trim() || undefined,
-        },
-        environment: payload.environment,
-        readonly: payload.readonly,
-        insecureTls: payload.tlsMode === "insecure" || payload.insecureTls,
-        sshProfileId: payload.sshProfileId.trim() || null,
-        createdAt: new Date().toISOString(),
-        updatedAt: new Date().toISOString(),
-        lastUsedAt: new Date().toISOString(),
-      }, { allowInsecureProductionTls: payload.allowInsecureProductionTls });
-      if (!securityValidation.ok) {
-        throw new DetailedError(securityValidation.warnings[0] ?? "连接安全配置无效", securityValidation.warnings);
-      }
-
-      await testConnection(
-        {
-          baseUrl: payload.baseUrl,
-          username: payload.username,
-          auth: { type: payload.authType },
-          tls: {
-            mode: payload.tlsMode,
-            caPath: payload.tlsCaPath.trim() || undefined,
-            fingerprint: payload.tlsFingerprint.trim() || undefined,
-          },
-          environment: payload.environment,
-          readonly: payload.readonly,
-          insecureTls: payload.tlsMode === "insecure" || payload.insecureTls,
-          // 绑定的 SSH 主机读取不到时据此拒绝验证，避免绕过隧道直连并发送凭据。
-          sshProfileId: payload.sshProfileId.trim() || null,
-        },
-        getAuthSecretFromForm(payload),
-        sshSecret,
-        getSshTunnelForProfile(sshProfile),
-      );
-
-      return upsertConnection(payload, editingConnection?.id);
+      const input = formToConnectionInput(payload, editingConnection?.id);
+      await testConnection(input);
+      return upsertConnection(input);
     },
     onSuccess() {
       toast.success(editingConnection ? "连接已更新。" : "连接已保存。");
@@ -309,7 +202,7 @@ export function ConnectionsPage() {
       return;
     }
     if (next.mode === "edit" && next.connection) {
-      void loadConnectionIntoEditor(next.connection);
+      loadConnectionIntoEditor(next.connection);
       return;
     }
     resetEditorToIdle();
@@ -352,9 +245,8 @@ export function ConnectionsPage() {
     applyEditorDestination(next);
   }
 
-  async function loadConnectionIntoEditor(connection: ConnectionProfile) {
-    const password = await getPassword(connection);
-    const nextValues = buildConnectionFormValues(connection, password);
+  function loadConnectionIntoEditor(connection: ConnectionProfile) {
+    const nextValues = connectionToForm(connection);
     setEditingConnection(connection);
     setConnectionFormValues(nextValues);
     setFormSnapshot(nextValues);
@@ -367,19 +259,9 @@ export function ConnectionsPage() {
     setSshDialogOpen(true);
   }
 
-  async function openEditSshDialog(profile: SshProfile) {
-    const sshSecret = await getSshSecret(profile);
+  function openEditSshDialog(profile: SshProfile) {
     setEditingSshProfile(profile);
-    setSshFormValues({
-      name: profile.name,
-      sshHost: profile.tunnel.host,
-      sshPort: String(profile.tunnel.port),
-      sshUsername: profile.tunnel.username,
-      sshAuthMethod: profile.tunnel.authMethod,
-      sshPassword: profile.tunnel.authMethod === "password" ? sshSecret ?? "" : "",
-      sshPrivateKeyPath: profile.tunnel.privateKeyPath,
-      sshPassphrase: profile.tunnel.authMethod === "privateKey" ? sshSecret ?? "" : "",
-    });
+    setSshFormValues(sshProfileToForm(profile));
     setSshDialogOpen(true);
   }
 
@@ -468,19 +350,9 @@ export function ConnectionsPage() {
         return;
       }
 
-      const sshSecret = await getSshSecret(profile);
-      const result = await validateSshTunnel({
-        sshTunnel: getSshTunnelForProfile(profile)!,
-        sshSecret,
-      });
-
+      const result = await testEsSshProfile(profile.id);
       if (!result.ok) {
         throw new DetailedError(result.errorMessage?.trim() || "SSH 通道测试失败", result.diagnostics ?? []);
-      }
-
-      const hostKeyValidation = validateSshHostKey(profile, result.hostKeySha256 ?? null);
-      if (!hostKeyValidation.ok) {
-        throw new DetailedError(hostKeyValidation.errorMessage ?? "SSH 主机指纹校验失败", result.diagnostics ?? []);
       }
 
       toast.success("SSH 通道测试成功。");
@@ -509,27 +381,7 @@ export function ConnectionsPage() {
   async function runSavedConnectionTest(connection: ConnectionProfile) {
     setTestingConnectionId(connection.id);
     try {
-      const sshProfile = getSshProfileForConnection(connection);
-      const [password, sshSecret] = await Promise.all([getPassword(connection), getSshSecret(sshProfile)]);
-      if (!password) {
-        throw new Error("未找到已保存密码，请编辑连接后重新保存。");
-      }
-
-      await testConnection(
-        {
-          baseUrl: connection.baseUrl,
-          username: connection.username,
-          auth: connection.auth,
-          tls: connection.tls,
-          environment: connection.environment,
-          readonly: connection.readonly,
-          insecureTls: connection.insecureTls,
-          sshProfileId: connection.sshProfileId,
-        },
-        password,
-        sshSecret,
-        getSshTunnelForProfile(sshProfile),
-      );
+      await testConnection(savedConnectionInput(connection));
       toast.success("连接测试成功。");
     } catch (error) {
       const message = extractUnknownErrorMessage(error, "连接测试失败");
@@ -680,16 +532,14 @@ export function ConnectionsPage() {
                 sshProfiles={sortedSshProfiles}
                 selectedSshProfile={selectedSshProfile}
                 saving={saveMutation.isPending}
-                incomplete={isConnectionFormIncomplete(connectionFormValues)}
+                incomplete={isConnectionFormIncomplete(connectionFormValues, editorMode)}
                 testingSshProfileId={testingSshProfileId}
                 onCreate={openCreateConnection}
                 onCancel={handleCancelEditor}
                 onSave={() => saveMutation.mutate(connectionFormValues)}
                 onChange={setConnectionFormValues}
                 onCreateSsh={openCreateSshDialog}
-                onEditSsh={(profile) => {
-                  void openEditSshDialog(profile);
-                }}
+                onEditSsh={openEditSshDialog}
                 onTestSsh={(profile) => {
                   void runSavedSshProfileTest(profile);
                 }}

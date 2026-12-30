@@ -158,8 +158,6 @@ describe("StatusPanel", () => {
     recordStatusSnapshot.mockReset();
     useAppStateMock.mockReturnValue({
       currentConnection: connection,
-      getPassword: vi.fn(async () => "secret"),
-      getSshSecret: vi.fn(async () => null),
       getSshProfileForConnection: vi.fn(() => null),
       recordErrorLog,
       recordStatusSnapshot,
@@ -220,6 +218,8 @@ describe("StatusPanel", () => {
       expect(fetchClusterOverviewMock).toHaveBeenCalledTimes(1);
     });
 
+    // 读取期间刷新按钮不可用，等上一次读取结束后再点击。
+    await waitFor(() => expect(screen.getByRole("button", { name: /刷新状态/ })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /刷新状态/ }));
 
     await waitFor(() => {
@@ -251,6 +251,8 @@ describe("StatusPanel", () => {
     expect(recordErrorLog).toHaveBeenCalledTimes(1);
 
     const requestCountBeforeRefresh = fetchClusterOverviewMock.mock.calls.length;
+    // 读取期间刷新按钮不可用，等上一次读取结束后再点击。
+    await waitFor(() => expect(screen.getByRole("button", { name: /刷新状态/ })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /刷新状态/ }));
     await waitFor(() => {
       expect(fetchClusterOverviewMock).toHaveBeenCalledTimes(requestCountBeforeRefresh + 1);
@@ -355,6 +357,8 @@ describe("StatusPanel", () => {
     });
     expect(recordStatusSnapshot).not.toHaveBeenCalled();
 
+    // 读取期间刷新按钮不可用，等上一次读取结束后再点击。
+    await waitFor(() => expect(screen.getByRole("button", { name: /刷新状态/ })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /刷新状态/ }));
 
     await waitFor(() => {

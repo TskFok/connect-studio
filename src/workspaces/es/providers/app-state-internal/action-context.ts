@@ -1,4 +1,3 @@
-import type { SshProfile } from "../../types/connections";
 import type { ConnectionSearchMetadata } from "../../types/requests";
 import { AppStateShape } from "./types";
 import type { Dispatch, MutableRefObject, SetStateAction } from "react";
@@ -14,5 +13,4 @@ export type AppStateActionContext = {
   metadataFetchInFlight: MutableRefObject<Map<string, Promise<ConnectionSearchMetadata>>>;
   metadataGeneration: MutableRefObject<Map<string, number>>;
   committedState: MutableRefObject<AppStateShape>;
-  mergedSshProfilesRef: MutableRefObject<SshProfile[]>;
 };

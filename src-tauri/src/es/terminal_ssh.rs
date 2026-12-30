@@ -2,8 +2,8 @@
 
 use super::{
     base64_encode, build_request_failed_payload, fingerprint_matches,
-    perform_ssh_http_request_registered, ssh_transport, ConnectionAuthConfig, ConnectionTlsConfig,
-    HttpResponsePayload, SshHttpRequest, SshTarget,
+    perform_ssh_http_request_registered, ssh_transport, EsHttpRequest, HttpResponsePayload,
+    SshTarget,
 };
 use crate::shared::ssh_transport::known_hosts::{
     save_confirmed_key, HostKeyStatus, KnownHost, KnownHostsError,
@@ -11,32 +11,12 @@ use crate::shared::ssh_transport::known_hosts::{
 use crate::shared::ssh_transport::{ConnectOptions, Handshake, SshHost};
 use crate::shared::terminal_hosts::TerminalHosts;
 use russh::keys::{HashAlg, PublicKey};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tauri::State;
-
-#[derive(Debug, Clone, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ExecuteTerminalSshHttpRequestPayload {
-    pub(crate) request_id: Option<String>,
-    pub(crate) terminal_ssh_connection_id: String,
-    pub(crate) base_url: String,
-    pub(crate) url: String,
-    pub(crate) method: String,
-    pub(crate) auth: Option<ConnectionAuthConfig>,
-    pub(crate) username: String,
-    pub(crate) password: String,
-    pub(crate) auth_secret: Option<String>,
-    pub(crate) body_text: String,
-    pub(crate) content_type: Option<String>,
-    pub(crate) insecure_tls: bool,
-    pub(crate) tls: Option<ConnectionTlsConfig>,
-    pub(crate) read_mode: Option<String>,
-    pub(crate) preview_bytes: Option<usize>,
-}
 
 #[derive(Debug, Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -251,8 +231,8 @@ pub(crate) async fn trust_terminal_ssh_host_key(
 }
 
 /// 每次请求都重新读取信任记录：终端清除或撤销密钥后，会话池中的旧会话不再匹配。
-fn perform_terminal_request(
-    request: SshHttpRequest,
+pub(super) fn perform_terminal_request(
+    request: EsHttpRequest,
     host: &SshHost,
     known_hosts_path: &Path,
     registration: ssh_transport::Registration,
@@ -279,47 +259,6 @@ fn perform_terminal_request(
         .unwrap_or_else(|error| build_request_failed_payload(error.message, error.diagnostics))
 }
 
-#[tauri::command]
-pub(crate) async fn execute_es_terminal_ssh_http_request(
-    hosts: State<'_, Arc<dyn TerminalHosts>>,
-    payload: ExecuteTerminalSshHttpRequestPayload,
-) -> Result<HttpResponsePayload, String> {
-    let host = match hosts.resolve(&payload.terminal_ssh_connection_id).await {
-        Ok(host) => host,
-        Err(error) => return Ok(build_request_failed_payload(error.to_string(), vec![])),
-    };
-    let known_hosts_path = match hosts.known_hosts_path() {
-        Ok(path) => path,
-        Err(error) => return Ok(build_request_failed_payload(error, vec![])),
-    };
-    let request = SshHttpRequest {
-        request_id: payload.request_id,
-        base_url: payload.base_url,
-        url: payload.url,
-        method: payload.method,
-        auth: payload.auth,
-        username: payload.username,
-        password: payload.password,
-        auth_secret: payload.auth_secret,
-        body_text: payload.body_text,
-        content_type: payload.content_type,
-        insecure_tls: payload.insecure_tls,
-        tls: payload.tls,
-        read_mode: payload.read_mode,
-        preview_bytes: payload.preview_bytes,
-    };
-
-    let deadline = Instant::now() + ssh_transport::TOTAL_TIMEOUT;
-    let registration = ssh_transport::Registration::new(request.request_id.clone())?;
-    let permit = ssh_transport::admit(&registration.cancel, deadline).await?;
-    let wait_cancel = registration.cancel.clone();
-    let work = tauri::async_runtime::spawn_blocking(move || {
-        let _permit = permit;
-        perform_terminal_request(request, &host, &known_hosts_path, registration, deadline)
-    });
-    ssh_transport::await_work(&wait_cancel, deadline, work).await
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -335,10 +274,12 @@ mod tests {
         server: TestServer,
         host: SshHost,
         directory: tempfile::TempDir,
+        _pool: parking_lot::ReentrantMutexGuard<'static, ()>,
     }
 
     impl Fixture {
         fn start(keys: Vec<PrivateKey>) -> Self {
+            let pool = ssh_transport::POOL_TESTS.lock();
             let require = Require::Password("secret".into());
             let server =
                 ssh_transport::SSH_RUNTIME.block_on(TestServer::start_with_keys(require, keys));
@@ -352,6 +293,7 @@ mod tests {
                 server,
                 host,
                 directory: tempfile::tempdir().unwrap(),
+                _pool: pool,
             }
         }
 
@@ -389,7 +331,7 @@ mod tests {
                     b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}",
                 );
             });
-            let request = SshHttpRequest {
+            let request = EsHttpRequest {
                 request_id: None,
                 base_url: url.clone(),
                 url,

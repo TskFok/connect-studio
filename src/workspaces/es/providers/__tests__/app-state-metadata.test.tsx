@@ -3,14 +3,13 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConnectionProfile } from "../../types/connections";
 import type { ConnectionSearchMetadata } from "../../types/requests";
-const { readStorage, fetchTargets, fetchMetadata, loadVault } = vi.hoisted(() => ({
-  readStorage: vi.fn(), fetchTargets: vi.fn(), fetchMetadata: vi.fn(), loadVault: vi.fn(),
+const { readStorage, fetchTargets, fetchMetadata } = vi.hoisted(() => ({
+  readStorage: vi.fn(), fetchTargets: vi.fn(), fetchMetadata: vi.fn(),
 }));
 vi.mock("../../lib/storage", async (original) => ({ ...await original<typeof import("../../lib/storage")>(), readAppStorage: readStorage, writeAppStorage: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("../../lib/http-client", async (original) => ({ ...await original<typeof import("../../lib/http-client")>(), fetchTargetMappingFields: fetchTargets, fetchConnectionSearchMetadata: fetchMetadata }));
 vi.mock("../../lib/tauri", () => ({
-  loadSecretsVault: loadVault, getConnectionPassword: vi.fn().mockResolvedValue("placeholder"),
-  getConnectionSecret: vi.fn().mockResolvedValue("user:placeholder"), getConnectionSshSecret: vi.fn().mockResolvedValue(null),
+  loadEsConnections: async () => ({ connections: [], sshProfiles: [], secretsAvailable: true }), getAiApiKeyStatus: async () => "none",
 }));
 import { AppStateProvider, useAppState } from "../app-state";
 import { createEmptyStorage } from "../../lib/storage";
@@ -33,7 +32,7 @@ async function openState() {
   await waitFor(() => expect(hook.result.current.ready).toBe(true)); return hook;
 }
 beforeEach(() => {
-  vi.clearAllMocks(); seed(); loadVault.mockResolvedValue({ aiApiKeyConfigured: false, migratedLegacyEntries: 0 });
+  vi.clearAllMocks(); seed();
   fetchTargets.mockResolvedValue({ requestedNames: ["alias"], fieldsByIndex: { one: ["price"], two: ["buyer"] } });
   fetchMetadata.mockResolvedValue(metadata());
 });

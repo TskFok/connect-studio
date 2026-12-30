@@ -6,10 +6,6 @@ import {
   normalizeResponsePreviewBytes,
   normalizeResponseSnapshot,
 } from "../../lib/response-snapshot";
-import {
-  normalizeConnectionProfileSecurity,
-  normalizeSshProfileSecurity,
-} from "../../lib/connection-security";
 import type { AiAnalysisSettings } from "../../types/ai-settings";
 import { DEFAULT_AI_ANALYSIS_SETTINGS } from "../../types/ai-settings";
 import type { AiAnalysisHistoryEntry } from "../../types/ai-analysis-history";
@@ -32,11 +28,7 @@ import {
 import {
   normalizeClusterMetadata,
 } from "../../lib/console-autocomplete/capabilities";
-import type {
-  ConnectionProfile,
-  SshProfile,
-  SshTunnelConfig,
-} from "../../types/connections";
+import type { SshProfile } from "../../types/connections";
 import type {
   ConnectionSearchMetadata,
   ConsoleDraft,
@@ -92,32 +84,6 @@ export function appendLocalLogEntry(logs: ErrorLogEntry[], entry: ErrorLogEntry)
 }
 
 export const STORED_DATE_FALLBACK = new Date(0).toISOString();
-
-export function normalizeStoredTunnel(value: SshTunnelConfig | null | undefined): SshTunnelConfig | null {
-  if (!isRecord(value) || typeof value.host !== "string" || typeof value.username !== "string"
-    || !Number.isInteger(value.port) || value.port < 1 || value.port > 65535
-    || (value.authMethod !== "password" && value.authMethod !== "privateKey")) return null;
-
-  return { ...value, privateKeyPath: asString(value.privateKeyPath) };
-}
-
-export function normalizeStoredConnection(connection: ConnectionProfile) {
-  const sshTunnel = normalizeStoredTunnel(connection.sshTunnel);
-  const sshProfileId = asString(connection.sshProfileId) || (connection.sshTunnel ? connection.id : null);
-  const createdAt = asString(connection.createdAt, STORED_DATE_FALLBACK);
-  const updatedAt = asString(connection.updatedAt, createdAt);
-  return normalizeConnectionProfileSecurity({
-    ...connection,
-    name: asString(connection.name, connection.id),
-    baseUrl: asString(connection.baseUrl),
-    username: asString(connection.username),
-    createdAt,
-    updatedAt,
-    lastUsedAt: asString(connection.lastUsedAt, updatedAt),
-    sshProfileId,
-    sshTunnel,
-  } satisfies ConnectionProfile);
-}
 
 export function normalizeStoredDraft(draft: LegacyStoredDraft): ConsoleDraft {
   return {
@@ -183,38 +149,6 @@ export function normalizeStoredSearchMetadata(
   } satisfies ConnectionSearchMetadata);
 }
 
-export function normalizeStoredSshProfile(profile: SshProfile) {
-  const tunnel = normalizeStoredTunnel(profile.tunnel);
-  if (!tunnel) return null;
-  const createdAt = asString(profile.createdAt, STORED_DATE_FALLBACK);
-  const updatedAt = asString(profile.updatedAt, createdAt);
-  return normalizeSshProfileSecurity({
-    ...profile,
-    tunnel,
-    name: asString(profile.name).trim() || `${tunnel.username}@${tunnel.host}`,
-    createdAt,
-    updatedAt,
-    lastVerifiedAt: asString(profile.lastVerifiedAt, updatedAt),
-  } satisfies SshProfile);
-}
-
-export function buildLegacySshProfile(connection: ConnectionProfile) {
-  if (!connection.sshTunnel) {
-    return null;
-  }
-
-  return {
-    id: connection.id,
-    name: `${connection.name} SSH`,
-    tunnel: connection.sshTunnel,
-    createdAt: connection.createdAt,
-    updatedAt: connection.updatedAt,
-    lastVerifiedAt: connection.updatedAt,
-    hostKeyPolicy: "trustOnFirstUse",
-    trustedHostKeySha256: null,
-  } satisfies SshProfile;
-}
-
 export function removeConnectionsFromState(current: AppStateShape, connectionIds: Set<string>) {
   const next = removeConnectionsFromStorage(current, connectionIds);
   return next ? normalizeState(next) : current;
@@ -244,8 +178,8 @@ export function normalizeAiAnalysisHistory(history: AiAnalysisHistoryEntry[] | n
 export function normalizeState(state: AppStateShape): AppStateShape {
   const responsePreviewBytes = normalizeResponsePreviewBytes(state.settings?.responsePreviewBytes);
 
-  const normalizedConnections = [...(state.connections ?? [])]
-    .map(normalizeStoredConnection)
+  // 连接与 SSH 通道已由 Rust 补全字段。
+  const normalizedConnections = [...state.connections]
     .sort((left, right) => right.lastUsedAt.localeCompare(left.lastUsedAt));
 
   const connectionIds = new Set(normalizedConnections.map((connection) => connection.id));
@@ -255,17 +189,6 @@ export function normalizeState(state: AppStateShape): AppStateShape {
       .map(([connectionId, cache]) => [connectionId, normalizeStoredSearchMetadata(cache, connectionIds, connectionVersions.get(connectionId))] as const)
       .filter((entry): entry is readonly [string, ConnectionSearchMetadata] => Boolean(entry[1])),
   );
-
-  const normalizedSshProfiles = [...(state.sshProfiles ?? [])].map(normalizeStoredSshProfile)
-    .filter((profile): profile is SshProfile => profile !== null);
-  const sshProfilesById = new Map(normalizedSshProfiles.map((profile) => [profile.id, profile]));
-
-  normalizedConnections.forEach((connection) => {
-    const legacyProfile = buildLegacySshProfile(connection);
-    if (legacyProfile && !sshProfilesById.has(legacyProfile.id)) {
-      sshProfilesById.set(legacyProfile.id, legacyProfile);
-    }
-  });
 
   const nextRequests = assignMissingSortOrders(
     (state.requests ?? [])
@@ -316,7 +239,7 @@ export function normalizeState(state: AppStateShape): AppStateShape {
 
   return {
     connections: normalizedConnections,
-    sshProfiles: [...sshProfilesById.values()].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
+    sshProfiles: [...state.sshProfiles].sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)),
     requests: nextRequests,
     searchMetadata: normalizedSearchMetadata,
     drafts: nextDrafts,
@@ -398,8 +321,6 @@ export function terminalHostToSshProfile(host: TerminalSshHostSummary): SshProfi
       username: host.username,
       authMethod,
       privateKeyPath: "",
-      hostKeyPolicy: "strict",
-      trustedHostKeySha256: null,
       terminalSshConnectionId: host.id,
     },
     createdAt,

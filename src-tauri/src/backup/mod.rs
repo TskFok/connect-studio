@@ -3,7 +3,7 @@
 //! 各工作台的数据只通过其 `backup` 模块读写，`module_dependencies` 测试会检查这一点。
 //!
 //! 加锁顺序固定为：整体备份操作 → Redis CLI（仅还原）→ Redis 连接配置 → 数据库连接文件
-//! → Redis 连接标签 → 终端库。
+//! → Redis 连接标签 → ES 连接 → 终端库。
 
 use aes_gcm::{
     aead::{Aead, KeyInit, Payload as AeadPayload},
@@ -245,11 +245,12 @@ fn with_databases<R: Runtime, T>(
 }
 
 fn snapshot<R: Runtime>(app: &AppHandle<R>) -> Result<Backup, String> {
-    // 两个存储的锁持有到函数结束，各部分内容来自同一时刻。
+    // 各存储的锁持有到函数结束，各部分内容来自同一时刻。
     let database = database::Storage::lock(app);
     let redis = redis::Storage::lock(app);
     let redis_backup = redis.read()?;
-    let elasticsearch = es::Storage::open(app)?.read()?;
+    let elasticsearch_storage = es::Storage::open(app)?;
+    let elasticsearch = elasticsearch_storage.read()?;
     let database_backup = database.read()?;
     with_databases(app, |conn| {
         let transaction = conn.transaction().map_err(sql_error)?;

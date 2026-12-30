@@ -1,6 +1,5 @@
 import { useMutation } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { getSshTunnelForProfile } from "../../lib/connection-security";
 import {
   buildConnectionLogContextFromProfile,
   buildRequestLogContext,
@@ -29,8 +28,6 @@ export function useConsoleRun({
   savedRunContextRef,
   responsePreviewBytes,
   getSshProfileForConnection,
-  getPassword,
-  getSshSecret,
   flushAppState,
   saveRequestFromDraft,
   recordErrorLog,
@@ -39,8 +36,6 @@ export function useConsoleRun({
   savedRunContextRef: MutableRefObject<{ connectionId: string; requestId: string; signal: AbortSignal } | null>;
   responsePreviewBytes: number;
   getSshProfileForConnection: AppStateActions["getSshProfileForConnection"];
-  getPassword: AppStateActions["getPassword"];
-  getSshSecret: AppStateActions["getSshSecret"];
   flushAppState: AppStateActions["flushAppState"];
   saveRequestFromDraft: AppStateActions["saveRequestFromDraft"];
   recordErrorLog: AppStateActions["recordErrorLog"];
@@ -48,14 +43,6 @@ export function useConsoleRun({
 }) {
   return useMutation({
     mutationFn: async (payload: RunPayload) => {
-      const sshProfile = getSshProfileForConnection(payload.connection);
-      const [password, sshSecret] = await Promise.all([getPassword(payload.connection), getSshSecret(sshProfile)]);
-
-      checkRequestAbort(payload.signal);
-      if (!password) {
-        throw new Error("当前连接未找到已保存密码，请回到连接页重新保存。");
-      }
-
       const requests = parseConsoleRequests(payload.content);
       let lastResponse: ResponseSnapshot | null = null;
       for (const [index, request] of requests.entries()) {
@@ -75,7 +62,7 @@ export function useConsoleRun({
           }
         }
 
-        lastResponse = await executeConsoleRequest(payload.connection, { password, sshSecret }, request, getSshTunnelForProfile(sshProfile), {
+        lastResponse = await executeConsoleRequest(payload.connection, request, {
           responsePreviewBytes,
           signal: payload.signal,
         });

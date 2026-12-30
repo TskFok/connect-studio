@@ -1,13 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConnectionProfile } from "../../types/connections";
 
-const { executeEsHttpRequestMock } = vi.hoisted(() => ({
-  executeEsHttpRequestMock: vi.fn(),
+const { sendEsRequestMock } = vi.hoisted(() => ({
+  sendEsRequestMock: vi.fn(),
 }));
 
 vi.mock("../tauri", () => ({
-  executeEsHttpRequest: executeEsHttpRequestMock,
-  executeSshHttpRequest: vi.fn(),
+  sendEsRequest: sendEsRequestMock,
 }));
 
 import { fetchClusterOverview, fetchIndicesStatus, fetchOperationsStatus } from "../http-client";
@@ -39,9 +38,9 @@ function okResponse(body: unknown) {
 
 describe("server status probes", () => {
   beforeEach(() => {
-    executeEsHttpRequestMock.mockReset();
-    executeEsHttpRequestMock.mockImplementation(async (payload: { url: string }) => {
-      if (payload.url.includes("/_cluster/health")) {
+    sendEsRequestMock.mockReset();
+    sendEsRequestMock.mockImplementation(async (payload: { path: string }) => {
+      if (payload.path.includes("/_cluster/health")) {
         return okResponse({
           cluster_name: "logs",
           status: "green",
@@ -62,7 +61,7 @@ describe("server status probes", () => {
         });
       }
 
-      if (payload.url.includes("/_cat/indices")) {
+      if (payload.path.includes("/_cat/indices")) {
         return okResponse([
           {
             health: "green",
@@ -78,7 +77,7 @@ describe("server status probes", () => {
         ]);
       }
 
-      if (payload.url.includes("/_nodes/stats")) {
+      if (payload.path.includes("/_nodes/stats")) {
         return okResponse({ nodes: {} });
       }
 
@@ -92,75 +91,75 @@ describe("server status probes", () => {
   });
 
   it("fetchClusterOverview only probes cluster health", async () => {
-    const status = await fetchClusterOverview(connection, { password: "secret" });
-    const requestedUrls = executeEsHttpRequestMock.mock.calls.map(
-      ([payload]) => (payload as { url: string }).url,
+    const status = await fetchClusterOverview(connection);
+    const requestedUrls = sendEsRequestMock.mock.calls.map(
+      ([payload]) => (payload as { path: string }).path,
     );
 
-    expect(requestedUrls).toEqual(["https://es.example.com:9200/_cluster/health?level=indices"]);
+    expect(requestedUrls).toEqual(["/_cluster/health?level=indices"]);
     expect(status.cluster.name).toBe("logs");
     expect(status.summary.shardCounts.started).toBe(2);
   });
 
   it("fetchIndicesStatus only probes cat indices", async () => {
-    const status = await fetchIndicesStatus(connection, { password: "secret" });
-    const requestedUrls = executeEsHttpRequestMock.mock.calls.map(
-      ([payload]) => (payload as { url: string }).url,
+    const status = await fetchIndicesStatus(connection);
+    const requestedUrls = sendEsRequestMock.mock.calls.map(
+      ([payload]) => (payload as { path: string }).path,
     );
 
     expect(requestedUrls).toEqual([
-      "https://es.example.com:9200/_cat/indices?format=json&bytes=b&expand_wildcards=all&h=health,status,index,pri,rep,docs.count,docs.deleted,store.size,pri.store.size",
+      "/_cat/indices?format=json&bytes=b&expand_wildcards=all&h=health,status,index,pri,rep,docs.count,docs.deleted,store.size,pri.store.size",
     ]);
     expect(status.indices[0]?.name).toBe("orders");
   });
 
   it("fetchOperationsStatus only probes nodes stats", async () => {
-    const status = await fetchOperationsStatus(connection, { password: "secret" });
-    const requestedUrls = executeEsHttpRequestMock.mock.calls.map(
-      ([payload]) => (payload as { url: string }).url,
+    const status = await fetchOperationsStatus(connection);
+    const requestedUrls = sendEsRequestMock.mock.calls.map(
+      ([payload]) => (payload as { path: string }).path,
     );
 
     expect(requestedUrls).toEqual([
-      "https://es.example.com:9200/_nodes/stats/os,jvm,fs,thread_pool,breaker,indices/indexing,search,merge,refresh,segments",
+      "/_nodes/stats/os,jvm,fs,thread_pool,breaker,indices/indexing,search,merge,refresh,segments",
     ]);
     expect(status.operations.nodeCount).toBe(0);
   });
 
   it("does not call the other probes when cluster health fails", async () => {
-    executeEsHttpRequestMock.mockResolvedValue({
+    sendEsRequestMock.mockResolvedValue({
       ok: false,
       status: 403,
       statusText: "Forbidden",
       bodyText: "nope",
     });
 
-    await expect(fetchClusterOverview(connection, { password: "secret" })).rejects.toThrow(/权限/);
-    expect(executeEsHttpRequestMock).toHaveBeenCalledOnce();
+    await expect(fetchClusterOverview(connection)).rejects.toThrow(/权限/);
+    expect(sendEsRequestMock).toHaveBeenCalledOnce();
   });
 
   it("throws when the indices probe fails", async () => {
-    executeEsHttpRequestMock.mockResolvedValue({
+    sendEsRequestMock.mockResolvedValue({
       ok: false,
       status: 403,
       statusText: "Forbidden",
       bodyText: "nope",
     });
 
-    await expect(fetchIndicesStatus(connection, { password: "secret" })).rejects.toThrow(/权限/);
-    expect(executeEsHttpRequestMock).toHaveBeenCalledOnce();
+    await expect(fetchIndicesStatus(connection)).rejects.toThrow(/权限/);
+    expect(sendEsRequestMock).toHaveBeenCalledOnce();
   });
 
   it("returns a partial failure when the operations probe fails", async () => {
-    executeEsHttpRequestMock.mockResolvedValue({
+    sendEsRequestMock.mockResolvedValue({
       ok: false,
       status: 403,
       statusText: "Forbidden",
       bodyText: "nope",
     });
 
-    const status = await fetchOperationsStatus(connection, { password: "secret" });
+    const status = await fetchOperationsStatus(connection);
 
-    expect(executeEsHttpRequestMock).toHaveBeenCalledOnce();
+    expect(sendEsRequestMock).toHaveBeenCalledOnce();
     expect(status.operations.nodeCount).toBe(0);
     expect(status.partialFailures).toEqual([
       expect.stringContaining("探测 节点运维指标 /_nodes/stats/"),

@@ -11,7 +11,7 @@ vi.mock("@tauri-apps/api/core", () => ({
 import { executeAiHttpRequest, openAiHttpStream } from "../tauri";
 import { readOpenAiSseStream } from "../ai-sse";
 
-const payload = { url: "http://localhost/v1/chat/completions", method: "POST" };
+const payload = { url: "http://localhost/v1/chat/completions", method: "POST", apiKey: { action: "keep" as const } };
 let complete: () => void;
 let rejectInvoke: (reason: Error) => void;
 function event(kind: string, sequence: number, extra: object = {}) {
@@ -108,7 +108,7 @@ describe("AI Channel transport", () => {
     await expect(openAiHttpStream(payload, controller.signal)).rejects.toMatchObject({ name: "AbortError" });
     expect(invokeMock).not.toHaveBeenCalled();
     await executeAiHttpRequest(payload);
-    expect(invokeMock).toHaveBeenCalledWith("execute_ai_http_request", { payload }, undefined);
+    expect(invokeMock).toHaveBeenCalledWith("execute_ai_http_request", { input: payload }, undefined);
   });
 });
 

@@ -9,13 +9,9 @@ import { buildResponseSnapshot, normalizeResponsePreviewBytes } from "./response
 import { buildClusterOverview, buildIndicesStatus, buildOperationsStatus } from "./status";
 import { ensureTrailingSlashless } from "./utils";
 import { checkRequestAbort, isRequestAbort } from "./request-cancellation";
-import {
-  executeEsHttpRequest,
-  executeSshHttpRequest,
-  executeTerminalSshHttpRequest,
-  type TauriHttpResponse,
-} from "./tauri";
-import type { ConnectionProfile, SshTunnelConfig } from "../types/connections";
+import { probeEsConnection, sendEsRequest, type TauriHttpResponse } from "./tauri";
+import type { EsConnectionInput_Deserialize as EsConnectionInput, EsProbe } from "../../../ipc/bindings";
+import type { ConnectionProfile } from "../types/connections";
 import type { ParsedConsoleRequest } from "./console-parser";
 import type { ConnectionSearchClusterMetadata, ResponseSnapshot } from "../types/requests";
 import type { AdminExecutionResult, AdminOperation } from "../types/admin";
@@ -25,10 +21,10 @@ import type {
   OperationsStatusSnapshot,
 } from "../types/status";
 import { flattenMappingFields, flattenMappingFieldsByIndex } from "./console-autocomplete";
-import { normalizeConnectionProfileSecurity } from "./connection-security";
 import { normalizeConnectionBaseUrl } from "./connection-url";
 
 type ConnectionProbe = {
+  id: EsProbe;
   path: string;
   label: string;
   matches: (bodyText: string) => boolean;
@@ -40,33 +36,8 @@ type ProbeAttempt = {
   bodyText: string;
 };
 
-type RequestCredentials = {
-  password: string;
-  authSecret?: string;
-  sshSecret?: string | null;
-};
-
 export function normalizeBaseUrl(baseUrl: string) {
   return ensureTrailingSlashless(normalizeConnectionBaseUrl(baseUrl));
-}
-
-function resolveRequestUrl(baseUrl: string, path: string) {
-  const normalizedBaseUrl = normalizeBaseUrl(baseUrl);
-  if (path.startsWith("//") || path.includes("\\") || /[\u0000-\u001f\u007f]/.test(path)) {
-    throw new Error("请求路径无效，请使用当前连接下的路径。");
-  }
-  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  const target = /^https?:\/\//i.test(path) ? path : `${normalizedBaseUrl}${normalizedPath}`;
-  let url: URL;
-  try {
-    url = new URL(target);
-  } catch {
-    throw new Error("请求地址无效。");
-  }
-  if (url.username || url.password || url.origin !== new URL(normalizedBaseUrl).origin) {
-    throw new Error("请求地址必须与当前连接使用相同的协议、主机和端口，且不能内嵌凭据。");
-  }
-  return target;
 }
 
 function buildSnapshot(
@@ -87,21 +58,6 @@ function buildSnapshot(
     errorMessage: result.errorMessage ?? undefined,
     diagnostics: result.diagnostics ?? [],
   }, responsePreviewBytes);
-}
-
-function isInsecureTls(connection: ConnectionProfile) {
-  return connection.tls?.mode === "insecure" || connection.insecureTls;
-}
-
-function resolveAuthSecret(connection: ConnectionProfile, credentials: RequestCredentials) {
-  const normalized = normalizeConnectionProfileSecurity(connection);
-  if (credentials.authSecret) {
-    return credentials.authSecret;
-  }
-  if (normalized.auth.type === "basic") {
-    return `${normalized.username}:${credentials.password}`;
-  }
-  return credentials.password;
 }
 
 function parseJsonRecord(bodyText: string) {
@@ -643,9 +599,7 @@ function buildServerStatusDiagnostics(attempts: ServerStatusAttempt[]) {
 
 async function executeConsoleRequestRaw(
   connection: ConnectionProfile,
-  credentials: RequestCredentials,
   parsed: ParsedConsoleRequest,
-  sshTunnelOverride: SshTunnelConfig | null | undefined,
   readMode: "full" | "preview",
   previewBytes?: number,
   signal?: AbortSignal,
@@ -653,134 +607,47 @@ async function executeConsoleRequestRaw(
   checkRequestAbort(signal);
   const startedAt = performance.now();
   const executedAt = new Date().toISOString();
-  const sshTunnel = sshTunnelOverride ?? connection.sshTunnel ?? null;
-  if (connection.sshProfileId && !sshTunnel) {
-    throw new Error("此连接关联的 SSH 主机不可用，请在连接页检查配置。");
-  }
-  const normalizedConnection = normalizeConnectionProfileSecurity(connection);
-  const authSecret = resolveAuthSecret(normalizedConnection, credentials);
-
+  let response: TauriHttpResponse;
   try {
-    if (sshTunnel?.terminalSshConnectionId) {
-      const response = await executeTerminalSshHttpRequest({
-        terminalSshConnectionId: sshTunnel.terminalSshConnectionId,
-        baseUrl: normalizeBaseUrl(connection.baseUrl),
-        url: resolveRequestUrl(connection.baseUrl, parsed.path),
-        method: parsed.method,
-        auth: normalizedConnection.auth,
-        username: normalizedConnection.username,
-        password: credentials.password,
-        authSecret,
-        bodyText: parsed.bodyText,
-        contentType: parsed.contentType,
-        insecureTls: isInsecureTls(normalizedConnection),
-        tls: normalizedConnection.tls,
-        readMode,
-        previewBytes,
-      }, signal);
-
-      return {
-        response,
-        durationMs: Math.round(performance.now() - startedAt),
-        executedAt,
-      };
-    }
-
-    if (sshTunnel) {
-      const response = await executeSshHttpRequest({
-        baseUrl: normalizeBaseUrl(connection.baseUrl),
-        url: resolveRequestUrl(connection.baseUrl, parsed.path),
-        method: parsed.method,
-        auth: normalizedConnection.auth,
-        username: normalizedConnection.username,
-        password: credentials.password,
-        authSecret,
-        bodyText: parsed.bodyText,
-        contentType: parsed.contentType,
-        insecureTls: isInsecureTls(normalizedConnection),
-        tls: normalizedConnection.tls,
-        sshTunnel,
-        sshSecret: credentials.sshSecret ?? null,
-        readMode,
-        previewBytes,
-      }, signal);
-
-      return {
-        response,
-        durationMs: Math.round(performance.now() - startedAt),
-        executedAt,
-      };
-    }
-
-    const response = await executeEsHttpRequest({
-      baseUrl: normalizeBaseUrl(connection.baseUrl),
-      url: resolveRequestUrl(connection.baseUrl, parsed.path),
+    response = await sendEsRequest({
+      connectionId: connection.id,
       method: parsed.method,
-      auth: normalizedConnection.auth,
-      username: normalizedConnection.username,
-      password: credentials.password,
-      authSecret,
+      path: parsed.path,
       bodyText: parsed.bodyText,
       contentType: parsed.contentType,
-      insecureTls: isInsecureTls(normalizedConnection),
-      tls: normalizedConnection.tls,
       readMode,
       previewBytes,
-    });
-
-    return {
-      response: {
-        ok: response.ok,
-        status: response.status,
-        statusText: response.statusText,
-        bodyText: response.bodyText,
-        totalBytes: response.totalBytes,
-        truncated: response.truncated,
-        errorMessage: response.errorMessage,
-        diagnostics: response.diagnostics ?? [],
-      },
-      durationMs: Math.round(performance.now() - startedAt),
-      executedAt,
-    };
+    }, connection.sshProfileId ? signal : undefined);
   } catch (error) {
     if (isRequestAbort(error)) throw error;
     const message = extractUnknownErrorMessage(error, "请求失败");
-    return {
-      response: {
-        ok: false,
-        status: 0,
-        statusText: "REQUEST_FAILED",
-        bodyText: message,
-        errorMessage: message,
-        diagnostics: extractUnknownErrorDiagnostics(error),
-      },
-      durationMs: Math.round(performance.now() - startedAt),
-      executedAt,
+    response = {
+      ok: false,
+      status: 0,
+      statusText: "REQUEST_FAILED",
+      bodyText: message,
+      errorMessage: message,
+      diagnostics: extractUnknownErrorDiagnostics(error),
     };
   }
+  return { response, durationMs: Math.round(performance.now() - startedAt), executedAt };
 }
 
 export async function executeConsoleRequest(
   connection: ConnectionProfile,
-  credentials: RequestCredentials,
   parsed: ParsedConsoleRequest,
-  sshTunnelOverride?: SshTunnelConfig | null,
   options?: { responsePreviewBytes?: number; signal?: AbortSignal },
 ) {
-  const result = await executeConsoleRequestRaw(connection, credentials, parsed, sshTunnelOverride,
-    "preview", normalizeResponsePreviewBytes(options?.responsePreviewBytes), options?.signal);
+  const result = await executeConsoleRequestRaw(connection, parsed, "preview", normalizeResponsePreviewBytes(options?.responsePreviewBytes), options?.signal);
   return buildSnapshot(result.response, result.durationMs, result.executedAt, options?.responsePreviewBytes);
 }
 
 export async function executeAdminOperation(
   connection: ConnectionProfile,
-  credentials: RequestCredentials,
   operation: AdminOperation,
-  sshTunnelOverride?: SshTunnelConfig | null,
 ): Promise<AdminExecutionResult> {
   const result = await executeConsoleRequestRaw(
     connection,
-    credentials,
     {
       method: operation.method,
       path: operation.path,
@@ -789,7 +656,6 @@ export async function executeAdminOperation(
       bodyKind: operation.bodyText ? "json" : "empty",
       contentType: operation.bodyText ? "application/json" : null,
     },
-    sshTunnelOverride,
     "full",
   );
 
@@ -807,17 +673,13 @@ export async function executeAdminOperation(
 
 export async function fetchClusterOverview(
   connection: ConnectionProfile,
-  credentials: RequestCredentials,
-  sshTunnelOverride?: SshTunnelConfig | null,
 ): Promise<ClusterOverviewSnapshot> {
   const clusterAttempt = await runServerStatusProbe(
     connection,
-    credentials,
     {
       path: "/_cluster/health?level=indices",
       label: "集群健康",
     },
-    sshTunnelOverride,
   );
   if (!clusterAttempt.snapshot.ok) {
     throw new DetailedError(
@@ -834,17 +696,13 @@ export async function fetchClusterOverview(
 
 export async function fetchIndicesStatus(
   connection: ConnectionProfile,
-  credentials: RequestCredentials,
-  sshTunnelOverride?: SshTunnelConfig | null,
 ): Promise<IndicesStatusSnapshot> {
   const indicesAttempt = await runServerStatusProbe(
     connection,
-    credentials,
     {
       path: "/_cat/indices?format=json&bytes=b&expand_wildcards=all&h=health,status,index,pri,rep,docs.count,docs.deleted,store.size,pri.store.size",
       label: "索引状态",
     },
-    sshTunnelOverride,
   );
   if (!indicesAttempt.snapshot.ok) {
     throw new DetailedError(
@@ -861,17 +719,13 @@ export async function fetchIndicesStatus(
 
 export async function fetchOperationsStatus(
   connection: ConnectionProfile,
-  credentials: RequestCredentials,
-  sshTunnelOverride?: SshTunnelConfig | null,
 ): Promise<OperationsStatusSnapshot> {
   const nodesStatsAttempt = await runServerStatusProbe(
     connection,
-    credentials,
     {
       path: "/_nodes/stats/os,jvm,fs,thread_pool,breaker,indices/indexing,search,merge,refresh,segments",
       label: "节点运维指标",
     },
-    sshTunnelOverride,
   );
 
   return buildOperationsStatus({
@@ -883,13 +737,10 @@ export async function fetchOperationsStatus(
 
 async function runSearchMetadataProbe(
   connection: ConnectionProfile,
-  credentials: RequestCredentials,
   probe: SearchMetadataProbe,
-  sshTunnelOverride?: SshTunnelConfig | null,
 ) {
   const result = await executeConsoleRequestRaw(
     connection,
-    credentials,
     {
       method: "GET",
       path: probe.path,
@@ -898,7 +749,6 @@ async function runSearchMetadataProbe(
       bodyKind: "empty",
       contentType: null,
     },
-    sshTunnelOverride,
     "full",
   );
   const snapshot = buildSnapshot(result.response, result.durationMs, result.executedAt);
@@ -908,13 +758,10 @@ async function runSearchMetadataProbe(
 
 async function runServerStatusProbe(
   connection: ConnectionProfile,
-  credentials: RequestCredentials,
   probe: ServerStatusProbe,
-  sshTunnelOverride?: SshTunnelConfig | null,
 ) {
   const result = await executeConsoleRequestRaw(
     connection,
-    credentials,
     {
       method: "GET",
       path: probe.path,
@@ -923,7 +770,6 @@ async function runServerStatusProbe(
       bodyKind: "empty",
       contentType: null,
     },
-    sshTunnelOverride,
     "full",
   );
   const snapshot = buildSnapshot(result.response, result.durationMs, result.executedAt);
@@ -933,8 +779,6 @@ async function runServerStatusProbe(
 
 export async function fetchConnectionSearchMetadata(
   connection: ConnectionProfile,
-  credentials: RequestCredentials,
-  sshTunnelOverride?: SshTunnelConfig | null,
 ) {
   const indices = new Set<string>();
   const aliases = new Set<string>();
@@ -957,12 +801,10 @@ export async function fetchConnectionSearchMetadata(
 
   const rootAttempt = await runSearchMetadataProbe(
     connection,
-    credentials,
     {
       path: "/",
       label: "集群信息",
     },
-    sshTunnelOverride,
   );
   attempts.push(rootAttempt);
   if (rootAttempt.snapshot.ok) {
@@ -972,12 +814,10 @@ export async function fetchConnectionSearchMetadata(
   if (cluster.product === "elasticsearch" || cluster.product === "unknown") {
     const licenseAttempt = await runSearchMetadataProbe(
       connection,
-      credentials,
       {
         path: "/_license",
         label: "License 信息",
       },
-      sshTunnelOverride,
     );
     attempts.push(licenseAttempt);
     if (licenseAttempt.snapshot.ok) {
@@ -989,12 +829,10 @@ export async function fetchConnectionSearchMetadata(
 
   const resolveAttempt = await runSearchMetadataProbe(
     connection,
-    credentials,
     {
       path: "/_resolve/index/*?expand_wildcards=all&ignore_unavailable=true",
       label: "解析索引",
     },
-    sshTunnelOverride,
   );
   attempts.push(resolveAttempt);
   if (resolveAttempt.snapshot.ok) {
@@ -1008,12 +846,10 @@ export async function fetchConnectionSearchMetadata(
   if (indices.size === 0 || aliases.size === 0) {
     const aliasesAttempt = await runSearchMetadataProbe(
       connection,
-      credentials,
       {
         path: "/_aliases",
         label: "别名文档",
       },
-      sshTunnelOverride,
     );
     attempts.push(aliasesAttempt);
     if (aliasesAttempt.snapshot.ok) {
@@ -1028,12 +864,10 @@ export async function fetchConnectionSearchMetadata(
   if (indices.size === 0) {
     const indicesAttempt = await runSearchMetadataProbe(
       connection,
-      credentials,
       {
         path: "/_cat/indices?format=json&h=index&expand_wildcards=all",
         label: "索引列表",
       },
-      sshTunnelOverride,
     );
     attempts.push(indicesAttempt);
     if (indicesAttempt.snapshot.ok) {
@@ -1045,12 +879,10 @@ export async function fetchConnectionSearchMetadata(
   if (aliases.size === 0) {
     const catAliasesAttempt = await runSearchMetadataProbe(
       connection,
-      credentials,
       {
         path: "/_cat/aliases?format=json&h=alias",
         label: "别名列表",
       },
-      sshTunnelOverride,
     );
     attempts.push(catAliasesAttempt);
     if (catAliasesAttempt.snapshot.ok) {
@@ -1088,9 +920,7 @@ export type TargetMappingFieldsResult = {
 
 export async function fetchTargetMappingFields(
   connection: ConnectionProfile,
-  credentials: RequestCredentials,
   targets: string[],
-  sshTunnelOverride?: SshTunnelConfig | null,
 ): Promise<TargetMappingFieldsResult> {
   const requestedNames = deduplicateSorted(targets.map((name) => name.trim()).filter(
     (name) => name && !name.startsWith("_") && !/[*?,/]/.test(name),
@@ -1104,10 +934,10 @@ export async function fetchTargetMappingFields(
     while (nextBatch < batchCount) {
       const batch = nextBatch++;
       const names = requestedNames.slice(batch * 25, (batch + 1) * 25);
-      const attempt = await runSearchMetadataProbe(connection, credentials, {
+      const attempt = await runSearchMetadataProbe(connection, {
         path: `/${names.map(encodeURIComponent).join(",")}/_mapping?ignore_unavailable=true&expand_wildcards=open`,
         label: `索引映射(${names.join(",")})`,
-      }, sshTunnelOverride);
+      });
       attempts.push(attempt);
       if (attempt.snapshot.ok) {
         succeeded = true;
@@ -1124,48 +954,31 @@ export async function fetchTargetMappingFields(
 
 export async function fetchIndexMappingFields(
   connection: ConnectionProfile,
-  credentials: RequestCredentials,
   indexOrAlias: string,
-  sshTunnelOverride?: SshTunnelConfig | null,
 ): Promise<IndexMappingFieldsResult> {
-  const result = await fetchTargetMappingFields(connection, credentials, [indexOrAlias], sshTunnelOverride);
+  const result = await fetchTargetMappingFields(connection, [indexOrAlias]);
   return { requestedName: indexOrAlias.trim(), fieldsByIndex: result.fieldsByIndex };
 }
 
-export async function testConnection(
-  profile: Pick<ConnectionProfile, "baseUrl" | "username" | "insecureTls"> &
-    Partial<Pick<ConnectionProfile, "auth" | "tls" | "environment" | "readonly" | "sshProfileId">>,
-  authSecret: string,
-  sshSecret?: string | null,
-  sshTunnel?: SshTunnelConfig | null,
-) {
-  const connection = normalizeConnectionProfileSecurity({
-    id: "temporary",
-    name: "temporary",
-    baseUrl: normalizeBaseUrl(profile.baseUrl),
-    username: profile.username,
-    auth: profile.auth ?? { type: "basic" },
-    tls: profile.tls ?? { mode: profile.insecureTls ? "insecure" : "default" },
-    environment: profile.environment ?? "dev",
-    readonly: profile.readonly ?? false,
-    insecureTls: profile.insecureTls,
-    sshProfileId: profile.sshProfileId ?? null,
-    sshTunnel: sshTunnel ?? null,
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString(),
-    lastUsedAt: new Date().toISOString(),
-  } satisfies ConnectionProfile);
-
+/** 依次请求几个只读接口，确认地址是可用的 Elasticsearch。设置有误时直接抛出 Rust 返回的原因。 */
+export async function testConnection(input: EsConnectionInput) {
   const probes: ConnectionProbe[] = [
-    { path: "/", label: "根信息", matches: isElasticsearchRootResponse },
-    { path: "/_cluster/health", label: "集群健康", matches: isClusterHealthResponse },
-    { path: "/_security/_authenticate", label: "认证信息", matches: isAuthenticateResponse },
+    { id: "root", path: "/", label: "根信息", matches: isElasticsearchRootResponse },
+    { id: "health", path: "/_cluster/health", label: "集群健康", matches: isClusterHealthResponse },
+    { id: "authenticate", path: "/_security/_authenticate", label: "认证信息", matches: isAuthenticateResponse },
   ];
 
   const attempts: ProbeAttempt[] = [];
 
   for (const probe of probes) {
-    const attempt = await runConnectionProbe(connection, { password: authSecret, authSecret, sshSecret }, probe);
+    const startedAt = performance.now();
+    const executedAt = new Date().toISOString();
+    const response = await probeEsConnection(input, probe.id);
+    const attempt = {
+      probe,
+      snapshot: buildSnapshot(response, Math.round(performance.now() - startedAt), executedAt),
+      bodyText: response.bodyText,
+    } satisfies ProbeAttempt;
     attempts.push(attempt);
 
     if (attempt.snapshot.ok && probe.matches(attempt.bodyText)) {
@@ -1173,7 +986,10 @@ export async function testConnection(
     }
   }
 
-  throw new DetailedError(buildConnectionError(connection.baseUrl, attempts), buildConnectionDiagnostics(attempts));
+  throw new DetailedError(
+    buildConnectionError(ensureTrailingSlashless(input.baseUrl.trim()), attempts),
+    buildConnectionDiagnostics(attempts),
+  );
 }
 
 export function getSnapshotErrorDiagnostics(snapshot: ResponseSnapshot) {
@@ -1182,25 +998,4 @@ export function getSnapshotErrorDiagnostics(snapshot: ResponseSnapshot) {
 
 export function getSnapshotErrorMessage(snapshot: ResponseSnapshot, fallback = "请求失败") {
   return getResponseErrorMessage(snapshot, fallback);
-}
-
-async function runConnectionProbe(
-  connection: ConnectionProfile,
-  credentials: RequestCredentials,
-  probe: ConnectionProbe,
-) {
-  const result = await executeConsoleRequestRaw(connection, credentials, {
-    method: "GET",
-    path: probe.path,
-    bodyText: "",
-    bodyJson: null,
-    bodyKind: "empty",
-    contentType: null,
-  }, undefined, "full");
-
-  return {
-    probe,
-    snapshot: buildSnapshot(result.response, result.durationMs, result.executedAt),
-    bodyText: result.response.bodyText,
-  } satisfies ProbeAttempt;
 }

@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { buildConnectionLogContextFromForm, buildRequestLogContext } from "../error-logs";
+import { defaultConnectionForm } from "../connection-form";
 import type { ConnectionFormValues } from "../../types/connections";
 
 describe("error log contexts", () => {
   it("redacts failed connection form URLs before they enter a log", () => {
     const form: ConnectionFormValues = {
+      ...defaultConnectionForm,
       name: "https://form-user:form-pass@cluster.example/", baseUrl: "https://cluster.example/?api_key=form-key",
-      authType: "basic", username: "explicit-user", password: "", apiKey: "", bearerToken: "",
-      tlsMode: "default", tlsCaPath: "", tlsFingerprint: "", insecureTls: false, environment: "dev",
-      readonly: false, allowInsecureProductionTls: false, sshProfileId: "",
+      username: "explicit-user",
     };
 
     expect(buildConnectionLogContextFromForm(form)).toMatchObject({

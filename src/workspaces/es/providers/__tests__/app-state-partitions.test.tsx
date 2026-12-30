@@ -3,7 +3,9 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 const { readStorage, writeStorage } = vi.hoisted(() => ({ readStorage: vi.fn(), writeStorage: vi.fn() }));
 vi.mock("../../lib/storage", async (original) => ({ ...await original<typeof import("../../lib/storage")>(), readAppStorage: readStorage, writeAppStorage: writeStorage }));
-vi.mock("../../lib/tauri", () => ({ loadSecretsVault: vi.fn().mockResolvedValue({ aiApiKeyConfigured: false, migratedLegacyEntries: 0 }) }));
+vi.mock("../../lib/tauri", () => ({
+  loadEsConnections: async () => ({ connections: [], sshProfiles: [], secretsAvailable: true }), getAiApiKeyStatus: async () => "none",
+}));
 import { createEmptyStorage } from "../../lib/storage";
 import { AppStateProvider, useAppState } from "../app-state";
 

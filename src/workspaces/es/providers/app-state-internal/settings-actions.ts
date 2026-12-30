@@ -4,13 +4,12 @@ import {
   createAiAnalysisHistoryEntry,
   prependAiAnalysisHistory,
 } from "../../types/ai-analysis-history";
-import { deleteAiApiKey, getAiApiKey, saveAiApiKey } from "../../lib/tauri";
+import { deleteAiApiKey, saveAiApiKey } from "../../lib/tauri";
 import { isErrorLoggingEnabled } from "../../lib/error-log-settings";
 import { appendStatusHistorySnapshot } from "../../lib/status-diagnostics";
 import { normalizeBaseUrl } from "../../lib/http-client";
 import { AppStateContextValue } from "./types";
 import {
-  now,
   buildLocalLogEntry,
   appendLocalLogEntry,
   normalizeAiSettings,
@@ -19,12 +18,10 @@ import {
 import type { AppStateActionContext } from "./action-context";
 
 type SettingsActionsKeys =
-  | "setCurrentConnection"
   | "setErrorLoggingEnabled"
   | "setResponsePreviewBytes"
   | "updateAiSettings"
   | "saveAiSettings"
-  | "getAiApiKey"
   | "recordAiAnalysisHistory"
   | "clearAiAnalysisHistory"
   | "clearErrorLogs"
@@ -34,7 +31,6 @@ type SettingsActionsKeys =
 
 /** 设置、AI 配置/历史与错误/审计日志相关动作。 */
 export function createSettingsActions({
-  state,
   setState,
   setAiApiKeyConfigured,
   aiKeyScope,
@@ -66,17 +62,6 @@ export function createSettingsActions({
   }
 
   return {
-  setCurrentConnection(connectionId) {
-    setState((current) =>
-      normalizeState({
-        ...current,
-        currentConnectionId: connectionId,
-        connections: current.connections.map((connection) =>
-          connection.id === connectionId ? { ...connection, lastUsedAt: now() } : connection,
-        ),
-      }),
-    );
-  },
   setErrorLoggingEnabled(enabled) {
     setState((current) => ({
       ...current,
@@ -102,12 +87,6 @@ export function createSettingsActions({
   },
   async saveAiSettings(payload) {
     await persistAiSettings(payload);
-  },
-  async getAiApiKey(expectedScope) {
-    const scope = getAiCredentialScope(state.aiSettings);
-    if (!scope || scope !== aiKeyScope.current || (expectedScope !== undefined && expectedScope !== scope)) return null;
-    const key = await getAiApiKey(scope);
-    return scope === aiKeyScope.current ? key : null;
   },
   recordAiAnalysisHistory(payload) {
     setState((current) =>

@@ -1,7 +1,5 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { fetchClusterOverview, fetchIndicesStatus, fetchOperationsStatus } from "./http-client";
-import { useAppState } from "../providers/app-state";
-import { getSshTunnelForProfile } from "./connection-security";
 import type { ConnectionProfile } from "../types/connections";
 import type {
   ClusterOverviewSnapshot,
@@ -31,30 +29,16 @@ export function useStatusTabQuery<T extends StatusTab>(
   tab: T,
   enabled: boolean,
 ): UseQueryResult<StatusTabSnapshot<T>> {
-  const { getPassword, getSshSecret, getSshProfileForConnection } = useAppState();
-
   return useQuery({
     queryKey: statusTabQueryKey(connection, tab),
     queryFn: async () => {
-      const sshProfile = getSshProfileForConnection(connection);
-      const [password, sshSecret] = await Promise.all([
-        getPassword(connection),
-        getSshSecret(sshProfile),
-      ]);
-      if (!password) {
-        throw new Error("当前连接未找到已保存密码，请回到连接页重新保存。");
-      }
-
-      const credentials = { password, sshSecret };
-      const sshTunnel = getSshTunnelForProfile(sshProfile);
-
       if (tab === "overview") {
-        return fetchClusterOverview(connection, credentials, sshTunnel) as Promise<StatusTabSnapshot<T>>;
+        return fetchClusterOverview(connection) as Promise<StatusTabSnapshot<T>>;
       }
       if (tab === "operations") {
-        return fetchOperationsStatus(connection, credentials, sshTunnel) as Promise<StatusTabSnapshot<T>>;
+        return fetchOperationsStatus(connection) as Promise<StatusTabSnapshot<T>>;
       }
-      return fetchIndicesStatus(connection, credentials, sshTunnel) as Promise<StatusTabSnapshot<T>>;
+      return fetchIndicesStatus(connection) as Promise<StatusTabSnapshot<T>>;
     },
     enabled,
     staleTime: STATUS_TAB_STALE_TIME,

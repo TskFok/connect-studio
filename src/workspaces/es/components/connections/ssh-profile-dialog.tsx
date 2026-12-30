@@ -4,6 +4,7 @@ import type { SshProfileFormValues } from "../../types/connections";
 import { Button } from "@/components/ui/button";
 import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import { Input } from "@/components/ui/input";
+import { SecretField } from "../../../../components/connection-editor/SecretField";
 
 export type SshProfileDialogProps = {
   open: boolean;
@@ -128,16 +129,16 @@ export function SshProfileDialog({
         </div>
 
         {values.sshAuthMethod === "password" ? (
-          <label className="block sm:col-span-2">
-            <span className="mb-1.5 block text-xs font-medium text-foreground">SSH 密码</span>
-            <Input
-              size="compact"
-              type="password"
+          <div className="sm:col-span-2">
+            <SecretField
+              key="password"
+              label="SSH 密码"
+              clearLabel="清空已保存的 SSH 密码"
               placeholder="请输入 SSH 密码"
-              value={values.sshPassword}
-              onChange={(event) => onChange({ ...values, sshPassword: event.target.value })}
+              draft={values.sshSecrets.password}
+              onChange={(password) => onChange({ ...values, sshSecrets: { ...values.sshSecrets, password } })}
             />
-          </label>
+          </div>
         ) : (
           <>
             <div className="sm:col-span-2">
@@ -164,16 +165,16 @@ export function SshProfileDialog({
               </div>
             </div>
 
-            <label className="block sm:col-span-2">
-              <span className="mb-1.5 block text-xs font-medium text-foreground">私钥口令（可选）</span>
-              <Input
-                size="compact"
-                type="password"
+            <div className="sm:col-span-2">
+              <SecretField
+                key="privateKey"
+                label="私钥口令（可选）"
+                clearLabel="清空已保存的私钥口令"
                 placeholder="如果私钥有口令，请在这里填写"
-                value={values.sshPassphrase}
-                onChange={(event) => onChange({ ...values, sshPassphrase: event.target.value })}
+                draft={values.sshSecrets.privateKey}
+                onChange={(privateKey) => onChange({ ...values, sshSecrets: { ...values.sshSecrets, privateKey } })}
               />
-            </label>
+            </div>
           </>
         )}
       </div>

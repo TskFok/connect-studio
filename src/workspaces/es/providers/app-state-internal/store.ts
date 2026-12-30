@@ -1,5 +1,4 @@
 // 按字段订阅的 AppState 外部 store：视图字段变化才通知对应订阅者，动作保持稳定引用。
-import { getAiCredentialScope } from "../../types/ai-settings";
 import {
   AppStateContextValue,
   AppStateView,
@@ -15,10 +14,6 @@ export function createAppStateStore(initialValue: AppStateContextValue) {
   const listeners = new Set<() => void>();
   const fieldListeners = new Map<keyof AppStateView, Set<() => void>>();
   const actions = Object.fromEntries(actionKeys.map((key) => [key, (...args: unknown[]) => {
-    if (key === "getAiApiKey") {
-      const expectedScope = args[0] as string | null | undefined;
-      if (!expectedScope || expectedScope !== getAiCredentialScope(currentValue.aiSettings)) return Promise.resolve(null);
-    }
     return (currentValue[key] as (...parameters: unknown[]) => unknown)(...args);
   }])) as AppStateActions;
 

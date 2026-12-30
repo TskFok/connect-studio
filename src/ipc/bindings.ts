@@ -128,28 +128,29 @@ export const commands = {
 	 * 旧壁纸留到下一次启动再清理，避免新设置保存失败时丢失当前壁纸。
 	 */
 	pickTerminalWallpaper: (options?: InvokeOptions) => __TAURI_INVOKE<string | null>("pick_terminal_wallpaper", undefined, options),
-	loadSecretsVault: (hint: SecretsMigrationHint_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SecretsVaultStatus>("load_secrets_vault", { hint }, options),
-	saveConnectionPassword: (connectionId: string, username: string, password: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_connection_password", { connectionId, username, password }, options),
-	getConnectionPassword: (connectionId: string, username: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("get_connection_password", { connectionId, username }, options),
-	deleteConnectionPassword: (connectionId: string, username: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_connection_password", { connectionId, username }, options),
-	saveConnectionSecret: (connectionId: string, secretKey: string, secret: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_connection_secret", { connectionId, secretKey, secret }, options),
-	getConnectionSecret: (connectionId: string, secretKey: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("get_connection_secret", { connectionId, secretKey }, options),
-	deleteConnectionSecret: (connectionId: string, secretKey: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_connection_secret", { connectionId, secretKey }, options),
+	/** 列出连接与 SSH 通道。首次启动时先从旧版数据迁移。 */
+	loadEsConnections: (options?: InvokeOptions) => __TAURI_INVOKE<EsConnections_Serialize>("load_es_connections", undefined, options),
+	saveEsConnection: (input: EsConnectionInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EsConnectionView_Serialize>("save_es_connection", { input }, options),
+	deleteEsConnection: (connectionId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_es_connection", { connectionId }, options),
+	markEsConnectionUsed: (connectionId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("mark_es_connection_used", { connectionId }, options),
+	/** 验证通道，通过后连同确认的主机密钥一起保存。 */
+	saveEsSshProfile: (input: EsSshProfileInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<SaveEsSshProfileResponse_Serialize>("save_es_ssh_profile", { input }, options),
+	testEsSshProfile: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<EsTunnelValidation_Serialize>("test_es_ssh_profile", { profileId }, options),
+	deleteEsSshProfile: (profileId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_es_ssh_profile", { profileId }, options),
+	getAiApiKeyStatus: (baseUrl: string, options?: InvokeOptions) => __TAURI_INVOKE<SecretStatus>("get_ai_api_key_status", { baseUrl }, options),
+	/** 向已保存的连接发送请求。只读连接在这里拒绝写请求，与界面上的提示无关。 */
+	sendEsRequest: (input: EsRequestInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EsHttpResponsePayload_Serialize>("send_es_request", { input }, options),
+	/** 用尚未保存的设置请求一个固定的只读接口，供保存前测试连接。 */
+	probeEsConnection: (input: EsConnectionInput_Deserialize, probe: EsProbe, options?: InvokeOptions) => __TAURI_INVOKE<EsHttpResponsePayload_Serialize>("probe_es_connection", { input, probe }, options),
 	saveAiApiKey: (apiKey: string, baseUrl: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("save_ai_api_key", { apiKey, baseUrl }, options),
-	getAiApiKey: (baseUrl: string, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("get_ai_api_key", { baseUrl }, options),
 	deleteAiApiKey: (options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_ai_api_key", undefined, options),
-	executeEsHttpRequest: (payload: ExecuteEsHttpRequestPayload_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EsHttpResponsePayload_Serialize>("execute_es_http_request", { payload }, options),
-	validateEsConnection: (payload: ValidateEsConnectionPayload_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EsHttpResponsePayload_Serialize>("validate_es_connection", { payload }, options),
-	executeAiHttpRequest: (payload: ExecuteAiHttpRequestPayload_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EsHttpResponsePayload_Serialize>("execute_ai_http_request", { payload }, options),
-	executeAiHttpRequestStream: (payload: ExecuteAiHttpRequestPayload_Deserialize, requestId: string, onEvent: Channel<AiStreamEvent_Serialize>, options?: InvokeOptions) => __TAURI_INVOKE<null>("execute_ai_http_request_stream", { payload, requestId, onEvent }, options),
+	executeAiHttpRequest: (input: AiRequestInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EsHttpResponsePayload_Serialize>("execute_ai_http_request", { input }, options),
+	executeAiHttpRequestStream: (input: AiRequestInput_Deserialize, requestId: string, onEvent: Channel<AiStreamEvent_Serialize>, options?: InvokeOptions) => __TAURI_INVOKE<null>("execute_ai_http_request_stream", { input, requestId, onEvent }, options),
 	cancelAiHttpRequest: (requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_ai_http_request", { requestId }, options),
 	ackAiStreamChunk: (requestId: string, sequence: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("ack_ai_stream_chunk", { requestId, sequence }, options),
-	executeSshHttpRequest: (payload: ExecuteSshHttpRequestPayload_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EsHttpResponsePayload_Serialize>("execute_ssh_http_request", { payload }, options),
 	cancelSshHttpRequest: (requestId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("cancel_ssh_http_request", { requestId }, options),
-	validateSshTunnel: (payload: ValidateSshTunnelPayload_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TunnelValidationResponsePayload_Serialize>("validate_ssh_tunnel", { payload }, options),
 	validateTerminalSshTunnel: (terminalSshConnectionId: string, options?: InvokeOptions) => __TAURI_INVOKE<TerminalSshValidationResponse_Serialize>("validate_terminal_ssh_tunnel", { terminalSshConnectionId }, options),
 	trustTerminalSshHostKey: (terminalSshConnectionId: string, expectedHostKeySha256: string, options?: InvokeOptions) => __TAURI_INVOKE<TerminalSshValidationResponse_Serialize>("trust_terminal_ssh_host_key", { terminalSshConnectionId, expectedHostKeySha256 }, options),
-	executeEsTerminalSshHttpRequest: (payload: ExecuteTerminalSshHttpRequestPayload_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<EsHttpResponsePayload_Serialize>("execute_es_terminal_ssh_http_request", { payload }, options),
 	startAnalysisTask: (input: StartAnalysisTaskInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<AnalysisTask_Serialize>("start_analysis_task", { input }, options),
 	listAnalysisTasks: (input: AnalysisTaskScope, options?: InvokeOptions) => __TAURI_INVOKE<AnalysisTask_Serialize[]>("list_analysis_tasks", { input }, options),
 	getAnalysisTask: (input: AnalysisTaskKey, options?: InvokeOptions) => __TAURI_INVOKE<AnalysisTaskResult_Serialize>("get_analysis_task", { input }, options),
@@ -681,6 +682,31 @@ export type AggregateRow = {
 export type AggregateSort = {
 	field: string,
 	direction: AggregateDirection,
+};
+
+/**  发往 AI 服务的请求。 */
+export type AiRequestInput = AiRequestInput_Serialize | AiRequestInput_Deserialize;
+
+/**  发往 AI 服务的请求。 */
+export type AiRequestInput_Deserialize = {
+	url: string,
+	method: string,
+	/**  `keep` 使用已保存的 API Key，仅当它绑定的服务地址与 `url` 同源。 */
+	apiKey: SecretInput,
+	bodyText?: string | null,
+	contentType?: string | null,
+	accept?: string | null,
+};
+
+/**  发往 AI 服务的请求。 */
+export type AiRequestInput_Serialize = {
+	url: string,
+	method: string,
+	/**  `keep` 使用已保存的 API Key，仅当它绑定的服务地址与 `url` 同源。 */
+	apiKey: SecretInput,
+	bodyText: string | null,
+	contentType: string | null,
+	accept: string | null,
 };
 
 export type AiStreamEvent = AiStreamEvent_Serialize | AiStreamEvent_Deserialize;
@@ -1510,28 +1536,11 @@ export type CompareEndpointInfo = {
 	database: string,
 };
 
-export type ConnectionAuthConfig = ConnectionAuthConfig_Serialize | ConnectionAuthConfig_Deserialize;
-
-export type ConnectionAuthConfig_Deserialize = {
-	authType?: ConnectionAuthType | null,
-	type?: ConnectionAuthType | null,
-};
-
-export type ConnectionAuthConfig_Serialize = {
-	authType: ConnectionAuthType | null,
-	type: ConnectionAuthType | null,
-};
-
 export type ConnectionAuthType = "basic" | "apiKey" | "bearer";
 
 export type ConnectionEndpoint = {
 	host: string,
 	port: number,
-};
-
-export type ConnectionPasswordHint = {
-	connectionId: string,
-	username: string,
 };
 
 export type ConnectionProfile = ConnectionProfile_Serialize | ConnectionProfile_Deserialize;
@@ -1611,20 +1620,6 @@ export type ConnectionSummary_Serialize = {
 export type ConnectionTag = {
 	key: string,
 	value: string,
-};
-
-export type ConnectionTlsConfig = ConnectionTlsConfig_Serialize | ConnectionTlsConfig_Deserialize;
-
-export type ConnectionTlsConfig_Deserialize = {
-	mode?: ConnectionTlsMode | null,
-	caPath?: string | null,
-	fingerprint?: string | null,
-};
-
-export type ConnectionTlsConfig_Serialize = {
-	mode: ConnectionTlsMode | null,
-	caPath: string | null,
-	fingerprint: string | null,
 };
 
 export type ConnectionTlsMode = "default" | "insecure" | "caCertificate" | "certificateFingerprint";
@@ -2666,6 +2661,133 @@ export type EndpointInput_Serialize = {
 	sortOrder: number | null,
 };
 
+/**  连接定义，不含凭据。 */
+export type EsConnection = EsConnection_Serialize | EsConnection_Deserialize;
+
+export type EsConnectionAuth = {
+	type: ConnectionAuthType,
+};
+
+export type EsConnectionInput = EsConnectionInput_Serialize | EsConnectionInput_Deserialize;
+
+export type EsConnectionInput_Deserialize = {
+	/**  编辑已保存的连接时提供。 */
+	id?: string | null,
+	name: string,
+	baseUrl: string,
+	username: string,
+	authType: ConnectionAuthType,
+	tls: EsConnectionTls_Deserialize,
+	environment: EsEnvironment,
+	readonly: boolean,
+	sshProfileId?: string | null,
+	/**  密码、API Key 或令牌，由认证方式决定。 */
+	secret: SecretInput,
+	/**  用户已确认在生产环境跳过证书校验。 */
+	allowInsecureProductionTls: boolean,
+};
+
+export type EsConnectionInput_Serialize = {
+	/**  编辑已保存的连接时提供。 */
+	id: string | null,
+	name: string,
+	baseUrl: string,
+	username: string,
+	authType: ConnectionAuthType,
+	tls: EsConnectionTls_Serialize,
+	environment: EsEnvironment,
+	readonly: boolean,
+	sshProfileId: string | null,
+	/**  密码、API Key 或令牌，由认证方式决定。 */
+	secret: SecretInput,
+	/**  用户已确认在生产环境跳过证书校验。 */
+	allowInsecureProductionTls: boolean,
+};
+
+export type EsConnectionTls = EsConnectionTls_Serialize | EsConnectionTls_Deserialize;
+
+export type EsConnectionTls_Deserialize = {
+	mode: ConnectionTlsMode,
+	caPath?: string | null,
+	fingerprint?: string | null,
+};
+
+export type EsConnectionTls_Serialize = {
+	mode: ConnectionTlsMode,
+	caPath: string | null,
+	fingerprint: string | null,
+};
+
+export type EsConnectionView = EsConnectionView_Serialize | EsConnectionView_Deserialize;
+
+export type EsConnectionView_Deserialize = {
+	secret: SecretStatus,
+} & EsConnection_Deserialize;
+
+export type EsConnectionView_Serialize = {
+	secret: SecretStatus,
+} & EsConnection_Serialize;
+
+/**  连接定义，不含凭据。 */
+export type EsConnection_Deserialize = {
+	id: string,
+	name: string,
+	baseUrl: string,
+	username: string,
+	auth: EsConnectionAuth,
+	tls: EsConnectionTls_Deserialize,
+	environment: EsEnvironment,
+	readonly: boolean,
+	/**  旧版本读取的字段，始终与 `tls.mode` 一致。 */
+	insecureTls: boolean,
+	sshProfileId?: string | null,
+	createdAt: string,
+	updatedAt: string,
+	lastUsedAt: string,
+};
+
+/**  连接定义，不含凭据。 */
+export type EsConnection_Serialize = {
+	id: string,
+	name: string,
+	baseUrl: string,
+	username: string,
+	auth: EsConnectionAuth,
+	tls: EsConnectionTls_Serialize,
+	environment: EsEnvironment,
+	readonly: boolean,
+	/**  旧版本读取的字段，始终与 `tls.mode` 一致。 */
+	insecureTls: boolean,
+	sshProfileId: string | null,
+	createdAt: string,
+	updatedAt: string,
+	lastUsedAt: string,
+};
+
+export type EsConnections = EsConnections_Serialize | EsConnections_Deserialize;
+
+export type EsConnections_Deserialize = {
+	connections: EsConnectionView_Deserialize[],
+	sshProfiles: EsSshProfileView_Deserialize[],
+	/**
+	 *  金库能否读取。不能读取时无从得知是否已保存，各项凭据都按已保存返回，
+	 *  使编辑时默认保留，不会误删。
+	 */
+	secretsAvailable: boolean,
+};
+
+export type EsConnections_Serialize = {
+	connections: EsConnectionView_Serialize[],
+	sshProfiles: EsSshProfileView_Serialize[],
+	/**
+	 *  金库能否读取。不能读取时无从得知是否已保存，各项凭据都按已保存返回，
+	 *  使编辑时默认保留，不会误删。
+	 */
+	secretsAvailable: boolean,
+};
+
+export type EsEnvironment = "dev" | "test" | "staging" | "prod";
+
 export type EsHttpResponsePayload = EsHttpResponsePayload_Serialize | EsHttpResponsePayload_Deserialize;
 
 export type EsHttpResponsePayload_Deserialize = {
@@ -2690,7 +2812,150 @@ export type EsHttpResponsePayload_Serialize = {
 	truncated: boolean,
 };
 
+/**  测试连接时依次尝试的只读接口。 */
+export type EsProbe = "root" | "health" | "authenticate";
+
+/**  发往已保存连接的请求。 */
+export type EsRequestInput = EsRequestInput_Serialize | EsRequestInput_Deserialize;
+
+/**  发往已保存连接的请求。 */
+export type EsRequestInput_Deserialize = {
+	connectionId: string,
+	/**  经 SSH 发送时可用于取消。 */
+	requestId?: string | null,
+	method: string,
+	/**  连接地址下的路径，可带查询串；也接受同一来源的完整地址。 */
+	path: string,
+	bodyText: string,
+	contentType?: string | null,
+	readMode?: string | null,
+	previewBytes?: number | null,
+};
+
+/**  发往已保存连接的请求。 */
+export type EsRequestInput_Serialize = {
+	connectionId: string,
+	/**  经 SSH 发送时可用于取消。 */
+	requestId: string | null,
+	method: string,
+	/**  连接地址下的路径，可带查询串；也接受同一来源的完整地址。 */
+	path: string,
+	bodyText: string,
+	contentType: string | null,
+	readMode: string | null,
+	previewBytes: number | null,
+};
+
 export type EsSshAuthMethod = "password" | "privateKey";
+
+/**  SSH 通道定义，不含凭据。 */
+export type EsSshProfile = EsSshProfile_Serialize | EsSshProfile_Deserialize;
+
+export type EsSshProfileInput = EsSshProfileInput_Serialize | EsSshProfileInput_Deserialize;
+
+export type EsSshProfileInput_Deserialize = {
+	/**  编辑已保存的通道时提供。 */
+	id?: string | null,
+	name: string,
+	host: string,
+	port: number,
+	username: string,
+	authMethod: EsSshAuthMethod,
+	privateKeyPath: string,
+	/**  SSH 密码或私钥口令，由认证方式决定。 */
+	secret: SecretInput,
+};
+
+export type EsSshProfileInput_Serialize = {
+	/**  编辑已保存的通道时提供。 */
+	id: string | null,
+	name: string,
+	host: string,
+	port: number,
+	username: string,
+	authMethod: EsSshAuthMethod,
+	privateKeyPath: string,
+	/**  SSH 密码或私钥口令，由认证方式决定。 */
+	secret: SecretInput,
+};
+
+export type EsSshProfileView = EsSshProfileView_Serialize | EsSshProfileView_Deserialize;
+
+export type EsSshProfileView_Deserialize = {
+	secret: SecretStatus,
+} & EsSshProfile_Deserialize;
+
+export type EsSshProfileView_Serialize = {
+	secret: SecretStatus,
+} & EsSshProfile_Serialize;
+
+/**  SSH 通道定义，不含凭据。 */
+export type EsSshProfile_Deserialize = {
+	id: string,
+	name: string,
+	tunnel: EsSshTunnel_Deserialize,
+	createdAt: string,
+	updatedAt: string,
+	lastVerifiedAt: string,
+	hostKeyPolicy: SshHostKeyPolicy,
+	trustedHostKeySha256?: string | null,
+	/**  已信任密钥的算法；旧记录只有指纹。 */
+	trustedHostKeyAlgorithm?: string | null,
+};
+
+/**  SSH 通道定义，不含凭据。 */
+export type EsSshProfile_Serialize = {
+	id: string,
+	name: string,
+	tunnel: EsSshTunnel_Serialize,
+	createdAt: string,
+	updatedAt: string,
+	lastVerifiedAt: string,
+	hostKeyPolicy: SshHostKeyPolicy,
+	trustedHostKeySha256: string | null,
+	/**  已信任密钥的算法；旧记录只有指纹。 */
+	trustedHostKeyAlgorithm: string | null,
+};
+
+export type EsSshTunnel = EsSshTunnel_Serialize | EsSshTunnel_Deserialize;
+
+export type EsSshTunnel_Deserialize = {
+	host: string,
+	port: number,
+	username: string,
+	authMethod: EsSshAuthMethod,
+	privateKeyPath: string,
+	/**  指向终端工作台的主机；设置后使用该主机的凭据与信任记录。 */
+	terminalSshConnectionId?: string | null,
+};
+
+export type EsSshTunnel_Serialize = {
+	host: string,
+	port: number,
+	username: string,
+	authMethod: EsSshAuthMethod,
+	privateKeyPath: string,
+	/**  指向终端工作台的主机；设置后使用该主机的凭据与信任记录。 */
+	terminalSshConnectionId: string | null,
+};
+
+export type EsTunnelValidation = EsTunnelValidation_Serialize | EsTunnelValidation_Deserialize;
+
+export type EsTunnelValidation_Deserialize = {
+	ok: boolean,
+	hostKeySha256?: string | null,
+	hostKeyAlgorithm?: string | null,
+	errorMessage?: string | null,
+	diagnostics: string[],
+};
+
+export type EsTunnelValidation_Serialize = {
+	ok: boolean,
+	hostKeySha256: string | null,
+	hostKeyAlgorithm: string | null,
+	errorMessage: string | null,
+	diagnostics: string[],
+};
 
 /**  定时事件（SHOW EVENTS 一行） */
 export type EventInfo = EventInfo_Serialize | EventInfo_Deserialize;
@@ -2731,26 +2996,6 @@ export type EventInfo_Serialize = {
 	database_collation: string,
 };
 
-export type ExecuteAiHttpRequestPayload = ExecuteAiHttpRequestPayload_Serialize | ExecuteAiHttpRequestPayload_Deserialize;
-
-export type ExecuteAiHttpRequestPayload_Deserialize = {
-	url: string,
-	method: string,
-	apiKey?: string | null,
-	bodyText?: string | null,
-	contentType?: string | null,
-	accept?: string | null,
-};
-
-export type ExecuteAiHttpRequestPayload_Serialize = {
-	url: string,
-	method: string,
-	apiKey: string | null,
-	bodyText: string | null,
-	contentType: string | null,
-	accept: string | null,
-};
-
 export type ExecuteCommandInput = {
 	connection_id: string,
 	command: string,
@@ -2772,118 +3017,6 @@ export type ExecuteDataTaskInput = {
 export type ExecuteDatabaseSyncRequest = {
 	request: DatabaseSyncRequest,
 	plan_fingerprint: string,
-};
-
-export type ExecuteEsHttpRequestPayload = ExecuteEsHttpRequestPayload_Serialize | ExecuteEsHttpRequestPayload_Deserialize;
-
-export type ExecuteEsHttpRequestPayload_Deserialize = {
-	baseUrl: string,
-	url: string,
-	method: string,
-	auth?: ConnectionAuthConfig_Deserialize | null,
-	username: string,
-	password: string,
-	authSecret?: string | null,
-	bodyText: string,
-	contentType?: string | null,
-	insecureTls: boolean,
-	tls?: ConnectionTlsConfig_Deserialize | null,
-	readMode?: string | null,
-	previewBytes?: number | null,
-};
-
-export type ExecuteEsHttpRequestPayload_Serialize = {
-	baseUrl: string,
-	url: string,
-	method: string,
-	auth: ConnectionAuthConfig_Serialize | null,
-	username: string,
-	password: string,
-	authSecret: string | null,
-	bodyText: string,
-	contentType: string | null,
-	insecureTls: boolean,
-	tls: ConnectionTlsConfig_Serialize | null,
-	readMode: string | null,
-	previewBytes: number | null,
-};
-
-export type ExecuteSshHttpRequestPayload = ExecuteSshHttpRequestPayload_Serialize | ExecuteSshHttpRequestPayload_Deserialize;
-
-export type ExecuteSshHttpRequestPayload_Deserialize = {
-	requestId?: string | null,
-	baseUrl: string,
-	url: string,
-	method: string,
-	auth?: ConnectionAuthConfig_Deserialize | null,
-	username: string,
-	password: string,
-	authSecret?: string | null,
-	bodyText: string,
-	contentType?: string | null,
-	insecureTls: boolean,
-	tls?: ConnectionTlsConfig_Deserialize | null,
-	sshTunnel: SshTunnelConfig_Deserialize,
-	sshSecret?: string | null,
-	readMode?: string | null,
-	previewBytes?: number | null,
-};
-
-export type ExecuteSshHttpRequestPayload_Serialize = {
-	requestId: string | null,
-	baseUrl: string,
-	url: string,
-	method: string,
-	auth: ConnectionAuthConfig_Serialize | null,
-	username: string,
-	password: string,
-	authSecret: string | null,
-	bodyText: string,
-	contentType: string | null,
-	insecureTls: boolean,
-	tls: ConnectionTlsConfig_Serialize | null,
-	sshTunnel: SshTunnelConfig_Serialize,
-	sshSecret: string | null,
-	readMode: string | null,
-	previewBytes: number | null,
-};
-
-export type ExecuteTerminalSshHttpRequestPayload = ExecuteTerminalSshHttpRequestPayload_Serialize | ExecuteTerminalSshHttpRequestPayload_Deserialize;
-
-export type ExecuteTerminalSshHttpRequestPayload_Deserialize = {
-	requestId?: string | null,
-	terminalSshConnectionId: string,
-	baseUrl: string,
-	url: string,
-	method: string,
-	auth?: ConnectionAuthConfig_Deserialize | null,
-	username: string,
-	password: string,
-	authSecret?: string | null,
-	bodyText: string,
-	contentType?: string | null,
-	insecureTls: boolean,
-	tls?: ConnectionTlsConfig_Deserialize | null,
-	readMode?: string | null,
-	previewBytes?: number | null,
-};
-
-export type ExecuteTerminalSshHttpRequestPayload_Serialize = {
-	requestId: string | null,
-	terminalSshConnectionId: string,
-	baseUrl: string,
-	url: string,
-	method: string,
-	auth: ConnectionAuthConfig_Serialize | null,
-	username: string,
-	password: string,
-	authSecret: string | null,
-	bodyText: string,
-	contentType: string | null,
-	insecureTls: boolean,
-	tls: ConnectionTlsConfig_Serialize | null,
-	readMode: string | null,
-	previewBytes: number | null,
 };
 
 export type ExpirationGroup = {
@@ -4101,6 +4234,22 @@ export type SaveConnectionTagsInput = {
 	tags: ConnectionTag[],
 };
 
+export type SaveEsSshProfileResponse = SaveEsSshProfileResponse_Serialize | SaveEsSshProfileResponse_Deserialize;
+
+export type SaveEsSshProfileResponse_Deserialize = {
+	/**  验证未通过时不保存，此项为空。 */
+	profile?: EsSshProfileView_Deserialize | null,
+	errorMessage?: string | null,
+	diagnostics: string[],
+};
+
+export type SaveEsSshProfileResponse_Serialize = {
+	/**  验证未通过时不保存，此项为空。 */
+	profile: EsSshProfileView_Serialize | null,
+	errorMessage: string | null,
+	diagnostics: string[],
+};
+
 export type SaveFileRequest = SaveFileRequest_Serialize | SaveFileRequest_Deserialize;
 
 export type SaveFileRequest_Deserialize = {
@@ -4458,25 +4607,6 @@ export type SecretInput =
 /**  返回给前端的凭据状态，不含内容。 */
 export type SecretStatus = "none" | "saved";
 
-export type SecretsMigrationHint = SecretsMigrationHint_Serialize | SecretsMigrationHint_Deserialize;
-
-export type SecretsMigrationHint_Deserialize = {
-	connections: ConnectionPasswordHint[],
-	sshProfileIds: string[],
-	aiBaseUrl?: string | null,
-};
-
-export type SecretsMigrationHint_Serialize = {
-	connections: ConnectionPasswordHint[],
-	sshProfileIds: string[],
-	aiBaseUrl: string | null,
-};
-
-export type SecretsVaultStatus = {
-	aiApiKeyConfigured: boolean,
-	migratedLegacyEntries: number,
-};
-
 export type SelectDatabaseInput = {
 	connection_id: string,
 	database: number,
@@ -4789,28 +4919,6 @@ export type SshHostKeyChallenge = {
 };
 
 export type SshHostKeyPolicy = "trustOnFirstUse" | "strict";
-
-export type SshTunnelConfig = SshTunnelConfig_Serialize | SshTunnelConfig_Deserialize;
-
-export type SshTunnelConfig_Deserialize = {
-	host: string,
-	port: number,
-	username: string,
-	authMethod: EsSshAuthMethod,
-	privateKeyPath: string,
-	hostKeyPolicy?: SshHostKeyPolicy | null,
-	trustedHostKeySha256?: string | null,
-};
-
-export type SshTunnelConfig_Serialize = {
-	host: string,
-	port: number,
-	username: string,
-	authMethod: EsSshAuthMethod,
-	privateKeyPath: string,
-	hostKeyPolicy: SshHostKeyPolicy | null,
-	trustedHostKeySha256: string | null,
-};
 
 export type StartAnalysisTaskInput = StartAnalysisTaskInput_Serialize | StartAnalysisTaskInput_Deserialize;
 
@@ -5268,22 +5376,6 @@ export type TriggerInfo_Serialize = {
 	edit_blocked_reason: string | null,
 };
 
-export type TunnelValidationResponsePayload = TunnelValidationResponsePayload_Serialize | TunnelValidationResponsePayload_Deserialize;
-
-export type TunnelValidationResponsePayload_Deserialize = {
-	ok: boolean,
-	hostKeySha256?: string | null,
-	errorMessage?: string | null,
-	diagnostics: string[],
-};
-
-export type TunnelValidationResponsePayload_Serialize = {
-	ok: boolean,
-	hostKeySha256: string | null,
-	errorMessage: string | null,
-	diagnostics: string[],
-};
-
 export type TypeSummary = {
 	type: string,
 	total: number,
@@ -5348,40 +5440,6 @@ export type UpdateStreamGroupIdInput = {
 	key: RedisBytes,
 	group: string,
 	last_delivered_id: string,
-};
-
-export type ValidateEsConnectionPayload = ValidateEsConnectionPayload_Serialize | ValidateEsConnectionPayload_Deserialize;
-
-export type ValidateEsConnectionPayload_Deserialize = {
-	baseUrl: string,
-	auth?: ConnectionAuthConfig_Deserialize | null,
-	username: string,
-	password: string,
-	authSecret?: string | null,
-	insecureTls: boolean,
-	tls?: ConnectionTlsConfig_Deserialize | null,
-};
-
-export type ValidateEsConnectionPayload_Serialize = {
-	baseUrl: string,
-	auth: ConnectionAuthConfig_Serialize | null,
-	username: string,
-	password: string,
-	authSecret: string | null,
-	insecureTls: boolean,
-	tls: ConnectionTlsConfig_Serialize | null,
-};
-
-export type ValidateSshTunnelPayload = ValidateSshTunnelPayload_Serialize | ValidateSshTunnelPayload_Deserialize;
-
-export type ValidateSshTunnelPayload_Deserialize = {
-	sshTunnel: SshTunnelConfig_Deserialize,
-	sshSecret?: string | null,
-};
-
-export type ValidateSshTunnelPayload_Serialize = {
-	sshTunnel: SshTunnelConfig_Serialize,
-	sshSecret: string | null,
 };
 
 export type Value = null | boolean | number | string | Value[] | { [key in string]: Value };

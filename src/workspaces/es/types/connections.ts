@@ -1,63 +1,26 @@
-export type SshAuthMethod = "password" | "privateKey";
+import type {
+  ConnectionAuthType,
+  ConnectionTlsMode,
+  EsConnection_Deserialize as EsConnection,
+  EsEnvironment,
+  EsSshAuthMethod,
+  EsSshProfile_Deserialize as EsSshProfile,
+  SecretStatus,
+} from "../../../ipc/bindings";
+import type { SecretDraft } from "../../../components/connection-editor/secretDraft";
 
-export type ConnectionAuthType = "basic" | "apiKey" | "bearer";
+export type { ConnectionAuthType, ConnectionTlsMode };
+export type SshAuthMethod = EsSshAuthMethod;
+export type ConnectionEnvironment = EsEnvironment;
 
-export type ConnectionAuthConfig = {
-  type: ConnectionAuthType;
-};
+/** 连接定义由 Rust 保存；凭据不会传到前端，只有是否已保存。 */
+export type ConnectionProfile = EsConnection & { secret?: SecretStatus };
 
-export type ConnectionTlsMode = "default" | "insecure" | "caCertificate" | "certificateFingerprint";
-
-export type ConnectionTlsConfig = {
-  mode: ConnectionTlsMode;
-  caPath?: string;
-  fingerprint?: string;
-};
-
-export type ConnectionEnvironment = "dev" | "test" | "staging" | "prod";
-
-export type SshHostKeyPolicy = "trustOnFirstUse" | "strict";
-
-export type SshTunnelConfig = {
-  host: string;
-  port: number;
-  username: string;
-  authMethod: SshAuthMethod;
-  privateKeyPath: string;
-  hostKeyPolicy?: SshHostKeyPolicy;
-  trustedHostKeySha256?: string | null;
-  /** 指向终端工作台（terminal.db）中已保存的 SSH 主机 ID；设置后由 Rust 后端直接解密并复用终端凭据与共享 known_hosts。 */
-  terminalSshConnectionId?: string | null;
-};
-
-export type SshProfile = {
-  id: string;
-  name: string;
-  tunnel: SshTunnelConfig;
-  createdAt: string;
-  updatedAt: string;
-  lastVerifiedAt: string;
-  hostKeyPolicy: SshHostKeyPolicy;
-  trustedHostKeySha256: string | null;
-  source?: "terminal" | "legacy";
+export type SshProfile = EsSshProfile & {
+  secret?: SecretStatus;
+  /** 终端工作台的主机不由 ES 保存。 */
+  source?: "terminal";
   terminalAuthType?: "password" | "key" | "key_password";
-};
-
-export type ConnectionProfile = {
-  id: string;
-  name: string;
-  baseUrl: string;
-  username: string;
-  auth: ConnectionAuthConfig;
-  tls: ConnectionTlsConfig;
-  environment: ConnectionEnvironment;
-  readonly: boolean;
-  insecureTls: boolean;
-  sshProfileId: string | null;
-  sshTunnel?: SshTunnelConfig | null;
-  createdAt: string;
-  updatedAt: string;
-  lastUsedAt: string;
 };
 
 export type ConnectionFormValues = {
@@ -65,13 +28,11 @@ export type ConnectionFormValues = {
   baseUrl: string;
   authType: ConnectionAuthType;
   username: string;
-  password: string;
-  apiKey: string;
-  bearerToken: string;
+  /** 各认证方式的凭据分别填写，切换方式时互不影响。 */
+  secrets: Record<ConnectionAuthType, SecretDraft>;
   tlsMode: ConnectionTlsMode;
   tlsCaPath: string;
   tlsFingerprint: string;
-  insecureTls: boolean;
   environment: ConnectionEnvironment;
   readonly: boolean;
   allowInsecureProductionTls: boolean;
@@ -84,7 +45,7 @@ export type SshProfileFormValues = {
   sshPort: string;
   sshUsername: string;
   sshAuthMethod: SshAuthMethod;
-  sshPassword: string;
   sshPrivateKeyPath: string;
-  sshPassphrase: string;
+  /** 密码与私钥口令。 */
+  sshSecrets: Record<SshAuthMethod, SecretDraft>;
 };

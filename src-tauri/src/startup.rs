@@ -198,7 +198,7 @@ fn initialize_workspaces(
     let db = with_key(&|| db_ws::init_db_state(app, &master_key, terminal_hosts));
     let redis = with_key(&|| redis_ws::init_redis_state(app, &master_key, terminal_hosts));
     // ES 只有凭据依赖主密钥，不可用时由工作台自行提示，匿名连接与本地请求仍可使用。
-    let es = es::init_es_vault(app, &master_key).map_err(|error| error.to_string());
+    let es = es::init_es(app, &master_key).map_err(|error| error.to_string());
 
     StartupReport::from_results([
         (StartupWorkspace::Term, terminal),

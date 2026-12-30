@@ -5,11 +5,11 @@
 //! 才能校验证书，而且本机其他进程不应能借用该隧道。
 
 use super::{
-    build_authorization_header, build_fingerprint_tls_config,
+    build_fingerprint_tls_config,
     http_response_reader::ReadMode,
     read_es_response, resolve_tls_mode,
     ssh_transport::{self, guard, stage_deadline, CancellationToken, Connection, Response},
-    ConnectionTlsConfig, ConnectionTlsMode, SshHttpRequest,
+    ConnectionTlsConfig, ConnectionTlsMode, EsHttpRequest,
 };
 use crate::shared::ssh_transport::{ProxyStream, SshClient, SshError};
 use hyper::{client::conn::http1, Request};
@@ -152,7 +152,7 @@ impl ServerCertVerifier for InsecureVerifier {
     }
 }
 
-pub(super) fn build_request(url: &Url, payload: &SshHttpRequest) -> Result<Request<Body>, String> {
+pub(super) fn build_request(url: &Url, payload: &EsHttpRequest) -> Result<Request<Body>, String> {
     let mut target = url.path().to_string();
     if let Some(query) = url.query() {
         target.push('?');
@@ -167,16 +167,10 @@ pub(super) fn build_request(url: &Url, payload: &SshHttpRequest) -> Result<Reque
         .uri(target)
         .header("Host", host)
         .header("Accept", "application/json, text/plain, */*")
-        .header("Connection", "close")
-        .header(
-            "Authorization",
-            build_authorization_header(
-                payload.auth.as_ref(),
-                &payload.username,
-                &payload.password,
-                payload.auth_secret.as_deref(),
-            ),
-        );
+        .header("Connection", "close");
+    if let Some(authorization) = payload.authorization() {
+        request = request.header("Authorization", authorization);
+    }
     if !payload.body_text.is_empty() {
         request = request.header(
             "Content-Type",

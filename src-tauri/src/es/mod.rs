@@ -1,7 +1,11 @@
 mod ai_stream;
 pub(crate) mod backup;
+mod connection_store;
+pub(crate) mod connections;
 mod http_client_pool;
 mod http_response_reader;
+mod request_policy;
+pub(crate) mod requests;
 mod secrets_vault;
 mod ssh_forward;
 mod ssh_transport;
@@ -19,10 +23,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tauri::Manager;
 
+use crate::shared::secrets::SecretInput;
 use crate::shared::ssh_transport::known_hosts::{HostKeyStatus, KnownHost};
 use crate::shared::ssh_transport::{SshCredential, SshHost};
 use russh::keys::{Algorithm, HashAlg, PublicKey};
 
+pub use connection_store::EsConnectionStore;
 pub use secrets_vault::EsSecretsVault;
 
 const AI_CONFIG_SCOPE: &str = "__ai_analysis__";
@@ -36,7 +42,8 @@ struct SecretsVault {
     values: HashMap<String, String>,
 }
 
-pub fn init_es_vault(
+/// 登记连接存储与凭据金库。连接存储在首次使用时才读取，金库无法打开时仍可列出连接。
+pub fn init_es(
     app_handle: &tauri::AppHandle,
     master_key: &Arc<crate::shared::master_key::MasterKeyProvider>,
 ) -> Result<(), Box<dyn std::error::Error>> {
@@ -44,29 +51,26 @@ pub fn init_es_vault(
         .path()
         .app_data_dir()
         .map_err(|e| format!("无法确定 Connect Studio 应用数据目录: {e}"))?;
+    app_handle.manage(EsConnectionStore::new(&app_data_dir));
     let es_data_dir = app_data_dir.join("es");
     let vault = EsSecretsVault::open_in_dir(&es_data_dir, Arc::clone(master_key))?;
     app_handle.manage(vault);
     Ok(())
 }
 
-#[derive(Debug, Clone, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
 pub(crate) struct ConnectionPasswordHint {
     connection_id: String,
     username: String,
 }
 
-#[derive(Debug, Clone, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+/// 旧版钥匙串按连接与通道分别保存凭据，首次读取金库时据此迁移。
 pub(crate) struct SecretsMigrationHint {
     connections: Vec<ConnectionPasswordHint>,
     ssh_profile_ids: Vec<String>,
     ai_base_url: Option<String>,
 }
 
-#[derive(Debug, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug)]
 pub(crate) struct SecretsVaultStatus {
     ai_api_key_configured: bool,
     migrated_legacy_entries: u32,
@@ -88,24 +92,6 @@ fn ai_api_key_origin_vault_key() -> String {
     "ai:api-key-origin".into()
 }
 
-fn vault_get(vault: &EsSecretsVault, key: &str) -> Result<Option<String>, String> {
-    vault.with_read(|store| store.values.get(key).cloned())
-}
-
-fn vault_set(vault: &EsSecretsVault, key: String, value: String) -> Result<(), String> {
-    vault.with_mut(|store| {
-        store.values.insert(key, value);
-        Ok(())
-    })
-}
-
-fn vault_delete(vault: &EsSecretsVault, key: &str) -> Result<(), String> {
-    vault.with_mut(|store| {
-        store.values.remove(key);
-        Ok(())
-    })
-}
-
 /// 在阻塞线程池中访问 ES 凭据金库。金库读写会加解密文件，首次加载还可能访问系统钥匙串，
 /// 不能占用主线程或异步线程。
 async fn with_vault<T: Send + 'static>(
@@ -123,117 +109,6 @@ async fn with_vault<T: Send + 'static>(
 }
 
 #[tauri::command]
-pub(crate) async fn load_secrets_vault(
-    app: tauri::AppHandle,
-    hint: SecretsMigrationHint,
-) -> Result<SecretsVaultStatus, String> {
-    with_vault(app, move |vault| vault.load_vault(&hint)).await
-}
-
-fn save_secret(
-    vault: &EsSecretsVault,
-    connection_id: &str,
-    account: &str,
-    secret: &str,
-) -> Result<(), String> {
-    vault_set(
-        vault,
-        secret_vault_key(connection_id, account),
-        secret.to_string(),
-    )
-}
-
-fn get_secret(
-    vault: &EsSecretsVault,
-    connection_id: &str,
-    account: &str,
-) -> Result<Option<String>, String> {
-    vault_get(vault, &secret_vault_key(connection_id, account))
-}
-
-fn delete_secret(vault: &EsSecretsVault, connection_id: &str, account: &str) -> Result<(), String> {
-    vault_delete(vault, &secret_vault_key(connection_id, account))
-}
-
-#[tauri::command]
-pub(crate) async fn save_connection_password(
-    app: tauri::AppHandle,
-    connection_id: String,
-    username: String,
-    password: String,
-) -> Result<(), String> {
-    with_vault(app, move |vault| {
-        vault_set(
-            vault,
-            password_vault_key(&connection_id, &username),
-            password,
-        )
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn get_connection_password(
-    app: tauri::AppHandle,
-    connection_id: String,
-    username: String,
-) -> Result<Option<String>, String> {
-    with_vault(app, move |vault| {
-        vault_get(vault, &password_vault_key(&connection_id, &username))
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn delete_connection_password(
-    app: tauri::AppHandle,
-    connection_id: String,
-    username: String,
-) -> Result<(), String> {
-    with_vault(app, move |vault| {
-        vault_delete(vault, &password_vault_key(&connection_id, &username))
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn save_connection_secret(
-    app: tauri::AppHandle,
-    connection_id: String,
-    secret_key: String,
-    secret: String,
-) -> Result<(), String> {
-    with_vault(app, move |vault| {
-        save_secret(vault, &connection_id, &secret_key, &secret)
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn get_connection_secret(
-    app: tauri::AppHandle,
-    connection_id: String,
-    secret_key: String,
-) -> Result<Option<String>, String> {
-    with_vault(app, move |vault| {
-        get_secret(vault, &connection_id, &secret_key)
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn delete_connection_secret(
-    app: tauri::AppHandle,
-    connection_id: String,
-    secret_key: String,
-) -> Result<(), String> {
-    with_vault(app, move |vault| {
-        delete_secret(vault, &connection_id, &secret_key)
-    })
-    .await
-}
-
-#[tauri::command]
 pub(crate) async fn save_ai_api_key(
     app: tauri::AppHandle,
     api_key: String,
@@ -241,17 +116,6 @@ pub(crate) async fn save_ai_api_key(
 ) -> Result<(), String> {
     with_vault(app, move |vault| {
         vault.with_mut(|store| set_ai_api_key_in_vault(store, api_key, &base_url))
-    })
-    .await
-}
-
-#[tauri::command]
-pub(crate) async fn get_ai_api_key(
-    app: tauri::AppHandle,
-    base_url: String,
-) -> Result<Option<String>, String> {
-    with_vault(app, move |vault| {
-        vault.with_read(|store| ai_api_key_for_url(store, &base_url))?
     })
     .await
 }
@@ -303,7 +167,7 @@ pub(crate) async fn delete_ai_api_key(app: tauri::AppHandle) -> Result<(), Strin
     .await
 }
 
-#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename = "EsSshAuthMethod")]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum SshAuthMethod {
@@ -311,15 +175,15 @@ pub(crate) enum SshAuthMethod {
     PrivateKey,
 }
 
-#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum SshHostKeyPolicy {
     TrustOnFirstUse,
     Strict,
 }
 
-#[derive(Debug, Clone, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
+#[cfg_attr(test, derive(Deserialize), serde(rename_all = "camelCase"))]
 pub(crate) struct SshTunnelConfig {
     host: String,
     port: u16,
@@ -328,9 +192,10 @@ pub(crate) struct SshTunnelConfig {
     private_key_path: String,
     host_key_policy: Option<SshHostKeyPolicy>,
     trusted_host_key_sha256: Option<String>,
+    trusted_host_key_algorithm: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ConnectionAuthType {
     Basic,
@@ -338,14 +203,14 @@ pub(crate) enum ConnectionAuthType {
     Bearer,
 }
 
-#[derive(Debug, Clone, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
+#[cfg_attr(test, derive(Deserialize), serde(rename_all = "camelCase"))]
 pub(crate) struct ConnectionAuthConfig {
     auth_type: Option<ConnectionAuthType>,
     r#type: Option<ConnectionAuthType>,
 }
 
-#[derive(Debug, Clone, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ConnectionTlsMode {
     Default,
@@ -354,47 +219,29 @@ pub(crate) enum ConnectionTlsMode {
     CertificateFingerprint,
 }
 
-#[derive(Debug, Clone, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone)]
+#[cfg_attr(test, derive(Deserialize), serde(rename_all = "camelCase"))]
 pub(crate) struct ConnectionTlsConfig {
     mode: Option<ConnectionTlsMode>,
     ca_path: Option<String>,
     fingerprint: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, specta::Type)]
+/// 发往 AI 服务的请求。
+#[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ExecuteEsHttpRequestPayload {
-    base_url: String,
+pub(crate) struct AiRequestInput {
     url: String,
     method: String,
-    auth: Option<ConnectionAuthConfig>,
-    username: String,
-    password: String,
-    auth_secret: Option<String>,
-    body_text: String,
+    /// `keep` 使用已保存的 API Key，仅当它绑定的服务地址与 `url` 同源。
+    api_key: SecretInput,
+    body_text: Option<String>,
     content_type: Option<String>,
-    insecure_tls: bool,
-    tls: Option<ConnectionTlsConfig>,
-    read_mode: Option<String>,
-    preview_bytes: Option<usize>,
+    accept: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ValidateEsConnectionPayload {
-    base_url: String,
-    auth: Option<ConnectionAuthConfig>,
-    username: String,
-    password: String,
-    auth_secret: Option<String>,
-    insecure_tls: bool,
-    tls: Option<ConnectionTlsConfig>,
-}
-
-#[derive(Debug, Clone, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ExecuteAiHttpRequestPayload {
+/// 已确定 API Key 的 AI 请求。含有凭据，不实现 `Debug`。
+struct AiHttpRequest {
     url: String,
     method: String,
     api_key: Option<String>,
@@ -403,9 +250,9 @@ pub(crate) struct ExecuteAiHttpRequestPayload {
     accept: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ExecuteSshHttpRequestPayload {
+/// 发往 Elasticsearch 的请求，直连与经 SSH 主机发送共用。含有凭据，不实现 `Debug`。
+#[cfg_attr(test, derive(Deserialize), serde(rename_all = "camelCase"))]
+struct EsHttpRequest {
     request_id: Option<String>,
     base_url: String,
     url: String,
@@ -418,50 +265,38 @@ pub(crate) struct ExecuteSshHttpRequestPayload {
     content_type: Option<String>,
     insecure_tls: bool,
     tls: Option<ConnectionTlsConfig>,
+    read_mode: Option<String>,
+    preview_bytes: Option<usize>,
+}
+
+impl EsHttpRequest {
+    /// 没有保存凭据的连接不发送认证信息。
+    fn authorization(&self) -> Option<String> {
+        let has_secret = !self.password.is_empty()
+            || self
+                .auth_secret
+                .as_deref()
+                .is_some_and(|secret| !secret.trim().is_empty());
+        has_secret.then(|| {
+            build_authorization_header(
+                self.auth.as_ref(),
+                &self.username,
+                &self.password,
+                self.auth_secret.as_deref(),
+            )
+        })
+    }
+}
+
+/// 测试中经手动配置的 SSH 主机发送的请求。
+#[cfg(test)]
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ManualSshRequest {
+    #[serde(flatten)]
+    request: EsHttpRequest,
     ssh_tunnel: SshTunnelConfig,
     ssh_secret: Option<String>,
-    read_mode: Option<String>,
-    preview_bytes: Option<usize>,
-}
-
-/// 经 SSH 主机发送的 ES 请求，与 SSH 主机来自手动配置还是终端工作台无关。
-struct SshHttpRequest {
-    request_id: Option<String>,
-    base_url: String,
-    url: String,
-    method: String,
-    auth: Option<ConnectionAuthConfig>,
-    username: String,
-    password: String,
-    auth_secret: Option<String>,
-    body_text: String,
-    content_type: Option<String>,
-    insecure_tls: bool,
-    tls: Option<ConnectionTlsConfig>,
-    read_mode: Option<String>,
-    preview_bytes: Option<usize>,
-}
-
-impl ExecuteSshHttpRequestPayload {
-    fn into_parts(self) -> (SshHttpRequest, SshTunnelConfig, Option<String>) {
-        let request = SshHttpRequest {
-            request_id: self.request_id,
-            base_url: self.base_url,
-            url: self.url,
-            method: self.method,
-            auth: self.auth,
-            username: self.username,
-            password: self.password,
-            auth_secret: self.auth_secret,
-            body_text: self.body_text,
-            content_type: self.content_type,
-            insecure_tls: self.insecure_tls,
-            tls: self.tls,
-            read_mode: self.read_mode,
-            preview_bytes: self.preview_bytes,
-        };
-        (request, self.ssh_tunnel, self.ssh_secret)
-    }
 }
 
 /// SSH 会话的目标主机与凭据来源。
@@ -523,10 +358,15 @@ impl SshTarget<'_> {
         }
     }
 
-    /// 握手时优先协商的算法。手动配置只保存了指纹，不知道对应的算法。
+    /// 握手时优先协商的算法。手动配置的旧记录只有指纹，不知道对应的算法，使用默认顺序。
     fn trusted_algorithms(&self) -> Vec<Algorithm> {
         match self {
-            Self::Manual { .. } => Vec::new(),
+            Self::Manual { config, .. } => config
+                .trusted_host_key_algorithm
+                .as_deref()
+                .and_then(|algorithm| algorithm.parse().ok())
+                .into_iter()
+                .collect(),
             Self::Terminal { known_host, .. } => known_host.trusted_algorithms(),
         }
     }
@@ -555,8 +395,6 @@ impl SshTarget<'_> {
     }
 }
 
-#[derive(Debug, Clone, Deserialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
 pub(crate) struct ValidateSshTunnelPayload {
     ssh_tunnel: SshTunnelConfig,
     ssh_secret: Option<String>,
@@ -576,11 +414,12 @@ pub(crate) struct HttpResponsePayload {
     truncated: bool,
 }
 
-#[derive(Debug, Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct TunnelValidationResponsePayload {
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase", rename = "EsTunnelValidation")]
+pub(crate) struct TunnelValidation {
     ok: bool,
     host_key_sha256: Option<String>,
+    host_key_algorithm: Option<String>,
     error_message: Option<String>,
     diagnostics: Vec<String>,
 }
@@ -638,6 +477,7 @@ fn base64_encode(bytes: &[u8]) -> String {
     output
 }
 
+const MISSING_CREDENTIALS: &str = "此连接没有保存凭据，请求未携带认证信息。";
 const MISSING_TRUSTED_KEY: &str = "SSH 连接缺少可信指纹，请先验证并保存 SSH 主机。";
 
 fn match_host_key_pins(pins: &str, digest: &[u8]) -> Result<(), String> {
@@ -709,7 +549,7 @@ fn validate_es_request_url(base_url: &str, request_url: &str) -> Result<Url, Str
 }
 
 fn resolve_auth_type(auth: Option<&ConnectionAuthConfig>) -> ConnectionAuthType {
-    auth.and_then(|auth| auth.r#type.clone().or_else(|| auth.auth_type.clone()))
+    auth.and_then(|auth| auth.r#type.or(auth.auth_type))
         .unwrap_or(ConnectionAuthType::Basic)
 }
 
@@ -736,7 +576,7 @@ fn resolve_tls_mode(
     tls: Option<&ConnectionTlsConfig>,
     legacy_insecure_tls: bool,
 ) -> ConnectionTlsMode {
-    tls.and_then(|value| value.mode.clone())
+    tls.and_then(|value| value.mode)
         .unwrap_or(if legacy_insecure_tls {
             ConnectionTlsMode::Insecure
         } else {
@@ -963,7 +803,7 @@ fn ssh_credentials(
 }
 
 #[cfg(test)]
-fn perform_ssh_validation(payload: ValidateSshTunnelPayload) -> TunnelValidationResponsePayload {
+fn perform_ssh_validation(payload: ValidateSshTunnelPayload) -> TunnelValidation {
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     perform_ssh_validation_until(
         payload,
@@ -975,7 +815,7 @@ fn perform_ssh_validation_until(
     payload: ValidateSshTunnelPayload,
     cancel: &ssh_transport::CancellationToken,
     deadline: std::time::Instant,
-) -> TunnelValidationResponsePayload {
+) -> TunnelValidation {
     let auth_label = match payload.ssh_tunnel.auth_method {
         SshAuthMethod::Password => "密码",
         SshAuthMethod::PrivateKey => "私钥",
@@ -985,6 +825,7 @@ fn perform_ssh_validation_until(
         payload.ssh_tunnel.username, payload.ssh_tunnel.host, payload.ssh_tunnel.port, auth_label
     )];
 
+    let mut host_key = None;
     let result = (|| -> Result<(), String> {
         require_ssh_trusted_key(&payload.ssh_tunnel, true)?;
         let lease = ssh_transport::POOL.validation_until(
@@ -996,40 +837,30 @@ fn perform_ssh_validation_until(
             deadline,
         )?;
         let session = lease.session();
-        let digest = session.host_key().fingerprint(HashAlg::Sha256);
+        let key = session.host_key();
+        let digest = key.fingerprint(HashAlg::Sha256);
         let fingerprint = verify_ssh_host_key(&payload.ssh_tunnel, Some(digest.as_bytes()), true)?;
-        diagnostics.push(format!("SSH 主机指纹：{fingerprint}"));
+        let algorithm = key.algorithm().to_string();
+        diagnostics.push(format!("SSH 主机指纹：{fingerprint} ({algorithm})"));
         diagnostics.push("SSH 认证成功。".into());
+        host_key = Some((fingerprint, algorithm));
         session.disconnect();
         Ok(())
     })();
 
-    match result {
-        Ok(()) => TunnelValidationResponsePayload {
-            ok: true,
-            host_key_sha256: diagnostics.iter().find_map(|line| {
-                line.strip_prefix("SSH 主机指纹：")
-                    .map(|value| value.to_string())
-            }),
-            error_message: None,
-            diagnostics,
-        },
-        Err(error) => {
-            diagnostics.push(error.clone());
-            TunnelValidationResponsePayload {
-                ok: false,
-                host_key_sha256: diagnostics.iter().find_map(|line| {
-                    line.strip_prefix("SSH 主机指纹：")
-                        .map(|value| value.to_string())
-                }),
-                error_message: Some(error),
-                diagnostics,
-            }
-        }
+    let error_message = result.err();
+    diagnostics.extend(error_message.clone());
+    let (host_key_sha256, host_key_algorithm) = host_key.unzip();
+    TunnelValidation {
+        ok: error_message.is_none(),
+        host_key_sha256,
+        host_key_algorithm,
+        error_message,
+        diagnostics,
     }
 }
 
-fn build_remote_curl_command(payload: &SshHttpRequest) -> String {
+fn build_remote_curl_command(payload: &EsHttpRequest) -> String {
     let _ = payload;
     "sh -s".into()
 }
@@ -1054,19 +885,13 @@ fn heredoc_delimiter(prefix: &str, content: &str) -> String {
     delimiter
 }
 
-fn build_remote_curl_script(payload: &SshHttpRequest) -> String {
-    let authorization = format!(
-        "Authorization: {}",
-        build_authorization_header(
-            payload.auth.as_ref(),
-            &payload.username,
-            &payload.password,
-            payload.auth_secret.as_deref(),
-        )
-    );
+fn build_remote_curl_script(payload: &EsHttpRequest) -> String {
     let mut config_lines = vec![
         "silent".to_string(),
         "show-error".to_string(),
+        // 按原样请求已校验的地址：不展开其中的通配符，也不跟随重定向。
+        "globoff".to_string(),
+        "no-location".to_string(),
         "http1.1".to_string(),
         "connect-timeout = 10".to_string(),
         "max-time = 60".to_string(),
@@ -1076,13 +901,19 @@ fn build_remote_curl_script(payload: &SshHttpRequest) -> String {
             curl_config_value("Accept: application/json, text/plain, */*")
         ),
         format!("header = {}", curl_config_value("Connection: close")),
-        format!("header = {}", curl_config_value(&authorization)),
         format!("url = {}", curl_config_value(&payload.url)),
         format!(
             "write-out = {}",
             curl_config_value("\n__ESX_STATUS__:%{http_code}\n")
         ),
     ];
+
+    if let Some(authorization) = payload.authorization() {
+        config_lines.push(format!(
+            "header = {}",
+            curl_config_value(&format!("Authorization: {authorization}"))
+        ));
+    }
 
     if payload.insecure_tls {
         config_lines.push("insecure".to_string());
@@ -1147,13 +978,13 @@ fn build_remote_curl_script(payload: &SshHttpRequest) -> String {
 }
 
 async fn perform_es_http_request(
-    payload: ExecuteEsHttpRequestPayload,
+    payload: EsHttpRequest,
 ) -> Result<HttpResponsePayload, DiagnosticFailure> {
     perform_es_http_request_with_timeout(payload, Duration::from_secs(60)).await
 }
 
 async fn perform_es_http_request_with_timeout(
-    payload: ExecuteEsHttpRequestPayload,
+    payload: EsHttpRequest,
     timeout: Duration,
 ) -> Result<HttpResponsePayload, DiagnosticFailure> {
     let url = validate_es_request_url(&payload.base_url, &payload.url)
@@ -1191,16 +1022,11 @@ async fn perform_es_http_request_with_timeout(
     let mut request = client
         .request(method, url)
         .timeout(timeout)
-        .header("Accept", "application/json, text/plain, */*")
-        .header(
-            "Authorization",
-            build_authorization_header(
-                payload.auth.as_ref(),
-                &payload.username,
-                &payload.password,
-                payload.auth_secret.as_deref(),
-            ),
-        );
+        .header("Accept", "application/json, text/plain, */*");
+    match payload.authorization() {
+        Some(authorization) => request = request.header("Authorization", authorization),
+        None => diagnostics.push(MISSING_CREDENTIALS.into()),
+    }
 
     if !payload.body_text.is_empty() {
         request = request
@@ -1266,86 +1092,29 @@ async fn read_es_response(
     Ok((status, result))
 }
 
-fn resolve_es_request_url(base_url: &str, path: &str) -> String {
-    format!("{}{}", base_url.trim_end_matches('/'), path)
-}
-
-fn looks_like_elasticsearch_probe_response(path: &str, body_text: &str) -> bool {
-    if path == "/" {
-        return body_text.contains("\"version\"")
-            && (body_text.contains("\"tagline\"")
-                || body_text.contains("\"cluster_name\"")
-                || body_text.contains("\"cluster_uuid\"")
-                || body_text.contains("\"name\""));
-    }
-    if path == "/_cluster/health" {
-        return body_text.contains("\"cluster_name\"") && body_text.contains("\"status\"");
-    }
-    path == "/_security/_authenticate" && body_text.contains("\"username\"")
-}
-
-async fn perform_es_connection_validation(
-    payload: ValidateEsConnectionPayload,
-) -> HttpResponsePayload {
-    if let Err(error) = validate_http_url(&payload.base_url) {
-        return build_request_failed_payload(error, vec![]);
-    }
-    let probes = ["/", "/_cluster/health", "/_security/_authenticate"];
-    let mut diagnostics = vec![format!("开始验证 Elasticsearch 连接：{}", payload.base_url)];
-    let mut last_response: Option<HttpResponsePayload> = None;
-
-    for path in probes {
-        let probe_payload = ExecuteEsHttpRequestPayload {
-            base_url: payload.base_url.clone(),
-            url: resolve_es_request_url(&payload.base_url, path),
-            method: "GET".into(),
-            auth: payload.auth.clone(),
-            username: payload.username.clone(),
-            password: payload.password.clone(),
-            auth_secret: payload.auth_secret.clone(),
-            body_text: String::new(),
-            content_type: None,
-            insecure_tls: payload.insecure_tls,
-            tls: payload.tls.clone(),
-            read_mode: Some("full".into()),
-            preview_bytes: None,
-        };
-        match perform_es_http_request(probe_payload).await {
-            Ok(response) => {
-                diagnostics.push(format!(
-                    "探测 {path} -> {} {}",
-                    response.status, response.status_text
-                ));
-                diagnostics.extend(response.diagnostics.clone());
-                if response.ok && looks_like_elasticsearch_probe_response(path, &response.body_text)
-                {
-                    return HttpResponsePayload {
-                        diagnostics,
-                        ..response
-                    };
-                }
-                last_response = Some(response);
-            }
-            Err(error) => {
-                diagnostics.push(format!("探测 {path} 失败：{}", error.message));
-                diagnostics.extend(error.diagnostics);
-                last_response = Some(build_request_failed_payload(
-                    format!(
-                        "连接验证失败：{}",
-                        diagnostics.last().cloned().unwrap_or_default()
-                    ),
-                    diagnostics.clone(),
-                ));
-            }
+fn resolve_ai_request(
+    vault: &EsSecretsVault,
+    input: AiRequestInput,
+) -> Result<AiHttpRequest, String> {
+    let api_key = match input.api_key {
+        SecretInput::Keep => {
+            let saved = vault.with_read(|store| ai_api_key_for_url(store, &input.url))??;
+            Some(saved.ok_or("没有为当前 AI 服务地址保存 API Key，请在 AI 设置中重新填写。")?)
         }
-    }
-
-    last_response
-        .unwrap_or_else(|| build_request_failed_payload("连接验证失败。".into(), diagnostics))
+        other => other.resolve(None)?,
+    };
+    Ok(AiHttpRequest {
+        url: input.url,
+        method: input.method,
+        api_key,
+        body_text: input.body_text,
+        content_type: input.content_type,
+        accept: input.accept,
+    })
 }
 
 async fn perform_ai_http_request(
-    payload: ExecuteAiHttpRequestPayload,
+    payload: AiHttpRequest,
 ) -> Result<HttpResponsePayload, DiagnosticFailure> {
     let parsed_url =
         validate_http_url(&payload.url).map_err(|error| DiagnosticFailure::new(error, vec![]))?;
@@ -1423,16 +1192,15 @@ async fn perform_ai_http_request(
 
 #[cfg(test)]
 fn perform_ssh_http_request(
-    payload: ExecuteSshHttpRequestPayload,
+    payload: ManualSshRequest,
 ) -> Result<HttpResponsePayload, DiagnosticFailure> {
-    let registration = ssh_transport::Registration::new(payload.request_id.clone())
+    let registration = ssh_transport::Registration::new(payload.request.request_id.clone())
         .map_err(|error| DiagnosticFailure::new(error, vec![]))?;
-    let (request, tunnel, secret) = payload.into_parts();
     perform_ssh_http_request_registered(
-        request,
+        payload.request,
         SshTarget::Manual {
-            config: &tunnel,
-            secret: secret.as_deref(),
+            config: &payload.ssh_tunnel,
+            secret: payload.ssh_secret.as_deref(),
         },
         registration,
         std::time::Instant::now() + ssh_transport::TOTAL_TIMEOUT,
@@ -1440,7 +1208,7 @@ fn perform_ssh_http_request(
 }
 
 fn perform_ssh_http_request_registered(
-    payload: SshHttpRequest,
+    payload: EsHttpRequest,
     target: SshTarget<'_>,
     registration: ssh_transport::Registration,
     deadline: std::time::Instant,
@@ -1482,6 +1250,9 @@ fn perform_ssh_http_request_registered(
         )
     })?;
     diagnostics.push(format!("目标 Elasticsearch：{}:{}", host, target_port));
+    if payload.authorization().is_none() {
+        diagnostics.push(MISSING_CREDENTIALS.into());
+    }
 
     let mode = http_response_reader::read_mode(payload.read_mode.as_deref(), payload.preview_bytes)
         .map_err(|error| DiagnosticFailure::new(error, diagnostics.clone()))?;
@@ -1574,28 +1345,13 @@ fn perform_ssh_http_request_registered(
 }
 
 #[tauri::command]
-pub(crate) async fn execute_es_http_request(
-    payload: ExecuteEsHttpRequestPayload,
-) -> Result<HttpResponsePayload, String> {
-    Ok(match perform_es_http_request(payload).await {
-        Ok(response) => response,
-        Err(error) => build_request_failed_payload(error.message, error.diagnostics),
-    })
-}
-
-#[tauri::command]
-pub(crate) async fn validate_es_connection(
-    payload: ValidateEsConnectionPayload,
-) -> Result<HttpResponsePayload, String> {
-    Ok(perform_es_connection_validation(payload).await)
-}
-
-#[tauri::command]
 pub(crate) async fn execute_ai_http_request_stream(
-    payload: ExecuteAiHttpRequestPayload,
+    app: tauri::AppHandle,
+    input: AiRequestInput,
     request_id: String,
     on_event: tauri::ipc::Channel<ai_stream::AiStreamEvent>,
 ) -> Result<(), String> {
+    let payload = with_vault(app, |vault| resolve_ai_request(vault, input)).await?;
     ai_stream::run(payload, request_id, move |event| {
         on_event.send(event).map_err(|error| error.to_string())
     })
@@ -1614,35 +1370,14 @@ pub(crate) fn ack_ai_stream_chunk(request_id: String, sequence: u64) -> Result<(
 
 #[tauri::command]
 pub(crate) async fn execute_ai_http_request(
-    payload: ExecuteAiHttpRequestPayload,
+    app: tauri::AppHandle,
+    input: AiRequestInput,
 ) -> Result<HttpResponsePayload, String> {
+    let payload = with_vault(app, |vault| resolve_ai_request(vault, input)).await?;
     Ok(match perform_ai_http_request(payload).await {
         Ok(response) => response,
         Err(error) => build_request_failed_payload(error.message, error.diagnostics),
     })
-}
-
-#[tauri::command]
-pub(crate) async fn execute_ssh_http_request(
-    payload: ExecuteSshHttpRequestPayload,
-) -> Result<HttpResponsePayload, String> {
-    let deadline = std::time::Instant::now() + ssh_transport::TOTAL_TIMEOUT;
-    let registration = ssh_transport::Registration::new(payload.request_id.clone())?;
-    let permit = ssh_transport::admit(&registration.cancel, deadline).await?;
-    let wait_cancel = registration.cancel.clone();
-    let work = tauri::async_runtime::spawn_blocking(move || {
-        let _permit = permit;
-        let (request, tunnel, secret) = payload.into_parts();
-        let target = SshTarget::Manual {
-            config: &tunnel,
-            secret: secret.as_deref(),
-        };
-        match perform_ssh_http_request_registered(request, target, registration, deadline) {
-            Ok(response) => response,
-            Err(error) => build_request_failed_payload(error.message, error.diagnostics),
-        }
-    });
-    ssh_transport::await_work(&wait_cancel, deadline, work).await
 }
 
 #[tauri::command]
@@ -1651,10 +1386,14 @@ pub(crate) fn cancel_ssh_http_request(request_id: String) -> Result<(), String> 
     Ok(())
 }
 
-#[tauri::command]
-pub(crate) async fn validate_ssh_tunnel(
-    payload: ValidateSshTunnelPayload,
-) -> Result<TunnelValidationResponsePayload, String> {
+async fn validate_ssh_tunnel_config(
+    ssh_tunnel: SshTunnelConfig,
+    ssh_secret: Option<String>,
+) -> Result<TunnelValidation, String> {
+    let payload = ValidateSshTunnelPayload {
+        ssh_tunnel,
+        ssh_secret,
+    };
     let deadline = std::time::Instant::now() + ssh_transport::TOTAL_TIMEOUT;
     let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let permit = ssh_transport::admit(&cancel, deadline).await?;
@@ -1673,7 +1412,7 @@ mod security_tests;
 mod tests {
     use super::*;
 
-    fn request_payload(url: &str, base_url: &str) -> ExecuteEsHttpRequestPayload {
+    fn request_payload(url: &str, base_url: &str) -> EsHttpRequest {
         serde_json::from_value(serde_json::json!({
             "url": url, "baseUrl": base_url, "method": "GET",
             "username": "fixture-user", "password": "fixture-password",
@@ -1682,7 +1421,7 @@ mod tests {
         .unwrap()
     }
 
-    fn ssh_payload() -> ExecuteSshHttpRequestPayload {
+    fn ssh_payload() -> ManualSshRequest {
         serde_json::from_value(serde_json::json!({
             "url": "https://es.example.invalid/", "baseUrl": "https://es.example.invalid",
             "method": "GET", "username": "fixture-user", "password": "fixture-password",
@@ -1860,7 +1599,7 @@ mod tests {
 
     #[test]
     fn remote_curl_command_does_not_expose_authorization_secret() {
-        let payload = ExecuteSshHttpRequestPayload {
+        let payload = EsHttpRequest {
             request_id: None,
             base_url: "https://es.example.com:9200".into(),
             url: "https://es.example.com:9200/orders/_bulk".into(),
@@ -1878,19 +1617,9 @@ mod tests {
             tls: None,
             read_mode: None,
             preview_bytes: None,
-            ssh_tunnel: SshTunnelConfig {
-                host: "jump.example.com".into(),
-                port: 22,
-                username: "ops".into(),
-                auth_method: SshAuthMethod::Password,
-                private_key_path: String::new(),
-                host_key_policy: None,
-                trusted_host_key_sha256: None,
-            },
-            ssh_secret: Some("ssh-password".into()),
         };
 
-        let command = build_remote_curl_command(&payload.into_parts().0);
+        let command = build_remote_curl_command(&payload);
 
         assert_eq!(command, "sh -s");
         assert!(!command.contains("Authorization"));
@@ -1902,11 +1631,11 @@ mod tests {
 mod ssh_timeout_tests {
     #[test]
     fn remote_curl_has_bounded_execution() {
-        let payload: super::ExecuteSshHttpRequestPayload = serde_json::from_value(serde_json::json!({
+        let payload: super::ManualSshRequest = serde_json::from_value(serde_json::json!({
             "baseUrl":"http://localhost:9200", "url":"http://localhost:9200", "method":"GET", "username":"", "password":"", "bodyText":"", "insecureTls":false,
             "sshTunnel": { "host":"localhost", "port":22, "username":"test", "authMethod":"password", "privateKeyPath":"" }
         })).unwrap();
-        let script = super::build_remote_curl_script(&payload.into_parts().0);
+        let script = super::build_remote_curl_script(&payload.request);
         assert!(script.contains("connect-timeout = 10"));
         assert!(script.contains("max-time = 60"));
     }

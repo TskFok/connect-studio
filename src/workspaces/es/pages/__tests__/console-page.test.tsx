@@ -234,8 +234,6 @@ beforeEach(() => {
     refreshSearchMetadata: vi.fn().mockResolvedValue(undefined),
     ensureIndexFields: vi.fn().mockResolvedValue(undefined),
     ensureTargetFields: vi.fn().mockResolvedValue(undefined),
-    getPassword: vi.fn().mockResolvedValue(null),
-    getSshSecret: vi.fn().mockResolvedValue(null),
     getSshProfileForConnection: vi.fn(() => null),
     recordErrorLog: vi.fn(),
     recordAuditLog: vi.fn(),
@@ -243,7 +241,6 @@ beforeEach(() => {
     aiApiKeyConfigured: false,
     aiAnalysisHistory: [],
     saveAiSettings: vi.fn(),
-    getAiApiKey: vi.fn().mockResolvedValue(null),
     recordAiAnalysisHistory: vi.fn(),
     clearAiAnalysisHistory: vi.fn(),
   } as unknown as ReturnType<typeof useAppState>);
@@ -624,14 +621,14 @@ it.each(["analysis", "generate"] as const)("%s 每帧合并20个增量，关闭�
 
 it.each(["取消", "连接", "请求", "卸载"])("运行时%s阻止批次继续与保存", async (action) => {
   const state = useAppStateMock();
-  useAppStateMock.mockReturnValue({ ...state, getPassword: vi.fn().mockResolvedValue("test"), currentDraft: { ...createDefaultDraft(connection.id), content: "GET /one\n\nGET /two" } });
+  useAppStateMock.mockReturnValue({ ...state, currentDraft: { ...createDefaultDraft(connection.id), content: "GET /one\n\nGET /two" } });
   let resolve!: (value: any) => void;
   vi.mocked(executeConsoleRequest).mockReset().mockImplementation(() => new Promise(done => { resolve = done; }));
   const view = renderConsolePage(CONSOLE_WORKSPACE_PATH);
   await screen.findByRole("textbox", { name: "测试请求内容" });
   fireEvent.keyDown(screen.getByPlaceholderText(/请求名称（为空时/), { key: "Enter", metaKey: true });
   await waitFor(() => expect(executeConsoleRequest).toHaveBeenCalledOnce());
-  const signal = vi.mocked(executeConsoleRequest).mock.calls[0]![4]!.signal!;
+  const signal = vi.mocked(executeConsoleRequest).mock.calls[0]![2]!.signal!;
   if (action === "取消") fireEvent.click(await screen.findByRole("button", { name: "取消运行" }));
   if (action === "请求") fireEvent.click(screen.getByText("健康检查"));
   if (action === "卸载") view.unmount();
@@ -677,7 +674,6 @@ it.each([true, false])("首次保存请求不会因草稿ID更新取消正常完
   const error = vi.spyOn(toast, "error");
   let rerenderPage!: () => void;
   useAppStateMock.mockReturnValue({ ...state,
-    getPassword: vi.fn().mockResolvedValue("fixture"),
     currentDraft: { ...createDefaultDraft(connection.id), content: 'POST /items/_doc\n{"value":1}' },
     saveRequestFromDraft: vi.fn((payload) => {
       const request = { ...savedRequest, id: "first-save", content: payload.content };
@@ -694,7 +690,7 @@ it.each([true, false])("首次保存请求不会因草稿ID更新取消正常完
   await screen.findByRole("textbox", { name: "测试请求内容" });
   fireEvent.keyDown(screen.getByPlaceholderText(/请求名称（为空时/), { key: "Enter", metaKey: true });
   await waitFor(() => expect(ok ? state.recordAuditLog : state.recordErrorLog).toHaveBeenCalledOnce());
-  expect(vi.mocked(executeConsoleRequest).mock.calls[0]![4]!.signal!.aborted).toBe(false);
+  expect(vi.mocked(executeConsoleRequest).mock.calls[0]![2]!.signal!.aborted).toBe(false);
   expect(ok ? success : error).toHaveBeenCalled();
   success.mockRestore(); error.mockRestore();
 });
@@ -706,7 +702,6 @@ it.each(["连接", "请求", "卸载"])("首次保存持久化期间%s仍取消�
   let finishSaving!: () => void;
   const persistence = new Promise<void>(resolve => { finishSaving = resolve; });
   useAppStateMock.mockReturnValue({ ...state,
-    getPassword: vi.fn().mockResolvedValue("fixture"),
     currentDraft: { ...createDefaultDraft(connection.id), content: 'POST /items/_doc\n{"value":1}' },
     saveRequestFromDraft: vi.fn((payload) => {
       const request = { ...savedRequest, id: "first-save", content: payload.content };
@@ -723,7 +718,7 @@ it.each(["连接", "请求", "卸载"])("首次保存持久化期间%s仍取消�
   await screen.findByRole("textbox", { name: "测试请求内容" });
   fireEvent.keyDown(screen.getByPlaceholderText(/请求名称（为空时/), { key: "Enter", metaKey: true });
   await waitFor(() => expect(useAppStateMock().saveRequestFromDraft).toHaveBeenCalledOnce());
-  const signal = vi.mocked(executeConsoleRequest).mock.calls[0]![4]!.signal!;
+  const signal = vi.mocked(executeConsoleRequest).mock.calls[0]![2]!.signal!;
   expect(signal.aborted).toBe(false);
   if (action === "请求") fireEvent.click(screen.getByText("健康检查"));
   if (action === "卸载") view.unmount();

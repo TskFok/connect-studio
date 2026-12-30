@@ -2,17 +2,18 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { readStorage, writeStorage, loadVault, readKey, deleteKey, saveKey } = vi.hoisted(() => ({
-  readStorage: vi.fn(), writeStorage: vi.fn(), loadVault: vi.fn(), readKey: vi.fn(), deleteKey: vi.fn(), saveKey: vi.fn(),
+const { readStorage, writeStorage, loadConnections, keyStatus, deleteKey, saveKey } = vi.hoisted(() => ({
+  readStorage: vi.fn(), writeStorage: vi.fn(), loadConnections: vi.fn(), keyStatus: vi.fn(), deleteKey: vi.fn(), saveKey: vi.fn(),
 }));
 vi.mock("../../lib/storage", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../lib/storage")>(),
   readAppStorage: readStorage, writeAppStorage: writeStorage,
 }));
 vi.mock("../../lib/tauri", () => ({
-  loadSecretsVault: loadVault, getAiApiKey: readKey, deleteAiApiKey: deleteKey, saveAiApiKey: saveKey,
+  loadEsConnections: loadConnections, getAiApiKeyStatus: keyStatus, deleteAiApiKey: deleteKey, saveAiApiKey: saveKey,
 }));
 
+import { toast } from "sonner";
 import { createEmptyStorage } from "../../lib/storage";
 import { AppStateProvider, useAppState } from "../app-state";
 import { DEFAULT_AI_ANALYSIS_SETTINGS } from "../../types/ai-settings";
@@ -21,8 +22,8 @@ beforeEach(() => {
   vi.clearAllMocks();
   readStorage.mockResolvedValue(createEmptyStorage());
   writeStorage.mockResolvedValue(undefined);
-  loadVault.mockResolvedValue({ aiApiKeyConfigured: true, migratedLegacyEntries: 0 });
-  readKey.mockResolvedValue("old-test-key");
+  loadConnections.mockResolvedValue({ connections: [], sshProfiles: [], secretsAvailable: true });
+  keyStatus.mockResolvedValue("saved");
   deleteKey.mockResolvedValue(undefined);
   saveKey.mockResolvedValue(undefined);
 });
@@ -42,13 +43,25 @@ describe("application credential boundaries", () => {
       insecureTls: false, sshProfileId: null, createdAt: "2026-01-01", updatedAt: "2026-01-01", lastUsedAt: "2026-01-01",
     }];
     readStorage.mockResolvedValue(stored);
-    loadVault.mockRejectedValue(new Error("keyring temporarily unavailable"));
+    loadConnections.mockResolvedValue({ connections: stored.connections, sshProfiles: [], secretsAvailable: false });
     const hook = await openState();
     expect(hook.result.current.connections).toHaveLength(1);
     expect(hook.result.current.connections[0]?.id).toBe("existing");
     expect(hook.result.current.aiApiKeyConfigured).toBe(false);
-    expect(await hook.result.current.getAiApiKey()).toBeNull();
+    expect(keyStatus).not.toHaveBeenCalled();
     expect(writeStorage.mock.calls.every(([state]) => state.connections.length === 1)).toBe(true);
+  });
+
+  it("连接读取失败时提示原因，且不改写磁盘上的数据", async () => {
+    const toastError = vi.spyOn(toast, "error");
+    loadConnections.mockRejectedValue("ES 连接文件已损坏");
+    const hook = await openState();
+    act(() => hook.result.current.recordAuditLog({ scope: "request-audit", title: "测试", summary: "测试" }));
+    await act(async () => { await hook.result.current.flushAppState().catch(() => undefined); });
+    expect(readStorage).not.toHaveBeenCalled();
+    expect(writeStorage).not.toHaveBeenCalled();
+    expect(toastError).toHaveBeenCalledWith(expect.stringContaining("ES 连接文件已损坏"));
+    toastError.mockRestore();
   });
 
   it("redacts all audit log fields before exposing or persisting them", async () => {
@@ -71,20 +84,15 @@ describe("application credential boundaries", () => {
     }));
     expect(deleteKey).toHaveBeenCalledOnce();
     expect(hook.result.current.aiApiKeyConfigured).toBe(false);
-    expect(await hook.result.current.getAiApiKey()).toBeNull();
-    expect(readKey).not.toHaveBeenCalled();
   });
 
-  it("does not let a stale settings callback load the new provider key", async () => {
+  it("binds a replacement AI key to the new origin", async () => {
     const hook = await openState();
-    const readForOldSettings = hook.result.current.getAiApiKey;
     await act(async () => hook.result.current.saveAiSettings({
       settings: { ...DEFAULT_AI_ANALYSIS_SETTINGS, baseUrl: "https://new.example.invalid/v1" },
       apiKey: "replacement-test-key", clearApiKey: false,
     }));
-    readKey.mockResolvedValue("replacement-test-key");
-    expect(await readForOldSettings()).toBeNull();
-    expect(readKey).not.toHaveBeenCalled();
+    expect(hook.result.current.aiApiKeyConfigured).toBe(true);
     expect(saveKey).toHaveBeenCalledWith("replacement-test-key", "https://new.example.invalid");
   });
 
@@ -94,8 +102,7 @@ describe("application credential boundaries", () => {
       settings: { ...DEFAULT_AI_ANALYSIS_SETTINGS, model: "another-model" }, apiKey: null, clearApiKey: false,
     }));
     expect(deleteKey).not.toHaveBeenCalled();
-    expect(await hook.result.current.getAiApiKey()).toBe("old-test-key");
-    expect(readKey).toHaveBeenCalledWith("https://api.openai.com");
-    expect(loadVault).toHaveBeenCalledWith(expect.objectContaining({ aiBaseUrl: "https://api.openai.com/v1" }));
+    expect(hook.result.current.aiApiKeyConfigured).toBe(true);
+    expect(keyStatus).toHaveBeenCalledWith("https://api.openai.com/v1");
   });
 });

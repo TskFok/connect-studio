@@ -13,10 +13,10 @@ const {
   setCurrentConnectionMock,
   upsertSshProfileMock,
   deleteConnectionMock,
-  validateSshTunnelMock,
+  testSshProfileMock,
   upsertConnectionMock,
   recordErrorLogMock,
-  executeHttpRequestMock,
+  probeMock,
   sshProfiles,
   binding,
 } = vi.hoisted(() => ({
@@ -24,10 +24,10 @@ const {
   setCurrentConnectionMock: vi.fn(),
   upsertSshProfileMock: vi.fn(),
   deleteConnectionMock: vi.fn(),
-  validateSshTunnelMock: vi.fn(),
+  testSshProfileMock: vi.fn(),
   upsertConnectionMock: vi.fn(),
   recordErrorLogMock: vi.fn(),
-  executeHttpRequestMock: vi.fn(),
+  probeMock: vi.fn(),
   sshProfiles: [] as SshProfile[],
   binding: { sshProfileId: null as string | null },
 }));
@@ -46,6 +46,7 @@ const connection = {
   createdAt: "2026-09-01T00:00:00.000Z",
   updatedAt: "2026-09-01T00:00:00.000Z",
   lastUsedAt: "2026-09-01T00:00:00.000Z",
+  secret: "saved",
 } satisfies ConnectionProfile;
 
 const savedSshProfile = {
@@ -72,10 +73,10 @@ vi.mock("react-router-dom", () => ({
 }));
 
 vi.mock("../../lib/tauri", () => ({
-  validateSshTunnel: validateSshTunnelMock,
+  testEsSshProfile: testSshProfileMock,
   validateTerminalSshTunnel: vi.fn(),
   trustTerminalSshHostKey: vi.fn(),
-  executeEsHttpRequest: executeHttpRequestMock,
+  probeEsConnection: probeMock,
 }));
 
 vi.mock("../../providers/app-state", () => ({
@@ -88,8 +89,6 @@ vi.mock("../../providers/app-state", () => ({
     deleteConnection: deleteConnectionMock,
     deleteSshProfile: vi.fn(),
     setCurrentConnection: setCurrentConnectionMock,
-    getPassword: vi.fn(async () => "secret"),
-    getSshSecret: vi.fn(async () => null),
     getSshProfileForConnection: vi.fn(() => null),
     recordErrorLog: recordErrorLogMock,
   }),
@@ -117,16 +116,16 @@ beforeEach(() => {
   binding.sshProfileId = null;
   upsertConnectionMock.mockReset();
   recordErrorLogMock.mockReset();
-  executeHttpRequestMock.mockReset();
+  probeMock.mockReset();
   upsertSshProfileMock.mockReset();
   deleteConnectionMock.mockReset();
-  validateSshTunnelMock.mockReset();
+  testSshProfileMock.mockReset();
   deleteConnectionMock.mockResolvedValue(undefined);
   upsertSshProfileMock.mockImplementation(async () => {
     sshProfiles.push(savedSshProfile);
     return savedSshProfile;
   });
-  validateSshTunnelMock.mockResolvedValue({
+  testSshProfileMock.mockResolvedValue({
     ok: true,
     hostKeySha256: "SHA256:test-host-key",
   });
@@ -201,6 +200,7 @@ describe("ConnectionsPage", () => {
 
   it("绑定的 SSH 主机读取不到时拒绝保存，不绕过隧道直连", async () => {
     binding.sshProfileId = "term-1";
+    probeMock.mockRejectedValue("此连接关联的 SSH 主机不可用，请在连接页检查配置。");
     renderConnectionsPage();
     fireEvent.click(screen.getByRole("button", { name: "编辑" }));
     const save = await screen.findByRole("button", { name: "验证并保存连接" });
@@ -210,8 +210,25 @@ describe("ConnectionsPage", () => {
     await waitFor(() => expect(recordErrorLogMock).toHaveBeenCalledWith(
       expect.objectContaining({ summary: "此连接关联的 SSH 主机不可用，请在连接页检查配置。" }),
     ));
-    expect(executeHttpRequestMock).not.toHaveBeenCalled();
+    expect(probeMock).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: "conn-1", sshProfileId: "term-1" }), "root");
     expect(upsertConnectionMock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["不改密码时保留", () => {}, { action: "keep" }],
+    ["输入新密码时替换", () => fireEvent.change(screen.getByLabelText("Elasticsearch 密码"), { target: { value: "new-secret" } }), { action: "set", value: "new-secret" }],
+    ["勾选清空时清空", () => fireEvent.click(screen.getByLabelText("清空已保存的 Elasticsearch 密码")), { action: "clear" }],
+  ] as const)("编辑连接%s，测试与保存使用同一意图", async (_name, change, secret) => {
+    probeMock.mockResolvedValue({ ok: true, status: 200, statusText: "OK", bodyText: '{"cluster_name":"dev","version":{"number":"8.0.0"},"tagline":"You Know, for Search"}' });
+    upsertConnectionMock.mockResolvedValue(connection);
+    renderConnectionsPage();
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    expect(await screen.findByLabelText("Elasticsearch 密码")).toHaveValue("");
+    change();
+    fireEvent.click(screen.getByRole("button", { name: "验证并保存连接" }));
+
+    await waitFor(() => expect(upsertConnectionMock).toHaveBeenCalledWith(expect.objectContaining({ id: "conn-1", secret })));
+    expect(probeMock).toHaveBeenCalledWith(expect.objectContaining({ id: "conn-1", secret }), "root");
   });
 
   it("点击新建连接出现空白表单", () => {

@@ -7,10 +7,11 @@ import {
 import { readOpenAiSseStream, type AiStreamDelta } from "./ai-sse";
 import { formatConsoleRequest } from "./console-parser";
 import type { AiAnalysisSettings } from "../types/ai-settings";
+import type { SecretInput } from "../../../ipc/bindings";
 
 export type AiGenerateRequest = {
   settings: AiAnalysisSettings;
-  apiKey: string;
+  apiKey: SecretInput;
   description: string;
   context?: AiGenerateContext;
 };
@@ -166,20 +167,20 @@ export { isAiAnalysisConfigured as isAiGenerateConfigured, resolveAiApiKeyForReq
 export type GenerateRequestOptions = {
   description: string;
   aiSettings: AiAnalysisSettings;
-  apiKey: string | null | undefined;
+  apiKeyConfigured: boolean;
   context?: AiGenerateContext;
   signal?: AbortSignal;
   onStreamDelta?: (delta: AiStreamDelta) => void;
 };
 
 export async function generateRequestContent(options: GenerateRequestOptions) {
-  const { description, aiSettings, apiKey, context, onStreamDelta } = options;
+  const { description, aiSettings, apiKeyConfigured, context, onStreamDelta } = options;
 
-  if (!isAiAnalysisConfigured(aiSettings, apiKey)) {
+  if (!isAiAnalysisConfigured(aiSettings, apiKeyConfigured)) {
     throw new Error("AI 未配置，请先在 AI 设置中填写服务地址与模型。");
   }
 
-  const resolvedApiKey = resolveAiApiKeyForRequest(aiSettings, apiKey);
+  const resolvedApiKey = resolveAiApiKeyForRequest(aiSettings, apiKeyConfigured);
   const request: AiGenerateRequest = {
     settings: aiSettings,
     apiKey: resolvedApiKey,

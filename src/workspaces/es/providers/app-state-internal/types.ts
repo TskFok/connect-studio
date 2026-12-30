@@ -10,11 +10,10 @@ import type {
 } from "../../types/logs";
 import { type RequestImportMode } from "../../lib/request-import-export";
 import type {
-  ConnectionFormValues,
-  ConnectionProfile,
-  SshProfile,
-  SshProfileFormValues,
-} from "../../types/connections";
+  EsConnectionInput_Deserialize as EsConnectionInput,
+  EsSshProfileInput_Deserialize as EsSshProfileInput,
+} from "../../../../ipc/bindings";
+import type { ConnectionProfile, SshProfile } from "../../types/connections";
 import type {
   ConnectionSearchMetadata,
   ConsoleDraft,
@@ -76,7 +75,6 @@ export type AppStateContextValue = {
     apiKey: string | null;
     clearApiKey: boolean;
   }) => Promise<void>;
-  getAiApiKey: (expectedScope?: string | null) => Promise<string | null>;
   recordAiAnalysisHistory: (payload: {
     connectionId: string | null;
     connectionName: string | null;
@@ -149,19 +147,11 @@ export type AppStateContextValue = {
     content: string,
     response: ResponseSnapshot,
   ) => void;
-  upsertSshProfile: (
-    formValues: SshProfileFormValues,
-    existingProfileId?: string,
-    trustedHostKeySha256?: string | null,
-  ) => Promise<SshProfile>;
-  upsertConnection: (
-    formValues: ConnectionFormValues,
-    existingConnectionId?: string,
-  ) => Promise<ConnectionProfile>;
+  /** 验证通过后才保存。 */
+  upsertSshProfile: (input: EsSshProfileInput) => Promise<SshProfile>;
+  upsertConnection: (input: EsConnectionInput) => Promise<ConnectionProfile>;
   deleteSshProfile: (profileId: string) => Promise<void>;
   deleteConnection: (connectionId: string) => Promise<void>;
-  getPassword: (connection: ConnectionProfile) => Promise<string | null>;
-  getSshSecret: (sshProfile: SshProfile | null) => Promise<string | null>;
   getSshProfileForConnection: (connection: ConnectionProfile) => SshProfile | null;
   /** 重新读取终端 SSH 主机列表，返回失败原因；成功时为 null。 */
   refreshTerminalSshHosts: () => Promise<string | null>;
@@ -186,13 +176,13 @@ export const viewKeys = [
 
 export const actionKeys = [
   "registerPendingDraftFlush", "flushAppState", "setCurrentConnection", "setErrorLoggingEnabled",
-  "setResponsePreviewBytes", "updateAiSettings", "saveAiSettings", "getAiApiKey",
+  "setResponsePreviewBytes", "updateAiSettings", "saveAiSettings",
   "recordAiAnalysisHistory", "clearAiAnalysisHistory", "clearErrorLogs", "recordStatusSnapshot",
   "recordErrorLog", "recordAuditLog", "updateDraft", "createBlankDraft", "selectSavedRequest",
   "saveRequestFromDraft", "updateRequest", "bulkUpdateRequestTags", "deleteRequest", "duplicateRequest",
   "reorderConnectionRequests", "importConnectionRequests", "refreshSearchMetadata", "ensureTargetFields",
   "ensureIndexFields", "recordExecution", "upsertSshProfile", "upsertConnection", "deleteSshProfile",
-  "deleteConnection", "getPassword", "getSshSecret", "getSshProfileForConnection",
+  "deleteConnection", "getSshProfileForConnection",
   "refreshTerminalSshHosts", "flushBackupState", "reloadBackupState",
 ] as const satisfies readonly (keyof AppStateActions)[];
 

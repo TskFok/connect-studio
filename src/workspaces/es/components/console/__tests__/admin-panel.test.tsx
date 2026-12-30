@@ -36,8 +36,6 @@ vi.mock("../../../providers/app-state", () => {
   const useAppState = () => ({
     currentConnection: activeConnection,
     updateDraft: updateDraftMock,
-    getPassword: vi.fn(async () => "secret"),
-    getSshSecret: vi.fn(async () => null),
     getSshProfileForConnection: vi.fn(() => null),
     recordErrorLog: recordErrorLogMock,
     recordAuditLog: recordAuditLogMock,
@@ -67,7 +65,7 @@ describe("AdminPanel", () => {
     activeConnection = connection;
     recordAuditLogMock.mockReset();
     recordErrorLogMock.mockReset();
-    executeAdminOperationMock.mockReset().mockImplementation(async (_connection, _credentials, operation) => ({
+    executeAdminOperationMock.mockReset().mockImplementation(async (_connection, operation) => ({
       operation, ok: true, status: 200, statusText: "OK", durationMs: 1, executedAt: new Date().toISOString(),
       bodyText: operation.id === "resources-indices" ? "[]" : operation.id === "resources-aliases" ? "[]" :
         operation.id === "resources-index-templates" ? '{"index_templates":[]}' :
@@ -82,21 +80,21 @@ describe("AdminPanel", () => {
   ])("连接切换后仍将请求结果与缓存归属到发起连接（ok=$ok）", async ({ ok, expectedLog }) => {
     let finishWrite!: (result: AdminExecutionResult) => void;
     const initialImplementation = executeAdminOperationMock.getMockImplementation();
-    executeAdminOperationMock.mockImplementation((...args) => args[2].id === "index-create"
+    executeAdminOperationMock.mockImplementation((...args) => args[1].id === "index-create"
       ? new Promise<AdminExecutionResult>((resolve) => { finishWrite = resolve; })
       : initialImplementation?.(...args));
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     const { queryClient, rerenderPanel } = renderAdminPanel();
-    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[2].id === "resources-indices")).toHaveLength(1));
+    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[1].id === "resources-indices")).toHaveLength(1));
     fireEvent.click(screen.getByRole("button", { name: "生成创建索引请求" }));
     fireEvent.click(screen.getByRole("button", { name: "直接执行" }));
-    await waitFor(() => expect(executeAdminOperationMock.mock.calls.some((call) => call[2].id === "index-create")).toBe(true));
-    expect(executeAdminOperationMock.mock.calls.find((call) => call[2].id === "index-create")?.[0].id).toBe(connection.id);
+    await waitFor(() => expect(executeAdminOperationMock.mock.calls.some((call) => call[1].id === "index-create")).toBe(true));
+    expect(executeAdminOperationMock.mock.calls.find((call) => call[1].id === "index-create")?.[0].id).toBe(connection.id);
 
     activeConnection = anotherConnection;
     rerenderPanel();
-    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[2].id === "resources-indices")).toHaveLength(2));
-    const operation = executeAdminOperationMock.mock.calls.find((call) => call[2].id === "index-create")?.[2];
+    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[1].id === "resources-indices")).toHaveLength(2));
+    const operation = executeAdminOperationMock.mock.calls.find((call) => call[1].id === "index-create")?.[1];
     finishWrite({ operation, ok, status: ok ? 200 : 403, statusText: ok ? "OK" : "Forbidden", durationMs: 1,
       executedAt: new Date().toISOString(), bodyText: ok ? "{}" : '{"error":"forbidden"}', diagnostics: [] });
     await waitFor(() => expect(expectedLog).toHaveBeenCalledOnce());
@@ -110,7 +108,7 @@ describe("AdminPanel", () => {
   it("Alias 增加新目标后会刷新同名 Alias 已有目标的详情", async () => {
     const initialImplementation = executeAdminOperationMock.getMockImplementation();
     executeAdminOperationMock.mockImplementation(async (...args) => {
-      const operation = args[2];
+      const operation = args[1];
       if (operation.id === "resources-aliases") return { operation, ok: true, status: 200, statusText: "OK", durationMs: 1,
         executedAt: new Date().toISOString(), bodyText: '[{"alias":"logs","index":"existing-index"}]', diagnostics: [] };
       return initialImplementation?.(...args);
@@ -119,18 +117,18 @@ describe("AdminPanel", () => {
     renderAdminPanel();
     await waitFor(() => expect(screen.getByRole("button", { name: /logs Alias/ })).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: /logs Alias/ }));
-    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[2].id === "resource-detail")).toHaveLength(1));
+    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[1].id === "resource-detail")).toHaveLength(1));
     fireEvent.change(screen.getByLabelText("Alias 名称"), { target: { value: "logs" } });
     fireEvent.change(screen.getByLabelText("移除 Index（逗号或换行）"), { target: { value: "" } });
     fireEvent.change(screen.getByLabelText("新增 Index（逗号或换行）"), { target: { value: "new-index" } });
     fireEvent.click(screen.getByRole("button", { name: "生成 Alias 切换请求" }));
     fireEvent.click(screen.getByRole("button", { name: "直接执行" }));
-    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[2].id === "resource-detail")).toHaveLength(2));
+    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[1].id === "resource-detail")).toHaveLength(2));
     confirmSpy.mockRestore();
   });
 
   it("只读取当前功能区，刷新不触发其他区，选中后才请求详情", async () => {
-    executeAdminOperationMock.mockImplementation(async (_connection, _credentials, operation) => ({
+    executeAdminOperationMock.mockImplementation(async (_connection, operation) => ({
       operation, ok: true, status: 200, statusText: "OK", durationMs: 1, executedAt: new Date().toISOString(), diagnostics: [],
       bodyText: operation.id === "resources-indices" ? '[{"index":"orders","health":"green","status":"open"}]' :
         operation.id === "resources-aliases" ? "[]" :
@@ -139,7 +137,7 @@ describe("AdminPanel", () => {
     }));
     renderAdminPanel();
     await waitFor(() => expect(screen.getByRole("button", { name: /orders Index/ })).toBeInTheDocument());
-    const ids = () => executeAdminOperationMock.mock.calls.map((call) => call[2].id);
+    const ids = () => executeAdminOperationMock.mock.calls.map((call) => call[1].id);
     expect(ids()).toEqual(expect.arrayContaining(["resources-indices", "resources-aliases"]));
     expect(ids()).not.toContain("resources-index-templates");
     expect(ids()).not.toContain("resources-pipelines");
@@ -152,14 +150,14 @@ describe("AdminPanel", () => {
     expect(ids()).toEqual(expect.arrayContaining(["resources-index-templates", "resources-component-templates", "resources-pipelines"]));
     fireEvent.click(screen.getByRole("button", { name: /orders-template Index Template/ }));
     await waitFor(() => expect(ids()).toContain("resource-detail"));
-    expect(executeAdminOperationMock.mock.calls.find((call) => call[2].id === "resource-detail")?.[2].path)
+    expect(executeAdminOperationMock.mock.calls.find((call) => call[1].id === "resource-detail")?.[1].path)
       .toBe("/_index_template/orders-template");
-    expect(executeAdminOperationMock.mock.calls.find((call) => call[2].id === "resources-index-templates")?.[2].path)
+    expect(executeAdminOperationMock.mock.calls.find((call) => call[1].id === "resources-index-templates")?.[1].path)
       .toContain("filter_path=");
   });
 
   it("部分列表无权限时保留可读取的资源并提示失败", async () => {
-    executeAdminOperationMock.mockImplementation(async (_connection, _credentials, operation) => ({
+    executeAdminOperationMock.mockImplementation(async (_connection, operation) => ({
       operation, ok: operation.id !== "resources-aliases", status: operation.id === "resources-aliases" ? 403 : 200,
       statusText: operation.id === "resources-aliases" ? "Forbidden" : "OK", durationMs: 1,
       executedAt: new Date().toISOString(), diagnostics: [],
@@ -173,31 +171,31 @@ describe("AdminPanel", () => {
   it("写入成功后仅重新读取关联功能区，失败响应不触发失效", async () => {
     const confirmSpy = vi.spyOn(window, "confirm").mockReturnValue(true);
     renderAdminPanel();
-    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[2].id === "resources-indices")).toHaveLength(1));
+    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[1].id === "resources-indices")).toHaveLength(1));
     fireEvent.click(screen.getByRole("button", { name: "模板/管道" }));
-    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[2].id === "resources-index-templates")).toHaveLength(1));
+    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[1].id === "resources-index-templates")).toHaveLength(1));
     fireEvent.click(screen.getByRole("button", { name: "索引治理" }));
     fireEvent.click(screen.getByRole("button", { name: "生成创建索引请求" }));
     fireEvent.click(screen.getByRole("button", { name: "直接执行" }));
-    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[2].id === "resources-indices")).toHaveLength(2));
+    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[1].id === "resources-indices")).toHaveLength(2));
     fireEvent.click(screen.getByRole("button", { name: "模板/管道" }));
-    expect(executeAdminOperationMock.mock.calls.filter((call) => call[2].id === "resources-index-templates")).toHaveLength(1);
+    expect(executeAdminOperationMock.mock.calls.filter((call) => call[1].id === "resources-index-templates")).toHaveLength(1);
     const originalImplementation = executeAdminOperationMock.getMockImplementation();
-    executeAdminOperationMock.mockImplementation(async (...args) => args[2].id === "index-create" ? {
-      operation: args[2], ok: false, status: 403, statusText: "Forbidden", durationMs: 1,
+    executeAdminOperationMock.mockImplementation(async (...args) => args[1].id === "index-create" ? {
+      operation: args[1], ok: false, status: 403, statusText: "Forbidden", durationMs: 1,
       executedAt: new Date().toISOString(), bodyText: '{"error":"forbidden"}', diagnostics: [],
     } : originalImplementation?.(...args));
     fireEvent.click(screen.getByRole("button", { name: "索引治理" }));
     fireEvent.click(screen.getByRole("button", { name: "生成创建索引请求" }));
     fireEvent.click(screen.getByRole("button", { name: "直接执行" }));
-    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[2].id === "index-create")).toHaveLength(2));
-    expect(executeAdminOperationMock.mock.calls.filter((call) => call[2].id === "resources-indices")).toHaveLength(2);
+    await waitFor(() => expect(executeAdminOperationMock.mock.calls.filter((call) => call[1].id === "index-create")).toHaveLength(2));
+    expect(executeAdminOperationMock.mock.calls.filter((call) => call[1].id === "resources-indices")).toHaveLength(2);
     confirmSpy.mockRestore();
   });
 
   it("Mapping 差异表仅渲染当前页，汇总保留全部字段", async () => {
     const properties = Object.fromEntries(Array.from({ length: 230 }, (_, index) => [`field_${String(index).padStart(3, "0")}`, { type: "keyword" }]));
-    executeAdminOperationMock.mockImplementation(async (_connection, _credentials, operation) => ({
+    executeAdminOperationMock.mockImplementation(async (_connection, operation) => ({
       operation, ok: true, status: 200, statusText: "OK", durationMs: 1, executedAt: new Date().toISOString(), diagnostics: [],
       bodyText: operation.id === "index-mapping-get" ? JSON.stringify({ [operation.path.split("/")[1]]: { mappings: { properties } } }) :
         operation.id === "resources-indices" || operation.id === "resources-aliases" ? "[]" : "{}",
@@ -213,7 +211,7 @@ describe("AdminPanel", () => {
   });
 
   it("千条资源只渲染当前页的 100 项", async () => {
-    executeAdminOperationMock.mockImplementation(async (_connection, _credentials, operation) => ({
+    executeAdminOperationMock.mockImplementation(async (_connection, operation) => ({
       operation, ok: true, status: 200, statusText: "OK", durationMs: 1, executedAt: new Date().toISOString(), diagnostics: [],
       bodyText: operation.id === "resources-indices" ? JSON.stringify(Array.from({ length: 1000 }, (_, index) => ({ index: `index-${String(index).padStart(4, "0")}` }))) : "[]",
     }));

@@ -12,7 +12,7 @@ import type { AiAnalysisSettings } from "../types/ai-settings";
 export type AnalyzeRequestOptions = {
   content: string;
   aiSettings: AiAnalysisSettings;
-  apiKey: string | null | undefined;
+  apiKeyConfigured: boolean;
   preferAi?: boolean;
   signal?: AbortSignal;
   onStreamDelta?: (delta: AiStreamDelta) => void;
@@ -20,11 +20,11 @@ export type AnalyzeRequestOptions = {
 
 export async function analyzeRequestContent(options: AnalyzeRequestOptions): Promise<RequestAnalysisResult> {
   checkRequestAbort(options.signal);
-  const { content, aiSettings, apiKey, preferAi = true, onStreamDelta } = options;
+  const { content, aiSettings, apiKeyConfigured, preferAi = true, onStreamDelta } = options;
 
-  if (preferAi && isAiAnalysisConfigured(aiSettings, apiKey)) {
+  if (preferAi && isAiAnalysisConfigured(aiSettings, apiKeyConfigured)) {
     try {
-      const resolvedApiKey = resolveAiApiKeyForRequest(aiSettings, apiKey);
+      const resolvedApiKey = resolveAiApiKeyForRequest(aiSettings, apiKeyConfigured);
       const request = {
         settings: aiSettings,
         apiKey: resolvedApiKey,

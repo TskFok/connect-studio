@@ -1,14 +1,10 @@
 import { useRef, useState } from "react";
 import { createAiStreamFrame } from "../../lib/ai-stream-frame";
-import {
-  checkRequestAbort,
-  isRequestAbort,
-} from "../../lib/request-cancellation";
+import { isRequestAbort } from "../../lib/request-cancellation";
 import { isAiAnalysisConfigured } from "../../lib/ai-analysis-client";
 import { generateRequestContent } from "../../lib/ai-generate-client";
-import { getAiCredentialScope } from "../../types/ai-settings";
 import type { MutableRefObject } from "react";
-import type { AppStateActions, AppStateView } from "../../providers/app-state";
+import type { AppStateView } from "../../providers/app-state";
 import { useHasOpened } from "./lazy-panels";
 
 type GenerationContext = Parameters<typeof generateRequestContent>[0]["context"];
@@ -17,11 +13,11 @@ type GenerationContext = Parameters<typeof generateRequestContent>[0]["context"]
 export function useAiGeneration({
   generateControllerRef,
   aiSettings,
-  getAiApiKey,
+  aiApiKeyConfigured,
 }: {
   generateControllerRef: MutableRefObject<AbortController | null>;
   aiSettings: AppStateView["aiSettings"];
-  getAiApiKey: AppStateActions["getAiApiKey"];
+  aiApiKeyConfigured: boolean;
 }) {
   const [generateDialogOpen, setGenerateDialogOpen] = useState(false);
   const generateDialogMounted = useHasOpened(generateDialogOpen);
@@ -58,13 +54,11 @@ export function useAiGeneration({
     setGenerateStreamingContent("");
 
     try {
-      const apiKey = await getAiApiKey(getAiCredentialScope(aiSettings));
-      checkRequestAbort(controller.signal);
-      const useAiStream = isAiAnalysisConfigured(aiSettings, apiKey);
+      const useAiStream = isAiAnalysisConfigured(aiSettings, aiApiKeyConfigured);
       const content = await generateRequestContent({
         description,
         aiSettings,
-        apiKey,
+        apiKeyConfigured: aiApiKeyConfigured,
         context,
         signal: controller.signal,
         onStreamDelta: useAiStream ? streamFrame.push : undefined,

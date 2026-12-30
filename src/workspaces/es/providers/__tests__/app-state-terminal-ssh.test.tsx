@@ -25,7 +25,8 @@ vi.mock("../../lib/storage", async (importOriginal) => {
 });
 vi.mock("../../lib/tauri", () => ({
   listTerminalSshHosts: listHosts,
-  loadSecretsVault: vi.fn().mockResolvedValue({ aiApiKeyConfigured: false, migratedLegacyEntries: 0 }),
+  loadEsConnections: async () => ({ connections: [], sshProfiles: [], secretsAvailable: true }),
+  getAiApiKeyStatus: async () => "none",
 }));
 
 import { AppStateProvider, useAppState } from "../app-state";

@@ -44,7 +44,7 @@ vi.mock("@tauri-apps/plugin-store", () => ({
   },
 }));
 
-import { createEmptyStorage, readAppStorage, writeAppStorage } from "../storage";
+import { createEmptyStorage, readAppStorage as readFiles, writeAppStorage, type SavedConnections } from "../storage";
 
 const coldFile = "cs-es-store.json";
 const hotFile = "cs-es-hot.json";
@@ -59,6 +59,9 @@ function connection(overrides: Partial<ConnectionProfile> = {}): ConnectionProfi
     ...overrides,
   };
 }
+
+/** Rust 返回的连接；默认与测试数据中的连接一致。 */
+const readAppStorage = (saved: SavedConnections = { connections: [connection()], sshProfiles: [] }) => readFiles(saved);
 
 function legacyState() {
   const state = createEmptyStorage();
@@ -227,7 +230,7 @@ describe("app storage V2 partitioning", () => {
 
     expect(disk.saves).toEqual([coldFile, hotFile, coldFile, hotFile]);
     restart();
-    const recovered = await readAppStorage();
+    const recovered = await readAppStorage(state);
     expect(recovered.drafts["connection-1"].response?.previewEvicted).toBe(true);
     expect(recovered.requests[0].lastResponse?.bodyPreview).toHaveLength(1024 * 1024);
   });
@@ -294,8 +297,59 @@ describe("app storage V2 partitioning", () => {
     await writeAppStorage(state);
     restart();
 
-    const recovered = await readAppStorage();
+    const recovered = await readAppStorage(state);
     expect(recovered.drafts["connection-1"]).toMatchObject({ connectionId: "connection-1", activeSavedRequestId: null });
+  });
+});
+
+describe("由 Rust 保存的连接", () => {
+  beforeEach(() => {
+    disk.files.clear(); disk.memory.clear(); disk.failSave.clear(); disk.failOnAttempt.clear(); disk.saves.length = 0; disk.reads.length = 0;
+    vi.restoreAllMocks();
+  });
+  const request = (connectionId: string) => ({
+    id: `request-${connectionId}`, connectionId, name: "saved", method: "GET", path: "/", body: "", tags: [], sortOrder: 0,
+    lastResponse: null, lastStatus: null, lastDurationMs: null, updatedAt: "2026-01-01",
+  });
+
+  it("以 Rust 返回的连接为准，请求和草稿仍按连接 ID 关联", async () => {
+    const state = legacyState();
+    state.requests = [request("connection-1")];
+    await writeAppStorage(state);
+    restart();
+
+    const current = connection({ name: "在 Rust 中改名", secret: "saved" });
+    const loaded = await readAppStorage({ connections: [current], sshProfiles: [] });
+
+    expect(loaded.connections).toEqual([current]);
+    expect(loaded.requests.map((item) => item.id)).toEqual(["request-connection-1"]);
+    expect(loaded.drafts["connection-1"].content).toBe("GET /_cat/indices");
+    expect(stored(coldFile, "app-state-v2")).toMatchObject({ connections: [{ name: "在 Rust 中改名" }] });
+  });
+
+  it("为旧版本保留连接副本和合并标记，副本不含凭据状态", async () => {
+    const state = legacyState();
+    state.connections = [connection({ secret: "saved" })];
+    await writeAppStorage(state);
+
+    expect(stored(coldFile, "app-state-v2")).toMatchObject({ connectionStore: 1, connections: [connection()] });
+    expect(JSON.stringify(stored(coldFile, "app-state-v2"))).not.toContain('"secret"');
+  });
+
+  it("内容相同时不重写文件，旧版本写过的文件补上合并标记", async () => {
+    await writeAppStorage(legacyState());
+    restart();
+    disk.saves.length = 0;
+    const saved = { connections: [fromRust(connection({ secret: "saved" })) as ConnectionProfile], sshProfiles: [] };
+    await readAppStorage(saved);
+    expect(disk.saves).toEqual([]);
+
+    const { connectionStore: _mark, ...cold } = stored(coldFile, "app-state-v2") as Record<string, unknown>;
+    disk.files.set(coldFile, { "app-state-v2": cold });
+    restart();
+    await readAppStorage(saved);
+    expect(disk.saves).toEqual([coldFile]);
+    expect(stored(coldFile, "app-state-v2")).toMatchObject({ connectionStore: 1 });
   });
 });
 
@@ -313,7 +367,7 @@ describe("app storage sensitive-data migration", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const migrated = await readAppStorage();
-    expect(migrated.connections[0]).toMatchObject({ id: "connection-1", baseUrl: "https://cluster.example/" });
+    expect(migrated.drafts["connection-1"].content).toBe("GET /_cat/indices");
     expect(stored(coldFile, "app-state-v2")).toBeUndefined();
   });
 

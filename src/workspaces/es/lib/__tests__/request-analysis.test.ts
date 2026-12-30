@@ -29,7 +29,7 @@ describe("analyzeRequestContent", () => {
         apiKeyRequired: true,
         thinkingModeEnabled: false,
       },
-      apiKey: "sk-test",
+      apiKeyConfigured: true,
     });
 
     expect(result.valid).toBe(true);
@@ -55,7 +55,7 @@ describe("analyzeRequestContent", () => {
         apiKeyRequired: true,
         thinkingModeEnabled: false,
       },
-      apiKey: "sk-test",
+      apiKeyConfigured: true,
     });
 
     expect(result.source).toBe("local");
@@ -79,7 +79,7 @@ describe("analyzeRequestContent", () => {
         apiKeyRequired: true,
         thinkingModeEnabled: false,
       },
-      apiKey: "sk-test",
+      apiKeyConfigured: true,
       onStreamDelta: (delta) => deltas.push(delta),
     });
 
@@ -104,7 +104,7 @@ it("does not fall back to local analysis after stream cancellation", async () =>
   mockOpenAiHttpStream.mockRejectedValue(error);
   const signal = new AbortController().signal;
   await expect(analyzeRequestContent({
-    content: "GET /", apiKey: "fixture", signal, onStreamDelta: vi.fn(),
+    content: "GET /", apiKeyConfigured: true, signal, onStreamDelta: vi.fn(),
     aiSettings: { enabled: true, baseUrl: "http://localhost/v1", model: "fixture", providerId: "openai", apiKeyRequired: true, thinkingModeEnabled: false },
   })).rejects.toBe(error);
   expect(mockOpenAiHttpStream).toHaveBeenCalledWith(expect.any(Object), signal);

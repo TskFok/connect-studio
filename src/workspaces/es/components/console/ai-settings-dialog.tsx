@@ -5,7 +5,8 @@ import { Button } from "@/components/ui/button";
 import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
-import type { AiConnectionTestResult } from "../../lib/ai-analysis-client";
+import type { AiConnectionTestRequest, AiConnectionTestResult } from "../../lib/ai-analysis-client";
+import type { SecretInput } from "../../../../ipc/bindings";
 import {
   AI_PROVIDER_PRESETS,
   applyAiProviderPreset,
@@ -21,9 +22,8 @@ type AiSettingsDialogProps = {
   apiKeyConfigured: boolean;
   onClose: () => void;
   onSave: (payload: { settings: AiAnalysisSettings; apiKey: string | null; clearApiKey: boolean }) => Promise<void>;
-  onTestConnection: (payload: { settings: AiAnalysisSettings; apiKey: string }) => Promise<AiConnectionTestResult>;
-  onFetchModels: (payload: { settings: AiAnalysisSettings; apiKey: string }) => Promise<string[]>;
-  onLoadStoredApiKey: () => Promise<string | null>;
+  onTestConnection: (payload: AiConnectionTestRequest) => Promise<AiConnectionTestResult>;
+  onFetchModels: (payload: AiConnectionTestRequest) => Promise<string[]>;
 };
 
 export function AiSettingsDialog({
@@ -34,7 +34,6 @@ export function AiSettingsDialog({
   onSave,
   onTestConnection,
   onFetchModels,
-  onLoadStoredApiKey,
 }: AiSettingsDialogProps) {
   const [formValues, setFormValues] = useState(settings);
   const [apiKeyInput, setApiKeyInput] = useState("");
@@ -60,22 +59,11 @@ export function AiSettingsDialog({
     setManualModelInput(false);
   }, [open, settings]);
 
-  async function resolveApiKeyForAction() {
-    if (apiKeyInput.trim()) {
-      return apiKeyInput.trim();
-    }
-
-    if (canReuseStoredApiKey) {
-      const stored = await onLoadStoredApiKey();
-      if (stored?.trim()) {
-        return stored.trim();
-      }
-    }
-
-    if (!formValues.apiKeyRequired) {
-      return "";
-    }
-
+  function resolveApiKeyForAction(): SecretInput {
+    const value = apiKeyInput.trim();
+    if (value) return { action: "set", value };
+    if (canReuseStoredApiKey) return { action: "keep" };
+    if (!formValues.apiKeyRequired) return { action: "clear" };
     throw new Error("请先输入 API Key。");
   }
 
@@ -114,7 +102,7 @@ export function AiSettingsDialog({
 
     setTesting(true);
     try {
-      const apiKey = await resolveApiKeyForAction();
+      const apiKey = resolveApiKeyForAction();
       const result = await onTestConnection({
         settings: formValues,
         apiKey,
@@ -139,7 +127,7 @@ export function AiSettingsDialog({
 
     setFetchingModels(true);
     try {
-      const apiKey = await resolveApiKeyForAction();
+      const apiKey = resolveApiKeyForAction();
       const models = await onFetchModels({
         settings: formValues,
         apiKey,

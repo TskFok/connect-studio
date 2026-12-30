@@ -93,8 +93,8 @@ describe("search cluster metadata parsing", () => {
   });
 });
 
-const { executeEsHttpRequestMock } = vi.hoisted(() => ({ executeEsHttpRequestMock: vi.fn() }));
-vi.mock("../tauri", () => ({ executeEsHttpRequest: executeEsHttpRequestMock, executeSshHttpRequest: vi.fn() }));
+const { sendEsRequestMock } = vi.hoisted(() => ({ sendEsRequestMock: vi.fn() }));
+vi.mock("../tauri", () => ({ sendEsRequest: sendEsRequestMock }));
 
 const connection = {
   id: "metadata-test", name: "测试", baseUrl: "https://example.invalid", username: "",
@@ -104,76 +104,76 @@ const connection = {
 const ok = (body: unknown) => ({ ok: true, status: 200, statusText: "OK", bodyText: JSON.stringify(body) });
 
 describe("targeted search metadata requests", () => {
-  beforeEach(() => { executeEsHttpRequestMock.mockReset(); });
+  beforeEach(() => { sendEsRequestMock.mockReset(); });
 
   it("loads names without requesting cluster-wide mappings", async () => {
-    executeEsHttpRequestMock.mockImplementation(async ({ url }: { url: string }) => {
-      if (url.endsWith("/")) return ok({ version: { number: "8.12.1" }, tagline: "You Know, for Search" });
-      if (url.includes("/_resolve/")) return ok({ indices: [{ name: "orders" }], aliases: [{ name: "sales", indices: ["orders"] }] });
+    sendEsRequestMock.mockImplementation(async ({ path }: { path: string }) => {
+      if (path === "/") return ok({ version: { number: "8.12.1" }, tagline: "You Know, for Search" });
+      if (path.includes("/_resolve/")) return ok({ indices: [{ name: "orders" }], aliases: [{ name: "sales", indices: ["orders"] }] });
       return ok({});
     });
-    const result = await fetchConnectionSearchMetadata(connection, { password: "" });
+    const result = await fetchConnectionSearchMetadata(connection);
     expect(result.indices).toEqual(["orders"]);
     expect(result.aliasToIndices).toEqual({ sales: ["orders"] });
     expect(result.fieldsByIndex).toEqual({});
-    expect(executeEsHttpRequestMock.mock.calls.some(([p]) => p.url.includes("_mapping"))).toBe(false);
+    expect(sendEsRequestMock.mock.calls.some(([p]) => p.path.includes("_mapping"))).toBe(false);
   });
 
   it("batches aliases and indices into one mapping request and merges concrete indices", async () => {
-    executeEsHttpRequestMock.mockResolvedValue(ok({
+    sendEsRequestMock.mockResolvedValue(ok({
       "orders-1": { mappings: { properties: { price: { type: "long" } } } },
       "orders-2": { mappings: { properties: { buyer: { type: "keyword" } } } },
     }));
-    const result = await fetchTargetMappingFields(connection, { password: "" }, ["sales", "orders-2", "sales", "*"]);
+    const result = await fetchTargetMappingFields(connection, ["sales", "orders-2", "sales", "*"]);
     expect(result.requestedNames).toEqual(["orders-2", "sales"]);
     expect(result.fieldsByIndex).toEqual({ "orders-1": ["price"], "orders-2": ["buyer"] });
-    expect(executeEsHttpRequestMock).toHaveBeenCalledTimes(1);
-    expect(executeEsHttpRequestMock.mock.calls[0][0].url).toBe("https://example.invalid/orders-2,sales/_mapping?ignore_unavailable=true&expand_wildcards=open");
+    expect(sendEsRequestMock).toHaveBeenCalledTimes(1);
+    expect(sendEsRequestMock.mock.calls[0][0].path).toBe("/orders-2,sales/_mapping?ignore_unavailable=true&expand_wildcards=open");
   });
 
   it("keeps legacy name fallbacks when resolve is unavailable", async () => {
-    executeEsHttpRequestMock.mockImplementation(async ({ url }: { url: string }) => {
-      if (url.includes("/_cat/indices")) return ok([{ index: "legacy" }]);
-      if (url.includes("/_cat/aliases")) return ok([{ alias: "legacy-alias" }]);
+    sendEsRequestMock.mockImplementation(async ({ path }: { path: string }) => {
+      if (path.includes("/_cat/indices")) return ok([{ index: "legacy" }]);
+      if (path.includes("/_cat/aliases")) return ok([{ alias: "legacy-alias" }]);
       return { ok: false, status: 403, statusText: "Forbidden", bodyText: "{}" };
     });
-    const result = await fetchConnectionSearchMetadata(connection, { password: "" });
+    const result = await fetchConnectionSearchMetadata(connection);
     expect(result.indices).toEqual(["legacy"]);
     expect(result.aliases).toEqual(["legacy-alias"]);
     expect(result.fields).toEqual([]);
   });
 
   it("rejects forbidden mapping without treating it as an empty permanent cache", async () => {
-    executeEsHttpRequestMock.mockResolvedValue({ ok: false, status: 403, statusText: "Forbidden", bodyText: "{}" });
-    await expect(fetchTargetMappingFields(connection, { password: "" }, ["denied"])).rejects.toThrow("mapping");
-    expect(await fetchTargetMappingFields(connection, { password: "" }, ["*", "logs-?", "_all", ""])).toEqual({ requestedNames: [], fieldsByIndex: {} });
-    expect(executeEsHttpRequestMock).toHaveBeenCalledTimes(1);
+    sendEsRequestMock.mockResolvedValue({ ok: false, status: 403, statusText: "Forbidden", bodyText: "{}" });
+    await expect(fetchTargetMappingFields(connection, ["denied"])).rejects.toThrow("mapping");
+    expect(await fetchTargetMappingFields(connection, ["*", "logs-?", "_all", ""])).toEqual({ requestedNames: [], fieldsByIndex: {} });
+    expect(sendEsRequestMock).toHaveBeenCalledTimes(1);
   });
 
   it("limits mapping batches to 25 targets and at most two requests in flight", async () => {
     const pending: Array<() => void> = [];
     let active = 0;
     let maximum = 0;
-    executeEsHttpRequestMock.mockImplementation(() => new Promise((resolve) => {
+    sendEsRequestMock.mockImplementation(() => new Promise((resolve) => {
       active += 1;
       maximum = Math.max(maximum, active);
       pending.push(() => { active -= 1; resolve(ok({})); });
     }));
-    const result = fetchTargetMappingFields(connection, { password: "" }, Array.from({ length: 60 }, (_, i) => `index-${i}`));
+    const result = fetchTargetMappingFields(connection, Array.from({ length: 60 }, (_, i) => `index-${i}`));
     await vi.waitFor(() => expect(pending).toHaveLength(2));
-    expect(executeEsHttpRequestMock.mock.calls[0][0].url.split("/")[3].split(",")).toHaveLength(25);
+    expect(sendEsRequestMock.mock.calls[0][0].path.split("/")[1].split(",")).toHaveLength(25);
     pending.shift()!();
-    await vi.waitFor(() => expect(executeEsHttpRequestMock).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(sendEsRequestMock).toHaveBeenCalledTimes(3));
     pending.splice(0).forEach((resolve) => resolve());
     await result;
     expect(maximum).toBe(2);
   });
 
   it("returns allowed batch fields when another batch is forbidden", async () => {
-    executeEsHttpRequestMock.mockImplementation(async ({ url }: { url: string }) => url.includes("allowed")
+    sendEsRequestMock.mockImplementation(async ({ path }: { path: string }) => path.includes("allowed")
       ? ok({ allowed: { mappings: { properties: { message: { type: "text" } } } } })
       : { ok: false, status: 403, statusText: "Forbidden", bodyText: "{}" });
-    const result = await fetchTargetMappingFields(connection, { password: "" }, ["allowed", ...Array.from({ length: 25 }, (_, i) => `denied-${i}`)]);
+    const result = await fetchTargetMappingFields(connection, ["allowed", ...Array.from({ length: 25 }, (_, i) => `denied-${i}`)]);
     expect(result.fieldsByIndex).toEqual({ allowed: ["message"] });
   });
 });

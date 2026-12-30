@@ -2,14 +2,14 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const { readStorage, writeStorage, loadVault, onCloseRequested, finishWindowClose } = vi.hoisted(() => ({
-  readStorage: vi.fn(), writeStorage: vi.fn(), loadVault: vi.fn(), onCloseRequested: vi.fn(), finishWindowClose: vi.fn(),
+const { readStorage, writeStorage, onCloseRequested, finishWindowClose } = vi.hoisted(() => ({
+  readStorage: vi.fn(), writeStorage: vi.fn(), onCloseRequested: vi.fn(), finishWindowClose: vi.fn(),
 }));
 vi.mock("../../lib/storage", async (importOriginal) => ({
   ...await importOriginal<typeof import("../../lib/storage")>(),
   readAppStorage: readStorage, writeAppStorage: writeStorage,
 }));
-vi.mock("../../lib/tauri", () => ({ loadSecretsVault: loadVault, finishWindowClose }));
+vi.mock("../../lib/tauri", () => ({ loadEsConnections: async () => ({ connections: [], sshProfiles: [], secretsAvailable: true }), getAiApiKeyStatus: async () => "none", finishWindowClose }));
 vi.mock("@tauri-apps/api/core", () => ({ isTauri: () => true }));
 vi.mock("@tauri-apps/api/window", () => ({ getCurrentWindow: () => ({ onCloseRequested }) }));
 
@@ -27,7 +27,6 @@ beforeEach(() => {
   vi.clearAllMocks();
   readStorage.mockResolvedValue(createEmptyStorage());
   writeStorage.mockResolvedValue(undefined);
-  loadVault.mockResolvedValue({ aiApiKeyConfigured: false, migratedLegacyEntries: 0 });
   onCloseRequested.mockResolvedValue(() => undefined);
   finishWindowClose.mockResolvedValue(true);
 });

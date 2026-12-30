@@ -28,7 +28,13 @@ export type AppStorageState = {
 
 export type StoragePartition = "hot" | "cold";
 type HotState = Pick<AppStorageState, "drafts" | "currentConnectionId">;
-type ColdState = Omit<AppStorageState, keyof HotState> & { version: 2 };
+/** 由 Rust 保存的连接与 SSH 通道。 */
+export type SavedConnections = Pick<AppStorageState, "connections" | "sshProfiles">;
+/**
+ * 其中的连接只是 Rust 所存内容的副本，供降级后的旧版本读取；旧版本会丢弃找不到连接的请求。
+ * 旧版本保存时会去掉 `connectionStore`，Rust 据此合并降级期间修改的连接。
+ */
+type ColdState = Omit<AppStorageState, keyof HotState> & { version: 2; connectionStore: 1 };
 
 const LEGACY_KEY = "app-state";
 const COLD_KEY = "app-state-v2";
@@ -81,7 +87,16 @@ function sanitizeStorage(state: AppStorageState): AppStorageState {
 
 function partition(state: AppStorageState): { hot: HotState; cold: ColdState } {
   const { drafts, currentConnectionId, ...cold } = state;
-  return { hot: { drafts, currentConnectionId }, cold: { ...cold, version: 2 } };
+  return {
+    hot: { drafts, currentConnectionId },
+    cold: {
+      ...cold,
+      connections: cold.connections.map(({ secret: _secret, ...connection }) => connection),
+      sshProfiles: cold.sshProfiles.map(({ secret: _secret, ...profile }) => profile),
+      version: 2,
+      connectionStore: 1,
+    },
+  };
 }
 
 function reconcileHot(state: AppStorageState): AppStorageState {
@@ -107,12 +122,11 @@ function storedRecords<T extends { id: string }>(items: T[]): T[] {
   return Array.isArray(items) ? items.filter((item) => isRecord(item) && typeof item.id === "string" && item.id !== "") : [];
 }
 
-function prepareReadState(state: AppStorageState) {
+function prepareReadState(state: AppStorageState, saved: SavedConnections) {
   // 先整理磁盘数据结构，再计算预览占用及恢复活动请求。
   return reconcileHot(applyPersistedPreviewBudget(sanitizeStorage({
     ...state,
-    connections: storedRecords(state.connections),
-    sshProfiles: storedRecords(state.sshProfiles),
+    ...saved,
     requests: storedRecords(state.requests),
     drafts: Object.fromEntries(Object.entries(isRecord(state.drafts) ? state.drafts : {})
       .filter(([, draft]) => isRecord(draft))),
@@ -150,7 +164,8 @@ async function commitInitial(state: AppStorageState) {
   catch { console.warn("旧版存储脱敏暂未保存，将在后续读取时重试。"); }
 }
 
-export async function readAppStorage(): Promise<AppStorageState> {
+/** 读取前端管理的数据；连接与 SSH 通道使用 Rust 提供的 `saved`。 */
+export async function readAppStorage(saved: SavedConnections): Promise<AppStorageState> {
   if (isBrowserPreviewFallback()) {
     return createEmptyStorage();
   }
@@ -162,15 +177,15 @@ export async function readAppStorage(): Promise<AppStorageState> {
     if (!isRecord(hot)) throw new Error("本地热数据缺失或无效，无法安全读取 V2 数据，请恢复热数据文件。");
     try { await sanitizeLegacyAfterCommit(); }
     catch { console.warn("旧版存储脱敏暂未保存，将在后续读取时重试。"); }
-    const { version: _version, ...coldState } = cold;
+    const { version: _version, connectionStore: _connectionStore, ...coldState } = cold;
     const stored: AppStorageState = { ...coldState, drafts: hot.drafts, currentConnectionId: hot.currentConnectionId };
-    const prepared = prepareReadState(stored);
-    if (JSON.stringify(stored) !== JSON.stringify(prepared)) {
-      const dirty = new Set<StoragePartition>();
-      const oldParts = partition(stored);
-      const newParts = partition(prepared);
-      if (JSON.stringify(oldParts.cold) !== JSON.stringify(newParts.cold)) dirty.add("cold");
-      if (JSON.stringify(oldParts.hot) !== JSON.stringify(newParts.hot)) dirty.add("hot");
+    const prepared = prepareReadState(stored, saved);
+    const parts = partition(prepared);
+    const dirty = new Set<StoragePartition>();
+    // Rust 返回的对象键顺序不同，比较时不能依赖键顺序。
+    if (stableStringify(cold) !== stableStringify(parts.cold)) dirty.add("cold");
+    if (stableStringify(hot) !== stableStringify(parts.hot)) dirty.add("hot");
+    if (dirty.size) {
       try { await writeAppStorage(prepared, dirty); }
       catch { console.warn("本地数据规范化暂未保存，将在后续存储更新时重试。"); }
     }
@@ -178,8 +193,8 @@ export async function readAppStorage(): Promise<AppStorageState> {
   }
 
   const legacy = await coldStore.get<AppStorageState>(LEGACY_KEY);
-  if (!legacy) return createEmptyStorage();
-  const prepared = prepareReadState(legacy);
+  if (!legacy) return { ...createEmptyStorage(), ...saved };
+  const prepared = prepareReadState(legacy, saved);
   try { await enqueueSave(() => commitInitial(prepared)); }
   catch { console.warn("本地数据迁移暂未保存，将在后续存储更新时重试。"); }
   return prepared;

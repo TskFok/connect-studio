@@ -1,19 +1,20 @@
 import type { AiAnalysisSettings } from "../types/ai-settings";
 import { getAiCredentialScope, supportsKimiThinkingMode } from "../types/ai-settings";
 import { readOpenAiSseStream, type AiStreamDelta } from "./ai-sse";
+import type { SecretInput } from "../../../ipc/bindings";
 import { executeAiHttpRequest, openAiHttpStream, type TauriHttpResponse } from "./tauri";
 import { ensureTrailingSlashless } from "./utils";
 import type { RequestAnalysisResult } from "./request-analyzer";
 
 export type AiAnalysisRequest = {
   settings: AiAnalysisSettings;
-  apiKey: string;
+  apiKey: SecretInput;
   content: string;
 };
 
 export type AiConnectionTestRequest = {
   settings: AiAnalysisSettings;
-  apiKey: string;
+  apiKey: SecretInput;
 };
 
 const SYSTEM_PROMPT = `你是 Elasticsearch Dev Tools 请求格式分析助手。
@@ -194,19 +195,22 @@ function extractApiErrorMessage(bodyText: string, status: number) {
   return `AI 服务返回 ${status}`;
 }
 
-function validateAiRequestSettings(settings: AiAnalysisSettings, apiKey: string) {
+function requireApiKey(settings: AiAnalysisSettings, apiKey: SecretInput) {
+  if (settings.apiKeyRequired && apiKey.action === "clear") {
+    throw new Error("AI API Key 未配置。");
+  }
+}
+
+function validateAiRequestSettings(settings: AiAnalysisSettings, apiKey: SecretInput) {
   const model = settings.model.trim();
   if (!model) {
     throw new Error("AI 模型不能为空。");
   }
 
-  if (settings.apiKeyRequired && !apiKey.trim()) {
-    throw new Error("AI API Key 未配置。");
-  }
+  requireApiKey(settings, apiKey);
 
   return {
     model,
-    apiKey: apiKey.trim(),
     url: resolveChatCompletionsUrl(settings.baseUrl),
   };
 }
@@ -331,9 +335,7 @@ export async function fetchAiModels(request: AiConnectionTestRequest) {
     throw new Error("AI 服务地址不能为空。");
   }
 
-  if (request.settings.apiKeyRequired && !request.apiKey.trim()) {
-    throw new Error("AI API Key 未配置。");
-  }
+  requireApiKey(request.settings, request.apiKey);
 
   const url = resolveModelsUrl(request.settings.baseUrl);
   const response = await executeAiHttpRequest({
@@ -353,7 +355,7 @@ export async function fetchAiModels(request: AiConnectionTestRequest) {
 
 export async function postAiChatCompletion(
   settings: AiAnalysisSettings,
-  apiKey: string,
+  apiKey: SecretInput,
   messages: Array<{ role: string; content: string }>,
   stream: boolean,
   jsonResponse = !stream,
@@ -442,7 +444,7 @@ export async function analyzeRequestContentWithAiStream(
   return parseAiCompletionText(accumulated);
 }
 
-export function isAiAnalysisConfigured(settings: AiAnalysisSettings, apiKey: string | null | undefined) {
+export function isAiAnalysisConfigured(settings: AiAnalysisSettings, apiKeyConfigured: boolean) {
   if (!settings.enabled || !getAiCredentialScope(settings) || settings.model.trim().length === 0) {
     return false;
   }
@@ -451,18 +453,12 @@ export function isAiAnalysisConfigured(settings: AiAnalysisSettings, apiKey: str
     return true;
   }
 
-  return Boolean(apiKey?.trim());
+  return apiKeyConfigured;
 }
 
-export function resolveAiApiKeyForRequest(settings: AiAnalysisSettings, apiKey: string | null | undefined) {
-  if (!settings.apiKeyRequired) {
-    return apiKey?.trim() ?? "";
-  }
-
-  const resolved = apiKey?.trim();
-  if (!resolved) {
-    throw new Error("AI API Key 未配置。");
-  }
-
-  return resolved;
+/** 使用已保存的 API Key；原文只在 Rust 中读取，且只发给它所绑定的服务地址。 */
+export function resolveAiApiKeyForRequest(settings: AiAnalysisSettings, apiKeyConfigured: boolean): SecretInput {
+  const apiKey: SecretInput = { action: apiKeyConfigured ? "keep" : "clear" };
+  requireApiKey(settings, apiKey);
+  return apiKey;
 }
