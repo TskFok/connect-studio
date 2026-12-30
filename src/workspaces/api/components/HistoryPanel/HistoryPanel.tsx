@@ -43,10 +43,10 @@ export function HistoryPanel({ protocol, onRefresh }: HistoryPanelProps) {
     void (async () => {
       await loadFrom({
         source: { kind: 'history', id: item.id },
-        protocol: item.protocol as Protocol,
+        protocol: item.protocol,
         method: item.method ?? undefined,
         url: item.url,
-        headers: item.headers,
+        headers: item.headers ?? undefined,
         params: item.params ?? undefined,
         body: item.body ?? undefined,
         endpointRemark: item.remark ?? '',
@@ -61,10 +61,10 @@ export function HistoryPanel({ protocol, onRefresh }: HistoryPanelProps) {
           }
         }
         setHttpResponse({
-          status: item.response_status,
+          status: item.response_status ?? undefined,
           headers,
           body: item.response_body ?? '',
-          timeMs: item.response_time_ms,
+          timeMs: item.response_time_ms ?? undefined,
           loading: false,
         });
       }
@@ -110,11 +110,12 @@ export function HistoryPanel({ protocol, onRefresh }: HistoryPanelProps) {
     await addFavorite(
       displayName,
       favoriteModal.protocol,
-      favoriteModal.method ?? null,
+      favoriteModal.method,
       favoriteModal.url,
-      favoriteModal.headers,
-      favoriteModal.params ?? null,
-      favoriteModal.body ?? null
+      // 旧数据的请求头可能为空，而收藏命令要求字符串；空字符串读取后同样表示没有请求头。
+      favoriteModal.headers ?? '',
+      favoriteModal.params,
+      favoriteModal.body
     );
     setFavoriteModal(null);
     refreshFavorites();

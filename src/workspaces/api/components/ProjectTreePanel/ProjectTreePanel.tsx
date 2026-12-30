@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { message } from '@tauri-apps/plugin-dialog';
 import { openTextFile, saveTextFile } from '../../lib/localFiles';
-import type { Protocol, ProjectRow, ModuleRow, ApiEndpointRow } from '../../types';
+import type { ProjectRow, ModuleRow, ApiEndpointRow } from '../../types';
 import { useRequestStore } from '../../stores/requestStore';
 import { useResponseStore } from '../../stores/responseStore';
 import {
@@ -382,10 +382,10 @@ export function ProjectTreePanel({
     const cfg = proj ? parseProjectGlobalConfig(proj.global_config) : { headers: [], variables: [] };
     await loadFrom({
       source: { kind: 'project', projectId, moduleId, endpointId: ep.id, globalConfig: cfg },
-      protocol: ep.protocol as Protocol,
+      protocol: ep.protocol,
       method: ep.method ?? undefined,
       url: ep.url,
-      headers: ep.headers,
+      headers: ep.headers ?? undefined,
       params: ep.params ?? undefined,
       body: ep.body ?? undefined,
       endpointRemark: ep.name,

@@ -55,7 +55,7 @@ describe('parseOpenApiToProjectExport', () => {
       method: 'GET',
       url: '/pets',
     });
-    expect(JSON.parse(payload.modules[0].endpoints[0].headers)).toEqual([
+    expect(JSON.parse(payload.modules[0].endpoints[0].headers ?? '')).toEqual([
       { key: 'tenant_id', value: '', description: '', enabled: true },
     ]);
     expect(JSON.parse(payload.modules[0].endpoints[0].params ?? '[]')).toEqual([
@@ -177,15 +177,15 @@ describe('OpenAPI 引用、组合和认证', () => {
         put: { security: [] },
       } },
     });
-    expect(JSON.parse(get.headers)).toHaveLength(2);
-    expect(JSON.parse(get.headers)).toEqual(expect.arrayContaining([
+    expect(JSON.parse(get.headers ?? '')).toHaveLength(2);
+    expect(JSON.parse(get.headers ?? '')).toEqual(expect.arrayContaining([
       expect.objectContaining({ key: 'Authorization', value: 'Bearer {{token}}' }),
       expect.objectContaining({ key: 'X-API-Key', value: '{{api_key}}' }),
     ]));
     expect(JSON.parse(get.params!)).toMatchObject([{ key: 'access_key', value: '{{queryKey}}' }]);
-    expect(JSON.parse(post.headers)).toMatchObject([{ key: 'Authorization', value: 'Basic {{basicAuth}}' }]);
+    expect(JSON.parse(post.headers ?? '')).toMatchObject([{ key: 'Authorization', value: 'Basic {{basicAuth}}' }]);
     expect(JSON.parse(post.params!)).toEqual([]);
-    expect(JSON.parse(put.headers)).toEqual([]);
+    expect(JSON.parse(put.headers ?? '')).toEqual([]);
     expect(JSON.stringify(get)).not.toContain('secret');
   });
 
@@ -204,7 +204,7 @@ describe('OpenAPI 引用、组合和认证', () => {
         put: { security: [{ key: [] }] },
       } },
     });
-    expect(JSON.parse(post.headers)).toMatchObject([{ key: 'X-Trace' }, { key: 'Authorization', value: 'Basic {{basicAuth}}' }]);
+    expect(JSON.parse(post.headers ?? '')).toMatchObject([{ key: 'X-Trace' }, { key: 'Authorization', value: 'Basic {{basicAuth}}' }]);
     expect(JSON.parse(JSON.parse(post.body!).body)).toEqual({ name: 'Alice' });
     expect(JSON.parse(put.params!)).toMatchObject([{ key: 'k', value: '{{key}}' }]);
   });

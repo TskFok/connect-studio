@@ -1,30 +1,29 @@
 import { getProject, importProjectPayload, listEndpointsByModuleIds, listModules } from './db';
+import type { ApiEndpointRow } from '../types';
 import { parseProjectGlobalConfig, serializeProjectGlobalConfig } from './projectMerge';
 
 export const APIX_PROJECT_EXPORT_FORMAT = 'apix-project' as const;
 export const APIX_PROJECT_EXPORT_VERSION = 1;
 
-/** 导出文件中单条接口（无数据库 id） */
-export interface ApixExportedEndpoint {
-  name: string;
-  protocol: string;
-  method: string | null;
-  url: string;
-  headers: string;
-  params: string | null;
-  body: string | null;
-  sort_order: number;
-  response_status?: number | null;
-  response_time_ms?: number | null;
-  response_headers?: string | null;
-  response_body?: string | null;
-}
+/**
+ * 导出文件中单条接口（无数据库 id）。
+ *
+ * 用 `type` 而不是 `interface`，使其可以作为 JSON 值传给导入命令。
+ */
+export type ApixExportedEndpoint = Pick<
+  ApiEndpointRow,
+  'name' | 'method' | 'url' | 'headers' | 'params' | 'body' | 'sort_order'
+> &
+  // 从 OpenAPI 文档导入的接口没有响应记录。
+  Partial<Pick<ApiEndpointRow, 'response_status' | 'response_time_ms' | 'response_headers' | 'response_body'>> & {
+    protocol: string;
+  };
 
-export interface ApixExportedModule {
+export type ApixExportedModule = {
   name: string;
   sort_order: number;
   endpoints: ApixExportedEndpoint[];
-}
+};
 
 export interface ApixProjectExportFile {
   format: typeof APIX_PROJECT_EXPORT_FORMAT;
@@ -37,20 +36,7 @@ export interface ApixProjectExportFile {
   modules: ApixExportedModule[];
 }
 
-function endpointToExported(row: {
-  name: string;
-  protocol: string;
-  method: string | null;
-  url: string;
-  headers: string;
-  params: string | null;
-  body: string | null;
-  sort_order: number;
-  response_status?: number | null;
-  response_time_ms?: number | null;
-  response_headers?: string | null;
-  response_body?: string | null;
-}): ApixExportedEndpoint {
+function endpointToExported(row: ApiEndpointRow): ApixExportedEndpoint {
   return {
     name: row.name,
     protocol: row.protocol,
@@ -60,10 +46,10 @@ function endpointToExported(row: {
     params: row.params,
     body: row.body,
     sort_order: row.sort_order,
-    response_status: row.response_status ?? null,
-    response_time_ms: row.response_time_ms ?? null,
-    response_headers: row.response_headers ?? null,
-    response_body: row.response_body ?? null,
+    response_status: row.response_status,
+    response_time_ms: row.response_time_ms,
+    response_headers: row.response_headers,
+    response_body: row.response_body,
   };
 }
 

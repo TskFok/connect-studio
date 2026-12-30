@@ -49,10 +49,10 @@ export function FavoritesPanel({
     void (async () => {
       await loadFrom({
         source: { kind: 'favorite', id: item.id },
-        protocol: item.protocol as Protocol,
+        protocol: item.protocol,
         method: item.method ?? undefined,
         url: item.url,
-        headers: item.headers,
+        headers: item.headers ?? undefined,
         params: item.params ?? undefined,
         body: item.body ?? undefined,
         endpointRemark: item.name,

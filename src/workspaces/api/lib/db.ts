@@ -1,4 +1,4 @@
-import { commands, type Value } from '../../../ipc/bindings';
+import { commands } from '../../../ipc/bindings';
 import type { ApixExportedModule } from './projectImportExport';
 import type { HistoryItem, FavoriteItem, ProjectRow, ModuleRow, ApiEndpointRow, ProjectSearchResult } from '../types';
 
@@ -6,14 +6,6 @@ import type { HistoryItem, FavoriteItem, ProjectRow, ModuleRow, ApiEndpointRow, 
  * 接口工作台数据层。SQL、结构升级与敏感字段加解密都在 Rust 中完成，
  * 前端只能调用固定命令，无法对 connect-studio.db 执行任意语句。
  */
-
-/**
- * api_store 按 SQL 列名构造 `Map<String, Value>` 行返回，Rust 端没有静态行结构，
- * 行类型只能在此声明；命令名与参数仍由生成的绑定校验。
- */
-function rows<T>(request: Promise<unknown>): Promise<T> {
-  return request as Promise<T>;
-}
 
 let initialization: Promise<void> | null = null;
 
@@ -67,7 +59,7 @@ export async function updateHistory(id: number, ...args: Parameters<typeof histo
 }
 
 export function getHistory(protocol?: string): Promise<HistoryItem[]> {
-  return rows(commands.apiGetHistory(protocol || null));
+  return commands.apiGetHistory(protocol || null);
 }
 
 export async function clearHistory(): Promise<void> {
@@ -79,7 +71,7 @@ export async function deleteHistoryById(id: number): Promise<void> {
 }
 
 export function getHistoryById(id: number): Promise<HistoryItem | null> {
-  return rows(commands.apiGetHistoryItem(id));
+  return commands.apiGetHistoryItem(id);
 }
 
 export function addFavorite(
@@ -95,7 +87,7 @@ export function addFavorite(
 }
 
 export function getFavorites(protocol?: string): Promise<FavoriteItem[]> {
-  return rows(commands.apiGetFavorites(protocol || null));
+  return commands.apiGetFavorites(protocol || null);
 }
 
 export async function updateFavorite(
@@ -116,17 +108,17 @@ export async function deleteFavorite(id: number): Promise<void> {
 }
 
 export function getFavoriteById(id: number): Promise<FavoriteItem | null> {
-  return rows(commands.apiGetFavorite(id));
+  return commands.apiGetFavorite(id);
 }
 
 // --- Projects / modules / api_endpoints ---
 
 export function listProjects(): Promise<ProjectRow[]> {
-  return rows(commands.apiListProjects());
+  return commands.apiListProjects();
 }
 
 export function getProject(id: number): Promise<ProjectRow | null> {
-  return rows(commands.apiGetProject(id));
+  return commands.apiGetProject(id);
 }
 
 export function addProject(name: string): Promise<number> {
@@ -155,7 +147,7 @@ export async function listModules(projectId: number): Promise<ModuleRow[]> {
 export async function listModulesByProjectIds(projectIds: number[]): Promise<Record<number, ModuleRow[]>> {
   const ids = uniqueIds(projectIds);
   if (!ids.length) return {};
-  return rows(commands.apiListModules(ids));
+  return commands.apiListModules(ids);
 }
 
 export function addModule(projectId: number, name: string, sortOrderOverride?: number): Promise<number> {
@@ -180,15 +172,15 @@ export async function listEndpoints(moduleId: number): Promise<ApiEndpointRow[]>
 export async function listEndpointsByModuleIds(moduleIds: number[]): Promise<Record<number, ApiEndpointRow[]>> {
   const ids = uniqueIds(moduleIds);
   if (!ids.length) return {};
-  return rows(commands.apiListEndpoints(ids));
+  return commands.apiListEndpoints(ids);
 }
 
 export function getEndpoint(id: number): Promise<ApiEndpointRow | null> {
-  return rows(commands.apiGetEndpoint(id));
+  return commands.apiGetEndpoint(id);
 }
 
 export function getModuleById(id: number): Promise<ModuleRow | null> {
-  return rows(commands.apiGetModule(id));
+  return commands.apiGetModule(id);
 }
 
 export function addApiEndpoint(
@@ -228,8 +220,7 @@ export function importProjectPayload(
   project: { name: string; global_config: string },
   modules: ApixExportedModule[]
 ): Promise<number> {
-  // 模块树按 JSON 原样交给 Rust 解析。
-  return commands.apiImportProject({ ...project, target, modules: modules as unknown as Value[] });
+  return commands.apiImportProject({ ...project, target, modules });
 }
 
 export async function deleteApiEndpoint(id: number): Promise<void> {
@@ -254,35 +245,21 @@ export async function reorderEndpoints(moduleId: number, endpointIds: number[]):
   await commands.apiReorder(moduleId, endpointIds, true);
 }
 
-interface ProjectSearchDbRow {
-  kind: 'project' | 'module' | 'endpoint';
-  project_id: number;
-  project_name: string;
-  module_id?: number | null;
-  module_name?: string | null;
-  endpoint_id?: number | null;
-  endpoint_name?: string | null;
-  protocol?: string | null;
-  method?: string | null;
-  url?: string | null;
-  match_text?: string | null;
-}
-
 export async function searchProjectTree(keyword: string): Promise<ProjectSearchResult[]> {
   const q = keyword.trim();
   if (!q) return [];
-  const found = await rows<ProjectSearchDbRow[]>(commands.apiSearchProjectTree(q));
+  const found = await commands.apiSearchProjectTree(q);
   return found.map((row) => ({
     kind: row.kind,
     projectId: row.project_id,
     projectName: row.project_name,
-    moduleId: row.module_id ?? null,
-    moduleName: row.module_name ?? null,
-    endpointId: row.endpoint_id ?? null,
-    endpointName: row.endpoint_name ?? null,
-    protocol: (row.protocol as ProjectSearchResult['protocol']) ?? null,
-    method: row.method ?? null,
-    url: row.url ?? null,
-    matchText: row.match_text ?? null,
+    moduleId: row.module_id,
+    moduleName: row.module_name,
+    endpointId: row.endpoint_id,
+    endpointName: row.endpoint_name,
+    protocol: row.protocol,
+    method: row.method,
+    url: row.url,
+    matchText: row.match_text,
   }));
 }

@@ -25,33 +25,33 @@ export const commands = {
 	apiInit: (options?: InvokeOptions) => __TAURI_INVOKE<null>("api_init", undefined, options),
 	apiAddHistory: (entry: HistoryInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_add_history", { entry }, options),
 	apiUpdateHistory: (id: number, entry: HistoryInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_update_history", { id, entry }, options),
-	apiGetHistory: (protocol: string | null, options?: InvokeOptions) => __TAURI_INVOKE<{ [key in string]: Value }[]>("api_get_history", { protocol }, options),
-	apiGetHistoryItem: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<{ [key in string]: Value } | null>("api_get_history_item", { id }, options),
+	apiGetHistory: (protocol: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ApiHistoryRow[]>("api_get_history", { protocol }, options),
+	apiGetHistoryItem: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<ApiHistoryRow | null>("api_get_history_item", { id }, options),
 	apiDeleteHistory: (id: number | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_delete_history", { id }, options),
 	apiAddFavorite: (favorite: FavoriteInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<number>("api_add_favorite", { favorite }, options),
 	apiUpdateFavorite: (id: number, favorite: FavoriteInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_update_favorite", { id, favorite }, options),
-	apiGetFavorites: (protocol: string | null, options?: InvokeOptions) => __TAURI_INVOKE<{ [key in string]: Value }[]>("api_get_favorites", { protocol }, options),
-	apiGetFavorite: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<{ [key in string]: Value } | null>("api_get_favorite", { id }, options),
+	apiGetFavorites: (protocol: string | null, options?: InvokeOptions) => __TAURI_INVOKE<ApiFavoriteRow[]>("api_get_favorites", { protocol }, options),
+	apiGetFavorite: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<ApiFavoriteRow | null>("api_get_favorite", { id }, options),
 	apiDeleteFavorite: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_delete_favorite", { id }, options),
-	apiListProjects: (options?: InvokeOptions) => __TAURI_INVOKE<{ [key in string]: Value }[]>("api_list_projects", undefined, options),
-	apiGetProject: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<{ [key in string]: Value } | null>("api_get_project", { id }, options),
+	apiListProjects: (options?: InvokeOptions) => __TAURI_INVOKE<ApiProjectRow[]>("api_list_projects", undefined, options),
+	apiGetProject: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<ApiProjectRow | null>("api_get_project", { id }, options),
 	apiAddProject: (name: string, options?: InvokeOptions) => __TAURI_INVOKE<number>("api_add_project", { name }, options),
 	apiUpdateProject: (id: number, patch: ProjectPatch_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_update_project", { id, patch }, options),
 	apiDeleteProject: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_delete_project", { id }, options),
-	apiListModules: (projectIds: number[], options?: InvokeOptions) => __TAURI_INVOKE<{ [key in number]: { [key in string]: Value }[] }>("api_list_modules", { projectIds }, options),
-	apiGetModule: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<{ [key in string]: Value } | null>("api_get_module", { id }, options),
+	apiListModules: (projectIds: number[], options?: InvokeOptions) => __TAURI_INVOKE<{ [key in number]: ApiModuleRow[] }>("api_list_modules", { projectIds }, options),
+	apiGetModule: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<ApiModuleRow | null>("api_get_module", { id }, options),
 	apiAddModule: (projectId: number, name: string, sortOrder: number | null, options?: InvokeOptions) => __TAURI_INVOKE<number>("api_add_module", { projectId, name, sortOrder }, options),
 	apiUpdateModule: (id: number, patch: ModulePatch_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_update_module", { id, patch }, options),
 	apiDeleteModule: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_delete_module", { id }, options),
-	apiListEndpoints: (moduleIds: number[], options?: InvokeOptions) => __TAURI_INVOKE<{ [key in number]: { [key in string]: Value }[] }>("api_list_endpoints", { moduleIds }, options),
-	apiGetEndpoint: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<{ [key in string]: Value } | null>("api_get_endpoint", { id }, options),
+	apiListEndpoints: (moduleIds: number[], options?: InvokeOptions) => __TAURI_INVOKE<{ [key in number]: ApiEndpointRow[] }>("api_list_endpoints", { moduleIds }, options),
+	apiGetEndpoint: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<ApiEndpointRow | null>("api_get_endpoint", { id }, options),
 	apiAddEndpoint: (endpoint: EndpointInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<number>("api_add_endpoint", { endpoint }, options),
 	apiUpdateEndpoint: (id: number, patch: { [key in string]: Value }, response: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_update_endpoint", { id, patch, response }, options),
 	apiDeleteEndpoint: (id: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_delete_endpoint", { id }, options),
 	apiCopyEndpoint: (id: number, targetModuleId: number, options?: InvokeOptions) => __TAURI_INVOKE<number>("api_copy_endpoint", { id, targetModuleId }, options),
 	apiMoveEndpoint: (id: number, targetModuleId: number, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_move_endpoint", { id, targetModuleId }, options),
 	apiReorder: (parentId: number, ids: number[], endpoints: boolean, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_reorder", { parentId, ids, endpoints }, options),
-	apiSearchProjectTree: (keyword: string, options?: InvokeOptions) => __TAURI_INVOKE<{ [key in string]: Value }[]>("api_search_project_tree", { keyword }, options),
+	apiSearchProjectTree: (keyword: string, options?: InvokeOptions) => __TAURI_INVOKE<ApiProjectSearchRow[]>("api_search_project_tree", { keyword }, options),
 	apiImportProject: (payload: ProjectImport_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<number>("api_import_project", { payload }, options),
 	/** 弹出保存对话框并写入内容；用户取消时返回 `None`。 */
 	apiSaveFile: (request: SaveFileRequest_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string | null>("api_save_file", { request }, options),
@@ -893,6 +893,54 @@ export type AnalyzeDatabaseInput = {
 	max_keys: number,
 };
 
+export type ApiEndpointRow = {
+	id: number,
+	module_id: number,
+	name: string,
+	protocol: ApiProtocol,
+	method: string | null,
+	url: string,
+	headers: string | null,
+	params: string | null,
+	body: string | null,
+	response_status: number | null,
+	response_time_ms: number | null,
+	response_headers: string | null,
+	response_body: string | null,
+	sort_order: number,
+	created_at: number,
+	updated_at: number,
+};
+
+export type ApiFavoriteRow = {
+	id: number,
+	name: string,
+	protocol: ApiProtocol,
+	method: string | null,
+	url: string,
+	headers: string | null,
+	params: string | null,
+	body: string | null,
+	created_at: number,
+	updated_at: number,
+};
+
+export type ApiHistoryRow = {
+	id: number,
+	protocol: ApiProtocol,
+	method: string | null,
+	url: string,
+	headers: string | null,
+	params: string | null,
+	body: string | null,
+	created_at: number,
+	remark: string | null,
+	response_status: number | null,
+	response_time_ms: number | null,
+	response_headers: string | null,
+	response_body: string | null,
+};
+
 export type ApiHttpResponsePayload = ApiHttpResponsePayload_Serialize | ApiHttpResponsePayload_Deserialize;
 
 export type ApiHttpResponsePayload_Deserialize = {
@@ -916,6 +964,44 @@ export type ApiHttpResponsePayload_Serialize = {
 	truncated: boolean,
 	size_bytes: number,
 };
+
+export type ApiModuleRow = {
+	id: number,
+	project_id: number,
+	name: string,
+	sort_order: number,
+	created_at: number,
+	updated_at: number,
+};
+
+export type ApiProjectRow = {
+	id: number,
+	name: string,
+	sort_order: number,
+	global_config: string,
+	created_at: number,
+	updated_at: number,
+};
+
+export type ApiProjectSearchRow = {
+	kind: ApiSearchKind,
+	project_id: number,
+	project_name: string,
+	module_id: number | null,
+	module_name: string | null,
+	endpoint_id: number | null,
+	endpoint_name: string | null,
+	protocol: ApiProtocol | null,
+	method: string | null,
+	url: string | null,
+	match_text: string,
+};
+
+/**  请求协议的取值，仅用于生成绑定。 */
+export type ApiProtocol = "http" | "ws" | "sse";
+
+/**  搜索结果的层级，仅用于生成绑定。 */
+export type ApiSearchKind = "project" | "module" | "endpoint";
 
 /**  `AppError` 的 IPC 线上格式，仅用于生成前端绑定，需与下方 `Serialize` 实现保持一致。 */
 export type AppError = AppError_Serialize | AppError_Deserialize;

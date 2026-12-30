@@ -3,7 +3,7 @@
 use crate::api_ws::vault::ApiVault;
 use parking_lot::Mutex;
 use rusqlite::{params, params_from_iter, types::ValueRef, Connection, OptionalExtension};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -60,7 +60,124 @@ struct Inner {
     conn: Mutex<Option<Connection>>,
 }
 
-pub(crate) type Row = Map<String, Value>;
+/// 查询结果中的一行，仅在本模块内使用；命令返回下面的行结构。
+type Row = Map<String, Value>;
+
+/// 声明命令返回的行结构，字段名即列名。
+///
+/// SQLite 不强制列类型，旧数据库和导入的文件可能存有不符的值，例如整数列中的小数或文本。
+/// 这些值须原样返回，否则一条异常记录会使整个列表无法读取，因此字段在 Rust 中保存 `Value`，
+/// 右侧的类型只用于生成绑定，描述正常数据。
+macro_rules! row {
+    ($(#[$meta:meta])* $name:ident { $($field:ident: $type:ty),+ $(,)? }) => {
+        $(#[$meta])*
+        #[derive(Serialize, specta::Type)]
+        pub(crate) struct $name {
+            $(#[specta(type = $type)] $field: Value),+
+        }
+
+        impl From<Row> for $name {
+            fn from(mut row: Row) -> Self {
+                Self {
+                    $($field: row.remove(stringify!($field)).unwrap_or_default()),+
+                }
+            }
+        }
+    };
+}
+
+/// 请求协议的取值，仅用于生成绑定。
+#[derive(Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
+enum ApiProtocol {
+    Http,
+    Ws,
+    Sse,
+}
+
+/// 搜索结果的层级，仅用于生成绑定。
+#[derive(Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "lowercase")]
+enum ApiSearchKind {
+    Project,
+    Module,
+    Endpoint,
+}
+
+row!(ApiHistoryRow {
+    id: i64,
+    protocol: ApiProtocol,
+    method: Option<String>,
+    url: String,
+    headers: Option<String>,
+    params: Option<String>,
+    body: Option<String>,
+    created_at: i64,
+    remark: Option<String>,
+    response_status: Option<i64>,
+    response_time_ms: Option<f64>,
+    response_headers: Option<String>,
+    response_body: Option<String>,
+});
+row!(ApiFavoriteRow {
+    id: i64,
+    name: String,
+    protocol: ApiProtocol,
+    method: Option<String>,
+    url: String,
+    headers: Option<String>,
+    params: Option<String>,
+    body: Option<String>,
+    created_at: i64,
+    updated_at: i64,
+});
+row!(ApiProjectRow {
+    id: i64,
+    name: String,
+    sort_order: i64,
+    global_config: String,
+    created_at: i64,
+    updated_at: i64,
+});
+row!(ApiModuleRow {
+    id: i64,
+    project_id: i64,
+    name: String,
+    sort_order: i64,
+    created_at: i64,
+    updated_at: i64,
+});
+row!(ApiEndpointRow {
+    id: i64,
+    module_id: i64,
+    name: String,
+    protocol: ApiProtocol,
+    method: Option<String>,
+    url: String,
+    headers: Option<String>,
+    params: Option<String>,
+    body: Option<String>,
+    response_status: Option<i64>,
+    response_time_ms: Option<f64>,
+    response_headers: Option<String>,
+    response_body: Option<String>,
+    sort_order: i64,
+    created_at: i64,
+    updated_at: i64,
+});
+row!(ApiProjectSearchRow {
+    kind: ApiSearchKind,
+    project_id: i64,
+    project_name: String,
+    module_id: Option<i64>,
+    module_name: Option<String>,
+    endpoint_id: Option<i64>,
+    endpoint_name: Option<String>,
+    protocol: Option<ApiProtocol>,
+    method: Option<String>,
+    url: Option<String>,
+    match_text: String,
+});
 
 impl ApiStore {
     pub(crate) fn new(path: PathBuf, vault: ApiVault) -> Self {
@@ -266,12 +383,12 @@ fn bind_value(
     })
 }
 
-fn query(
+fn query<T: From<Row>>(
     conn: &Connection,
     vault: &ApiVault,
     sql: &str,
     params: impl rusqlite::Params,
-) -> Result<Vec<Row>, String> {
+) -> Result<Vec<T>, String> {
     let mut stmt = conn.prepare_cached(sql).map_err(db_error)?;
     let names: Vec<String> = stmt.column_names().map(str::to_owned).collect();
     let mut rows = stmt.query(params).map_err(db_error)?;
@@ -295,12 +412,12 @@ fn query(
             };
             map.insert(name.clone(), value);
         }
-        out.push(map);
+        out.push(T::from(map));
     }
     Ok(out)
 }
 
-fn first(rows: Vec<Row>) -> Option<Row> {
+fn first<T>(rows: Vec<T>) -> Option<T> {
     rows.into_iter().next()
 }
 
@@ -332,10 +449,10 @@ fn next_sort_order(
     }
 }
 
-fn group_by(rows: Vec<Row>, key: &str) -> BTreeMap<i64, Vec<Row>> {
-    let mut out = BTreeMap::<i64, Vec<Row>>::new();
+fn group_by<T>(rows: Vec<T>, parent_id: impl Fn(&T) -> &Value) -> BTreeMap<i64, Vec<T>> {
+    let mut out = BTreeMap::<i64, Vec<T>>::new();
     for row in rows {
-        if let Some(id) = row.get(key).and_then(Value::as_i64) {
+        if let Some(id) = parent_id(&row).as_i64() {
             out.entry(id).or_default().push(row);
         }
     }
@@ -478,28 +595,36 @@ fn write_endpoint_columns(
     Ok(())
 }
 
-/// 按父级批量读取模块或接口，并以父级 ID 分组。
-fn list_children(
+/// 批量读取多个项目的模块，以项目 ID 分组。
+fn list_modules(
     conn: &Connection,
     vault: &ApiVault,
-    endpoints: bool,
-    parent_ids: &[i64],
-) -> Result<BTreeMap<i64, Vec<Row>>, String> {
-    let (table, parent) = if endpoints {
-        ("api_endpoints", "module_id")
-    } else {
-        ("modules", "project_id")
-    };
+    project_ids: &[i64],
+) -> Result<BTreeMap<i64, Vec<ApiModuleRow>>, String> {
     let rows = query(
         conn,
         vault,
-        &format!(
-            "SELECT * FROM {table} WHERE {parent} IN (SELECT value FROM json_each(?1))
-             ORDER BY {parent} ASC, sort_order ASC, id ASC"
-        ),
-        [ids_json(parent_ids)],
+        "SELECT * FROM modules WHERE project_id IN (SELECT value FROM json_each(?1))
+         ORDER BY project_id ASC, sort_order ASC, id ASC",
+        [ids_json(project_ids)],
     )?;
-    Ok(group_by(rows, parent))
+    Ok(group_by(rows, |row: &ApiModuleRow| &row.project_id))
+}
+
+/// 批量读取多个模块的接口，以模块 ID 分组。
+fn list_endpoints(
+    conn: &Connection,
+    vault: &ApiVault,
+    module_ids: &[i64],
+) -> Result<BTreeMap<i64, Vec<ApiEndpointRow>>, String> {
+    let rows = query(
+        conn,
+        vault,
+        "SELECT * FROM api_endpoints WHERE module_id IN (SELECT value FROM json_each(?1))
+         ORDER BY module_id ASC, sort_order ASC, id ASC",
+        [ids_json(module_ids)],
+    )?;
+    Ok(group_by(rows, |row: &ApiEndpointRow| &row.module_id))
 }
 
 /// 密文按列名绑定，复制到同名列可直接沿用，不必解密再加密。源接口不存在时返回 0。
@@ -559,7 +684,11 @@ fn reorder(conn: &Connection, parent_id: i64, ids: &[i64], endpoints: bool) -> R
     .map_err(db_error)
 }
 
-fn search_tree(conn: &Connection, vault: &ApiVault, keyword: &str) -> Result<Vec<Row>, String> {
+fn search_tree(
+    conn: &Connection,
+    vault: &ApiVault,
+    keyword: &str,
+) -> Result<Vec<ApiProjectSearchRow>, String> {
     let keyword = keyword.trim();
     if keyword.is_empty() {
         return Ok(Vec::new());
@@ -660,7 +789,7 @@ pub(crate) async fn api_update_history(
 pub(crate) async fn api_get_history(
     store: Store<'_>,
     protocol: Option<String>,
-) -> Result<Vec<Row>, String> {
+) -> Result<Vec<ApiHistoryRow>, String> {
     store
         .run(move |c, v| match protocol {
             Some(p) => query(
@@ -680,7 +809,10 @@ pub(crate) async fn api_get_history(
 }
 
 #[tauri::command]
-pub(crate) async fn api_get_history_item(store: Store<'_>, id: i64) -> Result<Option<Row>, String> {
+pub(crate) async fn api_get_history_item(
+    store: Store<'_>,
+    id: i64,
+) -> Result<Option<ApiHistoryRow>, String> {
     store
         .run(move |c, v| {
             query(c, v, "SELECT * FROM request_history WHERE id = ?1", [id]).map(first)
@@ -763,7 +895,7 @@ pub(crate) async fn api_update_favorite(
 pub(crate) async fn api_get_favorites(
     store: Store<'_>,
     protocol: Option<String>,
-) -> Result<Vec<Row>, String> {
+) -> Result<Vec<ApiFavoriteRow>, String> {
     store
         .run(move |c, v| match protocol {
             Some(p) => query(
@@ -778,7 +910,10 @@ pub(crate) async fn api_get_favorites(
 }
 
 #[tauri::command]
-pub(crate) async fn api_get_favorite(store: Store<'_>, id: i64) -> Result<Option<Row>, String> {
+pub(crate) async fn api_get_favorite(
+    store: Store<'_>,
+    id: i64,
+) -> Result<Option<ApiFavoriteRow>, String> {
     store
         .run(move |c, v| query(c, v, "SELECT * FROM favorites WHERE id = ?1", [id]).map(first))
         .await
@@ -796,7 +931,7 @@ pub(crate) async fn api_delete_favorite(store: Store<'_>, id: i64) -> Result<(),
 }
 
 #[tauri::command]
-pub(crate) async fn api_list_projects(store: Store<'_>) -> Result<Vec<Row>, String> {
+pub(crate) async fn api_list_projects(store: Store<'_>) -> Result<Vec<ApiProjectRow>, String> {
     store
         .run(|c, v| {
             query(
@@ -810,7 +945,10 @@ pub(crate) async fn api_list_projects(store: Store<'_>) -> Result<Vec<Row>, Stri
 }
 
 #[tauri::command]
-pub(crate) async fn api_get_project(store: Store<'_>, id: i64) -> Result<Option<Row>, String> {
+pub(crate) async fn api_get_project(
+    store: Store<'_>,
+    id: i64,
+) -> Result<Option<ApiProjectRow>, String> {
     store
         .run(move |c, v| query(c, v, "SELECT * FROM projects WHERE id = ?1", [id]).map(first))
         .await
@@ -877,14 +1015,17 @@ pub(crate) async fn api_delete_project(store: Store<'_>, id: i64) -> Result<(), 
 pub(crate) async fn api_list_modules(
     store: Store<'_>,
     project_ids: Vec<i64>,
-) -> Result<BTreeMap<i64, Vec<Row>>, String> {
+) -> Result<BTreeMap<i64, Vec<ApiModuleRow>>, String> {
     store
-        .run(move |c, v| list_children(c, v, false, &project_ids))
+        .run(move |c, v| list_modules(c, v, &project_ids))
         .await
 }
 
 #[tauri::command]
-pub(crate) async fn api_get_module(store: Store<'_>, id: i64) -> Result<Option<Row>, String> {
+pub(crate) async fn api_get_module(
+    store: Store<'_>,
+    id: i64,
+) -> Result<Option<ApiModuleRow>, String> {
     store
         .run(move |c, v| query(c, v, "SELECT * FROM modules WHERE id = ?1", [id]).map(first))
         .await
@@ -954,14 +1095,17 @@ pub(crate) async fn api_delete_module(store: Store<'_>, id: i64) -> Result<(), S
 pub(crate) async fn api_list_endpoints(
     store: Store<'_>,
     module_ids: Vec<i64>,
-) -> Result<BTreeMap<i64, Vec<Row>>, String> {
+) -> Result<BTreeMap<i64, Vec<ApiEndpointRow>>, String> {
     store
-        .run(move |c, v| list_children(c, v, true, &module_ids))
+        .run(move |c, v| list_endpoints(c, v, &module_ids))
         .await
 }
 
 #[tauri::command]
-pub(crate) async fn api_get_endpoint(store: Store<'_>, id: i64) -> Result<Option<Row>, String> {
+pub(crate) async fn api_get_endpoint(
+    store: Store<'_>,
+    id: i64,
+) -> Result<Option<ApiEndpointRow>, String> {
     store
         .run(move |c, v| query(c, v, "SELECT * FROM api_endpoints WHERE id = ?1", [id]).map(first))
         .await
@@ -1073,7 +1217,7 @@ pub(crate) async fn api_reorder(
 pub(crate) async fn api_search_project_tree(
     store: Store<'_>,
     keyword: String,
-) -> Result<Vec<Row>, String> {
+) -> Result<Vec<ApiProjectSearchRow>, String> {
     store.run(move |c, v| search_tree(c, v, &keyword)).await
 }
 
@@ -1191,7 +1335,7 @@ pub(crate) mod tests {
             .unwrap();
         assert!(raw.starts_with("cs-api-enc:v1:"));
         let rows = store
-            .with(|c, v| query(c, v, "SELECT * FROM request_history", []))
+            .with(|c, v| query::<Row>(c, v, "SELECT * FROM request_history", []))
             .unwrap();
         assert_eq!(rows[0]["headers"], "legacy");
         assert_eq!(rows[0]["remark"], Value::Null);
@@ -1238,7 +1382,7 @@ pub(crate) mod tests {
         assert_eq!((count, leaked), (HISTORY_LIMIT + 1, 0));
         let rows = store
             .with(|c, v| {
-                query(
+                query::<Row>(
                     c,
                     v,
                     "SELECT * FROM request_history WHERE protocol = 'ws'",
@@ -1289,7 +1433,7 @@ pub(crate) mod tests {
             })
             .unwrap();
         let row = store
-            .with(|c, v| query(c, v, "SELECT * FROM api_endpoints", []))
+            .with(|c, v| query::<Row>(c, v, "SELECT * FROM api_endpoints", []))
             .unwrap()
             .remove(0);
         assert_eq!(row["url"], "/next");
@@ -1323,19 +1467,11 @@ pub(crate) mod tests {
         let copied = store.with(|c, _| copy_endpoint(c, 1, 2)).unwrap();
         assert_eq!(store.with(|c, _| copy_endpoint(c, 99, 2)).unwrap(), 0);
         store.with(|c, _| move_endpoint(c, 1, 2)).unwrap();
-        let endpoints = store
-            .with(|c, v| list_children(c, v, true, &[1, 2]))
-            .unwrap();
+        let endpoints = store.with(|c, v| list_endpoints(c, v, &[1, 2])).unwrap();
         assert!(!endpoints.contains_key(&1));
         let moved: Vec<_> = endpoints[&2]
             .iter()
-            .map(|e| {
-                (
-                    e["id"].clone(),
-                    e["sort_order"].clone(),
-                    e["headers"].clone(),
-                )
-            })
+            .map(|e| (e.id.clone(), e.sort_order.clone(), e.headers.clone()))
             .collect();
         assert_eq!(
             moved,
@@ -1348,8 +1484,8 @@ pub(crate) mod tests {
         // 只重排同一父级下的行。
         store.with(|c, _| reorder(c, 1, &[2, 1], false)).unwrap();
         store.with(|c, _| reorder(c, 9, &[1], false)).unwrap();
-        let modules = store.with(|c, v| list_children(c, v, false, &[1])).unwrap();
-        let names: Vec<_> = modules[&1].iter().map(|m| m["name"].clone()).collect();
+        let modules = store.with(|c, v| list_modules(c, v, &[1])).unwrap();
+        let names: Vec<_> = modules[&1].iter().map(|m| m.name.clone()).collect();
         assert_eq!(names, ["Orders", "Users"]);
 
         assert!(store
@@ -1358,10 +1494,10 @@ pub(crate) mod tests {
             .is_empty());
         let hits = store.with(|c, v| search_tree(c, v, " login ")).unwrap();
         assert_eq!(hits.len(), 2);
-        assert_eq!(hits[0]["kind"], "endpoint");
-        assert_eq!(hits[0]["module_name"], "Orders");
+        assert_eq!(hits[0].kind, "endpoint");
+        assert_eq!(hits[0].module_name, "Orders");
         let hits = store.with(|c, v| search_tree(c, v, "user")).unwrap();
-        assert_eq!(hits[0]["kind"], "module");
+        assert_eq!(hits[0].kind, "module");
     }
 
     /// 旧数据库可能存有与列类型不符的值，读取命令须原样返回，不能报错或丢弃整行。

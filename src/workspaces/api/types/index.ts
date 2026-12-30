@@ -1,4 +1,14 @@
-export type Protocol = 'http' | 'ws' | 'sse';
+export type {
+  ApiEndpointRow,
+  ApiFavoriteRow as FavoriteItem,
+  ApiHistoryRow as HistoryItem,
+  ApiModuleRow as ModuleRow,
+  ApiProjectRow as ProjectRow,
+} from '../../../ipc/bindings';
+
+import type { ApiProtocol, ApiProjectSearchRow } from '../../../ipc/bindings';
+
+export type Protocol = ApiProtocol;
 
 export type HttpMethod =
   | 'GET'
@@ -74,36 +84,6 @@ export interface HttpRequestState extends RequestConfig {
   method: HttpMethod;
 }
 
-export interface HistoryItem {
-  id: number;
-  protocol: Protocol;
-  method?: string;
-  url: string;
-  headers: string;
-  params?: string;
-  body?: string;
-  /** 地址栏备注；与请求表单同步持久化 */
-  remark?: string | null;
-  created_at: number;
-  response_status?: number;
-  response_time_ms?: number;
-  response_headers?: string;
-  response_body?: string;
-}
-
-export interface FavoriteItem {
-  id: number;
-  name: string;
-  protocol: Protocol;
-  method?: string;
-  url: string;
-  headers: string;
-  params?: string;
-  body?: string;
-  created_at: number;
-  updated_at: number;
-}
-
 export interface StreamMessage {
   id: string;
   direction: 'in' | 'out';
@@ -149,54 +129,17 @@ export interface ProjectGlobalConfig {
   auth?: ProjectAuthConfig;
 }
 
-export interface ProjectRow {
-  id: number;
-  name: string;
-  sort_order: number;
-  global_config: string;
-  created_at: number;
-  updated_at: number;
-}
-
-export interface ModuleRow {
-  id: number;
-  project_id: number;
-  name: string;
-  sort_order: number;
-  created_at: number;
-  updated_at: number;
-}
-
-export interface ApiEndpointRow {
-  id: number;
-  module_id: number;
-  name: string;
-  protocol: Protocol;
-  method: string | null;
-  url: string;
-  headers: string;
-  params: string | null;
-  body: string | null;
-  /** 最近一次 HTTP 成功响应（项目内持久化） */
-  response_status?: number | null;
-  response_time_ms?: number | null;
-  response_headers?: string | null;
-  response_body?: string | null;
-  sort_order: number;
-  created_at: number;
-  updated_at: number;
-}
-
+/** 搜索结果；字段由数据层从 `ApiProjectSearchRow` 转为驼峰命名。 */
 export interface ProjectSearchResult {
-  kind: 'project' | 'module' | 'endpoint';
+  kind: ApiProjectSearchRow['kind'];
   projectId: number;
   projectName: string;
-  moduleId?: number | null;
-  moduleName?: string | null;
-  endpointId?: number | null;
-  endpointName?: string | null;
-  protocol?: Protocol | null;
-  method?: string | null;
-  url?: string | null;
-  matchText?: string | null;
+  moduleId: number | null;
+  moduleName: string | null;
+  endpointId: number | null;
+  endpointName: string | null;
+  protocol: Protocol | null;
+  method: string | null;
+  url: string | null;
+  matchText: string;
 }
