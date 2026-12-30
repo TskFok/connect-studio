@@ -69,6 +69,19 @@ pub(crate) fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
         .typ::<redis_ws::domain::ProfilerEvent>()
         .typ::<redis_ws::domain::ProfilerStatusEvent>()
         .typ::<db_ws::models::types::DatabaseSyncProgress>()
+        // 前端按这些文案区分错误，由绑定提供，避免两端各写一份。
+        .constant(
+            "SQL_IMPORT_CANCELLED",
+            db_ws::db::sql_import::IMPORT_CANCELLED,
+        )
+        .constant(
+            "SQL_EXPORT_CANCELLED",
+            db_ws::db::sql_export::EXPORT_CANCELLED,
+        )
+        .constant(
+            "TERMINAL_SESSION_UNAVAILABLE",
+            terminal::ssh::manager::SESSION_UNAVAILABLE,
+        )
         .commands(tauri_specta::collect_commands![
             get_app_info,
             finish_window_close,

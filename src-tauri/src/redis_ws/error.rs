@@ -92,32 +92,82 @@ pub enum AppError {
     OperationCancelled,
 }
 
+macro_rules! error_codes {
+    ($($variant:ident => $code:literal),+ $(,)?) => {
+        /// 前端可用于判断的错误码。通过绑定导出，改名或删除后引用它的前端代码无法通过编译。
+        #[derive(Clone, Copy, serde::Serialize, specta::Type)]
+        enum AppErrorCode {
+            $(#[serde(rename = $code)] $variant),+
+        }
+
+        impl AppErrorCode {
+            fn as_str(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $code),+
+                }
+            }
+        }
+    };
+}
+
+error_codes! {
+    InvalidConnection => "INVALID_CONNECTION",
+    ConnectionFailed => "CONNECTION_FAILED",
+    SshTunnelFailed => "SSH_TUNNEL_FAILED",
+    TerminalWorkspaceUnavailable => "TERMINAL_WORKSPACE_UNAVAILABLE",
+    TerminalSshHostUnusable => "TERMINAL_SSH_HOST_UNUSABLE",
+    SshHostKeyUnknown => "SSH_HOST_KEY_UNKNOWN",
+    SshHostKeyChanged => "SSH_HOST_KEY_CHANGED",
+    SshHostKeyRevoked => "SSH_HOST_KEY_REVOKED",
+    SshKnownHostsMalformed => "SSH_KNOWN_HOSTS_MALFORMED",
+    SshHostKeyStoreFailed => "SSH_HOST_KEY_STORE_FAILED",
+    SshHostKeyChallengeExpired => "SSH_HOST_KEY_CHALLENGE_EXPIRED",
+    ClusterTopologyFailed => "CLUSTER_TOPOLOGY_FAILED",
+    ClusterNodeUnavailable => "CLUSTER_NODE_UNAVAILABLE",
+    PartialFailure => "PARTIAL_FAILURE",
+    CrossSlot => "CROSS_SLOT",
+    AuthenticationFailed => "AUTHENTICATION_FAILED",
+    UnsupportedDataType => "UNSUPPORTED_DATA_TYPE",
+    UnsupportedFeature => "UNSUPPORTED_FEATURE",
+    KeyNotFound => "KEY_NOT_FOUND",
+    CommandFailed => "COMMAND_FAILED",
+    PersistenceFailed => "PERSISTENCE_FAILED",
+    InvalidInput => "INVALID_INPUT",
+    OperationCancelled => "OPERATION_CANCELLED",
+}
+
 impl AppError {
     pub fn code(&self) -> &'static str {
+        self.kind().as_str()
+    }
+
+    fn kind(&self) -> AppErrorCode {
         match self {
-            Self::InvalidConnection => "INVALID_CONNECTION",
-            Self::ConnectionFailed | Self::ConnectionDiagnostic(_) => "CONNECTION_FAILED",
-            Self::SshTunnelFailed => "SSH_TUNNEL_FAILED",
-            Self::TerminalWorkspaceUnavailable => "TERMINAL_WORKSPACE_UNAVAILABLE",
-            Self::TerminalSshHostUnusable(_) => "TERMINAL_SSH_HOST_UNUSABLE",
-            Self::SshHostKeyUnknown(_) => "SSH_HOST_KEY_UNKNOWN",
-            Self::SshHostKeyChanged => "SSH_HOST_KEY_CHANGED",
-            Self::SshHostKeyRevoked => "SSH_HOST_KEY_REVOKED",
-            Self::SshKnownHostsMalformed(_) => "SSH_KNOWN_HOSTS_MALFORMED",
-            Self::SshHostKeyStoreFailed => "SSH_HOST_KEY_STORE_FAILED",
-            Self::SshHostKeyChallengeExpired => "SSH_HOST_KEY_CHALLENGE_EXPIRED",
-            Self::ClusterTopologyFailed => "CLUSTER_TOPOLOGY_FAILED",
-            Self::ClusterNodeUnavailable => "CLUSTER_NODE_UNAVAILABLE",
-            Self::PartialFailure => "PARTIAL_FAILURE",
-            Self::CrossSlot => "CROSS_SLOT",
-            Self::AuthenticationFailed => "AUTHENTICATION_FAILED",
-            Self::UnsupportedDataType => "UNSUPPORTED_DATA_TYPE",
-            Self::UnsupportedFeature => "UNSUPPORTED_FEATURE",
-            Self::KeyNotFound => "KEY_NOT_FOUND",
-            Self::CommandFailed => "COMMAND_FAILED",
-            Self::PersistenceFailed => "PERSISTENCE_FAILED",
-            Self::InvalidInput => "INVALID_INPUT",
-            Self::OperationCancelled => "OPERATION_CANCELLED",
+            Self::InvalidConnection => AppErrorCode::InvalidConnection,
+            Self::ConnectionFailed | Self::ConnectionDiagnostic(_) => {
+                AppErrorCode::ConnectionFailed
+            }
+            Self::SshTunnelFailed => AppErrorCode::SshTunnelFailed,
+            Self::TerminalWorkspaceUnavailable => AppErrorCode::TerminalWorkspaceUnavailable,
+            Self::TerminalSshHostUnusable(_) => AppErrorCode::TerminalSshHostUnusable,
+            Self::SshHostKeyUnknown(_) => AppErrorCode::SshHostKeyUnknown,
+            Self::SshHostKeyChanged => AppErrorCode::SshHostKeyChanged,
+            Self::SshHostKeyRevoked => AppErrorCode::SshHostKeyRevoked,
+            Self::SshKnownHostsMalformed(_) => AppErrorCode::SshKnownHostsMalformed,
+            Self::SshHostKeyStoreFailed => AppErrorCode::SshHostKeyStoreFailed,
+            Self::SshHostKeyChallengeExpired => AppErrorCode::SshHostKeyChallengeExpired,
+            Self::ClusterTopologyFailed => AppErrorCode::ClusterTopologyFailed,
+            Self::ClusterNodeUnavailable => AppErrorCode::ClusterNodeUnavailable,
+            Self::PartialFailure => AppErrorCode::PartialFailure,
+            Self::CrossSlot => AppErrorCode::CrossSlot,
+            Self::AuthenticationFailed => AppErrorCode::AuthenticationFailed,
+            Self::UnsupportedDataType => AppErrorCode::UnsupportedDataType,
+            Self::UnsupportedFeature => AppErrorCode::UnsupportedFeature,
+            Self::KeyNotFound => AppErrorCode::KeyNotFound,
+            Self::CommandFailed => AppErrorCode::CommandFailed,
+            Self::PersistenceFailed => AppErrorCode::PersistenceFailed,
+            Self::InvalidInput => AppErrorCode::InvalidInput,
+            Self::OperationCancelled => AppErrorCode::OperationCancelled,
         }
     }
 
@@ -191,7 +241,7 @@ impl From<KnownHostsError> for AppError {
 #[derive(serde::Serialize, specta::Type)]
 #[serde(rename = "AppError")]
 struct AppErrorWire {
-    code: String,
+    code: AppErrorCode,
     message: String,
     #[specta(optional)]
     diagnostics: Option<String>,

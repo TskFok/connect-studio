@@ -1,5 +1,6 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { redisCommands } from "./binaryIpc";
+import { hasErrorCode } from "./errorCode";
 
 import type {
   AggregateArrayInput,
@@ -135,7 +136,7 @@ function normalizeError(error: unknown): IpcError {
       ...(typeof error.diagnostics === "string" && error.diagnostics.trim()
         ? { diagnostics: error.diagnostics.trim() }
         : {}),
-      ...(error.code === "SSH_HOST_KEY_UNKNOWN" && typeof error.challenge_id === "string" &&
+      ...(hasErrorCode(error, "SSH_HOST_KEY_UNKNOWN") && typeof error.challenge_id === "string" &&
         /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(error.challenge_id)
         ? { challenge_id: error.challenge_id }
         : {}),

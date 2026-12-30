@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef } from "react";
 import { useConfirmDialog } from "../../components/useConfirmDialog";
+import { hasErrorCode } from "../../lib/errorCode";
 import { discardSshHostKey, getSshHostKeyChallenge, trustSshHostKey } from "../../lib/tauri";
 import { formatEndpoint } from "./connectionState";
 
@@ -10,8 +11,7 @@ interface ConfirmationSession {
 }
 
 function unknownHostChallenge(error: unknown): string | null {
-  return typeof error === "object" && error !== null && "code" in error &&
-    error.code === "SSH_HOST_KEY_UNKNOWN" && "challenge_id" in error && typeof error.challenge_id === "string"
+  return hasErrorCode(error, "SSH_HOST_KEY_UNKNOWN") && typeof error.challenge_id === "string"
     ? error.challenge_id : null;
 }
 

@@ -5,7 +5,7 @@ use crate::db_ws::db::sql_import::statements::{
     is_explicit_transaction_statement, summarize_import_statement,
 };
 use crate::db_ws::db::sql_import::{
-    CommitGate, OpenedImportStream, SqlImportRequest, TxRunOutcome,
+    CommitGate, OpenedImportStream, SqlImportRequest, TxRunOutcome, IMPORT_CANCELLED,
 };
 use crate::db_ws::db::sql_script::{SqlImportDialect, SqlStatementStream, StreamedSqlStatement};
 use crate::db_ws::models::types::{DatabaseType, ImportSqlFileResult, ImportSqlStatementFailure};
@@ -164,7 +164,7 @@ pub async fn import_sql_file<R: tauri::Runtime>(
             .as_deref()
             .map(str::trim)
             .filter(|id| !id.is_empty()),
-        "导入已中断",
+        IMPORT_CANCELLED,
     )?;
     let gate = Arc::new(CommitGate::new(guard));
     let token = gate.token.clone();

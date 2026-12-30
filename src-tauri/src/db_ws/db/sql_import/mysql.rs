@@ -187,9 +187,12 @@ pub async fn import(pool: &Pool, request: SqlImportRequest) -> Result<TxRunOutco
             Ok(outcome)
         }
         Ok(TxRunOutcome::InterruptedInFlight) => {
-            let _ =
-                finish_mysql_table_query(conn, Err::<(), String>("导入已中断".to_string()), token)
-                    .await;
+            let _ = finish_mysql_table_query(
+                conn,
+                Err::<(), String>(super::IMPORT_CANCELLED.to_string()),
+                token,
+            )
+            .await;
             Ok(TxRunOutcome::InterruptedInFlight)
         }
         Ok(

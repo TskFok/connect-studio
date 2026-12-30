@@ -4,6 +4,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
+/// 会话已关闭或不存在时返回的错误。前端据此提示重新连接，通过绑定读取该文案。
+pub const SESSION_UNAVAILABLE: &str = "会话不存在或已断开";
+
 #[derive(Clone)]
 pub struct SessionManager {
     sessions: Arc<Mutex<HashMap<String, Arc<SshSession>>>>,
@@ -103,7 +106,7 @@ impl SessionManager {
         sessions
             .get(id)
             .cloned()
-            .ok_or_else(|| "会话不存在或已断开".to_string())
+            .ok_or_else(|| SESSION_UNAVAILABLE.to_string())
     }
 
     #[cfg(test)]

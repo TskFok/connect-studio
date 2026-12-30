@@ -17,6 +17,9 @@ const EXPORT_INSERT_BATCH: usize = 100;
 
 pub type SqlExportFile = std::io::BufWriter<std::fs::File>;
 
+/// 导出被用户取消时返回的错误。前端据此区分取消与失败，通过绑定读取该文案。
+pub const EXPORT_CANCELLED: &str = "导出已取消";
+
 #[derive(Clone, Copy)]
 pub struct SqlExportOptions<'a> {
     pub token: &'a QueryCancellation,

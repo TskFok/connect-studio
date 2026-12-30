@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { hasErrorCode } from "../../lib/errorCode";
 import { byteIdentity, byteLength, bytesFromInput, bytesToInput, bytesToSingleLineInput, bytesToMultilineInput, displayBytes, displayKey, isBinary, type ByteFormat, type RedisBytes } from "../../lib/redisBytes";
 import Toast from "../../components/Toast";
 import Select from "../../components/Select";
@@ -129,7 +130,7 @@ function CollectionDetailsSession({ connectionId, keyName, kind, disabled = fals
       callbacks.current.onChanged?.();
       // A mutation can invalidate SCAN cursors or shift list indexes.
       const refreshed = await getCollectionPage(pageInput("0", appliedPattern)).catch((caught: unknown) => {
-        if (caught && typeof caught === "object" && "code" in caught && caught.code === "KEY_NOT_FOUND") {
+        if (hasErrorCode(caught, "KEY_NOT_FOUND")) {
           return { entries: [], next_cursor: "0", has_more: false, total: "0", ttl_ms: -2, hash_field_ttl_supported: page?.hash_field_ttl_supported ?? null } satisfies CollectionPage;
         }
         throw caught;
@@ -138,7 +139,7 @@ function CollectionDetailsSession({ connectionId, keyName, kind, disabled = fals
       setPage(refreshed); setCursor("0"); setHistory([]);
     } catch (caught) {
       if (current(token)) {
-        const ttlUnavailable = kind === "hash" && caught && typeof caught === "object" && "code" in caught && caught.code === "UNSUPPORTED_FEATURE";
+        const ttlUnavailable = kind === "hash" && hasErrorCode(caught, "UNSUPPORTED_FEATURE");
         setError(ttlUnavailable ? "字段 TTL 操作不可用，请确认 Redis 版本至少为 7.4，且账号拥有 HPTTL、HPEXPIRE、HPERSIST 和 EVAL 所需权限。" : browserErrorMessage(caught, "操作或刷新失败，请刷新确认结果；不会自动重试写入。删除最后一项后键会消失。"));
       }
     } finally {

@@ -151,7 +151,7 @@ async fn import_in_transaction(
             record(&stmt, Ok(()));
         }
         if worker_gate.close().is_err() {
-            return Err("导入已中断".to_string());
+            return Err(super::IMPORT_CANCELLED.to_string());
         }
         conn.execute_batch("COMMIT")
             .map_err(|e| format!("提交事务失败: {e}"))?;

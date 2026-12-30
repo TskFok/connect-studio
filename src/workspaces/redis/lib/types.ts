@@ -267,9 +267,14 @@ export type AppSettings = Narrow<
   { theme: "system" | "light" | "dark"; result_format: CommandDisplayFormat }
 >;
 
-/** `call()` 归一化后的错误：去掉值为 null 的可选字段，只保留有内容的字符串。 */
+/**
+ * `call()` 归一化后的错误：去掉值为 null 的可选字段，只保留有内容的字符串。
+ *
+ * `code` 不限于 Rust 的错误码，前端在无法识别错误时使用 `IPC_ERROR`；
+ * 需要按错误码处理时使用 `hasErrorCode`。
+ */
 export type IpcError = {
-  [K in keyof AppError_Serialize]: Exclude<AppError_Serialize[K], null>;
+  [K in keyof AppError_Serialize]: K extends "code" ? string : Exclude<AppError_Serialize[K], null>;
 };
 
 // ==================== 只属于前端的类型 ====================

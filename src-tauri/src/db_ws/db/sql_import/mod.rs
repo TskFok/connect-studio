@@ -16,6 +16,9 @@ pub mod statements;
 #[cfg(test)]
 mod tests;
 
+/// 导入被用户中断时返回的错误。前端据此区分中断与失败，通过绑定读取该文案。
+pub const IMPORT_CANCELLED: &str = "导入已中断";
+
 pub struct SqlImportRequest {
     /// 执行前切换到的库；PostgreSQL 为 schema，SQLite 与 SQL Server 忽略。
     pub database: Option<String>,

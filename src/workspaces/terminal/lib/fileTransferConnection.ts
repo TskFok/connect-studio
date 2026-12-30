@@ -1,3 +1,5 @@
+import { TERMINAL_SESSION_UNAVAILABLE } from "../../../ipc/bindings";
+
 export function shouldAcceptConnectionResult({
   pageDisposed,
   returnedSessionId,
@@ -46,7 +48,7 @@ function errorMessage(error: unknown): string {
 export function isFileTransferSessionUnavailableError(
   error: unknown
 ): boolean {
-  return errorMessage(error).includes("会话不存在或已断开");
+  return errorMessage(error).includes(TERMINAL_SESSION_UNAVAILABLE);
 }
 
 export function getFileTransferDisconnectMessage(

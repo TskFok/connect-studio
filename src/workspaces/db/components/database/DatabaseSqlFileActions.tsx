@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Download, Upload } from "lucide-react";
+import { SQL_EXPORT_CANCELLED, SQL_IMPORT_CANCELLED } from "../../../../ipc/bindings";
 import { pickOpenFile, pickSavePath } from "../../../../services/localPaths";
 import * as api from "../../services/tauriCommands";
 import { useConnectionStore } from "../../stores/connectionStore";
@@ -297,7 +298,7 @@ export function DatabaseSqlFileActions({
         )
       );
     } catch (e) {
-      const cancelled = String(e).includes("导入已中断");
+      const cancelled = String(e).includes(SQL_IMPORT_CANCELLED);
       notify({
         variant: cancelled ? "warning" : "error",
         title: cancelled ? "导入已中断" : "导入失败",
@@ -383,7 +384,7 @@ export function DatabaseSqlFileActions({
       });
     } catch (e) {
       notify(
-        String(e).includes("导出已取消")
+        String(e).includes(SQL_EXPORT_CANCELLED)
           ? {
               variant: "warning",
               title: "导出已取消",

@@ -1,6 +1,6 @@
 //! SQL 导出命令：任务登记与取消、路径授权、临时文件与落盘、进度事件。
 
-use crate::db_ws::db::sql_export::SqlExportOptions;
+use crate::db_ws::db::sql_export::{SqlExportOptions, EXPORT_CANCELLED};
 use crate::db_ws::models::types::ExportSqlFileResult;
 use crate::db_ws::AppState;
 use crate::shared::local_paths::LocalPathGrants;
@@ -40,7 +40,7 @@ pub async fn export_database_to_file<R: tauri::Runtime>(
             .as_deref()
             .map(str::trim)
             .filter(|id| !id.is_empty()),
-        "导出已取消",
+        EXPORT_CANCELLED,
     )?;
     guard.cancellation.check()?;
     if database.trim().is_empty() {

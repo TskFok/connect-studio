@@ -99,7 +99,7 @@ impl AsyncStatementSource for ChannelStatementSource {
                 Ok(None)
             }
             Some(StreamChannelMessage::Error(err)) => Err(err),
-            None => Err("导入已中断".to_string()),
+            None => Err(super::IMPORT_CANCELLED.to_string()),
         }
     }
 }

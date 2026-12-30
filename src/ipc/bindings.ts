@@ -556,6 +556,13 @@ export const tauriEvents = {
 	dragLeave: makeEvent<null>("tauri://drag-leave"),
 };
 
+/* Constants */
+export const SQL_EXPORT_CANCELLED = "导出已取消" as const;
+
+export const SQL_IMPORT_CANCELLED = "导入已中断" as const;
+
+export const TERMINAL_SESSION_UNAVAILABLE = "会话不存在或已断开" as const;
+
 /* Types */
 export type AcknowledgeStreamPendingEntriesInput = {
 	connection_id: string,
@@ -1006,9 +1013,12 @@ export type ApiSearchKind = "project" | "module" | "endpoint";
 /**  `AppError` 的 IPC 线上格式，仅用于生成前端绑定，需与下方 `Serialize` 实现保持一致。 */
 export type AppError = AppError_Serialize | AppError_Deserialize;
 
+/**  前端可用于判断的错误码。通过绑定导出，改名或删除后引用它的前端代码无法通过编译。 */
+export type AppErrorCode = "INVALID_CONNECTION" | "CONNECTION_FAILED" | "SSH_TUNNEL_FAILED" | "TERMINAL_WORKSPACE_UNAVAILABLE" | "TERMINAL_SSH_HOST_UNUSABLE" | "SSH_HOST_KEY_UNKNOWN" | "SSH_HOST_KEY_CHANGED" | "SSH_HOST_KEY_REVOKED" | "SSH_KNOWN_HOSTS_MALFORMED" | "SSH_HOST_KEY_STORE_FAILED" | "SSH_HOST_KEY_CHALLENGE_EXPIRED" | "CLUSTER_TOPOLOGY_FAILED" | "CLUSTER_NODE_UNAVAILABLE" | "PARTIAL_FAILURE" | "CROSS_SLOT" | "AUTHENTICATION_FAILED" | "UNSUPPORTED_DATA_TYPE" | "UNSUPPORTED_FEATURE" | "KEY_NOT_FOUND" | "COMMAND_FAILED" | "PERSISTENCE_FAILED" | "INVALID_INPUT" | "OPERATION_CANCELLED";
+
 /**  `AppError` 的 IPC 线上格式，仅用于生成前端绑定，需与下方 `Serialize` 实现保持一致。 */
 export type AppError_Deserialize = {
-	code: string,
+	code: AppErrorCode,
 	message: string,
 	diagnostics?: string | null,
 	challenge_id?: string | null,
@@ -1016,7 +1026,7 @@ export type AppError_Deserialize = {
 
 /**  `AppError` 的 IPC 线上格式，仅用于生成前端绑定，需与下方 `Serialize` 实现保持一致。 */
 export type AppError_Serialize = {
-	code: string,
+	code: AppErrorCode,
 	message: string,
 	diagnostics?: string | null,
 	challenge_id?: string | null,

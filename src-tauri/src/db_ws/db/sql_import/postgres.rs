@@ -163,7 +163,7 @@ pub async fn import(
         Ok(TxRunOutcome::InterruptedInFlight) => {
             let _ = postgres::finish_table_query(
                 client,
-                Err::<(), String>("导入已中断".to_string()),
+                Err::<(), String>(super::IMPORT_CANCELLED.to_string()),
                 handle,
             )
             .await;
