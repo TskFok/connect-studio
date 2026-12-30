@@ -5,10 +5,11 @@ import ts from "typescript";
 import { beforeAll, describe, expect, it } from "vitest";
 
 /**
- * 数据库命令不得把已保存的明文凭据返回前端。
+ * 数据库与 ES 命令不得把已保存的明文凭据返回前端。
  *
  * 这里检查返回类型；实际返回值、日志和错误信息由
- * `src-tauri/src/db_ws/commands/connection_credential_tests.rs` 检查。
+ * `src-tauri/src/db_ws/commands/connection_credential_tests.rs` 和
+ * `src-tauri/src/es/connections_tests.rs` 检查。
  */
 
 const root = path.resolve(import.meta.dirname, "../..");
@@ -18,11 +19,12 @@ const bindingsPath = path.join(root, "src/ipc/bindings.ts");
 const CREDENTIAL_NAME =
   /pass(word|phrase|wd)|secret|credential|token|api_?key|private_?key(?!_?path)/i;
 
-function dbCommandNames(): string[] {
+/** 在 lib.rs 中注册的命令；`module` 是模块路径，如 `db_ws::commands`。 */
+function commandNames(module: string): string[] {
   const lib = readFileSync(path.join(root, "src-tauri/src/lib.rs"), "utf-8");
-  const names = [...lib.matchAll(/^\s*db_ws::commands::(?:\w+::)*(\w+)/gm)].map(
-    ([, name]) =>
-      name.replace(/_(\w)/g, (_, letter: string) => letter.toUpperCase()),
+  const registered = new RegExp(`^\\s*${module}::(?:\\w+::)*(\\w+)`, "gm");
+  const names = [...lib.matchAll(registered)].map(([, name]) =>
+    name.replace(/_(\w)/g, (_, letter: string) => letter.toUpperCase()),
   );
   return [...new Set(names)];
 }
@@ -127,7 +129,7 @@ function plaintextCredentials(
   return found;
 }
 
-describe("数据库命令的返回类型", () => {
+describe("命令的返回类型", () => {
   let program: ts.Program;
   beforeAll(() => {
     program = createProgram(`
@@ -153,19 +155,50 @@ describe("数据库命令的返回类型", () => {
     ]);
   });
 
-  it("不含明文凭据", () => {
-    const names = dbCommandNames();
-    expect(names).toEqual(
-      expect.arrayContaining([
+  it.each([
+    {
+      module: "db_ws::commands",
+      expected: [
         "connect",
         "reconnect",
         "dbSaveConnection",
         "dbTestConnection",
         "listSavedConnections",
         "getSessionInfo",
-      ]),
-    );
-    expect(names).not.toContain("getDecryptedConnection");
+      ],
+      removed: ["getDecryptedConnection"],
+    },
+    {
+      module: "es",
+      expected: [
+        "loadEsConnections",
+        "saveEsConnection",
+        "saveEsSshProfile",
+        "sendEsRequest",
+        "probeEsConnection",
+        "executeAiHttpRequest",
+        "executeAiHttpRequestStream",
+        "getAiApiKeyStatus",
+      ],
+      removed: [
+        "getConnectionPassword",
+        "getConnectionSecret",
+        "getAiApiKey",
+        "executeEsHttpRequest",
+        "executeSshHttpRequest",
+      ],
+    },
+  ])("$module 不含明文凭据", ({ module, expected, removed }) => {
+    const names = commandNames(module);
+    expect(names).toEqual(expect.arrayContaining(expected));
+    for (const name of removed) expect(names).not.toContain(name);
     expect(plaintextCredentials(program, "commands", names)).toEqual([]);
+  });
+
+  it("读取 AI 的 API Key 只得到是否已保存", () => {
+    const source = readFileSync(bindingsPath, "utf-8");
+    expect(source).toMatch(
+      /getAiApiKeyStatus: [^\n]*__TAURI_INVOKE<SecretStatus>/,
+    );
   });
 });
