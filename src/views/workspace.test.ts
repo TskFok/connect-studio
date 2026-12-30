@@ -17,7 +17,7 @@ it("首次渲染完成前的操作会保留，并替换容器中的加载提示"
   const host = { initialTheme: "dark", initialActive: true } as WorkspaceHost;
   let mounted!: ReturnType<typeof mountWorkspace<Handle, WorkspaceProps>>;
   await act(async () => {
-    mounted = mountWorkspace<Handle, WorkspaceProps>("#root", { workspace: "测试" }, Workspace, host, {});
+    mounted = mountWorkspace<Handle, WorkspaceProps>("#root", "测试", Workspace, host, {});
     expect(mounted.handle()).toBeNull();
     mounted.run((handle) => handle.open("a"));
     mounted.run((handle) => handle.open("b"));

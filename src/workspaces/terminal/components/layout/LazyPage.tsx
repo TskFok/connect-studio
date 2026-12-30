@@ -1,8 +1,9 @@
-import { Component, Suspense, lazy, type ComponentType } from "react";
+import { Suspense, lazy, type ComponentType } from "react";
+import { ScopedErrorBoundary } from "../../../../components/workspace-error-boundary/ScopedErrorBoundary";
 
 /** 每个页面独立处理加载失败；重试创建新的 lazy 实例，清除 React 缓存的拒绝结果。 */
 export function createLazyPage(load: () => Promise<{ default: ComponentType }>, label: string) {
-  return class LazyPage extends Component {
+  return class LazyPage extends ScopedErrorBoundary {
     state = { failed: false, Page: lazy(load) };
 
     static getDerivedStateFromError() {

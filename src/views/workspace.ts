@@ -1,10 +1,7 @@
 import { createElement, type ComponentType, type RefAttributes } from "react";
 import type { BackupMode } from "../ipc/bindings";
 import type { PaletteItem, WorkspaceId } from "../types";
-import {
-  mountWorkspaceRoot,
-  type WorkspaceRootOptions,
-} from "../components/workspace-error-boundary/workspaceRoot";
+import { mountWorkspaceRoot } from "../components/workspace-error-boundary/workspaceRoot";
 import { $req } from "../utils/dom";
 
 export type Theme = "light" | "dark";
@@ -108,12 +105,12 @@ export interface MountedWorkspace<Handle> {
 /** 把工作台组件挂载为独立的 React 根，并由外壳控制激活状态与主题。 */
 export function mountWorkspace<Handle, Props extends WorkspaceProps>(
   container: string,
-  options: WorkspaceRootOptions,
+  label: string,
   component: ComponentType<Props & RefAttributes<Handle>>,
   host: WorkspaceHost,
   props: Omit<Props, keyof WorkspaceProps>,
 ): MountedWorkspace<Handle> {
-  const root = mountWorkspaceRoot($req(container), options);
+  const root = mountWorkspaceRoot($req(container), label);
   const pending: ((handle: Handle) => void)[] = [];
   let current: Handle | null = null;
   const ref = (handle: Handle | null) => {

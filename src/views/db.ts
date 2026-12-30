@@ -10,7 +10,7 @@ export function initDbWorkspace(host: WorkspaceHost): WorkspaceController {
 
   const { handle, run, controls } = mountWorkspace<DbWorkspaceHandle, DbWorkspaceProps>(
     "#dbWorkspaceRoot",
-    { workspace: "数据库" },
+    "数据库",
     DbWorkspace,
     host,
     {

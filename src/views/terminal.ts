@@ -8,7 +8,7 @@ import { mountWorkspace, type WorkspaceController, type WorkspaceHost } from "./
 export function initTerminalWorkspace(host: WorkspaceHost): WorkspaceController {
   const { handle, run, controls } = mountWorkspace<TerminalWorkspaceHandle, TerminalWorkspaceProps>(
     "#terminalWorkspaceRoot",
-    { workspace: "终端" },
+    "终端",
     TerminalWorkspace,
     host,
     {

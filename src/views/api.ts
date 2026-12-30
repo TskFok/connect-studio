@@ -5,7 +5,7 @@ import { mountWorkspace, type WorkspaceController, type WorkspaceHost, type Work
 export function initApiWorkspace(host: WorkspaceHost): WorkspaceController {
   const { handle, run, controls } = mountWorkspace<ApiWorkspaceHandle, ApiWorkspaceProps & WorkspaceProps>(
     "#apiWorkspaceRoot",
-    { workspace: "接口" },
+    "接口",
     ApiWorkspace,
     host,
     {

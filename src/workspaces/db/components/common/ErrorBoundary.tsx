@@ -2,6 +2,7 @@ import React from "react";
 import { Bug, CloudUpload, Copy, RotateCw } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
+import { ScopedErrorBoundary } from "@/components/workspace-error-boundary/ScopedErrorBoundary";
 import { getAppVersion } from "../../../../utils/appVersion";
 import { getCrashBreadcrumbs } from "../../utils/crashBreadcrumbs";
 import { copyTextWithBreadcrumb } from "../../utils/crashBreadcrumbs";
@@ -54,7 +55,7 @@ interface State {
  * React 错误边界组件
  * 捕获子组件树中的 JS 错误，显示回退 UI 而非白屏
  */
-export class ErrorBoundary extends React.Component<Props, State> {
+export class ErrorBoundary extends ScopedErrorBoundary<Props, State> {
   constructor(props: Props) {
     super(props);
     this.state = {

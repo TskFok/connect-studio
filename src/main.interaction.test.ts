@@ -21,7 +21,7 @@ function workspace(id: WorkspaceId) {
     mocks.toggles[id] = vi.fn<() => void>();
     return {
       setActive: vi.fn(), setTheme: vi.fn(), destroy: vi.fn(), openConnection: vi.fn(),
-      toggleSidebar: mocks.toggles[id], reload: () => mocks.reload?.(),
+      toggleSidebar: () => mocks.toggles[id](), reload: () => mocks.reload?.(),
     } satisfies WorkspaceController;
   };
 }

@@ -1,16 +1,11 @@
 import { EsWorkspace, type EsWorkspaceHandle, type EsWorkspaceProps } from "../workspaces/es/EsWorkspace";
-import { PageLoadBoundary } from "../workspaces/es/components/page-load-boundary";
 import { esPaletteItems } from "./paletteItems";
 import { mountWorkspace, type WorkspaceController, type WorkspaceHost } from "./workspace";
 
 export function initEsWorkspace(host: WorkspaceHost): WorkspaceController {
   const { handle, run, controls } = mountWorkspace<EsWorkspaceHandle, EsWorkspaceProps>(
     "#esWorkspaceRoot",
-    {
-      workspace: "Elasticsearch",
-      // PageLoadBoundary 已记录包含路由的脱敏错误。
-      isSelfReportingBoundary: (boundary) => boundary instanceof PageLoadBoundary,
-    },
+    "Elasticsearch",
     EsWorkspace,
     host,
     {

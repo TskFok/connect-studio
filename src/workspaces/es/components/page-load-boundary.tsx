@@ -1,6 +1,7 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
-import { Component, type ErrorInfo, type ReactNode } from "react";
+import type { ErrorInfo, ReactNode } from "react";
+import { ScopedErrorBoundary } from "../../../components/workspace-error-boundary/ScopedErrorBoundary";
 import { sanitize } from "../../../utils/logRedaction";
 import { LazyLoadError } from "../lib/retryable-lazy";
 
@@ -41,7 +42,9 @@ type State = {
   copyStatus: string;
 };
 
-export class PageLoadBoundary extends Component<Props, State> {
+export class PageLoadBoundary extends ScopedErrorBoundary<Props, State> {
+  /** componentDidCatch 已记录包含路由的脱敏错误。 */
+  readonly reportsOwnErrors = true;
   state: State = { failure: null, diagnostic: null, copyStatus: "" };
 
   static getDerivedStateFromError(error: unknown): Partial<State> {

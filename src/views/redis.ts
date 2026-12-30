@@ -9,7 +9,7 @@ import { mountWorkspace, type WorkspaceController, type WorkspaceHost } from "./
 export function initRedisWorkspace(host: WorkspaceHost): WorkspaceController {
   const { handle, run, controls } = mountWorkspace<RedisWorkspaceHandle, RedisWorkspaceProps>(
     "#redisWorkspaceRoot",
-    { workspace: "Redis" },
+    "Redis",
     RedisWorkspace,
     host,
     {

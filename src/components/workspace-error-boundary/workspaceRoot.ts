@@ -1,5 +1,6 @@
 import { createElement, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type RootOptions } from "react-dom/client";
+import { ErrorScopeContext, ScopedErrorBoundary } from "./ScopedErrorBoundary";
 import { WorkspaceErrorBoundary } from "./WorkspaceErrorBoundary";
 import { sanitize } from "../../utils/logRedaction";
 
@@ -33,12 +34,25 @@ export function reportWorkspaceError(
   return report;
 }
 
-export interface WorkspaceRootOptions {
-  /** 日志与回退界面中使用的工作台名称。 */
-  workspace: string;
-  /** 返回 true 表示该边界已自行上报，统一上报时跳过以免重复。 */
-  isSelfReportingBoundary?: (boundary: unknown) => boolean;
-}
+/** 不经过任何边界、因而无法确定来源的错误。 */
+const UNKNOWN_SCOPE = "应用";
+
+/** React 根的错误回调：被捕获的错误按捕获它的边界归属到工作台，已自行上报的边界跳过。 */
+export const renderErrorHandlers: Required<
+  Pick<RootOptions, "onCaughtError" | "onUncaughtError" | "onRecoverableError">
+> = {
+  onCaughtError(error, { errorBoundary, componentStack }) {
+    const boundary = errorBoundary instanceof ScopedErrorBoundary ? errorBoundary : null;
+    if (boundary?.reportsOwnErrors) return;
+    reportWorkspaceError(boundary?.context ?? UNKNOWN_SCOPE, "caught", error, componentStack);
+  },
+  onUncaughtError(error, { componentStack }) {
+    reportWorkspaceError(UNKNOWN_SCOPE, "uncaught", error, componentStack);
+  },
+  onRecoverableError(error, { componentStack }) {
+    reportWorkspaceError(UNKNOWN_SCOPE, "recoverable", error, componentStack);
+  },
+};
 
 export interface WorkspaceRoot {
   render: (node: ReactNode) => void;
@@ -46,24 +60,15 @@ export interface WorkspaceRoot {
 }
 
 /** 创建工作台 React 根：外层统一包一层错误边界，并把各类渲染错误接到同一个上报函数。 */
-export function mountWorkspaceRoot(container: Element, options: WorkspaceRootOptions): WorkspaceRoot {
-  const { workspace, isSelfReportingBoundary } = options;
-  const root = createRoot(container, {
-    onCaughtError(error, info) {
-      if (isSelfReportingBoundary?.(info.errorBoundary)) return;
-      reportWorkspaceError(workspace, "caught", error, info.componentStack);
-    },
-    onUncaughtError(error, info) {
-      reportWorkspaceError(workspace, "uncaught", error, info.componentStack);
-    },
-    onRecoverableError(error, info) {
-      reportWorkspaceError(workspace, "recoverable", error, info.componentStack);
-    },
-  });
-
+export function mountWorkspaceRoot(container: Element, workspace: string): WorkspaceRoot {
+  const root = createRoot(container, renderErrorHandlers);
   return {
     render(node) {
-      root.render(createElement(WorkspaceErrorBoundary, { workspace, children: node }));
+      root.render(createElement(
+        ErrorScopeContext.Provider,
+        { value: workspace },
+        createElement(WorkspaceErrorBoundary, { workspace, children: node }),
+      ));
     },
     unmount() {
       root.unmount();

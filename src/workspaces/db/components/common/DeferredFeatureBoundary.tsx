@@ -1,5 +1,4 @@
 import {
-  Component,
   Suspense,
   lazy,
   useState,
@@ -10,6 +9,7 @@ import {
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { ScopedErrorBoundary } from "@/components/workspace-error-boundary/ScopedErrorBoundary";
 
 type BoundaryProps = {
   children: ReactNode;
@@ -59,7 +59,7 @@ function FeatureFallback({
 }
 
 /** 将可选界面的加载与渲染错误限制在功能区域。 */
-export class DeferredFeatureBoundary extends Component<
+export class DeferredFeatureBoundary extends ScopedErrorBoundary<
   BoundaryProps,
   { failed: boolean }
 > {

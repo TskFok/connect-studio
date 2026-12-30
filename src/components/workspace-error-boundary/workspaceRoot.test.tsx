@@ -1,6 +1,6 @@
-import { Component, type ReactNode } from "react";
-import { act } from "react";
+import { act, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
+import { ScopedErrorBoundary } from "./ScopedErrorBoundary";
 import { mountWorkspaceRoot, reportWorkspaceError, type WorkspaceRoot } from "./workspaceRoot";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -12,7 +12,7 @@ function Flaky() {
   return <span>ok</span>;
 }
 
-class InnerBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+class InnerBoundary extends ScopedErrorBoundary<{ children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() {
     return { failed: true };
@@ -20,6 +20,10 @@ class InnerBoundary extends Component<{ children: ReactNode }, { failed: boolean
   render() {
     return this.state.failed ? <span>inner fallback</span> : this.props.children;
   }
+}
+
+class SelfReportingBoundary extends InnerBoundary {
+  readonly reportsOwnErrors = true;
 }
 
 describe("mountWorkspaceRoot", () => {
@@ -42,7 +46,7 @@ describe("mountWorkspaceRoot", () => {
   });
 
   it("渲染报错时展示回退界面而非白屏，并通过统一函数脱敏上报", () => {
-    root = mountWorkspaceRoot(container, { workspace: "终端" });
+    root = mountWorkspaceRoot(container, "终端");
     act(() => root!.render(<Flaky />));
 
     expect(container.querySelector('[role="alert"]')?.textContent).toContain("终端工作台遇到了错误");
@@ -53,7 +57,7 @@ describe("mountWorkspaceRoot", () => {
   });
 
   it("点击重试后重新渲染工作台", () => {
-    root = mountWorkspaceRoot(container, { workspace: "Redis" });
+    root = mountWorkspaceRoot(container, "Redis");
     act(() => root!.render(<Flaky />));
     shouldThrow = false;
 
@@ -63,16 +67,37 @@ describe("mountWorkspaceRoot", () => {
     expect(container.textContent).toBe("ok");
   });
 
-  it("跳过已自行上报的内层边界", () => {
-    root = mountWorkspaceRoot(container, {
-      workspace: "Elasticsearch",
-      isSelfReportingBoundary: (boundary) => boundary instanceof InnerBoundary,
-    });
+  it("内层边界捕获的错误同样标明工作台，已自行上报的边界跳过", () => {
+    const tags = () => errorSpy.mock.calls.map(([tag]) => tag).filter((tag) => String(tag).endsWith("渲染错误]"));
+    root = mountWorkspaceRoot(container, "Elasticsearch");
     act(() => root!.render(<InnerBoundary><Flaky /></InnerBoundary>));
-
     expect(container.textContent).toBe("inner fallback");
-    expect(errorSpy.mock.calls.some(([tag]) => tag === "[Elasticsearch 渲染错误]")).toBe(false);
+    expect(tags()).toEqual(["[Elasticsearch 渲染错误]"]);
+
+    act(() => root!.render(<SelfReportingBoundary><Flaky /></SelfReportingBoundary>));
+    expect(container.textContent).toBe("inner fallback");
+    expect(tags()).toHaveLength(1);
   });
+
+  it("抛出无法转为文字的值时仍显示回退界面", () => {
+    const Broken = () => { throw Object.create(null); };
+    root = mountWorkspaceRoot(container, "接口");
+    act(() => root!.render(<Broken />));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("接口工作台遇到了错误");
+  });
+});
+
+/** 直接继承 Component 的边界不带所属工作台，合并到同一个 React root 后日志无法归属。 */
+it("全部错误边界都继承 ScopedErrorBoundary", () => {
+  const sources = import.meta.glob<string>(["/src/**/*.{ts,tsx}", "!/src/**/*.test.*"], { query: "?raw", import: "default", eager: true });
+  const boundaries = Object.entries(sources).flatMap(([file, source]) =>
+    /static getDerivedStateFromError|componentDidCatch\(/.test(source) ? [[file, source] as const] : []);
+  expect(boundaries.length).toBeGreaterThan(3);
+  for (const [file, source] of boundaries) {
+    const classes = source.match(/class \w+[^{]*? extends [\w.]+/g) ?? [];
+    expect(classes.filter((name) => /extends (React\.)?(Pure)?Component\b/.test(name)), file).toEqual([]);
+    expect(source, file).toContain("extends ScopedErrorBoundary");
+  }
 });
 
 describe("reportWorkspaceError", () => {
