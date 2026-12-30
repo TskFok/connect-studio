@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { act, render, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { act, screen, waitFor, fireEvent, within } from '@testing-library/react';
+import { render } from '../../../../test/renderWithQueries';
 import { ProjectTreePanel } from './ProjectTreePanel';
 import { message } from '@tauri-apps/plugin-dialog';
 import { parseOpenApiToProjectExport } from '../../lib/projectOpenApiImport';

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { render } from '../../../test/renderWithQueries';
 import { expect, it, vi } from 'vitest';
 import { useRequestStore } from '../stores/requestStore';
 import { useResponseStore } from '../stores/responseStore';

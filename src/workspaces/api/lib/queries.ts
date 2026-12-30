@@ -41,15 +41,15 @@ export function useHistoryQuery(protocol: Protocol) {
     queryFn: () => getHistory(protocol),
     placeholderData: keepPreviousData,
     gcTime,
-  }, queryClient);
+  });
 }
 
 export function useFavoritesQuery() {
-  return useQuery({ queryKey: FAVORITES, queryFn: logged('getFavorites', getFavorites), gcTime }, queryClient);
+  return useQuery({ queryKey: FAVORITES, queryFn: logged('getFavorites', getFavorites), gcTime });
 }
 
 export function useProjectTreeQuery() {
-  return useQuery({ queryKey: PROJECT_TREE, queryFn: logged('loadProjectTree', loadProjectTree), gcTime }, queryClient);
+  return useQuery({ queryKey: PROJECT_TREE, queryFn: logged('loadProjectTree', loadProjectTree), gcTime });
 }
 
 export const refreshHistory = () => refreshQueries(HISTORY);

@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { render } from "../../../test/renderWithQueries";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EventList } from "../components/database/EventList";
 import { RoutineList } from "../components/database/RoutineList";

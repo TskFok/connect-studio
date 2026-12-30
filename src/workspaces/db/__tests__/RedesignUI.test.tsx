@@ -1,11 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import {
-  act,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-} from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { render } from "../../../test/renderWithQueries";
 import { CommandPalette } from "../components/common/CommandPalette";
 import { DatabaseOverview } from "../components/database/DatabaseOverview";
 import { useConnectionStore } from "../stores/connectionStore";

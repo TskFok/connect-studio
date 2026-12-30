@@ -1,6 +1,5 @@
 import type { BackupMode } from "../../ipc/bindings";
 import "./styles/es-workspace.css";
-import { QueryClientProvider } from "@tanstack/react-query";
 import {
   Suspense,
   forwardRef,
@@ -200,21 +199,19 @@ export const EsWorkspace = forwardRef<EsWorkspaceHandle, EsWorkspaceProps>(
         onContextMenu={(event) => event.preventDefault()}
         onClickCapture={handleClickCapture}
       >
-        <QueryClientProvider client={queryClient}>
-          <EsHostProvider value={hostValue}>
-            <AppStateProvider>
-              <MemoryRouter initialEntries={["/connections"]}>
-                <EsWorkspaceInner
-                  active={active}
-                  theme={theme}
-                  registerHandle={(handle) => {
-                    innerHandleRef.current = handle;
-                  }}
-                />
-              </MemoryRouter>
-            </AppStateProvider>
-          </EsHostProvider>
-        </QueryClientProvider>
+        <EsHostProvider value={hostValue}>
+          <AppStateProvider>
+            <MemoryRouter initialEntries={["/connections"]}>
+              <EsWorkspaceInner
+                active={active}
+                theme={theme}
+                registerHandle={(handle) => {
+                  innerHandleRef.current = handle;
+                }}
+              />
+            </MemoryRouter>
+          </AppStateProvider>
+        </EsHostProvider>
       </div>
     );
   },

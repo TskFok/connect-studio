@@ -1,4 +1,5 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, screen } from '@testing-library/react';
+import { render } from '../../../test/renderWithQueries';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { settle } from '../../../test/settle';
 import * as db from '../lib/db';

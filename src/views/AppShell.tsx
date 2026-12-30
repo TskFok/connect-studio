@@ -1,4 +1,6 @@
+import { QueryClientProvider } from "@tanstack/react-query";
 import { useMemo, useRef } from "react";
+import { queryClient } from "../lib/queryClient";
 import { BackupDialog } from "./BackupDialog";
 import { CommandPalette } from "./CommandPalette";
 import { FeatureIntroDialog } from "./FeatureIntroDialog";
@@ -22,21 +24,23 @@ export function AppShell({ shell }: { shell: Shell }) {
   useGlobalShortcuts(shell, useMemo(() => [backup, intro], []));
 
   return (
-    <ShellProvider value={shell}>
-      <div className="window">
-        <ShellPart name="顶栏">
-          <Titlebar
-            onOpenIntro={(opener) => intro.current?.open(opener)}
-            onOpenBackup={(opener) => backup.current?.open(opener)}
-          />
-        </ShellPart>
-        <div className="stage">
-          {WORKSPACES.map((workspace) => <WorkspacePane key={workspace.id} workspace={workspace} />)}
-          <ShellPart name="全局搜索"><CommandPalette /></ShellPart>
+    <QueryClientProvider client={queryClient}>
+      <ShellProvider value={shell}>
+        <div className="window">
+          <ShellPart name="顶栏">
+            <Titlebar
+              onOpenIntro={(opener) => intro.current?.open(opener)}
+              onOpenBackup={(opener) => backup.current?.open(opener)}
+            />
+          </ShellPart>
+          <div className="stage">
+            {WORKSPACES.map((workspace) => <WorkspacePane key={workspace.id} workspace={workspace} />)}
+            <ShellPart name="全局搜索"><CommandPalette /></ShellPart>
+          </div>
         </div>
-      </div>
-      <ShellPart name="功能介绍"><FeatureIntroDialog ref={intro} /></ShellPart>
-      <ShellPart name="整体备份"><BackupDialog ref={backup} /></ShellPart>
-    </ShellProvider>
+        <ShellPart name="功能介绍"><FeatureIntroDialog ref={intro} /></ShellPart>
+        <ShellPart name="整体备份"><BackupDialog ref={backup} /></ShellPart>
+      </ShellProvider>
+    </QueryClientProvider>
   );
 }

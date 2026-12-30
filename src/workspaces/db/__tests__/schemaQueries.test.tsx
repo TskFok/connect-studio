@@ -1,4 +1,5 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
+import { render } from "../../../test/renderWithQueries";
 import type { ComponentType } from "react";
 import { settle } from "../../../test/settle";
 import { beforeEach, describe, expect, it, vi } from "vitest";

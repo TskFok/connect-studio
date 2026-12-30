@@ -5,7 +5,8 @@ import { sendHttpRequest, cancelHttpRequest, type HttpResponse } from './lib/htt
 import { useResponseStore } from './stores/responseStore';
 import { useErrorLogStore } from './stores/errorLogStore';
 import { StreamSession } from './hooks/streamSession';
-import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
+import { act, fireEvent, screen, within, waitFor } from '@testing-library/react';
+import { render } from '../../test/renderWithQueries';
 import { createRef, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryClient } from '../../lib/queryClient';

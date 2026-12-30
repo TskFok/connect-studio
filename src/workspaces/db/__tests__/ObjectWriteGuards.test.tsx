@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { screen, waitFor } from "@testing-library/react";
+import { render } from "../../../test/renderWithQueries";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { IndexList } from "../components/index/IndexList";
 import { TriggerList } from "../components/trigger/TriggerList";
