@@ -1,5 +1,6 @@
 // tableDataStore 切片：切换当前表，以及表、数据库、连接变化后的失效。
 import { resultCacheController } from "../../utils/resultCacheBudget";
+import { hasPendingChanges, useTableUiStore } from "../tableUiStore";
 import { countCacheKey, omitKey, omitPrefix, tableKey } from "./keys";
 import {
   activeTableRequests,
@@ -19,7 +20,7 @@ import {
   snapshotFromView,
   viewFromSnapshot,
 } from "./snapshot";
-import type { TableDataSlice, TableDataState } from "./types";
+import type { TableDataSlice } from "./types";
 
 type CacheSliceKeys =
   | "setVisibleTable"
@@ -34,8 +35,8 @@ type CacheSliceKeys =
   | "removeConnectionCache"
   | "reset";
 
-const hasPendingChanges = (state: TableDataState, key: string) =>
-  Object.keys(state.pendingChangesCache[key] ?? {}).length > 0;
+/** 先移除结果再清理界面状态，否则解除保护会先触发一次多余的回收。 */
+const ui = () => useTableUiStore.getState();
 
 export const createCacheSlice: TableDataSlice<CacheSliceKeys> = (set, get) => {
   /** 移除整个连接或数据库的表缓存与待提交修改；提交锁定由调用方决定是否解除。 */
@@ -47,11 +48,9 @@ export const createCacheSlice: TableDataSlice<CacheSliceKeys> = (set, get) => {
     set((s) => ({
       tableDataCache: omitPrefix(s.tableDataCache, prefix),
       countCache: omitPrefix(s.countCache, prefix),
-      pendingChangesCache: omitPrefix(s.pendingChangesCache, prefix),
-      rowSelectionCache: omitPrefix(s.rowSelectionCache, prefix),
-      scrollPositionCache: omitPrefix(s.scrollPositionCache, prefix),
       ...(activeRemoved ? { ...emptyView, activeTableKey: null } : {}),
     }));
+    ui().closeTablesByPrefix(prefix);
   };
 
   return {
@@ -125,7 +124,7 @@ export const createCacheSlice: TableDataSlice<CacheSliceKeys> = (set, get) => {
       if (cached.cacheKey) resultCacheController.touch(cached.cacheKey);
       return (
         cached.retention !== "evicted" &&
-        (!isStale || hasPendingChanges(get(), key))
+        (!isStale || hasPendingChanges(key))
       );
     },
 
@@ -135,9 +134,8 @@ export const createCacheSlice: TableDataSlice<CacheSliceKeys> = (set, get) => {
       set((s) => ({
         tableDataCache: omitKey(s.tableDataCache, key),
         countCache: omitPrefix(s.countCache, countCacheKey(key, "")),
-        pendingChangesCache: omitKey(s.pendingChangesCache, key),
-        rowSelectionCache: omitKey(s.rowSelectionCache, key),
       }));
+      ui().invalidateRows(key, { discardChanges: true });
       const { activeTableKey, lastSelectColumns, loadData } = get();
       if (activeTableKey === key) {
         supersedeLoads();
@@ -151,7 +149,7 @@ export const createCacheSlice: TableDataSlice<CacheSliceKeys> = (set, get) => {
       discardTableRequests((request) => request.key === key);
       if (get().activeTableKey === key) supersedeLoads();
       set((state) => {
-        const warning = hasPendingChanges(state, key)
+        const warning = hasPendingChanges(key)
           ? "目标数据已被数据任务修改，未提交编辑已保留，请核对后再提交"
           : "目标数据已变化，请刷新数据";
         const cached = state.tableDataCache[key];
@@ -193,37 +191,26 @@ export const createCacheSlice: TableDataSlice<CacheSliceKeys> = (set, get) => {
       set((s) => ({
         tableDataCache: omitKey(s.tableDataCache, key),
         countCache: omitPrefix(s.countCache, countCacheKey(key, "")),
-        // 已发出的提交无法撤回，重新打开后须仍能看到这些项，失败时才能重试。
-        pendingChangesCache: s.submittingTableKeys[key]
-          ? s.pendingChangesCache
-          : omitKey(s.pendingChangesCache, key),
-        rowSelectionCache: omitKey(s.rowSelectionCache, key),
-        scrollPositionCache: omitKey(s.scrollPositionCache, key),
         ...(activeRemoved ? { ...emptyView, activeTableKey: null } : {}),
       }));
+      ui().closeTable(key);
     },
 
     dropTableCache: (connId, database, table) => {
       get().removeTableFromCache(connId, database, table);
-      set((s) => ({
-        pendingChangesCache: omitKey(
-          s.pendingChangesCache,
-          tableKey(connId, database, table)
-        ),
-      }));
+      ui().invalidateRows(tableKey(connId, database, table), {
+        discardChanges: true,
+      });
     },
 
     renameTableCache: (connId, database, oldName, newName) => {
       const changes =
-        get().pendingChangesCache[tableKey(connId, database, oldName)];
+        ui().pendingChangesCache[tableKey(connId, database, oldName)];
       get().dropTableCache(connId, database, oldName);
       if (!changes) return;
-      set((s) => ({
-        pendingChangesCache: {
-          ...s.pendingChangesCache,
-          [tableKey(connId, database, newName)]: changes,
-        },
-      }));
+      ui().restorePendingChanges({
+        [tableKey(connId, database, newName)]: changes,
+      });
     },
 
     dropDatabaseCache: (connId, database) =>
@@ -233,7 +220,7 @@ export const createCacheSlice: TableDataSlice<CacheSliceKeys> = (set, get) => {
       const oldPrefix = tableKey(connId, oldName, "");
       const newPrefix = tableKey(connId, newName, "");
       const moved = Object.fromEntries(
-        Object.entries(get().pendingChangesCache)
+        Object.entries(ui().pendingChangesCache)
           .filter(([key]) => key.startsWith(oldPrefix))
           .map(([key, changes]) => [
             newPrefix + key.slice(oldPrefix.length),
@@ -241,17 +228,13 @@ export const createCacheSlice: TableDataSlice<CacheSliceKeys> = (set, get) => {
           ])
       );
       removeByPrefix(oldPrefix);
-      set((s) => ({
-        pendingChangesCache: { ...s.pendingChangesCache, ...moved },
-      }));
+      ui().restorePendingChanges(moved);
     },
 
     removeConnectionCache: (connId) => {
       const prefix = `${connId}|`;
       removeByPrefix(prefix);
-      set((s) => ({
-        submittingTableKeys: omitPrefix(s.submittingTableKeys, prefix),
-      }));
+      ui().unlockByPrefix(prefix);
     },
 
     reset: () => {
@@ -263,12 +246,9 @@ export const createCacheSlice: TableDataSlice<CacheSliceKeys> = (set, get) => {
         tableDataCache: {},
         staleTableKeys: {},
         countCache: {},
-        pendingChangesCache: {},
-        submittingTableKeys: {},
-        rowSelectionCache: {},
-        scrollPositionCache: {},
         totalCountStale: false,
       });
+      ui().reset();
     },
   };
 };

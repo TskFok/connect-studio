@@ -11,6 +11,7 @@ import { resetTableSlotHeightModuleCacheForTests } from "../components/table/tab
 import { useConnectionStore } from "../stores/connectionStore";
 import { useDatabaseStore } from "../stores/databaseStore";
 import { useTableDataStore } from "../stores/tableDataStore";
+import { useTableUiStore } from "../stores/tableUiStore";
 import { useTableColumnSettingsStore } from "../stores/tableColumnSettingsStore";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import * as api from "../services/tauriCommands";
@@ -121,7 +122,6 @@ function seedStores(
   useTableDataStore.setState({
     activeTableKey: "conn-1|mydb|users",
     tableDataCache: { "conn-1|mydb|users": usersSnapshot },
-    rowSelectionCache: {},
     countCache: { "conn-1|mydb|users|": 100 },
     columns: usersSnapshot.columns,
     rows: usersSnapshot.rows,
@@ -643,7 +643,8 @@ describe("TableData 分页栏", () => {
   });
 
   it("提交修改按钮显示待提交数", () => {
-    seedStores({
+    seedStores();
+    useTableUiStore.setState({
       pendingChangesCache: {
         "conn-1|mydb|users": {
           'id=1|col="name"': {

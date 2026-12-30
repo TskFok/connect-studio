@@ -14,6 +14,7 @@ import { TableContent } from "../components/table/TableContent";
 import { useConnectionStore } from "../stores/connectionStore";
 import { emptyConnState, useDatabaseStore } from "../stores/databaseStore";
 import { useTableDataStore } from "../stores/tableDataStore";
+import { useTableUiStore } from "../stores/tableUiStore";
 import { useTableColumnSettingsStore } from "../stores/tableColumnSettingsStore";
 import { renderToaster } from "./renderToaster";
 import * as api from "../services/tauriCommands";
@@ -232,7 +233,7 @@ async function openReviewDialog() {
       { ...usersStructure[1]!, name: "created_at", column_type: "datetime" },
     ],
   });
-  const { setPendingChange } = useTableDataStore.getState();
+  const { setPendingChange } = useTableUiStore.getState();
   const base = { rowKey: 0, primaryKeys: { id: 1 } };
   // 与网格编辑使用同一种键，否则单元格不会显示这些修改。
   const changeKey = (column: string) =>
@@ -269,7 +270,7 @@ async function openReviewDialog() {
 }
 
 const usersPendingChanges = () =>
-  useTableDataStore
+  useTableUiStore
     .getState()
     .getPendingChangesForTable("conn-1", "mydb", "users");
 
@@ -375,7 +376,6 @@ describe("TableData 行勾选隔离", () => {
         "conn-1|mydb|posts": postsSnapshot,
         "conn-1|mydb|comments": commentsSnapshot,
       },
-      rowSelectionCache: {},
       countCache: {},
       columns: usersSnapshot.columns,
       rows: usersSnapshot.rows,
@@ -436,7 +436,7 @@ describe("TableData 行勾选隔离", () => {
     act(() => useTableDataStore.setState({ page: 2, rows: [[3, "新页"]] }));
     await waitFor(() => expect(rowCheckboxes()[0]).not.toBeChecked());
     expect(
-      useTableDataStore.getState().rowSelectionCache["conn-1|mydb|users"] ?? []
+      useTableUiStore.getState().rowSelectionCache["conn-1|mydb|users"] ?? []
     ).toEqual([]);
   });
 
@@ -524,7 +524,7 @@ describe("TableData 行勾选隔离", () => {
     expect(nextInput).toHaveValue("Alice");
     fireEvent.change(nextInput, { target: { value: "新名字" } });
     fireEvent.keyDown(nextInput, { key: "Tab", shiftKey: true });
-    const changes = useTableDataStore
+    const changes = useTableUiStore
       .getState()
       .getPendingChangesForTable("conn-1", "mydb", "users");
     expect(Array.from(changes.values())).toEqual([
@@ -665,12 +665,12 @@ describe("TableData 行勾选隔离", () => {
     });
     await waitFor(() => {
       expect(
-        useTableDataStore
+        useTableUiStore
           .getState()
           .getPendingChangesForTable("conn-1", "mydb", "users").size
       ).toBe(1);
       expect(
-        useTableDataStore
+        useTableUiStore
           .getState()
           .getPendingChangesForTable("conn-1", "mydb", "posts").size
       ).toBe(0);
@@ -680,7 +680,7 @@ describe("TableData 行勾选隔离", () => {
 
     await waitFor(() => {
       expect(
-        useTableDataStore
+        useTableUiStore
           .getState()
           .getPendingChangesForTable("conn-1", "mydb", "users").size
       ).toBe(1);
@@ -767,7 +767,7 @@ describe("TableData 行勾选隔离", () => {
     act(() => useTableDataStore.getState().setWhereClause("`id` = 1"));
     expect(mockApi.queryTableData).toHaveBeenCalledTimes(1);
     act(() =>
-      useTableDataStore
+      useTableUiStore
         .getState()
         .setPendingChange(
           "conn-1",
@@ -915,7 +915,7 @@ describe("TableData 行勾选隔离", () => {
         screen.getByRole("button", { name: /提交修改/ })
       ).toBeInTheDocument();
       expect(
-        useTableDataStore
+        useTableUiStore
           .getState()
           .getPendingChangesForTable("conn-1", "mydb", "users").size
       ).toBe(1);
@@ -929,7 +929,7 @@ describe("TableData 行勾选隔离", () => {
       expect(screen.getByText("Post A")).toBeInTheDocument();
       expect(screen.queryByText("Alicia")).not.toBeInTheDocument();
       expect(
-        useTableDataStore
+        useTableUiStore
           .getState()
           .getPendingChangesForTable("conn-1", "mydb", "users").size
       ).toBe(1);
@@ -942,7 +942,7 @@ describe("TableData 行勾选隔离", () => {
     await waitFor(() => {
       expect(screen.getByLabelText("查看筛选后的查询 SQL")).toBeInTheDocument();
       expect(
-        useTableDataStore
+        useTableUiStore
           .getState()
           .getPendingChangesForTable("conn-1", "mydb", "users").size
       ).toBe(1);
@@ -1020,7 +1020,7 @@ describe("TableData 行勾选隔离", () => {
     });
 
     expect(
-      useTableDataStore
+      useTableUiStore
         .getState()
         .getPendingChangesForTable("conn-1", "mydb", "users").size
     ).toBe(0);
@@ -1115,7 +1115,7 @@ describe("TableData 行勾选隔离", () => {
     const write = deferBatchUpdate();
     const { dialog, submit } = await openReviewDialog();
     act(() =>
-      useTableDataStore
+      useTableUiStore
         .getState()
         .setPendingChange("conn-1", "mydb", "users", '{"id":2}:name', {
           rowKey: 1,
@@ -1394,7 +1394,7 @@ describe("TableData 行勾选隔离", () => {
       )
     );
     await waitFor(() =>
-      expect(useTableDataStore.getState().pendingChangesCache).toEqual({})
+      expect(useTableUiStore.getState().pendingChangesCache).toEqual({})
     );
   });
 

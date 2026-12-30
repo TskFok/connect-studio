@@ -4,7 +4,7 @@ import {
   estimateResultBytes,
   resultCacheController,
 } from "../../utils/resultCacheBudget";
-import { omitKey } from "./keys";
+import { hasPendingChanges, useTableUiStore } from "../tableUiStore";
 import { evictedSnapshot } from "./snapshot";
 import type { TableDataState } from "./types";
 
@@ -13,49 +13,41 @@ function evictTableResult(
   tableIdentity: string,
   cacheKey: string
 ) {
-  store.setState((state) => {
-    const snapshot = state.tableDataCache[tableIdentity];
-    if (snapshot?.cacheKey !== cacheKey || snapshot.retention === "evicted")
-      return {};
-    snapshot.rows.length = 0;
-    return {
-      tableDataCache: {
-        ...state.tableDataCache,
-        [tableIdentity]: evictedSnapshot(snapshot),
-      },
-      rowSelectionCache: omitKey(state.rowSelectionCache, tableIdentity),
-      ...(state.cacheKey === cacheKey
-        ? {
-            rows: [],
-            retention: "evicted" as const,
-            pagination: null,
-            _loadedPageContext: null,
-            _pendingNavigation: null,
-          }
-        : {}),
-    };
-  });
+  const snapshot = store.getState().tableDataCache[tableIdentity];
+  if (snapshot?.cacheKey !== cacheKey || snapshot.retention === "evicted")
+    return;
+  snapshot.rows.length = 0;
+  store.setState((state) => ({
+    tableDataCache: {
+      ...state.tableDataCache,
+      [tableIdentity]: evictedSnapshot(snapshot),
+    },
+    ...(state.cacheKey === cacheKey
+      ? {
+          rows: [],
+          retention: "evicted",
+          pagination: null,
+          _loadedPageContext: null,
+          _pendingNavigation: null,
+        }
+      : {}),
+  }));
+  useTableUiStore.getState().invalidateRows(tableIdentity);
 }
 
 /** 正在显示或有待提交修改的结果页不回收，其余按最近使用顺序参与回收。 */
 export function trackTableResults(store: StoreApi<TableDataState>) {
   const tracked = new Set<string>();
   const protections = new Map<string, () => void>();
-  store.subscribe((state, previous) => {
-    if (
-      state.tableDataCache === previous.tableDataCache &&
-      state.pendingChangesCache === previous.pendingChangesCache &&
-      state.visibleTableKey === previous.visibleTableKey
-    )
-      return;
+  const sync = () => {
+    const { tableDataCache, visibleTableKey } = store.getState();
     const retained = new Set<string>();
     const protectedKeys = new Set<string>();
-    for (const [identity, snapshot] of Object.entries(state.tableDataCache)) {
+    for (const [identity, snapshot] of Object.entries(tableDataCache)) {
       if (!snapshot.cacheKey || snapshot.retention === "evicted") continue;
       retained.add(snapshot.cacheKey);
       if (
-        state.visibleTableKey === identity ||
-        Object.keys(state.pendingChangesCache[identity] ?? {}).length > 0
+        visibleTableKey === identity || hasPendingChanges(identity)
       )
         protectedKeys.add(snapshot.cacheKey);
     }
@@ -69,7 +61,7 @@ export function trackTableResults(store: StoreApi<TableDataState>) {
         resultCacheController.remove(key);
       }
     }
-    for (const [identity, snapshot] of Object.entries(state.tableDataCache)) {
+    for (const [identity, snapshot] of Object.entries(tableDataCache)) {
       const key = snapshot.cacheKey;
       if (!key || snapshot.retention === "evicted" || tracked.has(key))
         continue;
@@ -86,5 +78,15 @@ export function trackTableResults(store: StoreApi<TableDataState>) {
         release();
       }
     }
+  };
+  store.subscribe((state, previous) => {
+    if (
+      state.tableDataCache !== previous.tableDataCache ||
+      state.visibleTableKey !== previous.visibleTableKey
+    )
+      sync();
+  });
+  useTableUiStore.subscribe((state, previous) => {
+    if (state.pendingChangesCache !== previous.pendingChangesCache) sync();
   });
 }

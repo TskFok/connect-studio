@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useConnectionStore } from "../stores/connectionStore";
 import { emptyConnState, useDatabaseStore } from "../stores/databaseStore";
 import { useTableDataStore } from "../stores/tableDataStore";
+import { useTableUiStore } from "../stores/tableUiStore";
 import type { ConnectionConfig, ConnectionInput } from "../types";
 import * as api from "../services/tauriCommands";
 
@@ -106,7 +107,7 @@ function connected(...configs: ConnectionConfig[]) {
   });
   useDatabaseStore.getState().switchToConnection(current);
   for (const item of configs) {
-    useTableDataStore
+    useTableUiStore
       .getState()
       .setPendingChange(connIdOf(item.id!), "app", "users", "1|name", {
         type: "update",
@@ -119,7 +120,7 @@ function expectWorkKept(id: string) {
     useDatabaseStore.getState().connectionStates[connIdOf(id)]?.sqlTabContents,
   ).toEqual({ [`sql-${id}`]: `SELECT '${id}'` });
   expect(
-    useTableDataStore.getState().pendingChangesCache[
+    useTableUiStore.getState().pendingChangesCache[
       `${connIdOf(id)}|app|users`
     ],
   ).toHaveProperty(["1|name"]);
@@ -127,7 +128,7 @@ function expectWorkKept(id: string) {
 
 /** 撤销 `connected` 建立的待提交编辑。 */
 const discardEdits = (id: string) =>
-  useTableDataStore
+  useTableUiStore
     .getState()
     .clearPendingChanges(connIdOf(id), "app", "users");
 

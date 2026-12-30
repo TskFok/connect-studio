@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useTableDataStore } from "../stores/tableDataStore";
+import { useTableUiStore } from "../stores/tableUiStore";
 import * as api from "../services/tauriCommands";
 import type { TablePageResult } from "../types";
 
@@ -13,6 +14,7 @@ vi.mock("../services/tauriCommands", () => ({
   deleteRows: vi.fn(),
 }));
 
+const ui = () => useTableUiStore.getState();
 const mockApi = vi.mocked(api);
 const state = () => useTableDataStore.getState();
 const tableArgs = ["conn", "db", "users"] as const;
@@ -312,11 +314,11 @@ describe("表数据游标导航状态", () => {
       };
       await leaveDuringReload(() => {
         state().setWhereClause("id = 5");
-        state().setPendingChange(...tableArgs, "k", change);
+        ui().setPendingChange(...tableArgs, "k", change);
       });
       expect(state().switchToTable(...tableArgs)).toBe(false);
       await load(5);
-      expect(state().pendingChangesCache["conn|db|users"]).toEqual({
+      expect(ui().pendingChangesCache["conn|db|users"]).toEqual({
         k: change,
       });
     });

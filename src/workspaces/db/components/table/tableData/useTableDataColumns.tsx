@@ -1,6 +1,6 @@
 import { useCallback, useMemo } from "react";
 import { Copy } from "lucide-react";
-import { type PendingChange } from "../../../stores/tableDataStore";
+import { type PendingChange } from "../../../stores/tableUiStore";
 import { isDeferredField } from "../deferredFields";
 import { copyTextWithBreadcrumb } from "../../../utils/crashBreadcrumbs";
 import { isStringColumnType } from "../../../utils/whereFilterUtils";

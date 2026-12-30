@@ -19,6 +19,7 @@ import * as api from "../services/tauriCommands";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useDatabaseStore } from "../stores/databaseStore";
 import { useTableDataStore } from "../stores/tableDataStore";
+import { useTableUiStore } from "../stores/tableUiStore";
 import { useTableColumnSettingsStore } from "../stores/tableColumnSettingsStore";
 import * as excelExport from "../utils/excelExport";
 
@@ -127,7 +128,7 @@ function fullRowsResult(rows: QueryResult["rows"]) {
 }
 
 function getPendingChanges() {
-  return useTableDataStore
+  return useTableUiStore
     .getState()
     .getPendingChangesForTable(connId, database, table);
 }
@@ -229,9 +230,7 @@ describe("TableData 大字段按需加载", () => {
       tableDataCache: {
         [tableKey]: { ...snapshot, rows: snapshot.rows.map((row) => [...row]) },
       },
-      rowSelectionCache: {},
       countCache: {},
-      pendingChangesCache: {},
       dataLoading: false,
       totalCountLoading: false,
       totalCountStale: false,
@@ -485,7 +484,7 @@ describe("TableData 大字段按需加载", () => {
     expect(await screen.findByText(previewBody1)).toBeInTheDocument();
     expect(mockApi.queryTableData).toHaveBeenCalledTimes(2);
     expect(
-      useTableDataStore.getState().rowSelectionCache[tableKey]
+      useTableUiStore.getState().rowSelectionCache[tableKey]
     ).toBeUndefined();
   });
 
@@ -601,7 +600,7 @@ describe("TableData 大字段按需加载", () => {
         { ...structure[2], name: "generated_title", extra: "STORED GENERATED" },
       ],
     });
-    useTableDataStore
+    useTableUiStore
       .getState()
       .setPendingChange(
         connId,
@@ -957,7 +956,7 @@ describe("TableData 大字段按需加载", () => {
       primaryKeys: { id: 1 },
     };
     const changeKey = buildPendingChangeKey({ id: 1 }, "body");
-    useTableDataStore
+    useTableUiStore
       .getState()
       .setPendingChange(connId, database, table, changeKey, pending);
     render(<TableData />);
@@ -966,7 +965,7 @@ describe("TableData 大字段按需加载", () => {
     );
     await waitFor(() => expect(mockApi.queryFullRows).toHaveBeenCalledTimes(1));
     act(() => {
-      useTableDataStore
+      useTableUiStore
         .getState()
         .setPendingChange(connId, database, table, changeKey, {
           ...pending,

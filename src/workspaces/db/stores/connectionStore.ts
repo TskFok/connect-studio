@@ -10,6 +10,7 @@ import * as api from "../services/tauriCommands";
 import { useDatabaseStore } from "./databaseStore";
 import { discardMetadataResources } from "./databaseSlices/requests";
 import { useTableDataStore } from "./tableDataStore";
+import { useTableUiStore } from "./tableUiStore";
 import { invalidateSqlCompletion } from "../utils/sqlCompletionInvalidation";
 import { normalizeConnectionConfig } from "../utils/connectionConfig";
 
@@ -24,7 +25,7 @@ function findExistingConnection(
 /** 该连接下有未提交单元格编辑的表，形如 `库名.表名`。 */
 function tablesWithPendingChanges(connId: string): string[] {
   const prefix = `${connId}|`;
-  return Object.entries(useTableDataStore.getState().pendingChangesCache)
+  return Object.entries(useTableUiStore.getState().pendingChangesCache)
     .filter(
       ([key, changes]) =>
         key.startsWith(prefix) && Object.keys(changes).length > 0
@@ -228,7 +229,7 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
     const prefix = `${connId}|`;
     const tableKeys = new Set([
       ...Object.keys(tableData.tableDataCache),
-      ...Object.keys(tableData.pendingChangesCache),
+      ...Object.keys(useTableUiStore.getState().pendingChangesCache),
       ...(tableData.activeTableKey ? [tableData.activeTableKey] : []),
     ]);
     for (const key of tableKeys) {

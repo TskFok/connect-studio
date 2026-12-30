@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useTableDataStore } from "../stores/tableDataStore";
+import { useTableUiStore } from "../stores/tableUiStore";
 
 // Mock Tauri API
 vi.mock("@tauri-apps/api/core", () => ({
@@ -30,6 +31,7 @@ vi.mock("../services/tauriCommands", () => ({
 
 import * as api from "../services/tauriCommands";
 
+const ui = () => useTableUiStore.getState();
 const mockApi = vi.mocked(api);
 
 const mockQueryResult = {
@@ -70,7 +72,7 @@ describe("tableDataStore", () => {
 
   describe("scrollPositionCache", () => {
     it("按连接、数据库和表分别保留最后一次滚动位置", () => {
-      const { setScrollPosition } = useTableDataStore.getState();
+      const { setScrollPosition } = useTableUiStore.getState();
       expect(setScrollPosition).toBeTypeOf("function");
 
       setScrollPosition("conn-1", "db1", "users", { top: 320, left: 120 });
@@ -79,7 +81,7 @@ describe("tableDataStore", () => {
       setScrollPosition("conn-2", "db1", "users", { top: 1280, left: 480 });
       setScrollPosition("conn-1", "db1", "users", { top: 160, left: 0 });
 
-      expect(useTableDataStore.getState().scrollPositionCache).toEqual({
+      expect(useTableUiStore.getState().scrollPositionCache).toEqual({
         "conn-1|db1|users": { top: 160, left: 0 },
         "conn-1|db1|posts": { top: 640, left: 240 },
         "conn-1|db2|users": { top: 960, left: 360 },
@@ -88,19 +90,19 @@ describe("tableDataStore", () => {
     });
 
     it("相同滚动位置不会再次更新状态", () => {
-      const { setScrollPosition } = useTableDataStore.getState();
+      const { setScrollPosition } = useTableUiStore.getState();
       expect(setScrollPosition).toBeTypeOf("function");
       setScrollPosition("conn-1", "mydb", "users", { top: 320, left: 120 });
-      const state = useTableDataStore.getState();
+      const state = useTableUiStore.getState();
 
       setScrollPosition("conn-1", "mydb", "users", { top: 320, left: 120 });
 
-      expect(useTableDataStore.getState()).toBe(state);
+      expect(useTableUiStore.getState()).toBe(state);
     });
 
     it("关闭表时仅清理该表滚动位置", () => {
-      useTableDataStore.setState({
-        activeTableKey: "conn-1|mydb|users",
+      useTableDataStore.setState({ activeTableKey: "conn-1|mydb|users" });
+      useTableUiStore.setState({
         scrollPositionCache: {
           "conn-1|mydb|users": { top: 320, left: 120 },
           "conn-1|mydb|posts": { top: 640, left: 240 },
@@ -111,7 +113,7 @@ describe("tableDataStore", () => {
         .getState()
         .removeTableFromCache("conn-1", "mydb", "users");
 
-      expect(useTableDataStore.getState().scrollPositionCache).toEqual({
+      expect(useTableUiStore.getState().scrollPositionCache).toEqual({
         "conn-1|mydb|posts": { top: 640, left: 240 },
       });
     });
@@ -122,8 +124,8 @@ describe("tableDataStore", () => {
     ])(
       "断开%s时清理其全部滚动位置并保留其他连接",
       (_label, activeKey, expectedActiveKey) => {
-        useTableDataStore.setState({
-          activeTableKey: activeKey,
+        useTableDataStore.setState({ activeTableKey: activeKey });
+        useTableUiStore.setState({
           scrollPositionCache: {
             "conn-1|db1|users": { top: 320, left: 120 },
             "conn-1|db2|posts": { top: 640, left: 240 },
@@ -134,7 +136,7 @@ describe("tableDataStore", () => {
 
         useTableDataStore.getState().removeConnectionCache("conn-1");
 
-        expect(useTableDataStore.getState().scrollPositionCache).toEqual({
+        expect(useTableUiStore.getState().scrollPositionCache).toEqual({
           "conn-2|db1|users": { top: 960, left: 360 },
           "conn-10|db1|users": { top: 1280, left: 480 },
         });
@@ -145,7 +147,7 @@ describe("tableDataStore", () => {
     );
 
     it("重置时清空所有滚动位置", () => {
-      useTableDataStore.setState({
+      useTableUiStore.setState({
         scrollPositionCache: {
           "conn-1|mydb|users": { top: 320, left: 120 },
           "conn-2|mydb|posts": { top: 640, left: 240 },
@@ -154,7 +156,7 @@ describe("tableDataStore", () => {
 
       useTableDataStore.getState().reset();
 
-      expect(useTableDataStore.getState().scrollPositionCache).toEqual({});
+      expect(useTableUiStore.getState().scrollPositionCache).toEqual({});
     });
   });
 
@@ -168,35 +170,8 @@ describe("tableDataStore", () => {
       primaryKeys: { id: 1 },
     };
 
-    function pendingApi() {
-      return useTableDataStore.getState() as unknown as {
-        setPendingChange: (
-          connId: string,
-          database: string,
-          table: string,
-          changeKey: string,
-          change: typeof pendingChange
-        ) => void;
-        getPendingChangesForTable: (
-          connId: string,
-          database: string,
-          table: string
-        ) => Map<string, typeof pendingChange>;
-        clearPendingChanges: (
-          connId: string,
-          database: string,
-          table: string
-        ) => void;
-        removeTableFromCache: (
-          connId: string,
-          database: string,
-          table: string
-        ) => void;
-      };
-    }
-
     it("按表缓存待提交修改，切换到其他表后仍可恢复原表修改", () => {
-      pendingApi().setPendingChange(
+      ui().setPendingChange(
         "conn-1",
         "mydb",
         "users",
@@ -206,12 +181,12 @@ describe("tableDataStore", () => {
 
       useTableDataStore.getState().switchToTable("conn-1", "mydb", "orders");
 
-      const usersPending = pendingApi().getPendingChangesForTable(
+      const usersPending = ui().getPendingChangesForTable(
         "conn-1",
         "mydb",
         "users"
       );
-      const ordersPending = pendingApi().getPendingChangesForTable(
+      const ordersPending = ui().getPendingChangesForTable(
         "conn-1",
         "mydb",
         "orders"
@@ -222,7 +197,7 @@ describe("tableDataStore", () => {
     });
 
     it("关闭表缓存时同步清理该表待提交修改", () => {
-      pendingApi().setPendingChange(
+      ui().setPendingChange(
         "conn-1",
         "mydb",
         "users",
@@ -230,10 +205,10 @@ describe("tableDataStore", () => {
         pendingChange
       );
 
-      pendingApi().removeTableFromCache("conn-1", "mydb", "users");
+      useTableDataStore.getState().removeTableFromCache("conn-1", "mydb", "users");
 
       expect(
-        pendingApi().getPendingChangesForTable("conn-1", "mydb", "users").size
+        ui().getPendingChangesForTable("conn-1", "mydb", "users").size
       ).toBe(0);
     });
   });
@@ -988,7 +963,7 @@ describe("tableDataStore", () => {
       primaryKeys: { id: 1 },
     };
     const store = () => useTableDataStore.getState();
-    const isLocked = (key = usersKey) => key in store().submittingTableKeys;
+    const isLocked = (key = usersKey) => key in ui().submittingTableKeys;
 
     /** 对 users 发起一次由测试决定何时完成的提交。 */
     function submitUsers() {
@@ -1010,36 +985,36 @@ describe("tableDataStore", () => {
 
     beforeEach(() => {
       mockApi.queryTableData.mockResolvedValue(mockQueryResult);
-      store().setPendingChange("conn-1", "mydb", "users", "k", change);
+      ui().setPendingChange("conn-1", "mydb", "users", "k", change);
     });
 
     it("提交期间忽略对该表待提交项的增删改，其他表不受影响", async () => {
       const write = submitUsers();
       expect(isLocked()).toBe(true);
 
-      store().setPendingChange("conn-1", "mydb", "users", "k", {
+      ui().setPendingChange("conn-1", "mydb", "users", "k", {
         ...change,
         newValue: "Alina",
       });
-      store().setPendingChange("conn-1", "mydb", "users", "k2", change);
-      store().removePendingChange("conn-1", "mydb", "users", "k");
-      store().clearPendingChanges("conn-1", "mydb", "users");
-      expect(store().pendingChangesCache[usersKey]).toEqual({ k: change });
+      ui().setPendingChange("conn-1", "mydb", "users", "k2", change);
+      ui().removePendingChange("conn-1", "mydb", "users", "k");
+      ui().clearPendingChanges("conn-1", "mydb", "users");
+      expect(ui().pendingChangesCache[usersKey]).toEqual({ k: change });
 
-      store().setPendingChange("conn-1", "mydb", "posts", "k", change);
-      expect(store().pendingChangesCache["conn-1|mydb|posts"]).toEqual({
+      ui().setPendingChange("conn-1", "mydb", "posts", "k", change);
+      expect(ui().pendingChangesCache["conn-1|mydb|posts"]).toEqual({
         k: change,
       });
-      store().clearPendingChanges("conn-1", "mydb", "posts");
+      ui().clearPendingChanges("conn-1", "mydb", "posts");
       expect(
-        store().pendingChangesCache["conn-1|mydb|posts"]
+        ui().pendingChangesCache["conn-1|mydb|posts"]
       ).toBeUndefined();
 
       write.resolve(1);
       await write.done;
       expect(isLocked()).toBe(false);
-      store().clearPendingChanges("conn-1", "mydb", "users");
-      expect(store().pendingChangesCache[usersKey]).toBeUndefined();
+      ui().clearPendingChanges("conn-1", "mydb", "users");
+      expect(ui().pendingChangesCache[usersKey]).toBeUndefined();
     });
 
     it("提交失败后解除锁定并保留待提交项", async () => {
@@ -1047,7 +1022,7 @@ describe("tableDataStore", () => {
       write.reject("连接超时");
       await write.done;
       expect(isLocked()).toBe(false);
-      expect(store().pendingChangesCache[usersKey]).toEqual({ k: change });
+      expect(ui().pendingChangesCache[usersKey]).toEqual({ k: change });
     });
 
     it.each([
@@ -1057,9 +1032,9 @@ describe("tableDataStore", () => {
       const first = submitUsers();
       close();
       expect(isLocked()).toBe(false);
-      expect(store().pendingChangesCache[usersKey]).toBeUndefined();
+      expect(ui().pendingChangesCache[usersKey]).toBeUndefined();
 
-      store().setPendingChange("conn-1", "mydb", "users", "k", change);
+      ui().setPendingChange("conn-1", "mydb", "users", "k", change);
       const second = submitUsers();
       first.resolve(1);
       await first.done;
@@ -1077,17 +1052,17 @@ describe("tableDataStore", () => {
       const write = submitUsers();
       closeUsers();
       expect(isLocked()).toBe(true);
-      store().clearPendingChanges("conn-1", "mydb", "users");
-      expect(store().pendingChangesCache[usersKey]).toEqual({ k: change });
+      ui().clearPendingChanges("conn-1", "mydb", "users");
+      expect(ui().pendingChangesCache[usersKey]).toEqual({ k: change });
 
       write.reject("连接超时");
       await write.done;
       expect(isLocked()).toBe(false);
-      expect(store().pendingChangesCache[usersKey]).toEqual({ k: change });
+      expect(ui().pendingChangesCache[usersKey]).toEqual({ k: change });
 
       // 请求已结束，再次关闭即按未提交处理。
       closeUsers();
-      expect(store().pendingChangesCache[usersKey]).toBeUndefined();
+      expect(ui().pendingChangesCache[usersKey]).toBeUndefined();
     });
 
     it("提交期间关闭标签且未重新打开，成功后不刷新也不复活数据缓存", async () => {
@@ -1141,7 +1116,7 @@ describe("tableDataStore", () => {
       write.resolve(1);
       await write.done;
       expect(store().activeTableKey).toBe("conn-1|mydb|posts");
-      store().clearPendingChanges("conn-1", "mydb", "users");
+      ui().clearPendingChanges("conn-1", "mydb", "users");
       expect(store().switchToTable("conn-1", "mydb", "users")).toBe(false);
     });
 
@@ -1762,8 +1737,8 @@ describe("表页预算生命周期", () => {
     store.setSort("id", "ASC");
     await store.loadData("c", "d", "t");
     await Promise.resolve();
-    store.setRowSelection("c", "d", "t", ["0"]);
-    store.setScrollPosition("c", "d", "t", { top: 100, left: 0 });
+    ui().setRowSelection("c", "d", "t", ["0"]);
+    ui().setScrollPosition("c", "d", "t", { top: 100, left: 0 });
     const release = cache.pin("test-pressure");
     cache.track({
       key: "test-pressure",
@@ -1774,7 +1749,7 @@ describe("表页预算生命周期", () => {
       const s = useTableDataStore.getState();
       expect(s.tableDataCache["c|d|t"].retention).toBe("evicted");
       expect(s.rows).toEqual([]);
-      expect(s.rowSelectionCache["c|d|t"]).toBeUndefined();
+      expect(ui().rowSelectionCache["c|d|t"]).toBeUndefined();
       expect(store.switchToTable("c", "d", "t")).toBe(false);
       expect(useTableDataStore.getState()).toMatchObject({
         pageSize: 25,
@@ -1782,7 +1757,7 @@ describe("表页预算生命周期", () => {
         sortFields: [{ column: "id", order: "ASC" }],
         pagination: null,
       });
-      expect(useTableDataStore.getState().scrollPositionCache["c|d|t"]).toEqual(
+      expect(useTableUiStore.getState().scrollPositionCache["c|d|t"]).toEqual(
         { top: 100, left: 0 }
       );
     } finally {
@@ -1802,7 +1777,7 @@ describe("表页预算生命周期", () => {
     const store = useTableDataStore.getState();
     await store.loadData("c", "d", "t");
     await Promise.resolve();
-    store.setPendingChange("c", "d", "t", "0:name", {
+    useTableUiStore.getState().setPendingChange("c", "d", "t", "0:name", {
       rowKey: 0,
       colName: "name",
       oldValue: "Alice",
@@ -1820,7 +1795,7 @@ describe("表页预算生命周期", () => {
       expect(
         useTableDataStore.getState().tableDataCache["c|d|t"].rows
       ).toHaveLength(1);
-      store.clearPendingChanges("c", "d", "t");
+      useTableUiStore.getState().clearPendingChanges("c", "d", "t");
       expect(
         useTableDataStore.getState().tableDataCache["c|d|t"].retention
       ).toBe("evicted");

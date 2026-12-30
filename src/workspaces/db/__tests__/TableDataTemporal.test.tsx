@@ -14,6 +14,7 @@ import * as api from "../services/tauriCommands";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useDatabaseStore } from "../stores/databaseStore";
 import { useTableDataStore } from "../stores/tableDataStore";
+import { useTableUiStore } from "../stores/tableUiStore";
 import { useTableColumnSettingsStore } from "../stores/tableColumnSettingsStore";
 import type { ColumnInfo } from "../types";
 
@@ -76,7 +77,7 @@ const snapshot = {
 };
 
 function getPendingChanges() {
-  return useTableDataStore
+  return useTableUiStore
     .getState()
     .getPendingChangesForTable("conn-temporal", "mydb", "events");
 }

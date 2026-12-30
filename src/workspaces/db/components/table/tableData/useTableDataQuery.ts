@@ -9,6 +9,7 @@ import type {
   TableDataState as TableDataStoreState,
   TableSortField as SortField,
 } from "../../../stores/tableDataStore";
+import type { TableUiState } from "../../../stores/tableUiStore";
 import { toast } from "../../../utils/toast";
 
 /**
@@ -50,7 +51,7 @@ export function useTableDataQuery({
   cancelLoad: TableDataStoreState["cancelLoad"];
   refreshPagination: TableDataStoreState["refreshPagination"];
   switchToTable: TableDataStoreState["switchToTable"];
-  clearPendingChanges: TableDataStoreState["clearPendingChanges"];
+  clearPendingChanges: TableUiState["clearPendingChanges"];
 }) {
   // selectColumns ref：保证 effect 中始终使用最新值，同时不触发额外 re-render
   const selectColumnsRef = useRef(selectColumns);

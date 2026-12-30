@@ -171,7 +171,6 @@ describe("TableData slot 高度：Tab 切换与 ResizeObserver", () => {
       tableDataCache: {
         "conn-1|mydb|users": usersSnapshot,
       },
-      rowSelectionCache: {},
       countCache: {},
       columns: usersSnapshot.columns,
       rows: usersSnapshot.rows,

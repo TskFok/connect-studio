@@ -1,6 +1,7 @@
 // tableDataStore 切片：单行更新、批量提交、插入与删除，以及写入后的刷新。
 import * as api from "../../services/tauriCommands";
 import { resultCacheController } from "../../utils/resultCacheBudget";
+import { useTableUiStore } from "../tableUiStore";
 import { countCacheKey, omitKey, tableKey } from "./keys";
 import {
   beginTableWrite,
@@ -155,10 +156,7 @@ export const createWriteSlice: TableDataSlice<WriteSliceKeys> = (set, get) => {
 
     batchUpdateCells: async (connId, database, table, rows) => {
       const key = tableKey(connId, database, table);
-      const lock = Symbol(key);
-      set((s) => ({
-        submittingTableKeys: { ...s.submittingTableKeys, [key]: lock },
-      }));
+      const unlock = useTableUiStore.getState().lockPendingChanges(key);
       try {
         const { value: affected, closed } = await runWrite(
           "批量更新",
@@ -179,11 +177,7 @@ export const createWriteSlice: TableDataSlice<WriteSliceKeys> = (set, get) => {
         }
         return affected;
       } finally {
-        set((s) =>
-          s.submittingTableKeys[key] === lock
-            ? { submittingTableKeys: omitKey(s.submittingTableKeys, key) }
-            : s
-        );
+        unlock();
       }
     },
 

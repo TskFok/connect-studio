@@ -1,6 +1,7 @@
 // 失效、写入与在途请求交错时的行为：迟到的响应不写回，写入期间旧页不被回收。
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useTableDataStore } from "../stores/tableDataStore";
+import { useTableUiStore } from "../stores/tableUiStore";
 import {
   RESULT_CACHE_BUDGET_BYTES,
   resultCacheController,
@@ -175,6 +176,6 @@ it("批量提交已写入但刷新失败时只记录错误，不视为整批回�
   expect(store()).toMatchObject({
     dataLoading: false,
     dataError: "刷新失败",
-    submittingTableKeys: {},
   });
+  expect(useTableUiStore.getState().submittingTableKeys).toEqual({});
 });

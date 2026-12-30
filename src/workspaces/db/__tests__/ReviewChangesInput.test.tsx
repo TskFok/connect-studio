@@ -4,6 +4,7 @@ import { ReviewChangesModal } from "../components/table/tableData/ReviewChangesM
 import { usePendingEdits } from "../components/table/tableData/usePendingEdits";
 import { buildPendingChangeKey } from "../components/table/tableDataRowKeys";
 import { useTableDataStore } from "../stores/tableDataStore";
+import { useTableUiStore } from "../stores/tableUiStore";
 import type { DatabaseType } from "../types";
 import * as api from "../services/tauriCommands";
 
@@ -27,14 +28,15 @@ const COLUMN_TYPES: Record<string, string> = {
 /** 与 TableData 相同的接线：弹窗读写真实的待提交状态。 */
 function Harness({ databaseType }: { databaseType: DatabaseType }) {
   const store = useTableDataStore();
+  const tableUi = useTableUiStore();
   const edits = usePendingEdits({
     connId: "c",
     database: "db",
     table: "t",
-    pendingChangesCache: store.pendingChangesCache,
-    setPendingChange: store.setPendingChange,
-    removePendingChange: store.removePendingChange,
-    clearPendingChanges: store.clearPendingChanges,
+    pendingChangesCache: tableUi.pendingChangesCache,
+    setPendingChange: tableUi.setPendingChange,
+    removePendingChange: tableUi.removePendingChange,
+    clearPendingChanges: tableUi.clearPendingChanges,
     batchUpdateCells: store.batchUpdateCells,
   });
   return (
@@ -61,11 +63,11 @@ function Harness({ databaseType }: { databaseType: DatabaseType }) {
 }
 
 const pending = () =>
-  useTableDataStore.getState().getPendingChangesForTable("c", "db", "t");
+  useTableUiStore.getState().getPendingChangesForTable("c", "db", "t");
 
 function addPending(colName: string, oldValue: unknown, newValue: unknown) {
   const primaryKeys = { id: 1 };
-  useTableDataStore
+  useTableUiStore
     .getState()
     .setPendingChange(
       "c",
@@ -108,7 +110,7 @@ const dialogText = () => screen.getByRole("dialog").textContent;
 describe("确认提交修改弹窗的输入", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useTableDataStore.setState({
+    useTableUiStore.setState({
       pendingChangesCache: {},
       submittingTableKeys: {},
     });

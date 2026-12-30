@@ -1,8 +1,6 @@
 import { useEffect, useCallback, useRef, useLayoutEffect } from "react";
-import {
-  useTableDataStore,
-  type PendingChange,
-} from "../../../stores/tableDataStore";
+import { useTableDataStore } from "../../../stores/tableDataStore";
+import type { PendingChange } from "../../../stores/tableUiStore";
 import { rowsToJsonArrayString } from "../../../utils/sqlUtils";
 import { hydrateDeferredRows } from "../deferredFields";
 import { copyTextWithBreadcrumb } from "../../../utils/crashBreadcrumbs";

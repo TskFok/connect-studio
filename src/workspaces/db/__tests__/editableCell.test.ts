@@ -9,7 +9,7 @@ import {
   visualizeInvisibleChars,
 } from "../components/table/tableDataUtils";
 import { EditableCell } from "../components/table/EditableCell";
-import type { PendingChange } from "../stores/tableDataStore";
+import type { PendingChange } from "../stores/tableUiStore";
 
 describe("normalizeValue", () => {
   it("空字符串且原值为 null → 保持 null", () => {

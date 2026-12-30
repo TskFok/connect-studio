@@ -1,11 +1,9 @@
 import { useCallback, useMemo } from "react";
 import { sameRowSelectionKeys } from "../tableDataRowKeys";
-import type {
-  TableDataState as TableDataStoreState,
-} from "../../../stores/tableDataStore";
+import type { TableUiState } from "../../../stores/tableUiStore";
 import { EMPTY_SELECTED_ROW_KEYS, ROW_SELECTION_COL_WIDTH } from "./constants";
 
-/** 当前表（connId|database|table）范围内的行勾选状态，持久化在 tableDataStore 中。 */
+/** 当前表（connId|database|table）范围内的行勾选状态，保存在 tableUiStore 中。 */
 export function useRowSelectionScope({
   connId,
   database,
@@ -20,8 +18,8 @@ export function useRowSelectionScope({
   table: string;
   rowSelectionScopeKey: string;
   rowSelectionCache: Record<string, string[]>;
-  setRowSelection: TableDataStoreState["setRowSelection"];
-  clearRowSelection: TableDataStoreState["clearRowSelection"];
+  setRowSelection: TableUiState["setRowSelection"];
+  clearRowSelection: TableUiState["clearRowSelection"];
 }) {
   const selectedRowKeys = useMemo(
     () =>

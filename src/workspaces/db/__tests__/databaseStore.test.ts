@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { useDatabaseStore, emptyConnState } from "../stores/databaseStore";
 import { useTableDataStore } from "../stores/tableDataStore";
+import { useTableUiStore } from "../stores/tableUiStore";
 import { getDatabaseCapabilities } from "../utils/databaseCapabilities";
 import {
   invalidateSqlCompletion,
@@ -50,6 +51,7 @@ vi.mock("../services/tauriCommands", () => ({
 
 import * as api from "../services/tauriCommands";
 
+const ui = () => useTableUiStore.getState();
 const mockApi = vi.mocked(api);
 
 describe("databaseStore", () => {
@@ -2998,7 +3000,7 @@ describe("databaseStore", () => {
     };
     const drafts = (table: string, database = "app") =>
       Array.from(
-        data().getPendingChangesForTable("conn-1", database, table).values()
+        ui().getPendingChangesForTable("conn-1", database, table).values()
       );
     const drop = () =>
       useDatabaseStore.getState().dropTable("conn-1", "app", "users");
@@ -3030,15 +3032,15 @@ describe("databaseStore", () => {
       mockApi.renameTable.mockResolvedValue(undefined);
       mockApi.listTables.mockResolvedValue([]);
       mockApi.getTableStructure.mockResolvedValue([]);
-      data().setPendingChange("conn-1", "app", "users", "k", change);
-      data().setPendingChange("conn-1", "app", "posts", "k", change);
-      data().setScrollPosition("conn-1", "app", "users", { top: 9, left: 0 });
+      ui().setPendingChange("conn-1", "app", "users", "k", change);
+      ui().setPendingChange("conn-1", "app", "posts", "k", change);
+      ui().setScrollPosition("conn-1", "app", "users", { top: 9, left: 0 });
     });
 
     it("删除表后丢弃该表的待提交修改和缓存，不影响其他表", async () => {
       await drop();
       expect(drafts("users")).toEqual([]);
-      expect(data().scrollPositionCache).toEqual({});
+      expect(ui().scrollPositionCache).toEqual({});
       expect(drafts("posts")).toEqual([change]);
     });
 
@@ -3067,10 +3069,10 @@ describe("databaseStore", () => {
         finish(write);
         await write.done;
         expect(drafts("users")).toEqual([]);
-        expect(data().submittingTableKeys).toEqual({});
+        expect(ui().submittingTableKeys).toEqual({});
         expect(mockApi.queryTableData).not.toHaveBeenCalled();
         // 重建同名表后可以正常编辑。
-        data().setPendingChange("conn-1", "app", "users", "k", change);
+        ui().setPendingChange("conn-1", "app", "users", "k", change);
         expect(drafts("users")).toEqual([change]);
       }
     );
@@ -3079,14 +3081,14 @@ describe("databaseStore", () => {
       await rename();
       expect(drafts("users")).toEqual([]);
       expect(drafts("members")).toEqual([change]);
-      expect(data().scrollPositionCache).toEqual({});
+      expect(ui().scrollPositionCache).toEqual({});
       expect(drafts("posts")).toEqual([change]);
     });
 
     it("没有待提交修改的表重命名后不产生空记录", async () => {
-      data().clearPendingChanges("conn-1", "app", "users");
+      ui().clearPendingChanges("conn-1", "app", "users");
       await rename();
-      expect(Object.keys(data().pendingChangesCache)).toEqual([
+      expect(Object.keys(ui().pendingChangesCache)).toEqual([
         "conn-1|app|posts",
       ]);
     });
@@ -3130,15 +3132,15 @@ describe("databaseStore", () => {
         mockApi.renameDatabase.mockResolvedValue(undefined);
         mockApi.listDatabases.mockResolvedValue([]);
         // 名称前缀相同的库和其他连接的同名库都不应受影响。
-        data().setPendingChange("conn-1", "app2", "users", "k", change);
-        data().setPendingChange("conn-2", "app", "users", "k", change);
+        ui().setPendingChange("conn-1", "app2", "users", "k", change);
+        ui().setPendingChange("conn-2", "app", "users", "k", change);
         useTableDataStore.setState({ countCache: { "conn-1|app|users|": 2 } });
       });
 
       const expectOldCachesRemoved = () => {
         expect(drafts("users")).toEqual([]);
         expect(drafts("posts")).toEqual([]);
-        expect(data().scrollPositionCache).toEqual({});
+        expect(ui().scrollPositionCache).toEqual({});
         expect(data().countCache).toEqual({});
       };
 
@@ -3149,7 +3151,7 @@ describe("databaseStore", () => {
         setup();
         await dropDatabase().catch(() => {});
         expectOldCachesRemoved();
-        expect(Object.keys(data().pendingChangesCache)).toEqual(otherKeys);
+        expect(Object.keys(ui().pendingChangesCache)).toEqual(otherKeys);
       });
 
       it("删除数据库失败时保留待提交修改", async () => {
@@ -3165,7 +3167,7 @@ describe("databaseStore", () => {
         write.reject("数据库不存在");
         await write.done;
         expect(drafts("users")).toEqual([]);
-        expect(data().submittingTableKeys).toEqual({});
+        expect(ui().submittingTableKeys).toEqual({});
       });
 
       it.each([
@@ -3177,7 +3179,7 @@ describe("databaseStore", () => {
         expectOldCachesRemoved();
         expect(drafts("users", "crm")).toEqual([change]);
         expect(drafts("posts", "crm")).toEqual([change]);
-        expect(Object.keys(data().pendingChangesCache)).toEqual([
+        expect(Object.keys(ui().pendingChangesCache)).toEqual([
           ...otherKeys,
           "conn-1|crm|users",
           "conn-1|crm|posts",

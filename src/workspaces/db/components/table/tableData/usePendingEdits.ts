@@ -1,15 +1,14 @@
 import { useState, useCallback, useMemo } from "react";
+import type { TableDataState } from "../../../stores/tableDataStore";
 import {
-  useTableDataStore,
+  useTableUiStore,
   type PendingChange,
-} from "../../../stores/tableDataStore";
+  type TableUiState,
+} from "../../../stores/tableUiStore";
 import {
   primaryKeysToStableRowKey,
   buildPendingChangeKey,
 } from "../tableDataRowKeys";
-import type {
-  TableDataState as TableDataStoreState,
-} from "../../../stores/tableDataStore";
 import { toast } from "../../../utils/toast";
 
 /** 在确认弹窗中改回原值、尚未移除的项不算修改，不预览也不提交。 */
@@ -32,15 +31,15 @@ export function usePendingEdits({
   connId: string;
   database: string;
   table: string;
-  pendingChangesCache: TableDataStoreState["pendingChangesCache"];
-  setPendingChange: TableDataStoreState["setPendingChange"];
-  removePendingChange: TableDataStoreState["removePendingChange"];
-  clearPendingChanges: TableDataStoreState["clearPendingChanges"];
-  batchUpdateCells: TableDataStoreState["batchUpdateCells"];
+  pendingChangesCache: TableUiState["pendingChangesCache"];
+  setPendingChange: TableUiState["setPendingChange"];
+  removePendingChange: TableUiState["removePendingChange"];
+  clearPendingChanges: TableUiState["clearPendingChanges"];
+  batchUpdateCells: TableDataState["batchUpdateCells"];
 }) {
   const [reviewModalOpen, setReviewModalOpen] = useState(false);
   const tableKey = `${connId}|${database}|${table}`;
-  const submitLoading = useTableDataStore(
+  const submitLoading = useTableUiStore(
     (s) => tableKey in s.submittingTableKeys
   );
 
@@ -131,7 +130,7 @@ export function usePendingEdits({
     if (pendingChanges.size === 0) return;
     if (!connId || !database || !table) return;
     // 按钮要等重新渲染才禁用，此前的连点直接读 store 同步拦截，避免重复提交。
-    if (useTableDataStore.getState().submittingTableKeys[tableKey]) return;
+    if (useTableUiStore.getState().submittingTableKeys[tableKey]) return;
     // 快捷键等方式提交时输入框可能尚未失焦。
     handleDropUnchanged();
     const changes = Array.from(pendingChanges.values()).filter(isRealChange);

@@ -7,7 +7,7 @@ import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import { DataTable, type DataColumn } from "../../common/DataTable";
 import { IconButton } from "../../common/IconButton";
 import { SqlBlock } from "../../common/SqlBlock";
-import { type PendingChange } from "../../../stores/tableDataStore";
+import { type PendingChange } from "../../../stores/tableUiStore";
 import { readSafeInputValue } from "../../../../../utils/safeInput";
 import {
   generateUpdateStatements,

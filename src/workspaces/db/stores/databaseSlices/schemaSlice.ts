@@ -6,6 +6,7 @@ import type {
 } from "../../types";
 import * as api from "../../services/tauriCommands";
 import { useTableDataStore } from "../tableDataStore";
+import { useTableUiStore } from "../tableUiStore";
 import {
   emptyConnState,
   type ConnectionDatabaseState,
@@ -40,7 +41,7 @@ export const createSchemaSlice: DatabaseSlice<SchemaSliceKeys> = (
     // 提交结果未知时无法判断待提交修改应清除还是转到新表名。
     if (
       `${connId}|${database}|${oldName}` in
-      useTableDataStore.getState().submittingTableKeys
+      useTableUiStore.getState().submittingTableKeys
     ) {
       throw new Error(`表 "${oldName}" 正在提交修改，请等待完成后再重命名`);
     }

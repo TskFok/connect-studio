@@ -8,6 +8,7 @@ import { usePendingEdits } from "../components/table/tableData/usePendingEdits";
 import { normalizeValue } from "../components/table/tableDataUtils";
 import { buildPendingChangeKey } from "../components/table/tableDataRowKeys";
 import { useTableDataStore } from "../stores/tableDataStore";
+import { useTableUiStore } from "../stores/tableUiStore";
 
 const PRIMARY_KEYS = { id: 1 };
 const KEY = buildPendingChangeKey(PRIMARY_KEYS, "c");
@@ -18,14 +19,15 @@ function Harness({
   ...props
 }: { value: unknown } & Partial<EditableCellProps>) {
   const store = useTableDataStore();
+  const tableUi = useTableUiStore();
   const { pendingChanges, handleCellEdit } = usePendingEdits({
     connId: "c",
     database: "db",
     table: "t",
-    pendingChangesCache: store.pendingChangesCache,
-    setPendingChange: store.setPendingChange,
-    removePendingChange: store.removePendingChange,
-    clearPendingChanges: store.clearPendingChanges,
+    pendingChangesCache: tableUi.pendingChangesCache,
+    setPendingChange: tableUi.setPendingChange,
+    removePendingChange: tableUi.removePendingChange,
+    clearPendingChanges: tableUi.clearPendingChanges,
     batchUpdateCells: store.batchUpdateCells,
   });
   const pending = pendingChanges.get(KEY);
@@ -49,10 +51,10 @@ function Harness({
 }
 
 const pending = () =>
-  useTableDataStore.getState().getPendingChangesForTable("c", "db", "t").get(KEY);
+  useTableUiStore.getState().getPendingChangesForTable("c", "db", "t").get(KEY);
 
 function setPending(oldValue: unknown, newValue: unknown) {
-  useTableDataStore.getState().setPendingChange("c", "db", "t", KEY, {
+  useTableUiStore.getState().setPendingChange("c", "db", "t", KEY, {
     rowKey: 0,
     colName: "c",
     oldValue,
@@ -71,7 +73,7 @@ function edit(text?: string) {
 
 describe("内容未改变的编辑", () => {
   beforeEach(() => {
-    useTableDataStore.getState().clearPendingChanges("c", "db", "t");
+    useTableUiStore.getState().clearPendingChanges("c", "db", "t");
   });
 
   it.each([

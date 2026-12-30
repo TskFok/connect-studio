@@ -4,12 +4,13 @@ import { useConnectionStore } from "../stores/connectionStore";
 import type { ConnectionConfig } from "../types";
 import { dataSnapshot } from "./dataTaskFixtures";
 import { useTableDataStore } from "../stores/tableDataStore";
+import { useTableUiStore } from "../stores/tableUiStore";
 
 beforeEach(() => useTableDataStore.getState().reset());
 it("外部任务失效数据和分页但保留未提交编辑", () => {
   const store = useTableDataStore.getState();
   store.switchToTable("c", "db", "t");
-  store.setPendingChange("c", "db", "t", "0:name", {
+  useTableUiStore.getState().setPendingChange("c", "db", "t", "0:name", {
     rowKey: 0,
     colName: "name",
     oldValue: "a",
@@ -22,7 +23,7 @@ it("外部任务失效数据和分页但保留未提交编辑", () => {
   });
   useTableDataStore.getState().markTableDataStale("c", "db", "t");
   expect(
-    useTableDataStore.getState().pendingChangesCache["c|db|t"]["0:name"]
+    useTableUiStore.getState().pendingChangesCache["c|db|t"]["0:name"]
       .newValue
   ).toBe("b");
   expect(useTableDataStore.getState().countCache).toEqual({});
@@ -52,7 +53,7 @@ it.each(["committed", "partial", "unknown"] as const)(
     });
     const store = useTableDataStore.getState();
     store.switchToTable("target", "dest", "users");
-    store.setPendingChange("target", "dest", "users", "0:name", {
+    useTableUiStore.getState().setPendingChange("target", "dest", "users", "0:name", {
       rowKey: 0,
       colName: "name",
       oldValue: "before",
@@ -88,7 +89,7 @@ it.each(["committed", "partial", "unknown"] as const)(
     });
     const state = useTableDataStore.getState();
     expect(
-      state.pendingChangesCache["target|dest|users"]["0:name"].newValue
+      useTableUiStore.getState().pendingChangesCache["target|dest|users"]["0:name"].newValue
     ).toBe("我的草稿");
     expect(state.rows).toEqual([[1, "before"]]);
     expect(state.dataError).toContain("未提交");

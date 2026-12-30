@@ -4,12 +4,6 @@ import type { TableSortField } from "../../services/tauriCommands";
 import type { TablePageInfo, TablePageNavigation } from "../../types";
 import type { WhereFilterConfig } from "../../utils/whereFilterUtils";
 
-/** 单表数据区域的纵向和横向滚动偏移 */
-export interface TableScrollPosition {
-  top: number;
-  left: number;
-}
-
 export interface LoadedPageContext {
   page: number;
   queryKey: string;
@@ -45,20 +39,6 @@ export interface TableDataSnapshot {
   loadedPageContext?: LoadedPageContext | null;
 }
 
-/** 一条待提交的单元格修改记录 */
-export interface PendingChange {
-  /** 数据行索引，仅用于提交确认弹窗展示 */
-  rowKey: number;
-  /** 列名 */
-  colName: string;
-  /** 原始值 */
-  oldValue: unknown;
-  /** 新值 */
-  newValue: unknown;
-  /** 该行的主键值 */
-  primaryKeys: Record<string, unknown>;
-}
-
 export interface TableDataState {
   cacheKey?: string;
   retention: "resident" | "evicted";
@@ -71,18 +51,6 @@ export interface TableDataState {
   tableDataCache: Record<string, TableDataSnapshot>;
   /** 数据任务使结果过期的表，刷新成功后移除。 */
   staleTableKeys: Record<string, true>;
-  /** 按表缓存的待提交修改，key=connId|database|table */
-  pendingChangesCache: Record<string, Record<string, PendingChange>>;
-  /**
-   * 正在提交待提交修改的表。请求发出后无法撤回，期间忽略对该表待提交项的增删改，
-   * 使显示的内容与已发出的请求一致；放在 store 中，切表或关闭标签后仍保留到请求结束。
-   * 值标识持有锁定的那次提交，迟到的旧请求据此不会解除后来的锁定。
-   */
-  submittingTableKeys: Record<string, symbol>;
-  /** 按表缓存的行勾选 key，避免组件重挂载后丢失 */
-  rowSelectionCache: Record<string, string[]>;
-  /** 按表缓存的滚动位置，避免切换表后回到顶部 */
-  scrollPositionCache: Record<string, TableScrollPosition>;
   /** count 缓存：key=tableKey|whereClause，换页/排序时复用，不重复请求 */
   countCache: Record<string, number>;
   /** 列名列表 */
@@ -244,49 +212,6 @@ export interface TableDataState {
   ) => void;
   /** 连接断开时移除该连接下所有缓存，保留其他连接标签页内容 */
   removeConnectionCache: (connId: string) => void;
-  /** 设置指定表的一条待提交修改（该表提交期间忽略，下面两个方法同理） */
-  setPendingChange: (
-    connId: string,
-    database: string,
-    table: string,
-    changeKey: string,
-    change: PendingChange
-  ) => void;
-  /** 移除指定表的一条待提交修改 */
-  removePendingChange: (
-    connId: string,
-    database: string,
-    table: string,
-    changeKey: string
-  ) => void;
-  /** 清空指定表的待提交修改 */
-  clearPendingChanges: (
-    connId: string,
-    database: string,
-    table: string
-  ) => void;
-  /** 获取指定表的待提交修改 Map */
-  getPendingChangesForTable: (
-    connId: string,
-    database: string,
-    table: string
-  ) => Map<string, PendingChange>;
-  /** 更新指定表的行勾选缓存 */
-  setRowSelection: (
-    connId: string,
-    database: string,
-    table: string,
-    rowKeys: string[]
-  ) => void;
-  /** 清空指定表的行勾选缓存 */
-  clearRowSelection: (connId: string, database: string, table: string) => void;
-  /** 更新指定表的滚动位置 */
-  setScrollPosition: (
-    connId: string,
-    database: string,
-    table: string,
-    position: TableScrollPosition
-  ) => void;
 }
 
 export type TableDataSet = StoreApi<TableDataState>["setState"];

@@ -9,6 +9,7 @@ import {
   syncCurrentView,
 } from "../databaseStoreView";
 import { useTableDataStore } from "../tableDataStore";
+import { useTableUiStore } from "../tableUiStore";
 import {
   getMetadataRequestGeneration,
 } from "../../utils/sqlCompletionInvalidation";
@@ -232,7 +233,7 @@ export const createDatabasesSlice: DatabaseSlice<DatabasesSliceKeys> = (
   ) => {
     // 提交结果未知时无法判断待提交修改应清除还是转到新库名。
     if (
-      Object.keys(useTableDataStore.getState().submittingTableKeys).some(
+      Object.keys(useTableUiStore.getState().submittingTableKeys).some(
         (key) => key.startsWith(`${connId}|${oldName}|`)
       )
     ) {

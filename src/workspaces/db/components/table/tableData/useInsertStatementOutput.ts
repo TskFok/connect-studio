@@ -5,9 +5,9 @@ import {
   writeTextFile,
 } from "../../../services/tauriCommands";
 import {
-  useTableDataStore,
+  useTableUiStore,
   type PendingChange,
-} from "../../../stores/tableDataStore";
+} from "../../../stores/tableUiStore";
 import {
   columnsMissingInsertValues,
   generateInsertStatements,
@@ -187,10 +187,10 @@ export function useInsertStatementOutput({
       fullValueMountedRef.current && insertRequestRef.current === requestId;
     const generation = exportGenerationRef.current;
     const checkExportSelection = () => {
-      const state = useTableDataStore.getState();
+      const { rowSelectionCache } = useTableUiStore.getState();
       if (
         generation !== exportGenerationRef.current ||
-        state.rowSelectionCache[rowSelectionScopeKey] !== selectedRowKeys
+        rowSelectionCache[rowSelectionScopeKey] !== selectedRowKeys
       ) {
         throw new Error("页面或所选行已变化，请重新发起导出");
       }

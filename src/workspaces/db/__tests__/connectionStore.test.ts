@@ -48,7 +48,6 @@ vi.mock("../stores/tableDataStore", () => ({
     getState: () => ({
       reset: vi.fn(),
       removeConnectionCache: vi.fn(),
-      pendingChangesCache: {},
     }),
   },
 }));

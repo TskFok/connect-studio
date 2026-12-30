@@ -29,10 +29,11 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useShallow } from "zustand/react/shallow";
+import { useTableDataStore } from "../../stores/tableDataStore";
 import {
-  useTableDataStore,
+  useTableUiStore,
   type TableScrollPosition,
-} from "../../stores/tableDataStore";
+} from "../../stores/tableUiStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useClientReadOnly } from "../../hooks/useClientReadOnly";
@@ -106,8 +107,6 @@ export function TableData() {
     executionTime,
     executedSql,
     activeTableKey,
-    pendingChangesCache,
-    rowSelectionCache,
     _filterTrigger,
   } = useTableDataStore(
     useShallow((s) => ({
@@ -130,8 +129,6 @@ export function TableData() {
       executionTime: s.executionTime,
       executedSql: s.executedSql,
       activeTableKey: s.activeTableKey,
-      pendingChangesCache: s.pendingChangesCache,
-      rowSelectionCache: s.rowSelectionCache,
       _filterTrigger: s._filterTrigger,
     }))
   );
@@ -150,11 +147,6 @@ export function TableData() {
     insertRow,
     deleteRows,
     switchToTable,
-    setPendingChange,
-    removePendingChange,
-    clearPendingChanges,
-    setRowSelection,
-    clearRowSelection,
   } = useTableDataStore(
     useShallow((s) => ({
       loadData: s.loadData,
@@ -171,6 +163,20 @@ export function TableData() {
       insertRow: s.insertRow,
       deleteRows: s.deleteRows,
       switchToTable: s.switchToTable,
+    }))
+  );
+  const {
+    pendingChangesCache,
+    rowSelectionCache,
+    setPendingChange,
+    removePendingChange,
+    clearPendingChanges,
+    setRowSelection,
+    clearRowSelection,
+  } = useTableUiStore(
+    useShallow((s) => ({
+      pendingChangesCache: s.pendingChangesCache,
+      rowSelectionCache: s.rowSelectionCache,
       setPendingChange: s.setPendingChange,
       removePendingChange: s.removePendingChange,
       clearPendingChanges: s.clearPendingChanges,
@@ -219,13 +225,13 @@ export function TableData() {
   // 只在切表时读取初始位置，不订阅滚动更新，避免每次滚动重渲染整个数据面板。
   const initialScrollPosition = useMemo(
     () =>
-      useTableDataStore.getState().scrollPositionCache[rowSelectionScopeKey],
+      useTableUiStore.getState().scrollPositionCache[rowSelectionScopeKey],
     [rowSelectionScopeKey]
   );
   const handleScrollPositionChange = useCallback(
     (position: TableScrollPosition) => {
       if (!connId || !database || !table) return;
-      useTableDataStore
+      useTableUiStore
         .getState()
         .setScrollPosition(connId, database, table, position);
     },
