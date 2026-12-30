@@ -15,7 +15,7 @@ import type { AppStateActions } from "./types";
 type LifecycleActions = Pick<AppStateActions, "flushBackupState" | "reloadBackupState" | "refreshTerminalSshHosts">;
 
 export function createLifecycleActions(
-  { store, aiKey, metadataRequests }: AppStateActionContext,
+  { store, getData, aiKey, metadataRequests }: AppStateActionContext,
   persistence: AppPersistence,
 ): LifecycleActions & { load: () => () => void } {
   let initialLoad: Promise<void> | null = null;
@@ -92,7 +92,8 @@ export function createLifecycleActions(
       const { secretsAvailable, ...saved } = await loadEsConnections();
       if (!secretsAvailable) throw new Error("ES 凭据金库暂不可用，请解锁系统钥匙串后重新启动。");
       const data = normalizeState(await readAppStorage(saved));
-      for (const id of metadataRequests.names.keys()) {
+      // 作废导入前发出的元数据请求，以免写入导入后的状态。
+      for (const { id } of getData().connections) {
         metadataRequests.generation.set(id, (metadataRequests.generation.get(id) ?? 0) + 1);
       }
       metadataRequests.names.clear();

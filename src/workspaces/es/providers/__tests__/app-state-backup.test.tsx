@@ -4,13 +4,18 @@ import type { PropsWithChildren } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConnectionProfile } from "../../types/connections";
 
-const { readStorage, writeStorage, loadConnections, saveKey } = vi.hoisted(() => ({
-  readStorage: vi.fn(), writeStorage: vi.fn(), loadConnections: vi.fn(), saveKey: vi.fn(),
+const { readStorage, writeStorage, loadConnections, saveKey, fetchMetadata, fetchTargets } = vi.hoisted(() => ({
+  readStorage: vi.fn(), writeStorage: vi.fn(), loadConnections: vi.fn(),
+  saveKey: vi.fn(), fetchMetadata: vi.fn(), fetchTargets: vi.fn(),
 }));
 vi.mock("../../lib/storage", async (original) => ({
   ...await original<typeof import("../../lib/storage")>(), readAppStorage: readStorage, writeAppStorage: writeStorage,
 }));
 vi.mock("../../lib/tauri", () => ({ loadEsConnections: loadConnections, getAiApiKeyStatus: async () => "none", saveAiApiKey: saveKey }));
+vi.mock("../../lib/http-client", async (original) => ({
+  ...await original<typeof import("../../lib/http-client")>(),
+  fetchConnectionSearchMetadata: fetchMetadata, fetchTargetMappingFields: fetchTargets,
+}));
 import { createDefaultDraft, createEmptyStorage } from "../../lib/storage";
 import { AppStateProvider, useAppState } from "../app-state";
 import { EsHostProvider } from "../workspace-context";
@@ -117,5 +122,26 @@ describe("备份与导入期间的状态", () => {
       })).rejects.toThrow("钥匙串已锁定");
     });
     await act(async () => { await expect(hook.result.current.flushBackupState()).resolves.toBeTypeOf("function"); });
+  });
+
+  it("导入前发出的索引与字段请求不会写入导入后的状态", async () => {
+    const hook = await openState();
+    let finishNames!: (value: unknown) => void;
+    let finishFields!: (value: unknown) => void;
+    fetchTargets.mockReturnValue(new Promise((resolve) => { finishFields = resolve; }));
+    fetchMetadata.mockReturnValue(new Promise((resolve) => { finishNames = resolve; }));
+    let fields!: Promise<unknown>;
+    let names!: Promise<unknown>;
+    act(() => {
+      names = hook.result.current.refreshSearchMetadata(connection("a"));
+      fields = hook.result.current.ensureTargetFields(connection("a"), ["旧索引"]);
+    });
+    await act(async () => { await hook.result.current.reloadBackupState(); });
+    await act(async () => {
+      finishNames({ indices: ["旧索引"], aliases: [], fields: [] });
+      finishFields({ requestedNames: ["旧索引"], fieldsByIndex: { 旧索引: ["旧字段"] } });
+      await Promise.all([names, fields]);
+    });
+    expect(hook.result.current.searchMetadataByConnection).toEqual({});
   });
 });
