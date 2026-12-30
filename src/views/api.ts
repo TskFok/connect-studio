@@ -1,71 +1,35 @@
-import type { BackupMode } from "../ipc/bindings";
-import { createElement, createRef } from "react";
-import { $req } from "../utils/dom";
-import { mountWorkspaceRoot } from "../components/workspace-error-boundary/workspaceRoot";
-import {
-  ApiWorkspace,
-  type ApiWorkspaceEnvironmentSummary,
-  type ApiWorkspaceHandle,
-} from "../workspaces/api/ApiWorkspace";
+import { ApiWorkspace, type ApiWorkspaceHandle, type ApiWorkspaceProps } from "../workspaces/api/ApiWorkspace";
+import { toast } from "../utils/dom";
+import { mountWorkspace, type WorkspaceController, type WorkspaceHost, type WorkspaceProps } from "./workspace";
 
-export interface ApiWorkspaceController {
-  setActive: (active: boolean) => void;
-  toggleSidebar: () => void;
-  openEnvironmentQuickEdit: () => boolean;
-  closeModals: () => void;
-  reload: (mode?: BackupMode) => Promise<void> | void;
-  flushBackupState: () => Promise<() => void>;
-  destroy: () => void;
-}
-
-export interface ApiWorkspaceCallbacks {
-  onEndpointCountChange?: (count: number) => void;
-  onEnvironmentSummaryChange?: (summary: ApiWorkspaceEnvironmentSummary) => void;
-}
-
-export function initApiWorkspace(callbacks: ApiWorkspaceCallbacks = {}): ApiWorkspaceController {
-  const container = $req("#apiWorkspaceRoot");
-  const root = mountWorkspaceRoot(container, { workspace: "接口" });
-  const workspaceRef = createRef<ApiWorkspaceHandle>();
-  let isActive = false;
-
-  const render = () => {
-    root.render(
-      createElement(ApiWorkspace, {
-        ref: workspaceRef,
-        active: isActive,
-        onEndpointCountChange: callbacks.onEndpointCountChange,
-        onEnvironmentSummaryChange: callbacks.onEnvironmentSummaryChange,
-      }),
-    );
-  };
-
-  render();
-
+export function initApiWorkspace(host: WorkspaceHost): WorkspaceController {
+  const { handle, controls } = mountWorkspace<ApiWorkspaceHandle, ApiWorkspaceProps & WorkspaceProps>(
+    "#apiWorkspaceRoot",
+    { workspace: "接口" },
+    ApiWorkspace,
+    host,
+    {
+      onEndpointCountChange: host.onCountChange,
+      onEnvironmentSummaryChange({ visible, name }) {
+        host.onEnvironmentChange(
+          visible ? { label: name, title: `当前环境：${name}（点击编辑环境变量）` } : null,
+        );
+      },
+    },
+  );
   return {
-    setActive(active: boolean) {
-      if (isActive === active) return;
-      isActive = active;
-      render();
-    },
-    toggleSidebar() {
-      workspaceRef.current?.toggleSidebar();
-    },
-    openEnvironmentQuickEdit() {
-      return workspaceRef.current?.openEnvironmentQuickEdit() ?? false;
-    },
-    closeModals() {
-      workspaceRef.current?.closeModals();
-    },
-    reload(mode: BackupMode = "merge") {
-      return workspaceRef.current?.reload(mode);
+    ...controls,
+    toggleSidebar: () => handle()?.toggleSidebar(),
+    reload: (mode) => handle()?.reload(mode),
+    openEnvironment() {
+      if (!handle()?.openEnvironmentQuickEdit()) {
+        toast("请先在左侧项目树中点击项目或打开项目接口，再编辑环境变量");
+      }
     },
     async flushBackupState() {
-      if (!workspaceRef.current) throw new Error("工作台正在初始化，请稍后重试。");
-      return workspaceRef.current.flushBackupState();
-    },
-    destroy() {
-      root.unmount();
+      const workspace = handle();
+      if (!workspace) throw new Error("接口工作台正在初始化，请稍后重试。");
+      return workspace.flushBackupState();
     },
   };
 }

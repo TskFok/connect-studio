@@ -4,6 +4,7 @@ import type { ConnectionConfig as DbConnectionConfig } from "../workspaces/db/ty
 import type { ConnectionProfile } from "../workspaces/es/types/connections";
 import type { ConnectionProfile as RedisConnectionProfile } from "../workspaces/redis/lib/types";
 import { initCommandPalette } from "./data";
+import { dbPaletteItems, esPaletteItems, redisPaletteItems } from "./paletteItems";
 import { APP_TEMPLATE } from "./template";
 
 describe("五工作台布局与跨工作台命令面板", () => {
@@ -49,15 +50,8 @@ describe("五工作台布局与跨工作台命令面板", () => {
   });
 
   it("快捷搜索面板同步真实数据库、Redis 与 Elasticsearch 连接并精确路由", () => {
-    const onSelectDb = vi.fn();
-    const onSelectRedis = vi.fn();
-    const onSelectEs = vi.fn();
-
-    const pal = initCommandPalette({
-      onSelectDb,
-      onSelectRedis,
-      onSelectEs,
-    });
+    const onSelect = vi.fn();
+    const pal = initCommandPalette({ workspaces: ["db", "redis", "es"], onSelect });
 
     const mockDbConn: DbConnectionConfig = {
       id: "db-prod-1",
@@ -67,7 +61,7 @@ describe("五工作台布局与跨工作台命令面板", () => {
       port: 5432,
       username: "readonly",
     };
-    pal.syncDbConnections([mockDbConn]);
+    pal.setItems("db", dbPaletteItems([mockDbConn]));
 
     const mockRedisConn: RedisConnectionProfile = {
       id: "redis-prod-1",
@@ -84,7 +78,7 @@ describe("五工作台布局与跨工作台命令面板", () => {
       has_ca_certificate: false,
       has_client_certificate: false,
     };
-    pal.syncRedisConnections([mockRedisConn]);
+    pal.setItems("redis", redisPaletteItems([mockRedisConn]));
 
     const mockEsConn: ConnectionProfile = {
       id: "es-prod-1",
@@ -101,33 +95,33 @@ describe("五工作台布局与跨工作台命令面板", () => {
       updatedAt: "2026-12-09T00:00:00.000Z",
       lastUsedAt: "2026-12-09T00:00:00.000Z",
     };
-    pal.syncEsConnections([mockEsConn, { ...mockEsConn, id: "es-ssh", sshProfileId: "term-1" }], []);
+    pal.setItems("es", esPaletteItems([mockEsConn, { ...mockEsConn, id: "es-ssh", sshProfileId: "term-1" }], []));
 
-    pal.open("all");
+    pal.open();
     const dbItem = document.querySelector<HTMLElement>(
-      '#palList .pal-item[data-db-id="db-prod-1"]',
+      '#palList .pal-item[data-workspace="db"][data-connection-id="db-prod-1"]',
     );
     expect(dbItem).not.toBeNull();
     dbItem?.click();
-    expect(onSelectDb).toHaveBeenCalledWith("db-prod-1");
+    expect(onSelect).toHaveBeenLastCalledWith("db", "db-prod-1");
 
-    pal.open("all");
+    pal.open();
     const redisItem = document.querySelector<HTMLElement>(
-      '#palList .pal-item[data-redis-id="redis-prod-1"]',
+      '#palList .pal-item[data-workspace="redis"][data-connection-id="redis-prod-1"]',
     );
     expect(redisItem).not.toBeNull();
     redisItem?.click();
-    expect(onSelectRedis).toHaveBeenCalledWith("redis-prod-1");
+    expect(onSelect).toHaveBeenLastCalledWith("redis", "redis-prod-1");
 
-    pal.open("all");
+    pal.open();
     const esItem = document.querySelector<HTMLElement>(
-      '#palList .pal-item[data-es-id="es-prod-1"]',
+      '#palList .pal-item[data-workspace="es"][data-connection-id="es-prod-1"]',
     );
     expect(esItem?.textContent).toContain("本地直连");
     // 终端主机列表读取失败时解析不到主机名称，仍须标为经隧道访问。
-    expect(document.querySelector('#palList [data-es-id="es-ssh"]')?.textContent).toContain("经 SSH 隧道");
+    expect(document.querySelector('#palList [data-workspace="es"][data-connection-id="es-ssh"]')?.textContent).toContain("经 SSH 隧道");
     expect(esItem).not.toBeNull();
     esItem?.click();
-    expect(onSelectEs).toHaveBeenCalledWith("es-prod-1");
+    expect(onSelect).toHaveBeenLastCalledWith("es", "es-prod-1");
   });
 });

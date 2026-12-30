@@ -1,19 +1,15 @@
-
 export type {
   AppInfo,
 } from "../ipc/bindings";
 export type WorkspaceId = "term" | "db" | "redis" | "es" | "api";
 
-export type ProtoId = "db" | "redis" | "es";
-
+/** 全局搜索中的一个连接。 */
 export interface PaletteItem {
-  g: string;
-  n: string;
-  h: string;
-  p: ProtoId;
-  t: 0 | 1;
-  dbConnectionId?: string | null;
-  esConnectionId?: string;
-  redisConnectionId?: string;
+  /** 分组标题。 */
+  group: string;
+  name: string;
+  /** 名称右侧的说明，也参与搜索。 */
+  hint: string;
+  workspace: WorkspaceId;
+  connectionId: string;
 }
-

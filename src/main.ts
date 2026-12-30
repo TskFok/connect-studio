@@ -1,34 +1,23 @@
 import "./styles/main.css";
 import { setTheme as setTauriTheme } from "@tauri-apps/api/app";
-import type { StartupFailure } from "./ipc/bindings";
+import type { BackupMode, StartupFailure } from "./ipc/bindings";
 import { getAppInfo, getStartupFailures } from "./services/backend";
-import type { ProtoId, WorkspaceId } from "./types";
-import { $, $$, $req, isEditableElement, toast } from "./utils/dom";
+import type { WorkspaceId } from "./types";
+import { $, $$, $req, isEditableElement } from "./utils/dom";
 import { initGlobalBackup } from "./views/backup";
-import { initApiWorkspace, type ApiWorkspaceController } from "./views/api";
 import { initCommandPalette } from "./views/data";
-import { initDbWorkspace, type DbController } from "./views/db";
-import { initEsWorkspace, type EsController } from "./views/es";
 import { initFeatureIntro } from "./views/featureIntro";
-import { initRedisWorkspace, type RedisController } from "./views/redis";
+import { WORKSPACES } from "./views/registry";
 import { APP_TEMPLATE } from "./views/template";
-import {
-  initTerminalWorkspace,
-  type TerminalController,
-} from "./views/terminal";
+import type { EnvironmentSummary, Theme, WorkspaceController, WorkspaceDefinition } from "./views/workspace";
 import { showWorkspaceUnavailable } from "./views/workspaceUnavailable";
-import type { ApiWorkspaceEnvironmentSummary } from "./workspaces/api/ApiWorkspace";
 // 必须位于各工作台之后：工具类需要覆盖同特异度的工作台样式。
 import "./styles/tailwind.css";
 
 const THEME_STORAGE_KEY = "cs.theme";
-const VALID_WORKSPACES: readonly WorkspaceId[] = [
-  "term",
-  "db",
-  "redis",
-  "es",
-  "api",
-];
+const DEFAULT_WORKSPACE: WorkspaceId = "db";
+/** 没有环境概念的工作台显示的环境按钮。 */
+const DEFAULT_ENVIRONMENT: EnvironmentSummary = { label: "prod", title: "当前环境：prod" };
 
 function isMacPlatform(): boolean {
   if (typeof navigator === "undefined") return false;
@@ -45,7 +34,7 @@ function isInsideMonaco(target: EventTarget | null): boolean {
   return target instanceof Element && Boolean(target.closest(".monaco-editor"));
 }
 
-function getInitialTheme(): "light" | "dark" {
+function getInitialTheme(): Theme {
   const stored = localStorage.getItem(THEME_STORAGE_KEY);
   if (stored === "light" || stored === "dark") return stored;
   return window.matchMedia?.("(prefers-color-scheme: dark)").matches
@@ -53,15 +42,13 @@ function getInitialTheme(): "light" | "dark" {
     : "light";
 }
 
-function normalizeWorkspaceParam(raw: string | null): WorkspaceId | null {
-  if (!raw) return null;
-  if (raw === "data") return "db";
-  return VALID_WORKSPACES.includes(raw as WorkspaceId)
-    ? (raw as WorkspaceId)
-    : null;
+function findWorkspace(id: string | null): WorkspaceDefinition | undefined {
+  // `data` 是数据库工作台的旧名称。
+  return WORKSPACES.find((workspace) => workspace.id === (id === "data" ? "db" : id));
 }
 
-function updateWorkspaceBadge(badge: HTMLElement | null, count: number): void {
+function updateWorkspaceBadge(workspace: WorkspaceId, count: number): void {
+  const badge = $(`#wsNav [data-ws="${workspace}"] .ws-count`);
   if (!badge) return;
   badge.textContent = String(count);
   badge.toggleAttribute("data-empty", count === 0);
@@ -75,220 +62,50 @@ function bootstrap(startupFailures: StartupFailure[]): void {
   const root = $req("#app");
   root.innerHTML = APP_TEMPLATE;
 
-  let termCtrl: TerminalController | null = null;
-  let dbCtrl: DbController | null = null;
-  let redisCtrl: RedisController | null = null;
-  let esCtrl: EsController | null = null;
-  let apiCtrl: ApiWorkspaceController | null = null;
+  const controllers = new Map<WorkspaceId, WorkspaceController>();
+  let currentWs: WorkspaceDefinition = findWorkspace(DEFAULT_WORKSPACE)!;
+  const currentController = () => controllers.get(currentWs.id);
 
-  /* ---------- 主题初始化与双向同步 ---------- */
+  /* ---------- 主题 ---------- */
   const themeBtn = $req("#themeBtn");
   const themeIconUse = themeBtn.querySelector("use");
 
-  function applyTheme(
-    theme: "light" | "dark",
-    syncTerminal = true,
-    syncRedis = true,
-    syncDb = true,
-  ): void {
+  function applyTheme(theme: Theme): void {
     document.documentElement.dataset.theme = theme;
     document.documentElement.classList.toggle("dark", theme === "dark");
     localStorage.setItem(THEME_STORAGE_KEY, theme);
-    if (themeIconUse) {
-      themeIconUse.setAttribute(
-        "href",
-        theme === "dark" ? "#i-sun" : "#i-moon",
-      );
-    }
+    themeIconUse?.setAttribute("href", theme === "dark" ? "#i-sun" : "#i-moon");
     themeBtn.title = theme === "dark" ? "切换为浅色主题" : "切换为深色主题";
-    if (syncTerminal) {
-      termCtrl?.setTheme(theme);
-    }
-    if (syncDb) {
-      dbCtrl?.setTheme(theme);
-    }
-    if (syncRedis) {
-      redisCtrl?.setTheme(theme);
-    }
-    esCtrl?.setTheme(theme);
+    controllers.forEach((controller) => controller.setTheme(theme));
     if ("__TAURI_INTERNALS__" in window) {
       void setTauriTheme(theme).catch(() => undefined);
     }
   }
 
   const initialTheme = getInitialTheme();
-  applyTheme(initialTheme, false, false, false);
+  applyTheme(initialTheme);
   themeBtn.addEventListener("click", () => {
-    const next =
-      document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-    applyTheme(next);
+    applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
   });
 
-  /* ---------- 顶栏环境按钮与徽标联动 ---------- */
+  /* ---------- 顶栏环境按钮 ---------- */
   const envBtn = $req("#envBtn");
-  const envLabelEl = envBtn.querySelector("b");
-  const apiBadgeEl = document.getElementById("apiEndpointBadge");
-  const termBadgeEl = document.getElementById("termBadge");
-  const dbBadgeEl = document.getElementById("dbBadge");
-  const redisBadgeEl = document.getElementById("redisBadge");
-  const esBadgeEl = document.getElementById("esBadge");
-  let currentWs: WorkspaceId = "db";
-  let apiEnvSummary: ApiWorkspaceEnvironmentSummary = {
-    visible: false,
-    name: "prod",
-  };
+  const envLabelEl = $req("#envBtn b");
+  const environments = new Map<WorkspaceId, EnvironmentSummary>();
 
-  function syncSidebarEnvButton(): void {
-    if (!envLabelEl) return;
-    if (currentWs === "api") {
-      const label = apiEnvSummary.visible ? apiEnvSummary.name : "未选项目";
-      envLabelEl.textContent = label;
-      envBtn.title = apiEnvSummary.visible
-        ? `当前环境：${label}（点击编辑环境变量）`
-        : "未选项目（请先在项目树中选择项目或接口）";
-    } else {
-      envLabelEl.textContent = "prod";
-      envBtn.title = "当前环境：prod";
-    }
+  function syncEnvironmentButton(): void {
+    const { label, title } = environments.get(currentWs.id) ?? currentWs.environment ?? DEFAULT_ENVIRONMENT;
+    envLabelEl.textContent = label;
+    envBtn.title = title;
   }
 
-  /* ---------- 初始化五个工作台（启动失败的只展示原因，不挂载） ---------- */
-  startupFailures.forEach(showWorkspaceUnavailable);
-  const unavailable = new Set<WorkspaceId>(startupFailures.map(({ workspace }) => workspace));
-  let setWs: (name: WorkspaceId) => void = () => undefined;
-
-  const palCtrl = initCommandPalette({
-    onSelectDb: (connectionId) => {
-      setWs("db");
-      if (connectionId) {
-        dbCtrl?.openConnection(connectionId);
-      } else {
-        dbCtrl?.openConnections();
-      }
-    },
-    onSelectRedis: (connectionId) => {
-      setWs("redis");
-      if (connectionId) {
-        redisCtrl?.openConnection(connectionId);
-      } else {
-        redisCtrl?.openConnections();
-      }
-    },
-    onSelectEs: (connectionId) => {
-      setWs("es");
-      if (connectionId) {
-        esCtrl?.openConnection(connectionId);
-      } else {
-        esCtrl?.openConnections();
-      }
-    },
-  });
-
-  const cmdBtn = $req("#cmdBtn");
-  const cmdShortcut = isMac ? "⌘K" : "Ctrl K";
-  $req("#cmdBtn kbd").textContent = cmdShortcut;
-  cmdBtn.title = `全局搜索 (${cmdShortcut})`;
-  cmdBtn.addEventListener("click", () => palCtrl.open("all"));
-
-  dbCtrl = unavailable.has("db") ? null : initDbWorkspace({
-    initialTheme,
-    initialActive: currentWs === "db",
-    onThemeChange: (nextTheme) => {
-      applyTheme(nextTheme, true, true, false);
-    },
-    onOpenTerminalSsh: () => {
-      setWs("term");
-      termCtrl?.openHostModal();
-    },
-    onConnectionsChange: (connections) => {
-      updateWorkspaceBadge(dbBadgeEl, connections.length);
-      palCtrl.syncDbConnections(connections);
-    },
-  });
-
-  redisCtrl = unavailable.has("redis") ? null : initRedisWorkspace({
-    initialTheme,
-    onThemeChange: (nextTheme) => {
-      applyTheme(nextTheme, true, false, true);
-    },
-    onOpenTerminalSsh: () => {
-      setWs("term");
-      termCtrl?.openHostModal();
-    },
-    onConnectionsChange: (profiles) => {
-      updateWorkspaceBadge(redisBadgeEl, profiles.length);
-      palCtrl.syncRedisConnections(profiles);
-    },
-  });
-
-  esCtrl = unavailable.has("es") ? null : initEsWorkspace({
-    initialTheme,
-    onOpenTerminalSsh: () => {
-      setWs("term");
-      termCtrl?.openHostModal();
-    },
-    onConnectionsChange: (connections, sshProfiles) => {
-      updateWorkspaceBadge(esBadgeEl, connections.length);
-      palCtrl.syncEsConnections(connections, sshProfiles);
-    },
-  });
-
-  termCtrl = unavailable.has("term") ? null : initTerminalWorkspace({
-    initialTheme,
-    onBadgeCountChange: (count) => {
-      updateWorkspaceBadge(termBadgeEl, count);
-      // 终端主机增删变更后，刷新数据库、ES 与 Redis 的终端 SSH 主机列表
-      dbCtrl?.refreshTerminalSshHosts();
-      esCtrl?.refreshTerminalSshHosts();
-      redisCtrl?.refreshTerminalSshHosts();
-    },
-    onThemeChange: (nextTheme) => {
-      applyTheme(nextTheme, false, true, true);
-    },
-  });
-
-  apiCtrl = unavailable.has("api") ? null : initApiWorkspace({
-    onEndpointCountChange: (count) => {
-      updateWorkspaceBadge(apiBadgeEl, count);
-    },
-    onEnvironmentSummaryChange: (summary) => {
-      apiEnvSummary = summary;
-      syncSidebarEnvButton();
-    },
-  });
-
-  const backup = initGlobalBackup({
-    async flush() {
-      // 有工作台停用时后端会拒绝整体备份并说明原因，无需先落盘。
-      if (unavailable.size) return;
-      const resumeApi = await apiCtrl?.flushBackupState();
-      try {
-        const resumeEs = await esCtrl?.flushBackupState();
-        return () => {
-          try { resumeEs?.(); } finally { resumeApi?.(); }
-        };
-      } catch (error) {
-        resumeApi?.();
-        throw error;
-      }
-    },
-    reloadTerminal: () => termCtrl?.reload(),
-    async reloadWorkspaces(mode) {
-      const results = await Promise.allSettled([
-        dbCtrl?.reload(mode), redisCtrl?.reload(mode), esCtrl?.reload(mode), apiCtrl?.reload(mode),
-      ]);
-      const failures = results.flatMap((result) => result.status === "rejected" ? [String(result.reason)] : []);
-      if (failures.length) throw new Error(failures.join("；"));
-    },
-  });
-
-  const hostDialogs = [backup, initFeatureIntro({ isMac })];
+  envBtn.addEventListener("click", () => currentController()?.openEnvironment?.());
 
   /* ---------- 工作台切换 ---------- */
-  setWs = (name: WorkspaceId): void => {
-    currentWs = name;
+  function setWs(workspace: WorkspaceDefinition): void {
+    currentWs = workspace;
     $$<HTMLElement>("#wsNav button").forEach((b) => {
-      const isOn = b.dataset.ws === name;
+      const isOn = b.dataset.ws === workspace.id;
       b.classList.toggle("is-on", isOn);
       if (isOn) {
         b.setAttribute("aria-current", "page");
@@ -297,42 +114,116 @@ function bootstrap(startupFailures: StartupFailure[]): void {
       }
     });
     $$<HTMLElement>(".stage > .view").forEach((v) =>
-      v.classList.toggle("is-on", v.dataset.ws === name),
+      v.classList.toggle("is-on", v.dataset.ws === workspace.id),
     );
-    termCtrl?.setActive(name === "term");
-    dbCtrl?.setActive(name === "db");
-    redisCtrl?.setActive(name === "redis");
-    esCtrl?.setActive(name === "es");
-    apiCtrl?.setActive(name === "api");
-    syncSidebarEnvButton();
-  };
+    controllers.forEach((controller, id) => controller.setActive(id === workspace.id));
+    syncEnvironmentButton();
+  }
 
   $$<HTMLElement>("#wsNav button").forEach((b) => {
     b.addEventListener("click", () => {
-      const ws = b.dataset.ws as WorkspaceId | undefined;
-      if (ws) setWs(ws);
+      const workspace = findWorkspace(b.dataset.ws ?? null);
+      if (workspace) setWs(workspace);
     });
   });
 
-  function toggleActiveSidebar(): void {
-    switch (currentWs) {
-      case "term": termCtrl?.toggleSidebar(); break;
-      case "db": dbCtrl?.toggleSidebar(); break;
-      case "redis": redisCtrl?.toggleSidebar(); break;
-      case "es": esCtrl?.toggleSidebar(); break;
-      case "api": apiCtrl?.toggleSidebar(); break;
-    }
+  function openConnection(workspace: WorkspaceDefinition, connectionId?: string): void {
+    setWs(workspace);
+    const controller = controllers.get(workspace.id);
+    if (connectionId) controller?.openConnection?.(connectionId);
+    else controller?.openConnections?.();
   }
 
-  $req("#sidebarToggleBtn").addEventListener("click", toggleActiveSidebar);
+  function openSshHosts(): void {
+    const workspace = WORKSPACES.find(({ providesSshHosts }) => providesSshHosts);
+    if (!workspace) return;
+    setWs(workspace);
+    controllers.get(workspace.id)?.openSshHosts?.();
+  }
 
-  envBtn.addEventListener("click", () => {
-    if (currentWs === "api") {
-      if (apiCtrl && !apiCtrl.openEnvironmentQuickEdit()) {
-        toast("请先在左侧项目树中点击项目或打开项目接口，再编辑环境变量");
-      }
-    }
+  /* ---------- 全局搜索 ---------- */
+  const palCtrl = initCommandPalette({
+    workspaces: WORKSPACES.filter(({ hasConnections }) => hasConnections).map(({ id }) => id),
+    onSelect(id, connectionId) {
+      const workspace = findWorkspace(id);
+      if (workspace) openConnection(workspace, connectionId);
+    },
   });
+
+  const cmdBtn = $req("#cmdBtn");
+  const cmdShortcut = isMac ? "⌘K" : "Ctrl K";
+  $req("#cmdBtn kbd").textContent = cmdShortcut;
+  cmdBtn.title = `全局搜索 (${cmdShortcut})`;
+  cmdBtn.addEventListener("click", () => palCtrl.open());
+
+  /* ---------- 初始化工作台（启动失败的只展示原因，不挂载） ---------- */
+  const unavailable = new Map(startupFailures.map(({ workspace, message }) => [workspace, message]));
+  // 当前工作台最先挂载，优先完成首次渲染。
+  for (const workspace of [currentWs, ...WORKSPACES.filter((workspace) => workspace !== currentWs)]) {
+    const { id } = workspace;
+    const failure = unavailable.get(id);
+    if (failure !== undefined) {
+      showWorkspaceUnavailable(workspace, failure);
+      continue;
+    }
+    controllers.set(id, workspace.init({
+      initialTheme,
+      initialActive: id === currentWs.id,
+      onThemeChange: applyTheme,
+      onCountChange: (count) => updateWorkspaceBadge(id, count),
+      onConnectionsChange: (items) => palCtrl.setItems(id, items),
+      onSshHostsChange: () => controllers.forEach((controller) => controller.refreshSshHosts?.()),
+      onOpenSshHosts: openSshHosts,
+      onEnvironmentChange(summary) {
+        if (summary) environments.set(id, summary);
+        else environments.delete(id);
+        syncEnvironmentButton();
+      },
+    }));
+  }
+
+  /* ---------- 整体备份 ---------- */
+  async function flushWorkspaces(): Promise<void | (() => void)> {
+    // 有工作台停用时后端会拒绝整体备份并说明原因，无需先落盘。
+    if (unavailable.size) return;
+    const results = await Promise.allSettled(
+      [...controllers.values()].map((controller) => controller.flushBackupState?.()),
+    );
+    const resume = () => {
+      for (const result of results) {
+        if (result.status !== "fulfilled") continue;
+        try {
+          result.value?.();
+        } catch (error) {
+          console.error("恢复工作台写入失败：", error);
+        }
+      }
+    };
+    const failure = results.find((result) => result.status === "rejected");
+    if (!failure) return resume;
+    resume();
+    throw failure.reason;
+  }
+
+  async function reloadWorkspaces(mode: BackupMode, providesSshHosts: boolean): Promise<void> {
+    const results = await Promise.allSettled(
+      WORKSPACES.filter((workspace) => Boolean(workspace.providesSshHosts) === providesSshHosts)
+        .map(({ id }) => controllers.get(id)?.reload(mode)),
+    );
+    const failures = results.flatMap((result) => result.status === "rejected" ? [String(result.reason)] : []);
+    if (failures.length) throw new Error(failures.join("；"));
+  }
+
+  const backup = initGlobalBackup({
+    flush: flushWorkspaces,
+    reloadTerminal: (mode) => reloadWorkspaces(mode, true),
+    reloadWorkspaces: (mode) => reloadWorkspaces(mode, false),
+  });
+
+  const hostDialogs = [backup, initFeatureIntro({ isMac })];
+
+  const toggleActiveSidebar = () => currentController()?.toggleSidebar();
+  $req("#sidebarToggleBtn").addEventListener("click", toggleActiveSidebar);
 
   /* ---------- 全局键盘快捷键 ---------- */
   // 捕获阶段先处理宿主原生弹窗，防止关闭后同一次 Escape 继续传给底层工作台。
@@ -348,11 +239,9 @@ function bootstrap(startupFailures: StartupFailure[]): void {
   document.addEventListener("keydown", (e: KeyboardEvent) => {
     if (hostDialogs.some((dialog) => dialog.isOpen()) || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
     const key = e.key.toLowerCase();
-    const inXterm = currentWs === "term" && isInsideXterm(e.target);
-    const dbActive = currentWs === "db";
-    const redisActive = currentWs === "redis";
-    const esActive = currentWs === "es";
-    const inMonaco = (esActive || dbActive) && isInsideMonaco(e.target);
+    const inXterm = isInsideXterm(e.target);
+    const inMonaco = isInsideMonaco(e.target);
+    const { ownsSidebarToggle, ownsCommandPalette, passesCtrlToTerminal } = currentWs.shortcuts ?? {};
 
     if (e.key === "Escape") {
       // 宿主仅消费自己的遮罩，其余 Escape 留给各工作台的最上层弹窗或编辑器。
@@ -360,15 +249,13 @@ function bootstrap(startupFailures: StartupFailure[]): void {
         e.preventDefault();
         e.stopImmediatePropagation();
         palCtrl.close();
-        termCtrl?.closeHostModal();
       }
       return;
     }
 
     if ((e.metaKey || e.ctrlKey) && key === "b") {
-      // ES Console 自身也监听 Cmd/Ctrl+B，由 ES 内部处理避免双触发。
-      if (esActive) return;
-      if (currentWs === "term") {
+      if (ownsSidebarToggle) return;
+      if (passesCtrlToTerminal) {
         // macOS 上仅 Cmd+B 折叠侧栏，完整放行 Ctrl+B 给 tmux
         if (isMac) {
           if (!e.metaKey || e.ctrlKey) return;
@@ -387,13 +274,13 @@ function bootstrap(startupFailures: StartupFailure[]): void {
         e.stopImmediatePropagation();
         return;
       }
-      // 终端聚焦时放行 Ctrl+K；Monaco 内放行复合快捷键；数据库与 Redis 激活时由内置命令面板消费
+      // 终端聚焦时放行 Ctrl+K；Monaco 内放行复合快捷键；有内置命令面板的工作台自行处理
       if (inXterm && e.ctrlKey && !e.metaKey) return;
       if (inXterm && !isMac) return;
       if (inMonaco) return;
-      if (dbActive || redisActive) return;
+      if (ownsCommandPalette) return;
       e.preventDefault();
-      palCtrl.open("all");
+      palCtrl.open();
       return;
     }
 
@@ -412,48 +299,27 @@ function bootstrap(startupFailures: StartupFailure[]): void {
       !inMonaco &&
       !isEditableElement(e.target)
     ) {
-      if (e.key === "1") setWs("term");
-      if (e.key === "2") setWs("db");
-      if (e.key === "3") setWs("redis");
-      if (e.key === "4") setWs("es");
-      if (e.key === "5") setWs("api");
+      const workspace = /^[1-9]$/.test(e.key) ? WORKSPACES[Number(e.key) - 1] : undefined;
+      if (workspace) setWs(workspace);
     }
   });
 
   /* ---------- URL 参数（兼容调试参数） ---------- */
   const q = new URLSearchParams(location.search);
-  const wsParam = normalizeWorkspaceParam(q.get("ws"));
-  if (wsParam) setWs(wsParam);
+  const requested = findWorkspace(q.get("ws"));
+  if (requested) setWs(requested);
 
-  const pParam = q.get("p") as ProtoId | null;
-  if (pParam === "db") {
-    setWs("db");
-    dbCtrl?.openConnections();
-  } else if (pParam === "redis") {
-    setWs("redis");
-    redisCtrl?.openConnections();
-  } else if (pParam === "es") {
-    setWs("es");
-    esCtrl?.openConnections();
-  }
+  const connectionsOf = findWorkspace(q.get("p"));
+  if (connectionsOf?.hasConnections) openConnection(connectionsOf);
 
   if (q.get("new")) {
-    if ((currentWs as WorkspaceId) === "redis") {
-      redisCtrl?.openNewConnection();
-    } else if ((currentWs as WorkspaceId) === "es") {
-      esCtrl?.openNewConnection();
-    } else {
-      setWs("db");
-      dbCtrl?.openNewConnection();
-    }
+    if (!currentWs.hasConnections) setWs(findWorkspace(DEFAULT_WORKSPACE)!);
+    currentController()?.openNewConnection?.();
   }
-  if (q.get("pal")) palCtrl.open("all");
-  if (q.get("host")) {
-    setWs("term");
-    termCtrl?.openHostModal();
-  }
+  if (q.get("pal")) palCtrl.open();
+  if (q.get("host")) openSshHosts();
   if (q.get("theme") === "dark" || q.get("theme") === "light") {
-    applyTheme(q.get("theme") as "light" | "dark");
+    applyTheme(q.get("theme") as Theme);
   }
 
   /* ---------- 验证 Rust 后端连通性（静默调用） ---------- */

@@ -290,7 +290,7 @@ function DbWorkspaceInner({
     void loadSavedConnections();
   }, [loadSavedConnections]);
 
-  // 同步已保存数据库连接列表给 Connect Studio 宿主（更新 #dbBadge 与全局 ⌘K）
+  // 同步已保存数据库连接列表给 Connect Studio 宿主（更新顶栏数量与全局搜索）
   useEffect(() => {
     onConnectionsChange?.(savedConnections);
   }, [savedConnections, onConnectionsChange]);

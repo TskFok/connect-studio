@@ -26,27 +26,27 @@ export const APP_TEMPLATE = `
         <button type="button" data-ws="term" title="终端工作台 (1)">
           <span class="dot ws-dot" aria-hidden="true"></span>
           <span class="ws-lbl">终端</span>
-          <span class="ws-count" id="termBadge" data-empty>0</span>
+          <span class="ws-count" data-empty>0</span>
         </button>
         <button type="button" data-ws="db" class="is-on" aria-current="page" title="数据库工作台 (2)">
           <span class="dot ws-dot" aria-hidden="true"></span>
           <span class="ws-lbl">数据库</span>
-          <span class="ws-count" id="dbBadge" data-empty>0</span>
+          <span class="ws-count" data-empty>0</span>
         </button>
         <button type="button" data-ws="redis" title="Redis 工作台 (3)">
           <span class="dot ws-dot" aria-hidden="true"></span>
           <span class="ws-lbl">Redis</span>
-          <span class="ws-count" id="redisBadge" data-empty>0</span>
+          <span class="ws-count" data-empty>0</span>
         </button>
         <button type="button" data-ws="es" title="Elasticsearch 工作台 (4)">
           <span class="dot ws-dot" aria-hidden="true"></span>
           <span class="ws-lbl">Elasticsearch</span>
-          <span class="ws-count" id="esBadge" data-empty>0</span>
+          <span class="ws-count" data-empty>0</span>
         </button>
         <button type="button" data-ws="api" title="接口工作台 (5)">
           <span class="dot ws-dot" aria-hidden="true"></span>
           <span class="ws-lbl">接口</span>
-          <span class="ws-count" id="apiEndpointBadge" data-empty>0</span>
+          <span class="ws-count" data-empty>0</span>
         </button>
       </nav>
     </div>
