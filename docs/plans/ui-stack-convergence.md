@@ -1,6 +1,6 @@
 # UI 与状态管理技术栈收敛
 
-> 状态：阶段 1（图标统一 + 防扩散护栏）、阶段 2（共享组件库）、阶段 3（db 迁出 antd，antd 已从项目移除）与阶段 4（状态管理按约定收敛）已完成，下一步是阶段 5。
+> 状态：阶段 1（图标统一 + 防扩散护栏）、阶段 2（共享组件库）、阶段 3（db 迁出 antd，antd 已从项目移除）、阶段 4（状态管理按约定收敛）与阶段 5（单一 React root）已完成。剩余的是 Redis 与接口工作台迁移到共享组件库。
 
 ## 1. 现状（2026-12）
 
@@ -12,7 +12,7 @@
 | Redis `redis` | 手写 CSS | 内联 SVG | 组件内 state + 轻量 Context |
 | 接口 `api` | 手写 CSS | 内联 SVG | zustand（4 个 store）+ react-query（历史、收藏、项目树） |
 
-外壳是原生 DOM（`src/main.ts` + `src/views/template.ts`），通过 `src/views/*.ts` 控制器挂载五个独立 React root（统一经 `mountWorkspaceRoot` 包错误边界与错误上报）。主题由外壳写 `data-theme` / `.dark`，再经各控制器 `setTheme` 推给各 root。
+外壳是 `src/views/AppShell.tsx`，与五个工作台在同一个 React root 中；全应用只有 `src/main.tsx` 调用一次 `createRoot`。结构与约定见阶段 5。
 
 ## 2. 目标
 
@@ -22,7 +22,7 @@
   - 后端数据（Tauri 命令的查询结果、需要缓存/失效/重试）→ react-query；
   - 跨组件共享的客户端状态（标签页、选中项、偏好）→ zustand；
   - Context 只用于依赖注入与命令式句柄（如工作台 handle、主题、回调），不承载频繁变化的业务状态。
-- **长期**：外壳改为单一 React root，五个工作台作为常驻（不卸载）的子树，共享主题、快捷键和错误处理。
+- **外壳**：单一 React root，五个工作台作为常驻（不卸载）的子树，共享主题、快捷键和错误处理。
 
 zustand 与 react-query 同时存在本身不是问题——两者职责不同；问题在于同一类数据在不同工作台用了不同方案，以及把业务状态塞进大型 Context。
 
@@ -37,7 +37,7 @@ zustand 与 react-query 同时存在本身不是问题——两者职责不同�
 ### 阶段 2：合并共享组件库（已完成）
 
 - 组件集中在 `src/components/ui`，`cn` 在 `src/lib/utils.ts`，统一用 `@/` 别名导入；终端与 ES 不再各自维护 `components/ui`。
-- Tailwind 入口从终端的 `index.css` 移到 `src/styles/tailwind.css`，由 `main.ts` 插入到 `<body>` 开头，排在所有工作台样式之后。共享焦点样式为 `.ui-focus`，Portal 内容的基础样式为 `.ui-portal`。
+- Tailwind 入口从终端的 `index.css` 移到 `src/styles/tailwind.css`，由 `main.tsx` 插入到 `<body>` 开头，排在所有工作台样式之后。共享焦点样式为 `.ui-focus`，Portal 内容的基础样式为 `.ui-portal`。
 - Preflight 是关闭的，因此共享组件凡用到边框都显式写 `border-solid` 和颜色，不依赖所在工作台的兜底样式。
 - 尺寸差异用变体表达：`Button` 的 `compact` / `compact-sm` / `compact-icon`，`Input`、`Textarea` 的 `size="compact"`。颜色与悬停态以终端为准。
 - 弹窗有两种，按归属选择：
@@ -102,7 +102,7 @@ zustand 与 react-query 同时存在本身不是问题——两者职责不同�
 - 全应用共用 `src/lib/queryClient.ts` 的 `queryClient`。查询键以工作台名开头（`["es", …]`、`["db", …]`、`["api", …]`），清理缓存时按前缀删除，不调用会波及其他工作台的 `clear()`。
 - 默认 `networkMode: "always"`：请求都经由 Tauri 命令发出，目标可能就在本机，浏览器判断为离线时也要执行。默认不重试，窗口获得焦点时不刷新。
 - 写入后用 `refreshQueries(queryKey)` 重新读取。只调用 `invalidateQueries` 时，尚未完成首次加载的查询会沿用旧请求。
-- db 与接口工作台没有 `QueryClientProvider`，查询 hook 显式传入 `queryClient`，写入数据的 store 也能直接刷新；ES 仍用 Provider。阶段 5 合并为单一 root 后加一个 Provider，即可去掉这个参数。
+- `QueryClientProvider` 在 `AppShell` 最外层，查询 hook 不传入 `queryClient`；store 等组件之外的代码直接导入同一个实例。单独渲染带查询的组件时，测试用 `src/test/renderWithQueries` 的 `render`。
 - 两个 vitest 环境的 `setup.ts` 在每个用例后清空共用的 `queryClient`，用例之间不共享缓存。
 
 各工作台：
@@ -134,12 +134,44 @@ zustand 与 react-query 同时存在本身不是问题——两者职责不同�
 
 首屏 JS：外壳入口的静态依赖不变（约 116 KB）；默认打开的数据库工作台连同外壳由 1126 KB 增至 1158 KB（gzip 366 KB → 379 KB），增量是 react-query。
 
-### 阶段 5：单一 React root
+### 阶段 5：单一 React root（已完成）
 
-- 用一个 `AppShell` React 组件替代 `template.ts` + `main.ts` 的 DOM 操作（侧栏、工作台切换、主题、全局快捷键、命令面板、备份视图）。
-- 五个工作台作为常驻子树，用 `hidden`/CSS 显隐，不卸载（保持连接、编辑器、终端会话）。
-- 主题改为 Context，全局快捷键集中注册，错误边界按工作台分层。
-- `src/views/*.ts` 控制器的命令式接口（`openConnection` 等）改为组件 props / ref。
+结构：
+
+```text
+main.tsx                      查询启动失败的工作台，createShell，唯一的 createRoot
+└─ AppShell                   不订阅状态，只渲染一次；最外层是 QueryClientProvider
+   ├─ ShellPart › Titlebar    导航、徽标、环境按钮、主题
+   ├─ WorkspacePane × 5       常驻，用 .is-on 控制显隐
+   │  └─ ErrorScopeContext › WorkspaceErrorBoundary › Suspense › 工作台
+   ├─ ShellPart › CommandPalette
+   ├─ ShellPart › FeatureIntroDialog
+   └─ ShellPart › BackupDialog
+```
+
+状态与接口：
+
+- 外壳状态在 `views/shell.ts` 的 zustand store 中，每次 `createShell` 新建一份；`ShellProvider` 只传递 store 与操作。不用组件 state，是因为“切换后立即执行操作”和快捷键都要同步读到最新状态。组件用 `useShellState(选择器)` 订阅，因此切换工作台只重新渲染切出、切入的两个，徽标、环境和搜索变化不会重新渲染工作台。
+- 工作台组件的属性是 `WorkspaceViewProps`：`active`、`theme`、`host`（回调，引用始终不变）和 `ref`。提供给外壳的操作是 `WorkspaceHandle`，可选方法就是可选能力，外壳不按工作台名称判断。
+- 加载、重试、操作排队和“备份期间不挂载”在 `workspaceSlot.ts`。工作台渲染出错后 `ref` 变为空，期间的操作同样排队，恢复后执行。
+- `flushesBeforeBackup` 标记备份前必须落盘的工作台（ES、接口）：已打开却无法落盘时中止备份，不会遗漏数据。
+
+隔离：
+
+- 错误边界都继承 `ScopedErrorBoundary`，所属名称来自 `ErrorScopeContext`。React 只在根上统一上报，靠边界自带的名称标明来源；`reportsOwnErrors` 的边界已自行上报，统一上报会跳过。
+- `onUncaughtError` 与 `onRecoverableError` 不提供边界，日志标为“应用”，需要从组件堆栈判断来源。
+- 不能用 `<Activity>` 隐藏工作台：它会清理 effect，使终端会话、快捷键和自动保存停止。
+- Portal 中的 React 事件会沿组件树冒泡，因此工作台的祖先节点不绑定任何 React 事件。
+- 全局快捷键集中在 `useGlobalShortcuts`，用 `useLayoutEffect` 注册：监听顺序要早于工作台在 `document` 上的监听，才能阻止同一次 Escape 继续传递。
+
+保留命令式写法的部分：
+
+| 位置 | 理由 |
+| --- | --- |
+| 备份与功能介绍用原生 `<dialog>`，由 ref 打开 | 位于浏览器顶层，自行使背景不可操作；换成共享 `Dialog` 会改动工作台节点的 `aria-hidden` 与滚动状态，外观也会变 |
+| 主题写到 `<html>`（`shell.ts` 的 `applyTheme`） | `<html>` 不在 React 树中；要先写入再通知界面，工作台的 effect 才能读到新的 CSS 变量 |
+| `main.tsx` 插入工具类样式、添加 `is-mac-tauri` | 渲染之前执行一次，与界面状态无关 |
+| `utils/dom.ts` 的 `toast` | 只有接口工作台的环境按钮提示在用；改用共享 `Toaster` 会改变外观，随接口工作台迁移到共享组件库时处理 |
 
 ## 4. 不做什么
 

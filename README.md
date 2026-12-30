@@ -107,7 +107,7 @@ macOS 会记住你的选择。如果之前拒绝了访问，可在「系统设�
 
 ## 技术栈
 
-- **前端**：TypeScript 5、Vite 8、React 19，应用外壳使用原生 DOM，五个工作台为独立挂载的 React 工作区，共用 CSS 变量主题体系。启动时只加载当前工作台，其余在首次打开时加载，之后保持挂载，切换不会中断会话或丢失未保存的内容（[启动耗时记录](docs/startup-performance.md)）
+- **前端**：TypeScript 5、Vite 8、React 19，应用外壳与五个工作台在同一个 React root 中，各有错误边界，共用 CSS 变量主题体系。启动时只加载当前工作台，其余在首次打开时加载，之后保持挂载，切换不会中断会话或丢失未保存的内容（[启动耗时记录](docs/startup-performance.md)）
 - **主要前端依赖**：Monaco Editor、xterm.js、Radix UI（共享组件库）、Tailwind CSS、Zustand、TanStack Query / Virtual
 - **桌面端 / 后端**：Tauri 2、Rust (Edition 2021)、Tokio、reqwest、rustls、russh、rusqlite，IPC 类型绑定由 tauri-specta 生成
 
@@ -123,7 +123,7 @@ connect-studio/
 ├── docs/startup-performance.md # 前端启动耗时的测量方法与结果
 ├── scripts/                   # 发布脚本、ESLint 规则与依赖安全补丁
 ├── src/
-│   ├── main.ts                # 应用启动、工作台切换、快捷键与 URL 调试参数
+│   ├── main.tsx               # 应用启动：查询启动失败的工作台，创建并渲染外壳
 │   ├── components/            # 跨工作台共用的 UI 组件库（ui）、连接管理、连接编辑与错误边界组件
 │   ├── hooks/                 # 共用 Hook（侧边栏拖拽调宽）
 │   ├── ipc/bindings.ts        # tauri-specta 生成的 IPC 类型绑定（npm run bindings 更新）
@@ -133,7 +133,7 @@ connect-studio/
 │   ├── test/                  # 测试初始化与 Monaco 模拟
 │   ├── types/index.ts         # 外壳公共类型定义
 │   ├── utils/                 # DOM 工具、日志脱敏、应用版本与 Monaco 运行时
-│   ├── views/                 # 外壳模板、工作台注册与按需加载、全局搜索与整体备份
+│   ├── views/                 # 外壳组件与状态、工作台注册与按需加载、快捷键、全局搜索与整体备份
 │   └── workspaces/            # terminal / db / redis / es / api
 └── src-tauri/
     ├── Cargo.toml             # Rust 依赖配置
