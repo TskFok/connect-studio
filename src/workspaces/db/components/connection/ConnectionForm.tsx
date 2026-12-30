@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Input } from "@/components/ui/input";
-import { PasswordInput } from "@/components/ui/password-input";
 import {
   Select,
   SelectContent,
@@ -9,6 +8,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { SecretField } from "./SecretField";
 import { SslTlsSection } from "./SslTlsSection";
 import { SshTunnelFields } from "./SshTunnelFields";
 import { bindTextField } from "../../utils/formState";
@@ -21,11 +21,8 @@ import {
 } from "./connectionFormState";
 import { Plug, Save, Zap } from "lucide-react";
 import { useConnectionStore } from "../../stores/connectionStore";
-import type { ConnectionConfig, DatabaseType } from "../../types";
-import {
-  defaultPortForDatabaseType,
-  sameConnectionSettings,
-} from "../../utils/connectionConfig";
+import type { ConnectionInput, DatabaseType } from "../../types";
+import { defaultPortForDatabaseType } from "../../utils/connectionConfig";
 import { toast } from "../../utils/toast";
 import {
   ConnectionEditorBanner,
@@ -128,8 +125,8 @@ export function ConnectionForm() {
     });
   };
 
-  /** 校验通过时返回连接配置，否则标出有问题的字段。 */
-  const submitForm = (): ConnectionConfig | null => {
+  /** 校验通过时返回要提交的配置，否则标出有问题的字段。 */
+  const submitForm = (): ConnectionInput | null => {
     const invalid = Object.keys(invalidFields) as Array<
       keyof ConnectionFormValues
     >;
@@ -151,15 +148,9 @@ export function ConnectionForm() {
 
   const handleSave = async () => {
     const config = submitForm();
-    if (!config || !(await saveConnection(config))) return;
-    const awaitingReconnect = Object.values(
-      useConnectionStore.getState().activeConnections
-    ).some(
-      (conn) =>
-        conn.config.id === config.id &&
-        !sameConnectionSettings(conn.config, config)
-    );
-    if (config.id && awaitingReconnect) {
+    if (!config) return;
+    const saved = await saveConnection(config);
+    if (saved?.needs_reconnect) {
       toast.info("已保存。当前连接仍使用原设置，重新连接后生效");
     }
   };
@@ -167,9 +158,8 @@ export function ConnectionForm() {
   const handleSaveAndConnect = async () => {
     const config = submitForm();
     if (!config) return;
-    // 先确定 ID：建立的连接要能对应到这份已保存的配置，之后编辑时才会重连它。
-    config.id ??= crypto.randomUUID();
-    if (await saveConnection(config)) await connect(config);
+    const saved = await saveConnection(config);
+    if (saved) await connect(saved.id);
   };
 
   const safetyFields = (
@@ -372,15 +362,13 @@ export function ConnectionForm() {
                 )}
               </ConnectionEditorField>
 
-              <ConnectionEditorField label="密码">
-                {(control) => (
-                  <PasswordInput
-                    {...control}
-                    {...bindTextField(values, "password", update)}
-                    placeholder="数据库密码 (可选)"
-                  />
-                )}
-              </ConnectionEditorField>
+              <SecretField
+                label="密码"
+                clearLabel="清空已保存的数据库密码"
+                placeholder="数据库密码 (可选)"
+                draft={values.password}
+                onChange={(password) => update({ password })}
+              />
             </div>
 
             <ConnectionEditorField label={typeMeta.databaseLabel}>

@@ -4,6 +4,7 @@ pub mod clickhouse;
 pub mod clickhouse_ddl;
 mod connect_error;
 pub mod connection;
+pub(crate) mod connection_change;
 pub mod dialect;
 pub mod exact_decimal;
 pub(crate) mod metadata_batch;

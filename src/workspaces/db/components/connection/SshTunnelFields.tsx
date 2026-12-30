@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Input } from "@/components/ui/input";
-import { PasswordInput } from "@/components/ui/password-input";
 import {
   Select,
   SelectContent,
@@ -19,6 +18,7 @@ import { commands } from "../../../../ipc/bindings";
 import { terminalSshHostsErrorMessage } from "../../../../services/terminalSshHosts";
 import { Link, RotateCw } from "lucide-react";
 import { FilePathInput } from "../common/FilePathInput";
+import { SecretField } from "./SecretField";
 import { listTerminalSshHosts } from "../../services/tauriCommands";
 import type { TerminalSshHostSummary } from "../../types";
 import { useDbWorkspaceContext } from "../../workspaceContext";
@@ -112,7 +112,8 @@ export function SshTunnelFields({
       sshHost: target.host,
       sshPort: String(target.port),
       sshUsername: target.username,
-      sshPassword: "",
+      // 原密码属于原来的主机；改回手动填写时，表单会显示为清空，可由用户撤销。
+      sshPassword: { ...values.sshPassword, cleared: true, value: "" },
       sshKeyPath: "",
     });
   };
@@ -289,15 +290,13 @@ export function SshTunnelFields({
 
       {!usingTerminalHost ? (
         <>
-          <ConnectionEditorField label="SSH 密码">
-            {(control) => (
-              <PasswordInput
-                {...control}
-                {...bindTextField(values, "sshPassword", onChange)}
-                placeholder="SSH 密码 (密码认证时填写)"
-              />
-            )}
-          </ConnectionEditorField>
+          <SecretField
+            label="SSH 密码"
+            clearLabel="清空已保存的 SSH 密码"
+            placeholder="SSH 密码 (密码认证时填写)"
+            draft={values.sshPassword}
+            onChange={(sshPassword) => onChange({ sshPassword })}
+          />
 
           <ConnectionEditorField
             label="SSH 私钥路径"

@@ -8,6 +8,7 @@ pub(crate) mod local_paths;
 pub(crate) mod logging;
 pub(crate) mod master_key;
 pub(crate) mod private_files;
+pub(crate) mod secrets;
 pub(crate) mod ssh_transport;
 pub(crate) mod system_proxy;
 pub(crate) mod terminal_hosts;

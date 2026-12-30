@@ -5,7 +5,7 @@ import * as api from "../services/tauriCommands";
 import { useConnectionStore } from "../stores/connectionStore";
 import { emptyConnState, useDatabaseStore } from "../stores/databaseStore";
 import { useTableDataStore } from "../stores/tableDataStore";
-import type { ColumnInfo, ConnectionConfig, TableInfo } from "../types";
+import type { ColumnInfo, ConnectionConfig, ConnectionInput, TableInfo } from "../types";
 
 vi.mock("../services/tauriCommands");
 const mockApi = vi.mocked(api);
@@ -54,8 +54,13 @@ const primaryKeys = (table: string) =>
 async function reconnectTo(path: string) {
   await act(async () => {
     const next = config(path);
-    await useConnectionStore.getState().saveConnection(next);
-    await useConnectionStore.getState().connect(next);
+    const store = useConnectionStore.getState();
+    const result = await store.saveConnection({
+      ...next,
+      password: { action: "clear" },
+      ssl_pkcs12_password: { action: "clear" },
+    } as ConnectionInput);
+    await store.connect(result!.id);
   });
 }
 
@@ -65,15 +70,16 @@ describe("换库重连后已打开的表", () => {
     file = "/old.db";
     let saved = config(file);
     mockApi.saveConnection.mockImplementation(async (next) => {
-      saved = next;
+      saved = config(next.sqlite_path!);
+      return { id: "saved", needs_reconnect: true };
     });
     mockApi.listSavedConnections.mockImplementation(async () => [saved]);
-    mockApi.getDecryptedConnection.mockImplementation(async () => saved);
     mockApi.getSessionInfoCached.mockResolvedValue({
       grant_write_capable: true,
     } as never);
-    mockApi.reconnect.mockImplementation(async (_, next) => {
-      file = next.sqlite_path!;
+    mockApi.reconnect.mockImplementation(async () => {
+      file = saved.sqlite_path!;
+      return { config: saved, change: "target", reconnected: true };
     });
     mockApi.listDatabases.mockResolvedValue(["main"]);
     const tables = ["users", "codes"].map(tableInfo);

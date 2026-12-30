@@ -335,7 +335,7 @@ function CommandPaletteInner({
           onSelect: () => {
             hideConnectionForm();
             onSelectExplorer();
-            void connect(cfg);
+            if (cfg.id) void connect(cfg.id);
             onClose();
           },
         });

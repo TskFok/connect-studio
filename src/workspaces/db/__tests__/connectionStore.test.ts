@@ -17,7 +17,6 @@ vi.mock("@tauri-apps/api/core", () => ({
 // Mock api service
 vi.mock("../services/tauriCommands", () => ({
   listSavedConnections: vi.fn(),
-  getDecryptedConnection: vi.fn(),
   saveConnection: vi.fn(),
   deleteSavedConnection: vi.fn(),
   reorderConnections: vi.fn(),
@@ -30,6 +29,7 @@ vi.mock("../services/tauriCommands", () => ({
   moveConnectionToGroup: vi.fn(),
   testConnection: vi.fn(),
   connect: vi.fn(),
+  reconnect: vi.fn(),
   disconnect: vi.fn(),
   forceDisconnect: vi.fn(),
   pingConnection: vi.fn(),
@@ -45,7 +45,11 @@ const mockSwitchToConnection = vi.fn();
 const mockRemoveConnectionState = vi.fn();
 vi.mock("../stores/tableDataStore", () => ({
   useTableDataStore: {
-    getState: () => ({ reset: vi.fn(), removeConnectionCache: vi.fn() }),
+    getState: () => ({
+      reset: vi.fn(),
+      removeConnectionCache: vi.fn(),
+      pendingChangesCache: {},
+    }),
   },
 }));
 vi.mock("../stores/databaseStore", () => ({
@@ -82,8 +86,17 @@ vi.mock("../stores/databaseStore", () => ({
 }));
 
 import * as api from "../services/tauriCommands";
+import type { ConnectionConfig, ConnectionInput } from "../types";
 
 const mockApi = vi.mocked(api);
+
+/** 表单对已保存配置的提交内容：沿用原密码。 */
+const input = (config: ConnectionConfig): ConnectionInput =>
+  ({
+    ...config,
+    password: { action: "keep" },
+    ssl_pkcs12_password: { action: "clear" },
+  }) as ConnectionInput;
 
 const mockSessionInfo = {
   version: "8.0.0",
@@ -268,7 +281,7 @@ describe("connectionStore", () => {
           host: "localhost",
           port: 3306,
           username: "root",
-          password: "pass",
+          password: "saved" as const,
         },
       ];
       mockApi.listSavedConnections.mockResolvedValue(mockConnections);
@@ -341,19 +354,19 @@ describe("connectionStore", () => {
         host: "localhost",
         port: 3306,
         username: "root",
-        password: "pass",
+        password: "saved" as const,
       };
-      mockApi.saveConnection.mockResolvedValue(undefined);
+      mockApi.saveConnection.mockResolvedValue({
+        id: "1",
+        needs_reconnect: false,
+      });
       mockApi.listSavedConnections.mockResolvedValue([
         { ...config, id: "new-id" },
       ]);
 
-      await useConnectionStore.getState().saveConnection(config);
+      await useConnectionStore.getState().saveConnection(input(config));
 
-      expect(mockApi.saveConnection).toHaveBeenCalledWith({
-        ...config,
-        database_type: "mysql",
-      });
+      expect(mockApi.saveConnection).toHaveBeenCalledWith(input(config));
       const state = useConnectionStore.getState();
       expect(state.savedConnections).toHaveLength(1);
       expect(state.showConnectionForm).toBe(false);
@@ -367,7 +380,7 @@ describe("connectionStore", () => {
         host: "localhost",
         port: 3306,
         username: "root",
-        password: "pass",
+        password: "saved" as const,
         database: "myapp",
       };
       const conn = {
@@ -378,7 +391,7 @@ describe("connectionStore", () => {
           host: "localhost",
           port: 3306,
           username: "root",
-          password: "pass",
+          password: "saved" as const,
           database: "db1",
         },
       };
@@ -388,16 +401,19 @@ describe("connectionStore", () => {
         activeConnection: conn,
       });
 
-      mockApi.saveConnection.mockResolvedValue(undefined);
+      mockApi.saveConnection.mockResolvedValue({
+        id: "1",
+        needs_reconnect: true,
+      });
       mockApi.listSavedConnections.mockResolvedValue([config]);
       mockSelectDatabase.mockResolvedValue(undefined);
 
-      await useConnectionStore.getState().saveConnection(config);
+      await useConnectionStore.getState().saveConnection(input(config));
 
       const state = useConnectionStore.getState();
       // 默认数据库写在后端连接池里，未重连前仍是旧值。
       expect(state.activeConnection?.config.database).toBe("db1");
-      expect(state.activeConnection?.config).not.toHaveProperty("group_id");
+      expect(state.activeConnection?.config.group_id).toBeUndefined();
       expect(mockSelectDatabase).toHaveBeenCalledWith(connId, "myapp");
     });
 
@@ -408,7 +424,7 @@ describe("connectionStore", () => {
         host: "localhost",
         port: 3306,
         username: "root",
-        password: "pass",
+        password: "saved" as const,
       };
       const connId = "conn-456";
       const conn = {
@@ -420,12 +436,15 @@ describe("connectionStore", () => {
         activeConnId: connId,
         activeConnection: conn,
       });
-      mockApi.saveConnection.mockResolvedValue(undefined);
+      mockApi.saveConnection.mockResolvedValue({
+        id: "1",
+        needs_reconnect: false,
+      });
       mockApi.listSavedConnections.mockResolvedValue([
-        { ...config, password: "••••••••", group_id: "current-group" },
+        { ...config, group_id: "current-group" },
       ]);
 
-      await useConnectionStore.getState().saveConnection(config);
+      await useConnectionStore.getState().saveConnection(input(config));
 
       const state = useConnectionStore.getState();
       expect(state.savedConnections[0].group_id).toBe("current-group");
@@ -444,7 +463,7 @@ describe("connectionStore", () => {
         host: "localhost",
         port: 3306,
         username: "root",
-        password: "pass",
+        password: "saved" as const,
         database: "myapp",
       };
       const conn = {
@@ -455,7 +474,7 @@ describe("connectionStore", () => {
           host: "localhost",
           port: 3306,
           username: "root",
-          password: "pass",
+          password: "saved" as const,
         },
       };
       useConnectionStore.setState({
@@ -464,7 +483,10 @@ describe("connectionStore", () => {
         activeConnection: conn,
       });
 
-      mockApi.saveConnection.mockResolvedValue(undefined);
+      mockApi.saveConnection.mockResolvedValue({
+        id: "2",
+        needs_reconnect: false,
+      });
       mockApi.listSavedConnections.mockResolvedValue([
         {
           id: "1",
@@ -476,27 +498,27 @@ describe("connectionStore", () => {
         config,
       ]);
 
-      await useConnectionStore.getState().saveConnection(config);
+      await useConnectionStore.getState().saveConnection(input(config));
 
       expect(mockSelectDatabase).not.toHaveBeenCalled();
     });
   });
 
   describe("connect", () => {
-    it("应该建立连接并更新活跃连接状态", async () => {
-      const config = {
-        id: "1",
-        name: "Test",
-        host: "localhost",
-        port: 3306,
-        username: "root",
-        password: "pass",
-      };
-      mockApi.getDecryptedConnection.mockResolvedValue(config);
-      mockApi.connect.mockResolvedValue("conn-id-123");
-      await useConnectionStore.getState().connect(config);
+    const config = {
+      id: "1",
+      name: "Test",
+      host: "localhost",
+      port: 3306,
+      username: "root",
+      password: "saved" as const,
+    };
 
-      expect(mockApi.getDecryptedConnection).toHaveBeenCalledWith("1");
+    it("应该只凭 ID 建立连接，并使用后端返回的配置", async () => {
+      mockApi.connect.mockResolvedValue({ connId: "conn-id-123", config });
+      await useConnectionStore.getState().connect("1");
+
+      expect(mockApi.connect).toHaveBeenCalledExactlyOnceWith("1");
       expect(mockApi.getSessionInfoCached).toHaveBeenCalledWith(
         "conn-id-123",
         null
@@ -513,98 +535,44 @@ describe("connectionStore", () => {
     });
 
     it("连接失败时应该设置错误信息", async () => {
-      const config = {
-        name: "Test",
-        host: "invalid",
-        port: 3306,
-        username: "root",
-        password: "pass",
-      };
-      mockApi.connect.mockRejectedValue("连接失败");
+      mockApi.connect.mockRejectedValue("连接配置不存在，可能已被删除");
 
-      await useConnectionStore.getState().connect(config);
+      await useConnectionStore.getState().connect("missing");
 
-      // 无 id 时不会调用 getDecryptedConnection
-      expect(mockApi.getDecryptedConnection).not.toHaveBeenCalled();
       const state = useConnectionStore.getState();
       expect(state.activeConnection).toBeNull();
-      expect(state.error).toBe("连接失败");
+      expect(state.loading).toBe(false);
+      expect(state.error).toBe("连接配置不存在，可能已被删除");
     });
 
-    it("SQLite 路径和安全选项一致时应该复用已有连接", async () => {
+    it("同一份配置复用已有连接，内容相同的另一份配置新建连接", async () => {
       const existing = {
-        connId: "sqlite-conn",
-        config: {
-          database_type: "sqlite" as const,
-          name: "Local",
-          host: "",
-          port: 0,
-          username: "",
-          sqlite_path: "/tmp/app.db",
-          read_only: true,
-          skip_dangerous_sql_confirm: false,
-        },
+        connId: "conn-1",
+        config,
         sessionGrantWriteCapable: true,
       };
       useConnectionStore.setState({
-        activeConnections: { "sqlite-conn": existing },
-        activeConnId: "sqlite-conn",
+        activeConnections: { "conn-1": existing },
+        activeConnId: "conn-1",
         activeConnection: existing,
       });
-
-      await useConnectionStore.getState().connect({
-        database_type: "sqlite",
-        name: "Local Copy",
-        host: "",
-        port: 0,
-        username: "",
-        sqlite_path: "/tmp/app.db",
-        read_only: true,
-        skip_dangerous_sql_confirm: false,
+      mockApi.reconnect.mockResolvedValue({
+        config,
+        change: "none",
+        reconnected: false,
+      });
+      mockApi.connect.mockResolvedValue({
+        connId: "conn-2",
+        config: { ...config, id: "2" },
       });
 
+      await useConnectionStore.getState().connect("1");
       expect(mockApi.connect).not.toHaveBeenCalled();
-      expect(useConnectionStore.getState().activeConnId).toBe("sqlite-conn");
-      expect(mockSwitchToConnection).toHaveBeenCalledWith("sqlite-conn");
-    });
+      expect(mockSwitchToConnection).toHaveBeenCalledWith("conn-1");
 
-    it("SQLite 路径不同时应该建立新连接", async () => {
-      const existing = {
-        connId: "sqlite-conn",
-        config: {
-          database_type: "sqlite" as const,
-          name: "Local",
-          host: "",
-          port: 0,
-          username: "",
-          sqlite_path: "/tmp/app.db",
-          read_only: false,
-          skip_dangerous_sql_confirm: false,
-        },
-        sessionGrantWriteCapable: true,
-      };
-      useConnectionStore.setState({
-        activeConnections: { "sqlite-conn": existing },
-        activeConnId: "sqlite-conn",
-        activeConnection: existing,
-      });
-      mockApi.connect.mockResolvedValue("sqlite-conn-2");
-
-      await useConnectionStore.getState().connect({
-        database_type: "sqlite",
-        name: "Other",
-        host: "",
-        port: 0,
-        username: "",
-        sqlite_path: "/tmp/other.db",
-        read_only: false,
-        skip_dangerous_sql_confirm: false,
-      });
-
-      expect(mockApi.connect).toHaveBeenCalledWith(
-        expect.objectContaining({ sqlite_path: "/tmp/other.db" })
-      );
-      expect(useConnectionStore.getState().activeConnId).toBe("sqlite-conn-2");
+      await useConnectionStore.getState().connect("2");
+      expect(mockApi.connect).toHaveBeenCalledExactlyOnceWith("2");
+      expect(useConnectionStore.getState().activeConnId).toBe("conn-2");
     });
   });
 
@@ -618,7 +586,7 @@ describe("connectionStore", () => {
           host: "localhost",
           port: 3306,
           username: "root",
-          password: "pass",
+          password: "saved" as const,
         },
       };
       useConnectionStore.setState({
@@ -652,7 +620,7 @@ describe("connectionStore", () => {
           host: "localhost",
           port: 3306,
           username: "root",
-          password: "pass",
+          password: "saved" as const,
         },
       };
       useConnectionStore.setState({
@@ -726,7 +694,7 @@ describe("connectionStore", () => {
         host: "localhost",
         port: 3306,
         username: "root",
-        password: "pass",
+        password: "saved" as const,
       };
       mockApi.testConnection.mockResolvedValue({
         success: true,
@@ -734,7 +702,7 @@ describe("connectionStore", () => {
         latency_ms: 15,
       });
 
-      const result = await useConnectionStore.getState().testConnection(config);
+      const result = await useConnectionStore.getState().testConnection(input(config));
 
       expect(result.success).toBe(true);
       expect(result.message).toContain("连接成功");
@@ -746,11 +714,11 @@ describe("connectionStore", () => {
         host: "invalid",
         port: 3306,
         username: "root",
-        password: "pass",
+        password: "saved" as const,
       };
       mockApi.testConnection.mockRejectedValue("连接超时");
 
-      const result = await useConnectionStore.getState().testConnection(config);
+      const result = await useConnectionStore.getState().testConnection(input(config));
 
       expect(result.success).toBe(false);
     });
@@ -765,26 +733,30 @@ describe("connectionStore", () => {
       expect(state.editingConnection).toBeNull();
     });
 
-    it("showEditConnectionForm 应该获取解密配置并显示编辑表单", async () => {
+    it("showEditConnectionForm 应该用已保存的脱敏配置显示编辑表单", () => {
       const config = {
         id: "1",
         name: "Test",
         host: "localhost",
         port: 3306,
         username: "root",
-        password: "pass",
+        password: "saved" as const,
       };
-      mockApi.getDecryptedConnection.mockResolvedValue(config);
+      useConnectionStore.setState({ savedConnections: [config] });
 
-      await useConnectionStore.getState().showEditConnectionForm("1");
+      useConnectionStore.getState().showEditConnectionForm("1");
 
-      expect(mockApi.getDecryptedConnection).toHaveBeenCalledWith("1");
       const state = useConnectionStore.getState();
       expect(state.showConnectionForm).toBe(true);
-      expect(state.editingConnection).toEqual({
-        ...config,
-        database_type: "mysql",
-      });
+      expect(state.editingConnection).toEqual(config);
+    });
+
+    it("showEditConnectionForm 找不到配置时报错，不打开表单", () => {
+      useConnectionStore.getState().showEditConnectionForm("missing");
+
+      const state = useConnectionStore.getState();
+      expect(state.showConnectionForm).toBe(false);
+      expect(state.error).toBe("连接配置不存在，可能已被删除");
     });
 
     it("hideConnectionForm 应该关闭表单", () => {
@@ -796,7 +768,7 @@ describe("connectionStore", () => {
           host: "localhost",
           port: 3306,
           username: "root",
-          password: "pass",
+          password: "saved" as const,
         },
       });
 
@@ -826,7 +798,7 @@ describe("connectionStore", () => {
             host: "localhost",
             port: 3306,
             username: "root",
-            password: "pass",
+            password: "saved" as const,
           },
         ],
       });
@@ -849,7 +821,7 @@ describe("connectionStore", () => {
           host: "localhost",
           port: 3306,
           username: "root",
-          password: "pass",
+          password: "saved" as const,
         },
       };
       useConnectionStore.setState({
@@ -914,114 +886,6 @@ describe("connectionStore", () => {
       expect(mockApi.deleteConnectionGroup).toHaveBeenCalledWith("group-1");
       expect(useConnectionStore.getState().connectionGroups).toEqual([]);
       expect(useConnectionStore.getState().savedConnections).toHaveLength(1);
-    });
-  });
-
-  describe("connect 与 SSL 维度", () => {
-    it("同一主机用户名但 ssl_mode 不同应新建连接", async () => {
-      const base = {
-        name: "T",
-        host: "localhost",
-        port: 3306,
-        username: "root",
-        password: "p",
-      };
-      const existing = {
-        connId: "conn-a",
-        config: { ...base, ssl_mode: "disabled" },
-      };
-      useConnectionStore.setState({
-        activeConnections: { "conn-a": existing },
-        activeConnId: "conn-a",
-        activeConnection: existing,
-      });
-      mockApi.connect.mockResolvedValue("conn-b");
-
-      await useConnectionStore
-        .getState()
-        .connect({ ...base, ssl_mode: "required" });
-
-      expect(mockApi.connect).toHaveBeenCalledTimes(1);
-      expect(useConnectionStore.getState().activeConnId).toBe("conn-b");
-    });
-
-    it("同一主机但 read_only 不同应新建连接", async () => {
-      const base = {
-        name: "T",
-        host: "localhost",
-        port: 3306,
-        username: "root",
-        password: "p",
-      };
-      const existing = {
-        connId: "conn-a",
-        config: { ...base, read_only: false as boolean | undefined },
-      };
-      useConnectionStore.setState({
-        activeConnections: { "conn-a": existing },
-        activeConnId: "conn-a",
-        activeConnection: existing,
-      });
-      mockApi.connect.mockResolvedValue("conn-b");
-
-      await useConnectionStore.getState().connect({ ...base, read_only: true });
-
-      expect(mockApi.connect).toHaveBeenCalledTimes(1);
-      expect(useConnectionStore.getState().activeConnId).toBe("conn-b");
-    });
-
-    it("同一会话但数据库类型不同时应新建连接", async () => {
-      const base = {
-        name: "T",
-        host: "localhost",
-        port: 3306,
-        username: "root",
-        password: "p",
-      };
-      const existing = {
-        connId: "conn-a",
-        config: { ...base, database_type: "mysql" as const },
-      };
-      useConnectionStore.setState({
-        activeConnections: { "conn-a": existing },
-        activeConnId: "conn-a",
-        activeConnection: existing,
-      });
-      mockApi.connect.mockResolvedValue("conn-b");
-
-      await useConnectionStore
-        .getState()
-        .connect({ ...base, database_type: "postgres" });
-
-      expect(mockApi.connect).toHaveBeenCalledTimes(1);
-      expect(useConnectionStore.getState().activeConnId).toBe("conn-b");
-    });
-
-    it("同一主机端口但 MySQL 与 ClickHouse 不应复用连接", async () => {
-      const base = {
-        name: "T",
-        host: "localhost",
-        port: 8123,
-        username: "default",
-        password: "p",
-      };
-      const existing = {
-        connId: "conn-a",
-        config: { ...base, database_type: "mysql" as const },
-      };
-      useConnectionStore.setState({
-        activeConnections: { "conn-a": existing },
-        activeConnId: "conn-a",
-        activeConnection: existing,
-      });
-      mockApi.connect.mockResolvedValue("conn-b");
-
-      await useConnectionStore
-        .getState()
-        .connect({ ...base, database_type: "clickhouse" });
-
-      expect(mockApi.connect).toHaveBeenCalledTimes(1);
-      expect(useConnectionStore.getState().activeConnId).toBe("conn-b");
     });
   });
 });

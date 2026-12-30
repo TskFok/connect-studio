@@ -1,3 +1,9 @@
+import type {
+  DbConnection_Deserialize,
+  SecretInput,
+  SecretStatus,
+} from "../../../ipc/bindings";
+
 /** SSH 隧道配置 */
 export interface SshConfig {
   /** SSH 服务器地址 */
@@ -7,7 +13,7 @@ export interface SshConfig {
   /** SSH 用户名 */
   username: string;
   /** SSH 密码 (密码认证) */
-  password?: string;
+  password?: SecretStatus;
   /** SSH 私钥路径 (密钥认证) */
   private_key_path?: string;
   /** 复用终端工作台已保存 SSH 主机 ID（可选） */
@@ -197,7 +203,7 @@ export interface DatabaseSyncProgress {
   total: number;
 }
 
-/** 数据库连接配置 */
+/** 已保存的数据库连接配置；凭据只有是否已保存，原文不会传到前端 */
 export interface ConnectionConfig {
   /** 唯一标识 (保存时自动生成) */
   id?: string;
@@ -212,7 +218,7 @@ export interface ConnectionConfig {
   /** 数据库用户名 */
   username: string;
   /** 数据库密码 (可选) */
-  password?: string;
+  password?: SecretStatus;
   /** 默认数据库 (可选) */
   database?: string;
   /** SQLite 数据库文件路径 */
@@ -226,7 +232,7 @@ export interface ConnectionConfig {
   /** PKCS#12 客户端证书路径（可选） */
   ssl_pkcs12_path?: string;
   /** PKCS#12 密码（可选） */
-  ssl_pkcs12_password?: string;
+  ssl_pkcs12_password?: SecretStatus;
   /** TLS 校验用主机名（经隧道连接 RDS 等时可填） */
   ssl_tls_hostname?: string;
   /** 客户端字符集（SET NAMES），默认服务端行为+后端默认 utf8mb4 */
@@ -240,6 +246,9 @@ export interface ConnectionConfig {
   /** 所属连接分组；undefined 表示未分组 */
   group_id?: string;
 }
+
+/** 表单提交的连接配置；凭据为保留、替换或清空 */
+export type ConnectionInput = DbConnection_Deserialize<SecretInput>;
 
 /** 连接分组 */
 export interface ConnectionGroup {

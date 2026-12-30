@@ -1,7 +1,8 @@
 use crate::db_ws::crypto;
 use crate::db_ws::db::connection::{ConnectionManager, DisconnectMode};
+use crate::db_ws::db::connection_change::ConnectionChange;
 use crate::db_ws::models::types::{
-    redact_connection_secrets, ConnectionConfig, ConnectionGroup, TestResult, PASSWORD_REDACTED,
+    ConnectionConfig, ConnectionGroup, ConnectionInput, SavedConnection, TestResult,
 };
 use crate::db_ws::AppState;
 #[cfg(not(unix))]
@@ -36,11 +37,6 @@ fn parse_connection_storage_json(content: &str) -> Result<ConnectionStorageData,
     }
     serde_json::from_str::<ConnectionStorageData>(content)
         .map_err(|e| format!("解析配置失败: {}", e))
-}
-
-/// 对连接配置中的密码进行脱敏
-pub(crate) fn mask_passwords(config: &mut ConnectionConfig) {
-    redact_connection_secrets(config);
 }
 
 /// 获取连接配置文件路径
@@ -208,8 +204,8 @@ pub(in crate::db_ws) fn load_connection_storage_internal<R: Runtime>(
     )
 }
 
-pub(crate) fn load_saved_connections_internal(
-    app: &AppHandle,
+pub(crate) fn load_saved_connections_internal<R: Runtime>(
+    app: &AppHandle<R>,
 ) -> Result<Vec<ConnectionConfig>, String> {
     Ok(load_connection_storage_internal(app)?.connections)
 }
@@ -379,9 +375,39 @@ pub async fn clear_ssh_known_host(host: String, port: u16) -> Result<bool, Strin
     crate::db_ws::db::ssh_tunnel::clear_known_host(host, port).await
 }
 
-/// 测试数据库连接
+fn find_saved<'a>(
+    connections: &'a [ConnectionConfig],
+    id: &str,
+) -> Result<&'a ConnectionConfig, String> {
+    connections
+        .iter()
+        .find(|config| config.id.as_deref() == Some(id))
+        .ok_or_else(|| "连接配置不存在，可能已被删除".to_string())
+}
+
+/// 还原前端提交的配置，保存与测试共用。带 ID 的配置必须已保存。
+fn resolve_input(
+    connections: &[ConnectionConfig],
+    input: ConnectionInput,
+) -> Result<ConnectionConfig, String> {
+    let saved = match input.id.as_deref() {
+        Some(id) => Some(find_saved(connections, id)?),
+        None => None,
+    };
+    input.resolve(saved)
+}
+
+/// 测试数据库连接；沿用的凭据从已保存的配置中读取
 #[tauri::command]
-pub async fn db_test_connection(config: ConnectionConfig) -> Result<TestResult, String> {
+pub async fn db_test_connection<R: Runtime>(
+    app: AppHandle<R>,
+    config: ConnectionInput,
+) -> Result<TestResult, String> {
+    let connections = match config.id {
+        Some(_) => load_saved_connections_internal(&app)?,
+        None => Vec::new(),
+    };
+    let config = resolve_input(&connections, config)?;
     match ConnectionManager::test_connection(&config).await {
         Ok(latency_ms) => Ok(TestResult {
             success: true,
@@ -396,27 +422,74 @@ pub async fn db_test_connection(config: ConnectionConfig) -> Result<TestResult, 
     }
 }
 
-/// 建立数据库连接
-#[tauri::command]
-pub async fn connect(
-    state: State<'_, AppState>,
-    config: ConnectionConfig,
-) -> Result<String, String> {
-    // 慢速 I/O（SSH 隧道、建池、SELECT 1 测试）在锁外完成，避免阻塞其它连接的所有命令
-    let (conn_id, active) = ConnectionManager::prepare_connection(config).await?;
-    let mut manager = state.connection_manager.lock().await;
-    manager.register(conn_id.clone(), active);
-    Ok(conn_id)
+/// 新建立的连接
+#[derive(Clone, Serialize, specta::Type)]
+#[serde(rename = "DbOpenedConnection")]
+pub struct OpenedConnection {
+    pub conn_id: String,
+    /// 建立连接所用的配置
+    pub config: SavedConnection,
 }
 
-/// 以新配置重建连接并保留连接 ID；失败时原连接继续可用
+/// 按已保存连接的 ID 建立数据库连接
 #[tauri::command]
-pub async fn reconnect(
+pub async fn connect<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    id: String,
+) -> Result<OpenedConnection, String> {
+    let config = find_saved(&load_saved_connections_internal(&app)?, &id)?.clone();
+    // 慢速 I/O（SSH 隧道、建池、SELECT 1 测试）在锁外完成，避免阻塞其它连接的所有命令
+    let (conn_id, active) = ConnectionManager::prepare_connection(config.clone()).await?;
+    let mut manager = state.connection_manager.lock().await;
+    manager.register(conn_id.clone(), active);
+    Ok(OpenedConnection {
+        conn_id,
+        config: config.into(),
+    })
+}
+
+/// 按已保存的配置更新连接的结果
+#[derive(Clone, Serialize, specta::Type)]
+#[serde(rename = "DbReconnectResult")]
+pub struct ReconnectResult {
+    /// 已保存的配置；`reconnected` 为 false 且有差异时尚未生效
+    pub config: SavedConnection,
+    /// 原连接与已保存配置的差异
+    pub change: ConnectionChange,
+    pub reconnected: bool,
+}
+
+/// 已保存的配置与连接不一致时，按新配置重建连接并保留连接 ID；失败时原连接继续可用。
+///
+/// 比较与重连使用同一次读取的配置。新配置指向另一份数据时，
+/// 仅在 `allow_target_change` 为 true 时重连。
+#[tauri::command]
+pub async fn reconnect<R: Runtime>(
+    app: AppHandle<R>,
     state: State<'_, AppState>,
     conn_id: String,
-    config: ConnectionConfig,
-) -> Result<(), String> {
-    ConnectionManager::reconnect_managed(&state.connection_manager, &conn_id, config).await
+    allow_target_change: bool,
+) -> Result<ReconnectResult, String> {
+    let manager = &state.connection_manager;
+    let active = manager.lock().await.active_config(&conn_id).cloned();
+    let active = active.ok_or_else(|| "原连接已断开，请重新连接".to_string())?;
+    let id = active.id.as_deref().unwrap_or_default();
+    let saved = find_saved(&load_saved_connections_internal(&app)?, id)?.clone();
+    let change = ConnectionChange::between(&active, &saved);
+    let reconnected = match change {
+        ConnectionChange::None => false,
+        ConnectionChange::Target => allow_target_change,
+        ConnectionChange::ReadOnly | ConnectionChange::Settings => true,
+    };
+    if reconnected {
+        ConnectionManager::reconnect_managed(manager, &conn_id, saved.clone()).await?;
+    }
+    Ok(ReconnectResult {
+        config: saved.into(),
+        change,
+        reconnected,
+    })
 }
 
 /// 断开数据库连接
@@ -477,56 +550,71 @@ pub async fn check_idle_disconnect(
     .await
 }
 
-fn save_connection_in_storage(storage: &mut ConnectionStorageData, mut config: ConnectionConfig) {
-    match config.id.clone() {
-        None => {
-            config.id = Some(uuid::Uuid::new_v4().to_string());
-            storage.connections.push(config);
+/// 返回写入存储的配置，其中 ID 必有值。
+fn save_connection_in_storage(
+    storage: &mut ConnectionStorageData,
+    input: ConnectionInput,
+) -> Result<ConnectionConfig, String> {
+    let mut config = resolve_input(&storage.connections, input)?;
+    let existing = storage
+        .connections
+        .iter_mut()
+        .find(|saved| config.id.is_some() && saved.id == config.id);
+    if let Some(existing) = existing {
+        if config.group_id.is_none() {
+            config.group_id = existing.group_id.clone();
         }
-        Some(id) => {
-            if let Some(existing) = storage
-                .connections
-                .iter_mut()
-                .find(|c| c.id.as_deref() == Some(&id))
-            {
-                // 编辑时若密码为占位符，保留原密码
-                if config.password.as_deref() == Some(PASSWORD_REDACTED) {
-                    config.password = existing.password.clone();
-                }
-                if let (Some(ref mut new_ssh), Some(ref old_ssh)) = (&mut config.ssh, &existing.ssh)
-                {
-                    if new_ssh.password.as_deref() == Some(PASSWORD_REDACTED) {
-                        new_ssh.password = old_ssh.password.clone();
-                    }
-                }
-                if config.group_id.is_none() {
-                    config.group_id = existing.group_id.clone();
-                }
-                *existing = config;
-            } else {
-                storage.connections.push(config);
-            }
-        }
+        *existing = config.clone();
+    } else {
+        config.id = Some(uuid::Uuid::new_v4().to_string());
+        storage.connections.push(config.clone());
     }
+    Ok(config)
 }
 
-/// 保存连接配置
-#[tauri::command]
-pub async fn db_save_connection(app: AppHandle, config: ConnectionConfig) -> Result<(), String> {
-    let _lock = lock_connection_storage();
-    let mut storage = load_connection_storage_internal(&app)?;
-    save_connection_in_storage(&mut storage, config);
-    save_connection_storage_to_file(&app, &storage)
+/// 保存连接配置的结果
+#[derive(Debug, Clone, Serialize, specta::Type)]
+#[serde(rename = "DbSaveConnectionResult")]
+pub struct SaveConnectionResult {
+    pub id: String,
+    /// 该配置已有打开的连接，且重连后新设置才会生效
+    pub needs_reconnect: bool,
 }
 
-/// 获取所有已保存的连接配置（密码已脱敏，用于列表展示）
+/// 保存连接配置；不带 ID 时新建
 #[tauri::command]
-pub async fn list_saved_connections(app: AppHandle) -> Result<Vec<ConnectionConfig>, String> {
-    let mut connections = load_saved_connections_internal(&app)?;
-    for c in connections.iter_mut() {
-        mask_passwords(c);
-    }
-    Ok(connections)
+pub async fn db_save_connection<R: Runtime>(
+    app: AppHandle<R>,
+    state: State<'_, AppState>,
+    config: ConnectionInput,
+) -> Result<SaveConnectionResult, String> {
+    let saved = {
+        let _lock = lock_connection_storage();
+        let mut storage = load_connection_storage_internal(&app)?;
+        let saved = save_connection_in_storage(&mut storage, config)?;
+        save_connection_storage_to_file(&app, &storage)?;
+        saved
+    };
+    let id = saved.id.clone().unwrap_or_default();
+    let manager = state.connection_manager.lock().await;
+    let needs_reconnect = manager
+        .connection_ids_for_saved(&id)
+        .iter()
+        .filter_map(|conn_id| manager.active_config(conn_id))
+        .any(|active| ConnectionChange::between(active, &saved) != ConnectionChange::None);
+    Ok(SaveConnectionResult {
+        id,
+        needs_reconnect,
+    })
+}
+
+/// 获取所有已保存的连接配置（凭据只返回是否已保存）
+#[tauri::command]
+pub async fn list_saved_connections<R: Runtime>(
+    app: AppHandle<R>,
+) -> Result<Vec<SavedConnection>, String> {
+    let connections = load_saved_connections_internal(&app)?;
+    Ok(connections.into_iter().map(Into::into).collect())
 }
 
 /// 获取连接分组
@@ -611,19 +699,6 @@ pub async fn move_connection_to_group(
     Ok(())
 }
 
-/// 获取指定连接的完整配置（含解密后的密码，仅用于编辑和连接时）
-#[tauri::command]
-pub async fn get_decrypted_connection(
-    app: AppHandle,
-    id: String,
-) -> Result<ConnectionConfig, String> {
-    let connections = load_saved_connections_internal(&app)?;
-    connections
-        .into_iter()
-        .find(|c| c.id.as_deref() == Some(&id))
-        .ok_or_else(|| "连接配置不存在".to_string())
-}
-
 /// 删除已保存的连接配置
 #[tauri::command]
 pub async fn delete_saved_connection(app: AppHandle, id: String) -> Result<(), String> {
@@ -661,9 +736,13 @@ pub async fn db_reorder_connections(app: AppHandle, ids: Vec<String>) -> Result<
 }
 
 #[cfg(test)]
+#[path = "connection_credential_tests.rs"]
+mod credential_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use crate::db_ws::models::types::{DatabaseType, SshConfig};
+    use crate::db_ws::models::types::DatabaseType;
     use base64::{engine::general_purpose::STANDARD as BASE64, Engine};
     use std::fs;
 
@@ -674,6 +753,21 @@ mod tests {
             "host": "localhost",
             "port": 3306,
             "username": "root",
+            "group_id": group_id,
+        }))
+        .unwrap()
+    }
+
+    /// 不带凭据的提交。
+    fn test_input(id: Option<&str>, group_id: Option<&str>) -> ConnectionInput {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "name": "Local",
+            "host": "localhost",
+            "port": 3306,
+            "username": "root",
+            "password": {"action": "clear"},
+            "ssl_pkcs12_password": {"action": "clear"},
             "group_id": group_id,
         }))
         .unwrap()
@@ -691,10 +785,10 @@ mod tests {
         };
         let group = create_group_in_storage(&mut storage, "Servers".to_string()).unwrap();
         storage.connections[1].group_id = Some(group.id.clone());
-        let mut edited = test_connection_config(Some("edited"), None);
+        let mut edited = test_input(Some("edited"), None);
         edited.name = "Renamed".to_string();
 
-        save_connection_in_storage(&mut storage, edited);
+        save_connection_in_storage(&mut storage, edited).unwrap();
 
         let ids: Vec<_> = storage
             .connections
@@ -718,10 +812,8 @@ mod tests {
             .connections
             .push(test_connection_config(Some("edited"), Some(&original.id)));
 
-        save_connection_in_storage(
-            &mut storage,
-            test_connection_config(Some("edited"), Some(&target.id)),
-        );
+        save_connection_in_storage(&mut storage, test_input(Some("edited"), Some(&target.id)))
+            .unwrap();
 
         assert_eq!(storage.connections.len(), 1);
         assert_eq!(storage.connections[0].group_id, Some(target.id));
@@ -734,106 +826,27 @@ mod tests {
             groups: vec![],
         };
 
-        save_connection_in_storage(&mut storage, test_connection_config(None, None));
+        let returned = save_connection_in_storage(&mut storage, test_input(None, None)).unwrap();
 
         assert_eq!(storage.connections.len(), 2);
         assert_eq!(storage.connections[0].id.as_deref(), Some("existing"));
         let saved = &storage.connections[1];
+        assert_eq!(returned.id, saved.id);
         assert!(uuid::Uuid::parse_str(saved.id.as_deref().unwrap()).is_ok());
         assert_eq!(saved.group_id, None);
     }
 
     #[test]
-    fn save_new_connection_with_explicit_id_and_group_keeps_both() {
+    fn save_new_connection_keeps_the_requested_group() {
         let mut storage = ConnectionStorageData {
-            connections: vec![test_connection_config(Some("existing"), None)],
+            connections: vec![],
             groups: vec![],
         };
         let group = create_group_in_storage(&mut storage, "Servers".to_string()).unwrap();
 
-        save_connection_in_storage(
-            &mut storage,
-            test_connection_config(Some("new"), Some(&group.id)),
-        );
+        save_connection_in_storage(&mut storage, test_input(None, Some(&group.id))).unwrap();
 
-        assert_eq!(storage.connections.len(), 2);
-        assert_eq!(storage.connections[0].id.as_deref(), Some("existing"));
-        assert_eq!(storage.connections[1].id.as_deref(), Some("new"));
-        assert_eq!(storage.connections[1].group_id, Some(group.id));
-    }
-
-    #[test]
-    fn test_mask_passwords() {
-        let mut config = ConnectionConfig {
-            id: Some("1".to_string()),
-            database_type: DatabaseType::MySql,
-            name: "test".to_string(),
-            host: "localhost".to_string(),
-            port: 3306,
-            username: "root".to_string(),
-            password: Some("secret123".to_string()),
-            database: None,
-            sqlite_path: None,
-            ssh: Some(SshConfig {
-                host: "sshhost".to_string(),
-                port: 22,
-                username: "sshuser".to_string(),
-                password: Some("sshpass".to_string()),
-                private_key_path: None,
-                terminal_ssh_connection_id: None,
-            }),
-            ssl_mode: None,
-            ssl_ca_path: None,
-            ssl_pkcs12_path: None,
-            ssl_pkcs12_password: Some("pk12secret".to_string()),
-            ssl_tls_hostname: None,
-            client_charset: None,
-            session_init_commands: None,
-            read_only: None,
-            skip_dangerous_sql_confirm: None,
-            group_id: None,
-        };
-
-        mask_passwords(&mut config);
-
-        assert_eq!(config.password, Some(PASSWORD_REDACTED.to_string()));
-        assert_eq!(
-            config.ssh.as_ref().unwrap().password,
-            Some(PASSWORD_REDACTED.to_string())
-        );
-        assert_eq!(
-            config.ssl_pkcs12_password,
-            Some(PASSWORD_REDACTED.to_string())
-        );
-    }
-
-    #[test]
-    fn test_mask_passwords_empty() {
-        let mut config = ConnectionConfig {
-            id: Some("1".to_string()),
-            database_type: DatabaseType::MySql,
-            name: "test".to_string(),
-            host: "localhost".to_string(),
-            port: 3306,
-            username: "root".to_string(),
-            password: None,
-            database: None,
-            sqlite_path: None,
-            ssh: None,
-            ssl_mode: None,
-            ssl_ca_path: None,
-            ssl_pkcs12_path: None,
-            ssl_pkcs12_password: None,
-            ssl_tls_hostname: None,
-            client_charset: None,
-            session_init_commands: None,
-            read_only: None,
-            skip_dangerous_sql_confirm: None,
-            group_id: None,
-        };
-
-        mask_passwords(&mut config);
-        assert!(config.password.is_none());
+        assert_eq!(storage.connections[0].group_id, Some(group.id));
     }
 
     #[test]

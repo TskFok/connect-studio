@@ -204,7 +204,7 @@ export function DbConnectionHub({ onOpenExplorer }: DbConnectionHubProps) {
         onOpenExplorer?.();
         return;
       }
-      void connect(item);
+      if (item.id) void connect(item.id);
     },
     [activeConnections, activeConnId, switchActive, hideConnectionForm, onOpenExplorer, connect],
   );

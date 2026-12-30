@@ -1,5 +1,4 @@
 import { Input } from "@/components/ui/input";
-import { PasswordInput } from "@/components/ui/password-input";
 import {
   Select,
   SelectContent,
@@ -13,6 +12,7 @@ import {
   ConnectionEditorSection,
 } from "../../../../components/connection-editor/ConnectionEditor";
 import { FilePathInput } from "../common/FilePathInput";
+import { SecretField } from "./SecretField";
 import { bindTextField, type FormErrors } from "../../utils/formState";
 import type { SslFormValues } from "./connectionFormState";
 
@@ -137,15 +137,13 @@ export function SslTlsSection({
           )}
         </ConnectionEditorField>
 
-        <ConnectionEditorField label="PKCS#12 密码（可选）">
-          {(control) => (
-            <PasswordInput
-              {...control}
-              {...bindTextField(values, "sslPkcs12Password", onChange)}
-              placeholder="若归档有密码请填写"
-            />
-          )}
-        </ConnectionEditorField>
+        <SecretField
+          label="PKCS#12 密码（可选）"
+          clearLabel="清空已保存的 PKCS#12 密码"
+          placeholder="若归档有密码请填写"
+          draft={values.sslPkcs12Password}
+          onChange={(sslPkcs12Password) => onChange({ sslPkcs12Password })}
+        />
 
         <ConnectionEditorField label="TLS 校验主机名（可选）">
           {(control) => (

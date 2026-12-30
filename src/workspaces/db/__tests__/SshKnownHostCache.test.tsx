@@ -11,6 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SshTunnelFields } from "../components/connection/SshTunnelFields";
 import type { SshTunnelFormValues } from "../components/connection/connectionFormState";
+import { secretDraft } from "../components/connection/secretDraft";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
@@ -29,7 +30,7 @@ function renderSshFields(
       sshHost: "",
       sshPort: "",
       sshUsername: "",
-      sshPassword: "",
+      sshPassword: secretDraft(),
       sshKeyPath: "",
       ...initialValues,
     });

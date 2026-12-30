@@ -212,7 +212,7 @@ export function AppTitlebar({
                   key={cfg.id ?? index}
                   onSelect={() => {
                     hideConnectionForm();
-                    void connect(cfg);
+                    if (cfg.id) void connect(cfg.id);
                   }}
                 >
                   <Plug />

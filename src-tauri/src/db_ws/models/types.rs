@@ -1,8 +1,7 @@
+pub use crate::shared::secrets::REDACTED as PASSWORD_REDACTED;
+use crate::shared::secrets::{SecretInput, SecretStatus};
 use serde::{Deserialize, Serialize};
-use std::fmt;
-
-/// 日志 / Debug 输出中的密码占位符
-pub const PASSWORD_REDACTED: &str = "••••••••";
+use std::{convert::Infallible, fmt};
 
 fn redact_secret(value: &Option<String>) -> Option<String> {
     value
@@ -11,7 +10,7 @@ fn redact_secret(value: &Option<String>) -> Option<String> {
         .map(|_| PASSWORD_REDACTED.to_string())
 }
 
-/// 将连接配置中的密码字段替换为占位符（列表展示、日志输出）
+/// 将连接配置中的密码字段替换为占位符
 pub fn redact_connection_secrets(config: &mut ConnectionConfig) {
     if redact_secret(&config.password).is_some() {
         config.password = Some(PASSWORD_REDACTED.to_string());
@@ -232,9 +231,13 @@ pub struct DatabaseSyncExecutionResult {
     pub latest_compare_result: Option<DatabaseCompareResult>,
 }
 
-/// 数据库连接配置
+/// 数据库连接配置，`S` 决定凭据的形态。
+///
+/// 三种形态共用同一份字段：存储与备份用 [`ConnectionConfig`]，前端提交用 [`ConnectionInput`]，
+/// 返回前端用 [`SavedConnection`]。只有第一种含明文，不能作为命令的参数或返回值。
 #[derive(Clone, Serialize, Deserialize, specta::Type)]
-pub struct ConnectionConfig {
+#[serde(rename = "DbConnection")]
+pub struct Connection<S> {
     /// 唯一标识 (保存时自动生成)
     pub id: Option<String>,
     /// 数据库类型；旧配置缺省时等同 MySQL
@@ -249,14 +252,14 @@ pub struct ConnectionConfig {
     /// 数据库用户名
     pub username: String,
     /// 数据库密码 (可选)
-    pub password: Option<String>,
+    pub password: S,
     /// 默认数据库 (可选)
     pub database: Option<String>,
     /// SQLite 数据库文件路径
     #[serde(default)]
     pub sqlite_path: Option<String>,
     /// SSH 隧道配置 (None 表示直连)
-    pub ssh: Option<SshConfig>,
+    pub ssh: Option<SshSettings<S>>,
     /// SSL 模式: `disabled` / `required` / `verify_ca` / `verify_identity` / `required_insecure`（可选，缺省等同 disabled）
     #[serde(default)]
     pub ssl_mode: Option<String>,
@@ -267,8 +270,7 @@ pub struct ConnectionConfig {
     #[serde(default)]
     pub ssl_pkcs12_path: Option<String>,
     /// PKCS#12 归档密码（可选）
-    #[serde(default)]
-    pub ssl_pkcs12_password: Option<String>,
+    pub ssl_pkcs12_password: S,
     /// TLS 校验时使用的主机名（经隧道连接时可填目标 MySQL 主机名）
     #[serde(default)]
     pub ssl_tls_hostname: Option<String>,
@@ -289,6 +291,82 @@ pub struct ConnectionConfig {
     pub group_id: Option<String>,
 }
 
+/// 完整的连接配置，含明文凭据。
+pub type ConnectionConfig = Connection<Option<String>>;
+/// 前端提交的连接配置，凭据为修改意图。
+pub type ConnectionInput = Connection<SecretInput>;
+/// 返回前端的连接配置，凭据只有是否已保存。
+pub type SavedConnection = Connection<SecretStatus>;
+
+impl<S> Connection<S> {
+    /// 逐项转换凭据，其余字段不变。新增凭据字段时须在此处理。
+    fn try_map_secrets<T, E>(
+        self,
+        mut map: impl FnMut(SecretField, S) -> Result<T, E>,
+    ) -> Result<Connection<T>, E> {
+        Ok(Connection {
+            id: self.id,
+            database_type: self.database_type,
+            name: self.name,
+            host: self.host,
+            port: self.port,
+            username: self.username,
+            password: map(SecretField::Database, self.password)?,
+            database: self.database,
+            sqlite_path: self.sqlite_path,
+            ssh: match self.ssh {
+                Some(ssh) => Some(SshSettings {
+                    host: ssh.host,
+                    port: ssh.port,
+                    username: ssh.username,
+                    password: map(SecretField::Ssh, ssh.password)?,
+                    private_key_path: ssh.private_key_path,
+                    terminal_ssh_connection_id: ssh.terminal_ssh_connection_id,
+                }),
+                None => None,
+            },
+            ssl_mode: self.ssl_mode,
+            ssl_ca_path: self.ssl_ca_path,
+            ssl_pkcs12_path: self.ssl_pkcs12_path,
+            ssl_pkcs12_password: map(SecretField::Pkcs12, self.ssl_pkcs12_password)?,
+            ssl_tls_hostname: self.ssl_tls_hostname,
+            client_charset: self.client_charset,
+            session_init_commands: self.session_init_commands,
+            read_only: self.read_only,
+            skip_dangerous_sql_confirm: self.skip_dangerous_sql_confirm,
+            group_id: self.group_id,
+        })
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SecretField {
+    Database,
+    Ssh,
+    Pkcs12,
+}
+
+impl ConnectionInput {
+    /// 用已保存的配置还原“保留”的凭据；`saved` 为 `None` 表示新建。
+    pub fn resolve(self, saved: Option<&ConnectionConfig>) -> Result<ConnectionConfig, String> {
+        self.try_map_secrets(|field, input| {
+            input.resolve(saved.map(|saved| match field {
+                SecretField::Database => &saved.password,
+                SecretField::Ssh => saved.ssh.as_ref().map_or(&None, |ssh| &ssh.password),
+                SecretField::Pkcs12 => &saved.ssl_pkcs12_password,
+            }))
+        })
+    }
+}
+
+impl From<ConnectionConfig> for SavedConnection {
+    fn from(config: ConnectionConfig) -> Self {
+        let Ok(saved) =
+            config.try_map_secrets(|_, secret| Ok::<_, Infallible>(SecretStatus::of(&secret)));
+        saved
+    }
+}
+
 /// 连接分组
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename = "DbConnectionGroup")]
@@ -299,10 +377,10 @@ pub struct ConnectionGroup {
     pub collapsed: bool,
 }
 
-/// SSH 隧道配置
+/// SSH 隧道配置，`S` 的含义见 [`Connection`]。
 #[derive(Clone, Serialize, Deserialize, specta::Type)]
 #[serde(rename = "DbSshConfig")]
-pub struct SshConfig {
+pub struct SshSettings<S> {
     /// SSH 服务器地址
     pub host: String,
     /// SSH 服务器端口
@@ -310,13 +388,15 @@ pub struct SshConfig {
     /// SSH 用户名
     pub username: String,
     /// SSH 密码 (密码认证)
-    pub password: Option<String>,
+    pub password: S,
     /// SSH 私钥路径 (密钥认证)
     pub private_key_path: Option<String>,
     /// 复用 Connect Studio 终端工作台已保存 SSH 主机 ID（可选）
     #[serde(default)]
     pub terminal_ssh_connection_id: Option<String>,
 }
+
+pub type SshConfig = SshSettings<Option<String>>;
 
 impl fmt::Debug for SshConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

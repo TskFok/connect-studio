@@ -1,6 +1,8 @@
 import { Channel } from "@tauri-apps/api/core";
 import {
   commands,
+  type DbConnectionChange,
+  type DbSaveConnectionResult,
   type SqlScriptSummary,
   type Value,
 } from "../../../ipc/bindings";
@@ -13,6 +15,7 @@ import {
 import type {
   ConnectionConfig,
   ConnectionGroup,
+  ConnectionInput,
   TestResult,
   DatabaseInfo,
   DatabaseTableList,
@@ -82,19 +85,22 @@ export async function listTerminalSshHosts(): Promise<TerminalSshHostSummary[]> 
 }
 
 /**
- * 测试数据库连接
+ * 测试数据库连接；保留的凭据由后端从已保存的配置中读取
  */
 export async function testConnection(
-  config: ConnectionConfig
+  config: ConnectionInput
 ): Promise<TestResult> {
   return commands.dbTestConnection(config);
 }
 
 /**
- * 建立数据库连接，返回连接 ID
+ * 按已保存连接的 ID 建立数据库连接，返回运行时连接 ID 与所用的配置
  */
-export async function connect(config: ConnectionConfig): Promise<string> {
-  return commands.connect(config);
+export async function connect(
+  id: string
+): Promise<{ connId: string; config: ConnectionConfig }> {
+  const opened = await commands.connect(id);
+  return { connId: opened.conn_id, config: opened.config as ConnectionConfig };
 }
 
 /** 将 UTF-8 文本写入用户选择的绝对路径 */
@@ -124,14 +130,23 @@ export async function cancelBinaryExport(exportId: string): Promise<void> {
   await commands.cancelBinaryExport(exportId);
 }
 
+export interface ReconnectResult {
+  /** 已保存的配置；有差异而未重连时尚未生效 */
+  config: ConnectionConfig;
+  change: DbConnectionChange;
+  reconnected: boolean;
+}
+
 /**
- * 以新配置重建连接并保留连接 ID；失败时原连接继续可用
+ * 已保存的配置有变化时重建连接并保留连接 ID；失败时原连接继续可用。
+ * 新配置指向另一个数据库时，仅在 `allowTargetChange` 为 true 时重连。
  */
 export async function reconnect(
   connId: string,
-  config: ConnectionConfig
-): Promise<void> {
-  await commands.reconnect(connId, config);
+  allowTargetChange: boolean
+): Promise<ReconnectResult> {
+  const result = await commands.reconnect(connId, allowTargetChange);
+  return { ...result, config: result.config as ConnectionConfig };
 }
 
 /**
@@ -185,14 +200,16 @@ export async function checkIdleDisconnect(
 }
 
 /**
- * 保存连接配置
+ * 保存连接配置，返回连接 ID；不带 ID 时新建
  */
-export async function saveConnection(config: ConnectionConfig): Promise<void> {
-  await commands.dbSaveConnection(config);
+export async function saveConnection(
+  config: ConnectionInput
+): Promise<DbSaveConnectionResult> {
+  return commands.dbSaveConnection(config);
 }
 
 /**
- * 获取所有已保存的连接配置（密码已脱敏）
+ * 获取所有已保存的连接配置（凭据只有是否已保存）
  */
 export async function listSavedConnections(): Promise<ConnectionConfig[]> {
   if (isNonTauriBrowserPreview()) return [];
@@ -270,15 +287,6 @@ export async function moveConnectionToGroup(
   orderedIds: string[]
 ): Promise<void> {
   await commands.moveConnectionToGroup(connectionId, groupId, orderedIds);
-}
-
-/**
- * 获取指定连接的完整配置（含解密后的密码，用于编辑和连接）
- */
-export async function getDecryptedConnection(
-  id: string
-): Promise<ConnectionConfig> {
-  return (await commands.getDecryptedConnection(id)) as ConnectionConfig;
 }
 
 /**

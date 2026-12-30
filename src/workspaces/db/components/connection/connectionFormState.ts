@@ -1,4 +1,8 @@
-import type { ConnectionConfig, DatabaseType } from "../../types";
+import type {
+  ConnectionConfig,
+  ConnectionInput,
+  DatabaseType,
+} from "../../types";
 import {
   defaultPortForDatabaseType,
   hasEnabledSsl,
@@ -6,12 +10,13 @@ import {
   normalizeSslMode,
 } from "../../utils/connectionConfig";
 import type { FormErrors } from "../../utils/formState";
+import { secretDraft, secretInput, type SecretDraft } from "./secretDraft";
 
 export interface SslFormValues {
   sslMode: string;
   sslCaPath: string;
   sslPkcs12Path: string;
-  sslPkcs12Password: string;
+  sslPkcs12Password: SecretDraft;
   sslTlsHostname: string;
 }
 
@@ -21,7 +26,7 @@ export interface SshTunnelFormValues {
   sshHost: string;
   sshPort: string;
   sshUsername: string;
-  sshPassword: string;
+  sshPassword: SecretDraft;
   sshKeyPath: string;
 }
 
@@ -33,7 +38,7 @@ export interface ConnectionFormValues
   host: string;
   port: string;
   username: string;
-  password: string;
+  password: SecretDraft;
   database: string;
   sqlitePath: string;
   useSsl: boolean;
@@ -66,21 +71,21 @@ export function connectionFormValues(
     host: config?.host ?? "",
     port: String(config?.port ?? defaultPortForDatabaseType(databaseType)),
     username: config?.username ?? "",
-    password: config?.password ?? "",
+    password: secretDraft(config?.password),
     database: config?.database ?? "",
     sqlitePath: config?.sqlite_path ?? "",
     useSsl,
     sslMode: useSsl ? normalizeSslMode(config?.ssl_mode) : "required",
     sslCaPath: config?.ssl_ca_path ?? "",
     sslPkcs12Path: config?.ssl_pkcs12_path ?? "",
-    sslPkcs12Password: config?.ssl_pkcs12_password ?? "",
+    sslPkcs12Password: secretDraft(config?.ssl_pkcs12_password),
     sslTlsHostname: config?.ssl_tls_hostname ?? "",
     useSsh: Boolean(ssh),
     terminalSshConnectionId: ssh?.terminal_ssh_connection_id ?? "",
     sshHost: ssh?.host ?? "",
     sshPort: String(ssh?.port ?? 22),
     sshUsername: ssh?.username ?? "",
-    sshPassword: ssh?.password ?? "",
+    sshPassword: secretDraft(ssh?.password),
     sshKeyPath: ssh?.private_key_path ?? "",
     clientCharset: config?.client_charset ?? "",
     sessionInitLines: config?.session_init_commands?.join("\n") ?? "",
@@ -135,11 +140,11 @@ export function validateConnectionForm(
   return errors;
 }
 
-/** 由已通过校验的表单值生成连接配置，沿用原连接的 id 与分组。 */
+/** 由已通过校验的表单值生成提交内容，沿用原连接的 id 与分组；不再使用的凭据一律清空。 */
 export function buildConnectionConfig(
   values: ConnectionFormValues,
   editing: ConnectionConfig | null
-): ConnectionConfig {
+): ConnectionInput {
   const groupId = editing?.group_id;
   const identity = {
     id: editing?.id,
@@ -154,19 +159,22 @@ export function buildConnectionConfig(
       host: "",
       port: 0,
       username: "",
+      password: { action: "clear" },
+      ssl_pkcs12_password: { action: "clear" },
       sqlite_path: values.sqlitePath.trim(),
       read_only: values.readOnly,
       skip_dangerous_sql_confirm: values.skipDangerousSql,
     };
   }
 
-  const config: ConnectionConfig = {
+  const config: ConnectionInput = {
     ...identity,
     database_type: values.databaseType,
     host: values.host,
     port: Number(values.port),
     username: values.username,
-    password: values.password || undefined,
+    password: secretInput(values.password),
+    ssl_pkcs12_password: { action: "clear" },
     database: values.database || undefined,
   };
 
@@ -178,9 +186,12 @@ export function buildConnectionConfig(
       username: values.sshUsername,
       // 复用终端主机时凭据由终端工作台保管，不在这里重复保存。
       ...(terminalId
-        ? { terminal_ssh_connection_id: terminalId }
+        ? {
+            password: { action: "clear" },
+            terminal_ssh_connection_id: terminalId,
+          }
         : {
-            password: values.sshPassword || undefined,
+            password: secretInput(values.sshPassword),
             private_key_path: values.sshKeyPath || undefined,
           }),
     };
@@ -193,9 +204,7 @@ export function buildConnectionConfig(
     const pkcs12Path = values.sslPkcs12Path.trim();
     if (pkcs12Path) {
       config.ssl_pkcs12_path = pkcs12Path;
-      if (values.sslPkcs12Password) {
-        config.ssl_pkcs12_password = values.sslPkcs12Password;
-      }
+      config.ssl_pkcs12_password = secretInput(values.sslPkcs12Password);
     }
     const tlsHostname = values.sslTlsHostname.trim();
     if (tlsHostname) config.ssl_tls_hostname = tlsHostname;

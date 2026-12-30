@@ -232,13 +232,7 @@ describe("App 根订阅和侧栏拖动", () => {
       await mountApp();
 
       await act(async () => {
-        await useConnectionStore.getState().connect({
-          name: "连接 B",
-          host: "database-b.internal",
-          port: 3306,
-          username: "root",
-          ssh: { host: "jump-b.example.com", port: 22, username: "deploy" },
-        });
+        await useConnectionStore.getState().connect("b");
       });
 
       expect(useConnectionStore.getState().activeConnId).toBe("conn-a");
@@ -268,9 +262,7 @@ describe("App 根订阅和侧栏拖动", () => {
     await mountApp();
 
     await act(async () => {
-      await useConnectionStore
-        .getState()
-        .connect({ name: "X", host: "x", port: 3306, username: "root" });
+      await useConnectionStore.getState().connect("x");
     });
 
     expect(screen.getByText(error)).toBeInTheDocument();
@@ -415,7 +407,7 @@ describe("App 根订阅和侧栏拖动", () => {
     vi.useFakeTimers();
 
     vi.mocked(api.connect).mockRejectedValue(long);
-    await act(() => useConnectionStore.getState().connect(config));
+    await act(() => useConnectionStore.getState().connect("saved"));
     await settle();
     expect(screen.getAllByText(long)).toHaveLength(1);
 
@@ -426,7 +418,7 @@ describe("App 根订阅和侧栏拖动", () => {
     );
     let retry!: Promise<void>;
     act(() => {
-      retry = useConnectionStore.getState().connect(config);
+      retry = useConnectionStore.getState().connect("saved");
     });
     await act(() => vi.advanceTimersByTimeAsync(50));
     await act(async () => {
@@ -436,14 +428,14 @@ describe("App 根订阅和侧栏拖动", () => {
     await settle();
     expect(screen.getAllByText(long)).toHaveLength(1);
 
-    let finish!: (connId: string) => void;
+    let finish!: (opened: Awaited<ReturnType<typeof api.connect>>) => void;
     vi.mocked(api.connect).mockReturnValue(
       new Promise((resolve) => (finish = resolve))
     );
     vi.mocked(api.getSessionInfoCached).mockRejectedValue("未提供");
     let pending!: Promise<void>;
     act(() => {
-      pending = useConnectionStore.getState().connect(config);
+      pending = useConnectionStore.getState().connect("saved");
     });
     await settle();
     expect(screen.queryByText(long)).toBeNull();
@@ -453,7 +445,7 @@ describe("App 根订阅和侧栏拖动", () => {
     act(() => useConnectionStore.setState({ error: unrelated }));
     await settle();
     await act(async () => {
-      finish("conn-new");
+      finish({ connId: "conn-new", config });
       await pending;
     });
     await settle();
@@ -474,20 +466,24 @@ describe("App 根订阅和侧栏拖动", () => {
     };
     await showLongError();
 
-    vi.mocked(api.getDecryptedConnection).mockRejectedValueOnce("读取失败");
-    await act(() => showEditConnectionForm("saved"));
+    const missing = "连接配置不存在，可能已被删除";
+    act(() => showEditConnectionForm("saved"));
     await settle();
-    expect(screen.getByText("读取失败")).toBeInTheDocument();
+    expect(screen.getByText(missing)).toBeInTheDocument();
     expect(screen.getByText(long)).toBeInTheDocument();
 
-    vi.mocked(api.getDecryptedConnection).mockResolvedValue({
-      id: "saved",
-      name: "测试库",
-      host: "database.internal",
-      port: 1433,
-      username: "sa",
+    useConnectionStore.setState({
+      savedConnections: [
+        {
+          id: "saved",
+          name: "测试库",
+          host: "database.internal",
+          port: 1433,
+          username: "sa",
+        },
+      ],
     });
-    await act(() => showEditConnectionForm("saved"));
+    act(() => showEditConnectionForm("saved"));
     await settle();
     expect(useConnectionStore.getState().showConnectionForm).toBe(true);
     expect(screen.queryByText(long)).toBeNull();
@@ -497,7 +493,7 @@ describe("App 根订阅和侧栏拖动", () => {
     act(() => hideConnectionForm());
     await settle();
     expect(screen.getByText(long)).toBeInTheDocument();
-    await act(() => showEditConnectionForm("saved"));
+    act(() => showEditConnectionForm("saved"));
     await settle();
     expect(screen.queryByText(long)).toBeNull();
   });
@@ -525,14 +521,18 @@ describe("App 根订阅和侧栏拖动", () => {
     await settle();
     expect(screen.getByText(long)).toBeInTheDocument();
 
-    vi.mocked(api.getDecryptedConnection).mockResolvedValue({
-      id: "saved",
-      name: "测试库",
-      host: "database.internal",
-      port: 1433,
-      username: "sa",
+    useConnectionStore.setState({
+      savedConnections: [
+        {
+          id: "saved",
+          name: "测试库",
+          host: "database.internal",
+          port: 1433,
+          username: "sa",
+        },
+      ],
     });
-    await act(() => showEditConnectionForm("saved"));
+    act(() => showEditConnectionForm("saved"));
     await settle();
     await showLongError();
     act(() => showNewConnectionForm());

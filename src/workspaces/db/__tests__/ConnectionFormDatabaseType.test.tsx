@@ -20,7 +20,6 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 
 vi.mock("../services/tauriCommands", () => ({
   listSavedConnections: vi.fn(),
-  getDecryptedConnection: vi.fn(),
   saveConnection: vi.fn(),
   deleteSavedConnection: vi.fn(),
   reorderConnections: vi.fn(),
@@ -33,6 +32,7 @@ vi.mock("../services/tauriCommands", () => ({
   moveConnectionToGroup: vi.fn(),
   testConnection: vi.fn(),
   connect: vi.fn(),
+  reconnect: vi.fn(),
   disconnect: vi.fn(),
   forceDisconnect: vi.fn(),
   pingConnection: vi.fn(),
@@ -43,6 +43,11 @@ vi.mock("../services/tauriCommands", () => ({
 
 const mockApi = vi.mocked(api);
 const mockOpen = vi.mocked(open);
+
+const clear = { action: "clear" } as const;
+/** 未填写任何凭据时提交的内容。 */
+const noSecrets = { password: clear, ssl_pkcs12_password: clear };
+const savedResult = { id: "saved", needs_reconnect: false };
 
 async function selectFile(name: string) {
   // 等待文件对话框的 Promise 回调和 React 更新，包括取消选择的情况。
@@ -289,7 +294,7 @@ describe("ConnectionForm database type defaults", () => {
           host: "jump.internal",
           port: 2202,
           username: "deploy",
-          password: "secret",
+          password: "saved",
           private_key_path: "/tmp/id_rsa",
         },
       },
@@ -373,7 +378,7 @@ describe("ConnectionForm database type defaults", () => {
   });
 
   it("取消 SSL 与 SSH 选项后保存时移除原配置", async () => {
-    mockApi.saveConnection.mockResolvedValue(undefined);
+    mockApi.saveConnection.mockResolvedValue(savedResult);
     mockApi.listSavedConnections.mockResolvedValue([]);
     useConnectionStore.setState({
       editingConnection: {
@@ -405,7 +410,7 @@ describe("ConnectionForm database type defaults", () => {
         host: "db.internal",
         port: 5432,
         username: "postgres",
-        password: undefined,
+        ...noSecrets,
         database: undefined,
       });
       expect(mockApi.saveConnection.mock.calls[0][0]).not.toHaveProperty(
@@ -415,7 +420,7 @@ describe("ConnectionForm database type defaults", () => {
   });
 
   it("未展开高级设置就保存时，保留原有字符集、会话 SQL 与安全设置", async () => {
-    mockApi.saveConnection.mockResolvedValue(undefined);
+    mockApi.saveConnection.mockResolvedValue(savedResult);
     mockApi.listSavedConnections.mockResolvedValue([]);
     const config = {
       id: "advanced",
@@ -435,29 +440,45 @@ describe("ConnectionForm database type defaults", () => {
     fireEvent.click(screen.getByRole("button", { name: /保存$/ }));
 
     await waitFor(() => {
-      expect(mockApi.saveConnection).toHaveBeenCalledWith(config);
+      expect(mockApi.saveConnection).toHaveBeenCalledWith({
+        ...config,
+        ...noSecrets,
+      });
     });
   });
 
-  it("新建连接保存并连接时，建立的连接对应到已保存的配置", async () => {
-    mockApi.saveConnection.mockResolvedValue(undefined);
-    mockApi.listSavedConnections.mockResolvedValue([]);
-    mockApi.getDecryptedConnection.mockImplementation(async () => {
-      return mockApi.saveConnection.mock.calls[0][0];
+  it("新建连接保存并连接时，按后端返回的 ID 连接", async () => {
+    const config = {
+      id: "generated",
+      name: "新连接",
+      host: "db.example.com",
+      port: 3306,
+      username: "root",
+      password: "saved" as const,
+    };
+    mockApi.saveConnection.mockResolvedValue({
+      id: "generated",
+      needs_reconnect: false,
     });
-    mockApi.connect.mockResolvedValue("conn-new");
+    mockApi.listSavedConnections.mockResolvedValue([config]);
+    mockApi.connect.mockResolvedValue({ connId: "conn-new", config });
     render(<ConnectionForm />);
     fillRequiredFields();
+    fireEvent.change(screen.getByLabelText("密码"), {
+      target: { value: "typed" },
+    });
 
     fireEvent.click(screen.getByRole("button", { name: "保存并连接" }));
 
     await waitFor(() =>
       expect(useConnectionStore.getState().activeConnId).toBe("conn-new")
     );
-    const savedId = mockApi.saveConnection.mock.calls[0][0].id;
-    expect(savedId).toBeTruthy();
+    const submitted = mockApi.saveConnection.mock.calls[0][0];
+    expect(submitted.id).toBeUndefined();
+    expect(submitted.password).toEqual({ action: "set", value: "typed" });
+    expect(mockApi.connect).toHaveBeenCalledExactlyOnceWith("generated");
     expect(useConnectionStore.getState().activeConnection?.config.id).toBe(
-      savedId
+      "generated"
     );
   });
 
@@ -471,7 +492,6 @@ describe("ConnectionForm database type defaults", () => {
     await waitFor(() =>
       expect(useConnectionStore.getState().error).toBe("磁盘已满")
     );
-    expect(mockApi.getDecryptedConnection).not.toHaveBeenCalled();
     expect(mockApi.connect).not.toHaveBeenCalled();
   });
 
@@ -488,7 +508,10 @@ describe("ConnectionForm database type defaults", () => {
       username: "root",
     };
     const connection = { connId: "conn-a", config };
-    mockApi.saveConnection.mockResolvedValue(undefined);
+    mockApi.saveConnection.mockResolvedValue({
+      id: "a",
+      needs_reconnect: hint,
+    });
     mockApi.listSavedConnections.mockResolvedValue([config]);
     useConnectionStore.setState({
       editingConnection: config,
@@ -587,7 +610,7 @@ describe("ConnectionForm database type defaults", () => {
       username: "postgres",
       group_id: "servers",
     };
-    mockApi.saveConnection.mockResolvedValue(undefined);
+    mockApi.saveConnection.mockResolvedValue(savedResult);
     mockApi.listSavedConnections.mockResolvedValue([
       { ...config, name: "Staging PostgreSQL" },
     ]);
@@ -612,7 +635,7 @@ describe("ConnectionForm database type defaults", () => {
   });
 
   it("开启 SSL 并填写证书配置后保存时提交完整 SSL 字段", async () => {
-    mockApi.saveConnection.mockResolvedValue(undefined);
+    mockApi.saveConnection.mockResolvedValue(savedResult);
     mockApi.listSavedConnections.mockResolvedValue([]);
     render(<ConnectionForm />);
 
@@ -652,12 +675,12 @@ describe("ConnectionForm database type defaults", () => {
         host: "db.example.com",
         port: 3306,
         username: "root",
-        password: undefined,
+        ...noSecrets,
         database: undefined,
         ssl_mode: "verify_identity",
         ssl_ca_path: "/certs/ca.pem",
         ssl_pkcs12_path: "/certs/client.p12",
-        ssl_pkcs12_password: "secret",
+        ssl_pkcs12_password: { action: "set", value: "secret" },
         ssl_tls_hostname: "db.internal",
       });
     });
@@ -688,7 +711,7 @@ describe("ConnectionForm database type defaults", () => {
   });
 
   it("开启 SSH 并填写隧道配置后保存时提交嵌套 SSH 对象", async () => {
-    mockApi.saveConnection.mockResolvedValue(undefined);
+    mockApi.saveConnection.mockResolvedValue(savedResult);
     mockApi.listSavedConnections.mockResolvedValue([]);
     render(<ConnectionForm />);
 
@@ -726,13 +749,13 @@ describe("ConnectionForm database type defaults", () => {
         host: "db.internal",
         port: 3306,
         username: "root",
-        password: undefined,
+        ...noSecrets,
         database: undefined,
         ssh: {
           host: "jump.example.com",
           port: 2202,
           username: "deploy",
-          password: "ssh-secret",
+          password: { action: "set", value: "ssh-secret" },
           private_key_path: "/keys/id_ed25519",
         },
       });
@@ -817,7 +840,7 @@ describe("ConnectionForm database type defaults", () => {
   });
 
   it("保存 SQL Server 连接时提交 sqlserver 类型和常规服务端配置", async () => {
-    mockApi.saveConnection.mockResolvedValue(undefined);
+    mockApi.saveConnection.mockResolvedValue(savedResult);
     mockApi.listSavedConnections.mockResolvedValue([]);
     render(<ConnectionForm />);
 
@@ -845,7 +868,7 @@ describe("ConnectionForm database type defaults", () => {
         host: "sql.example.com",
         port: 1433,
         username: "sa",
-        password: undefined,
+        ...noSecrets,
         database: "appdb",
         read_only: true,
       });
@@ -853,7 +876,7 @@ describe("ConnectionForm database type defaults", () => {
   });
 
   it("保存 ClickHouse 连接时提交 clickhouse 类型和常规服务端配置", async () => {
-    mockApi.saveConnection.mockResolvedValue(undefined);
+    mockApi.saveConnection.mockResolvedValue(savedResult);
     mockApi.listSavedConnections.mockResolvedValue([]);
     render(<ConnectionForm />);
 
@@ -881,7 +904,7 @@ describe("ConnectionForm database type defaults", () => {
         host: "clickhouse.example.com",
         port: 8123,
         username: "default",
-        password: undefined,
+        ...noSecrets,
         database: "analytics",
         read_only: true,
       });
@@ -911,7 +934,7 @@ describe("ConnectionForm database type defaults", () => {
   });
 
   it("保存 SQLite 连接时提交本地文件配置", async () => {
-    mockApi.saveConnection.mockResolvedValue(undefined);
+    mockApi.saveConnection.mockResolvedValue(savedResult);
     mockApi.listSavedConnections.mockResolvedValue([]);
     render(<ConnectionForm />);
 
@@ -935,7 +958,7 @@ describe("ConnectionForm database type defaults", () => {
         host: "",
         port: 0,
         username: "",
-        password: undefined,
+        ...noSecrets,
         database: undefined,
         sqlite_path: "/tmp/app.db",
         read_only: true,
@@ -959,10 +982,15 @@ describe("ConnectionForm database type defaults", () => {
       group_id: "local-files",
     };
     const updatedConfig = { ...config, sqlite_path: "/tmp/staging.db" };
-    mockApi.saveConnection.mockResolvedValue(undefined);
+    mockApi.saveConnection.mockResolvedValue({
+      id: "sqlite-1",
+      needs_reconnect: false,
+    });
     mockApi.listSavedConnections.mockResolvedValue([updatedConfig]);
-    mockApi.getDecryptedConnection.mockResolvedValue(updatedConfig);
-    mockApi.connect.mockResolvedValue("sqlite-session");
+    mockApi.connect.mockResolvedValue({
+      connId: "sqlite-session",
+      config: updatedConfig,
+    });
     useConnectionStore.setState({ editingConnection: config });
     render(<ConnectionForm />);
 
@@ -975,7 +1003,7 @@ describe("ConnectionForm database type defaults", () => {
       expect(mockApi.saveConnection).toHaveBeenCalledWith(
         expect.objectContaining(updatedConfig)
       );
-      expect(mockApi.connect).toHaveBeenCalledWith(updatedConfig);
+      expect(mockApi.connect).toHaveBeenCalledWith("sqlite-1");
     });
   });
 

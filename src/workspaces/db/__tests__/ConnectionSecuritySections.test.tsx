@@ -7,6 +7,7 @@ import {
   connectionFormValues,
   type SshTunnelFormValues,
 } from "../components/connection/connectionFormState";
+import { secretDraft } from "../components/connection/secretDraft";
 import * as api from "../services/tauriCommands";
 import type { ConnectionConfig } from "../types";
 import { selectOption } from "./selectOption";
@@ -71,7 +72,7 @@ describe("connection security sections", () => {
         sshHost: "",
         sshPort: "22",
         sshUsername: "",
-        sshPassword: "",
+        sshPassword: secretDraft(),
         sshKeyPath: "",
         ...initial,
       });
@@ -112,7 +113,7 @@ describe("connection security sections", () => {
       sshHost: "jump.example.com",
       sshPort: "22",
       sshUsername: "deploy",
-      sshPassword: "secret",
+      sshPassword: { saved: false, cleared: false, value: "secret" },
       sshKeyPath: "/keys/id_ed25519",
     });
   });
@@ -142,7 +143,7 @@ describe("connection security sections", () => {
       sshHost: "10.0.0.8",
       sshPort: "2222",
       sshUsername: "ops",
-      sshPassword: "",
+      sshPassword: { saved: false, cleared: true, value: "" },
       sshKeyPath: "",
     });
     expect(screen.getByRole("textbox", { name: "SSH 服务器" })).toBeDisabled();

@@ -284,14 +284,19 @@ export const commands = {
 	cancelDataTask: (taskId: string, options?: InvokeOptions) => __TAURI_INVOKE<DataTaskSnapshot_Serialize>("cancel_data_task", { taskId }, options),
 	listDataTasks: (options?: InvokeOptions) => __TAURI_INVOKE<DataTaskSnapshot_Serialize[]>("list_data_tasks", undefined, options),
 	discardDataTaskPreview: (planId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("discard_data_task_preview", { planId }, options),
-	/** 测试数据库连接 */
-	dbTestConnection: (config: ConnectionConfig_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<TestResult>("db_test_connection", { config }, options),
+	/** 测试数据库连接；沿用的凭据从已保存的配置中读取 */
+	dbTestConnection: (config: DbConnection_Deserialize<SecretInput>, options?: InvokeOptions) => __TAURI_INVOKE<TestResult>("db_test_connection", { config }, options),
 	/** 清除当前 SSH 服务器在本应用中保存的主机密钥，不接触用户私钥或系统 known_hosts。 */
 	clearSshKnownHost: (host: string, port: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("clear_ssh_known_host", { host, port }, options),
-	/** 建立数据库连接 */
-	connect: (config: ConnectionConfig_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<string>("connect", { config }, options),
-	/** 以新配置重建连接并保留连接 ID；失败时原连接继续可用 */
-	reconnect: (connId: string, config: ConnectionConfig_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("reconnect", { connId, config }, options),
+	/** 按已保存连接的 ID 建立数据库连接 */
+	connect: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<DbOpenedConnection_Serialize>("connect", { id }, options),
+	/**
+	 * 已保存的配置与连接不一致时，按新配置重建连接并保留连接 ID；失败时原连接继续可用。
+	 * 
+	 * 比较与重连使用同一次读取的配置。新配置指向另一份数据时，
+	 * 仅在 `allow_target_change` 为 true 时重连。
+	 */
+	reconnect: (connId: string, allowTargetChange: boolean, options?: InvokeOptions) => __TAURI_INVOKE<DbReconnectResult_Serialize>("reconnect", { connId, allowTargetChange }, options),
 	/** 断开数据库连接 */
 	disconnect: (connId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("disconnect", { connId }, options),
 	/**
@@ -310,10 +315,10 @@ export const commands = {
 	 * 若连接空闲超过 idle_timeout_secs 秒则断开，返回 true；否则返回 false
 	 */
 	checkIdleDisconnect: (connId: string, idleTimeoutSecs: number, options?: InvokeOptions) => __TAURI_INVOKE<boolean>("check_idle_disconnect", { connId, idleTimeoutSecs }, options),
-	/** 保存连接配置 */
-	dbSaveConnection: (config: ConnectionConfig_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("db_save_connection", { config }, options),
-	/** 获取所有已保存的连接配置（密码已脱敏，用于列表展示） */
-	listSavedConnections: (options?: InvokeOptions) => __TAURI_INVOKE<ConnectionConfig_Serialize[]>("list_saved_connections", undefined, options),
+	/** 保存连接配置；不带 ID 时新建 */
+	dbSaveConnection: (config: DbConnection_Deserialize<SecretInput>, options?: InvokeOptions) => __TAURI_INVOKE<DbSaveConnectionResult>("db_save_connection", { config }, options),
+	/** 获取所有已保存的连接配置（凭据只返回是否已保存） */
+	listSavedConnections: (options?: InvokeOptions) => __TAURI_INVOKE<DbConnection_Serialize<SecretStatus>[]>("list_saved_connections", undefined, options),
 	/** 获取连接分组 */
 	listConnectionGroups: (options?: InvokeOptions) => __TAURI_INVOKE<DbConnectionGroup_Serialize[]>("list_connection_groups", undefined, options),
 	/** 创建连接分组 */
@@ -328,8 +333,6 @@ export const commands = {
 	reorderConnectionGroups: (ids: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("reorder_connection_groups", { ids }, options),
 	/** 移动连接到分组并保存新的全局连接顺序 */
 	moveConnectionToGroup: (connectionId: string, groupId: string | null, orderedIds: string[], options?: InvokeOptions) => __TAURI_INVOKE<null>("move_connection_to_group", { connectionId, groupId, orderedIds }, options),
-	/** 获取指定连接的完整配置（含解密后的密码，仅用于编辑和连接时） */
-	getDecryptedConnection: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<ConnectionConfig_Serialize>("get_decrypted_connection", { id }, options),
 	/** 删除已保存的连接配置 */
 	deleteSavedConnection: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_saved_connection", { id }, options),
 	/** 按指定顺序重新排列连接（用于自定义显示顺序） */
@@ -1521,97 +1524,6 @@ export type ConnectionAuthConfig_Serialize = {
 
 export type ConnectionAuthType = "basic" | "apiKey" | "bearer";
 
-/**  数据库连接配置 */
-export type ConnectionConfig = ConnectionConfig_Serialize | ConnectionConfig_Deserialize;
-
-/**  数据库连接配置 */
-export type ConnectionConfig_Deserialize = {
-	/**  唯一标识 (保存时自动生成) */
-	id?: string | null,
-	/**  数据库类型；旧配置缺省时等同 MySQL */
-	database_type?: DatabaseType,
-	/**  连接名称 */
-	name: string,
-	/**  数据库主机地址 */
-	host: string,
-	/**  数据库端口 */
-	port: number,
-	/**  数据库用户名 */
-	username: string,
-	/**  数据库密码 (可选) */
-	password?: string | null,
-	/**  默认数据库 (可选) */
-	database?: string | null,
-	/**  SQLite 数据库文件路径 */
-	sqlite_path?: string | null,
-	/**  SSH 隧道配置 (None 表示直连) */
-	ssh?: DbSshConfig_Deserialize | null,
-	/**  SSL 模式: `disabled` / `required` / `verify_ca` / `verify_identity` / `required_insecure`（可选，缺省等同 disabled） */
-	ssl_mode?: string | null,
-	/**  PEM 格式的 CA 证书路径（verify_ca / verify_identity 必填） */
-	ssl_ca_path?: string | null,
-	/**  PKCS#12 客户端证书路径（可选，双向 TLS） */
-	ssl_pkcs12_path?: string | null,
-	/**  PKCS#12 归档密码（可选） */
-	ssl_pkcs12_password?: string | null,
-	/**  TLS 校验时使用的主机名（经隧道连接时可填目标 MySQL 主机名） */
-	ssl_tls_hostname?: string | null,
-	/**  客户端字符集（`SET NAMES`，默认 utf8mb4）；仅允许字母数字、`_`、`-` */
-	client_charset?: string | null,
-	/**  连接建立后依次执行的会话级 SQL（如 `SET SESSION max_execution_time = 30000`） */
-	session_init_commands?: string[] | null,
-	/**  只读连接：仅允许查询类 SQL 编辑器语句及 UI 中的读操作，禁止 DML/DDL 等写操作 */
-	read_only?: boolean | null,
-	/**  为 true 时跳过 SQL 编辑器对 TRUNCATE / DROP DATABASE 等的高危二次确认（不推荐） */
-	skip_dangerous_sql_confirm?: boolean | null,
-	/**  所属连接分组；None 表示未分组 */
-	group_id?: string | null,
-};
-
-/**  数据库连接配置 */
-export type ConnectionConfig_Serialize = {
-	/**  唯一标识 (保存时自动生成) */
-	id: string | null,
-	/**  数据库类型；旧配置缺省时等同 MySQL */
-	database_type: DatabaseType,
-	/**  连接名称 */
-	name: string,
-	/**  数据库主机地址 */
-	host: string,
-	/**  数据库端口 */
-	port: number,
-	/**  数据库用户名 */
-	username: string,
-	/**  数据库密码 (可选) */
-	password: string | null,
-	/**  默认数据库 (可选) */
-	database: string | null,
-	/**  SQLite 数据库文件路径 */
-	sqlite_path: string | null,
-	/**  SSH 隧道配置 (None 表示直连) */
-	ssh: DbSshConfig_Serialize | null,
-	/**  SSL 模式: `disabled` / `required` / `verify_ca` / `verify_identity` / `required_insecure`（可选，缺省等同 disabled） */
-	ssl_mode: string | null,
-	/**  PEM 格式的 CA 证书路径（verify_ca / verify_identity 必填） */
-	ssl_ca_path: string | null,
-	/**  PKCS#12 客户端证书路径（可选，双向 TLS） */
-	ssl_pkcs12_path: string | null,
-	/**  PKCS#12 归档密码（可选） */
-	ssl_pkcs12_password: string | null,
-	/**  TLS 校验时使用的主机名（经隧道连接时可填目标 MySQL 主机名） */
-	ssl_tls_hostname: string | null,
-	/**  客户端字符集（`SET NAMES`，默认 utf8mb4）；仅允许字母数字、`_`、`-` */
-	client_charset: string | null,
-	/**  连接建立后依次执行的会话级 SQL（如 `SET SESSION max_execution_time = 30000`） */
-	session_init_commands: string[] | null,
-	/**  只读连接：仅允许查询类 SQL 编辑器语句及 UI 中的读操作，禁止 DML/DDL 等写操作 */
-	read_only: boolean | null,
-	/**  为 true 时跳过 SQL 编辑器对 TRUNCATE / DROP DATABASE 等的高危二次确认（不推荐） */
-	skip_dangerous_sql_confirm: boolean | null,
-	/**  所属连接分组；None 表示未分组 */
-	group_id: string | null,
-};
-
 export type ConnectionEndpoint = {
 	host: string,
 	port: number,
@@ -2408,6 +2320,25 @@ export type DatabaseTableList_Serialize = {
 
 export type DatabaseType = "mysql" | "postgres" | "sqlite" | "sqlserver" | "clickhouse";
 
+/**
+ *  数据库连接配置，`S` 决定凭据的形态。
+ * 
+ *  三种形态共用同一份字段：存储与备份用 [`ConnectionConfig`]，前端提交用 [`ConnectionInput`]，
+ *  返回前端用 [`SavedConnection`]。只有第一种含明文，不能作为命令的参数或返回值。
+ */
+export type DbConnection<S> = DbConnection_Serialize<S> | DbConnection_Deserialize<S>;
+
+/**  两份配置的差异，影响依次增大。返回给前端时只有类别，不含配置内容。 */
+export type DbConnectionChange = 
+/**  建立的后端连接等价，不需要重连。 */
+"none" | 
+/**  只有只读选项不同。 */
+"read_only" | 
+/**  连接设置不同（包括凭据），但仍指向同一份数据。 */
+"settings" | 
+/**  指向另一份数据。 */
+"target";
+
 /**  连接分组 */
 export type DbConnectionGroup = DbConnectionGroup_Serialize | DbConnectionGroup_Deserialize;
 
@@ -2425,11 +2356,154 @@ export type DbConnectionGroup_Serialize = {
 	collapsed: boolean,
 };
 
-/**  SSH 隧道配置 */
-export type DbSshConfig = DbSshConfig_Serialize | DbSshConfig_Deserialize;
+/**
+ *  数据库连接配置，`S` 决定凭据的形态。
+ * 
+ *  三种形态共用同一份字段：存储与备份用 [`ConnectionConfig`]，前端提交用 [`ConnectionInput`]，
+ *  返回前端用 [`SavedConnection`]。只有第一种含明文，不能作为命令的参数或返回值。
+ */
+export type DbConnection_Deserialize<S> = {
+	/**  唯一标识 (保存时自动生成) */
+	id?: string | null,
+	/**  数据库类型；旧配置缺省时等同 MySQL */
+	database_type?: DatabaseType,
+	/**  连接名称 */
+	name: string,
+	/**  数据库主机地址 */
+	host: string,
+	/**  数据库端口 */
+	port: number,
+	/**  数据库用户名 */
+	username: string,
+	/**  数据库密码 (可选) */
+	password: S,
+	/**  默认数据库 (可选) */
+	database?: string | null,
+	/**  SQLite 数据库文件路径 */
+	sqlite_path?: string | null,
+	/**  SSH 隧道配置 (None 表示直连) */
+	ssh?: DbSshConfig_Deserialize<S> | null,
+	/**  SSL 模式: `disabled` / `required` / `verify_ca` / `verify_identity` / `required_insecure`（可选，缺省等同 disabled） */
+	ssl_mode?: string | null,
+	/**  PEM 格式的 CA 证书路径（verify_ca / verify_identity 必填） */
+	ssl_ca_path?: string | null,
+	/**  PKCS#12 客户端证书路径（可选，双向 TLS） */
+	ssl_pkcs12_path?: string | null,
+	/**  PKCS#12 归档密码（可选） */
+	ssl_pkcs12_password: S,
+	/**  TLS 校验时使用的主机名（经隧道连接时可填目标 MySQL 主机名） */
+	ssl_tls_hostname?: string | null,
+	/**  客户端字符集（`SET NAMES`，默认 utf8mb4）；仅允许字母数字、`_`、`-` */
+	client_charset?: string | null,
+	/**  连接建立后依次执行的会话级 SQL（如 `SET SESSION max_execution_time = 30000`） */
+	session_init_commands?: string[] | null,
+	/**  只读连接：仅允许查询类 SQL 编辑器语句及 UI 中的读操作，禁止 DML/DDL 等写操作 */
+	read_only?: boolean | null,
+	/**  为 true 时跳过 SQL 编辑器对 TRUNCATE / DROP DATABASE 等的高危二次确认（不推荐） */
+	skip_dangerous_sql_confirm?: boolean | null,
+	/**  所属连接分组；None 表示未分组 */
+	group_id?: string | null,
+};
 
-/**  SSH 隧道配置 */
-export type DbSshConfig_Deserialize = {
+/**
+ *  数据库连接配置，`S` 决定凭据的形态。
+ * 
+ *  三种形态共用同一份字段：存储与备份用 [`ConnectionConfig`]，前端提交用 [`ConnectionInput`]，
+ *  返回前端用 [`SavedConnection`]。只有第一种含明文，不能作为命令的参数或返回值。
+ */
+export type DbConnection_Serialize<S> = {
+	/**  唯一标识 (保存时自动生成) */
+	id: string | null,
+	/**  数据库类型；旧配置缺省时等同 MySQL */
+	database_type: DatabaseType,
+	/**  连接名称 */
+	name: string,
+	/**  数据库主机地址 */
+	host: string,
+	/**  数据库端口 */
+	port: number,
+	/**  数据库用户名 */
+	username: string,
+	/**  数据库密码 (可选) */
+	password: S,
+	/**  默认数据库 (可选) */
+	database: string | null,
+	/**  SQLite 数据库文件路径 */
+	sqlite_path: string | null,
+	/**  SSH 隧道配置 (None 表示直连) */
+	ssh: DbSshConfig_Serialize<S> | null,
+	/**  SSL 模式: `disabled` / `required` / `verify_ca` / `verify_identity` / `required_insecure`（可选，缺省等同 disabled） */
+	ssl_mode: string | null,
+	/**  PEM 格式的 CA 证书路径（verify_ca / verify_identity 必填） */
+	ssl_ca_path: string | null,
+	/**  PKCS#12 客户端证书路径（可选，双向 TLS） */
+	ssl_pkcs12_path: string | null,
+	/**  PKCS#12 归档密码（可选） */
+	ssl_pkcs12_password: S,
+	/**  TLS 校验时使用的主机名（经隧道连接时可填目标 MySQL 主机名） */
+	ssl_tls_hostname: string | null,
+	/**  客户端字符集（`SET NAMES`，默认 utf8mb4）；仅允许字母数字、`_`、`-` */
+	client_charset: string | null,
+	/**  连接建立后依次执行的会话级 SQL（如 `SET SESSION max_execution_time = 30000`） */
+	session_init_commands: string[] | null,
+	/**  只读连接：仅允许查询类 SQL 编辑器语句及 UI 中的读操作，禁止 DML/DDL 等写操作 */
+	read_only: boolean | null,
+	/**  为 true 时跳过 SQL 编辑器对 TRUNCATE / DROP DATABASE 等的高危二次确认（不推荐） */
+	skip_dangerous_sql_confirm: boolean | null,
+	/**  所属连接分组；None 表示未分组 */
+	group_id: string | null,
+};
+
+/**  新建立的连接 */
+export type DbOpenedConnection = DbOpenedConnection_Serialize | DbOpenedConnection_Deserialize;
+
+/**  新建立的连接 */
+export type DbOpenedConnection_Deserialize = {
+	conn_id: string,
+	/**  建立连接所用的配置 */
+	config: DbConnection_Deserialize<SecretStatus>,
+};
+
+/**  新建立的连接 */
+export type DbOpenedConnection_Serialize = {
+	conn_id: string,
+	/**  建立连接所用的配置 */
+	config: DbConnection_Serialize<SecretStatus>,
+};
+
+/**  按已保存的配置更新连接的结果 */
+export type DbReconnectResult = DbReconnectResult_Serialize | DbReconnectResult_Deserialize;
+
+/**  按已保存的配置更新连接的结果 */
+export type DbReconnectResult_Deserialize = {
+	/**  已保存的配置；`reconnected` 为 false 且有差异时尚未生效 */
+	config: DbConnection_Deserialize<SecretStatus>,
+	/**  原连接与已保存配置的差异 */
+	change: DbConnectionChange,
+	reconnected: boolean,
+};
+
+/**  按已保存的配置更新连接的结果 */
+export type DbReconnectResult_Serialize = {
+	/**  已保存的配置；`reconnected` 为 false 且有差异时尚未生效 */
+	config: DbConnection_Serialize<SecretStatus>,
+	/**  原连接与已保存配置的差异 */
+	change: DbConnectionChange,
+	reconnected: boolean,
+};
+
+/**  保存连接配置的结果 */
+export type DbSaveConnectionResult = {
+	id: string,
+	/**  该配置已有打开的连接，且重连后新设置才会生效 */
+	needs_reconnect: boolean,
+};
+
+/**  SSH 隧道配置，`S` 的含义见 [`Connection`]。 */
+export type DbSshConfig<S> = DbSshConfig_Serialize<S> | DbSshConfig_Deserialize<S>;
+
+/**  SSH 隧道配置，`S` 的含义见 [`Connection`]。 */
+export type DbSshConfig_Deserialize<S> = {
 	/**  SSH 服务器地址 */
 	host: string,
 	/**  SSH 服务器端口 */
@@ -2437,15 +2511,15 @@ export type DbSshConfig_Deserialize = {
 	/**  SSH 用户名 */
 	username: string,
 	/**  SSH 密码 (密码认证) */
-	password?: string | null,
+	password: S,
 	/**  SSH 私钥路径 (密钥认证) */
 	private_key_path?: string | null,
 	/**  复用 Connect Studio 终端工作台已保存 SSH 主机 ID（可选） */
 	terminal_ssh_connection_id?: string | null,
 };
 
-/**  SSH 隧道配置 */
-export type DbSshConfig_Serialize = {
+/**  SSH 隧道配置，`S` 的含义见 [`Connection`]。 */
+export type DbSshConfig_Serialize<S> = {
 	/**  SSH 服务器地址 */
 	host: string,
 	/**  SSH 服务器端口 */
@@ -2453,7 +2527,7 @@ export type DbSshConfig_Serialize = {
 	/**  SSH 用户名 */
 	username: string,
 	/**  SSH 密码 (密码认证) */
-	password: string | null,
+	password: S,
 	/**  SSH 私钥路径 (密钥认证) */
 	private_key_path: string | null,
 	/**  复用 Connect Studio 终端工作台已保存 SSH 主机 ID（可选） */
@@ -4371,6 +4445,18 @@ export type SearchVectorQueryResult = {
 	count: number,
 	distance_metric: string,
 };
+
+/**  前端对一项凭据的修改意图。 */
+export type SecretInput = 
+/**  沿用已保存的凭据。 */
+{ action: "keep" } | 
+/**  不使用凭据；已保存的会被删除。 */
+{ action: "clear" } | 
+/**  使用用户刚输入的凭据。 */
+{ action: "set"; value: string };
+
+/**  返回给前端的凭据状态，不含内容。 */
+export type SecretStatus = "none" | "saved";
 
 export type SecretsMigrationHint = SecretsMigrationHint_Serialize | SecretsMigrationHint_Deserialize;
 

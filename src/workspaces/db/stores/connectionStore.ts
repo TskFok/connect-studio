@@ -3,34 +3,22 @@ import type {
   ActiveConnection,
   ConnectionConfig,
   ConnectionGroup,
+  ConnectionInput,
 } from "../types";
+import type { DbSaveConnectionResult } from "../../../ipc/bindings";
 import * as api from "../services/tauriCommands";
 import { useDatabaseStore } from "./databaseStore";
 import { discardMetadataResources } from "./databaseSlices/requests";
 import { useTableDataStore } from "./tableDataStore";
 import { invalidateSqlCompletion } from "../utils/sqlCompletionInvalidation";
-import {
-  connectionSettingsKey,
-  normalizeConnectionConfig,
-  sameConnectionSettings,
-  sameConnectionTarget,
-} from "../utils/connectionConfig";
+import { normalizeConnectionConfig } from "../utils/connectionConfig";
 
-/**
- * 查找配置对应的已建立连接：同一份已保存配置只对应一个连接，设置是否变化由调用方处理；
- * 任一方未保存时，按连接设置判断。
- */
+/** 查找已保存配置对应的已建立连接；一份配置只对应一个连接。 */
 function findExistingConnection(
   connections: Record<string, ActiveConnection>,
-  config: ConnectionConfig
+  id: string
 ): ActiveConnection | undefined {
-  return Object.values(connections).find((conn) =>
-    conn.config.id && config.id
-      ? conn.config.id === config.id
-      : sameConnectionSettings(conn.config, config) &&
-        (conn.config.skip_dangerous_sql_confirm === true) ===
-          (config.skip_dangerous_sql_confirm === true)
-  );
+  return Object.values(connections).find(({ config }) => config.id === id);
 }
 
 /** 该连接下有未提交单元格编辑的表，形如 `库名.表名`。 */
@@ -76,10 +64,12 @@ interface ConnectionState {
   loadSavedConnections: () => Promise<void>;
   reloadSavedConnectionCatalog: () => Promise<void>;
   /**
-   * 保存连接配置，返回是否成功。已建立的连接只同步名称等不影响后端的字段，
+   * 保存连接配置，失败时返回 null。已建立的连接只同步名称等不影响后端的字段，
    * 连接参数的变化要等 `connect` 重连后才生效。
    */
-  saveConnection: (config: ConnectionConfig) => Promise<boolean>;
+  saveConnection: (
+    config: ConnectionInput
+  ) => Promise<DbSaveConnectionResult | null>;
   /** 删除已保存的连接 */
   deleteSavedConnection: (id: string) => Promise<void>;
   /** 按指定顺序重新排列连接 */
@@ -107,10 +97,10 @@ interface ConnectionState {
   ) => Promise<void>;
   /** 测试连接 */
   testConnection: (
-    config: ConnectionConfig
+    config: ConnectionInput
   ) => Promise<{ success: boolean; message: string }>;
-  /** 建立连接；已存在则切换过去，连接设置有变化时先原地重连 */
-  connect: (config: ConnectionConfig) => Promise<void>;
+  /** 按已保存连接的 ID 建立连接；已存在则切换过去，连接设置有变化时先原地重连 */
+  connect: (id: string) => Promise<void>;
   /** 断开连接（不传 connId 时断开当前激活连接） */
   disconnect: (connId?: string) => Promise<void>;
   /**
@@ -123,8 +113,8 @@ interface ConnectionState {
   switchActive: (connId: string) => void;
   /** 显示新建连接表单 */
   showNewConnectionForm: () => void;
-  /** 显示编辑连接表单（根据 id 获取解密后的配置） */
-  showEditConnectionForm: (id: string) => Promise<void>;
+  /** 显示编辑连接表单 */
+  showEditConnectionForm: (id: string) => void;
   /** 隐藏连接表单 */
   hideConnectionForm: () => void;
   /** 清除错误 */
@@ -259,26 +249,19 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
   };
 
   /**
-   * 用新设置原地重连。连接 ID 不变，草稿和待提交编辑随之保留；失败时原连接继续可用。
+   * 已保存的设置有变化时原地重连，返回连接是否已采用这些设置。
+   * 连接 ID 不变，草稿和待提交编辑随之保留；失败时原连接继续可用。
    * 新设置指向另一个库且有待提交编辑时不重连，由用户先提交或撤销。
    */
-  const reconnect = async (
-    { connId, config: previous }: ActiveConnection,
-    config: ConnectionConfig
-  ): Promise<boolean> => {
+  const applySavedSettings = async ({
+    connId,
+    sessionGrantWriteCapable,
+  }: ActiveConnection): Promise<boolean> => {
     // 待提交编辑只按主键定位行，换库后提交会改到另一个库中主键相同的行。
-    const sameTarget = sameConnectionTarget(previous, config);
-    if (!sameTarget) {
-      const tables = tablesWithPendingChanges(connId);
-      if (tables.length > 0) {
-        fail(
-          `新设置已保存，但未重新连接：“${config.name}”将指向另一个数据库，而 ${tables.join("、")} 有未提交的编辑。请先提交或撤销，再编辑该连接并点击“保存并连接”`
-        );
-        return false;
-      }
-    }
+    const tables = tablesWithPendingChanges(connId);
+    let result: api.ReconnectResult;
     try {
-      await api.reconnect(connId, config);
+      result = await api.reconnect(connId, tables.length === 0);
     } catch (e) {
       // 等待期间用户已断开该连接时，后端会拒绝切换，无需再报错。
       if (get().activeConnections[connId]) {
@@ -286,51 +269,48 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
       }
       return false;
     }
-    api.invalidateSessionInfoCache(connId);
+    const { change, reconnected } = result;
+    const config = normalizeConnectionConfig(result.config);
+    if (change !== "none" && !reconnected) {
+      fail(
+        `新设置已保存，但未重新连接：“${config.name}”将指向另一个数据库，而 ${tables.join("、")} 有未提交的编辑。请先提交或撤销，再编辑该连接并点击“保存并连接”`
+      );
+      return false;
+    }
+    if (reconnected) api.invalidateSessionInfoCache(connId);
     if (!get().activeConnections[connId]) return false;
     setConnectionConfig(connId, config);
-    void patchSessionGrantWriteCapable(connId);
-    const onlyReadOnlyChanged = sameConnectionSettings(
-      { ...previous, read_only: config.read_only },
-      config
-    );
-    if (!onlyReadOnlyChanged) refreshReconnected(connId, sameTarget);
+    if (reconnected || sessionGrantWriteCapable === undefined) {
+      void patchSessionGrantWriteCapable(connId);
+    }
+    if (change === "settings" || change === "target") {
+      refreshReconnected(connId, change === "settings");
+    }
     return true;
   };
 
-  const openConnection = async (requested: ConnectionConfig) => {
+  const openConnection = async (id: string) => {
     try {
       set((state) => ({
         loading: true,
         error: null,
         connectAttempt: state.connectAttempt + 1,
       }));
-      const config = normalizeConnectionConfig(
-        requested.id
-          ? await api.getDecryptedConnection(requested.id)
-          : requested
-      );
 
-      const existing = findExistingConnection(get().activeConnections, config);
+      const existing = findExistingConnection(get().activeConnections, id);
       if (existing) {
-        const { connId } = existing;
-        if (!sameConnectionSettings(existing.config, config)) {
-          if (!(await reconnect(existing, config))) {
-            set({ loading: false });
-            return;
-          }
-        } else {
-          if (config.id) setConnectionConfig(connId, config);
-          if (existing.sessionGrantWriteCapable === undefined) {
-            void patchSessionGrantWriteCapable(connId);
-          }
+        if (!(await applySavedSettings(existing))) {
+          set({ loading: false });
+          return;
         }
         set({ loading: false, showConnectionForm: false });
-        activate(connId);
+        activate(existing.connId);
         return;
       }
 
-      const connId = await api.connect(config);
+      const opened = await api.connect(id);
+      const { connId } = opened;
+      const config = normalizeConnectionConfig(opened.config);
       let sessionGrantWriteCapable: boolean | undefined;
       try {
         const info = await api.getSessionInfoCached(
@@ -380,11 +360,11 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
       }
     },
 
-    saveConnection: async (config: ConnectionConfig) => {
-      const configToSave = normalizeConnectionConfig(config);
+    saveConnection: async (config: ConnectionInput) => {
+      let saved: DbSaveConnectionResult;
       try {
         set({ loading: true, error: null });
-        await api.saveConnection(configToSave);
+        saved = await api.saveConnection(config);
         const connections = (await api.listSavedConnections()).map(
           normalizeConnectionConfig
         );
@@ -396,52 +376,44 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
         });
       } catch (e) {
         fail(e);
-        return false;
+        return null;
       }
 
-      const conn = configToSave.id
-        ? Object.values(get().activeConnections).find(
-            ({ config: current }) => current.id === configToSave.id
-          )
-        : undefined;
-      if (!conn) return true;
+      const { activeConnections, savedConnections } = get();
+      const conn = findExistingConnection(activeConnections, saved.id);
+      const savedConfig = savedConnections.find(({ id }) => id === saved.id);
+      if (!conn || !savedConfig) return saved;
 
       const { connId } = conn;
-      const savedConfig = get().savedConnections.find(
-        ({ id }) => id === configToSave.id
-      );
-      const { group_id: requestedGroupId, ...settings } = configToSave;
-      const groupId = savedConfig
-        ? savedConfig.group_id
-        : (requestedGroupId ?? conn.config.group_id);
-      const { group_id: _previousGroupId, ...effective } = conn.config;
-      setConnectionConfig(connId, {
+      setConnectionConfig(
+        connId,
         // 连接设置有变化时后端仍是旧连接，只更新不影响后端的字段。
-        ...(sameConnectionSettings(conn.config, configToSave)
-          ? settings
-          : {
-              ...effective,
-              name: settings.name,
-              skip_dangerous_sql_confirm: settings.skip_dangerous_sql_confirm,
-            }),
-        ...(groupId != null ? { group_id: groupId } : {}),
-      });
+        saved.needs_reconnect
+          ? {
+              ...conn.config,
+              name: savedConfig.name,
+              skip_dangerous_sql_confirm:
+                savedConfig.skip_dangerous_sql_confirm,
+              group_id: savedConfig.group_id,
+            }
+          : savedConfig
+      );
 
       // 编辑当前连接时选中新的默认数据库
-      if (configToSave.database && get().activeConnId === connId) {
+      if (savedConfig.database && get().activeConnId === connId) {
         const { connectionStates, selectDatabase } =
           useDatabaseStore.getState();
         if (
-          connectionStates[connId]?.databases.includes(configToSave.database)
+          connectionStates[connId]?.databases.includes(savedConfig.database)
         ) {
           try {
-            await selectDatabase(connId, configToSave.database);
+            await selectDatabase(connId, savedConfig.database);
           } catch (e) {
             fail(e, connId);
           }
         }
       }
-      return true;
+      return saved;
     },
 
     deleteSavedConnection: async (id: string) => {
@@ -591,26 +563,23 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
       }
     },
 
-    testConnection: async (config: ConnectionConfig) => {
+    testConnection: async (config: ConnectionInput) => {
       try {
-        const result = await api.testConnection(
-          normalizeConnectionConfig(config)
-        );
+        const result = await api.testConnection(config);
         return { success: result.success, message: result.message };
       } catch (e) {
         return { success: false, message: String(e) };
       }
     },
 
-    connect: async (config: ConnectionConfig) => {
-      const key = config.id ?? connectionSettingsKey(config);
-      const previous = connectQueue.get(key);
+    connect: async (id: string) => {
+      const previous = connectQueue.get(id);
       const request = previous
-        ? previous.then(() => openConnection(config))
-        : openConnection(config);
-      connectQueue.set(key, request);
+        ? previous.then(() => openConnection(id))
+        : openConnection(id);
+      connectQueue.set(id, request);
       await request;
-      if (connectQueue.get(key) === request) connectQueue.delete(key);
+      if (connectQueue.get(id) === request) connectQueue.delete(id);
     },
 
     disconnect: async (connId?: string) => {
@@ -654,20 +623,17 @@ export const useConnectionStore = create<ConnectionState>((set, get) => {
       set({ showConnectionForm: true, editingConnection: null });
     },
 
-    showEditConnectionForm: async (id: string) => {
-      try {
-        set({ loading: true, error: null });
-        const config = normalizeConnectionConfig(
-          await api.getDecryptedConnection(id)
-        );
-        set({
-          showConnectionForm: true,
-          editingConnection: config,
-          loading: false,
-        });
-      } catch (e) {
-        fail(e);
+    showEditConnectionForm: (id: string) => {
+      const config = get().savedConnections.find((saved) => saved.id === id);
+      if (!config) {
+        fail("连接配置不存在，可能已被删除");
+        return;
       }
+      set({
+        showConnectionForm: true,
+        editingConnection: config,
+        error: null,
+      });
     },
 
     hideConnectionForm: () => {

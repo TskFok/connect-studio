@@ -450,7 +450,7 @@ export function ConnectionList() {
 
   const handleConnect = useCallback(
     async (config: ConnectionConfig) => {
-      await connect(config);
+      if (config.id) await connect(config.id);
     },
     [connect]
   );

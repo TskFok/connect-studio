@@ -435,6 +435,11 @@ impl ConnectionManager {
             .map(DatabasePoolHandle::into_adapter)
     }
 
+    /// 活跃连接实际生效的配置。
+    pub fn active_config(&self, conn_id: &str) -> Option<&ConnectionConfig> {
+        self.connections.get(conn_id).map(|active| &active.config)
+    }
+
     /// 当前是否存在指定 conn_id 的活跃连接
     pub fn has_connection(&self, conn_id: &str) -> bool {
         self.connections.contains_key(conn_id)

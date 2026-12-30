@@ -119,7 +119,7 @@ describe("AppTitlebar", () => {
     expect(callbacks.onShowExplorer).toHaveBeenCalledOnce();
 
     await choose("连接 saved");
-    expect(actions.connect).toHaveBeenCalledWith(saved);
+    expect(actions.connect).toHaveBeenCalledWith("saved");
     expect(actions.hideConnectionForm).toHaveBeenCalledTimes(2);
 
     await choose("新建连接");

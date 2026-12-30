@@ -20,7 +20,6 @@ vi.mock("@tauri-apps/api/core", () => ({
 vi.mock("../services/tauriCommands", () => ({
   listSavedConnections: vi.fn().mockResolvedValue([]),
   listConnectionGroups: vi.fn().mockResolvedValue([]),
-  getDecryptedConnection: vi.fn(),
   saveConnection: vi.fn(),
   deleteSavedConnection: vi.fn(),
   reorderConnections: vi.fn(),

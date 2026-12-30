@@ -744,7 +744,7 @@ export const DbWorkspace = forwardRef<DbWorkspaceHandle, DbWorkspaceProps>(
         if (saved) {
           store.hideConnectionForm();
           setSidebarMode("explorer");
-          void store.connect(saved);
+          void store.connect(connectionId);
         } else {
           setSidebarMode("connections");
         }
