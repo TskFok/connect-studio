@@ -1,16 +1,16 @@
 # UI 与状态管理技术栈收敛
 
-> 状态：阶段 1（图标统一 + 防扩散护栏）、阶段 2（共享组件库）与阶段 3（db 迁出 antd，antd 已从项目移除）已完成，下一步是阶段 4。
+> 状态：阶段 1（图标统一 + 防扩散护栏）、阶段 2（共享组件库）、阶段 3（db 迁出 antd，antd 已从项目移除）与阶段 4（状态管理按约定收敛）已完成，下一步是阶段 5。
 
 ## 1. 现状（2026-12）
 
 | 工作台 | 组件库 | 图标 | 状态管理 |
 | --- | --- | --- | --- |
 | 终端 `terminal` | 共享组件库 `src/components/ui`（Radix + Tailwind） | lucide | zustand（`@terminal/store`） |
-| Elasticsearch `es` | 共享组件库 `src/components/ui`（紧凑尺寸档） | lucide | react-query + 大型 Context（`providers/app-state.tsx`，约 350 行） |
-| 数据库 `db` | 共享组件库 `src/components/ui` | lucide | zustand（11 个 store） |
+| Elasticsearch `es` | 共享组件库 `src/components/ui`（紧凑尺寸档） | lucide | zustand（业务状态，每个 Provider 一份）+ react-query（集群查询）；Context 只传递 store 与动作 |
+| 数据库 `db` | 共享组件库 `src/components/ui` | lucide | zustand（10 个 store）+ react-query（对象信息） |
 | Redis `redis` | 手写 CSS | 内联 SVG | 组件内 state + 轻量 Context |
-| 接口 `api` | 手写 CSS | 内联 SVG | zustand（4 个 store） |
+| 接口 `api` | 手写 CSS | 内联 SVG | zustand（4 个 store）+ react-query（历史、收藏、项目树） |
 
 外壳是原生 DOM（`src/main.ts` + `src/views/template.ts`），通过 `src/views/*.ts` 控制器挂载五个独立 React root（统一经 `mountWorkspaceRoot` 包错误边界与错误上报）。主题由外壳写 `data-theme` / `.dark`，再经各控制器 `setTheme` 推给各 root。
 
@@ -95,11 +95,44 @@ zustand 与 react-query 同时存在本身不是问题——两者职责不同�
 - db 内统一调用 `utils/toast` 的 `toast.success / info / warning / error`；
 - db 的容器放在错误边界之外并挂到 body，崩溃页的提示才能显示，切到其他工作台后也仍能看到。
 
-### 阶段 4：状态管理按约定收敛
+### 阶段 4：状态管理按约定收敛（已完成）
 
-- ES：把 `providers/app-state.tsx` 中频繁变化的业务状态拆到 zustand store，Context 只留依赖注入；后端查询继续用 react-query。
-- db / api：把直接在 zustand 里手写的“请求 + loading + 缓存”逐步改成 react-query，store 只保留客户端状态。
-- 前提：阶段 5 之前每个 root 各自有 `QueryClientProvider`；单 root 后共用一个 `QueryClient`。
+查询的约定：
+
+- 全应用共用 `src/lib/queryClient.ts` 的 `queryClient`。查询键以工作台名开头（`["es", …]`、`["db", …]`、`["api", …]`），清理缓存时按前缀删除，不调用会波及其他工作台的 `clear()`。
+- 默认 `networkMode: "always"`：请求都经由 Tauri 命令发出，目标可能就在本机，浏览器判断为离线时也要执行。默认不重试，窗口获得焦点时不刷新。
+- 写入后用 `refreshQueries(queryKey)` 重新读取。只调用 `invalidateQueries` 时，尚未完成首次加载的查询会沿用旧请求。
+- db 与接口工作台没有 `QueryClientProvider`，查询 hook 显式传入 `queryClient`，写入数据的 store 也能直接刷新；ES 仍用 Provider。阶段 5 合并为单一 root 后加一个 Provider，即可去掉这个参数。
+- 两个 vitest 环境的 `setup.ts` 在每个用例后清空共用的 `queryClient`，用例之间不共享缓存。
+
+各工作台：
+
+1. ES：
+   - `providers/app-state.tsx` 只剩 Provider、与宿主的数据交换和三个 hook。状态、写盘、首次读取与备份导入、各类动作分别在 `app-state-internal/` 的 `store`、`persistence`、`lifecycle-actions` 和 `*-actions`，由 `create-app-state` 组装；
+   - 每个 Provider 创建一份 store，不是模块级单例，测试之间和重建工作台时不会共享状态。组件用 `useAppStateField(字段)` 订阅，动作引用始终不变；
+   - 需要持久化的状态整体放在 `data` 中，写盘按冷热分区比较引用，因此更新必须返回新对象，没有变化时返回原对象；
+   - 读取成功之前不写盘，读取结束之前不上报连接；
+   - 索引与字段元数据留在 store：它要随连接持久化，并供补全同步读取。
+2. db 的表数据，按职责拆分但不使用 react-query：
+   - `tableDataStore` 由 `tableDataSlices/` 组合：`requests`（进行中的请求与失效）、`querySlice`（页码、筛选、排序）、`loadSlice`（读取、总数、大字段）、`writeSlice`（写入后重新读取）、`cacheSlice`（切换与失效）、`retention`（内存预算）；
+   - 未提交的编辑、勾选和滚动位置在 `tableUiStore`，由 `tableDataStore` 单向通知它清理；
+   - 不用 react-query 的原因：取消要通知后端并整体恢复到上一页；同一筛选的各页共用总数；游标翻页依赖上一页；缓存按结果大小而非时间淘汰。这些都要在 react-query 之外另写一套，只会增加代码。
+3. db 的对象信息：索引、触发器、外键、事件、例程、建表语句和表预览用 `useSchemaQuery`。读取范围（连接、库、表）是查询键，切换后不会再显示先前的数据。对象可能被其他客户端修改，因此每次打开都重新读取，不保留缓存。
+4. 接口工作台：历史、收藏、项目树的查询在 `lib/queries.ts`，写入方调用 `refreshHistory`、`refreshFavorites`、`refreshProjects`，取代 store 中的刷新计数器。项目树的展开状态由保存的记录与当前树推导，不在每次读取后重写。
+
+评估后保留手写的部分：
+
+| 位置 | 理由 |
+| --- | --- |
+| db `connectionStore` | 建立、断开、重连是有先后顺序的命令，成功后还要更新多个 store；连接列表随这些命令更新，没有独立的缓存或失效 |
+| db `favoriteStore`、`savedSqlStore`、`settingsStore` | 保存在本机的客户端状态，不是后端查询 |
+| db `databaseSlices` 的库、表与表结构 | 与标签页、选中项和 DDL 失效一起更新，已有请求归属与合并；拆出后要双向同步 |
+| db `dataTaskStore` | 后端事件推送的任务快照 |
+| db `SessionInfoDialog`、`DataSyncPreview`、`SshTunnelFields`、结构对比 | 只在弹窗内读取一次或由用户触发，已处理迟到的响应或没有可变参数，迁移不减少代码 |
+| api `requestStore`、`responseStore` | 表单编辑状态、串行写入和流式响应 |
+| api 项目树搜索 | 带输入防抖的一次性查询，忽略过期结果只需几行 |
+
+首屏 JS：外壳入口的静态依赖不变（约 116 KB）；默认打开的数据库工作台连同外壳由 1126 KB 增至 1158 KB（gzip 366 KB → 379 KB），增量是 react-query。
 
 ### 阶段 5：单一 React root
 
