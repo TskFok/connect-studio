@@ -37,7 +37,7 @@ zustand 与 react-query 同时存在本身不是问题——两者职责不同�
 ### 阶段 2：合并共享组件库（已完成）
 
 - 组件集中在 `src/components/ui`，`cn` 在 `src/lib/utils.ts`，统一用 `@/` 别名导入；终端与 ES 不再各自维护 `components/ui`。
-- Tailwind 入口从终端的 `index.css` 移到 `src/styles/tailwind.css`，由 `main.ts` 在所有工作台样式之后加载。共享焦点样式为 `.ui-focus`，Portal 内容的基础样式为 `.ui-portal`。
+- Tailwind 入口从终端的 `index.css` 移到 `src/styles/tailwind.css`，由 `main.ts` 插入到 `<body>` 开头，排在所有工作台样式之后。共享焦点样式为 `.ui-focus`，Portal 内容的基础样式为 `.ui-portal`。
 - Preflight 是关闭的，因此共享组件凡用到边框都显式写 `border-solid` 和颜色，不依赖所在工作台的兜底样式。
 - 尺寸差异用变体表达：`Button` 的 `compact` / `compact-sm` / `compact-icon`，`Input`、`Textarea` 的 `size="compact"`。颜色与悬停态以终端为准。
 - 弹窗有两种，按归属选择：

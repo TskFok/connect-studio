@@ -90,7 +90,7 @@ macOS 会记住你的选择。如果之前拒绝了访问，可在「系统设�
 - **合并导入（默认）**保留五个工作台的现有配置，追加备份中的记录，并自动更新导入记录之间的 SSH 引用。
 - **覆盖替换**在密码与备份内容通过校验后清除上述现有配置，再还原备份。提交前需要勾选确认。
 
-导入完成后，五个工作台自动刷新。接口请求历史仅保存在本机，不随备份迁移。跨设备恢复项目请使用整体加密备份，导入外部接口定义请使用 OpenAPI / Swagger。
+导入完成后，已打开的工作台自动刷新，尚未打开的在首次打开时读取新数据；顶栏数量和全局搜索随即更新。接口请求历史仅保存在本机，不随备份迁移。跨设备恢复项目请使用整体加密备份，导入外部接口定义请使用 OpenAPI / Swagger。
 
 ## 快捷键
 
@@ -107,7 +107,7 @@ macOS 会记住你的选择。如果之前拒绝了访问，可在「系统设�
 
 ## 技术栈
 
-- **前端**：TypeScript 5、Vite 8、React 19，应用外壳使用原生 DOM，五个工作台为独立挂载的 React 工作区，共用 CSS 变量主题体系
+- **前端**：TypeScript 5、Vite 8、React 19，应用外壳使用原生 DOM，五个工作台为独立挂载的 React 工作区，共用 CSS 变量主题体系。启动时只加载当前工作台，其余在首次打开时加载，之后保持挂载，切换不会中断会话或丢失未保存的内容（[启动耗时记录](docs/startup-performance.md)）
 - **主要前端依赖**：Monaco Editor、xterm.js、Radix UI（共享组件库）、Tailwind CSS、Zustand、TanStack Query / Virtual
 - **桌面端 / 后端**：Tauri 2、Rust (Edition 2021)、Tokio、reqwest、rustls、russh、rusqlite，IPC 类型绑定由 tauri-specta 生成
 
@@ -120,6 +120,7 @@ connect-studio/
 ├── tsconfig.json              # TypeScript 编译配置
 ├── vite.config.ts             # Vite 开发、构建与 Vitest 配置（默认端口 1420）
 ├── docs/plans/                # 各工作台迁移与 UI 收敛方案
+├── docs/startup-performance.md # 前端启动耗时的测量方法与结果
 ├── scripts/                   # 发布脚本、ESLint 规则与依赖安全补丁
 ├── src/
 │   ├── main.ts                # 应用启动、工作台切换、快捷键与 URL 调试参数
@@ -132,7 +133,7 @@ connect-studio/
 │   ├── test/                  # 测试初始化与 Monaco 模拟
 │   ├── types/index.ts         # 外壳公共类型定义
 │   ├── utils/                 # DOM 工具、日志脱敏、应用版本与 Monaco 运行时
-│   ├── views/                 # 外壳模板、工作台挂载、全局搜索与整体备份
+│   ├── views/                 # 外壳模板、工作台注册与按需加载、全局搜索与整体备份
 │   └── workspaces/            # terminal / db / redis / es / api
 └── src-tauri/
     ├── Cargo.toml             # Rust 依赖配置
