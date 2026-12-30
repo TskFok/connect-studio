@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { message, confirm } from '@tauri-apps/plugin-dialog';
 import { useRequestStore } from '../../stores/requestStore';
 import { useResponseStore } from '../../stores/responseStore';
-import { getHistory, clearHistory, deleteHistoryById, addFavorite } from '../../lib/db';
+import { clearHistory, deleteHistoryById, addFavorite } from '../../lib/db';
+import { refreshFavorites, refreshHistory, useHistoryQuery } from '../../lib/queries';
 import { Modal } from '../Modal';
 import { FastTooltip } from '../FastTooltip/FastTooltip';
 import type { HistoryItem } from '../../types';
@@ -14,30 +15,11 @@ interface HistoryPanelProps {
 }
 
 export function HistoryPanel({ protocol, onRefresh }: HistoryPanelProps) {
-  const [items, setItems] = useState<HistoryItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
+  const { data: items = [], isPending: loading, isError: loadFailed } = useHistoryQuery(protocol);
   const [favoriteModal, setFavoriteModal] = useState<HistoryItem | null>(null);
   const loadFrom = useRequestStore((s) => s.loadFrom);
   const currentHistoryId = useRequestStore((s) => s.currentHistoryId);
   const setHttpResponse = useResponseStore((s) => s.setHttpResponse);
-  const historyRefreshTrigger = useResponseStore((s) => s.historyRefreshTrigger);
-  const refreshFavorites = useResponseStore((s) => s.refreshFavorites);
-
-  useEffect(() => {
-    let active = true;
-    void getHistory(protocol).then((list) => {
-      if (!active) return;
-      setItems(list);
-      setLoadFailed(false);
-      setLoading(false);
-    }, () => {
-      if (!active) return;
-      setLoadFailed(true);
-      setLoading(false);
-    });
-    return () => { active = false; };
-  }, [protocol, historyRefreshTrigger]);
 
   const handleClick = (item: HistoryItem) => {
     void (async () => {
@@ -81,7 +63,7 @@ export function HistoryPanel({ protocol, onRefresh }: HistoryPanelProps) {
     });
     if (!ok) return;
     await clearHistory();
-    setItems([]);
+    void refreshHistory();
     onRefresh?.();
   };
 
@@ -95,7 +77,7 @@ export function HistoryPanel({ protocol, onRefresh }: HistoryPanelProps) {
     });
     if (!ok) return;
     await deleteHistoryById(id);
-    setItems((prev) => prev.filter((i) => i.id !== id));
+    void refreshHistory();
     onRefresh?.();
   };
 
@@ -118,7 +100,7 @@ export function HistoryPanel({ protocol, onRefresh }: HistoryPanelProps) {
       favoriteModal.body
     );
     setFavoriteModal(null);
-    refreshFavorites();
+    void refreshFavorites();
     onRefresh?.();
     await message('收藏成功！', { title: 'Connect Studio', kind: 'info' });
   };

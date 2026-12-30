@@ -8,6 +8,7 @@ import { StreamSession } from './hooks/streamSession';
 import { act, fireEvent, render, screen, within, waitFor } from '@testing-library/react';
 import { createRef, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { queryClient } from '../../lib/queryClient';
 import { ApiWorkspace, type ApiWorkspaceHandle } from './ApiWorkspace';
 import { useRequestStore } from './stores/requestStore';
 import { useSettingsStore } from './stores/settingsStore';
@@ -169,7 +170,7 @@ describe('ApiWorkspace', () => {
     session.connected();
     useResponseStore.getState().setHttpResponse({ body: '旧响应', headers: { cookie: 'secret' }, status: 200 });
     useResponseStore.getState().addStreamMessage({ direction: 'in', timestamp: 1, content: '旧消息' });
-    const before = useResponseStore.getState();
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
     const ref = createRef<ApiWorkspaceHandle>();
     render(<ApiWorkspace ref={ref} />);
     act(() => { ref.current!.openEnvironmentQuickEdit(); });
@@ -186,10 +187,10 @@ describe('ApiWorkspace', () => {
     expect(useResponseStore.getState()).toMatchObject({
       mode: 'http', http: { body: '', headers: {}, loading: false },
       stream: { messages: [], connected: false, loading: false },
-      projectsRefreshTrigger: before.projectsRefreshTrigger + 1,
-      historyRefreshTrigger: before.historyRefreshTrigger + 1,
-      favoritesRefreshTrigger: before.favoritesRefreshTrigger + 1,
     });
+    expect(invalidate.mock.calls.map(([filters]) => filters?.queryKey)).toEqual([
+      ['api', 'project-tree'], ['api', 'favorites'], ['api', 'history'],
+    ]);
     expect(useResponseStore.getState().http).toEqual(useResponseStore.getInitialState().http);
   });
 

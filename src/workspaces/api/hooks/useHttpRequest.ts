@@ -11,6 +11,7 @@ import {
   persistProjectHttpResponseIfNeeded,
 } from '../lib/persistProjectEndpoint';
 import { persistFavoriteDraftIfNeeded, resolveRemarkForHistoryPersistence } from '../lib/historyFavoritePersist';
+import { refreshHistory } from '../lib/queries';
 import { appendErrorLog } from '../lib/errorLog';
 import { readRequestFile } from '../lib/localFiles';
 import type { BodyFormField, BodyType, HttpMethod } from '../types';
@@ -144,8 +145,6 @@ function getContentTypeForRaw(rawType: string): string {
 
 export function useHttpRequest() {
   const setHttpResponse = useResponseStore((s) => s.setHttpResponse);
-  const refreshHistory = useResponseStore((s) => s.refreshHistory);
-  const refreshFavorites = useResponseStore((s) => s.refreshFavorites);
   const latestRequestIdRef = useRef(0);
   const latestProjectRequestByEndpointRef = useRef(new Map<number, number>());
   const latestHistoryRequestByIdRef = useRef(new Map<number, number>());
@@ -245,7 +244,7 @@ export function useHttpRequest() {
             params: snapshot.paramsForStorage,
             body: snapshot.bodyForStorage,
             endpointRemark,
-          }, refreshFavorites);
+          });
         }
         const remark = await resolveRemarkForHistoryPersistence(currentHistoryId, endpointRemark);
         const args = [
@@ -254,7 +253,7 @@ export function useHttpRequest() {
         ] as const;
         if (currentHistoryId != null) await updateHistory(currentHistoryId, ...args);
         else await addHistory(...args);
-        refreshHistory();
+        void refreshHistory();
       }, undefined);
 
     try {
@@ -348,7 +347,7 @@ export function useHttpRequest() {
       }
       await persistResult();
     }
-  }, [setHttpResponse, refreshHistory, refreshFavorites]);
+  }, [setHttpResponse]);
 
   return { send, cancel };
 }

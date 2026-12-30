@@ -41,9 +41,6 @@ export const useResponseStore = create<{
   mode: 'http' | 'stream';
   http: HttpResponseState;
   stream: StreamState;
-  historyRefreshTrigger: number;
-  favoritesRefreshTrigger: number;
-  projectsRefreshTrigger: number;
   pendingTreeExpand: PendingTreeExpand | null;
   setPendingTreeExpand: (p: PendingTreeExpand | null) => void;
   setHttpResponse: (r: Partial<HttpResponseState>) => void;
@@ -52,14 +49,8 @@ export const useResponseStore = create<{
   clearStreamMessages: () => void;
   setMode: (m: 'http' | 'stream') => void;
   reset: (mode?: 'http' | 'stream') => void;
-  refreshHistory: () => void;
-  refreshFavorites: () => void;
-  refreshProjects: () => void;
 }>((set) => ({
   mode: 'http',
-  historyRefreshTrigger: 0,
-  favoritesRefreshTrigger: 0,
-  projectsRefreshTrigger: 0,
   pendingTreeExpand: null,
   http: {
     headers: {},
@@ -100,12 +91,6 @@ export const useResponseStore = create<{
       stream: { ...s.stream, messages: [], droppedCount: 0 },
     })),
   setMode: (mode) => set({ mode }),
-  refreshHistory: () =>
-    set((s) => ({ historyRefreshTrigger: s.historyRefreshTrigger + 1 })),
-  refreshFavorites: () =>
-    set((s) => ({ favoritesRefreshTrigger: s.favoritesRefreshTrigger + 1 })),
-  refreshProjects: () =>
-    set((s) => ({ projectsRefreshTrigger: s.projectsRefreshTrigger + 1 })),
   setPendingTreeExpand: (pendingTreeExpand) => set({ pendingTreeExpand }),
   reset: (mode) => {
     responseView.abort();

@@ -2,6 +2,7 @@ import { enqueueRequestWrite } from './requestPersistence';
 import { useRequestStore } from '../stores/requestStore';
 import { currentResponseSignal, useResponseStore } from '../stores/responseStore';
 import { addApiEndpoint, updateApiEndpoint, updateApiEndpointResponse, getModuleById } from './db';
+import { refreshProjects } from './queries';
 
 export interface PersistableHttpResponse {
   status: number;
@@ -25,7 +26,7 @@ export async function persistProjectHttpResponseIfNeeded(
       response_headers: JSON.stringify(response.headers),
       response_body: response.body,
     });
-    useResponseStore.getState().refreshProjects();
+    void refreshProjects();
   } catch (e) {
     console.error('persistProjectHttpResponseIfNeeded', e);
   }
@@ -93,7 +94,7 @@ export async function flushSavedEndpointDraft() {
   if (s.currentProjectId == null || s.currentModuleId == null || s.currentEndpointId == null ||
       s.suppressPersistToProject || s.currentHistoryId != null || s.currentFavoriteId != null) return;
   await updateApiEndpoint(s.currentEndpointId, endpointDefinition());
-  useResponseStore.getState().refreshProjects();
+  void refreshProjects();
 }
 
 /**
@@ -164,6 +165,6 @@ export async function persistProjectEndpointIfNeeded(): Promise<number | null> {
     console.error('persistProjectEndpointIfNeeded', e);
     return existingResponseEndpointId;
   } finally {
-    useResponseStore.getState().refreshProjects();
+    void refreshProjects();
   }
 }

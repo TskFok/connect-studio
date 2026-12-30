@@ -15,6 +15,7 @@ import { ResponseViewer } from './components/ResponseViewer';
 import { StreamViewer } from './components/StreamViewer';
 import { HistoryPanel } from './components/HistoryPanel';
 import { FavoritesPanel } from './components/FavoritesPanel';
+import { discardApiQueries, refreshFavorites, refreshHistory, refreshProjects } from './lib/queries';
 import { ProjectTreePanel } from './components/ProjectTreePanel';
 import { ProjectGlobalsPanel } from './components/ProjectGlobalsPanel';
 import { FastTooltip } from './components/FastTooltip/FastTooltip';
@@ -246,7 +247,6 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
         }
       },
       async reload(mode = "merge") {
-        const response = useResponseStore.getState();
         if (mode === "replace") {
           discardPendingRequestWrites();
           const cleanup = Promise.all([
@@ -258,13 +258,14 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
           setProjectGlobalsQuickEditOpen(false);
           discardEnvironmentDraft();
           useRequestStore.setState(useRequestStore.getInitialState(), true);
-          response.reset('http');
+          useResponseStore.getState().reset('http');
+          discardApiQueries();
           setRestoreVersion(version => version + 1);
           await cleanup;
         }
-        response.refreshProjects();
-        response.refreshFavorites();
-        response.refreshHistory();
+        void refreshProjects();
+        void refreshFavorites();
+        void refreshHistory();
       },
       closeModals: () => {
         if (projectGlobalsQuickEditOpen) closeProjectGlobalsQuickEdit();

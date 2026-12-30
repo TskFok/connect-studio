@@ -20,6 +20,7 @@ import { parseUrlToBaseAndParams } from '../lib/http';
 import type { ParsedCurlCommand } from '../lib/parseCurlCommand';
 import { updateProject } from '../lib/db';
 import { useResponseStore } from './responseStore';
+import { refreshProjects } from '../lib/queries';
 
 const EMPTY_KV: KeyValueField = { key: '', value: '', description: '', enabled: true };
 
@@ -245,7 +246,7 @@ export const useRequestStore = create<RequestState>((set, get) => ({
         if (get().currentProjectId === s.currentProjectId && get().projectGlobalConfig === s.projectGlobalConfig) {
           set({ projectGlobalConfig: config });
         }
-        useResponseStore.getState().refreshProjects();
+        void refreshProjects();
         return true;
       } catch (e) {
         console.error('flushProjectGlobalsDraft', e);
@@ -312,7 +313,7 @@ export const useRequestStore = create<RequestState>((set, get) => ({
       await updateProject(projectId, {
         global_config: serializeProjectGlobalConfig(nextConfig),
       });
-      useResponseStore.getState().refreshProjects();
+      void refreshProjects();
     } catch (e) {
       console.error('switchProjectEnvironment', e);
     }

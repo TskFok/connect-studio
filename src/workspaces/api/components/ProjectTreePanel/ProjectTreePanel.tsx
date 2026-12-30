@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { message } from '@tauri-apps/plugin-dialog';
 import { openTextFile, saveTextFile } from '../../lib/localFiles';
 import type { ProjectRow, ModuleRow, ApiEndpointRow } from '../../types';
@@ -6,7 +6,6 @@ import { useRequestStore } from '../../stores/requestStore';
 import { useResponseStore } from '../../stores/responseStore';
 import {
   listProjects,
-  listModulesByProjectIds,
   listEndpointsByModuleIds,
   addProject,
   addModule,
@@ -22,6 +21,12 @@ import {
   reorderModules,
   reorderEndpoints,
 } from '../../lib/db';
+import {
+  EMPTY_PROJECT_TREE,
+  refreshProjects,
+  updateProjectTree,
+  useProjectTreeQuery,
+} from '../../lib/queries';
 import { Modal } from '../Modal/Modal';
 import { FastTooltip } from '../FastTooltip/FastTooltip';
 import { parseProjectGlobalConfig } from '../../lib/projectMerge';
@@ -50,12 +55,6 @@ import {
 import { buildProjectApiDocHtml } from '../../lib/projectApiDocHtml';
 import '../Modal/Modal.css';
 
-interface TreeData {
-  projects: ProjectRow[];
-  modulesByProject: Record<number, ModuleRow[]>;
-  endpointsByModule: Record<number, ApiEndpointRow[]>;
-}
-
 interface ProjectTreeScrollTarget {
   projectId: number;
   moduleId?: number | null;
@@ -78,14 +77,6 @@ function sanitizeFileName(name: string): string {
   return s.slice(0, 80) || 'project';
 }
 
-async function loadTree(): Promise<TreeData> {
-  const projects = await listProjects();
-  const modulesByProject = await listModulesByProjectIds(projects.map((p) => p.id));
-  const moduleIds = Object.values(modulesByProject).flat().map((m) => m.id);
-  const endpointsByModule = await listEndpointsByModuleIds(moduleIds);
-  return { projects, modulesByProject, endpointsByModule };
-}
-
 export function ProjectTreePanel({
   workspaceActive = true,
   onSelectEnvironmentProject,
@@ -101,11 +92,14 @@ export function ProjectTreePanel({
     selectedEnvironmentProjectIdRef.current = project?.id ?? null;
     return onSelectEnvironmentProjectRef.current?.(project);
   };
-  const [tree, setTree] = useState<TreeData>({ projects: [], modulesByProject: {}, endpointsByModule: {} });
-  const [loading, setLoading] = useState(true);
-  const loadedOnceRef = useRef(false);
-  const [expandedProject, setExpandedProject] = useState<Record<number, boolean>>({});
-  const [expandedModule, setExpandedModule] = useState<Record<number, boolean>>({});
+  const { data: loadedTree, isPending: loading } = useProjectTreeQuery();
+  const tree = loadedTree ?? EMPTY_PROJECT_TREE;
+  const [savedProjectExpansion, setExpandedProject] = useState(loadExpandedProjects);
+  const [savedModuleExpansion, setExpandedModule] = useState(loadExpandedModules);
+  const { expandedProject, expandedModule } = useMemo(
+    () => mergeExpandedWithTree(tree.projects, tree.modulesByProject, savedProjectExpansion, savedModuleExpansion),
+    [tree.projects, tree.modulesByProject, savedProjectExpansion, savedModuleExpansion],
+  );
 
   const [modalProjectOpen, setModalProjectOpen] = useState(false);
   const [modalModuleProjectId, setModalModuleProjectId] = useState<number | null>(null);
@@ -144,55 +138,21 @@ export function ProjectTreePanel({
   const setNewEndpointTargetModule = useRequestStore((s) => s.setNewEndpointTargetModule);
   const hasTargetModule = useRequestStore((s) => s.newEndpointTargetModule != null);
 
-  const projectsRefreshTrigger = useResponseStore((s) => s.projectsRefreshTrigger);
   const pendingTreeExpand = useResponseStore((s) => s.pendingTreeExpand);
-  const refreshProjects = useResponseStore((s) => s.refreshProjects);
   const setPendingTreeExpand = useResponseStore((s) => s.setPendingTreeExpand);
   const setHttpResponse = useResponseStore((s) => s.setHttpResponse);
 
-  const fetchTree = useCallback(async (): Promise<TreeData> => {
-    if (!loadedOnceRef.current) {
-      setLoading(true);
-    }
-    try {
-      const data = await loadTree();
-      if (
-        selectedEnvironmentProjectIdRef.current != null &&
-        !data.projects.some((project) => project.id === selectedEnvironmentProjectIdRef.current)
-      ) {
-        selectedEnvironmentProjectIdRef.current = null;
-        void onSelectEnvironmentProjectRef.current?.(null);
-      }
-      const savedP = loadExpandedProjects();
-      const savedM = loadExpandedModules();
-      const { expandedProject: nextP, expandedModule: nextM } = mergeExpandedWithTree(
-        data.projects,
-        data.modulesByProject,
-        savedP,
-        savedM,
-        true
-      );
-      setTree(data);
-      const totalEndpoints = Object.values(data.endpointsByModule).reduce(
-        (sum, list) => sum + list.length,
-        0
-      );
-      onEndpointCountChangeRef.current?.(totalEndpoints);
-      setExpandedProject(nextP);
-      setExpandedModule(nextM);
-      return data;
-    } catch (e) {
-      console.error('loadTree', e);
-      return { projects: [], modulesByProject: {}, endpointsByModule: {} };
-    } finally {
-      setLoading(false);
-      loadedOnceRef.current = true;
-    }
-  }, []);
-
   useEffect(() => {
-    void fetchTree();
-  }, [fetchTree, projectsRefreshTrigger]);
+    if (!loadedTree) return;
+    const selectedId = selectedEnvironmentProjectIdRef.current;
+    if (selectedId != null && !loadedTree.projects.some((project) => project.id === selectedId)) {
+      selectedEnvironmentProjectIdRef.current = null;
+      void onSelectEnvironmentProjectRef.current?.(null);
+    }
+    onEndpointCountChangeRef.current?.(
+      Object.values(loadedTree.endpointsByModule).reduce((sum, list) => sum + list.length, 0),
+    );
+  }, [loadedTree]);
 
   useEffect(() => {
     const q = searchKeyword.trim();
@@ -200,19 +160,25 @@ export function ProjectTreePanel({
       setSearchResults([]);
       return;
     }
+    let active = true;
     const t = window.setTimeout(() => {
-      void searchProjectTree(q).then(setSearchResults).catch((e) => {
+      void searchProjectTree(q).catch((e: unknown) => {
         console.error('searchProjectTree', e);
-        setSearchResults([]);
+        return [];
+      }).then((results) => {
+        if (active) setSearchResults(results);
       });
     }, 180);
-    return () => window.clearTimeout(t);
+    return () => {
+      active = false;
+      window.clearTimeout(t);
+    };
   }, [searchKeyword]);
 
   useEffect(() => {
-    if (loading) return;
+    if (!loadedTree) return;
     saveExpandedProjectState(expandedProject, expandedModule);
-  }, [expandedProject, expandedModule, loading]);
+  }, [expandedProject, expandedModule, loadedTree]);
 
   useEffect(() => {
     if (loading || !pendingTreeExpand) return;
@@ -362,13 +328,12 @@ export function ProjectTreePanel({
         await message('已新建项目并导入完成。', { title: 'Connect Studio', kind: 'info' });
       }
       setImportPayload(null);
-      refreshProjects();
-      await fetchTree();
+      await refreshProjects();
     } catch (e) {
       const msg = e instanceof ProjectImportError ? e.message : String(e);
       await message(msg, { title: '导入失败', kind: 'error' });
     }
-  }, [importPayload, importMode, importTargetId, fetchTree, refreshProjects]);
+  }, [importPayload, importMode, importTargetId]);
 
   const handleSelectEndpoint = async (projectId: number, moduleId: number, ep: ApiEndpointRow) => {
     const previousEnvironmentProjectId = selectedEnvironmentProjectIdRef.current;
@@ -440,19 +405,15 @@ export function ProjectTreePanel({
     }
   };
 
-  const refreshAfterTreeMutation = async (): Promise<TreeData> => {
-    refreshProjects();
-    return await fetchTree();
-  };
-
   const handleCopyEndpoint = async (projectId: number, moduleId: number, ep: ApiEndpointRow) => {
     const copiedEndpointId = await copyApiEndpoint(ep.id, moduleId);
-    const nextTree = await refreshAfterTreeMutation();
+    await refreshProjects();
     setExpandedProject((e) => ({ ...e, [projectId]: true }));
     setExpandedModule((e) => ({ ...e, [moduleId]: true }));
     if (!copiedEndpointId) return;
     setPendingSearchScrollTarget({ projectId, moduleId, endpointId: copiedEndpointId });
-    const copiedEndpoint = (nextTree.endpointsByModule[moduleId] ?? []).find((x) => x.id === copiedEndpointId);
+    const { [moduleId]: endpoints = [] } = await listEndpointsByModuleIds([moduleId]);
+    const copiedEndpoint = endpoints.find((x) => x.id === copiedEndpointId);
     if (copiedEndpoint) {
       await handleSelectEndpoint(projectId, moduleId, copiedEndpoint);
     }
@@ -518,7 +479,7 @@ export function ProjectTreePanel({
       }
     }
 
-    await refreshAfterTreeMutation();
+    await refreshProjects();
   };
 
   const handleConfirmMoveEndpoint = async () => {
@@ -555,7 +516,7 @@ export function ProjectTreePanel({
     setExpandedProject((e) => ({ ...e, [projectId]: true }));
     setExpandedModule((e) => ({ ...e, [moveTargetModuleId]: true }));
     closeMoveEndpoint();
-    await refreshAfterTreeMutation();
+    await refreshProjects();
   };
 
   const importDialogKeyboard = useEnterToConfirm(
@@ -581,12 +542,12 @@ export function ProjectTreePanel({
     if (from < 0 || to < 0) return;
     const [moved] = mods.splice(from, 1);
     mods.splice(to, 0, moved);
-    setTree((prev) => ({
+    updateProjectTree((prev) => ({
       ...prev,
       modulesByProject: { ...prev.modulesByProject, [projectId]: mods },
     }));
     await reorderModules(projectId, mods.map((m) => m.id));
-    await refreshAfterTreeMutation();
+    await refreshProjects();
   };
 
   const handleDropEndpoint = async (moduleId: number, targetEndpointId: number) => {
@@ -597,12 +558,12 @@ export function ProjectTreePanel({
     if (from < 0 || to < 0) return;
     const [moved] = eps.splice(from, 1);
     eps.splice(to, 0, moved);
-    setTree((prev) => ({
+    updateProjectTree((prev) => ({
       ...prev,
       endpointsByModule: { ...prev.endpointsByModule, [moduleId]: eps },
     }));
     await reorderEndpoints(moduleId, eps.map((ep) => ep.id));
-    await refreshAfterTreeMutation();
+    await refreshProjects();
   };
 
   const methodClass = (m?: string) => {
@@ -989,8 +950,7 @@ export function ProjectTreePanel({
         onConfirm={async (name) => {
           if (!name) return;
           const projectId = await addProject(name);
-          refreshProjects();
-          await fetchTree();
+          await refreshProjects();
           const row = await getProject(projectId);
           const cfg = row ? parseProjectGlobalConfig(row.global_config) : { headers: [], variables: [] };
           await enterProjectSettingsView(projectId, cfg);
@@ -1009,8 +969,7 @@ export function ProjectTreePanel({
           if (!name || modalModuleProjectId == null) return;
           const pid = modalModuleProjectId;
           const moduleId = await addModule(pid, name);
-          refreshProjects();
-          await fetchTree();
+          await refreshProjects();
           setExpandedProject((e) => ({ ...e, [pid]: true }));
           if (moduleId > 0) {
             setNewEndpointTargetModule({ projectId: pid, moduleId });
@@ -1032,8 +991,7 @@ export function ProjectTreePanel({
           if (!renameProjectTarget) return;
           const next = name.trim() || '未命名项目';
           await updateProject(renameProjectTarget.id, { name: next });
-          refreshProjects();
-          await fetchTree();
+          await refreshProjects();
         }}
       />
 
@@ -1049,8 +1007,7 @@ export function ProjectTreePanel({
           if (!renameModuleCtx) return;
           const next = name.trim() || '未命名模块';
           await updateModule(renameModuleCtx.module.id, { name: next });
-          refreshProjects();
-          await fetchTree();
+          await refreshProjects();
         }}
       />
 
@@ -1068,7 +1025,7 @@ export function ProjectTreePanel({
                   type="button"
                   className="project-tree-chevron"
                   aria-expanded={!!expandedProject[p.id]}
-                  onClick={() => setExpandedProject((e) => ({ ...e, [p.id]: !e[p.id] }))}
+                  onClick={() => setExpandedProject((e) => ({ ...e, [p.id]: !expandedProject[p.id] }))}
                 >
                   {expandedProject[p.id] ? '▼' : '▶'}
                 </button>
@@ -1079,7 +1036,7 @@ export function ProjectTreePanel({
                     aria-expanded={!!expandedProject[p.id]}
                     onClick={() => {
                       void selectEnvironmentProject(p);
-                      setExpandedProject((e) => ({ ...e, [p.id]: !e[p.id] }));
+                      setExpandedProject((e) => ({ ...e, [p.id]: !expandedProject[p.id] }));
                     }}
                   >
                     {p.name}
@@ -1150,7 +1107,7 @@ export function ProjectTreePanel({
                           type="button"
                           className="project-tree-chevron"
                           aria-expanded={!!expandedModule[m.id]}
-                          onClick={() => setExpandedModule((e) => ({ ...e, [m.id]: !e[m.id] }))}
+                          onClick={() => setExpandedModule((e) => ({ ...e, [m.id]: !expandedModule[m.id] }))}
                         >
                           {expandedModule[m.id] ? '▼' : '▶'}
                         </button>
@@ -1162,7 +1119,7 @@ export function ProjectTreePanel({
                             onClick={() => {
                               void selectEnvironmentProject(p);
                               setNewEndpointTargetModule({ projectId: p.id, moduleId: m.id });
-                              setExpandedModule((e) => ({ ...e, [m.id]: !e[m.id] }));
+                              setExpandedModule((e) => ({ ...e, [m.id]: !expandedModule[m.id] }));
                             }}
                           >
                             {m.name}

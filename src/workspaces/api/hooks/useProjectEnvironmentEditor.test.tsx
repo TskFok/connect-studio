@@ -2,12 +2,12 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { parseProjectGlobalConfig, serializeProjectGlobalConfig } from '../lib/projectMerge';
 import { useRequestStore } from '../stores/requestStore';
-import { useResponseStore } from '../stores/responseStore';
 import type { ProjectRow } from '../types';
 import { useProjectEnvironmentEditor } from './useProjectEnvironmentEditor';
 
-const mocks = vi.hoisted(() => ({ getProject: vi.fn(), updateProject: vi.fn() }));
-vi.mock('../lib/db', () => mocks);
+const mocks = vi.hoisted(() => ({ getProject: vi.fn(), updateProject: vi.fn(), refreshProjects: vi.fn() }));
+vi.mock('../lib/db', () => ({ getProject: mocks.getProject, updateProject: mocks.updateProject }));
+vi.mock('../lib/queries', () => ({ refreshProjects: mocks.refreshProjects }));
 
 function project(id: number, baseUrl = `https://project-${id}.test`): ProjectRow {
   return {
@@ -34,7 +34,6 @@ beforeEach(() => {
     body: '未保存的请求正文',
     projectGlobalConfig: parseProjectGlobalConfig(project(1).global_config),
   });
-  useResponseStore.setState({ projectsRefreshTrigger: 0 });
 });
 
 describe('useProjectEnvironmentEditor', () => {
@@ -63,7 +62,7 @@ describe('useProjectEnvironmentEditor', () => {
       global_config: expect.stringContaining('https://edited.test'),
     }));
     expect(useRequestStore.getState()).toBe(request);
-    expect(useResponseStore.getState().projectsRefreshTrigger).toBe(1);
+    expect(mocks.refreshProjects).toHaveBeenCalledOnce();
   });
 
   it('加载期间隐藏配置，忽略较早选择的迟到响应', async () => {

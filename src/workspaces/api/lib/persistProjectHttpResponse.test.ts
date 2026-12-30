@@ -5,11 +5,7 @@ const { refreshProjects } = vi.hoisted(() => ({
   refreshProjects: vi.fn(),
 }));
 
-vi.mock('../stores/responseStore', () => ({
-  useResponseStore: {
-    getState: () => ({ refreshProjects }),
-  },
-}));
+vi.mock('./queries', () => ({ refreshProjects }));
 
 import { persistProjectHttpResponseIfNeeded } from './persistProjectEndpoint';
 

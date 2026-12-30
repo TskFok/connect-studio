@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getProject, updateProject } from '../lib/db';
 import { parseProjectGlobalConfig, serializeProjectGlobalConfig } from '../lib/projectMerge';
 import { useRequestStore } from '../stores/requestStore';
-import { useResponseStore } from '../stores/responseStore';
 import type { ProjectGlobalConfig, ProjectRow } from '../types';
+import { refreshProjects } from '../lib/queries';
 
 export type ProjectEnvironmentEditorContext = {
   projectId: number | null;
@@ -59,7 +59,7 @@ export function useProjectEnvironmentEditor() {
       try {
         await updateProject(draft.projectId, { global_config: serialized });
         draft.savedConfig = serialized;
-        useResponseStore.getState().refreshProjects();
+        void refreshProjects();
         return true;
       } catch (error) {
         console.error('flushProjectEnvironmentEditor', error);

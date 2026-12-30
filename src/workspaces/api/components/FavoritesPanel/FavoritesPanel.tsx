@@ -1,11 +1,7 @@
-import { useEffect, useState } from 'react';
 import { confirm } from '@tauri-apps/plugin-dialog';
 import { useRequestStore } from '../../stores/requestStore';
-import {
-  getFavorites,
-  deleteFavorite,
-} from '../../lib/db';
-import { useResponseStore } from '../../stores/responseStore';
+import { deleteFavorite } from '../../lib/db';
+import { refreshFavorites, useFavoritesQuery } from '../../lib/queries';
 import type { FavoriteItem } from '../../types';
 import type { Protocol } from '../../types';
 import { FastTooltip } from '../FastTooltip/FastTooltip';
@@ -19,31 +15,9 @@ export function FavoritesPanel({
   protocol,
   onRefresh,
 }: FavoritesPanelProps) {
-  const [items, setItems] = useState<FavoriteItem[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [loadedOnce, setLoadedOnce] = useState(false);
+  const { data: items = [], isPending: loading } = useFavoritesQuery();
   const loadFrom = useRequestStore((s) => s.loadFrom);
   const currentFavoriteId = useRequestStore((s) => s.currentFavoriteId);
-  const favoritesRefreshTrigger = useResponseStore((s) => s.favoritesRefreshTrigger);
-
-  const fetchFavorites = async () => {
-    if (!loadedOnce) {
-      setLoading(true);
-    }
-    try {
-      setItems(await getFavorites());
-    } catch (e) {
-      console.error('getFavorites', e);
-    } finally {
-      setLoading(false);
-      setLoadedOnce(true);
-    }
-  };
-
-  useEffect(() => {
-    void fetchFavorites();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在协议或刷新触发器变化时重新拉取
-  }, [protocol, favoritesRefreshTrigger]);
 
   const handleClick = (item: FavoriteItem) => {
     void (async () => {
@@ -71,7 +45,7 @@ export function FavoritesPanel({
     });
     if (!ok) return;
     await deleteFavorite(id);
-    void fetchFavorites();
+    void refreshFavorites();
     onRefresh?.();
   };
 
