@@ -11,11 +11,11 @@ export function validSearchVectorConfig(config: SearchVectorConfig | null | unde
   const limits = { initial_capacity: 1_000_000, block_size: 1_000_000, m: 512, ef_construction: 4096, ef_runtime: 4096 };
   for (const key of Object.keys(limits) as Array<keyof typeof limits>) {
     const value = config[key];
-    if (value !== undefined && !positive(value, limits[key])) return false;
+    if (value != null && !positive(value, limits[key])) return false;
   }
   return config.algorithm === "FLAT"
-    ? config.m === undefined && config.ef_construction === undefined && config.ef_runtime === undefined
-    : config.block_size === undefined;
+    ? config.m == null && config.ef_construction == null && config.ef_runtime == null
+    : config.block_size == null;
 }
 
 export function VectorIndexOptions({ value, index, disabled, onChange }: {

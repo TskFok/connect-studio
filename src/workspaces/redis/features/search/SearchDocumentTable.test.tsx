@@ -23,7 +23,7 @@ it("长字段按需展开，空文档与未返回的字段不冒充 null", () =>
   render(<SearchDocumentTable documents={[
     { key: "long", key_type: "hash", fields: [{ name: "body", value: `${"x".repeat(2400)}TAIL` }] },
     { key: "empty", key_type: "hash", fields: [] },
-    { key: "gone", key_type: "none", fields: null },
+    { key: "gone", key_type: "none" },
   ]} />);
   expect(screen.queryByText(/TAIL/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "展开完整字段" }));

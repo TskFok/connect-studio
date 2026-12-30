@@ -348,7 +348,7 @@ export function getAppSettings(): Promise<AppSettings> {
       continue_on_error: false,
     });
   }
-  // theme / result_format 在 Rust 中为 String，读写时均校验为 AppSettings 声明的取值。
+  // 收窄 theme / result_format：Rust 读写时均校验取值，见 AppSettings 的说明。
   return call(redisCommands.getAppSettings()) as Promise<AppSettings>;
 }
 
@@ -450,8 +450,7 @@ export function deleteVectorSetElements(input: DeleteVectorSetElementsInput): Pr
 }
 
 export function searchVectorSet(input: VectorSimilarityQueryInput): Promise<VectorSimilarityResult> {
-  // 相似度分数是有限浮点数，不会出现 NaN/Infinity 序列化成的 null。
-  return call(redisCommands.searchVectorSet(input)) as Promise<VectorSimilarityResult>;
+  return call(redisCommands.searchVectorSet(input));
 }
 
 export function downloadVectorEmbedding(input: VectorSetElementInput): Promise<string> {

@@ -1,5 +1,280 @@
-import type { RedisBytes } from "./redisBytes";
+/**
+ * Redis 工作台使用的类型。
+ *
+ * 与 Rust 通信的类型一律来自生成的绑定：后端返回的数据用 `_Serialize` 形态，
+ * 提交给后端的数据用 `_Deserialize` 形态。绑定不能直接使用时在此派生并注明原因，
+ * 不要重新手写字段。
+ */
+import type {
+  AcknowledgeStreamPendingEntriesInput as AcknowledgeStreamPendingEntriesInputIpc,
+  AddVectorSetElementsInput_Deserialize,
+  AggregateArrayInput_Deserialize,
+  AppendArrayInput as AppendArrayInputIpc,
+  AppendJsonArrayInput as AppendJsonArrayInputIpc,
+  AppError_Serialize,
+  ArrayKeyInput as ArrayKeyInputIpc,
+  ArrayMultiGetInput as ArrayMultiGetInputIpc,
+  ArrayRangeInput as ArrayRangeInputIpc,
+  ArrayScanInput_Deserialize,
+  ArraySummary as ArraySummaryIpc,
+  ClaimStreamPendingEntriesInput as ClaimStreamPendingEntriesInputIpc,
+  CreateArrayInput_Deserialize,
+  CreateKeyInput_Deserialize,
+  CreateStreamConsumerGroupInput as CreateStreamConsumerGroupInputIpc,
+  CreateVectorSetInput_Deserialize,
+  DeleteArrayElementsInput as DeleteArrayElementsInputIpc,
+  DeleteArrayRangeInput as DeleteArrayRangeInputIpc,
+  DeleteKeyInput as DeleteKeyInputIpc,
+  DeleteKeysInput as DeleteKeysInputIpc,
+  DeleteStreamConsumerGroupInput as DeleteStreamConsumerGroupInputIpc,
+  DeleteStreamConsumerInput as DeleteStreamConsumerInputIpc,
+  DeleteVectorSetElementsInput as DeleteVectorSetElementsInputIpc,
+  ExportKeysInput as ExportKeysInputIpc,
+  GetJsonPathInput,
+  GetKeyInput as GetKeyInputIpc,
+  GetKeySearchIndexesInput as GetKeySearchIndexesInputIpc,
+  GetStreamConsumerGroupsInput as GetStreamConsumerGroupsInputIpc,
+  GetStreamConsumersInput as GetStreamConsumersInputIpc,
+  GetStreamPendingEntriesInput_Deserialize,
+  JsonMutationResult_Serialize,
+  JsonPathValue_Serialize,
+  KeyInfoInput as KeyInfoInputIpc,
+  KeyInfo_Serialize,
+  KeySummary_Serialize,
+  KeyValue_Serialize,
+  ListVectorSetElementsInput_Deserialize,
+  RedisAppSettings,
+  RedisValue_Deserialize,
+  RedisValue_Serialize,
+  RenameKeyInput as RenameKeyInputIpc,
+  ScanPage_Serialize,
+  SearchArrayInput_Deserialize,
+  SearchKeyResult_Serialize,
+  SearchQueryResult_Serialize,
+  SearchVectorQueryInput as SearchVectorQueryInputIpc,
+  SearchVectorQueryResult as SearchVectorQueryResultIpc,
+  SetArrayElementInput as SetArrayElementInputIpc,
+  SetJsonPathInput as SetJsonPathInputIpc,
+  SetKeyInput_Deserialize,
+  SetKeyTtlInput as SetKeyTtlInputIpc,
+  SetVectorSetAttributesInput as SetVectorSetAttributesInputIpc,
+  VectorSetElementInput as VectorSetElementInputIpc,
+  VectorSetElementPayload_Deserialize,
+  VectorSetKeyInput as VectorSetKeyInputIpc,
+  VectorSetSummary_Serialize,
+  VectorSimilarityQueryInput_Deserialize,
+} from "../../../ipc/bindings";
+import type { Narrow } from "../../../ipc/narrow";
+import type { BrowserInput, BrowserKey, BrowserKeyList } from "./binaryIpc";
 
+// ==================== 后端返回 ====================
+
+export type {
+  AnalysisKey_Serialize as AnalysisKey,
+  ArrayAggregateResult,
+  ArrayCell_Serialize as ArrayCell,
+  ArrayMutationResult_Serialize as ArrayMutationResult,
+  ArrayRange_Serialize as ArrayRange,
+  ArrayScan_Serialize as ArrayScan,
+  ArraySearchResult,
+  ClusterNodeMetrics_Serialize as ClusterNodeMetrics,
+  ClusterTopology_Serialize as ClusterTopology,
+  CommandDefinition,
+  CommandExecutionItem_Serialize as CommandExecutionItem,
+  CommandHistoryEntry_Serialize as CommandHistoryEntry,
+  CommandResult,
+  ConnectionProfile_Serialize as ConnectionProfile,
+  ConnectionSummary_Serialize as TerminalSshHostSummary,
+  DatabaseAnalysisReport_Serialize as DatabaseAnalysisReport,
+  DatabaseOverview_Serialize as DatabaseOverview,
+  ExpirationGroup,
+  InstanceDetails_Serialize as InstanceDetails,
+  InstanceOverview_Serialize as InstanceOverview,
+  KeySearchIndexSummary,
+  ListSearchIndexesResult,
+  ModuleCapabilities_Serialize as ModuleCapabilities,
+  NamespaceSummary,
+  ProfilerSession,
+  PubSubSession,
+  QueryLibraryItem,
+  RedisConnectionInfo_Serialize as ConnectionInfo,
+  SearchIndexAttribute_Serialize as SearchIndexAttribute,
+  SearchIndexInfo_Serialize as SearchIndexInfo,
+  SearchIndexSummary,
+  SlowLogConfig,
+  SlowLogEntry_Serialize as SlowLogEntry,
+  SshHostKeyChallenge,
+  StreamConsumer,
+  StreamConsumerGroup,
+  StreamEntry,
+  StreamPendingEntry,
+  TypeSummary,
+  Value as JsonValue,
+  VectorSetElement_Serialize as VectorSetElement,
+  VectorSetPage_Serialize as VectorSetPage,
+  VectorSimilarityResult_Serialize as VectorSimilarityResult,
+} from "../../../ipc/bindings";
+
+/** 后端用 `emit` 推送的事件；在 src-tauri/src/lib.rs 的 `ipc_builder` 中登记后进入绑定。 */
+export type {
+  ProfilerEvent,
+  ProfilerStatusEvent_Serialize as ProfilerStatusEvent,
+  PubSubMessageEvent_Serialize as PubSubMessageEvent,
+  PubSubStatusEvent_Serialize as PubSubStatusEvent,
+} from "../../../ipc/bindings";
+
+// ==================== 提交给后端 ====================
+
+export type {
+  AnalyzeDatabaseInput,
+  ArrayAggregateOperation,
+  ClearCommandHistoryInput,
+  ClusterConfig_Deserialize as ClusterConfig,
+  ConnectionEndpoint,
+  CreateSearchIndexInput_Deserialize as CreateSearchIndexInput,
+  DeleteCommandHistoryInput,
+  ExecuteCommandInput,
+  ExecuteCommandsInput,
+  GetSlowLogsInput,
+  ImportKeysInput_Deserialize as ImportKeysInput,
+  PublishPubSubInput,
+  PubSubTopic,
+  QueryLibraryItemInput_Deserialize as QueryLibraryItemInput,
+  RedisSshAuthMethod as SshAuthMethod,
+  RedisSshConfig_Deserialize as SshConfig,
+  SaveCommandHistoryInput_Deserialize as SaveCommandHistoryInput,
+  SaveConnectionInput_Deserialize as SaveConnectionInput,
+  ScanAllKeysInput_Deserialize as ScanAllKeysInput,
+  ScanKeysInput_Deserialize as ScanKeysInput,
+  SearchFieldType,
+  SearchIndexInput,
+  SearchKeyType,
+  SearchQueryInput_Deserialize as SearchQueryInput,
+  SearchVectorConfig_Deserialize as SearchVectorConfig,
+  SelectDatabaseInput,
+  SentinelConfig_Deserialize as SentinelConfig,
+  StartProfilerInput,
+  StartPubSubInput,
+  StopProfilerInput,
+  StopPubSubInput,
+  UpdateSlowLogConfigInput_Deserialize as UpdateSlowLogConfigInput,
+} from "../../../ipc/bindings";
+
+// ==================== Redis 键：字节与浏览器键 ====================
+//
+// Rust 以 RedisBytes 收发键；界面状态需要可比较的标识，因此使用浏览器键字符串。
+// 两者只在 binaryIpc.ts 中转换，这里的类型与该处的转换位置对应。
+
+export type ArraySummary = BrowserKey<ArraySummaryIpc>;
+export type JsonMutationResult = BrowserKey<JsonMutationResult_Serialize>;
+export type JsonPathValue = BrowserKey<JsonPathValue_Serialize>;
+export type KeyInfo = BrowserKey<KeyInfo_Serialize>;
+export type KeySummary = BrowserKey<KeySummary_Serialize>;
+export type ScanPage = BrowserKeyList<ScanPage_Serialize, "keys">;
+export type SearchKeyResult = BrowserKey<SearchKeyResult_Serialize>;
+export type SearchQueryResult = BrowserKeyList<SearchQueryResult_Serialize, "keys">;
+export type SearchVectorQueryResult = BrowserKeyList<SearchVectorQueryResultIpc, "matches">;
+export type VectorSetSummary = BrowserKey<VectorSetSummary_Serialize>;
+
+export type AcknowledgeStreamPendingEntriesInput = BrowserInput<AcknowledgeStreamPendingEntriesInputIpc>;
+export type AggregateArrayInput = BrowserInput<AggregateArrayInput_Deserialize>;
+export type AppendArrayInput = BrowserInput<AppendArrayInputIpc>;
+export type AppendJsonArrayInput = BrowserInput<AppendJsonArrayInputIpc>;
+export type ArrayKeyInput = BrowserInput<ArrayKeyInputIpc>;
+export type ArrayMultiGetInput = BrowserInput<ArrayMultiGetInputIpc>;
+export type ArrayRangeInput = BrowserInput<ArrayRangeInputIpc>;
+export type ArrayScanInput = BrowserInput<ArrayScanInput_Deserialize>;
+export type ClaimStreamPendingEntriesInput = BrowserInput<ClaimStreamPendingEntriesInputIpc>;
+export type CreateArrayInput = BrowserInput<CreateArrayInput_Deserialize>;
+export type CreateKeyInput = BrowserInput<CreateKeyInput_Deserialize>;
+export type CreateStreamConsumerGroupInput = BrowserInput<CreateStreamConsumerGroupInputIpc>;
+export type DeleteArrayElementsInput = BrowserInput<DeleteArrayElementsInputIpc>;
+export type DeleteArrayRangeInput = BrowserInput<DeleteArrayRangeInputIpc>;
+export type DeleteKeyInput = BrowserInput<DeleteKeyInputIpc>;
+export type DeleteKeysInput = BrowserInput<DeleteKeysInputIpc>;
+export type DeleteStreamConsumerGroupInput = BrowserInput<DeleteStreamConsumerGroupInputIpc>;
+export type DeleteStreamConsumerInput = BrowserInput<DeleteStreamConsumerInputIpc>;
+export type DeleteVectorSetElementsInput = BrowserInput<DeleteVectorSetElementsInputIpc>;
+export type ExportKeysInput = BrowserInput<ExportKeysInputIpc>;
+export type GetKeyInput = BrowserInput<GetKeyInputIpc>;
+export type GetKeySearchIndexesInput = BrowserInput<GetKeySearchIndexesInputIpc>;
+export type GetStreamConsumerGroupsInput = BrowserInput<GetStreamConsumerGroupsInputIpc>;
+export type GetStreamConsumersInput = BrowserInput<GetStreamConsumersInputIpc>;
+export type GetStreamPendingEntriesInput = BrowserInput<GetStreamPendingEntriesInput_Deserialize>;
+/** 读取与删除共用；两者在 Rust 中字段相同。 */
+export type JsonPathInput = BrowserInput<GetJsonPathInput>;
+export type KeyInfoInput = BrowserInput<KeyInfoInputIpc>;
+export type ListVectorSetElementsInput = BrowserInput<ListVectorSetElementsInput_Deserialize>;
+export type RenameKeyInput = BrowserInput<RenameKeyInputIpc>;
+export type SearchArrayInput = BrowserInput<SearchArrayInput_Deserialize>;
+export type SetArrayElementInput = BrowserInput<SetArrayElementInputIpc>;
+export type SetJsonPathInput = BrowserInput<SetJsonPathInputIpc>;
+export type SetKeyInput = BrowserInput<SetKeyInput_Deserialize>;
+export type SetKeyTtlInput = BrowserInput<SetKeyTtlInputIpc>;
+export type SetVectorSetAttributesInput = BrowserInput<SetVectorSetAttributesInputIpc>;
+export type VectorSetElementInput = BrowserInput<VectorSetElementInputIpc>;
+export type VectorSetKeyInput = BrowserInput<VectorSetKeyInputIpc>;
+
+/** 导出文件的内容，键保持 RedisBytes，不转换为浏览器键。 */
+export type { ExportedKey_Deserialize as ExportedKey } from "../../../ipc/bindings";
+
+// ==================== 键的值 ====================
+
+/**
+ * 绑定为枚举的每个分支补上其余分支的 `?: undefined`，`"String" in value` 因此无法收窄类型。
+ * 这里去掉这些字段，恢复成实际 JSON 的形状：只含一个分支名。
+ */
+type ExternallyTagged<T> = T extends unknown
+  ? { [K in keyof T as T[K] extends undefined ? never : K]: T[K] }
+  : never;
+
+export type RedisValue = ExternallyTagged<RedisValue_Deserialize>;
+export type KeyValue = Narrow<
+  BrowserKey<KeyValue_Serialize>,
+  { value: ExternallyTagged<RedisValue_Serialize> }
+>;
+
+// ==================== 向量输入 ====================
+//
+// 绑定把 f64 写成 `number | null`，因为 NaN 与无穷大会序列化为 null；
+// 但 Rust 读取时拒绝 null，所以提交的向量分量只能是数字。
+
+export type SearchVectorQueryInput = Narrow<SearchVectorQueryInputIpc, { vector: number[] }>;
+export type VectorSetElementPayload = Narrow<
+  VectorSetElementPayload_Deserialize,
+  { vector_values?: number[] | null }
+>;
+export type CreateVectorSetInput = Narrow<
+  BrowserInput<CreateVectorSetInput_Deserialize>,
+  { elements: VectorSetElementPayload[] }
+>;
+export type AddVectorSetElementsInput = Narrow<
+  BrowserInput<AddVectorSetElementsInput_Deserialize>,
+  { elements: VectorSetElementPayload[] }
+>;
+export type VectorSimilarityQueryInput = Narrow<
+  BrowserInput<VectorSimilarityQueryInput_Deserialize>,
+  { by_vector?: number[] | null }
+>;
+
+// ==================== 应用设置与错误 ====================
+
+export type CommandDisplayFormat = "raw" | "text" | "json";
+
+/** Rust 以 String 保存这两项，读写时校验为下列取值，绑定因此只有 string。 */
+export type AppSettings = Narrow<
+  RedisAppSettings,
+  { theme: "system" | "light" | "dark"; result_format: CommandDisplayFormat }
+>;
+
+/** `call()` 归一化后的错误：去掉值为 null 的可选字段，只保留有内容的字符串。 */
+export type IpcError = {
+  [K in keyof AppError_Serialize]: Exclude<AppError_Serialize[K], null>;
+};
+
+// ==================== 只属于前端的类型 ====================
+
+/** 界面导航的页面。 */
 export type Workspace =
   | "browser"
   | "search-query"
@@ -12,1096 +287,5 @@ export type Workspace =
   | "query-library"
   | "settings";
 
-export interface ConnectionProfile {
-  ssh?: SshConfig | null;
-  sentinel?: SentinelConfig | null;
-  cluster?: ClusterConfig | null;
-  id: string;
-  name: string;
-  host: string;
-  port: number;
-  username: string | null;
-  database: number;
-  has_password: boolean;
-  tls: boolean;
-  verify_server_cert: boolean;
-  ca_certificate_name: string | null;
-  client_certificate_name: string | null;
-  has_ca_certificate: boolean;
-  has_client_certificate: boolean;
-}
-
-export interface SaveConnectionInput {
-  sentinel_password?: string | null;
-  ssh_password?: string | null;
-  ssh_private_key?: string | null;
-  ssh_passphrase?: string | null;
-  ssh_identity_file?: string | null;
-  ssh_known_hosts_file?: string | null;
-  clear_ssh_secrets: boolean;
-  profile: ConnectionProfile;
-  password: string | null;
-  ca_certificate: string | null;
-  client_certificate: string | null;
-  client_key: string | null;
-  clear_ca_certificate: boolean;
-  clear_client_certificate: boolean;
-}
-
-export interface ConnectionInfo {
-  server_version: string;
-  resolved_endpoint?: ConnectionEndpoint | null;
-  connection_token?: string;
-}
-
-export interface ConnectionEndpoint {
-  host: string;
-  port: number;
-}
-
-export interface SentinelConfig {
-  master_name: string;
-  nodes: ConnectionEndpoint[];
-  username: string | null;
-  has_password: boolean;
-  tls: boolean;
-}
-
-export type SshAuthMethod = "agent" | "password" | "private_key";
-
-export interface TerminalSshHostSummary {
-  id: string;
-  name: string;
-  host: string;
-  port: number;
-  username: string;
-  authType: "password" | "key" | "key_password";
-  groupId?: string | null;
-  isImportant?: boolean;
-  createdAt: number;
-  updatedAt: number;
-}
-
-export interface SshConfig {
-  terminal_ssh_connection_id?: string | null;
-  host: string;
-  port: number;
-  username: string;
-  auth_method: SshAuthMethod;
-  has_password: boolean;
-  has_private_key: boolean;
-  has_passphrase: boolean;
-  has_identity_file: boolean;
-  has_known_hosts_file: boolean;
-}
-
-export type TestConnectionInput = SaveConnectionInput;
-export type ConnectionTargetKind = "standalone" | "sentinel" | "cluster";
-export type NodeScope = "routed" | "primary_nodes" | "all_nodes" | { node: string };
-export type ClusterNodeRole = "primary" | "replica";
-export type ClusterNodeHealth = "online" | "offline" | "loading";
-
-export interface ClusterConfig {
-  nodes: ConnectionEndpoint[];
-  read_from_replicas: boolean;
-}
-
-export interface NodeFailure { node_id: string; code: string }
-export interface SlotRange { start: number; end: number }
-export interface ClusterSummary {
-  state: string;
-  slots_assigned: number;
-  slots_ok: number;
-  slots_pfail: number;
-  slots_fail: number;
-  current_epoch: number;
-  size: number;
-  known_nodes: number;
-}
-
-export interface ClusterNodeMetrics {
-  server_version: string | null;
-  redis_mode: string | null;
-  total_keys: number | null;
-  maxmemory_bytes: number | null;
-  used_memory_bytes: number | null;
-  ops_per_second: number | null;
-  connections_received: number | null;
-  connected_clients: number | null;
-  commands_processed: number | null;
-  network_in_kbps: number | null;
-  network_out_kbps: number | null;
-  cache_hit_ratio: number | null;
-  replication_offset: number | null;
-  replication_lag: number | null;
-  uptime_seconds: number | null;
-}
-
-export interface ClusterNode {
-  id: string;
-  endpoint: ConnectionEndpoint;
-  connection_endpoint: ConnectionEndpoint | null;
-  role: ClusterNodeRole;
-  health: ClusterNodeHealth;
-  primary_id: string | null;
-  slots: SlotRange[];
-  metrics: ClusterNodeMetrics;
-}
-
-export interface ClusterTopology {
-  summary: ClusterSummary;
-  nodes: ClusterNode[];
-  failures: NodeFailure[];
-}
-
-export interface ModuleSummary {
-  name: string;
-  version: string | null;
-}
-
-export interface ModuleCapabilities {
-  modules: ModuleSummary[];
-  json_supported: boolean;
-  json_version: string | null;
-  search_supported: boolean;
-  search_version: string | null;
-  array_supported: boolean;
-  vector_set_supported: boolean;
-}
-
-export type SearchKeyType = "hash" | "json";
-export type SearchFieldType =
-  | "text"
-  | "tag"
-  | "numeric"
-  | "geo"
-  | "geoshape"
-  | "vector";
-
-export interface SearchIndexFieldInput {
-  name: string;
-  alias?: string | null;
-  field_type: SearchFieldType;
-  vector?: SearchVectorConfig | null;
-}
-
-export interface SearchVectorConfig {
-  algorithm: "FLAT" | "HNSW";
-  data_type: "FLOAT32" | "FLOAT64";
-  dimension: number;
-  distance_metric: "COSINE" | "L2" | "IP";
-  initial_capacity?: number;
-  block_size?: number;
-  m?: number;
-  ef_construction?: number;
-  ef_runtime?: number;
-}
-
-export interface SearchIndexSummary {
-  name: string;
-}
-
-export interface ListSearchIndexesResult {
-  indexes: SearchIndexSummary[];
-}
-
-export interface CreateSearchIndexInput {
-  connection_id: string;
-  index: string;
-  key_type: SearchKeyType;
-  prefixes: string[];
-  fields: SearchIndexFieldInput[];
-}
-
-export interface SearchIndexInput {
-  connection_id: string;
-  index: string;
-}
-
-export interface GetKeySearchIndexesInput {
-  connection_id: string;
-  key: string;
-}
-
-export interface KeySearchIndexSummary {
-  name: string;
-  key_type: string;
-  prefixes: string[];
-}
-
-export interface SearchVectorFieldInfo {
-  data_type: string;
-  dimension: number;
-  distance_metric: string;
-}
-export interface SearchVectorQueryInput {
-  connection_id: string;
-  index: string;
-  field: string;
-  vector: number[];
-  count: number;
-  filter: string;
-}
-export interface SearchVectorQueryResult {
-  matches: { key: string; distance: number }[];
-  returned: number;
-  count: number;
-  distance_metric: string;
-}
-
-export interface SearchIndexAttribute {
-  identifier: string;
-  query_name?: string | null;
-  field_type: string;
-  sortable: boolean;
-  no_index: boolean;
-  vector?: SearchVectorFieldInfo | null;
-}
-
-export interface SearchIndexInfo {
-  index_name: string;
-  key_type: string;
-  prefixes: string[];
-  attributes: SearchIndexAttribute[];
-  num_docs: number | null;
-  num_terms: number | null;
-  num_records: number | null;
-  total_index_memory_bytes: number | null;
-}
-
-export interface SearchQueryInput {
-  connection_id: string;
-  index: string;
-  query: string;
-  offset: number;
-  limit: number;
-  include_content?: boolean;
-}
-
-export interface SearchKeyResult {
-  key: string;
-  key_type: string;
-  fields?: SearchDocumentField[] | null;
-}
-
-export interface SearchDocumentField {
-  name: string;
-  value: JsonValue;
-}
-
-export interface SearchQueryResult {
-  total: number;
-  offset: number;
-  next_offset: number | null;
-  max_results: number | null;
-  keys: SearchKeyResult[];
-}
-
-export interface InstanceOverview {
-  server_version: string | null;
-  redis_mode: string | null;
-  uptime_seconds: number | null;
-  connected_clients: number | null;
-  used_memory_bytes: number | null;
-  max_memory_bytes: number | null;
-  total_commands_processed: number | null;
-  keyspace_hits: number | null;
-  keyspace_misses: number | null;
-  role: string | null;
-  modules: ModuleSummary[];
-}
-
-export interface ClientDetails {
-  connected_clients: number | null;
-  blocked_clients: number | null;
-  tracking_clients: number | null;
-  max_clients: number | null;
-}
-
-export interface MemoryDetails {
-  used_memory_bytes: number | null;
-  used_memory_peak_bytes: number | null;
-  used_memory_rss_bytes: number | null;
-  mem_fragmentation_ratio: number | null;
-  allocator_active_bytes: number | null;
-  allocator_resident_bytes: number | null;
-}
-
-export interface StatsDetails {
-  instantaneous_ops_per_sec: number | null;
-  expired_keys: number | null;
-  evicted_keys: number | null;
-  hit_rate: number | null;
-}
-
-export interface PersistenceDetails {
-  loading: boolean | null;
-  rdb_last_save_time: number | null;
-  rdb_changes_since_last_save: number | null;
-  aof_enabled: boolean | null;
-  aof_rewrite_in_progress: boolean | null;
-}
-
-export interface ReplicationDetails {
-  role: string | null;
-  connected_replicas: number | null;
-  master_link_status: string | null;
-  master_repl_offset: number | null;
-}
-
-export interface CommandStat {
-  command: string;
-  calls: number | null;
-  usec: number | null;
-  usec_per_call: number | null;
-  rejected_calls: number | null;
-  failed_calls: number | null;
-}
-
-export interface InstanceDetails {
-  overview: InstanceOverview;
-  clients: ClientDetails;
-  memory: MemoryDetails;
-  stats: StatsDetails;
-  persistence: PersistenceDetails;
-  replication: ReplicationDetails;
-  command_stats: CommandStat[];
-}
-
-export interface AnalyzeDatabaseInput {
-  connection_id: string;
-  pattern: string;
-  delimiter: string;
-  max_keys: number;
-}
-
-export interface AnalysisProgress {
-  scanned: number;
-  processed: number;
-  max_keys: number;
-  truncated: boolean;
-}
-
-export interface TypeSummary {
-  type: string;
-  total: number;
-}
-
-export interface AnalysisSummary {
-  total: number;
-  observed: number;
-  types: TypeSummary[];
-}
-
-export interface AnalysisKey {
-  key: string;
-  key_type: string;
-  length: number | null;
-  memory_bytes: number | null;
-  ttl_seconds: number | null;
-}
-
-export interface NamespaceSummary {
-  namespace: string;
-  keys: number;
-  memory_bytes: number;
-  types: TypeSummary[];
-}
-
-export interface ExpirationGroup {
-  label: string;
-  keys: number;
-  memory_bytes: number;
-}
-
-export interface DatabaseAnalysisReport {
-  database: number;
-  pattern: string;
-  delimiter: string;
-  progress: AnalysisProgress;
-  total_keys: AnalysisSummary;
-  total_memory: AnalysisSummary;
-  top_keys_by_length: AnalysisKey[];
-  top_keys_by_memory: AnalysisKey[];
-  top_namespaces_by_keys: NamespaceSummary[];
-  top_namespaces_by_memory: NamespaceSummary[];
-  expiration_groups: ExpirationGroup[];
-  node_results: NodeAnalysisResult[];
-  failed_nodes: NodeFailure[];
-}
-
-export interface NodeAnalysisResult {
-  node_id: string;
-  endpoint: ConnectionEndpoint;
-  report: DatabaseAnalysisReport;
-}
-
-export interface DatabaseOverview {
-  database: number;
-  key_count: number | null;
-  expires: number | null;
-  avg_ttl_ms: number | null;
-}
-
-export interface SlowLogEntry {
-  id: number;
-  time: number;
-  duration_us: number;
-  args: string[];
-  source: string;
-  client: string | null;
-}
-
-export interface SlowLogConfig {
-  slowlog_max_len: number;
-  slowlog_log_slower_than: number;
-}
-
-export interface GetSlowLogsInput {
-  connection_id: string;
-  count: number;
-}
-
-export interface UpdateSlowLogConfigInput {
-  connection_id: string;
-  slowlog_max_len: number | null;
-  slowlog_log_slower_than: number | null;
-}
-
-export interface PubSubTopic {
-  name: string;
-  pattern: boolean;
-}
-
-export interface StartPubSubInput {
-  connection_id: string;
-  session_id: string;
-  topics: PubSubTopic[];
-}
-
-export interface PubSubSession {
-  connection_id: string;
-  session_id: string;
-  topics: PubSubTopic[];
-}
-
-export interface StopPubSubInput {
-  connection_id: string;
-  session_id: string;
-}
-
-export interface PublishPubSubInput {
-  connection_id: string;
-  channel: string;
-  message: string;
-}
-
-export interface PubSubMessageEvent {
-  connection_id: string;
-  session_id: string;
-  channel: string;
-  pattern: string | null;
-  message: string;
-  received_at_ms: number;
-}
-
-export interface PubSubStatusEvent {
-  connection_id: string;
-  session_id: string;
-  state: string;
-  error_code: string | null;
-}
-
-export interface StartProfilerInput {
-  connection_id: string;
-  session_id: string;
-}
-
-export interface StopProfilerInput {
-  connection_id: string;
-  session_id: string;
-}
-
-export interface ProfilerSession {
-  connection_id: string;
-  session_id: string;
-}
-
-export interface ProfilerEvent {
-  connection_id: string;
-  session_id: string;
-  time: string;
-  database: number;
-  source: string;
-  args: string[];
-  received_at_ms: number;
-}
-
-export interface ProfilerStatusEvent {
-  connection_id: string;
-  session_id: string;
-  state: string;
-  error_code: string | null;
-}
-
-export interface SelectDatabaseInput {
-  connection_id: string;
-  database: number;
-}
-
-export interface QueryLibraryItem {
-  id: string;
-  name: string;
-  command: string;
-  tags: string[];
-  updated_at: number;
-}
-
-export interface QueryLibraryItemInput {
-  id: string | null;
-  name: string;
-  command: string;
-  tags: string[];
-}
-
-export type ThemePreference = "system" | "light" | "dark";
-export type CommandDisplayFormat = "raw" | "text" | "json";
-
-export interface AppSettings {
-  version: number;
-  theme: ThemePreference;
-  result_format: CommandDisplayFormat;
-  scan_count: number;
-  continue_on_error: boolean;
-}
-
-export type ScanCursor = number | string;
-
-export interface ScanAllKeysInput {
-  connection_id: string;
-  pattern: string;
-  count: number;
-  key_type: string | null;
-}
-
-export interface ScanKeysInput {
-  connection_id: string;
-  cursor: ScanCursor;
-  pattern: string;
-  count: number;
-  key_type: string | null;
-}
-
-export interface ScanPage {
-  cursor: ScanCursor;
-  keys: KeySummary[];
-  has_more: boolean;
-  node_failures: NodeFailure[];
-}
-
-export interface KeySummary {
-  key: string;
-  key_type?: string;
-}
-
-export interface ExportKeysInput {
-  connection_id: string;
-  keys: string[];
-}
-
-export interface ExportedKey {
-  key: RedisBytes;
-  ttl_ms: number;
-  value: RedisValue;
-}
-
-export interface ImportKeysInput {
-  connection_id: string;
-  entries: ExportedKey[];
-}
-
-export type JsonValue =
-  | null
-  | boolean
-  | number
-  | string
-  | JsonValue[]
-  | { [key: string]: JsonValue };
-
-export interface JsonPathInput {
-  connection_id: string;
-  key: string;
-  path: string;
-}
-
-export interface SetJsonPathInput extends JsonPathInput {
-  value: JsonValue;
-}
-
-export interface AppendJsonArrayInput extends JsonPathInput {
-  values: JsonValue[];
-}
-
-export interface JsonPathValue {
-  key: string;
-  path: string;
-  found: boolean;
-  value: JsonValue | null;
-  ttl_ms: number;
-}
-
-export interface JsonMutationResult {
-  key: string;
-  path: string;
-  affected: number;
-  new_length: number | null;
-  ttl_ms: number;
-}
-
-export interface StreamField {
-  field: string;
-  value: string;
-}
-
-export interface StreamEntry {
-  id: string;
-  fields: StreamField[];
-}
-
-export interface GetStreamConsumerGroupsInput {
-  connection_id: string;
-  key: string;
-}
-
-export interface StreamConsumerGroup {
-  name: string;
-  consumers: number;
-  pending: number;
-  last_delivered_id: string;
-}
-
-export interface CreateStreamConsumerGroupInput {
-  connection_id: string;
-  key: string;
-  name: string;
-  last_delivered_id: string;
-}
-
-export interface DeleteStreamConsumerGroupInput {
-  connection_id: string;
-  key: string;
-  name: string;
-}
-
-export interface GetStreamConsumersInput {
-  connection_id: string;
-  key: string;
-  group: string;
-}
-
-export interface StreamConsumer {
-  name: string;
-  pending: number;
-  idle_ms: number;
-}
-
-export interface GetStreamPendingEntriesInput {
-  connection_id: string;
-  key: string;
-  group: string;
-  count: number;
-  consumer: string | null;
-}
-
-export interface StreamPendingEntry {
-  id: string;
-  consumer: string;
-  idle_ms: number;
-  deliveries: number;
-}
-
-export interface AcknowledgeStreamPendingEntriesInput {
-  connection_id: string;
-  key: string;
-  group: string;
-  entries: string[];
-}
-
-export interface DeleteStreamConsumerInput {
-  connection_id: string;
-  key: string;
-  group: string;
-  consumer: string;
-}
-
-export type ArrayCreateMode = "contiguous" | "sparse";
-
-export interface ArrayElement {
-  index: string;
-  value: string;
-}
-
-export interface ArrayCell {
-  index: string;
-  value: string | null;
-}
-
-export interface ArraySummary {
-  key: string;
-  length: string;
-  count: string;
-  next_index: string;
-}
-
-export interface ArrayRange {
-  cells: ArrayCell[];
-  start: string;
-  end: string;
-  has_more: boolean;
-}
-
-export interface ArrayScan {
-  elements: ArrayElement[];
-  next_start: string | null;
-  has_more: boolean;
-}
-
-export interface ArraySearchResult {
-  elements: ArrayElement[];
-  total: string;
-}
-
-export interface ArrayAggregateResult {
-  operation: string;
-  value: string;
-}
-
-export interface ArrayMutationResult {
-  affected: number;
-  key_exists: boolean;
-  next_index: string | null;
-}
-
-export interface ArrayKeyInput {
-  connection_id: string;
-  key: string;
-}
-
-export interface CreateArrayInput extends ArrayKeyInput {
-  mode: ArrayCreateMode;
-  start_index: string | null;
-  values: string[];
-  elements: ArrayElement[];
-  ttl_ms: number | null;
-}
-
-export interface ArrayRangeInput extends ArrayKeyInput {
-  start: string;
-  end: string;
-}
-
-export interface ArrayScanInput extends ArrayKeyInput {
-  start: string | null;
-  end: string | null;
-  limit: number;
-}
-
-export interface ArrayElementInput extends ArrayKeyInput {
-  index: string;
-}
-
-export interface ArrayMultiGetInput extends ArrayKeyInput {
-  indices: string[];
-}
-
-export interface SetArrayElementInput extends ArrayKeyInput {
-  index: string;
-  value: string;
-}
-
-export interface AppendArrayInput extends ArrayKeyInput {
-  values: string[];
-}
-
-export interface DeleteArrayElementsInput extends ArrayKeyInput {
-  indices: string[];
-}
-
-export interface DeleteArrayRangeInput extends ArrayRangeInput {}
-
-export interface ArrayPredicate {
-  criteria: string;
-  value: string;
-}
-
-export interface SearchArrayInput extends ArrayKeyInput {
-  start: string | null;
-  end: string | null;
-  predicates: ArrayPredicate[];
-  combinator: string | null;
-  nocase: boolean;
-  with_values: boolean;
-  limit: number;
-}
-
-export type ArrayAggregateOperation =
-  | "SUM"
-  | "MIN"
-  | "MAX"
-  | "AND"
-  | "OR"
-  | "XOR"
-  | "MATCH"
-  | "USED";
-
-export interface AggregateArrayInput extends ArrayKeyInput {
-  operation: ArrayAggregateOperation;
-  start: string | null;
-  end: string | null;
-  values: string[];
-  limit: number;
-}
-
-export interface VectorSetElementPayload {
-  name: string;
-  vector_values: number[] | null;
-  vector_fp32_base64: string | null;
-  attributes: JsonValue | null;
-}
-
-export interface VectorSetKeyInput {
-  connection_id: string;
-  key: string;
-}
-
-export interface VectorSetElementInput extends VectorSetKeyInput {
-  element: string;
-}
-
-export interface VectorSetSummary {
-  key: string;
-  total: string;
-  dimension: number | null;
-  quantization: string | null;
-}
-
-export interface VectorSetElement {
-  name: string;
-  score: number | null;
-  vector_base64: string | null;
-  attributes: JsonValue | null;
-}
-
-export interface VectorSetPage {
-  elements: VectorSetElement[];
-  cursor: string | null;
-  has_more: boolean;
-}
-
-export interface VectorSimilarityMatch {
-  name: string;
-  score: number;
-  attributes: JsonValue | null;
-}
-
-export interface VectorSimilarityResult {
-  matches: VectorSimilarityMatch[];
-  has_more: boolean;
-}
-
-export interface CreateVectorSetInput extends VectorSetKeyInput {
-  dimension: number;
-  quantization: string | null;
-  elements: VectorSetElementPayload[];
-  ttl_ms: number | null;
-}
-
-export interface AddVectorSetElementsInput extends VectorSetKeyInput {
-  elements: VectorSetElementPayload[];
-}
-
-export interface ListVectorSetElementsInput extends VectorSetKeyInput {
-  start: string | null;
-  end: string | null;
-  limit: number;
-}
-
-export interface SetVectorSetAttributesInput extends VectorSetKeyInput {
-  element: string;
-  attributes: JsonValue;
-}
-
-export interface DeleteVectorSetElementsInput extends VectorSetKeyInput {
-  elements: string[];
-}
-
-export interface VectorSimilarityQueryInput extends VectorSetKeyInput {
-  by_element: string | null;
-  by_vector: number[] | null;
-  by_vector_base64: string | null;
-  count: number;
-  with_attributes: boolean;
-}
-
-export type RedisValue =
-  | { String: { value: RedisBytes } }
-  | { Hash: { fields: Array<{ field: RedisBytes; value: RedisBytes }> } }
-  | { List: { items: RedisBytes[] } }
-  | { Set: { members: RedisBytes[] } }
-  | { SortedSet: { members: Array<{ member: RedisBytes; score: number | null }> } }
-  | { Json: { value: JsonValue } }
-  | { Stream: { entries: StreamEntry[] } }
-  | { Array: { length: string; count: string } }
-  | {
-      VectorSet: {
-        total: string;
-        dimension?: number | null;
-        quantization?: string | null;
-      };
-    };
-
-export interface KeyValue {
-  key: string;
-  key_type: string;
-  ttl_ms: number;
-  value: RedisValue;
-}
-
-export interface GetKeyInput {
-  connection_id: string;
-  key: string;
-}
-
-export interface SetKeyInput {
-  connection_id: string;
-  key: string;
-  value: RedisValue;
-}
-
-export interface CreateKeyInput {
-  connection_id: string;
-  key: string;
-  value: RedisValue;
-  ttl_ms: number | null;
-}
-
-export interface RenameKeyInput {
-  connection_id: string;
-  key: string;
-  new_key: string;
-}
-
-export interface DeleteKeysInput {
-  connection_id: string;
-  keys: string[];
-}
-
-export interface KeyInfoInput {
-  connection_id: string;
-  key: string;
-}
-
-export interface KeyInfo {
-  key: string;
-  key_type: string;
-  ttl_ms: number;
-  size: number | null;
-  memory_bytes: number | null;
-  encoding: string | null;
-  idle_seconds: number | null;
-}
-
-export interface DeleteKeyInput {
-  connection_id: string;
-  key: string;
-}
-
-export interface SetKeyTtlInput {
-  connection_id: string;
-  key: string;
-  ttl_ms: number;
-}
-
-export interface ExecuteCommandInput {
-  connection_id: string;
-  command: string;
-}
-
-export interface CommandArgument {
-  name: string;
-  required: boolean;
-  hint: string;
-}
-
-export interface CommandDefinition {
-  name: string;
-  summary: string;
-  arguments: CommandArgument[];
-}
-
-export interface ExecuteCommandsInput {
-  connection_id: string;
-  commands: string[];
-  continue_on_error: boolean;
-}
-
-export interface CommandResult {
-  kind: string;
-  value: JsonValue;
-}
-
+/** 工作台的结果显示方式；tree 与 table 只在界面使用，不写入应用设置。 */
 export type WorkbenchResultFormat = CommandDisplayFormat | "tree" | "table";
-
-export interface DeleteCommandHistoryInput {
-  connection_id: string;
-  command: string;
-  created_at: string;
-}
-
-export interface ClearCommandHistoryInput {
-  connection_id: string;
-}
-
-export interface CommandExecutionItem {
-  command: string;
-  result: CommandResult | null;
-  error_code: string | null;
-}
-
-export interface CommandHistoryEntry {
-  connection_id: string;
-  command: string;
-  /** 仅随保存请求发送；后端持久化后不回传。 */
-  result?: CommandResult | null;
-  error_code: string | null;
-  created_at: string;
-}
-
-export interface SaveCommandHistoryInput {
-  connection_id: string;
-  entries: CommandHistoryEntry[];
-}
-
-export interface IpcError {
-  code: string;
-  message: string;
-  diagnostics?: string;
-  challenge_id?: string;
-}
-
-export interface SshHostKeyChallenge {
-  challenge_id: string;
-  host: string;
-  port: number;
-  algorithm: string;
-  fingerprint: string;
-}
-
-export interface ClaimStreamPendingEntriesInput {
-  connection_id: string;
-  key: string;
-  group: string;
-  consumer: string;
-  min_idle_ms: number;
-  entries: string[];
-}

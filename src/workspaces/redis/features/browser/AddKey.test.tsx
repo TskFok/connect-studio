@@ -82,7 +82,7 @@ describe("AddKey 示例数据", () => {
       key: input.key,
       key_type: "string",
       ttl_ms: input.ttl_ms ?? -1,
-      value: input.value,
+      value: input.value as KeyValue["value"],
     }));
     createArrayMock.mockResolvedValue({
       key: "example:array",

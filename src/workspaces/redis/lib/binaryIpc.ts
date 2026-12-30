@@ -45,10 +45,14 @@ type CommandName = keyof Commands;
 type CommandResult<K extends CommandName> = Awaited<ReturnType<Commands[K]>>;
 
 /** 结果中 RedisBytes 形式的 key 被替换为浏览器 key 字符串。 */
-type BrowserKey<T> = T extends { key: RedisBytes } ? Omit<T, "key"> & { key: string } : T;
-type BrowserKeyList<T, F extends string> = T extends { [P in F]: readonly (infer U)[] }
+export type BrowserKey<T> = T extends { key: RedisBytes } ? Omit<T, "key"> & { key: string } : T;
+export type BrowserKeyList<T, F extends string> = T extends { [P in F]: readonly (infer U)[] }
   ? Omit<BrowserKey<T>, F> & { [P in F]: BrowserKey<U>[] }
   : BrowserKey<T>;
+/** 与 `inputKeys` 对应：输入中的 key / new_key / keys 使用浏览器 key 字符串。 */
+export type BrowserInput<T> = {
+  [K in keyof T]: K extends "key" | "new_key" ? string : K extends "keys" ? string[] : T[K];
+};
 type BrowserResult<K extends CommandName, T> =
   K extends "exportKeys" ? T
   : K extends "scanAllKeys" ? (T extends readonly (infer U)[] ? BrowserKey<U>[] : T)

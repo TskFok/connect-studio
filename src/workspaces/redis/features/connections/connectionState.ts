@@ -1,4 +1,4 @@
-import type { ConnectionEndpoint, ConnectionProfile, SshAuthMethod } from "../../lib/types";
+import type { ConnectionEndpoint, ConnectionProfile, SaveConnectionInput, SshAuthMethod } from "../../lib/types";
 
 export interface ConnectionPageState {
   profiles: ConnectionProfile[];
@@ -112,7 +112,10 @@ export function formatEndpoint(node: ConnectionEndpoint): string {
   return `${node.host.includes(":") ? `[${node.host}]` : node.host}:${node.port}`;
 }
 
-export function connectionAddress(profile: ConnectionProfile): string {
+/** 已保存的连接，或表单正在提交的连接。 */
+type ProfileInput = SaveConnectionInput["profile"];
+
+export function connectionAddress(profile: ProfileInput): string {
   if (profile.cluster) return `Cluster · ${profile.cluster.nodes.length} 个种子 · ${profile.cluster.nodes.map(formatEndpoint).join("、")}`;
   if (profile.sentinel) return `Sentinel · ${profile.sentinel.master_name}`;
   return formatEndpoint(profile);
@@ -196,7 +199,7 @@ export interface ConnectionFailureFeedback {
 
 export function connectionFailureFeedback(
   error: unknown,
-  profile: ConnectionProfile,
+  profile: ProfileInput,
   fallback: string,
   summary?: string,
 ): ConnectionFailureFeedback {
