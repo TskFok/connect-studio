@@ -162,3 +162,19 @@ it("写入期间固定旧页，写入失败后才允许回收", async () => {
     release();
   }
 });
+
+it("批量提交已写入但刷新失败时只记录错误，不视为整批回滚", async () => {
+  await openUsers();
+  mockApi.batchUpdateRows.mockResolvedValueOnce(1);
+  mockApi.queryTableData.mockRejectedValueOnce("刷新失败");
+  await expect(
+    store().batchUpdateCells(...users, [
+      { primaryKeys: { id: 1 }, updates: { name: "新" } },
+    ])
+  ).resolves.toBe(1);
+  expect(store()).toMatchObject({
+    dataLoading: false,
+    dataError: "刷新失败",
+    submittingTableKeys: {},
+  });
+});

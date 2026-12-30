@@ -186,7 +186,7 @@ export interface TableDataState {
   /**
    * 在单个事务中批量更新多行（任一行失败则整批回滚）。成功后刷新当前页。
    * 期间锁定该表的待提交修改，请求结束、断开连接或 reset 后解除；关闭标签不解除。
-   * 失败时抛出错误，由调用方决定如何提示，且不会发生部分提交。
+   * 仅写入失败时抛出，此时不会发生部分提交；已写入但刷新失败只记录 dataError。
    * 返回实际命中的行数；目标行已不存在时会少于提交的行数。
    */
   batchUpdateCells: (
@@ -1195,7 +1195,8 @@ export const useTableDataStore = create<TableDataState>((set, get) => ({
         if (navigatedAway) return {};
         return { dataLoading: false, dataError: msg };
       });
-      // 重新抛出，让调用方区分「全成功」与「整批回滚」并据此决定是否清空待提交
+      // 已写入但刷新失败时按成功结束；否则重新抛出，由调用方提示整批回滚并保留待提交项。
+      if (affected !== null) return affected;
       throw e;
     } finally {
       finishWrite();
