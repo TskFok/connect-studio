@@ -36,6 +36,7 @@ const saved = { connections: [], sshProfiles: [], secretsAvailable: true };
 
 beforeEach(() => {
   vi.clearAllMocks();
+  host = { ...host, active: true };
   loadConnections.mockResolvedValue(saved);
   readStorage.mockResolvedValue(stored("a", "GET /a"));
   writeStorage.mockResolvedValue(undefined);
@@ -43,7 +44,7 @@ beforeEach(() => {
 afterEach(() => { vi.restoreAllMocks(); });
 
 const onConnectionsChange = vi.fn();
-const host = { active: true, theme: "light" as const, onConnectionsChange };
+let host = { active: true, theme: "light" as const, onConnectionsChange };
 function wrapper({ children }: PropsWithChildren) {
   return <EsHostProvider value={host}><AppStateProvider>{children}</AppStateProvider></EsHostProvider>;
 }
@@ -144,4 +145,16 @@ describe("备份与导入期间的状态", () => {
     });
     expect(hook.result.current.searchMetadataByConnection).toEqual({});
   });
+});
+
+it("切到其他工作台再切回，草稿与连接保持不变", async () => {
+  const hook = await openState();
+  act(() => hook.result.current.updateDraft("a", (draft) => ({ ...draft, content: "GET /未保存" })));
+  for (const active of [false, true]) {
+    host = { ...host, active };
+    hook.rerender();
+  }
+  expect(hook.result.current.currentDraft?.content).toBe("GET /未保存");
+  expect(hook.result.current.currentConnection?.id).toBe("a");
+  expect(readStorage).toHaveBeenCalledOnce();
 });

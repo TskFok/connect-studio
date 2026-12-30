@@ -26,11 +26,11 @@ vi.mock("../components/common/SqlBlock", () => ({
   SqlBlock: ({ sql }: { sql: string }) => <pre>{sql}</pre>,
 }));
 
-/** 执行操作，并等待查询结果通知到界面；通知在下一个宏任务发出。 */
+/** 执行操作，并等待读取完成、结果通知到界面；react-query 在之后的宏任务才发出通知。 */
 function settle(action: () => void) {
   return act(async () => {
     action();
-    await new Promise((resolve) => setTimeout(resolve));
+    await new Promise((resolve) => setTimeout(resolve, 20));
   });
 }
 
