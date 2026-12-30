@@ -42,6 +42,8 @@ interface AppState {
   toggleTheme: () => void;
 
   connections: ConnectionSummary[];
+  /** 是否已读取过连接列表；读取之前的空列表不代表没有连接。 */
+  connectionsLoaded: boolean;
   setConnections: (connections: ConnectionSummary[]) => void;
   groups: ConnectionGroup[];
   setGroups: (groups: ConnectionGroup[]) => void;
@@ -95,7 +97,8 @@ export const useAppStore = create<AppState>((set) => ({
     }),
 
   connections: [],
-  setConnections: (connections) => set({ connections }),
+  connectionsLoaded: false,
+  setConnections: (connections) => set({ connections, connectionsLoaded: true }),
   groups: [],
   setGroups: (groups) => set({ groups }),
 

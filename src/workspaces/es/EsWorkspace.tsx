@@ -6,8 +6,10 @@ import {
   forwardRef,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   type MouseEvent,
 } from "react";
 import { Loader2 } from "lucide-react";
@@ -66,7 +68,17 @@ function EsWorkspaceInner({ active, theme, registerHandle }: InnerBridgeProps) {
   const navigate = useNavigate();
   const location = useLocation();
 
+  // 本地数据读取完成会整体替换状态，此前选择的连接要等到读取后再应用。
+  const [requestedConnection, setRequestedConnection] = useState<string | null>(null);
   useEffect(() => {
+    if (!ready || requestedConnection === null) return;
+    setRequestedConnection(null);
+    setCurrentConnection(requestedConnection);
+    navigate(CONSOLE_WORKSPACE_PATH);
+  }, [ready, requestedConnection, setCurrentConnection, navigate]);
+
+  // 在 EsWorkspace 的命令式接口可用之前注册，使挂载后立即执行的操作不会丢失。
+  useLayoutEffect(() => {
     registerHandle({
       openConnections: () => {
         navigate("/connections");
@@ -74,10 +86,7 @@ function EsWorkspaceInner({ active, theme, registerHandle }: InnerBridgeProps) {
       openNewConnection: () => {
         navigate("/connections?new=1");
       },
-      openConnection: (connectionId: string) => {
-        setCurrentConnection(connectionId);
-        navigate(CONSOLE_WORKSPACE_PATH);
-      },
+      openConnection: setRequestedConnection,
       toggleSidebar: () => {
         window.dispatchEvent(new CustomEvent("cs:es-toggle-sidebar"));
       },
@@ -94,7 +103,7 @@ function EsWorkspaceInner({ active, theme, registerHandle }: InnerBridgeProps) {
       },
     });
     return () => registerHandle(null);
-  }, [navigate, refreshTerminalSshHosts, flushBackupState, reloadBackupState, registerHandle, setCurrentConnection]);
+  }, [navigate, refreshTerminalSshHosts, flushBackupState, reloadBackupState, registerHandle]);
 
   useEffect(() => {
     if (!active) return;

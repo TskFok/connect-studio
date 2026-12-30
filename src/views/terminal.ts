@@ -6,7 +6,7 @@ import {
 import { mountWorkspace, type WorkspaceController, type WorkspaceHost } from "./workspace";
 
 export function initTerminalWorkspace(host: WorkspaceHost): WorkspaceController {
-  const { handle, controls } = mountWorkspace<TerminalWorkspaceHandle, TerminalWorkspaceProps>(
+  const { handle, run, controls } = mountWorkspace<TerminalWorkspaceHandle, TerminalWorkspaceProps>(
     "#terminalWorkspaceRoot",
     { workspace: "终端" },
     TerminalWorkspace,
@@ -22,8 +22,8 @@ export function initTerminalWorkspace(host: WorkspaceHost): WorkspaceController 
   );
   return {
     ...controls,
-    toggleSidebar: () => handle()?.toggleSidebar(),
+    toggleSidebar: () => run((workspace) => workspace.toggleSidebar()),
     reload: () => handle()?.reload(),
-    openSshHosts: () => handle()?.navigateToConnections(),
+    openSshHosts: () => run((workspace) => workspace.navigateToConnections()),
   };
 }

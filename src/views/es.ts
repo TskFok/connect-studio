@@ -4,7 +4,7 @@ import { esPaletteItems } from "./paletteItems";
 import { mountWorkspace, type WorkspaceController, type WorkspaceHost } from "./workspace";
 
 export function initEsWorkspace(host: WorkspaceHost): WorkspaceController {
-  const { handle, controls } = mountWorkspace<EsWorkspaceHandle, EsWorkspaceProps>(
+  const { handle, run, controls } = mountWorkspace<EsWorkspaceHandle, EsWorkspaceProps>(
     "#esWorkspaceRoot",
     {
       workspace: "Elasticsearch",
@@ -23,11 +23,11 @@ export function initEsWorkspace(host: WorkspaceHost): WorkspaceController {
   );
   return {
     ...controls,
-    toggleSidebar: () => handle()?.toggleSidebar(),
+    toggleSidebar: () => run((workspace) => workspace.toggleSidebar()),
     reload: (mode) => handle()?.reload(mode),
-    openConnections: () => handle()?.openConnections(),
-    openNewConnection: () => handle()?.openNewConnection(),
-    openConnection: (id) => handle()?.openConnection(id),
+    openConnections: () => run((workspace) => workspace.openConnections()),
+    openNewConnection: () => run((workspace) => workspace.openNewConnection()),
+    openConnection: (id) => run((workspace) => workspace.openConnection(id)),
     refreshSshHosts: () => handle()?.refreshTerminalSshHosts(),
     async flushBackupState() {
       const workspace = handle();

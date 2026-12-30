@@ -8,7 +8,7 @@ export function initDbWorkspace(host: WorkspaceHost): WorkspaceController {
   logStoredCrashBreadcrumbs();
   void getRuntimeInfo().then(setRuntimeInfoBreadcrumb).catch(() => undefined);
 
-  const { handle, controls } = mountWorkspace<DbWorkspaceHandle, DbWorkspaceProps>(
+  const { handle, run, controls } = mountWorkspace<DbWorkspaceHandle, DbWorkspaceProps>(
     "#dbWorkspaceRoot",
     { workspace: "数据库" },
     DbWorkspace,
@@ -24,11 +24,11 @@ export function initDbWorkspace(host: WorkspaceHost): WorkspaceController {
   );
   return {
     ...controls,
-    toggleSidebar: () => handle()?.toggleSidebar(),
+    toggleSidebar: () => run((workspace) => workspace.toggleSidebar()),
     reload: (mode) => handle()?.reload(mode),
-    openConnections: () => handle()?.openConnections(),
-    openNewConnection: () => handle()?.openNewConnection(),
-    openConnection: (id) => handle()?.openConnection(id),
+    openConnections: () => run((workspace) => workspace.openConnections()),
+    openNewConnection: () => run((workspace) => workspace.openNewConnection()),
+    openConnection: (id) => run((workspace) => workspace.openConnection(id)),
     refreshSshHosts: () => handle()?.refreshTerminalSshHosts(),
   };
 }

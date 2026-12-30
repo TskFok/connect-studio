@@ -7,7 +7,7 @@ import { redisPaletteItems } from "./paletteItems";
 import { mountWorkspace, type WorkspaceController, type WorkspaceHost } from "./workspace";
 
 export function initRedisWorkspace(host: WorkspaceHost): WorkspaceController {
-  const { handle, controls } = mountWorkspace<RedisWorkspaceHandle, RedisWorkspaceProps>(
+  const { handle, run, controls } = mountWorkspace<RedisWorkspaceHandle, RedisWorkspaceProps>(
     "#redisWorkspaceRoot",
     { workspace: "Redis" },
     RedisWorkspace,
@@ -23,11 +23,11 @@ export function initRedisWorkspace(host: WorkspaceHost): WorkspaceController {
   );
   return {
     ...controls,
-    toggleSidebar: () => handle()?.toggleSidebar(),
+    toggleSidebar: () => run((workspace) => workspace.toggleSidebar()),
     reload: (mode) => handle()?.reload(mode),
-    openConnections: () => handle()?.openConnections(),
-    openNewConnection: () => handle()?.openNewConnection(),
-    openConnection: (id) => handle()?.openConnection(id),
+    openConnections: () => run((workspace) => workspace.openConnections()),
+    openNewConnection: () => run((workspace) => workspace.openNewConnection()),
+    openConnection: (id) => run((workspace) => workspace.openConnection(id)),
     refreshSshHosts: () => handle()?.refreshTerminalSshHosts(),
   };
 }

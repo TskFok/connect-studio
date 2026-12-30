@@ -1,4 +1,4 @@
-import { createElement, createRef, type ComponentType, type RefAttributes } from "react";
+import { createElement, type ComponentType, type RefAttributes } from "react";
 import type { BackupMode } from "../ipc/bindings";
 import type { PaletteItem, WorkspaceId } from "../types";
 import {
@@ -87,8 +87,10 @@ export interface WorkspaceProps {
 }
 
 export interface MountedWorkspace<Handle> {
-  /** 调用工作台的命令式接口；尚未渲染完成时返回 null。 */
+  /** 工作台的命令式接口；尚未渲染完成时返回 null。 */
   handle: () => Handle | null;
+  /** 执行一次操作；尚未渲染完成时，等渲染后再按顺序执行。 */
+  run: (action: (handle: Handle) => void) => void;
   controls: Pick<WorkspaceController, "setActive" | "setTheme" | "destroy">;
 }
 
@@ -101,7 +103,12 @@ export function mountWorkspace<Handle, Props extends WorkspaceProps>(
   props: Omit<Props, keyof WorkspaceProps>,
 ): MountedWorkspace<Handle> {
   const root = mountWorkspaceRoot($req(container), options);
-  const ref = createRef<Handle>();
+  const pending: ((handle: Handle) => void)[] = [];
+  let current: Handle | null = null;
+  const ref = (handle: Handle | null) => {
+    current = handle;
+    if (handle) for (const action of pending.splice(0)) action(handle);
+  };
   let active = host.initialActive;
   let theme = host.initialTheme;
 
@@ -111,7 +118,11 @@ export function mountWorkspace<Handle, Props extends WorkspaceProps>(
   render();
 
   return {
-    handle: () => ref.current,
+    handle: () => current,
+    run(action) {
+      if (current) action(current);
+      else pending.push(action);
+    },
     controls: {
       setActive(next) {
         if (active === next) return;

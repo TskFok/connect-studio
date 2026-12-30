@@ -1,5 +1,5 @@
 import "./index.css";
-import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } from "react";
 import { MemoryRouter, Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import { createLazyPage } from "./components/layout/LazyPage";
 import { MainLayout } from "./components/layout/MainLayout";
@@ -40,7 +40,8 @@ interface RouterBridgeProps {
 function RouterBridge({ onNavigateReady }: RouterBridgeProps) {
   const navigate = useNavigate();
 
-  useEffect(() => {
+  // 在 TerminalWorkspace 的命令式接口可用之前注册，使挂载后立即执行的跳转不会丢失。
+  useLayoutEffect(() => {
     onNavigateReady((path) => navigate(path));
   }, [navigate, onNavigateReady]);
 
@@ -55,7 +56,7 @@ export const TerminalWorkspace = forwardRef<
   ref,
 ) {
   const storeTheme = useAppStore((s) => s.theme);
-  const connectionsCount = useAppStore((s) => s.connections.length);
+  const connectionsCount = useAppStore((s) => s.connectionsLoaded ? s.connections.length : null);
   const openTerminalCount = useAppStore((s) => s.openTerminalCount);
   const setWorkspaceActive = useAppStore((s) => s.setWorkspaceActive);
   const setStoreTheme = useAppStore((s) => s.setTheme);
@@ -90,9 +91,8 @@ export const TerminalWorkspace = forwardRef<
 
   // 顶栏「终端」徽标：优先展示已打开的终端标签数，无打开标签时展示已保存连接数
   useEffect(() => {
-    onBadgeCountChange?.(
-      openTerminalCount > 0 ? openTerminalCount : connectionsCount,
-    );
+    const count = openTerminalCount > 0 ? openTerminalCount : connectionsCount;
+    if (count !== null) onBadgeCountChange?.(count);
   }, [openTerminalCount, connectionsCount, onBadgeCountChange]);
 
   useImperativeHandle(

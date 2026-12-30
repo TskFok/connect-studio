@@ -3,7 +3,7 @@ import { toast } from "../utils/dom";
 import { mountWorkspace, type WorkspaceController, type WorkspaceHost, type WorkspaceProps } from "./workspace";
 
 export function initApiWorkspace(host: WorkspaceHost): WorkspaceController {
-  const { handle, controls } = mountWorkspace<ApiWorkspaceHandle, ApiWorkspaceProps & WorkspaceProps>(
+  const { handle, run, controls } = mountWorkspace<ApiWorkspaceHandle, ApiWorkspaceProps & WorkspaceProps>(
     "#apiWorkspaceRoot",
     { workspace: "接口" },
     ApiWorkspace,
@@ -19,13 +19,13 @@ export function initApiWorkspace(host: WorkspaceHost): WorkspaceController {
   );
   return {
     ...controls,
-    toggleSidebar: () => handle()?.toggleSidebar(),
+    toggleSidebar: () => run((workspace) => workspace.toggleSidebar()),
     reload: (mode) => handle()?.reload(mode),
-    openEnvironment() {
-      if (!handle()?.openEnvironmentQuickEdit()) {
+    openEnvironment: () => run((workspace) => {
+      if (!workspace.openEnvironmentQuickEdit()) {
         toast("请先在左侧项目树中点击项目或打开项目接口，再编辑环境变量");
       }
-    },
+    }),
     async flushBackupState() {
       const workspace = handle();
       if (!workspace) throw new Error("接口工作台正在初始化，请稍后重试。");

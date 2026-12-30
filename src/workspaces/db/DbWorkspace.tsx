@@ -729,7 +729,7 @@ export const DbWorkspace = forwardRef<DbWorkspaceHandle, DbWorkspaceProps>(
     }, [onThemeChange]);
 
     const openConnectionById = useCallback(
-      (connectionId: string) => {
+      async (connectionId: string) => {
         const store = useConnectionStore.getState();
         const existingActive = Object.entries(store.activeConnections).find(
           ([, conn]) => conn.config.id === connectionId
@@ -740,8 +740,13 @@ export const DbWorkspace = forwardRef<DbWorkspaceHandle, DbWorkspaceProps>(
           setSidebarMode("explorer");
           return;
         }
-        const saved = store.savedConnections.find((c) => c.id === connectionId);
-        if (saved) {
+        const isSaved = () =>
+          useConnectionStore
+            .getState()
+            .savedConnections.some((c) => c.id === connectionId);
+        // 工作台刚打开时列表可能还没有读取完成。
+        if (!isSaved()) await store.loadSavedConnections();
+        if (isSaved()) {
           store.hideConnectionForm();
           setSidebarMode("explorer");
           void store.connect(connectionId);
@@ -766,7 +771,7 @@ export const DbWorkspace = forwardRef<DbWorkspaceHandle, DbWorkspaceProps>(
         },
         openConnection(connectionId: string) {
           setSidebarCollapsed(false);
-          openConnectionById(connectionId);
+          void openConnectionById(connectionId);
         },
         toggleSidebar() {
           setSidebarCollapsed((prev) => !prev);
