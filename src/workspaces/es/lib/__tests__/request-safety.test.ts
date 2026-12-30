@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { parseConsoleRequest } from "../console-parser";
-import { classifyRequestSafety } from "../request-safety";
+import cases from "../../../../../src-tauri/src/es/fixtures/request-safety.json";
+import { classifyRequestLevel, classifyRequestSafety } from "../request-safety";
 import type { ConnectionProfile } from "../../types/connections";
 
 const baseConnection = {
@@ -120,5 +121,12 @@ describe("classifyRequestSafety", () => {
         auditOnSuccess: true,
       });
     }
+  });
+});
+
+// Rust 的 `request_policy` 测试读取同一文件。
+describe("与 Rust 共用的只读判断用例", () => {
+  it.each(cases)("$name：$method $path", ({ baseUrl, method, path, level }: { baseUrl?: string; method: string; path: string; level: string }) => {
+    expect(classifyRequestLevel(baseUrl ?? "https://es.example.com:9200", method, path)).toBe(level);
   });
 });
