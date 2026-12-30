@@ -34,6 +34,12 @@
   - **RediSearch / Workbench / CLI / 拓扑与运维观测**：RediSearch 索引管理、可视化查询构建、向量 KNN 与 FT.AGGREGATE 聚合查询；Workbench 批处理/命令补全/TimeSeries & Geo 可视化图表与命令历史；独立持久 CLI 会话；Cluster 槽位拓扑；实例概览趋势与可取消后台键空间分析；Slow Log / PubSub / Profiler 实时观测、Query Library 查询包导入导出与 `Ctrl/Cmd+K` 快捷操作面板
 - **Elasticsearch 工作台（Elasticsearch）**
   - 多连接管理（Basic / API Key / Bearer Token 认证、4 种 TLS 校验策略、环境与只读保护、系统钥匙串统一凭据金库）
+  - **已保存的凭据**：Elasticsearch 密码、API Key、Bearer Token、SSH 密码、私钥口令和 AI 的 API Key 只由后端读取，编辑时只提示「已保存」，不显示原文
+    - 与数据库连接相同：留空表示保持不变，输入新内容表示替换，勾选「清空已保存的…」表示清空。更换认证方式后需要输入新方式的凭据
+    - 清空凭据的连接仍可使用，请求不携带认证信息
+    - AI 的 API Key 只发给保存时的服务地址。更换服务地址后需要重新输入
+  - **只读连接与请求地址**：后端按实际发出的请求判断是否会修改数据，只读连接的写请求在发送前被拒绝。请求只能发往已保存的连接地址，也不跟随重定向
+  - **降级到旧版本**：连接改由应用数据目录中的 `es/connections.json` 保存，同时在旧位置保留一份副本，v1.0.1 仍可读取。降级期间修改的连接会在升级后合并，以较新的一份为准；期间删除的连接可能重新出现，但不含凭据
   - **SSH 通道直接复用「终端」工作台 SSH 主机**：凭证由 Rust 后端直接从 `terminal.db` 解密并共享 `known_hosts` 主机密钥信任库，支持首次指纹核验与一键信任
   - 基于 **Monaco Editor** 的 Kibana Dev Tools 风格 Console：自定义 `es-console` 语法高亮、浅/深双主题、智能补全与实时诊断、常用模板、危险写删确认与 `_search` 大 `size` 预警、超大响应预览/全量双读
   - 按连接隔离的请求管理（虚拟滚动、拖拽排序、标签筛选与多选批量编辑标签、明文/AES-GCM 加密导入导出、600ms 防抖草稿与冷热双分区持久化）
