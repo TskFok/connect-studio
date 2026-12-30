@@ -1,6 +1,6 @@
 import { PasswordInput } from "@/components/ui/password-input";
-import { ConnectionEditorField } from "../../../../components/connection-editor/ConnectionEditor";
-import { readSafeInputValue } from "../../utils/safeInputUtils";
+import { ConnectionEditorField } from "./ConnectionEditor";
+import { readSafeInputValue } from "../../utils/safeInput";
 import type { SecretDraft } from "./secretDraft";
 
 interface SecretFieldProps {

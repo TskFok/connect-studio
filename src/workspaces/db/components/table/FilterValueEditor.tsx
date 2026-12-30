@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import { cn } from "@/lib/utils";
-import { readSafeInputValue } from "../../utils/safeInputUtils";
+import { readSafeInputValue } from "../../../../utils/safeInput";
 import {
   TWO_VALUE_OPERATORS,
   type WhereFilterConfig,

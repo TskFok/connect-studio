@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { SearchInput } from "../components/common/SearchInput";
-import { readSafeInputValue, sanitizeQuotes } from "../utils/safeInputUtils";
+import { readSafeInputValue, sanitizeQuotes } from "../../../utils/safeInput";
 
 describe("sanitizeQuotes", () => {
   it("空字符串不变", () => {

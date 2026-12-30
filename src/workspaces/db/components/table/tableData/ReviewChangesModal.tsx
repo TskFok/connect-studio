@@ -8,7 +8,7 @@ import { DataTable, type DataColumn } from "../../common/DataTable";
 import { IconButton } from "../../common/IconButton";
 import { SqlBlock } from "../../common/SqlBlock";
 import { type PendingChange } from "../../../stores/tableDataStore";
-import { readSafeInputValue } from "../../../utils/safeInputUtils";
+import { readSafeInputValue } from "../../../../../utils/safeInput";
 import {
   generateUpdateStatements,
   mysqlBinaryKeyColumns,

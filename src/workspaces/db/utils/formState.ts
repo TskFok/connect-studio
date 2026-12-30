@@ -1,5 +1,5 @@
 import type { ChangeEvent } from "react";
-import { readSafeInputValue } from "./safeInputUtils";
+import { readSafeInputValue } from "../../../utils/safeInput";
 
 export type FormErrors<T> = Partial<Record<keyof T, string>>;
 

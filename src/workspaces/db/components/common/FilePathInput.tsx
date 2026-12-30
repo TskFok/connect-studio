@@ -2,7 +2,7 @@ import { open, type DialogFilter } from "@tauri-apps/plugin-dialog";
 import { useState } from "react";
 import { Input, type InputProps } from "@/components/ui/input";
 import { SpinnerIcon } from "../../../../components/connection-editor/ConnectionEditor";
-import { readSafeInputValue } from "../../utils/safeInputUtils";
+import { readSafeInputValue } from "../../../../utils/safeInput";
 import { toast } from "../../utils/toast";
 
 interface FilePathInputProps extends Omit<InputProps, "onChange" | "value"> {

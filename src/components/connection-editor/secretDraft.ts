@@ -1,4 +1,4 @@
-import type { SecretInput, SecretStatus } from "../../../../ipc/bindings";
+import type { SecretInput, SecretStatus } from "../../ipc/bindings";
 
 /** 表单中一项凭据的编辑状态。已保存的原文不会传到前端，因此只有是否已保存。 */
 export interface SecretDraft {

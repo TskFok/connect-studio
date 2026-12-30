@@ -7,7 +7,7 @@ import {
   connectionFormValues,
   type SshTunnelFormValues,
 } from "../components/connection/connectionFormState";
-import { secretDraft } from "../components/connection/secretDraft";
+import { secretDraft } from "../../../components/connection-editor/secretDraft";
 import * as api from "../services/tauriCommands";
 import type { ConnectionConfig } from "../types";
 import { selectOption } from "./selectOption";

@@ -10,7 +10,7 @@ import {
   normalizeSslMode,
 } from "../../utils/connectionConfig";
 import type { FormErrors } from "../../utils/formState";
-import { secretDraft, secretInput, type SecretDraft } from "./secretDraft";
+import { secretDraft, secretInput, type SecretDraft } from "../../../../components/connection-editor/secretDraft";
 
 export interface SslFormValues {
   sslMode: string;

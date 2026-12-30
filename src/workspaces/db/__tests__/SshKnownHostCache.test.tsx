@@ -11,7 +11,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SshTunnelFields } from "../components/connection/SshTunnelFields";
 import type { SshTunnelFormValues } from "../components/connection/connectionFormState";
-import { secretDraft } from "../components/connection/secretDraft";
+import { secretDraft } from "../../../components/connection-editor/secretDraft";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 

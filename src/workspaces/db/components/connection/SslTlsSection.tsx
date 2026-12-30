@@ -12,7 +12,7 @@ import {
   ConnectionEditorSection,
 } from "../../../../components/connection-editor/ConnectionEditor";
 import { FilePathInput } from "../common/FilePathInput";
-import { SecretField } from "./SecretField";
+import { SecretField } from "../../../../components/connection-editor/SecretField";
 import { bindTextField, type FormErrors } from "../../utils/formState";
 import type { SslFormValues } from "./connectionFormState";
 

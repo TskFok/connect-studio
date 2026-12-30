@@ -2,7 +2,7 @@ import { forwardRef, useImperativeHandle, useRef } from "react";
 import { Search, X } from "lucide-react";
 import { Input, type InputProps } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { readSafeInputValue } from "../../utils/safeInputUtils";
+import { readSafeInputValue } from "../../../../utils/safeInput";
 
 export interface SearchInputProps
   extends Omit<InputProps, "value" | "onChange" | "size"> {

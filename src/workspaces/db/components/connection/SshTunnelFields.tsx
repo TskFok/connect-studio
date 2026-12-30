@@ -18,7 +18,7 @@ import { commands } from "../../../../ipc/bindings";
 import { terminalSshHostsErrorMessage } from "../../../../services/terminalSshHosts";
 import { Link, RotateCw } from "lucide-react";
 import { FilePathInput } from "../common/FilePathInput";
-import { SecretField } from "./SecretField";
+import { SecretField } from "../../../../components/connection-editor/SecretField";
 import { listTerminalSshHosts } from "../../services/tauriCommands";
 import type { TerminalSshHostSummary } from "../../types";
 import { useDbWorkspaceContext } from "../../workspaceContext";

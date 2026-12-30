@@ -27,7 +27,7 @@ import type {
   DataTaskSeed,
   TableMapping,
 } from "../../types/dataTasks";
-import { readSafeInputValue } from "../../utils/safeInputUtils";
+import { readSafeInputValue } from "../../../../utils/safeInput";
 import { OptionSelect } from "../common/OptionSelect";
 import { SearchableSelect } from "../common/SearchableSelect";
 import { TaskSection } from "./TaskSection";

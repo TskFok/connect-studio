@@ -8,7 +8,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { SecretField } from "./SecretField";
+import { SecretField } from "../../../../components/connection-editor/SecretField";
 import { SslTlsSection } from "./SslTlsSection";
 import { SshTunnelFields } from "./SshTunnelFields";
 import { bindTextField } from "../../utils/formState";

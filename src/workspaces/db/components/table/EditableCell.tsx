@@ -6,7 +6,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import { cellText } from "../../utils/cellText";
-import { readSafeInputValue } from "../../utils/safeInputUtils";
+import { readSafeInputValue } from "../../../../utils/safeInput";
 import {
   cellEditText,
   getCellDisplayPreview,
