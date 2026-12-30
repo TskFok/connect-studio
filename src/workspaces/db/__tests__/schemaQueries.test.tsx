@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ComponentType } from "react";
+import { settle } from "../../../test/settle";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CreateTableSql } from "../components/database/CreateTableSql";
 import { EventList } from "../components/database/EventList";
@@ -25,14 +26,6 @@ vi.mock("../services/tauriCommands");
 vi.mock("../components/common/SqlBlock", () => ({
   SqlBlock: ({ sql }: { sql: string }) => <pre>{sql}</pre>,
 }));
-
-/** 执行操作，并等待读取完成、结果通知到界面；react-query 在之后的宏任务才发出通知。 */
-function settle(action: () => void) {
-  return act(async () => {
-    action();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  });
-}
 
 /** 每次调用都等待用例决定返回顺序。 */
 function deferCalls<T>(mock: (...args: never[]) => Promise<T>) {

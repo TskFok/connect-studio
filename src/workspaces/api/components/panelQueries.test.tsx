@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { settle } from '../../../test/settle';
 import * as db from '../lib/db';
 import type { ApiEndpointRow, FavoriteItem, HistoryItem, ModuleRow, ProjectRow } from '../types';
 import { FavoritesPanel } from './FavoritesPanel';
@@ -8,14 +9,6 @@ import { ProjectTreePanel } from './ProjectTreePanel';
 
 vi.mock('../lib/db');
 vi.mock('@tauri-apps/plugin-dialog', () => ({ confirm: vi.fn().mockResolvedValue(true), message: vi.fn() }));
-
-/** 执行操作，并等待读取完成、结果通知到界面；react-query 在下一个宏任务才发出通知。 */
-function settle(action: () => void) {
-  return act(async () => {
-    action();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  });
-}
 
 function deferCalls<T>(mock: (...args: never[]) => Promise<T>) {
   const calls: { resolve: (value: T) => void; reject: (e: unknown) => void }[] = [];
