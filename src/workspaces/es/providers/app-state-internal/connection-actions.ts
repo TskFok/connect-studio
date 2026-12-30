@@ -7,7 +7,7 @@ import {
   saveEsSshProfile,
 } from "../../lib/tauri";
 import { DetailedError } from "../../lib/errors";
-import { AppStateContextValue } from "./types";
+import type { AppStateActions } from "./types";
 import { now, removeConnectionsFromState, normalizeState } from "./normalize";
 import type { AppStateActionContext } from "./action-context";
 
@@ -20,12 +20,12 @@ type ConnectionActionsKeys =
 
 /** 连接与 SSH 配置的保存和删除。先由 Rust 保存定义与凭据，成功后才更新界面及关联的请求、草稿。 */
 export function createConnectionActions({
-  state,
-  setState,
-}: AppStateActionContext): Pick<AppStateContextValue, ConnectionActionsKeys> {
+  getData,
+  updateData,
+}: AppStateActionContext): Pick<AppStateActions, ConnectionActionsKeys> {
   return {
   setCurrentConnection(connectionId) {
-    setState((current) =>
+    updateData((current) =>
       normalizeState({
         ...current,
         currentConnectionId: connectionId,
@@ -43,7 +43,7 @@ export function createConnectionActions({
       throw new DetailedError(errorMessage?.trim() || "SSH 通道验证失败", diagnostics);
     }
 
-    setState((current) => {
+    updateData((current) => {
       const affectedConnectionIds = new Set(
         current.connections.filter((connection) => connection.sshProfileId === profile.id).map((connection) => connection.id),
       );
@@ -62,7 +62,7 @@ export function createConnectionActions({
   async upsertConnection(input) {
     const connection = await saveEsConnection(input);
 
-    setState((current) => {
+    updateData((current) => {
       const nextSearchMetadata = { ...current.searchMetadata };
       delete nextSearchMetadata[connection.id];
 
@@ -81,13 +81,13 @@ export function createConnectionActions({
     return connection;
   },
   async deleteSshProfile(profileId) {
-    if (!state.sshProfiles.some((item) => item.id === profileId)) {
+    if (!getData().sshProfiles.some((item) => item.id === profileId)) {
       return;
     }
 
     await deleteEsSshProfile(profileId);
 
-    setState((current) =>
+    updateData((current) =>
       normalizeState({
         ...current,
         sshProfiles: current.sshProfiles.filter((item) => item.id !== profileId),
@@ -104,13 +104,13 @@ export function createConnectionActions({
     );
   },
   async deleteConnection(connectionId) {
-    if (!state.connections.some((item) => item.id === connectionId)) {
+    if (!getData().connections.some((item) => item.id === connectionId)) {
       return;
     }
 
     await deleteEsConnection(connectionId);
 
-    setState((current) => removeConnectionsFromState(current, new Set([connectionId])));
+    updateData((current) => removeConnectionsFromState(current, new Set([connectionId])));
   },
   };
 }

@@ -1,4 +1,4 @@
-// AppState 的状态形状、上下文值与视图/动作字段划分。
+// AppState 的状态形状、视图字段与动作。
 import { createEmptyStorage } from "../../lib/storage";
 import type { AiAnalysisSettings } from "../../types/ai-settings";
 import type { AiAnalysisHistoryEntry } from "../../types/ai-analysis-history";
@@ -167,22 +167,3 @@ export type AppStateView = Pick<AppStateContextValue,
   | "statusHistoryByConnection"
 >;
 export type AppStateActions = Omit<AppStateContextValue, keyof AppStateView>;
-
-export const viewKeys = [
-  "ready", "connections", "sshProfiles", "terminalSshError", "searchMetadataByConnection", "currentConnection",
-  "currentDraft", "requestsForCurrentConnection", "errorLoggingEnabled", "responsePreviewBytes",
-  "aiSettings", "aiApiKeyConfigured", "aiAnalysisHistory", "errorLogs", "statusHistoryByConnection",
-] as const satisfies readonly (keyof AppStateView)[];
-
-export const actionKeys = [
-  "registerPendingDraftFlush", "flushAppState", "setCurrentConnection", "setErrorLoggingEnabled",
-  "setResponsePreviewBytes", "updateAiSettings", "saveAiSettings",
-  "recordAiAnalysisHistory", "clearAiAnalysisHistory", "clearErrorLogs", "recordStatusSnapshot",
-  "recordErrorLog", "recordAuditLog", "updateDraft", "createBlankDraft", "selectSavedRequest",
-  "saveRequestFromDraft", "updateRequest", "bulkUpdateRequestTags", "deleteRequest", "duplicateRequest",
-  "reorderConnectionRequests", "importConnectionRequests", "refreshSearchMetadata", "ensureTargetFields",
-  "ensureIndexFields", "recordExecution", "upsertSshProfile", "upsertConnection", "deleteSshProfile",
-  "deleteConnection", "getSshProfileForConnection",
-  "refreshTerminalSshHosts", "flushBackupState", "reloadBackupState",
-] as const satisfies readonly (keyof AppStateActions)[];
-

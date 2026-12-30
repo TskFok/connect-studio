@@ -8,7 +8,7 @@ import { deleteAiApiKey, saveAiApiKey } from "../../lib/tauri";
 import { isErrorLoggingEnabled } from "../../lib/error-log-settings";
 import { appendStatusHistorySnapshot } from "../../lib/status-diagnostics";
 import { normalizeBaseUrl } from "../../lib/http-client";
-import { AppStateContextValue } from "./types";
+import type { AppStateActions } from "./types";
 import {
   buildLocalLogEntry,
   appendLocalLogEntry,
@@ -31,39 +31,38 @@ type SettingsActionsKeys =
 
 /** 设置、AI 配置/历史与错误/审计日志相关动作。 */
 export function createSettingsActions({
-  setState,
-  setAiApiKeyConfigured,
-  aiKeyScope,
-  aiSettingsSaveQueue,
-}: AppStateActionContext): Pick<AppStateContextValue, SettingsActionsKeys> {
-  function persistAiSettings(payload: Parameters<AppStateContextValue["saveAiSettings"]>[0]) {
-    const task = aiSettingsSaveQueue.current.catch(() => undefined).then(async () => {
+  store,
+  updateData,
+  aiKey,
+}: AppStateActionContext): Pick<AppStateActions, SettingsActionsKeys> {
+  function persistAiSettings(payload: Parameters<AppStateActions["saveAiSettings"]>[0]) {
+    const task = aiKey.saveQueue.catch(() => undefined).then(async () => {
       const nextSettings = normalizeAiSettings({ ...payload.settings, baseUrl: normalizeBaseUrl(payload.settings.baseUrl) });
       const nextScope = getAiCredentialScope(nextSettings);
       if (!nextScope) throw new Error("AI 服务地址无效，不能保存凭据。");
       const replacement = payload.apiKey?.trim();
-      const shouldClear = payload.clearApiKey || (!replacement && nextScope !== aiKeyScope.current);
+      const shouldClear = payload.clearApiKey || (!replacement && nextScope !== aiKey.scope);
       if (shouldClear || replacement) {
         // 解绑发生在钥匙串写入之前，避免旧回调读到另一个服务的密钥。
-        aiKeyScope.current = null;
-        setAiApiKeyConfigured(false);
+        aiKey.scope = null;
+        store.setState({ aiApiKeyConfigured: false });
         if (shouldClear) {
           await deleteAiApiKey();
         } else {
           await saveAiApiKey(replacement!, nextScope);
-          aiKeyScope.current = nextScope;
-          setAiApiKeyConfigured(true);
+          aiKey.scope = nextScope;
+          store.setState({ aiApiKeyConfigured: true });
         }
       }
-      setState((current) => normalizeState({ ...current, aiSettings: nextSettings }));
+      updateData((current) => normalizeState({ ...current, aiSettings: nextSettings }));
     });
-    aiSettingsSaveQueue.current = task;
+    aiKey.saveQueue = task;
     return task;
   }
 
   return {
   setErrorLoggingEnabled(enabled) {
-    setState((current) => ({
+    updateData((current) => ({
       ...current,
       settings: {
         ...current.settings,
@@ -72,7 +71,7 @@ export function createSettingsActions({
     }));
   },
   setResponsePreviewBytes(bytes) {
-    setState((current) =>
+    updateData((current) =>
       normalizeState({
         ...current,
         settings: {
@@ -89,7 +88,7 @@ export function createSettingsActions({
     await persistAiSettings(payload);
   },
   recordAiAnalysisHistory(payload) {
-    setState((current) =>
+    updateData((current) =>
       normalizeState({
         ...current,
         aiAnalysisHistory: prependAiAnalysisHistory(
@@ -107,19 +106,19 @@ export function createSettingsActions({
     );
   },
   clearAiAnalysisHistory() {
-    setState((current) => ({
+    updateData((current) => ({
       ...current,
       aiAnalysisHistory: [],
     }));
   },
   clearErrorLogs() {
-    setState((current) => ({
+    updateData((current) => ({
       ...current,
       errorLogs: [],
     }));
   },
   recordStatusSnapshot(connectionId, snapshot) {
-    setState((current) => ({
+    updateData((current) => ({
       ...current,
       statusHistory: {
         ...current.statusHistory,
@@ -128,7 +127,7 @@ export function createSettingsActions({
     }));
   },
   recordErrorLog(payload) {
-    setState((current) => {
+    updateData((current) => {
       if (!isErrorLoggingEnabled(current.settings)) {
         return current;
       }
@@ -143,7 +142,7 @@ export function createSettingsActions({
     });
   },
   recordAuditLog(payload) {
-    setState((current) => {
+    updateData((current) => {
       return {
         ...current,
         errorLogs: appendLocalLogEntry(

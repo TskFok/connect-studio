@@ -10,7 +10,7 @@ import {
   applySaveRequestFromDraft,
 } from "../../lib/request-state-mutations";
 import { mergeTagChanges, normalizeRequestTags } from "../../lib/request-tags";
-import { AppStateContextValue } from "./types";
+import type { AppStateActions } from "./types";
 import { now, normalizeState } from "./normalize";
 import type { AppStateActionContext } from "./action-context";
 
@@ -29,12 +29,12 @@ type RequestActionsKeys =
 
 /** 草稿与已保存请求的增删改、排序、导入，以及执行记录。 */
 export function createRequestActions({
-  state,
-  setState,
-}: AppStateActionContext): Pick<AppStateContextValue, RequestActionsKeys> {
+  getData,
+  updateData,
+}: AppStateActionContext): Pick<AppStateActions, RequestActionsKeys> {
   return {
   updateDraft(connectionId, updater) {
-    setState((current) => {
+    updateData((current) => {
       const currentDraftState = current.drafts[connectionId] ?? createDefaultDraft(connectionId);
       return {
         ...current,
@@ -46,7 +46,7 @@ export function createRequestActions({
     });
   },
   createBlankDraft(connectionId) {
-    setState((current) => ({
+    updateData((current) => ({
       ...current,
       drafts: {
         ...current.drafts,
@@ -55,7 +55,7 @@ export function createRequestActions({
     }));
   },
   selectSavedRequest(requestId) {
-    setState((current) => {
+    updateData((current) => {
       const request = current.requests.find((item) => item.id === requestId);
       if (!request) {
         return current;
@@ -78,32 +78,13 @@ export function createRequestActions({
     });
   },
   saveRequestFromDraft(payload) {
-    const { request, next } = applySaveRequestFromDraft(state, payload);
-
-    setState((current) => {
-      const requests = [...current.requests];
-      const existingIndex = requests.findIndex((item) => item.id === request.id);
-      if (existingIndex >= 0) {
-        requests[existingIndex] = request;
-      } else {
-        requests.push(request);
-      }
-
-      // 同批 flush 可能刚提交其他连接的缓冲，只合并本次保存涉及的数据。
-      return {
-        ...current,
-        requests,
-        drafts: {
-          ...current.drafts,
-          [payload.connectionId]: next.drafts[payload.connectionId],
-        },
-      };
-    });
+    const { request, next } = applySaveRequestFromDraft(getData(), payload);
+    updateData((current) => ({ ...current, ...next }));
 
     return request;
   },
   updateRequest(requestId, payload) {
-    setState((current) => {
+    updateData((current) => {
       const target = current.requests.find((item) => item.id === requestId);
       if (!target) {
         return current;
@@ -144,7 +125,7 @@ export function createRequestActions({
       return;
     }
 
-    setState((current) => ({
+    updateData((current) => ({
       ...current,
       requests: current.requests.map((request) =>
         ids.has(request.id)
@@ -158,7 +139,7 @@ export function createRequestActions({
     }));
   },
   deleteRequest(requestId) {
-    setState((current) => {
+    updateData((current) => {
       const request = current.requests.find((item) => item.id === requestId);
       if (!request) {
         return current;
@@ -181,14 +162,14 @@ export function createRequestActions({
     });
   },
   duplicateRequest(requestId, name) {
-    const source = state.requests.find((item) => item.id === requestId);
+    const source = getData().requests.find((item) => item.id === requestId);
     if (!source) {
       throw new Error("请求不存在。");
     }
 
-    const { duplicate, next } = applyDuplicateRequest(state, source, name);
+    const { duplicate, next } = applyDuplicateRequest(getData(), source, name);
 
-    setState((current) => ({
+    updateData((current) => ({
       ...current,
       ...next,
     }));
@@ -198,7 +179,7 @@ export function createRequestActions({
   reorderConnectionRequests(connectionId, orderedRequestIds) {
     const sortOrders = buildSortOrdersFromIds(orderedRequestIds);
 
-    setState((current) => ({
+    updateData((current) => ({
       ...current,
       requests: current.requests.map((request) => {
         if (request.connectionId !== connectionId) {
@@ -218,9 +199,9 @@ export function createRequestActions({
     }));
   },
   importConnectionRequests(connectionId, entries, mode) {
-    const { importedRequests, next } = applyImportConnectionRequests(state, connectionId, entries, mode);
+    const { importedRequests, next } = applyImportConnectionRequests(getData(), connectionId, entries, mode);
 
-    setState((current) =>
+    updateData((current) =>
       normalizeState({
         ...current,
         ...next,
@@ -231,7 +212,7 @@ export function createRequestActions({
   },
   recordExecution(connectionId, content, response) {
     const parsed = parseConsoleRequest(content);
-    setState((current) => {
+    updateData((current) => {
       const draft = current.drafts[connectionId] ?? createDefaultDraft(connectionId);
       const nextRequests = current.requests.map((request) =>
         request.id === draft.activeSavedRequestId
