@@ -72,7 +72,7 @@ export class ErrorBoundary extends ScopedErrorBoundary<Props, State> {
   }
 
   componentDidCatch(_error: Error, errorInfo: React.ErrorInfo) {
-    // 日志由工作台挂载根的 onCaughtError 统一上报（见 components/workspace-error-boundary/workspaceRoot）。
+    // 日志由 React 根统一上报（见 components/workspace-error-boundary/renderErrors）。
     this.setState({ errorInfo });
   }
 

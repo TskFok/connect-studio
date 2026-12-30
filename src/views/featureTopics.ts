@@ -1,7 +1,4 @@
 import type { WorkspaceId } from "../types";
-import { $req } from "../utils/dom";
-import { getAppVersion } from "../utils/appVersion";
-import { createOpenLogDirectory } from "./openLogDirectory";
 
 interface FeatureSection {
   title: string;
@@ -220,7 +217,7 @@ export const FEATURE_TOPICS: readonly FeatureTopic[] = [
   },
 ];
 
-function shortcutRows(isMac: boolean): readonly (readonly [string, string])[] {
+export function shortcutRows(isMac: boolean): readonly (readonly [string, string])[] {
   const mod = isMac ? "⌘" : "Ctrl";
   return [
     ["1 – 5", "切换工作台"],
@@ -231,103 +228,4 @@ function shortcutRows(isMac: boolean): readonly (readonly [string, string])[] {
     [`${mod} + / - / 0`, "调整终端字号"],
     ["Esc", "关闭当前弹窗"],
   ];
-}
-
-function createElement<K extends keyof HTMLElementTagNameMap>(
-  tag: K, className = "", text = "",
-): HTMLElementTagNameMap[K] {
-  const element = document.createElement(tag);
-  if (className) element.className = className;
-  if (text) element.textContent = text;
-  return element;
-}
-
-function createSection(title: string, body: HTMLElement): HTMLElement {
-  const section = createElement("section", "intro-section");
-  section.append(createElement("h3", "", title), body);
-  return section;
-}
-
-function createTopicContent(topic: FeatureTopic, isMac: boolean): HTMLElement[] {
-  const sections = topic.sections.map(({ title, items }) => {
-    const list = createElement("ul");
-    list.append(...items.map((item) => createElement("li", "", item)));
-    return createSection(title, list);
-  });
-  if (topic.id === "common") {
-    const list = createElement("dl", "intro-shortcuts");
-    for (const [keys, description] of shortcutRows(isMac)) {
-      const term = createElement("dt");
-      term.append(createElement("kbd", "kbd", keys));
-      list.append(term, createElement("dd", "", description));
-    }
-    sections.push(createSection("常用快捷键", list));
-    const logs = createElement("div", "intro-logs");
-    logs.append(
-      createElement("p", "", "应用异常退出或启动失败时，可查看本机日志。已知格式的凭据会自动隐去，但仍可能包含主机名、用户名和路径，发送给他人前请先检查。"),
-      createOpenLogDirectory(),
-    );
-    sections.push(createSection("运行日志", logs));
-  }
-  return [createElement("p", "intro-summary", topic.summary), ...sections];
-}
-
-export function initFeatureIntro({ isMac }: { isMac: boolean }) {
-  const button = $req<HTMLButtonElement>("#introBtn");
-  const dialog = $req<HTMLDialogElement>("#introDialog");
-  const tabList = $req("#introTabs");
-  const panel = $req("#introPanel");
-
-  $req("#introVersion").textContent = `v${getAppVersion()}`;
-
-  const tabs = FEATURE_TOPICS.map((topic) => {
-    const tab = createElement("button");
-    tab.type = "button";
-    tab.id = `introTab-${topic.id}`;
-    tab.setAttribute("role", "tab");
-    tab.setAttribute("aria-controls", panel.id);
-    if (topic.id !== "common") {
-      tab.dataset.ws = topic.id;
-      const dot = createElement("span", "dot ws-dot");
-      dot.setAttribute("aria-hidden", "true");
-      tab.append(dot);
-    }
-    tab.append(topic.label);
-    return tab;
-  });
-  tabList.append(...tabs);
-
-  const select = (index: number) => {
-    tabs.forEach((tab, i) => {
-      tab.setAttribute("aria-selected", String(i === index));
-      tab.tabIndex = i === index ? 0 : -1;
-    });
-    panel.setAttribute("aria-labelledby", tabs[index].id);
-    panel.replaceChildren(...createTopicContent(FEATURE_TOPICS[index], isMac));
-    panel.scrollTop = 0;
-  };
-
-  tabs.forEach((tab, index) => {
-    tab.addEventListener("click", () => select(index));
-    tab.addEventListener("keydown", (event) => {
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-      event.preventDefault();
-      const step = event.key === "ArrowRight" ? 1 : -1;
-      const next = (index + step + tabs.length) % tabs.length;
-      select(next);
-      tabs[next].focus();
-    });
-  });
-
-  const close = () => dialog.close();
-  button.addEventListener("click", () => {
-    if (dialog.open) return;
-    select(0);
-    dialog.showModal();
-    tabs[0].focus();
-  });
-  $req("#introClose").addEventListener("click", close);
-  dialog.addEventListener("close", () => button.focus());
-
-  return { isOpen: () => dialog.open, close };
 }

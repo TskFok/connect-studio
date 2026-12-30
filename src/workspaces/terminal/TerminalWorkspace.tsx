@@ -19,7 +19,8 @@ const Diagnostics = createLazyPage(
 
 export interface TerminalWorkspaceHandle {
   toggleSidebar: () => void;
-  navigateToConnections: () => void;
+  /** 打开主机管理页，供其他工作台跳转。 */
+  openSshHosts: () => void;
   reload: () => Promise<void>;
 }
 
@@ -101,7 +102,7 @@ export const TerminalWorkspace = forwardRef<
       async reload() {
         await loadConnectionCatalog(true);
       },
-      navigateToConnections() {
+      openSshHosts() {
         navigateRef.current?.("/connections");
       },
     }),

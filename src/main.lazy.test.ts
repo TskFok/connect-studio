@@ -1,8 +1,10 @@
-import { fireEvent, waitFor } from "@testing-library/dom";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
+import { createElement } from "react";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { WorkspaceId } from "./types";
-import type { WorkspaceController, WorkspaceHost } from "./views/workspace";
+import { fakeView } from "./views/testing/fakeView";
+import type { WorkspaceHandle, WorkspaceHost, WorkspaceViewProps } from "./views/workspace";
 
 /** 后端数据；各工作台在挂载时读取，与真实工作台一致。 */
 const backend = vi.hoisted(() => ({
@@ -10,40 +12,50 @@ const backend = vi.hoisted(() => ({
   endpoints: 4,
 }));
 const mocks = vi.hoisted(() => ({
-  inits: {} as Record<string, ReturnType<typeof import("vitest").vi.fn>>,
   hosts: {} as Record<string, unknown>,
-  controllers: {} as Record<string, unknown>,
+  handles: {} as Record<string, unknown>,
+  /** 首次渲染时的属性。 */
+  initial: {} as Record<string, WorkspaceViewProps>,
+  mounts: [] as string[],
+  unmounts: [] as string[],
   /** 挂载时读到的数据。 */
   read: {} as Record<string, unknown>,
 }));
 
-function workspace(id: WorkspaceId, abilities: Partial<WorkspaceController> = {}) {
-  return mocks.inits[id] = vi.fn((host: WorkspaceHost) => {
-    mocks.hosts[id] = host;
-    mocks.read[id] = [...(backend.names[id] ?? [])];
-    document.querySelector(`.view[data-ws="${id}"] > div`)!.innerHTML = `<input aria-label="${id} 草稿">`;
-    return mocks.controllers[id] = {
-      setActive: vi.fn(), setTheme: vi.fn(), toggleSidebar: vi.fn(), reload: vi.fn(), destroy: vi.fn(),
-      openConnection: vi.fn(), openConnections: vi.fn(), refreshSshHosts: vi.fn(), ...abilities,
-    };
+function workspace(id: WorkspaceId) {
+  return fakeView({
+    handle(host) {
+      mocks.hosts[id] = host;
+      mocks.read[id] = [...(backend.names[id] ?? [])];
+      return mocks.handles[id] = {
+        toggleSidebar: vi.fn(), reload: vi.fn(), openConnection: vi.fn(), openConnections: vi.fn(),
+        refreshTerminalSshHosts: vi.fn(),
+      };
+    },
+    onRender: (props) => { mocks.initial[id] ??= props; },
+    effect() {
+      mocks.mounts.push(id);
+      return () => { mocks.unmounts.push(id); };
+    },
+    children: createElement("input", { "aria-label": `${id} 草稿` }),
   });
 }
 
-vi.mock("./views/terminal", () => ({ initTerminalWorkspace: workspace("term") }));
-vi.mock("./views/db", () => ({ initDbWorkspace: workspace("db") }));
-vi.mock("./views/redis", () => ({ initRedisWorkspace: workspace("redis") }));
-vi.mock("./views/es", () => ({ initEsWorkspace: workspace("es") }));
-vi.mock("./views/api", () => ({ initApiWorkspace: workspace("api") }));
+vi.mock("./views/terminal", () => ({ TerminalView: workspace("term") }));
+vi.mock("./views/db", () => ({ DbView: workspace("db") }));
+vi.mock("./views/redis", () => ({ RedisView: workspace("redis") }));
+vi.mock("./views/es", () => ({ EsView: workspace("es") }));
+vi.mock("./views/api", () => ({ ApiView: workspace("api") }));
 vi.mock("@tauri-apps/api/app", () => ({ setTheme: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("./services/localPaths", () => ({
   pickSavePath: async () => "backup.json", pickOpenFile: async () => "backup.json",
 }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: vi.fn() }));
 
-const controller = (id: WorkspaceId) =>
-  mocks.controllers[id] as Record<keyof WorkspaceController, ReturnType<typeof vi.fn>>;
+const handle = (id: WorkspaceId) =>
+  mocks.handles[id] as Record<keyof WorkspaceHandle, ReturnType<typeof vi.fn>>;
 const host = (id: WorkspaceId) => mocks.hosts[id] as WorkspaceHost;
-const mounted = () => Object.keys(mocks.controllers);
+const mounted = () => Object.keys(mocks.handles);
 const select = (id: WorkspaceId) => fireEvent.click(document.querySelector(`#wsNav [data-ws="${id}"]`)!);
 const badge = (id: WorkspaceId) => document.querySelector(`#wsNav [data-ws="${id}"] .ws-count`)!.textContent;
 const calls = () => vi.mocked(invoke).mock.calls.map(([command]) => command);
@@ -103,7 +115,7 @@ beforeAll(async () => {
       default: return null;
     }
   });
-  await import("./main");
+  await act(async () => { await import("./main"); });
   const dialog = document.querySelector<HTMLDialogElement>("#backupDialog")!;
   dialog.showModal = () => { dialog.open = true; };
   dialog.close = () => { dialog.open = false; };
@@ -127,8 +139,8 @@ it("启动时只加载当前工作台，其余工作台的数量和搜索结果�
 
 it("SSH 主机变化时刷新已加载的工作台，并重新查询未加载的", async () => {
   backend.names.es = ["日志", "新增"];
-  host("db").onSshHostsChange();
-  expect(controller("db").refreshSshHosts).toHaveBeenCalledOnce();
+  act(() => host("db").onSshHostsChange());
+  expect(handle("db").refreshTerminalSshHosts).toHaveBeenCalledOnce();
   await waitFor(() => expect(badge("es")).toBe("2"));
   expect(mounted()).toEqual(["db"]);
 });
@@ -149,7 +161,7 @@ it.each([
     return {};
   };
   await submitImport(mode);
-  await waitFor(() => expect(controller("db").reload).toHaveBeenLastCalledWith(mode));
+  await waitFor(() => expect(handle("db").reload).toHaveBeenLastCalledWith(mode));
   await waitFor(() => expect([badge("redis"), badge("api")]).toEqual([String(redis.length), String(endpoints)]));
   expect(searchResults()).toEqual([...redis, "日志", "新增"]);
   expect(mounted()).toEqual(["db"]);
@@ -175,7 +187,7 @@ it("加载期间发起导入时，工作台等导入完成后再挂载并读取�
 });
 
 it("落盘失败后仍可打开其他工作台", async () => {
-  controller("db").flushBackupState = vi.fn().mockRejectedValue(new Error("保存失败"));
+  handle("db").flushBackupState = vi.fn().mockRejectedValue(new Error("保存失败"));
   const exports = () => calls().filter((command) => command === "export_global_backup").length;
   const before = exports();
   submitExport();
@@ -186,11 +198,11 @@ it("落盘失败后仍可打开其他工作台", async () => {
 });
 
 it("工作台上报的数据优先于目录查询", async () => {
-  host("redis").onCountChange(9);
-  host("redis").onConnectionsChange([
+  act(() => host("redis").onCountChange(9));
+  act(() => host("redis").onConnectionsChange([
     { group: "Redis 连接", name: "工作台内新增", hint: "", workspace: "redis", connectionId: "new" },
-  ]);
-  host("term").onSshHostsChange();
+  ]));
+  act(() => host("term").onSshHostsChange());
   await waitFor(() => expect(badge("es")).toBe("2"));
   expect(badge("redis")).toBe("9");
   expect(searchResults()).toContain("工作台内新增");
@@ -201,9 +213,9 @@ it("从搜索打开未加载工作台的连接，加载期间切走也不会丢�
   fireEvent.click(document.querySelector('#palList [data-connection-id="新增"]')!);
   fireEvent.click(document.querySelector("#themeBtn")!);
   select("db");
-  await waitFor(() => expect(controller("es")?.openConnection).toHaveBeenCalledWith("新增"));
+  await waitFor(() => expect(handle("es")?.openConnection).toHaveBeenCalledWith("新增"));
   // 挂载时使用当时的主题和激活状态。
-  expect(host("es")).toMatchObject({ initialActive: false, initialTheme: "dark" });
+  expect(mocks.initial.es).toMatchObject({ active: false, theme: "dark" });
   expect(document.querySelector('#wsNav [aria-current="page"]')?.getAttribute("data-ws")).toBe("db");
 });
 
@@ -215,10 +227,8 @@ it("加载后保持挂载，切换工作台不会重建", async () => {
   inputs.forEach((input, index) => { input.value = `未保存 ${index}`; });
   for (const id of ["term", "db", "redis", "es", "api", "db"] as const) select(id);
   await vi.dynamicImportSettled();
-  for (const [id, init] of Object.entries(mocks.inits)) {
-    expect(init, id).toHaveBeenCalledOnce();
-    expect(controller(id as WorkspaceId).destroy).not.toHaveBeenCalled();
-  }
+  expect([...mocks.mounts].sort()).toEqual(["api", "db", "es", "redis", "term"]);
+  expect(mocks.unmounts).toEqual([]);
   expect([...document.querySelectorAll<HTMLInputElement>(".stage input[aria-label$=草稿]")]).toEqual(inputs);
   expect(inputs.map((input) => input.value)).toEqual(["未保存 0", "未保存 1", "未保存 2", "未保存 3", "未保存 4"]);
 });

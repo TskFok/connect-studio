@@ -13,7 +13,7 @@ const RULE = "studio/layer-boundaries";
 const DB = "src/workspaces/db/utils/monacoSetup.ts";
 const TERMINAL = "src/workspaces/terminal/TerminalWorkspace.tsx";
 const SHARED = "src/utils/dom.ts";
-const SHELL = "src/views/es.ts";
+const SHELL = "src/views/es.tsx";
 
 describe("前端依赖方向", () => {
   // 首次检查要加载整个 TypeScript 项目。
@@ -32,7 +32,7 @@ describe("前端依赖方向", () => {
     ["工作台 → 外壳", DB, "../../../views/backup"],
     ["工作台 → 外壳", DB, "@/views/backup"],
     ["工作台 → 外壳", DB, "@/main"],
-    ["工作台 → 外壳", DB, "../../../main.ts"],
+    ["工作台 → 外壳", DB, "../../../main.tsx"],
     ["共享目录 → 工作台", SHARED, "../workspaces/db/DbWorkspace"],
     ["共享目录 → 工作台", SHARED, "@db/DbWorkspace"],
     ["共享目录 → 外壳", SHARED, "@/views/backup"],

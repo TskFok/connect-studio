@@ -1,16 +1,16 @@
-import { fireEvent, screen, waitFor } from "@testing-library/dom";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createOpenLogDirectory } from "./openLogDirectory";
+import { OpenLogDirectory } from "./OpenLogDirectory";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: vi.fn() }));
 
 beforeEach(() => {
   vi.mocked(invoke).mockReset();
-  document.body.replaceChildren(createOpenLogDirectory());
+  render(<OpenLogDirectory />);
 });
 
-afterEach(() => document.body.replaceChildren());
+afterEach(cleanup);
 
 it("请求后端打开目录，不传入任何路径", () => {
   vi.mocked(invoke).mockResolvedValue(null);

@@ -1,8 +1,6 @@
-import { commands, type BackupCounts, type BackupMode } from "../ipc/bindings";
-import { pickOpenFile, pickSavePath } from "../services/localPaths";
-import { $req } from "../utils/dom";
+import type { BackupCounts, BackupMode, commands } from "../ipc/bindings";
 
-type BackupTab = "export" | "import";
+export type BackupTab = "export" | "import";
 
 type BackupCommands = Pick<
   typeof commands,
@@ -61,7 +59,7 @@ export function backupInputError(
   return null;
 }
 
-function defaultFilename() {
+export function defaultFilename() {
   const date = new Date();
   const pad = (value: number) => String(value).padStart(2, "0");
   const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()].map(pad).join("");
@@ -69,7 +67,7 @@ function defaultFilename() {
   return `connect-studio-backup-${day}-${time}.json`;
 }
 
-function countsText(counts: BackupCounts): string[] {
+export function countsText(counts: BackupCounts): string[] {
   return [
     `终端 · ${counts.terminal_connections} 个连接，${counts.terminal_groups} 个分组`,
     `数据库 · ${counts.database_connections} 个连接，${counts.database_groups} 个分组`,
@@ -77,172 +75,4 @@ function countsText(counts: BackupCounts): string[] {
     `Elasticsearch · ${counts.es_connections} 个连接，${counts.es_ssh_profiles} 个 SSH 通道，${counts.es_requests} 条保存请求`,
     `接口 · ${counts.api_projects} 个项目，${counts.api_modules} 个模块，${counts.api_endpoints} 个接口，${counts.api_favorites} 条收藏`,
   ];
-}
-
-export function initGlobalBackup(deps: Omit<BackupDependencies, "ipc">) {
-  const coordinator = createBackupCoordinator({ ...deps, ipc: commands });
-  const button = $req<HTMLButtonElement>("#backupBtn");
-  const dialog = $req<HTMLDialogElement>("#backupDialog");
-  const exportTab = $req<HTMLButtonElement>("#backupExportTab");
-  const importTab = $req<HTMLButtonElement>("#backupImportTab");
-  const exportForm = $req<HTMLFormElement>("#backupExportForm");
-  const importForm = $req<HTMLFormElement>("#backupImportForm");
-  const password = $req<HTMLInputElement>("#backupExportPassword");
-  const confirmPassword = $req<HTMLInputElement>("#backupExportConfirm");
-  const importPassword = $req<HTMLInputElement>("#backupImportPassword");
-  const replace = $req<HTMLInputElement>("#backupReplace");
-  const merge = $req<HTMLInputElement>("#backupMerge");
-  const warning = $req("#backupReplaceWarning");
-  const confirmReplace = $req<HTMLInputElement>("#backupConfirmReplace");
-  const chooseFile = $req<HTMLButtonElement>("#backupChooseFile");
-  const selectedFile = $req("#backupSelectedFile");
-  const submitImport = $req<HTMLButtonElement>("#backupImportSubmit");
-  const status = $req("#backupStatus");
-  const details = $req("#backupCounts");
-  const errorMessage = $req("#backupError");
-  const closeButton = $req<HTMLButtonElement>("#backupClose");
-  const filters = [{ name: "Connect Studio 备份（JSON）", extensions: ["json"] }];
-
-  let selectedPath = "";
-  let busy = false;
-
-  const clearFeedback = () => {
-    status.textContent = "";
-    details.replaceChildren();
-    details.hidden = true;
-    errorMessage.textContent = "";
-  };
-
-  const syncControls = () => {
-    warning.hidden = !replace.checked;
-    confirmReplace.required = replace.checked;
-    submitImport.disabled = busy || !selectedPath || (replace.checked && !confirmReplace.checked);
-  };
-
-  const changeTab = (tab: BackupTab) => {
-    exportTab.setAttribute("aria-selected", String(tab === "export"));
-    importTab.setAttribute("aria-selected", String(tab === "import"));
-    exportTab.tabIndex = tab === "export" ? 0 : -1;
-    importTab.tabIndex = tab === "import" ? 0 : -1;
-    exportForm.hidden = tab !== "export";
-    importForm.hidden = tab !== "import";
-    clearFeedback();
-  };
-
-  const close = () => {
-    if (!busy) dialog.close();
-  };
-
-  const run = async (operation: () => Promise<void>) => {
-    if (busy) return;
-    clearFeedback();
-    busy = true;
-    for (const control of [exportTab, importTab, closeButton, ...dialog.querySelectorAll<HTMLFieldSetElement>(".backup-fields")]) {
-      control.disabled = true;
-    }
-    try {
-      await operation();
-    } catch (error) {
-      errorMessage.textContent = error instanceof Error ? error.message : String(error);
-      status.textContent = "";
-    } finally {
-      busy = false;
-      for (const control of [exportTab, importTab, closeButton, ...dialog.querySelectorAll<HTMLFieldSetElement>(".backup-fields")]) {
-        control.disabled = false;
-      }
-      syncControls();
-    }
-  };
-
-  const showCounts = (label: string, counts: BackupCounts) => {
-    status.textContent = label;
-    details.replaceChildren(...countsText(counts).map((line) => {
-      const item = document.createElement("li");
-      item.textContent = line;
-      return item;
-    }));
-    details.hidden = false;
-  };
-
-  button.addEventListener("click", () => {
-    if (dialog.open) return;
-    exportForm.reset();
-    importForm.reset();
-    selectedPath = "";
-    selectedFile.textContent = "未选择文件";
-    selectedFile.removeAttribute("title");
-    changeTab("export");
-    syncControls();
-    dialog.showModal();
-    password.focus();
-  });
-  closeButton.addEventListener("click", close);
-  dialog.addEventListener("cancel", (event) => {
-    event.preventDefault();
-    close();
-  });
-  dialog.addEventListener("close", () => {
-    exportForm.reset();
-    importForm.reset();
-    button.focus();
-  });
-  exportTab.addEventListener("click", () => changeTab("export"));
-  importTab.addEventListener("click", () => changeTab("import"));
-  for (const tab of [exportTab, importTab]) {
-    tab.addEventListener("keydown", (event) => {
-      if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-      event.preventDefault();
-      const next = tab === exportTab ? "import" : "export";
-      changeTab(next);
-      (next === "export" ? exportTab : importTab).focus();
-    });
-  }
-  for (const input of [replace, merge]) {
-    input.addEventListener("change", () => {
-      confirmReplace.checked = false;
-      syncControls();
-    });
-  }
-  confirmReplace.addEventListener("change", syncControls);
-
-  chooseFile.addEventListener("click", () => void run(async () => {
-    const path = await pickOpenFile({ title: "选择整体备份文件", filters });
-    if (!path) return;
-    selectedPath = path;
-    selectedFile.textContent = path;
-    selectedFile.title = path;
-    importPassword.value = "";
-    confirmReplace.checked = false;
-  }));
-
-  exportForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    void run(async () => {
-      const validation = backupInputError("export", password.value, confirmPassword.value, "", "merge", false);
-      if (validation) throw new Error(validation);
-      const path = await pickSavePath({ title: "导出整体备份", defaultName: defaultFilename(), filters });
-      if (!path) return;
-      status.textContent = "正在加密并导出备份…";
-      showCounts("备份已导出", await coordinator.export(path, password.value));
-      exportForm.reset();
-    });
-  });
-  importForm.addEventListener("submit", (event) => {
-    event.preventDefault();
-    void run(async () => {
-      const mode = replace.checked ? "replace" : "merge";
-      const validation = backupInputError("import", importPassword.value, "", selectedPath, mode, confirmReplace.checked);
-      if (validation) throw new Error(validation);
-      status.textContent = "正在校验并还原备份…";
-      const { counts, refreshErrors } = await coordinator.import(selectedPath, importPassword.value, mode);
-      showCounts("备份已导入", counts);
-      if (refreshErrors.length) {
-        errorMessage.textContent = `备份已写入，工作台刷新遇到问题。 ${refreshErrors.join("；")}`;
-      }
-      importPassword.value = "";
-      confirmReplace.checked = false;
-    });
-  });
-
-  return { isOpen: () => dialog.open, close };
 }

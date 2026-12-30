@@ -1,8 +1,6 @@
-import { createElement, type ReactNode } from "react";
-import { createRoot, type RootOptions } from "react-dom/client";
-import { ErrorScopeContext, ScopedErrorBoundary } from "./ScopedErrorBoundary";
-import { WorkspaceErrorBoundary } from "./WorkspaceErrorBoundary";
+import type { RootOptions } from "react-dom/client";
 import { sanitize } from "../../utils/logRedaction";
+import { ScopedErrorBoundary } from "./ScopedErrorBoundary";
 
 export type WorkspaceErrorKind = "caught" | "uncaught" | "recoverable";
 
@@ -53,25 +51,3 @@ export const renderErrorHandlers: Required<
     reportWorkspaceError(UNKNOWN_SCOPE, "recoverable", error, componentStack);
   },
 };
-
-export interface WorkspaceRoot {
-  render: (node: ReactNode) => void;
-  unmount: () => void;
-}
-
-/** 创建工作台 React 根：外层统一包一层错误边界，并把各类渲染错误接到同一个上报函数。 */
-export function mountWorkspaceRoot(container: Element, workspace: string): WorkspaceRoot {
-  const root = createRoot(container, renderErrorHandlers);
-  return {
-    render(node) {
-      root.render(createElement(
-        ErrorScopeContext.Provider,
-        { value: workspace },
-        createElement(WorkspaceErrorBoundary, { workspace, children: node }),
-      ));
-    },
-    unmount() {
-      root.unmount();
-    },
-  };
-}

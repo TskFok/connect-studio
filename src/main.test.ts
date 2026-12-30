@@ -1,5 +1,4 @@
-import { fireEvent, waitFor } from "@testing-library/dom";
-import { cleanup, render } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, waitFor } from "@testing-library/react";
 import { createElement } from "react";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
@@ -7,39 +6,39 @@ import {
   DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { fakeView } from "./views/testing/fakeView";
 
 const mocks = vi.hoisted(() => ({
-  closeApi: vi.fn(), resumeApi: vi.fn(), resumeEs: vi.fn(), flushEs: vi.fn(),
+  mountedApi: vi.fn(), resumeApi: vi.fn(), resumeEs: vi.fn(), flushEs: vi.fn(),
   termSidebar: vi.fn(), dbSidebar: vi.fn(), redisSidebar: vi.fn(), esSidebar: vi.fn(), apiSidebar: vi.fn(),
 }));
 vi.mock("./services/backend", () => ({ getAppInfo: vi.fn(), getStartupFailures: async () => [] }));
-vi.mock("./views/terminal", () => ({ initTerminalWorkspace: () => ({
-  closeHostModal: vi.fn(), setActive: vi.fn(), toggleSidebar: mocks.termSidebar,
-}) }));
-vi.mock("./views/db", () => ({ initDbWorkspace: () => ({ setActive: vi.fn(), toggleSidebar: mocks.dbSidebar }) }));
-vi.mock("./views/redis", () => ({ initRedisWorkspace: () => ({ setActive: vi.fn(), toggleSidebar: mocks.redisSidebar }) }));
-vi.mock("./views/es", () => ({ initEsWorkspace: () => ({
-  flushBackupState: mocks.flushEs, setActive: vi.fn(), toggleSidebar: mocks.esSidebar,
-}) }));
+vi.mock("./views/terminal", () => ({ TerminalView: fakeView({ handle: () => ({ toggleSidebar: mocks.termSidebar }) }) }));
+vi.mock("./views/db", () => ({ DbView: fakeView({ handle: () => ({ toggleSidebar: mocks.dbSidebar }) }) }));
+vi.mock("./views/redis", () => ({ RedisView: fakeView({ handle: () => ({ toggleSidebar: mocks.redisSidebar }) }) }));
+vi.mock("./views/es", () => ({
+  EsView: fakeView({ handle: () => ({ flushBackupState: mocks.flushEs, toggleSidebar: mocks.esSidebar }) }),
+}));
 vi.mock("./views/api", () => ({
-  initApiWorkspace: () => ({
-    closeModals: mocks.closeApi, flushBackupState: async () => mocks.resumeApi,
-    setActive: vi.fn(), toggleSidebar: mocks.apiSidebar,
+  ApiView: fakeView({
+    handle: () => ({ flushBackupState: async () => mocks.resumeApi, toggleSidebar: mocks.apiSidebar }),
+    effect: mocks.mountedApi,
   }),
 }));
 vi.mock("@tauri-apps/api/app", () => ({ setTheme: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: async () => "backup.json" }));
 vi.mock("./services/localPaths", () => ({ pickSavePath: async () => "backup.json", pickOpenFile: async () => null }));
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue({}) }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(async (command: string) => command === "api_count_endpoints" ? 0 : {}) }));
 
 beforeAll(async () => {
   document.body.innerHTML = '<div id="app"></div>';
   vi.stubGlobal("localStorage", { getItem: vi.fn(), setItem: vi.fn() });
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
-  await import("./main");
+  await act(async () => { await import("./main"); });
   // 工作台在首次打开时才加载，先全部打开。
   for (const button of document.querySelectorAll("#wsNav button")) fireEvent.click(button);
+  await waitFor(() => expect(mocks.mountedApi).toHaveBeenCalled());
   await vi.dynamicImportSettled();
   vi.mocked(invoke).mockClear();
 });
@@ -154,7 +153,6 @@ it("宿主优先处理备份 Escape，备份结束或 ES 保存失败都释放 A
     expect(fireEvent.keyDown(dialog, { key: "Escape" })).toBe(false);
     expect(dialog.open).toBe(false);
     expect(underlying).not.toHaveBeenCalled();
-    expect(mocks.closeApi).not.toHaveBeenCalled();
 
     fireEvent.click(document.querySelector("#backupBtn")!);
     const submit = () => {

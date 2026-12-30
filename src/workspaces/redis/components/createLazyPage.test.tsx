@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { ErrorScopeContext } from "../../../components/workspace-error-boundary/ScopedErrorBoundary";
 import { WorkspaceErrorBoundary } from "../../../components/workspace-error-boundary/WorkspaceErrorBoundary";
 import { createLazyPage } from "./createLazyPage";
 
@@ -78,7 +79,11 @@ it("页面渲染错误仍由工作台根级边界处理", async () => {
   const Broken = () => { throw new Error("渲染异常"); };
   const LazyPage = createLazyPage(() => Promise.resolve({ default: Broken }), "Browser");
 
-  render(<WorkspaceErrorBoundary workspace="Redis"><LazyPage /></WorkspaceErrorBoundary>);
+  render(
+    <ErrorScopeContext.Provider value="Redis">
+      <WorkspaceErrorBoundary><LazyPage /></WorkspaceErrorBoundary>
+    </ErrorScopeContext.Provider>,
+  );
   expect(await screen.findByText("Redis工作台遇到了错误")).toBeInTheDocument();
   expect(screen.getByText("渲染异常")).toBeInTheDocument();
   expect(screen.queryByText(/页面加载失败/)).not.toBeInTheDocument();

@@ -178,11 +178,7 @@ html.is-mac-tauri .tb-left { padding-left: 72px; }
 }
 .view { flex: 1; min-width: 0; display: none; }
 .view.is-on { display: flex; }
-.api-workspace-mount { flex: 1; min-width: 0; min-height: 0; display: flex; }
-.terminal-workspace-mount { flex: 1; min-width: 0; min-height: 0; display: flex; }
-.db-workspace-mount { flex: 1; min-width: 0; min-height: 0; display: flex; }
-.redis-workspace-mount { flex: 1; min-width: 0; min-height: 0; display: flex; }
-.es-workspace-mount { flex: 1; min-width: 0; min-height: 0; display: flex; }
+.workspace-mount { flex: 1; min-width: 0; min-height: 0; display: flex; }
 
 /* ===== 工作台根级错误边界 ===== */
 .ws-error-boundary { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px; overflow: auto; text-align: center; color: var(--text-1); background: var(--surface); }
@@ -194,6 +190,8 @@ html.is-mac-tauri .tb-left { padding-left: 72px; }
 .ws-loading { flex: 1; min-width: 0; min-height: 0; display: grid; place-items: center; color: transparent; animation: ws-loading 0.2s 0.3s forwards; }
 @keyframes ws-loading { to { color: var(--text-2); } }
 .ws-error-boundary-actions { display: flex; gap: 8px; }
+/* 顶栏、弹窗等外壳部件出错时的提示，不影响工作台。 */
+.shell-part-error { position: fixed; right: 16px; bottom: 16px; z-index: 50; display: flex; align-items: center; gap: 12px; padding: 10px 14px; border: 1px solid var(--danger-border); border-radius: var(--cs-radius-md); background: var(--surface); color: var(--text-1); box-shadow: var(--shadow-lg); }
 .ws-error-boundary details { width: 100%; max-width: 600px; text-align: left; color: var(--text-2); font-size: 12px; }
 .ws-error-boundary summary { cursor: pointer; }
 .ws-error-boundary pre { margin: 8px 0 0; max-height: 200px; overflow: auto; padding: 12px; white-space: pre-wrap; word-break: break-all; user-select: text; border: 1px solid var(--border); border-radius: var(--cs-radius-md); background: var(--surface-2); color: var(--danger); font-family: var(--mono); }

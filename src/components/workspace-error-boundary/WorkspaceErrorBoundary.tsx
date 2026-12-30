@@ -2,8 +2,6 @@ import type { ReactNode } from "react";
 import { ScopedErrorBoundary } from "./ScopedErrorBoundary";
 
 interface Props {
-  /** 展示给用户的工作台名称，例如“终端”。 */
-  workspace: string;
   children: ReactNode;
 }
 
@@ -23,7 +21,7 @@ function describeError(error: unknown): string {
 
 /**
  * 工作台根级错误边界：兜住整个工作台的渲染错误，避免白屏。
- * 不在此处记录日志，统一由挂载根的 onCaughtError 上报（见 workspaceRoot）。
+ * 名称取自 ErrorScopeContext；不在此处记录日志，统一由 React 根上报（见 renderErrors）。
  */
 export class WorkspaceErrorBoundary extends ScopedErrorBoundary<Props, State> {
   state: State = { error: null, hasError: false };
@@ -44,7 +42,7 @@ export class WorkspaceErrorBoundary extends ScopedErrorBoundary<Props, State> {
 
     return (
       <div role="alert" className="ws-error-boundary">
-        <h2>{this.props.workspace}工作台遇到了错误</h2>
+        <h2>{this.context}工作台遇到了错误</h2>
         <p>界面渲染时发生意外错误，可尝试重试；若反复出现，请刷新页面。</p>
         <div className="ws-error-boundary-actions">
           <button type="button" className="btn primary" onClick={this.retry}>

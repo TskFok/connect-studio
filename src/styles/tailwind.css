@@ -1,6 +1,6 @@
 /*
  * 共享组件库（src/components/ui）与各工作台共用的 Tailwind 入口。
- * 由 main.ts 插入到 <body> 开头，排在 <head> 中的所有工作台样式之后，使工具类能覆盖同特异度的工作台规则。
+ * 由 main.tsx 插入到 <body> 开头，排在 <head> 中的所有工作台样式之后，使工具类能覆盖同特异度的工作台规则。
  */
 @tailwind base;
 @tailwind components;

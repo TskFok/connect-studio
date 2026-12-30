@@ -1,5 +1,5 @@
 import { useEffect, useState, type ComponentType } from "react";
-import { reportWorkspaceError } from "../../../components/workspace-error-boundary/workspaceRoot";
+import { reportWorkspaceError } from "../../../components/workspace-error-boundary/renderErrors";
 
 /**
  * 首次渲染时才加载页面模块，加载过的页面再次打开时直接渲染。

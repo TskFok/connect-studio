@@ -1,11 +1,12 @@
-import { act, waitFor } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
+import { createElement } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { WorkspaceId } from "../types";
 import { useConnectionStore } from "../workspaces/db/stores/connectionStore";
 import { invalidateConnectionCatalog } from "../workspaces/terminal/lib/connectionCatalog";
 import { useAppStore } from "../workspaces/terminal/store";
 import { WORKSPACES } from "./registry";
-import type { WorkspaceController, WorkspaceHost } from "./workspace";
+import type { WorkspaceHandle, WorkspaceHost } from "./workspace";
 
 /* 用真实工作台检查外壳依赖的约定：挂载后立即执行的操作不丢失，上报的数据与目录查询一致。 */
 
@@ -62,21 +63,22 @@ const replies: Record<string, unknown> = {
 };
 
 const invoke = vi.fn<(command: string, args?: unknown) => Promise<unknown>>();
-let controller: WorkspaceController | undefined;
 
-/** 挂载工作台，并在首次渲染之前就执行操作，与外壳在加载完成时的做法一致。 */
-async function open(id: WorkspaceId, action: (controller: WorkspaceController) => void = () => {}) {
+/** 渲染工作台，并在得到 ref 时立即执行操作，与外壳执行排队操作的时机一致。 */
+async function open(id: WorkspaceId, action: (handle: WorkspaceHandle) => void = () => {}) {
   const workspace = WORKSPACES.find((item) => item.id === id)!;
-  document.body.innerHTML = `<div id="${workspace.root.slice(1)}"></div>`;
-  const init = await workspace.load();
+  const View = await workspace.load();
   const host: WorkspaceHost = {
-    initialTheme: "light", initialActive: true, onThemeChange: vi.fn(), onCountChange: vi.fn(),
-    onConnectionsChange: vi.fn(), onSshHostsChange: vi.fn(), onOpenSshHosts: vi.fn(), onEnvironmentChange: vi.fn(),
+    onThemeChange: vi.fn(), onCountChange: vi.fn(), onConnectionsChange: vi.fn(),
+    onSshHostsChange: vi.fn(), onOpenSshHosts: vi.fn(), onEnvironmentChange: vi.fn(),
   };
-  await act(async () => {
-    controller = init(host);
-    action(controller);
-  });
+  let attached = false;
+  const ref = (handle: WorkspaceHandle | null) => {
+    if (!handle || attached) return;
+    attached = true;
+    action(handle);
+  };
+  await act(async () => { render(createElement(View, { active: true, theme: "light", host, ref })); });
   return { workspace, host };
 }
 
@@ -95,13 +97,11 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
-  await act(async () => controller?.destroy());
-  controller = undefined;
+  await act(async () => cleanup());
   // 终端和数据库的状态在模块中，恢复为刚启动时的样子。
   useConnectionStore.setState(useConnectionStore.getInitialState(), true);
   invalidateConnectionCatalog();
   useAppStore.setState(useAppStore.getInitialState(), true);
-  document.body.replaceChildren();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });

@@ -1,17 +1,18 @@
-import { fireEvent, waitFor } from "@testing-library/dom";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
+import { fakeView } from "./views/testing/fakeView";
 
 const mocks = vi.hoisted(() => ({
   initTerm: vi.fn(), initDb: vi.fn(), initRedis: vi.fn(), initEs: vi.fn(), initApi: vi.fn(),
 }));
 const REASON = "无法访问系统凭据库，请解锁系统钥匙串 <b>后重新启动</b>";
 
-vi.mock("./views/terminal", () => ({ initTerminalWorkspace: mocks.initTerm }));
-vi.mock("./views/db", () => ({ initDbWorkspace: mocks.initDb }));
-vi.mock("./views/redis", () => ({ initRedisWorkspace: mocks.initRedis }));
-vi.mock("./views/es", () => ({ initEsWorkspace: mocks.initEs }));
-vi.mock("./views/api", () => ({ initApiWorkspace: mocks.initApi }));
+vi.mock("./views/terminal", () => ({ TerminalView: mocks.initTerm }));
+vi.mock("./views/db", () => ({ DbView: mocks.initDb }));
+vi.mock("./views/redis", () => ({ RedisView: mocks.initRedis }));
+vi.mock("./views/es", () => ({ EsView: fakeView({ handle: mocks.initEs }) }));
+vi.mock("./views/api", () => ({ ApiView: mocks.initApi }));
 vi.mock("@tauri-apps/api/app", () => ({ setTheme: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: vi.fn() }));
 
@@ -19,11 +20,11 @@ beforeAll(async () => {
   document.body.innerHTML = '<div id="app"></div>';
   vi.stubGlobal("localStorage", { getItem: vi.fn(), setItem: vi.fn() });
   vi.stubGlobal("__TAURI_INTERNALS__", {});
-  mocks.initEs.mockReturnValue({ setActive: vi.fn(), setTheme: vi.fn(), toggleSidebar: vi.fn() });
+  mocks.initEs.mockReturnValue({ toggleSidebar: vi.fn() });
   vi.mocked(invoke).mockImplementation(async (command) => command === "get_startup_failures"
     ? ["term", "db", "redis", "api"].map((workspace) => ({ workspace, message: REASON }))
     : null);
-  await import("./main");
+  await act(async () => { await import("./main"); });
 });
 
 afterAll(() => {

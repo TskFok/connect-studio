@@ -30,11 +30,11 @@ function staticModules(entry: string): string[] {
 it("外壳不静态依赖任何工作台，工作台之间也不会一起加载", () => {
   const workspacesIn = (entry: string) =>
     [...new Set(staticModules(entry).flatMap((file) => /^src\/workspaces\/([^/]+)\//.exec(file)?.[1] ?? []))];
-  expect(staticModules("src/main.ts")).toContain("src/views/registry.ts");
-  expect(workspacesIn("src/main.ts")).toEqual([]);
+  expect(staticModules("src/main.tsx")).toContain("src/views/registry.ts");
+  expect(workspacesIn("src/main.tsx")).toEqual([]);
   for (const [view, workspace] of [
     ["terminal", "terminal"], ["db", "db"], ["redis", "redis"], ["es", "es"], ["api", "api"],
   ]) {
-    expect(workspacesIn(`src/views/${view}.ts`), view).toEqual([workspace]);
+    expect(workspacesIn(`src/views/${view}.tsx`), view).toEqual([workspace]);
   }
 });

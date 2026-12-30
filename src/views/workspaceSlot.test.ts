@@ -1,74 +1,89 @@
-import { fireEvent, waitFor } from "@testing-library/dom";
-import { beforeEach, expect, it, vi } from "vitest";
-import type { WorkspaceController, WorkspaceDefinition, WorkspaceHost, WorkspaceInit } from "./workspace";
-import { createWorkspaceSlot } from "./workspaceSlot";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { WorkspaceDefinition, WorkspaceHandle, WorkspaceView } from "./workspace";
+import { createWorkspaceSlot, type SlotState } from "./workspaceSlot";
 
-const controller = () => ({ openConnection: vi.fn(), toggleSidebar: vi.fn() }) as unknown as WorkspaceController;
-const createHost = () => ({}) as WorkspaceHost;
+const View: WorkspaceView = () => null;
+const handle = () => ({ openConnection: vi.fn(), toggleSidebar: vi.fn() }) as unknown as WorkspaceHandle;
 
-function workspace(load: WorkspaceDefinition["load"]): WorkspaceDefinition {
-  return { id: "redis", label: "Redis", root: "#root", load, directory: async () => ({ count: 0 }) };
+let states: SlotState[] = [];
+const lastState = () => states.at(-1);
+
+function createSlot(load: WorkspaceDefinition["load"], whenMountable = async () => {}) {
+  const workspace: WorkspaceDefinition = { id: "redis", label: "Redis", load, directory: async () => ({ count: 0 }) };
+  return createWorkspaceSlot(workspace, { onStateChange: (state) => { states.push(state); }, whenMountable });
 }
 
-beforeEach(() => { document.body.innerHTML = '<div id="root"></div>'; });
+beforeEach(() => { states = []; });
+afterEach(() => { vi.restoreAllMocks(); });
 
 it("多次打开只加载和挂载一次", async () => {
-  const mounted = controller();
-  const init = vi.fn(() => mounted);
-  const load = vi.fn(async (): Promise<WorkspaceInit> => init);
-  const slot = createWorkspaceSlot(workspace(load), { createHost, whenMountable: async () => {} });
+  const load = vi.fn(async () => View);
+  const slot = createSlot(load);
   expect(load).not.toHaveBeenCalled();
   slot.open();
   slot.open();
-  expect(document.querySelector('[role="status"]')?.textContent).toContain("正在加载Redis工作台");
-  await waitFor(() => expect(slot.controller()).toBe(mounted));
+  expect(states).toEqual([{ status: "loading" }]);
+  expect(slot.mounted()).toBe(false);
+  await vi.waitFor(() => expect(lastState()).toEqual({ status: "mounted", View }));
+  expect(slot.mounted()).toBe(true);
   slot.open();
   expect(load).toHaveBeenCalledOnce();
-  expect(init).toHaveBeenCalledOnce();
+  expect(states).toHaveLength(2);
 });
 
-it("加载期间的操作在挂载后按顺序执行", async () => {
-  const slot = createWorkspaceSlot(workspace(async () => controller), { createHost, whenMountable: async () => {} });
+it("渲染完成前的操作会保留并按顺序执行，之后立即执行", async () => {
+  const slot = createSlot(async () => View);
   const order: string[] = [];
   slot.run(() => order.push("侧栏"));
+  await vi.waitFor(() => expect(slot.mounted()).toBe(true));
   slot.run(() => order.push("连接"));
   expect(order).toEqual([]);
-  await waitFor(() => expect(slot.controller()).not.toBeNull());
+  const mounted = handle();
+  slot.attach(mounted);
+  expect(slot.handle()).toBe(mounted);
   expect(order).toEqual(["侧栏", "连接"]);
   slot.run(() => order.push("立即"));
   expect(order).toEqual(["侧栏", "连接", "立即"]);
 });
 
-it("加载失败时说明原因，重试成功后继续执行之前的操作", async () => {
-  vi.spyOn(console, "error").mockImplementation(() => undefined);
-  const load = vi.fn<WorkspaceDefinition["load"]>()
-    .mockRejectedValueOnce(new Error("读取 <b>资源</b> 失败"))
-    .mockResolvedValue(controller);
-  const slot = createWorkspaceSlot(workspace(load), { createHost, whenMountable: async () => {} });
+it("界面出错期间的操作等恢复后执行，不会重新加载", async () => {
+  const load = vi.fn(async () => View);
+  const slot = createSlot(load);
+  slot.open();
+  await vi.waitFor(() => expect(slot.mounted()).toBe(true));
+  slot.attach(handle());
+  slot.attach(null);
   const action = vi.fn();
   slot.run(action);
-  await waitFor(() => expect(document.querySelector('[role="alert"]')).not.toBeNull());
-  const alert = document.querySelector('[role="alert"]')!;
-  expect(alert.textContent).toContain("Redis工作台加载失败");
-  expect(alert.textContent).toContain("读取 <b>资源</b> 失败");
-  expect(alert.textContent).toContain("刷新页面");
   expect(action).not.toHaveBeenCalled();
+  const recovered = handle();
+  slot.attach(recovered);
+  expect(action).toHaveBeenCalledExactlyOnceWith(recovered);
+  expect(load).toHaveBeenCalledOnce();
+});
 
-  fireEvent.click([...alert.querySelectorAll("button")].find((button) => button.textContent === "重试")!);
-  await waitFor(() => expect(action).toHaveBeenCalledOnce());
-  expect(document.querySelector('[role="alert"]')).toBeNull();
+it("加载失败后可以重试，成功后继续执行之前的操作", async () => {
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const error = new Error("读取资源失败");
+  const load = vi.fn<WorkspaceDefinition["load"]>().mockRejectedValueOnce(error).mockResolvedValue(View);
+  const slot = createSlot(load);
+  const action = vi.fn();
+  slot.run(action);
+  await vi.waitFor(() => expect(lastState()).toEqual({ status: "failed", error }));
+  slot.open();
+  await vi.waitFor(() => expect(slot.mounted()).toBe(true));
+  slot.attach(handle());
+  expect(action).toHaveBeenCalledOnce();
   expect(load).toHaveBeenCalledTimes(2);
-  vi.restoreAllMocks();
 });
 
 it("挂载要等到允许时进行", async () => {
   let allow = () => {};
   const gate = new Promise<void>((resolve) => { allow = resolve; });
-  const init = vi.fn(controller);
-  const slot = createWorkspaceSlot(workspace(async () => init), { createHost, whenMountable: () => gate });
+  const slot = createSlot(async () => View, () => gate);
   slot.open();
   await new Promise((resolve) => setTimeout(resolve));
-  expect(init).not.toHaveBeenCalled();
+  expect(lastState()).toEqual({ status: "loading" });
   allow();
-  await waitFor(() => expect(init).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(slot.mounted()).toBe(true));
 });

@@ -1,8 +1,9 @@
-import { fireEvent, waitFor } from "@testing-library/react";
+import { act, fireEvent, waitFor } from "@testing-library/react";
 import { invoke } from "@tauri-apps/api/core";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import type { WorkspaceId } from "./types";
-import type { WorkspaceController, WorkspaceHost } from "./views/workspace";
+import { fakeView } from "./views/testing/fakeView";
+import type { WorkspaceHost } from "./views/workspace";
 
 /* 外壳控件的标签、键盘与焦点行为。 */
 
@@ -15,22 +16,23 @@ const mocks = vi.hoisted(() => ({
 }));
 
 function workspace(id: WorkspaceId) {
-  return (host: WorkspaceHost) => {
-    mocks.hosts[id] = host;
-    if (id === "db") document.addEventListener("keydown", mocks.workspaceKeydown);
-    mocks.toggles[id] = vi.fn<() => void>();
-    return {
-      setActive: vi.fn(), setTheme: vi.fn(), destroy: vi.fn(), openConnection: vi.fn(),
-      toggleSidebar: () => mocks.toggles[id](), reload: () => mocks.reload?.(),
-    } satisfies WorkspaceController;
-  };
+  return fakeView({
+    handle(host) {
+      mocks.hosts[id] = host;
+      mocks.toggles[id] = vi.fn<() => void>();
+      return { openConnection: vi.fn(), toggleSidebar: () => mocks.toggles[id](), reload: () => mocks.reload?.() };
+    },
+    effect() {
+      if (id === "db") document.addEventListener("keydown", mocks.workspaceKeydown);
+    },
+  });
 }
 
-vi.mock("./views/terminal", () => ({ initTerminalWorkspace: workspace("term") }));
-vi.mock("./views/db", () => ({ initDbWorkspace: workspace("db") }));
-vi.mock("./views/redis", () => ({ initRedisWorkspace: workspace("redis") }));
-vi.mock("./views/es", () => ({ initEsWorkspace: workspace("es") }));
-vi.mock("./views/api", () => ({ initApiWorkspace: workspace("api") }));
+vi.mock("./views/terminal", () => ({ TerminalView: workspace("term") }));
+vi.mock("./views/db", () => ({ DbView: workspace("db") }));
+vi.mock("./views/redis", () => ({ RedisView: workspace("redis") }));
+vi.mock("./views/es", () => ({ EsView: workspace("es") }));
+vi.mock("./views/api", () => ({ ApiView: workspace("api") }));
 vi.mock("@tauri-apps/api/app", () => ({ setTheme: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("./services/localPaths", () => ({
   pickSavePath: async () => "backup.json", pickOpenFile: async () => "/tmp/backup.json",
@@ -67,7 +69,7 @@ beforeAll(async () => {
     throw new Error("没有数据");
   });
   vi.spyOn(console, "error").mockImplementation(() => undefined);
-  await import("./main");
+  await act(async () => { await import("./main"); });
   for (const button of document.querySelectorAll("#wsNav button")) fireEvent.click(button);
   await waitFor(() => expect(Object.keys(mocks.hosts)).toHaveLength(5));
 });
@@ -110,15 +112,17 @@ it("顶栏的提示文字、可拖动区域与无障碍名称", () => {
 it("全局搜索按工作台分组，可按名称或说明过滤，内容按纯文本显示", async () => {
   const item = (workspace: "db" | "redis", name: string, hint: string) =>
     ({ group: workspace === "db" ? "数据库连接" : "Redis 连接", name, hint, workspace, connectionId: name });
-  host("redis").onConnectionsChange([item("redis", "缓存", "10.0.0.9")]);
-  host("db").onConnectionsChange([item("db", "<b>订单</b>", "MySQL"), item("db", "用户", "PostgreSQL")]);
+  act(() => {
+    host("redis").onConnectionsChange([item("redis", "缓存", "10.0.0.9")]);
+    host("db").onConnectionsChange([item("db", "<b>订单</b>", "MySQL"), item("db", "用户", "PostgreSQL")]);
+  });
   fireEvent.click($("#cmdBtn"));
   await waitFor(() => expect($("#palInput")).toHaveFocus());
   expect(texts("#palList > *")).toEqual(["数据库连接", "<b>订单</b>MySQL", "用户PostgreSQL", "Redis 连接", "缓存10.0.0.9"]);
   type("#palInput", " postgres ");
   expect(texts("#palList > *")).toEqual(["数据库连接", "用户PostgreSQL"]);
   // 打开期间数据变化时保留关键字。
-  host("db").onConnectionsChange([item("db", "用户二", "PostgreSQL")]);
+  act(() => host("db").onConnectionsChange([item("db", "用户二", "PostgreSQL")]));
   await waitFor(() => expect(texts("#palList .pal-item")).toEqual(["用户二PostgreSQL"]));
   type("#palInput", "不存在");
   expect(texts("#palList > *")).toEqual(["没有匹配项"]);
