@@ -190,6 +190,9 @@ html.is-mac-tauri .tb-left { padding-left: 72px; }
 .ws-error-boundary p { margin: 0; color: var(--text-2); }
 .open-logs p { margin: 8px 0 0; color: var(--danger); overflow-wrap: anywhere; }
 .open-logs p:empty { display: none; }
+/* 加载通常很快完成，延迟显示文字以免闪烁。 */
+.ws-loading { flex: 1; min-width: 0; min-height: 0; display: grid; place-items: center; color: transparent; animation: ws-loading 0.2s 0.3s forwards; }
+@keyframes ws-loading { to { color: var(--text-2); } }
 .ws-error-boundary-actions { display: flex; gap: 8px; }
 .ws-error-boundary details { width: 100%; max-width: 600px; text-align: left; color: var(--text-2); font-size: 12px; }
 .ws-error-boundary summary { cursor: pointer; }

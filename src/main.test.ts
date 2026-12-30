@@ -38,6 +38,10 @@ beforeAll(async () => {
   vi.stubGlobal("__TAURI_INTERNALS__", {});
   vi.spyOn(navigator, "platform", "get").mockReturnValue("MacIntel");
   await import("./main");
+  // 工作台在首次打开时才加载，先全部打开。
+  for (const button of document.querySelectorAll("#wsNav button")) fireEvent.click(button);
+  await vi.dynamicImportSettled();
+  vi.mocked(invoke).mockClear();
 });
 
 afterAll(() => {

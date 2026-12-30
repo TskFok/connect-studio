@@ -38,6 +38,9 @@ beforeAll(async () => {
   document.body.innerHTML = '<div id="app"></div>';
   vi.stubGlobal("localStorage", { getItem: () => "light", setItem: vi.fn() });
   await import("./main");
+  // 工作台在首次打开时才加载，先全部打开。
+  for (const button of document.querySelectorAll("#wsNav button")) fireEvent.click(button);
+  await vi.dynamicImportSettled();
 });
 
 beforeEach(() => {

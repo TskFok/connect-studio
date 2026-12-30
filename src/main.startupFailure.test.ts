@@ -1,4 +1,4 @@
-import { fireEvent } from "@testing-library/dom";
+import { fireEvent, waitFor } from "@testing-library/dom";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 
@@ -32,7 +32,10 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-it("只挂载可用的工作台，停用的工作台展示原因", () => {
+it("只挂载可用的工作台，停用的工作台展示原因", async () => {
+  for (const button of document.querySelectorAll("#wsNav button")) fireEvent.click(button);
+  await waitFor(() => expect(mocks.initEs).toHaveBeenCalled());
+  await vi.dynamicImportSettled();
   for (const init of [mocks.initTerm, mocks.initDb, mocks.initRedis, mocks.initApi]) {
     expect(init).not.toHaveBeenCalled();
   }

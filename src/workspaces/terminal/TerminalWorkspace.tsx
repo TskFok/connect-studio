@@ -5,12 +5,9 @@ import { createLazyPage } from "./components/layout/LazyPage";
 import { MainLayout } from "./components/layout/MainLayout";
 import { HostKeyTrustDialog } from "./components/ssh/HostKeyTrustDialog";
 import { loadConnectionCatalog } from "./lib/connectionCatalog";
+import { Connections } from "./pages/Connections";
 import { useAppStore } from "./store";
 
-const Connections = createLazyPage(
-  () => import("./pages/Connections").then((m) => ({ default: m.Connections })),
-  "连接管理",
-);
 const Settings = createLazyPage(
   () => import("./pages/Settings").then((m) => ({ default: m.Settings })),
   "设置",

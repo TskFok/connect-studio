@@ -1,4 +1,5 @@
 import "./styles/main.css";
+import tailwindStyles from "./styles/tailwind.css?inline";
 import { setTheme as setTauriTheme } from "@tauri-apps/api/app";
 import type { BackupMode, StartupFailure } from "./ipc/bindings";
 import { getAppInfo, getStartupFailures } from "./services/backend";
@@ -6,13 +7,13 @@ import type { WorkspaceId } from "./types";
 import { $, $$, $req, isEditableElement } from "./utils/dom";
 import { initGlobalBackup } from "./views/backup";
 import { initCommandPalette } from "./views/data";
+import { createDirectoryLoader } from "./views/directory";
 import { initFeatureIntro } from "./views/featureIntro";
 import { WORKSPACES } from "./views/registry";
 import { APP_TEMPLATE } from "./views/template";
 import type { EnvironmentSummary, Theme, WorkspaceController, WorkspaceDefinition } from "./views/workspace";
-import { showWorkspaceUnavailable } from "./views/workspaceUnavailable";
-// 必须位于各工作台之后：工具类需要覆盖同特异度的工作台样式。
-import "./styles/tailwind.css";
+import { showWorkspaceUnavailable } from "./views/workspacePanel";
+import { createWorkspaceSlot, type WorkspaceSlot } from "./views/workspaceSlot";
 
 const THEME_STORAGE_KEY = "cs.theme";
 const DEFAULT_WORKSPACE: WorkspaceId = "db";
@@ -54,6 +55,16 @@ function updateWorkspaceBadge(workspace: WorkspaceId, count: number): void {
   badge.toggleAttribute("data-empty", count === 0);
 }
 
+/**
+ * 工具类需要覆盖同特异度的工作台样式，因此必须排在它们之后。工作台样式在首次打开时才追加到 `<head>`，
+ * 放在 `<body>` 开头可以保证始终在其后，与加载先后无关。
+ */
+function installUtilityStyles(): void {
+  const style = document.createElement("style");
+  style.textContent = tailwindStyles;
+  document.body.prepend(style);
+}
+
 function bootstrap(startupFailures: StartupFailure[]): void {
   const isMac = isMacPlatform();
   document.documentElement.classList.toggle(
@@ -62,9 +73,13 @@ function bootstrap(startupFailures: StartupFailure[]): void {
   const root = $req("#app");
   root.innerHTML = APP_TEMPLATE;
 
-  const controllers = new Map<WorkspaceId, WorkspaceController>();
+  /** 可用的工作台；启动失败的不在其中。 */
+  const slots = new Map<WorkspaceId, WorkspaceSlot>();
   let currentWs: WorkspaceDefinition = findWorkspace(DEFAULT_WORKSPACE)!;
-  const currentController = () => controllers.get(currentWs.id);
+  const currentSlot = () => slots.get(currentWs.id);
+  const mountedControllers = (): WorkspaceController[] =>
+    [...slots.values()].flatMap((slot) => slot.controller() ?? []);
+  const currentTheme = (): Theme => document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 
   /* ---------- 主题 ---------- */
   const themeBtn = $req("#themeBtn");
@@ -76,16 +91,15 @@ function bootstrap(startupFailures: StartupFailure[]): void {
     localStorage.setItem(THEME_STORAGE_KEY, theme);
     themeIconUse?.setAttribute("href", theme === "dark" ? "#i-sun" : "#i-moon");
     themeBtn.title = theme === "dark" ? "切换为浅色主题" : "切换为深色主题";
-    controllers.forEach((controller) => controller.setTheme(theme));
+    mountedControllers().forEach((controller) => controller.setTheme(theme));
     if ("__TAURI_INTERNALS__" in window) {
       void setTauriTheme(theme).catch(() => undefined);
     }
   }
 
-  const initialTheme = getInitialTheme();
-  applyTheme(initialTheme);
+  applyTheme(getInitialTheme());
   themeBtn.addEventListener("click", () => {
-    applyTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+    applyTheme(currentTheme() === "dark" ? "light" : "dark");
   });
 
   /* ---------- 顶栏环境按钮 ---------- */
@@ -99,7 +113,7 @@ function bootstrap(startupFailures: StartupFailure[]): void {
     envBtn.title = title;
   }
 
-  envBtn.addEventListener("click", () => currentController()?.openEnvironment?.());
+  envBtn.addEventListener("click", () => currentSlot()?.run((controller) => controller.openEnvironment?.()));
 
   /* ---------- 工作台切换 ---------- */
   function setWs(workspace: WorkspaceDefinition): void {
@@ -116,8 +130,9 @@ function bootstrap(startupFailures: StartupFailure[]): void {
     $$<HTMLElement>(".stage > .view").forEach((v) =>
       v.classList.toggle("is-on", v.dataset.ws === workspace.id),
     );
-    controllers.forEach((controller, id) => controller.setActive(id === workspace.id));
+    slots.forEach((slot, id) => slot.controller()?.setActive(id === workspace.id));
     syncEnvironmentButton();
+    currentSlot()?.open();
   }
 
   $$<HTMLElement>("#wsNav button").forEach((b) => {
@@ -129,16 +144,17 @@ function bootstrap(startupFailures: StartupFailure[]): void {
 
   function openConnection(workspace: WorkspaceDefinition, connectionId?: string): void {
     setWs(workspace);
-    const controller = controllers.get(workspace.id);
-    if (connectionId) controller?.openConnection?.(connectionId);
-    else controller?.openConnections?.();
+    currentSlot()?.run((controller) => {
+      if (connectionId) controller.openConnection?.(connectionId);
+      else controller.openConnections?.();
+    });
   }
 
   function openSshHosts(): void {
     const workspace = WORKSPACES.find(({ providesSshHosts }) => providesSshHosts);
     if (!workspace) return;
     setWs(workspace);
-    controllers.get(workspace.id)?.openSshHosts?.();
+    currentSlot()?.run((controller) => controller.openSshHosts?.());
   }
 
   /* ---------- 全局搜索 ---------- */
@@ -156,29 +172,53 @@ function bootstrap(startupFailures: StartupFailure[]): void {
   cmdBtn.title = `全局搜索 (${cmdShortcut})`;
   cmdBtn.addEventListener("click", () => palCtrl.open());
 
-  /* ---------- 初始化工作台（启动失败的只展示原因，不挂载） ---------- */
+  /* ---------- 工作台（启动失败的只展示原因，不加载） ---------- */
+  const directory = createDirectoryLoader((id, { count, connections }) => {
+    updateWorkspaceBadge(id, count);
+    if (connections) palCtrl.setItems(id, connections);
+  });
+  /** 整体备份读写数据期间不挂载新的工作台，否则它可能读到旧数据，或在备份期间写入。 */
+  let backupInProgress: Promise<void> | null = null;
+
   const unavailable = new Map(startupFailures.map(({ workspace, message }) => [workspace, message]));
-  // 当前工作台最先挂载，优先完成首次渲染。
-  for (const workspace of [currentWs, ...WORKSPACES.filter((workspace) => workspace !== currentWs)]) {
+  for (const workspace of WORKSPACES) {
     const { id } = workspace;
     const failure = unavailable.get(id);
     if (failure !== undefined) {
       showWorkspaceUnavailable(workspace, failure);
       continue;
     }
-    controllers.set(id, workspace.init({
-      initialTheme,
-      initialActive: id === currentWs.id,
-      onThemeChange: applyTheme,
-      onCountChange: (count) => updateWorkspaceBadge(id, count),
-      onConnectionsChange: (items) => palCtrl.setItems(id, items),
-      onSshHostsChange: () => controllers.forEach((controller) => controller.refreshSshHosts?.()),
-      onOpenSshHosts: openSshHosts,
-      onEnvironmentChange(summary) {
-        if (summary) environments.set(id, summary);
-        else environments.delete(id);
-        syncEnvironmentButton();
+    slots.set(id, createWorkspaceSlot(workspace, {
+      async whenMountable() {
+        while (backupInProgress) await backupInProgress;
       },
+      createHost: () => ({
+        initialTheme: currentTheme(),
+        initialActive: id === currentWs.id,
+        onThemeChange: applyTheme,
+        onCountChange(count) {
+          directory.stop(id);
+          updateWorkspaceBadge(id, count);
+        },
+        onConnectionsChange(items) {
+          directory.stop(id);
+          palCtrl.setItems(id, items);
+        },
+        onSshHostsChange() {
+          for (const other of WORKSPACES) {
+            const controller = slots.get(other.id)?.controller();
+            if (controller) controller.refreshSshHosts?.();
+            // 搜索结果中的隧道名称来自 SSH 主机。
+            else if (other.hasConnections && slots.has(other.id)) void directory.refresh(other);
+          }
+        },
+        onOpenSshHosts: openSshHosts,
+        onEnvironmentChange(summary) {
+          if (summary) environments.set(id, summary);
+          else environments.delete(id);
+          syncEnvironmentButton();
+        },
+      }),
     }));
   }
 
@@ -186,8 +226,11 @@ function bootstrap(startupFailures: StartupFailure[]): void {
   async function flushWorkspaces(): Promise<void | (() => void)> {
     // 有工作台停用时后端会拒绝整体备份并说明原因，无需先落盘。
     if (unavailable.size) return;
+    // 先阻止挂载再落盘：未挂载的工作台没有未保存的数据。
+    let allowMounting = () => {};
+    backupInProgress = new Promise((resolve) => { allowMounting = resolve; });
     const results = await Promise.allSettled(
-      [...controllers.values()].map((controller) => controller.flushBackupState?.()),
+      mountedControllers().map((controller) => controller.flushBackupState?.()),
     );
     const resume = () => {
       for (const result of results) {
@@ -198,6 +241,8 @@ function bootstrap(startupFailures: StartupFailure[]): void {
           console.error("恢复工作台写入失败：", error);
         }
       }
+      backupInProgress = null;
+      allowMounting();
     };
     const failure = results.find((result) => result.status === "rejected");
     if (!failure) return resume;
@@ -207,8 +252,10 @@ function bootstrap(startupFailures: StartupFailure[]): void {
 
   async function reloadWorkspaces(mode: BackupMode, providesSshHosts: boolean): Promise<void> {
     const results = await Promise.allSettled(
-      WORKSPACES.filter((workspace) => Boolean(workspace.providesSshHosts) === providesSshHosts)
-        .map(({ id }) => controllers.get(id)?.reload(mode)),
+      WORKSPACES
+        .filter((workspace) => slots.has(workspace.id) && Boolean(workspace.providesSshHosts) === providesSshHosts)
+        // 未挂载的工作台在挂载时读取导入后的数据，这里只更新它的目录。
+        .map((workspace) => slots.get(workspace.id)?.controller()?.reload(mode) ?? directory.refresh(workspace)),
     );
     const failures = results.flatMap((result) => result.status === "rejected" ? [String(result.reason)] : []);
     if (failures.length) throw new Error(failures.join("；"));
@@ -222,7 +269,7 @@ function bootstrap(startupFailures: StartupFailure[]): void {
 
   const hostDialogs = [backup, initFeatureIntro({ isMac })];
 
-  const toggleActiveSidebar = () => currentController()?.toggleSidebar();
+  const toggleActiveSidebar = () => currentSlot()?.run((controller) => controller.toggleSidebar());
   $req("#sidebarToggleBtn").addEventListener("click", toggleActiveSidebar);
 
   /* ---------- 全局键盘快捷键 ---------- */
@@ -314,7 +361,7 @@ function bootstrap(startupFailures: StartupFailure[]): void {
 
   if (q.get("new")) {
     if (!currentWs.hasConnections) setWs(findWorkspace(DEFAULT_WORKSPACE)!);
-    currentController()?.openNewConnection?.();
+    currentSlot()?.run((controller) => controller.openNewConnection?.());
   }
   if (q.get("pal")) palCtrl.open();
   if (q.get("host")) openSshHosts();
@@ -322,8 +369,20 @@ function bootstrap(startupFailures: StartupFailure[]): void {
     applyTheme(q.get("theme") as Theme);
   }
 
+  // 只加载当前工作台；目录查询包含它，加载失败时仍能显示数量和搜索结果。
+  currentSlot()?.open();
+  for (const workspace of WORKSPACES) {
+    if (slots.has(workspace.id)) void directory.refresh(workspace);
+  }
+
   /* ---------- 验证 Rust 后端连通性（静默调用） ---------- */
   void getAppInfo();
 }
 
-bootstrap(await getStartupFailures());
+installUtilityStyles();
+const [startupFailures] = await Promise.all([
+  getStartupFailures(),
+  // 默认工作台必然要用，与查询同时加载；加载失败时由工作台自己提示并重试。
+  findWorkspace(DEFAULT_WORKSPACE)?.load().catch(() => undefined),
+]);
+bootstrap(startupFailures);

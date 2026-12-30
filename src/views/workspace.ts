@@ -64,13 +64,16 @@ export interface WorkspaceDirectory {
   connections?: PaletteItem[];
 }
 
-/** 注册表中的一项：外壳在工作台创建之前就需要知道的信息。 */
+export type WorkspaceInit = (host: WorkspaceHost) => WorkspaceController;
+
+/** 注册表中的一项：外壳在工作台加载之前就需要知道的信息。 */
 export interface WorkspaceDefinition {
   id: WorkspaceId;
   label: string;
   /** 挂载容器的选择器。 */
   root: string;
-  init: (host: WorkspaceHost) => WorkspaceController;
+  /** 加载工作台代码；首次打开时才调用。 */
+  load: () => Promise<WorkspaceInit>;
   /** 工作台加载之前，由后端查询目录；加载后以工作台上报的数据为准。 */
   directory: () => Promise<WorkspaceDirectory>;
   /** 可从全局搜索打开连接。 */

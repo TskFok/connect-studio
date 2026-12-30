@@ -95,6 +95,9 @@ export default defineConfig({
   },
   plugins: [react()],
   build: {
+    // WebKit 会记住预加载失败的脚本，之后重试和刷新都不再请求。资源都在本机，预加载也没有可测出的收益。
+    // 按需加载的样式不受影响，仍会先于脚本加载。
+    modulePreload: false,
     // 桌面端本地打包内含共享 monaco-runtime 分包（~3.2 MB）
     chunkSizeWarningLimit: 3500,
     rollupOptions: {
