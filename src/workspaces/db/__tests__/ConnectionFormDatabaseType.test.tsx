@@ -261,6 +261,7 @@ describe("ConnectionForm database type defaults", () => {
           host: "jump.internal",
           port: 22,
           username: "deploy",
+          password: "none",
         },
       },
     });
@@ -393,6 +394,7 @@ describe("ConnectionForm database type defaults", () => {
           host: "jump.internal",
           port: 22,
           username: "deploy",
+          password: "none",
         },
       },
     });

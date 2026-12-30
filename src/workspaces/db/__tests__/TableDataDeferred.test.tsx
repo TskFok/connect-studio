@@ -13,7 +13,7 @@ import {
 } from "../utils/resultCacheBudget";
 import { TableData } from "../components/table/TableData";
 import { buildPendingChangeKey } from "../components/table/tableDataRowKeys";
-import type { DatabaseType } from "../types";
+import type { DatabaseType, QueryResult } from "../types";
 import { resetTableSlotHeightModuleCacheForTests } from "../components/table/tableDataUtils";
 import * as api from "../services/tauriCommands";
 import { useConnectionStore } from "../stores/connectionStore";
@@ -117,7 +117,7 @@ const snapshot = {
   lastSelectColumns: undefined,
 };
 
-function fullRowsResult(rows: unknown[][]) {
+function fullRowsResult(rows: QueryResult["rows"]) {
   return {
     columns: ["id", "body"],
     rows,

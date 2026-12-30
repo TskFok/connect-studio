@@ -4,12 +4,12 @@ export const DEFAULT_DATABASE_TYPE: DatabaseType = "mysql";
 
 const DISABLED_SSL_MODES = new Set(["", "disabled", "none", "off"]);
 
-export function normalizeSslMode(sslMode?: string): string {
+export function normalizeSslMode(sslMode?: string | null): string {
   const normalized = sslMode?.trim().toLowerCase() ?? "";
   return DISABLED_SSL_MODES.has(normalized) ? "disabled" : normalized;
 }
 
-export function hasEnabledSsl(sslMode?: string): boolean {
+export function hasEnabledSsl(sslMode?: string | null): boolean {
   return normalizeSslMode(sslMode) !== "disabled";
 }
 

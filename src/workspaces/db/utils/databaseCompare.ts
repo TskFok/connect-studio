@@ -1,5 +1,4 @@
 import type {
-  ColumnChangedField,
   ColumnDiff,
   ColumnSnapshot,
   SchemaDiffStatus,
@@ -12,7 +11,9 @@ export const SCHEMA_DIFF_STATUS_LABELS: Record<SchemaDiffStatus, string> = {
   changed: "结构变化",
 };
 
-export const COLUMN_CHANGED_FIELD_LABELS: Record<ColumnChangedField, string> = {
+type ColumnField = keyof ColumnSnapshot;
+
+export const COLUMN_CHANGED_FIELD_LABELS: Record<ColumnField, string> = {
   ordinal_position: "字段顺序",
   column_type: "字段类型",
   nullable: "允许为空",
@@ -24,7 +25,7 @@ export const COLUMN_CHANGED_FIELD_LABELS: Record<ColumnChangedField, string> = {
   comment: "注释",
 };
 
-const ALL_COLUMN_FIELDS: ColumnChangedField[] = [
+const ALL_COLUMN_FIELDS: ColumnField[] = [
   "ordinal_position",
   "column_type",
   "nullable",
@@ -55,13 +56,22 @@ export function filterTableDiffs(
   );
 }
 
-export function formatChangedFields(fields: ColumnChangedField[]): string {
-  return fields.map((field) => COLUMN_CHANGED_FIELD_LABELS[field]).join("、");
+/** `changed_fields` 在 Rust 中为 String，取值是 ColumnSnapshot 的字段名。 */
+function isColumnField(field: string): field is ColumnField {
+  return Object.hasOwn(COLUMN_CHANGED_FIELD_LABELS, field);
+}
+
+export function formatChangedFields(fields: string[]): string {
+  return fields
+    .map((field) =>
+      isColumnField(field) ? COLUMN_CHANGED_FIELD_LABELS[field] : field
+    )
+    .join("、");
 }
 
 function formatSnapshotValue(
   snapshot: ColumnSnapshot,
-  field: ColumnChangedField
+  field: ColumnField
 ): string {
   const value = snapshot[field];
   if (field === "default_value" && value === null) return "NULL";
@@ -73,7 +83,7 @@ function formatSnapshotValue(
 /** 只有主键字段和生成列才有的属性，其余字段不必列出。 */
 function isNotApplicable(
   snapshot: ColumnSnapshot,
-  field: ColumnChangedField
+  field: ColumnField
 ): boolean {
   return (
     (field === "primary_key_ordinal" || field === "generation_expression") &&
@@ -90,7 +100,7 @@ export function formatColumnSideValues(
 
   const fields =
     column.status === "changed"
-      ? column.changed_fields
+      ? column.changed_fields.filter(isColumnField)
       : ALL_COLUMN_FIELDS.filter(
           (field) => !isNotApplicable(snapshot, field)
         );

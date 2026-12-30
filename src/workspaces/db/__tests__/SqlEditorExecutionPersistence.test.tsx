@@ -51,6 +51,7 @@ vi.mock("../services/tauriCommands", () => ({
     max_execution_time_ms: 0,
     time_zone: "SYSTEM",
     database: null,
+    default_schema: null,
     connection_id: 1,
   }),
 }));
@@ -431,6 +432,7 @@ describe("SqlEditor 执行中状态跨卸载保留", () => {
         max_execution_time_ms: 0,
         time_zone: "SYSTEM",
         database: null,
+        default_schema: null,
         connection_id: 1,
       });
     }

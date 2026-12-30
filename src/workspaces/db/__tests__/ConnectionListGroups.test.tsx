@@ -158,6 +158,7 @@ describe("ConnectionList groups", () => {
           host: "jump.local",
           port: 22,
           username: "deploy",
+          password: "none",
         },
       },
       {

@@ -155,7 +155,7 @@ describe("sqlFileIoUi", () => {
       statements_total: 100,
       statements_ok: 10,
       statements_failed: 90,
-      failures: [{ statement_index: 1, error: "a" }],
+      failures: [{ statement_index: 1, statement_preview: "", error: "a" }],
       elapsed_ms: 1,
     };
     expect(buildImportFailureDetailsText(r)).toContain("另有");

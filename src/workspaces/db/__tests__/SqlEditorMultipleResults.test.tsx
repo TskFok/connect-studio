@@ -181,6 +181,7 @@ describe("SqlEditor 多语句结果标签", () => {
       max_execution_time_ms: 0,
       time_zone: "SYSTEM",
       database: null,
+      default_schema: null,
       connection_id: 1,
     });
   });

@@ -143,6 +143,7 @@ describe("SQL 标签的数据库", () => {
       max_execution_time_ms: 0,
       time_zone: "SYSTEM",
       database: null,
+      default_schema: null,
       connection_id: 1,
     });
     renderToaster();

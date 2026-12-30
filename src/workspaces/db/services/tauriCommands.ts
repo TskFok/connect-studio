@@ -1,7 +1,7 @@
 import { Channel } from "@tauri-apps/api/core";
 import {
   commands,
-  type DbConnectionChange,
+  type DbReconnectResult_Serialize,
   type DbSaveConnectionResult,
   type SqlScriptSummary,
   type Value,
@@ -100,7 +100,7 @@ export async function connect(
   id: string
 ): Promise<{ connId: string; config: ConnectionConfig }> {
   const opened = await commands.connect(id);
-  return { connId: opened.conn_id, config: opened.config as ConnectionConfig };
+  return { connId: opened.conn_id, config: opened.config };
 }
 
 /** 将 UTF-8 文本写入用户选择的绝对路径 */
@@ -130,12 +130,10 @@ export async function cancelBinaryExport(exportId: string): Promise<void> {
   await commands.cancelBinaryExport(exportId);
 }
 
-export interface ReconnectResult {
-  /** 已保存的配置；有差异而未重连时尚未生效 */
+/** `reconnected` 为 false 且有差异时，返回的配置尚未生效。 */
+export type ReconnectResult = Omit<DbReconnectResult_Serialize, "config"> & {
   config: ConnectionConfig;
-  change: DbConnectionChange;
-  reconnected: boolean;
-}
+};
 
 /**
  * 已保存的配置有变化时重建连接并保留连接 ID；失败时原连接继续可用。
@@ -145,8 +143,7 @@ export async function reconnect(
   connId: string,
   allowTargetChange: boolean
 ): Promise<ReconnectResult> {
-  const result = await commands.reconnect(connId, allowTargetChange);
-  return { ...result, config: result.config as ConnectionConfig };
+  return commands.reconnect(connId, allowTargetChange);
 }
 
 /**
@@ -213,8 +210,7 @@ export async function saveConnection(
  */
 export async function listSavedConnections(): Promise<ConnectionConfig[]> {
   if (isNonTauriBrowserPreview()) return [];
-  // 后端对未设置的可选字段返回 null，前端类型用可选字段表示，二者在使用处等价。
-  return (await commands.listSavedConnections()) as ConnectionConfig[];
+  return commands.listSavedConnections();
 }
 
 /** 使用已保存连接临时加载可对比的数据库/schema */
@@ -229,8 +225,7 @@ export async function compareDatabases(
   source: DatabaseCompareEndpointRequest,
   target: DatabaseCompareEndpointRequest
 ): Promise<DatabaseCompareResult> {
-  // changed_fields 在 Rust 中为 String，取值固定为 ColumnChangedField。
-  return (await commands.compareDatabases(source, target)) as DatabaseCompareResult;
+  return commands.compareDatabases(source, target);
 }
 
 /** 生成数据库结构同步预览计划 */
@@ -239,7 +234,7 @@ export const previewDatabaseSync = (request: DatabaseSyncRequest): Promise<Datab
 
 /** 按后端重新校验后的计划执行数据库结构同步 */
 export const executeDatabaseSync = (input: ExecuteDatabaseSyncRequest): Promise<DatabaseSyncExecutionResult> =>
-  commands.executeDatabaseSync(input) as Promise<DatabaseSyncExecutionResult>;
+  commands.executeDatabaseSync(input);
 
 /** 获取连接分组 */
 export async function listConnectionGroups(): Promise<ConnectionGroup[]> {
@@ -786,8 +781,7 @@ export async function getSqlCompletionForeignKeys(
   connId: string,
   database: string | null
 ): Promise<SqlCompletionForeignKeyResult> {
-  // 后端保证 unsupported 时 foreignKeys 为空数组。
-  return (await commands.getSqlCompletionForeignKeys(connId, database)) as SqlCompletionForeignKeyResult;
+  return commands.getSqlCompletionForeignKeys(connId, database);
 }
 
 export async function listForeignKeys(
@@ -920,7 +914,6 @@ export async function queryTableData(
   navigation?: TablePageNavigation,
   executionId?: string
 ): Promise<TablePageResult> {
-  // pagination.mode / sort_order 在 Rust 中为 String，取值固定为前端声明的字面量。
   return commands.queryTableData(
     connId,
     database,
@@ -933,7 +926,7 @@ export async function queryTableData(
     skipCount ?? null,
     navigation ?? null,
     executionId ?? null,
-  ) as Promise<TablePageResult>;
+  );
 }
 
 /** 中断由 executionId 标识的表数据或总数查询。 */

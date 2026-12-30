@@ -105,6 +105,7 @@ const mockSessionInfo = {
   max_execution_time_ms: 0,
   time_zone: "SYSTEM",
   database: null as string | null,
+  default_schema: null,
   connection_id: 1,
   grant_write_capable: true,
 };

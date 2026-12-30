@@ -102,6 +102,7 @@ describe("DatabaseOverview", () => {
       max_execution_time_ms: 1000,
       time_zone: "SYSTEM",
       database: "app_db",
+      default_schema: null,
       connection_id: 42,
     });
     useSettingsStore.setState({
@@ -187,6 +188,7 @@ describe("DatabaseOverview", () => {
       max_execution_time_ms: 0,
       time_zone: "local",
       database: "main",
+      default_schema: null,
       connection_id: 0,
     });
     act(() => useSqliteConnection(true));
@@ -209,6 +211,7 @@ describe("DatabaseOverview", () => {
         max_execution_time_ms: 0,
         time_zone: "SYSTEM",
         database: "app_db",
+        default_schema: null,
         connection_id: 42,
       });
     });

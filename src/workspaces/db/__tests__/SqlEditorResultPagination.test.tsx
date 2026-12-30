@@ -60,7 +60,7 @@ function openSqlTabWithResult(result: SqlExecuteResult): string {
 }
 
 function selectResult(
-  rows: unknown[][],
+  rows: NonNullable<SqlExecuteResult["rows"]>,
   columns = ["value"]
 ): SqlExecuteResult {
   return {

@@ -8,7 +8,7 @@ export interface PaletteItem {
   h: string;
   p: ProtoId;
   t: 0 | 1;
-  dbConnectionId?: string;
+  dbConnectionId?: string | null;
   esConnectionId?: string;
   redisConnectionId?: string;
 }

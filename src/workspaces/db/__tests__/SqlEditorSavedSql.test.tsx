@@ -167,6 +167,7 @@ describe("PostgreSQL 已保存 SQL", () => {
       max_execution_time_ms: 0,
       time_zone: "UTC",
       database: "reporting",
+      default_schema: null,
       connection_id: 1,
     });
     vi.mocked(api.executeSql).mockResolvedValue({

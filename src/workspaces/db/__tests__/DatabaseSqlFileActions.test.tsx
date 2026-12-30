@@ -184,7 +184,9 @@ describe("DatabaseSqlFileActions", () => {
       statements_total: 2,
       statements_ok: 1,
       statements_failed: 1,
-      failures: [{ statement_index: 2, error: "syntax" }],
+      failures: [
+        { statement_index: 2, statement_preview: "", error: "syntax" },
+      ],
       elapsed_ms: 10,
     });
     mockApi.exportDatabaseToFile.mockResolvedValue({

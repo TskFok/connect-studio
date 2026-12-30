@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { queryFullRows } from "../services/tauriCommands";
+import type { QueryResult } from "../types";
 import {
   fetchCompleteRows,
   hydrateDeferredRows,
@@ -19,7 +20,7 @@ const deferred = {
   byte_length: 10000,
   kind: "text",
 };
-const result = (columns: string[], rows: unknown[][]) => ({
+const result = (columns: string[], rows: QueryResult["rows"]) => ({
   columns,
   rows,
   total: rows.length,
@@ -104,7 +105,7 @@ describe("大字段完整值批量读取", () => {
     ["字段缺失", ["id"], [[1]]],
     ["仍是预览", ["id", "body"], [[1, deferred]]],
   ])("%s 时拒绝生成不完整导出", async (_, columns, rows) => {
-    query.mockResolvedValue(result(columns as string[], rows as unknown[][]));
+    query.mockResolvedValue(result(columns as string[], rows as QueryResult["rows"]));
     await expect(
       hydrateDeferredRows(context, [{ id: 1, body: deferred }], ["body"])
     ).rejects.toThrow();

@@ -293,7 +293,7 @@ describe("编辑已连接的配置", () => {
   it.each<[string, Partial<ConnectionConfig>, Partial<ConnectionConfig>]>([
     ["主机", {}, { host: "new-host" }],
     ["端口", {}, { port: 3307 }],
-    ["SSH 隧道", {}, { ssh: { host: "jump", port: 22, username: "deploy" } }],
+    ["SSH 隧道", {}, { ssh: { host: "jump", port: 22, username: "deploy", password: "none" } }],
     ["SQLite 文件", sqlite("/tmp/old.db"), sqlite("/tmp/new.db")],
     ["PostgreSQL 数据库", postgres, { ...postgres, database: "other" }],
     ["SQL Server 数据库", sqlserver, { ...sqlserver, database: "other" }],

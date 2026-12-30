@@ -81,6 +81,7 @@ describe("SQL 编辑的订阅隔离", () => {
       max_execution_time_ms: 0,
       time_zone: "SYSTEM",
       database: "app",
+      default_schema: null,
       connection_id: 1,
     });
   });

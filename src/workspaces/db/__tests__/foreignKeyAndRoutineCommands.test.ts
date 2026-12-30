@@ -88,6 +88,7 @@ describe("tauriCommands 外键与例程/事件", () => {
         routine_comment: "",
         created: null,
         last_altered: null,
+        identity_arguments: null,
       },
     ];
     vi.mocked(invoke).mockResolvedValue(rows);
