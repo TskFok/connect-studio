@@ -100,8 +100,8 @@ describe("AdminPanel", () => {
     await waitFor(() => expect(expectedLog).toHaveBeenCalledOnce());
     expect(expectedLog.mock.calls[0][0].connection.name).toBe(connection.name);
     expect(expectedLog.mock.calls[0][0].connection.baseUrl).toBe(connection.baseUrl);
-    expect(queryClient.getQueryState(["admin-resources", anotherConnection.id, anotherConnection.updatedAt, "indices"])?.isInvalidated).toBe(false);
-    expect(queryClient.getQueryState(["admin-resources", connection.id, connection.updatedAt, "indices"])?.isInvalidated).toBe(ok);
+    expect(queryClient.getQueryState(["es", "admin-resources", anotherConnection.id, anotherConnection.updatedAt, "indices"])?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(["es", "admin-resources", connection.id, connection.updatedAt, "indices"])?.isInvalidated).toBe(ok);
     confirmSpy.mockRestore();
   });
 

@@ -4,6 +4,7 @@ import { configure } from "@testing-library/dom";
 import { act, cleanup } from "@testing-library/react";
 import { toast } from "sonner";
 import { afterEach } from "vitest";
+import { queryClient } from "../../../lib/queryClient";
 
 // 全量并发执行时，弹窗、表单在 jsdom 下的异步渲染可能超过默认 1 秒超时。
 configure({ asyncUtilTimeout: 5_000 });
@@ -14,6 +15,7 @@ afterEach(() => {
     toast.dismiss();
   });
   cleanup();
+  queryClient.clear();
 });
 
 // jsdom 未实现 matchMedia；monaco-editor 创建编辑器时会用它检测高对比度等偏好。

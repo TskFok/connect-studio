@@ -17,7 +17,7 @@ import { Link, MemoryRouter, Route, Routes, useLocation, useNavigate } from "rea
 import { Toaster } from "@/components/ui/toaster";
 import { logPreloadFailure, PageLoadBoundary } from "./components/page-load-boundary";
 import { createRetryableLazy } from "./lib/retryable-lazy";
-import { queryClient } from "./lib/query-client";
+import { queryClient } from "../../lib/queryClient";
 import { CONSOLE_WORKSPACE_PATH } from "./lib/console-error-logs-panel";
 import { ConnectionsPage } from "./pages/connections-page";
 import { RootRedirect } from "./pages/root-redirect";
@@ -94,7 +94,7 @@ function EsWorkspaceInner({ active, theme, registerHandle }: InnerBridgeProps) {
       async reload(mode = "merge") {
         if (mode === "replace") {
           navigate("/connections");
-          queryClient.clear();
+          queryClient.removeQueries({ queryKey: ["es"] });
         }
         await reloadBackupState();
       },

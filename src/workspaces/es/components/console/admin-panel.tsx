@@ -516,7 +516,7 @@ export function AdminPanel({
   const connection = currentConnection;
   const currentConnectionRef = useRef(connection);
   currentConnectionRef.current = connection;
-  const resourceQueryKey = ["admin-resources", connection?.id, connection?.updatedAt, activeSection] as const;
+  const resourceQueryKey = ["es", "admin-resources", connection?.id, connection?.updatedAt, activeSection] as const;
   const resourcesQuery = useQuery({
     queryKey: resourceQueryKey,
     enabled: Boolean(connection),
@@ -541,9 +541,6 @@ export function AdminPanel({
       return { resources, partialFailures };
     },
     staleTime: 30_000,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    retry: false,
   });
   const visibleResources = resourcesQuery.data?.resources ?? [];
   const selectedResource = visibleResources.find((resource) => resource.id === selectedResourceId) ?? null;
@@ -559,9 +556,6 @@ export function AdminPanel({
       return formatResultBody(result);
     },
     staleTime: 30_000,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    retry: false,
   });
 
   function setOperation(operation: AdminOperation) {
@@ -655,12 +649,12 @@ export function AdminPanel({
         const affectedSections: AdminSection[] = result.operation.group === "templates" ? ["templates", "tools"] : ["indices", "tools"];
         const affectedIds = affectedResourceIds(result.operation);
         for (const section of affectedSections) {
-          const key = ["admin-resources", sourceConnection.id, sourceConnection.updatedAt, section];
+          const key = ["es", "admin-resources", sourceConnection.id, sourceConnection.updatedAt, section];
           void queryClient.invalidateQueries({ queryKey: key, exact: true });
           if (affectedIds.size > 0) {
             void queryClient.invalidateQueries({
-              predicate: (query) => query.queryKey.length === 5 && query.queryKey.slice(0, 4).every((value, index) => value === key[index]) &&
-                [...affectedIds].some((id) => id.endsWith(":") ? String(query.queryKey[4]).startsWith(id) : query.queryKey[4] === id),
+              predicate: (query) => query.queryKey.length === 6 && query.queryKey.slice(0, 5).every((value, index) => value === key[index]) &&
+                [...affectedIds].some((id) => id.endsWith(":") ? String(query.queryKey[5]).startsWith(id) : query.queryKey[5] === id),
             });
           }
         }

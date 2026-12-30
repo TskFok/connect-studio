@@ -21,7 +21,7 @@ export function statusTabQueryKey(
   connection: Pick<ConnectionProfile, "id" | "updatedAt">,
   tab: StatusTab,
 ) {
-  return ["server-status", connection.id, connection.updatedAt, tab] as const;
+  return ["es", "server-status", connection.id, connection.updatedAt, tab] as const;
 }
 
 export function useStatusTabQuery<T extends StatusTab>(
@@ -42,8 +42,5 @@ export function useStatusTabQuery<T extends StatusTab>(
     },
     enabled,
     staleTime: STATUS_TAB_STALE_TIME,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    retry: false,
   });
 }
