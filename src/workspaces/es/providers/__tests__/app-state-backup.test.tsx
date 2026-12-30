@@ -4,13 +4,13 @@ import type { PropsWithChildren } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ConnectionProfile } from "../../types/connections";
 
-const { readStorage, writeStorage, loadConnections } = vi.hoisted(() => ({
-  readStorage: vi.fn(), writeStorage: vi.fn(), loadConnections: vi.fn(),
+const { readStorage, writeStorage, loadConnections, saveKey } = vi.hoisted(() => ({
+  readStorage: vi.fn(), writeStorage: vi.fn(), loadConnections: vi.fn(), saveKey: vi.fn(),
 }));
 vi.mock("../../lib/storage", async (original) => ({
   ...await original<typeof import("../../lib/storage")>(), readAppStorage: readStorage, writeAppStorage: writeStorage,
 }));
-vi.mock("../../lib/tauri", () => ({ loadEsConnections: loadConnections, getAiApiKeyStatus: async () => "none" }));
+vi.mock("../../lib/tauri", () => ({ loadEsConnections: loadConnections, getAiApiKeyStatus: async () => "none", saveAiApiKey: saveKey }));
 import { createDefaultDraft, createEmptyStorage } from "../../lib/storage";
 import { AppStateProvider, useAppState } from "../app-state";
 import { EsHostProvider } from "../workspace-context";
@@ -106,5 +106,16 @@ describe("备份与导入期间的状态", () => {
     await waitFor(() => expect(hook.result.current.ready).toBe(true));
     await expect(hook.result.current.flushBackupState()).rejects.toThrow("Elasticsearch 本地数据尚未就绪。");
     expect(writeStorage).not.toHaveBeenCalled();
+  });
+
+  it("AI 设置保存失败不影响之后的备份", async () => {
+    const hook = await openState();
+    saveKey.mockRejectedValue(new Error("钥匙串已锁定"));
+    await act(async () => {
+      await expect(hook.result.current.saveAiSettings({
+        settings: hook.result.current.aiSettings, apiKey: "test-key", clearApiKey: false,
+      })).rejects.toThrow("钥匙串已锁定");
+    });
+    await act(async () => { await expect(hook.result.current.flushBackupState()).resolves.toBeTypeOf("function"); });
   });
 });

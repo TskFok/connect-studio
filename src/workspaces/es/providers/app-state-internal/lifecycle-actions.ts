@@ -83,7 +83,8 @@ export function createLifecycleActions(
     async flushBackupState() {
       await initialLoad;
       if (!backupReady) throw new Error("Elasticsearch 本地数据尚未就绪。");
-      await aiKey.saveQueue;
+      // 只等待写入结束；保存失败已由发起保存的界面提示，不影响备份。
+      await aiKey.saveQueue.catch(() => undefined);
       await persistence.flush();
       return persistence.pause();
     },
