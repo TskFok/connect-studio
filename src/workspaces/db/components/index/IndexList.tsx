@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { KeyRound, Pencil, Trash2 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useSchemaQuery } from "../../hooks/useSchemaQuery";
 import { useWriteBlock } from "../../hooks/useWriteBlock";
 import * as api from "../../services/tauriCommands";
 import { useConnectionStore } from "../../stores/connectionStore";
@@ -41,31 +42,28 @@ export function IndexList() {
     databaseType
   );
 
-  const [indexes, setIndexes] = useState<IndexInfo[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    data: indexes = [],
+    loading,
+    error,
+    dismissError,
+    reload,
+  } = useSchemaQuery({
+    name: "indexes",
+    scope: [connId, database, table],
+    load: () => api.listIndexes(connId, database, table),
+    onError: (message) => console.error("加载索引列表失败:", message),
+  });
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const closeDialog = () => setDialog(null);
 
-  const loadIndexes = useCallback(async () => {
-    if (!connId || !database || !table) return;
-    try {
-      setLoading(true);
-      setError(null);
-      setIndexes(await api.listIndexes(connId, database, table));
-    } catch (e) {
-      const msg = String(e);
-      console.error("加载索引列表失败:", msg);
-      setError(msg);
-    } finally {
-      setLoading(false);
-    }
-  }, [connId, database, table]);
-
-  // 切换表，或在“结构”页修改主键等导致表结构变化时重新加载
+  // 在“结构”页修改主键等导致表结构变化时重新加载
+  const loadedStructure = useRef(tableStructure);
   useEffect(() => {
-    void loadIndexes();
-  }, [tableStructure, loadIndexes]);
+    if (loadedStructure.current === tableStructure) return;
+    loadedStructure.current = tableStructure;
+    if (tableStructure) void reload();
+  });
 
   // 命令面板可在弹窗打开时切换表，避免弹窗里的操作落到另一张表上。
   useEffect(() => setDialog(null), [connId, database, table]);
@@ -80,7 +78,7 @@ export function IndexList() {
     try {
       await api.deleteIndex(connId, database, table, name);
       toast.success(`索引 "${name}" 已删除`);
-      void loadIndexes();
+      void reload();
     } catch (e) {
       toast.error(`删除失败: ${e}`);
     }
@@ -199,7 +197,7 @@ export function IndexList() {
         createHint={blockedHint("新建索引")}
         createDisabled={writeBlocked}
         summary={`共 ${indexes.length} 个索引`}
-        onRefresh={() => void loadIndexes()}
+        onRefresh={() => void reload()}
         onCreate={() => setDialog({ kind: "edit", index: null })}
       />
 
@@ -208,7 +206,7 @@ export function IndexList() {
           variant="destructive"
           title="加载索引列表失败"
           className="mb-3"
-          onClose={() => setError(null)}
+          onClose={dismissError}
         >
           {error}
         </Alert>
@@ -234,7 +232,7 @@ export function IndexList() {
                 ? `索引 "${dialog.index.name}" 修改成功`
                 : "索引创建成功"
             );
-            void loadIndexes();
+            void reload();
           }}
           connId={connId}
           database={database}

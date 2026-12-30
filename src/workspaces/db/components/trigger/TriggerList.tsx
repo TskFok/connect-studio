@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Eye, Pencil, Trash2, Zap } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { useSchemaQuery } from "../../hooks/useSchemaQuery";
 import { useWriteBlock } from "../../hooks/useWriteBlock";
 import * as api from "../../services/tauriCommands";
 import { useConnectionStore } from "../../stores/connectionStore";
@@ -39,30 +40,20 @@ export function TriggerList() {
     activeConnection?.config.database_type
   );
 
-  const [triggers, setTriggers] = useState<TriggerInfo[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    data: triggers = [],
+    loading,
+    error,
+    dismissError,
+    reload,
+  } = useSchemaQuery({
+    name: "triggers",
+    scope: [connId, database, table],
+    load: () => api.listTriggers(connId, database, table),
+    onError: (message) => console.error("加载触发器列表失败:", message),
+  });
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const closeDialog = () => setDialog(null);
-
-  const loadTriggers = useCallback(async () => {
-    if (!connId || !database || !table) return;
-    try {
-      setLoading(true);
-      setError(null);
-      setTriggers(await api.listTriggers(connId, database, table));
-    } catch (e) {
-      const msg = String(e);
-      console.error("加载触发器列表失败:", msg);
-      setError(msg);
-    } finally {
-      setLoading(false);
-    }
-  }, [connId, database, table]);
-
-  useEffect(() => {
-    void loadTriggers();
-  }, [loadTriggers]);
 
   // 命令面板可在弹窗打开时切换表，避免弹窗里的操作落到另一张表上。
   useEffect(() => setDialog(null), [connId, database, table]);
@@ -93,7 +84,7 @@ export function TriggerList() {
     try {
       await api.dropTrigger(connId, database, name, table);
       toast.success(`触发器 "${name}" 已删除`);
-      void loadTriggers();
+      void reload();
     } catch (e) {
       toast.error(`删除失败: ${e}`);
     }
@@ -197,7 +188,7 @@ export function TriggerList() {
         createHint={blockedHint("新建触发器")}
         createDisabled={writeBlocked}
         summary={`共 ${triggers.length} 个触发器`}
-        onRefresh={() => void loadTriggers()}
+        onRefresh={() => void reload()}
         onCreate={() => setDialog({ kind: "edit", trigger: null })}
       />
 
@@ -206,7 +197,7 @@ export function TriggerList() {
           variant="destructive"
           title="加载触发器列表失败"
           className="mb-3"
-          onClose={() => setError(null)}
+          onClose={dismissError}
         >
           {error}
         </Alert>
@@ -232,7 +223,7 @@ export function TriggerList() {
                 ? `触发器 "${dialog.trigger.name}" 修改成功`
                 : "触发器创建成功"
             );
-            void loadTriggers();
+            void reload();
           }}
           connId={connId}
           database={database}

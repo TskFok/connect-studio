@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ChevronRight, Link2, Plus, RotateCw, Trash2 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
 import { Alert } from "@/components/ui/alert";
@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
+import { useSchemaQuery } from "../../hooks/useSchemaQuery";
 import { useWriteBlock } from "../../hooks/useWriteBlock";
 import * as api from "../../services/tauriCommands";
 import { useConnectionStore } from "../../stores/connectionStore";
@@ -52,32 +53,22 @@ export function ForeignKeyList() {
     databaseType
   );
 
-  const [fks, setFks] = useState<ForeignKeyInfo[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const {
+    data: fks = [],
+    loading,
+    error,
+    dismissError,
+    reload,
+  } = useSchemaQuery({
+    name: "foreign-keys",
+    scope: [connId, database, table],
+    load: () => api.listForeignKeys(connId, database, table),
+    onError: (message) => console.error("加载外键失败:", message),
+  });
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [diagramExpanded, setDiagramExpanded] = useState(false);
   const mermaidText = useMemo(() => buildForeignKeyMermaidDiagram(fks), [fks]);
   const closeDialog = () => setDialog(null);
-
-  const loadForeignKeys = useCallback(async () => {
-    if (!connId || !database || !table) return;
-    try {
-      setLoading(true);
-      setError(null);
-      setFks(await api.listForeignKeys(connId, database, table));
-    } catch (e) {
-      const msg = String(e);
-      console.error("加载外键失败:", msg);
-      setError(msg);
-    } finally {
-      setLoading(false);
-    }
-  }, [connId, database, table]);
-
-  useEffect(() => {
-    void loadForeignKeys();
-  }, [loadForeignKeys]);
 
   // 命令面板可在弹窗打开时切换表，避免弹窗里的操作落到另一张表上。
   useEffect(() => setDialog(null), [connId, database, table]);
@@ -98,7 +89,7 @@ export function ForeignKeyList() {
       );
       invalidateSqlCompletion({ connId, reason: "schema-change" });
       toast.success(`已删除外键约束 "${fk.constraint_name}"`);
-      void loadForeignKeys();
+      void reload();
     } catch (e) {
       toast.error(`删除失败: ${e}`);
     }
@@ -197,7 +188,7 @@ export function ForeignKeyList() {
           variant="destructive"
           className="mb-3 shrink-0"
           title={error}
-          onClose={() => setError(null)}
+          onClose={dismissError}
         />
       ) : null}
 
@@ -251,7 +242,7 @@ export function ForeignKeyList() {
           <Button
             variant="outline"
             size="compact-sm"
-            onClick={() => void loadForeignKeys()}
+            onClick={() => void reload()}
           >
             <RotateCw />
             刷新
@@ -294,7 +285,7 @@ export function ForeignKeyList() {
             closeDialog();
             invalidateSqlCompletion({ connId, reason: "schema-change" });
             toast.success("外键已添加");
-            void loadForeignKeys();
+            void reload();
           }}
         />
       ) : null}

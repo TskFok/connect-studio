@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 import { Copy, Download, Eye, Pencil, Table2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import type { ColumnInfo, IndexInfo, TableInfo } from "../../types";
+import type { TableInfo } from "../../types";
+import { useSchemaQuery } from "../../hooks/useSchemaQuery";
 import * as api from "../../services/tauriCommands";
 import { formatBytes } from "../../utils/formatBytes";
 import { getTableTotalSize } from "../../utils/tableStorageStats";
@@ -38,12 +39,6 @@ export function TableInspectorDrawer({
   onExportSql,
 }: TableInspectorDrawerProps) {
   const [activeTab, setActiveTab] = useState<InspectorTab>("fields");
-  const [fields, setFields] = useState<ColumnInfo[] | null>(null);
-  const [indexes, setIndexes] = useState<IndexInfo[] | null>(null);
-  const [ddl, setDdl] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   const isView = table.table_type === "VIEW";
   const canExport = canExportSql && !isView;
   const tabs: { key: InspectorTab; label: string }[] = [
@@ -53,13 +48,36 @@ export function TableInspectorDrawer({
     { key: "info", label: "信息" },
   ];
 
-  // 切换目标表时清空旧缓存
-  useEffect(() => {
-    setFields(null);
-    setIndexes(null);
-    setDdl(null);
-    setError(null);
-  }, [connId, database, table.name]);
+  const scope = [connId, database, table.name];
+  const fieldsQuery = useSchemaQuery({
+    name: "table-structure",
+    scope,
+    enabled: activeTab === "fields",
+    load: () => api.getTableStructure(connId, database, table.name),
+  });
+  const indexesQuery = useSchemaQuery({
+    name: "indexes",
+    scope,
+    enabled: activeTab === "indexes" && canViewIndexes,
+    load: () => api.listIndexes(connId, database, table.name),
+  });
+  const ddlQuery = useSchemaQuery({
+    name: "table-definition",
+    scope,
+    enabled: activeTab === "ddl" && canViewDdl,
+    load: () => api.getTableDefinition(connId, database, table.name),
+  });
+  const fields = fieldsQuery.data;
+  const indexes = indexesQuery.data;
+  const ddl = ddlQuery.data;
+  const activeQuery = {
+    fields: fieldsQuery,
+    indexes: indexesQuery,
+    ddl: ddlQuery,
+    info: null,
+  }[activeTab];
+  const loading = activeQuery?.loading ?? false;
+  const error = activeQuery?.error ?? null;
 
   const workspaceActive = useDbWorkspaceActive();
 
@@ -75,70 +93,6 @@ export function TableInspectorDrawer({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [onClose, workspaceActive]);
-
-  // 按需加载字段 / 索引 / DDL
-  useEffect(() => {
-    if (!connId || !database || !table.name) return;
-    let cancelled = false;
-
-    if (activeTab === "fields" && fields === null) {
-      setLoading(true);
-      setError(null);
-      void api
-        .getTableStructure(connId, database, table.name)
-        .then((cols) => {
-          if (!cancelled) setFields(cols);
-        })
-        .catch((err: unknown) => {
-          if (!cancelled) setError(String(err));
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
-        });
-    } else if (activeTab === "indexes" && indexes === null && canViewIndexes) {
-      setLoading(true);
-      setError(null);
-      void api
-        .listIndexes(connId, database, table.name)
-        .then((list) => {
-          if (!cancelled) setIndexes(list);
-        })
-        .catch((err: unknown) => {
-          if (!cancelled) setError(String(err));
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
-        });
-    } else if (activeTab === "ddl" && ddl === null && canViewDdl) {
-      setLoading(true);
-      setError(null);
-      void api
-        .getTableDefinition(connId, database, table.name)
-        .then((sql) => {
-          if (!cancelled) setDdl(sql);
-        })
-        .catch((err: unknown) => {
-          if (!cancelled) setError(String(err));
-        })
-        .finally(() => {
-          if (!cancelled) setLoading(false);
-        });
-    }
-
-    return () => {
-      cancelled = true;
-    };
-  }, [
-    activeTab,
-    connId,
-    database,
-    table.name,
-    fields,
-    indexes,
-    ddl,
-    canViewIndexes,
-    canViewDdl,
-  ]);
 
   const handleCopyName = async () => {
     try {
@@ -318,7 +272,7 @@ export function TableInspectorDrawer({
                 <dd>{formatBytes(table.index_length)}</dd>
                 <dt>总占用</dt>
                 <dd>{formatBytes(getTableTotalSize(table))}</dd>
-                {fields !== null && (
+                {fields && (
                   <>
                     <dt>字段数</dt>
                     <dd>{fields.length}</dd>

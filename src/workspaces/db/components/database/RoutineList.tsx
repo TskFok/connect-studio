@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Code, RotateCw, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useListTableSettings } from "../../hooks/useListTableSettings";
+import { useSchemaQuery } from "../../hooks/useSchemaQuery";
 import { useWriteBlock } from "../../hooks/useWriteBlock";
 import * as api from "../../services/tauriCommands";
 import { useConnectionStore } from "../../stores/connectionStore";
@@ -79,8 +80,6 @@ export function RoutineList() {
       defaultOrder: DEFAULT_ORDER,
     });
 
-  const [routines, setRoutines] = useState<RoutineInfo[]>([]);
-  const [loading, setLoading] = useState(false);
   /** 空字符串表示全部类型。 */
   const [filterType, setFilterType] = useState("");
   const [definition, setDefinition] = useState<{
@@ -89,24 +88,17 @@ export function RoutineList() {
   } | null>(null);
   const [pendingDrop, setPendingDrop] = useState<RoutineInfo | null>(null);
 
-  const load = useCallback(async () => {
-    if (!connId || !database) return;
-    setLoading(true);
-    try {
-      setRoutines(
-        await api.listRoutines(connId, database, filterType || null)
-      );
-    } catch (e) {
-      toast.error(`加载例程失败: ${e}`);
-    } finally {
-      setLoading(false);
-    }
-  }, [connId, database, filterType]);
-
-  useEffect(() => {
-    setPendingDrop(null);
-    void load();
-  }, [load]);
+  const {
+    data: routines = [],
+    loading,
+    reload,
+  } = useSchemaQuery({
+    name: "routines",
+    scope: [connId, database, filterType || "ALL"],
+    load: () => api.listRoutines(connId, database, filterType || null),
+    onError: (message) => toast.error(`加载例程失败: ${message}`),
+  });
+  useEffect(() => setPendingDrop(null), [connId, database, filterType]);
 
   const showDefinition = async (routine: RoutineInfo) => {
     try {
@@ -137,7 +129,7 @@ export function RoutineList() {
         routine.identity_arguments
       );
       toast.success(`已删除 ${routine.routine_type}「${signature(routine)}」`);
-      void load();
+      void reload();
     } catch (e) {
       toast.error(`删除失败: ${e}`);
     }
@@ -228,7 +220,7 @@ export function RoutineList() {
           placeholder="全部"
           clearLabel="全部"
         />
-        <Button variant="outline" size="compact-sm" onClick={() => void load()}>
+        <Button variant="outline" size="compact-sm" onClick={() => void reload()}>
           <RotateCw />
           刷新
         </Button>

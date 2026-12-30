@@ -1,10 +1,10 @@
 import { useShallow } from "zustand/react/shallow";
-import { useEffect, useState, useCallback } from "react";
 import { Copy, RefreshCw } from "lucide-react";
 import { Alert } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { useDatabaseStore } from "../../stores/databaseStore";
+import { useSchemaQuery } from "../../hooks/useSchemaQuery";
 import * as api from "../../services/tauriCommands";
 import { copyTextWithBreadcrumb } from "../../utils/crashBreadcrumbs";
 import { SqlBlock } from "../common/SqlBlock";
@@ -19,34 +19,17 @@ export function CreateTableSql() {
     }))
   );
 
-  const [sql, setSql] = useState<string>("");
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
   const connId = activeConnection?.connId ?? "";
   const database = selectedDatabase ?? "";
   const table = selectedTable ?? "";
 
-  const loadCreateTableSql = useCallback(async () => {
-    if (!connId || !database || !table) return;
-    try {
-      setLoading(true);
-      setError(null);
-      const definition = await api.getTableDefinition(connId, database, table);
-      setSql(definition);
-    } catch (e) {
-      const msg = String(e);
-      console.error("获取创建表 SQL 失败:", msg);
-      setError(msg);
-      setSql("");
-    } finally {
-      setLoading(false);
-    }
-  }, [connId, database, table]);
-
-  useEffect(() => {
-    void loadCreateTableSql();
-  }, [loadCreateTableSql]);
+  const { data, loading, failed, error, dismissError, reload } = useSchemaQuery({
+    name: "table-definition",
+    scope: [connId, database, table],
+    load: () => api.getTableDefinition(connId, database, table),
+    onError: (message) => console.error("获取创建表 SQL 失败:", message),
+  });
+  const sql = failed ? "" : (data ?? "");
 
   const handleCopy = async () => {
     if (!sql) return;
@@ -76,7 +59,7 @@ export function CreateTableSql() {
           <Button
             variant="outline"
             size="compact-sm"
-            onClick={() => void loadCreateTableSql()}
+            onClick={() => void reload()}
             disabled={loading}
           >
             <RefreshCw className={loading ? "animate-spin" : undefined} />
@@ -101,7 +84,7 @@ export function CreateTableSql() {
         <Alert
           variant="destructive"
           title="获取创建表 SQL 失败"
-          onClose={() => setError(null)}
+          onClose={dismissError}
           className="mb-3"
         >
           {error}

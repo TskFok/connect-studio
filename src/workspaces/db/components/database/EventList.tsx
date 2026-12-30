@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { CircleCheck, CircleSlash, Code, RotateCw, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { useListTableSettings } from "../../hooks/useListTableSettings";
+import { useSchemaQuery } from "../../hooks/useSchemaQuery";
 import { useWriteBlock } from "../../hooks/useWriteBlock";
 import * as api from "../../services/tauriCommands";
 import { useConnectionStore } from "../../stores/connectionStore";
@@ -65,30 +66,23 @@ export function EventList() {
       defaultOrder: DEFAULT_ORDER,
     });
 
-  const [events, setEvents] = useState<EventInfo[]>([]);
-  const [loading, setLoading] = useState(false);
   const [definition, setDefinition] = useState<{
     title: string;
     sql: string;
   } | null>(null);
   const [pendingDrop, setPendingDrop] = useState<EventInfo | null>(null);
 
-  const load = useCallback(async () => {
-    if (!connId || !database) return;
-    setLoading(true);
-    try {
-      setEvents(await api.listEvents(connId, database));
-    } catch (e) {
-      toast.error(`加载事件失败: ${e}`);
-    } finally {
-      setLoading(false);
-    }
-  }, [connId, database]);
-
-  useEffect(() => {
-    setPendingDrop(null);
-    void load();
-  }, [load]);
+  const {
+    data: events = [],
+    loading,
+    reload,
+  } = useSchemaQuery({
+    name: "events",
+    scope: [connId, database],
+    load: () => api.listEvents(connId, database),
+    onError: (message) => toast.error(`加载事件失败: ${message}`),
+  });
+  useEffect(() => setPendingDrop(null), [connId, database]);
 
   const showDefinition = async ({ name }: EventInfo) => {
     try {
@@ -103,7 +97,7 @@ export function EventList() {
     try {
       await api.setEventEnabled(connId, database, name, enabled);
       toast.success(enabled ? `已启用「${name}」` : `已禁用「${name}」`);
-      void load();
+      void reload();
     } catch (e) {
       toast.error(`操作失败: ${e}`);
     }
@@ -114,7 +108,7 @@ export function EventList() {
     try {
       await api.dropEvent(connId, database, name);
       toast.success(`已删除事件「${name}」`);
-      void load();
+      void reload();
     } catch (e) {
       toast.error(`删除失败: ${e}`);
     }
@@ -191,7 +185,7 @@ export function EventList() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <div className="mb-3 flex shrink-0 items-center gap-2">
-        <Button variant="outline" size="compact-sm" onClick={() => void load()}>
+        <Button variant="outline" size="compact-sm" onClick={() => void reload()}>
           <RotateCw />
           刷新
         </Button>
