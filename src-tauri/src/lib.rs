@@ -63,6 +63,12 @@ pub(crate) fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
     tauri_specta::Builder::<tauri::Wry>::new()
         // 现有前端一直以 number 处理 64 位整数（时间戳、计数、字节数等），保持该约定。
         .dangerously_cast_bigints_to_number()
+        // 用 `emit` 推送的事件不经过命令，需单独登记，前端才能从绑定取得类型。
+        .typ::<redis_ws::domain::PubSubMessageEvent>()
+        .typ::<redis_ws::domain::PubSubStatusEvent>()
+        .typ::<redis_ws::domain::ProfilerEvent>()
+        .typ::<redis_ws::domain::ProfilerStatusEvent>()
+        .typ::<db_ws::models::types::DatabaseSyncProgress>()
         .commands(tauri_specta::collect_commands![
             get_app_info,
             finish_window_close,

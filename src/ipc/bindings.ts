@@ -2278,6 +2278,15 @@ export type DatabaseSyncPreview = {
 	can_execute: boolean,
 };
 
+export type DatabaseSyncProgress = {
+	plan_fingerprint: string,
+	phase: DatabaseSyncProgressPhase,
+	current: number,
+	total: number,
+};
+
+export type DatabaseSyncProgressPhase = "validating" | "executing" | "refreshing";
+
 export type DatabaseSyncRequest = {
 	source: DatabaseCompareEndpointRequest,
 	target: DatabaseCompareEndpointRequest,
@@ -3835,9 +3844,35 @@ export type PreviewSqlFileImportResult = {
 	dangerous_statements: DangerousSqlStatementPreview[],
 };
 
+export type ProfilerEvent = {
+	connection_id: string,
+	session_id: string,
+	time: string,
+	database: number,
+	source: string,
+	args: string[],
+	received_at_ms: number,
+};
+
 export type ProfilerSession = {
 	connection_id: string,
 	session_id: string,
+};
+
+export type ProfilerStatusEvent = ProfilerStatusEvent_Serialize | ProfilerStatusEvent_Deserialize;
+
+export type ProfilerStatusEvent_Deserialize = {
+	connection_id: string,
+	session_id: string,
+	state: string,
+	error_code?: string | null,
+};
+
+export type ProfilerStatusEvent_Serialize = {
+	connection_id: string,
+	session_id: string,
+	state: string,
+	error_code: string | null,
 };
 
 export type ProjectImport = ProjectImport_Serialize | ProjectImport_Deserialize;
@@ -3870,10 +3905,46 @@ export type ProjectPatch_Serialize = {
 	sort_order: number | null,
 };
 
+export type PubSubMessageEvent = PubSubMessageEvent_Serialize | PubSubMessageEvent_Deserialize;
+
+export type PubSubMessageEvent_Deserialize = {
+	connection_id: string,
+	session_id: string,
+	channel: string,
+	pattern?: string | null,
+	message: string,
+	received_at_ms: number,
+};
+
+export type PubSubMessageEvent_Serialize = {
+	connection_id: string,
+	session_id: string,
+	channel: string,
+	pattern: string | null,
+	message: string,
+	received_at_ms: number,
+};
+
 export type PubSubSession = {
 	connection_id: string,
 	session_id: string,
 	topics: PubSubTopic[],
+};
+
+export type PubSubStatusEvent = PubSubStatusEvent_Serialize | PubSubStatusEvent_Deserialize;
+
+export type PubSubStatusEvent_Deserialize = {
+	connection_id: string,
+	session_id: string,
+	state: string,
+	error_code?: string | null,
+};
+
+export type PubSubStatusEvent_Serialize = {
+	connection_id: string,
+	session_id: string,
+	state: string,
+	error_code: string | null,
 };
 
 export type PubSubTopic = {
