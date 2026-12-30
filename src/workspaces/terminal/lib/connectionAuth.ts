@@ -1,4 +1,7 @@
-export type ConnectionAuthType = "password" | "key" | "key_password";
+import type { AuthType } from "../../../ipc/bindings";
+
+/** 终端主机的认证方式；绑定中的 `ConnectionAuthType` 是 ES 连接的认证方式。 */
+export type SshAuthType = AuthType;
 
 export interface ConnectionCredentialFields {
   password: string | null;
@@ -7,7 +10,7 @@ export interface ConnectionCredentialFields {
 }
 
 export interface ConnectionCredentialInput {
-  authType: ConnectionAuthType;
+  authType: SshAuthType;
   password: string;
   privateKey: string;
   privateKeyPassphrase: string;
@@ -51,7 +54,7 @@ export function buildEditedConnectionCredentials(
   });
 }
 
-export function authTypeLabel(authType: ConnectionAuthType): string {
+export function authTypeLabel(authType: SshAuthType): string {
   switch (authType) {
     case "password":
       return "密码";

@@ -73,7 +73,7 @@ import {
   authTypeLabel,
   buildConnectionCredentials,
   buildEditedConnectionCredentials,
-  type ConnectionAuthType,
+  type SshAuthType,
 } from "@terminal/lib/connectionAuth";
 import {
   pathFromOpenDialogSelection,
@@ -85,7 +85,7 @@ interface ConnectionFormData {
   host: string;
   port: number;
   username: string;
-  authType: ConnectionAuthType;
+  authType: SshAuthType;
   password: string;
   privateKey: string;
   privateKeyPassphrase: string;
@@ -240,7 +240,7 @@ export function Connections() {
       host: fullConn.host,
       port: fullConn.port,
       username: fullConn.username,
-      authType: fullConn.authType as ConnectionAuthType,
+      authType: fullConn.authType as SshAuthType,
       password: "",
       privateKey: fullConn.privateKey ?? "",
       privateKeyPassphrase: "",
@@ -282,7 +282,7 @@ export function Connections() {
       const fullConn: ConnectionInfo | null = await commands.getConnection(conn.id);
       if (!fullConn) throw new Error("连接详情不存在");
       const credentials = buildConnectionCredentials({
-        authType: fullConn.authType as ConnectionAuthType,
+        authType: fullConn.authType as SshAuthType,
         password: fullConn.password ?? "",
         privateKey: fullConn.privateKey ?? "",
         privateKeyPassphrase: fullConn.privateKeyPassphrase ?? "",

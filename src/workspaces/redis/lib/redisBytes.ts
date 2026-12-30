@@ -1,7 +1,12 @@
 import { Buffer } from "buffer";
+import type {
+  RedisBytes,
+} from "../../../ipc/bindings";
 
-/** IPC values stay compatible with text; the object form contains exact bytes. */
-export type RedisBytes = string | { base64: string };
+export type {
+  RedisBytes,
+} from "../../../ipc/bindings";
+
 export type ByteFormat = "utf8" | "hex" | "base64";
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 const encoder = new TextEncoder();

@@ -10,6 +10,11 @@ import {
 } from "../../../ipc/bindings";
 
 import { checkRequestAbort, requestAbortError } from "./request-cancellation";
+import type {
+  TerminalSshValidationResponse_Serialize,
+} from "../../../ipc/bindings";
+
+export type TerminalSshValidationResponse = TerminalSshValidationResponse_Serialize;
 
 /** 落盘后请求关闭窗口；仍有数据任务时由 Rust 端保留窗口并返回 false。 */
 export async function finishWindowClose(): Promise<boolean> {
@@ -81,18 +86,6 @@ export type TerminalSshHostSummary = {
   isImportant?: boolean;
   createdAt: number;
   updatedAt: number;
-};
-
-export type TerminalSshValidationResponse = {
-  ok: boolean;
-  host: string;
-  port: number;
-  hostKeySha256?: string | null;
-  hostKeyAlgorithm?: string | null;
-  needsHostKeyTrust: boolean;
-  hostKeyMismatch: boolean;
-  errorMessage?: string | null;
-  diagnostics: string[];
 };
 
 export async function listTerminalSshHosts(): Promise<TerminalSshHostSummary[]> {

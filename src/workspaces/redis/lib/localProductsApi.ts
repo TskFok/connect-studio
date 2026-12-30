@@ -1,6 +1,13 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { commands } from "../../../ipc/bindings";
 import type { QueryLibraryItem } from "./types";
+import type {
+  ConnectionTag,
+} from "../../../ipc/bindings";
+
+export type {
+  ConnectionTag,
+} from "../../../ipc/bindings";
 
 function isBrowserPreview(): boolean {
   return (
@@ -10,7 +17,6 @@ function isBrowserPreview(): boolean {
   );
 }
 
-export interface ConnectionTag { key: string; value: string }
 export type ConnectionTags = Record<string, ConnectionTag[]>;
 export interface QueryPackageDocument {
   format: "redix-query-library";

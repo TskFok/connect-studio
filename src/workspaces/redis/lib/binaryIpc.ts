@@ -42,7 +42,7 @@ function outputKeys(command: CommandName, value: unknown): unknown {
 
 type Commands = typeof commands;
 type CommandName = keyof Commands;
-type CommandResult<K extends CommandName> = Awaited<ReturnType<Commands[K]>>;
+type CommandReturn<K extends CommandName> = Awaited<ReturnType<Commands[K]>>;
 
 /** 结果中 RedisBytes 形式的 key 被替换为浏览器 key 字符串。 */
 export type BrowserKey<T> = T extends { key: RedisBytes } ? Omit<T, "key"> & { key: string } : T;
@@ -61,7 +61,7 @@ type BrowserResult<K extends CommandName, T> =
   : BrowserKey<T>;
 
 export type RedisCommands = {
-  [K in CommandName]: (...args: Parameters<Commands[K]>) => Promise<BrowserResult<K, CommandResult<K>>>;
+  [K in CommandName]: (...args: Parameters<Commands[K]>) => Promise<BrowserResult<K, CommandReturn<K>>>;
 };
 
 /**

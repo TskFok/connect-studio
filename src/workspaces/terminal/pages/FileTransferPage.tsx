@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { commands } from "../../../ipc/bindings";
+import {
+  commands,
+  type FileTransferHistory_Serialize,
+  type LocalDirSnapshot_Serialize,
+  type LocalFileEntry_Deserialize,
+  type RemoteDirSnapshot_Serialize,
+  type RemoteFileEntry_Serialize,
+} from "../../../ipc/bindings";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { confirm as confirmDialog } from "@tauri-apps/plugin-dialog";
 import { pickDirectory } from "../../../services/localPaths";
@@ -78,43 +85,14 @@ import { cn } from "@/lib/utils";
 import { getFileListWindow } from "@terminal/lib/fileListWindow";
 import { loadConnectionCatalog } from "@terminal/lib/connectionCatalog";
 
-interface FileEntry {
-  name: string;
-  path: string;
-  isDirectory: boolean;
-  size?: number | null;
-  modifiedAt?: number | null;
-  permissions?: string | null;
-}
-
-interface LocalDirSnapshot {
-  cwd: string;
-  parent: string | null;
-  entries: FileEntry[];
-}
-
-interface RemoteDirSnapshot {
-  cwd: string;
-  entries: FileEntry[];
-}
-
-interface FileTransferHistory {
-  id: string;
-  connectionId: string;
-  direction: TransferDirection;
-  localPath: string;
-  localDir: string;
-  remotePath: string;
-  remoteDir: string;
-  fileName: string;
-  totalBytes: number;
-  status: "running" | "success" | "failed";
-  errorMessage?: string | null;
-  startedAt: number;
-  endedAt?: number | null;
-  durationMs?: number | null;
-  averageSpeedBps?: number | null;
-}
+/**
+ * 本地与远程列表共用的条目；只有远程条目带权限。
+ * 列表中还有前端插入的传输占位条目，它没有这些元数据，因此大小和时间可以缺省。
+ */
+type FileEntry = LocalFileEntry_Deserialize & Partial<Pick<RemoteFileEntry_Serialize, "permissions">>;
+type LocalDirSnapshot = Omit<LocalDirSnapshot_Serialize, "entries"> & { entries: FileEntry[] };
+type RemoteDirSnapshot = Omit<RemoteDirSnapshot_Serialize, "entries"> & { entries: FileEntry[] };
+type FileTransferHistory = FileTransferHistory_Serialize;
 
 interface ActiveTransfer {
   id: string;

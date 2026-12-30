@@ -1,10 +1,21 @@
-import { redisCommands } from "../../lib/binaryIpc";
-export interface StreamEntryField { field: string; value: string }
-export interface StreamEntryRecord { id: string; fields: StreamEntryField[] }
-export interface StreamEntriesPage { entries: StreamEntryRecord[]; next_cursor: string | null; has_more: boolean }
-export interface GetStreamEntriesInput { connection_id: string; key: string; start: string; end: string; cursor: string | null; count: number; reverse: boolean }
-export interface AddStreamEntryInput { connection_id: string; key: string; id: string; fields: StreamEntryField[] }
-export interface DeleteStreamEntriesInput { connection_id: string; key: string; ids: string[] }
+import { redisCommands, type BrowserInput } from "../../lib/binaryIpc";
+import type {
+  AddStreamEntryInput as AddStreamEntryInputIpc,
+  DeleteStreamEntriesInput as DeleteStreamEntriesInputIpc,
+  GetStreamEntriesInput_Serialize,
+  StreamEntriesPage_Serialize,
+} from "../../../../ipc/bindings";
+
+export type {
+  StreamEntryField,
+  StreamEntryRecord,
+} from "../../../../ipc/bindings";
+
+export type StreamEntriesPage = StreamEntriesPage_Serialize;
+// 使用 `_Serialize` 形态，要求调用方明确给出 cursor。
+export type GetStreamEntriesInput = BrowserInput<GetStreamEntriesInput_Serialize>;
+export type AddStreamEntryInput = BrowserInput<AddStreamEntryInputIpc>;
+export type DeleteStreamEntriesInput = BrowserInput<DeleteStreamEntriesInputIpc>;
 export const getStreamEntries = (input: GetStreamEntriesInput): Promise<StreamEntriesPage> => redisCommands.getStreamEntries(input);
 export const addStreamEntry = (input: AddStreamEntryInput) => redisCommands.addStreamEntry(input);
 export const deleteStreamEntries = (input: DeleteStreamEntriesInput) => redisCommands.deleteStreamEntries(input);

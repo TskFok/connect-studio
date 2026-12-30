@@ -1,5 +1,12 @@
 import { isTauri } from "@tauri-apps/api/core";
 import { redisCommands } from "../../lib/binaryIpc";
+import type {
+  BulkTask,
+} from "../../../../ipc/bindings";
+
+export type {
+  BulkTask,
+} from "../../../../ipc/bindings";
 
 function isBrowserPreview(): boolean {
   return (
@@ -9,16 +16,6 @@ function isBrowserPreview(): boolean {
   );
 }
 
-export interface BulkTask {
-  id: string;
-  connection_id: string;
-  total: number;
-  processed: number;
-  deleted: number;
-  failed: number;
-  status: "running" | "completed" | "partial_failure" | "cancelled";
-  cancel_requested: boolean;
-}
 export const listBulkTasks = () =>
   isBrowserPreview()
     ? Promise.resolve<BulkTask[]>([])

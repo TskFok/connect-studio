@@ -1,3 +1,7 @@
+
+export type {
+  AppInfo,
+} from "../ipc/bindings";
 export type WorkspaceId = "term" | "db" | "redis" | "es" | "api";
 
 export type ProtoId = "db" | "redis" | "es";
@@ -13,7 +17,3 @@ export interface PaletteItem {
   redisConnectionId?: string;
 }
 
-export interface AppInfo {
-  name: string;
-  version: string;
-}

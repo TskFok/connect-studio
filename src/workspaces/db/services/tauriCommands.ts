@@ -4,8 +4,10 @@ import {
   type DbReconnectResult_Serialize,
   type DbSaveConnectionResult,
   type SqlScriptSummary,
+  type TableSortField as TableSortFieldIpc,
   type Value,
 } from "../../../ipc/bindings";
+import type { Narrow } from "../../../ipc/narrow";
 import {
   getMetadataRequestGeneration,
   invalidateMetadataRequestScope,
@@ -889,11 +891,8 @@ export async function queryTableCount(
   return commands.queryTableCount(connId, database, table, whereClause ?? null, executionId ?? null);
 }
 
-/** 表数据视图排序字段（顺序即 ORDER BY 优先级） */
-export type TableSortField = {
-  column: string;
-  order: "ASC" | "DESC";
-};
+/** 表数据视图排序字段（顺序即 ORDER BY 优先级）。Rust 端 `order` 为 String，只接受 ASC 和 DESC。 */
+export type TableSortField = Narrow<TableSortFieldIpc, { order: "ASC" | "DESC" }>;
 
 /**
  * 查询表数据 (分页)
@@ -986,8 +985,8 @@ export async function updateRow(
   return commands.updateRow(connId, database, table, cells(primaryKeys), cells(updates));
 }
 
-/** 批量更新的单行：主键定位 + 待更新列 */
-export interface RowUpdate {
+/** 批量更新的单行：主键定位 + 待更新列。提交时转为绑定中的 `RowUpdate`。 */
+export interface RowUpdateInput {
   primaryKeys: Record<string, unknown>;
   updates: Record<string, unknown>;
 }
@@ -1000,7 +999,7 @@ export async function batchUpdateRows(
   connId: string,
   database: string,
   table: string,
-  rows: RowUpdate[]
+  rows: RowUpdateInput[]
 ): Promise<number> {
   return commands.batchUpdateRows(
     connId,

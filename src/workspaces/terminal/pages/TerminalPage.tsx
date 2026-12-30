@@ -2,7 +2,7 @@ import { createTerminalInputQueue } from "@terminal/lib/terminalInputQueue";
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { convertFileSrc } from "@tauri-apps/api/core";
-import { commands } from "../../../ipc/bindings";
+import { commands, type RemoteDirSnapshot_Serialize } from "../../../ipc/bindings";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { Terminal as XTerminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -122,16 +122,6 @@ function setupTerminalInput(inst: TerminalInstance, sessionId: string) {
       inst.terminal.write(`\r\n\x1b[31m--- 终端输入失败: ${error.message} ---\x1b[0m\r\n`);
     },
   );
-}
-
-interface RemoteFileEntry {
-  name: string;
-  isDirectory: boolean;
-}
-
-interface RemoteDirSnapshot {
-  cwd: string;
-  entries: RemoteFileEntry[];
 }
 
 const ZOOM_KEYS = new Set(["=", "+", "-", "0"]);
@@ -268,7 +258,7 @@ export function TerminalPage() {
   const [sftpBusy, setSftpBusy] = useState(false);
   const [sftpError, setSftpError] = useState<string | null>(null);
   const [downloadDialogOpen, setDownloadDialogOpen] = useState(false);
-  const [remoteSnapshot, setRemoteSnapshot] = useState<RemoteDirSnapshot | null>(
+  const [remoteSnapshot, setRemoteSnapshot] = useState<RemoteDirSnapshot_Serialize | null>(
     null
   );
   const [remoteListLoading, setRemoteListLoading] = useState(false);
@@ -896,7 +886,7 @@ export function TerminalPage() {
     setRemoteListLoading(true);
     setSftpError(null);
     try {
-      const snap: RemoteDirSnapshot = await commands.sftpListRemoteDir({ sessionId: inst.sessionId });
+      const snap: RemoteDirSnapshot_Serialize = await commands.sftpListRemoteDir({ sessionId: inst.sessionId });
       setRemoteSnapshot(snap);
     } catch (e) {
       setSftpError(typeof e === "string" ? e : String(e));

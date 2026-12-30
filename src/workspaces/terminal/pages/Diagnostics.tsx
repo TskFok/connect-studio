@@ -14,14 +14,13 @@ import {
   ScrollText,
   Trash2,
 } from "lucide-react";
+import type {
+  DiagnosticLogEntry,
+} from "../../../ipc/bindings";
 
-export interface DiagnosticLogEntry {
-  id: number;
-  timestampMs: number;
-  level: string;
-  target: string;
-  message: string;
-}
+export type {
+  DiagnosticLogEntry,
+} from "../../../ipc/bindings";
 
 function formatTime(ms: number): string {
   try {

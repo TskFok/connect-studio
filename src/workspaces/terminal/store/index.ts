@@ -1,23 +1,9 @@
 import { create } from "zustand";
+import type {
+  ConnectionSummary_Serialize,
+} from "../../../ipc/bindings";
 
-export interface ConnectionSummary {
-  id: string;
-  name: string;
-  host: string;
-  port: number;
-  username: string;
-  authType: "password" | "key" | "key_password";
-  groupId: string | null;
-  /** 客户端 SSH keepalive 间隔（秒），0 表示关闭 */
-  keepaliveIntervalSecs: number;
-  /** 未收到对端数据时连续 keepalive 次数上限，达到后断开 */
-  keepaliveMax: number;
-  /** 是否为重点连接，用于连接列表高亮边框 */
-  isImportant: boolean;
-  createdAt: number;
-  updatedAt: number;
-  sortOrder: number;
-}
+export type ConnectionSummary = ConnectionSummary_Serialize;
 
 export interface ConnectionInfo extends ConnectionSummary {
   password?: string | null;

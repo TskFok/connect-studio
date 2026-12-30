@@ -4,7 +4,7 @@ import { useFeedbackState } from "../../components/useFeedbackState";
 import { useEffect, useRef, useState } from "react";
 import { decodeStringValue, encodeStringValue, getStringValue, setStringValue } from "./valueCodecApi";
 import { isStructuredFormat } from "./codecFormats";
-import type { StringValue, StringValueSaved, ValueCompression, ValueFormat } from "./valueCodecApi";
+import type { StringValue, StringValueSaved, ValueCompression, DisplayFormat } from "./valueCodecApi";
 import { browserErrorMessage } from "./browserState";
 import { useTransientFeedback } from "../../components/useTransientFeedback";
 export interface StringValueEditorProps {
@@ -14,7 +14,7 @@ export interface StringValueEditorProps {
   onBusyChange?: (busy: boolean) => void;
   onSaved?: (result: StringValueSaved) => void;
 }
-const FORMATS: [ValueFormat, string][] = [
+const FORMATS: [DisplayFormat, string][] = [
   ["utf8", "UTF-8"], ["json", "JSON"], ["ascii", "ASCII"], ["hex", "Hex"],
   ["binary", "Binary"], ["base64", "Base64"], ["msgpack", "MessagePack / LZ4（只读）"],
   ["protobuf", "Protobuf（无 schema，只读）"],
@@ -28,7 +28,7 @@ export default function StringValueEditor(props: StringValueEditorProps) {
 
 function StringValueEditorScope({ connectionId, keyName, disabled = false, onBusyChange, onSaved }: StringValueEditorProps) {
   const [raw, setRaw] = useState<StringValue | null>(null);
-  const [format, setFormat] = useState<ValueFormat>("utf8");
+  const [format, setFormat] = useState<DisplayFormat>("utf8");
   const [compression, setCompression] = useState<ValueCompression>("none");
   const [draft, setDraft] = useState("");
   const [decoded, setDecoded] = useState("");
@@ -54,7 +54,7 @@ function StringValueEditorScope({ connectionId, keyName, disabled = false, onBus
   // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅挂载时加载一次
   }, []);
 
-  async function show(value: StringValue, nextFormat: ValueFormat, nextCompression: ValueCompression, token: number, fallback = false) {
+  async function show(value: StringValue, nextFormat: DisplayFormat, nextCompression: ValueCompression, token: number, fallback = false) {
     let result;
     let actualFormat = nextFormat;
     try {
@@ -89,7 +89,7 @@ function StringValueEditorScope({ connectionId, keyName, disabled = false, onBus
     }
   }
 
-  async function changeView(nextFormat: ValueFormat, nextCompression: ValueCompression) {
+  async function changeView(nextFormat: DisplayFormat, nextCompression: ValueCompression) {
     if (!raw || busy || disabled || dirty) return;
     const token = ++generation.current;
     setLoading(true); setError(null); setNotice(null); setHasDecoded(false);
@@ -121,7 +121,7 @@ function StringValueEditorScope({ connectionId, keyName, disabled = false, onBus
 
   return <section className="module-details string-value-editor" aria-label="String 解码器" aria-busy={busy}>
     <div className="string-value-toolbar">
-      <label className="field"><span>值格式</span><Select aria-label="值格式" value={format} disabled={disabled || busy || dirty || !raw} onChange={(event) => void changeView(event.target.value as ValueFormat, compression)}>
+      <label className="field"><span>值格式</span><Select aria-label="值格式" value={format} disabled={disabled || busy || dirty || !raw} onChange={(event) => void changeView(event.target.value as DisplayFormat, compression)}>
         {FORMATS.map(([value, label]) => <option key={value} value={value} disabled={!!raw?.truncated && (isStructuredFormat(value) || value === "json")}>{label}</option>)}
       </Select></label>
       <label className="field"><span>压缩格式</span><Select aria-label="压缩格式" value={compression} disabled={disabled || busy || dirty || !raw || raw.truncated} onChange={(event) => void changeView(format, event.target.value as ValueCompression)}>

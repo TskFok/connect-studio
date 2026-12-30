@@ -1,5 +1,9 @@
 import { redisCommands } from "../../lib/binaryIpc";
-import type { StreamPendingEntry } from "../../lib/types";
+import type {
+  StreamPendingPage_Serialize,
+} from "../../../../ipc/bindings";
+
+export type StreamPendingPage = StreamPendingPage_Serialize;
 
 export interface StreamGroupTarget { connection_id: string; key: string; group: string }
 export interface StreamPendingPageInput extends StreamGroupTarget {
@@ -9,7 +13,6 @@ export interface StreamPendingPageInput extends StreamGroupTarget {
   cursor: string | null;
   count: number;
 }
-export interface StreamPendingPage { entries: StreamPendingEntry[]; next_cursor: string | null; has_more: boolean }
 export interface StreamClaimAdvancedInput extends StreamGroupTarget {
   consumer: string;
   min_idle_ms: number;
