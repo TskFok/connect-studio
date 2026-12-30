@@ -1364,6 +1364,143 @@ pub(crate) mod tests {
         assert_eq!(hits[0]["kind"], "module");
     }
 
+    /// 旧数据库可能存有与列类型不符的值，读取命令须原样返回，不能报错或丢弃整行。
+    #[test]
+    fn read_commands_return_stored_values_as_is() {
+        let (_dir, store) = store();
+        store
+            .with(|c, _| {
+                // 库打开时已完成加密迁移，此后写入的明文按原文读取，等同于旧版本留下的数据。
+                c.execute_batch(
+                    r#"INSERT INTO request_history VALUES
+                         (1, 'http', NULL, '', NULL, NULL, NULL, 0, NULL, NULL, NULL, NULL, NULL),
+                         (2, 'ws', 'GET', CAST(x'61ff62' AS TEXT), '{"a":', '[1', 'null',
+                          9007199254740993, 'r', 'oops', 12, '', x'00ff'),
+                         (3, 'other', 'M', '/', '{}', '', '{"n":1e400}', 1.5, '', true, 1.5, '[]', 'b'),
+                         (4, 'sse', 'M', '/', '{}', '', '', 4, '', 200.0, 9e999, '[]', 'b');
+                       INSERT INTO favorites VALUES
+                         (1, 'f', 'http', NULL, '/', NULL, NULL, NULL, 1, 2),
+                         (2, '', 'x', '', '', '{bad', '{}', 'b', 'then', 1.5);
+                       INSERT INTO projects VALUES
+                         (1, 'Shop', 0, '{bad', 1, 2), (2, 'Empty', 1.5, '', 'then', 2);
+                       INSERT INTO modules VALUES (1, 1, 'Users', false, 1, 2);
+                       INSERT INTO api_endpoints VALUES
+                         (1, 1, 'Login', 'http', NULL, '/login', NULL, NULL, NULL,
+                          NULL, NULL, NULL, NULL, 0, 1, 2),
+                         (2, 1, 'Raw', 'x', 'POST', '/raw', '{bad', '{}', 'b',
+                          'oops', 0.25, 'h', x'00', true, 1, 2);"#,
+                )
+                .map_err(db_error)
+            })
+            .unwrap();
+        let app = tauri::test::mock_app();
+        app.manage(store);
+        // 比较序列化后的文本：整数与浮点数的写法、是否存在字段都不能变。
+        fn json(value: impl serde::Serialize) -> Value {
+            serde_json::from_str(&serde_json::to_string(&value).unwrap()).unwrap()
+        }
+        let state = || app.state::<ApiStore>();
+        let (history, item, missing, favorites, projects, modules, endpoints, endpoint, hits) =
+            tauri::async_runtime::block_on(async {
+                (
+                    json(api_get_history(state(), None).await.unwrap()),
+                    json(api_get_history_item(state(), 2).await.unwrap()),
+                    json(api_get_history_item(state(), 99).await.unwrap()),
+                    json(api_get_favorites(state(), None).await.unwrap()),
+                    json(api_list_projects(state()).await.unwrap()),
+                    json(api_list_modules(state(), vec![1, 2]).await.unwrap()),
+                    json(api_list_endpoints(state(), vec![1]).await.unwrap()),
+                    json(api_get_endpoint(state(), 2).await.unwrap()),
+                    json(api_search_project_tree(state(), "o".into()).await.unwrap()),
+                )
+            });
+
+        let history_rows = [
+            serde_json::json!({
+                "id": 2, "protocol": "ws", "method": "GET", "url": "a\u{fffd}b", "headers": "{\"a\":",
+                "params": "[1", "body": "null", "created_at": 9007199254740993_i64, "remark": "r",
+                "response_status": "oops", "response_time_ms": 12, "response_headers": "",
+                "response_body": null,
+            }),
+            serde_json::json!({
+                "id": 4, "protocol": "sse", "method": "M", "url": "/", "headers": "{}", "params": "",
+                "body": "", "created_at": 4, "remark": "", "response_status": 200,
+                "response_time_ms": null, "response_headers": "[]", "response_body": "b",
+            }),
+            serde_json::json!({
+                "id": 3, "protocol": "other", "method": "M", "url": "/", "headers": "{}",
+                "params": "", "body": "{\"n\":1e400}", "created_at": 1.5, "remark": "",
+                "response_status": 1, "response_time_ms": 1.5, "response_headers": "[]",
+                "response_body": "b",
+            }),
+            serde_json::json!({
+                "id": 1, "protocol": "http", "method": null, "url": "", "headers": null,
+                "params": null, "body": null, "created_at": 0, "remark": null,
+                "response_status": null, "response_time_ms": null, "response_headers": null,
+                "response_body": null,
+            }),
+        ];
+        assert_eq!(item, history_rows[0]);
+        assert_eq!(history, Value::from(history_rows.to_vec()));
+        assert_eq!(missing, Value::Null);
+        assert_eq!(
+            favorites,
+            serde_json::json!([
+                { "id": 1, "name": "f", "protocol": "http", "method": null, "url": "/",
+                  "headers": null, "params": null, "body": null, "created_at": 1, "updated_at": 2 },
+                { "id": 2, "name": "", "protocol": "x", "method": "", "url": "",
+                  "headers": "{bad", "params": "{}", "body": "b", "created_at": "then",
+                  "updated_at": 1.5 },
+            ])
+        );
+        assert_eq!(
+            projects,
+            serde_json::json!([
+                { "id": 1, "name": "Shop", "sort_order": 0, "global_config": "{bad",
+                  "created_at": 1, "updated_at": 2 },
+                { "id": 2, "name": "Empty", "sort_order": 1.5, "global_config": "",
+                  "created_at": "then", "updated_at": 2 },
+            ])
+        );
+        assert_eq!(
+            modules,
+            serde_json::json!({ "1": [
+                { "id": 1, "project_id": 1, "name": "Users", "sort_order": 0,
+                  "created_at": 1, "updated_at": 2 },
+            ] })
+        );
+        let endpoint_rows = [
+            serde_json::json!({
+                "id": 1, "module_id": 1, "name": "Login", "protocol": "http", "method": null,
+                "url": "/login", "headers": null, "params": null, "body": null,
+                "response_status": null, "response_time_ms": null, "response_headers": null,
+                "response_body": null, "sort_order": 0, "created_at": 1, "updated_at": 2,
+            }),
+            serde_json::json!({
+                "id": 2, "module_id": 1, "name": "Raw", "protocol": "x", "method": "POST",
+                "url": "/raw", "headers": "{bad", "params": "{}", "body": "b",
+                "response_status": "oops", "response_time_ms": 0.25, "response_headers": "h",
+                "response_body": null, "sort_order": 1, "created_at": 1, "updated_at": 2,
+            }),
+        ];
+        assert_eq!(endpoint, endpoint_rows[1]);
+        assert_eq!(
+            endpoints,
+            serde_json::json!({ "1": endpoint_rows.to_vec() })
+        );
+        assert_eq!(
+            hits,
+            serde_json::json!([
+                { "kind": "endpoint", "project_id": 1, "project_name": "Shop", "module_id": 1,
+                  "module_name": "Users", "endpoint_id": 1, "endpoint_name": "Login",
+                  "protocol": "http", "method": null, "url": "/login", "match_text": "Login" },
+                { "kind": "endpoint", "project_id": 1, "project_name": "Shop", "module_id": 1,
+                  "module_name": "Users", "endpoint_id": 2, "endpoint_name": "Raw",
+                  "protocol": "x", "method": "POST", "url": "/raw", "match_text": "Raw" },
+            ])
+        );
+    }
+
     #[test]
     fn limit_response_body_keeps_utf8_boundaries() {
         assert_eq!(limit_response_body("short"), "short");
