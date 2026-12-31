@@ -3,8 +3,6 @@
  * 将接口工作台的 --color-* 变量统一映射至 Connect Studio 的浅/深色主题体系。
  */
 .api-workspace-root,
-.api-modal-overlay,
-.file-select-overlay,
 .fast-tooltip {
   font-family: var(--sans);
   font-size: var(--cs-font-size-base);
@@ -65,7 +63,7 @@
   --transition-fast: 150ms ease;
 }
 
-:is([data-theme='dark'], .dark) :where(.api-workspace-root, .api-modal-overlay, .file-select-overlay, .fast-tooltip) {
+:is([data-theme='dark'], .dark) :where(.api-workspace-root, .fast-tooltip) {
   color-scheme: dark;
 }
 
@@ -79,22 +77,27 @@
   background: transparent;
 }
 
+/* Tailwind 的 border-* 只设宽度，其余由这里补齐；优先级为零，不影响旧样式。 */
+:where(.api-workspace-root *) {
+  border: 0 solid var(--border);
+}
+
 /* 作用域化的控件基础样式（不泄漏到终端/数据工作台） */
-:where(.api-workspace-root, .api-modal-overlay) :is(input, textarea) {
+:where(.api-workspace-root) :is(input, textarea) {
   text-transform: none;
 }
 
-:where(.api-workspace-root, .api-modal-overlay) :is(input:where(:not([type='checkbox'], [type='radio'])), textarea, select, option) {
+:where(.api-workspace-root) :is(input:where(:not([type='checkbox'], [type='radio'])), textarea, select, option) {
   color: var(--color-text);
   background: var(--color-surface);
   border-color: var(--color-border);
 }
 
-:where(.api-workspace-root, .api-modal-overlay, .file-select-overlay) :is(button, input, textarea, select):focus {
+:where(.api-workspace-root) :is(button, input, textarea, select):focus {
   outline: none;
 }
 
-:where(.api-workspace-root, .api-modal-overlay, .file-select-overlay) :where(button, input, textarea, select, [tabindex]):focus-visible {
+:where(.api-workspace-root) :where(button, input, textarea, select, [tabindex]):focus-visible {
   box-shadow: var(--focus-ring);
   border-color: var(--color-primary);
 }

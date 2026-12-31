@@ -1,17 +1,17 @@
-import { ignoreShortcut, topDialog } from '../../hooks/useEscapeToClose';
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { message } from '@tauri-apps/plugin-dialog';
 import { useResponseStore } from '../../stores/responseStore';
 import { useRequestStore } from '../../stores/requestStore';
 import type { BodyFormField, BodyFormFile, HttpMethod, BodyType } from '../../types';
-import { FileSelectModal } from '../FileSelectModal/FileSelectModal';
+import { FileSelectDialog } from '../dialogs/FileSelectDialog';
+import { PromptDialog } from '../dialogs/PromptDialog';
 import { FastTooltip } from '../FastTooltip/FastTooltip';
-import { Modal } from '../Modal/Modal';
 import { EMPTY_BODY_FORM_FIELD, parseBodyFormInput } from '../../lib/bodyForm';
 import { buildDisplayUrlFromQueryFields, parseUrlToBaseAndParams } from '../../lib/http';
 import { buildCurlCommandFromRequest } from '../../lib/buildCurlCommand';
 import { parseCurlCommand } from '../../lib/parseCurlCommand';
 import { pickRequestFiles } from '../../lib/localFiles';
+import { ignoreShortcut, topDialog } from '../../lib/shortcutScope';
 
 const METHODS: HttpMethod[] = [
   'GET',
@@ -826,9 +826,7 @@ export function RequestBuilder({
                   + 添加字段
                 </button>
                 {bodyType === 'form-data' && fileModal && fileField?.type === 'file' && (
-                  <FileSelectModal
-                    workspaceActive={workspaceActive}
-                    open
+                  <FileSelectDialog
                     onClose={() => {
                       setFileModal(null);
                       if (workspaceActive) fileModal.trigger.focus();
@@ -920,8 +918,7 @@ export function RequestBuilder({
           </div>
         )}
       </div>
-      <Modal
-        workspaceActive={workspaceActive}
+      <PromptDialog
         open={bodyImportModalOpen}
         title="导入 Body"
         placeholder={'a=1&b=1\n或每行一个字段：\norder_tag: cart\nsample_goods[0][sku_id]: 100452'}
@@ -930,8 +927,7 @@ export function RequestBuilder({
         onClose={() => setBodyImportModalOpen(false)}
         onConfirm={handleImportBody}
       />
-      <Modal
-        workspaceActive={workspaceActive}
+      <PromptDialog
         open={curlImportModalOpen}
         title="导入 cURL 命令"
         placeholder="curl -X POST ..."

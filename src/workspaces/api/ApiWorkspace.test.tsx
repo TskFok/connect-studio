@@ -10,6 +10,7 @@ import { render } from '../../test/renderWithQueries';
 import { createRef, type ReactNode } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryClient } from '../../lib/queryClient';
+import { WorkspaceVisibleContext } from '@/components/ui/workspace-visible';
 import { ApiWorkspace, type ApiWorkspaceHandle } from './ApiWorkspace';
 import { useRequestStore } from './stores/requestStore';
 import { useSettingsStore } from './stores/settingsStore';
@@ -291,10 +292,15 @@ describe('ApiWorkspace', () => {
 
   it('宿主 closeModals 可关闭失活工作台内的历史收藏弹窗', async () => {
     const ref = createRef<ApiWorkspaceHandle>();
-    const { rerender } = render(<ApiWorkspace ref={ref} />);
+    const workspace = (active: boolean) => (
+      <WorkspaceVisibleContext.Provider value={active}>
+        <ApiWorkspace ref={ref} active={active} />
+      </WorkspaceVisibleContext.Provider>
+    );
+    const { rerender } = render(workspace(true));
     fireEvent.click(screen.getByRole('button', { name: '历史' }));
     fireEvent.click(await screen.findByRole('button', { name: '收藏此记录' }));
-    rerender(<ApiWorkspace ref={ref} active={false} />);
+    rerender(workspace(false));
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.getByRole('dialog', { name: '收藏请求' })).toBeInTheDocument();
     act(() => ref.current!.closeModals());

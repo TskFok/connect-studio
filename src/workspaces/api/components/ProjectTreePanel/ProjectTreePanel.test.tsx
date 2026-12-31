@@ -1,6 +1,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { act, screen, waitFor, fireEvent, within } from '@testing-library/react';
 import { render } from '../../../../test/renderWithQueries';
+import { WorkspaceDialog } from '@/components/ui/workspace-dialog';
+import { WorkspaceVisibleContext } from '@/components/ui/workspace-visible';
 import { ProjectTreePanel } from './ProjectTreePanel';
 import { message } from '@tauri-apps/plugin-dialog';
 import { parseOpenApiToProjectExport } from '../../lib/projectOpenApiImport';
@@ -489,31 +491,42 @@ describe('ProjectTreePanel', () => {
     await waitFor(() => expect(saveTextFile).toHaveBeenCalledTimes(1));
   });
 
-  it('失活、输入法组合或更高层弹窗存在时忽略删除确认的 Escape 和 Enter', async () => {
-    const { rerender } = render(<ProjectTreePanel />);
+  it('工作台隐藏、输入法组字、长按或上层还有弹窗时，删除确认不响应 Escape 和 Enter', async () => {
+    const page = (visible: boolean, stacked = false) => (
+      <>
+        <WorkspaceVisibleContext.Provider value={visible}>
+          <ProjectTreePanel />
+        </WorkspaceVisibleContext.Provider>
+        <WorkspaceDialog open={stacked} title="上层弹窗" onClose={closeStacked}>内容</WorkspaceDialog>
+      </>
+    );
+    const closeStacked = vi.fn();
+    const { rerender } = render(page(true));
     fireEvent.click(await screen.findByRole('button', { name: '删除项目' }));
     const dialog = screen.getByRole('dialog', { name: '删除项目' });
-    const checkBlocked = (options = {}) => {
-      fireEvent.keyDown(dialog, { key: 'Enter', ...options });
-      fireEvent.keyDown(document, { key: 'Escape', ...options });
+    expect(dialog).toHaveFocus();
+    const press = (options = {}) => {
+      fireEvent.keyDown(document.activeElement!, { key: 'Enter', ...options });
+      fireEvent.keyDown(document.activeElement!, { key: 'Escape', ...options });
       expect(deleteProjectMock).not.toHaveBeenCalled();
       expect(dialog).toBeInTheDocument();
     };
-    rerender(<ProjectTreePanel workspaceActive={false} />);
-    checkBlocked();
-    rerender(<ProjectTreePanel workspaceActive />);
-    checkBlocked({ isComposing: true });
-    checkBlocked({ keyCode: 229 });
-    const overlay = document.createElement('div');
-    overlay.setAttribute('role', 'dialog');
-    document.body.appendChild(overlay);
-    try {
-      checkBlocked();
-    } finally {
-      overlay.remove();
-    }
-    fireEvent.keyDown(document, { key: 'Escape' });
+    press({ isComposing: true });
+    press({ keyCode: 229 });
+    fireEvent.keyDown(dialog, { key: 'Enter', repeat: true });
+    expect(deleteProjectMock).not.toHaveBeenCalled();
+
+    rerender(page(true, true));
+    press();
+    expect(closeStacked).toHaveBeenCalledOnce();
+    rerender(page(false));
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    expect(dialog).toBeInTheDocument();
+
+    rerender(page(true));
+    fireEvent.keyDown(document.body, { key: 'Escape' });
     expect(dialog).not.toBeInTheDocument();
+    expect(deleteProjectMock).not.toHaveBeenCalled();
   });
 
   async function prepareEditingEndpoint() {

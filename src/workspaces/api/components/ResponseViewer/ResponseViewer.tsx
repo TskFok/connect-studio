@@ -2,7 +2,7 @@ import { buildErrorLogCopyText, formatErrorTime } from '../../lib/errorLogText';
 import { useCopyText } from '../../hooks/useCopyText';
 import { formatResponseSize, saveResponse } from '../../lib/responseFile';
 import { prepareBody } from '../../lib/responseJson';
-import { ignoreShortcut, topDialog } from '../../hooks/useEscapeToClose';
+import { ignoreShortcut, topDialog } from '../../lib/shortcutScope';
 import { useState, useEffect, useRef, useMemo } from 'react';
 import { ResponseJsonView } from './ResponseJsonView';
 import { jsonSyntaxStyles } from './jsonSyntaxStyles';

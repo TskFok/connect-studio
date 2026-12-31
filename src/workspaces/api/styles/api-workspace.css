@@ -39,7 +39,6 @@
 :where(.api-workspace-root) .response-content,
 :where(.api-workspace-root) .stream-messages,
 :where(.api-workspace-root) .file-list,
-:where(.api-workspace-root) .project-export-module-list,
 :where(.api-workspace-root) .project-globals-panel,
 :where(.api-workspace-root) .response-body-json,
 :where(.api-workspace-root) .response-body-raw {
@@ -298,12 +297,6 @@
   color: var(--color-solid-fg);
 }
 
-:where(.api-workspace-root) .theme-toggle-btn.is-dark {
-  border-color: var(--color-primary-border);
-  background: var(--color-primary-soft);
-  color: var(--color-primary-text);
-}
-
 :where(.api-workspace-root) .theme-toggle-icon {
   display: inline-flex;
   align-items: center;
@@ -316,11 +309,6 @@
   color: var(--color-muted-strong);
   font-size: 13px;
   line-height: 1;
-}
-
-:where(.api-workspace-root) .theme-toggle-btn.is-dark .theme-toggle-icon {
-  background: var(--color-primary);
-  color: var(--color-solid-fg);
 }
 
 :where(.api-workspace-root) .theme-toggle-text,
@@ -400,8 +388,7 @@
   font-size: 13.5px;
 }
 
-:where(.api-workspace-root) .clear-btn,
-:where(.api-workspace-root) .delete-btn {
+:where(.api-workspace-root) .clear-btn {
   padding: 4px 10px;
   font-size: 12px;
   background: var(--color-surface-subtle);
@@ -416,8 +403,7 @@
     box-shadow var(--transition-fast);
 }
 
-:where(.api-workspace-root) .clear-btn:hover,
-:where(.api-workspace-root) .delete-btn:hover {
+:where(.api-workspace-root) .clear-btn:hover {
   background: var(--color-surface-hover);
   border-color: var(--color-primary-border);
   color: var(--color-primary-text);
@@ -914,12 +900,6 @@
 :where(.api-workspace-root) .form-value-cell .col-value-input {
   flex: 1;
   min-width: 0;
-}
-
-:where(.api-workspace-root) .form-value-cell .file-path-display {
-  background: transparent;
-  color: inherit;
-  border: none;
 }
 
 :where(.api-workspace-root) .file-select-btn {
@@ -2100,57 +2080,6 @@
   color: var(--color-muted);
 }
 
-:where(.api-workspace-root) .item-name {
-  font-weight: 500;
-  color: var(--color-text-strong);
-}
-
-:where(.api-workspace-root) .favorites-header {
-  flex-direction: column;
-  align-items: stretch;
-  gap: 12px;
-}
-
-:where(.api-workspace-root) .favorites-header .save-row {
-  display: flex;
-  gap: 8px;
-}
-
-:where(.api-workspace-root) .save-row {
-  display: flex;
-  gap: 8px;
-}
-
-:where(.api-workspace-root) .save-row input {
-  flex: 1;
-  min-width: 0;
-  padding: 8px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  font-size: 13px;
-}
-
-:where(.api-workspace-root) .save-current-btn {
-  min-height: var(--control-h-md);
-  padding: 7px 14px;
-  background: var(--color-primary);
-  color: var(--color-solid-fg);
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 600;
-  white-space: nowrap;
-  transition:
-    background-color var(--transition-fast),
-    border-color var(--transition-fast);
-}
-
-:where(.api-workspace-root) .save-current-btn:hover {
-  background: var(--color-primary-hover);
-  border-color: var(--color-primary-hover);
-}
-
 :where(.api-workspace-root) .favorite-item-main {
   display: flex;
   flex-direction: column;
@@ -2278,38 +2207,6 @@
   background: var(--color-primary-soft);
 }
 
-:where(.api-workspace-root) .project-import-dialog .project-import-summary {
-  margin: 0 0 12px;
-  font-size: 12.5px;
-}
-
-:where(.api-workspace-root) .project-import-options {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-:where(.api-workspace-root) .project-import-radio {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  cursor: pointer;
-}
-
-:where(.api-workspace-root) .project-import-target {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 16px;
-}
-
-:where(.api-workspace-root) .project-import-target-label {
-  font-size: 13px;
-  white-space: nowrap;
-}
-
 :where(.api-workspace-root) .project-import-select {
   flex: 1;
   min-width: 0;
@@ -2318,226 +2215,6 @@
   border-radius: var(--radius-md);
   font-size: 13px;
   box-sizing: border-box;
-}
-
-:where(.api-workspace-root) .project-move-dialog {
-  width: min(480px, 92vw);
-  padding: 0;
-  overflow: hidden;
-}
-
-:where(.api-workspace-root) .project-move-header {
-  padding: 18px 20px 14px;
-  border-bottom: 1px solid var(--color-border);
-}
-
-:where(.api-workspace-root) .project-move-dialog .modal-title {
-  margin: 0 0 6px;
-  color: var(--color-primary);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-:where(.api-workspace-root) .project-move-title {
-  margin: 0;
-  color: var(--color-text-strong);
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1.35;
-  word-break: break-word;
-}
-
-:where(.api-workspace-root) .project-move-hint {
-  margin: 8px 0 0;
-  color: var(--color-muted-strong);
-  font-size: 12.5px;
-  line-height: 1.45;
-}
-
-:where(.api-workspace-root) .project-move-current-card {
-  display: grid;
-  gap: 5px;
-  margin: 16px 20px 12px;
-  padding: 12px;
-  border: 1px solid var(--color-primary-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-primary-soft);
-}
-
-:where(.api-workspace-root) .project-move-card-label {
-  color: var(--color-primary);
-  font-size: 11.5px;
-  font-weight: 700;
-}
-
-:where(.api-workspace-root) .project-move-current-card strong {
-  color: var(--color-text-strong);
-  font-size: 13px;
-  line-height: 1.35;
-  word-break: break-word;
-}
-
-:where(.api-workspace-root) .project-move-endpoint-meta {
-  color: var(--color-muted-strong);
-  font-size: 12px;
-  line-height: 1.4;
-  overflow-wrap: anywhere;
-}
-
-:where(.api-workspace-root) .project-move-search {
-  padding: 0 20px 10px;
-}
-
-:where(.api-workspace-root) .project-move-search input {
-  width: 100%;
-  min-height: 40px;
-  padding: 8px 11px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  color: var(--color-text-strong);
-  font-size: 13px;
-  box-sizing: border-box;
-}
-
-:where(.api-workspace-root) .project-move-search input:focus {
-  box-shadow: var(--focus-ring);
-  border-color: var(--color-primary);
-}
-
-:where(.api-workspace-root) .project-move-module-list {
-  display: grid;
-  gap: 8px;
-  max-height: 260px;
-  padding: 0 20px 16px;
-  overflow-y: auto;
-}
-
-:where(.api-workspace-root) .project-move-module-item {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  width: 100%;
-  min-height: 54px;
-  padding: 10px 12px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  color: var(--color-text-strong);
-  text-align: left;
-  cursor: pointer;
-  transition: border-color 160ms ease, background 160ms ease, box-shadow 160ms ease;
-}
-
-:where(.api-workspace-root) .project-move-module-item:hover {
-  border-color: var(--color-primary-border);
-  background: var(--color-surface-hover);
-}
-
-:where(.api-workspace-root) .project-move-module-item.selected {
-  border-color: var(--color-primary);
-  background: var(--color-primary-soft);
-  box-shadow: var(--focus-ring);
-}
-
-:where(.api-workspace-root) .project-move-module-main {
-  display: grid;
-  gap: 3px;
-  min-width: 0;
-}
-
-:where(.api-workspace-root) .project-move-module-name {
-  font-size: 13px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:where(.api-workspace-root) .project-move-module-project {
-  color: var(--color-muted-strong);
-  font-size: 11.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:where(.api-workspace-root) .project-move-module-side {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  flex: 0 0 auto;
-  color: var(--color-muted-strong);
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-:where(.api-workspace-root) .project-move-current-pill {
-  padding: 2px 7px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-  background: var(--color-surface-muted);
-  color: var(--color-muted-strong);
-  font-weight: 700;
-}
-
-:where(.api-workspace-root) .project-move-empty {
-  margin: 4px 0 0;
-  padding: 18px 12px;
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  text-align: center;
-  font-size: 12.5px;
-}
-
-:where(.api-workspace-root) .project-move-actions {
-  padding: 14px 20px 18px;
-  border-top: 1px solid var(--color-border);
-}
-
-:where(.api-workspace-root) .project-move-actions .modal-btn:disabled {
-  cursor: not-allowed;
-  opacity: 0.5;
-}
-
-:where(.api-workspace-root) .project-export-hint {
-  margin: 0 0 12px;
-  font-size: 12.5px;
-}
-
-:where(.api-workspace-root) .project-export-bulk {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-
-:where(.api-workspace-root) .project-export-module-list {
-  list-style: none;
-  margin: 0 0 16px;
-  padding: 0;
-  max-height: 240px;
-  overflow-y: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-}
-
-:where(.api-workspace-root) .project-export-module-item {
-  border-bottom: 1px solid var(--color-border);
-}
-
-:where(.api-workspace-root) .project-export-module-item:last-child {
-  border-bottom: none;
-}
-
-:where(.api-workspace-root) .project-export-module-label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  cursor: pointer;
-  font-size: 13px;
 }
 
 :where(.api-workspace-root) .project-tree-list {
@@ -2758,72 +2435,6 @@
   padding: 16px 18px 20px;
   box-sizing: border-box;
   overflow: auto;
-}
-
-:where(.api-workspace-root) .project-globals-quick-dialog {
-  display: flex;
-  flex-direction: column;
-  width: min(980px, 94vw);
-  max-height: min(820px, 92vh);
-  padding: 0;
-  overflow: hidden;
-}
-
-:where(.api-workspace-root) .project-globals-quick-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 16px 18px 14px;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-surface);
-}
-
-:where(.api-workspace-root) .project-globals-quick-title {
-  margin: 0;
-  color: var(--color-text-strong);
-  font-size: 14px;
-  font-weight: 700;
-  line-height: 1.35;
-}
-
-:where(.api-workspace-root) .project-globals-quick-subtitle {
-  margin: 4px 0 0;
-  color: var(--color-muted-strong);
-  font-size: 12px;
-  line-height: 1.4;
-}
-
-:where(.api-workspace-root) .project-globals-quick-close {
-  flex: 0 0 auto;
-  width: 32px;
-  height: 32px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-subtle);
-  color: var(--color-muted-strong);
-  font-size: 16px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-:where(.api-workspace-root) .project-globals-quick-close:hover {
-  background: var(--color-surface-hover);
-  color: var(--color-text-strong);
-}
-
-:where(.api-workspace-root) .project-globals-quick-body {
-  flex: 1 1 auto;
-  min-height: 0;
-  padding: 14px;
-  overflow: auto;
-  background: var(--color-surface-subtle);
-}
-
-:where(.api-workspace-root) .project-globals-quick-body .project-globals-panel {
-  min-width: 760px;
-  max-height: none;
-  overflow: visible;
 }
 
 :where(.api-workspace-root) .project-globals-panel-head {

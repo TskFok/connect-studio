@@ -18,6 +18,8 @@ import { FavoritesPanel } from './components/FavoritesPanel';
 import { discardApiQueries, refreshFavorites, refreshHistory, refreshProjects } from './lib/queries';
 import { ProjectTreePanel } from './components/ProjectTreePanel';
 import { ProjectGlobalsPanel } from './components/ProjectGlobalsPanel';
+import { WorkspaceDialog } from '@/components/ui/workspace-dialog';
+import { ApiDialogContext } from './components/dialogs/ApiDialog';
 import { FastTooltip } from './components/FastTooltip/FastTooltip';
 import { useRequestStore } from './stores/requestStore';
 import { useResponseStore } from './stores/responseStore';
@@ -25,7 +27,6 @@ import { useSettingsStore, IDLE_TIMEOUT_OPTIONS } from './stores/settingsStore';
 import { useHttpRequest } from './hooks/useHttpRequest';
 import { useWebSocket } from './hooks/useWebSocket';
 import { useSSE } from './hooks/useSSE';
-import { ApiDialogContext, useEscapeToClose } from './hooks/useEscapeToClose';
 import { useProjectEnvironmentEditor } from './hooks/useProjectEnvironmentEditor';
 import { setupGlobalErrorCollection } from './lib/errorLog';
 import { initDb, getProject } from './lib/db';
@@ -213,7 +214,6 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
     void flushEnvironmentEditor();
   }, [flushEnvironmentEditor]);
 
-  const quickDialog = useEscapeToClose(projectGlobalsQuickEditOpen, closeProjectGlobalsQuickEdit, active);
   const dialogClosers = useRef(new Set<() => void>());
   const [restoreVersion, setRestoreVersion] = useState(0);
 
@@ -413,46 +413,22 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
       className="api-workspace-root"
       onContextMenu={(e) => e.preventDefault()}
     >
-      {projectGlobalsQuickEditOpen && showProjectEnvironmentShortcut && (
-        <div className="modal-overlay api-modal-overlay" role="presentation" onClick={closeProjectGlobalsQuickEdit}>
-          <div
-            ref={quickDialog}
-            className="modal-dialog project-globals-quick-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="project-globals-quick-title"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="project-globals-quick-head">
-              <div>
-                <h2 id="project-globals-quick-title" className="project-globals-quick-title">
-                  项目全局快速编辑
-                </h2>
-                <p className="project-globals-quick-subtitle">
-                  当前环境：{activeProjectEnvironmentName}
-                </p>
-              </div>
-              <button
-                type="button"
-                className="project-globals-quick-close"
-                onClick={closeProjectGlobalsQuickEdit}
-                aria-label="关闭项目全局快速编辑"
-              >
-                ×
-              </button>
-            </div>
-            <div className="project-globals-quick-body">
-              <ProjectGlobalsPanel
-                key={environmentProjectId}
-                context={environmentEditor}
-                keyboardShortcutsEnabled={active}
-              />
-            </div>
-          </div>
-        </div>
-      )}
+      <WorkspaceDialog
+        open={projectGlobalsQuickEditOpen && showProjectEnvironmentShortcut}
+        title="项目全局快速编辑"
+        description={`当前环境：${activeProjectEnvironmentName}`}
+        closeLabel="关闭项目全局快速编辑"
+        panelClassName="max-w-5xl"
+        onClose={closeProjectGlobalsQuickEdit}
+      >
+        <ProjectGlobalsPanel
+          key={environmentProjectId}
+          context={environmentEditor}
+          keyboardShortcutsEnabled={active}
+        />
+      </WorkspaceDialog>
 
-      <ApiDialogContext.Provider key={restoreVersion} value={{ active, closers: dialogClosers.current }}>
+      <ApiDialogContext.Provider key={restoreVersion} value={dialogClosers.current}>
         <aside
           className={`sidebar${sidebarCollapsed ? ' api-sidebar-collapsed' : ''}`}
           style={{ width: sidebarWidth, minWidth: sidebarWidth, maxWidth: sidebarWidth }}
@@ -479,7 +455,6 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
           </div>
           {sideTab === 'projects' && (
             <ProjectTreePanel
-              workspaceActive={active}
               onSelectEnvironmentProject={selectEnvironmentProject}
               onEndpointCountChange={onEndpointCountChange}
             />

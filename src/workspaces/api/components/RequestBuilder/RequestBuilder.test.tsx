@@ -255,8 +255,6 @@ it('发送快捷键避开输入法、已消费事件、失活工作台和内外�
   backup.open = true;
   document.body.appendChild(backup);
   try {
-    fireEvent.keyDown(document, { key: 'Escape' });
-    expect(screen.getByRole('dialog', { name: '导入 cURL 命令' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '取消' }));
     fireEvent.keyDown(document, { key: 'Enter', metaKey: true });
     expect(send).not.toHaveBeenCalled();

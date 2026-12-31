@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { readFileSync } from 'node:fs';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRequestStore } from '../../stores/requestStore';
@@ -66,47 +65,13 @@ beforeEach(async () => {
 });
 
 describe('Body 文件选择', () => {
-  it.each(['light', 'dark'])('%s 主题下文件弹窗固定覆盖视口，文件按钮可点击', (theme) => {
-    const css = (path: string) => readFileSync('src/' + path + '.css', 'utf8');
-    const style = document.createElement('style');
-    style.textContent = [
-      css('styles/main').replace('@import "./tokens.css";', css('styles/tokens')),
-      css('workspaces/api/styles/tokens'),
-      css('workspaces/api/styles/api-workspace'),
-      css('workspaces/api/components/Modal/Modal'),
-      css('workspaces/api/components/FileSelectModal/FileSelectModal'),
-    ].join('\n');
-    document.head.append(style);
-    document.documentElement.dataset.theme = theme;
-    try {
-      openFileModal();
-      const dialog = screen.getByRole('dialog');
-      const overlay = getComputedStyle(dialog.closest('.file-select-overlay')!);
-      expect(overlay.position).toBe('fixed');
-      expect(overlay.inset).toMatch(/^0(px)?$/);
-      expect(overlay.display).toBe('flex');
-      expect(overlay.zIndex).toBe('1000');
-      expect(overlay.alignItems).toBe('center');
-      expect(overlay.justifyContent).toBe('center');
-      const tokens = getComputedStyle(document.documentElement);
-      const token = (name: string) => tokens.getPropertyValue(name).trim().toLowerCase();
-      expect(token('--overlay')).not.toBe('');
-      expect(token('--surface')).not.toBe('');
-      expect(overlay.backgroundColor.toLowerCase()).toBe(token('--overlay'));
-      expect(getComputedStyle(dialog).backgroundColor.toLowerCase()).toBe(token('--surface'));
-      expect(getComputedStyle(localButton()).cursor).toBe('pointer');
-      fireEvent.click(dialog.parentElement!);
-      expect(screen.queryByRole('dialog')).toBeNull();
-      fireEvent.click(screen.getByLabelText('binary'));
-      const button = getComputedStyle(binaryButton());
-      expect(button.cursor).toBe('pointer');
-      expect(button.pointerEvents).not.toBe('none');
-      expect(button.borderTopStyle).toBe('solid');
-      expect(button.flexShrink).toBe('0');
-    } finally {
-      style.remove();
-      document.documentElement.removeAttribute('data-theme');
-    }
+  it('点击文件弹窗外的遮罩关闭弹窗，点击弹窗内部不关闭', () => {
+    openFileModal();
+    const dialog = screen.getByRole('dialog', { name: '选择文件' });
+    fireEvent.click(dialog);
+    expect(dialog).toBeInTheDocument();
+    fireEvent.click(dialog.parentElement!);
+    expect(dialog).not.toBeInTheDocument();
   });
 
   it.each(['Enter', ' '])('按 %j 打开并聚焦本机选择按钮，Esc 关闭并归还焦点', (key) => {

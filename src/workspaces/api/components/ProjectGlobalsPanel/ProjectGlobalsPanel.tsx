@@ -1,12 +1,12 @@
 import { requestWritesPaused } from '../../lib/requestPersistence';
-import { ignoreShortcut, topDialog } from '../../hooks/useEscapeToClose';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { confirm, message } from '@tauri-apps/plugin-dialog';
 import type { KeyValueField, ProjectGlobalVariable, ProjectGlobalVariableTarget } from '../../types';
 import { useRequestStore } from '../../stores/requestStore';
 import type { ProjectEnvironmentEditorContext } from '../../hooks/useProjectEnvironmentEditor';
 import { getProject } from '../../lib/db';
 import { DEFAULT_PROJECT_ENVIRONMENTS, getProjectBaseUrl, getProjectHeaderRows } from '../../lib/projectMerge';
+import { ignoreShortcut, topDialog } from '../../lib/shortcutScope';
 import { FastTooltip } from '../FastTooltip/FastTooltip';
 
 const GLOBAL_AUTOSAVE_DEBOUNCE_MS = 550;
@@ -72,6 +72,7 @@ export function ProjectGlobalsPanel({ context, keyboardShortcutsEnabled = true }
   const updateProjectGlobalConfig = context ? context.updateConfig : updateRequestProjectGlobalConfig;
   const flushProjectGlobalsDraft = context ? context.flush : flushRequestProjectGlobalsDraft;
 
+  const panel = useRef<HTMLDivElement>(null);
   const [projectName, setProjectName] = useState('');
   const [environmentEditMode, setEnvironmentEditMode] = useState<EnvironmentEditMode>(null);
   const [environmentNameDraft, setEnvironmentNameDraft] = useState('');
@@ -97,7 +98,8 @@ export function ProjectGlobalsPanel({ context, keyboardShortcutsEnabled = true }
       if (e.key !== 's' && e.key !== 'S') return;
       if (!(e.metaKey || e.ctrlKey) || ignoreShortcut(e)) return;
       const dialog = topDialog();
-      if (dialog && !(context && dialog.matches('.project-globals-quick-dialog'))) return;
+      // 本面板所在的弹窗不算阻挡。
+      if (dialog && !dialog.contains(panel.current)) return;
       e.preventDefault();
       void (async () => {
         const ok = await flushProjectGlobalsDraft();
@@ -110,7 +112,7 @@ export function ProjectGlobalsPanel({ context, keyboardShortcutsEnabled = true }
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [flushProjectGlobalsDraft, keyboardShortcutsEnabled, context]);
+  }, [flushProjectGlobalsDraft, keyboardShortcutsEnabled]);
 
   useEffect(() => {
     if (currentProjectId == null) {
@@ -282,7 +284,7 @@ export function ProjectGlobalsPanel({ context, keyboardShortcutsEnabled = true }
   if (currentProjectId == null || !projectGlobalConfig) return null;
 
   return (
-    <div className="project-globals-panel">
+    <div ref={panel} className="project-globals-panel">
       <div className="project-globals-panel-head">
         <h3 className="project-globals-panel-title">项目全局</h3>
         <FastTooltip label={projectName}>

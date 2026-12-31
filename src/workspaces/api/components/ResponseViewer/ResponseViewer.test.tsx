@@ -316,15 +316,15 @@ it('响应搜索快捷键忽略输入法、已消费事件和顶层弹窗', () =
   consumed.preventDefault();
   fireEvent(document, consumed);
   expect(screen.queryByPlaceholderText('搜索...')).toBeNull();
-  const overlay = document.createElement('div');
-  overlay.id = 'globalBackupModal';
+  const overlay = document.createElement('dialog');
+  overlay.open = true;
   document.body.appendChild(overlay);
   try {
     check();
-    overlay.hidden = true;
+    overlay.open = false;
     fireEvent.keyDown(document, shortcut);
     expect(screen.getByPlaceholderText('搜索...')).toBeInTheDocument();
-    overlay.hidden = false;
+    overlay.open = true;
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.getByPlaceholderText('搜索...')).toBeInTheDocument();
   } finally {

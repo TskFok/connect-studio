@@ -4,7 +4,7 @@ import { useRequestStore } from '../../stores/requestStore';
 import { useResponseStore } from '../../stores/responseStore';
 import { clearHistory, deleteHistoryById, addFavorite } from '../../lib/db';
 import { refreshFavorites, refreshHistory, useHistoryQuery } from '../../lib/queries';
-import { Modal } from '../Modal';
+import { PromptDialog } from '../dialogs/PromptDialog';
 import { FastTooltip } from '../FastTooltip/FastTooltip';
 import type { HistoryItem } from '../../types';
 import type { Protocol } from '../../types';
@@ -183,7 +183,7 @@ export function HistoryPanel({ protocol, onRefresh }: HistoryPanelProps) {
           ))}
         </ul>
       )}
-      <Modal
+      <PromptDialog
         key={favoriteModal?.id}
         open={!!favoriteModal}
         title="收藏请求"

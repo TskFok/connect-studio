@@ -6,7 +6,7 @@ import type { Shell } from "./shell";
 import type { HostDialogHandle } from "./useHostDialog";
 
 const OPEN_LAYERS =
-  ".mask.is-on, .modal-overlay, .file-select-overlay, [role='dialog'], [role='alertdialog'], [data-radix-popper-content-wrapper]";
+  ".mask.is-on, [role='dialog'], [role='alertdialog'], [data-radix-popper-content-wrapper]";
 
 function isInside(target: EventTarget | null, selector: string): boolean {
   return target instanceof Element && Boolean(target.closest(selector));

@@ -27,10 +27,16 @@ import {
   updateProjectTree,
   useProjectTreeQuery,
 } from '../../lib/queries';
-import { Modal } from '../Modal/Modal';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Checkbox } from '@/components/ui/checkbox';
+import { Input } from '@/components/ui/input';
+import { OptionSelect } from '@/components/ui/option-select';
+import { cn } from '@/lib/utils';
+import { ApiDialog } from '../dialogs/ApiDialog';
+import { PromptDialog } from '../dialogs/PromptDialog';
 import { FastTooltip } from '../FastTooltip/FastTooltip';
 import { parseProjectGlobalConfig } from '../../lib/projectMerge';
-import { useEnterToConfirm } from '../../hooks/useEnterToConfirm';
 import {
   buildAllExpanded,
   loadExpandedModules,
@@ -53,7 +59,6 @@ import {
   type ApixProjectExportFile,
 } from '../../lib/projectImportExport';
 import { buildProjectApiDocHtml } from '../../lib/projectApiDocHtml';
-import '../Modal/Modal.css';
 
 interface ProjectTreeScrollTarget {
   projectId: number;
@@ -62,7 +67,6 @@ interface ProjectTreeScrollTarget {
 }
 
 interface ProjectTreePanelProps {
-  workspaceActive?: boolean;
   onSelectEnvironmentProject?: (project: ProjectRow | null) => void | Promise<boolean>;
   onEndpointCountChange?: (count: number) => void;
 }
@@ -72,13 +76,14 @@ type DeleteConfirmTarget =
   | { kind: 'module'; projectId: number; module: ModuleRow }
   | { kind: 'endpoint'; projectId: number; moduleId: number; endpoint: ApiEndpointRow };
 
+const radioClass = 'flex cursor-pointer items-center gap-2 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60';
+
 function sanitizeFileName(name: string): string {
   const s = name.replace(/[/\\?%*:|"<>]/g, '_').trim();
   return s.slice(0, 80) || 'project';
 }
 
 export function ProjectTreePanel({
-  workspaceActive = true,
   onSelectEnvironmentProject,
   onEndpointCountChange,
 }: ProjectTreePanelProps) {
@@ -519,21 +524,6 @@ export function ProjectTreePanel({
     await refreshProjects();
   };
 
-  const importDialogKeyboard = useEnterToConfirm(
-    importPayload != null, handleConfirmImport, () => setImportPayload(null), workspaceActive
-  );
-  const exportDialogKeyboard = useEnterToConfirm(
-    exportPicker != null, handleConfirmExportPicker, () => setExportPicker(null), workspaceActive
-  );
-  const moveDialogKeyboard = useEnterToConfirm(
-    moveEndpointCtx != null,
-    handleConfirmMoveEndpoint, closeMoveEndpoint, workspaceActive,
-    moveTargetModuleId != null && moveTargetModuleId !== moveEndpointCtx?.moduleId
-  );
-  const deleteDialogKeyboard = useEnterToConfirm(
-    deleteConfirm != null, handleConfirmDelete, () => setDeleteConfirm(null), workspaceActive
-  );
-
   const handleDropModule = async (projectId: number, targetModuleId: number) => {
     if (!dragModuleCtx || dragModuleCtx.projectId !== projectId || dragModuleCtx.moduleId === targetModuleId) return;
     const mods = [...(tree.modulesByProject[projectId] ?? [])];
@@ -595,6 +585,7 @@ export function ProjectTreePanel({
       )
     : moveModuleChoices;
   const currentMoveModule = moveModuleChoices.find(({ module }) => module.id === moveEndpointCtx?.moduleId);
+  const moveDisabled = moveTargetModuleId == null || moveTargetModuleId === moveEndpointCtx?.moduleId;
   const deleteConfirmCopy = deleteConfirm
     ? deleteConfirm.kind === 'project'
       ? {
@@ -686,189 +677,139 @@ export function ProjectTreePanel({
         </div>
       </div>
 
-      {importPayload && (
-        <div
-          className="modal-overlay api-modal-overlay"
-          role="presentation"
-          onClick={() => setImportPayload(null)}
-        >
-          <div
-            {...importDialogKeyboard}
-            className="modal-dialog project-import-dialog"
-            role="dialog"
-            aria-labelledby="project-import-title"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 id="project-import-title" className="modal-title">
-              导入 OpenAPI
-            </h3>
-            <p className="project-import-summary muted">
-              源项目「{importPayload.project.name}」，共 {importPayload.modules.length} 个模块。
-            </p>
-            <div className="project-import-options">
-              <label className="project-import-radio">
-                <input
-                  type="radio"
-                  name="import-mode"
-                  checked={importMode === 'new'}
-                  onChange={() => setImportMode('new')}
-                />
-                新建项目（名称冲突时自动加后缀）
-              </label>
-              <label className="project-import-radio">
-                <input
-                  type="radio"
-                  name="import-mode"
-                  checked={importMode === 'merge'}
-                  onChange={() => setImportMode('merge')}
-                  disabled={tree.projects.length === 0}
-                />
-                合并到已有项目（追加模块与接口）
-              </label>
-            </div>
-            {importMode === 'merge' && tree.projects.length > 0 && (
-              <div className="project-import-target">
-                <span className="project-import-target-label">目标项目</span>
-                <select
-                  className="project-import-select"
-                  value={importTargetId ?? tree.projects[0]?.id ?? ''}
-                  onChange={(e) => setImportTargetId(Number(e.target.value))}
-                >
-                  {tree.projects.map((proj) => (
-                    <option key={proj.id} value={proj.id}>
-                      {proj.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="modal-btn modal-btn-cancel"
-                onClick={() => setImportPayload(null)}
-              >
-                取消
-              </button>
-              <button type="button" className="modal-btn modal-btn-confirm" onClick={() => void handleConfirmImport()}>
-                导入
-              </button>
-            </div>
-          </div>
+      <ApiDialog
+        open={importPayload != null}
+        title="导入 OpenAPI"
+        description={importPayload
+          ? `源项目「${importPayload.project.name}」，共 ${importPayload.modules.length} 个模块。`
+          : undefined}
+        panelClassName="max-w-md"
+        onClose={() => setImportPayload(null)}
+        onConfirm={() => void handleConfirmImport()}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setImportPayload(null)}>取消</Button>
+            <Button onClick={() => void handleConfirmImport()}>导入</Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-3 text-xs">
+          <label className={radioClass}>
+            <input
+              type="radio"
+              name="import-mode"
+              checked={importMode === 'new'}
+              onChange={() => setImportMode('new')}
+            />
+            新建项目（名称冲突时自动加后缀）
+          </label>
+          <label className={radioClass}>
+            <input
+              type="radio"
+              name="import-mode"
+              checked={importMode === 'merge'}
+              onChange={() => setImportMode('merge')}
+              disabled={tree.projects.length === 0}
+            />
+            合并到已有项目（追加模块与接口）
+          </label>
+          {importMode === 'merge' && tree.projects.length > 0 && (
+            <label className="flex items-center gap-2 whitespace-nowrap">
+              目标项目
+              <OptionSelect
+                aria-label="目标项目"
+                value={String(importTargetId ?? tree.projects[0]?.id ?? '')}
+                onChange={(value) => setImportTargetId(Number(value))}
+                options={tree.projects.map((proj) => ({ value: String(proj.id), label: proj.name }))}
+              />
+            </label>
+          )}
         </div>
-      )}
+      </ApiDialog>
 
-      {exportPicker && (
-        <div
-          className="modal-overlay api-modal-overlay"
-          role="presentation"
-          onClick={() => setExportPicker(null)}
-        >
-          <div
-            {...exportDialogKeyboard}
-            className="modal-dialog project-export-dialog"
-            role="dialog"
-            aria-labelledby="project-export-title"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 id="project-export-title" className="modal-title">
-              导出接口文档 HTML · {exportPicker.projectName}
-            </h3>
-            <p className="project-export-hint muted">
-              接口文档会脱敏认证与常见敏感字段，并省略最近响应内容和非结构化请求体。
-              请勾选要导出的模块：
-            </p>
-            {exportPicker.modules.length === 0 ? (
-              <p className="muted">
-                该项目下暂无模块，将生成仅含项目名称的接口文档。
-              </p>
-            ) : (
-              <>
-                <div className="project-export-bulk">
-                  <button
-                    type="button"
-                    className="project-tree-mini-btn"
-                    onClick={() => setExportAllModules(true)}
-                  >
-                    全选
-                  </button>
-                  <button
-                    type="button"
-                    className="project-tree-mini-btn"
-                    onClick={() => setExportAllModules(false)}
-                  >
-                    全不选
-                  </button>
-                </div>
-                <ul className="project-export-module-list">
-                  {exportPicker.modules.map((m) => (
-                    <li key={m.id} className="project-export-module-item">
-                      <label className="project-export-module-label">
-                        <input
-                          type="checkbox"
-                          checked={exportModuleSelection.has(m.id)}
-                          onChange={() => toggleExportModule(m.id)}
-                        />
-                        {m.name}
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-            <div className="modal-actions">
-              <button type="button" className="modal-btn modal-btn-cancel" onClick={() => setExportPicker(null)}>
-                取消
-              </button>
-              <button
-                type="button"
-                className="modal-btn modal-btn-confirm"
-                onClick={() => void handleConfirmExportPicker()}
-              >
-                导出
-              </button>
+      <ApiDialog
+        open={exportPicker != null}
+        title={`导出接口文档 HTML · ${exportPicker?.projectName ?? ''}`}
+        description="接口文档会脱敏认证与常见敏感字段，并省略最近响应内容和非结构化请求体。请勾选要导出的模块："
+        panelClassName="max-w-md"
+        onClose={() => setExportPicker(null)}
+        onConfirm={() => void handleConfirmExportPicker()}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setExportPicker(null)}>取消</Button>
+            <Button onClick={() => void handleConfirmExportPicker()}>导出</Button>
+          </>
+        }
+      >
+        {exportPicker?.modules.length === 0 ? (
+          <p className="text-xs text-muted-foreground">
+            该项目下暂无模块，将生成仅含项目名称的接口文档。
+          </p>
+        ) : (
+          <>
+            <div className="mb-2 flex gap-2">
+              <Button variant="outline" size="compact-sm" onClick={() => setExportAllModules(true)}>全选</Button>
+              <Button variant="outline" size="compact-sm" onClick={() => setExportAllModules(false)}>全不选</Button>
             </div>
-          </div>
-        </div>
-      )}
+            <ul className="max-h-60 list-none divide-x-0 divide-y divide-solid divide-border overflow-y-auto overscroll-none rounded-md border border-border">
+              {exportPicker?.modules.map((m) => (
+                <li key={m.id}>
+                  <Checkbox
+                    className="px-3 py-2 text-xs"
+                    checked={exportModuleSelection.has(m.id)}
+                    onChange={() => toggleExportModule(m.id)}
+                  >
+                    {m.name}
+                  </Checkbox>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
+      </ApiDialog>
 
-      {moveEndpointCtx && (
-        <div className="modal-overlay api-modal-overlay" role="presentation" onClick={closeMoveEndpoint}>
-          <div
-            {...moveDialogKeyboard}
-            className="modal-dialog project-move-dialog"
-            role="dialog"
-            aria-labelledby="project-move-title"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="project-move-header">
-              <h3 id="project-move-title" className="modal-title">
-                移动接口
-              </h3>
-              <p className="project-move-title">移动“{moveEndpointCtx.endpoint.name}”</p>
-              <p className="project-move-hint">搜索并选择新的目标模块，接口会从当前模块移出。</p>
-            </div>
-            <div className="project-move-current-card">
-              <span className="project-move-card-label">当前模块</span>
-              <strong>{currentMoveModule ? `${currentMoveModule.project.name} / ${currentMoveModule.module.name}` : '未知模块'}</strong>
-              <span className="project-move-endpoint-meta">
+      <ApiDialog
+        open={moveEndpointCtx != null}
+        title="移动接口"
+        description="搜索并选择新的目标模块，接口会从当前模块移出。"
+        panelClassName="max-w-md"
+        onClose={closeMoveEndpoint}
+        onConfirm={() => void handleConfirmMoveEndpoint()}
+        confirmDisabled={moveDisabled}
+        footer={
+          <>
+            <Button variant="outline" onClick={closeMoveEndpoint}>取消</Button>
+            <Button disabled={moveDisabled} onClick={() => void handleConfirmMoveEndpoint()}>确认移动</Button>
+          </>
+        }
+      >
+        {moveEndpointCtx && (
+          <div className="flex flex-col gap-3 text-xs">
+            <p className="break-words text-sm font-semibold">移动“{moveEndpointCtx.endpoint.name}”</p>
+            <div className="grid gap-1 rounded-md border border-[var(--accent-border)] bg-accent p-3">
+              <span className="text-[11px] font-semibold text-primary">当前模块</span>
+              <strong className="break-words">
+                {currentMoveModule ? `${currentMoveModule.project.name} / ${currentMoveModule.module.name}` : '未知模块'}
+              </strong>
+              <span className="text-muted-foreground [overflow-wrap:anywhere]">
                 {moveEndpointCtx.endpoint.protocol}
                 {moveEndpointCtx.endpoint.method ? ` · ${moveEndpointCtx.endpoint.method}` : ''}
                 {moveEndpointCtx.endpoint.url ? ` · ${moveEndpointCtx.endpoint.url}` : ''}
               </span>
             </div>
-            <div className="project-move-search">
-              <input
-                type="search"
-                aria-label="搜索目标模块"
-                placeholder="搜索模块或项目"
-                value={moveModuleSearch}
-                onChange={(e) => setMoveModuleSearch(e.target.value)}
-              />
-            </div>
-            <div className="project-move-module-list" role="list" aria-label="目标模块列表">
+            <Input
+              type="search"
+              size="compact"
+              aria-label="搜索目标模块"
+              placeholder="搜索模块或项目"
+              value={moveModuleSearch}
+              onChange={(e) => setMoveModuleSearch(e.target.value)}
+            />
+            <div className="grid max-h-64 gap-2 overflow-y-auto p-0.5" role="list" aria-label="目标模块列表">
               {filteredMoveModuleChoices.length === 0 ? (
-                <p className="project-move-empty muted">没有找到匹配的模块。</p>
+                <p className="rounded-md border border-dashed border-input px-3 py-4 text-center text-muted-foreground">
+                  没有找到匹配的模块。
+                </p>
               ) : (
                 filteredMoveModuleChoices.map(({ endpointCount, module, project }) => {
                   const isCurrent = module.id === moveEndpointCtx.moduleId;
@@ -877,20 +818,24 @@ export function ProjectTreePanel({
                     <button
                       key={module.id}
                       type="button"
-                      className={`project-move-module-item${isSelected ? ' selected' : ''}${isCurrent ? ' current' : ''}`}
+                      className={cn(
+                        'flex w-full items-center justify-between gap-3 rounded-md border border-solid border-border bg-surface px-3 py-2 text-left ui-focus hover:border-[var(--accent-border)] hover:bg-surface-muted',
+                        isSelected && 'border-primary bg-accent hover:border-primary hover:bg-accent'
+                      )}
                       aria-label={`选择目标模块：${module.name}`}
                       aria-pressed={isSelected}
-                      onClick={() => {
+                      onClick={(e) => {
                         setMoveTargetModuleId(module.id);
-                        moveDialogKeyboard.ref.current?.focus();
+                        // 焦点回到弹窗，随后按 Enter 即可确认移动，而不是再次选择。
+                        e.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus();
                       }}
                     >
-                      <span className="project-move-module-main">
-                        <span className="project-move-module-name">{module.name}</span>
-                        <span className="project-move-module-project">{project.name}</span>
+                      <span className="grid min-w-0 gap-0.5">
+                        <span className="truncate font-semibold">{module.name}</span>
+                        <span className="truncate text-[11px] text-muted-foreground">{project.name}</span>
                       </span>
-                      <span className="project-move-module-side">
-                        {isCurrent ? <span className="project-move-current-pill">当前</span> : null}
+                      <span className="flex shrink-0 items-center gap-2 text-muted-foreground">
+                        {isCurrent ? <Badge variant="secondary">当前</Badge> : null}
                         <span>{endpointCount} 个接口</span>
                       </span>
                     </button>
@@ -898,51 +843,27 @@ export function ProjectTreePanel({
                 })
               )}
             </div>
-            <div className="modal-actions project-move-actions">
-              <button type="button" className="modal-btn modal-btn-cancel" onClick={closeMoveEndpoint}>
-                取消
-              </button>
-              <button
-                type="button"
-                className="modal-btn modal-btn-confirm"
-                disabled={moveTargetModuleId == null || moveTargetModuleId === moveEndpointCtx.moduleId}
-                onClick={() => void handleConfirmMoveEndpoint()}
-              >
-                确认移动
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        )}
+      </ApiDialog>
 
-      {deleteConfirmCopy && (
-        <div className="modal-overlay api-modal-overlay" role="presentation" onClick={() => setDeleteConfirm(null)}>
-          <div
-            {...deleteDialogKeyboard}
-            className="modal-dialog project-delete-dialog"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="project-delete-title"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 id="project-delete-title" className="modal-title">
-              {deleteConfirmCopy.title}
-            </h3>
-            <p className="muted">{deleteConfirmCopy.message}</p>
-            <div className="modal-actions">
-              <button type="button" className="modal-btn modal-btn-cancel" onClick={() => setDeleteConfirm(null)}>
-                取消
-              </button>
-              <button type="button" className="modal-btn modal-btn-confirm" onClick={() => void handleConfirmDelete()}>
-                删除
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <ApiDialog
+        open={deleteConfirmCopy != null}
+        title={deleteConfirmCopy?.title ?? ''}
+        panelClassName="max-w-sm"
+        onClose={() => setDeleteConfirm(null)}
+        onConfirm={() => void handleConfirmDelete()}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setDeleteConfirm(null)}>取消</Button>
+            <Button variant="destructive" onClick={() => void handleConfirmDelete()}>删除</Button>
+          </>
+        }
+      >
+        <p className="break-words text-xs leading-5">{deleteConfirmCopy?.message}</p>
+      </ApiDialog>
 
-      <Modal
-        workspaceActive={workspaceActive}
+      <PromptDialog
         open={modalProjectOpen}
         title="新建项目"
         placeholder="项目名称"
@@ -959,8 +880,7 @@ export function ProjectTreePanel({
         }}
       />
 
-      <Modal
-        workspaceActive={workspaceActive}
+      <PromptDialog
         open={modalModuleProjectId != null}
         title="新建模块"
         placeholder="模块名称"
@@ -979,8 +899,7 @@ export function ProjectTreePanel({
         }}
       />
 
-      <Modal
-        workspaceActive={workspaceActive}
+      <PromptDialog
         key={renameProjectTarget ? `rename-proj-${renameProjectTarget.id}` : 'rename-proj'}
         open={renameProjectTarget != null}
         title="重命名项目"
@@ -995,8 +914,7 @@ export function ProjectTreePanel({
         }}
       />
 
-      <Modal
-        workspaceActive={workspaceActive}
+      <PromptDialog
         key={renameModuleCtx ? `rename-mod-${renameModuleCtx.module.id}` : 'rename-mod'}
         open={renameModuleCtx != null}
         title="重命名模块"
