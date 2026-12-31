@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { flushToasts, render, settleToasts } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import StreamConsumerGroups from "./StreamConsumerGroups";
@@ -175,7 +176,7 @@ describe("Stream Consumer Groups", () => {
 
     await waitFor(() => expect(screen.getByRole("button", { name: "删除消费者 consumer-1" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "删除消费者 consumer-1" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
     await waitFor(() => {
       expect(deleteConsumerMock).toHaveBeenCalledWith({
         connection_id: "local",
@@ -187,7 +188,7 @@ describe("Stream Consumer Groups", () => {
 
     await waitFor(() => expect(screen.getByRole("button", { name: "删除 Group" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "删除 Group" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
     await waitFor(() => {
       expect(deleteGroupMock).toHaveBeenCalledWith({
         connection_id: "local",
@@ -239,7 +240,7 @@ describe("Pending Claim", () => {
     fireEvent.change(screen.getByLabelText("目标消费者"), { target: { value: "replacement" } });
     fireEvent.change(screen.getByLabelText("最小空闲时间（毫秒）"), { target: { value: "1000" } });
     fireEvent.click(screen.getByRole("button", { name: "转移选中 Pending" }));
-    fireEvent.click(within(screen.getByRole("alertdialog", { name: "确认转移 Pending" })).getByRole("button", { name: "确认转移" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "确认转移 Pending" })).getByRole("button", { name: "确认转移" }));
     await waitFor(() => expect(claimMock).toHaveBeenCalledOnce());
     vi.useFakeTimers();
     await act(async () => {
@@ -253,6 +254,7 @@ describe("Pending Claim", () => {
     act(() => { vi.advanceTimersByTime(1000); });
     expect(screen.getByRole("status")).toHaveTextContent("已转移 1 / 1 条");
     act(() => { vi.advanceTimersByTime(2000); });
+    settleToasts();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
@@ -264,7 +266,7 @@ describe("Pending Claim", () => {
     fireEvent.click(screen.getByLabelText("选择 Pending 1-0"));
     fireEvent.change(screen.getByLabelText("目标消费者"), { target: { value: "replacement" } });
     fireEvent.click(screen.getByRole("button", { name: "转移选中 Pending" }));
-    fireEvent.click(within(screen.getByRole("alertdialog", { name: "确认转移 Pending" })).getByRole("button", { name: "确认转移" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "确认转移 Pending" })).getByRole("button", { name: "确认转移" }));
     await waitFor(() => expect(claimMock).toHaveBeenCalledOnce());
     vi.useFakeTimers();
     await act(async () => {
@@ -274,6 +276,7 @@ describe("Pending Claim", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("已转移 0 / 1 条");
     });
     act(() => { vi.advanceTimersByTime(3000); });
+    settleToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -284,7 +287,7 @@ describe("Pending Claim", () => {
     fireEvent.click(screen.getByLabelText("选择 Pending 1-0"));
     fireEvent.change(screen.getByLabelText("目标消费者"), { target: { value: "replacement" } });
     fireEvent.click(screen.getByRole("button", { name: "转移选中 Pending" }));
-    fireEvent.click(within(screen.getByRole("alertdialog", { name: "确认转移 Pending" })).getByRole("button", { name: "确认转移" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "确认转移 Pending" })).getByRole("button", { name: "确认转移" }));
     expect(await screen.findByRole("alert")).not.toHaveTextContent("secret");
     expect(screen.getByLabelText("选择 Pending 1-0")).toBeChecked();
     expect(screen.getByLabelText("目标消费者")).toHaveValue("replacement");
@@ -297,12 +300,13 @@ describe("Pending Claim", () => {
     fireEvent.click(screen.getByLabelText("选择 Pending 1-0"));
     fireEvent.change(screen.getByLabelText("目标消费者"), { target: { value: "replacement" } });
     fireEvent.click(screen.getByRole("button", { name: "转移选中 Pending" }));
-    fireEvent.click(within(screen.getByRole("alertdialog", { name: "确认转移 Pending" })).getByRole("button", { name: "确认转移" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "确认转移 Pending" })).getByRole("button", { name: "确认转移" }));
     await waitFor(() => expect(claimMock).toHaveBeenCalledOnce());
     rerender(<StreamConsumerGroups connectionId="local" streamKey="other" />);
     await waitFor(() => expect(screen.getByLabelText("目标消费者")).toHaveValue(""));
     response.resolve(["1-0"]);
     await waitFor(() => expect(screen.getByRole("button", { name: "刷新 Groups" })).not.toBeDisabled());
+    await flushToasts();
     expect(screen.queryByText(/已转移/)).not.toBeInTheDocument();
   });
   it("离开并返回同一键后仍丢弃旧 Claim", async () => {
@@ -312,7 +316,7 @@ describe("Pending Claim", () => {
     fireEvent.click(screen.getByLabelText("选择 Pending 1-0"));
     fireEvent.change(screen.getByLabelText("目标消费者"), { target: { value: "replacement" } });
     fireEvent.click(screen.getByRole("button", { name: "转移选中 Pending" }));
-    fireEvent.click(within(screen.getByRole("alertdialog", { name: "确认转移 Pending" })).getByRole("button", { name: "确认转移" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "确认转移 Pending" })).getByRole("button", { name: "确认转移" }));
     await waitFor(() => expect(claimMock).toHaveBeenCalledOnce());
     rerender(<StreamConsumerGroups connectionId="local" streamKey="other" />);
     await screen.findByText("1-0");
@@ -321,6 +325,7 @@ describe("Pending Claim", () => {
     const groupRequests = getGroupsMock.mock.calls.length;
     await act(async () => { response.resolve(["1-0"]); await response.promise; });
     expect(getGroupsMock).toHaveBeenCalledTimes(groupRequests);
+    await flushToasts();
     expect(screen.queryByText(/已转移/)).not.toBeInTheDocument();
   });
 
@@ -352,7 +357,7 @@ describe.each([
     fireEvent.change(screen.getByLabelText("目标消费者"), { target: { value: "replacement" } });
     fireEvent.change(screen.getByLabelText("最小空闲时间（毫秒）"), { target: { value: "1000" } });
     fireEvent.click(screen.getByRole("button", { name: label }));
-    expect(screen.getByRole("alertdialog", { name: title })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: title })).toBeInTheDocument();
     return view;
   }
 
@@ -361,13 +366,13 @@ describe.each([
     api.mockReturnValue(response.promise);
     await prepare();
     expect(api).not.toHaveBeenCalled();
-    const approve = within(screen.getByRole("alertdialog")).getByRole("button", { name: accept });
+    const approve = within(screen.getByRole("dialog")).getByRole("button", { name: accept });
     await act(async () => {
       fireEvent.click(approve);
       fireEvent.click(screen.getByRole("button", { name: label }));
     });
     expect(api).toHaveBeenCalledExactlyOnceWith(payload);
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: label })).toBeDisabled();
     expect(window.confirm).not.toHaveBeenCalled();
     await act(async () => { response.resolve(result); await response.promise; });
@@ -375,15 +380,15 @@ describe.each([
 
   it("取消后保留选择并且不发请求", async () => {
     await prepare();
-    await act(async () => { fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "取消" })); });
+    await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" })); });
     expect(api).not.toHaveBeenCalled();
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(screen.getByLabelText("选择 Pending 1-0")).toBeChecked();
   });
 
   it.each(["连接", "键", "Group", "Pending 选择", "目标消费者", "空闲时间", "刷新"])("等待确认时%s变化取消旧操作", async (change) => {
     const { rerender } = await prepare();
-    const approve = within(screen.getByRole("alertdialog")).getByRole("button", { name: accept });
+    const approve = within(screen.getByRole("dialog")).getByRole("button", { name: accept });
     if (change === "连接") rerender(<StreamConsumerGroups connectionId="other" streamKey="events" />);
     else if (change === "键") rerender(<StreamConsumerGroups connectionId="local" streamKey="other" />);
     else if (change === "Group") fireEvent.change(screen.getByLabelText("选择 Consumer Group"), { target: { value: "alerts" } });
@@ -392,14 +397,14 @@ describe.each([
     else if (change === "空闲时间") fireEvent.change(screen.getByLabelText("最小空闲时间（毫秒）"), { target: { value: "2000" } });
     else fireEvent.click(screen.getByRole("button", { name: "刷新 Groups" }));
     await act(async () => { fireEvent.click(approve); });
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(api).not.toHaveBeenCalled();
   });
 
   it("点击确认后立即切换目标也不会提交旧请求", async () => {
     const { rerender } = await prepare();
     await act(async () => {
-      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: accept }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: accept }));
       rerender(<StreamConsumerGroups connectionId="local" streamKey="other" />);
     });
     expect(api).not.toHaveBeenCalled();
@@ -409,13 +414,14 @@ describe.each([
     const response = deferred<number | string[]>();
     api.mockReturnValue(response.promise);
     const { rerender } = await prepare();
-    await act(async () => { fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: accept })); });
+    await act(async () => { fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: accept })); });
     expect(api).toHaveBeenCalledExactlyOnceWith(payload);
     rerender(<StreamConsumerGroups connectionId="local" streamKey="other" />);
     await screen.findByText("1-0");
     const groupRequests = getGroupsMock.mock.calls.length;
     await act(async () => { response.resolve(result); await response.promise; });
     expect(getGroupsMock).toHaveBeenCalledTimes(groupRequests);
+    await flushToasts();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "刷新 Groups" })).toBeEnabled();
   });

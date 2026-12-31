@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { flushToasts, render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ConnectionProfile, SaveConnectionInput } from "../../lib/types";
@@ -27,7 +28,7 @@ function deferred<T>() {
 }
 
 function approveClear() {
-  fireEvent.click(within(screen.getByRole("alertdialog", { name: clearLabel })).getByRole("button", { name: "确认清除" }));
+  fireEvent.click(within(screen.getByRole("dialog", { name: clearLabel })).getByRole("button", { name: "确认清除" }));
 }
 
 beforeEach(() => {
@@ -81,7 +82,7 @@ describe("编辑连接时清除 SSH 主机信任", () => {
       file.click();
       fireEvent.submit(save.closest("form")!);
     });
-    const dialog = screen.getByRole("alertdialog", { name: clearLabel });
+    const dialog = screen.getByRole("dialog", { name: clearLabel });
     expect(dialog).toHaveTextContent("手动填写且已信任的 SSH 主机");
     expect(dialog).toHaveTextContent("终端工作台的主机");
     expect(dialog).toHaveTextContent("重新确认主机指纹");
@@ -113,10 +114,10 @@ describe("编辑连接时清除 SSH 主机信任", () => {
     render(<ConnectionForm initial={profile} onSaved={vi.fn()} onCancel={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: clearLabel }));
     await act(async () => {
-      if (action === "取消") fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "取消" }));
+      if (action === "取消") fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
       else fireEvent.keyDown(document, { key: "Escape" });
     });
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: clearLabel })).toBeEnabled();
     expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
@@ -125,14 +126,14 @@ describe("编辑连接时清除 SSH 主机信任", () => {
   it.each(["卸载", "切换连接", "切换后返回原连接"])("等待确认时%s取消旧操作", async (change) => {
     const view = render(<ConnectionForm initial={profile} onSaved={vi.fn()} onCancel={vi.fn()} />);
     fireEvent.click(screen.getByRole("button", { name: clearLabel }));
-    const approve = within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认清除" });
+    const approve = within(screen.getByRole("dialog")).getByRole("button", { name: "确认清除" });
     await act(async () => {
       if (change === "卸载") view.unmount();
       else view.rerender(<ConnectionForm initial={{ ...profile, id: "second" }} onSaved={vi.fn()} onCancel={vi.fn()} />);
     });
     if (change === "切换后返回原连接") view.rerender(<ConnectionForm initial={profile} onSaved={vi.fn()} onCancel={vi.fn()} />);
     await act(async () => { fireEvent.click(approve); });
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(invokeMock).not.toHaveBeenCalled();
   });
 
@@ -149,14 +150,15 @@ describe("编辑连接时清除 SSH 主机信任", () => {
     fireEvent.click(screen.getByRole("button", { name: clearLabel }));
     approveClear();
     expect(await screen.findByRole("alert")).toHaveTextContent("SSH 主机信任记录清除失败，请稍后重试。");
-    expect(screen.getByRole("alert")).not.toHaveTextContent("private");
+    expect(await screen.findByRole("alert")).not.toHaveTextContent("private");
+    await flushToasts();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: clearLabel })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: clearLabel }));
     expect(invokeMock).toHaveBeenCalledOnce();
     approveClear();
     expect(await screen.findByRole("status")).toHaveTextContent("已清除手动 SSH 主机的信任记录");
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     expect(invokeMock).toHaveBeenCalledTimes(2);
   });
 
@@ -172,7 +174,7 @@ describe("编辑连接时清除 SSH 主机信任", () => {
       clear.click();
     });
     expect(clear).toBeDisabled();
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(invokeMock.mock.calls.some(([command]) => command === "clear_ssh_known_hosts")).toBe(false);
     await act(async () => { pending.resolve(action === "保存" ? profile : action === "测试连接" ? { server_version: "8.4.0" } : null); });
     expect(clear).toBeEnabled();

@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { flushToasts, render } from "../../test/render";
 import { afterEach, expect, it, vi } from "vitest";
 import BulkTaskPanel from "./BulkTaskPanel";
 import { BULK_TASK_FINISHED, BULK_TASKS_CHANGED, cancelBulkTask, listBulkTasks, type BulkTask } from "./bulkTaskApi";
@@ -28,6 +29,7 @@ it("轮询失败会继续读取，第一次就完成的任务也发出完成通�
   render(<BulkTaskPanel />);
   await waitFor(() => expect(finished).toHaveBeenCalledTimes(1), { timeout: 2000 });
   expect(screen.queryByText(/后台任务（/)).not.toBeInTheDocument();
+  await flushToasts();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   window.removeEventListener("redix-bulk-task-finished", finished);
 });
@@ -108,5 +110,6 @@ it("后台任务状态读取失败时也可以手动关闭面板", async () => {
   expect(await screen.findByRole("alert")).toHaveTextContent("后台任务状态读取失败");
   fireEvent.click(screen.getByRole("button", { name: "关闭后台任务" }));
   expect(screen.queryByText(/后台任务（/)).not.toBeInTheDocument();
+  await flushToasts();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });

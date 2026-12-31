@@ -1,0 +1,62 @@
+/**
+ * Redis 各页面重复使用的版式类名。只收录三个以上文件共用的组合；
+ * 控件外观由 `src/components/ui` 决定，不在这里定义。
+ */
+
+/** 标题上方的英文小标签。 */
+export const eyebrowClass =
+  "mb-1.5 mt-0 font-mono text-[10px] font-semibold uppercase leading-tight tracking-[0.12em] text-primary";
+
+export const pageHeadingClass =
+  "mb-5 flex items-start justify-between gap-5 [&_h2]:m-0 [&_h2]:text-xl [&_h2]:font-medium [&_h2]:tracking-tight";
+
+export const pageDescriptionClass =
+  "mb-0 mt-1.5 max-w-[66ch] text-xs leading-normal text-muted-foreground";
+
+export const panelClass =
+  "min-w-0 rounded-md border border-border bg-surface p-4 shadow-sm";
+
+export const panelHeadingClass =
+  "flex items-start justify-between gap-4 [&_:is(h2,h3)]:m-0 [&_:is(h2,h3)]:text-sm [&_:is(h2,h3)]:font-semibold";
+
+/** 面板内的次级卡片。 */
+export const cardClass =
+  "grid min-w-0 gap-2.5 rounded-sm border border-border bg-surface-subtle p-3";
+
+export const helpClass =
+  "mb-0 mt-1.5 text-[11px] leading-normal text-muted-foreground";
+
+/** 空数据与加载中的说明文字。 */
+export const emptyTextClass =
+  "mb-0 mt-4 text-xs leading-normal text-muted-foreground";
+
+export const metaClass = "font-mono text-[11px] text-muted-foreground";
+
+export const tagClass =
+  "inline-block shrink-0 rounded-sm border border-border bg-accent px-2 py-1 font-mono text-[11px] leading-normal text-primary";
+
+export const formActionsClass = "flex flex-wrap items-center gap-2";
+
+export const itemListClass =
+  "m-0 grid list-none gap-2 p-0 [&>li]:flex [&>li]:items-center [&>li]:justify-between [&>li]:gap-3 [&>li]:rounded-sm [&>li]:border [&>li]:border-border [&>li]:bg-surface-subtle [&>li]:p-2.5 [&>li]:text-xs [&_span]:text-[11px] [&_span]:text-muted-foreground [&_strong]:font-mono";
+
+export const infoGridClass =
+  "mx-0 mb-4 mt-0 grid grid-cols-4 gap-2.5 [&>div]:min-w-0 [&>div]:rounded-sm [&>div]:border [&>div]:border-border [&>div]:bg-surface-subtle [&>div]:px-2.5 [&>div]:py-2 [&_dd]:mx-0 [&_dd]:mb-0 [&_dd]:mt-1 [&_dd]:truncate [&_dd]:font-mono [&_dd]:text-[11px] [&_dt]:text-[11px] [&_dt]:text-muted-foreground";
+
+export const tableWrapClass = "mt-4 max-w-full overflow-x-auto overscroll-x-contain";
+
+export const tableClass =
+  "w-full border-collapse text-xs tabular-nums [&_:is(th,td)]:border-b [&_:is(th,td)]:border-border [&_:is(th,td)]:px-2.5 [&_:is(th,td)]:py-2.5 [&_:is(th,td)]:text-left [&_:is(th,td)]:align-top [&_caption]:px-3 [&_caption]:py-2.5 [&_caption]:text-left [&_caption]:text-[11px] [&_caption]:text-muted-foreground [&_tbody_th]:font-medium [&_tbody_tr:last-child>*]:border-b-0 [&_thead_th]:whitespace-nowrap [&_thead_th]:bg-surface-subtle [&_thead_th]:text-[11px] [&_thead_th]:font-medium [&_thead_th]:text-muted-foreground";
+
+export const codeBlockClass =
+  "m-0 overflow-auto whitespace-pre-wrap rounded-sm border border-border bg-surface-subtle p-3 font-mono text-[11px] leading-relaxed [overflow-wrap:anywhere]";
+
+/** 页面内的状态说明与错误说明，配合 `role="status"`、`role="alert"` 使用。 */
+export const statusNoticeClass =
+  "my-3 border-l-2 border-primary bg-surface-subtle px-3 py-2.5 text-xs leading-normal text-muted-foreground";
+
+export const errorNoticeClass =
+  "my-3 border-l-2 border-destructive bg-surface-subtle px-3 py-2.5 text-xs leading-normal text-muted-foreground";
+
+export const dangerNoticeClass =
+  "m-0 rounded-sm border border-destructive-border bg-destructive-soft px-3 py-2.5 text-xs leading-normal text-[var(--status-danger-text)]";

@@ -1,4 +1,5 @@
-import { fireEvent, render, screen, cleanup } from "@testing-library/react";
+import { fireEvent, screen, cleanup } from "@testing-library/react";
+import { render } from "../../test/render";
 import { afterEach, expect, it, vi } from "vitest";
 import KeyList from "./KeyList";
 

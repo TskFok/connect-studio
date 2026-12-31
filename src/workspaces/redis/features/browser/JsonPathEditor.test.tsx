@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { expectInToast, render } from "../../test/render";
 import { useLayoutEffect } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -142,21 +143,21 @@ describe("JsonPathEditor", () => {
       target: { value: "   " },
     });
     fireEvent.click(screen.getByRole("button", { name: "保存路径" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("JSON 值不能为空");
+    expectInToast(await screen.findByText(/JSON 值不能为空/));
     expect(onMutate).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText("路径 JSON 值"), {
       target: { value: '{"name":"Bob"}' },
     });
     fireEvent.click(screen.getByRole("button", { name: "数组追加" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("数组追加需要 JSON 数组");
+    expectInToast(await screen.findByText(/数组追加需要 JSON 数组/));
     expect(onMutate).not.toHaveBeenCalled();
 
     fireEvent.change(screen.getByLabelText("JSON Path"), {
       target: { value: " " },
     });
     fireEvent.click(screen.getByRole("button", { name: "删除路径" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("JSON Path 不能为空");
+    expectInToast(await screen.findByText(/JSON Path 不能为空/));
     expect(onMutate).not.toHaveBeenCalled();
   });
 
@@ -277,7 +278,7 @@ describe("JsonPathEditor", () => {
       />,
     );
 
-    expect(screen.getByRole("alert")).toHaveTextContent("未找到匹配的 JSON Path。");
+    expectInToast(await screen.findByText("未找到匹配的 JSON Path。"));
   });
 
   it("区分缺失路径和真实 JSON null", async () => {
@@ -312,7 +313,7 @@ describe("JsonPathEditor", () => {
       target: { value: "$.missing" },
     });
     fireEvent.click(screen.getByRole("button", { name: "读取路径" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("未找到匹配的 JSON Path。");
+    expectInToast(await screen.findByText("未找到匹配的 JSON Path。"));
     expect(screen.queryByLabelText("路径读取结果")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("JSON Path"), {
@@ -322,7 +323,7 @@ describe("JsonPathEditor", () => {
     expect(await screen.findByLabelText("路径读取结果")).toHaveTextContent("null");
   });
 
-  it("busy 时禁用输入和按钮，异步错误显示在编辑器内", () => {
+  it("busy 时禁用输入和按钮，异步错误显示在编辑器内", async () => {
     render(
       <JsonPathEditor
         value={rootValue}
@@ -339,6 +340,6 @@ describe("JsonPathEditor", () => {
     expect(screen.getByRole("button", { name: "保存路径" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "数组追加" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "删除路径" })).toBeDisabled();
-    expect(screen.getByRole("alert")).toHaveTextContent("读取 JSON Path 失败");
+    expect(await screen.findByRole("alert")).toHaveTextContent("读取 JSON Path 失败");
   });
 });

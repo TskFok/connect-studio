@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { flushToasts, render } from "../../test/render";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useAnalysisTask } from "./useAnalysisTask";
 import * as api from "./analysisTasksApi";
@@ -45,6 +46,7 @@ it("轮询临时失败后仍继续读取并恢复完成结果", async () => {
   render(<Harness />);
   expect(await screen.findByRole("alert")).toHaveTextContent("继续重试");
   expect(await screen.findByText("结果 0", {}, { timeout: 2500 })).toBeInTheDocument();
+  await flushToasts();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 

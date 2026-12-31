@@ -1,5 +1,7 @@
 import { useEffect, useState, type ComponentType } from "react";
 import { reportWorkspaceError } from "../../../components/workspace-error-boundary/renderErrors";
+import { Button } from "@/components/ui/button";
+import { errorNoticeClass, statusNoticeClass } from "./classNames";
 
 /**
  * 首次渲染时才加载页面模块，加载过的页面再次打开时直接渲染。
@@ -42,20 +44,20 @@ export function createLazyPage<Props extends object>(
     if (props.active === false) return null;
     if (status === "failed") {
       return (
-        <div role="alert">
-          <p>{label} 页面加载失败。</p>
-          <button
-            type="button"
-            className="button button-secondary"
+        <div role="alert" className={errorNoticeClass}>
+          <p className="mb-2 mt-0">{label} 页面加载失败。</p>
+          <Button
+            variant="outline"
+            size="compact"
             onClick={() => setStatus("loading")}
           >
             重试
-          </button>
+          </Button>
         </div>
       );
     }
     return (
-      <p className="loading-state" role="status">
+      <p role="status" className={statusNoticeClass}>
         正在加载 {label}…
       </p>
     );

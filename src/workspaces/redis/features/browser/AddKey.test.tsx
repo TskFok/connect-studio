@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { render, settleToasts } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CreateArrayInput, CreateKeyInput, CreateVectorSetInput, KeyValue, RedisValue } from "../../lib/types";
@@ -225,12 +226,15 @@ describe("AddKey 示例数据", () => {
   });
 
   it("填充示例后清除之前的编码错误", () => {
+    vi.useFakeTimers();
     renderAddKey();
     fireEvent.change(screen.getByLabelText("键名编码"), { target: { value: "hex" } });
     fireEvent.change(screen.getByLabelText("键名"), { target: { value: "GG" } });
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));
+    settleToasts();
     expect(screen.getByRole("alert")).toHaveTextContent(/Hex/i);
     fillExample();
+    settleToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -240,14 +244,17 @@ describe("AddKey 示例数据", () => {
     fireEvent.change(screen.getByLabelText("键名编码"), { target: { value: "hex" } });
     fireEvent.change(screen.getByLabelText("键名"), { target: { value: "GG" } });
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));
+    settleToasts();
     expect(screen.getByRole("alert")).toHaveTextContent(/Hex/i);
 
     act(() => { vi.advanceTimersByTime(2000); });
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));
     act(() => { vi.advanceTimersByTime(1000); });
+    settleToasts();
     expect(screen.getByRole("alert")).toHaveTextContent(/Hex/i);
 
     act(() => { vi.advanceTimersByTime(2000); });
+    settleToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -275,7 +282,7 @@ describe("AddKey 示例数据", () => {
     fireEvent.change(screen.getByLabelText("集合值编码"), { target: { value: "base64" } });
     fireEvent.change(screen.getByLabelText("集合值（JSON 数组）"), { target: { value: '[{"field":"/w==","value":"%%%"}]' } });
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(/Base64/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Base64/);
     expect(createKeyMock).not.toHaveBeenCalled();
     fireEvent.change(screen.getByLabelText("集合值（JSON 数组）"), { target: { value: '[{"field":"/w==","value":""},{"field":"","value":"gA=="}]' } });
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));
@@ -298,7 +305,7 @@ describe("AddKey 示例数据", () => {
     fireEvent.change(screen.getByLabelText("键名编码"), { target: { value: "utf8" } });
     expect(screen.getByLabelText("键名编码")).toHaveValue("hex");
     expect(input).toHaveValue(before);
-    expect(screen.getByRole("alert")).toHaveTextContent(/单行输入/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/单行输入/);
     expect(createKeyMock).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: after } });
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));

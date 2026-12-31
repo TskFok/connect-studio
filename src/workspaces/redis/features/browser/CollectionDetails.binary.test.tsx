@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CollectionDetails from "./CollectionDetails";
 import { displayBytes, keyFromBytes, type RedisBytes } from "../../lib/redisBytes";
@@ -8,7 +9,7 @@ const { invokeMock } = vi.hoisted(() => ({ invokeMock: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock }));
 const binary = { base64: "/wCA" };
 const page = (id: RedisBytes = binary, value: RedisBytes = binary): CollectionPage => ({ entries: [{ id, value, score: 2, ttl_ms: 1000 }], next_cursor: "0", has_more: false, total: "1", ttl_ms: -1, hash_field_ttl_supported: true });
-const accept = (name: string) => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name }));
+const accept = (name: string) => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name }));
 const writes = () => invokeMock.mock.calls.filter(([command]) => command === "mutate_collection");
 
 describe("集合二进制编辑", () => {
@@ -63,8 +64,8 @@ describe("集合二进制编辑", () => {
     expect(screen.getByLabelText("字段名编码")).toHaveValue("hex");
     expect(screen.getByLabelText("字段名")).toHaveValue("F");
     fireEvent.click(screen.getByRole("button", { name: "添加" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(/Hex/);
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(); expect(writes()).toHaveLength(0);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Hex/);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument(); expect(writes()).toHaveLength(0);
     fireEvent.change(screen.getByLabelText("字段名"), { target: { value: "" } });
     fireEvent.click(screen.getByRole("button", { name: "添加" })); accept("确认添加");
     await waitFor(() => expect(writes()[0]?.[1]).toEqual({ input: { connection_id: "local", key: "h", mutation: { operation: "hash_set", field: "", value: "" } } }));
@@ -82,7 +83,7 @@ describe("集合二进制编辑", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "搜索" })).toBeEnabled());
     fireEvent.change(screen.getByLabelText("字段匹配模式"), { target: { value: "%%%" } });
     fireEvent.click(screen.getByRole("button", { name: "搜索" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(/Base64/); expect(invokeMock).toHaveBeenCalledTimes(2);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Base64/); expect(invokeMock).toHaveBeenCalledTimes(2);
   });
   it.each(["hash", "set", "zset"] as CollectionKind[])("%s 单行字段或成员拒绝UTF8换行转换，编辑后发送原始换行", async (kind) => {
     invokeMock.mockResolvedValue(page());
@@ -96,7 +97,7 @@ describe("集合二进制编辑", () => {
     fireEvent.change(screen.getByLabelText(`${label}编码`), { target: { value: "utf8" } });
     expect(screen.getByLabelText(`${label}编码`)).toHaveValue("hex");
     expect(input).toHaveValue("61 0a 62");
-    expect(screen.getByRole("alert")).toHaveTextContent(/单行输入/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/单行输入/);
     expect(writes()).toHaveLength(0);
     fireEvent.change(input, { target: { value: "61 0a 63" } });
     fireEvent.click(screen.getByRole("button", { name: "添加" })); accept("确认添加");
@@ -115,7 +116,7 @@ describe("集合二进制编辑", () => {
     fireEvent.change(screen.getByLabelText("匹配模式编码"), { target: { value: "utf8" } });
     expect(screen.getByLabelText("匹配模式编码")).toHaveValue("hex");
     expect(input).toHaveValue("61 0d 0a 62");
-    expect(screen.getByRole("alert")).toHaveTextContent(/单行输入/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/单行输入/);
     expect(invokeMock).toHaveBeenCalledTimes(1);
     fireEvent.change(input, { target: { value: "61 0d 0a 63" } });
     fireEvent.click(screen.getByRole("button", { name: "搜索" }));

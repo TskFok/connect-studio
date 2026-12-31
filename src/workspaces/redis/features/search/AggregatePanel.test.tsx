@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { flushToasts, render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AggregatePanel } from "./AggregatePanel";
 import type { SearchAggregateResult } from "./aggregateApi";
@@ -52,6 +53,7 @@ describe("受限聚合面板", () => {
     run();
     await screen.findByText("新结果");
     await act(async () => reject({ message: "secret password" }));
+    await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
   it("失败使用固定错误且可重试当前分页", async () => {
@@ -66,11 +68,11 @@ describe("受限聚合面板", () => {
     await screen.findByText("第二页");
     expect(aggregateSearch).toHaveBeenLastCalledWith(expect.objectContaining({ offset: 50 }));
   });
-  it("拒绝通配符LOAD和超限字段，禁用状态不调用后端", () => {
+  it("拒绝通配符LOAD和超限字段，禁用状态不调用后端", async () => {
     const { rerender } = render(<AggregatePanel connectionId="local" index="idx" />);
     fireEvent.change(screen.getByLabelText("加载字段"), { target: { value: "*" } });
     run();
-    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(aggregateSearch).not.toHaveBeenCalled();
     rerender(<AggregatePanel connectionId="local" index="idx" enabled={false} />);
     expect(screen.getByRole("button", { name: "运行聚合" })).toBeDisabled();

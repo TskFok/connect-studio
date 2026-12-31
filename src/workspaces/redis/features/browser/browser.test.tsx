@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { flushToasts, render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import BrowserPage from "./BrowserPage";
@@ -231,7 +232,7 @@ describe("Redis Browser", () => {
     expect(scanAllKeysMock).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     expect(screen.queryByText("没有匹配的键。")).not.toBeInTheDocument();
     expect(screen.getByText("键列表加载失败，请刷新重试。")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "刷新键列表" })).toBeEnabled();
@@ -246,6 +247,7 @@ describe("Redis Browser", () => {
     await act(async () => retry.resolve([]));
     expect(screen.getByText("没有匹配的键。")).toBeInTheDocument();
     expect(screen.queryByText("键列表加载失败，请刷新重试。")).not.toBeInTheDocument();
+    await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -480,7 +482,7 @@ describe("Redis Browser", () => {
     fireEvent.click(screen.getByRole("button", { name: "刷新键列表" }));
 
     const listPanel = screen.getByRole("region", { name: "键列表" });
-    expect(within(listPanel).getByRole("status")).toHaveTextContent("正在扫描键…");
+    expect(await within(listPanel).findByRole("status")).toHaveTextContent("正在扫描键…");
     expect(screen.getByRole("button", { name: "刷新键列表" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "新增键" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "user:1" })).not.toBeInTheDocument();
@@ -844,7 +846,7 @@ describe("Redis Browser", () => {
     fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
     keyCount = 0;
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
 
     expect(await screen.findByRole("option", { name: "DB 0（0 keys）" })).toBeInTheDocument();
   });
@@ -929,6 +931,7 @@ describe("Redis Browser", () => {
     expect(scanAllKeysMock).toHaveBeenCalledTimes(2);
     expect(screen.getByRole("button", { name: "other" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "展开前缀 user:" })).not.toBeInTheDocument();
+    await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByText("正在扫描键…")).not.toBeInTheDocument();
   });
@@ -943,7 +946,7 @@ describe("Redis Browser", () => {
     expect(screen.queryByRole("list", { name: "Redis 键树" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "展开前缀 user:" })).not.toBeInTheDocument();
     await act(async () => pending.reject({ code: "CONNECTION_FAILED" }));
-    expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "展开前缀 user:" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "刷新键列表" })).toBeEnabled();
   });
@@ -1019,7 +1022,7 @@ describe("Redis Browser", () => {
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
 
     expect(deleteKeyMock).not.toHaveBeenCalled();
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
 
     await waitFor(() => {
       expect(deleteKeyMock).toHaveBeenCalledWith({
@@ -1042,10 +1045,10 @@ describe("Redis Browser", () => {
     fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
 
-    const dialog = screen.getByRole("alertdialog", { name: "确认删除" });
+    const dialog = screen.getByRole("dialog", { name: "确认删除" });
     expect(dialog).toHaveTextContent("user:1");
     await act(async () => { fireEvent.click(within(dialog).getByRole("button", { name: "取消" })); });
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(deleteKeyMock).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "删除" })).not.toBeDisabled();
   });
@@ -1061,7 +1064,7 @@ describe("Redis Browser", () => {
     fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
     expect(deleteKeyMock).not.toHaveBeenCalled();
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
 
     await waitFor(() => {
       expect(deleteKeyMock).toHaveBeenCalledWith({
@@ -1079,9 +1082,9 @@ describe("Redis Browser", () => {
     await screen.findByDisplayValue("Alice");
     fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
-    const approve = within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" });
+    const approve = within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" });
     rerender(<KeyDetails {...props} connectionId={scope === "连接" ? "other" : "local"} detail={scope === "键" ? { ...stringDetail, key: "other" } : stringDetail} />);
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await act(async () => { fireEvent.click(approve); });
     expect(deleteKeyMock).not.toHaveBeenCalled();
     expect(onDeleted).not.toHaveBeenCalled();
@@ -1217,7 +1220,7 @@ describe("Redis Browser", () => {
     await screen.findByDisplayValue("Alice");
     fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
     await waitFor(() => expect(deleteKeyMock).toHaveBeenCalledOnce());
     unmount();
     deletion.resolve();
@@ -1299,7 +1302,7 @@ describe("Redis Browser", () => {
     ]);
   });
 
-  it("四类集合为空时阻止保存并显示 inline alert", () => {
+  it("四类集合为空时阻止保存并显示 inline alert", async () => {
     const cases: Array<{ value: RedisValue; remove: string }> = [
       {
         value: { Hash: { fields: [{ field: "field", value: "value" }] } },
@@ -1335,7 +1338,7 @@ describe("Redis Browser", () => {
       fireEvent.click(screen.getByRole("button", { name: testCase.remove }));
       fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
-      expect(screen.getByRole("alert")).toHaveTextContent("至少保留一项");
+      expect(await screen.findByRole("alert")).toHaveTextContent("至少保留一项");
       expect(onSave).not.toHaveBeenCalled();
       cleanup();
     }
@@ -1519,6 +1522,7 @@ describe("Redis Browser", () => {
     expect(scanAllKeysMock).toHaveBeenCalledExactlyOnceWith({
       connection_id: "local", pattern: "*", count: scanCount, key_type: null,
     });
+    await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -1540,6 +1544,7 @@ describe("Redis Browser", () => {
       connection_id: "local", pattern: "*", count: scanCount, key_type: null,
     });
     expect(screen.queryByRole("button", { name: "before-refresh" })).not.toBeInTheDocument();
+    await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -1731,7 +1736,7 @@ describe("Redis Browser", () => {
     expect(screen.getByRole("button", { name: "批量删除（2）" })).toBeEnabled();
     fireEvent.click(screen.getByRole("button", { name: "批量删除（2）" }));
     expect(deleteKeysMock).not.toHaveBeenCalled();
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
 
     await waitFor(() => {
       expect(deleteKeysMock).toHaveBeenCalledTimes(1);
@@ -1946,10 +1951,10 @@ describe("Redis Browser", () => {
     });
     fireEvent.click(screen.getByRole("button", { name: "删除路径" }));
 
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("确定删除整个 JSON 键“profile:1”吗？");
+    expect(screen.getByRole("dialog")).toHaveTextContent("确定删除整个 JSON 键“profile:1”吗？");
     expect(deleteJsonPathMock).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "取消" }));
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(confirm).not.toHaveBeenCalled();
     expect(deleteJsonPathMock).not.toHaveBeenCalled();
   });
@@ -2115,6 +2120,7 @@ describe("Redis Browser", () => {
     await waitFor(() => {
       expect(getKeyMock).toHaveBeenCalledTimes(2);
     });
+    await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "保存路径" })).toBeEnabled();
     expect(screen.getByRole("textbox", { name: "JSON Path" })).toHaveValue("$.name");

@@ -1,11 +1,5 @@
-import {
-  act,
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  within,
-} from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { flushToasts, render } from "../../test/render";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { ClusterTopology } from "../../lib/types";
 import TopologyPage from "./TopologyPage";
@@ -65,12 +59,13 @@ afterEach(cleanup);
 it("显示健康节点及部分失败，显式刷新更新结果", async () => {
   render(<TopologyPage connectionId="cluster" />);
   expect(await screen.findByText("node-1")).toBeInTheDocument();
-  expect(screen.getByRole("alert")).toHaveTextContent("1 个节点暂不可用");
+  expect(await screen.findByRole("alert")).toHaveTextContent("1 个节点暂不可用");
   expect(screen.getByText("[::1]:7000")).toBeInTheDocument();
   expect(screen.getByText("42")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "刷新拓扑" }));
   await act(async () => {});
   expect(refresh).toHaveBeenCalledWith("cluster");
+  await flushToasts();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
@@ -142,7 +137,7 @@ it("刷新失败保留旧结果并提示，加载期间阻止重复刷新", asyn
   await act(async () => {
     fail(new Error("secret"));
   });
-  expect(screen.getByText(/当前显示上次结果/)).toBeInTheDocument();
+  expect(await screen.findByText(/当前显示上次结果/)).toBeInTheDocument();
   expect(screen.getByText("node-1")).toBeInTheDocument();
 });
 

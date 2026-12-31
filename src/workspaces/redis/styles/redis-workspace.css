@@ -62,9 +62,12 @@
   background: transparent;
 }
 
-:where(.redis-workspace-root, .redis-portal) *,
-:where(.redis-workspace-root, .redis-portal) *::before,
-:where(.redis-workspace-root, .redis-portal) *::after {
+:where(.redis-workspace-root *, .redis-portal *),
+:where(.redis-workspace-root) ::before,
+:where(.redis-workspace-root) ::after {
+  border-width: 0;
+  border-style: solid;
+  border-color: var(--border);
   box-sizing: border-box;
 }
 

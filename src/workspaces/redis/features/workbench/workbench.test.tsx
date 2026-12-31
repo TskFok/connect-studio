@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import RedisWorkspace from "../../RedisWorkspace";
@@ -353,7 +354,7 @@ describe("Redis Workbench 工作区", () => {
     const executeButton = screen.getByRole("button", { name: "执行" });
     fireEvent.click(executeButton);
     expect(executeButton).toBeDisabled();
-    expect(screen.getByRole("status")).toHaveTextContent("执行中");
+    expect(await screen.findByRole("status")).toHaveTextContent("执行中");
 
     fireEvent.click(executeButton);
     expect(executeCommandMock).toHaveBeenCalledTimes(1);

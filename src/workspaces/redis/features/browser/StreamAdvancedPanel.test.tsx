@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { render, settleToasts } from "../../test/render";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import StreamAdvancedPanel from "./StreamAdvancedPanel";
 
@@ -68,15 +69,19 @@ it("完整与部分 Claim 提示均自动消失，部分结果显示为错误", 
   fireEvent.click(screen.getByRole("checkbox",{name:"高级选择 Pending 1-0"}));
   fireEvent.change(screen.getByLabelText("高级转移目标消费者"),{target:{value:"new"}});
   await act(async () => { fireEvent.click(screen.getByRole("button",{name:"执行高级 Claim"})); });
+  settleToasts();
   expect(screen.getByRole("status")).toHaveTextContent("已转移 1 / 1 条");
   act(() => { vi.advanceTimersByTime(3000); });
+  settleToasts();
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
 
   api.claimStreamPendingAdvanced.mockResolvedValueOnce([]);
   fireEvent.change(screen.getByLabelText("补充消息 ID"),{target:{value:"1-0"}});
   await act(async () => { fireEvent.click(screen.getByRole("button",{name:"执行高级 Claim"})); });
+  settleToasts();
   expect(screen.getByRole("alert")).toHaveTextContent("已转移 0 / 1 条");
   act(() => { vi.advanceTimersByTime(3000); });
+  settleToasts();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 

@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render, settleToasts } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StreamEntries from "./StreamEntries";
 import type { StreamEntriesPage } from "./streamEntriesApi";
@@ -28,20 +29,20 @@ describe("Stream 分页与增量编辑", () => {
     await screen.findByLabelText("选择消息 1-0");
     fireEvent.change(screen.getByLabelText("消息字段 JSON"), { target: { value: '[["a","b"],["a",""]]' } });
     fireEvent.click(screen.getByRole("button", { name: "添加消息" }));
-    fireEvent.click(within(screen.getByRole("alertdialog", { name: "确认添加消息" })).getByRole("button", { name: "取消" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "确认添加消息" })).getByRole("button", { name: "取消" }));
     fireEvent.click(screen.getByLabelText("选择消息 1-0"));
     fireEvent.click(screen.getByRole("button", { name: "删除选中消息" }));
-    fireEvent.click(within(screen.getByRole("alertdialog", { name: "确认删除" })).getByRole("button", { name: "取消" }));
+    fireEvent.click(within(screen.getByRole("dialog", { name: "确认删除" })).getByRole("button", { name: "取消" }));
     expect(invoke.mock.calls.every(([command]) => command === "get_stream_entries")).toBe(true);
     invoke.mockImplementation(async (command) => command === "add_stream_entry" ? "3-0" : command === "delete_stream_entries" ? 1 : page("1-0", "1-0"));
     fireEvent.click(screen.getByRole("button", { name: "添加消息" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认添加" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认添加" }));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("已添加消息 3-0"));
     expect(invoke).toHaveBeenCalledWith("add_stream_entry", { input: { connection_id: "local", key: "events", id: "*", fields: [{ field: "a", value: "b" }, { field: "a", value: "" }] } }, undefined);
     await screen.findByLabelText("选择消息 1-0");
     fireEvent.click(screen.getByLabelText("选择消息 1-0"));
     fireEvent.click(screen.getByRole("button", { name: "删除选中消息" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
     await waitFor(() => expect(screen.getByRole("status")).toHaveTextContent("已删除 1 条消息"));
     expect(invoke).toHaveBeenCalledWith("delete_stream_entries", { input: { connection_id: "local", key: "events", ids: ["1-0"] } }, undefined);
     expect(window.confirm).not.toHaveBeenCalled();
@@ -53,9 +54,9 @@ describe("Stream 分页与增量编辑", () => {
     await screen.findByLabelText("选择消息 1-0");
     fireEvent.click(screen.getByRole("button", { name: "添加消息" }));
     fireEvent.click(screen.getByRole("button", { name: "添加消息" }));
-    expect(screen.getAllByRole("alertdialog")).toHaveLength(1);
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
     expect(invoke.mock.calls.filter(([command]) => command === "add_stream_entry")).toHaveLength(0);
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认添加" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认添加" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "添加消息" })).toBeDisabled());
     fireEvent.click(screen.getByRole("button", { name: "添加消息" }));
     expect(invoke.mock.calls.filter(([command]) => command === "add_stream_entry")).toHaveLength(1);
@@ -69,10 +70,12 @@ describe("Stream 分页与增量编辑", () => {
     vi.useFakeTimers();
     fireEvent.click(screen.getByRole("button", { name: "添加消息" }));
     await act(async () => {
-      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认添加" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认添加" }));
     });
+    settleToasts();
     expect(screen.getByRole("status")).toHaveTextContent("已添加消息 3-0");
     act(() => { vi.advanceTimersByTime(3000); });
+    settleToasts();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
   it.each(["add", "delete"])("切换键会取消尚未提交的 %s 确认，返回后旧按钮也不能写入", async (kind) => {
@@ -80,10 +83,10 @@ describe("Stream 分页与增量编辑", () => {
     await screen.findByLabelText("选择消息 1-0");
     if (kind === "delete") fireEvent.click(screen.getByLabelText("选择消息 1-0"));
     fireEvent.click(screen.getByRole("button", { name: kind === "add" ? "添加消息" : "删除选中消息" }));
-    const oldAccept = within(screen.getByRole("alertdialog")).getByRole("button", { name: kind === "add" ? "确认添加" : "确认删除" });
+    const oldAccept = within(screen.getByRole("dialog")).getByRole("button", { name: kind === "add" ? "确认添加" : "确认删除" });
     rerender(<StreamEntries connectionId="local" streamKey="other" />);
     await screen.findByLabelText("选择消息 1-0");
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     rerender(<StreamEntries connectionId="local" streamKey="events" />);
     await screen.findByLabelText("选择消息 1-0");
     fireEvent.click(oldAccept);
@@ -93,13 +96,13 @@ describe("Stream 分页与增量编辑", () => {
     const { rerender } = render(<StreamEntries connectionId="local" streamKey="events" />);
     await screen.findByLabelText("选择消息 1-0");
     fireEvent.click(screen.getByRole("button", { name: "添加消息" }));
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
     rerender(<StreamEntries connectionId="local" streamKey="events" disabled />);
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(invoke.mock.calls.every(([command]) => command === "get_stream_entries")).toBe(true);
     rerender(<StreamEntries connectionId="local" streamKey="events" />);
     fireEvent.click(screen.getByRole("button", { name: "添加消息" }));
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
   it("离开再返回同一键时旧分页与写入响应都不能覆盖当前页面", async () => {
     const oldPage = deferred<StreamEntriesPage>();
@@ -113,7 +116,7 @@ describe("Stream 分页与增量编辑", () => {
     await screen.findByLabelText("选择消息 1-0");
     fireEvent.change(screen.getByLabelText("消息字段 JSON"), { target: { value: '[["a","b"]]' } });
     fireEvent.click(screen.getByRole("button", { name: "添加消息" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认添加" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认添加" }));
     await waitFor(() => expect(invoke).toHaveBeenCalledWith("add_stream_entry", { input: { connection_id: "other", key: "events", id: "*", fields: [{ field: "a", value: "b" }] } }, undefined));
     rerender(<StreamEntries connectionId="local" streamKey="other" onChanged={changed} />);
     await screen.findByLabelText("选择消息 1-0");
@@ -132,16 +135,16 @@ describe("Stream 分页与增量编辑", () => {
     fireEvent.change(screen.getByLabelText("消息范围起点"), { target: { value: "9007199254740993-0" } });
     fireEvent.change(screen.getByLabelText("消息范围终点"), { target: { value: "9007199254740992-0" } });
     fireEvent.click(screen.getByRole("button", { name: "应用消息范围" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("范围");
+    expect(await screen.findByRole("alert")).toHaveTextContent("范围");
     fireEvent.change(screen.getByLabelText("消息字段 JSON"), { target: { value: "[]" } });
     fireEvent.click(screen.getByRole("button", { name: "添加消息" }));
-    expect(screen.getByRole("alert")).toHaveTextContent("字段");
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("字段"));
     invoke.mockRejectedValue({ code: "COMMAND_FAILED", message: "secret" });
     fireEvent.change(screen.getByLabelText("消息字段 JSON"), { target: { value: '[["a","b"]]' } });
     fireEvent.click(screen.getByRole("button", { name: "添加消息" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认添加" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认添加" }));
     await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent("Stream 消息操作失败"));
-    expect(screen.getByRole("alert")).not.toHaveTextContent("secret");
+    expect(await screen.findByRole("alert")).not.toHaveTextContent("secret");
     expect(screen.getByLabelText("消息字段 JSON")).toHaveValue('[["a","b"]]');
   });
 });

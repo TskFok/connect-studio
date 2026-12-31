@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { expectInToast, render, settleToasts } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WorkbenchPage from "./WorkbenchPage";
 import { currentCommandLine, filterCommandCatalog } from "./CommandSuggestions";
@@ -135,17 +136,19 @@ describe("Workbench 高级交互", () => {
 
     expect(await screen.findByText("PONG")).toBeInTheDocument();
     const alert = await screen.findByRole("alert");
-    expect(screen.getByRole("region", { name: "操作提示" })).toContainElement(alert);
+    expectInToast(alert);
     expect(alert).toHaveTextContent("本地连接保存失败");
     fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
     expect(screen.getByText("PONG")).toBeInTheDocument();
 
     vi.useFakeTimers();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "执行" })));
     expect(ipc.saveCommandHistory).toHaveBeenCalledTimes(2);
+    settleToasts();
     expect(screen.getByRole("alert")).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(3000));
+    settleToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.getByText("PONG")).toBeInTheDocument();
   });

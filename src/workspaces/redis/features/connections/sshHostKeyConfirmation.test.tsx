@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { flushToasts, render } from "../../test/render";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import ConnectionPage from "./ConnectionPage";
@@ -41,7 +42,7 @@ function overrideCommand(command: string, replacement: () => unknown | Promise<u
 }
 
 async function acceptHost() {
-  const dialog = await screen.findByRole("alertdialog", { name: "确认 SSH 主机指纹" });
+  const dialog = await screen.findByRole("dialog", { name: "确认 SSH 主机指纹" });
   fireEvent.click(within(dialog).getByRole("button", { name: "信任并连接" }));
 }
 
@@ -67,11 +68,11 @@ describe("SSH 主机指纹确认", () => {
     const onOpened = vi.fn();
     render(<ConnectionPage activeConnectionId="old" onOpenConnection={onOpened} />);
     fireEvent.click(await screen.findByRole("button", { name: "连接" }));
-    const dialog = await screen.findByRole("alertdialog", { name: "确认 SSH 主机指纹" });
+    const dialog = await screen.findByRole("dialog", { name: "确认 SSH 主机指纹" });
     expect(dialog).toHaveTextContent("bastion.example:2222");
     expect(dialog).toHaveTextContent(challenge.algorithm);
     expect(dialog).toHaveTextContent(challenge.fingerprint);
-    expect(within(dialog).getByRole("button", { name: "取消" })).toHaveFocus();
+    expect(dialog).toHaveFocus();
     expect(calls("trust_ssh_host_key")).toHaveLength(0);
     expect(calls("close_connection")).toHaveLength(0);
     await acceptHost();
@@ -87,7 +88,7 @@ describe("SSH 主机指纹确认", () => {
     const onOpened = vi.fn();
     render(<ConnectionPage activeConnectionId="old" onOpenConnection={onOpened} />);
     fireEvent.click(await screen.findByRole("button", { name: "连接" }));
-    const dialog = await screen.findByRole("alertdialog");
+    const dialog = await screen.findByRole("dialog");
     if (method === "Escape") fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     else fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
     await waitFor(() => expect(calls("discard_ssh_host_key")).toHaveLength(1));
@@ -96,8 +97,9 @@ describe("SSH 主机指纹确认", () => {
     expect(calls("open_connection")).toHaveLength(1);
     expect(calls("close_connection")).toHaveLength(0);
     expect(onOpened).not.toHaveBeenCalled();
+    await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("测试连接确认后重用原始输入，不保存连接或发送历史 known_hosts 路径", async () => {
@@ -120,7 +122,7 @@ describe("SSH 主机指纹确认", () => {
     render(<ConnectionPage onOpenConnection={onOpened} />);
     fireEvent.click(await screen.findByRole("button", { name: "编辑 远程 Redis" }));
     fireEvent.click(screen.getByRole("button", { name: "保存并连接" }));
-    await screen.findByRole("alertdialog");
+    await screen.findByRole("dialog");
     expect(screen.queryByLabelText("SSH 主机")).not.toBeInTheDocument();
     await acceptHost();
     await waitFor(() => expect(onOpened).toHaveBeenCalled());
@@ -142,7 +144,7 @@ describe("SSH 主机指纹确认", () => {
     render(<ConnectionPage onOpenConnection={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "连接" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(code);
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(calls("trust_ssh_host_key")).toHaveLength(0);
     expect(calls("open_connection")).toHaveLength(1);
   });
@@ -170,7 +172,7 @@ describe("SSH 主机指纹确认", () => {
     expect(calls("open_connection")).toHaveLength(2);
     expect(calls("get_ssh_host_key_challenge")).toHaveLength(1);
     expect(calls("discard_ssh_host_key").map(([, args]) => args)).toContainEqual({ challenge_id: otherChallengeId });
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it.each(["读取指纹", "等待确认", "保存信任"])("%s期间卸载页面清理记录且不再连接", async (stage) => {
@@ -181,7 +183,7 @@ describe("SSH 主机指纹确认", () => {
     const view = render(<ConnectionPage onOpenConnection={onOpened} />);
     fireEvent.click(await screen.findByRole("button", { name: "连接" }));
     if (stage === "读取指纹") await waitFor(() => expect(calls("get_ssh_host_key_challenge")).toHaveLength(1));
-    else await screen.findByRole("alertdialog");
+    else await screen.findByRole("dialog");
     if (stage === "保存信任") {
       await acceptHost();
       await waitFor(() => expect(calls("trust_ssh_host_key")).toHaveLength(1));
@@ -191,7 +193,7 @@ describe("SSH 主机指纹确认", () => {
     await act(async () => { pending.resolve(stage === "读取指纹" ? challenge : undefined); });
     expect(calls("open_connection")).toHaveLength(1);
     expect(onOpened).not.toHaveBeenCalled();
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     if (stage !== "保存信任") expect(calls("trust_ssh_host_key")).toHaveLength(0);
   });
 
@@ -201,7 +203,7 @@ describe("SSH 主机指纹确认", () => {
     await screen.findByText("第二个连接");
     const buttons = screen.getAllByRole("button", { name: "连接" });
     act(() => { buttons[0].click(); buttons[1].click(); });
-    expect(await screen.findByRole("alertdialog")).toHaveTextContent(challenge.fingerprint);
+    expect(await screen.findByRole("dialog")).toHaveTextContent(challenge.fingerprint);
     expect(calls("open_connection")).toHaveLength(1);
     expect(calls("get_ssh_host_key_challenge")).toHaveLength(1);
   });
@@ -217,17 +219,17 @@ describe("SSH 主机指纹确认", () => {
     expect(screen.queryByLabelText("SSH 主机")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("连接名称")).not.toBeInTheDocument();
     await act(async () => { pending.resolve(challenge); });
-    expect(await screen.findByRole("alertdialog")).toHaveTextContent(challenge.fingerprint);
+    expect(await screen.findByRole("dialog")).toHaveTextContent(challenge.fingerprint);
   });
 
   it("活动连接变化会取消旧指纹确认", async () => {
     const onOpened = vi.fn();
     const view = render(<ConnectionPage activeConnectionId="old" onOpenConnection={onOpened} />);
     fireEvent.click(await screen.findByRole("button", { name: "连接" }));
-    await screen.findByRole("alertdialog");
+    await screen.findByRole("dialog");
     view.rerender(<ConnectionPage activeConnectionId="other" onOpenConnection={onOpened} />);
     await waitFor(() => expect(calls("discard_ssh_host_key")).toHaveLength(1));
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(calls("trust_ssh_host_key")).toHaveLength(0);
     expect(calls("open_connection")).toHaveLength(1);
     expect(onOpened).not.toHaveBeenCalled();

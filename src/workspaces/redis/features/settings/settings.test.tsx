@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { flushToasts, render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import SettingsPage from "./SettingsPage";
@@ -88,6 +89,7 @@ describe("SettingsPage", () => {
     await waitFor(() => expect(onSaved).toHaveBeenCalledWith({ ...settings, scan_count: scanCount }));
     expect(saveAppSettingsMock).toHaveBeenCalledExactlyOnceWith({ ...settings, scan_count: scanCount });
     expect(screen.getByLabelText("每次扫描数量")).toHaveValue(scanCount);
+    await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -102,6 +104,6 @@ describe("SettingsPage", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "设置保存失败，请稍后重试。",
     );
-    expect(screen.getByRole("alert")).not.toHaveTextContent("private");
+    expect(await screen.findByRole("alert")).not.toHaveTextContent("private");
   });
 });

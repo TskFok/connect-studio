@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render, settleToasts } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ConnectionPage from "./ConnectionPage";
@@ -164,12 +165,12 @@ describe("Redis 连接管理页面", () => {
     fireEvent.click(await screen.findByRole("button", { name: "连接" }));
 
     const row = screen.getByRole("article");
-    expect(within(row).getByRole("status")).toHaveTextContent("连接中…");
+    expect(await within(row).findByRole("status")).toHaveTextContent("连接中…");
     expect(within(row).getByRole("button", { name: "编辑 本地 Redis" })).toBeDisabled();
     expect(within(row).getByRole("button", { name: "删除 本地 Redis" })).toBeDisabled();
 
     await act(async () => finish());
-    expect(within(row).getByRole("status")).toHaveTextContent("已连接");
+    expect(await within(row).findByRole("status")).toHaveTextContent("已连接");
     expect(within(row).getByRole("button", { name: "重新连接" })).toBeEnabled();
   });
 
@@ -346,7 +347,7 @@ describe("Redis 连接管理页面", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("切换私钥来源前，请勾选清除已保存的 SSH 凭据和路径");
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     expect(testConnectionMock).not.toHaveBeenCalled(); expect(saveConnectionMock).not.toHaveBeenCalled();
-    expect(screen.getByRole("alert")).toHaveTextContent("私钥口令");
+    expect(await screen.findByRole("alert")).toHaveTextContent("私钥口令");
     fireEvent.click(screen.getByLabelText("清除已保存的 SSH 凭据和路径"));
     fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
     await screen.findByText(/连接成功/);
@@ -417,8 +418,10 @@ describe("Redis 连接管理页面", () => {
       fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
     });
 
+    settleToasts();
     expect(screen.getByText(/连接成功/)).toBeInTheDocument();
     act(() => vi.advanceTimersByTime(3000));
+    settleToasts();
     expect(screen.queryByText(/连接成功/)).not.toBeInTheDocument();
   });
 
@@ -442,7 +445,7 @@ describe("Redis 连接管理页面", () => {
     expect(row).toHaveTextContent("127.0.0.1:6379");
     expect(within(row).getByLabelText("TLS Redis 数据库")).toHaveTextContent("DB 9");
     expect(within(row).getByLabelText("TLS Redis 是否是本地连接")).toHaveTextContent("本地");
-    expect(within(row).getByRole("status")).toHaveTextContent("未连接");
+    expect(await within(row).findByRole("status")).toHaveTextContent("未连接");
     expect(within(row).getAllByRole("button")).toHaveLength(3);
     expect(row).not.toHaveTextContent("Root CA");
     expect(row).not.toHaveTextContent("env=prod");
@@ -588,6 +591,7 @@ describe("Redis 连接管理页面", () => {
     fillStandaloneForm();
     vi.useFakeTimers();
     await act(async () => fireEvent.click(screen.getByRole("button", { name: action })));
+    settleToasts();
     const alert = screen.getByRole("alert");
     expect(alert).toHaveTextContent(failure.diagnostics);
     expect(alert).toHaveTextContent("CONNECTION_FAILED");
@@ -597,7 +601,8 @@ describe("Redis 连接管理页面", () => {
     if (action === "保存并连接") expect(alert).toHaveTextContent("已保存连接，但打开失败");
     act(() => vi.advanceTimersByTime(10000));
     expect(alert).toBeInTheDocument();
-    fireEvent.click(within(alert).getByRole("button", { name: "关闭提示" }));
+    fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
+    settleToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
@@ -606,6 +611,7 @@ describe("Redis 连接管理页面", () => {
     render(<ConnectionForm onSaved={vi.fn()} onCancel={vi.fn()} />);
 
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "保存并连接" })));
+    settleToasts();
     expect(screen.getByRole("alert")).toHaveTextContent("请输入连接名称");
     act(() => vi.advanceTimersByTime(2000));
 
@@ -677,7 +683,7 @@ describe("Redis 连接管理页面", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "删除 本地 Redis" }));
     expect(deleteConnectionMock).not.toHaveBeenCalled();
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
     await waitFor(() => expect(deleteConnectionMock).toHaveBeenCalledWith("local"));
     expect(screen.queryByText("本地 Redis")).not.toBeInTheDocument();
   });
@@ -691,7 +697,7 @@ describe("Redis 连接管理页面", () => {
     await waitFor(() => expect(onOpenConnectionMock).toHaveBeenCalledWith(localProfile));
 
     fireEvent.click(screen.getByRole("button", { name: "删除 本地 Redis" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
     await waitFor(() =>
       expect(onOpenConnectionMock).toHaveBeenNthCalledWith(2, null),
     );
@@ -707,7 +713,7 @@ describe("Redis 连接管理页面", () => {
     render(<ConnectionPage activeConnectionId="local" onOpenConnection={onOpenConnectionMock} />);
     expect(await screen.findByRole("button", { name: "重新连接" })).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "删除 本地 Redis" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
     await waitFor(() => expect(onOpenConnectionMock).toHaveBeenLastCalledWith(null));
     expect(screen.queryByText("本地 Redis")).not.toBeInTheDocument();
   });
@@ -716,7 +722,7 @@ describe("Redis 连接管理页面", () => {
     listConnectionsMock.mockResolvedValue([localProfile]);
     render(<ConnectionPage onOpenConnection={onOpenConnectionMock} />);
     fireEvent.click(await screen.findByRole("button", { name: "删除 本地 Redis" }));
-    const dialog = screen.getByRole("alertdialog");
+    const dialog = screen.getByRole("dialog");
     expect(dialog).toHaveTextContent("本地 Redis");
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "取消" })));
     expect(deleteConnectionMock).not.toHaveBeenCalled();
@@ -727,11 +733,11 @@ describe("Redis 连接管理页面", () => {
     listConnectionsMock.mockResolvedValue([localProfile]);
     const view = render(<ConnectionPage activeConnectionId="local" onOpenConnection={onOpenConnectionMock} />);
     fireEvent.click(await screen.findByRole("button", { name: "删除 本地 Redis" }));
-    const accept = within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" });
+    const accept = within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" });
     if (context === "活动连接") view.rerender(<ConnectionPage activeConnectionId="other" onOpenConnection={onOpenConnectionMock} />);
     else if (context === "编辑连接") fireEvent.click(screen.getByRole("button", { name: "编辑 本地 Redis" }));
     else fireEvent.change(screen.getByRole("searchbox", { name: "搜索连接名称" }), { target: { value: "missing" } });
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await act(async () => fireEvent.click(accept));
     expect(deleteConnectionMock).not.toHaveBeenCalled();
   });
@@ -744,8 +750,8 @@ describe("Redis 连接管理页面", () => {
     const remove = await screen.findByRole("button", { name: "删除 本地 Redis" });
     fireEvent.click(remove);
     fireEvent.click(remove);
-    expect(screen.getAllByRole("alertdialog")).toHaveLength(1);
-    await act(async () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" })));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" })));
     fireEvent.click(remove);
     expect(deleteConnectionMock).toHaveBeenCalledTimes(1);
     await act(async () => finish());
@@ -757,7 +763,7 @@ describe("Redis 连接管理页面", () => {
     const view = render(<ConnectionPage activeConnectionId="local" onOpenConnection={onOpenConnectionMock} />);
     fireEvent.click(await screen.findByRole("button", { name: "删除 本地 Redis" }));
     act(() => {
-      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
       view.rerender(<ConnectionPage activeConnectionId="other" onOpenConnection={onOpenConnectionMock} />);
     });
     await act(async () => {});
@@ -891,9 +897,7 @@ describe("Redis 连接管理页面", () => {
     await waitFor(() => expect(onOpenConnectionMock).toHaveBeenCalledWith(localProfile));
 
     fireEvent.click(screen.getAllByRole("button", { name: "连接" })[0]);
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent("无法连接到 Redis 服务器"),
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("无法连接到 Redis 服务器");
 
     expect(closeConnectionMock).not.toHaveBeenCalled();
     expect(onOpenConnectionMock).toHaveBeenLastCalledWith(localProfile);
@@ -925,9 +929,7 @@ describe("Redis 连接管理页面", () => {
     await waitFor(() => expect(onOpenConnectionMock).toHaveBeenCalledWith(localProfile));
 
     fireEvent.click(screen.getByRole("button", { name: "连接" }));
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent("切换连接失败，已保留原连接。"),
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("切换连接失败，已保留原连接。");
 
     expect(calls).toEqual([
       "open:local",

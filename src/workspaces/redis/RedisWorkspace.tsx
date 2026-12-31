@@ -12,9 +12,12 @@ import {
   type MouseEvent,
 } from "react";
 
+import { createPortal } from "react-dom";
+import { Toaster } from "@/components/ui/toaster";
 import { useSidebarResize } from "../../hooks/useSidebarResize";
 
 import { createLazyPage } from "./components/createLazyPage";
+import { REDIS_TOASTER_ID } from "./components/Toast";
 import BulkTaskPanel from "./features/tasks/BulkTaskPanel";
 import ConnectionPage, { type ConnectionPageHandle } from "./features/connections/ConnectionPage";
 import { connectionAddress } from "./features/connections/connectionState";
@@ -860,6 +863,8 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
             </section>
           </main>
         </div>
+        {/* 挂到 body，切到其他工作台后仍能看到未读完的错误详情。 */}
+        {createPortal(<Toaster id={REDIS_TOASTER_ID} theme={theme} />, document.body)}
       </RedisWorkspaceContext.Provider>
     );
   },

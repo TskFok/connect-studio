@@ -1,7 +1,8 @@
 import "./setupStorage";
 import "@testing-library/jest-dom/vitest";
 import { configure } from "@testing-library/dom";
-import { cleanup } from "@testing-library/react";
+import { act, cleanup } from "@testing-library/react";
+import { toast } from "sonner";
 import { afterEach } from "vitest";
 import { queryClient } from "../lib/queryClient";
 
@@ -9,6 +10,10 @@ import { queryClient } from "../lib/queryClient";
 configure({ asyncUtilTimeout: 5_000 });
 
 afterEach(() => {
+  // sonner 会把未关闭的提示重放给新挂载的 Toaster，不清理会泄漏到下一个用例。
+  act(() => {
+    toast.dismiss();
+  });
   cleanup();
   queryClient.clear();
 });

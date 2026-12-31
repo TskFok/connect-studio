@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { flushToasts, render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getDatabaseOverview, selectDatabase } from "../../lib/tauri";
@@ -66,6 +67,7 @@ describe("BrowserDatabaseSelect", () => {
     const select = screen.getByRole("combobox", { name: "切换数据库" });
     expect(select).toBeEnabled();
     expect(screen.getByRole("option", { name: "DB 0（—）" })).toBeInTheDocument();
+    await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     fireEvent.change(select, { target: { value: "15" } });
     await waitFor(() => expect(props.onProfileChanged).toHaveBeenCalledWith({ ...profile, database: 15 }));
@@ -164,7 +166,7 @@ describe("BrowserDatabaseSelect", () => {
     fireEvent.change(select, { target: { value: "4" } });
 
     expect(await screen.findByRole("alert")).toHaveTextContent("数据库切换失败");
-    expect(screen.getByRole("alert")).toHaveTextContent("保留当前 Db");
+    expect(await screen.findByRole("alert")).toHaveTextContent("保留当前 Db");
     expect(screen.queryByText("private server details")).not.toBeInTheDocument();
     expect(select).toHaveValue("3");
     expect(select).toBeEnabled();
@@ -255,6 +257,7 @@ describe("BrowserDatabaseSelect", () => {
     });
     expect(select).toBeDisabled();
     expect(select).toHaveValue("3");
+    await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(newProps.onSwitchingChange.mock.calls).toEqual(newSwitchingCalls);
     if (result === "success") expect(oldProps.onProfileChanged).toHaveBeenCalledWith({ ...profile, database: 1 });

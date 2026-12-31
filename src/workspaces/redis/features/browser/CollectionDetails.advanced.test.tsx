@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CollectionDetails from "./CollectionDetails";
 
@@ -10,7 +11,7 @@ const hashPage = (ttl = -1, supported = true) => ({
   next_cursor: "0", has_more: false, total: "1", ttl_ms: -1, hash_field_ttl_supported: supported,
 });
 const listPage = { ...hashPage(), entries: [{ id: "0", value: "first", score: null, ttl_ms: null }], total: "250", hash_field_ttl_supported: null };
-const accept = (name: string) => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name }));
+const accept = (name: string) => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name }));
 
 describe("集合高级操作", () => {
   beforeEach(() => invokeMock.mockReset());
@@ -50,12 +51,12 @@ describe("集合高级操作", () => {
     fireEvent.click(await screen.findByRole("button", { name: "设置字段 TTL field" }));
     fireEvent.change(screen.getByLabelText("字段 TTL（毫秒）"), { target: { value: "0" } });
     fireEvent.click(screen.getByRole("button", { name: "设置 TTL" }));
-    expect(screen.getByText(/TTL 必须是/)).toBeInTheDocument();
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(await screen.findByText(/TTL 必须是/)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("字段 TTL（毫秒）"), { target: { value: "50" } });
     fireEvent.click(screen.getByRole("button", { name: "设置 TTL" }));
     fireEvent.change(screen.getByLabelText("字段 TTL（毫秒）"), { target: { value: "60" } });
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(invokeMock).toHaveBeenCalledTimes(1);
   });
 
@@ -76,8 +77,8 @@ describe("集合高级操作", () => {
     fireEvent.click(await screen.findByRole("button", { name: "设置字段 TTL field" }));
     fireEvent.change(screen.getByLabelText("字段 TTL（毫秒）"), { target: { value: "3153600000001" } });
     fireEvent.click(screen.getByRole("button", { name: "设置 TTL" }));
-    expect(screen.getByText(/TTL 必须是 1 到 3153600000000/)).toBeInTheDocument();
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(await screen.findByText(/TTL 必须是 1 到 3153600000000/)).toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(invokeMock).toHaveBeenCalledTimes(1);
     fireEvent.change(screen.getByLabelText("字段 TTL（毫秒）"), { target: { value: "3153600000000" } });
     fireEvent.click(screen.getByRole("button", { name: "设置 TTL" }));
@@ -131,7 +132,7 @@ describe("集合高级操作", () => {
     await screen.findByText("middle");
     fireEvent.change(screen.getByLabelText("删除数量"), { target: { value: "150" } });
     fireEvent.click(screen.getByRole("button", { name: label }));
-    expect(within(screen.getByRole("alertdialog")).getByText(/150/)).toBeInTheDocument();
+    expect(within(screen.getByRole("dialog")).getByText(/150/)).toBeInTheDocument();
     accept("取消");
     expect(invokeMock).toHaveBeenCalledTimes(2);
     invokeMock.mockResolvedValueOnce(undefined).mockResolvedValueOnce(listPage);
@@ -150,10 +151,10 @@ describe("集合高级操作", () => {
     await screen.findByText("first");
     fireEvent.change(screen.getByLabelText("查询索引"), { target: { value: "9223372036854775808" } });
     fireEvent.click(screen.getByRole("button", { name: "查询索引" }));
-    expect(screen.getByText(/索引必须是/)).toBeInTheDocument();
+    expect(await screen.findByText(/索引必须是/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("删除数量"), { target: { value: "0" } });
     fireEvent.click(screen.getByRole("button", { name: "从头部删除" }));
-    expect(screen.getByText(/删除数量必须是/)).toBeInTheDocument();
+    expect(await screen.findByText(/删除数量必须是/)).toBeInTheDocument();
     expect(invokeMock).toHaveBeenCalledTimes(1);
     fireEvent.change(screen.getByLabelText("删除数量"), { target: { value: "1000" } });
     invokeMock.mockResolvedValueOnce(undefined).mockRejectedValueOnce({ code: "KEY_NOT_FOUND" });

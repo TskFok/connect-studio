@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import VectorSetDetails from "./VectorSetDetails";
@@ -86,10 +87,10 @@ describe("VectorSetDetails", () => {
     const request = kind === "元素" ? deleteVectorSetElementsMock : deleteVectorSetAttributesMock;
     fireEvent.click(remove);
     expect(request).not.toHaveBeenCalled();
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "取消" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
     expect(request).not.toHaveBeenCalled();
     fireEvent.click(remove); fireEvent.click(remove);
-    const accept = within(screen.getByRole("alertdialog")).getByRole("button", { name: kind === "元素" ? "确认删除" : "确认清除" });
+    const accept = within(screen.getByRole("dialog")).getByRole("button", { name: kind === "元素" ? "确认删除" : "确认清除" });
     fireEvent.click(accept); fireEvent.click(accept);
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
     expect(request).toHaveBeenCalledWith(kind === "元素"
@@ -104,13 +105,13 @@ describe("VectorSetDetails", () => {
     await screen.findByText("one");
     fireEvent.click(screen.getByLabelText("选择元素 one"));
     fireEvent.click(screen.getByRole("button", { name: "删除选中" }));
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
     if (change === "键") view.rerender(<VectorSetDetails connectionId="local" keyName="other" />);
     else if (change === "连接") view.rerender(<VectorSetDetails connectionId="remote" keyName="embeddings" />);
     else if (change === "禁用") view.rerender(<VectorSetDetails connectionId="local" keyName="embeddings" disabled />);
     else if (change === "选择") fireEvent.click(screen.getByLabelText("选择元素 two"));
     else fireEvent.click(screen.getByRole("tab", { name: "相似度搜索" }));
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(deleteVectorSetElementsMock).not.toHaveBeenCalled();
   });
 
@@ -120,11 +121,11 @@ describe("VectorSetDetails", () => {
     fireEvent.click(screen.getAllByRole("button", { name: "查看" })[0]);
     await screen.findByText("元素详情：one");
     fireEvent.click(screen.getByRole("button", { name: "清除属性" }));
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
     if (change === "关闭") fireEvent.click(screen.getByRole("button", { name: "关闭" }));
     else if (change === "属性") fireEvent.change(screen.getByLabelText("属性 JSON"), { target: { value: '{"new":true}' } });
     else fireEvent.click(screen.getAllByRole("button", { name: "查看" })[1]);
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(deleteVectorSetAttributesMock).not.toHaveBeenCalled();
   });
 
@@ -134,7 +135,7 @@ describe("VectorSetDetails", () => {
     fireEvent.click(screen.getByLabelText("选择元素 one"));
     fireEvent.click(screen.getByRole("button", { name: "删除选中" }));
     act(() => {
-      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
       fireEvent.click(screen.getByLabelText("选择元素 two"));
     });
     await act(async () => {});

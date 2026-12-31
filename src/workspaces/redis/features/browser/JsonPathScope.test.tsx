@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render } from "../../test/render";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import KeyDetails from "./KeyDetails";
 import type { KeyValue } from "../../lib/types";
@@ -46,14 +47,14 @@ describe("JSON路径编辑器生命周期", () => {
     fireEvent.click(screen.getByRole("tab", { name: "JSON Path" }));
     fireEvent.change(screen.getByRole("textbox", { name: "JSON Path" }), { target: { value: path } });
     fireEvent.click(screen.getByRole("button", { name: "删除路径" }));
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("确定删除整个 JSON 键“profile:1”吗？");
+    expect(screen.getByRole("dialog")).toHaveTextContent("确定删除整个 JSON 键“profile:1”吗？");
     expect(deleteJsonPath).not.toHaveBeenCalled();
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "取消" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
     await act(async () => {});
     expect(deleteJsonPath).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "删除路径" }));
     fireEvent.click(screen.getByRole("button", { name: "删除路径" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
     await waitFor(() => expect(callbacks.onDeleted).toHaveBeenCalledWith("profile:1"));
     expect(deleteJsonPath).toHaveBeenCalledExactlyOnceWith({ connection_id: "local", key: "profile:1", path });
     expect(nativeConfirm).not.toHaveBeenCalled();
@@ -65,7 +66,7 @@ describe("JSON路径编辑器生命周期", () => {
     const view = render(<KeyDetails {...props} />);
     fireEvent.click(screen.getByRole("tab", { name: "JSON Path" }));
     fireEvent.click(screen.getByRole("button", { name: "删除路径" }));
-    const accept = within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" });
+    const accept = within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" });
     if (change === "连接") view.rerender(<KeyDetails {...props} connectionId="remote" />);
     else if (change === "键") view.rerender(<KeyDetails {...props} detail={{ ...detail, key: "profile:2" }} />);
     else if (change === "路径") fireEvent.change(screen.getByRole("textbox", { name: "JSON Path" }), { target: { value: "$.name" } });
@@ -74,7 +75,7 @@ describe("JSON路径编辑器生命周期", () => {
     else view.unmount();
     fireEvent.click(accept);
     await act(async () => {});
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(deleteJsonPath).not.toHaveBeenCalled();
   });
 
@@ -83,7 +84,7 @@ describe("JSON路径编辑器生命周期", () => {
     render(<KeyDetails connectionId="local" detail={detail} loading={false} moduleProbe={probe()} {...callbacks} />);
     fireEvent.click(screen.getByRole("tab", { name: "JSON Path" }));
     fireEvent.click(screen.getByRole("button", { name: "删除路径" }));
-    const accept = within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" });
+    const accept = within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" });
     await act(async () => {
       fireEvent.click(accept);
       fireEvent.change(screen.getByRole("textbox", { name: "JSON Path" }), { target: { value: "$.name" } });
@@ -100,7 +101,7 @@ describe("JSON路径编辑器生命周期", () => {
     fireEvent.click(screen.getByRole("button", { name: "删除路径" }));
     await waitFor(() => expect(callbacks.onDetailChange).toHaveBeenCalledWith(detail));
     expect(deleteJsonPath).toHaveBeenCalledExactlyOnceWith({ connection_id: "local", key: "profile:1", path: "$.name" });
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(callbacks.onDeleted).not.toHaveBeenCalled();
   });
 

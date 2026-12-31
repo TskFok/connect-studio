@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ArrayDetails from "./ArrayDetails";
@@ -71,10 +72,10 @@ describe("ArrayDetails", () => {
     const request = kind === "单项" ? deleteArrayElementsMock : deleteArrayRangeMock;
     fireEvent.click(remove);
     expect(request).not.toHaveBeenCalled();
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "取消" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
     expect(request).not.toHaveBeenCalled();
     fireEvent.click(remove); fireEvent.click(remove);
-    const accept = within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" });
+    const accept = within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" });
     fireEvent.click(accept); fireEvent.click(accept);
     await waitFor(() => expect(request).toHaveBeenCalledTimes(1));
     expect(request).toHaveBeenCalledWith(kind === "单项"
@@ -87,13 +88,13 @@ describe("ArrayDetails", () => {
     const view = render(<ArrayDetails connectionId="local" keyName="events" />);
     await screen.findByText("created");
     fireEvent.click(screen.getByRole("button", { name: "删除范围" }));
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
     if (change === "键") view.rerender(<ArrayDetails connectionId="local" keyName="other" />);
     else if (change === "连接") view.rerender(<ArrayDetails connectionId="remote" keyName="events" />);
     else if (change === "禁用") view.rerender(<ArrayDetails connectionId="local" keyName="events" disabled />);
     else if (change === "范围") fireEvent.change(screen.getByLabelText("起始索引"), { target: { value: "2" } });
     else fireEvent.click(screen.getByRole("tab", { name: "搜索" }));
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(deleteArrayRangeMock).not.toHaveBeenCalled();
   });
 
@@ -102,7 +103,7 @@ describe("ArrayDetails", () => {
     await screen.findByText("created");
     fireEvent.click(screen.getByRole("button", { name: "删除范围" }));
     act(() => {
-      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
       view.rerender(<ArrayDetails connectionId="local" keyName="other" />);
     });
     await waitFor(() => expect(screen.getByRole("button", { name: "删除范围" })).toBeEnabled());

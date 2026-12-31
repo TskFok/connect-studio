@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { KeyValue } from "../../lib/types";
@@ -53,14 +54,14 @@ async function startGroupWrite(kind: string) {
     fireEvent.click(screen.getByRole("button", { name: "创建 Group" }));
   } else if (kind === "delete-group" || kind === "delete-consumer") {
     fireEvent.click(screen.getByRole("button", { name: kind === "delete-group" ? "删除 Group" : "删除消费者 worker" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
   } else if (kind === "ack" || kind === "claim") {
     fireEvent.click(screen.getByRole("checkbox", { name: "选择 Pending 1-0" }));
     if (kind === "ack") fireEvent.click(screen.getByRole("button", { name: "确认选中" }));
     else {
       fireEvent.change(screen.getByLabelText("目标消费者"), { target: { value: "next" } });
       fireEvent.click(screen.getByRole("button", { name: "转移选中 Pending" }));
-      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认转移" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认转移" }));
     }
   } else {
     fireEvent.click(screen.getByRole("button", { name: "展开 Stream 高级操作" }));
@@ -132,7 +133,7 @@ describe("Stream 写操作向键详情父层上报忙碌", () => {
     await renderGroups();
     fireEvent.click(screen.getByRole("tab", { name: "值" }));
     fireEvent.click(screen.getByRole("button", { name: "添加消息" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认添加" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认添加" }));
     await waitFor(() => expect(invokeMock.mock.calls.some(([name]) => name === "add_stream_entry")).toBe(true));
     fireEvent.click(screen.getByRole("tab", { name: "消费者组" }));
     await startGroupWrite("create");

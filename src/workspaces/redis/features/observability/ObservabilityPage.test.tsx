@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { flushToasts, render, settleToasts } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import ObservabilityPage from "./ObservabilityPage";
@@ -121,6 +122,7 @@ describe("ObservabilityPage", () => {
 
     expect(publishPubSubMock).not.toHaveBeenCalled();
     expect(messageInput).toHaveValue("中文消息");
+    await flushToasts();
     expect(screen.queryByText(/消息已发送/)).not.toBeInTheDocument();
 
     fireEvent.compositionEnd(messageInput);
@@ -134,7 +136,7 @@ describe("ObservabilityPage", () => {
       message: "中文消息",
     });
     expect(messageInput).toHaveValue("");
-    expect(screen.getByText(/消息已发送/)).toBeInTheDocument();
+    expect(await screen.findByText(/消息已发送/)).toBeInTheDocument();
   });
 
   it.each([
@@ -208,8 +210,10 @@ describe("ObservabilityPage", () => {
     vi.useFakeTimers();
     fireEvent.change(screen.getByRole("textbox", { name: "消息" }), { target: { value: "hello" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "发送" })); });
+    settleToasts();
     expect(screen.getByText(/消息已发送/)).toBeInTheDocument();
     act(() => { vi.advanceTimersByTime(3000); });
+    settleToasts();
     expect(screen.queryByText(/消息已发送/)).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "停止订阅" })).toBeEnabled();
   });

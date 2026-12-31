@@ -11,6 +11,9 @@ const buttonVariants = cva(
         default: "bg-primary text-solid-foreground hover:bg-primary-hover",
         destructive:
           "bg-destructive text-solid-foreground hover:bg-destructive-hover",
+        // 页面上的危险操作入口；弹窗里最终确认用 destructive。
+        "destructive-outline":
+          "border border-solid border-destructive-border bg-background text-destructive hover:bg-destructive-soft",
         outline:
           "border border-solid border-input bg-background hover:bg-accent hover:text-foreground",
         secondary:

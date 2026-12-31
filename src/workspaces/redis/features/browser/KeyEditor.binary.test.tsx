@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { render } from "../../test/render";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import KeyEditor from "./KeyEditor";
 import type { RedisValue } from "../../lib/types";
@@ -51,22 +52,22 @@ describe("整值二进制编辑", () => {
     await waitFor(() => expect(save).toHaveBeenCalledWith({ SortedSet: { members: [{ member: binary, score: 3 }] } }));
   });
 
-  it("非法 Hex 不保存且拒绝切换编码，原草稿保持不变", () => {
+  it("非法 Hex 不保存且拒绝切换编码，原草稿保持不变", async () => {
     const save = setup({ String: { value: binary } });
     fireEvent.change(screen.getByLabelText("字符串值"), { target: { value: "GG" } });
     fireEvent.change(screen.getByLabelText("字符串值编码"), { target: { value: "base64" } });
     expect(screen.getByLabelText("字符串值编码")).toHaveValue("hex");
     expect(screen.getByLabelText("字符串值")).toHaveValue("GG");
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
-    expect(screen.getByRole("alert")).toHaveTextContent(/Hex/); expect(save).not.toHaveBeenCalled();
+    expect(await screen.findByRole("alert")).toHaveTextContent(/Hex/); expect(save).not.toHaveBeenCalled();
   });
 
-  it("非法 UTF8 不可转文本，控制字符默认 Hex 避免输入框丢失换行", () => {
+  it("非法 UTF8 不可转文本，控制字符默认 Hex 避免输入框丢失换行", async () => {
     setup({ Hash: { fields: [{ field: "\n", value: binary }] } });
     expect(screen.getByLabelText("字段 1")).toHaveValue("0a");
     fireEvent.change(screen.getByLabelText("值 1编码"), { target: { value: "utf8" } });
     expect(screen.getByLabelText("值 1编码")).toHaveValue("hex");
-    expect(screen.getByRole("alert")).toHaveTextContent(/UTF-8/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/UTF-8/);
   });
   it.each([
     ["Hash 字段", "字段 1", { Hash: { fields: [{ field: "a\nb", value: "v" }] } }, { Hash: { fields: [{ field: "a\nc", value: "v" }] } }],
@@ -82,7 +83,7 @@ describe("整值二进制编辑", () => {
     fireEvent.change(screen.getByLabelText(`${label}编码`), { target: { value: "utf8" } });
     expect(screen.getByLabelText(`${label}编码`)).toHaveValue("hex");
     expect(input).toHaveValue("61 0a 62");
-    expect(screen.getByRole("alert")).toHaveTextContent(/单行输入/);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/单行输入/);
     expect(save).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: "61 0a 63" } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));

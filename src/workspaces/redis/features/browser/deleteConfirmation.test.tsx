@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import BulkKeyActions from "./BulkKeyActions";
@@ -34,7 +35,7 @@ describe.each([
     try {
       render(view());
       fireEvent.click(screen.getByRole("button", { name: label }));
-      const dialog = screen.getByRole("alertdialog", { name: "确认删除" });
+      const dialog = screen.getByRole("dialog", { name: "确认删除" });
       expect(dialog).toHaveTextContent("2 个键");
       expect(api).not.toHaveBeenCalled();
       fireEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
@@ -58,9 +59,9 @@ describe.each([
     render(view());
     fireEvent.click(screen.getByRole("button", { name: label }));
     await act(async () => {
-      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "取消" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
     });
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(api).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: label })).toBeEnabled();
   });
@@ -68,9 +69,9 @@ describe.each([
   it.each(["连接", "选中键", "禁用"])("等待确认时%s变化会取消旧操作", async (change) => {
     const { rerender } = render(view());
     fireEvent.click(screen.getByRole("button", { name: label }));
-    const approve = within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" });
+    const approve = within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" });
     rerender(view(change === "连接" ? "two" : "one", change === "选中键" ? ["other"] : ["user:1", "user:2"], change === "禁用"));
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await act(async () => { fireEvent.click(approve); });
     expect(api).not.toHaveBeenCalled();
   });
@@ -79,7 +80,7 @@ describe.each([
     api.mockRejectedValue({ code: "COMMAND_FAILED", message: "command failed" });
     render(view());
     fireEvent.click(screen.getByRole("button", { name: label }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
     if (kind === "同步") await waitFor(() => expect(onError).toHaveBeenCalledWith("批量删除失败，请稍后重试。"));
     else expect(await screen.findByRole("alert")).toHaveTextContent("后台删除启动失败");
     expect(screen.getByRole("button", { name: label })).toBeEnabled();

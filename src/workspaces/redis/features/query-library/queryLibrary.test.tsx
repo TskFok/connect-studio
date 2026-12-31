@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import QueryLibraryPage from "./QueryLibraryPage";
@@ -85,7 +86,7 @@ describe("Query Library", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "删除查询 读取订单" }));
     expect(deleteQueryLibraryItemMock).not.toHaveBeenCalled();
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
     await waitFor(() => expect(deleteQueryLibraryItemMock).toHaveBeenCalledWith("query-2"));
     expect(screen.queryByText("读取订单")).not.toBeInTheDocument();
   });
@@ -93,8 +94,8 @@ describe("Query Library", () => {
   it("取消删除查询保留记录且不发送请求", async () => {
     render(<QueryLibraryPage onFill={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "删除查询 读取用户" }));
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("读取用户");
-    await act(async () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "取消" })));
+    expect(screen.getByRole("dialog")).toHaveTextContent("读取用户");
+    await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" })));
     expect(deleteQueryLibraryItemMock).not.toHaveBeenCalled();
     expect(screen.getByText("读取用户")).toBeInTheDocument();
   });
@@ -104,11 +105,11 @@ describe("Query Library", () => {
     await screen.findByText("读取用户");
     if (context === "编辑内容") fireEvent.click(screen.getByRole("button", { name: "编辑查询 读取用户" }));
     fireEvent.click(screen.getByRole("button", { name: "删除查询 读取用户" }));
-    const accept = within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" });
+    const accept = within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" });
     if (context === "搜索条件") fireEvent.change(screen.getByLabelText("搜索已保存查询"), { target: { value: "missing" } });
     else if (context === "编辑查询") fireEvent.click(screen.getByRole("button", { name: "编辑查询 读取用户" }));
     else fireEvent.change(screen.getByLabelText("查询名称"), { target: { value: "修改名称" } });
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await act(async () => fireEvent.click(accept));
     expect(deleteQueryLibraryItemMock).not.toHaveBeenCalled();
   });
@@ -121,8 +122,8 @@ describe("Query Library", () => {
     const remove = screen.getByRole("button", { name: "删除查询 读取用户" });
     fireEvent.click(remove);
     fireEvent.click(remove);
-    expect(screen.getAllByRole("alertdialog")).toHaveLength(1);
-    await act(async () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" })));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" })));
     fireEvent.click(remove);
     fireEvent.click(screen.getByRole("button", { name: "保存查询" }));
     expect(deleteQueryLibraryItemMock).toHaveBeenCalledTimes(1);
@@ -136,7 +137,7 @@ describe("Query Library", () => {
     render(<QueryLibraryPage onFill={vi.fn()} />);
     fireEvent.click(await screen.findByRole("button", { name: "删除查询 读取用户" }));
     act(() => {
-      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
       fireEvent.click(screen.getByRole("button", { name: "编辑查询 读取用户" }));
     });
     await act(async () => {});
@@ -163,6 +164,6 @@ describe("Query Library", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "查询无法保存，请检查名称、命令和标签。",
     );
-    expect(screen.getByRole("alert")).not.toHaveTextContent("requirepass");
+    expect(await screen.findByRole("alert")).not.toHaveTextContent("requirepass");
   });
 });

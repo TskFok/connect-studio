@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { render } from "../../test/render";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import KeyList from "./KeyList";

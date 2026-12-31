@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { expectInToast, render, settleToasts } from "../../test/render";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import AnalysisHistory from "./AnalysisHistory";
 import * as api from "./analysisHistoryApi";
@@ -45,8 +46,10 @@ it("保存成功提示会自动消失", async () => {
     fireEvent.click(screen.getByRole("button", { name: "保存当前分析" }));
   });
 
+  settleToasts();
   expect(screen.getByText("分析报告已保存到本机。")).toBeInTheDocument();
   act(() => vi.advanceTimersByTime(3000));
+  settleToasts();
   expect(screen.queryByText("分析报告已保存到本机。")).not.toBeInTheDocument();
 });
 
@@ -148,9 +151,11 @@ it("历史部分读取失败显示临时错误 Toast 并不绘制不足两点的
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "加载历史趋势" }));
   });
-  expect(screen.getByRole("region", { name: "操作提示" })).toContainElement(screen.getByRole("alert"));
+  settleToasts();
+  expectInToast(screen.getByRole("alert"));
   expect(screen.getByRole("alert")).toHaveTextContent("部分历史报告读取失败");
   expect(screen.queryByRole("img", { name: "历史已观察键数趋势" })).not.toBeInTheDocument();
   act(() => vi.advanceTimersByTime(3000));
+  settleToasts();
   expect(screen.queryByText(/部分历史报告读取失败/)).not.toBeInTheDocument();
 });

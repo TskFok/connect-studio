@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { render, settleToasts } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import BrowserImportExport from "./BrowserImportExport";
 
@@ -34,10 +35,12 @@ describe("键导入导出操作反馈", () => {
   it("导出成功提示显示 3 秒后自动消失", async () => {
     renderActions();
     await exportSelected();
+    settleToasts();
     expect(screen.getByRole("status")).toHaveTextContent("已导出 1 个键。");
-    act(() => { vi.advanceTimersByTime(2999); });
+    act(() => { vi.advanceTimersByTime(2600); });
     expect(screen.getByRole("status")).toBeInTheDocument();
-    act(() => { vi.advanceTimersByTime(1); });
+    act(() => { vi.advanceTimersByTime(100); });
+    settleToasts();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
@@ -47,8 +50,10 @@ describe("键导入导出操作反馈", () => {
     act(() => { vi.advanceTimersByTime(2000); });
     await exportSelected();
     act(() => { vi.advanceTimersByTime(1000); });
+    settleToasts();
     expect(screen.getByRole("status")).toHaveTextContent("已导出 1 个键。");
     act(() => { vi.advanceTimersByTime(2000); });
+    settleToasts();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
@@ -59,8 +64,10 @@ describe("键导入导出操作反馈", () => {
     await act(async () => {
       fireEvent.change(screen.getByLabelText("导入 JSON 文件"), { target: { files: [file] } });
     });
+    settleToasts();
     expect(screen.getByRole("status")).toHaveTextContent("已导入 1 个键");
     act(() => { vi.advanceTimersByTime(3000); });
+    settleToasts();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
@@ -68,8 +75,10 @@ describe("键导入导出操作反馈", () => {
     exportKeys.mockRejectedValueOnce({ code: "COMMAND_FAILED" });
     renderActions();
     await exportSelected();
+    settleToasts();
     expect(screen.getByRole("alert")).toBeInTheDocument();
     act(() => { vi.advanceTimersByTime(3000); });
+    settleToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });

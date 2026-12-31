@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { expectInToast, render, settleToasts } from "../../test/render";
 import { afterEach, expect, it, vi } from "vitest";
 import QueryPackage from "./QueryPackage";
 const api=vi.hoisted(()=>({importQueryPackage:vi.fn(),exportQueryPackage:vi.fn()}));
@@ -19,9 +20,11 @@ it.each(["导入", "导出"])("查询包%s成功提示自动消失", async (oper
       fireEvent.change(screen.getByLabelText("导入查询包文件"), { target: { files: [file] } });
     }
   });
-  expect(screen.getByRole("region", { name: "操作提示" })).toContainElement(screen.getByRole("status"));
+  settleToasts();
+  expectInToast(screen.getByRole("status"));
   expect(screen.getByRole("status")).toHaveTextContent(`已${operation} 0 条查询`);
   act(() => { vi.advanceTimersByTime(3000); });
+  settleToasts();
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
 });
 
@@ -37,8 +40,8 @@ it("导入成功传回新增查询，错误文件显示临时 Toast 且不替换
   api.importQueryPackage.mockRejectedValue({message:"AUTH secret"});
   fireEvent.change(screen.getByLabelText("导入查询包文件"),{target:{files:[file]}});
   expect(await screen.findByRole("alert")).toHaveTextContent("导入失败");
-  expect(screen.getByRole("region", { name: "操作提示" })).toContainElement(screen.getByRole("alert"));
-  expect(screen.getByRole("alert")).not.toHaveTextContent("secret");
+  expectInToast(await screen.findByRole("alert"));
+  expect(await screen.findByRole("alert")).not.toHaveTextContent("secret");
   expect(onImported).toHaveBeenCalledTimes(1);
 });
 

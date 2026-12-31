@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { expectInToast, flushToasts, render } from "../../test/render";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as api from "./analysisTasksApi";
 import { listAnalysisHistory } from "./analysisHistoryApi";
@@ -68,6 +69,7 @@ it("旧报告缺少节点字段时安全显示单份结果", async () => {
   render(<DatabaseAnalysisPage connectionId="local" activeDatabase={0} />);
   await start();
   expect(await screen.findByText("总键数")).toBeInTheDocument();
+  await flushToasts();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 it("Cluster 部分报告明确失败节点与范围", async () => {
@@ -81,12 +83,12 @@ it("非法 max_keys 或超时不会启动任务", async () => {
   render(<DatabaseAnalysisPage connectionId="local" activeDatabase={0} />);
   fireEvent.change(screen.getByLabelText("最大扫描键数"), { target: { value: "999" } });
   await start();
-  expect(screen.getByRole("alert")).toHaveTextContent("扫描键数必须在 1000 到 1000000 之间");
+  expect(await screen.findByRole("alert")).toHaveTextContent("扫描键数必须在 1000 到 1000000 之间");
   expect(api.startAnalysisTask).not.toHaveBeenCalled();
   fireEvent.change(screen.getByLabelText("最大扫描键数"), { target: { value: "1000" } });
   fireEvent.change(screen.getByLabelText("任务超时（秒）"), { target: { value: "901" } });
   await start();
-  expect(screen.getByRole("alert")).toHaveTextContent("超时必须在 1 到 900 秒之间");
+  expectInToast(await screen.findByText(/超时必须在 1 到 900 秒之间/));
   expect(api.startAnalysisTask).not.toHaveBeenCalled();
 });
 it("运行任务展示计数、禁用重复启动并允许取消", async () => {

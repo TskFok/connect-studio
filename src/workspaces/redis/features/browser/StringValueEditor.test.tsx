@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { flushToasts, render, settleToasts } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StringValueEditor from "./StringValueEditor";
 import type { StringValue } from "./valueCodecApi";
@@ -76,9 +77,11 @@ describe("String 原始字节解码与保存", () => {
     await waitFor(() => expect(screen.getByLabelText("String 值")).toHaveValue("a\nb"));
     fireEvent.change(screen.getByLabelText("值格式"), { target: { value: "json" } });
     await waitFor(() => expect(screen.getByLabelText("String 值")).not.toHaveAttribute("readonly"));
+    await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("值格式"), { target: { value: "php" } });
     await waitFor(() => expect(screen.getByLabelText("String 值")).toHaveAttribute("readonly"));
+    await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
   it("保存成功反馈自动消失，已保存的值继续显示", async () => {
@@ -87,8 +90,10 @@ describe("String 原始字节解码与保存", () => {
     vi.useFakeTimers();
     fireEvent.change(screen.getByLabelText("String 值"), { target: { value: "00 01 02" } });
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "保存值" })); });
+    settleToasts();
     expect(screen.getByRole("status")).toHaveTextContent("值已保存");
     act(() => { vi.advanceTimersByTime(3000); });
+    settleToasts();
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
     expect(screen.getByLabelText("String 值")).toHaveValue("00 01 02");
   });

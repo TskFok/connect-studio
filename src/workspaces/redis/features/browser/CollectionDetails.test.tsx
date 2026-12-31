@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import CollectionDetails from "./CollectionDetails";
 import type { CollectionPage } from "./collectionApi";
@@ -42,11 +43,11 @@ describe("CollectionDetails", () => {
     render(<CollectionDetails connectionId="local" keyName="h" kind="hash" />);
     const remove = await screen.findByRole("button", { name: "删除 field" });
     fireEvent.click(remove);
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "取消" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
     expect(invokeMock).toHaveBeenCalledTimes(1);
     fireEvent.click(remove);
     expect(invokeMock).toHaveBeenCalledTimes(1);
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("mutate_collection", { input: {
       connection_id: "local", key: "h", mutation: { operation: "hash_delete", field: "field" },
     } }, undefined));
@@ -71,7 +72,7 @@ describe("CollectionDetails", () => {
     invokeMock.mockImplementation((command: string, { input }: { input: { key: string } }) => command === "mutate_collection" ? new Promise<void>((resolve) => { finishWrite = resolve; }) : Promise.resolve(page(input.key)));
     const view = render(<CollectionDetails connectionId="local" keyName="old" kind="hash" onChanged={changed} />);
     fireEvent.click(await screen.findByRole("button", { name: "删除 old" }));
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
     await waitFor(() => expect(finishWrite).toBeDefined());
     view.rerender(<CollectionDetails connectionId="local" keyName="new" kind="hash" onChanged={changed} />);
     expect((await screen.findAllByText("new")).length).toBeGreaterThan(0);
@@ -94,7 +95,7 @@ describe("CollectionDetails", () => {
     if (kind === "hash" || kind === "list") fireEvent.change(screen.getByLabelText("值"), { target: { value: "value" } });
     fireEvent.click(screen.getByRole("button", { name: "添加" }));
     expect(invokeMock).toHaveBeenCalledTimes(1);
-    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认添加" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认添加" }));
     await waitFor(() => expect(invokeMock).toHaveBeenCalledWith("mutate_collection", { input: {
       connection_id: "local", key: "items", mutation,
     } }, undefined));
@@ -105,13 +106,13 @@ describe("CollectionDetails", () => {
     const view = render(<CollectionDetails connectionId="local" keyName="h" kind="hash" />);
     fireEvent.click(await screen.findByRole("button", { name: "编辑 field" }));
     fireEvent.click(screen.getByRole("button", { name: "保存此项" }));
-    expect(screen.getByRole("alertdialog")).toBeInTheDocument();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
     if (change === "键") view.rerender(<CollectionDetails connectionId="local" keyName="other" kind="hash" />);
     else if (change === "连接") view.rerender(<CollectionDetails connectionId="remote" keyName="h" kind="hash" />);
     else if (change === "禁用") view.rerender(<CollectionDetails connectionId="local" keyName="h" kind="hash" disabled />);
     else if (change === "编辑值") fireEvent.change(screen.getByLabelText("值"), { target: { value: "changed" } });
     else fireEvent.click(screen.getByRole("button", { name: "取消编辑" }));
-    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(invokeMock.mock.calls.some(([command]) => command === "mutate_collection")).toBe(false);
   });
 
@@ -120,7 +121,7 @@ describe("CollectionDetails", () => {
     render(<CollectionDetails connectionId="local" keyName="h" kind="hash" />);
     const remove = await screen.findByRole("button", { name: "删除 field" });
     fireEvent.click(remove); fireEvent.click(remove);
-    const accept = within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" });
+    const accept = within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" });
     fireEvent.click(accept); fireEvent.click(accept);
     await waitFor(() => expect(invokeMock.mock.calls.filter(([command]) => command === "mutate_collection")).toHaveLength(1));
   });

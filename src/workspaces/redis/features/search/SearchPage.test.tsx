@@ -1,4 +1,5 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { flushToasts, render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { ModuleCapabilities } from "../../lib/types";
@@ -167,6 +168,7 @@ describe("RedisSearch / Query 页面", () => {
     fireEvent.click(screen.getByRole("button", { name: "查询" }));
     await screen.findByText("user:1");
     await act(async () => reject({ code: "COMMAND_FAILED" }));
+    await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(searchKeysMock).toHaveBeenLastCalledWith(expect.objectContaining({ index: "idx:orders", offset: 0 }));
   });
@@ -195,7 +197,7 @@ describe("RedisSearch / Query 页面", () => {
     const queryButton = screen.getByRole("button", { name: "查询" });
     fireEvent.click(screen.getByRole("button", { name: "删除当前索引" }));
     expect(deleteSearchIndexMock).not.toHaveBeenCalled();
-    await act(async () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" })));
+    await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" })));
     expect(deleteSearchIndexMock).toHaveBeenCalledWith({ connection_id: "local", index: "idx:users" });
     expect(screen.getByRole("combobox", { name: "当前索引" })).toBeDisabled();
     expect(screen.getByRole("checkbox", { name: "返回文档内容" })).toBeDisabled();
@@ -209,8 +211,8 @@ describe("RedisSearch / Query 页面", () => {
   it("取消删除索引保留索引且不发请求", async () => {
     render(<SearchPage connectionId="local" />);
     fireEvent.click(await screen.findByRole("button", { name: "删除当前索引" }));
-    expect(screen.getByRole("alertdialog")).toHaveTextContent("idx:users");
-    await act(async () => fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "取消" })));
+    expect(screen.getByRole("dialog")).toHaveTextContent("idx:users");
+    await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" })));
     expect(deleteSearchIndexMock).not.toHaveBeenCalled();
     expect(screen.getByRole("option", { name: "idx:users" })).toBeInTheDocument();
   });
@@ -219,12 +221,12 @@ describe("RedisSearch / Query 页面", () => {
     listSearchIndexesMock.mockResolvedValue({ indexes: [{ name: "idx:users" }, { name: "idx:orders" }] });
     const view = render(<SearchPage connectionId="local" />);
     fireEvent.click(await screen.findByRole("button", { name: "删除当前索引" }));
-    const accept = within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" });
+    const accept = within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" });
     if (context === "连接") view.rerender(<SearchPage connectionId="other" />);
     else if (context === "索引") fireEvent.change(screen.getByRole("combobox", { name: "当前索引" }), { target: { value: "idx:orders" } });
     else if (context === "查询") fireEvent.change(screen.getByLabelText("查询语句"), { target: { value: "@name:Bob" } });
     else fireEvent.click(screen.getByRole("button", { name: context === "刷新" ? "刷新索引" : "新建索引" }));
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await act(async () => fireEvent.click(accept));
     expect(deleteSearchIndexMock).not.toHaveBeenCalled();
   });
@@ -234,7 +236,7 @@ describe("RedisSearch / Query 页面", () => {
     render(<SearchPage connectionId="local" />);
     fireEvent.click(await screen.findByRole("button", { name: "删除当前索引" }));
     act(() => {
-      fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
       fireEvent.change(screen.getByRole("combobox", { name: "当前索引" }), { target: { value: "idx:orders" } });
     });
     await act(async () => {});
@@ -260,6 +262,7 @@ describe("RedisSearch / Query 页面", () => {
     });
     expect(screen.getByRole("option", { name: "idx:orders" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "idx:users" })).not.toBeInTheDocument();
+    await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
