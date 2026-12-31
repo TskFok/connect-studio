@@ -148,7 +148,7 @@ describe("DatabasePage", () => {
     try {
       const view = renderPage();
       await screen.findByText("7.2.5");
-      expect(screen.getByRole("combobox", { name: "概览自动刷新" })).toHaveValue("0");
+      expect(screen.getByRole("combobox", { name: "概览自动刷新" })).toHaveTextContent("关闭");
       expect(screen.getByText("查看采样数据（1 次）")).toBeInTheDocument();
       clock.mockReturnValue(2000);
       fireEvent.click(screen.getByRole("button", { name: "刷新概览" }));

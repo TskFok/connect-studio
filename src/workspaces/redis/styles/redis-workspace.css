@@ -3104,96 +3104,6 @@
 
 /* Database overview */
 
-:where(.redis-workspace-root, .redis-portal) .database-page {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 14px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page-heading {
-  align-items: flex-start;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-overview-page {
-  min-height: 0;
-  flex: 1 1 0;
-  overflow: hidden;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-overview-page > .database-page-heading {
-  flex-shrink: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-overview-page > .database-page-heading > :first-child {
-  min-width: 0;
-  flex: 1;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page-actions {
-  flex-shrink: 0;
-  gap: 12px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-auto-refresh {
-  flex-direction: row;
-  align-items: center;
-  gap: 8px;
-  white-space: nowrap;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-auto-refresh > .app-select-control {
-  width: 100px;
-  flex: 0 0 auto;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page-content {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  flex: 1 1 0;
-  flex-direction: column;
-  gap: 14px;
-  padding: 2px 4px 4px;
-  overflow: auto;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page-content > * {
-  flex-shrink: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-metric-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-metric-card {
-  display: grid;
-  min-width: 0;
-  min-height: 84px;
-  gap: 9px;
-  padding: 14px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-panel);
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-metric-card span {
-  color: var(--color-muted);
-  font-size: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-metric-card strong {
-  overflow: hidden;
-  color: var(--color-text-strong);
-  font-family: var(--mono);
-  font-size: 15px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 :where(.redis-workspace-root, .redis-portal) .database-panel {
   min-width: 0;
   padding: 18px;
@@ -3215,14 +3125,6 @@
   color: var(--color-text-strong);
   font-size: 14px;
   font-weight: 600;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-current {
-  flex: 0 0 auto;
-  padding-top: 4px;
-  color: var(--color-primary);
-  font-family: var(--mono);
-  font-size: 10px;
 }
 
 :where(.redis-workspace-root, .redis-portal) .database-table-wrap {
@@ -3270,46 +3172,7 @@
   border-bottom: 0;
 }
 
-:where(.redis-workspace-root, .redis-portal) .database-select-action {
-  width: 100%;
-  max-width: 160px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-current-badge {
-  border-color: var(--color-success-border);
-  color: var(--status-success-text);
-  background: var(--color-success-surface);
-  cursor: default;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-module-list {
-  display: grid;
-  gap: 8px;
-  margin: 16px 0 0;
-  padding: 0;
-  list-style: none;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-module-list li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 10px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-background);
-  font-size: 11px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-module-list strong {
-  color: var(--color-text-strong);
-  font-family: var(--mono);
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-module-list span,
-:where(.redis-workspace-root, .redis-portal) .empty-state-compact,
-:where(.redis-workspace-root, .redis-portal) .inline-error {
+:where(.redis-workspace-root, .redis-portal) .empty-state-compact {
   color: var(--color-muted);
   font-size: 11px;
   line-height: 1.55;
@@ -3319,96 +3182,7 @@
   margin: 16px 0 0;
 }
 
-:where(.redis-workspace-root, .redis-portal) .inline-error {
-  margin: 0;
-  padding: 10px 12px;
-  border: 1px solid var(--color-danger-border);
-  border-radius: var(--radius-sm);
-  color: var(--status-danger-text);
-  background: var(--color-danger-surface);
-}
-
 /* Database analysis and instance details */
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] {
-  gap: 16px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .form-grid {
-  grid-template-columns: minmax(0, 1.35fr) repeat(2, minmax(140px, 0.65fr));
-  gap: 12px;
-  margin-top: 16px;
-  padding: 14px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-background);
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .form-grid .field {
-  min-width: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-metric-grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-metric-card {
-  min-height: 96px;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-metric-card:hover {
-  border-color: var(--color-border-strong);
-  background: var(--color-surface-raised);
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-table {
-  min-width: 680px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-table-wrap,
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-table-wrap {
-  max-width: 100%;
-  overscroll-behavior-inline: contain;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-panel[aria-labelledby="expiration-groups-title"] .database-module-list {
-  gap: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-panel[aria-labelledby="expiration-groups-title"] .database-module-list li {
-  display: grid;
-  grid-template-columns: minmax(104px, 0.8fr) minmax(0, 1.2fr);
-  align-items: center;
-  gap: 8px 12px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-panel[aria-labelledby="expiration-groups-title"] .database-module-list li > :last-child {
-  grid-column: 1 / -1;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-metric-grid {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-module-list li {
-  min-height: 42px;
-  transition: border-color var(--transition-fast), background var(--transition-fast);
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-module-list li:hover {
-  border-color: var(--color-border-strong);
-  background: var(--color-surface-raised);
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-panel[aria-labelledby="command-stats-title"] .database-table {
-  min-width: 760px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-panel[aria-labelledby="command-stats-title"] .database-table tbody th {
-  color: var(--color-primary);
-  font-family: var(--mono);
-}
 
 /* Observability */
 
@@ -3768,14 +3542,6 @@
   :where(.redis-workspace-root, .redis-portal) .browser-layout,
 :where(.redis-workspace-root, .redis-portal) .workbench-layout {
     grid-template-columns: minmax(250px, 0.85fr) minmax(0, 1.15fr);
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .database-metric-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-analysis-page-title"] .database-metric-grid, :where(.redis-workspace-root, .redis-portal) .database-page[aria-labelledby="database-page-title"] .database-metric-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 :where(.redis-workspace-root, .redis-portal) .workspace-context, :where(.redis-workspace-root, .redis-portal) .database-panel summary { overflow-wrap: anywhere; }

@@ -1,4 +1,6 @@
 import type { AnalysisKey, DatabaseAnalysisReport } from "../../lib/types";
+import { cn } from "@/lib/utils";
+import { emptyTextClass, helpClass, panelClass, panelHeadingClass } from "../../components/classNames";
 
 interface Recommendation {
   id: string;
@@ -36,14 +38,14 @@ export function analysisRecommendations(report: DatabaseAnalysisReport): Recomme
 
 export default function AnalysisRecommendations({ report }: { report: DatabaseAnalysisReport }) {
   const recommendations = analysisRecommendations(report);
-  return <section className="database-panel" aria-label="本地分析建议">
-    <div className="database-panel-heading"><h3>本地分析建议</h3><span className="panel-hint">只读</span></div>
+  return <section className={panelClass} aria-label="本地分析建议">
+    <div className={panelHeadingClass}><h3>本地分析建议</h3><span className={cn(helpClass, "m-0")}>只读</span></div>
     <p>仅依据本次报告保留的 Top Keys 生成提示，不代表全库，也不估算未观察键的情况；不自动修改 Redis 数据或配置。</p>
-    <p className="browser-helper">已观察 {number(report.total_keys.observed)} 个键，读取内存 {number(report.total_memory.observed)} 个键。{report.progress.truncated ? "扫描已截断，可能遗漏其他大键。" : "扫描期间写入或过期会改变观察结果。"}{(report.failed_nodes?.length ?? 0) > 0 ? "存在失败节点，建议只覆盖成功节点。" : ""}</p>
-    {recommendations.length ? <ul className="analysis-recommendations">{recommendations.map((recommendation) => <li key={recommendation.id}>
+    <p className={helpClass}>已观察 {number(report.total_keys.observed)} 个键，读取内存 {number(report.total_memory.observed)} 个键。{report.progress.truncated ? "扫描已截断，可能遗漏其他大键。" : "扫描期间写入或过期会改变观察结果。"}{(report.failed_nodes?.length ?? 0) > 0 ? "存在失败节点，建议只覆盖成功节点。" : ""}</p>
+    {recommendations.length ? <ul className="m-0 grid gap-3 pl-5">{recommendations.map((recommendation) => <li key={recommendation.id}>
       <h4>{recommendation.title}</h4><code>{recommendation.key.key}</code>
       <p>{recommendation.evidence}</p><p>{recommendation.suggestion}</p>
-      {recommendation.key.ttl_seconds === -1 ? <p className="browser-helper">此键永不过期（TTL = -1）。若它承载临时数据，请核对业务保留期限；持久数据无需因此设置过期时间。</p> : null}
-    </li>)}</ul> : <p className="empty-state-compact">保留的 Top Keys 未触发这些规则；这不表示数据库没有其他优化空间。</p>}
+      {recommendation.key.ttl_seconds === -1 ? <p className={helpClass}>此键永不过期（TTL = -1）。若它承载临时数据，请核对业务保留期限；持久数据无需因此设置过期时间。</p> : null}
+    </li>)}</ul> : <p className={emptyTextClass}>保留的 Top Keys 未触发这些规则；这不表示数据库没有其他优化空间。</p>}
   </section>;
 }

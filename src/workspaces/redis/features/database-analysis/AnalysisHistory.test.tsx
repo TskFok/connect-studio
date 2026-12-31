@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { selectOption } from "../../../../test/selectOption";
 import { expectInToast, render, settleToasts } from "../../test/render";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import AnalysisHistory from "./AnalysisHistory";
@@ -63,7 +64,7 @@ it("仅显式加载本机历史趋势，按扫描范围隔离图表", async () =
   expect(await screen.findByRole("img", { name: "历史已观察键数趋势" })).toBeInTheDocument();
   expect(screen.getByRole("table", { name: "趋势数据" })).toHaveTextContent("128");
   expect(screen.getByRole("combobox", { name: "趋势扫描范围" })).toBeInTheDocument();
-  fireEvent.change(screen.getByRole("combobox", { name: "趋势扫描范围" }), { target: { value: "1" } });
+  await selectOption("趋势扫描范围", /other:\*/);
   expect(screen.queryByRole("img", { name: "历史已观察键数趋势" })).not.toBeInTheDocument();
   expect(screen.getByText(/至少需要两份相同扫描范围/)).toBeInTheDocument();
 });

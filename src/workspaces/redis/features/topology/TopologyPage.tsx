@@ -6,8 +6,7 @@ import type { ClusterTopology } from "../../lib/types";
 import { formatEndpoint } from "../connections/connectionState";
 import { nodeHealthLabels, topologyMetricLabels } from "./topologyState";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
-import { dangerNoticeClass, emptyTextClass, eyebrowClass, metricCardClass, metricGridClass, pageDescriptionClass, pageHeadingClass, tableClass, tableWrapClass } from "../../components/classNames";
+import { dangerNoticeClass, emptyTextClass, eyebrowClass, metricCardClass, metricGridClass, pageDescriptionClass, pageHeadingClass, dataTableClass, tableWrapClass } from "../../components/classNames";
 
 export default function TopologyPage({
   connectionId,
@@ -116,7 +115,7 @@ function TopologySession({ connectionId }: { connectionId: string }) {
               role="region"
               aria-label="Cluster 节点表，可横向滚动"
             >
-              <table className={cn(tableClass, "[&_:is(th,td)]:whitespace-nowrap [&_td]:font-mono")}>
+              <table className={dataTableClass}>
                 <thead>
                   <tr>
                     <th>节点</th>

@@ -1,5 +1,7 @@
-import Select from "../../components/Select";
 import { useState } from "react";
+import { FormField } from "@/components/ui/form-field";
+import { OptionSelect } from "@/components/ui/option-select";
+import { panelClass, dataTableClass, tableWrapClass } from "../../components/classNames";
 
 export interface InstanceSample { at: number; memory: number | null; ops: number | null; clients: number | null }
 export function appendInstanceSample(samples: InstanceSample[], sample: InstanceSample): InstanceSample[] {
@@ -23,10 +25,10 @@ export default function InstanceTrends({ samples }: { samples: InstanceSample[] 
     group.push({ x: 75 + (last === first ? 0.5 : (sample.at - first) / (last - first)) * 555, y: 150 - value / max * 120, value, at: sample.at });
   }
   if (group.length) groups.push(group);
-  return <section className="database-panel" aria-label="实例指标趋势">
+  return <section className={panelClass} aria-label="实例指标趋势">
     <h3>实例指标趋势</h3>
     <p>保留当前页面最近 120 次采样。开启自动刷新后持续采集，隐藏窗口时暂停；切换连接或离开页面后清空。读取失败显示为间隙。</p>
-    <label className="field"><span>趋势指标</span><Select value={metric} onChange={(event) => setMetric(event.target.value as Metric)}>{Object.entries(metrics).map(([key, value]) => <option key={key} value={key}>{value.label}（{value.unit}）</option>)}</Select></label>
+    <FormField label="趋势指标">{(control) => <OptionSelect {...control} value={metric} onChange={(value) => setMetric(value as Metric)} options={Object.entries(metrics).map(([key, value]) => ({ value: key, label: `${value.label}（${value.unit}）` }))} />}</FormField>
     {samples.length > 0 ? <>
       <svg viewBox="0 0 700 195" role="img" aria-label={`${info.label}趋势`} style={{ width: "100%", maxWidth: 900, display: "block" }}>
         <title>{info.label}，单位{info.unit}，{samples.length} 次采样</title>
@@ -37,7 +39,7 @@ export default function InstanceTrends({ samples }: { samples: InstanceSample[] 
         <text x="75" y="178" fontSize="11" fill="currentColor">{new Date(first).toLocaleTimeString("zh-CN")}</text>
         <text x="630" y="178" textAnchor="end" fontSize="11" fill="currentColor">{new Date(last).toLocaleTimeString("zh-CN")}</text>
       </svg>
-      <details><summary>查看采样数据（{samples.length} 次）</summary><div className="database-table-wrap" style={{ maxHeight: 280, overflow: "auto" }}><table className="database-table" aria-label="实例趋势采样数据"><thead><tr><th>采样时间</th><th>{info.label}（{info.unit}）</th></tr></thead><tbody>{samples.map((sample) => <tr key={sample.at}><td>{new Date(sample.at).toLocaleString("zh-CN")}</td><td>{sample[metric] === null ? "不可用" : sample[metric]?.toLocaleString("zh-CN")}</td></tr>)}</tbody></table></div></details>
+      <details><summary>查看采样数据（{samples.length} 次）</summary><div className={tableWrapClass} style={{ maxHeight: 280, overflow: "auto" }}><table className={dataTableClass} aria-label="实例趋势采样数据"><thead><tr><th>采样时间</th><th>{info.label}（{info.unit}）</th></tr></thead><tbody>{samples.map((sample) => <tr key={sample.at}><td>{new Date(sample.at).toLocaleString("zh-CN")}</td><td>{sample[metric] === null ? "不可用" : sample[metric]?.toLocaleString("zh-CN")}</td></tr>)}</tbody></table></div></details>
     </> : <p>加载概览后开始记录采样。</p>}
   </section>;
 }

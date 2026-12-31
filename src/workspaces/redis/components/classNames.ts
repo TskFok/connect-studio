@@ -70,3 +70,6 @@ export const metricGridClass = "m-0 grid grid-cols-4 gap-2.5 max-[1080px]:grid-c
 /** 指标卡片：第一个子元素是名称，第二个是数值。 */
 export const metricCardClass =
   "grid min-h-[84px] min-w-0 content-between gap-2 rounded-md border border-border bg-surface p-3.5 shadow-sm [&>:first-child]:text-[11px] [&>:first-child]:text-muted-foreground [&>:last-child]:m-0 [&>:last-child]:truncate [&>:last-child]:font-mono [&>:last-child]:text-[15px] [&>:last-child]:font-semibold";
+
+/** 指标与统计数据表：单元格不换行，由外层容器横向滚动。 */
+export const dataTableClass = `${tableClass} min-w-[620px] [&_:is(th,td)]:whitespace-nowrap [&_:is(th,td)]:align-middle [&_td]:font-mono`;

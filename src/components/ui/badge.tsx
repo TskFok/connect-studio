@@ -13,6 +13,7 @@ const badgeVariants = cva(
           "border-transparent bg-secondary text-secondary-foreground hover:bg-secondary/80",
         destructive:
           "border-destructive-border bg-destructive-soft text-foreground",
+        success: "border-success-border bg-success-soft text-foreground",
         warning: "border-warning-border bg-warning-soft text-foreground",
         accent:
           "border-[var(--accent-border)] bg-accent text-accent-foreground",

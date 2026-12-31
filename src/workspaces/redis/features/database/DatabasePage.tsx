@@ -1,4 +1,3 @@
-import Select from "../../components/Select";
 import Toast from "../../components/Toast";
 import { useEffect, useRef, useState } from "react";
 
@@ -22,6 +21,12 @@ import {
   toUserFacingDatabaseError,
   type DatabasePageState,
 } from "./databaseState";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
+import { OptionSelect } from "@/components/ui/option-select";
+import { cn } from "@/lib/utils";
+import { emptyTextClass, eyebrowClass, itemListClass, metaClass, metricCardClass, metricGridClass, pageDescriptionClass, pageHeadingClass, panelClass, panelHeadingClass, dataTableClass, tableWrapClass } from "../../components/classNames";
 
 interface DatabasePageProps {
   connectionId: string;
@@ -156,40 +161,41 @@ export function DatabasePage({
 
   return (
     <section
-      className="database-page database-overview-page"
+      className="flex min-w-0 flex-col gap-3.5 min-h-0 flex-1 overflow-hidden"
       aria-labelledby="database-page-title"
       aria-busy={state.loading || state.switching || databaseSwitching}
     >
-      <div className="page-heading database-page-heading">
+      <div className={cn(pageHeadingClass, "mb-0 shrink-0 [&>:first-child]:min-w-0 [&>:first-child]:flex-1")}>
         <div>
-          <p className="eyebrow">DATABASE OVERVIEW</p>
+          <p className={eyebrowClass}>DATABASE OVERVIEW</p>
           <h2 id="database-page-title">数据库概览</h2>
-          <p className="page-description">
+          <p className={pageDescriptionClass}>
             {isCluster ? "DB 0 键数和过期键由全部主节点聚合；节点或字段不可用时显示不可用。" : "查看当前 Redis 实例的只读指标和数据库键空间，不执行全库扫描。"}
           </p>
         </div>
-        <div className="page-heading-actions database-page-actions">
-          <label className="field database-auto-refresh">
-            <span>概览自动刷新</span>
-            <Select
-              aria-label="概览自动刷新"
-              value={refreshSeconds}
-              onChange={(event) => setRefreshSeconds(Number(event.target.value))}
-            >
-              <option value={0}>关闭</option>
-              {[2, 5, 10, 30].map((seconds) => (
-                <option key={seconds} value={seconds}>{seconds} 秒</option>
-              ))}
-            </Select>
-          </label>
-          <button
-            type="button"
-            className="button button-secondary"
+        <div className="flex shrink-0 flex-wrap items-center justify-end gap-3">
+          <FormField label="概览自动刷新" className="flex-row items-center gap-2 whitespace-nowrap">
+            {(control) => (
+              <OptionSelect
+                {...control}
+                aria-label="概览自动刷新"
+                value={String(refreshSeconds)}
+                onChange={(value) => setRefreshSeconds(Number(value))}
+                options={[
+                  { value: "0", label: "关闭" },
+                  ...[2, 5, 10, 30].map((seconds) => ({ value: String(seconds), label: `${seconds} 秒` })),
+                ]}
+              />
+            )}
+          </FormField>
+          <Button
+            variant="outline"
+            size="compact"
             onClick={() => setReloadToken((current) => current + 1)}
             disabled={state.loading || state.switching || databaseSwitching}
           >
             {state.loading ? "刷新中…" : "刷新概览"}
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -200,9 +206,9 @@ export function DatabasePage({
         <Toast kind="error" message={state.switchError} resetKey={state} onClose={() => setState((current) => ({ ...current, switchError: null }))} />
       ) : null}
 
-      <div className="database-page-content">
-        {isCluster && <section className="database-panel"><p>Cluster 仅支持 DB 0，逐节点实例详情请在拓扑查看。</p><button type="button" className="button button-secondary" onClick={onOpenTopology}>查看 Cluster 拓扑</button></section>}
-        {!isCluster && <><div className="database-metric-grid" aria-label="实例指标">
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-3.5 overflow-auto px-1 pb-1 pt-0.5 [&>*]:shrink-0">
+        {isCluster && <section className={panelClass}><p>Cluster 仅支持 DB 0，逐节点实例详情请在拓扑查看。</p><Button variant="outline" size="compact" onClick={onOpenTopology}>查看 Cluster 拓扑</Button></section>}
+        {!isCluster && <><div className={metricGridClass} aria-label="实例指标">
           <MetricCard
             label="服务器版本"
             value={formatMetric(state.details?.overview.server_version)}
@@ -299,16 +305,16 @@ export function DatabasePage({
           ]}
         />
 
-        <section className="database-panel" aria-labelledby="command-stats-title">
-          <div className="database-panel-heading">
+        <section className={panelClass} aria-labelledby="command-stats-title">
+          <div className={panelHeadingClass}>
             <div>
-              <p className="eyebrow">INFO</p>
+              <p className={eyebrowClass}>INFO</p>
               <h3 id="command-stats-title">命令统计</h3>
             </div>
           </div>
           {state.details?.command_stats.length ? (
-            <div className="database-table-wrap">
-              <table className="database-table">
+            <div className={tableWrapClass}>
+              <table className={dataTableClass}>
                 <thead>
                   <tr>
                     <th scope="col">命令</th>
@@ -334,24 +340,24 @@ export function DatabasePage({
               </table>
             </div>
           ) : (
-            <p className="empty-state-compact">未检测到命令统计或命令统计不可用。</p>
+            <p className={emptyTextClass}>未检测到命令统计或命令统计不可用。</p>
           )}
         </section>
 
         </>}
-        <section className="database-panel" aria-labelledby="database-list-title">
-          <div className="database-panel-heading">
+        <section className={panelClass} aria-labelledby="database-list-title">
+          <div className={panelHeadingClass}>
             <div>
-              <p className="eyebrow">KEYSPACE</p>
+              <p className={eyebrowClass}>KEYSPACE</p>
               <h3 id="database-list-title">数据库列表</h3>
             </div>
-            <span className="database-current">当前数据库：{activeDatabase}</span>
+            <span className={cn(metaClass, "shrink-0 pt-1 text-primary")}>当前数据库：{activeDatabase}</span>
           </div>
           {state.databases.length === 0 ? (
-            <p className="empty-state-compact">当前没有可用的数据库键空间统计。</p>
+            <p className={emptyTextClass}>当前没有可用的数据库键空间统计。</p>
           ) : (
-            <div className="database-table-wrap">
-              <table className="database-table">
+            <div className={tableWrapClass}>
+              <table className={dataTableClass}>
                 <thead>
                   <tr>
                     <th scope="col">数据库</th>
@@ -376,18 +382,19 @@ export function DatabasePage({
                         </td>
                         <td>
                           {isCurrent ? (
-                            <span className="button button-compact database-select-action database-current-badge">当前</span>
+                            <Badge variant="success" className="w-full max-w-40 justify-center">当前</Badge>
                           ) : (
-                            <button
-                              type="button"
-                              className="button button-secondary button-compact database-select-action"
+                            <Button
+                              variant="outline"
+                              size="compact"
+                              className="w-full max-w-40"
                               onClick={() => void handleSelectDatabase(database.database)}
                               disabled={state.switching || databaseSwitching}
                             >
                               {state.switching
                                 ? "切换中…"
                                 : `切换到数据库 ${database.database}`}
-                            </button>
+                            </Button>
                           )}
                         </td>
                       </tr>
@@ -399,15 +406,15 @@ export function DatabasePage({
           )}
         </section>
 
-        {!isCluster && <section className="database-panel" aria-labelledby="module-list-title">
-          <div className="database-panel-heading">
+        {!isCluster && <section className={panelClass} aria-labelledby="module-list-title">
+          <div className={panelHeadingClass}>
             <div>
-              <p className="eyebrow">MODULES</p>
+              <p className={eyebrowClass}>MODULES</p>
               <h3 id="module-list-title">已加载模块</h3>
             </div>
           </div>
           {state.details?.overview.modules.length ? (
-            <ul className="database-module-list">
+            <ul className={cn(itemListClass, "mt-4")}>
               {state.details.overview.modules.map((module) => (
                 <li key={`${module.name}-${module.version ?? "unknown"}`}>
                   <strong>{module.name}</strong>
@@ -416,7 +423,7 @@ export function DatabasePage({
               ))}
             </ul>
           ) : (
-            <p className="empty-state-compact">未检测到模块或模块信息不可用。</p>
+            <p className={emptyTextClass}>未检测到模块或模块信息不可用。</p>
           )}
         </section>}
       </div>
@@ -426,7 +433,7 @@ export function DatabasePage({
 
 function MetricCard({ label, value }: { label: string; value: string }) {
   return (
-    <article className="database-metric-card">
+    <article className={metricCardClass}>
       <span>{label}</span>
       <strong>{value}</strong>
     </article>
@@ -443,14 +450,14 @@ function InfoPanel({
   items: Array<[string, string]>;
 }) {
   return (
-    <section className="database-panel" aria-labelledby={id}>
-      <div className="database-panel-heading">
+    <section className={panelClass} aria-labelledby={id}>
+      <div className={panelHeadingClass}>
         <div>
-          <p className="eyebrow">INFO</p>
+          <p className={eyebrowClass}>INFO</p>
           <h3 id={id}>{title}</h3>
         </div>
       </div>
-      <ul className="database-module-list">
+      <ul className={cn(itemListClass, "mt-4")}>
         {items.map(([label, value]) => (
           <li key={label}>
             <strong>{label}</strong>
