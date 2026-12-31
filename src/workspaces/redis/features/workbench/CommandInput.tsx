@@ -2,7 +2,9 @@ import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { helpClass } from "../../components/classNames";interface CommandInputProps {
+import { helpClass } from "../../components/classNames";
+
+interface CommandInputProps {
   value: string;
   canExecute: boolean;
   loading: boolean;

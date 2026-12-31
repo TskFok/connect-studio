@@ -1,6 +1,6 @@
 # UI 与状态管理技术栈收敛
 
-> 状态：阶段 1（图标统一 + 防扩散护栏）、阶段 2（共享组件库）、阶段 3（db 迁出 antd，antd 已从项目移除）、阶段 4（状态管理按约定收敛）与阶段 5（单一 React root）已完成。剩余的是 Redis 与接口工作台迁移到共享组件库。
+> 状态：阶段 1（图标统一 + 防扩散护栏）、阶段 2（共享组件库）、阶段 3（db 迁出 antd，antd 已从项目移除）、阶段 4（状态管理按约定收敛）、阶段 5（单一 React root）与阶段 6（Redis 迁移到共享组件库）已完成。剩余的是接口工作台迁移到共享组件库。
 
 ## 1. 现状（2026-12）
 
@@ -9,7 +9,7 @@
 | 终端 `terminal` | 共享组件库 `src/components/ui`（Radix + Tailwind） | lucide | zustand（`@terminal/store`） |
 | Elasticsearch `es` | 共享组件库 `src/components/ui`（紧凑尺寸档） | lucide | zustand（业务状态，每个 Provider 一份）+ react-query（集群查询）；Context 只传递 store 与动作 |
 | 数据库 `db` | 共享组件库 `src/components/ui` | lucide | zustand（10 个 store）+ react-query（对象信息） |
-| Redis `redis` | 手写 CSS | 内联 SVG | 组件内 state + 轻量 Context |
+| Redis `redis` | 共享组件库 `src/components/ui` | lucide | 组件内 state + 轻量 Context（评估见阶段 6） |
 | 接口 `api` | 手写 CSS | 内联 SVG | zustand（4 个 store）+ react-query（历史、收藏、项目树） |
 
 外壳是 `src/views/AppShell.tsx`，与五个工作台在同一个 React root 中；全应用只有 `src/main.tsx` 调用一次 `createRoot`。结构与约定见阶段 5。
@@ -172,6 +172,61 @@ main.tsx                      查询启动失败的工作台，createShell，唯
 | 主题写到 `<html>`（`shell.ts` 的 `applyTheme`） | `<html>` 不在 React 树中；要先写入再通知界面，工作台的 effect 才能读到新的 CSS 变量 |
 | `main.tsx` 插入工具类样式、添加 `is-mac-tauri` | 渲染之前执行一次，与界面状态无关 |
 | `utils/dom.ts` 的 `toast` | 只有接口工作台的环境按钮提示在用；改用共享 `Toaster` 会改变外观，随接口工作台迁移到共享组件库时处理 |
+
+### 阶段 6：Redis 迁移到共享组件库（已完成）
+
+按依赖从叶到根、每次一个功能域，单独提交，迁完即删除对应的旧样式。Redis 的 CSS 由 13 个文件 5,769 行减为 1 个文件 511 行，只剩作用域基础规则（字体、边框重置、滚动条、减少动态效果）与可拖动、可收起的三列外壳。
+
+共用约定：
+
+- 页面级的重复外观（页头、面板、说明、表格、指标卡片）是 `components/classNames.ts` 里的 Tailwind 类名常量，不再新增 CSS 文件；
+- 下拉用共享 `OptionSelect`（`src/components/ui/option-select.tsx`，由 db 移入）。Radix `Select` 不接受空字符串值，“未选择”用 `placeholder`，可清除时用 `clearLabel`。测试用 `src/test/selectOption.ts` 选择，不能包在异步 `act` 中：假计时器下列表不会渲染；
+- 弹窗用 `WorkspaceDialog`，确认用 `useConfirmDialog(scope)`（内部是共享 `ConfirmDialog`）。`scope` 写明确认所属的连接、数据库、键等，变化或卸载时未完成的确认按取消处理，调用方不需要另行判断；
+- 消息提示用共享 `Toaster`，容器 `id` 为 Redis 专用并挂到 body。各页仍以 `<Toast>` 声明当前反馈，它只负责把状态同步到 sonner；
+- 命令、键名、JSON 等输入防止系统改写的方式与迁移前相同：关闭 `autoCorrect`、`autoCapitalize`、`spellCheck`，现由共享 `Input`、`Textarea` 自带，不再逐处书写。Redis 原本就没有使用 `readSafeInputValue`。
+
+各功能域：
+
+1. 设置、查询库、CLI、拓扑、后台任务：只换通用控件，结构不变；
+2. 数据库概览与数据库分析：指标卡片统一为 `metricCardClass`，表格为 `tableClass`；
+3. 搜索页、Workbench：只换通用控件；命令补全仍是自制列表；
+4. 运维观察：标签页用共享 `Tabs`。订阅、监控会话与已收到的消息在页面组件中，标签内容卸载不会中断它们；
+5. 键浏览器：键详情、Array、Vector Set 的标签页用共享 `Tabs`。键详情的面板用 `forceMount` 始终挂载，切换时保留草稿与进行中的操作；Array、Vector Set 的草稿在父组件中。每行只有原生按钮与复选框，不挂 Radix 组件；行、行内操作与键类型用 `data-key-row`、`data-row-action`、`data-key-type` 标识，测试不依赖类名；
+6. 连接页：沿用四个工作台共用的 `ConnectionHub`、`ConnectionEditorShell` 及 `cs-conn-*` 类，字段用 `ConnectionEditorField`；
+7. 外壳：导航图标用 lucide，导航项仍叠加外壳共用的 `cs-side-pill`。
+
+保留手写的部分：
+
+| 位置 | 理由 |
+| --- | --- |
+| 键列表、键树、JSON 树的虚拟滚动与行 | 行数多，逐行挂载 Radix 组件会变慢；共享组件中没有对应的树 |
+| 命令输入与补全（`CommandInput`） | 光标位置、组字与补全键的处理与通用下拉不同 |
+| CLI 会话输出 | 只是带滚动的文本，没有通用控件可替换 |
+| 指标趋势、分析趋势、内置可视化的 SVG | 图表而非图标，没有共享图表组件 |
+| `useTransientFeedback` | 控制页面内反馈状态的时长，提示消失后状态要同步清空 |
+| 侧栏骨架的样式 | 拖动时直接写 CSS 变量以免重新渲染，断点与收起状态相互叠加，写成工具类更难读 |
+
+请求状态评估后都保留在组件内，没有改用 `queryClient`：
+
+| 位置 | 理由 |
+| --- | --- |
+| 键列表、键详情、集合分页 | 结果可能很大且随连接、数据库、编码变化，不应留在缓存；游标翻页依赖上一页；编辑草稿与读取结果同步重置 |
+| 数据库概览 | 每次读取都要追加到趋势采样，并与切换数据库共用同一个请求序号 |
+| 慢日志 | 读取结果同时填充可编辑的配置草稿 |
+| 拓扑 | 首次读取与刷新是两个不同的命令，刷新失败要保留上次结果；组件按连接重建，没有跨组件共享 |
+| 搜索 | 索引、索引信息、查询结果相互依赖，切换时一起作废 |
+| 查询库 | 保存命令直接返回新条目并就地更新，不需要重新读取；只有一处使用 |
+| 数据库分析、批量任务、订阅、监控 | 后端任务的轮询与事件推送，不是查询 |
+| 连接列表与连接状态 | 与 db `connectionStore` 相同：有先后顺序的命令；凭据不能进入缓存 |
+
+这些位置都已用请求序号忽略过期结果，改用 react-query 只是换一种写法，不减少代码，也没有可修复的竞态。
+
+弹层与 Escape：
+
+- 外壳在捕获阶段处理 Escape 并先关闭命令面板。共享弹窗（Radix）同样在捕获阶段关闭，外壳若在冒泡阶段处理，底层弹窗会先被关掉；
+- 已知限制：Radix 的弹层顺序是全应用共用的。弹窗随工作台隐藏后，在其他工作台按 Escape 仍会关闭它。所有使用 `WorkspaceDialog` 的工作台都是如此，需要在共享组件中统一解决。
+
+体积（未压缩）：首次打开 Redis 的 JS 由 125.7 KB 减为 115.8 KB，CSS 由 119.4 KB 减为 10.0 KB。工具类样式随入口加载，因此入口 JS 由 407 KB 增为 430 KB（gzip 126 KB → 130 KB）。首次打开 Redis 与应用启动的耗时没有可测量的变化。
 
 ## 4. 不做什么
 
