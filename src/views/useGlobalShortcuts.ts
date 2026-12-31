@@ -21,14 +21,16 @@ export function useGlobalShortcuts(shell: Shell, dialogs: readonly RefObject<Hos
     const isMac = isMacPlatform();
     const openDialog = () => dialogs.find((dialog) => dialog.current?.isOpen())?.current;
 
-    // 捕获阶段先处理宿主原生弹窗，防止关闭后同一次 Escape 继续传给底层工作台。
-    const onDialogKeyDown = (event: KeyboardEvent) => {
+    // 外壳的弹窗与命令面板在最上层，须在捕获阶段处理 Escape：工作台的共享弹窗同样在捕获阶段关闭，晚于它会先关掉底层弹窗。
+    const onOverlayEscape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
       const dialog = openDialog();
-      if (!dialog || event.key !== "Escape") return;
+      if (!dialog && shell.store.getState().search === null) return;
       event.stopImmediatePropagation();
       if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       event.preventDefault();
-      dialog.close();
+      if (dialog) dialog.close();
+      else shell.setSearch(null);
     };
 
     const onKeyDown = (event: KeyboardEvent) => {
@@ -40,15 +42,8 @@ export function useGlobalShortcuts(shell: Shell, dialogs: readonly RefObject<Hos
       const inMonaco = isInside(event.target, ".monaco-editor");
       const { ownsSidebarToggle, ownsCommandPalette, passesCtrlToTerminal } = current.shortcuts ?? {};
 
-      if (event.key === "Escape") {
-        // 宿主仅消费自己的遮罩，其余 Escape 留给各工作台的最上层弹窗或编辑器。
-        if (searching) {
-          event.preventDefault();
-          event.stopImmediatePropagation();
-          shell.setSearch(null);
-        }
-        return;
-      }
+      // 走到这里说明外壳没有打开的弹层，留给各工作台的最上层弹窗或编辑器。
+      if (event.key === "Escape") return;
 
       if ((event.metaKey || event.ctrlKey) && key === "b") {
         if (ownsSidebarToggle) return;
@@ -96,10 +91,10 @@ export function useGlobalShortcuts(shell: Shell, dialogs: readonly RefObject<Hos
       }
     };
 
-    document.addEventListener("keydown", onDialogKeyDown, true);
+    document.addEventListener("keydown", onOverlayEscape, true);
     document.addEventListener("keydown", onKeyDown);
     return () => {
-      document.removeEventListener("keydown", onDialogKeyDown, true);
+      document.removeEventListener("keydown", onOverlayEscape, true);
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [shell, dialogs]);
