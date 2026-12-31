@@ -44,7 +44,7 @@ it('零尺寸容器仍能查看最新消息和裁剪提示，避免一次挂载�
   const { container } = render(<StreamViewer />);
   expect(screen.getByText(/已自动裁剪 2 条/)).toBeInTheDocument();
   expect(screen.getByText('事件 2001')).toBeInTheDocument();
-  expect(container.querySelectorAll('.stream-msg').length).toBeLessThan(50);
+  expect(container.querySelectorAll('[data-stream-message]').length).toBeLessThan(50);
 });
 
 it('有高度时虚拟列表只渲染可见区域，JSON 可折叠展开', () => {
@@ -57,7 +57,7 @@ it('有高度时虚拟列表只渲染可见区域，JSON 可折叠展开', () =>
     });
   }
   const { container } = render(<StreamViewer />);
-  const rows = container.querySelectorAll('.stream-msg');
+  const rows = container.querySelectorAll('[data-stream-message]');
   expect(rows.length).toBeGreaterThan(0);
   expect(rows.length).toBeLessThan(50);
   const row = rows[0];
@@ -79,7 +79,7 @@ it('错误日志复制包含详情和脱敏上下文，清空后不可复制', a
     context: { headers: { Authorization: 'Bearer log-secret' }, resolvedUrl: 'https://example.com?token=token-secret' },
   });
   render(<StreamViewer />);
-  fireEvent.click(screen.getByRole('button', { name: /错误日志/ }));
+  fireEvent.mouseDown(screen.getByRole('tab', { name: /错误日志/ }));
   fireEvent.click(screen.getByRole('button', { name: '复制日志' }));
   await waitFor(() => expect(writeText).toHaveBeenCalledOnce());
   const text = writeText.mock.calls[0][0];

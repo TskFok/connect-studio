@@ -1,16 +1,19 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useCopyText } from '../../hooks/useCopyText';
-import { buildErrorLogCopyText, formatErrorTime } from '../../lib/errorLogText';
+import { buildErrorLogCopyText } from '../../lib/errorLogText';
 import { parseResponseJson } from '../../lib/responseJson';
 import type { StreamMessage } from '../../types';
 import { ResponseJsonView } from '../ResponseViewer/ResponseJsonView';
 import { jsonSyntaxStyles } from '../ResponseViewer/jsonSyntaxStyles';
 import { useResponseStore } from '../../stores/responseStore';
 import { useErrorLogStore } from '../../stores/errorLogStore';
-import { useSettingsStore } from '../../stores/settingsStore';
-import { IconResponseAreaCollapse, IconResponseAreaExpand } from '../responseAreaToggleIcons';
-import { FastTooltip } from '../FastTooltip/FastTooltip';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { cn } from '@/lib/utils';
+import { mutedTextClass } from '../classNames';
+import { ErrorLogList, ExpandResponseButton } from '../ResponsePanelParts';
 
 const StreamRow = memo(function StreamRow({ message }: { message: StreamMessage }) {
   let parsed: unknown;
@@ -19,16 +22,25 @@ const StreamRow = memo(function StreamRow({ message }: { message: StreamMessage 
   } catch {
     // 普通文本消息按原文展示。
   }
+  const incoming = message.direction === 'in';
   return (
-    <div className={`stream-msg stream-msg-${message.direction}`}>
-      <span className="msg-time">{new Date(message.timestamp).toTimeString().slice(0, 8)}</span>
-      <span className="msg-dir">{message.direction === 'in' ? '←' : '→'}</span>
-      {message.event && <span className="msg-event">{message.event}</span>}
-      <div className="msg-content">
+    <div
+      data-stream-message={message.direction}
+      className={cn(
+        'rounded-md border-l-[3px] px-3 py-2.5 text-[13px]',
+        incoming ? 'border-primary bg-accent' : 'border-success bg-success-soft'
+      )}
+    >
+      <span className="mr-2 text-[11px] text-muted-foreground">{new Date(message.timestamp).toTimeString().slice(0, 8)}</span>
+      <span className="mr-2 font-semibold">{incoming ? '←' : '→'}</span>
+      {message.event && (
+        <Badge variant="outline" className="bg-surface-muted font-medium text-muted-foreground">{message.event}</Badge>
+      )}
+      <div className="mt-1.5 break-words">
         {parsed != null ? (
           <ResponseJsonView data={parsed} style={jsonSyntaxStyles} />
         ) : (
-          <pre>{message.content}</pre>
+          <pre className="overflow-x-auto rounded-md border border-border bg-surface-subtle p-2 font-mono text-xs">{message.content}</pre>
         )}
       </div>
     </div>
@@ -63,9 +75,9 @@ function StreamMessages({ messages }: { messages: StreamMessage[] }) {
 
   const items = list.getVirtualItems();
   return (
-    <div ref={container} className="stream-messages">
+    <div ref={container} className="min-h-0 flex-1 overflow-y-auto overscroll-none p-3">
       {!messages.length ? (
-        <p className="muted">暂无消息</p>
+        <p className={mutedTextClass}>暂无消息</p>
       ) : !items.length ? (
         // 隐藏面板和无布局环境没有可测量的视口，仍限制挂载数量。
         messages.slice(-12).map(message => <StreamRow key={message.id} message={message} />)
@@ -100,113 +112,51 @@ export function StreamViewer({
   const { connected, messages, droppedCount, loading, error } = useResponseStore(s => s.stream);
   const errorLogs = useErrorLogStore((s) => s.entries);
   const clearErrorLogs = useErrorLogStore((s) => s.clearEntries);
-  const collectErrorLogs = useSettingsStore((s) => s.collectErrorLogs);
   const logText = useMemo(() => activeTab === 'errors' ? buildErrorLogCopyText(errorLogs) : '', [activeTab, errorLogs]);
   const { copyHint, handleCopyClipboard } = useCopyText(logText, activeTab);
 
   return (
-    <div className="stream-viewer">
-      <div className="stream-viewer-toolbar">
-        <div className="response-tabs">
-          <button
-            type="button"
-            className={`response-tab ${activeTab === 'messages' ? 'active' : ''}`}
-            onClick={() => setActiveTab('messages')}
-          >
-            消息
-          </button>
-          <button
-            type="button"
-            className={`response-tab ${activeTab === 'errors' ? 'active' : ''}`}
-            onClick={() => setActiveTab('errors')}
-          >
-            错误日志 ({errorLogs.length})
-          </button>
-        </div>
+    <Tabs
+      className="flex min-h-0 flex-1 flex-col overflow-auto overscroll-none"
+      value={activeTab}
+      onValueChange={(value) => setActiveTab(value as typeof activeTab)}
+    >
+      <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border bg-surface-subtle px-4 py-2.5">
+        <TabsList className="mr-auto" aria-label="流式响应">
+          <TabsTrigger value="messages">消息</TabsTrigger>
+          <TabsTrigger value="errors">错误日志 ({errorLogs.length})</TabsTrigger>
+        </TabsList>
         {activeTab === 'errors' && (
-          <button
-            type="button"
-            className="response-log-clear-btn"
-            disabled={!logText}
-            onClick={() => void handleCopyClipboard()}
-          >
+          <Button variant="outline" size="compact" disabled={!logText} onClick={() => void handleCopyClipboard()}>
             {copyHint && logText ? '已复制' : '复制日志'}
-          </button>
+          </Button>
         )}
         {activeTab === 'errors' && errorLogs.length > 0 && (
-          <button type="button" className="response-log-clear-btn" onClick={clearErrorLogs}>
-            清空日志
-          </button>
+          <Button variant="outline" size="compact" onClick={clearErrorLogs}>清空日志</Button>
         )}
-        {onToggleResponseExpand && (
-          <FastTooltip
-            label={responseExpanded ? '收起响应区，恢复请求区高度' : '展开响应区至右侧可用高度'}
-          >
-            <button
-              type="button"
-              className={`response-copy-body-btn response-expand-area-btn${
-                responseExpanded ? ' response-expand-area-btn--active' : ''
-              }`}
-              onClick={onToggleResponseExpand}
-              aria-label={responseExpanded ? '收起响应区' : '展开响应区'}
-              aria-pressed={responseExpanded}
-            >
-              {responseExpanded ? <IconResponseAreaExpand /> : <IconResponseAreaCollapse />}
-            </button>
-          </FastTooltip>
-        )}
+        <ExpandResponseButton expanded={responseExpanded} onToggle={onToggleResponseExpand} />
       </div>
-      <div className="stream-status">
-        <span className={connected ? 'status-connected' : 'status-disconnected'}>
+      <div className="flex shrink-0 items-center gap-4 border-b border-border px-4 py-2 text-xs text-muted-foreground">
+        <span className={connected ? 'font-semibold text-success' : undefined}>
           {loading ? '连接中...' : connected ? '已连接' : '未连接'}
         </span>
-        <span className="message-count">共 {messages.length} 条消息</span>
-        {droppedCount > 0 && <span className="message-count">已自动裁剪 {droppedCount} 条较早消息</span>}
+        <span>共 {messages.length} 条消息</span>
+        {droppedCount > 0 && <span>已自动裁剪 {droppedCount} 条较早消息</span>}
       </div>
-      {activeTab === 'messages' ? (
-        <>
-          {error && (
-            <div className="stream-inline-error">
-              <p className="error-msg">{error}</p>
-            </div>
-          )}
-          <StreamMessages messages={messages} />
-        </>
-      ) : (
-        <div className="response-errors-panel">
-          {!collectErrorLogs ? (
-            <div className="response-empty">
-              <span className="response-empty-icon">—</span>
-              <p>报错收集已关闭，请先在顶部开启“报错收集”开关。</p>
-            </div>
-          ) : errorLogs.length === 0 ? (
-            <div className="response-empty">
-              <span className="response-empty-icon">—</span>
-              <p>暂无错误日志</p>
-            </div>
-          ) : (
-            <div className="response-error-log-list">
-              {errorLogs.map((log) => (
-                <article key={log.id} className="response-error-log-item">
-                  <header className="response-error-log-head">
-                    <span className="response-error-log-time">{formatErrorTime(log.timestamp)}</span>
-                    <span className="response-error-log-source">{log.source.toUpperCase()}</span>
-                  </header>
-                  <p className="response-error-log-message">
-                    {log.name ? `${log.name}: ` : ''}
-                    {log.message}
-                  </p>
-                  {log.detail && <pre className="response-error-log-detail">{log.detail}</pre>}
-                  {log.stack && <pre className="response-error-log-stack">{log.stack}</pre>}
-                  {log.context && Object.keys(log.context).length > 0 && (
-                    <pre className="response-error-log-context">{JSON.stringify(log.context, null, 2)}</pre>
-                  )}
-                </article>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+      <TabsContent value="messages" className="mt-0 flex min-h-0 flex-1 flex-col data-[state=inactive]:hidden">
+        {error && (
+          <p
+            role="alert"
+            className="mx-3 mt-3 break-words rounded-lg border border-destructive-border bg-destructive-soft px-3 py-2.5 text-destructive"
+          >
+            {error}
+          </p>
+        )}
+        <StreamMessages messages={messages} />
+      </TabsContent>
+      <TabsContent value="errors" className="m-3 rounded-lg border border-border bg-surface">
+        <ErrorLogList />
+      </TabsContent>
+    </Tabs>
   );
 }

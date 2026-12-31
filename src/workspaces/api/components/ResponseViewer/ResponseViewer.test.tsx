@@ -81,8 +81,8 @@ describe('ResponseViewer text/html 美化显示', () => {
 
     render(<ResponseViewer />);
 
-    expect(screen.getByRole('button', { name: '预览' })).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '源代码' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '预览' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: '源代码' })).toBeInTheDocument();
   });
 
   it('当 content-type 为 text/html 时默认显示 iframe 预览', () => {
@@ -115,7 +115,7 @@ describe('ResponseViewer text/html 美化显示', () => {
     expect(policy?.getAttribute('content')).toMatch(/img-src data:;/);
     expect(doc.body.querySelector('p')?.textContent).toBe('静态内容');
     expect(doc.querySelector('style')?.textContent).toBe('p{color:red}');
-    fireEvent.click(screen.getByRole('button', { name: '源代码' }));
+    fireEvent.mouseDown(screen.getByRole('tab', { name: '源代码' }));
     expect(screen.getByText(body)).toBeInTheDocument();
   });
 
@@ -185,7 +185,7 @@ describe('ResponseViewer text/html 美化显示', () => {
 
     render(<ResponseViewer />);
 
-    fireEvent.click(screen.getByRole('button', { name: /错误日志/ }));
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /错误日志/ }));
     expect(screen.getByText('request failed')).toBeInTheDocument();
     expect(screen.getByText(/timeout/)).toBeInTheDocument();
     expect(screen.getByText(/https:\/\/example.com/)).toBeInTheDocument();
@@ -216,7 +216,7 @@ describe('ResponseViewer 复制响应体', () => {
       loading: false,
     });
     render(<ResponseViewer />);
-    fireEvent.click(screen.getByRole('button', { name: 'Headers' }));
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Headers' }));
     expect(screen.getByRole('button', { name: '复制全部响应头' })).toBeDisabled();
   });
 
@@ -248,7 +248,7 @@ describe('ResponseViewer 复制响应体', () => {
       loading: false,
     });
     render(<ResponseViewer />);
-    fireEvent.click(screen.getByRole('button', { name: 'Headers' }));
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Headers' }));
     fireEvent.click(screen.getByRole('button', { name: '复制全部响应头' }));
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledWith('X-Test: a\nContent-Type: application/json');
@@ -270,7 +270,7 @@ describe('ResponseViewer 复制响应体', () => {
       },
     });
     render(<ResponseViewer />);
-    fireEvent.click(screen.getByRole('button', { name: /错误日志/ }));
+    fireEvent.mouseDown(screen.getByRole('tab', { name: /错误日志/ }));
     fireEvent.click(screen.getByRole('button', { name: '复制错误日志' }));
     await waitFor(() => expect(writeText).toHaveBeenCalled());
     const copied = writeText.mock.calls[0][0] as string;
@@ -291,9 +291,9 @@ it('切换标签及搜索时只解析一次 JSON，显示截断和多值响应�
   try {
     render(<ResponseViewer />);
     expect(screen.getByText(/响应已截断/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Headers' }));
-    expect(document.querySelector('.response-header-value')?.textContent).toBe('a=1\nb=2');
-    fireEvent.click(screen.getByRole('button', { name: 'Body' }));
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Headers' }));
+    expect(document.querySelector('dd')?.textContent).toBe('a=1\nb=2');
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Body' }));
     fireEvent.keyDown(document, { key: 'f', ctrlKey: true });
     fireEvent.change(screen.getByPlaceholderText('搜索...'), { target: { value: 'once' } });
     expect(parse.mock.calls.filter(([value]) => value === body)).toHaveLength(1);
