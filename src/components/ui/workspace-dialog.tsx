@@ -3,6 +3,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "./button";
+import { WorkspaceVisibleContext } from "./workspace-visible";
 
 export interface WorkspaceDialogProps {
   open: boolean;
@@ -32,6 +33,27 @@ export function WorkspaceDialog({ open, ...props }: WorkspaceDialogProps) {
   return open ? <OpenWorkspaceDialog {...props} /> : null;
 }
 
+/**
+ * 弹窗面板。`layered` 为 false 时节点留在页面上，但对 Radix 而言视为已移除。
+ *
+ * Radix 的弹层顺序是全应用共用的，只有最上层响应 Escape。工作台隐藏后仍保持挂载，若不退出，
+ * 其他工作台的 Escape 会关掉看不见的弹窗。Radix 没有对应选项，但以 ref 登记和移除弹层。
+ */
+function LayerPanel({ layered, ref, ...props }: React.ComponentProps<"div"> & { layered: boolean }) {
+  const panel = React.useRef<HTMLDivElement>(null);
+  // Radix 每次渲染都可能传入新的 ref，只在 layered 变化时登记，避免反复进出弹层顺序。
+  const register = React.useEffectEvent((node: HTMLDivElement | null) => {
+    if (typeof ref === "function") ref(node);
+    else if (ref) ref.current = node;
+  });
+  React.useLayoutEffect(() => {
+    if (!layered) return;
+    register(panel.current);
+    return () => register(null);
+  }, [layered]);
+  return <div {...props} ref={panel} />;
+}
+
 function OpenWorkspaceDialog({
   title,
   description,
@@ -46,6 +68,12 @@ function OpenWorkspaceDialog({
 }: Omit<WorkspaceDialogProps, "open">) {
   // 须在挂载前读取：内容里的 autoFocus 会在提交阶段抢先移走焦点。
   const [previousFocus] = React.useState(() => document.activeElement);
+
+  const visible = React.useContext(WorkspaceVisibleContext);
+  const everHidden = React.useRef(!visible);
+  React.useEffect(() => {
+    if (!visible) everHidden.current = true;
+  }, [visible]);
 
   const handleKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
     const target = event.target;
@@ -91,20 +119,20 @@ function OpenWorkspaceDialog({
         }}
       >
         <DialogPrimitive.Content
+          asChild
           aria-modal="true"
           {...(description ? {} : { "aria-describedby": undefined })}
-          className={cn(
-            "mx-auto flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-solid border-border bg-card p-5 text-left text-foreground shadow-lg outline-none sm:p-6",
-            panelClassName
-          )}
           onKeyDown={handleKeyDown}
           onOpenAutoFocus={(event) => {
             // 聚焦面板而不是第一个按钮，否则 Enter 会触发“关闭”。
             event.preventDefault();
+            // 随工作台重新显示时 Radix 会再次触发，此时不移动焦点。
+            if (everHidden.current) return;
             (event.currentTarget as HTMLElement).focus();
           }}
           onCloseAutoFocus={(event) => {
             event.preventDefault();
+            if (!visible) return;
             const active = document.activeElement;
             const focusMovedElsewhere = active && active !== document.body;
             if (!focusMovedElsewhere && previousFocus instanceof HTMLElement) {
@@ -120,38 +148,46 @@ function OpenWorkspaceDialog({
           // 遮罩点击由外层处理；焦点移到命令面板或消息提示时不应关闭弹窗。
           onInteractOutside={(event) => event.preventDefault()}
         >
-          <div className="flex shrink-0 items-start justify-between gap-4">
-            <div>
-              <DialogPrimitive.Title className="m-0 text-lg font-semibold text-foreground">
-                {title}
-              </DialogPrimitive.Title>
-              {description ? (
-                <DialogPrimitive.Description className="mb-0 mt-1 text-xs leading-5 text-muted-foreground">
-                  {description}
-                </DialogPrimitive.Description>
+          <LayerPanel
+            layered={visible}
+            className={cn(
+              "mx-auto flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-solid border-border bg-card p-5 text-left text-foreground shadow-lg outline-none sm:p-6",
+              panelClassName
+            )}
+          >
+            <div className="flex shrink-0 items-start justify-between gap-4">
+              <div>
+                <DialogPrimitive.Title className="m-0 text-lg font-semibold text-foreground">
+                  {title}
+                </DialogPrimitive.Title>
+                {description ? (
+                  <DialogPrimitive.Description className="mb-0 mt-1 text-xs leading-5 text-muted-foreground">
+                    {description}
+                  </DialogPrimitive.Description>
+                ) : null}
+              </div>
+              {dismissible ? (
+                <Button
+                  variant="ghost"
+                  size="compact-icon"
+                  aria-label={closeLabel}
+                  onClick={onClose}
+                >
+                  <X />
+                </Button>
               ) : null}
             </div>
-            {dismissible ? (
-              <Button
-                variant="ghost"
-                size="compact-icon"
-                aria-label={closeLabel}
-                onClick={onClose}
-              >
-                <X />
-              </Button>
-            ) : null}
-          </div>
 
-          <div className="mt-5 min-h-0 flex-1 overflow-y-auto pr-1">
-            {children}
-          </div>
-
-          {footer ? (
-            <div className="mt-5 flex shrink-0 flex-wrap justify-end gap-2 border-0 border-t border-solid border-border pt-4 sm:flex-nowrap">
-              {footer}
+            <div className="mt-5 min-h-0 flex-1 overflow-y-auto pr-1">
+              {children}
             </div>
-          ) : null}
+
+            {footer ? (
+              <div className="mt-5 flex shrink-0 flex-wrap justify-end gap-2 border-0 border-t border-solid border-border pt-4 sm:flex-nowrap">
+                {footer}
+              </div>
+            ) : null}
+          </LayerPanel>
         </DialogPrimitive.Content>
       </div>
     </DialogPrimitive.Root>

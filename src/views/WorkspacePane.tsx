@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import { WorkspaceVisibleContext } from "../components/ui/workspace-visible";
 import { ErrorScopeContext } from "../components/workspace-error-boundary/ScopedErrorBoundary";
 import { WorkspaceErrorBoundary } from "../components/workspace-error-boundary/WorkspaceErrorBoundary";
 import { useShell, useShellState } from "./shell";
@@ -15,11 +16,13 @@ export function WorkspacePane({ workspace }: { workspace: WorkspaceDefinition })
   return (
     <section className={active ? "view is-on" : "view"} data-ws={workspace.id}>
       <div className="workspace-mount">
-        <ErrorScopeContext.Provider value={workspace.label}>
-          <WorkspaceErrorBoundary>
-            <PaneContent workspace={workspace} active={active} />
-          </WorkspaceErrorBoundary>
-        </ErrorScopeContext.Provider>
+        <WorkspaceVisibleContext.Provider value={active}>
+          <ErrorScopeContext.Provider value={workspace.label}>
+            <WorkspaceErrorBoundary>
+              <PaneContent workspace={workspace} active={active} />
+            </WorkspaceErrorBoundary>
+          </ErrorScopeContext.Provider>
+        </WorkspaceVisibleContext.Provider>
       </div>
     </section>
   );

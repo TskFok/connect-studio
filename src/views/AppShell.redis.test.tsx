@@ -70,13 +70,14 @@ async function openAddKey() {
   return dialog;
 }
 
-it("新增键弹窗只属于 Redis：切换工作台后草稿保留，返回后仍可用 Escape 关闭", async () => {
+it("新增键弹窗只属于 Redis：切换工作台后草稿保留，其他工作台的 Escape 不会关闭它", async () => {
   await openRedis();
   const dialog = await openAddKey();
   expect(pane("redis")).toContainElement(dialog);
 
   select("db");
   expect(pane("redis")).not.toHaveClass("is-on");
+  expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(true);
   select("redis");
 
   expect(screen.getByRole("dialog", { name: "新增键" })).toBe(dialog);

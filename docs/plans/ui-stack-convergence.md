@@ -224,7 +224,7 @@ main.tsx                      查询启动失败的工作台，createShell，唯
 弹层与 Escape：
 
 - 外壳在捕获阶段处理 Escape 并先关闭命令面板。共享弹窗（Radix）同样在捕获阶段关闭，外壳若在冒泡阶段处理，底层弹窗会先被关掉；
-- 已知限制：Radix 的弹层顺序是全应用共用的。弹窗随工作台隐藏后，在其他工作台按 Escape 仍会关闭它。所有使用 `WorkspaceDialog` 的工作台都是如此，需要在共享组件中统一解决。
+- Radix 的弹层顺序是全应用共用的，只有最上层响应 Escape。外壳用 `WorkspaceVisibleContext` 告诉各工作台当前是否显示，`WorkspaceDialog` 随工作台隐藏时退出弹层顺序，重新显示时再加入：其他工作台的 Escape 不会关掉看不见的弹窗，也不会被它占用。直接使用 Radix 的弹层（`Dialog`、菜单、下拉）没有这层处理。
 
 体积（未压缩）：首次打开 Redis 的 JS 由 125.7 KB 减为 115.8 KB，CSS 由 119.4 KB 减为 10.0 KB。工具类样式随入口加载，因此入口 JS 由 407 KB 增为 430 KB（gzip 126 KB → 130 KB）。首次打开 Redis 与应用启动的耗时没有可测量的变化。
 
