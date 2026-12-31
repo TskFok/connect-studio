@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { message } from '@tauri-apps/plugin-dialog';
+import {
+  ArrowRightLeft, ChevronDown, ChevronRight, ChevronsDown, ChevronsUp, Copy, FileText, FolderPlus, PencilLine, Plus, X,
+} from 'lucide-react';
 import { openTextFile, saveTextFile } from '../../lib/localFiles';
 import type { ProjectRow, ModuleRow, ApiEndpointRow } from '../../types';
 import { useRequestStore } from '../../stores/requestStore';
@@ -35,7 +38,8 @@ import { OptionSelect } from '@/components/ui/option-select';
 import { cn } from '@/lib/utils';
 import { ApiDialog } from '../dialogs/ApiDialog';
 import { PromptDialog } from '../dialogs/PromptDialog';
-import { FastTooltip } from '../FastTooltip/FastTooltip';
+import { mutedTextClass, requestItemClass, rowActionClass, rowDangerActionClass, sidePanelHeaderClass } from '../classNames';
+import { RequestTags } from '../RequestTags';
 import { parseProjectGlobalConfig } from '../../lib/projectMerge';
 import {
   buildAllExpanded,
@@ -44,13 +48,6 @@ import {
   mergeExpandedWithTree,
   saveExpandedProjectState,
 } from '../../lib/projectTreeExpandStorage';
-import {
-  IconProjectTreeAddModule,
-  IconProjectTreeCollapseAll,
-  IconProjectTreeDocHtml,
-  IconProjectTreeExpandAll,
-  IconProjectTreeRename,
-} from './projectTreeToolbarIcons';
 import {
   buildProjectExportPayload,
   importProjectAsNew,
@@ -76,6 +73,12 @@ type DeleteConfirmTarget =
   | { kind: 'module'; projectId: number; module: ModuleRow }
   | { kind: 'endpoint'; projectId: number; moduleId: number; endpoint: ApiEndpointRow };
 
+const treeRowClass = 'flex flex-wrap items-center gap-0.5';
+const chevronClass =
+  'inline-flex h-[22px] w-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground ui-focus hover:bg-[var(--side-hover)] [&_svg]:size-3.5';
+const treeNameClass =
+  'min-w-0 flex-1 rounded-sm px-1 py-0.5 text-left text-[13.5px] ui-focus hover:bg-[var(--side-hover)]';
+const endpointItemClass = cn(requestItemClass, 'mb-0.5 cursor-grab px-2 py-1.5');
 const radioClass = 'flex cursor-pointer items-center gap-2 has-[:disabled]:cursor-not-allowed has-[:disabled]:opacity-60';
 
 function sanitizeFileName(name: string): string {
@@ -556,19 +559,6 @@ export function ProjectTreePanel({
     await refreshProjects();
   };
 
-  const methodClass = (m?: string) => {
-    if (!m) return '';
-    const lower = m.toUpperCase();
-    if (lower === 'GET') return 'method-get';
-    if (lower === 'POST') return 'method-post';
-    if (lower === 'PUT') return 'method-put';
-    if (lower === 'PATCH') return 'method-patch';
-    if (lower === 'DELETE') return 'method-delete';
-    if (lower === 'HEAD') return 'method-head';
-    if (lower === 'OPTIONS') return 'method-options';
-    return '';
-  };
-
   const moveModuleChoices = tree.projects.flatMap((project) =>
     (tree.modulesByProject[project.id] ?? []).map((module) => ({
       endpointCount: (tree.endpointsByModule[module.id] ?? []).length,
@@ -604,68 +594,65 @@ export function ProjectTreePanel({
     : null;
 
   return (
-    <div ref={panelRef} className="favorites-panel project-tree-panel">
-      <div className="project-tree-fixed">
-        <div className="panel-header project-tree-header">
-          <div className="project-tree-header-main">
-            <h3>项目</h3>
-          </div>
-          <div className="project-tree-header-actions">
-            <div className="project-tree-bulk-row">
-              <FastTooltip label="展开所有项目与模块">
-                <button
-                  type="button"
-                  className="project-tree-bulk-btn"
-                  onClick={handleExpandAll}
-                  aria-label="展开所有项目与模块"
-                >
-                  <IconProjectTreeExpandAll />
-                </button>
-              </FastTooltip>
-              <FastTooltip label="折叠所有项目与模块">
-                <button
-                  type="button"
-                  className="project-tree-bulk-btn"
-                  onClick={handleCollapseAll}
-                  aria-label="折叠所有项目与模块"
-                >
-                  <IconProjectTreeCollapseAll />
-                </button>
-              </FastTooltip>
-              <FastTooltip label="新建项目">
-                <button type="button" className="project-tree-add-root" onClick={() => setModalProjectOpen(true)}>
-                  + 项目
-                </button>
-              </FastTooltip>
-              <FastTooltip label="导入 OpenAPI 3.x / Swagger 2.0（JSON/YAML）">
-                <button type="button" className="project-tree-add-root" onClick={() => void handlePickImportFile()}>
-                  导入 OpenAPI
-                </button>
-              </FastTooltip>
-            </div>
+    <div ref={panelRef} className="flex min-h-0 flex-1 flex-col overflow-hidden p-3">
+      <div className="shrink-0">
+        <div className={cn(sidePanelHeaderClass, 'items-start')}>
+          <h3>项目</h3>
+          <div className="flex flex-wrap items-center justify-end gap-1">
+            <Button
+              variant="outline"
+              size="compact-sm"
+              title="展开所有项目与模块"
+              onClick={handleExpandAll}
+              aria-label="展开所有项目与模块"
+            >
+              <ChevronsDown />
+            </Button>
+            <Button
+              variant="outline"
+              size="compact-sm"
+              title="折叠所有项目与模块"
+              onClick={handleCollapseAll}
+              aria-label="折叠所有项目与模块"
+            >
+              <ChevronsUp />
+            </Button>
+            <Button variant="outline" size="compact-sm" title="新建项目" aria-label="新建项目" onClick={() => setModalProjectOpen(true)}>
+              <Plus />
+              项目
+            </Button>
+            <Button
+              variant="outline"
+              size="compact-sm"
+              title="导入 OpenAPI 3.x / Swagger 2.0（JSON/YAML）"
+              onClick={() => void handlePickImportFile()}
+            >
+              导入 OpenAPI
+            </Button>
           </div>
         </div>
 
-        {!hasTargetModule && <small className="muted">先点模块名，再用 + 新建</small>}
-        <div className="project-tree-search">
-          <input
+        {!hasTargetModule && <small className={`${mutedTextClass} mb-1.5 block`}>先点模块名，再用 + 新建</small>}
+        <div className="relative mb-2.5">
+          <Input
             type="search"
+            size="compact"
             value={searchKeyword}
             onChange={(e) => setSearchKeyword(e.target.value)}
             placeholder="搜索项目、模块、接口、URL、方法"
             aria-label="搜索项目"
           />
           {searchResults.length > 0 && (
-            <div className="project-tree-search-results">
+            <div className="absolute inset-x-0 top-full z-20 mt-1 flex max-h-64 flex-col overflow-y-auto rounded-md border border-border bg-popover p-1 shadow-md">
               {searchResults.map((r, idx) => (
                 <button
                   type="button"
                   key={`${r.kind}-${r.projectId}-${r.moduleId ?? 'p'}-${r.endpointId ?? idx}`}
-                  className="project-tree-search-result"
+                  className="flex shrink-0 flex-col gap-0.5 rounded-sm px-2 py-1.5 text-left text-xs ui-focus hover:bg-accent"
                   onClick={() => void handleSearchResultOpen(r)}
                 >
-                  <span>{r.endpointName ?? r.moduleName ?? r.projectName}</span>
-                  <small>
+                  <span className="font-semibold">{r.endpointName ?? r.moduleName ?? r.projectName}</span>
+                  <small className="break-all text-[11px] text-muted-foreground">
                     {r.projectName}
                     {r.moduleName ? ` / ${r.moduleName}` : ''}
                     {r.url ? ` · ${r.url}` : ''}
@@ -929,28 +916,29 @@ export function ProjectTreePanel({
         }}
       />
 
-      <div className="project-tree-scroll">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-none pb-1">
         {loading ? (
-          <p className="muted">加载中...</p>
+          <p className={mutedTextClass}>加载中...</p>
         ) : tree.projects.length === 0 ? (
-          <p className="muted">暂无项目，点击「+ 项目」创建</p>
+          <p className={mutedTextClass}>暂无项目，点击「+ 项目」创建</p>
         ) : (
-          <ul className="project-tree-list">
+          <ul className="list-none" aria-label="项目列表">
             {tree.projects.map((p) => (
-              <li key={p.id} className="project-tree-node" data-project-tree-project-id={p.id}>
-              <div className="project-tree-row">
-                <button
-                  type="button"
-                  className="project-tree-chevron"
-                  aria-expanded={!!expandedProject[p.id]}
-                  onClick={() => setExpandedProject((e) => ({ ...e, [p.id]: !expandedProject[p.id] }))}
-                >
-                  {expandedProject[p.id] ? '▼' : '▶'}
-                </button>
-                <FastTooltip label="展开或收起模块列表">
+              <li key={p.id} className="mb-1" data-project-tree-project-id={p.id}>
+                <div className={treeRowClass}>
                   <button
                     type="button"
-                    className="project-tree-label project-tree-name-btn"
+                    className={chevronClass}
+                    aria-label={`${expandedProject[p.id] ? '收起' : '展开'}项目 ${p.name}`}
+                    aria-expanded={!!expandedProject[p.id]}
+                    onClick={() => setExpandedProject((e) => ({ ...e, [p.id]: !expandedProject[p.id] }))}
+                  >
+                    {expandedProject[p.id] ? <ChevronDown /> : <ChevronRight />}
+                  </button>
+                  <button
+                    type="button"
+                    className={cn(treeNameClass, 'font-semibold')}
+                    title="展开或收起模块列表"
                     aria-expanded={!!expandedProject[p.id]}
                     onClick={() => {
                       void selectEnvironmentProject(p);
@@ -959,80 +947,76 @@ export function ProjectTreePanel({
                   >
                     {p.name}
                   </button>
-                </FastTooltip>
-                <FastTooltip label="新建模块">
                   <button
                     type="button"
-                    className="project-tree-mini-btn project-tree-mini-btn--icon"
+                    className={rowActionClass}
+                    title="新建模块"
                     onClick={() => setModalModuleProjectId(p.id)}
                     aria-label="新建模块"
                   >
-                    <IconProjectTreeAddModule />
+                    <FolderPlus />
                   </button>
-                </FastTooltip>
-                <FastTooltip label="导出接口文档 HTML（可选择模块）">
                   <button
                     type="button"
-                    className="project-tree-mini-btn project-tree-mini-btn--icon"
+                    className={rowActionClass}
+                    title="导出接口文档 HTML（可选择模块）"
                     onClick={() => openExportPicker(p)}
                     aria-label="导出接口文档 HTML"
                   >
-                    <IconProjectTreeDocHtml />
+                    <FileText />
                   </button>
-                </FastTooltip>
-                <FastTooltip label="重命名项目">
                   <button
                     type="button"
-                    className="project-tree-mini-btn project-tree-mini-btn--icon"
+                    className={rowActionClass}
+                    title="重命名项目"
                     onClick={() => setRenameProjectTarget(p)}
                     aria-label="重命名项目"
                   >
-                    <IconProjectTreeRename />
+                    <PencilLine />
                   </button>
-                </FastTooltip>
-                <FastTooltip label="删除项目">
                   <button
                     type="button"
-                    className="project-tree-mini-btn project-tree-mini-btn--icon danger"
+                    className={rowDangerActionClass}
+                    title="删除项目"
                     onClick={(e) => {
                       e.stopPropagation();
                       setDeleteConfirm({ kind: 'project', project: p });
                     }}
                     aria-label="删除项目"
                   >
-                    ×
+                    <X />
                   </button>
-                </FastTooltip>
-              </div>
+                </div>
 
-              {expandedProject[p.id] && (
-                <ul className="project-tree-children">
-                  {(tree.modulesByProject[p.id] ?? []).map((m) => (
-                    <li
-                      key={m.id}
-                      className="project-tree-node module-node"
-                      data-project-tree-module-id={m.id}
-                      draggable
-                      onDragStart={() => setDragModuleCtx({ projectId: p.id, moduleId: m.id })}
-                      onDragOver={(e) => {
-                        if (dragModuleCtx?.projectId === p.id) e.preventDefault();
-                      }}
-                      onDrop={() => void handleDropModule(p.id, m.id)}
-                      onDragEnd={() => setDragModuleCtx(null)}
-                    >
-                      <div className="project-tree-row">
-                        <button
-                          type="button"
-                          className="project-tree-chevron"
-                          aria-expanded={!!expandedModule[m.id]}
-                          onClick={() => setExpandedModule((e) => ({ ...e, [m.id]: !expandedModule[m.id] }))}
-                        >
-                          {expandedModule[m.id] ? '▼' : '▶'}
-                        </button>
-                        <FastTooltip label="展开或收起接口列表；+ 新建将默认在此模块下创建接口">
+                {expandedProject[p.id] && (
+                  <ul className="ml-3 mt-1 list-none border-l border-border pl-2">
+                    {(tree.modulesByProject[p.id] ?? []).map((m) => (
+                      <li
+                        key={m.id}
+                        className="mb-1"
+                        data-project-tree-module-id={m.id}
+                        draggable
+                        onDragStart={() => setDragModuleCtx({ projectId: p.id, moduleId: m.id })}
+                        onDragOver={(e) => {
+                          if (dragModuleCtx?.projectId === p.id) e.preventDefault();
+                        }}
+                        onDrop={() => void handleDropModule(p.id, m.id)}
+                        onDragEnd={() => setDragModuleCtx(null)}
+                      >
+                        <div className={cn(treeRowClass, 'cursor-grab')}>
                           <button
                             type="button"
-                            className="project-tree-label project-tree-module-name-btn"
+                            className={chevronClass}
+                            aria-label={`${expandedModule[m.id] ? '收起' : '展开'}模块 ${m.name}`}
+                            aria-expanded={!!expandedModule[m.id]}
+                            onClick={() => setExpandedModule((e) => ({ ...e, [m.id]: !expandedModule[m.id] }))}
+                          >
+                            {expandedModule[m.id] ? <ChevronDown /> : <ChevronRight />}
+                          </button>
+                          <button
+                            type="button"
+                            className={cn(treeNameClass, 'font-medium')}
+                            title="展开或收起接口列表；+ 新建将默认在此模块下创建接口"
                             aria-expanded={!!expandedModule[m.id]}
                             onClick={() => {
                               void selectEnvironmentProject(p);
@@ -1042,122 +1026,103 @@ export function ProjectTreePanel({
                           >
                             {m.name}
                           </button>
-                        </FastTooltip>
-                        <FastTooltip label="重命名模块">
                           <button
                             type="button"
-                            className="project-tree-mini-btn project-tree-mini-btn--icon"
+                            className={rowActionClass}
+                            title="重命名模块"
                             onClick={(e) => {
                               e.stopPropagation();
                               setRenameModuleCtx({ module: m, projectId: p.id });
                             }}
                             aria-label="重命名模块"
                           >
-                            <IconProjectTreeRename />
+                            <PencilLine />
                           </button>
-                        </FastTooltip>
-                        <FastTooltip label="删除模块">
                           <button
                             type="button"
-                            className="project-tree-mini-btn project-tree-mini-btn--icon danger"
+                            className={rowDangerActionClass}
+                            title="删除模块"
                             onClick={(e) => {
                               e.stopPropagation();
                               setDeleteConfirm({ kind: 'module', projectId: p.id, module: m });
                             }}
                             aria-label="删除模块"
                           >
-                            ×
+                            <X />
                           </button>
-                        </FastTooltip>
-                      </div>
-                      {expandedModule[m.id] && (
-                        <ul className="project-tree-endpoints">
-                          {(tree.endpointsByModule[m.id] ?? []).map((ep) => (
-                            <li
-                              key={ep.id}
-                              className="project-endpoint-item"
-                              aria-current={currentEndpointId === ep.id ? 'true' : undefined}
-                              data-project-tree-endpoint-id={ep.id}
-                              draggable
-                              onDragStart={(e) => {
-                                e.stopPropagation();
-                                setDragEndpointCtx({ moduleId: m.id, endpointId: ep.id });
-                              }}
-                              onDragOver={(e) => {
-                                if (dragEndpointCtx?.moduleId === m.id) e.preventDefault();
-                              }}
-                              onDrop={(e) => {
-                                e.stopPropagation();
-                                void handleDropEndpoint(m.id, ep.id);
-                              }}
-                              onDragEnd={() => setDragEndpointCtx(null)}
-                              onClick={() => handleSelectEndpoint(p.id, m.id, ep)}
-                            >
-                              <div className="project-endpoint-main">
-                                <div className="project-endpoint-title-row">
-                                  <span className="favorite-item-name">{ep.name}</span>
+                        </div>
+                        {expandedModule[m.id] && (
+                          <ul className="ml-2 mt-1 list-none">
+                            {(tree.endpointsByModule[m.id] ?? []).map((ep) => (
+                              <li
+                                key={ep.id}
+                                className={endpointItemClass}
+                                aria-current={currentEndpointId === ep.id ? 'true' : undefined}
+                                data-project-tree-endpoint-id={ep.id}
+                                draggable
+                                onDragStart={(e) => {
+                                  e.stopPropagation();
+                                  setDragEndpointCtx({ moduleId: m.id, endpointId: ep.id });
+                                }}
+                                onDragOver={(e) => {
+                                  if (dragEndpointCtx?.moduleId === m.id) e.preventDefault();
+                                }}
+                                onDrop={(e) => {
+                                  e.stopPropagation();
+                                  void handleDropEndpoint(m.id, ep.id);
+                                }}
+                                onDragEnd={() => setDragEndpointCtx(null)}
+                                onClick={() => handleSelectEndpoint(p.id, m.id, ep)}
+                              >
+                                <span className="truncate text-sm font-semibold">{ep.name}</span>
+                                <div className="flex min-w-0 items-center gap-1.5">
+                                  <RequestTags protocol={ep.protocol} method={ep.method} />
+                                  <button
+                                    type="button"
+                                    className={`${rowActionClass} ml-auto`}
+                                    title="复制接口"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      void handleCopyEndpoint(p.id, m.id, ep);
+                                    }}
+                                    aria-label="复制接口"
+                                  >
+                                    <Copy />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={rowActionClass}
+                                    title="移动接口"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      openMoveEndpoint(p.id, m.id, ep);
+                                    }}
+                                    aria-label="移动接口"
+                                  >
+                                    <ArrowRightLeft />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={rowDangerActionClass}
+                                    title="删除"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setDeleteConfirm({ kind: 'endpoint', projectId: p.id, moduleId: m.id, endpoint: ep });
+                                    }}
+                                    aria-label="删除接口"
+                                  >
+                                    <X />
+                                  </button>
                                 </div>
-                                <div className="project-endpoint-meta-row">
-                                  <div className="project-endpoint-tags" aria-label="接口类型">
-                                    <span className="item-protocol">{ep.protocol}</span>
-                                    {ep.method && (
-                                      <span className={`item-method ${methodClass(ep.method)}`}>{ep.method}</span>
-                                    )}
-                                  </div>
-                                  <div className="project-endpoint-actions">
-                                    <FastTooltip label="复制接口">
-                                      <button
-                                        type="button"
-                                        className="project-endpoint-action-btn"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          void handleCopyEndpoint(p.id, m.id, ep);
-                                        }}
-                                        aria-label="复制接口"
-                                      >
-                                        ⧉
-                                      </button>
-                                    </FastTooltip>
-                                    <FastTooltip label="移动接口">
-                                      <button
-                                        type="button"
-                                        className="project-endpoint-action-btn"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          openMoveEndpoint(p.id, m.id, ep);
-                                        }}
-                                        aria-label="移动接口"
-                                      >
-                                        ⇢
-                                      </button>
-                                    </FastTooltip>
-                                    <FastTooltip label="删除">
-                                      <button
-                                        type="button"
-                                        className="project-endpoint-action-btn project-endpoint-action-btn--danger"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          setDeleteConfirm({ kind: 'endpoint', projectId: p.id, moduleId: m.id, endpoint: ep });
-                                        }}
-                                        aria-label="删除接口"
-                                      >
-                                        ×
-                                      </button>
-                                    </FastTooltip>
-                                  </div>
-                                </div>
-                              </div>
-                              <FastTooltip label={ep.url}>
-                                <span className="favorite-item-url">{ep.url}</span>
-                              </FastTooltip>
-                            </li>
-                          ))}
-                        </ul>
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              )}
+                                <span className={`${mutedTextClass} break-all`} title={ep.url}>{ep.url}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </li>
             ))}
           </ul>

@@ -171,14 +171,14 @@ describe('ProjectTreePanel', () => {
     vi.unstubAllGlobals();
   });
 
-  it('项目行图标按钮具备 aria-label，且不挂原生 title（说明由 FastTooltip 更快展示）', async () => {
+  it('项目行图标按钮具备 aria-label，并用原生 title 显示说明', async () => {
     render(<ProjectTreePanel />);
     expect(await screen.findByText('测试项目')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '新建模块' })).not.toHaveAttribute('title');
+    expect(screen.getByRole('button', { name: '新建模块' })).toHaveAttribute('title', '新建模块');
     expect(screen.getByRole('button', { name: '新建模块' })).toHaveAttribute('aria-label', '新建模块');
     expect(screen.queryByRole('button', { name: '导出项目 JSON' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '导出接口文档 HTML' })).not.toHaveAttribute('title');
-    expect(screen.getByRole('button', { name: '重命名项目' })).not.toHaveAttribute('title');
+    expect(screen.getByRole('button', { name: '导出接口文档 HTML' })).toHaveAttribute('title', '导出接口文档 HTML（可选择模块）');
+    expect(screen.getByRole('button', { name: '重命名项目' })).toHaveAttribute('title', '重命名项目');
   });
 
   it('HTML 导出弹窗说明敏感内容与真实响应会被安全省略', async () => {
@@ -191,20 +191,13 @@ describe('ProjectTreePanel', () => {
   });
 
   it('项目树搜索栏上方区域固定在列表滚动容器之外', async () => {
-    const { container } = render(<ProjectTreePanel />);
-    expect(await screen.findByText('测试项目')).toBeInTheDocument();
-
-    const fixedArea = container.querySelector('.project-tree-fixed');
-    const scrollArea = container.querySelector('.project-tree-scroll');
-    const header = container.querySelector('.project-tree-header');
-    const search = container.querySelector('.project-tree-search');
-    const list = container.querySelector('.project-tree-list');
-
-    expect(fixedArea).toContainElement(header as HTMLElement);
-    expect(fixedArea).toContainElement(search as HTMLElement);
-    expect(scrollArea).toContainElement(list as HTMLElement);
-    expect(scrollArea).not.toContainElement(header as HTMLElement);
-    expect(scrollArea).not.toContainElement(search as HTMLElement);
+    render(<ProjectTreePanel />);
+    const list = await screen.findByRole('list', { name: '项目列表' });
+    const scrollArea = list.parentElement!;
+    expect(scrollArea).toHaveClass('overflow-y-auto');
+    expect(scrollArea).toContainElement(screen.getByText('测试项目'));
+    expect(scrollArea).not.toContainElement(screen.getByRole('searchbox', { name: '搜索项目' }));
+    expect(scrollArea).not.toContainElement(screen.getByRole('button', { name: '展开所有项目与模块' }));
   });
 
   it('点击项目名称只切换列表展开状态，保留当前请求和项目上下文', async () => {
@@ -720,16 +713,9 @@ describe('ProjectTreePanel', () => {
     render(<ProjectTreePanel />);
 
     const endpointName = await screen.findByText('登录接口');
-    const endpointItem = endpointName.closest('.project-endpoint-item');
-    expect(endpointItem).not.toBeNull();
-
-    const titleRow = endpointItem?.querySelector('.project-endpoint-title-row');
-    const metaRow = endpointItem?.querySelector('.project-endpoint-meta-row');
-    expect(titleRow).toContainElement(endpointName);
-    expect(titleRow?.querySelector('.item-protocol')).toBeNull();
-    expect(titleRow?.querySelector('.item-method')).toBeNull();
-
-    expect(metaRow).toContainElement(screen.getByText('http'));
+    const metaRow = screen.getByText('http').parentElement!;
+    expect(endpointName.closest('li')).toContainElement(metaRow);
+    expect(metaRow).not.toContainElement(endpointName);
     expect(metaRow).toContainElement(screen.getByText('GET'));
     expect(metaRow).toContainElement(screen.getByRole('button', { name: '复制接口' }));
     expect(metaRow).toContainElement(screen.getByRole('button', { name: '移动接口' }));

@@ -30,8 +30,6 @@
 }
 
 /* 禁用各面板内滚动到顶/底时的边界回弹（避免链式传递到视口） */
-:where(.api-workspace-root) .sidebar .favorites-panel,
-:where(.api-workspace-root) .project-tree-scroll,
 :where(.api-workspace-root) .request-builder,
 :where(.api-workspace-root) .response-viewer,
 :where(.api-workspace-root) .stream-viewer,
@@ -365,25 +363,6 @@
 
 :where(.api-workspace-root) .sidebar-new-request-btn:hover {
   background: var(--color-sidebar-hover);
-}
-
-:where(.api-workspace-root) .sidebar .favorites-panel {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 12px;
-}
-
-:where(.api-workspace-root) .panel-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-
-:where(.api-workspace-root) .panel-header h3 {
-  margin: 0;
-  font-size: 13.5px;
 }
 
 :where(.api-workspace-root) .main {
@@ -1264,44 +1243,31 @@
 }
 
 /* 加深浅色主题中的语义文字，保持小字号徽标的对比度。 */
-:where(.api-workspace-root) .response-badge-status,
-:where(.api-workspace-root) .item-method {
+:where(.api-workspace-root) .response-badge-status {
   border-color: var(--color-border);
   color: var(--api-badge-color, var(--color-muted-strong));
   color: color-mix(in srgb, var(--api-badge-color, var(--color-muted-strong)) 72%, var(--color-text));
 }
 
-:where(.api-workspace-root) .response-badge-ok,
-:where(.api-workspace-root) .item-method.method-get {
+:where(.api-workspace-root) .response-badge-ok {
   --api-badge-color: var(--color-success);
   background: var(--color-success-soft);
   border-color: var(--color-success-border);
 }
 
-:where(.api-workspace-root) .response-badge-redirect,
-:where(.api-workspace-root) .item-method.method-head,
-:where(.api-workspace-root) .item-method.method-options {
+:where(.api-workspace-root) .response-badge-redirect {
   --api-badge-color: var(--color-info);
   background: var(--color-info-soft);
   border-color: var(--color-info-border);
 }
 
-:where(.api-workspace-root) .item-method.method-post {
-  --api-badge-color: var(--color-primary);
-  background: var(--color-primary-soft);
-  border-color: var(--color-primary-border);
-}
-
-:where(.api-workspace-root) .response-badge-client-err,
-:where(.api-workspace-root) .item-method.method-put,
-:where(.api-workspace-root) .item-method.method-patch {
+:where(.api-workspace-root) .response-badge-client-err {
   --api-badge-color: var(--color-warning);
   background: var(--color-warning-soft);
   border-color: var(--color-warning-border);
 }
 
-:where(.api-workspace-root) .response-badge-server-err,
-:where(.api-workspace-root) .item-method.method-delete {
+:where(.api-workspace-root) .response-badge-server-err {
   --api-badge-color: var(--color-danger);
   background: var(--color-danger-soft);
   border-color: var(--color-danger-border);
@@ -1940,98 +1906,6 @@
   font-size: 12px;
 }
 
-:where(.api-workspace-root) .item-protocol {
-  font-size: 11px;
-  padding: 2px 6px;
-  border: 1px solid var(--color-border);
-  background: var(--color-surface-muted);
-  color: var(--color-muted-strong);
-  border-radius: var(--radius-pill);
-  font-weight: 600;
-}
-
-:where(.api-workspace-root) .item-method {
-  font-size: 11px;
-  padding: 2px 6px;
-  border-width: 1px;
-  border-style: solid;
-  border-radius: var(--radius-pill);
-  font-weight: 500;
-}
-
-:where(.api-workspace-root) .favorite-item-name {
-  font-weight: 600;
-  font-size: 13px;
-  color: var(--color-text-strong);
-  margin-right: 4px;
-}
-
-:where(.api-workspace-root) .favorite-item-url {
-  font-size: 12px;
-  color: var(--color-muted);
-  word-break: break-all;
-  line-height: 1.5;
-}
-
-/* --- 项目树 --- */
-:where(.api-workspace-root) .project-tree-header {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-:where(.api-workspace-root) .sidebar .favorites-panel.project-tree-panel {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-:where(.api-workspace-root) .project-tree-fixed {
-  flex: 0 0 auto;
-}
-
-:where(.api-workspace-root) .project-tree-scroll {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding-bottom: 4px;
-}
-
-:where(.api-workspace-root) .project-tree-header-main {
-  flex: 1;
-  min-width: 0;
-}
-
-:where(.api-workspace-root) .project-tree-header h3 {
-  margin: 0;
-}
-
-:where(.api-workspace-root) .project-tree-header-actions {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-:where(.api-workspace-root) .project-tree-bulk-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  justify-content: flex-end;
-  align-items: center;
-}
-
-:where(.api-workspace-root) .project-tree-toolbar-icon-svg {
-  display: block;
-  flex-shrink: 0;
-}
-
-:where(.api-workspace-root) .project-tree-add-root,
-:where(.api-workspace-root) button.project-tree-bulk-btn,
-:where(.api-workspace-root) .project-tree-mini-btn,
-:where(.api-workspace-root) .project-endpoint-action-btn,
 :where(.api-workspace-root) .project-env-action-btn {
   display: inline-flex;
   align-items: center;
@@ -2050,19 +1924,6 @@
     box-shadow var(--transition-fast);
 }
 
-:where(.api-workspace-root) .project-tree-add-root,
-:where(.api-workspace-root) button.project-tree-bulk-btn,
-:where(.api-workspace-root) .project-tree-mini-btn {
-  min-height: var(--control-h-sm);
-  padding: 0 10px;
-  font-size: 12px;
-  white-space: nowrap;
-}
-
-:where(.api-workspace-root) .project-tree-add-root:hover,
-:where(.api-workspace-root) button.project-tree-bulk-btn:hover,
-:where(.api-workspace-root) .project-tree-mini-btn:hover,
-:where(.api-workspace-root) .project-endpoint-action-btn:hover,
 :where(.api-workspace-root) .project-env-action-btn:hover:not(:disabled) {
   border-color: var(--color-primary-border);
   color: var(--color-primary-text);
@@ -2077,219 +1938,6 @@
   border-radius: var(--radius-md);
   font-size: 13px;
   box-sizing: border-box;
-}
-
-:where(.api-workspace-root) .project-tree-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-
-:where(.api-workspace-root) .project-tree-node {
-  margin-bottom: 4px;
-}
-
-:where(.api-workspace-root) .project-tree-row {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex-wrap: wrap;
-}
-
-:where(.api-workspace-root) .project-tree-chevron {
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  padding: 2px 4px;
-  font-size: 11px;
-  color: var(--color-muted);
-}
-
-:where(.api-workspace-root) .project-tree-label {
-  flex: 1;
-  min-width: 0;
-  font-weight: 600;
-  font-size: 13.5px;
-}
-
-:where(.api-workspace-root) button.project-tree-name-btn {
-  flex: 1;
-  min-width: 0;
-  font-weight: 600;
-  font-size: 13.5px;
-  text-align: left;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  padding: 2px 4px;
-  margin: -2px -4px;
-  border-radius: var(--radius-sm);
-  color: inherit;
-}
-
-:where(.api-workspace-root) button.project-tree-name-btn:hover {
-  background: var(--color-sidebar-hover);
-  color: var(--color-text);
-}
-
-:where(.api-workspace-root) button.project-tree-module-name-btn {
-  flex: 1;
-  min-width: 0;
-  font-weight: 500;
-  font-size: 13.5px;
-  text-align: left;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  padding: 2px 4px;
-  margin: -2px -4px;
-  border-radius: var(--radius-sm);
-  color: inherit;
-}
-
-:where(.api-workspace-root) button.project-tree-module-name-btn:hover {
-  background: var(--color-sidebar-hover);
-  color: var(--color-text);
-}
-
-:where(.api-workspace-root) .project-tree-mini-btn.danger {
-  color: var(--color-danger);
-  border-color: var(--color-danger-border);
-  background: var(--color-surface);
-}
-
-:where(.api-workspace-root) .project-tree-mini-btn.danger:hover {
-  background: var(--color-danger-soft);
-  border-color: var(--color-danger-border);
-  color: var(--color-danger-hover);
-}
-
-/* 项目树：纯图标操作按钮（与文字版 mini 按钮对齐高度） */
-:where(.api-workspace-root) .project-tree-mini-btn.project-tree-mini-btn--icon {
-  width: var(--control-h-sm);
-  height: var(--control-h-sm);
-  min-width: var(--control-h-sm);
-  min-height: var(--control-h-sm);
-  padding: 0;
-}
-
-:where(.api-workspace-root) .project-tree-children {
-  list-style: none;
-  margin: 4px 0 0 12px;
-  padding: 0;
-  border-left: 1px solid var(--color-border);
-  padding-left: 8px;
-}
-
-:where(.api-workspace-root) .project-tree-endpoints {
-  list-style: none;
-  margin: 4px 0 0 8px;
-  padding: 0;
-}
-
-:where(.api-workspace-root) .project-endpoint-item {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  padding: 7px 8px;
-  border-radius: var(--radius-md);
-  cursor: pointer;
-  margin-bottom: 2px;
-  transition:
-    background-color var(--transition-fast),
-    box-shadow var(--transition-fast),
-    color var(--transition-fast);
-}
-
-:where(.api-workspace-root) .project-endpoint-item:hover {
-  background: var(--color-sidebar-hover);
-}
-
-:where(.api-workspace-root) .project-endpoint-item[draggable='true'],
-:where(.api-workspace-root) .module-node[draggable='true'] > .project-tree-row {
-  cursor: grab;
-}
-
-:where(.api-workspace-root) .project-endpoint-main {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-}
-
-:where(.api-workspace-root) .project-endpoint-title-row {
-  display: flex;
-  align-items: center;
-  min-width: 0;
-}
-
-:where(.api-workspace-root) .project-endpoint-meta-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-}
-
-:where(.api-workspace-root) .project-endpoint-tags,
-:where(.api-workspace-root) .project-endpoint-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-
-:where(.api-workspace-root) .project-endpoint-tags {
-  min-width: 0;
-}
-
-:where(.api-workspace-root) .project-endpoint-actions {
-  flex: 0 0 auto;
-  margin-left: auto;
-}
-
-:where(.api-workspace-root) .project-endpoint-action-btn {
-  width: var(--control-h-sm);
-  height: var(--control-h-sm);
-  min-width: var(--control-h-sm);
-  min-height: var(--control-h-sm);
-  padding: 0;
-  font-size: 15px;
-  line-height: 1;
-}
-
-:where(.api-workspace-root) .project-endpoint-action-btn--danger {
-  color: var(--color-danger);
-  border-color: var(--color-danger-border);
-  background: var(--color-surface);
-}
-
-:where(.api-workspace-root) .project-endpoint-action-btn--danger:hover {
-  background: var(--color-danger-soft);
-  border-color: var(--color-danger-border);
-  color: var(--color-danger-hover);
-}
-
-:where(.api-workspace-root) .project-tree-panel .project-endpoint-item .item-protocol,
-:where(.api-workspace-root) .project-tree-panel .project-endpoint-item .item-method {
-  line-height: 1.2;
-  border-radius: var(--radius-pill);
-}
-
-:where(.api-workspace-root) .project-tree-panel .project-endpoint-item .item-protocol {
-  border: 1px solid var(--color-border);
-  background: var(--color-surface-muted);
-  color: var(--color-muted-strong);
-  font-weight: 600;
-  text-transform: uppercase;
-}
-
-:where(.api-workspace-root) .project-tree-panel .project-endpoint-item .favorite-item-name {
-  font-size: 14px;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 :where(.api-workspace-root) .project-globals-panel {
@@ -2508,67 +2156,6 @@
   padding: 0 10px;
   font-size: 13px;
   box-sizing: border-box;
-}
-
-:where(.api-workspace-root) .project-tree-search {
-  position: relative;
-  margin: 8px 0 10px;
-}
-
-:where(.api-workspace-root) .project-tree-search input {
-  width: 100%;
-  height: 32px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  padding: 0 10px;
-  font-size: 13px;
-  box-sizing: border-box;
-}
-
-:where(.api-workspace-root) .project-tree-search-results {
-  position: absolute;
-  z-index: 20;
-  left: 0;
-  right: 0;
-  top: 36px;
-  display: flex;
-  flex-direction: column;
-  max-height: 260px;
-  overflow: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-popover);
-}
-
-:where(.api-workspace-root) .project-tree-search-result {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  border: 0;
-  border-bottom: 1px solid var(--color-border-subtle);
-  background: transparent;
-  padding: 8px 10px;
-  text-align: left;
-  cursor: pointer;
-}
-
-:where(.api-workspace-root) .project-tree-search-result:hover {
-  background: var(--color-surface-hover);
-}
-
-:where(.api-workspace-root) .project-tree-search-result span {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--color-text-strong);
-}
-
-:where(.api-workspace-root) .project-tree-search-result small {
-  font-size: 11px;
-  color: var(--color-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* 自定义悬停说明：比浏览器原生 title 出现更快，且不受侧栏 overflow 裁剪 */
