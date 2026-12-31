@@ -112,7 +112,10 @@ function OpenWorkspaceDialog({
             }
           }}
           onEscapeKeyDown={(event) => {
-            if (!dismissible || event.isComposing) event.preventDefault();
+            // 组字时按 Escape 是取消候选词；WebKit 此时只有 keyCode 229 可供识别。
+            if (!dismissible || event.isComposing || event.keyCode === 229) {
+              event.preventDefault();
+            }
           }}
           // 遮罩点击由外层处理；焦点移到命令面板或消息提示时不应关闭弹窗。
           onInteractOutside={(event) => event.preventDefault()}

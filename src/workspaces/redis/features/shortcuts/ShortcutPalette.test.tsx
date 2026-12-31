@@ -1,4 +1,6 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+import { render } from "../../test/render";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import ShortcutPalette, { type ShortcutAction } from "./ShortcutPalette";
 
@@ -87,7 +89,7 @@ describe("快捷键与操作", () => {
     expect(items[2].run).toHaveBeenCalledOnce();
   });
 
-  it("输入法候选确认不执行或关闭面板，Tab焦点留在弹层", () => {
+  it("输入法候选确认不执行或关闭面板，关闭后焦点回到入口", () => {
     const items = actions();
     render(<ShortcutPalette actions={items} />);
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
@@ -95,16 +97,11 @@ describe("快捷键与操作", () => {
     const search = screen.getByRole("combobox");
     fireEvent.compositionStart(search);
     fireEvent.keyDown(search, { key: "Enter" });
-    fireEvent.keyDown(search, { key: "Escape" });
+    fireEvent.keyDown(search, { key: "Escape", keyCode: 229 });
     expect(items[0].run).not.toHaveBeenCalled();
     expect(dialog).toBeInTheDocument();
     fireEvent.compositionEnd(search);
-    fireEvent.keyDown(search, { key: "Tab", shiftKey: true });
-    const close = within(dialog).getByRole("button", { name: "关闭操作面板" });
-    expect(close).toHaveFocus();
-    fireEvent.keyDown(close, { key: "Tab" });
-    expect(search).toHaveFocus();
-    fireEvent.click(close);
+    fireEvent.click(within(dialog).getByRole("button", { name: "关闭操作面板" }));
     expect(screen.getByRole("button", { name: "快捷键与操作" })).toHaveFocus();
   });
 
@@ -129,5 +126,23 @@ describe("快捷键与操作", () => {
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  it("工作台内有其他弹窗时不响应快捷键，弹窗关闭后恢复", () => {
+    const items = actions();
+    const page = (confirming: boolean) => <>
+      <WorkspaceDialog open={confirming} title="确认删除" onClose={() => {}}><p>内容</p></WorkspaceDialog>
+      <ShortcutPalette actions={items} />
+    </>;
+    const view = render(page(true));
+    for (const target of [screen.getByRole("dialog"), document.body]) {
+      fireEvent.keyDown(target, { key: "1", ctrlKey: true });
+      fireEvent.keyDown(target, { key: "k", ctrlKey: true });
+    }
+    expect(items[0].run).not.toHaveBeenCalled();
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    view.rerender(page(false));
+    fireEvent.keyDown(document.body, { key: "1", ctrlKey: true });
+    expect(items[0].run).toHaveBeenCalledOnce();
   });
 });

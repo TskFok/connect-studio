@@ -1,3 +1,13 @@
+import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
+import { useRedisWorkspaceContext } from "../../workspaceContext";
+import { Keyboard } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
+
+const kbdClass = "whitespace-nowrap rounded-sm border border-border px-1.5 py-0.5 font-[inherit] text-[11px] text-muted-foreground";
+
 export interface ShortcutAction {
   id: string;
   label: string;
@@ -34,7 +44,6 @@ export default function ShortcutPalette({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
-  const dialog = useRef<HTMLDivElement>(null);
   const previousFocus = useRef<HTMLElement | null>(null);
   const pendingAction = useRef<string | null>(null);
   const wasOpened = useRef(false);
@@ -84,10 +93,10 @@ export default function ShortcutPalette({
       if (!activeRef.current) return;
       if (event.defaultPrevented || event.repeat || event.altKey || composing(event, isComposing.current)) return;
       if (event.ctrlKey === event.metaKey) return;
+      // 工作台内有其他弹窗（确认、新增键…）时不响应，避免在弹窗背后切换页面。
+      if (!wasOpened.current && (dialogContainer?.current ?? document).querySelector('[role="dialog"]')) return;
       const key = event.key.toLowerCase();
       if (key === "k" && !event.shiftKey) {
-        const otherDialog = event.target instanceof Element && event.target.closest('[role="dialog"], dialog');
-        if (otherDialog && otherDialog !== dialog.current) return;
         event.preventDefault();
         if (wasOpened.current) close(); else open();
         return;
@@ -108,7 +117,7 @@ export default function ShortcutPalette({
       window.removeEventListener("compositionend", endComposition);
       if (wasOpened.current) restoreFocus();
     };
-  }, []);
+  }, [dialogContainer]);
 
   const words = query.trim().toLocaleLowerCase().split(/\s+/u);
   const visible = actions.filter((action) => words.every((word) =>
@@ -121,80 +130,55 @@ export default function ShortcutPalette({
   // eslint-disable-next-line react-hooks/exhaustive-deps -- 只在选中项变化时滚动
   }, [opened, selected?.id]);
 
-  const overlay = opened ? (
-    <div className="shortcuts-backdrop" onMouseDown={(event) => {
-      if (event.target === event.currentTarget) { event.preventDefault(); close(); }
-    }}>
-      <div ref={dialog} className="shortcuts-dialog" role="dialog" aria-modal="true"
-        aria-labelledby={`${baseId}-title`} aria-describedby={`${baseId}-hint`}
+  const overlay = (
+    <WorkspaceDialog open={opened} title="快捷键与操作" closeLabel="关闭操作面板" onClose={() => close()}>
+      <Input ref={input} size="compact" role="combobox" aria-label="搜索操作"
+        aria-controls={listId} aria-expanded="true" aria-autocomplete="list" aria-describedby={`${baseId}-hint`}
+        aria-activedescendant={selected ? optionId(selected.id) : undefined}
+        value={query} placeholder="搜索工作区或操作…" maxLength={256}
+        onChange={(event) => { setQuery(event.target.value); setSelectedId(null); }}
         onKeyDown={(event) => {
-          if (composing(event.nativeEvent, isComposing.current)) return;
-          if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
-          else if (event.key === "Tab") {
-            const focusable = Array.from(dialog.current?.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled)') ?? []);
-            const index = focusable.indexOf(document.activeElement as HTMLElement);
+          if (composing(event.nativeEvent, isComposing.current) || event.repeat) return;
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
             event.preventDefault();
-            focusable[(index + (event.shiftKey ? -1 : 1) + focusable.length) % focusable.length]?.focus();
+            const index = selected ? enabled.indexOf(selected) : 0;
+            const next = enabled[(index + (event.key === "ArrowDown" ? 1 : -1) + enabled.length) % enabled.length];
+            setSelectedId(next?.id ?? null);
+          } else if (event.key === "Enter") {
+            event.preventDefault();
+            if (selected) close(selected);
           }
-        }}>
-        <div className="shortcuts-heading">
-          <h2 id={`${baseId}-title`}>快捷键与操作</h2>
-          <button type="button" className="button button-quiet" aria-label="关闭操作面板" onClick={() => close()}>关闭 <kbd>Esc</kbd></button>
-        </div>
-        <input autoCapitalize="off" autoCorrect="off" ref={input} className="shortcuts-search" role="combobox" aria-label="搜索操作"
-          aria-controls={listId} aria-expanded="true" aria-autocomplete="list"
-          aria-activedescendant={selected ? optionId(selected.id) : undefined}
-          value={query} placeholder="搜索工作区或操作…" autoComplete="off" maxLength={256}
-          onChange={(event) => { setQuery(event.target.value); setSelectedId(null); }}
-          onKeyDown={(event) => {
-            if (composing(event.nativeEvent, isComposing.current) || event.repeat) return;
-            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-              event.preventDefault();
-              const index = selected ? enabled.indexOf(selected) : 0;
-              const next = enabled[(index + (event.key === "ArrowDown" ? 1 : -1) + enabled.length) % enabled.length];
-              setSelectedId(next?.id ?? null);
-            } else if (event.key === "Enter") {
-              event.preventDefault();
-              if (selected) close(selected);
-            }
-          }} />
-        <ul id={listId} className="shortcuts-list" role="listbox" aria-label="可用操作">
-          {visible.map((action) => {
-            const unavailable = action.unavailable?.();
-            return <li key={action.id} id={optionId(action.id)} role="option"
-              aria-selected={selected?.id === action.id} aria-disabled={Boolean(unavailable)}
-              onMouseMove={() => { if (!unavailable) setSelectedId(action.id); }} onClick={() => close(action)}>
-              <span><strong>{action.label}</strong><small>{unavailable ?? action.description}</small></span>
-              {action.shortcut && <kbd>{action.shortcut.label}</kbd>}
-            </li>;
-          })}
-        </ul>
-        {!visible.length && <p role="status" className="shortcuts-empty">没有匹配的操作。</p>}
-        <p id={`${baseId}-hint`} className="shortcuts-help">↑↓ 选择 · Enter 打开 · Esc 关闭。导航与聚焦快捷键在非输入状态使用；Ctrl/Cmd+K 可在输入框内打开面板。输入法组字期间不触发。</p>
-        <div className="shortcuts-existing" aria-label="已有工作区快捷键">
-          <span>Workbench：<kbd>Ctrl/Cmd+Enter</kbd> 执行已输入命令</span>
-          <span>CLI：<kbd>Enter</kbd> 执行已输入命令</span>
-          <span>键过滤 / Search 查询：<kbd>Enter</kbd> 查询</span>
-        </div>
+        }} />
+      <ul id={listId} className="mb-0 mt-3 max-h-[42dvh] list-none overflow-y-auto p-0" role="listbox" aria-label="可用操作">
+        {visible.map((action) => {
+          const unavailable = action.unavailable?.();
+          return <li key={action.id} id={optionId(action.id)} role="option"
+            className="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-transparent p-3 aria-disabled:cursor-default aria-disabled:text-muted-foreground aria-disabled:opacity-70 aria-selected:border-primary aria-selected:bg-accent"
+            aria-selected={selected?.id === action.id} aria-disabled={Boolean(unavailable)}
+            onMouseMove={() => { if (!unavailable) setSelectedId(action.id); }} onClick={() => close(action)}>
+            <span className="grid gap-1"><strong>{action.label}</strong><small className="text-xs text-muted-foreground">{unavailable ?? action.description}</small></span>
+            {action.shortcut && <kbd className={kbdClass}>{action.shortcut.label}</kbd>}
+          </li>;
+        })}
+      </ul>
+      {!visible.length && <p role="status" className="m-0 p-3 text-xs text-muted-foreground">没有匹配的操作。</p>}
+      <p id={`${baseId}-hint`} className="mb-2.5 mt-4 text-xs leading-relaxed text-muted-foreground">↑↓ 选择 · Enter 打开 · Esc 关闭。导航与聚焦快捷键在非输入状态使用；Ctrl/Cmd+K 可在输入框内打开面板。输入法组字期间不触发。</p>
+      <div className="grid gap-1.5 border-t border-border pt-3 text-xs text-muted-foreground" aria-label="已有工作区快捷键">
+        <span>Workbench：<kbd className={kbdClass}>Ctrl/Cmd+Enter</kbd> 执行已输入命令</span>
+        <span>CLI：<kbd className={kbdClass}>Enter</kbd> 执行已输入命令</span>
+        <span>键过滤 / Search 查询：<kbd className={kbdClass}>Enter</kbd> 查询</span>
       </div>
-     </div>
-  ) : null;
+    </WorkspaceDialog>
+  );
 
   const target = dialogContainer?.current;
   return <>
-    {showTrigger && <button ref={trigger} type="button" className="button button-quiet shortcuts-trigger"
+    {showTrigger && <Button ref={trigger} variant="ghost" size="compact" className="w-full justify-start gap-2 text-muted-foreground max-[1080px]:justify-center max-[1080px]:px-0"
       aria-label="快捷键与操作" aria-haspopup="dialog" aria-expanded={opened}
       aria-keyshortcuts="Control+k Meta+k" title="快捷键与操作 (Ctrl/Cmd+K)" onClick={open}>
-      <svg className="shortcuts-trigger-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <rect x="3" y="6" width="18" height="12" rx="2" />
-        <path d="M7 10h1m3 0h1m3 0h2M7 14h1m3 0h6" />
-      </svg>
-      <span className="shortcuts-trigger-label">快捷键与操作</span> <kbd>Ctrl/Cmd+K</kbd>
-    </button>}
+      <Keyboard aria-hidden="true" />
+      <span className="max-[1080px]:hidden">快捷键与操作</span>
+    </Button>}
     {target ? createPortal(overlay, target) : overlay}
   </>;
 }
-import { useEffect, useId, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { createPortal } from "react-dom";
-import { useRedisWorkspaceContext } from "../../workspaceContext";
-import "./shortcuts.css";
