@@ -331,7 +331,8 @@ it("执行响应丢失后查询后端结果，手动重新查询也不会重放�
   expect(api.getDataTask).toHaveBeenCalledWith("t");
   expect(api.executeDataTask).toHaveBeenCalledTimes(1);
   vi.mocked(api.listDataTasks).mockResolvedValue([unknown]);
-  fireEvent.click(screen.getByRole("button", { name: "重新查询任务" }));
+  // 任务快照先于错误提示渲染，需等待按钮出现。
+  fireEvent.click(await screen.findByRole("button", { name: "重新查询任务" }));
   await waitFor(() =>
     expect(screen.queryByText("Error: 执行响应丢失")).not.toBeInTheDocument()
   );
