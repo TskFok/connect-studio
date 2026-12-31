@@ -21,6 +21,8 @@ interface ToastProps {
 export default function Toast({ kind, message, details, onClose, resetKey, durationMs = 3000 }: ToastProps) {
   const latest = useRef({ details, onClose });
   useLayoutEffect(() => { latest.current = { details, onClose }; });
+  // 正在显示的提示。内容或 resetKey 变化时原地更新它，而不是关闭后重新弹出。
+  const shownId = useRef<string | number | undefined>(undefined);
   const detailsKey = details?.join("\n");
 
   useEffect(() => {
@@ -29,6 +31,8 @@ export default function Toast({ kind, message, details, onClose, resetKey, durat
     const settle = () => {
       if (settled) return;
       settled = true;
+      // 旧提示正在退场，之后的新操作须另起一条，否则会随它一起消失。
+      shownId.current = undefined;
       latest.current.onClose?.();
     };
     const lines = latest.current.details;
@@ -42,6 +46,7 @@ export default function Toast({ kind, message, details, onClose, resetKey, durat
         ) : null}
       </span>,
       {
+        id: shownId.current,
         toasterId: REDIS_TOASTER_ID,
         duration: durationMs ?? Infinity,
         closeButton: true,
@@ -49,8 +54,10 @@ export default function Toast({ kind, message, details, onClose, resetKey, durat
         onAutoClose: settle,
       },
     );
+    shownId.current = id;
     return () => {
       settled = true;
+      // 重新执行副作用时，紧接着以同一 id 更新会取消这次收起。
       toast.dismiss(id);
     };
   }, [kind, message, detailsKey, resetKey, durationMs]);

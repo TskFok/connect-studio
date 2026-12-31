@@ -1,4 +1,4 @@
-import { StrictMode } from "react";
+import { StrictMode, useState } from "react";
 import { act, fireEvent, render as renderBase, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { Toaster } from "@/components/ui/toaster";
@@ -121,4 +121,54 @@ it("重复提交相同的错误会重启计时，关闭后也可以重新触发"
   fireEvent.click(screen.getByRole("button", { name: "保存" }));
   settle();
   expect(screen.getByRole("alert")).toHaveTextContent("名称不能为空");
+});
+
+it("提示显示期间状态反复变化时，始终是同一条提示，并重新计时", () => {
+  const onClose = vi.fn();
+  // 与查询库、浏览器等页面相同：resetKey 是整个页面状态，每次输入都会变化。
+  function Page() {
+    const [state, setState] = useState({ keyword: "", error: "加载失败" as string | null });
+    return <>
+      <input aria-label="关键字" value={state.keyword} onChange={(event) => setState((current) => ({ ...current, keyword: event.target.value }))} />
+      {state.error && <Toast kind="error" message={state.error} resetKey={state} onClose={() => { onClose(); setState((current) => ({ ...current, error: null })); }} />}
+    </>;
+  }
+  render(<Page />);
+  settle();
+  const shown = screen.getByRole("alert").closest("li");
+  for (const keyword of ["a", "ab", "abc", "abcd", "abcde"]) {
+    fireEvent.change(screen.getByLabelText("关键字"), { target: { value: keyword } });
+    advance(1000);
+    const items = document.querySelectorAll("[data-sonner-toast]");
+    expect(items).toHaveLength(1);
+    expect(items[0]).toBe(shown);
+  }
+  expect(onClose).not.toHaveBeenCalled();
+  advance(2100);
+  expect(onClose).toHaveBeenCalledOnce();
+  settle();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("内容变化时在原提示上更新文案与类型", () => {
+  const view = render(<Toast kind="error" message="保存失败" />);
+  settle();
+  const shown = screen.getByRole("alert").closest("li");
+  view.rerender(<Toast kind="success" message="已保存" />);
+  settle();
+  expect(screen.getByRole("status").closest("li")).toBe(shown);
+  expect(shown).toHaveTextContent("已保存");
+  expect(shown).toHaveAttribute("data-type", "success");
+  expect(screen.queryByText("保存失败")).not.toBeInTheDocument();
+});
+
+it("旧提示退场期间的新操作会弹出新提示，不会随旧提示消失", () => {
+  const view = render(<Toast kind="error" message="操作失败" resetKey={1} />);
+  settle();
+  fireEvent.click(screen.getByRole("button", { name: "关闭提示" }));
+  advance(100);
+  view.rerender(<Toast kind="error" message="操作失败" resetKey={2} />);
+  settle();
+  settle();
+  expect(screen.getByRole("alert")).toHaveTextContent("操作失败");
 });
