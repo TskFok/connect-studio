@@ -6,7 +6,7 @@ export const mutedTextClass = 'text-xs text-muted-foreground';
 export const sidePanelClass = 'min-h-0 flex-1 overflow-y-auto overscroll-none p-3';
 
 export const sidePanelHeaderClass =
-  'mb-3 flex items-center justify-between gap-2 [&>h3]:text-[13.5px] [&>h3]:font-semibold';
+  'mb-3 flex items-center justify-between gap-2 [&>h3]:text-[13.5px] [&>h3]:whitespace-nowrap [&>h3]:font-semibold';
 
 /** 侧栏里可点击的请求条目，当前打开的条目用 `aria-current` 标出。 */
 export const requestItemClass =

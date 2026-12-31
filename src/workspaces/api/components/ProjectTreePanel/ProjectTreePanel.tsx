@@ -989,7 +989,7 @@ export function ProjectTreePanel({
                 </div>
 
                 {expandedProject[p.id] && (
-                  <ul className="ml-3 mt-1 list-none border-l border-border pl-2">
+                  <ul className="ml-3 mt-1 list-none border-l border-[var(--border-strong)] pl-2">
                     {(tree.modulesByProject[p.id] ?? []).map((m) => (
                       <li
                         key={m.id}

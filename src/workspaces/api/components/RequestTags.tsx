@@ -18,7 +18,7 @@ const tagClass = 'px-1.5 text-[11px] font-medium leading-4';
 export function RequestTags({ protocol, method }: { protocol: string; method?: string | null }) {
   return (
     <>
-      <Badge variant="outline" className={cn(tagClass, 'bg-surface-muted text-muted-foreground')}>
+      <Badge variant="outline" className={cn(tagClass, 'bg-surface-muted uppercase text-muted-foreground')}>
         {protocol}
       </Badge>
       {method && (
