@@ -1,10 +1,12 @@
+import { X } from 'lucide-react';
 import { confirm } from '@tauri-apps/plugin-dialog';
 import { useRequestStore } from '../../stores/requestStore';
 import { deleteFavorite } from '../../lib/db';
 import { refreshFavorites, useFavoritesQuery } from '../../lib/queries';
 import type { FavoriteItem } from '../../types';
 import type { Protocol } from '../../types';
-import { FastTooltip } from '../FastTooltip/FastTooltip';
+import { mutedTextClass, requestItemClass, rowDangerActionClass, sidePanelClass, sidePanelHeaderClass } from '../classNames';
+import { RequestTags } from '../RequestTags';
 
 interface FavoritesPanelProps {
   protocol: Protocol;
@@ -51,61 +53,38 @@ export function FavoritesPanel({
 
   const filtered = protocol ? items.filter((i) => i.protocol === protocol) : items;
 
-  const methodClass = (m?: string) => {
-    if (!m) return '';
-    const lower = m.toUpperCase();
-    if (lower === 'GET') return 'method-get';
-    if (lower === 'POST') return 'method-post';
-    if (lower === 'PUT') return 'method-put';
-    if (lower === 'PATCH') return 'method-patch';
-    if (lower === 'DELETE') return 'method-delete';
-    if (lower === 'HEAD') return 'method-head';
-    if (lower === 'OPTIONS') return 'method-options';
-    return '';
-  };
-
   return (
-    <div className="favorites-panel">
-      <div className="panel-header">
+    <div className={sidePanelClass}>
+      <div className={sidePanelHeaderClass}>
         <h3>收藏</h3>
       </div>
       {loading ? (
-        <p className="muted">加载中...</p>
+        <p className={mutedTextClass}>加载中...</p>
       ) : filtered.length === 0 ? (
-        <p className="muted">暂无收藏</p>
+        <p className={mutedTextClass}>暂无收藏</p>
       ) : (
-        <ul className="favorites-list">
+        <ul className="list-none">
           {filtered.map((item) => (
             <li
               key={item.id}
-              className="favorite-item"
+              className={requestItemClass}
               aria-current={currentFavoriteId === item.id ? 'true' : undefined}
               onClick={() => handleClick(item)}
             >
-              <div className="favorite-item-main">
-                <div className="favorite-item-tags">
-                  <span className="favorite-item-name">{item.name}</span>
-                  <span className="item-protocol">{item.protocol}</span>
-                  {item.method && (
-                    <span className={`item-method ${methodClass(item.method)}`}>
-                      {item.method}
-                    </span>
-                  )}
-                  <FastTooltip label="删除">
-                    <button
-                      type="button"
-                      className="item-delete-btn favorite-delete-btn"
-                      onClick={(e) => handleDelete(e, item.id)}
-                      aria-label="删除此收藏"
-                    >
-                      ×
-                    </button>
-                  </FastTooltip>
-                </div>
-                <FastTooltip label={item.url}>
-                  <span className="favorite-item-url">{item.url}</span>
-                </FastTooltip>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="mr-1 break-words text-[13px] font-semibold">{item.name}</span>
+                <RequestTags protocol={item.protocol} method={item.method} />
+                <button
+                  type="button"
+                  className={`${rowDangerActionClass} ml-auto`}
+                  title="删除"
+                  onClick={(e) => handleDelete(e, item.id)}
+                  aria-label="删除此收藏"
+                >
+                  <X />
+                </button>
               </div>
+              <span className={`${mutedTextClass} break-all`} title={item.url}>{item.url}</span>
             </li>
           ))}
         </ul>

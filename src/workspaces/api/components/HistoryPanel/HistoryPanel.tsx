@@ -1,11 +1,14 @@
 import { useState } from 'react';
+import { Star, X } from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { message, confirm } from '@tauri-apps/plugin-dialog';
 import { useRequestStore } from '../../stores/requestStore';
 import { useResponseStore } from '../../stores/responseStore';
 import { clearHistory, deleteHistoryById, addFavorite } from '../../lib/db';
 import { refreshFavorites, refreshHistory, useHistoryQuery } from '../../lib/queries';
 import { PromptDialog } from '../dialogs/PromptDialog';
-import { FastTooltip } from '../FastTooltip/FastTooltip';
+import { mutedTextClass, requestItemClass, rowActionClass, rowDangerActionClass, sidePanelClass, sidePanelHeaderClass } from '../classNames';
+import { RequestTags } from '../RequestTags';
 import type { HistoryItem } from '../../types';
 import type { Protocol } from '../../types';
 
@@ -107,78 +110,52 @@ export function HistoryPanel({ protocol, onRefresh }: HistoryPanelProps) {
 
   const filtered = protocol ? items.filter((i) => i.protocol === protocol) : items;
 
-  const methodClass = (m?: string) => {
-    if (!m) return '';
-    const lower = m.toUpperCase();
-    if (lower === 'GET') return 'method-get';
-    if (lower === 'POST') return 'method-post';
-    if (lower === 'PUT') return 'method-put';
-    if (lower === 'PATCH') return 'method-patch';
-    if (lower === 'DELETE') return 'method-delete';
-    if (lower === 'HEAD') return 'method-head';
-    if (lower === 'OPTIONS') return 'method-options';
-    return '';
-  };
-
   return (
-    <div className="history-panel">
-      <div className="panel-header">
+    <div className={sidePanelClass}>
+      <div className={sidePanelHeaderClass}>
         <h3>历史记录</h3>
-        <button type="button" className="clear-btn" onClick={handleClear}>
-          清空
-        </button>
+        <Button variant="outline" size="compact-sm" onClick={handleClear}>清空</Button>
       </div>
       {loading ? (
-        <p className="muted">加载中...</p>
+        <p className={mutedTextClass}>加载中...</p>
       ) : loadFailed ? (
-        <p role="alert">历史记录加载失败</p>
+        <p role="alert" className="text-xs text-destructive">历史记录加载失败</p>
       ) : filtered.length === 0 ? (
-        <p className="muted">暂无历史</p>
+        <p className={mutedTextClass}>暂无历史</p>
       ) : (
-        <ul className="history-list">
+        <ul className="list-none">
           {filtered.map((item) => (
             <li
               key={item.id}
-              className="history-item"
+              className={requestItemClass}
               aria-current={currentHistoryId === item.id ? 'true' : undefined}
               onClick={() => handleClick(item)}
             >
-              <div className="history-item-main">
-                <div className="history-item-tags">
-                  <span className="item-protocol">{item.protocol}</span>
-                  {item.method && (
-                    <span className={`item-method ${methodClass(item.method)}`}>
-                      {item.method}
-                    </span>
-                  )}
-                  <FastTooltip label="收藏">
-                    <button
-                      type="button"
-                      className="item-favorite-btn"
-                      onClick={(e) => handleFavoriteClick(e, item)}
-                      aria-label="收藏此记录"
-                    >
-                      ☆
-                    </button>
-                  </FastTooltip>
-                  <FastTooltip label="删除">
-                    <button
-                      type="button"
-                      className="item-delete-btn"
-                      onClick={(e) => handleDelete(e, item.id)}
-                      aria-label="删除此记录"
-                    >
-                      ×
-                    </button>
-                  </FastTooltip>
-                </div>
-                <FastTooltip label={item.url}>
-                  <span className="item-url">{item.url}</span>
-                </FastTooltip>
-                <span className="item-time">
-                  {new Date(item.created_at).toLocaleString()}
-                </span>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <RequestTags protocol={item.protocol} method={item.method} />
+                <button
+                  type="button"
+                  className={`${rowActionClass} ml-auto`}
+                  title="收藏"
+                  onClick={(e) => handleFavoriteClick(e, item)}
+                  aria-label="收藏此记录"
+                >
+                  <Star />
+                </button>
+                <button
+                  type="button"
+                  className={rowDangerActionClass}
+                  title="删除"
+                  onClick={(e) => handleDelete(e, item.id)}
+                  aria-label="删除此记录"
+                >
+                  <X />
+                </button>
               </div>
+              <span className={`${mutedTextClass} break-all`} title={item.url}>{item.url}</span>
+              <span className="text-[11px] text-muted-foreground">
+                {new Date(item.created_at).toLocaleString()}
+              </span>
             </li>
           ))}
         </ul>
