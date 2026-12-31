@@ -17,7 +17,7 @@ use tokio_rustls::{
             WantsClientCert,
         },
         crypto::{ring, verify_tls13_signature, WebPkiSupportedAlgorithms},
-        pki_types::{CertificateDer, ServerName, UnixTime},
+        pki_types::{pem::PemObject, CertificateDer, ServerName, UnixTime},
         ClientConfig, ConfigBuilder, DigitallySignedStruct, Error as RustlsError, RootCertStore,
         SignatureScheme, WantsVerifier,
     },
@@ -120,8 +120,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin + Send> TlsStream<S> {
                             if ext.to_ascii_lowercase() == "pem"
                                 || ext.to_ascii_lowercase() == "crt" =>
                                 {
-                                    let pem_cert = rustls_pemfile::certs(&mut buf.as_slice())
-                                        .collect::<io::Result<Vec<_>>>()?;
+                                    let pem_cert = CertificateDer::pem_slice_iter(&buf)
+                                        .collect::<Result<Vec<_>, _>>()
+                                        .map_err(|error| Error::Io {
+                                            kind: IoErrorKind::InvalidData,
+                                            message: error.to_string(),
+                                        })?;
                                     if pem_cert.len() != 1 {
                                         return Err(crate::Error::Io {
                                             kind: IoErrorKind::InvalidInput,

@@ -10,7 +10,8 @@
 运行时代码仅修改 `src/client/tls_stream/rustls_tls_stream.rs`：
 
 - 将 `tokio-rustls 0.24` 升至 `0.26.4`，根项目锁文件使用 `rustls 0.23.46` 和 `rustls-webpki 0.103.16`。
-- 将 `rustls-native-certs 0.6` 升至 `0.8`，`rustls-pemfile 1` 升至 `2`，适配证书类型、证书读取和验证接口。
+- 将 `rustls-native-certs 0.6` 升至 `0.8`，适配证书类型、证书读取和验证接口。
+- 移除已停止维护的 `rustls-pemfile`（RUSTSEC-2025-0134），改用 `rustls` 自带的 `pki_types::pem` 解析 PEM；仍要求文件中恰好有一张证书，解析失败仍返回 `InvalidData`。
 - 在本客户端显式选择 ring provider，不修改全局 provider，不依赖其他库启用的 AWS-LC feature。保持 TLS 1.2 / TLS 1.3 和现有 futures / Tokio 流适配。
 - 系统根只接受成功解析的证书；没有可用根时返回错误，避免上游实现的 panic。
 

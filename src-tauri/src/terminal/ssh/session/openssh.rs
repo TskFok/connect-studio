@@ -941,9 +941,12 @@ impl SftpOutput {
 
 fn nonblocking_sftp_reader(master: &dyn MasterPty) -> Result<Box<dyn Read + Send>, String> {
     use nix::fcntl::{fcntl, FcntlArg, OFlag};
+    use std::os::fd::BorrowedFd;
     let fd = master
         .as_raw_fd()
         .ok_or_else(|| "SFTP PTY 没有本地文件描述符".to_string())?;
+    // SAFETY: fd 归 master 所有，在本函数借用 master 期间保持打开。
+    let fd = unsafe { BorrowedFd::borrow_raw(fd) };
     let flags = fcntl(fd, FcntlArg::F_GETFL).map_err(|error| error.to_string())?;
     fcntl(
         fd,
@@ -1188,7 +1191,7 @@ fn command_output_with_deadline(
     timeout: Duration,
 ) -> Result<String, String> {
     use nix::poll::{poll, PollFd, PollFlags};
-    use std::os::fd::{AsRawFd, OwnedFd};
+    use std::os::fd::{AsFd, OwnedFd};
     use std::os::unix::net::UnixStream;
     use std::process::Stdio;
     // 使用非阻塞 socket 承接 stdout；子进程退出但后代持有输出句柄时同样遵守截止。
@@ -1240,10 +1243,10 @@ fn command_output_with_deadline(
                 }
             }
             // 输出就绪时立即继续排空，避免固定休眠将大输出拖到截止时间。
-            let mut fds = [PollFd::new(output.as_raw_fd(), PollFlags::POLLIN)];
+            let mut fds = [PollFd::new(output.as_fd(), PollFlags::POLLIN)];
             // EOF 后仅等待下一轮子进程状态检查，避免关闭的 socket 导致忙循环。
             let fds = if eof { &mut [][..] } else { &mut fds[..] };
-            let wait_ms = timeout.saturating_sub(start.elapsed()).as_millis().min(10) as i32;
+            let wait_ms = timeout.saturating_sub(start.elapsed()).as_millis().min(10) as u8;
             match poll(fds, wait_ms) {
                 Ok(_) | Err(nix::errno::Errno::EINTR) => {}
                 Err(error) => return Err(format!("等待进度探测输出失败: {error}")),

@@ -126,10 +126,6 @@ optional = true
 version = "0.8"
 optional = true
 
-[dependencies.rustls-pemfile]
-version = "2"
-optional = true
-
 [dependencies.thiserror]
 version = "1.0"
 
@@ -188,7 +184,6 @@ native-tls = ["async-native-tls"]
 rustls = [
     "tokio-rustls",
     "tokio-util",
-    "rustls-pemfile",
     "rustls-native-certs",
 ]
 sql-browser-async-std = ["async-std"]
