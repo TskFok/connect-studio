@@ -9,7 +9,7 @@ import { isConnectionGloballyReadOnly } from "../utils/sqlFileIoUi";
 import { subscribeSqlCompletionInvalidation } from "../utils/sqlCompletionInvalidation";
 import type { SqlCompletionInvalidation } from "../utils/sqlCompletionInvalidation";
 import { renderToaster } from "./renderToaster";
-import { openMenu } from "./selectOption";
+import { openMenu } from "../../../test/selectOption";
 
 vi.mock("../services/tauriCommands", () => ({
   listForeignKeys: vi.fn().mockResolvedValue([]),

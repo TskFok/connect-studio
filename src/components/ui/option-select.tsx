@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { FormFieldControl } from "@/components/ui/form-field";
+import type { FormFieldControl } from "./form-field";
 import {
   Select,
   SelectContent,
@@ -8,7 +8,7 @@ import {
   SelectLabel,
   SelectTrigger,
   SelectValue,
-} from "@/components/ui/select";
+} from "./select";
 import { cn } from "@/lib/utils";
 
 export interface SelectOption {

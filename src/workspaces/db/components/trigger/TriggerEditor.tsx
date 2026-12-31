@@ -14,7 +14,7 @@ import type { CreateTriggerRequest, TriggerInfo } from "../../types";
 import { normalizeDatabaseType } from "../../utils/connectionConfig";
 import { bindTextField, isObjectName } from "../../utils/formState";
 import { setupMonacoEditor } from "../../utils/monacoSetup";
-import { OptionSelect } from "../common/OptionSelect";
+import { OptionSelect } from "@/components/ui/option-select";
 import { SqlPreviewModal } from "../common/SqlPreviewModal";
 
 setupMonacoEditor();

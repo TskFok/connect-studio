@@ -3,7 +3,7 @@ import { render, screen, fireEvent, within, waitFor } from "@testing-library/rea
 import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import { WhereFilterBuilder } from "../components/table/WhereFilterBuilder";
 import type { WhereFilterConfig } from "../utils/whereFilterUtils";
-import { pickSearchable, selectOption } from "./selectOption";
+import { pickSearchable, selectOption } from "../../../test/selectOption";
 
 const columns = ["id", "name", "status"];
 

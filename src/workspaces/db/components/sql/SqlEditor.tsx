@@ -33,7 +33,7 @@ import {
   savedSqlConnectionKey,
 } from "../../utils/savedSqlConnection";
 import { IconButton } from "../common/IconButton";
-import { OptionSelect } from "../common/OptionSelect";
+import { OptionSelect } from "@/components/ui/option-select";
 import { SavedSqlDropdown } from "../database/SavedSqlDropdown";
 import { SqlResultPanel } from "./SqlResultPanel";
 import * as api from "../../services/tauriCommands";

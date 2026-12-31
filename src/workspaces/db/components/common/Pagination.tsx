@@ -2,7 +2,7 @@ import { ChevronLeft, ChevronRight, Ellipsis } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { IconButton } from "./IconButton";
-import { OptionSelect } from "./OptionSelect";
+import { OptionSelect } from "@/components/ui/option-select";
 
 /** 当前页两侧各显示的页数。 */
 const SIBLINGS = 2;

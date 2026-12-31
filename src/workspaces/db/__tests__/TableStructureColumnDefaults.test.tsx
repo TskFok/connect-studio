@@ -5,7 +5,7 @@ import { TableStructure } from "../components/table/TableStructure";
 import { useDatabaseStore } from "../stores/databaseStore";
 import { useConnectionStore } from "../stores/connectionStore";
 import type { ColumnInfo, DatabaseType } from "../types";
-import { selectOption } from "./selectOption";
+import { selectOption } from "../../../test/selectOption";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 

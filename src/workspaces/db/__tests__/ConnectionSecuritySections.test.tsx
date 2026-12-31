@@ -10,7 +10,7 @@ import {
 import { secretDraft } from "../../../components/connection-editor/secretDraft";
 import * as api from "../services/tauriCommands";
 import type { ConnectionConfig } from "../types";
-import { selectOption } from "./selectOption";
+import { selectOption } from "../../../test/selectOption";
 
 describe("connection security sections", () => {
   beforeEach(() => {

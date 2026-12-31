@@ -24,7 +24,7 @@ import {
 } from "../../utils/columnTypeUtils";
 import { bindTextField } from "../../utils/formState";
 import { toast } from "../../utils/toast";
-import { OptionSelect } from "../common/OptionSelect";
+import { OptionSelect } from "@/components/ui/option-select";
 import { SqlPreviewModal } from "../common/SqlPreviewModal";
 
 /** 可选的额外属性。PostgreSQL 的 identity/generated 通过类型或 SQL 显式管理，只能清除。 */

@@ -9,7 +9,7 @@ import {
 import { formatDataCount } from "../../utils/dataTaskProgress";
 import { useConnectionStore } from "../../stores/connectionStore";
 import { DataTable, type DataColumn } from "../common/DataTable";
-import { OptionSelect } from "../common/OptionSelect";
+import { OptionSelect } from "@/components/ui/option-select";
 import { SqlBlock } from "../common/SqlBlock";
 import { TaskSection } from "./TaskSection";
 import type {

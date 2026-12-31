@@ -18,7 +18,7 @@ import {
   indexColumnsToFormValues,
 } from "../../utils/indexUtils";
 import { IconButton } from "../common/IconButton";
-import { OptionSelect } from "../common/OptionSelect";
+import { OptionSelect } from "@/components/ui/option-select";
 import { SqlPreviewModal } from "../common/SqlPreviewModal";
 
 interface IndexEditorProps {

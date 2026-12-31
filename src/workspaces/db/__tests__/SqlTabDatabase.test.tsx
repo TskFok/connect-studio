@@ -14,7 +14,7 @@ import * as api from "../services/tauriCommands";
 import { loadSqlCompletionSchema } from "../utils/sqlCompletionSchema";
 import { mockSqlScript } from "./mocks/sqlScript";
 import { renderToaster } from "./renderToaster";
-import { selectOption } from "./selectOption";
+import { selectOption } from "../../../test/selectOption";
 
 // bug 回归：SQL 标签所选的数据库在切换标签后丢失，SQL 在全局当前库执行。
 

@@ -12,7 +12,7 @@ import * as api from "../services/tauriCommands";
 import { open } from "@tauri-apps/plugin-dialog";
 import { toast } from "../utils/toast";
 import { renderToaster } from "./renderToaster";
-import { selectOption } from "./selectOption";
+import { selectOption } from "../../../test/selectOption";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({
   open: vi.fn(),

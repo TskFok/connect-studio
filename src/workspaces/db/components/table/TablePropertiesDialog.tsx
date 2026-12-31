@@ -10,7 +10,7 @@ import * as api from "../../services/tauriCommands";
 import { useDatabaseStore } from "../../stores/databaseStore";
 import { bindTextField, isObjectName } from "../../utils/formState";
 import { toast } from "../../utils/toast";
-import { OptionSelect } from "../common/OptionSelect";
+import { OptionSelect } from "@/components/ui/option-select";
 import { SqlPreviewModal } from "../common/SqlPreviewModal";
 
 /** 常用 MySQL 引擎列表 */

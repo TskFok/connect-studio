@@ -8,6 +8,7 @@ const config = {
     "./src/workspaces/db/**/*.{ts,tsx}",
     "./src/workspaces/terminal/**/*.{ts,tsx}",
     "./src/workspaces/es/**/*.{ts,tsx}",
+    "./src/workspaces/redis/**/*.{ts,tsx}",
   ],
   corePlugins: {
     preflight: false,

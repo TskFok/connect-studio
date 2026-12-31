@@ -20,7 +20,7 @@ import { normalizeDatabaseType } from "../../utils/connectionConfig";
 import { formColumnToDef } from "../../utils/createTableFormUtils";
 import { bindTextField, isObjectName } from "../../utils/formState";
 import { IconButton } from "../common/IconButton";
-import { OptionSelect } from "../common/OptionSelect";
+import { OptionSelect } from "@/components/ui/option-select";
 import { OrderedMultiSelect } from "../common/OrderedMultiSelect";
 import { SqlPreviewModal } from "../common/SqlPreviewModal";
 

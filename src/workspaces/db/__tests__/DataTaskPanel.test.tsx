@@ -14,7 +14,7 @@ import type { DataTaskRequest } from "../types/dataTasks";
 import { dataTaskModeLabels } from "../utils/dataTaskCapabilities";
 import type { ConnectionConfig } from "../types";
 import { dataSnapshot } from "./dataTaskFixtures";
-import { pickSearchable, selectOption } from "./selectOption";
+import { pickSearchable, selectOption } from "../../../test/selectOption";
 vi.mock("../services/tauriCommands", () => ({
   listCompareDatabases: vi.fn().mockResolvedValue(["src", "dest"]),
 }));

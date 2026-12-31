@@ -5,7 +5,7 @@ import {
   isObjectName,
   type FormErrors,
 } from "../../utils/formState";
-import { OptionSelect } from "../common/OptionSelect";
+import { OptionSelect } from "@/components/ui/option-select";
 
 /** 常用 MySQL 字符集及其排序规则，首项为默认值。 */
 const CHARSET_COLLATIONS: Record<string, string[]> = {

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
 import { IconButton } from "../common/IconButton";
-import { OptionSelect } from "../common/OptionSelect";
+import { OptionSelect } from "@/components/ui/option-select";
 import { SearchableSelect } from "../common/SearchableSelect";
 import { FilterValueEditor } from "./FilterValueEditor";
 import {

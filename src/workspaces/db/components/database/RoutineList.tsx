@@ -21,7 +21,7 @@ import { toast } from "../../utils/toast";
 import { DataTable } from "../common/DataTable";
 import { DefinitionDialog } from "../common/DefinitionDialog";
 import { IconButton } from "../common/IconButton";
-import { OptionSelect } from "../common/OptionSelect";
+import { OptionSelect } from "@/components/ui/option-select";
 
 const DEFAULT_WIDTHS: Record<string, number> = {
   name: 180,

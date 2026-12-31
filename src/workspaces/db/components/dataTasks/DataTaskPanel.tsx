@@ -13,7 +13,7 @@ import {
   dataTaskPercent,
 } from "../../utils/dataTaskProgress";
 import type { DataTaskKind, DataTaskSeed } from "../../types/dataTasks";
-import { OptionSelect } from "../common/OptionSelect";
+import { OptionSelect } from "@/components/ui/option-select";
 import {
   DataTaskWizard,
   endpointsKey,

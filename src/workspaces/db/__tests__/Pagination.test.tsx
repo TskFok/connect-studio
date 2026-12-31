@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Pagination } from "../components/common/Pagination";
-import { selectOption } from "./selectOption";
+import { selectOption } from "../../../test/selectOption";
 
 function renderPagination(page: number, total = 2000) {
   const onChange = vi.fn();

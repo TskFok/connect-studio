@@ -5,7 +5,7 @@ import { useConnectionStore } from "../stores/connectionStore";
 import { useDataTaskStore } from "../stores/dataTaskStore";
 import type { ConnectionConfig } from "../types";
 import { dataSnapshot } from "./dataTaskFixtures";
-import { pickSearchable, selectOption } from "./selectOption";
+import { pickSearchable, selectOption } from "../../../test/selectOption";
 import {
   DataTaskWizard,
   endpointsKey,

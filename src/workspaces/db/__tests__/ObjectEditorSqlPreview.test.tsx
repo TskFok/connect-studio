@@ -17,7 +17,7 @@ import type {
   IndexInfo,
   TriggerInfo,
 } from "../types";
-import { selectOption } from "./selectOption";
+import { selectOption } from "../../../test/selectOption";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../utils/monacoSetup", () => ({ setupMonacoEditor: vi.fn() }));

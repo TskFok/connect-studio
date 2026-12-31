@@ -19,7 +19,7 @@ import { normalizeDatabaseType } from "../../utils/connectionConfig";
 import { saveDatabaseCompareWorkbook } from "../../utils/databaseCompareExport";
 import { normalizeSyncSelection } from "../../utils/databaseSync";
 import { IconButton } from "../common/IconButton";
-import { OptionSelect, type SelectOption } from "../common/OptionSelect";
+import { OptionSelect, type SelectOption } from "@/components/ui/option-select";
 import { SearchableSelect } from "../common/SearchableSelect";
 import { DatabaseCompareResults } from "./DatabaseCompareResults";
 import { DatabaseSyncPreviewModal } from "./DatabaseSyncPreviewModal";

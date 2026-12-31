@@ -8,7 +8,7 @@ import { useConnectionStore } from "../stores/connectionStore";
 import { useDatabaseStore } from "../stores/databaseStore";
 import type { DatabaseType } from "../types";
 import { renderToaster } from "./renderToaster";
-import { selectOption } from "./selectOption";
+import { selectOption } from "../../../test/selectOption";
 
 vi.mock("../services/tauriCommands");
 

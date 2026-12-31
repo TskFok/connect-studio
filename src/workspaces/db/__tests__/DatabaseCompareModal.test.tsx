@@ -28,7 +28,7 @@ import type {
   DatabaseSyncProgress,
 } from "../types";
 import { saveDatabaseCompareWorkbook } from "../utils/databaseCompareExport";
-import { pickSearchable, selectOption } from "./selectOption";
+import { pickSearchable, selectOption } from "../../../test/selectOption";
 import { subscribeSqlCompletionInvalidation } from "../utils/sqlCompletionInvalidation";
 
 vi.mock("../services/tauriCommands", () => ({

@@ -10,7 +10,7 @@ import { CreateTableModal } from "../components/database/CreateTableModal";
 import { useConnectionStore } from "../stores/connectionStore";
 import type { DatabaseType } from "../types";
 import { invoke } from "@tauri-apps/api/core";
-import { selectOption } from "./selectOption";
+import { selectOption } from "../../../test/selectOption";
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 

@@ -4,7 +4,7 @@ import { ConnectionForm } from "../components/connection/ConnectionForm";
 import * as api from "../services/tauriCommands";
 import { useConnectionStore } from "../stores/connectionStore";
 import type { ConnectionConfig, ConnectionInput } from "../types";
-import { selectOption } from "./selectOption";
+import { selectOption } from "../../../test/selectOption";
 
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
 vi.mock("../services/tauriCommands");

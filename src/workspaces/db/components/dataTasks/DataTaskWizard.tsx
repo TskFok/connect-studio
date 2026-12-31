@@ -28,7 +28,7 @@ import type {
   TableMapping,
 } from "../../types/dataTasks";
 import { readSafeInputValue } from "../../../../utils/safeInput";
-import { OptionSelect } from "../common/OptionSelect";
+import { OptionSelect } from "@/components/ui/option-select";
 import { SearchableSelect } from "../common/SearchableSelect";
 import { TaskSection } from "./TaskSection";
 

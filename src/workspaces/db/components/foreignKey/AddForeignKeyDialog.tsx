@@ -10,7 +10,7 @@ import type { AddForeignKeyRequest } from "../../types";
 import { previewAddForeignKeySql } from "../../utils/foreignKeySql";
 import { bindTextField, type FormErrors } from "../../utils/formState";
 import { toast } from "../../utils/toast";
-import { OptionSelect } from "../common/OptionSelect";
+import { OptionSelect } from "@/components/ui/option-select";
 import { OrderedMultiSelect } from "../common/OrderedMultiSelect";
 import { SqlBlock } from "../common/SqlBlock";
 

@@ -10,7 +10,7 @@ import { SqlEditor } from "../components/sql/SqlEditor";
 import { useConnectionStore } from "../stores/connectionStore";
 import { useDatabaseStore } from "../stores/databaseStore";
 import type { SqlExecuteResult } from "../types";
-import { selectOption } from "./selectOption";
+import { selectOption } from "../../../test/selectOption";
 
 vi.mock("../services/tauriCommands", () => ({
   getSessionInfoCached: vi.fn().mockResolvedValue({
