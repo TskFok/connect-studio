@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup } from "@testing-library/react";
+import { selectOption } from "../../../../test/selectOption";
 import { render } from "../../test/render";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultSearchVectorConfig, validSearchVectorConfig, VectorIndexOptions } from "./VectorIndexOptions";
@@ -21,11 +22,11 @@ describe("VECTOR 索引配置", () => {
     expect(validSearchVectorConfig({ ...base, algorithm: "HNSW", m: 16, ef_construction: 200, ef_runtime: 10 })).toBe(true);
   });
 
-  it("切换算法清除不适用的高级参数并保留公共选项", () => {
+  it("切换算法清除不适用的高级参数并保留公共选项", async () => {
     const onChange = vi.fn();
     const value = { ...defaultSearchVectorConfig(), initial_capacity: 100, block_size: 128 };
     render(<VectorIndexOptions value={value} index={0} disabled={false} onChange={onChange} />);
-    fireEvent.change(screen.getByLabelText("字段 1 向量算法"), { target: { value: "HNSW" } });
+    await selectOption("字段 1 向量算法", "HNSW");
     expect(onChange).toHaveBeenCalledWith({ ...defaultSearchVectorConfig(), algorithm: "HNSW", initial_capacity: 100 });
   });
 

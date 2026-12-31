@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { selectOption } from "../../../../test/selectOption";
 import { flushToasts, render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -78,6 +79,9 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+const expectSelectedIndex = (name: string) =>
+  expect(screen.getByRole("combobox", { name: "当前索引" })).toHaveTextContent(name);
+
 describe("RedisSearch / Query 页面", () => {
   it("文档模式显示异构字段、JSON 与空值，并按服务端游标分页", async () => {
     searchKeysMock.mockResolvedValueOnce({
@@ -88,7 +92,7 @@ describe("RedisSearch / Query 页面", () => {
       ],
     }).mockResolvedValueOnce({ total: 20, offset: 2, next_offset: null, max_results: 100, keys: [{ key: "doc:3", key_type: "none", fields: null }] });
     render(<SearchPage connectionId="local" />);
-    await screen.findByRole("option", { name: "idx:users" });
+    await waitFor(() => expectSelectedIndex("idx:users"));
     fireEvent.click(screen.getByRole("checkbox", { name: "返回文档内容" }));
     fireEvent.click(screen.getByRole("button", { name: "查询" }));
     expect(await screen.findByText("Alice")).toBeInTheDocument();
@@ -107,7 +111,7 @@ describe("RedisSearch / Query 页面", () => {
     let resolve!: (value: unknown) => void;
     searchKeysMock.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
     render(<SearchPage connectionId="local" />);
-    await screen.findByRole("option", { name: "idx:users" });
+    await waitFor(() => expectSelectedIndex("idx:users"));
     fireEvent.click(screen.getByRole("checkbox", { name: "返回文档内容" }));
     fireEvent.click(screen.getByRole("button", { name: "查询" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "返回文档内容" }));
@@ -121,7 +125,7 @@ describe("RedisSearch / Query 页面", () => {
 
   it("更改查询清除旧分页结果", async () => {
     render(<SearchPage connectionId="local" />);
-    await screen.findByRole("option", { name: "idx:users" });
+    await waitFor(() => expectSelectedIndex("idx:users"));
     await waitFor(() => expect(screen.getByRole("button", { name: "查询" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "查询" }));
     await screen.findByText("user:1");
@@ -134,7 +138,7 @@ describe("RedisSearch / Query 页面", () => {
     let resolveInfo!: (value: unknown) => void;
     getSearchIndexMock.mockImplementationOnce(() => new Promise((resolve) => { resolveInfo = resolve; }));
     render(<SearchPage connectionId="local" />);
-    await screen.findByRole("option", { name: "idx:users" });
+    await waitFor(() => expectSelectedIndex("idx:users"));
     await waitFor(() => expect(screen.getByRole("button", { name: "查询" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "查询" }));
     expect(await screen.findByText("user:1")).toBeInTheDocument();
@@ -146,11 +150,11 @@ describe("RedisSearch / Query 页面", () => {
     let resolve!: (value: unknown) => void;
     searchKeysMock.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
     const { rerender } = render(<SearchPage connectionId="old" />);
-    await screen.findByRole("option", { name: "idx:users" });
+    await waitFor(() => expectSelectedIndex("idx:users"));
     fireEvent.click(screen.getByRole("checkbox", { name: "返回文档内容" }));
     fireEvent.click(screen.getByRole("button", { name: "查询" }));
     rerender(<SearchPage connectionId="new" />);
-    await screen.findByRole("option", { name: "idx:users" });
+    await waitFor(() => expectSelectedIndex("idx:users"));
     expect(screen.getByRole("checkbox", { name: "返回文档内容" })).not.toBeChecked();
     await act(async () => resolve({ total: 1, offset: 0, next_offset: null, max_results: null, keys: [{ key: "old:doc", key_type: "hash", fields: [] }] }));
     expect(screen.queryByText("old:doc")).not.toBeInTheDocument();
@@ -161,10 +165,10 @@ describe("RedisSearch / Query 页面", () => {
     let reject!: (reason: unknown) => void;
     searchKeysMock.mockImplementationOnce(() => new Promise((_done, fail) => { reject = fail; }));
     render(<SearchPage connectionId="local" />);
-    await screen.findByRole("option", { name: "idx:users" });
+    await waitFor(() => expectSelectedIndex("idx:users"));
     fireEvent.click(screen.getByRole("checkbox", { name: "返回文档内容" }));
     fireEvent.click(screen.getByRole("button", { name: "查询" }));
-    fireEvent.change(screen.getByRole("combobox", { name: "当前索引" }), { target: { value: "idx:orders" } });
+    await selectOption("当前索引", "idx:orders");
     fireEvent.click(screen.getByRole("button", { name: "查询" }));
     await screen.findByText("user:1");
     await act(async () => reject({ code: "COMMAND_FAILED" }));
@@ -178,11 +182,11 @@ describe("RedisSearch / Query 页面", () => {
     let resolve!: (value: unknown) => void;
     searchKeysMock.mockImplementationOnce(() => new Promise((done) => { resolve = done; }));
     render(<SearchPage connectionId="local" />);
-    await screen.findByRole("option", { name: "idx:users" });
+    await waitFor(() => expectSelectedIndex("idx:users"));
     fireEvent.click(screen.getByRole("checkbox", { name: "返回文档内容" }));
     fireEvent.click(screen.getByRole("button", { name: "查询" }));
     fireEvent.click(screen.getByRole("button", { name: "刷新索引" }));
-    await screen.findByRole("option", { name: "idx:orders" });
+    await waitFor(() => expectSelectedIndex("idx:orders"));
     await act(async () => resolve({ total: 1, offset: 0, next_offset: null, max_results: null, keys: [{ key: "stale:users", key_type: "hash", fields: [] }] }));
     expect(screen.queryByText("stale:users")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "查询" })).toBeEnabled();
@@ -193,7 +197,7 @@ describe("RedisSearch / Query 页面", () => {
     let resolve!: () => void;
     deleteSearchIndexMock.mockImplementationOnce(() => new Promise<void>((done) => { resolve = done; }));
     render(<SearchPage connectionId="local" />);
-    await screen.findByRole("option", { name: "idx:users" });
+    await waitFor(() => expectSelectedIndex("idx:users"));
     const queryButton = screen.getByRole("button", { name: "查询" });
     fireEvent.click(screen.getByRole("button", { name: "删除当前索引" }));
     expect(deleteSearchIndexMock).not.toHaveBeenCalled();
@@ -214,7 +218,7 @@ describe("RedisSearch / Query 页面", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("idx:users");
     await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" })));
     expect(deleteSearchIndexMock).not.toHaveBeenCalled();
-    expect(screen.getByRole("option", { name: "idx:users" })).toBeInTheDocument();
+    expectSelectedIndex("idx:users");
   });
 
   it.each(["连接", "索引", "查询", "刷新", "新建索引"])("更改%s取消索引删除确认", async (context) => {
@@ -223,7 +227,7 @@ describe("RedisSearch / Query 页面", () => {
     fireEvent.click(await screen.findByRole("button", { name: "删除当前索引" }));
     const accept = within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" });
     if (context === "连接") view.rerender(<SearchPage connectionId="other" />);
-    else if (context === "索引") fireEvent.change(screen.getByRole("combobox", { name: "当前索引" }), { target: { value: "idx:orders" } });
+    else if (context === "索引") await selectOption("当前索引", "idx:orders");
     else if (context === "查询") fireEvent.change(screen.getByLabelText("查询语句"), { target: { value: "@name:Bob" } });
     else fireEvent.click(screen.getByRole("button", { name: context === "刷新" ? "刷新索引" : "新建索引" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -235,9 +239,12 @@ describe("RedisSearch / Query 页面", () => {
     listSearchIndexesMock.mockResolvedValue({ indexes: [{ name: "idx:users" }, { name: "idx:orders" }] });
     render(<SearchPage connectionId="local" />);
     fireEvent.click(await screen.findByRole("button", { name: "删除当前索引" }));
+    const accept = within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" });
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "当前索引" }), { key: "ArrowDown" });
+    const other = await screen.findByRole("option", { name: "idx:orders" });
     act(() => {
-      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
-      fireEvent.change(screen.getByRole("combobox", { name: "当前索引" }), { target: { value: "idx:orders" } });
+      fireEvent.click(accept);
+      fireEvent.keyDown(other, { key: "Enter" });
     });
     await act(async () => {});
     expect(deleteSearchIndexMock).not.toHaveBeenCalled();
@@ -255,13 +262,14 @@ describe("RedisSearch / Query 页面", () => {
     fireEvent.change(screen.getByRole("textbox", { name: "索引名称" }), { target: { value: "idx:orders" } });
     fireEvent.change(screen.getByRole("textbox", { name: "字段 1" }), { target: { value: "customer" } });
     fireEvent.click(screen.getByRole("button", { name: "创建索引" }));
-    await screen.findByRole("option", { name: "idx:orders" });
+    await waitFor(() => expectSelectedIndex("idx:orders"));
     await act(async () => {
       if (outcome === "成功") resolve({ indexes: [{ name: "idx:users" }] });
       else reject({ code: "COMMAND_FAILED" });
     });
-    expect(screen.getByRole("option", { name: "idx:orders" })).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "idx:users" })).not.toBeInTheDocument();
+    expectSelectedIndex("idx:orders");
+    fireEvent.keyDown(screen.getByRole("combobox", { name: "当前索引" }), { key: "ArrowDown" });
+    expect((await screen.findAllByRole("option")).map((option) => option.textContent)).toEqual(["idx:orders"]);
     await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
@@ -270,7 +278,7 @@ describe("RedisSearch / Query 页面", () => {
     render(<SearchPage connectionId="local" />);
 
     expect(await screen.findByRole("heading", { name: "RedisSearch / Query" })).toBeInTheDocument();
-    expect(await screen.findByRole("option", { name: "idx:users" })).toBeInTheDocument();
+    await waitFor(() => expectSelectedIndex("idx:users"));
     expect(getSearchIndexMock).toHaveBeenCalledWith({
       connection_id: "local",
       index: "idx:users",
@@ -310,7 +318,7 @@ describe("RedisSearch / Query 页面", () => {
 
   it("通过表单创建索引并刷新列表", async () => {
     render(<SearchPage connectionId="local" />);
-    await screen.findByRole("option", { name: "idx:users" });
+    await waitFor(() => expectSelectedIndex("idx:users"));
 
     fireEvent.click(screen.getByRole("button", { name: "新建索引" }));
     fireEvent.change(screen.getByRole("textbox", { name: "索引名称" }), {
@@ -339,7 +347,7 @@ it("VECTOR 表单提交必需配置，非法维度阻止创建", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "新建索引" }));
   fireEvent.change(screen.getByLabelText("索引名称"), { target: { value: "idx:vectors" } });
   fireEvent.change(screen.getByLabelText("字段 1"), { target: { value: "embedding" } });
-  fireEvent.change(screen.getByLabelText("字段 1 类型"), { target: { value: "vector" } });
+  await selectOption("字段 1 类型", "VECTOR");
   fireEvent.change(screen.getByLabelText("字段 1 向量维度"), { target: { value: "0" } });
   fireEvent.click(screen.getByRole("button", { name: "创建索引" }));
   expect(createSearchIndexMock).not.toHaveBeenCalled();
@@ -356,8 +364,9 @@ it("Search 2.2 降级禁止选择 VECTOR，普通索引仍可创建", async () =
   getModuleCapabilitiesMock.mockResolvedValue({ ...readyCapabilities, search_version: "2.2.0" });
   render(<SearchPage connectionId="local" />);
   fireEvent.click(await screen.findByRole("button", { name: "新建索引" }));
-  expect(screen.getByRole("option", { name: "VECTOR" })).toBeDisabled();
-  expect(screen.getByRole("option", { name: "TEXT" })).toBeEnabled();
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "字段 1 类型" }), { key: "ArrowDown" });
+  expect(await screen.findByRole("option", { name: "VECTOR" })).toHaveAttribute("aria-disabled", "true");
+  expect(screen.getByRole("option", { name: "TEXT" })).not.toHaveAttribute("aria-disabled");
 });
 
 it("构建器显式回填查询后才由查询按钮执行", async () => {
@@ -376,12 +385,12 @@ it("构建器显式回填查询后才由查询按钮执行", async () => {
 
 it("JSON VECTOR 创建显式填写查询别名并保留源路径", async () => {
     render(<SearchPage connectionId="local" />);
-    await screen.findByRole("option", { name: "idx:users" });
+    await waitFor(() => expectSelectedIndex("idx:users"));
     fireEvent.click(screen.getByRole("button", { name: "新建索引" }));
     fireEvent.change(screen.getByLabelText("索引名称"), { target: { value: "idx:json-vector" } });
-    fireEvent.change(screen.getByLabelText("键类型"), { target: { value: "json" } });
+    await selectOption("键类型", "JSON");
     fireEvent.change(screen.getByLabelText("字段 1"), { target: { value: "$.embedding" } });
-    fireEvent.change(screen.getByLabelText("字段 1 类型"), { target: { value: "vector" } });
+    await selectOption("字段 1 类型", "VECTOR");
     expect(screen.getByLabelText("字段 1 查询别名")).toHaveValue("");
     fireEvent.click(screen.getByRole("button", { name: "创建索引" }));
     expect((await screen.findAllByText(/VECTOR 字段需要安全查询别名/)).length).toBeGreaterThan(0);

@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, screen } from "@testing-library/react";
+import { selectOption } from "../../../../test/selectOption";
 import { flushToasts, render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AggregatePanel } from "./AggregatePanel";
@@ -17,7 +18,7 @@ describe("受限聚合面板", () => {
     render(<AggregatePanel connectionId="local" index="idx" />);
     fireEvent.change(screen.getByLabelText("加载字段"), { target: { value: "price, category" } });
     fireEvent.change(screen.getByLabelText("分组字段"), { target: { value: "category" } });
-    fireEvent.change(screen.getByLabelText("聚合函数 1"), { target: { value: "sum" } });
+    await selectOption("聚合函数 1", "SUM");
     fireEvent.change(screen.getByLabelText("聚合字段 1"), { target: { value: "price" } });
     fireEvent.change(screen.getByLabelText("聚合别名 1"), { target: { value: "amount" } });
     fireEvent.change(screen.getByLabelText("排序字段"), { target: { value: "amount" } });

@@ -73,3 +73,6 @@ export const metricCardClass =
 
 /** 指标与统计数据表：单元格不换行，由外层容器横向滚动。 */
 export const dataTableClass = `${tableClass} min-w-[620px] [&_:is(th,td)]:whitespace-nowrap [&_:is(th,td)]:align-middle [&_td]:font-mono`;
+
+export const fieldsetClass =
+  "m-0 min-w-0 rounded-sm border border-border p-3 [&>legend]:px-1.5 [&>legend]:text-[11px] [&>legend]:text-muted-foreground";

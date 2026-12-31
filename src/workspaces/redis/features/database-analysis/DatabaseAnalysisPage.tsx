@@ -22,7 +22,7 @@ import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { cn } from "@/lib/utils";
-import { dangerNoticeClass, emptyTextClass, eyebrowClass, helpClass, itemListClass, metaClass, metricCardClass, metricGridClass, pageDescriptionClass, pageHeadingClass, panelClass, panelHeadingClass, statusNoticeClass, dataTableClass, tableWrapClass } from "../../components/classNames";
+import { dangerNoticeClass, dataTableClass, emptyTextClass, eyebrowClass, fieldsetClass, helpClass, itemListClass, metaClass, metricCardClass, metricGridClass, pageDescriptionClass, pageHeadingClass, panelClass, panelHeadingClass, statusNoticeClass, tableWrapClass } from "../../components/classNames";
 
 interface DatabaseAnalysisPageProps {
   connectionId: string;
@@ -297,7 +297,7 @@ export function DatabaseAnalysisPage({ connectionId, activeDatabase }: DatabaseA
             开始分析
           </Button>
         </div>
-        <fieldset className="mb-0 mt-3 min-w-0 rounded-sm border border-border p-3 [&>legend]:px-1.5 [&>legend]:text-[11px] [&>legend]:text-muted-foreground [&>button]:mt-3" disabled={job.loading}>
+        <fieldset className={cn(fieldsetClass, "mt-3")} disabled={job.loading}>
         <legend>扫描选项</legend>
         <div className="grid grid-cols-[2fr_1fr_1fr] gap-x-3.5 gap-y-4">
           <FormField label="匹配模式">
