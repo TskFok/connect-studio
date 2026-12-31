@@ -52,11 +52,21 @@ describe("WorkspaceDialog", () => {
     fireEvent.keyDown(screen.getByRole("button", { name: "保存" }), { key: "Enter" });
     fireEvent.keyDown(screen.getByLabelText("名称"), { key: "Enter", isComposing: true });
     fireEvent.keyDown(screen.getByLabelText("名称"), { key: "Enter", metaKey: true });
+    fireEvent.keyDown(screen.getByLabelText("名称"), { key: "Enter", shiftKey: true });
     expect(onConfirm).not.toHaveBeenCalled();
 
     fireEvent.keyDown(screen.getByLabelText("名称"), { key: "Enter" });
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Enter" });
     expect(onConfirm).toHaveBeenCalledTimes(2);
+  });
+
+  it("长按 Enter 产生的重复按键不触发确认", () => {
+    const { onConfirm } = renderDialog();
+    const panel = screen.getByRole("dialog");
+    expect(fireEvent.keyDown(panel, { key: "Enter", repeat: true })).toBe(false);
+    expect(onConfirm).not.toHaveBeenCalled();
+    fireEvent.keyDown(panel, { key: "Enter" });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
   });
 
   it("confirmDisabled 时 Enter 不触发确认", () => {

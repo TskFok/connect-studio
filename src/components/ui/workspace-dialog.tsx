@@ -93,6 +93,7 @@ function OpenWorkspaceDialog({
       event.metaKey ||
       event.ctrlKey ||
       event.altKey ||
+      event.shiftKey ||
       // 下拉菜单等 Portal 内容的事件也会沿 React 树冒泡到这里。
       !(target instanceof Node && event.currentTarget.contains(target)) ||
       target instanceof HTMLTextAreaElement ||
@@ -101,7 +102,8 @@ function OpenWorkspaceDialog({
       return;
     }
     event.preventDefault();
-    onConfirm();
+    // 长按 Enter 打开弹窗后，后续的重复按键会落到面板上，不能算作确认。
+    if (!event.repeat) onConfirm();
   };
 
   return (
