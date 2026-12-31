@@ -3,6 +3,7 @@ import { useConfirmDialog } from "../../components/useConfirmDialog";
 import Toast from "../../components/Toast";
 import { useFeedbackState } from "../../components/useFeedbackState";
 import { BULK_TASKS_CHANGED, startBulkDelete } from "./bulkTaskApi";
+import { Button } from "@/components/ui/button";
 
 export default function StartBulkDeleteButton({ connectionId, keys, disabled, onBusyChange }: { connectionId: string; keys: string[]; disabled: boolean; onBusyChange?: (busy: boolean) => void }) {
   const [busy, setBusy] = useState(false);
@@ -46,9 +47,9 @@ export default function StartBulkDeleteButton({ connectionId, keys, disabled, on
   };
 
   return <>
-    <button type="button" className="button button-danger" disabled={disabled || busy || !keys.length || keys.length > 10_000} onClick={() => void start()}>
+    <Button variant="destructive-outline" size="compact" disabled={disabled || busy || !keys.length || keys.length > 10_000} onClick={() => void start()}>
       {busy ? "启动中…" : "后台批量删除"}
-    </button>
+    </Button>
     {confirmationDialog}
     {error && <Toast kind="error" message={error} resetKey={errorToken} onClose={() => setError("")} />}
   </>;

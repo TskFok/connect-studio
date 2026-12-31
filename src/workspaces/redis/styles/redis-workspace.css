@@ -506,11 +506,7 @@
   gap: 12px;
 }
 
-:where(.redis-workspace-root, .redis-portal) .page-heading,
-:where(.redis-workspace-root, .redis-portal) .panel-heading,
-:where(.redis-workspace-root, .redis-portal) .browser-panel-heading,
-:where(.redis-workspace-root, .redis-portal) .editor-heading,
-:where(.redis-workspace-root, .redis-portal) .workbench-panel-heading {
+:where(.redis-workspace-root, .redis-portal) .page-heading, :where(.redis-workspace-root, .redis-portal) .browser-panel-heading, :where(.redis-workspace-root, .redis-portal) .editor-heading, :where(.redis-workspace-root, .redis-portal) .workbench-panel-heading {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
@@ -529,22 +525,7 @@
   gap: 7px;
 }
 
-:where(.redis-workspace-root, .redis-portal) .transfer-file-button {
-  position: relative;
-  overflow: hidden;
-}
-
-:where(.redis-workspace-root, .redis-portal) .transfer-file-button input[type="file"] {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  cursor: pointer;
-  opacity: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .page-heading h2,
-:where(.redis-workspace-root, .redis-portal) .panel-heading h2 {
+:where(.redis-workspace-root, .redis-portal) .page-heading h2 {
   margin: 0;
   color: var(--color-text-strong);
   font-size: 20px;
@@ -839,18 +820,11 @@
   margin: 0;
 }
 
-:where(.redis-workspace-root, .redis-portal) .card-actions,
-:where(.redis-workspace-root, .redis-portal) .form-actions,
-:where(.redis-workspace-root, .redis-portal) .editor-actions {
+:where(.redis-workspace-root, .redis-portal) .form-actions, :where(.redis-workspace-root, .redis-portal) .editor-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 7px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .card-actions {
-  padding-top: 14px;
-  border-top: 1px solid var(--color-border);
 }
 
 :where(.redis-workspace-root, .redis-portal) .connection-form-panel {
@@ -1137,121 +1111,6 @@
 }
 
 /* Query Library and Settings */
-
-:where(.redis-workspace-root, .redis-portal) .query-library-page,
-:where(.redis-workspace-root, .redis-portal) .settings-page {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 14px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .query-library-search {
-  max-width: 560px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .query-library-list {
-  display: grid;
-  gap: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .query-library-card,
-:where(.redis-workspace-root, .redis-portal) .query-library-editor,
-:where(.redis-workspace-root, .redis-portal) .settings-panel {
-  min-width: 0;
-  padding: 18px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-panel);
-}
-
-:where(.redis-workspace-root, .redis-portal) .query-library-card-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .query-library-card h3 {
-  margin: 0;
-  color: var(--color-text-strong);
-  font-size: 14px;
-  font-weight: 500;
-}
-
-:where(.redis-workspace-root, .redis-portal) .query-library-card code {
-  display: block;
-  margin-top: 7px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-:where(.redis-workspace-root, .redis-portal) .query-library-card time {
-  flex-shrink: 0;
-  color: var(--color-muted);
-  font-family: var(--mono);
-  font-size: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .query-library-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 14px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .query-library-tags span {
-  padding: 4px 7px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--cs-radius-pill);
-  color: var(--color-muted);
-  background: var(--color-surface-raised);
-  font-size: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .query-library-card .card-actions {
-  margin-top: 16px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .query-library-editor {
-  display: grid;
-  gap: 14px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .query-library-editor .panel-heading {
-  margin-bottom: 2px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .settings-layout {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .settings-panel {
-  display: grid;
-  align-content: start;
-  gap: 16px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .settings-panel .panel-heading {
-  margin-bottom: 2px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .settings-panel small {
-  color: var(--color-muted);
-  font-size: 10px;
-  line-height: 1.45;
-}
-
-:where(.redis-workspace-root, .redis-portal) .settings-checkbox > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
 
 /* Browser */
 
@@ -3919,13 +3778,6 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-
-:where(.redis-workspace-root, .redis-portal) .topology-page { min-width: 0; max-width: 100%; }
-:where(.redis-workspace-root, .redis-portal) .topology-table-wrap { min-width: 0; max-width: 100%; overflow-x: auto; }
-:where(.redis-workspace-root, .redis-portal) .topology-table { min-width: 1700px; }
-:where(.redis-workspace-root, .redis-portal) .topology-table th,
-:where(.redis-workspace-root, .redis-portal) .topology-table td { max-width: 260px; overflow-wrap: anywhere; }
-:where(.redis-workspace-root, .redis-portal) .topology-dial-address { display: block; }
 :where(.redis-workspace-root, .redis-portal) .workspace-context, :where(.redis-workspace-root, .redis-portal) .database-panel summary { overflow-wrap: anywhere; }
 :where(.redis-workspace-root, .redis-portal) .connection-form textarea,
 :where(.redis-workspace-root, .redis-portal) .connection-form select { max-width: 100%; }
@@ -3940,8 +3792,3 @@
     animation-iteration-count: 1 !important;
   }
 }
-
-:where(.redis-workspace-root, .redis-portal) .bulk-task-panel { margin: 0; max-height: 36vh; overflow: auto; padding: 14px 18px; }
-:where(.redis-workspace-root, .redis-portal) .bulk-task-panel summary { cursor: pointer; font-weight: 600; }
-:where(.redis-workspace-root, .redis-portal) .bulk-task-panel article { border-top: 1px solid var(--color-border); padding: 12px 0; }
-:where(.redis-workspace-root, .redis-portal) .bulk-task-panel progress { max-width: 100%; margin-right: 12px; }

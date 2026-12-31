@@ -16,6 +16,13 @@ import {
   normalizeTags,
   type QueryLibraryPageState,
 } from "./queryLibraryState";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+import { eyebrowClass, formActionsClass, metaClass, pageDescriptionClass, pageHeadingClass, panelClass, panelHeadingClass, statusNoticeClass } from "../../components/classNames";
 
 interface QueryLibraryPageProps {
   onFill(command: string): void;
@@ -174,163 +181,166 @@ export function QueryLibraryPage({ onFill }: QueryLibraryPageProps) {
   };
 
   return (
-    <section className="query-library-page" aria-labelledby="query-library-page-title">
+    <section className="flex min-w-0 flex-col gap-3.5" aria-labelledby="query-library-page-title">
       {confirmationDialog}
-      <div className="page-heading">
+      <div className={pageHeadingClass}>
         <div>
-          <p className="eyebrow">QUERY LIBRARY</p>
+          <p className={eyebrowClass}>QUERY LIBRARY</p>
           <h2 id="query-library-page-title">Query Library</h2>
-          <p className="page-description">保存常用 Redis 命令，随时回填到 Workbench。</p>
+          <p className={pageDescriptionClass}>保存常用 Redis 命令，随时回填到 Workbench。</p>
         </div>
-        <button type="button" className="button button-primary" onClick={startNew}>
+        <Button size="compact" onClick={startNew}>
           新建查询
-        </button>
+        </Button>
       </div>
 
       <QueryPackage disabled={state.loading || state.saving || deleting} onImported={(items) => setState((current) => ({ ...current, items: [...items, ...current.items] }))} />
 
       {state.error ? <Toast kind="error" message={state.error.message} resetKey={state} onClose={() => setState((current) => ({ ...current, error: null }))} /> : null}
 
-      <label className="field query-library-search">
-        <span>搜索</span>
-        <input
-          autoCapitalize="off"
-          autoCorrect="off"
-          aria-label="搜索已保存查询"
-          value={state.query}
-          placeholder="按名称、命令或标签搜索"
-          onChange={(event) =>
-            setState((current) => ({ ...current, query: event.target.value }))
-          }
-        />
-      </label>
+      <FormField label="搜索" className="max-w-[560px]">
+        {(control) => (
+          <Input
+            {...control}
+            size="compact"
+            aria-label="搜索已保存查询"
+            data-primary-input="query-library"
+            value={state.query}
+            placeholder="按名称、命令或标签搜索"
+            onChange={(event) =>
+              setState((current) => ({ ...current, query: event.target.value }))
+            }
+          />
+        )}
+      </FormField>
 
       {state.loading ? (
-        <p className="loading-state" role="status">
+        <p role="status" className={statusNoticeClass}>
           加载已保存查询…
         </p>
       ) : visibleItems.length > 0 ? (
-        <div className="query-library-list" aria-label="已保存查询">
+        <div className="grid gap-2.5" aria-label="已保存查询">
           {visibleItems.map((item) => (
-            <article className="query-library-card" key={item.id}>
-              <div className="query-library-card-heading">
+            <article className={panelClass} key={item.id}>
+              <div className="flex items-start justify-between gap-4">
                 <div>
-                  <h3>{item.name}</h3>
-                  <code>{item.command}</code>
+                  <h3 className="m-0 text-sm font-medium">{item.name}</h3>
+                  <code className="mt-1.5 block whitespace-pre-wrap break-words">{item.command}</code>
                 </div>
-                <time dateTime={new Date(item.updated_at).toISOString()}>
+                <time className={cn(metaClass, "shrink-0")} dateTime={new Date(item.updated_at).toISOString()}>
                   {new Date(item.updated_at).toLocaleDateString("zh-CN")}
                 </time>
               </div>
               {item.tags.length > 0 ? (
-                <div className="query-library-tags" aria-label={`${item.name} 标签`}>
+                <div className="mt-3.5 flex flex-wrap gap-1.5" aria-label={`${item.name} 标签`}>
                   {item.tags.map((tag) => (
-                    <span key={tag}>{tag}</span>
+                    <Badge key={tag} variant="outline" className="font-normal text-muted-foreground">{tag}</Badge>
                   ))}
                 </div>
               ) : null}
-              <div className="card-actions">
-                <button
-                  type="button"
-                  className="button button-primary"
+              <div className={cn(formActionsClass, "mt-4 border-t border-border pt-3.5")}>
+                <Button
+                  size="compact"
                   onClick={() => onFill(item.command)}
                 >
                   回填 Workbench {item.name}
-                </button>
-                <button
-                  type="button"
-                  className="button button-secondary"
+                </Button>
+                <Button
+                  variant="outline"
+                  size="compact"
                   onClick={() => startEdit(item)}
                 >
                   编辑查询 {item.name}
-                </button>
-                <button
-                  type="button"
-                  className="button button-danger"
+                </Button>
+                <Button
+                  variant="destructive-outline"
+                  size="compact"
                   disabled={state.saving || deleting}
                   onClick={() => void handleDelete(item)}
                 >
                   删除查询 {item.name}
-                </button>
+                </Button>
               </div>
             </article>
           ))}
         </div>
       ) : (
-        <div className="empty-state">
+        <div className="flex min-h-60 flex-col items-start justify-center rounded-md border border-dashed border-input bg-surface p-8 [&>h2]:m-0 [&>h2]:text-base [&>h2]:font-medium [&>p]:mb-5 [&>p]:mt-2 [&>p]:max-w-[60ch] [&>p]:text-xs [&>p]:leading-normal [&>p]:text-muted-foreground">
           <p>{state.query ? "没有匹配的已保存查询" : "还没有已保存查询"}</p>
-          <button type="button" className="button button-secondary" onClick={startNew}>
+          <Button variant="outline" size="compact" onClick={startNew}>
             新建查询
-          </button>
+          </Button>
         </div>
       )}
 
       {draft ? (
-        <section className="query-library-editor" aria-labelledby="query-library-editor-title">
-          <div className="panel-heading">
+        <section className={cn(panelClass, "grid gap-3.5")} aria-labelledby="query-library-editor-title">
+          <div className={panelHeadingClass}>
             <div>
-              <p className="eyebrow">SAVE QUERY</p>
+              <p className={eyebrowClass}>SAVE QUERY</p>
               <h2 id="query-library-editor-title">
                 {draft.id ? "编辑查询" : "新建查询"}
               </h2>
             </div>
           </div>
-          <label className="field">
-            <span>查询名称</span>
-            <input
-              autoCapitalize="off"
-              autoCorrect="off"
-              value={draft.name}
-              onChange={(event) =>
-                setDraft((current) => (current ? { ...current, name: event.target.value } : current))
-              }
-            />
-          </label>
-          <label className="field">
-            <span>Redis 命令</span>
-            <textarea
-              autoCapitalize="off"
-              autoCorrect="off"
-              value={draft.command}
-              rows={4}
-              onChange={(event) =>
-                setDraft((current) =>
-                  current ? { ...current, command: event.target.value } : current,
-                )
-              }
-            />
-          </label>
-          <label className="field">
-            <span>标签</span>
-            <input
-              autoCapitalize="off"
-              autoCorrect="off"
-              value={draft.tags.join(", ")}
-              placeholder="例如：用户, 读取"
-              onChange={(event) =>
-                setDraft((current) =>
-                  current ? { ...current, tags: normalizeTags(event.target.value) } : current,
-                )
-              }
-            />
-          </label>
-          <div className="form-actions">
-            <button
-              type="button"
-              className="button button-primary"
+          <FormField label="查询名称">
+            {(control) => (
+              <Input
+                {...control}
+                size="compact"
+                value={draft.name}
+                onChange={(event) =>
+                  setDraft((current) => (current ? { ...current, name: event.target.value } : current))
+                }
+              />
+            )}
+          </FormField>
+          <FormField label="Redis 命令">
+            {(control) => (
+              <Textarea
+                {...control}
+                size="compact"
+                value={draft.command}
+                rows={4}
+                onChange={(event) =>
+                  setDraft((current) =>
+                    current ? { ...current, command: event.target.value } : current,
+                  )
+                }
+              />
+            )}
+          </FormField>
+          <FormField label="标签">
+            {(control) => (
+              <Input
+                {...control}
+                size="compact"
+                value={draft.tags.join(", ")}
+                placeholder="例如：用户, 读取"
+                onChange={(event) =>
+                  setDraft((current) =>
+                    current ? { ...current, tags: normalizeTags(event.target.value) } : current,
+                  )
+                }
+              />
+            )}
+          </FormField>
+          <div className={cn(formActionsClass, "mt-5 justify-end")}>
+            <Button
+              size="compact"
               disabled={state.saving || deleting}
               onClick={() => void handleSave()}
             >
               保存查询
-            </button>
-            <button
-              type="button"
-              className="button button-secondary"
+            </Button>
+            <Button
+              variant="outline"
+              size="compact"
               disabled={state.saving}
               onClick={() => setDraft(null)}
             >
               取消
-            </button>
+            </Button>
           </div>
         </section>
       ) : null}

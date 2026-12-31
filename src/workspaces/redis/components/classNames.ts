@@ -60,3 +60,13 @@ export const errorNoticeClass =
 
 export const dangerNoticeClass =
   "m-0 rounded-sm border border-destructive-border bg-destructive-soft px-3 py-2.5 text-xs leading-normal text-[var(--status-danger-text)]";
+
+/** 页面级空状态。 */
+export const emptyStateClass =
+  "flex min-h-60 flex-col items-start justify-center rounded-md border border-dashed border-input bg-surface p-8 [&>h2]:m-0 [&>h2]:text-base [&>h2]:font-medium [&>p]:mb-5 [&>p]:mt-2 [&>p]:max-w-[60ch] [&>p]:text-xs [&>p]:leading-normal [&>p]:text-muted-foreground";
+
+export const metricGridClass = "m-0 grid grid-cols-4 gap-2.5 max-[1080px]:grid-cols-2";
+
+/** 指标卡片：第一个子元素是名称，第二个是数值。 */
+export const metricCardClass =
+  "grid min-h-[84px] min-w-0 content-between gap-2 rounded-md border border-border bg-surface p-3.5 shadow-sm [&>:first-child]:text-[11px] [&>:first-child]:text-muted-foreground [&>:last-child]:m-0 [&>:last-child]:truncate [&>:last-child]:font-mono [&>:last-child]:text-[15px] [&>:last-child]:font-semibold";

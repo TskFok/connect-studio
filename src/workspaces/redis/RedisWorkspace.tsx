@@ -164,14 +164,6 @@ const navigationShortcuts: Partial<Record<AppSection, ShortcutAction["shortcut"]
   settings: { key: ",", label: "Ctrl/Cmd+," },
 };
 
-const workspaceInputSelectors: Partial<Record<AppSection, string>> = {
-  browser: "button.browser-filter-trigger",
-  workbench: "#redis-command-input",
-  "search-query": 'input[aria-label="查询语句"]',
-  cli: ".cli-page input",
-  "query-library": 'input[aria-label="搜索已保存查询"]',
-};
-
 function NavigationIcon({ type }: { type: NavigationItem["icon"] }) {
   if (type === "connections") {
     return (
@@ -480,12 +472,9 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
       }
     };
     const primaryInput = () => {
-      const selector = workspaceInputSelectors[activeSection];
-      const element = selector
-        ? workspace.current?.querySelector<
-            HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement
-          >(selector)
-        : null;
+      const element = workspace.current?.querySelector<
+        HTMLInputElement | HTMLTextAreaElement | HTMLButtonElement
+      >(`[data-primary-input="${activeSection}"]`);
       return element && !element.disabled ? element : null;
     };
     const shortcutActions: ShortcutAction[] = [

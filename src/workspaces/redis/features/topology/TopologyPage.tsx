@@ -5,6 +5,9 @@ import { getClusterTopology, refreshClusterTopology } from "../../lib/tauri";
 import type { ClusterTopology } from "../../lib/types";
 import { formatEndpoint } from "../connections/connectionState";
 import { nodeHealthLabels, topologyMetricLabels } from "./topologyState";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import { dangerNoticeClass, emptyTextClass, eyebrowClass, metricCardClass, metricGridClass, pageDescriptionClass, pageHeadingClass, tableClass, tableWrapClass } from "../../components/classNames";
 
 export default function TopologyPage({
   connectionId,
@@ -48,26 +51,26 @@ function TopologySession({ connectionId }: { connectionId: string }) {
   }, []);
   return (
     <section
-      className="topology-page"
+      className="min-w-0 max-w-full"
       aria-labelledby="topology-title"
       aria-busy={loading}
     >
-      <div className="page-heading">
+      <div className={pageHeadingClass}>
         <div>
-          <p className="eyebrow">CLUSTER TOPOLOGY</p>
+          <p className={eyebrowClass}>CLUSTER TOPOLOGY</p>
           <h2 id="topology-title">Cluster 拓扑</h2>
-          <p className="page-description">
+          <p className={pageDescriptionClass}>
             查看全部节点、槽位与节点指标。不可用节点不影响其他节点结果。
           </p>
         </div>
-        <button
-          className="button button-secondary"
-          type="button"
+        <Button
+          variant="outline"
+          size="compact"
           disabled={loading}
           onClick={() => void load(true)}
         >
           {loading ? "加载拓扑中…" : "刷新拓扑"}
-        </button>
+        </Button>
       </div>
       {error && (
         <Toast kind="error" message={`无法加载 Cluster 拓扑，请刷新重试。${topology ? "当前显示上次结果。" : ""}`} resetKey={errorToken} onClose={() => setError(false)} />
@@ -75,12 +78,12 @@ function TopologySession({ connectionId }: { connectionId: string }) {
       {topology && (
         <>
           {topology.failures.length > 0 && (
-            <p role="alert" className="inline-error">
+            <p role="alert" className={dangerNoticeClass}>
               {topology.failures.length}{" "}
               个节点暂不可用，当前为部分结果；刷新可重试。
             </p>
           )}
-          <dl className="database-metric-grid">
+          <dl className={metricGridClass}>
             {[
               ["集群状态", topology.summary.state],
               ["已分配槽位", topology.summary.slots_assigned],
@@ -98,22 +101,22 @@ function TopologySession({ connectionId }: { connectionId: string }) {
               ["已知节点", topology.summary.known_nodes],
               ["配置纪元", topology.summary.current_epoch],
             ].map(([label, value]) => (
-              <div className="database-metric-card" key={label}>
+              <div className={metricCardClass} key={label}>
                 <dt>{label}</dt>
                 <dd>{value}</dd>
               </div>
             ))}
           </dl>
           {topology.nodes.length === 0 ? (
-            <p className="empty-state-compact">暂无拓扑节点</p>
+            <p className={emptyTextClass}>暂无拓扑节点</p>
           ) : (
             <div
-              className="topology-table-wrap"
+              className={tableWrapClass}
               tabIndex={0}
               role="region"
               aria-label="Cluster 节点表，可横向滚动"
             >
-              <table className="database-table topology-table">
+              <table className={cn(tableClass, "[&_:is(th,td)]:whitespace-nowrap [&_td]:font-mono")}>
                 <thead>
                   <tr>
                     <th>节点</th>
@@ -134,7 +137,7 @@ function TopologySession({ connectionId }: { connectionId: string }) {
                       <td>
                         {formatEndpoint(node.endpoint)}
                         {node.connection_endpoint && (
-                          <small className="topology-dial-address">
+                          <small className="block">
                             连接：{formatEndpoint(node.connection_endpoint)}
                           </small>
                         )}

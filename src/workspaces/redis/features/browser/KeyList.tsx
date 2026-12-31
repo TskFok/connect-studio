@@ -66,7 +66,7 @@ export function KeyList({
           <button type="button" className="button button-secondary" aria-pressed={view === "tree"} onClick={() => setView("tree")}>树形</button>
         </div>
         <div className="browser-list-actions">
-          <button ref={filterTrigger} type="button" className="button button-secondary browser-filter-trigger"
+          <button ref={filterTrigger} type="button" className="button button-secondary browser-filter-trigger" data-primary-input="browser"
             aria-label="筛选" aria-haspopup="dialog" aria-expanded={filtersOpen} data-active={hasFilters}
             title={hasFilters ? "筛选已启用" : "筛选"}
             onClick={() => {

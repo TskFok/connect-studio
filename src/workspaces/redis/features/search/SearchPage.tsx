@@ -676,7 +676,7 @@ export function SearchPage({ connectionId }: SearchPageProps) {
               <div className="search-query-form">
                 <label className="field">
                   <span>查询语句</span>
-                  <input autoCapitalize="off" autoCorrect="off" aria-label="查询语句" value={state.query} onChange={(event) => changeQuery({ query: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter") void runSearch(0); }} disabled={!state.selectedIndex || state.loading || mutationBusy} spellCheck={false} />
+                  <input autoCapitalize="off" autoCorrect="off" aria-label="查询语句" data-primary-input="search-query" value={state.query} onChange={(event) => changeQuery({ query: event.target.value })} onKeyDown={(event) => { if (event.key === "Enter") void runSearch(0); }} disabled={!state.selectedIndex || state.loading || mutationBusy} spellCheck={false} />
                   <small>示例：*、@name:Alice、@age:[18 30]</small>
                 </label>
                 <button type="button" className="button button-primary" onClick={() => void runSearch(0)} disabled={!state.selectedIndex || state.loading || mutationBusy}>

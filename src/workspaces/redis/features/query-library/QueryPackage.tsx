@@ -4,6 +4,10 @@ import { useFeedbackState } from "../../components/useFeedbackState";
 import { useTransientFeedback } from "../../components/useTransientFeedback";
 import { exportQueryPackage, importQueryPackage } from "../../lib/localProductsApi";
 import type { QueryLibraryItem } from "../../lib/types";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+import FileButton from "../../components/FileButton";
+import { formActionsClass, helpClass } from "../../components/classNames";
 
 const MAX_PACKAGE_BYTES = 10 * 1024 * 1024;
 
@@ -34,11 +38,11 @@ export default function QueryPackage({ onImported, disabled = false }: {onImport
     setMessage(`已导出 ${result.items.length} 条查询。`);
   }, "查询包导出失败，请检查本地查询和存储后重试。");
   return <section aria-label="查询包导入导出" aria-busy={busy}>
-    <div className="card-actions">
-      <label className="button button-secondary transfer-file-button">导入查询包<input autoCapitalize="off" autoCorrect="off" type="file" aria-label="导入查询包文件" accept="application/json,.json" disabled={busy || disabled} onChange={importFile}/></label>
-      <button type="button" className="button button-secondary" disabled={busy || disabled} onClick={exportFile}>导出查询包</button>
+    <div className={cn(formActionsClass, "border-t border-border pt-3.5")}>
+      <FileButton aria-label="导入查询包文件" accept="application/json,.json" disabled={busy || disabled} onChange={importFile}>导入查询包</FileButton>
+      <Button variant="outline" size="compact" disabled={busy || disabled} onClick={exportFile}>导出查询包</Button>
     </div>
-    <p className="panel-hint">查询包使用 Redix JSON 格式，导入后追加到当前查询库；不会执行命令。最多 500 条查询、文件上限 10 MiB。</p>
+    <p className={helpClass}>查询包使用 Redix JSON 格式，导入后追加到当前查询库；不会执行命令。最多 500 条查询、文件上限 10 MiB。</p>
     {error && <Toast kind="error" message={error} resetKey={errorToken} onClose={() => setError(null)} />}
     {message && <Toast kind="success" message={message} resetKey={messageToken} onClose={() => setMessage(null)} />}
   </section>;

@@ -1,4 +1,3 @@
-import Select from "../../components/Select";
 import { useEffect, useState } from "react";
 import Toast from "../../components/Toast";
 import { useFeedbackState } from "../../components/useFeedbackState";
@@ -9,6 +8,13 @@ import {
   normalizeSettingsError,
   validateAppSettings,
 } from "./settingsState";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
+import { cn } from "@/lib/utils";
+import { eyebrowClass, formActionsClass, pageDescriptionClass, pageHeadingClass, panelClass, panelHeadingClass } from "../../components/classNames";
 
 interface SettingsPageProps {
   settings: AppSettings;
@@ -45,118 +51,114 @@ export function SettingsPage({ settings, onSaved }: SettingsPageProps) {
   };
 
   return (
-    <section className="settings-page" aria-labelledby="settings-page-title">
-      <div className="page-heading">
+    <section className="flex min-w-0 flex-col gap-3.5" aria-labelledby="settings-page-title">
+      <div className={pageHeadingClass}>
         <div>
-          <p className="eyebrow">APPLICATION SETTINGS</p>
+          <p className={eyebrowClass}>APPLICATION SETTINGS</p>
           <h2 id="settings-page-title">设置</h2>
-          <p className="page-description">调整主题、结果展示和本地 Redis 工作区偏好。</p>
+          <p className={pageDescriptionClass}>调整主题、结果展示和本地 Redis 工作区偏好。</p>
         </div>
       </div>
 
       {error ? <Toast kind="error" message={error} resetKey={errorToken} onClose={() => setError(null)} /> : null}
 
-      <div className="settings-layout">
-        <section className="settings-panel" aria-labelledby="appearance-settings-title">
-          <div className="panel-heading">
+      <div className="grid grid-cols-2 gap-3">
+        <section className={cn(panelClass, "grid content-start gap-4")} aria-labelledby="appearance-settings-title">
+          <div className={panelHeadingClass}>
             <div>
-              <p className="eyebrow">APPEARANCE</p>
+              <p className={eyebrowClass}>APPEARANCE</p>
               <h2 id="appearance-settings-title">外观与结果</h2>
             </div>
           </div>
-          <label className="field">
-            <span>主题</span>
-            <Select
-              aria-label="主题"
-              value={draft.theme}
-              onChange={(event) =>
-                setDraft((current) => ({
-                  ...current,
-                  theme: event.target.value as AppSettings["theme"],
-                }))
-              }
-            >
-              <option value="system">跟随系统</option>
-              <option value="light">浅色</option>
-              <option value="dark">深色</option>
-            </Select>
-          </label>
-          <label className="field">
-            <span>结果格式</span>
-            <Select
-              aria-label="结果格式"
-              value={draft.result_format}
-              onChange={(event) =>
-                setDraft((current) => ({
-                  ...current,
-                  result_format: event.target.value as AppSettings["result_format"],
-                }))
-              }
-            >
-              <option value="raw">Raw</option>
-              <option value="text">Text</option>
-              <option value="json">JSON</option>
-            </Select>
-          </label>
+          <FormField label="主题">
+            {(control) => (
+              <OptionSelect
+                {...control}
+                aria-label="主题"
+                value={draft.theme}
+                onChange={(value) => setDraft((current) => ({
+                    ...current,
+                    theme: value as AppSettings["theme"],
+                  }))}
+                options={[
+                  { value: "system", label: "跟随系统" },
+                  { value: "light", label: "浅色" },
+                  { value: "dark", label: "深色" },
+                ]}
+              />
+            )}
+          </FormField>
+          <FormField label="结果格式">
+            {(control) => (
+              <OptionSelect
+                {...control}
+                aria-label="结果格式"
+                value={draft.result_format}
+                onChange={(value) => setDraft((current) => ({
+                    ...current,
+                    result_format: value as AppSettings["result_format"],
+                  }))}
+                options={[
+                  { value: "raw", label: "Raw" },
+                  { value: "text", label: "Text" },
+                  { value: "json", label: "JSON" },
+                ]}
+              />
+            )}
+          </FormField>
         </section>
 
-        <section className="settings-panel" aria-labelledby="workspace-settings-title">
-          <div className="panel-heading">
+        <section className={cn(panelClass, "grid content-start gap-4")} aria-labelledby="workspace-settings-title">
+          <div className={panelHeadingClass}>
             <div>
-              <p className="eyebrow">WORKSPACE</p>
+              <p className={eyebrowClass}>WORKSPACE</p>
               <h2 id="workspace-settings-title">工作区偏好</h2>
             </div>
           </div>
-          <label className="field">
-            <span>每次扫描数量</span>
-            <input
-              autoCapitalize="off"
-              autoCorrect="off"
-              aria-label="每次扫描数量"
-              type="number"
-              min={10}
-              max={10000}
-              step={10}
-              value={draft.scan_count}
-              onChange={(event) =>
-                setDraft((current) => ({
-                  ...current,
-                  scan_count: Number(event.target.value),
-                }))
-              }
-            />
-            <small>Browser 每批 SCAN 的工作量提示，范围为 10 到 10000；全部扫描完成后统一展示，不限制最终键数量。</small>
-          </label>
-          <label className="field settings-checkbox">
-            <span>
-              <input
-                autoCapitalize="off"
-                autoCorrect="off"
-                aria-label="批量命令遇错后继续"
-                type="checkbox"
-                checked={draft.continue_on_error}
+          <FormField label="每次扫描数量" hint={<>Browser 每批 SCAN 的工作量提示，范围为 10 到 10000；全部扫描完成后统一展示，不限制最终键数量。</>}>
+            {(control) => (
+              <Input
+                {...control}
+                size="compact"
+                aria-label="每次扫描数量"
+                type="number"
+                min={10}
+                max={10000}
+                step={10}
+                value={draft.scan_count}
                 onChange={(event) =>
                   setDraft((current) => ({
                     ...current,
-                    continue_on_error: event.target.checked,
+                    scan_count: Number(event.target.value),
                   }))
                 }
               />
-              批量命令遇错后继续
-            </span>
-          </label>
+            )}
+          </FormField>
+          <Checkbox
+            aria-label="批量命令遇错后继续"
+            checked={draft.continue_on_error}
+            onChange={(event) =>
+              setDraft((current) => ({
+                ...current,
+                continue_on_error: event.target.checked,
+              }))
+            }
+            className="text-xs"
+          >
+            批量命令遇错后继续
+          </Checkbox>
         </section>
       </div>
 
-      <div className="form-actions">
-        <button
-          type="button"
-          className="button button-primary"
+      <div className={cn(formActionsClass, "mt-5 justify-end")}>
+        <Button
+          size="compact"
           disabled={saving}
           onClick={() => void handleSave()}
         >
           保存设置
-        </button>
+        </Button>
       </div>
     </section>
   );

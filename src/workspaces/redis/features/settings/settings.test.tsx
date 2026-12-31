@@ -1,3 +1,4 @@
+import { selectOption } from "../../../../test/selectOption";
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { flushToasts, render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -39,8 +40,8 @@ describe("SettingsPage", () => {
   it("渲染主题、结果格式、扫描数量和批量错误策略", () => {
     render(<SettingsPage settings={settings} onSaved={vi.fn()} />);
 
-    expect(screen.getByLabelText("主题")).toHaveValue("system");
-    expect(screen.getByLabelText("结果格式")).toHaveValue("text");
+    expect(screen.getByRole("combobox", { name: "主题" })).toHaveTextContent("跟随系统");
+    expect(screen.getByRole("combobox", { name: "结果格式" })).toHaveTextContent("Text");
     expect(screen.getByLabelText("每次扫描数量")).toHaveValue(100);
     expect(screen.getByLabelText("批量命令遇错后继续")).not.toBeChecked();
   });
@@ -61,9 +62,7 @@ describe("SettingsPage", () => {
     fireEvent.change(screen.getByLabelText("每次扫描数量"), {
       target: { value: "250" },
     });
-    fireEvent.change(screen.getByLabelText("主题"), {
-      target: { value: "dark" },
-    });
+    await selectOption("主题", "深色");
     fireEvent.click(screen.getByRole("button", { name: "保存设置" }));
 
     await waitFor(() => expect(saveAppSettingsMock).toHaveBeenCalledTimes(1));

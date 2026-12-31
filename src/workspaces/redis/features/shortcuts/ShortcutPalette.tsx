@@ -149,7 +149,7 @@ export default function ShortcutPalette({
             if (selected) close(selected);
           }
         }} />
-      <ul id={listId} className="mb-0 mt-3 max-h-[42dvh] list-none overflow-y-auto p-0" role="listbox" aria-label="可用操作">
+      <ul id={listId} className="mb-0 mt-3 max-h-[38dvh] list-none overflow-y-auto p-0" role="listbox" aria-label="可用操作">
         {visible.map((action) => {
           const unavailable = action.unavailable?.();
           return <li key={action.id} id={optionId(action.id)} role="option"

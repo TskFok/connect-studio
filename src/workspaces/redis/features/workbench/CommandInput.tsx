@@ -43,6 +43,7 @@ export function CommandInput({
           autoCapitalize="off"
           autoCorrect="off"
           id="redis-command-input"
+          data-primary-input="workbench"
           ref={inputRef}
           value={value}
           onChange={(event) => {
