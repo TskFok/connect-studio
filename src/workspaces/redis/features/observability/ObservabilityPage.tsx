@@ -1,8 +1,10 @@
-import Select from "../../components/Select";
 import Toast from "../../components/Toast";
 import { useFeedbackState } from "../../components/useFeedbackState";
 import { listen } from "@tauri-apps/api/event";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Activity, Download, Info, MessagesSquare, Pause, Play, Search, Send, Square, Trash2, type LucideIcon } from "lucide-react";
+import { Badge } from "@/components/ui/badge";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTransientFeedback } from "../../components/useTransientFeedback";
 
 import {
@@ -39,8 +41,14 @@ import {
 } from "./observabilityState";
 import { buildProfilerExport, buildPubSubExport, buildSlowLogExport, downloadObservabilityExport, filterProfilerEvents, filterPubSubMessages, filterSlowLogs, type ObservabilityExport } from "./observabilityExport";
 import { usePausedFeed } from "./usePausedFeed";
-import "./observabilityExtras.css";
-import "./observabilityStreams.css";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+import { dangerNoticeClass, emptyStateClass, emptyTextClass, eyebrowClass, helpClass, metaClass, panelClass, panelHeadingClass, statusNoticeClass, tableClass, tableWrapClass, tagClass } from "../../components/classNames";
 
 const PUBSUB_MESSAGE_EVENT = "redix://pubsub/message";
 const PUBSUB_STATUS_EVENT = "redix://pubsub/status";
@@ -48,6 +56,15 @@ const PROFILER_EVENT = "redix://profiler/event";
 const PROFILER_STATUS_EVENT = "redix://profiler/status";
 
 type ObservabilityTab = "slowlog" | "pubsub" | "profiler";
+
+const observabilityTabs: { value: ObservabilityTab; label: string; description: string }[] = [
+  { value: "slowlog", label: "Slow Log", description: "慢命令记录" },
+  { value: "pubsub", label: "Pub/Sub", description: "频道消息流" },
+  { value: "profiler", label: "Profiler", description: "实时命令监控" },
+];
+
+const sectionTitleClass =
+  "min-w-0 [&>h3]:m-0 [&>h3]:text-sm [&>h3]:font-semibold [&>p]:mb-0 [&>p]:mt-1 [&>p]:text-xs [&>p]:leading-normal [&>p]:text-muted-foreground";
 
 interface ObservabilityPageProps {
   connectionId: string;
@@ -422,53 +439,28 @@ function ObservabilitySessionPage({ connectionId, isCluster = false }: Observabi
 
   return (
     <section
-      className="observability-page"
+      className="flex min-h-0 min-w-0 flex-1 flex-col gap-3.5 overflow-hidden"
       aria-label="运维观察"
       aria-busy={slowLogLoading || slowLogBusy || pubSubBusy || profilerBusy}
     >
-      <div className="observability-tabs" role="tablist" aria-label="运维观察模块">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "slowlog"}
-          className={`observability-tab${tab === "slowlog" ? " observability-tab-active" : ""}`}
-          onClick={() => setTab("slowlog")}
-          disabled={isCluster}
-        >
-          Slow Log
-          <small>慢命令记录</small>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "pubsub"}
-          className={`observability-tab${tab === "pubsub" ? " observability-tab-active" : ""}`}
-          onClick={() => setTab("pubsub")}
-          disabled={isCluster}
-        >
-          Pub/Sub
-          <small>频道消息流</small>
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={tab === "profiler"}
-          className={`observability-tab${tab === "profiler" ? " observability-tab-active" : ""}`}
-          onClick={() => setTab("profiler")}
-          disabled={isCluster}
-        >
-          Profiler
-          <small>实时命令监控</small>
-        </button>
-      </div>
+      <Tabs value={tab} onValueChange={(value) => setTab(value as ObservabilityTab)} className="contents">
+      <TabsList className="h-auto shrink-0 self-start" aria-label="运维观察模块">
+        {observabilityTabs.map((item) => (
+          <TabsTrigger key={item.value} value={item.value} disabled={isCluster} className="min-w-[150px] flex-col items-start gap-0.5 text-xs">
+            {item.label}
+            <small className="text-[10px] font-normal text-muted-foreground">{item.description}</small>
+          </TabsTrigger>
+        ))}
+      </TabsList>
 
-      <div className="observability-page-content">
-        {isCluster && <p className="observability-warning">Cluster Slow Log 节点作用域尚未支持；Pub/Sub 和 Profiler 同样不可用。可在命令工作台显式执行原生命令，其路由范围由驱动决定。</p>}
+      {/* 三个面板的草稿和会话都由本页保存，切换时只渲染当前面板。 */}
+      <TabsContent value={tab} className="mt-0 flex min-h-0 min-w-0 flex-1 flex-col gap-3.5 overflow-auto px-1 pb-1 pt-0.5 [&>*]:shrink-0">
+        {isCluster && <p className={cn(dangerNoticeClass, "mt-4")}>Cluster Slow Log 节点作用域尚未支持；Pub/Sub 和 Profiler 同样不可用。可在命令工作台显式执行原生命令，其路由范围由驱动决定。</p>}
 
         {error ? <Toast kind="error" message={error} resetKey={errorToken} onClose={() => setError(null)} /> : null}
 
         {isCluster ? (
-          <p className="empty-state">Cluster 观察功能需要明确的节点作用域，当前尚未开放。</p>
+          <p className={emptyStateClass}>Cluster 观察功能需要明确的节点作用域，当前尚未开放。</p>
         ) : tab === "slowlog" ? (
           <SlowLogPanel
             config={slowLogConfig}
@@ -519,7 +511,8 @@ function ObservabilitySessionPage({ connectionId, isCluster = false }: Observabi
             onStop={() => void handleStopProfiler()}
           />
         )}
-      </div>
+      </TabsContent>
+      </Tabs>
     </section>
   );
 }
@@ -558,54 +551,55 @@ function SlowLogPanel({
   const [query, setQuery] = useState("");
   const filteredLogs = filterSlowLogs(logs, query);
   return (
-    <div className="observability-content">
-      <section className="observability-panel" aria-labelledby="slow-log-title">
-        <div className="observability-panel-heading">
+    <div className="grid gap-3.5">
+      <section className={panelClass} aria-labelledby="slow-log-title">
+        <div className={panelHeadingClass}>
           <div>
-            <p className="eyebrow">SLOWLOG GET</p>
+            <p className={eyebrowClass}>SLOWLOG GET</p>
             <h3 id="slow-log-title">慢命令记录</h3>
           </div>
-          <div className="observability-toolbar">
+          <div className="flex flex-wrap items-end justify-end gap-2">
             <ExportButton label="导出 Slow Log CSV" disabled={loading || filteredLogs.length === 0} output={() => buildSlowLogExport(logs, "csv", query)} />
             <ExportButton label="导出 Slow Log JSON" disabled={loading || filteredLogs.length === 0} output={() => buildSlowLogExport(logs, "json", query)} />
-            <label className="observability-inline-field">
-              <span>读取数量</span>
-              <Select
+            <div className="flex items-center gap-2 whitespace-nowrap text-[11px] text-muted-foreground">
+              <span aria-hidden="true">读取数量</span>
+              <OptionSelect
                 aria-label="读取数量"
                 value={count}
-                onChange={(event) => onCountChange(event.target.value)}
                 disabled={busy}
-              >
-                <option value="20">20 条</option>
-                <option value="50">50 条</option>
-                <option value="100">100 条</option>
-                <option value="-1">全部</option>
-              </Select>
-            </label>
-            <button type="button" className="button button-secondary button-compact" onClick={onRefresh} disabled={busy}>
+                onChange={onCountChange}
+                options={[
+                  { value: "20", label: "20 条" },
+                  { value: "50", label: "50 条" },
+                  { value: "100", label: "100 条" },
+                  { value: "-1", label: "全部" },
+                ]}
+              />
+            </div>
+            <Button variant="outline" size="compact" onClick={onRefresh} disabled={busy}>
               {loading || busy ? "刷新中…" : "刷新"}
-            </button>
-            <button type="button" className="button button-danger button-compact" onClick={onClear} disabled={busy}>
+            </Button>
+            <Button variant="destructive-outline" size="compact" onClick={onClear} disabled={busy}>
               清空记录
-            </button>
+            </Button>
           </div>
         </div>
 
-        <p className="panel-hint observability-panel-hint">
+        <p className={cn(helpClass, "m-0 mt-3.5")}>
           Redis 服务器维护环形慢日志；清空后只会影响当前实例的 Slow Log。
         </p>
-        <label className="field"><span>筛选慢日志</span><input autoCapitalize="off" autoCorrect="off" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="命令、来源或客户端" /></label>
-        <p className="panel-hint">仅导出当前筛选结果。命令参数可能包含敏感数据，请妥善保管导出文件。</p>
+        <FormField label="筛选慢日志" className="my-3">{(control) => <Input {...control} size="compact" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="命令、来源或客户端" />}</FormField>
+        <p className={cn(helpClass, "m-0")}>仅导出当前筛选结果。命令参数可能包含敏感数据，请妥善保管导出文件。</p>
 
         {loading ? (
-          <p className="loading-state" role="status">
+          <p role="status" className={statusNoticeClass}>
             正在读取 Slow Log…
           </p>
         ) : filteredLogs.length === 0 ? (
-          <p className="empty-state-compact">{logs.length === 0 ? "当前没有慢命令记录。" : "没有匹配的慢命令记录。"}</p>
+          <p className={emptyTextClass}>{logs.length === 0 ? "当前没有慢命令记录。" : "没有匹配的慢命令记录。"}</p>
         ) : (
-          <div className="observability-table-wrap">
-            <table className="observability-table">
+          <div className={tableWrapClass}>
+            <table className={cn(tableClass, "min-w-[760px] [&_:is(th,td)]:align-middle")}>
               <thead>
                 <tr>
                   <th scope="col">时间</th>
@@ -619,11 +613,11 @@ function SlowLogPanel({
                 {filteredLogs.map((entry) => (
                   <tr key={entry.id}>
                     <td>{formatSlowLogTime(entry.time)}</td>
-                    <td className="observability-mono">{formatSlowLogDuration(entry.duration_us)}</td>
+                    <td className={cn(metaClass, "whitespace-nowrap")}>{formatSlowLogDuration(entry.duration_us)}</td>
                     <td>
-                      <code className="observability-command">{entry.args.join(" ")}</code>
+                      <code className="block whitespace-pre-wrap font-mono text-[11px] leading-relaxed [overflow-wrap:anywhere]">{entry.args.join(" ")}</code>
                     </td>
-                    <td className="observability-mono">{entry.source || "不可用"}</td>
+                    <td className={cn(metaClass, "whitespace-nowrap")}>{entry.source || "不可用"}</td>
                     <td>{entry.client || "不可用"}</td>
                   </tr>
                 ))}
@@ -633,50 +627,50 @@ function SlowLogPanel({
         )}
       </section>
 
-      <section className="observability-panel" aria-labelledby="slow-log-config-title">
-        <div className="observability-panel-heading">
+      <section className={panelClass} aria-labelledby="slow-log-config-title">
+        <div className={panelHeadingClass}>
           <div>
-            <p className="eyebrow">CONFIG SET</p>
+            <p className={eyebrowClass}>CONFIG SET</p>
             <h3 id="slow-log-config-title">采集配置</h3>
           </div>
-          <span className="observability-config-summary">
+          <span className={metaClass}>
             {config ? `当前保留 ${config.slowlog_max_len} 条` : "配置不可用"}
           </span>
         </div>
-        <div className="observability-config-grid">
-          <label className="field">
-            <span>slowlog-max-len</span>
-            <input
-              autoCapitalize="off"
-              autoCorrect="off"
-              type="number"
-              min="0"
-              step="1"
-              value={maxLen}
-              onChange={(event) => onMaxLenChange(event.target.value)}
-              disabled={busy}
-            />
-            <small>慢日志最多保留的记录数量。</small>
-          </label>
-          <label className="field">
-            <span>slowlog-log-slower-than</span>
-            <input
-              autoCapitalize="off"
-              autoCorrect="off"
-              type="number"
-              step="1"
-              value={slowerThan}
-              onChange={(event) => onSlowerThanChange(event.target.value)}
-              disabled={busy}
-            />
-            <small>微秒阈值；0 表示记录所有命令，负数表示禁用。</small>
-          </label>
+        <div className="mt-4 grid grid-cols-2 gap-3">
+          <FormField label="slowlog-max-len" hint={<>慢日志最多保留的记录数量。</>}>
+            {(control) => (
+              <Input
+                {...control}
+                size="compact"
+                type="number"
+                min="0"
+                step="1"
+                value={maxLen}
+                onChange={(event) => onMaxLenChange(event.target.value)}
+                disabled={busy}
+              />
+            )}
+          </FormField>
+          <FormField label="slowlog-log-slower-than" hint={<>微秒阈值；0 表示记录所有命令，负数表示禁用。</>}>
+            {(control) => (
+              <Input
+                {...control}
+                size="compact"
+                type="number"
+                step="1"
+                value={slowerThan}
+                onChange={(event) => onSlowerThanChange(event.target.value)}
+                disabled={busy}
+              />
+            )}
+          </FormField>
         </div>
-        <div className="observability-panel-actions">
-          <span className="observability-form-note">修改会立即写入 Redis 配置。</span>
-          <button type="button" className="button button-primary" onClick={onSaveConfig} disabled={busy || loading}>
+        <div className="mt-4 flex items-center justify-between gap-3">
+          <span className="text-[11px] text-muted-foreground">修改会立即写入 Redis 配置。</span>
+          <Button size="compact" onClick={onSaveConfig} disabled={busy || loading}>
             保存配置
-          </button>
+          </Button>
         </div>
       </section>
     </div>
@@ -728,117 +722,111 @@ function PubSubPanel({
   const feed = usePausedFeed(messages, onClearMessages);
   const filteredMessages = filterPubSubMessages(feed.displayed, query);
   return (
-    <div className="observability-content observability-streams pubsub-workspace">
-      <div className="pubsub-setup-grid">
-        <section className="observability-panel stream-setup-panel" aria-labelledby="pubsub-title">
-          <div className="stream-panel-heading">
-            <div className="stream-heading-copy">
+    <div className="grid min-h-0 min-w-0 flex-[1_0_0] grid-rows-[auto_minmax(280px,1fr)] gap-4 text-xs">
+      <div className="grid min-w-0 grid-cols-2 items-stretch gap-4">
+        <section className={cn(panelClass, "flex flex-col gap-4")} aria-labelledby="pubsub-title">
+          <div className="flex min-w-0 items-start justify-between gap-3">
+            <div className={sectionTitleClass}>
               <h3 id="pubsub-title">消息订阅</h3>
-              <p className="stream-subscription-summary" title={activeSession ? `会话 ${activeSession.session_id} · ${activeSession.topics.map((topic) => topic.name).join("、")}` : undefined}>
+              <p className="truncate" title={activeSession ? `会话 ${activeSession.session_id} · ${activeSession.topics.map((topic) => topic.name).join("、")}` : undefined}>
                 {activeSession ? `已订阅 ${activeSession.topics.length} 个${pattern ? "模式" : "频道"} · ${activeSession.topics.map((topic) => topic.name).join("、")}` : "订阅频道，实时接收消息。"}
               </p>
             </div>
-            <span className={`observability-status observability-status-${status}`} role="status">
-              <span className="observability-status-dot" aria-hidden="true" />
-              {activeSession ? "订阅中" : status === "stopped" ? "已停止" : "未启动"}
-            </span>
+            <SessionStatus active={activeSession !== null} activeLabel="订阅中" status={status} />
           </div>
-          <div className="stream-subscribe-form">
-            <label className="field">
-              <span>频道或模式 <span className="stream-field-hint">每行一个</span></span>
-              <textarea
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                aria-label="频道或模式"
-                value={topicText}
-                onChange={(event) => onTopicTextChange(event.target.value)}
-                disabled={busy || activeSession !== null}
-                rows={2}
-                placeholder={pattern ? "user:*\norder:*" : "events\nnotifications"}
-              />
-            </label>
-            <div className="stream-form-footer">
-              <label className="checkbox-field">
-                <input
-                  type="checkbox"
+          <div className="flex min-w-0 flex-1 flex-col gap-3">
+            <FormField label={<>频道或模式 <span className="ml-1 text-[11px] font-normal text-muted-foreground">每行一个</span></>} className="flex-1">
+              {(control) => (
+                <Textarea
+                  {...control}
+                  size="compact"
+                  className="h-[68px] min-h-[68px] flex-1 font-mono"
+                  aria-label="频道或模式"
+                  value={topicText}
+                  onChange={(event) => onTopicTextChange(event.target.value)}
+                  disabled={busy || activeSession !== null}
+                  rows={2}
+                  placeholder={pattern ? "user:*\norder:*" : "events\nnotifications"}
+                />
+              )}
+            </FormField>
+            <div className="mt-auto flex min-w-0 items-center justify-between gap-3">
+              <Checkbox
                   aria-label="按模式订阅"
                   checked={pattern}
                   onChange={(event) => onPatternChange(event.target.checked)}
                   disabled={busy || activeSession !== null}
-                />
-                <span>按模式订阅</span>
-                <code className="stream-field-hint">user:*</code>
-              </label>
+                  className="text-xs"
+                >按模式订阅<code className="ml-1 text-[11px] font-normal text-muted-foreground">user:*</code></Checkbox>
               {activeSession ? (
-                <button type="button" className="button button-danger" onClick={onStop} disabled={busy}>
-                  <StreamIcon name="stop" />{busy ? "停止中…" : "停止订阅"}
-                </button>
+                <Button variant="destructive-outline" size="compact" onClick={onStop} disabled={busy}>
+                  <Square />{busy ? "停止中…" : "停止订阅"}
+                </Button>
               ) : (
-                <button type="button" className="button button-primary" onClick={onStart} disabled={busy}>
-                  <StreamIcon name="play" />{busy ? "启动中…" : "开始订阅"}
-                </button>
+                <Button size="compact" onClick={onStart} disabled={busy}>
+                  <Play />{busy ? "启动中…" : "开始订阅"}
+                </Button>
               )}
             </div>
           </div>
         </section>
 
-        <section className="observability-panel stream-setup-panel" aria-labelledby="pubsub-publish-title">
-          <div className="stream-panel-heading">
-            <div className="stream-heading-copy">
+        <section className={cn(panelClass, "flex flex-col gap-4")} aria-labelledby="pubsub-publish-title">
+          <div className="flex min-w-0 items-start justify-between gap-3">
+            <div className={sectionTitleClass}>
               <h3 id="pubsub-publish-title">发送消息</h3>
               <p>向指定频道发布一条消息。</p>
             </div>
-            <span className="stream-command-tag">PUBLISH</span>
+            <Badge variant="outline" className="font-mono font-normal text-muted-foreground">PUBLISH</Badge>
           </div>
-          <div className="stream-publish-form">
-            <label className="field">
-              <span>频道</span>
-              <input
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                value={publishChannel}
-                onChange={(event) => onPublishChannelChange(event.target.value)}
-                disabled={busy}
-                placeholder="例如 events"
-              />
-            </label>
-            <div className="stream-publish-message-row">
-              <label className="field">
-                <span>消息</span>
-                <input
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  value={publishMessage}
-                  onChange={(event) => onPublishMessageChange(event.target.value)}
-                  onKeyDown={(event) => {
-                    if (event.key === "Enter" && !event.nativeEvent.isComposing) {
-                      event.preventDefault();
-                      onPublish();
-                    }
-                  }}
+          <div className="flex min-w-0 flex-1 flex-col gap-3">
+            <FormField label="频道">
+              {(control) => (
+                <Input
+                  {...control}
+                  size="compact"
+                  value={publishChannel}
+                  onChange={(event) => onPublishChannelChange(event.target.value)}
                   disabled={busy}
-                  placeholder="输入消息，按 Enter 发送"
+                  placeholder="例如 events"
                 />
-              </label>
-              <button type="button" className="button button-secondary" onClick={onPublish} disabled={busy}>
-                <StreamIcon name="send" />发送
-              </button>
+              )}
+            </FormField>
+            <div className="mt-auto flex min-w-0 items-end gap-2">
+              <FormField label="消息" className="flex-1">
+                {(control) => (
+                  <Input
+                    {...control}
+                    size="compact"
+                    value={publishMessage}
+                    onChange={(event) => onPublishMessageChange(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+                        event.preventDefault();
+                        onPublish();
+                      }
+                    }}
+                    disabled={busy}
+                    placeholder="输入消息，按 Enter 发送"
+                  />
+                )}
+              </FormField>
+              <Button variant="outline" size="compact" onClick={onPublish} disabled={busy}>
+                <Send />发送
+              </Button>
             </div>
           </div>
           {publishFeedback ? <Toast kind="success" message={publishFeedback} resetKey={publishFeedbackToken} /> : null}
         </section>
       </div>
 
-      <section className="observability-panel stream-feed-panel" aria-labelledby="pubsub-message-list-title">
-        <div className="stream-feed-heading">
-          <div className="stream-feed-title">
+      <section className={cn(panelClass, "flex min-h-min flex-col overflow-hidden p-0 [&>*]:shrink-0")} aria-labelledby="pubsub-message-list-title">
+        <div className="flex min-w-0 items-center justify-between gap-3 px-4 pb-3 pt-4">
+          <div className="flex min-w-0 items-center gap-2 [&>h3]:m-0 [&>h3]:text-sm [&>h3]:font-semibold">
             <h3 id="pubsub-message-list-title">消息流</h3>
-            <span className="stream-count">{filteredMessages.length}</span>
+            <span className="min-w-[22px] rounded-sm bg-surface-subtle px-1.5 py-0.5 text-center text-[11px] tabular-nums text-muted-foreground">{filteredMessages.length}</span>
           </div>
-          <span className="stream-feed-order">最新在前</span>
+          <span className="whitespace-nowrap text-[11px] text-muted-foreground">最新在前</span>
         </div>
         <StreamToolbar
           query={query}
@@ -853,17 +841,17 @@ function PubSubPanel({
           exportDisabled={filteredMessages.length === 0}
           output={() => buildPubSubExport(feed.displayed, query)}
         />
-        {feed.paused && <p className="stream-feed-notice" role="status"><StreamIcon name="pause" />已暂停显示；后台继续接收，恢复后显示最新缓存。</p>}
+        {feed.paused && <p className="mx-4 mb-3 mt-0 flex items-center gap-2 rounded-sm bg-surface-subtle px-2.5 py-2 text-[11px] text-muted-foreground [&>svg]:size-3.5" role="status"><Pause />已暂停显示；后台继续接收，恢复后显示最新缓存。</p>}
         {filteredMessages.length === 0 ? (
           <StreamEmptyState
-            icon={query.trim() ? "search" : "messages"}
+            icon={query.trim() ? Search : MessagesSquare}
             title={query.trim() ? "没有匹配的消息" : activeSession ? "等待频道消息" : "尚未接收消息"}
             description={query.trim() ? "试试其他关键词，或清空筛选条件。" : activeSession ? "收到消息后将自动显示在这里，也可以在上方发送一条消息。" : "在上方填写频道并开始订阅，消息将实时显示在这里。"}
           />
         ) : (
-          <div className="observability-table-wrap stream-table-wrap">
-            <table className="observability-table stream-table pubsub-message-table" aria-label="频道消息">
-              <colgroup><col className="stream-time-column" /><col className="stream-channel-column" /><col className="stream-pattern-column" /><col /></colgroup>
+          <div className={cn(tableWrapClass, "m-0 h-0 max-h-[520px] min-h-40 flex-auto overflow-auto border-t border-border p-0")}>
+            <table className={cn(tableClass, "min-w-[560px] table-fixed [&_:is(th,td):first-child]:pl-4 [&_:is(th,td):last-child]:pr-4 [&_:is(th,td)]:align-middle [&_:is(th,td)]:[overflow-wrap:anywhere] [&_tbody_tr:hover]:bg-surface-muted [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-[1]")} aria-label="频道消息">
+              <colgroup><col className="w-[124px]" /><col className="w-[20%]" /><col className="w-[16%]" /><col /></colgroup>
               <thead>
                 <tr>
                   <th scope="col">时间</th>
@@ -875,17 +863,17 @@ function PubSubPanel({
               <tbody>
                 {[...filteredMessages].reverse().map((message, index) => (
                   <tr key={`${message.received_at_ms}-${message.channel}-${index}`}>
-                    <td className="observability-mono">{formatPubSubTime(message.received_at_ms)}</td>
-                    <td className="observability-mono">{message.channel}</td>
-                    <td><span className="stream-pattern-tag">{message.pattern || "直接订阅"}</span></td>
-                    <td><code className="observability-message">{message.message}</code></td>
+                    <td className={cn(metaClass, "whitespace-nowrap")}>{formatPubSubTime(message.received_at_ms)}</td>
+                    <td className={cn(metaClass, "whitespace-nowrap")}>{message.channel}</td>
+                    <td><span className={cn(tagClass, "px-1.5 py-px normal-case text-muted-foreground bg-surface-subtle")}>{message.pattern || "直接订阅"}</span></td>
+                    <td><code className="block whitespace-pre-wrap font-mono text-[11px] leading-relaxed [overflow-wrap:anywhere]">{message.message}</code></td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-        <div className="stream-feed-footer">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-border px-4 py-2.5 text-[11px] text-muted-foreground">
           <span>缓存 {messages.length.toLocaleString()} / 5,000 条 · 显示 {filteredMessages.length.toLocaleString()} 条</span>
           <span>仅导出筛选后的可见消息；可能含敏感数据，不会自动保存。</span>
         </div>
@@ -919,44 +907,41 @@ function ProfilerPanel({
   const filteredEvents = filterProfilerEvents(feed.displayed, query);
 
   return (
-    <div className="observability-content observability-streams profiler-workspace">
-      <section className="observability-panel stream-monitor-panel" aria-labelledby="profiler-title">
-        <div className="stream-monitor-heading">
-          <span className="stream-heading-icon"><StreamIcon name="activity" /></span>
-          <div className="stream-heading-copy">
+    <div className="grid min-h-0 min-w-0 flex-[1_0_0] grid-rows-[auto_minmax(280px,1fr)] gap-4 text-xs">
+      <section className={panelClass} aria-labelledby="profiler-title">
+        <div className="flex min-w-0 items-center justify-between gap-3 [&>div:nth-child(2)]:flex-1">
+          <span className="grid size-9 shrink-0 place-items-center rounded-md border border-border bg-surface-subtle text-muted-foreground [&>svg]:size-[18px]"><Activity /></span>
+          <div className={sectionTitleClass}>
             <h3 id="profiler-title">实时命令监控</h3>
             <p>实时查看当前实例的命令、来源与数据库。</p>
           </div>
-          <div className="stream-monitor-actions">
-            <span className={`observability-status observability-status-${status}`} role="status">
-              <span className="observability-status-dot" aria-hidden="true" />
-              {running ? "监控中" : status === "stopped" ? "已停止" : "未启动"}
-            </span>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <SessionStatus active={running} activeLabel="监控中" status={status} />
             {running ? (
-              <button type="button" className="button button-danger" onClick={onStop} disabled={busy}>
-                <StreamIcon name="stop" />{busy ? "停止中…" : "停止监控"}
-              </button>
+              <Button variant="destructive-outline" size="compact" onClick={onStop} disabled={busy}>
+                <Square />{busy ? "停止中…" : "停止监控"}
+              </Button>
             ) : (
-              <button type="button" className="button button-primary" onClick={onStart} disabled={busy}>
-                <StreamIcon name="play" />{busy ? "启动中…" : "开始监控"}
-              </button>
+              <Button size="compact" onClick={onStart} disabled={busy}>
+                <Play />{busy ? "启动中…" : "开始监控"}
+              </Button>
             )}
           </div>
         </div>
-        <div className="stream-monitor-notice" role="note">
-          <StreamIcon name="info" />
+        <div className="mt-4 flex items-start gap-2 rounded-r-sm border-l-2 border-input bg-surface-subtle px-3 py-2.5 text-[11px] leading-relaxed text-muted-foreground [&>p]:m-0 [&>svg]:mt-0.5 [&>svg]:size-3.5 [&>svg]:shrink-0" role="note">
+          <Info />
           <p>MONITOR 会接收当前实例的全部命令，可能影响 Redis 性能；生产环境请谨慎使用。</p>
         </div>
-        {activeSession ? <p className="stream-session-summary" title={activeSession.session_id}>当前会话 · {activeSession.session_id}</p> : null}
+        {activeSession ? <p className="mb-0 mt-2.5 min-w-0 truncate font-mono text-[11px] text-muted-foreground" title={activeSession.session_id}>当前会话 · {activeSession.session_id}</p> : null}
       </section>
 
-      <section className="observability-panel stream-feed-panel" aria-labelledby="profiler-event-list-title">
-        <div className="stream-feed-heading">
-          <div className="stream-feed-title">
+      <section className={cn(panelClass, "flex min-h-min flex-col overflow-hidden p-0 [&>*]:shrink-0")} aria-labelledby="profiler-event-list-title">
+        <div className="flex min-w-0 items-center justify-between gap-3 px-4 pb-3 pt-4">
+          <div className="flex min-w-0 items-center gap-2 [&>h3]:m-0 [&>h3]:text-sm [&>h3]:font-semibold">
             <h3 id="profiler-event-list-title">命令流</h3>
-            <span className="stream-count">{filteredEvents.length}</span>
+            <span className="min-w-[22px] rounded-sm bg-surface-subtle px-1.5 py-0.5 text-center text-[11px] tabular-nums text-muted-foreground">{filteredEvents.length}</span>
           </div>
-          <span className="stream-feed-order">最新在前</span>
+          <span className="whitespace-nowrap text-[11px] text-muted-foreground">最新在前</span>
         </div>
         <StreamToolbar
           query={query}
@@ -971,17 +956,17 @@ function ProfilerPanel({
           exportDisabled={filteredEvents.length === 0}
           output={() => buildProfilerExport(feed.displayed, query)}
         />
-        {feed.paused && <p className="stream-feed-notice" role="status"><StreamIcon name="pause" />已暂停显示；后台继续接收，MONITOR 仍在运行。恢复后显示最新缓存。</p>}
+        {feed.paused && <p className="mx-4 mb-3 mt-0 flex items-center gap-2 rounded-sm bg-surface-subtle px-2.5 py-2 text-[11px] text-muted-foreground [&>svg]:size-3.5" role="status"><Pause />已暂停显示；后台继续接收，MONITOR 仍在运行。恢复后显示最新缓存。</p>}
         {filteredEvents.length === 0 ? (
           <StreamEmptyState
-            icon={query.trim() ? "search" : "activity"}
+            icon={query.trim() ? Search : Activity}
             title={query.trim() ? "没有匹配的命令" : running ? "等待命令执行" : "尚未采集命令"}
             description={query.trim() ? "试试其他关键词，或清空筛选条件。" : running ? "当前实例收到命令后，执行记录将自动显示在这里。" : "点击「开始监控」，查看当前实例的实时命令。"}
           />
         ) : (
-          <div className="observability-table-wrap stream-table-wrap">
-            <table className="observability-table stream-table profiler-event-table" aria-label="实时命令">
-              <colgroup><col className="stream-time-column" /><col className="stream-database-column" /><col className="stream-source-column" /><col /></colgroup>
+          <div className={cn(tableWrapClass, "m-0 h-0 max-h-[520px] min-h-40 flex-auto overflow-auto border-t border-border p-0")}>
+            <table className={cn(tableClass, "table-fixed [&_:is(th,td):first-child]:pl-4 [&_:is(th,td):last-child]:pr-4 [&_:is(th,td)]:align-middle [&_:is(th,td)]:[overflow-wrap:anywhere] [&_tbody_tr:hover]:bg-surface-muted [&_thead_th]:sticky [&_thead_th]:top-0 [&_thead_th]:z-[1] min-w-[640px]")} aria-label="实时命令">
+              <colgroup><col className="w-[160px]" /><col className="w-[76px]" /><col className="w-[22%]" /><col /></colgroup>
               <thead>
                 <tr>
                   <th scope="col">时间</th>
@@ -993,41 +978,23 @@ function ProfilerPanel({
               <tbody>
                 {[...filteredEvents].reverse().map((event, index) => (
                   <tr key={`${event.received_at_ms}-${event.session_id}-${index}`}>
-                    <td className="observability-mono">{formatProfilerTime(event.time)}</td>
-                    <td><span className="stream-database-tag">DB{event.database}</span></td>
-                    <td className="observability-mono">{event.source}</td>
-                    <td><code className="observability-command">{formatProfilerCommand(event.args)}</code></td>
+                    <td className={cn(metaClass, "whitespace-nowrap")}>{formatProfilerTime(event.time)}</td>
+                    <td><span className={cn(tagClass, "px-1.5 py-px normal-case text-muted-foreground bg-surface-subtle")}>DB{event.database}</span></td>
+                    <td className={cn(metaClass, "whitespace-nowrap")}>{event.source}</td>
+                    <td><code className="block whitespace-pre-wrap font-mono text-[11px] leading-relaxed [overflow-wrap:anywhere]">{formatProfilerCommand(event.args)}</code></td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         )}
-        <div className="stream-feed-footer">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-border px-4 py-2.5 text-[11px] text-muted-foreground">
           <span>缓存 {events.length.toLocaleString()} / 10,000 条 · 显示 {filteredEvents.length.toLocaleString()} 条</span>
           <span>仅导出筛选后的可见命令；参数可能含敏感数据，不会自动保存。</span>
         </div>
       </section>
     </div>
   );
-}
-
-type StreamIconName = "play" | "stop" | "pause" | "send" | "search" | "download" | "clear" | "messages" | "activity" | "info";
-
-function StreamIcon({ name }: { name: StreamIconName }) {
-  const paths: Record<StreamIconName, ReactNode> = {
-    play: <path d="m8 5 11 7-11 7Z" />,
-    stop: <rect x="6" y="6" width="12" height="12" rx="1" />,
-    pause: <><path d="M8 5v14M16 5v14" /></>,
-    send: <><path d="m21 3-7 18-4-7-7-4Z" /><path d="m10 14 5-5" /></>,
-    search: <><circle cx="10.5" cy="10.5" r="6.5" /><path d="m16 16 4.5 4.5" /></>,
-    download: <><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4" /></>,
-    clear: <><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" /></>,
-    messages: <><path d="M20 11a7 7 0 0 1-7 7H8l-5 3V8a5 5 0 0 1 5-5h7a5 5 0 0 1 5 5Z" /><path d="M7 8h9M7 12h6" /></>,
-    activity: <path d="M3 12h4l3-8 4 16 3-8h4" />,
-    info: <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7v.01" /></>,
-  };
-  return <svg className="stream-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{paths[name]}</svg>;
 }
 
 interface StreamToolbarProps {
@@ -1046,31 +1013,40 @@ interface StreamToolbarProps {
 
 function StreamToolbar({ query, onQueryChange, searchLabel, placeholder, paused, onToggle, onClear, clearDisabled, exportLabel, exportDisabled, output }: StreamToolbarProps) {
   return (
-    <div className="stream-feed-toolbar">
-      <label className="stream-search">
-        <span className="stream-search-label">{searchLabel}</span>
-        <span className="stream-search-input">
-          <StreamIcon name="search" />
-          <input autoCapitalize="off" autoCorrect="off" spellCheck={false} value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder={placeholder} />
+    <div className="flex min-w-0 flex-wrap items-end justify-between gap-x-4 gap-y-3 px-4 pb-3.5">
+      <label className="flex min-w-40 max-w-[420px] flex-[1_1_240px] flex-col gap-1.5">
+        <span className="text-[11px] text-muted-foreground">{searchLabel}</span>
+        <span className="relative min-w-0 [&>input]:pl-8 [&>svg]:pointer-events-none [&>svg]:absolute [&>svg]:left-2.5 [&>svg]:top-1/2 [&>svg]:size-3.5 [&>svg]:-translate-y-1/2 [&>svg]:text-muted-foreground">
+          <Search />
+          <Input size="compact" value={query} onChange={(event) => onQueryChange(event.target.value)} placeholder={placeholder} />
         </span>
       </label>
-      <div className="stream-feed-actions">
-        <button type="button" className="button button-secondary button-compact" onClick={onToggle} aria-pressed={paused}>
-          <StreamIcon name={paused ? "play" : "pause"} />{paused ? "恢复显示" : "暂停显示"}
-        </button>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <Button variant="outline" size="compact" onClick={onToggle} aria-pressed={paused}>
+          {paused ? <Play /> : <Pause />}{paused ? "恢复显示" : "暂停显示"}
+        </Button>
         <ExportButton label={exportLabel} disabled={exportDisabled} output={output} icon />
-        <button type="button" className="button button-quiet button-compact" onClick={onClear} disabled={clearDisabled}>
-          <StreamIcon name="clear" />清空视图
-        </button>
+        <Button variant="ghost" size="compact" onClick={onClear} disabled={clearDisabled}>
+          <Trash2 />清空视图
+        </Button>
       </div>
     </div>
   );
 }
 
-function StreamEmptyState({ icon, title, description }: { icon: StreamIconName; title: string; description: string }) {
+function SessionStatus({ active, activeLabel, status }: { active: boolean; activeLabel: string; status: string }) {
   return (
-    <div className="stream-empty-state">
-      <span className="stream-empty-icon"><StreamIcon name={icon} /></span>
+    <Badge role="status" variant={active ? "success" : "outline"} className="shrink-0 gap-1.5 whitespace-nowrap font-medium">
+      <span className="size-1.5 shrink-0 rounded-full border border-current" aria-hidden="true" />
+      {active ? activeLabel : status === "stopped" ? "已停止" : "未启动"}
+    </Badge>
+  );
+}
+
+function StreamEmptyState({ icon: Icon, title, description }: { icon: LucideIcon; title: string; description: string }) {
+  return (
+    <div className="flex min-h-[150px] flex-1 flex-col items-center justify-center gap-2 border-t border-border px-5 py-7 text-center [&>h4]:m-0 [&>h4]:text-xs [&>h4]:font-medium [&>p]:m-0 [&>p]:max-w-[44ch] [&>p]:text-xs [&>p]:leading-relaxed [&>p]:text-muted-foreground">
+      <span className="mb-0.5 grid size-9 place-items-center rounded-md bg-surface-subtle text-muted-foreground [&>svg]:size-[18px]"><Icon /></span>
       <h4>{title}</h4>
       <p>{description}</p>
     </div>
@@ -1087,10 +1063,10 @@ function createSessionId(prefix = "pubsub"): string {
 function ExportButton({ label, disabled, output, icon = false }: { label: string; disabled: boolean; output: () => ObservabilityExport; icon?: boolean }) {
   const [error, setError, errorToken] = useFeedbackState(false);
   return <>
-    <button type="button" className="button button-quiet button-compact" disabled={disabled} onClick={() => {
+    <Button variant="ghost" size="compact" disabled={disabled} onClick={() => {
       setError(false);
       try { downloadObservabilityExport(output()); } catch { setError(true); }
-    }}>{icon && <StreamIcon name="download" />}{label}</button>
+    }}>{icon && <Download />}{label}</Button>
     {error ? <Toast kind="error" message="无法下载文件，请重试。" resetKey={errorToken} onClose={() => setError(false)} /> : null}
   </>;
 }

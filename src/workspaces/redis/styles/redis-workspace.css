@@ -506,15 +506,11 @@
   gap: 12px;
 }
 
-:where(.redis-workspace-root, .redis-portal) .page-heading, :where(.redis-workspace-root, .redis-portal) .browser-panel-heading, :where(.redis-workspace-root, .redis-portal) .editor-heading, :where(.redis-workspace-root, .redis-portal) .workbench-panel-heading {
+:where(.redis-workspace-root, .redis-portal) .browser-panel-heading, :where(.redis-workspace-root, .redis-portal) .editor-heading {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 20px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .page-heading {
-  margin-bottom: 20px;
 }
 
 :where(.redis-workspace-root, .redis-portal) .page-heading-actions {
@@ -525,36 +521,8 @@
   gap: 7px;
 }
 
-:where(.redis-workspace-root, .redis-portal) .page-heading h2 {
-  margin: 0;
-  color: var(--color-text-strong);
-  font-size: 20px;
-  font-weight: 500;
-  letter-spacing: -0.02em;
-}
-
-:where(.redis-workspace-root, .redis-portal) .page-description,
-:where(.redis-workspace-root, .redis-portal) .panel-hint,
-:where(.redis-workspace-root, .redis-portal) .empty-state p,
-:where(.redis-workspace-root, .redis-portal) .empty-detail-message,
-:where(.redis-workspace-root, .redis-portal) .workbench-empty-result,
-:where(.redis-workspace-root, .redis-portal) .workspace-context {
+:where(.redis-workspace-root, .redis-portal) .empty-detail-message, :where(.redis-workspace-root, .redis-portal) .workspace-context {
   color: var(--color-muted);
-}
-
-:where(.redis-workspace-root, .redis-portal) .page-description {
-  max-width: 66ch;
-  margin: 7px 0 0;
-  font-size: 12px;
-  line-height: 1.55;
-}
-
-:where(.redis-workspace-root, .redis-portal) .panel-hint {
-  padding-top: 2px;
-  font-family: var(--mono);
-  font-size: 10px;
-  line-height: 1.4;
-  text-align: right;
 }
 
 :where(.redis-workspace-root, .redis-portal) .button {
@@ -618,47 +586,6 @@
   min-width: 86px;
 }
 
-:where(.redis-workspace-root, .redis-portal) .empty-state {
-  display: flex;
-  min-height: 240px;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 32px;
-  border: 1px dashed var(--color-border-strong);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-}
-
-:where(.redis-workspace-root, .redis-portal) .empty-state-mark {
-  display: grid;
-  width: 40px;
-  height: 40px;
-  margin-bottom: 18px;
-  place-items: center;
-  border: 1px solid var(--color-primary);
-  border-radius: var(--radius-sm);
-  color: var(--color-primary);
-  background: var(--color-primary-surface);
-  font-family: var(--mono);
-  font-size: 15px;
-  font-weight: 600;
-}
-
-:where(.redis-workspace-root, .redis-portal) .empty-state h2 {
-  margin: 0;
-  color: var(--color-text-strong);
-  font-size: 16px;
-  font-weight: 500;
-}
-
-:where(.redis-workspace-root, .redis-portal) .empty-state p {
-  max-width: 48ch;
-  margin: 8px 0 20px;
-  font-size: 12px;
-  line-height: 1.55;
-}
-
 :where(.redis-workspace-root, .redis-portal) .feedback {
   display: flex;
   gap: 8px;
@@ -670,14 +597,8 @@
   line-height: 1.5;
 }
 
-:where(.redis-workspace-root, .redis-portal) .feedback-error {
-  border-color: var(--color-danger-border);
-  color: var(--status-danger-text);
-  background: var(--color-danger-surface);
-}
-
-:where(.redis-workspace-root, .redis-portal) [role="alert"]:not(.feedback):not(.toast),
-:where(.redis-workspace-root, .redis-portal) [role="status"]:not(.feedback):not(.toast) {
+:where(.redis-workspace-root, .redis-portal) :is(p, div)[role="alert"],
+:where(.redis-workspace-root, .redis-portal) :is(p, div)[role="status"] {
   margin: 12px 0;
   padding: 10px 12px;
   border-left: 2px solid var(--color-border-strong);
@@ -687,11 +608,11 @@
   line-height: 1.5;
 }
 
-:where(.redis-workspace-root, .redis-portal) [role="alert"]:not(.feedback):not(.toast) {
+:where(.redis-workspace-root, .redis-portal) :is(p, div)[role="alert"] {
   border-left-color: var(--color-danger);
 }
 
-:where(.redis-workspace-root, .redis-portal) [role="status"]:not(.feedback):not(.toast) {
+:where(.redis-workspace-root, .redis-portal) :is(p, div)[role="status"] {
   border-left-color: var(--color-primary);
 }
 
@@ -820,7 +741,7 @@
   margin: 0;
 }
 
-:where(.redis-workspace-root, .redis-portal) .form-actions, :where(.redis-workspace-root, .redis-portal) .editor-actions {
+:where(.redis-workspace-root, .redis-portal) .editor-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -837,21 +758,11 @@
   margin-top: 24px;
 }
 
-:where(.redis-workspace-root, .redis-portal) .field-wide {
-  grid-column: 1 / -1;
-}
-
 :where(.redis-workspace-root, .redis-portal) .form-help {
   margin: 0;
   color: var(--color-muted);
   font-size: 11px;
   line-height: 1.5;
-}
-
-:where(.redis-workspace-root, .redis-portal) .form-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px 14px;
 }
 
 :where(.redis-workspace-root, .redis-portal) .field {
@@ -1105,17 +1016,11 @@
   }
 }
 
-:where(.redis-workspace-root, .redis-portal) .form-actions {
-  justify-content: flex-end;
-  margin-top: 22px;
-}
-
 /* Query Library and Settings */
 
 /* Browser */
 
-:where(.redis-workspace-root, .redis-portal) .browser-page,
-:where(.redis-workspace-root, .redis-portal) .workbench-page {
+:where(.redis-workspace-root, .redis-portal) .browser-page {
   margin-top: 0;
   padding-top: 0;
   border-top: 0;
@@ -1135,18 +1040,10 @@
   flex-shrink: 0;
 }
 
-:where(.redis-workspace-root, .redis-portal) .workbench-page-heading {
-  margin-bottom: 20px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .browser-count, :where(.redis-workspace-root, .redis-portal) .detail-type, :where(.redis-workspace-root, .redis-portal) .editor-type, :where(.redis-workspace-root, .redis-portal) .workbench-connection-id, :where(.redis-workspace-root, .redis-portal) .command-result-kind {
+:where(.redis-workspace-root, .redis-portal) .browser-count, :where(.redis-workspace-root, .redis-portal) .detail-type, :where(.redis-workspace-root, .redis-portal) .editor-type {
   color: var(--color-muted);
   font-family: var(--mono);
   font-size: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-connection-id {
-  padding-top: 3px;
 }
 
 :where(.redis-workspace-root, .redis-portal) .browser-layout {
@@ -1194,9 +1091,7 @@
   overflow: hidden;
 }
 
-:where(.redis-workspace-root, .redis-portal) .browser-panel-heading h2,
-:where(.redis-workspace-root, .redis-portal) .editor-heading h3,
-:where(.redis-workspace-root, .redis-portal) .workbench-panel-heading h2 {
+:where(.redis-workspace-root, .redis-portal) .browser-panel-heading h2, :where(.redis-workspace-root, .redis-portal) .editor-heading h3 {
   margin: 0;
   color: var(--color-text-strong);
   font-size: 15px;
@@ -2515,8 +2410,7 @@
   align-items: center;
 }
 
-:where(.redis-workspace-root, .redis-portal) .editor-type,
-:where(.redis-workspace-root, .redis-portal) .command-result-kind {
+:where(.redis-workspace-root, .redis-portal) .editor-type {
   padding: 4px 7px;
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
@@ -2582,77 +2476,6 @@
 
 /* RedisSearch / Query */
 
-:where(.redis-workspace-root, .redis-portal) .search-page {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 14px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-layout {
-  display: grid;
-  grid-template-columns: minmax(260px, 0.75fr) minmax(0, 1.25fr);
-  align-items: start;
-  gap: 12px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-index-panel,
-:where(.redis-workspace-root, .redis-portal) .search-query-panel,
-:where(.redis-workspace-root, .redis-portal) .search-create-panel {
-  min-width: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-index-panel > .field {
-  margin-top: 16px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-delete-button {
-  width: 100%;
-  margin-top: 12px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-index-info {
-  margin-top: 16px;
-  padding-top: 16px;
-  border-top: 1px solid var(--color-border);
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-index-info .detail-info-grid {
-  margin-bottom: 14px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-index-summary {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 10px;
-  align-items: center;
-  padding: 9px 10px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-raised);
-  color: var(--color-muted);
-  font-size: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-index-summary code {
-  min-width: 0;
-  overflow-wrap: anywhere;
-  color: var(--color-text);
-  font-family: var(--mono);
-  font-size: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-attributes {
-  margin-top: 16px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-section-label {
-  margin: 0 0 8px;
-  color: var(--color-muted);
-  font-size: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-attributes ul,
 :where(.redis-workspace-root, .redis-portal) .key-search-index-list {
   display: grid;
   gap: 7px;
@@ -2661,7 +2484,6 @@
   list-style: none;
 }
 
-:where(.redis-workspace-root, .redis-portal) .search-attributes li,
 :where(.redis-workspace-root, .redis-portal) .key-search-index-list li {
   display: flex;
   align-items: center;
@@ -2675,7 +2497,6 @@
   font-size: 10px;
 }
 
-:where(.redis-workspace-root, .redis-portal) .search-attributes li > span:first-child,
 :where(.redis-workspace-root, .redis-portal) .key-search-index-list code {
   min-width: 0;
   overflow: hidden;
@@ -2685,98 +2506,11 @@
   white-space: nowrap;
 }
 
-:where(.redis-workspace-root, .redis-portal) .search-attributes li > span:nth-child(2),
 :where(.redis-workspace-root, .redis-portal) .key-search-index-list span {
   flex-shrink: 0;
   color: var(--color-primary);
   font-family: var(--mono);
   font-size: 9px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-attributes li small {
-  flex-shrink: 0;
-  color: var(--color-muted);
-  font-size: 9px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-query-form {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 10px;
-  margin-top: 16px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-query-form .button {
-  min-width: 86px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-result-summary {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 8px 16px;
-  margin-top: 18px;
-  color: var(--color-muted);
-  font-family: var(--mono);
-  font-size: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-results-table {
-  min-width: 360px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-pagination {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 14px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-create-panel {
-  display: grid;
-  gap: 16px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-create-grid {
-  margin-top: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-fields-fieldset {
-  display: grid;
-  gap: 12px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-field-list {
-  display: grid;
-  gap: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-field-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(140px, 0.65fr) auto;
-  align-items: end;
-  gap: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-field-row > .button {
-  min-height: 40px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-unavailable {
-  min-height: 260px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-unavailable h2 {
-  margin: 0;
-  color: var(--color-text-strong);
-  font-size: 16px;
-  font-weight: 500;
-}
-
-:where(.redis-workspace-root, .redis-portal) .search-unavailable p {
-  max-width: 60ch;
-  margin: 8px 0 0;
-  line-height: 1.5;
 }
 
 :where(.redis-workspace-root, .redis-portal) .key-search-indexes {
@@ -2796,381 +2530,7 @@
 
 /* Workbench */
 
-:where(.redis-workspace-root, .redis-portal) .workbench-page {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  flex: 1 1 0;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-page > :not(.workbench-layout) {
-  flex-shrink: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-layout {
-  display: grid;
-  grid-template-columns: minmax(300px, 0.74fr) minmax(0, 1.26fr);
-  grid-template-rows: minmax(0, 1fr);
-  align-items: stretch;
-  gap: 12px;
-  min-width: 0;
-  min-height: 0;
-  flex: 1 1 0;
-  overflow: hidden;
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-command-column {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 12px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-command-column,
-:where(.redis-workspace-root, .redis-portal) .workbench-result-panel {
-  position: relative;
-  min-height: 0;
-  overflow: auto;
-  overscroll-behavior: contain;
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-command-column > *,
-:where(.redis-workspace-root, .redis-portal) .workbench-result-panel > * {
-  flex-shrink: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-command-panel {
-  flex-grow: 1;
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-command-panel,
-:where(.redis-workspace-root, .redis-portal) .workbench-history-panel,
-:where(.redis-workspace-root, .redis-portal) .workbench-result-panel {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  flex-direction: column;
-  padding: 18px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-panel);
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-page-heading {
-  align-items: flex-start;
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-panel-heading {
-  flex: 0 0 auto;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-form {
-  display: flex;
-  min-height: 0;
-  flex: 1 1 auto;
-  flex-direction: column;
-  margin-top: 18px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-form .field {
-  min-height: 0;
-  flex: 1 1 auto;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-form textarea {
-  min-height: 180px;
-  flex: 1 1 auto;
-  resize: none;
-  font-size: 11px;
-  line-height: 1.6;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 12px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-continue {
-  margin-top: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-continue > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  color: var(--color-muted);
-  font-size: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-continue input {
-  width: 14px;
-  height: 14px;
-  accent-color: var(--color-primary);
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-suggestions {
-  display: grid;
-  gap: 3px;
-  max-height: 190px;
-  margin: 8px 0 0;
-  padding: 0;
-  overflow-y: auto;
-  list-style: none;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-suggestions li {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  min-height: 34px;
-  gap: 12px;
-  padding: 6px 9px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  color: var(--color-muted);
-  background: var(--color-surface-interactive);
-  cursor: pointer;
-  font-size: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-suggestions li:hover,
-:where(.redis-workspace-root, .redis-portal) .command-suggestion-active {
-  border-color: var(--color-primary);
-  color: var(--color-text-strong);
-  background: var(--color-surface-selected);
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-suggestions strong {
-  color: var(--color-primary);
-  font-family: var(--mono);
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-suggestions span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-shortcut {
-  margin: 0;
-  color: var(--color-muted);
-  font-size: 10px;
-  line-height: 1.5;
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-history-list {
-  display: grid;
-  gap: 4px;
-  margin: 14px -4px 0;
-  padding: 0 4px;
-  list-style: none;
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-history-button {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  width: 100%;
-  min-height: 40px;
-  gap: 10px;
-  padding: 7px 9px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  color: var(--color-text);
-  background: var(--color-surface-interactive);
-  cursor: pointer;
-  text-align: left;
-  transition: border-color var(--transition-fast), background-color var(--transition-fast);
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-history-button:hover,
-:where(.redis-workspace-root, .redis-portal) .workbench-history-button:focus-visible {
-  border-color: var(--color-primary);
-  background: var(--color-surface-selected);
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-history-button code {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--color-text);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-history-button time {
-  flex-shrink: 0;
-  color: var(--color-muted);
-  font-family: var(--mono);
-  font-size: 9px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-result-actions {
-  display: flex;
-  align-items: end;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-result-format {
-  min-width: 92px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-result-format > span {
-  font-size: 9px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-result-format select {
-  min-height: 32px;
-  padding: 6px 34px 6px 10px;
-  font-size: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-batch-results {
-  display: grid;
-  gap: 10px;
-  margin: 18px 0 0;
-  padding: 0 4px;
-  list-style: none;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-batch-results li {
-  padding: 10px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-background);
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-batch-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  color: var(--color-muted);
-  font-size: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-batch-heading code {
-  overflow: hidden;
-  color: var(--color-text);
-  text-overflow: ellipsis;
-  white-space: pre-wrap;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-batch-results .command-result-pre {
-  margin-top: 8px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-result-details {
-  min-height: 0;
-  margin-top: 18px;
-  border-top: 1px solid var(--color-border);
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-result-summary {
-  min-height: 40px;
-  padding: 11px 0;
-  color: var(--color-primary);
-  cursor: pointer;
-  font-size: 11px;
-  font-weight: 500;
-}
-
-:where(.redis-workspace-root, .redis-portal) .command-result-pre {
-  margin: 0;
-  padding: 13px;
-  overflow: auto;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  color: var(--status-success-text);
-  background: var(--color-background);
-  font-family: var(--mono);
-  font-size: 11px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-:where(.redis-workspace-root, .redis-portal) .workbench-empty-result {
-  margin: 18px 0 0;
-  font-size: 12px;
-  line-height: 1.55;
-}
-
 /* Database overview */
-
-:where(.redis-workspace-root, .redis-portal) .database-panel {
-  min-width: 0;
-  padding: 18px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-panel);
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-panel-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-panel-heading h3 {
-  margin: 4px 0 0;
-  color: var(--color-text-strong);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-table-wrap {
-  margin: 16px -4px -4px;
-  overflow-x: auto;
-  padding: 0 4px 4px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-table {
-  width: 100%;
-  min-width: 620px;
-  border-collapse: collapse;
-  font-size: 11px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-table th,
-:where(.redis-workspace-root, .redis-portal) .database-table td {
-  padding: 11px 9px;
-  border-bottom: 1px solid var(--color-border);
-  text-align: left;
-  white-space: nowrap;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-table thead th {
-  background: var(--color-surface-raised);
-  color: var(--color-muted);
-  font-size: 9px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-table tbody th {
-  color: var(--color-text-strong);
-  font-weight: 500;
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-table tbody td {
-  color: var(--color-text);
-  font-family: var(--mono);
-}
-
-:where(.redis-workspace-root, .redis-portal) .database-table tbody tr:last-child th,
-:where(.redis-workspace-root, .redis-portal) .database-table tbody tr:last-child td {
-  border-bottom: 0;
-}
 
 :where(.redis-workspace-root, .redis-portal) .empty-state-compact {
   color: var(--color-muted);
@@ -3185,254 +2545,6 @@
 /* Database analysis and instance details */
 
 /* Observability */
-
-:where(.redis-workspace-root, .redis-portal) .observability-page {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  flex: 1 1 0;
-  flex-direction: column;
-  gap: 14px;
-  overflow: hidden;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-page-content {
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  flex: 1 1 0;
-  flex-direction: column;
-  gap: 14px;
-  padding: 2px 4px 4px;
-  overflow: auto;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-page-content > * {
-  flex-shrink: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-config-summary {
-  color: var(--color-muted);
-  font-family: var(--mono);
-  font-size: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-tabs {
-  display: flex;
-  width: fit-content;
-  max-width: 100%;
-  flex-shrink: 0;
-  gap: 3px;
-  padding: 3px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-interactive);
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-tab {
-  display: grid;
-  min-width: 150px;
-  gap: 3px;
-  padding: 9px 13px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
-  color: var(--color-muted);
-  background: transparent;
-  cursor: pointer;
-  font-size: 12px;
-  text-align: left;
-  transition: border-color var(--transition-fast), background-color var(--transition-fast),
-    color var(--transition-fast);
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-tab:hover,
-:where(.redis-workspace-root, .redis-portal) .observability-tab:focus-visible {
-  border-color: var(--color-border-strong);
-  color: var(--color-text-strong);
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-tab-active {
-  border-color: var(--color-primary);
-  color: var(--color-text-strong);
-  background: var(--color-primary-surface);
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-tab small {
-  color: inherit;
-  font-size: 9px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-content {
-  display: grid;
-  gap: 14px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-panel {
-  min-width: 0;
-  padding: 18px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-panel);
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-panel-heading {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 16px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-panel-heading h3 {
-  margin: 4px 0 0;
-  color: var(--color-text-strong);
-  font-size: 14px;
-  font-weight: 600;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-toolbar {
-  display: flex;
-  align-items: end;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-inline-field {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--color-muted);
-  font-size: 11px;
-  white-space: nowrap;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-inline-field > .app-select-control {
-  width: 86px;
-  flex: 0 0 auto;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-inline-field select {
-  min-height: 40px;
-  padding: 8px 34px 8px 12px;
-  border-radius: var(--radius-sm);
-  font-size: 12px;
-  line-height: 1.2;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-panel-hint {
-  margin: 14px 0 0;
-  text-align: left;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-warning {
-  margin: 16px 0 0;
-  padding: 11px 13px;
-  border: 1px solid var(--color-danger-border);
-  border-radius: var(--radius-sm);
-  color: var(--status-danger-text);
-  background: var(--color-danger-surface);
-  font-size: 11px;
-  line-height: 1.55;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-table-wrap {
-  margin: 16px -4px -4px;
-  overflow-x: auto;
-  padding: 0 4px 4px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-table {
-  width: 100%;
-  min-width: 760px;
-  border-collapse: collapse;
-  font-size: 11px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-table th,
-:where(.redis-workspace-root, .redis-portal) .observability-table td {
-  max-width: 360px;
-  padding: 11px 9px;
-  border-bottom: 1px solid var(--color-border);
-  text-align: left;
-  vertical-align: top;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-table thead th {
-  background: var(--color-surface-raised);
-  color: var(--color-muted);
-  font-size: 9px;
-  font-weight: 500;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-table tbody td {
-  color: var(--color-text);
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-table tbody tr:last-child td {
-  border-bottom: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-mono {
-  color: var(--color-muted) !important;
-  font-family: var(--mono);
-  font-size: 10px;
-  white-space: nowrap;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-command,
-:where(.redis-workspace-root, .redis-portal) .observability-message {
-  display: block;
-  max-width: 360px;
-  overflow: hidden;
-  color: var(--status-success-text);
-  font-family: var(--mono);
-  font-size: 10px;
-  line-height: 1.55;
-  text-overflow: ellipsis;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-config-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
-  margin-top: 16px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-config-grid .field small {
-  color: var(--color-muted);
-  font-size: 10px;
-  line-height: 1.4;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-panel-actions {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-top: 16px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-form-note {
-  color: var(--color-muted);
-  font-size: 10px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 9px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  color: var(--color-muted);
-  font-family: var(--mono);
-  font-size: 10px;
-}
 
 :where(.redis-workspace-root, .redis-portal) .observability-status-running {
   border-color: var(--color-success-border);
@@ -3461,14 +2573,6 @@
   gap: 8px;
   color: var(--color-muted);
   font-size: 11px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .pubsub-message-table {
-  min-width: 680px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .profiler-event-table {
-  min-width: 800px;
 }
 
 /* Utility and responsive behavior */
@@ -3539,12 +2643,11 @@
     padding-inline: 24px;
   }
 
-  :where(.redis-workspace-root, .redis-portal) .browser-layout,
-:where(.redis-workspace-root, .redis-portal) .workbench-layout {
+  :where(.redis-workspace-root, .redis-portal) .browser-layout {
     grid-template-columns: minmax(250px, 0.85fr) minmax(0, 1.15fr);
   }
 }
-:where(.redis-workspace-root, .redis-portal) .workspace-context, :where(.redis-workspace-root, .redis-portal) .database-panel summary { overflow-wrap: anywhere; }
+:where(.redis-workspace-root, .redis-portal) .workspace-context { overflow-wrap: anywhere; }
 :where(.redis-workspace-root, .redis-portal) .connection-form textarea,
 :where(.redis-workspace-root, .redis-portal) .connection-form select { max-width: 100%; }
 

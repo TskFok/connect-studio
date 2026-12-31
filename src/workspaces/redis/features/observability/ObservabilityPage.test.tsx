@@ -112,7 +112,7 @@ afterEach(() => {
 describe("ObservabilityPage", () => {
   it("Pub/Sub 中文输入法组合中的 Enter 不发送，完成输入后 Enter 正常发送", async () => {
     render(<ObservabilityPage connectionId="local" />);
-    fireEvent.click(screen.getByRole("tab", { name: /Pub\/Sub/ }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /Pub\/Sub/ }));
     const messageInput = screen.getByRole("textbox", { name: "消息" });
     fireEvent.compositionStart(messageInput);
     fireEvent.change(messageInput, { target: { value: "中文消息" } });
@@ -181,7 +181,7 @@ describe("ObservabilityPage", () => {
     },
   ])("$module 筛选无匹配时保留缓存，清空搜索后恢复内容", async (scenario) => {
     render(<ObservabilityPage connectionId="local" />);
-    fireEvent.click(screen.getByRole("tab", { name: scenario.tab }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: scenario.tab }));
     fireEvent.click(screen.getByRole("button", { name: scenario.start }));
     await screen.findByRole("button", { name: scenario.stop });
     await act(async () => {
@@ -204,7 +204,7 @@ describe("ObservabilityPage", () => {
 
   it("消息发送反馈自动消失，订阅状态继续显示", async () => {
     render(<ObservabilityPage connectionId="local" />);
-    fireEvent.click(screen.getByRole("tab", { name: /Pub\/Sub/ }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /Pub\/Sub/ }));
     fireEvent.click(screen.getByRole("button", { name: "开始订阅" }));
     await screen.findByRole("button", { name: "停止订阅" });
     vi.useFakeTimers();
@@ -222,7 +222,7 @@ describe("ObservabilityPage", () => {
     vi.stubGlobal("URL", { createObjectURL, revokeObjectURL: vi.fn() });
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     render(<ObservabilityPage connectionId="local" />);
-    fireEvent.click(screen.getByRole("tab", { name: /Profiler/ }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /Profiler/ }));
     fireEvent.click(screen.getByRole("button", { name: "开始监控" }));
     await screen.findByRole("button", { name: "停止监控" });
     const emit = (args: string[]) => act(async () => listeners.get("redix://profiler/event")?.({ payload: { connection_id: "local", session_id: "profiler-1", time: "1710000000.1", database: 0, source: "local", args, received_at_ms: 1 } }));
@@ -247,7 +247,7 @@ describe("ObservabilityPage", () => {
 
   it("暂停 Pub/Sub 显示仍保留后台消息，恢复后可筛选", async () => {
     render(<ObservabilityPage connectionId="local" />);
-    fireEvent.click(screen.getByRole("tab", { name: /Pub\/Sub/ }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /Pub\/Sub/ }));
     fireEvent.click(screen.getByRole("button", { name: "开始订阅" }));
     await screen.findByRole("button", { name: "停止订阅" });
     const emit = (message: string) => act(async () => {
@@ -269,12 +269,12 @@ describe("ObservabilityPage", () => {
 
   it("连接切换时清除旧消息，不允许导出前一连接数据", async () => {
     const view = render(<ObservabilityPage connectionId="local" />);
-    fireEvent.click(screen.getByRole("tab", { name: /Pub\/Sub/ }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /Pub\/Sub/ }));
     fireEvent.click(screen.getByRole("button", { name: "开始订阅" }));
     await screen.findByRole("button", { name: "停止订阅" });
     await act(async () => listeners.get("redix://pubsub/message")?.({ payload: { connection_id: "local", session_id: "session-1", channel: "events", pattern: null, message: "private old payload", received_at_ms: 1 } }));
     view.rerender(<ObservabilityPage connectionId="other" />);
-    fireEvent.click(screen.getByRole("tab", { name: /Pub\/Sub/ }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /Pub\/Sub/ }));
     expect(screen.queryByText("private old payload")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "导出消息 JSON" })).toBeDisabled();
   });
@@ -283,7 +283,7 @@ describe("ObservabilityPage", () => {
     let finish: ((session: { connection_id: string; session_id: string }) => void) | undefined;
     startProfilerMock.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
     const view = render(<ObservabilityPage connectionId="local" />);
-    fireEvent.click(screen.getByRole("tab", { name: /Profiler/ }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /Profiler/ }));
     fireEvent.click(screen.getByRole("button", { name: "开始监控" }));
     await waitFor(() => expect(startProfilerMock).toHaveBeenCalled());
     view.rerender(<ObservabilityPage connectionId="other" />);
@@ -307,7 +307,7 @@ describe("ObservabilityPage", () => {
 
   it("启动 Pub/Sub 后接收消息，并可停止会话", async () => {
     render(<ObservabilityPage connectionId="local" />);
-    fireEvent.click(screen.getByRole("tab", { name: /Pub\/Sub/ }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /Pub\/Sub/ }));
     await screen.findByRole("heading", { name: "消息订阅" });
 
     fireEvent.click(screen.getByRole("button", { name: "开始订阅" }));
@@ -343,7 +343,7 @@ describe("ObservabilityPage", () => {
 
   it("启动 Profiler 后接收命令事件，并可停止监控", async () => {
     render(<ObservabilityPage connectionId="local" />);
-    fireEvent.click(screen.getByRole("tab", { name: /Profiler/ }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: /Profiler/ }));
     await screen.findByRole("heading", { name: "实时命令监控" });
 
     expect(
