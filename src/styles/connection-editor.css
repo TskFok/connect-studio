@@ -371,8 +371,7 @@
   min-width: 0;
 }
 
-.cs-conn-path-row > .cs-conn-input,
-.cs-conn-path-row > .app-select-control {
+.cs-conn-path-row > .cs-conn-input {
   flex: 1 1 0%;
   min-width: 0;
 }
@@ -801,27 +800,6 @@
   to {
     transform: rotate(360deg);
   }
-}
-
-/* Redis 自定义 Select 在统一编辑器内对齐 34px 高度 */
-:where(.redis-workspace-root, .redis-portal) .cs-conn-editor .app-select {
-  min-height: var(--cs-control-md);
-  height: var(--cs-control-md);
-  padding: 0 32px 0 11px;
-  border-radius: var(--cs-radius-md);
-  border-color: var(--border-strong);
-  background: var(--surface);
-  font-size: 13px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .cs-conn-editor .app-select:hover:not(:disabled) {
-  border-color: var(--text-3);
-}
-
-:where(.redis-workspace-root, .redis-portal) .cs-conn-editor .app-select:focus-visible,
-:where(.redis-workspace-root, .redis-portal) .cs-conn-editor .app-select[aria-expanded="true"] {
-  border-color: var(--accent);
-  box-shadow: var(--focus-ring);
 }
 
 @media (max-width: 640px) {

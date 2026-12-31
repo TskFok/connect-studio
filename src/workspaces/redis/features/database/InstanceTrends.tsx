@@ -35,7 +35,7 @@ export default function InstanceTrends({ samples }: { samples: InstanceSample[] 
         <path d="M75 25V150H635" fill="none" stroke="currentColor" opacity="0.4" />
         <text x="65" y="35" textAnchor="end" fontSize="11" fill="currentColor">{max.toLocaleString("zh-CN", { notation: "compact", maximumSignificantDigits: 4 })}</text>
         <text x="65" y="154" textAnchor="end" fontSize="11" fill="currentColor">0</text>
-        {groups.map((points, index) => <g key={index}><polyline points={points.map((point) => `${point.x},${point.y}`).join(" ")} fill="none" stroke="var(--color-primary)" strokeWidth="2" />{points.map((point) => <circle key={point.at} cx={point.x} cy={point.y} r="3" fill="var(--color-primary)"><title>{new Date(point.at).toLocaleString("zh-CN")}：{point.value.toLocaleString("zh-CN")} {info.unit}</title></circle>)}</g>)}
+        {groups.map((points, index) => <g key={index}><polyline points={points.map((point) => `${point.x},${point.y}`).join(" ")} fill="none" stroke="var(--accent)" strokeWidth="2" />{points.map((point) => <circle key={point.at} cx={point.x} cy={point.y} r="3" fill="var(--accent)"><title>{new Date(point.at).toLocaleString("zh-CN")}：{point.value.toLocaleString("zh-CN")} {info.unit}</title></circle>)}</g>)}
         <text x="75" y="178" fontSize="11" fill="currentColor">{new Date(first).toLocaleTimeString("zh-CN")}</text>
         <text x="630" y="178" textAnchor="end" fontSize="11" fill="currentColor">{new Date(last).toLocaleTimeString("zh-CN")}</text>
       </svg>

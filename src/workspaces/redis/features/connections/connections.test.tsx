@@ -1,3 +1,4 @@
+import { selectOption } from "@/test/selectOption";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { render, settleToasts } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -191,7 +192,7 @@ describe("Redis 连接管理页面", () => {
     render(<ConnectionPage onOpenConnection={onOpenConnectionMock} />);
     await openNewConnectionForm();
     fillStandaloneForm();
-    fireEvent.change(screen.getByLabelText("连接拓扑"), { target: { value: "sentinel" } });
+    await selectOption("连接拓扑", "Sentinel");
     fireEvent.change(screen.getByLabelText("Sentinel 主节点名称"), { target: { value: "primary" } });
     fireEvent.change(screen.getByLabelText("Sentinel 种子节点"), { target: { value: "sentinel-a:26379\n[::1]:26380" } });
     fireEvent.change(screen.getByLabelText("Sentinel 用户名"), { target: { value: "watcher" } });
@@ -219,7 +220,7 @@ describe("Redis 连接管理页面", () => {
     fireEvent.click(screen.getByLabelText("启用 SSH 隧道"));
     fireEvent.change(screen.getByLabelText("SSH 主机"), { target: { value: "bastion.example" } });
     fireEvent.change(screen.getByLabelText("SSH 用户名"), { target: { value: "operator" } });
-    fireEvent.change(screen.getByLabelText("SSH 认证方式"), { target: { value: "private_key" } });
+    await selectOption("SSH 认证方式", "Private Key");
     fireEvent.change(screen.getByLabelText("SSH 私钥文件路径"), { target: { value: "/Users/operator/.ssh/id_ed25519" } });
     expect(screen.getByText(/known_hosts/)).toBeInTheDocument();
     fireEvent.click(screen.getByLabelText("启用 TLS"));
@@ -241,7 +242,7 @@ describe("Redis 连接管理页面", () => {
     fireEvent.click(screen.getByLabelText("启用 SSH 隧道"));
     fireEvent.change(screen.getByLabelText("SSH 主机"), { target: { value: "bastion.example" } });
     fireEvent.change(screen.getByLabelText("SSH 用户名"), { target: { value: "operator" } });
-    fireEvent.change(screen.getByLabelText("SSH 认证方式"), { target: { value: "private_key" } });
+    await selectOption("SSH 认证方式", "Private Key");
     fireEvent.click(screen.getByRole("button", { name: "选择 SSH 私钥文件" }));
     await waitFor(() => expect(screen.getByLabelText("SSH 私钥文件路径")).toHaveValue("/Users/operator/.ssh/id_ed25519"));
     expect(pickLocalFileMock).toHaveBeenCalledWith("选择 SSH 私钥文件");
@@ -256,7 +257,7 @@ describe("Redis 连接管理页面", () => {
     await openNewConnectionForm();
     fillStandaloneForm();
     fireEvent.click(screen.getByLabelText("启用 SSH 隧道"));
-    fireEvent.change(screen.getByLabelText("SSH 认证方式"), { target: { value: "private_key" } });
+    await selectOption("SSH 认证方式", "Private Key");
     fireEvent.change(screen.getByLabelText("SSH 私钥文件路径"), { target: { value: "/tmp/existing-key" } });
     fireEvent.click(screen.getByRole("button", { name: "选择 SSH 私钥文件" }));
     await waitFor(() => expect(pickLocalFileMock).toHaveBeenCalled());
@@ -269,7 +270,7 @@ describe("Redis 连接管理页面", () => {
     await openNewConnectionForm();
     fillStandaloneForm();
     fireEvent.click(screen.getByLabelText("启用 SSH 隧道"));
-    fireEvent.change(screen.getByLabelText("SSH 认证方式"), { target: { value: "private_key" } });
+    await selectOption("SSH 认证方式", "Private Key");
     fireEvent.click(screen.getByRole("button", { name: "选择 SSH 私钥文件" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("选择 SSH 私钥文件失败，请重试。");
     expect(screen.getByLabelText("SSH 私钥文件路径")).toHaveValue("");
@@ -282,7 +283,7 @@ describe("Redis 连接管理页面", () => {
     render(<ConnectionPage onOpenConnection={onOpenConnectionMock} />);
     await openNewConnectionForm(); fillStandaloneForm();
     fireEvent.change(screen.getByLabelText("数据库"), { target: { value: "9" } });
-    fireEvent.change(screen.getByLabelText("连接拓扑"), { target: { value: "cluster" } });
+    await selectOption("连接拓扑", "Cluster");
     expect(screen.getByLabelText("数据库")).toHaveValue(0);
     expect(screen.getByLabelText("启用 SSH 隧道")).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Cluster 种子节点"), { target: { value: "[::1]:7000\n[::1]:7000" } });
@@ -302,14 +303,14 @@ describe("Redis 连接管理页面", () => {
   it("Sentinel SSH 密码与 Redis/Sentinel 凭据独立，支持双 TLS", async () => {
     render(<ConnectionPage onOpenConnection={onOpenConnectionMock} />);
     await openNewConnectionForm(); fillStandaloneForm();
-    fireEvent.change(screen.getByLabelText("连接拓扑"), { target: { value: "sentinel" } });
+    await selectOption("连接拓扑", "Sentinel");
     fireEvent.change(screen.getByLabelText("Sentinel 主节点名称"), { target: { value: "primary" } });
     fireEvent.change(screen.getByLabelText("Sentinel 密码"), { target: { value: "sentinel-secret" } });
     fireEvent.change(screen.getByLabelText("密码"), { target: { value: "redis-secret" } });
     fireEvent.click(screen.getByLabelText("启用 SSH 隧道"));
     fireEvent.change(screen.getByLabelText("SSH 主机"), { target: { value: "jump" } });
     fireEvent.change(screen.getByLabelText("SSH 用户名"), { target: { value: "user" } });
-    fireEvent.change(screen.getByLabelText("SSH 认证方式"), { target: { value: "password" } });
+    await selectOption("SSH 认证方式", "Password");
     fireEvent.change(screen.getByLabelText("SSH 密码"), { target: { value: "ssh-secret" } });
     fireEvent.click(screen.getByLabelText("启用 TLS")); fireEvent.click(screen.getByLabelText("Sentinel 启用 TLS"));
     fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
@@ -396,7 +397,7 @@ describe("Redis 连接管理页面", () => {
     fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
     await screen.findByText(/连接成功/);
     expect(testConnectionMock.mock.calls[0][0]).toMatchObject({ clear_ssh_secrets: true, ssh_password: "replacement", profile: { ssh: { has_known_hosts_file: false } } });
-    fireEvent.change(screen.getByLabelText("SSH 认证方式"), { target: { value: "agent" } });
+    await selectOption("SSH 认证方式", "Agent");
     expect(screen.queryByLabelText("SSH 私钥文件路径")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "测试连接" }));
     await waitFor(() => expect(testConnectionMock).toHaveBeenCalledTimes(2));

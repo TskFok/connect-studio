@@ -1,3 +1,4 @@
+import { selectOption } from "@/test/selectOption";
 // @vitest-environment jsdom
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createRef } from "react";
@@ -187,11 +188,8 @@ describe("RedisWorkspace Connect Studio integration", () => {
     fireEvent.change(screen.getByLabelText("连接名称"), { target: { value: "tunnel-redis" } });
     fireEvent.click(screen.getByLabelText("启用 SSH 隧道"));
 
-    const select = await screen.findByLabelText("终端 SSH 主机");
-    fireEvent.click(select);
-    expect(screen.getByRole("listbox")).toHaveAttribute("data-theme", "dark");
-    fireEvent.keyDown(select, { key: "Escape" });
-    fireEvent.change(select, { target: { value: "term-bastion-1" } });
+    await waitFor(() => expect(screen.getByLabelText("终端 SSH 主机")).toBeEnabled());
+    await selectOption("终端 SSH 主机", "prod-bastion (ops@10.0.0.5:2222)");
 
     expect(screen.getByText(/已绑定主机：prod-bastion/)).toBeInTheDocument();
 
@@ -265,7 +263,7 @@ describe("RedisWorkspace Connect Studio integration", () => {
       fireEvent.click(screen.getByLabelText("启用 SSH 隧道"));
 
       expect(await screen.findByText(/终端工作台尚未配置 SSH 主机/)).toBeInTheDocument();
-      expect(screen.getByText("暂无可用终端 SSH 主机")).toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: "终端 SSH 主机" })).toHaveTextContent("暂无可用终端 SSH 主机");
       expect(screen.queryByText(/终端工作台未能启动/)).not.toBeInTheDocument();
     });
 

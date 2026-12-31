@@ -1,4 +1,6 @@
-import Select from "../../components/Select";
+import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
+import { Textarea } from "@/components/ui/textarea";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import Toast from "../../components/Toast";
 import { useConfirmDialog } from "../../components/useConfirmDialog";
@@ -6,10 +8,10 @@ import { useFeedbackState } from "../../components/useFeedbackState";
 import { useTransientFeedback } from "../../components/useTransientFeedback";
 import {
   ConnectionEditorBanner,
+  ConnectionEditorField,
   ConnectionEditorSection,
   ConnectionEditorShell,
 } from "../../../../components/connection-editor/ConnectionEditor";
-import "./connectionForm.css";
 
 import { pickLocalFile } from "../../lib/pickLocalFile";
 import { useRedisWorkspaceContext } from "../../workspaceContext";
@@ -469,6 +471,14 @@ export function ConnectionForm({
   );
   const hasFeedback = Boolean(error || failure || testStatus || hostTrustStatus);
 
+  const terminalSshPlaceholder = terminalSshLoading
+    ? "正在加载终端 SSH 主机…"
+    : terminalSshHosts.length > 0
+      ? "请选择终端 SSH 主机"
+      : terminalSshError
+        ? "无法读取终端 SSH 主机"
+        : "暂无可用终端 SSH 主机";
+
   return (
     <>
       {confirmationDialog}
@@ -483,7 +493,6 @@ export function ConnectionForm({
         subtitle="配置 Redis 连接拓扑、鉴权凭据、SSH 隧道与 TLS 证书。"
         onBack={onCancel}
         backDisabled={busy}
-        className="connection-form-panel"
         onSubmit={(event) => {
           event.preventDefault();
           void handleSave(false);
@@ -541,132 +550,138 @@ export function ConnectionForm({
           description="设置连接名称、部署拓扑、节点地址与访问凭据。"
         >
           <div className="cs-conn-grid">
-            <label className="cs-conn-field">
-              <span className="cs-conn-field-label is-required">连接名称</span>
-              <input
-                className="cs-conn-input"
-                autoCapitalize="off"
-                autoCorrect="off"
-                autoComplete="off"
-                value={values.name}
-                onChange={(event) => updateValue("name", event.target.value)}
-                placeholder="例如：本地 Redis"
-                disabled={busy}
-                required
-              />
-            </label>
+            <ConnectionEditorField label="连接名称" required>
+              {(control) => (
+                <Input
+                  {...control}
+                  autoComplete="off"
+                  value={values.name}
+                  onChange={(event) => updateValue("name", event.target.value)}
+                  placeholder="例如：本地 Redis"
+                  disabled={busy}
+                  required
+                />
+              )}
+            </ConnectionEditorField>
 
-            <label className="cs-conn-field">
-              <span className="cs-conn-field-label">连接拓扑</span>
-              <Select value={values.topology} onChange={(event) => updateValue("topology", event.target.value)} disabled={busy}>
-                <option value="standalone">Standalone</option>
-                <option value="sentinel">Sentinel</option>
-                <option value="cluster">Cluster</option>
-              </Select>
-            </label>
+            <ConnectionEditorField label="连接拓扑">
+              {(control) => (
+                <OptionSelect
+                  {...control}
+                  className="text-[length:var(--cs-font-size-base)]"
+                  value={values.topology}
+                  onChange={(value) => updateValue("topology", value)}
+                  disabled={busy}
+                  options={[
+                    { value: "standalone", label: "Standalone" },
+                    { value: "sentinel", label: "Sentinel" },
+                    { value: "cluster", label: "Cluster" },
+                  ]}
+                />
+              )}
+            </ConnectionEditorField>
           </div>
 
           {values.topology === "standalone" ? (
             <div className="cs-conn-grid is-host-port-db">
-              <label className="cs-conn-field">
-                <span className="cs-conn-field-label is-required">主机</span>
-                <input
-                  className="cs-conn-input is-mono"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  autoComplete="off"
-                  value={values.host}
-                  onChange={(event) => updateValue("host", event.target.value)}
-                  placeholder="127.0.0.1"
-                  disabled={busy}
-                  required
-                />
-              </label>
+              <ConnectionEditorField label="主机" required>
+                {(control) => (
+                  <Input
+                    {...control}
+                    className="font-mono"
+                    autoComplete="off"
+                    value={values.host}
+                    onChange={(event) => updateValue("host", event.target.value)}
+                    placeholder="127.0.0.1"
+                    disabled={busy}
+                    required
+                  />
+                )}
+              </ConnectionEditorField>
 
-              <label className="cs-conn-field">
-                <span className="cs-conn-field-label is-required">端口</span>
-                <input
-                  className="cs-conn-input is-mono"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  type="number"
-                  inputMode="numeric"
-                  min={1}
-                  max={65535}
-                  value={values.port}
-                  onChange={(event) => updateValue("port", event.target.value)}
-                  disabled={busy}
-                  required
-                />
-              </label>
+              <ConnectionEditorField label="端口" required>
+                {(control) => (
+                  <Input
+                    {...control}
+                    className="font-mono"
+                    type="number"
+                    inputMode="numeric"
+                    min={1}
+                    max={65535}
+                    value={values.port}
+                    onChange={(event) => updateValue("port", event.target.value)}
+                    disabled={busy}
+                    required
+                  />
+                )}
+              </ConnectionEditorField>
 
-              <label className="cs-conn-field">
-                <span className="cs-conn-field-label">数据库</span>
-                <input
-                  className="cs-conn-input is-mono"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={15}
-                  value={values.database}
-                  onChange={(event) => updateValue("database", event.target.value)}
-                  disabled={busy}
-                  required
-                />
-              </label>
+              <ConnectionEditorField label="数据库">
+                {(control) => (
+                  <Input
+                    {...control}
+                    className="font-mono"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={15}
+                    value={values.database}
+                    onChange={(event) => updateValue("database", event.target.value)}
+                    disabled={busy}
+                    required
+                  />
+                )}
+              </ConnectionEditorField>
             </div>
           ) : (
             <div className="cs-conn-grid">
-              <label className="cs-conn-field">
-                <span className="cs-conn-field-label">数据库</span>
-                <input
-                  className="cs-conn-input is-mono"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  type="number"
-                  inputMode="numeric"
-                  min={0}
-                  max={15}
-                  value={values.topology === "cluster" ? "0" : values.database}
-                  onChange={(event) => updateValue("database", event.target.value)}
-                  disabled={busy || values.topology === "cluster"}
-                  required
-                />
-              </label>
+              <ConnectionEditorField label="数据库">
+                {(control) => (
+                  <Input
+                    {...control}
+                    className="font-mono"
+                    type="number"
+                    inputMode="numeric"
+                    min={0}
+                    max={15}
+                    value={values.topology === "cluster" ? "0" : values.database}
+                    onChange={(event) => updateValue("database", event.target.value)}
+                    disabled={busy || values.topology === "cluster"}
+                    required
+                  />
+                )}
+              </ConnectionEditorField>
             </div>
           )}
 
           <div className="cs-conn-grid">
-            <label className="cs-conn-field">
-              <span className="cs-conn-field-label">用户名</span>
-              <input
-                className="cs-conn-input is-mono"
-                autoCapitalize="off"
-                autoCorrect="off"
-                autoComplete="username"
-                value={values.username}
-                onChange={(event) => updateValue("username", event.target.value)}
-                placeholder="可选"
-                disabled={busy}
-              />
-            </label>
+            <ConnectionEditorField label="用户名">
+              {(control) => (
+                <Input
+                  {...control}
+                  className="font-mono"
+                  autoComplete="username"
+                  value={values.username}
+                  onChange={(event) => updateValue("username", event.target.value)}
+                  placeholder="可选"
+                  disabled={busy}
+                />
+              )}
+            </ConnectionEditorField>
 
-            <label className="cs-conn-field">
-              <span className="cs-conn-field-label">密码</span>
-              <input
-                className="cs-conn-input"
-                autoCapitalize="off"
-                autoCorrect="off"
-                type="password"
-                autoComplete={initial ? "new-password" : "current-password"}
-                value={values.password}
-                onChange={(event) => updateValue("password", event.target.value)}
-                placeholder={initial?.has_password ? "留空以保留现有密码" : "可选"}
-                disabled={busy}
-              />
-            </label>
+            <ConnectionEditorField label="密码">
+              {(control) => (
+                <Input
+                  {...control}
+                  type="password"
+                  autoComplete={initial ? "new-password" : "current-password"}
+                  value={values.password}
+                  onChange={(event) => updateValue("password", event.target.value)}
+                  placeholder={initial?.has_password ? "留空以保留现有密码" : "可选"}
+                  disabled={busy}
+                />
+              )}
+            </ConnectionEditorField>
           </div>
         </ConnectionEditorSection>
 
@@ -676,22 +691,20 @@ export function ConnectionForm({
             description="数据库固定为 DB 0。种子用于发现完整拓扑，每行一个节点。"
             ariaLabel="Cluster 配置"
           >
-            <label className="cs-conn-field">
-              <span className="cs-conn-field-label">Cluster 种子节点</span>
-              <textarea
-                className="cs-conn-textarea is-mono"
-                autoCapitalize="off"
-                autoCorrect="off"
-                value={values.cluster_nodes}
-                onChange={(event) => updateValue("cluster_nodes", event.target.value)}
-                disabled={busy}
-                rows={4}
-              />
-            </label>
+            <ConnectionEditorField label="Cluster 种子节点">
+              {(control) => (
+                <Textarea
+                  {...control}
+                  className="font-mono"
+                  value={values.cluster_nodes}
+                  onChange={(event) => updateValue("cluster_nodes", event.target.value)}
+                  disabled={busy}
+                  rows={4}
+                />
+              )}
+            </ConnectionEditorField>
             <label className="cs-conn-check">
               <input
-                autoCapitalize="off"
-                autoCorrect="off"
                 type="checkbox"
                 checked={values.cluster_read_from_replicas}
                 onChange={(event) => updateBoolean("cluster_read_from_replicas", event.target.checked)}
@@ -709,63 +722,60 @@ export function ConnectionForm({
             ariaLabel="Sentinel 配置"
           >
             <div className="cs-conn-grid">
-              <label className="cs-conn-field cs-conn-span-full">
-                <span className="cs-conn-field-label">Sentinel 主节点名称</span>
-                <input
-                  className="cs-conn-input is-mono"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  value={values.sentinel_master_name}
-                  onChange={(event) => updateValue("sentinel_master_name", event.target.value)}
-                  disabled={busy}
-                  placeholder="mymaster"
-                />
-              </label>
-              <label className="cs-conn-field cs-conn-span-full">
-                <span className="cs-conn-field-label">Sentinel 种子节点</span>
-                <textarea
-                  className="cs-conn-textarea is-mono"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  value={values.sentinel_nodes}
-                  onChange={(event) => updateValue("sentinel_nodes", event.target.value)}
-                  disabled={busy}
-                  rows={3}
-                />
-              </label>
-              <label className="cs-conn-field">
-                <span className="cs-conn-field-label">Sentinel 用户名</span>
-                <input
-                  className="cs-conn-input is-mono"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  autoComplete="username"
-                  value={values.sentinel_username}
-                  onChange={(event) => updateValue("sentinel_username", event.target.value)}
-                  disabled={busy}
-                  placeholder="可选，与 Redis 用户名独立"
-                />
-              </label>
-              <label className="cs-conn-field">
-                <span className="cs-conn-field-label">Sentinel 密码</span>
-                <input
-                  className="cs-conn-input"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  type="password"
-                  autoComplete="new-password"
-                  value={values.sentinel_password}
-                  onChange={(event) => updateValue("sentinel_password", event.target.value)}
-                  disabled={busy}
-                  placeholder={initial?.sentinel?.has_password ? "留空保留已保存密码" : "可选"}
-                />
-              </label>
+              <ConnectionEditorField label="Sentinel 主节点名称" className="cs-conn-span-full">
+                {(control) => (
+                  <Input
+                    {...control}
+                    className="font-mono"
+                    value={values.sentinel_master_name}
+                    onChange={(event) => updateValue("sentinel_master_name", event.target.value)}
+                    disabled={busy}
+                    placeholder="mymaster"
+                  />
+                )}
+              </ConnectionEditorField>
+              <ConnectionEditorField label="Sentinel 种子节点" className="cs-conn-span-full">
+                {(control) => (
+                  <Textarea
+                    {...control}
+                    className="font-mono"
+                    value={values.sentinel_nodes}
+                    onChange={(event) => updateValue("sentinel_nodes", event.target.value)}
+                    disabled={busy}
+                    rows={3}
+                  />
+                )}
+              </ConnectionEditorField>
+              <ConnectionEditorField label="Sentinel 用户名">
+                {(control) => (
+                  <Input
+                    {...control}
+                    className="font-mono"
+                    autoComplete="username"
+                    value={values.sentinel_username}
+                    onChange={(event) => updateValue("sentinel_username", event.target.value)}
+                    disabled={busy}
+                    placeholder="可选，与 Redis 用户名独立"
+                  />
+                )}
+              </ConnectionEditorField>
+              <ConnectionEditorField label="Sentinel 密码">
+                {(control) => (
+                  <Input
+                    {...control}
+                    type="password"
+                    autoComplete="new-password"
+                    value={values.sentinel_password}
+                    onChange={(event) => updateValue("sentinel_password", event.target.value)}
+                    disabled={busy}
+                    placeholder={initial?.sentinel?.has_password ? "留空保留已保存密码" : "可选"}
+                  />
+                )}
+              </ConnectionEditorField>
             </div>
             {initial?.sentinel?.has_password ? (
               <label className="cs-conn-check">
                 <input
-                  autoCapitalize="off"
-                  autoCorrect="off"
                   type="checkbox"
                   checked={values.clear_sentinel_password}
                   onChange={(event) => updateBoolean("clear_sentinel_password", event.target.checked)}
@@ -776,8 +786,6 @@ export function ConnectionForm({
             ) : null}
             <label className="cs-conn-check">
               <input
-                autoCapitalize="off"
-                autoCorrect="off"
                 type="checkbox"
                 checked={values.sentinel_tls}
                 onChange={(event) => updateBoolean("sentinel_tls", event.target.checked)}
@@ -799,8 +807,6 @@ export function ConnectionForm({
           action={
             <label className="cs-conn-check">
               <input
-                autoCapitalize="off"
-                autoCorrect="off"
                 type="checkbox"
                 checked={values.ssh_enabled}
                 onChange={(event) => updateBoolean("ssh_enabled", event.target.checked)}
@@ -821,59 +827,52 @@ export function ConnectionForm({
               <p className="cs-conn-hint">
                 复用终端工作台已维护的 SSH 主机建立隧道，凭据与主机密钥信任库自动同步，支持 Standalone / Sentinel 与 TLS 组合。
               </p>
-              <div className="cs-conn-field">
-                <span id="redis-terminal-ssh-label" className="cs-conn-field-label">
-                  终端 SSH 主机
-                </span>
-                <div className="cs-conn-path-row">
-                  <Select
-                    aria-labelledby="redis-terminal-ssh-label"
-                    aria-label="终端 SSH 主机"
-                    value={values.ssh_terminal_connection_id}
-                    onChange={(event) => updateValue("ssh_terminal_connection_id", event.target.value)}
-                    disabled={busy || terminalSshLoading}
-                  >
-                    <option value="">
-                      {terminalSshLoading
-                        ? "正在加载终端 SSH 主机…"
-                        : terminalSshHosts.length > 0
-                          ? "请选择终端 SSH 主机"
-                          : terminalSshError
-                            ? "无法读取终端 SSH 主机"
-                            : "暂无可用终端 SSH 主机"}
-                    </option>
-                    {/* 列表读取失败时，仍显示连接里保存的主机。 */}
-                    {terminalSshError && savedTerminalSsh && !selectedTerminalHost ? (
-                      <option value={values.ssh_terminal_connection_id}>
-                        {`${savedTerminalSsh.username}@${savedTerminalSsh.host}:${savedTerminalSsh.port}`}
-                      </option>
-                    ) : null}
-                    {terminalSshHosts.map((host) => (
-                      <option key={host.id} value={host.id}>
-                        {`${host.name} (${host.username}@${host.host}:${host.port})`}
-                      </option>
-                    ))}
-                  </Select>
-                  <button
-                    type="button"
-                    className="cs-conn-btn"
-                    onClick={() => void refreshTerminalSshHosts()}
-                    disabled={busy || terminalSshLoading}
-                  >
-                    {terminalSshLoading ? "刷新中…" : "刷新主机列表"}
-                  </button>
-                  {onOpenTerminalSsh ? (
+              <ConnectionEditorField label="终端 SSH 主机">
+                {(control) => (
+                  <div className="cs-conn-path-row">
+                    <OptionSelect
+                      {...control}
+                      className="min-w-0 flex-1 text-[length:var(--cs-font-size-base)]"
+                      value={values.ssh_terminal_connection_id}
+                      onChange={(value) => updateValue("ssh_terminal_connection_id", value)}
+                      disabled={busy || terminalSshLoading}
+                      placeholder={terminalSshPlaceholder}
+                      clearLabel={terminalSshPlaceholder}
+                      options={[
+                        // 列表读取失败时，仍显示连接里保存的主机。
+                        ...(terminalSshError && savedTerminalSsh && !selectedTerminalHost
+                          ? [{
+                              value: values.ssh_terminal_connection_id,
+                              label: `${savedTerminalSsh.username}@${savedTerminalSsh.host}:${savedTerminalSsh.port}`,
+                            }]
+                          : []),
+                        ...terminalSshHosts.map((host) => ({
+                          value: host.id,
+                          label: `${host.name} (${host.username}@${host.host}:${host.port})`,
+                        })),
+                      ]}
+                    />
                     <button
                       type="button"
-                      className="cs-conn-btn is-ghost"
-                      onClick={() => onOpenTerminalSsh()}
-                      disabled={busy}
+                      className="cs-conn-btn"
+                      onClick={() => void refreshTerminalSshHosts()}
+                      disabled={busy || terminalSshLoading}
                     >
-                      前往终端管理
+                      {terminalSshLoading ? "刷新中…" : "刷新主机列表"}
                     </button>
-                  ) : null}
-                </div>
-              </div>
+                    {onOpenTerminalSsh ? (
+                      <button
+                        type="button"
+                        className="cs-conn-btn is-ghost"
+                        onClick={() => onOpenTerminalSsh()}
+                        disabled={busy}
+                      >
+                        前往终端管理
+                      </button>
+                    ) : null}
+                  </div>
+                )}
+              </ConnectionEditorField>
               {terminalSshError ? (
                 <ConnectionEditorBanner
                   tone="warn"
@@ -908,123 +907,126 @@ export function ConnectionForm({
                 支持 Standalone / Sentinel 与 TLS 组合。首次连接时会提示核对 SSH 主机指纹，确认后保存到主机信任库；无需配置系统 known_hosts。切换认证方式会清除其他方式的凭据。
               </p>
               <div className="cs-conn-grid is-host-port">
-                <label className="cs-conn-field">
-                  <span className="cs-conn-field-label">SSH 主机</span>
-                  <input
-                    className="cs-conn-input is-mono"
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    value={values.ssh_host}
-                    onChange={(event) => updateValue("ssh_host", event.target.value)}
-                    disabled={busy}
-                  />
-                </label>
-                <label className="cs-conn-field">
-                  <span className="cs-conn-field-label">SSH 端口</span>
-                  <input
-                    className="cs-conn-input is-mono"
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    type="number"
-                    min={1}
-                    max={65535}
-                    value={values.ssh_port}
-                    onChange={(event) => updateValue("ssh_port", event.target.value)}
-                    disabled={busy}
-                  />
-                </label>
+                <ConnectionEditorField label="SSH 主机">
+                  {(control) => (
+                    <Input
+                      {...control}
+                      className="font-mono"
+                      value={values.ssh_host}
+                      onChange={(event) => updateValue("ssh_host", event.target.value)}
+                      disabled={busy}
+                    />
+                  )}
+                </ConnectionEditorField>
+                <ConnectionEditorField label="SSH 端口">
+                  {(control) => (
+                    <Input
+                      {...control}
+                      className="font-mono"
+                      type="number"
+                      min={1}
+                      max={65535}
+                      value={values.ssh_port}
+                      onChange={(event) => updateValue("ssh_port", event.target.value)}
+                      disabled={busy}
+                    />
+                  )}
+                </ConnectionEditorField>
               </div>
               <div className="cs-conn-grid">
-                <label className="cs-conn-field">
-                  <span className="cs-conn-field-label">SSH 用户名</span>
-                  <input
-                    className="cs-conn-input is-mono"
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    autoComplete="username"
-                    value={values.ssh_username}
-                    onChange={(event) => updateValue("ssh_username", event.target.value)}
-                    disabled={busy}
-                  />
-                </label>
-                <label className="cs-conn-field">
-                  <span className="cs-conn-field-label">SSH 认证方式</span>
-                  <Select value={values.ssh_auth_method} onChange={(event) => updateValue("ssh_auth_method", event.target.value)} disabled={busy}>
-                    <option value="agent">Agent</option>
-                    <option value="password">Password</option>
-                    <option value="private_key">Private Key</option>
-                  </Select>
-                </label>
-                {values.ssh_auth_method === "password" ? (
-                  <label className="cs-conn-field cs-conn-span-full">
-                    <span className="cs-conn-field-label">SSH 密码</span>
-                    <input
-                      className="cs-conn-input"
-                      autoCapitalize="off"
-                      autoCorrect="off"
-                      type="password"
-                      autoComplete="new-password"
-                      value={values.ssh_password}
-                      onChange={(event) => updateValue("ssh_password", event.target.value)}
+                <ConnectionEditorField label="SSH 用户名">
+                  {(control) => (
+                    <Input
+                      {...control}
+                      className="font-mono"
+                      autoComplete="username"
+                      value={values.ssh_username}
+                      onChange={(event) => updateValue("ssh_username", event.target.value)}
                       disabled={busy}
-                      placeholder="已保存时留空保留"
                     />
-                  </label>
+                  )}
+                </ConnectionEditorField>
+                <ConnectionEditorField label="SSH 认证方式">
+                  {(control) => (
+                    <OptionSelect
+                      {...control}
+                      className="text-[length:var(--cs-font-size-base)]"
+                      value={values.ssh_auth_method}
+                      onChange={(value) => updateValue("ssh_auth_method", value)}
+                      disabled={busy}
+                      options={[
+                        { value: "agent", label: "Agent" },
+                        { value: "password", label: "Password" },
+                        { value: "private_key", label: "Private Key" },
+                      ]}
+                    />
+                  )}
+                </ConnectionEditorField>
+                {values.ssh_auth_method === "password" ? (
+                  <ConnectionEditorField label="SSH 密码" className="cs-conn-span-full">
+                    {(control) => (
+                      <Input
+                        {...control}
+                        type="password"
+                        autoComplete="new-password"
+                        value={values.ssh_password}
+                        onChange={(event) => updateValue("ssh_password", event.target.value)}
+                        disabled={busy}
+                        placeholder="已保存时留空保留"
+                      />
+                    )}
+                  </ConnectionEditorField>
                 ) : null}
                 {values.ssh_auth_method === "private_key" ? (
                   <>
-                    <div className="cs-conn-field cs-conn-span-full">
-                      <span id="ssh-identity-file-label" className="cs-conn-field-label">
-                        SSH 私钥文件路径
-                      </span>
-                      <div className="cs-conn-path-row">
-                        <input
-                          className="cs-conn-input is-mono"
-                          autoCapitalize="off"
-                          autoCorrect="off"
-                          aria-labelledby="ssh-identity-file-label"
-                          value={values.ssh_identity_file}
-                          onChange={(event) => updateValue("ssh_identity_file", event.target.value)}
-                          placeholder="绝对路径，与私钥内容二选一"
+                    <ConnectionEditorField label="SSH 私钥文件路径" className="cs-conn-span-full">
+                      {(control) => (
+                        <div className="cs-conn-path-row">
+                          <Input
+                            {...control}
+                            className="min-w-0 flex-1 font-mono"
+                            value={values.ssh_identity_file}
+                            onChange={(event) => updateValue("ssh_identity_file", event.target.value)}
+                            placeholder="绝对路径，与私钥内容二选一"
+                            disabled={busy}
+                          />
+                          <button
+                            type="button"
+                            className="cs-conn-btn"
+                            onClick={() => void handlePickIdentityFile()}
+                            disabled={busy}
+                            aria-label="选择 SSH 私钥文件"
+                          >
+                            {pickingFile ? "选择中…" : "选择文件"}
+                          </button>
+                        </div>
+                      )}
+                    </ConnectionEditorField>
+                    <ConnectionEditorField label="SSH 私钥内容" className="cs-conn-span-full">
+                      {(control) => (
+                        <Textarea
+                          {...control}
+                          className="font-mono"
+                          value={values.ssh_private_key}
+                          onChange={(event) => updateValue("ssh_private_key", event.target.value)}
+                          disabled={busy}
+                          rows={3}
+                          autoComplete="off"
+                        />
+                      )}
+                    </ConnectionEditorField>
+                    <ConnectionEditorField label="SSH 私钥口令" className="cs-conn-span-full">
+                      {(control) => (
+                        <Input
+                          {...control}
+                          type="password"
+                          autoComplete="new-password"
+                          value={values.ssh_passphrase}
+                          onChange={(event) => updateValue("ssh_passphrase", event.target.value)}
                           disabled={busy}
                         />
-                        <button
-                          type="button"
-                          className="cs-conn-btn"
-                          onClick={() => void handlePickIdentityFile()}
-                          disabled={busy}
-                          aria-label="选择 SSH 私钥文件"
-                        >
-                          {pickingFile ? "选择中…" : "选择文件"}
-                        </button>
-                      </div>
-                    </div>
-                    <label className="cs-conn-field cs-conn-span-full">
-                      <span className="cs-conn-field-label">SSH 私钥内容</span>
-                      <textarea
-                        className="cs-conn-textarea is-mono"
-                        autoCapitalize="off"
-                        autoCorrect="off"
-                        value={values.ssh_private_key}
-                        onChange={(event) => updateValue("ssh_private_key", event.target.value)}
-                        disabled={busy}
-                        rows={3}
-                        autoComplete="off"
-                      />
-                    </label>
-                    <label className="cs-conn-field cs-conn-span-full">
-                      <span className="cs-conn-field-label">SSH 私钥口令</span>
-                      <input
-                        className="cs-conn-input"
-                        autoCapitalize="off"
-                        autoCorrect="off"
-                        type="password"
-                        autoComplete="new-password"
-                        value={values.ssh_passphrase}
-                        onChange={(event) => updateValue("ssh_passphrase", event.target.value)}
-                        disabled={busy}
-                      />
-                    </label>
+                      )}
+                    </ConnectionEditorField>
                   </>
                 ) : null}
               </div>
@@ -1050,8 +1052,6 @@ export function ConnectionForm({
                   ) : null}
                   <label className="cs-conn-check">
                     <input
-                      autoCapitalize="off"
-                      autoCorrect="off"
                       type="checkbox"
                       checked={values.clear_ssh_secrets}
                       onChange={(event) => updateBoolean("clear_ssh_secrets", event.target.checked)}
@@ -1093,8 +1093,6 @@ export function ConnectionForm({
           action={
             <label className="cs-conn-check">
               <input
-                autoCapitalize="off"
-                autoCorrect="off"
                 type="checkbox"
                 aria-label="启用 TLS"
                 checked={values.tls}
@@ -1107,8 +1105,6 @@ export function ConnectionForm({
         >
           <label className="cs-conn-check">
             <input
-              autoCapitalize="off"
-              autoCorrect="off"
               type="checkbox"
               aria-label="验证服务端证书"
               checked={values.verify_server_cert}
@@ -1128,50 +1124,47 @@ export function ConnectionForm({
           ) : null}
 
           <div className="cs-conn-grid">
-            <div className="connection-certificate-block">
-              <label className="cs-conn-field">
-                <span className="cs-conn-field-label">CA 名称</span>
-                <input
-                  className="cs-conn-input"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  autoComplete="off"
-                  aria-label="CA 名称"
-                  value={values.ca_certificate_name}
-                  onChange={(event) =>
-                    updateValue("ca_certificate_name", event.target.value)
-                  }
-                  placeholder="例如：Redis Root CA"
-                  disabled={busy}
-                />
-              </label>
+            <div className="flex min-w-0 flex-col gap-3">
+              <ConnectionEditorField label="CA 名称">
+                {(control) => (
+                  <Input
+                    {...control}
+                    autoComplete="off"
+                    aria-label="CA 名称"
+                    value={values.ca_certificate_name}
+                    onChange={(event) =>
+                      updateValue("ca_certificate_name", event.target.value)
+                    }
+                    placeholder="例如：Redis Root CA"
+                    disabled={busy}
+                  />
+                )}
+              </ConnectionEditorField>
 
-              <label className="cs-conn-field">
-                <span className="cs-conn-field-label">CA 证书</span>
-                <textarea
-                  className="cs-conn-textarea is-mono"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  aria-label="CA 证书"
-                  value={values.ca_certificate}
-                  onChange={(event) =>
-                    updateValue("ca_certificate", event.target.value)
-                  }
-                  placeholder={
-                    initial?.has_ca_certificate
-                      ? "留空以保留现有 CA；正文不会回填"
-                      : "粘贴 -----BEGIN CERTIFICATE----- PEM"
-                  }
-                  rows={3}
-                  disabled={busy}
-                />
-              </label>
+              <ConnectionEditorField label="CA 证书">
+                {(control) => (
+                  <Textarea
+                    {...control}
+                    className="font-mono"
+                    aria-label="CA 证书"
+                    value={values.ca_certificate}
+                    onChange={(event) =>
+                      updateValue("ca_certificate", event.target.value)
+                    }
+                    placeholder={
+                      initial?.has_ca_certificate
+                        ? "留空以保留现有 CA；正文不会回填"
+                        : "粘贴 -----BEGIN CERTIFICATE----- PEM"
+                    }
+                    rows={3}
+                    disabled={busy}
+                  />
+                )}
+              </ConnectionEditorField>
 
               {initial?.has_ca_certificate ? (
                 <label className="cs-conn-check">
                   <input
-                    autoCapitalize="off"
-                    autoCorrect="off"
                     type="checkbox"
                     aria-label="清除已有 CA 证书"
                     checked={values.clear_ca_certificate}
@@ -1185,69 +1178,66 @@ export function ConnectionForm({
               ) : null}
             </div>
 
-            <div className="connection-certificate-block">
-              <label className="cs-conn-field">
-                <span className="cs-conn-field-label">客户端证书名称</span>
-                <input
-                  className="cs-conn-input"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  autoComplete="off"
-                  aria-label="客户端证书名称"
-                  value={values.client_certificate_name}
-                  onChange={(event) =>
-                    updateValue("client_certificate_name", event.target.value)
-                  }
-                  placeholder="启用 mTLS 时填写"
-                  disabled={busy}
-                />
-              </label>
+            <div className="flex min-w-0 flex-col gap-3">
+              <ConnectionEditorField label="客户端证书名称">
+                {(control) => (
+                  <Input
+                    {...control}
+                    autoComplete="off"
+                    aria-label="客户端证书名称"
+                    value={values.client_certificate_name}
+                    onChange={(event) =>
+                      updateValue("client_certificate_name", event.target.value)
+                    }
+                    placeholder="启用 mTLS 时填写"
+                    disabled={busy}
+                  />
+                )}
+              </ConnectionEditorField>
 
-              <label className="cs-conn-field">
-                <span className="cs-conn-field-label">客户端证书</span>
-                <textarea
-                  className="cs-conn-textarea is-mono"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  aria-label="客户端证书"
-                  value={values.client_certificate}
-                  onChange={(event) =>
-                    updateValue("client_certificate", event.target.value)
-                  }
-                  placeholder={
-                    initial?.has_client_certificate
-                      ? "留空以保留现有证书；正文不会回填"
-                      : "粘贴客户端证书 PEM"
-                  }
-                  rows={3}
-                  disabled={busy}
-                />
-              </label>
+              <ConnectionEditorField label="客户端证书">
+                {(control) => (
+                  <Textarea
+                    {...control}
+                    className="font-mono"
+                    aria-label="客户端证书"
+                    value={values.client_certificate}
+                    onChange={(event) =>
+                      updateValue("client_certificate", event.target.value)
+                    }
+                    placeholder={
+                      initial?.has_client_certificate
+                        ? "留空以保留现有证书；正文不会回填"
+                        : "粘贴客户端证书 PEM"
+                    }
+                    rows={3}
+                    disabled={busy}
+                  />
+                )}
+              </ConnectionEditorField>
 
-              <label className="cs-conn-field">
-                <span className="cs-conn-field-label">客户端私钥</span>
-                <textarea
-                  className="cs-conn-textarea is-mono"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  aria-label="客户端私钥"
-                  value={values.client_key}
-                  onChange={(event) => updateValue("client_key", event.target.value)}
-                  placeholder={
-                    initial?.has_client_certificate
-                      ? "留空以保留现有私钥；正文不会回填"
-                      : "粘贴 PKCS#8 / RSA / EC 私钥 PEM"
-                  }
-                  rows={3}
-                  disabled={busy}
-                />
-              </label>
+              <ConnectionEditorField label="客户端私钥">
+                {(control) => (
+                  <Textarea
+                    {...control}
+                    className="font-mono"
+                    aria-label="客户端私钥"
+                    value={values.client_key}
+                    onChange={(event) => updateValue("client_key", event.target.value)}
+                    placeholder={
+                      initial?.has_client_certificate
+                        ? "留空以保留现有私钥；正文不会回填"
+                        : "粘贴 PKCS#8 / RSA / EC 私钥 PEM"
+                    }
+                    rows={3}
+                    disabled={busy}
+                  />
+                )}
+              </ConnectionEditorField>
 
               {initial?.has_client_certificate ? (
                 <label className="cs-conn-check">
                   <input
-                    autoCapitalize="off"
-                    autoCorrect="off"
                     type="checkbox"
                     aria-label="清除已有客户端证书"
                     checked={values.clear_client_certificate}

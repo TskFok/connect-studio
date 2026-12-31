@@ -1,4 +1,8 @@
 import { useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
 import Toast from "../../components/Toast";
 import { useFeedbackState } from "../../components/useFeedbackState";
 import {
@@ -66,19 +70,19 @@ export function ConnectionTagsPanel({
     }
   };
   return (
-    <section className="connection-tags-panel" aria-label={`${connectionName} 连接标签`}>
-      <div className="connection-tags-summary">
+    <section className="grid min-w-0 gap-4" aria-label={`${connectionName} 连接标签`}>
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         {tags.length > 0 ? (
-          <div className="connection-tag-list">
-            {tags.map((tag) => <span key={tag.key}>{tag.key}={tag.value}</span>)}
+          <div className="flex min-w-0 flex-1 flex-wrap gap-2">
+            {tags.map((tag) => <Badge key={tag.key} variant="secondary" className="max-w-full [overflow-wrap:anywhere]">{tag.key}={tag.value}</Badge>)}
           </div>
         ) : (
-          <span className="connection-tags-empty">暂无标签</span>
+          <span className="text-xs text-muted-foreground">暂无标签</span>
         )}
         {!editing && (
-          <button
-            type="button"
-            className="button button-quiet"
+          <Button
+            variant="ghost"
+            size="compact"
             aria-label={`管理标签 ${connectionName}`}
             onClick={() => {
               setDraft(tags.map((tag) => ({ ...tag })));
@@ -87,81 +91,78 @@ export function ConnectionTagsPanel({
             }}
           >
             管理标签
-          </button>
+          </Button>
         )}
       </div>
       {editing && (
         <div
-          className="connection-tags-editor"
+          className="grid min-w-0 gap-4 rounded-sm border border-border bg-background p-4"
           role="group"
           aria-label={`编辑 ${connectionName} 标签`}
           aria-busy={busy}
         >
           {draft.map((tag, index) => (
-            <div className="connection-tag-row" key={index}>
-              <label className="field">
-                <span>标签键 {index + 1}</span>
-                <input
-                  autoCapitalize="off"
-                  autoCorrect="off"
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-3" key={index}>
+              <FormField label={`标签键 ${index + 1}`}>
+                {(control) => <Input
+                  {...control}
+                  size="compact"
                   maxLength={40}
                   value={tag.key}
                   disabled={busy}
                   onChange={(event) => setDraft((current) => current.map((item, i) =>
                     i === index ? { ...item, key: event.target.value } : item,
                   ))}
-                />
-              </label>
-              <label className="field">
-                <span>标签值 {index + 1}</span>
-                <input
-                  autoCapitalize="off"
-                  autoCorrect="off"
+                />}
+              </FormField>
+              <FormField label={`标签值 ${index + 1}`}>
+                {(control) => <Input
+                  {...control}
+                  size="compact"
                   maxLength={120}
                   value={tag.value}
                   disabled={busy}
                   onChange={(event) => setDraft((current) => current.map((item, i) =>
                     i === index ? { ...item, value: event.target.value } : item,
                   ))}
-                />
-              </label>
-              <button
-                type="button"
-                className="button button-quiet"
+                />}
+              </FormField>
+              <Button
+                variant="ghost"
+                size="compact"
                 aria-label={`删除标签 ${index + 1}`}
                 disabled={busy}
                 onClick={() => setDraft((current) => current.filter((_, i) => i !== index))}
               >
                 删除
-              </button>
+              </Button>
             </div>
           ))}
           {error && <Toast kind="error" message={error} resetKey={errorToken} onClose={() => setError(null)} />}
-          <div className="connection-tag-actions">
-            <button
-              type="button"
-              className="button button-secondary"
+          <div className="flex flex-wrap gap-2 border-t border-border pt-4">
+            <Button
+              variant="outline"
+              size="compact"
               disabled={busy || draft.length >= 20}
               onClick={() => setDraft((current) => [...current, { key: "", value: "" }])}
             >
               添加标签
-            </button>
-            <button
-              type="button"
-              className="button button-primary"
+            </Button>
+            <Button
+              size="compact"
               disabled={busy}
               onClick={() => void save()}
             >
               保存标签
-            </button>
-            <button
-              type="button"
-              className="button button-quiet"
+            </Button>
+            <Button
+              variant="ghost"
+              size="compact"
               disabled={busy}
               onClick={() => setEditing(false)}
             >
               取消标签编辑
-            </button>
+            </Button>
           </div>
         </div>
       )}

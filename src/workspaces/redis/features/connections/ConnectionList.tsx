@@ -125,7 +125,7 @@ export function ConnectionList({
 
   return (
     <div
-      className="connection-list"
+      className="grid min-w-0 gap-2"
       aria-label="Redis 连接列表"
       style={{ display: "flex", flexDirection: "column", gap: 20 }}
     >

@@ -32,8 +32,8 @@ function TrendLine({ points, title, memory }: { points: SavedAnalysis[]; title: 
       <path d="M70 20V135H575" fill="none" stroke="currentColor" opacity="0.4" />
       <text x="60" y="30" textAnchor="end" fontSize="11" fill="currentColor">{max.toLocaleString("zh-CN")}</text>
       <text x="60" y="139" textAnchor="end" fontSize="11" fill="currentColor">0</text>
-      <polyline points={coordinates.map((point) => `${point.x},${point.y}`).join(" ")} fill="none" stroke="var(--color-primary)" strokeWidth="2" />
-      {coordinates.map((point, index) => <circle key={points[index].id} cx={point.x} cy={point.y} r="4" fill="var(--color-primary)"><title>{new Date(points[index].saved_at).toLocaleString("zh-CN")}：{values[index].toLocaleString("zh-CN")}</title></circle>)}
+      <polyline points={coordinates.map((point) => `${point.x},${point.y}`).join(" ")} fill="none" stroke="var(--accent)" strokeWidth="2" />
+      {coordinates.map((point, index) => <circle key={points[index].id} cx={point.x} cy={point.y} r="4" fill="var(--accent)"><title>{new Date(points[index].saved_at).toLocaleString("zh-CN")}：{values[index].toLocaleString("zh-CN")}</title></circle>)}
       <text x="70" y="160" fontSize="11" fill="currentColor">{new Date(start).toLocaleString("zh-CN")}</text>
       <text x="570" y="160" textAnchor="end" fontSize="11" fill="currentColor">{new Date(points[points.length - 1].saved_at).toLocaleString("zh-CN")}</text>
     </svg>

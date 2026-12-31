@@ -1,54 +1,22 @@
 /* Connect Studio · Redis 工作台作用域化样式与统一深浅主题映射 */
 
-.redis-workspace-root,
-.redis-portal {
+.redis-workspace-root {
   font-family: var(--sans);
   font-size: var(--cs-font-size-base);
-  color: var(--color-text);
+  color: var(--text-1);
   color-scheme: light;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
 
   --sidebar-width: 224px;
-  --radius-sm: var(--cs-radius-sm);
-  --radius-md: var(--cs-radius-md);
-  --radius-lg: var(--cs-radius-lg);
-  --transition-fast: 160ms ease;
-
-  --color-background: var(--bg-app);
-  --color-surface: var(--surface);
-  --color-surface-raised: var(--surface-2);
-  --color-surface-interactive: var(--surface-3);
-  --color-surface-selected: var(--accent-soft);
-  --color-primary-surface: var(--accent-soft);
-  --color-border: var(--border);
-  --color-border-strong: var(--border-strong);
-  --color-text: var(--text-1);
-  --color-text-strong: var(--text-1);
-  --color-text-code: var(--text-1);
-  --color-muted: var(--text-2);
-  --color-placeholder: var(--text-3);
-  --color-primary: var(--accent);
-  --color-primary-strong: var(--accent-hover);
-  --color-primary-hover: var(--accent-hover);
-  --color-primary-ink: var(--solid-fg);
-  --color-focus: var(--accent);
-  --color-danger: var(--danger);
-  --color-danger-border: var(--danger-border);
-  --color-danger-surface: var(--danger-soft);
-  --color-success-border: var(--ok-border);
-  --color-success-surface: var(--ok-soft);
-  --shadow-panel: var(--shadow-sm);
 
   /* 提高小字号状态文字在浅色状态背景上的对比度。 */
   --status-danger-text: color-mix(in srgb, var(--danger) 70%, var(--text-1));
   --status-success-text: color-mix(in srgb, var(--ok) 70%, var(--text-1));
 }
 
-.redis-workspace-root.theme-dark,
-.redis-portal[data-theme="dark"],
-:root:is([data-theme="dark"], .dark) .redis-portal:not([data-theme]) {
+.redis-workspace-root.theme-dark {
   color-scheme: dark;
 }
 
@@ -62,7 +30,7 @@
   background: transparent;
 }
 
-:where(.redis-workspace-root *, .redis-portal *),
+:where(.redis-workspace-root *),
 :where(.redis-workspace-root) ::before,
 :where(.redis-workspace-root) ::after {
   border-width: 0;
@@ -71,64 +39,62 @@
   box-sizing: border-box;
 }
 
-:where(.redis-workspace-root, .redis-portal) button,
-:where(.redis-workspace-root, .redis-portal) input,
-:where(.redis-workspace-root, .redis-portal) select,
-:where(.redis-workspace-root, .redis-portal) textarea {
+:where(.redis-workspace-root) button,
+:where(.redis-workspace-root) input,
+:where(.redis-workspace-root) textarea {
   font: inherit;
   -webkit-tap-highlight-color: transparent;
 }
 
-:where(.redis-workspace-root, .redis-portal) button,
-:where(.redis-workspace-root, .redis-portal) summary {
+:where(.redis-workspace-root) button,
+:where(.redis-workspace-root) summary {
   touch-action: manipulation;
 }
 
-:where(.redis-workspace-root, .redis-portal) :focus-visible {
-  outline: 1px solid var(--color-focus);
+:where(.redis-workspace-root) :focus-visible {
+  outline: 1px solid var(--accent);
   outline-offset: 1px;
   box-shadow: var(--focus-ring);
 }
 
-:where(.redis-workspace-root, .redis-portal) button:disabled,
-:where(.redis-workspace-root, .redis-portal) input:disabled,
-:where(.redis-workspace-root, .redis-portal) select:disabled,
-:where(.redis-workspace-root, .redis-portal) textarea:disabled {
+:where(.redis-workspace-root) button:disabled,
+:where(.redis-workspace-root) input:disabled,
+:where(.redis-workspace-root) textarea:disabled {
   cursor: not-allowed;
   opacity: 0.55;
 }
 
-:where(.redis-workspace-root, .redis-portal) button {
+:where(.redis-workspace-root) button {
   border: 0;
 }
 
-:where(.redis-workspace-root, .redis-portal) code,
-:where(.redis-workspace-root, .redis-portal) textarea,
-:where(.redis-workspace-root, .redis-portal) input[type="number"] {
+:where(.redis-workspace-root) code,
+:where(.redis-workspace-root) textarea,
+:where(.redis-workspace-root) input[type="number"] {
   font-family: var(--mono);
 }
 
-:where(.redis-workspace-root, .redis-workspace-root *, .redis-portal, .redis-portal *)::-webkit-scrollbar {
+:where(.redis-workspace-root, .redis-workspace-root *)::-webkit-scrollbar {
   width: var(--cs-scrollbar-size);
   height: var(--cs-scrollbar-size);
 }
 
-:where(.redis-workspace-root, .redis-workspace-root *, .redis-portal, .redis-portal *)::-webkit-scrollbar-track {
+:where(.redis-workspace-root, .redis-workspace-root *)::-webkit-scrollbar-track {
   background: transparent;
 }
 
-:where(.redis-workspace-root, .redis-workspace-root *, .redis-portal, .redis-portal *)::-webkit-scrollbar-thumb {
+:where(.redis-workspace-root, .redis-workspace-root *)::-webkit-scrollbar-thumb {
   border: 2px solid transparent;
   border-radius: var(--cs-radius-pill);
   background: var(--scrollbar-thumb);
   background-clip: padding-box;
 }
 
-:where(.redis-workspace-root, .redis-workspace-root *, .redis-portal, .redis-portal *)::-webkit-scrollbar-thumb:hover {
+:where(.redis-workspace-root, .redis-workspace-root *)::-webkit-scrollbar-thumb:hover {
   background-color: var(--scrollbar-thumb-hover);
 }
 
-/* Application shell */
+/* 外壳与侧栏：可拖动、可收起的三列布局，以及 1080px 以下的窄侧栏 */
 
 .redis-workspace-root .app-shell {
   display: grid;
@@ -193,15 +159,11 @@
   box-shadow: var(--pill-shadow);
 }
 
-.redis-workspace-root :is(.app-back-button, .app-navigation-icon) svg {
+.redis-workspace-root :is(.app-back-button, .app-navigation-item) svg {
   width: 16px;
   height: 16px;
   flex: 0 0 16px;
-  fill: none;
-  stroke: currentColor;
   stroke-width: 1.7;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 .redis-workspace-root .app-sidebar-connection {
@@ -269,12 +231,6 @@
 
 .redis-workspace-root .app-navigation-item:focus-visible {
   outline-offset: -2px;
-}
-
-.redis-workspace-root .app-navigation-icon {
-  display: grid;
-  flex: 0 0 16px;
-  place-items: center;
 }
 
 .redis-workspace-root .app-navigation-badge {
@@ -394,14 +350,14 @@
   line-height: 1.3;
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-sidebar-actions {
+:where(.redis-workspace-root) .app-sidebar-actions {
   width: 100%;
   flex-shrink: 0;
   margin-top: auto;
   padding: 8px 4px 5px;
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-sidebar-footer {
+:where(.redis-workspace-root) .app-sidebar-footer {
   display: grid;
   flex-shrink: 0;
   grid-template-columns: auto 1fr;
@@ -414,7 +370,7 @@
   font-size: 11px;
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-status-dot {
+:where(.redis-workspace-root) .app-status-dot {
   display: block;
   width: 7px;
   height: 7px;
@@ -424,7 +380,7 @@
   background: var(--ok);
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-main {
+:where(.redis-workspace-root) .app-main {
   display: flex;
   min-width: 0;
   min-height: 0;
@@ -432,7 +388,7 @@
   overflow: hidden;
 }
 
-:where(.redis-workspace-root, .redis-portal) .workspace {
+:where(.redis-workspace-root) .workspace {
   width: 100%;
   min-width: 0;
   min-height: 0;
@@ -442,7 +398,7 @@
   overflow-y: auto;
 }
 
-:where(.redis-workspace-root, .redis-portal) .workspace.workspace-home {
+:where(.redis-workspace-root) .workspace.workspace-home {
   max-width: 1280px;
   margin-inline: auto;
   padding: 32px 40px 48px;
@@ -450,565 +406,43 @@
   overflow-y: auto;
 }
 
-:where(.redis-workspace-root, .redis-portal) .workspace.workspace-connections {
-  padding: 16px 24px 24px;
+:where(.redis-workspace-root) .workspace.workspace-connections {
+  display: flex;
+  max-width: none;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
 }
 
-:where(.redis-workspace-root, .redis-portal) .app-shell.app-shell-browser,
-:where(.redis-workspace-root, .redis-portal) .app-shell.app-shell-workbench,
-:where(.redis-workspace-root, .redis-portal) .app-shell.app-shell-database,
-:where(.redis-workspace-root, .redis-portal) .app-shell.app-shell-observability {
-  height: 100%;
-  min-height: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .workspace.workspace-browser,
-:where(.redis-workspace-root, .redis-portal) .workspace.workspace-workbench,
-:where(.redis-workspace-root, .redis-portal) .workspace.workspace-database,
-:where(.redis-workspace-root, .redis-portal) .workspace.workspace-observability {
+:where(.redis-workspace-root) .workspace.workspace-browser,
+:where(.redis-workspace-root) .workspace.workspace-workbench,
+:where(.redis-workspace-root) .workspace.workspace-database,
+:where(.redis-workspace-root) .workspace.workspace-observability {
   display: flex;
   flex-direction: column;
   padding-bottom: 24px;
   overflow: hidden;
 }
 
-:where(.redis-workspace-root, .redis-portal) .workspace-browser > .workspace-context,
-:where(.redis-workspace-root, .redis-portal) .workspace-workbench > .workspace-context,
-:where(.redis-workspace-root, .redis-portal) .workspace-database > .workspace-context,
-:where(.redis-workspace-root, .redis-portal) .workspace-observability > .workspace-context {
+:where(.redis-workspace-root) .workspace-browser > .workspace-context,
+:where(.redis-workspace-root) .workspace-workbench > .workspace-context,
+:where(.redis-workspace-root) .workspace-database > .workspace-context,
+:where(.redis-workspace-root) .workspace-observability > .workspace-context {
   flex-shrink: 0;
 }
 
-:where(.redis-workspace-root, .redis-portal) .workspace-context {
+:where(.redis-workspace-root) .workspace-context {
   margin: 0 0 18px;
-  color: var(--color-muted);
+  color: var(--text-2);
   font-family: var(--mono);
   font-size: 10px;
+  overflow-wrap: anywhere;
 }
 
-/* Shared content primitives */
-
-:where(.redis-workspace-root, .redis-portal) .connections-page {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 12px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .page-heading-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 7px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .workspace-context {
-  color: var(--color-muted);
-}
-
-:where(.redis-workspace-root, .redis-portal) .button {
-  display: inline-flex;
-  min-height: var(--cs-control-md);
-  align-items: center;
-  justify-content: center;
-  padding: 6px 12px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
-  font-size: 12px;
-  font-weight: 500;
-  line-height: 1.2;
-  cursor: pointer;
-  transition: border-color var(--transition-fast), color var(--transition-fast),
-    background-color var(--transition-fast), box-shadow var(--transition-fast);
-}
-
-:where(.redis-workspace-root, .redis-portal) .button-primary {
-  border-color: var(--accent-solid);
-  color: var(--color-primary-ink);
-  background: var(--accent-solid);
-}
-
-:where(.redis-workspace-root, .redis-portal) .button-primary:hover:not(:disabled) {
-  border-color: var(--color-primary-hover);
-  background: var(--color-primary-hover);
-}
-
-:where(.redis-workspace-root, .redis-portal) .button-secondary {
-  border-color: var(--color-border-strong);
-  color: var(--color-text);
-  background: transparent;
-}
-
-:where(.redis-workspace-root, .redis-portal) .button-secondary:hover:not(:disabled),
-:where(.redis-workspace-root, .redis-portal) .button-quiet:hover:not(:disabled) {
-  color: var(--color-text-strong);
-  background: var(--side-hover);
-}
-
-:where(.redis-workspace-root, .redis-portal) .button-quiet {
-  border-color: transparent;
-  color: var(--color-muted);
-  background: transparent;
-}
-
-:where(.redis-workspace-root, .redis-portal) .feedback {
-  display: flex;
-  gap: 8px;
-  margin: 16px 0 0;
-  padding: 10px 12px;
-  border: 1px solid;
-  border-radius: var(--radius-sm);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-:where(.redis-workspace-root, .redis-portal) :is(p, div)[role="alert"],
-:where(.redis-workspace-root, .redis-portal) :is(p, div)[role="status"] {
-  margin: 12px 0;
-  padding: 10px 12px;
-  border-left: 2px solid var(--color-border-strong);
-  color: var(--color-muted);
-  background: var(--color-surface-raised);
-  font-size: 12px;
-  line-height: 1.5;
-}
-
-:where(.redis-workspace-root, .redis-portal) :is(p, div)[role="alert"] {
-  border-left-color: var(--color-danger);
-}
-
-:where(.redis-workspace-root, .redis-portal) :is(p, div)[role="status"] {
-  border-left-color: var(--color-primary);
-}
-
-:where(.redis-workspace-root, .redis-portal) .loading-state {
-  margin: 0;
-  padding: 18px 0;
-  color: var(--color-muted);
-  font-size: 12px;
-}
-
-/* Connections */
-
-:where(.redis-workspace-root, .redis-portal) .connections-actions {
-  gap: 8px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connections-actions .button {
-  min-height: 34px;
-  padding: 7px 12px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connections-page > .feedback, :where(.redis-workspace-root, .redis-portal) .connections-page > .loading-state {
-  margin: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connections-empty-filter {
-  align-items: center;
-  text-align: center;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connections-empty-filter h3 {
-  margin: 0;
-  color: var(--color-text-strong);
-  font-size: 16px;
-  font-weight: 500;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connection-list {
-  display: grid;
-  min-width: 0;
-  gap: 8px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connection-form-panel {
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-panel);
-}
-
-:where(.redis-workspace-root, .redis-portal) code {
-  color: var(--color-text-code);
+:where(.redis-workspace-root) code {
+  color: var(--text-1);
   font-family: var(--mono);
   font-size: 11px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connection-tags-panel,
-:where(.redis-workspace-root, .redis-portal) .connection-tags-editor {
-  display: grid;
-  min-width: 0;
-  gap: 16px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connection-tags-summary {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connection-tag-list {
-  display: flex;
-  min-width: 0;
-  flex: 1 1 160px;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connection-tag-list span {
-  max-width: 100%;
-  padding: 4px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  color: var(--color-muted);
-  background: var(--color-surface-raised);
-  font-size: 11px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connection-tags-empty {
-  color: var(--color-placeholder);
-  font-size: 12px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connection-tags-summary > .button {
-  flex-shrink: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connection-tags-editor {
-  padding: 16px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-sm);
-  background: var(--color-background);
-}
-
-:where(.redis-workspace-root, .redis-portal) .connection-tag-row {
-  display: grid;
-  min-width: 0;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
-  align-items: end;
-  gap: 12px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connection-tag-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  padding-top: 16px;
-  border-top: 1px solid var(--color-border);
-}
-
-:where(.redis-workspace-root, .redis-portal) .connection-tags-editor > .feedback {
-  margin: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connection-form-panel {
-  width: 100%;
-  max-width: 920px;
-  padding: 24px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .connection-form {
-  margin-top: 24px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .field {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 6px;
-}
-
-:where(.redis-workspace-root, .redis-portal) .field > span {
-  color: var(--color-text);
-  font-size: 11px;
-  font-weight: 500;
-}
-
-:where(.redis-workspace-root, .redis-portal) .field input:not([type="checkbox"]), :where(.redis-workspace-root, .redis-portal) .field textarea {
-  width: 100%;
-  min-height: var(--cs-control-md);
-  padding: 6px 10px;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  color: var(--color-text);
-  background: var(--color-surface);
-  font-size: 12px;
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast),
-    background-color var(--transition-fast);
-}
-
-:where(.redis-workspace-root, .redis-portal) .field textarea {
-  min-height: 150px;
-  resize: vertical;
-  line-height: 1.55;
-}
-
-:where(.redis-workspace-root, .redis-portal) .field input::placeholder, :where(.redis-workspace-root, .redis-portal) .field textarea::placeholder {
-  color: var(--color-placeholder);
-}
-
-:where(.redis-workspace-root, .redis-portal) .field input:not([type="checkbox"]):hover:not(:disabled), :where(.redis-workspace-root, .redis-portal) .field textarea:hover:not(:disabled) {
-  border-color: var(--color-muted);
-}
-
-:where(.redis-workspace-root, .redis-portal) .field input:not([type="checkbox"]):focus, :where(.redis-workspace-root, .redis-portal) .field textarea:focus {
-  border-color: var(--color-primary);
-  box-shadow: var(--focus-ring);
-}
-
-/* Shared selection controls */
-
-:where(.redis-workspace-root, .redis-portal) .app-select-control {
-  position: relative;
-  display: block;
-  width: 100%;
-  min-width: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-select {
-  display: block;
-  width: 100%;
-  min-width: 0;
-  min-height: 40px;
-  padding: 9px 36px 9px 12px;
-  appearance: none;
-  -webkit-appearance: none;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  color: var(--color-text);
-  background: var(--color-surface-interactive);
-  font-size: 12px;
-  line-height: 1.5;
-  text-overflow: ellipsis;
-  cursor: pointer;
-  transition: border-color var(--transition-fast), box-shadow var(--transition-fast),
-    background-color var(--transition-fast);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-select:hover:not(:disabled) {
-  border-color: var(--color-muted);
-  background: var(--color-surface-raised);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-select:focus-visible,
-:where(.redis-workspace-root, .redis-portal) .app-select[aria-expanded="true"] {
-  border-color: var(--color-primary);
-  box-shadow: var(--focus-ring);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-select-chevron {
-  position: absolute;
-  top: 50%;
-  right: 12px;
-  width: 14px;
-  height: 14px;
-  color: var(--color-muted);
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.75;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-  pointer-events: none;
-  transform: translateY(-50%);
-  transition: transform var(--transition-fast), color var(--transition-fast);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-select[aria-expanded="true"] + .app-select-chevron {
-  color: var(--color-primary);
-  transform: translateY(-50%) rotate(180deg);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-select:disabled + .app-select-chevron {
-  opacity: 0.55;
-}
-
-.redis-portal.app-select-menu, :where(.redis-workspace-root, .redis-portal) .app-select-menu {
-  position: fixed;
-  z-index: 1100;
-  margin: 0;
-  padding: 5px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-lg);
-  color: var(--color-text);
-  background: var(--color-surface);
-  box-shadow: var(--shadow-md);
-  font-size: 12px;
-  line-height: 1.5;
-  list-style: none;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-select-option {
-  display: flex;
-  min-height: 34px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 7px 9px;
-  border-radius: var(--radius-sm);
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-select-option > span {
-  min-width: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-select-option[aria-selected="true"] {
-  color: var(--color-primary);
-  background: var(--color-surface-selected);
-  font-weight: 500;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-select-option[data-active="true"] {
-  color: var(--color-text-strong);
-  background: var(--color-primary-surface);
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-select-option[aria-disabled="true"] {
-  color: var(--color-placeholder);
-  background: transparent;
-  cursor: not-allowed;
-}
-
-:where(.redis-workspace-root, .redis-portal) .app-select-option svg {
-  width: 14px;
-  height: 14px;
-  flex: 0 0 14px;
-  color: var(--color-primary);
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-:where(.redis-workspace-root, .redis-portal) input[type="checkbox"] {
-  display: inline-grid;
-  width: 15px;
-  height: 15px;
-  min-width: 15px;
-  min-height: 15px;
-  flex: 0 0 15px;
-  place-content: center;
-  padding: 0;
-  appearance: none;
-  -webkit-appearance: none;
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-sm);
-  background: var(--color-surface-interactive);
-  vertical-align: middle;
-  cursor: pointer;
-  transition: border-color var(--transition-fast), background-color var(--transition-fast),
-    box-shadow var(--transition-fast);
-}
-
-:where(.redis-workspace-root, .redis-portal) input[type="checkbox"]::before {
-  width: 9px;
-  height: 9px;
-  background: var(--color-primary-ink);
-  clip-path: polygon(10% 42%, 0 55%, 36% 90%, 100% 22%, 85% 9%, 35% 65%);
-  content: "";
-  opacity: 0;
-}
-
-:where(.redis-workspace-root, .redis-portal) input[type="checkbox"]:checked,
-:where(.redis-workspace-root, .redis-portal) input[type="checkbox"]:indeterminate {
-  border-color: var(--color-primary);
-  background: var(--color-primary);
-}
-
-:where(.redis-workspace-root, .redis-portal) input[type="checkbox"]:checked::before,
-:where(.redis-workspace-root, .redis-portal) input[type="checkbox"]:indeterminate::before {
-  opacity: 1;
-}
-
-:where(.redis-workspace-root, .redis-portal) input[type="checkbox"]:indeterminate::before {
-  clip-path: inset(40% 0 round 1px);
-}
-
-:where(.redis-workspace-root, .redis-portal) input[type="checkbox"]:hover:not(:disabled) {
-  border-color: var(--color-primary);
-}
-
-@media (forced-colors: active) {
-  :where(.redis-workspace-root, .redis-portal) .app-select:focus-visible,
-:where(.redis-workspace-root, .redis-portal) .app-select[aria-expanded="true"] {
-    outline: 2px solid Highlight;
-    outline-offset: 2px;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) input[type="checkbox"] {
-    appearance: auto;
-    -webkit-appearance: auto;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) input[type="checkbox"]::before {
-    content: none;
-  }
-
-  :where(.redis-workspace-root, .redis-portal) .app-select-option[data-active="true"] {
-    outline: 1px solid Highlight;
-    outline-offset: -1px;
-  }
-}
-
-/* Query Library and Settings */
-
-/* Browser */
-
-/* Reserve room for row actions before distributing the data columns. */
-
-/* RedisSearch / Query */
-
-/* Workbench */
-
-/* Database overview */
-
-/* Database analysis and instance details */
-
-/* Observability */
-
-:where(.redis-workspace-root, .redis-portal) .observability-status-running {
-  border-color: var(--color-success-border);
-  color: var(--status-success-text);
-  background: var(--color-success-surface);
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-status-stopped {
-  border-color: var(--color-border-strong);
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-status-dot {
-  width: 7px;
-  height: 7px;
-  border: 1px solid currentColor;
-  border-radius: 50%;
-}
-
-:where(.redis-workspace-root, .redis-portal) .observability-status-running .observability-status-dot {
-  background: currentColor;
-}
-
-/* Utility and responsive behavior */
-
-:where(.redis-workspace-root, .redis-portal) .sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
 }
 
 @media (max-width: 1080px) {
@@ -1036,8 +470,7 @@
 
   .redis-workspace-root :is(
     .app-back-label, .app-sidebar-connection, .app-navigation-label, .app-navigation-copy,
-    .app-navigation-badge, .app-sidebar-quick-group,
-    .app-sidebar-actions .shortcuts-trigger-label, .app-sidebar-footer
+    .app-navigation-badge, .app-sidebar-quick-group, .app-sidebar-footer
   ) {
     display: none;
   }
@@ -1057,22 +490,19 @@
     border-top: 1px solid var(--border);
   }
 
-  :where(.redis-workspace-root, .redis-portal) .workspace.workspace-home {
+  :where(.redis-workspace-root) .workspace.workspace-home {
     padding-inline: 24px;
   }
 
-  :where(.redis-workspace-root, .redis-portal) .workspace {
+  :where(.redis-workspace-root) .workspace {
     padding-inline: 24px;
   }
 }
-:where(.redis-workspace-root, .redis-portal) .workspace-context { overflow-wrap: anywhere; }
-:where(.redis-workspace-root, .redis-portal) .connection-form textarea,
-:where(.redis-workspace-root, .redis-portal) .connection-form select { max-width: 100%; }
 
 @media (prefers-reduced-motion: reduce) {
-  :where(.redis-workspace-root, .redis-portal) *,
-:where(.redis-workspace-root, .redis-portal) *::before,
-:where(.redis-workspace-root, .redis-portal) *::after {
+  :where(.redis-workspace-root) *,
+  :where(.redis-workspace-root) *::before,
+  :where(.redis-workspace-root) *::after {
     scroll-behavior: auto !important;
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;

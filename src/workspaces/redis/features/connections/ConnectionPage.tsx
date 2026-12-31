@@ -1,5 +1,8 @@
+import { Plus } from "lucide-react";
 import { useEffect, useImperativeHandle, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { cn } from "@/lib/utils";
+import { helpClass } from "../../components/classNames";
 import { useConfirmDialog } from "../../components/useConfirmDialog";
 import Toast from "../../components/Toast";
 import { useFeedbackState } from "../../components/useFeedbackState";
@@ -380,7 +383,7 @@ export function ConnectionPage({
     : null;
 
   const actions = (
-    <div className="page-heading-actions connections-actions" role="group" aria-label="连接操作">
+    <div className="flex flex-wrap items-center justify-end gap-2" role="group" aria-label="连接操作">
       {!state.loading ? (
         <button
           type="button"
@@ -388,19 +391,7 @@ export function ConnectionPage({
           onClick={handleAdd}
           disabled={Boolean(state.openingId)}
         >
-          <svg
-            width="13"
-            height="13"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.1"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M12 5v14M5 12h14" />
-          </svg>
+          <Plus size={13} aria-hidden="true" />
           <span>新增连接</span>
         </button>
       ) : null}
@@ -409,7 +400,7 @@ export function ConnectionPage({
 
   return (
     <section
-      className={`connections-page${formOpen ? " cs-conn-redis-form-page" : " cs-conn-redis-page"}`}
+      className={cn("flex min-h-0 min-w-0 flex-1 flex-col", formOpen && "overflow-hidden")}
       aria-labelledby={formOpen ? "connection-form-title" : "connections-page-title"}
       aria-busy={
         state.loading || state.saving || Boolean(state.testingId) || Boolean(state.openingId)
@@ -477,7 +468,7 @@ export function ConnectionPage({
             ) : null}
 
             {state.loading ? (
-              <p className="loading-state" role="status" aria-live="polite">
+              <p className={helpClass} role="status" aria-live="polite">
                 正在加载连接…
               </p>
             ) : (
@@ -502,7 +493,6 @@ export function ConnectionPage({
                     headingLevel="h3"
                     title="没有匹配的连接"
                     description="试试其他连接名称，或清除搜索查看全部连接。"
-                    className="connections-empty-filter"
                     action={
                       <button
                         type="button"

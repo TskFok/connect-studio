@@ -12,6 +12,7 @@ import {
   type MouseEvent,
 } from "react";
 
+import { Activity, ArrowLeft, Code2, Database, FileText, Plug, Search, Settings, Table2, type LucideIcon } from "lucide-react";
 import { createPortal } from "react-dom";
 import { Toaster } from "@/components/ui/toaster";
 import { useSidebarResize } from "../../hooks/useSidebarResize";
@@ -76,36 +77,27 @@ interface NavigationItem {
   id: AppSection;
   label: string;
   description: string;
-  icon:
-    | "connections"
-    | "browser"
-    | "search-query"
-    | "workbench"
-    | "database"
-    | "database-analysis"
-    | "observability"
-    | "query-library"
-    | "settings";
+  icon: LucideIcon;
 }
 
 const navigationGroups: { label: string; items: NavigationItem[] }[] = [
   {
     label: "核心工作区",
     items: [
-      { id: "browser", label: "Browser", description: "键浏览", icon: "browser" },
+      { id: "browser", label: "Browser", description: "键浏览", icon: Table2 },
       {
         id: "search-query",
         label: "Search / Query",
         description: "索引与查询",
-        icon: "search-query",
+        icon: Search,
       },
       {
         id: "workbench",
         label: "Workbench",
         description: "命令工作台",
-        icon: "workbench",
+        icon: Code2,
       },
-      { id: "cli", label: "CLI", description: "持久命令会话", icon: "workbench" },
+      { id: "cli", label: "CLI", description: "持久命令会话", icon: Code2 },
     ],
   },
   {
@@ -115,32 +107,32 @@ const navigationGroups: { label: string; items: NavigationItem[] }[] = [
         id: "database",
         label: "Database",
         description: "实例概览",
-        icon: "database",
+        icon: Database,
       },
-      { id: "topology", label: "Cluster 拓扑", description: "节点与槽位", icon: "database" },
+      { id: "topology", label: "Cluster 拓扑", description: "节点与槽位", icon: Database },
       {
         id: "database-analysis",
         label: "数据库分析",
         description: "键空间分析",
-        icon: "database-analysis",
+        icon: Database,
       },
       {
         id: "observability",
         label: "运维观察",
         description: "Slow Log / Pub/Sub / Profiler",
-        icon: "observability",
+        icon: Activity,
       },
       {
         id: "query-library",
         label: "Query Library",
         description: "保存查询",
-        icon: "query-library",
+        icon: FileText,
       },
       {
         id: "settings",
         label: "设置",
         description: "应用偏好",
-        icon: "settings",
+        icon: Settings,
       },
     ],
   },
@@ -151,7 +143,7 @@ const navigationItems: NavigationItem[] = [
     id: "connections",
     label: "连接管理",
     description: "Connections",
-    icon: "connections",
+    icon: Plug,
   },
   ...navigationGroups.flatMap(({ items }) => items),
 ];
@@ -163,76 +155,6 @@ const navigationShortcuts: Partial<Record<AppSection, ShortcutAction["shortcut"]
   "query-library": { key: "4", label: "Ctrl/Cmd+4" },
   settings: { key: ",", label: "Ctrl/Cmd+," },
 };
-
-function NavigationIcon({ type }: { type: NavigationItem["icon"] }) {
-  if (type === "connections") {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <path d="M8 7V4m8 3V4M5 8h14v3a5 5 0 0 1-5 5h-4a5 5 0 0 1-5-5V8Z" />
-        <path d="M8 16v4m8-4v4M8 20h8" />
-      </svg>
-    );
-  }
-
-  if (type === "browser") {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <rect x="4" y="4" width="16" height="16" rx="2" />
-        <path d="M4 9h16M9 9v11M15 9v11" />
-      </svg>
-    );
-  }
-
-  if (type === "search-query") {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <circle cx="10.5" cy="10.5" r="5.5" />
-        <path d="m15 15 5 5" />
-      </svg>
-    );
-  }
-
-  if (type === "database" || type === "database-analysis") {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <ellipse cx="12" cy="6" rx="7" ry="3" />
-        <path d="M5 6v6c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12v6c0 1.7 3.1 3 7 3s7-1.3 7-3v-6" />
-      </svg>
-    );
-  }
-
-  if (type === "query-library") {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <path d="M6 4h12v16H6zM9 8h6M9 12h6M9 16h4" />
-      </svg>
-    );
-  }
-
-  if (type === "observability") {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <path d="M4 17h3l2.3-6 3.1 9 2.4-7H20" />
-        <path d="M4 5h16" />
-      </svg>
-    );
-  }
-
-  if (type === "settings") {
-    return (
-      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <path d="m9.5 4 .7-1h3.6l.7 1 1.2.7 1.2-.2 1.8 1.8-.2 1.2.7 1.2 1 .7v3.6l-1 .7-.7 1.2.2 1.2-1.8 1.8-1.2-.2-1.2.7-.7 1h-3.6l-.7-1-1.2-.7-1.2.2-1.8-1.8.2-1.2-.7-1.2-1-.7V9.4l1-.7.7-1.2-.2-1.2 1.8-1.8 1.2.2L9.5 4Z" />
-        <circle cx="12" cy="11.5" r="2.5" />
-      </svg>
-    );
-  }
-
-  return (
-    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-      <path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14" />
-    </svg>
-  );
-}
 
 export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspaceProps>(
   function RedisWorkspace(
@@ -515,7 +437,6 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
     const contextValue = useMemo<RedisWorkspaceContextValue>(
       () => ({
         active,
-        theme,
         terminalSshEnabled: true,
         terminalSshHosts,
         terminalSshLoading,
@@ -525,7 +446,6 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
       }),
       [
         active,
-        theme,
         terminalSshHosts,
         terminalSshLoading,
         terminalSshError,
@@ -558,13 +478,7 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
             ref={appShell}
             className={`app-shell${
               sidebarCollapsed ? " app-shell-sidebar-collapsed" : ""
-            }${sidebarResizing ? " app-shell-sidebar-resizing" : ""}${
-              isBrowserWorkspace ? " app-shell-browser" : ""
-            }${
-              isWorkbenchWorkspace ? " app-shell-workbench" : ""
-            }${isDatabaseWorkspace ? " app-shell-database" : ""}${
-              isObservabilityWorkspace ? " app-shell-observability" : ""
-            }`}
+            }${sidebarResizing ? " app-shell-sidebar-resizing" : ""}`}
             style={{ "--redis-sidebar-width": `${sidebarWidth}px` } as CSSProperties}
           >
             <aside className="app-sidebar" aria-label="产品侧边栏" inert={sidebarCollapsed}>
@@ -577,9 +491,7 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
                     title="返回连接管理 (Ctrl/Cmd+1)"
                     onClick={handleBackToConnections}
                   >
-                    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-                      <path d="m12 5-7 7 7 7M5 12h14" />
-                    </svg>
+                    <ArrowLeft aria-hidden="true" />
                     <span className="app-back-label">返回连接管理</span>
                   </button>
 
@@ -599,7 +511,7 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
                             return (
                               <button
                                 type="button"
-                                className={`app-navigation-item cs-side-pill${isActive ? " app-navigation-item-active is-on" : ""}`}
+                                className={`app-navigation-item cs-side-pill${isActive ? " is-on" : ""}`}
                                 key={item.id}
                                 data-app-section={item.id}
                                 aria-label={item.label}
@@ -608,9 +520,7 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
                                 title={item.description}
                                 onClick={() => navigateTo(item.id)}
                               >
-                                <span className="app-navigation-icon">
-                                  <NavigationIcon type={item.icon} />
-                                </span>
+                                <item.icon aria-hidden="true" />
                                 <span className="app-navigation-copy">{item.label}</span>
                               </button>
                             );
@@ -631,16 +541,14 @@ export const RedisWorkspace = forwardRef<RedisWorkspaceHandle, RedisWorkspacePro
                           <button
                             type="button"
                             key={item.id}
-                            className={`app-navigation-item cs-side-pill${isActive ? " app-navigation-item-active is-on" : ""}`}
+                            className={`app-navigation-item cs-side-pill${isActive ? " is-on" : ""}`}
                             data-app-section={item.id}
                             aria-label={item.label}
                             aria-current={isActive ? "page" : undefined}
                             title={item.description}
                             onClick={() => navigateTo(item.id)}
                           >
-                            <span className="app-navigation-icon">
-                              <NavigationIcon type={item.icon} />
-                            </span>
+                            <item.icon aria-hidden="true" />
                             <span className="app-navigation-copy">{item.label}</span>
                             {item.id === "connections" && savedProfiles.length > 0 ? (
                               <span className="app-navigation-badge" aria-hidden="true">

@@ -175,7 +175,7 @@ function ExpirationGroups({ groups, totalKeys }: { groups: ExpirationGroup[]; to
                     minWidth: width > 0 ? "4px" : undefined,
                     height: "6px",
                     borderRadius: "999px",
-                    background: "var(--color-primary)",
+                    background: "var(--accent)",
                   }}
                  />
               </li>
