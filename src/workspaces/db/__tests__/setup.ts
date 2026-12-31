@@ -1,4 +1,5 @@
 import "../../../test/setupStorage";
+import "../../../test/drainToasts";
 import "@testing-library/jest-dom/vitest";
 import { configure } from "@testing-library/dom";
 import { act, cleanup } from "@testing-library/react";
