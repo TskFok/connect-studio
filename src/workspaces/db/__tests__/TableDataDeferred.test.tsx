@@ -31,7 +31,7 @@ const { exportedSheets } = vi.hoisted(() => ({
 }));
 
 vi.mock("../services/tauriCommands");
-vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
+vi.mock("../../../services/clipboard", () => ({
   writeText: vi.fn().mockResolvedValue(undefined),
 }));
 vi.mock("../utils/excelExport", () => ({
@@ -39,7 +39,7 @@ vi.mock("../utils/excelExport", () => ({
   exportExcelWithDialog: vi.fn(),
 }));
 
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../../../services/clipboard";
 import { pickSavePath as save } from "../../../services/localPaths";
 import { renderToaster } from "./renderToaster";
 

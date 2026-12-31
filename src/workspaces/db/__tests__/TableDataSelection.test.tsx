@@ -56,11 +56,11 @@ vi.mock("../services/tauriCommands", () => ({
   deleteTableColumnSettings: vi.fn(),
 }));
 
-vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
+vi.mock("../../../services/clipboard", () => ({
   writeText: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../../../services/clipboard";
 
 const mockApi = vi.mocked(api);
 const mockedWriteText = vi.mocked(writeText);

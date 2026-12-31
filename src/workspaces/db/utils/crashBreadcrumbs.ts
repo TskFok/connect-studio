@@ -1,4 +1,4 @@
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../../../services/clipboard";
 import type { RuntimeInfo } from "../types";
 
 const STORAGE_KEY = "db-connect-crash-breadcrumbs";

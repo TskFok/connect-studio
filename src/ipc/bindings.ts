@@ -22,6 +22,8 @@ export const commands = {
 	getStartupFailures: (options?: InvokeOptions) => __TAURI_INVOKE<StartupFailure[]>("get_startup_failures", undefined, options),
 	/** 在系统文件管理器中打开日志目录。目录由后端固定，不接受前端传入路径。 */
 	openLogDirectory: (options?: InvokeOptions) => __TAURI_INVOKE<null>("open_log_directory", undefined, options),
+	/** 把文本写入系统剪贴板。 */
+	writeClipboardText: (text: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("write_clipboard_text", { text }, options),
 	apiInit: (options?: InvokeOptions) => __TAURI_INVOKE<null>("api_init", undefined, options),
 	apiAddHistory: (entry: HistoryInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_add_history", { entry }, options),
 	apiUpdateHistory: (id: number, entry: HistoryInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<null>("api_update_history", { id, entry }, options),

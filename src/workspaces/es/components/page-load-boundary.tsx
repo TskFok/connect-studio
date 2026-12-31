@@ -1,5 +1,5 @@
 import { isTauri } from "@tauri-apps/api/core";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../../../services/clipboard";
 import type { ErrorInfo, ReactNode } from "react";
 import { ScopedErrorBoundary } from "../../../components/workspace-error-boundary/ScopedErrorBoundary";
 import { sanitize } from "../../../utils/logRedaction";

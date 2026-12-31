@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
+vi.mock("../../../services/clipboard", () => ({
   writeText: vi.fn(),
 }));
 
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../../../services/clipboard";
 import {
   copyTextWithBreadcrumb,
   getCrashBreadcrumbs,

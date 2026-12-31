@@ -12,7 +12,6 @@
     "opener:default",
     "store:default",
     "dialog:default",
-    "clipboard-manager:allow-write-text",
     "core:webview:allow-internal-toggle-devtools"
   ]
 }

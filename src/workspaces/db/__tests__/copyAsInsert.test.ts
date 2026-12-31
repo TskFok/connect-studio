@@ -6,11 +6,11 @@ import {
   orderedSelectedColumns,
 } from "../utils/sqlUtils";
 
-vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
+vi.mock("../../../services/clipboard", () => ({
   writeText: vi.fn(),
 }));
 
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../../../services/clipboard";
 
 const mockedWriteText = vi.mocked(writeText);
 

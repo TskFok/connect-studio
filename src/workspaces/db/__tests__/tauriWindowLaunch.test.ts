@@ -29,13 +29,15 @@ describe("Tauri 窗口启动与剪贴板权限配置", () => {
     );
   };
 
-  it("capabilities 允许数据库工作台所需的剪贴板写入与文件对话框权限", () => {
-    expect(readPermissions()).toEqual(
-      expect.arrayContaining([
-        "clipboard-manager:allow-write-text",
-        "dialog:default",
-      ])
-    );
+  it("capabilities 允许数据库工作台所需的文件对话框权限", () => {
+    expect(readPermissions()).toContain("dialog:default");
+  });
+
+  it("capabilities 不开放剪贴板插件自带的命令，避免在非主线程写入导致崩溃", () => {
+    // 写入须走 write_clipboard_text 命令，由 Rust 端切换到主线程执行。
+    expect(
+      readPermissions().filter((p) => p.startsWith("clipboard-manager:"))
+    ).toEqual([]);
   });
 
   it("capabilities 不允许前端直接销毁窗口，避免绕过数据任务未结束的确认", () => {

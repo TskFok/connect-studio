@@ -13,7 +13,7 @@ import { useDatabaseStore } from "../stores/databaseStore";
 import { useTableDataStore } from "../stores/tableDataStore";
 import { useTableUiStore } from "../stores/tableUiStore";
 import { useTableColumnSettingsStore } from "../stores/tableColumnSettingsStore";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../../../services/clipboard";
 import * as api from "../services/tauriCommands";
 import { renderToaster } from "./renderToaster";
 
@@ -30,7 +30,7 @@ vi.mock("../services/tauriCommands", () => ({
   deleteTableColumnSettings: vi.fn(),
 }));
 
-vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({
+vi.mock("../../../services/clipboard", () => ({
   writeText: vi.fn().mockResolvedValue(undefined),
 }));
 

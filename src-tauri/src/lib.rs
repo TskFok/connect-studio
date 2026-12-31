@@ -87,6 +87,7 @@ pub(crate) fn ipc_builder() -> tauri_specta::Builder<tauri::Wry> {
             finish_window_close,
             startup::get_startup_failures,
             shared::logging::open_log_directory,
+            shared::clipboard::write_clipboard_text,
             api_ws::store::api_init,
             api_ws::store::api_add_history,
             api_ws::store::api_update_history,

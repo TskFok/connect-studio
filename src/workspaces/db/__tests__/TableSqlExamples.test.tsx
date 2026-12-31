@@ -7,7 +7,7 @@ import {
   within,
 } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { writeText } from "@tauri-apps/plugin-clipboard-manager";
+import { writeText } from "../../../services/clipboard";
 import { invoke } from "@tauri-apps/api/core";
 import { TableContent } from "../components/table/TableContent";
 import { useConnectionStore } from "../stores/connectionStore";
@@ -15,7 +15,7 @@ import { useDatabaseStore } from "../stores/databaseStore";
 import type { ColumnInfo } from "../types";
 import { renderToaster } from "./renderToaster";
 
-vi.mock("@tauri-apps/plugin-clipboard-manager", () => ({ writeText: vi.fn() }));
+vi.mock("../../../services/clipboard", () => ({ writeText: vi.fn() }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 vi.mock("../components/table/TableData", () => ({ TableData: () => null }));
 vi.mock("../components/table/TableStructure", () => ({
