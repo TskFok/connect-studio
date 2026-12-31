@@ -9,5 +9,3 @@
 :where(.redis-workspace-root, .redis-portal) .aggregate-results table { width: 100%; border-collapse: collapse; text-align: left; font-size: 13px; }
 :where(.redis-workspace-root, .redis-portal) .aggregate-results th,
 :where(.redis-workspace-root, .redis-portal) .aggregate-results td { padding: 10px; border-bottom: 1px solid var(--color-border); }
-@media (max-width: 760px) { :where(.redis-workspace-root, .redis-portal) .aggregate-fields,
-:where(.redis-workspace-root, .redis-portal) .aggregate-reducer { grid-template-columns: 1fr; } }

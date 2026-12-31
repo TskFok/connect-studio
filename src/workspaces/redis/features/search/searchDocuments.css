@@ -21,4 +21,3 @@
 :where(.redis-workspace-root, .redis-portal) .search-vector-query textarea { width: 100%; resize: vertical; font-family: monospace; }
 
 :where(.redis-workspace-root, .redis-portal) .search-field-row { grid-template-columns: minmax(0, 1fr) minmax(120px, 0.6fr) minmax(0, 1fr) auto; }
-@media (max-width: 760px) { :where(.redis-workspace-root, .redis-portal) .search-field-row { grid-template-columns: 1fr; } }
