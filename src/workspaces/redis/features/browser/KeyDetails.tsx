@@ -502,11 +502,12 @@ export function KeyDetails({
 
   return (
     <section
-      className="relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-border bg-surface p-5 shadow-sm [&>*]:shrink-0"
+      className="relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-border bg-surface p-5 shadow-sm"
       aria-labelledby="key-details-title"
       aria-busy={uiBusy}
     >
-      <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-3 pb-2 [&>p]:m-0">
+      {/* 只固定标题行：标签页必须可收缩，内容过长时才会在面板内滚动。 */}
+      <div className="grid shrink-0 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-3 pb-2 [&>p]:m-0">
         <p className={eyebrowClass}>DETAILS</p>
         <h2 id="key-details-title" className="sr-only">键详情</h2>
         <code className="truncate text-foreground" title={displayKey(detail.key)}>{displayKey(detail.key)}</code>
