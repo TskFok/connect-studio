@@ -33,7 +33,10 @@ import {
   historyEntriesFromExecution,
   prependHistoryEntries,
 } from "./workbenchHistory";
-import "./workbenchExtras.css";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { cn } from "@/lib/utils";
+import { dangerNoticeClass, emptyTextClass, eyebrowClass, helpClass, metaClass, pageDescriptionClass, pageHeadingClass, panelClass, panelHeadingClass, statusNoticeClass } from "../../components/classNames";
 
 interface WorkbenchPageProps {
   connectionId: string | null;
@@ -328,44 +331,44 @@ export function WorkbenchPage({
 
   return (
     <section
-      className="workbench-page"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden [&>*]:shrink-0"
       aria-labelledby="workbench-page-title"
       aria-busy={state.loading}
     >
-      <div className="page-heading workbench-page-heading">
+      <div className={pageHeadingClass}>
         <div>
-          <p className="eyebrow">COMMAND WORKSPACE</p>
+          <p className={eyebrowClass}>COMMAND WORKSPACE</p>
           <h2 id="workbench-page-title">Workbench</h2>
-          <p className="page-description">
+          <p className={pageDescriptionClass}>
             执行单条或多条 Redis 命令，查看结构化结果；命令目录和历史只使用本地资源。
           </p>
         </div>
-        <span className="workbench-connection-id">
+        <span className={cn(metaClass, "pt-1")}>
           {hasConnection ? `连接：${normalizedConnectionId}` : "未连接"}
         </span>
       </div>
 
       {!hasConnection ? (
-        <p className="feedback feedback-error" role="status" aria-live="polite">
+        <p role="status" aria-live="polite" className={dangerNoticeClass}>
           请先连接 Redis，再执行命令。
         </p>
       ) : null}
       {historyError ? <Toast kind="error" message={historyError} resetKey={historyErrorToken} onClose={() => setHistoryError(null)} /> : null}
       {state.loading ? (
-        <p className="loading-state" role="status" aria-live="polite">
+        <p role="status" aria-live="polite" className={statusNoticeClass}>
           执行中…
         </p>
       ) : null}
 
-      <div className="workbench-layout">
-        <div className="workbench-command-column">
-          <section className="workbench-command-panel" aria-labelledby="command-input-title">
-            <div className="workbench-panel-heading">
+      <div className="grid min-h-0 min-w-0 flex-[1_1_0] grid-cols-[minmax(300px,0.74fr)_minmax(0,1.26fr)] grid-rows-[minmax(0,1fr)] items-stretch gap-3 overflow-hidden max-[1080px]:grid-cols-[minmax(250px,0.85fr)_minmax(0,1.15fr)]">
+        <div className="relative flex min-h-0 min-w-0 flex-col gap-3 overflow-auto overscroll-contain [&>*]:shrink-0">
+          <section className={cn(panelClass, "flex min-h-0 grow flex-col")} aria-labelledby="command-input-title">
+            <div className={cn(panelHeadingClass, "flex-wrap")}>
               <div>
-                <p className="eyebrow">COMMAND</p>
+                <p className={eyebrowClass}>COMMAND</p>
                 <h2 id="command-input-title">输入命令</h2>
               </div>
-              <span className="panel-hint">
+              <span className={cn(helpClass, "m-0")}>
                 {state.catalogLoading ? "加载本地目录…" : "支持多行批量执行"}
               </span>
             </div>
@@ -385,47 +388,39 @@ export function WorkbenchPage({
               onSelect={handleSuggestionSelect}
             />
             <CommandParameterHelp command={commandHelp} />
-            <label className="command-continue field">
-              <span>
-                <input
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  type="checkbox"
-                  checked={state.continueOnError}
-                  onChange={(event) =>
-                    setState((current) => ({
-                      ...current,
-                      continueOnError: event.target.checked,
-                    }))
-                  }
-                  disabled={state.loading}
-                />
-                批量命令遇错后继续
-              </span>
-            </label>
+            <Checkbox
+              checked={state.continueOnError}
+              onChange={(event) =>
+                setState((current) => ({ ...current, continueOnError: event.target.checked }))
+              }
+              disabled={state.loading}
+              className="mt-2.5 text-xs text-muted-foreground"
+            >
+              批量命令遇错后继续
+            </Checkbox>
           </section>
 
-          <section className="workbench-history-panel" aria-labelledby="command-history-title">
-            <div className="workbench-panel-heading">
+          <section className={cn(panelClass, "flex min-h-0 flex-col")} aria-labelledby="command-history-title">
+            <div className={cn(panelHeadingClass, "flex-wrap")}>
               <div>
-                <p className="eyebrow">HISTORY</p>
+                <p className={eyebrowClass}>HISTORY</p>
                 <h2 id="command-history-title">命令历史</h2>
               </div>
-              <span className="panel-hint">仅保存只读命令，不保存结果</span>
-              <button type="button" className="button button-quiet" disabled={historyBusy || state.loading || state.history.length === 0} onClick={() => void handleDeleteHistory()}>清空历史</button>
+              <span className={cn(helpClass, "m-0")}>仅保存只读命令，不保存结果</span>
+              <Button variant="ghost" size="compact" disabled={historyBusy || state.loading || state.history.length === 0} onClick={() => void handleDeleteHistory()}>清空历史</Button>
             </div>
             {state.history.length > 0 ? (
-              <ol className="workbench-history-list" aria-label="命令历史">
+              <ol className="-mx-1 mb-0 mt-3.5 grid list-none gap-1 px-1" aria-label="命令历史">
                 {state.history.map((entry, index) => (
-                  <li key={`${entry.created_at}-${index}`}>
+                  <li className="flex items-center gap-1.5" key={`${entry.created_at}-${index}`}>
                     <button
                       type="button"
-                      className="workbench-history-button"
+                      className="flex min-h-10 w-full min-w-0 cursor-pointer items-center justify-between gap-2.5 rounded-sm border border-transparent bg-surface-muted px-2.5 py-1.5 text-left text-foreground transition-colors hover:border-primary hover:bg-accent focus-visible:border-primary"
                       onClick={() => handleHistorySelect(entry.command)}
                       aria-label={`回填命令 ${entry.command}`}
                     >
-                      <code>{entry.command}</code>
-                      <time dateTime={entry.created_at}>
+                      <code className="min-w-0 truncate">{entry.command}</code>
+                      <time className={cn(metaClass, "shrink-0")} dateTime={entry.created_at}>
                         {new Date(entry.created_at).toLocaleTimeString("zh-CN", {
                           hour: "2-digit",
                           minute: "2-digit",
@@ -433,12 +428,12 @@ export function WorkbenchPage({
                         })}
                       </time>
                     </button>
-                    <button type="button" className="button button-quiet" disabled={historyBusy || state.loading} aria-label={`删除历史 ${entry.command}`} onClick={() => void handleDeleteHistory(entry)}>删除</button>
+                    <Button variant="ghost" size="compact" disabled={historyBusy || state.loading} aria-label={`删除历史 ${entry.command}`} onClick={() => void handleDeleteHistory(entry)}>删除</Button>
                   </li>
                 ))}
               </ol>
             ) : (
-              <p className="workbench-empty-result">执行过的命令会按最近顺序显示。</p>
+              <p className={emptyTextClass}>执行过的命令会按最近顺序显示。</p>
             )}
           </section>
         </div>

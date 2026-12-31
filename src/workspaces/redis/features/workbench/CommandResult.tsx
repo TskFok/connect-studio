@@ -1,4 +1,3 @@
-import Select from "../../components/Select";
 import Toast from "../../components/Toast";
 import { useFeedbackState } from "../../components/useFeedbackState";
 import { useTransientFeedback } from "../../components/useTransientFeedback";
@@ -11,6 +10,11 @@ import type {
 } from "../../lib/types";
 import { RespTable, RespTree } from "./RespResult";
 import BuiltinVisualization from "./BuiltinVisualization";
+import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
+import { OptionSelect } from "@/components/ui/option-select";
+import { cn } from "@/lib/utils";
+import { codeBlockClass, dangerNoticeClass, emptyTextClass, eyebrowClass, panelClass, panelHeadingClass, tagClass } from "../../components/classNames";
 
 interface CommandResultProps {
   command?: string;
@@ -78,60 +82,61 @@ export function CommandResult({
 
   return (
     <section
-      className="workbench-result-panel"
+      className={cn(panelClass, "relative flex min-h-0 flex-col overflow-auto overscroll-contain [&>*]:shrink-0")}
       role="group"
       aria-label="命令结果"
       aria-live="polite"
     >
-      <div className="workbench-panel-heading">
+      <div className={cn(panelHeadingClass, "flex-wrap")}>
         <div>
-          <p className="eyebrow">RESULT</p>
+          <p className={eyebrowClass}>RESULT</p>
           <h2>命令结果</h2>
         </div>
-        <div className="command-result-actions">
+        <div className="flex items-end justify-end gap-2">
           {result || hasBatchResults ? (
-            <label className="command-result-format field">
-              <span>结果格式</span>
-              <Select
-                aria-label="结果格式"
-                value={format}
-                onChange={(event) =>
-                  onFormatChange?.(event.target.value as WorkbenchResultFormat)
-                }
-              >
-                <option value="raw">Raw</option>
-                <option value="text">Text</option>
-                <option value="json">JSON</option>
-                <option value="tree">树形</option>
-                <option value="table">表格</option>
-              </Select>
-            </label>
+            <FormField label="结果格式" className="min-w-[92px]">
+              {(control) => (
+                <OptionSelect
+                  {...control}
+                  aria-label="结果格式"
+                  value={format}
+                  onChange={(value) => onFormatChange?.(value as WorkbenchResultFormat)}
+                  options={[
+                    { value: "raw", label: "Raw" },
+                    { value: "text", label: "Text" },
+                    { value: "json", label: "JSON" },
+                    { value: "tree", label: "树形" },
+                    { value: "table", label: "表格" },
+                  ]}
+                />
+              )}
+            </FormField>
           ) : null}
           {result || hasBatchResults ? (
-            <button type="button" className="button button-quiet" onClick={() => void handleCopy()}>
+            <Button variant="ghost" size="compact" onClick={() => void handleCopy()}>
               复制结果
-            </button>
+            </Button>
           ) : null}
-          {result ? <span className="command-result-kind">{result.kind}</span> : null}
+          {result ? <span className={cn(tagClass, "uppercase")}>{result.kind}</span> : null}
         </div>
       </div>
 
       {error ? (
-        <div className="feedback feedback-error" role="alert">
+        <div role="alert" className={dangerNoticeClass}>
           <strong>{error.code}</strong>
           <span>{error.message}</span>
         </div>
       ) : hasBatchResults ? (
-        <ol className="command-batch-results" aria-label="批量命令结果">
+        <ol className="mb-0 mt-4 grid list-none gap-2.5 px-1 [&>li]:rounded-sm [&>li]:border [&>li]:border-border [&>li]:bg-surface-subtle [&>li]:p-2.5 [&_pre]:mt-2" aria-label="批量命令结果">
           {batchResults.map((item, index) => (
             <li key={`${item.command}-${index}`}>
-              <div className="command-batch-heading">
+              <div className="flex items-center justify-between gap-2.5 text-[11px] text-muted-foreground [&>code]:overflow-hidden [&>code]:whitespace-pre-wrap">
                 <code>{item.command}</code>
                 <span>{item.error_code ? `错误：${item.error_code}` : "成功"}</span>
               </div>
               {item.result ? <BuiltinVisualization key={`${item.command}-${JSON.stringify(item.result.value)}`} command={item.command} value={item.result.value} /> : null}
               {item.result ? (
-                format === "tree" ? <RespTree key={JSON.stringify(item.result.value)} value={item.result.value} /> : format === "table" ? <RespTable key={JSON.stringify(item.result.value)} value={item.result.value} /> : <pre className="command-result-pre">
+                format === "tree" ? <RespTree key={JSON.stringify(item.result.value)} value={item.result.value} /> : format === "table" ? <RespTable key={JSON.stringify(item.result.value)} value={item.result.value} /> : <pre className={cn(codeBlockClass, "text-[var(--status-success-text)]")}>
                   {formatResult(item.result.value, format)}
                 </pre>
               ) : null}
@@ -143,16 +148,16 @@ export function CommandResult({
         <BuiltinVisualization key={`${command}-${formattedResult}`} command={command} value={result.value} />
         {
         format === "tree" ? <RespTree key={formattedResult} value={result.value} /> : format === "table" ? <RespTable key={formattedResult} value={result.value} /> :
-        <details className="command-result-details" open={!isLargeResult}>
-          <summary className="command-result-summary">
+        <details className="mt-4 border-t border-border" open={!isLargeResult}>
+          <summary className="min-h-10 cursor-pointer py-2.5 text-xs font-medium text-primary">
             {isLargeResult ? "查看完整结果" : "返回值"}
           </summary>
-          <pre className="command-result-pre">{formattedResult}</pre>
+          <pre className={cn(codeBlockClass, "text-[var(--status-success-text)]")}>{formattedResult}</pre>
         </details>
         }
         </>
       ) : (
-        <p className="workbench-empty-result">执行命令后，Redis 返回值会显示在这里。</p>
+        <p className={emptyTextClass}>执行命令后，Redis 返回值会显示在这里。</p>
       )}
       {copyStatus ? <Toast kind="success" message={copyStatus} resetKey={copyStatusToken} onClose={() => setCopyStatus(null)} /> : null}
       {copyFailed ? <Toast kind="error" message="复制失败，请手动复制结果。" resetKey={copyFailedToken} onClose={() => setCopyFailed(false)} /> : null}

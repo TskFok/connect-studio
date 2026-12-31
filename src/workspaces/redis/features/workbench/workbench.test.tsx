@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { selectOption } from "../../../../test/selectOption";
 import { render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -240,7 +241,7 @@ describe("Redis Workbench 工作区", () => {
     fireEvent.click(screen.getByRole("button", { name: "执行" }));
     await screen.findByText(/key/);
 
-    fireEvent.change(screen.getByLabelText("结果格式"), { target: { value: "json" } });
+    await selectOption("结果格式", "JSON");
     expect(screen.getByText(/"nested"/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "复制结果" }));
     await waitFor(() => expect(writeText).toHaveBeenCalled());

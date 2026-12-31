@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { selectOption } from "../../../../test/selectOption";
 import { render } from "../../test/render";
 import { afterEach, describe, expect, it } from "vitest";
 import BuiltinVisualization from "./BuiltinVisualization";
@@ -16,7 +17,7 @@ describe("内置结果图表", () => {
     await openChart();
     expect(screen.getByRole("table", { name: "时间序列数据" })).toHaveTextContent("cpu");
     expect(container.querySelector("svg")?.outerHTML).not.toMatch(/Infinity|NaN|∞/);
-    fireEvent.change(screen.getByRole("combobox", { name: "显示序列" }), { target: { value: "1" } });
+    await selectOption("显示序列", "mem");
     expect(screen.getByRole("table")).toHaveTextContent("mem");
     expect(screen.getByRole("table")).not.toHaveTextContent("cpu");
   });

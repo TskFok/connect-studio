@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { Button } from "@/components/ui/button";
+import { tableClass } from "../../components/classNames";
 
 function scalar(value: unknown): string {
   if (typeof value === "string") return value;
@@ -17,18 +19,18 @@ function RespNode({ label, value, depth = 0 }: { label: string; value: unknown; 
   const children = members(value);
   if (!children) return <li role="treeitem"><code>{label}</code>: <span>{scalar(value)}</span></li>;
   return <li role="treeitem" aria-expanded={expanded}>
-    <button type="button" className="button button-quiet" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+    <Button variant="ghost" size="compact" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
       {expanded ? "▾" : "▸"} {label} · {Array.isArray(value) ? "数组" : "对象"} ({children.length})
-    </button>
+    </Button>
     {expanded ? <ul role="group">
       {children.slice(0, limit).map(([key, item]) => <RespNode key={key} label={key} value={item} depth={depth + 1} />)}
-      {children.length > limit ? <li role="none"><button type="button" className="button button-quiet" onClick={() => setLimit(limit + 100)}>显示更多（剩余 {children.length - limit} 项）</button></li> : null}
+      {children.length > limit ? <li role="none"><Button variant="ghost" size="compact" onClick={() => setLimit(limit + 100)}>显示更多（剩余 {children.length - limit} 项）</Button></li> : null}
     </ul> : null}
   </li>;
 }
 
 export function RespTree({ value }: { value: unknown }) {
-  return <ul role="tree" aria-label="RESP 结果树" className="resp-tree"><RespNode label="$" value={value} /></ul>;
+  return <ul role="tree" aria-label="RESP 结果树" className="py-2.5 pl-4 text-xs leading-[1.8] [overflow-wrap:anywhere] [&_ul]:pl-4 [&_ul]:list-none list-none"><RespNode label="$" value={value} /></ul>;
 }
 
 export function RespTable({ value }: { value: unknown }) {
@@ -36,7 +38,7 @@ export function RespTable({ value }: { value: unknown }) {
   const rows = members(value) ?? [["$", value]];
   return <>
     <div style={{ overflowX: "auto" }}>
-      <table aria-label="RESP 结果表格" className="data-table">
+      <table aria-label="RESP 结果表格" className={tableClass}>
         <thead><tr><th scope="col">索引 / 字段</th><th scope="col">类型</th><th scope="col">返回值</th></tr></thead>
         <tbody>{rows.slice(0, limit).map(([key, item]) => <tr key={key}>
           <th scope="row"><code>{key}</code></th>
@@ -45,6 +47,6 @@ export function RespTable({ value }: { value: unknown }) {
         </tr>)}</tbody>
       </table>
     </div>
-    {rows.length > limit ? <button type="button" className="button button-quiet" onClick={() => setLimit(limit + 100)}>显示更多行（剩余 {rows.length - limit} 行）</button> : null}
+    {rows.length > limit ? <Button variant="ghost" size="compact" onClick={() => setLimit(limit + 100)}>显示更多行（剩余 {rows.length - limit} 行）</Button> : null}
   </>;
 }

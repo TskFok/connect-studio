@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { selectOption } from "../../../../test/selectOption";
 import { expectInToast, render, settleToasts } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import WorkbenchPage from "./WorkbenchPage";
@@ -96,8 +97,8 @@ describe("Workbench 高级交互", () => {
     render(<WorkbenchPage connectionId="local" />);
     fireEvent.change(screen.getByRole("textbox", { name: "Redis 命令" }), { target: { value: "XRANGE stream - +" } });
     fireEvent.click(screen.getByRole("button", { name: "执行" }));
-    const select = await screen.findByRole("combobox", { name: "结果格式" });
-    fireEvent.change(select, { target: { value: "tree" } });
+    await screen.findByRole("combobox", { name: "结果格式" });
+    await selectOption("结果格式", "树形");
     const tree = screen.getByRole("tree", { name: "RESP 结果树" });
     const root = within(tree).getAllByRole("button")[0];
     expect(root).toHaveAttribute("aria-expanded", "true");
@@ -105,9 +106,9 @@ describe("Workbench 高级交互", () => {
     expect(root).toHaveAttribute("aria-expanded", "false");
     fireEvent.click(root);
     expect(tree).toHaveTextContent("null");
-    fireEvent.change(select, { target: { value: "table" } });
+    await selectOption("结果格式", "表格");
     expect(screen.getByRole("table", { name: "RESP 结果表格" })).toHaveTextContent("1700-0");
-    fireEvent.change(select, { target: { value: "json" } });
+    await selectOption("结果格式", "JSON");
     expect(screen.getByRole("group", { name: "命令结果" })).toHaveTextContent('"Ada"');
   });
 

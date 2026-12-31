@@ -41,7 +41,7 @@ export function currentCommandDefinition(command: string, cursor: number, catalo
 export function CommandParameterHelp({ command }: { command?: CommandDefinition }) {
   if (!command) return null;
   return (
-    <section aria-label="当前命令参数" className="command-parameter-help">
+    <section aria-label="当前命令参数" className="mt-3 max-h-[230px] overflow-auto rounded-sm border border-border p-3 text-xs leading-relaxed [overflow-wrap:anywhere] [&_dd]:ml-3 [&_dd]:text-muted-foreground [&_dl]:my-2">
       <strong>{command.name}</strong> · {command.summary}
       <p><code>{command.name} {command.arguments.map((argument) =>
         argument.required ? `<${argument.name}>` : `[${argument.name}]`,
@@ -67,18 +67,18 @@ export function CommandSuggestions({
   }
 
   return (
-    <ul className="command-suggestions" role="listbox" aria-label="命令提示">
+    <ul className="mb-0 mt-2 grid max-h-[190px] list-none gap-1 overflow-y-auto p-0" role="listbox" aria-label="命令提示">
       {suggestions.map((suggestion, index) => (
         <li
           key={suggestion.name}
           role="option"
           aria-selected={index === activeIndex}
-          className={index === activeIndex ? "command-suggestion-active" : undefined}
+          className="flex min-h-[34px] cursor-pointer items-center justify-between gap-3 rounded-sm border border-transparent bg-surface-muted px-2.5 py-1.5 text-[11px] text-muted-foreground hover:border-primary hover:bg-accent hover:text-foreground aria-selected:border-primary aria-selected:bg-accent aria-selected:text-foreground"
           onMouseDown={(event) => event.preventDefault()}
           onClick={() => onSelect(suggestion)}
         >
-          <strong>{suggestion.name}</strong>
-          <span>{suggestion.summary}</span>
+          <strong className="font-mono text-primary">{suggestion.name}</strong>
+          <span className="truncate">{suggestion.summary}</span>
         </li>
       ))}
     </ul>
