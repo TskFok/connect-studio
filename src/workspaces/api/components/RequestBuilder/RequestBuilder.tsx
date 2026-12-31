@@ -339,7 +339,8 @@ export function RequestBuilder({
 
   return (
     <div className="min-h-0 min-w-0 flex-1 overflow-auto overscroll-none rounded-lg border border-border bg-surface">
-      <div className="flex gap-2 p-3">
+      {/* 左右布局下面板较窄，放不下时换行，不压缩地址框。 */}
+      <div className="flex flex-wrap gap-2 p-3">
         {isHttp && (
           <OptionSelect
             className="w-28 shrink-0"
@@ -350,7 +351,7 @@ export function RequestBuilder({
           />
         )}
         <Input
-          className="flex-1"
+          className="min-w-[min(240px,100%)] flex-1"
           aria-label="请求地址"
           value={urlInputValue}
           onFocus={() => setUrlInputFocused(true)}
@@ -381,6 +382,7 @@ export function RequestBuilder({
         <Button
           variant="outline"
           size="compact"
+          className="ml-auto shrink-0"
           title="粘贴 cURL 命令并填充当前请求"
           onClick={() => setCurlImportModalOpen(true)}
           aria-label="导入 cURL 命令"
