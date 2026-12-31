@@ -1,6 +1,6 @@
 # UI 与状态管理技术栈收敛
 
-> 状态：阶段 1（图标统一 + 防扩散护栏）、阶段 2（共享组件库）、阶段 3（db 迁出 antd，antd 已从项目移除）、阶段 4（状态管理按约定收敛）、阶段 5（单一 React root）与阶段 6（Redis 迁移到共享组件库）已完成。剩余的是接口工作台迁移到共享组件库。
+> 状态：阶段 1（图标统一 + 防扩散护栏）、阶段 2（共享组件库）、阶段 3（db 迁出 antd，antd 已从项目移除）、阶段 4（状态管理按约定收敛）、阶段 5（单一 React root）、阶段 6（Redis 迁移到共享组件库）与阶段 7（接口工作台迁移到共享组件库）均已完成。
 
 ## 1. 现状（2026-12）
 
@@ -10,7 +10,7 @@
 | Elasticsearch `es` | 共享组件库 `src/components/ui`（紧凑尺寸档） | lucide | zustand（业务状态，每个 Provider 一份）+ react-query（集群查询）；Context 只传递 store 与动作 |
 | 数据库 `db` | 共享组件库 `src/components/ui` | lucide | zustand（10 个 store）+ react-query（对象信息） |
 | Redis `redis` | 共享组件库 `src/components/ui` | lucide | 组件内 state + 轻量 Context（评估见阶段 6） |
-| 接口 `api` | 手写 CSS | 内联 SVG | zustand（4 个 store）+ react-query（历史、收藏、项目树） |
+| 接口 `api` | 共享组件库 `src/components/ui` | lucide | zustand（4 个 store）+ react-query（历史、收藏、项目树） |
 
 外壳是 `src/views/AppShell.tsx`，与五个工作台在同一个 React root 中；全应用只有 `src/main.tsx` 调用一次 `createRoot`。结构与约定见阶段 5。
 
@@ -171,7 +171,6 @@ main.tsx                      查询启动失败的工作台，createShell，唯
 | 备份与功能介绍用原生 `<dialog>`，由 ref 打开 | 位于浏览器顶层，自行使背景不可操作；换成共享 `Dialog` 会改动工作台节点的 `aria-hidden` 与滚动状态，外观也会变 |
 | 主题写到 `<html>`（`shell.ts` 的 `applyTheme`） | `<html>` 不在 React 树中；要先写入再通知界面，工作台的 effect 才能读到新的 CSS 变量 |
 | `main.tsx` 插入工具类样式、添加 `is-mac-tauri` | 渲染之前执行一次，与界面状态无关 |
-| `utils/dom.ts` 的 `toast` | 只有接口工作台的环境按钮提示在用；改用共享 `Toaster` 会改变外观，随接口工作台迁移到共享组件库时处理 |
 
 ### 阶段 6：Redis 迁移到共享组件库（已完成）
 
@@ -227,6 +226,44 @@ main.tsx                      查询启动失败的工作台，createShell，唯
 - Radix 的弹层顺序是全应用共用的，只有最上层响应 Escape。外壳用 `WorkspaceVisibleContext` 告诉各工作台当前是否显示，`WorkspaceDialog` 随工作台隐藏时退出弹层顺序，重新显示时再加入：其他工作台的 Escape 不会关掉看不见的弹窗，也不会被它占用。直接使用 Radix 的弹层（`Dialog`、菜单、下拉）没有这层处理。
 
 体积（未压缩）：首次打开 Redis 的 JS 由 125.7 KB 减为 115.8 KB，CSS 由 119.4 KB 减为 10.0 KB。工具类样式随入口加载，因此入口 JS 由 407 KB 增为 430 KB（gzip 126 KB → 130 KB）。首次打开 Redis 与应用启动的耗时没有可测量的变化。
+
+### 阶段 7：接口工作台迁移到共享组件库（已完成）
+
+按弹窗、历史与收藏、项目树、请求编辑与项目全局、响应区与流式消息、外壳的顺序迁移，每个功能域单独提交，迁完即删除对应的旧样式。接口工作台的 CSS 由 4 个文件 3,482 行减为 1 个文件 150 行，只剩作用域基础规则、滚动条与 JSON 语法着色。自制的 `Modal`、`FileSelectModal`、`FastTooltip`、`useEscapeToClose`、`useEnterToConfirm`、手绘图标以及 `utils/dom.ts` 的 `toast` 都已删除。
+
+共用约定：
+
+- 弹窗用 `components/dialogs/ApiDialog`：在 `WorkspaceDialog` 之外，把关闭函数登记到 `ApiDialogContext`，供 `ApiWorkspaceHandle.closeModals` 统一关闭，工作台隐藏时同样有效；
+- 需要 Enter 确认的弹窗传 `onConfirm`。共享弹窗忽略 Shift+Enter、长按产生的重复按键、输入法组字、多行输入框和按钮上的 Enter；长按时仍阻止默认行为，因此用键盘打开弹窗不会连带确认。`ConfirmDialog` 不响应 Enter，所以这里的删除确认没有使用它；
+- 参数、Header、Body 字段与共享变量共用 `components/KeyValueTable`，行内二选一（文本/文件、Params/Body）用 `RowToggle`；
+- HTTP 与流式响应共用的错误日志、空状态和展开按钮在 `components/ResponsePanelParts`；
+- 悬停说明一律用原生 `title`，页面级重复的类名在 `components/classNames.ts`；
+- 快捷键是否让位由 `lib/shortcutScope` 判断：宿主弹窗、命令面板、展开的下拉列表优先，其次是最上层的工作台弹窗；
+- 环境按钮的提示用共享 `Toaster`，容器在 `views/api.tsx`，挂到 body。提示使用固定 id，连续触发只更新同一条。
+
+标签页内容切换后会卸载，但不影响数据：请求草稿、响应与流式消息在 store 中，未发送的 WebSocket 消息在 `RequestBuilder` 中，连接由 `ApiWorkspace` 中的 hook 持有。
+
+保留手写的部分：
+
+| 位置 | 理由 |
+| --- | --- |
+| `ResponseJsonView` 与 `apix-json-*` 样式 | 响应可能有大量节点，共享组件中没有对应的树；着色类名由 JSON 视图按类型指定 |
+| 响应搜索的逐行高亮 | 每行只有文本与 `<mark>`，不需要控件 |
+| 流式消息的虚拟列表 | 长连接消息多，要跟随末尾并按消息缓存高度 |
+| 项目树、历史、收藏、键值表格的行内按钮与复选框 | 行数多，用原生元素加 `classNames.ts` 的类名，避免逐行挂载 Radix 或计算样式变体；项目树沿用原有的 dnd-kit 拖放 |
+| Body 类型的单选框 | 共享组件库没有单选组件，也只有这一处使用 |
+| 侧栏标签、协议切换 | 使用外壳共用的 `cs-segmented`、`cs-side-resizer`、`cs-sheet`，与顶栏导航外观一致 |
+| 系统对话框 `confirm`、`message` | 删除历史、收藏、环境与导入导出结果仍用系统对话框。它们会阻塞窗口，换成页面内弹窗会改变操作顺序，不属于控件替换 |
+
+请求状态没有改动。历史、收藏、项目树在阶段 4 已改用 react-query，其余评估后保留：
+
+| 位置 | 理由 |
+| --- | --- |
+| `requestStore`、`responseStore`、项目树搜索 | 见阶段 4 |
+| 发送请求、SSE、WebSocket 的 hook | 由用户触发、可取消的操作与持续连接，不是查询 |
+| `useProjectEnvironmentEditor` | 防抖自动保存的草稿，备份前要能立即写入，写入顺序由 `requestStore` 保证 |
+
+体积（未压缩）：首次打开接口工作台的 JS 由 198.6 KB 减为 182.4 KB，CSS 由 73.6 KB 减为 4.1 KB；入口 JS 由 431.2 KB 增为 434.2 KB，入口 CSS 由 72.3 KB 减为 71.9 KB。首次打开接口工作台的耗时中位数由 73 ms 变为 62 ms（各 10 次，模拟后端），应用启动耗时没有可测量的变化。
 
 ## 4. 不做什么
 

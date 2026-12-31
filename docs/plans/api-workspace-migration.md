@@ -1,5 +1,7 @@
 # 接口工作台（API Workspace）完整功能搬运计划
 
+> 本文记录最初迁入时的方案。界面后来改用共享组件库，文中的 `Modal`、`FileSelectModal`、`FastTooltip`、`styles/tokens.css` 等已删除，现状见 [UI 与状态管理技术栈收敛](./ui-stack-convergence.md) 阶段 7。
+
 > 参考来源：`/Volumes/CaseSensitive/workspace/myself/apix`（v1.3.5）  
 > 目标工程：`/Volumes/CaseSensitive/workspace/myself/connect-studio`  
 > 目标是将 HTTP、WebSocket 和 SSE 调试能力整合到 Connect Studio 的接口工作台。项目迁移使用整体加密备份，外部接口定义通过 OpenAPI / Swagger 导入，分享文档使用脱敏 HTML。
