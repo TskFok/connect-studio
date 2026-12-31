@@ -76,3 +76,25 @@ export const dataTableClass = `${tableClass} min-w-[620px] [&_:is(th,td)]:whites
 
 export const fieldsetClass =
   "m-0 min-w-0 rounded-sm border border-border p-3 [&>legend]:px-1.5 [&>legend]:text-[11px] [&>legend]:text-muted-foreground";
+
+/** 卡片标题行：标题 + 右侧命令名。 */
+export const cardHeadingClass =
+  "flex items-center justify-between gap-2.5 [&>h4]:m-0 [&>h4]:min-w-0 [&>h4]:text-sm [&>h4]:font-medium [&>h4]:[overflow-wrap:anywhere] [&>span]:font-mono [&>span]:text-[11px] [&>span]:text-primary";
+
+/** 表格中的键值内容，限制宽度并保留换行。 */
+export const valueCodeClass =
+  "inline-block max-w-[min(360px,42vw)] overflow-hidden text-ellipsis whitespace-pre-wrap break-words align-top";
+
+/** 分区标题行：标题与说明在左，操作在右。 */
+export const sectionHeadingClass =
+  "flex flex-wrap items-center justify-between gap-2.5 [&>div]:grid [&>div]:min-w-0 [&>div]:gap-1.5 [&_:is(h3,h4)]:m-0 [&_:is(h3,h4)]:text-sm [&_:is(h3,h4)]:font-semibold";
+
+/** 正文说明。 */
+export const noteClass =
+  "m-0 text-xs leading-normal text-muted-foreground [overflow-wrap:anywhere]";
+
+/** 最后一列为操作按钮的表格。 */
+export const actionTableClass = `${tableClass} [&_:is(th,td):last-child]:w-px [&_:is(th,td):last-child]:whitespace-nowrap [&_td]:align-middle [&_th]:whitespace-nowrap`;
+
+/** 带边框、可滚动的表格容器。 */
+export const boxedTableWrapClass = "min-w-0 overflow-auto rounded-sm border border-border";

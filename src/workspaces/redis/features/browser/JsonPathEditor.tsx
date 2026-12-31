@@ -10,6 +10,12 @@ import type {
 } from "../../lib/types";
 import { formatJsonValue, formatTtl } from "./browserState";
 import { JsonTree } from "./JsonTree";
+import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+import { cardClass, eyebrowClass, formActionsClass, helpClass, panelHeadingClass, tagClass } from "../../components/classNames";
 
 export type JsonPathMutation =
   | { kind: "set"; path: string; value: JsonValue }
@@ -218,14 +224,14 @@ export function JsonPathEditor({
       : operationErrorToken;
 
   return (
-    <section className="json-path-editor" aria-labelledby="json-path-editor-title" aria-busy={busy}>
+    <section className="grid gap-3.5" aria-labelledby="json-path-editor-title" aria-busy={busy}>
       {confirmationDialog}
-      <div className="editor-heading">
+      <div className={cn(panelHeadingClass, "items-center")}>
         <div>
-          <p className="eyebrow">JSON PATH</p>
+          <p className={eyebrowClass}>JSON PATH</p>
           <h3 id="json-path-editor-title">路径编辑器</h3>
         </div>
-        <span className="editor-type">json</span>
+        <span className={cn(tagClass, "uppercase")}>json</span>
       </div>
 
       <JsonTree value={value} selectedPath={path} busy={busy} onSelect={(node) => {
@@ -238,44 +244,45 @@ export function JsonPathEditor({
         setReadResult(null);
       }} />
 
-      {blockedReason ? <p className="browser-helper" role="status">{blockedReason}</p> : null}
+      {blockedReason ? <p className={helpClass} role="status">{blockedReason}</p> : null}
 
-      <label className="field">
-        <span>JSON Path</span>
-        <input
-          autoCapitalize="off"
-          autoCorrect="off"
-          aria-label="JSON Path"
-          value={path}
-          onChange={(event) => {
-            readRequestRef.current += 1;
-            setPath(event.target.value);
-            setBlockedReason(null);
-            setValidationError(null);
-            setOperationError(null);
-            setReadResult(null);
-          }}
-          disabled={busy}
-          spellCheck={false}
-        />
-      </label>
+      <FormField label="JSON Path">
+        {(control) => (
+          <Input
+            {...control}
+            size="compact"
+            aria-label="JSON Path"
+            value={path}
+            onChange={(event) => {
+              readRequestRef.current += 1;
+              setPath(event.target.value);
+              setBlockedReason(null);
+              setValidationError(null);
+              setOperationError(null);
+              setReadResult(null);
+            }}
+            disabled={busy}
+          />
+        )}
+      </FormField>
 
-      <label className="field">
-        <span>路径 JSON 值</span>
-        <textarea
-          autoCapitalize="off"
-          autoCorrect="off"
-          aria-label="路径 JSON 值"
-          value={jsonDraft}
-          onChange={(event) => {
-            setJsonDraft(event.target.value);
-            setValidationError(null);
-            setOperationError(null);
-          }}
-          disabled={busy}
-          spellCheck={false}
-        />
-      </label>
+      <FormField label="路径 JSON 值">
+        {(control) => (
+          <Textarea
+            {...control}
+            size="compact"
+            className="min-h-[132px] font-mono"
+            aria-label="路径 JSON 值"
+            value={jsonDraft}
+            onChange={(event) => {
+              setJsonDraft(event.target.value);
+              setValidationError(null);
+              setOperationError(null);
+            }}
+            disabled={busy}
+          />
+        )}
+      </FormField>
 
       {visibleError ? <Toast
         kind="error"
@@ -285,8 +292,8 @@ export function JsonPathEditor({
       /> : null}
 
       {readResult ? (
-        <div className="json-path-result">
-          <div className="json-path-result-meta">
+        <div className={cn(cardClass, "gap-2 [&>pre]:m-0 [&>pre]:max-h-[220px] [&>pre]:overflow-auto [&>pre]:whitespace-pre-wrap [&>pre]:break-words [&>pre]:font-mono [&>pre]:text-xs [&>pre]:leading-normal")}>
+          <div className="flex flex-wrap gap-x-3.5 gap-y-2 text-[11px] text-muted-foreground">
             <span>路径：{readResult.path}</span>
             <span>TTL：{formatTtl(readResult.ttl_ms)}</span>
           </div>
@@ -294,39 +301,38 @@ export function JsonPathEditor({
         </div>
       ) : null}
 
-      <div className="editor-actions json-path-actions">
-        <button
-          type="button"
-          className="button button-secondary"
+      <div className={cn(formActionsClass, "justify-start")}>
+        <Button
+          variant="outline"
+          size="compact"
           onClick={() => void handleRead()}
           disabled={busy || blockedReason !== null}
         >
           读取路径
-        </button>
-        <button
-          type="button"
-          className="button button-primary"
+        </Button>
+        <Button
+          size="compact"
           onClick={() => void mutate("set")}
           disabled={busy || blockedReason !== null}
         >
           保存路径
-        </button>
-        <button
-          type="button"
-          className="button button-secondary"
+        </Button>
+        <Button
+          variant="outline"
+          size="compact"
           onClick={() => void mutate("append")}
           disabled={busy || blockedReason !== null}
         >
           数组追加
-        </button>
-        <button
-          type="button"
-          className="button button-danger"
+        </Button>
+        <Button
+          variant="destructive-outline"
+          size="compact"
           onClick={() => void mutate("delete")}
           disabled={busy || blockedReason !== null}
         >
           删除路径
-        </button>
+        </Button>
       </div>
     </section>
   );

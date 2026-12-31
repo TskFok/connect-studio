@@ -110,7 +110,7 @@ describe("VectorSetDetails", () => {
     else if (change === "连接") view.rerender(<VectorSetDetails connectionId="remote" keyName="embeddings" />);
     else if (change === "禁用") view.rerender(<VectorSetDetails connectionId="local" keyName="embeddings" disabled />);
     else if (change === "选择") fireEvent.click(screen.getByLabelText("选择元素 two"));
-    else fireEvent.click(screen.getByRole("tab", { name: "相似度搜索" }));
+    else fireEvent.mouseDown(screen.getByRole("tab", { name: "相似度搜索" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(deleteVectorSetElementsMock).not.toHaveBeenCalled();
   });

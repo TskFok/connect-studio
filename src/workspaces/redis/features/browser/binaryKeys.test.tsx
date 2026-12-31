@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { render } from "../../test/render";
+import { selectOption } from "@/test/selectOption";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { invoke } from "@tauri-apps/api/core";
 import KeyList from "./KeyList";
@@ -39,12 +40,12 @@ describe("二进制键浏览与操作", () => {
       return undefined;
     });
     render(<KeyDetails connectionId="local" detail={{ key: keyFromBytes(bytesFromInput(hex, "hex")), key_type: "string", ttl_ms: -1, value: { String: { value: "" } } }} loading={false} onDeleted={vi.fn()} onDetailChange={vi.fn()} />);
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     await waitFor(() => expect(screen.getByLabelText("新键名编码")).toBeEnabled());
     expect(screen.getByLabelText("新键名")).toHaveValue(hex);
-    fireEvent.change(screen.getByLabelText("新键名编码"), { target: { value: "utf8" } });
+    await selectOption("新键名编码", "UTF-8");
     expect(await screen.findByRole("alert")).toHaveTextContent("换行");
-    expect(screen.getByLabelText("新键名编码")).toHaveValue("hex");
+    expect(screen.getByLabelText("新键名编码")).toHaveTextContent("Hex");
     expect(screen.getByLabelText("新键名")).toHaveValue(hex);
   });
   it("重命名编辑器保留原始字节、拒绝非法Hex并允许空键名", async () => {
@@ -55,9 +56,9 @@ describe("二进制键浏览与操作", () => {
       return undefined;
     });
     render(<KeyDetails connectionId="local" detail={{ key, key_type: "string", ttl_ms: -1, value: { String: { value: "" } } }} loading={false} onDeleted={vi.fn()} onDetailChange={vi.fn()} />);
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     await waitFor(() => expect(screen.getByLabelText("新键名")).toBeEnabled());
-    expect(screen.getByLabelText("新键名编码")).toHaveValue("hex");
+    expect(screen.getByLabelText("新键名编码")).toHaveTextContent("Hex");
     expect(screen.getByLabelText("新键名")).toHaveValue("ff 00");
     fireEvent.change(screen.getByLabelText("新键名"), { target: { value: "f" } });
     fireEvent.click(screen.getByRole("button", { name: "重命名" }));

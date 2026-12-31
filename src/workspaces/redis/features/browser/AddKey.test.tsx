@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { render, settleToasts } from "../../test/render";
+import { selectOption } from "@/test/selectOption";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { CreateArrayInput, CreateKeyInput, CreateVectorSetInput, KeyValue, RedisValue } from "../../lib/types";
@@ -33,8 +34,13 @@ function renderAddKey(busy = false) {
   return { onCreated };
 }
 
-function chooseKind(kind: string) {
-  fireEvent.change(screen.getByLabelText("数据类型"), { target: { value: kind } });
+const kindLabels: Record<string, string> = {
+  string: "String", hash: "Hash", list: "List", set: "Set", zset: "Sorted Set",
+  json: "JSON", stream: "Stream", array: "Array", vectorset: "Vector Set",
+};
+
+async function chooseKind(kind: string) {
+  await selectOption("数据类型", kindLabels[kind]!);
 }
 
 function fillExample() {
@@ -115,10 +121,10 @@ describe("AddKey 示例数据", () => {
     ["stream", "Stream"],
   ])("填充 %s 示例后显式提交合法的 %s 数据", async (kind, dtoKind) => {
     const { onCreated } = renderAddKey();
-    chooseKind(kind);
+    await chooseKind(kind);
     fillExample();
 
-    expect(screen.getByLabelText("数据类型")).toHaveValue(kind);
+    expect(screen.getByLabelText("数据类型")).toHaveTextContent(kindLabels[kind]!);
     expect((screen.getByLabelText("键名") as HTMLInputElement).value).toMatch(new RegExp(`^example:${kind}:.+`));
     expect(screen.getByLabelText("TTL（毫秒，可选）")).toHaveValue(null);
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));
@@ -133,15 +139,15 @@ describe("AddKey 示例数据", () => {
 
   it.each(["contiguous", "sparse"])("Array 示例遵循 %s 模式并可创建", async (mode) => {
     renderAddKey();
-    chooseKind("array");
-    fireEvent.change(screen.getByLabelText("Array 创建模式"), { target: { value: mode } });
+    await chooseKind("array");
+    await selectOption("Array 创建模式", mode === "sparse" ? "稀疏索引" : "连续索引");
     if (mode === "contiguous") {
       fireEvent.change(screen.getByLabelText("Array 起始索引"), { target: { value: "99" } });
     }
     fillExample();
 
-    expect(screen.getByLabelText("数据类型")).toHaveValue("array");
-    expect(screen.getByLabelText("Array 创建模式")).toHaveValue(mode);
+    expect(screen.getByLabelText("数据类型")).toHaveTextContent("Array");
+    expect(screen.getByLabelText("Array 创建模式")).toHaveTextContent(mode === "sparse" ? "稀疏索引" : "连续索引");
     if (mode === "contiguous") expect(screen.getByLabelText("Array 起始索引")).toHaveValue("0");
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));
 
@@ -168,12 +174,12 @@ describe("AddKey 示例数据", () => {
 
   it("Vector Set 示例填充匹配的三维向量及 f32 量化", async () => {
     renderAddKey();
-    chooseKind("vectorset");
+    await chooseKind("vectorset");
     fireEvent.change(screen.getByLabelText("Vector Set 维度"), { target: { value: "7" } });
     fireEvent.change(screen.getByLabelText("量化类型（可选）"), { target: { value: "old" } });
     fillExample();
 
-    expect(screen.getByLabelText("数据类型")).toHaveValue("vectorset");
+    expect(screen.getByLabelText("数据类型")).toHaveTextContent("Vector Set");
     expect(screen.getByLabelText("Vector Set 维度")).toHaveValue(3);
     expect(screen.getByLabelText("量化类型（可选）")).toHaveValue("f32");
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));
@@ -225,10 +231,10 @@ describe("AddKey 示例数据", () => {
     expect((screen.getByLabelText("键名") as HTMLInputElement).value).not.toBe(firstName);
   });
 
-  it("填充示例后清除之前的编码错误", () => {
+  it("填充示例后清除之前的编码错误", async () => {
     vi.useFakeTimers();
     renderAddKey();
-    fireEvent.change(screen.getByLabelText("键名编码"), { target: { value: "hex" } });
+    await selectOption("键名编码", "Hex");
     fireEvent.change(screen.getByLabelText("键名"), { target: { value: "GG" } });
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));
     settleToasts();
@@ -238,10 +244,10 @@ describe("AddKey 示例数据", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
-  it("重复触发相同错误时重新开始 3 秒倒计时", () => {
+  it("重复触发相同错误时重新开始 3 秒倒计时", async () => {
     vi.useFakeTimers();
     renderAddKey();
-    fireEvent.change(screen.getByLabelText("键名编码"), { target: { value: "hex" } });
+    await selectOption("键名编码", "Hex");
     fireEvent.change(screen.getByLabelText("键名"), { target: { value: "GG" } });
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));
     settleToasts();
@@ -266,9 +272,9 @@ describe("AddKey 示例数据", () => {
 
   it("二进制键名和字符串值按所选编码创建", async () => {
     renderAddKey();
-    fireEvent.change(screen.getByLabelText("键名编码"), { target: { value: "hex" } });
+    await selectOption("键名编码", "Hex");
     fireEvent.change(screen.getByLabelText("键名"), { target: { value: "FF 00" } });
-    fireEvent.change(screen.getByLabelText("字符串值编码"), { target: { value: "base64" } });
+    await selectOption("字符串值编码", "Base64");
     fireEvent.change(screen.getByLabelText("字符串值"), { target: { value: "/4A=" } });
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));
     await waitFor(() => expect(createKeyMock).toHaveBeenCalledTimes(1));
@@ -278,8 +284,8 @@ describe("AddKey 示例数据", () => {
   });
 
   it("二进制集合 JSON 支持空字段名、空值并拒绝非法编码", async () => {
-    renderAddKey(); chooseKind("hash");
-    fireEvent.change(screen.getByLabelText("集合值编码"), { target: { value: "base64" } });
+    renderAddKey(); await chooseKind("hash");
+    await selectOption("集合值编码", "Base64");
     fireEvent.change(screen.getByLabelText("集合值（JSON 数组）"), { target: { value: '[{"field":"/w==","value":"%%%"}]' } });
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/Base64/);
@@ -298,12 +304,12 @@ describe("AddKey 示例数据", () => {
 
   it.each([["61 0a 62", "61 0a 63", "a\nc"], ["61 0d 0a 62", "61 0d 0a 63", "a\r\nc"]])("键名单行输入拒绝将 %s 转为 UTF8，后续编辑保留换行字节", async (before, after, expected) => {
     renderAddKey();
-    fireEvent.change(screen.getByLabelText("键名编码"), { target: { value: "hex" } });
+    await selectOption("键名编码", "Hex");
     const input = screen.getByLabelText("键名");
     expect(input).toBeInstanceOf(HTMLInputElement);
     fireEvent.change(input, { target: { value: before } });
-    fireEvent.change(screen.getByLabelText("键名编码"), { target: { value: "utf8" } });
-    expect(screen.getByLabelText("键名编码")).toHaveValue("hex");
+    await selectOption("键名编码", "UTF-8");
+    expect(screen.getByLabelText("键名编码")).toHaveTextContent("Hex");
     expect(input).toHaveValue(before);
     expect(await screen.findByRole("alert")).toHaveTextContent(/单行输入/);
     expect(createKeyMock).not.toHaveBeenCalled();
@@ -317,10 +323,10 @@ describe("AddKey 示例数据", () => {
     renderAddKey();
     const input = screen.getByLabelText("字符串值");
     expect(input).toBeInstanceOf(HTMLTextAreaElement);
-    fireEvent.change(screen.getByLabelText("字符串值编码"), { target: { value: "hex" } });
+    await selectOption("字符串值编码", "Hex");
     fireEvent.change(input, { target: { value: "61 0d 0a 62" } });
-    fireEvent.change(screen.getByLabelText("字符串值编码"), { target: { value: "utf8" } });
-    expect(screen.getByLabelText("字符串值编码")).toHaveValue("hex");
+    await selectOption("字符串值编码", "UTF-8");
+    expect(screen.getByLabelText("字符串值编码")).toHaveTextContent("Hex");
     expect(input).toHaveValue("61 0d 0a 62");
     expect(createKeyMock).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: "61 0d 0a 63" } });
@@ -329,13 +335,13 @@ describe("AddKey 示例数据", () => {
   });
 
   it("集合JSON转换按行UTF8时拒绝中间CR，继续编辑保留CR字节", async () => {
-    renderAddKey(); chooseKind("list");
-    fireEvent.change(screen.getByLabelText("集合值编码"), { target: { value: "hex" } });
+    renderAddKey(); await chooseKind("list");
+    await selectOption("集合值编码", "Hex");
     const input = screen.getByLabelText("集合值（JSON 数组）");
     expect(input).toBeInstanceOf(HTMLTextAreaElement);
     fireEvent.change(input, { target: { value: '["61 0d 62"]' } });
-    fireEvent.change(screen.getByLabelText("集合值编码"), { target: { value: "utf8" } });
-    expect(screen.getByLabelText("集合值编码")).toHaveValue("hex");
+    await selectOption("集合值编码", "UTF-8");
+    expect(screen.getByLabelText("集合值编码")).toHaveTextContent("Hex");
     expect(input).toHaveValue('["61 0d 62"]');
     expect(createKeyMock).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: '["61 0d 63"]' } });

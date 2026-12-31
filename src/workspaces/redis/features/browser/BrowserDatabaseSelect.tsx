@@ -1,9 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-import Select from "../../components/Select";
 import Toast from "../../components/Toast";
 import { getDatabaseOverview, selectDatabase } from "../../lib/tauri";
 import type { ConnectionProfile } from "../../lib/types";
+import { OptionSelect } from "@/components/ui/option-select";
 
 interface BrowserDatabaseSelectProps {
   connectionId: string;
@@ -88,24 +88,24 @@ export default function BrowserDatabaseSelect({
 
   return (
     <>
-      <label className="browser-database-select">
-        <span>Db</span>
-        <Select
+      <div className="inline-flex flex-none items-center gap-2 whitespace-nowrap text-xs font-medium text-muted-foreground">
+        <span aria-hidden="true">Db</span>
+        <OptionSelect
           aria-label="切换数据库"
           aria-busy={switching}
           title={isCluster ? "Cluster 仅支持 DB 0" : undefined}
-          value={isCluster ? 0 : activeDatabase}
+          value={String(isCluster ? 0 : activeDatabase)}
           disabled={disabled || switching || isCluster}
-          onChange={(event) => void handleChange(Number(event.target.value))}
-        >
-          {(isCluster ? [0] : databases).map((database) => {
+          onChange={(value) => void handleChange(Number(value))}
+          options={(isCluster ? [0] : databases).map((database) => {
             const keyCount = keyCounts.get(database);
-            return <option key={database} value={database}>
-              {`DB ${database}（${keyCount == null ? "—" : `${keyCount.toLocaleString("en-US")} keys`}）`}
-            </option>;
+            return {
+              value: String(database),
+              label: `DB ${database}（${keyCount == null ? "—" : `${keyCount.toLocaleString("en-US")} keys`}）`,
+            };
           })}
-        </Select>
-      </label>
+        />
+      </div>
       {error && (
         <Toast
           kind="error"

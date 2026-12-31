@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { render } from "../../test/render";
+import { selectOption } from "@/test/selectOption";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import KeyEditor from "./KeyEditor";
 import type { RedisValue } from "../../lib/types";
@@ -16,7 +17,7 @@ describe("整值二进制编辑", () => {
   it("读取二进制 String 默认 Hex，转换 Base64 保持原始字节", async () => {
     const save = setup({ String: { value: binary } });
     expect(screen.getByLabelText("字符串值")).toHaveValue("ff 00 80");
-    fireEvent.change(screen.getByLabelText("字符串值编码"), { target: { value: "base64" } });
+    await selectOption("字符串值编码", "Base64");
     expect(screen.getByLabelText("字符串值")).toHaveValue("/wCA");
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(save).toHaveBeenCalledWith({ String: { value: binary } }));
@@ -33,7 +34,7 @@ describe("整值二进制编辑", () => {
   it("List 移除前项后保留后续项各自的编码", async () => {
     const save = setup({ List: { items: ["text", binary, "last"] } });
     fireEvent.click(screen.getByRole("button", { name: "删除元素 1" }));
-    expect(screen.getByLabelText("元素 1编码")).toHaveValue("hex");
+    expect(screen.getByLabelText("元素 1编码")).toHaveTextContent("Hex");
     expect(screen.getByLabelText("元素 1")).toHaveValue("ff 00 80");
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(save).toHaveBeenCalledWith({ List: { items: [binary, "last"] } }));
@@ -55,8 +56,8 @@ describe("整值二进制编辑", () => {
   it("非法 Hex 不保存且拒绝切换编码，原草稿保持不变", async () => {
     const save = setup({ String: { value: binary } });
     fireEvent.change(screen.getByLabelText("字符串值"), { target: { value: "GG" } });
-    fireEvent.change(screen.getByLabelText("字符串值编码"), { target: { value: "base64" } });
-    expect(screen.getByLabelText("字符串值编码")).toHaveValue("hex");
+    await selectOption("字符串值编码", "Base64");
+    expect(screen.getByLabelText("字符串值编码")).toHaveTextContent("Hex");
     expect(screen.getByLabelText("字符串值")).toHaveValue("GG");
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/Hex/); expect(save).not.toHaveBeenCalled();
@@ -65,8 +66,8 @@ describe("整值二进制编辑", () => {
   it("非法 UTF8 不可转文本，控制字符默认 Hex 避免输入框丢失换行", async () => {
     setup({ Hash: { fields: [{ field: "\n", value: binary }] } });
     expect(screen.getByLabelText("字段 1")).toHaveValue("0a");
-    fireEvent.change(screen.getByLabelText("值 1编码"), { target: { value: "utf8" } });
-    expect(screen.getByLabelText("值 1编码")).toHaveValue("hex");
+    await selectOption("值 1编码", "UTF-8");
+    expect(screen.getByLabelText("值 1编码")).toHaveTextContent("Hex");
     expect(await screen.findByRole("alert")).toHaveTextContent(/UTF-8/);
   });
   it.each([
@@ -80,8 +81,8 @@ describe("整值二进制编辑", () => {
     const input = screen.getByLabelText(label);
     expect(input).toBeInstanceOf(HTMLInputElement);
     expect(input).toHaveValue("61 0a 62");
-    fireEvent.change(screen.getByLabelText(`${label}编码`), { target: { value: "utf8" } });
-    expect(screen.getByLabelText(`${label}编码`)).toHaveValue("hex");
+    await selectOption(`${label}编码`, "UTF-8");
+    expect(screen.getByLabelText(`${label}编码`)).toHaveTextContent("Hex");
     expect(input).toHaveValue("61 0a 62");
     expect(await screen.findByRole("alert")).toHaveTextContent(/单行输入/);
     expect(save).not.toHaveBeenCalled();
@@ -94,7 +95,7 @@ describe("整值二进制编辑", () => {
     const save = setup({ String: { value: "a\nb" } });
     const input = screen.getByLabelText("字符串值");
     expect(input).toBeInstanceOf(HTMLTextAreaElement);
-    fireEvent.change(screen.getByLabelText("字符串值编码"), { target: { value: "utf8" } });
+    await selectOption("字符串值编码", "UTF-8");
     expect(input).toHaveValue("a\nb");
     fireEvent.change(input, { target: { value: "a\nc" } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -106,8 +107,8 @@ describe("整值二进制编辑", () => {
     const input = screen.getByLabelText("字符串值");
     expect(input).toBeInstanceOf(HTMLTextAreaElement);
     expect(input).toHaveValue("61 0d 0a 62");
-    fireEvent.change(screen.getByLabelText("字符串值编码"), { target: { value: "utf8" } });
-    expect(screen.getByLabelText("字符串值编码")).toHaveValue("hex");
+    await selectOption("字符串值编码", "UTF-8");
+    expect(screen.getByLabelText("字符串值编码")).toHaveTextContent("Hex");
     expect(input).toHaveValue("61 0d 0a 62");
     expect(save).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: "61 0d 0a 63" } });

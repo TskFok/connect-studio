@@ -1,4 +1,3 @@
-import Select from "../../components/Select";
 import Toast from "../../components/Toast";
 import { useFeedbackState } from "../../components/useFeedbackState";
 import { useEffect, useRef, useState } from "react";
@@ -7,6 +6,12 @@ import { isStructuredFormat } from "./codecFormats";
 import type { StringValue, StringValueSaved, ValueCompression, DisplayFormat } from "./valueCodecApi";
 import { browserErrorMessage } from "./browserState";
 import { useTransientFeedback } from "../../components/useTransientFeedback";
+import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
+import { OptionSelect } from "@/components/ui/option-select";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+import { formActionsClass, helpClass } from "../../components/classNames";
 export interface StringValueEditorProps {
   connectionId: string;
   keyName: string;
@@ -119,28 +124,32 @@ function StringValueEditorScope({ connectionId, keyName, disabled = false, onBus
     }
   }
 
-  return <section className="module-details string-value-editor" aria-label="String 解码器" aria-busy={busy}>
-    <div className="string-value-toolbar">
-      <label className="field"><span>值格式</span><Select aria-label="值格式" value={format} disabled={disabled || busy || dirty || !raw} onChange={(event) => void changeView(event.target.value as DisplayFormat, compression)}>
-        {FORMATS.map(([value, label]) => <option key={value} value={value} disabled={!!raw?.truncated && (isStructuredFormat(value) || value === "json")}>{label}</option>)}
-      </Select></label>
-      <label className="field"><span>压缩格式</span><Select aria-label="压缩格式" value={compression} disabled={disabled || busy || dirty || !raw || raw.truncated} onChange={(event) => void changeView(format, event.target.value as ValueCompression)}>
-        {COMPRESSIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
-      </Select></label>
-      <button type="button" className="button button-secondary" onClick={() => void load()} disabled={disabled || busy || dirty}>重新读取</button>
+  return <section className="grid gap-3.5 min-w-0" aria-label="String 解码器" aria-busy={busy}>
+    <div className="flex flex-wrap items-end gap-2.5 [&>div]:flex-[1_1_160px]">
+      <FormField label="值格式">
+        {(control) => (
+          <OptionSelect {...control} aria-label="值格式" value={format} disabled={disabled || busy || dirty || !raw} onChange={(value) => void changeView(value as DisplayFormat, compression)} options={FORMATS.map(([value, label]) => ({ value: value, label: label, disabled: !!raw?.truncated && (isStructuredFormat(value) || value === "json") }))} />
+        )}
+      </FormField>
+      <FormField label="压缩格式">
+        {(control) => (
+          <OptionSelect {...control} aria-label="压缩格式" value={compression} disabled={disabled || busy || dirty || !raw || raw.truncated} onChange={(value) => void changeView(format, value as ValueCompression)} options={COMPRESSIONS.map(([value, label]) => ({ value: value, label: label }))} />
+        )}
+      </FormField>
+      <Button variant="outline" size="compact" onClick={() => void load()} disabled={disabled || busy || dirty}>重新读取</Button>
     </div>
-    {raw && <p className="feedback">原始值 {raw.total_bytes.toLocaleString()} 字节{raw.truncated ? "；仅预览前 4 MiB，已禁用保存，避免覆盖完整值。" : "；解码与解压在本机执行。"}</p>}
-    {format === "protobuf" && <p className="feedback">按字段编号推测内容；没有 schema 时，字符串、字节和数值类型无法唯一确定。原始字节可在 Hex / Base64 中查看。</p>}
-    {format === "msgpack" && <p className="feedback">支持标准 MessagePack 与 MessagePack-CSharp LZ4；解码结果只读，原始字节可在 Hex / Base64 中编辑。</p>}
-    {format === "php" && <p className="feedback">PHP 对象、枚举、引用和自定义序列化内容按带标记的数据展示，不创建类实例或展开引用。gzcompress 数据可选择 Zlib 解压；原始字节可在 Hex / Base64 中查看。</p>}
+    {raw && <p className={helpClass}>原始值 {raw.total_bytes.toLocaleString()} 字节{raw.truncated ? "；仅预览前 4 MiB，已禁用保存，避免覆盖完整值。" : "；解码与解压在本机执行。"}</p>}
+    {format === "protobuf" && <p className={helpClass}>按字段编号推测内容；没有 schema 时，字符串、字节和数值类型无法唯一确定。原始字节可在 Hex / Base64 中查看。</p>}
+    {format === "msgpack" && <p className={helpClass}>支持标准 MessagePack 与 MessagePack-CSharp LZ4；解码结果只读，原始字节可在 Hex / Base64 中编辑。</p>}
+    {format === "php" && <p className={helpClass}>PHP 对象、枚举、引用和自定义序列化内容按带标记的数据展示，不创建类实例或展开引用。gzcompress 数据可选择 Zlib 解压；原始字节可在 Hex / Base64 中查看。</p>}
     {loading && <p>正在读取和解码 String…</p>}
-    {hasDecoded && <label className="field"><span>String 值</span><textarea autoCapitalize="off" autoCorrect="off" aria-label="String 值" rows={12} value={draft} spellCheck={false} readOnly={!!readOnly} disabled={disabled || busy} onChange={(event) => { setDraft(event.target.value); setError(null); setNotice(null); }} /></label>}
-    {dirty && <p className="feedback">草稿未保存；保存或放弃修改后可切换格式。</p>}
+    {hasDecoded && <FormField label="String 值">{(control) => <Textarea {...control} size="compact" aria-label="String 值" rows={12} value={draft} readOnly={!!readOnly} disabled={disabled || busy} onChange={(event) => { setDraft(event.target.value); setError(null); setNotice(null); }} />}</FormField>}
+    {dirty && <p className={helpClass}>草稿未保存；保存或放弃修改后可切换格式。</p>}
     {error && <Toast kind="error" message={error} onClose={() => setError(null)} resetKey={errorToken} />}
     {notice && <Toast kind="success" message={notice} onClose={() => setNotice(null)} resetKey={noticeToken} />}
-    <div className="editor-actions">
-      <button type="button" className="button button-primary" onClick={() => void save()} disabled={disabled || busy || !!readOnly || !hasDecoded || !dirty}>保存值</button>
-      <button type="button" className="button button-secondary" disabled={disabled || busy || !dirty} onClick={() => { setDraft(decoded); setError(null); setNotice(null); }}>放弃修改</button>
+    <div className={cn(formActionsClass, "justify-end")}>
+      <Button size="compact" onClick={() => void save()} disabled={disabled || busy || !!readOnly || !hasDecoded || !dirty}>保存值</Button>
+      <Button variant="outline" size="compact" disabled={disabled || busy || !dirty} onClick={() => { setDraft(decoded); setError(null); setNotice(null); }}>放弃修改</Button>
     </div>
   </section>;
 }

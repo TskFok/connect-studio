@@ -1,3 +1,4 @@
+import { selectOption } from "@/test/selectOption";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -169,16 +170,16 @@ describe("集合高级操作", () => {
     invokeMock.mockResolvedValueOnce(sorted("lowest", -10, "100")).mockResolvedValueOnce(sorted("middle", 5)).mockResolvedValueOnce(sorted("highest", 100, "100")).mockResolvedValueOnce(sorted("scan-result", 7)).mockResolvedValueOnce(sorted("match-result", 3));
     render(<CollectionDetails connectionId="local" keyName="z" kind="zset" />);
     await screen.findByText("lowest");
-    expect(screen.getByLabelText("浏览顺序")).toHaveValue("score_asc");
+    expect(screen.getByLabelText("浏览顺序")).toHaveTextContent("分数升序");
     expect(screen.queryByLabelText("成员匹配模式")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "下一页" }));
     await screen.findByText("middle");
     expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: { connection_id: "local", key: "z", kind: "zset", cursor: "100", count: 100, pattern: "*", order: "score_asc" } }, undefined);
-    fireEvent.change(screen.getByLabelText("浏览顺序"), { target: { value: "score_desc" } });
+    await selectOption("浏览顺序", "分数降序");
     await screen.findByText("highest");
     expect(screen.getByRole("button", { name: "上一页" })).toBeDisabled();
     expect(invokeMock).toHaveBeenLastCalledWith("get_collection_page", { input: { connection_id: "local", key: "z", kind: "zset", cursor: "0", count: 100, pattern: "*", order: "score_desc" } }, undefined);
-    fireEvent.change(screen.getByLabelText("浏览顺序"), { target: { value: "scan" } });
+    await selectOption("浏览顺序", "成员匹配扫描");
     await screen.findByText("scan-result");
     fireEvent.change(screen.getByLabelText("成员匹配模式"), { target: { value: "match*" } });
     fireEvent.click(screen.getByRole("button", { name: "搜索" }));
@@ -192,9 +193,9 @@ describe("集合高级操作", () => {
     render(<CollectionDetails connectionId="local" keyName="z" kind="zset" />);
     fireEvent.click(await screen.findByRole("button", { name: "下一页" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "上一页" })).toBeEnabled());
-    fireEvent.change(screen.getByLabelText("浏览顺序"), { target: { value: "score_desc" } });
+    await selectOption("浏览顺序", "分数降序");
     await screen.findByText(/集合读取失败/);
-    expect(screen.getByLabelText("浏览顺序")).toHaveValue("score_asc");
+    expect(screen.getByLabelText("浏览顺序")).toHaveTextContent("分数升序");
     expect(screen.getByRole("button", { name: "上一页" })).toBeEnabled();
     invokeMock.mockResolvedValueOnce(undefined).mockResolvedValueOnce(sorted);
     fireEvent.click(screen.getByRole("button", { name: "编辑 member" }));

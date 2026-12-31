@@ -1,8 +1,11 @@
+import { Filter } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
 import type { KeySummary } from "../../lib/types";
 import { KeyRow, KeyTree } from "./KeyTree";
 import ScanFilterDialog from "./ScanFilterDialog";
 import VirtualKeyRows from "./VirtualKeyRows";
+import { Button } from "@/components/ui/button";
+import { emptyTextClass, eyebrowClass, metaClass, panelHeadingClass, statusNoticeClass } from "../../components/classNames";
 
 interface KeyListProps {
   pattern: string;
@@ -49,33 +52,42 @@ export function KeyList({
   const controlsDisabled = loading || busy;
   const checkedKeys = useMemo(() => new Set(selectedKeys), [selectedKeys]);
   return (
-    <section className="browser-list-panel" aria-labelledby="key-list-title">
-      <div className="browser-panel-heading">
+    <section className="relative flex min-h-0 min-w-0 flex-col overflow-auto overscroll-contain rounded-md border border-border bg-surface p-4 shadow-sm" aria-labelledby="key-list-title">
+      <div className={panelHeadingClass}>
         <div>
-          <p className="eyebrow">SCAN</p>
+          <p className={eyebrowClass}>SCAN</p>
           <h2 id="key-list-title">键列表</h2>
         </div>
-        <span className="browser-count" aria-label={`当前 ${keys.length} 个键`}>
+        <span className={metaClass} aria-label={`当前 ${keys.length} 个键`}>
           {keys.length} 个
         </span>
       </div>
 
-      <div className="browser-list-toolbar">
-        <div className="key-view-switch" role="group" aria-label="键显示方式">
-          <button type="button" className="button button-secondary" aria-pressed={view === "flat"} onClick={() => setView("flat")}>平铺</button>
-          <button type="button" className="button button-secondary" aria-pressed={view === "tree"} onClick={() => setView("tree")}>树形</button>
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex gap-1.5" role="group" aria-label="键显示方式">
+          <Button variant="outline" size="compact" className="aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-primary" aria-pressed={view === "flat"} onClick={() => setView("flat")}>平铺</Button>
+          <Button variant="outline" size="compact" className="aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:text-primary" aria-pressed={view === "tree"} onClick={() => setView("tree")}>树形</Button>
         </div>
-        <div className="browser-list-actions">
-          <button ref={filterTrigger} type="button" className="button button-secondary browser-filter-trigger" data-primary-input="browser"
-            aria-label="筛选" aria-haspopup="dialog" aria-expanded={filtersOpen} data-active={hasFilters}
-            title={hasFilters ? "筛选已启用" : "筛选"}
-            onClick={() => {
+        <div className="ml-auto flex items-center gap-2">
+          <Button
+          variant="outline"
+          size="compact"
+          ref={filterTrigger}
+          className="data-[active=true]:border-primary data-[active=true]:bg-accent data-[active=true]:text-primary"
+          data-primary-input="browser"
+          aria-label="筛选"
+          aria-haspopup="dialog"
+          aria-expanded={filtersOpen}
+          data-active={hasFilters}
+          title={hasFilters ? "筛选已启用" : "筛选"}
+          onClick={() => {
               filterTrigger.current?.focus({ preventScroll: true });
               setFiltersOpen(true);
-            }}>
-            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2 3h12L9 8.5V13l-2-1V8.5Z" /></svg>
+            }}
+        >
+            <Filter />
             筛选
-          </button>
+          </Button>
         </div>
       </div>
 
@@ -87,15 +99,15 @@ export function KeyList({
       ) : null}
 
       {loading ? (
-        <p className="loading-state browser-loading" role="status" aria-live="polite">
+        <p role="status" aria-live="polite" className={statusNoticeClass}>
           正在扫描键…
         </p>
       ) : null}
 
       {loading ? null : scanFailed ? (
-        <p className="browser-empty-list">键列表加载失败，请刷新重试。</p>
+        <p className={emptyTextClass}>键列表加载失败，请刷新重试。</p>
       ) : keys.length === 0 ? (
-        <p className="browser-empty-list">
+        <p className={emptyTextClass}>
           没有匹配的键。
         </p>
       ) : view === "tree" ? (

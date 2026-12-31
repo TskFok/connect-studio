@@ -3,6 +3,7 @@ import { useConfirmDialog } from "../../components/useConfirmDialog";
 
 import { deleteKeys } from "../../lib/tauri";
 import { browserErrorMessage } from "./browserState";
+import { Button } from "@/components/ui/button";
 
 interface BulkKeyActionsProps {
   connectionId: string;
@@ -77,9 +78,9 @@ export function BulkKeyActions({
 
   return (
     <>
-      <button type="button" className="button button-danger" onClick={() => void handleDelete()} disabled={isBusy || selectedKeys.length === 0}>
+      <Button variant="destructive-outline" size="compact" onClick={() => void handleDelete()} disabled={isBusy || selectedKeys.length === 0}>
         {submitting ? "删除中…" : label}
-      </button>
+      </Button>
       {confirmationDialog}
     </>
   );

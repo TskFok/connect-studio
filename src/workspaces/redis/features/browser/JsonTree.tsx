@@ -1,7 +1,9 @@
+import { ChevronDown, ChevronRight } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { useEffect, useMemo, useState } from "react";
 
 import type { JsonValue } from "../../lib/types";
-import "./browserTrees.css";
+import { helpClass } from "../../components/classNames";
 
 const PAGE_SIZE = 50;
 const MAX_VISIBLE_NODES = 500;
@@ -97,38 +99,57 @@ export function JsonTree({ value, selectedPath, busy, onSelect }: JsonTreeProps)
     return next;
   });
 
-  return <div className="json-tree-panel">
-    <p className="browser-helper">点击节点填入路径和值；展开对象或数组查看子节点。</p>
-    <ul className="json-node-tree" role="tree" aria-label="JSON 节点树">
+  return <div className="my-3 min-w-0">
+    <p className={helpClass}>点击节点填入路径和值；展开对象或数组查看子节点。</p>
+    <ul className="my-2 max-h-[360px] list-none overflow-auto rounded-sm border border-border bg-surface-muted p-2" role="tree" aria-label="JSON 节点树">
       {rows.map((row) => row.kind === "more" ? (
         <li key={`more:${row.node.path}`} role="none" style={{ paddingInlineStart: (row.node.depth + 1) * 16 }}>
-          <button type="button" className="tree-more" disabled={busy || truncated}
-            aria-label={`显示更多 ${row.node.path} 的子节点`}
-            onClick={() => setLimits((current) => new Map(current).set(row.node.path, (current.get(row.node.path) ?? PAGE_SIZE) + PAGE_SIZE))}>
+          <Button
+          variant="ghost"
+          size="compact"
+          disabled={busy || truncated}
+          aria-label={`显示更多 ${row.node.path} 的子节点`}
+          onClick={() => setLimits((current) => new Map(current).set(row.node.path, (current.get(row.node.path) ?? PAGE_SIZE) + PAGE_SIZE))}
+        >
             显示更多（剩余 {row.remaining} 项）
-          </button>
+          </Button>
         </li>
       ) : (
-        <li key={row.node.path} role="treeitem" aria-level={row.node.depth + 1}
-          aria-selected={selectedPath === row.node.path}
-          aria-expanded={row.size && row.node.depth < MAX_DEPTH ? expanded.has(row.node.path) : undefined}
-          className="json-tree-row" style={{ paddingInlineStart: row.node.depth * 16 }}>
+        <li
+        key={row.node.path}
+        role="treeitem"
+        aria-level={row.node.depth + 1}
+        aria-selected={selectedPath === row.node.path}
+        aria-expanded={row.size && row.node.depth < MAX_DEPTH ? expanded.has(row.node.path) : undefined}
+        className="flex min-h-[30px] w-max min-w-full items-center"
+        style={{ paddingInlineStart: row.node.depth * 16 }}
+      >
           {row.size && row.node.depth < MAX_DEPTH ? (
-            <button type="button" className="tree-disclosure" disabled={busy}
-              aria-label={`${expanded.has(row.node.path) ? "折叠" : "展开"} ${row.node.path}`}
-              onClick={() => toggle(row.node.path)}>{expanded.has(row.node.path) ? "▾" : "▸"}</button>
-          ) : <span className="tree-disclosure-spacer" />}
-          <button type="button" className="json-tree-select" disabled={busy}
-            aria-label={`定位 ${row.node.path}`} aria-pressed={selectedPath === row.node.path}
-            title={row.node.path} onClick={() => onSelect(row.node)}>
-            <code className="json-tree-label">{row.node.label}</code>
-            <code className="json-tree-preview">{preview(row.node.value, row.size)}</code>
-            {row.node.blockedReason ? <span className="tree-readonly">仅可查看</span> : null}
+            <button
+            type="button"
+            className="grid min-h-7 w-7 flex-none cursor-pointer place-items-center bg-transparent p-0 text-foreground focus-visible:-outline-offset-2 disabled:cursor-default disabled:opacity-50 [&>svg]:size-3.5"
+            disabled={busy}
+            aria-label={`${expanded.has(row.node.path) ? "折叠" : "展开"} ${row.node.path}`}
+            onClick={() => toggle(row.node.path)}
+          >{expanded.has(row.node.path) ? <ChevronDown /> : <ChevronRight />}</button>
+          ) : <span className="w-7 flex-none" />}
+          <button
+          type="button"
+          className="flex min-h-7 cursor-pointer items-center gap-2.5 bg-transparent px-2 py-1 text-left text-foreground focus-visible:-outline-offset-2 disabled:cursor-default disabled:opacity-50 aria-pressed:bg-accent aria-pressed:text-primary"
+          disabled={busy}
+          aria-label={`定位 ${row.node.path}`}
+          aria-pressed={selectedPath === row.node.path}
+          title={row.node.path}
+          onClick={() => onSelect(row.node)}
+        >
+            <code className="max-w-[280px] truncate">{row.node.label}</code>
+            <code className="whitespace-pre text-xs text-muted-foreground">{preview(row.node.value, row.size)}</code>
+            {row.node.blockedReason ? <span className="px-1.5 text-xs text-muted-foreground">仅可查看</span> : null}
           </button>
-          {row.size && row.node.depth >= MAX_DEPTH ? <span className="tree-readonly">已达展开深度上限，可定位父节点查看</span> : null}
+          {row.size && row.node.depth >= MAX_DEPTH ? <span className="px-1.5 text-xs text-muted-foreground">已达展开深度上限，可定位父节点查看</span> : null}
         </li>
       ))}
     </ul>
-    {truncated ? <p className="browser-helper" role="status">已达到 {MAX_VISIBLE_NODES} 个可见节点上限，请折叠部分分支后继续浏览，或使用路径编辑器。</p> : null}
+    {truncated ? <p className={helpClass} role="status">已达到 {MAX_VISIBLE_NODES} 个可见节点上限，请折叠部分分支后继续浏览，或使用路径编辑器。</p> : null}
   </div>;
 }

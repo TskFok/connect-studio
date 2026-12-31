@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, screen, within, waitFor } from "@testing-library/react";
 import { render } from "../../test/render";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -48,7 +48,7 @@ describe("键树浏览", () => {
     expect(dialog).not.toContainElement(viewSwitch);
   });
 
-  it.each(["关闭按钮", "Escape", "遮罩"])("通过%s关闭筛选后恢复入口焦点", (method) => {
+  it.each(["关闭按钮", "Escape", "遮罩"])("通过%s关闭筛选后恢复入口焦点", async (method) => {
     render(<Harness />);
     const trigger = screen.getByRole("button", { name: "筛选" });
     trigger.focus();
@@ -61,27 +61,28 @@ describe("键树浏览", () => {
 
     expect(screen.queryByRole("dialog", { name: "SCAN 筛选" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("键过滤")).not.toBeInTheDocument();
-    expect(trigger).toHaveFocus();
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
-  it("类型下拉打开时 Escape 先收起选项，再关闭筛选弹窗", () => {
+  it("类型下拉打开时 Escape 先收起选项，再关闭筛选弹窗", async () => {
     render(<Harness />);
     const trigger = screen.getByRole("button", { name: "筛选" });
+    trigger.focus();
     fireEvent.click(trigger);
     const select = screen.getByRole("combobox", { name: "类型过滤" });
     select.focus();
     fireEvent.keyDown(select, { key: "ArrowDown" });
-    expect(screen.getByRole("listbox", { name: "类型过滤" })).toBeInTheDocument();
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
 
-    fireEvent.keyDown(select, { key: "Escape" });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
 
-    expect(screen.queryByRole("listbox", { name: "类型过滤" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     expect(screen.getByRole("dialog", { name: "SCAN 筛选" })).toBeInTheDocument();
-    expect(select).toHaveFocus();
-    expect(select).toHaveValue("");
+    await waitFor(() => expect(select).toHaveFocus());
+    expect(select).toHaveTextContent("全部类型");
     fireEvent.keyDown(select, { key: "Escape" });
     expect(screen.queryByRole("dialog", { name: "SCAN 筛选" })).not.toBeInTheDocument();
-    expect(trigger).toHaveFocus();
+    await waitFor(() => expect(trigger).toHaveFocus());
   });
 
   it("首次展示自动按前缀分类，同层目录优先并按名称排序", () => {

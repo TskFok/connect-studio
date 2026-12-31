@@ -32,7 +32,9 @@ export interface OptionSelectProps extends Partial<FormFieldControl> {
   clearLabel?: string;
   disabled?: boolean;
   className?: string;
+  title?: string;
   "aria-label"?: string;
+  "aria-busy"?: boolean;
 }
 
 // Radix Select 不允许选项值为空字符串。

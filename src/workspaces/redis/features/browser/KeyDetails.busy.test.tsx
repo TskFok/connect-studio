@@ -43,7 +43,7 @@ function Parent({ onGlobalAction }: { onGlobalAction: () => void }) {
 async function renderGroups(onGlobalAction = vi.fn()) {
   render(<Parent onGlobalAction={onGlobalAction} />);
   await screen.findByRole("checkbox", { name: "选择消息 1-0" });
-  fireEvent.click(screen.getByRole("tab", { name: "消费者组" }));
+  fireEvent.mouseDown(screen.getByRole("tab", { name: "消费者组" }));
   await screen.findByRole("checkbox", { name: "选择 Pending 1-0" });
   await waitFor(() => expect(screen.getByRole("button", { name: "全局切换数据库" })).toBeEnabled());
 }
@@ -103,7 +103,7 @@ describe("Stream 写操作向键详情父层上报忙碌", () => {
     await waitFor(() => expect(switchButton).toBeDisabled());
     fireEvent.click(switchButton);
     expect(globalAction).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     expect(screen.getByRole("button", { name: "设置 TTL" })).toBeDisabled();
 
     await act(async () => { writing.resolve(result); });
@@ -131,11 +131,11 @@ describe("Stream 写操作向键详情父层上报忙碌", () => {
     invokeMock.mockImplementation(async (name: string) => name === "add_stream_entry" ? entries.promise
       : name === "create_stream_consumer_group" ? groups.promise : readResult(name));
     await renderGroups();
-    fireEvent.click(screen.getByRole("tab", { name: "值" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "值" }));
     fireEvent.click(screen.getByRole("button", { name: "添加消息" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认添加" }));
     await waitFor(() => expect(invokeMock.mock.calls.some(([name]) => name === "add_stream_entry")).toBe(true));
-    fireEvent.click(screen.getByRole("tab", { name: "消费者组" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "消费者组" }));
     await startGroupWrite("create");
     const switchButton = screen.getByRole("button", { name: "全局切换数据库" });
     expect(switchButton).toBeDisabled();

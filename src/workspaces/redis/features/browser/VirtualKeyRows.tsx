@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type Key, type ReactNode } from "react";
 
-// Must match the fixed row height in browserTrees.css.
+// 行高固定：KeyRow 与目录行高 44px（h-11），上下各留 2px。
 const ROW_HEIGHT = 48;
 const OVERSCAN = 6;
 
@@ -48,13 +48,17 @@ export default function VirtualKeyRows<T>({ items, label, rowKey, renderRow, row
   useLayoutEffect(() => {
     if (focusRequest === null) return;
     viewport.current?.querySelector<HTMLElement>(
-      `[data-virtual-index="${focusRequest.index}"] .key-row-open, [data-virtual-index="${focusRequest.index}"] .key-tree-folder`,
+      `[data-virtual-index="${focusRequest.index}"] [data-row-action]`,
     )?.focus({ preventScroll: true });
   }, [focusRequest]);
 
-  return <ul ref={viewport} className="key-list key-virtual-list" aria-label={label} tabIndex={0}
-    onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-    onKeyDown={(event) => {
+  return <ul
+  ref={viewport}
+  className="-mx-1 mb-0 mt-4 min-h-36 flex-1 list-none overflow-auto overscroll-contain px-1 [overflow-anchor:none]"
+  aria-label={label}
+  tabIndex={0}
+  onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+  onKeyDown={(event) => {
       if (!items.length || !["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
       const row = (event.target as HTMLElement).closest<HTMLElement>("[data-virtual-index]");
@@ -67,13 +71,20 @@ export default function VirtualKeyRows<T>({ items, label, rowKey, renderRow, row
       viewport.current!.scrollTop = nextOffset;
       setScrollTop(nextOffset);
       setFocusRequest({ index: next });
-    }}>
+    }}
+>
     {start > 0 && <li role="presentation" aria-hidden="true" style={{ height: start * ROW_HEIGHT }} />}
     {items.slice(start, end).map((item, index) => {
       const depth = rowDepth?.(item) ?? 0;
-      return <li key={rowKey(item)} className="key-virtual-row" data-virtual-index={start + index}
-        aria-posinset={start + index + 1} aria-setsize={items.length} aria-level={depth + 1}
-        style={{ height: ROW_HEIGHT, paddingInlineStart: depth * 14 }}>
+      return <li
+      key={rowKey(item)}
+      className="box-border py-0.5"
+      data-virtual-index={start + index}
+      aria-posinset={start + index + 1}
+      aria-setsize={items.length}
+      aria-level={depth + 1}
+      style={{ height: ROW_HEIGHT, paddingInlineStart: depth * 14 }}
+    >
         {renderRow(item)}
       </li>;
     })}

@@ -1,4 +1,3 @@
-import Select from "../../components/Select";
 import Toast from "../../components/Toast";
 import { useTransientFeedback } from "../../components/useTransientFeedback";
 import { BULK_TASK_FINISHED, type BulkTask } from "../tasks/bulkTaskApi";
@@ -24,6 +23,9 @@ import {
   type BrowserPageState,
   type ModuleProbeState,
 } from "./browserState";
+import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
+import { OptionSelect } from "@/components/ui/option-select";
 
 interface BrowserPageProps {
   connectionId: string;
@@ -459,8 +461,13 @@ export function BrowserPage({
     moduleProbe.status === "ready" && moduleProbe.capabilities.vector_set_supported;
 
   return (
-    <section className="browser-page" aria-labelledby="browser-page-title" aria-busy={listBusy}
-      hidden={!active} style={active ? undefined : { display: "none" }}>
+    <section
+    className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden [&>:not(fieldset)]:shrink-0"
+    aria-labelledby="browser-page-title"
+    aria-busy={listBusy}
+    hidden={!active}
+    style={active ? undefined : { display: "none" }}
+  >
       <h2 id="browser-page-title" className="sr-only">数据浏览</h2>
 
       {state.error ? <Toast
@@ -470,7 +477,7 @@ export function BrowserPage({
         resetKey={state}
       /> : null}
 
-      <div className="browser-actions" aria-label="Browser 操作">
+      <div className="mb-3 flex flex-wrap items-center gap-2" aria-label="Browser 操作">
         {onProfileChanged && <BrowserDatabaseSelect
           connectionId={connectionId}
           activeDatabase={activeDatabase}
@@ -480,40 +487,43 @@ export function BrowserPage({
           onProfileChanged={onProfileChanged}
           onSwitchingChange={handleDatabaseSwitching}
         />}
-        <button
-          type="button"
-          className="button button-secondary"
+        <Button
+          variant="outline"
+          size="compact"
           onClick={() => setShowAddKey(true)}
           disabled={listBusy}
           aria-haspopup="dialog"
           aria-expanded={showAddKey}
         >
           新增键
-        </button>
-        <button
-          type="button"
-          className="button button-secondary"
+        </Button>
+        <Button
+          variant="outline"
+          size="compact"
           onClick={handleRefresh}
           disabled={listBusy}
         >
           刷新键列表
-        </button>
+        </Button>
         {bulkFeedback && <Toast
           kind={bulkFeedback.kind}
           message={bulkFeedback.message}
           onClose={() => setBulkFeedback(null)}
           resetKey={bulkFeedbackToken}
         />}
-        <label className="browser-auto-refresh">
-          <span>键列表自动刷新</span>
-          <Select value={refreshSeconds} onChange={(event) => setRefreshSeconds(Number(event.target.value))}>
-            <option value={0}>关闭</option>
-            <option value={2}>每 2 秒</option>
-            <option value={5}>每 5 秒</option>
-            <option value={10}>每 10 秒</option>
-            <option value={30}>每 30 秒</option>
-          </Select>
-        </label>
+        <FormField label="键列表自动刷新" className="flex-none flex-row items-center gap-2 whitespace-nowrap">
+          {(control) => (
+            <OptionSelect
+              {...control}
+              value={String(refreshSeconds)}
+              onChange={(value) => setRefreshSeconds(Number(value))}
+              options={[
+                { value: "0", label: "关闭" },
+                ...[2, 5, 10, 30].map((seconds) => ({ value: String(seconds), label: `每 ${seconds} 秒` })),
+              ]}
+            />
+          )}
+        </FormField>
         {refreshSeconds > 0 && <small>选择键、查看详情或编辑期间暂停自动刷新。</small>}
         <StartBulkDeleteButton connectionId={connectionId} keys={state.selectedKeys} disabled={listBusy} onBusyChange={setBulkStartLoading} />
         <BulkKeyActions
@@ -544,7 +554,7 @@ export function BrowserPage({
         />
       ) : null}
 
-      <fieldset className="browser-layout" disabled={databaseSwitching} aria-label="键浏览与编辑">
+      <fieldset className="m-0 grid min-h-0 min-w-0 flex-1 grid-cols-[minmax(280px,0.72fr)_minmax(0,1.68fr)] grid-rows-[minmax(0,1fr)] items-stretch gap-3 overflow-hidden p-0 max-[1080px]:grid-cols-[minmax(250px,0.85fr)_minmax(0,1.15fr)]" disabled={databaseSwitching} aria-label="键浏览与编辑">
         <KeyList
           key={connectionId}
           pattern={state.pattern}

@@ -1,4 +1,4 @@
-import Select from "../../components/Select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import Toast from "../../components/Toast";
 import { useEffect, useRef, useState } from "react";
 import { useConfirmDialog } from "../../components/useConfirmDialog";
@@ -27,6 +27,14 @@ import {
   type ArrayDetailState,
   type ArrayRequestToken,
 } from "./arrayState";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+import { actionTableClass, boxedTableWrapClass, cardClass, cardHeadingClass, codeBlockClass, emptyTextClass, eyebrowClass, panelHeadingClass, statusNoticeClass, tableClass, tagClass, valueCodeClass } from "../../components/classNames";
 
 interface ArrayDetailsProps {
   connectionId: string;
@@ -60,9 +68,9 @@ function ArraySummaryCards({ summary }: { summary: ArraySummary | null }) {
     ["下一个索引", summary?.next_index ?? "—"],
   ];
   return (
-    <div className="module-summary-grid" aria-label="Array 摘要">
+    <div className="grid grid-cols-3 gap-2" aria-label="Array 摘要">
       {cards.map(([label, value]) => (
-        <div className="module-summary-card" key={label}>
+        <div className="grid min-w-0 gap-1 rounded-sm border border-border bg-surface-subtle p-2.5 [&>span]:text-[11px] [&>span]:text-muted-foreground [&>strong]:truncate [&>strong]:font-mono [&>strong]:text-xs [&>strong]:font-medium" key={label}>
           <span>{label}</span>
           <strong>{value}</strong>
         </div>
@@ -398,73 +406,61 @@ export function ArrayDetails({
   const displayState = state.loading && state.cells.length === 0 ? "正在读取 Array…" : null;
 
   return (
-    <section className="module-details array-details" aria-labelledby="array-details-title" aria-busy={busy || disabled}>
+    <section className="grid gap-3.5" aria-labelledby="array-details-title" aria-busy={busy || disabled}>
       {confirmationDialog}
-      <div className="module-details-heading">
+      <div className={cn(panelHeadingClass, "items-center flex-wrap")}>
         <div>
-          <p className="eyebrow">REDIS MODULE</p>
+          <p className={eyebrowClass}>REDIS MODULE</p>
           <h3 id="array-details-title">Array</h3>
         </div>
-        <span className="module-detail-badge">AR*</span>
+        <span className={tagClass}>AR*</span>
       </div>
       <ArraySummaryCards summary={state.summary} />
-      <div className="module-tabs" role="tablist" aria-label="Array 视图">
-        {([
-          ["view", "浏览"],
-          ["search", "搜索"],
-          ["aggregate", "聚合"],
-        ] as const).map(([tab, label]) => (
-          <button
-            key={tab}
-            type="button"
-            role="tab"
-            aria-selected={state.activeTab === tab}
-            className={`module-tab${state.activeTab === tab ? " module-tab-active" : ""}`}
-            onClick={() => setState((current) => ({ ...current, activeTab: tab }))}
-            disabled={busy || disabled}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
+      <Tabs value={state.activeTab} onValueChange={(value) => setState((current) => ({ ...current, activeTab: value as typeof current.activeTab }))} className="contents">
+      <TabsList className="justify-self-start" aria-label="Array 视图">
+        <TabsTrigger value="view" disabled={busy || disabled} className="text-xs">浏览</TabsTrigger>
+        <TabsTrigger value="search" disabled={busy || disabled} className="text-xs">搜索</TabsTrigger>
+        <TabsTrigger value="aggregate" disabled={busy || disabled} className="text-xs">聚合</TabsTrigger>
+      </TabsList>
 
       {state.error ? <Toast kind="error" message={state.error} onClose={() => setState((current) => ({ ...current, error: null }))} resetKey={state} /> : null}
-      {displayState ? <p className="loading-state" role="status">{displayState}</p> : null}
+      {displayState ? <p role="status" className={statusNoticeClass}>{displayState}</p> : null}
 
-      {state.activeTab === "view" ? (
-        <div className="module-tab-content">
-          <form className="module-toolbar" onSubmit={(event) => { event.preventDefault(); void runRange(); }}>
-            <label className="field">
-              <span>起始索引</span>
-              <input autoCapitalize="off" autoCorrect="off" value={state.rangeStart} onChange={(event) => setState((current) => ({ ...current, rangeStart: event.target.value }))} disabled={busy || disabled} inputMode="numeric" />
-            </label>
-            <label className="field">
-              <span>结束索引</span>
-              <input autoCapitalize="off" autoCorrect="off" value={state.rangeEnd} onChange={(event) => setState((current) => ({ ...current, rangeEnd: event.target.value }))} disabled={busy || disabled} inputMode="numeric" />
-            </label>
-            <button type="submit" className="button button-primary" disabled={busy || disabled}>读取范围</button>
-            <button type="button" className="button button-danger" onClick={() => void handleDeleteRange()} disabled={busy || disabled}>删除范围</button>
+      <TabsContent value="view" className="mt-0 grid min-w-0 gap-3">
+          <form className="grid grid-cols-[minmax(100px,0.7fr)_minmax(100px,0.7fr)_auto_auto] items-end gap-2.5" onSubmit={(event) => { event.preventDefault(); void runRange(); }}>
+            <FormField label="起始索引">
+              {(control) => (
+                <Input {...control} size="compact" value={state.rangeStart} onChange={(event) => setState((current) => ({ ...current, rangeStart: event.target.value }))} disabled={busy || disabled} inputMode="numeric" />
+              )}
+            </FormField>
+            <FormField label="结束索引">
+              {(control) => (
+                <Input {...control} size="compact" value={state.rangeEnd} onChange={(event) => setState((current) => ({ ...current, rangeEnd: event.target.value }))} disabled={busy || disabled} inputMode="numeric" />
+              )}
+            </FormField>
+            <Button size="compact" type="submit" disabled={busy || disabled}>读取范围</Button>
+            <Button variant="destructive-outline" size="compact" onClick={() => void handleDeleteRange()} disabled={busy || disabled}>删除范围</Button>
           </form>
 
-          <div className="module-action-grid">
-            <form className="module-action-card" onSubmit={(event) => void handleWrite(event)}>
-              <div className="module-card-heading"><h4>写入元素</h4><span>ARSET</span></div>
-              <div className="module-form-grid">
-                <label className="field"><span>索引</span><input autoCapitalize="off" autoCorrect="off" value={writeIndex} onChange={(event) => setWriteIndex(event.target.value)} disabled={busy || disabled} inputMode="numeric" /></label>
-                <label className="field"><span>值</span><input autoCapitalize="off" autoCorrect="off" value={writeValue} onChange={(event) => setWriteValue(event.target.value)} disabled={busy || disabled} /></label>
+          <div className="grid grid-cols-2 gap-2.5">
+            <form className={cn(cardClass, "content-start [&>button]:justify-self-start")} onSubmit={(event) => void handleWrite(event)}>
+              <div className={cardHeadingClass}><h4>写入元素</h4><span>ARSET</span></div>
+              <div className="grid grid-cols-2 gap-2.5">
+                <FormField label="索引">{(control) => <Input {...control} size="compact" value={writeIndex} onChange={(event) => setWriteIndex(event.target.value)} disabled={busy || disabled} inputMode="numeric" />}</FormField>
+                <FormField label="值">{(control) => <Input {...control} size="compact" value={writeValue} onChange={(event) => setWriteValue(event.target.value)} disabled={busy || disabled} />}</FormField>
               </div>
-              <button type="submit" className="button button-secondary" disabled={busy || disabled}>写入</button>
+              <Button variant="outline" size="compact" type="submit" disabled={busy || disabled}>写入</Button>
             </form>
-            <form className="module-action-card" onSubmit={(event) => void handleAppend(event)}>
-              <div className="module-card-heading"><h4>追加元素</h4><span>ARSET</span></div>
-              <label className="field"><span>每行一个值</span><textarea autoCapitalize="off" autoCorrect="off" value={appendText} onChange={(event) => setAppendText(event.target.value)} disabled={busy || disabled} rows={2} /></label>
-              <button type="submit" className="button button-secondary" disabled={busy || disabled}>追加</button>
+            <form className={cn(cardClass, "content-start [&>button]:justify-self-start")} onSubmit={(event) => void handleAppend(event)}>
+              <div className={cardHeadingClass}><h4>追加元素</h4><span>ARSET</span></div>
+              <FormField label="每行一个值">{(control) => <Textarea {...control} size="compact" value={appendText} onChange={(event) => setAppendText(event.target.value)} disabled={busy || disabled} rows={2} />}</FormField>
+              <Button variant="outline" size="compact" type="submit" disabled={busy || disabled}>追加</Button>
             </form>
           </div>
 
           {state.cells.length > 0 ? (
-            <div className="module-table-wrap">
-              <table className="module-table browser-action-table">
+            <div className={boxedTableWrapClass}>
+              <table className={cn(actionTableClass, "min-w-[520px]")}>
                 <caption>Array 索引 {state.rangeStart} 至 {state.rangeEnd}</caption>
                 <thead><tr><th scope="col">索引</th><th scope="col">值</th><th scope="col">操作</th></tr></thead>
                 <tbody>
@@ -475,27 +471,27 @@ export function ArrayDetails({
                         <td><code>{cell.index}</code></td>
                         <td>
                           {editing ? (
-                            <input autoCapitalize="off" autoCorrect="off" aria-label={`编辑索引 ${cell.index}`} value={editingValue} onChange={(event) => setEditingValue(event.target.value)} disabled={busy || disabled} />
+                            <Input size="compact" aria-label={`编辑索引 ${cell.index}`} value={editingValue} onChange={(event) => setEditingValue(event.target.value)} disabled={busy || disabled} />
                           ) : cell.value === null ? (
-                            <span className="module-empty-cell">空槽位</span>
+                            <span className="italic text-muted-foreground">空槽位</span>
                           ) : (
-                            <code className="module-value" title={cell.value}>{cell.value}</code>
+                            <code className={valueCodeClass} title={cell.value}>{cell.value}</code>
                           )}
                         </td>
                         <td>
                           {cell.value !== null ? (
-                            <div className="module-row-actions">
+                            <div className="flex gap-1.5">
                               {editing ? (
                                 <>
-                                  <button type="button" className="button button-quiet button-compact" onClick={() => void handleSaveCell(cell.index)} disabled={busy || disabled}>保存</button>
-                                  <button type="button" className="button button-quiet button-compact" onClick={() => setEditingIndex(null)} disabled={busy || disabled}>取消</button>
+                                  <Button variant="ghost" size="compact" onClick={() => void handleSaveCell(cell.index)} disabled={busy || disabled}>保存</Button>
+                                  <Button variant="ghost" size="compact" onClick={() => setEditingIndex(null)} disabled={busy || disabled}>取消</Button>
                                 </>
                               ) : (
-                                <button type="button" className="button button-quiet button-compact" onClick={() => { setEditingIndex(cell.index); setEditingValue(cell.value ?? ""); }} disabled={busy || disabled}>编辑</button>
+                                <Button variant="ghost" size="compact" onClick={() => { setEditingIndex(cell.index); setEditingValue(cell.value ?? ""); }} disabled={busy || disabled}>编辑</Button>
                               )}
-                              <button type="button" className="button button-danger button-compact" onClick={() => void handleDeleteCell(cell.index)} disabled={busy || disabled}>删除</button>
+                              <Button variant="destructive-outline" size="compact" onClick={() => void handleDeleteCell(cell.index)} disabled={busy || disabled}>删除</Button>
                             </div>
-                          ) : <span className="module-muted">不可操作</span>}
+                          ) : <span className="text-muted-foreground">不可操作</span>}
                         </td>
                       </tr>
                     );
@@ -503,53 +499,49 @@ export function ArrayDetails({
                 </tbody>
               </table>
             </div>
-          ) : !state.loading ? <p className="module-empty-state">当前范围没有元素。</p> : null}
-        </div>
-      ) : null}
+          ) : !state.loading ? <p className={emptyTextClass}>当前范围没有元素。</p> : null}
+      </TabsContent>
 
-      {state.activeTab === "search" ? (
-        <div className="module-tab-content">
-          <form className="module-query-form" onSubmit={(event) => void handleSearch(event)}>
-            <div className="module-form-grid module-form-grid-wide">
-              <label className="field"><span>匹配方式</span><Select value={searchCriteria} onChange={(event) => setSearchCriteria(event.target.value as SearchCriteria)} disabled={busy || disabled}><option value="EXACT">精确</option><option value="GLOB">Glob</option><option value="PREFIX">前缀</option><option value="SUFFIX">后缀</option></Select></label>
-              <label className="field"><span>匹配值</span><input autoCapitalize="off" autoCorrect="off" value={searchValue} onChange={(event) => setSearchValue(event.target.value)} disabled={busy || disabled} /></label>
-              <label className="field"><span>返回数量</span><input autoCapitalize="off" autoCorrect="off" type="number" min="1" max={ARRAY_PAGE_SIZE} value={searchLimit} onChange={(event) => setSearchLimit(event.target.value)} disabled={busy || disabled} /></label>
+      <TabsContent value="search" className="mt-0 grid min-w-0 gap-3">
+          <form className={cn(cardClass, "items-end")} onSubmit={(event) => void handleSearch(event)}>
+            <div className="grid gap-2.5 grid-cols-3">
+              <FormField label="匹配方式">{(control) => <OptionSelect {...control} value={searchCriteria} disabled={busy || disabled} onChange={(value) => setSearchCriteria(value as SearchCriteria)} options={[{ value: "EXACT", label: "精确" }, { value: "GLOB", label: "Glob" }, { value: "PREFIX", label: "前缀" }, { value: "SUFFIX", label: "后缀" }]} />}</FormField>
+              <FormField label="匹配值">{(control) => <Input {...control} size="compact" value={searchValue} onChange={(event) => setSearchValue(event.target.value)} disabled={busy || disabled} />}</FormField>
+              <FormField label="返回数量">{(control) => <Input {...control} size="compact" type="number" min="1" max={ARRAY_PAGE_SIZE} value={searchLimit} onChange={(event) => setSearchLimit(event.target.value)} disabled={busy || disabled} />}</FormField>
             </div>
-            <div className="module-form-grid">
-              <label className="field"><span>起始索引（可选）</span><input autoCapitalize="off" autoCorrect="off" value={searchStart} onChange={(event) => setSearchStart(event.target.value)} disabled={busy || disabled} /></label>
-              <label className="field"><span>结束索引（可选）</span><input autoCapitalize="off" autoCorrect="off" value={searchEnd} onChange={(event) => setSearchEnd(event.target.value)} disabled={busy || disabled} /></label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <FormField label="起始索引（可选）">{(control) => <Input {...control} size="compact" value={searchStart} onChange={(event) => setSearchStart(event.target.value)} disabled={busy || disabled} />}</FormField>
+              <FormField label="结束索引（可选）">{(control) => <Input {...control} size="compact" value={searchEnd} onChange={(event) => setSearchEnd(event.target.value)} disabled={busy || disabled} />}</FormField>
             </div>
-            <div className="module-checkbox-row">
-              <label><input autoCapitalize="off" autoCorrect="off" type="checkbox" checked={searchWithValues} onChange={(event) => setSearchWithValues(event.target.checked)} disabled={busy || disabled} />返回值</label>
-              <label><input autoCapitalize="off" autoCorrect="off" type="checkbox" checked={searchNoCase} onChange={(event) => setSearchNoCase(event.target.checked)} disabled={busy || disabled} />忽略大小写</label>
-              <button type="submit" className="button button-primary" disabled={busy || disabled}>执行搜索</button>
+            <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground">
+              <Checkbox checked={searchWithValues} onChange={(event) => setSearchWithValues(event.target.checked)} disabled={busy || disabled} className="text-xs">返回值</Checkbox>
+              <Checkbox checked={searchNoCase} onChange={(event) => setSearchNoCase(event.target.checked)} disabled={busy || disabled} className="text-xs">忽略大小写</Checkbox>
+              <Button size="compact" type="submit" disabled={busy || disabled}>执行搜索</Button>
             </div>
           </form>
           {state.search ? (
-            <div className="module-table-wrap">
-              <table className="module-table"><caption>搜索结果：{state.search.total} 项</caption><thead><tr><th scope="col">索引</th><th scope="col">值</th></tr></thead><tbody>{state.search.elements.map((element) => <tr key={element.index}><td><code>{element.index}</code></td><td><code className="module-value">{searchWithValues ? element.value || "空值" : "未读取"}</code></td></tr>)}</tbody></table>
+            <div className={boxedTableWrapClass}>
+              <table className={cn(tableClass, "min-w-[520px]")}><caption>搜索结果：{state.search.total} 项</caption><thead><tr><th scope="col">索引</th><th scope="col">值</th></tr></thead><tbody>{state.search.elements.map((element) => <tr key={element.index}><td><code>{element.index}</code></td><td><code className={valueCodeClass}>{searchWithValues ? element.value || "空值" : "未读取"}</code></td></tr>)}</tbody></table>
             </div>
-          ) : <p className="module-empty-state">输入条件后搜索 Array 元素。</p>}
-        </div>
-      ) : null}
+          ) : <p className={emptyTextClass}>输入条件后搜索 Array 元素。</p>}
+      </TabsContent>
 
-      {state.activeTab === "aggregate" ? (
-        <div className="module-tab-content">
-          <form className="module-query-form" onSubmit={(event) => void handleAggregate(event)}>
-            <div className="module-form-grid module-form-grid-wide">
-              <label className="field"><span>聚合操作</span><Select value={aggregateOperation} onChange={(event) => setAggregateOperation(event.target.value as ArrayAggregateOperation)} disabled={busy || disabled}><option value="SUM">SUM</option><option value="MIN">MIN</option><option value="MAX">MAX</option><option value="AND">AND</option><option value="OR">OR</option><option value="XOR">XOR</option><option value="MATCH">MATCH</option><option value="USED">USED</option></Select></label>
-              <label className="field"><span>上限</span><input autoCapitalize="off" autoCorrect="off" type="number" min="1" max={ARRAY_PAGE_SIZE} value={aggregateLimit} onChange={(event) => setAggregateLimit(event.target.value)} disabled={busy || disabled} /></label>
-              {aggregateOperation === "MATCH" ? <label className="field"><span>匹配值</span><input autoCapitalize="off" autoCorrect="off" value={aggregateMatch} onChange={(event) => setAggregateMatch(event.target.value)} disabled={busy || disabled} /></label> : null}
+      <TabsContent value="aggregate" className="mt-0 grid min-w-0 gap-3">
+          <form className={cn(cardClass, "items-end")} onSubmit={(event) => void handleAggregate(event)}>
+            <div className="grid gap-2.5 grid-cols-3">
+              <FormField label="聚合操作">{(control) => <OptionSelect {...control} value={aggregateOperation} disabled={busy || disabled} onChange={(value) => setAggregateOperation(value as ArrayAggregateOperation)} options={[{ value: "SUM", label: "SUM" }, { value: "MIN", label: "MIN" }, { value: "MAX", label: "MAX" }, { value: "AND", label: "AND" }, { value: "OR", label: "OR" }, { value: "XOR", label: "XOR" }, { value: "MATCH", label: "MATCH" }, { value: "USED", label: "USED" }]} />}</FormField>
+              <FormField label="上限">{(control) => <Input {...control} size="compact" type="number" min="1" max={ARRAY_PAGE_SIZE} value={aggregateLimit} onChange={(event) => setAggregateLimit(event.target.value)} disabled={busy || disabled} />}</FormField>
+              {aggregateOperation === "MATCH" ? <FormField label="匹配值">{(control) => <Input {...control} size="compact" value={aggregateMatch} onChange={(event) => setAggregateMatch(event.target.value)} disabled={busy || disabled} />}</FormField> : null}
             </div>
-            <div className="module-form-grid">
-              <label className="field"><span>起始索引（可选）</span><input autoCapitalize="off" autoCorrect="off" value={aggregateStart} onChange={(event) => setAggregateStart(event.target.value)} disabled={busy || disabled} /></label>
-              <label className="field"><span>结束索引（可选）</span><input autoCapitalize="off" autoCorrect="off" value={aggregateEnd} onChange={(event) => setAggregateEnd(event.target.value)} disabled={busy || disabled} /></label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <FormField label="起始索引（可选）">{(control) => <Input {...control} size="compact" value={aggregateStart} onChange={(event) => setAggregateStart(event.target.value)} disabled={busy || disabled} />}</FormField>
+              <FormField label="结束索引（可选）">{(control) => <Input {...control} size="compact" value={aggregateEnd} onChange={(event) => setAggregateEnd(event.target.value)} disabled={busy || disabled} />}</FormField>
             </div>
-            <button type="submit" className="button button-primary" disabled={busy || disabled}>执行聚合</button>
+            <Button size="compact" type="submit" disabled={busy || disabled}>执行聚合</Button>
           </form>
-          {state.aggregate ? <pre className="module-result" aria-label="Array 聚合结果">{formatJson(state.aggregate)}</pre> : <p className="module-empty-state">选择操作后查看聚合结果。</p>}
-        </div>
-      ) : null}
+          {state.aggregate ? <pre className={cn(codeBlockClass, "max-h-[280px]")} aria-label="Array 聚合结果">{formatJson(state.aggregate)}</pre> : <p className={emptyTextClass}>选择操作后查看聚合结果。</p>}
+      </TabsContent>
+      </Tabs>
     </section>
   );
 }

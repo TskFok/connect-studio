@@ -1,5 +1,4 @@
 import { useState } from "react";
-import Select from "../../components/Select";
 import { byteIdentity, bytesFromInput, bytesToInput, bytesToSingleLineInput, bytesToMultilineInput, isBinary, type ByteFormat, type RedisBytes } from "../../lib/redisBytes";
 import Toast from "../../components/Toast";
 import { useFeedbackState } from "../../components/useFeedbackState";
@@ -10,6 +9,13 @@ import {
   redisValueKind,
   type RedisValueKind,
 } from "./browserState";
+import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+import { eyebrowClass, fieldsetClass, formActionsClass, panelHeadingClass, tagClass } from "../../components/classNames";
 
 interface KeyEditorProps {
   value: RedisValue;
@@ -94,18 +100,24 @@ export function KeyEditor({
 
   const kind = redisValueKind(draft);
 
-  const encodingSelect = (path: string, label: string, text: RedisBytes, update: (text: string) => void, multiline = false) => <label className="field">
-    <span>{label}编码</span>
-    <Select aria-label={`${label}编码`} value={formats[path] ?? "utf8"} disabled={busy} onChange={(event) => {
-      const nextFormat = event.target.value as ByteFormat;
-      try {
-        const encoded = (multiline ? bytesToMultilineInput : bytesToSingleLineInput)(bytesFromInput(draftText(text), formats[path] ?? "utf8"), nextFormat);
-        update(encoded);
-        setFormats((previous) => ({ ...previous, [path]: nextFormat }));
-        setValidationError(null);
-      } catch (caught) { setValidationError(caught instanceof Error ? caught.message : "数据编码无效。"); }
-    }}><option value="utf8">UTF-8</option><option value="hex">Hex</option><option value="base64">Base64</option></Select>
-  </label>;
+  const encodingSelect = (path: string, label: string, text: RedisBytes, update: (text: string) => void, multiline = false) => <FormField label={<>{label}编码</>}>
+    {(control) => (
+      <OptionSelect {...control} aria-label={`${label}编码`} value={formats[path] ?? "utf8"} disabled={busy} onChange={(value) => {
+        const nextFormat = value as ByteFormat;
+        try {
+          const encoded = (multiline ? bytesToMultilineInput : bytesToSingleLineInput)(bytesFromInput(draftText(text), formats[path] ?? "utf8"), nextFormat);
+          update(encoded);
+          setFormats((previous) => ({ ...previous, [path]: nextFormat }));
+          setValidationError(null);
+        } catch (caught) { setValidationError(caught instanceof Error ? caught.message : "数据编码无效。"); }
+      }} options={[
+          { value: "utf8", label: "UTF-8" },
+          { value: "hex", label: "Hex" },
+          { value: "base64", label: "Base64" },
+        ]}
+      />
+    )}
+  </FormField>;
 
   const updateString = (next: string) => {
     setDraft({ String: { value: next } });
@@ -333,292 +345,301 @@ export function KeyEditor({
 
   return (
     <form
-      className="key-editor"
+      className="grid gap-4"
       onSubmit={(event) => {
         event.preventDefault();
         void handleSave();
       }}
       aria-busy={busy}
     >
-      <div className="editor-heading">
+      <div className={cn(panelHeadingClass, "items-center")}>
         <div>
-          <p className="eyebrow">编辑器</p>
+          <p className={eyebrowClass}>编辑器</p>
           <h3>{editorTitle(kind)}</h3>
         </div>
-        <span className="editor-type">{kind === "sorted-set" ? "zset" : kind}</span>
+        <span className={cn(tagClass, "uppercase")}>{kind === "sorted-set" ? "zset" : kind}</span>
       </div>
 
       {"String" in draft ? (
-        <><label className="field">
-          <span>字符串值</span>
-          <textarea
-            autoCapitalize="off"
-            autoCorrect="off"
-            value={draftText(draft.String.value)}
-            onChange={(event) => updateString(event.target.value)}
-            disabled={busy}
-            spellCheck={false}
-          />
-        </label>
+        <><FormField label="字符串值">
+          {(control) => (
+            <Textarea
+              {...control}
+              size="compact"
+              value={draftText(draft.String.value)}
+              onChange={(event) => updateString(event.target.value)}
+              disabled={busy}
+            />
+          )}
+        </FormField>
         {encodingSelect("string", "字符串值", draft.String.value, updateString, true)}</>
       ) : null}
 
       {"Hash" in draft ? (
-        <fieldset className="editor-fieldset">
+        <fieldset className={fieldsetClass}>
           <legend>Hash 字段</legend>
-          <div className="editor-rows">
+          <div className="grid gap-2.5">
             {draft.Hash.fields.map((entry, index) => (
-              <div className="editor-row editor-row-hash" key={`hash-${index}`}>
-                <div className="module-tab-content">
-                <label className="field">
-                  <span>字段 {index + 1}</span>
-                  <input
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    aria-label={`字段 ${index + 1}`}
-                    value={draftText(entry.field)}
-                    onChange={(event) => updateHashField(index, "field", event.target.value)}
-                    disabled={busy}
-                  />
-                </label>
+              <div className="grid items-end gap-2 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]" key={`hash-${index}`}>
+                <div className="grid min-w-0 gap-3">
+                <FormField label={<>字段 {index + 1}</>}>
+                  {(control) => (
+                    <Input
+                      {...control}
+                      size="compact"
+                      aria-label={`字段 ${index + 1}`}
+                      value={draftText(entry.field)}
+                      onChange={(event) => updateHashField(index, "field", event.target.value)}
+                      disabled={busy}
+                    />
+                  )}
+                </FormField>
                 {encodingSelect(`hash.${index}.field`, `字段 ${index + 1}`, entry.field, (next) => updateHashField(index, "field", next))}
                 </div>
-                <div className="module-tab-content">
-                <label className="field">
-                  <span>值 {index + 1}</span>
-                  <input
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    aria-label={`值 ${index + 1}`}
-                    value={draftText(entry.value)}
-                    onChange={(event) => updateHashField(index, "value", event.target.value)}
-                    disabled={busy}
-                  />
-                </label>
+                <div className="grid min-w-0 gap-3">
+                <FormField label={<>值 {index + 1}</>}>
+                  {(control) => (
+                    <Input
+                      {...control}
+                      size="compact"
+                      aria-label={`值 ${index + 1}`}
+                      value={draftText(entry.value)}
+                      onChange={(event) => updateHashField(index, "value", event.target.value)}
+                      disabled={busy}
+                    />
+                  )}
+                </FormField>
                 {encodingSelect(`hash.${index}.value`, `值 ${index + 1}`, entry.value, (next) => updateHashField(index, "value", next))}
                 </div>
-                <button
-                  type="button"
-                  className="button button-quiet row-remove"
+                <Button
+                  variant="ghost"
+                  size="compact"
                   onClick={() => removeRow(index)}
                   disabled={busy}
                   aria-label={`删除字段 ${index + 1}`}
                 >
                   移除
-                </button>
+                </Button>
               </div>
             ))}
           </div>
-          <button type="button" className="button button-secondary" onClick={addRow} disabled={busy}>
+          <Button variant="outline" size="compact" onClick={addRow} disabled={busy}>
             添加字段
-          </button>
+          </Button>
         </fieldset>
       ) : null}
 
       {"List" in draft ? (
-        <fieldset className="editor-fieldset">
+        <fieldset className={fieldsetClass}>
           <legend>List 元素</legend>
-          <div className="editor-rows">
+          <div className="grid gap-2.5">
             {draft.List.items.map((item, index) => (
-              <div className="editor-row editor-row-single" key={`list-${index}`}>
-                <div className="module-tab-content">
-                <label className="field">
-                  <span>元素 {index + 1}</span>
-                  <input
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    aria-label={`元素 ${index + 1}`}
-                    value={draftText(item)}
-                    onChange={(event) => updateListItem(index, event.target.value)}
-                    disabled={busy}
-                  />
-                </label>
+              <div className="grid items-end gap-2 grid-cols-[minmax(0,1fr)_auto]" key={`list-${index}`}>
+                <div className="grid min-w-0 gap-3">
+                <FormField label={<>元素 {index + 1}</>}>
+                  {(control) => (
+                    <Input
+                      {...control}
+                      size="compact"
+                      aria-label={`元素 ${index + 1}`}
+                      value={draftText(item)}
+                      onChange={(event) => updateListItem(index, event.target.value)}
+                      disabled={busy}
+                    />
+                  )}
+                </FormField>
                 {encodingSelect(`list.${index}`, `元素 ${index + 1}`, item, (next) => updateListItem(index, next))}
                 </div>
-                <button
-                  type="button"
-                  className="button button-quiet row-remove"
+                <Button
+                  variant="ghost"
+                  size="compact"
                   onClick={() => removeRow(index)}
                   disabled={busy}
                   aria-label={`删除元素 ${index + 1}`}
                 >
                   移除
-                </button>
+                </Button>
               </div>
             ))}
           </div>
-          <button type="button" className="button button-secondary" onClick={addRow} disabled={busy}>
+          <Button variant="outline" size="compact" onClick={addRow} disabled={busy}>
             添加元素
-          </button>
+          </Button>
         </fieldset>
       ) : null}
 
       {"Set" in draft ? (
-        <fieldset className="editor-fieldset">
+        <fieldset className={fieldsetClass}>
           <legend>Set 成员</legend>
-          <div className="editor-rows">
+          <div className="grid gap-2.5">
             {draft.Set.members.map((member, index) => (
-              <div className="editor-row editor-row-single" key={`set-${index}`}>
-                <div className="module-tab-content">
-                <label className="field">
-                  <span>成员 {index + 1}</span>
-                  <input
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    aria-label={`成员 ${index + 1}`}
-                    value={draftText(member)}
-                    onChange={(event) => updateSetMember(index, event.target.value)}
-                    disabled={busy}
-                  />
-                </label>
+              <div className="grid items-end gap-2 grid-cols-[minmax(0,1fr)_auto]" key={`set-${index}`}>
+                <div className="grid min-w-0 gap-3">
+                <FormField label={<>成员 {index + 1}</>}>
+                  {(control) => (
+                    <Input
+                      {...control}
+                      size="compact"
+                      aria-label={`成员 ${index + 1}`}
+                      value={draftText(member)}
+                      onChange={(event) => updateSetMember(index, event.target.value)}
+                      disabled={busy}
+                    />
+                  )}
+                </FormField>
                 {encodingSelect(`set.${index}`, `成员 ${index + 1}`, member, (next) => updateSetMember(index, next))}
                 </div>
-                <button
-                  type="button"
-                  className="button button-quiet row-remove"
+                <Button
+                  variant="ghost"
+                  size="compact"
                   onClick={() => removeRow(index)}
                   disabled={busy}
                   aria-label={`删除成员 ${index + 1}`}
                 >
                   移除
-                </button>
+                </Button>
               </div>
             ))}
           </div>
-          <button
-            type="button"
-            className="button button-secondary"
+          <Button
+            variant="outline"
+            size="compact"
             onClick={addRow}
             disabled={busy}
           >
             添加成员
-          </button>
+          </Button>
         </fieldset>
       ) : null}
 
       {"SortedSet" in draft ? (
-        <fieldset className="editor-fieldset">
+        <fieldset className={fieldsetClass}>
           <legend>Sorted Set 成员</legend>
-          <div className="editor-rows">
+          <div className="grid gap-2.5">
             {draft.SortedSet.members.map((entry, index) => (
-              <div className="editor-row editor-row-zset" key={`zset-${index}`}>
-                <div className="module-tab-content">
-                <label className="field">
-                  <span>成员 {index + 1}</span>
-                  <input
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    aria-label={`成员 ${index + 1}`}
-                    value={draftText(entry.member)}
-                    onChange={(event) =>
-                      updateSortedSetMember(index, "member", event.target.value)
-                    }
-                    disabled={busy}
-                  />
-                </label>
+              <div className="grid items-end gap-2 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]" key={`zset-${index}`}>
+                <div className="grid min-w-0 gap-3">
+                <FormField label={<>成员 {index + 1}</>}>
+                  {(control) => (
+                    <Input
+                      {...control}
+                      size="compact"
+                      aria-label={`成员 ${index + 1}`}
+                      value={draftText(entry.member)}
+                      onChange={(event) =>
+                        updateSortedSetMember(index, "member", event.target.value)
+                      }
+                      disabled={busy}
+                    />
+                  )}
+                </FormField>
                 {encodingSelect(`sorted-set.${index}`, `成员 ${index + 1}`, entry.member, (next) => updateSortedSetMember(index, "member", next))}
                 </div>
-                <label className="field">
-                  <span>分数 {index + 1}</span>
-                  <input
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    type="text"
-                    inputMode="decimal"
-                    aria-label={`分数 ${index + 1}`}
-                    value={Number.isNaN(entry.score) ? "" : String(entry.score)}
-                    onChange={(event) =>
-                      updateSortedSetMember(index, "score", event.target.value)
-                    }
-                    disabled={busy}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="button button-quiet row-remove"
+                <FormField label={<>分数 {index + 1}</>}>
+                  {(control) => (
+                    <Input
+                      {...control}
+                      size="compact"
+                      inputMode="decimal"
+                      aria-label={`分数 ${index + 1}`}
+                      value={Number.isNaN(entry.score) ? "" : String(entry.score)}
+                      onChange={(event) =>
+                        updateSortedSetMember(index, "score", event.target.value)
+                      }
+                      disabled={busy}
+                    />
+                  )}
+                </FormField>
+                <Button
+                  variant="ghost"
+                  size="compact"
                   onClick={() => removeRow(index)}
                   disabled={busy}
                   aria-label={`删除成员 ${index + 1}`}
                 >
                   移除
-                </button>
+                </Button>
               </div>
             ))}
           </div>
-          <button
-            type="button"
-            className="button button-secondary"
+          <Button
+            variant="outline"
+            size="compact"
             onClick={addRow}
             disabled={busy}
           >
             添加成员
-          </button>
+          </Button>
         </fieldset>
       ) : null}
 
       {"Json" in draft ? (
-        <label className="field">
-          <span>JSON 文档</span>
-          <textarea
-            autoCapitalize="off"
-            autoCorrect="off"
-            aria-label="JSON 文档"
-            value={jsonDraft}
-            onChange={(event) => {
-              setJsonDraft(event.target.value);
-              setValidationError(null);
-            }}
-            disabled={busy}
-            spellCheck={false}
-          />
-        </label>
+        <FormField label="JSON 文档">
+          {(control) => (
+            <Textarea
+              {...control}
+              size="compact"
+              className="min-h-[132px] font-mono"
+              aria-label="JSON 文档"
+              value={jsonDraft}
+              onChange={(event) => {
+                setJsonDraft(event.target.value);
+                setValidationError(null);
+              }}
+              disabled={busy}
+            />
+          )}
+        </FormField>
       ) : null}
 
       {"Stream" in draft ? (
-        <fieldset className="editor-fieldset">
+        <fieldset className={fieldsetClass}>
           <legend>Stream 条目</legend>
-          <div className="editor-rows">
+          <div className="grid gap-2.5">
             {draft.Stream.entries.map((entry, entryIndex) => (
-              <fieldset className="stream-entry" key={`stream-${entryIndex}`}>
+              <fieldset className="m-0 grid gap-2.5 rounded-sm border border-border p-3 [&>legend]:px-1.5 [&>legend]:text-[11px] [&>legend]:text-muted-foreground" key={`stream-${entryIndex}`}>
                 <legend>条目 {entryIndex + 1}</legend>
-                <label className="field">
-                  <span>ID</span>
-                  <input
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    aria-label={`Stream 条目 ${entryIndex + 1} ID`}
-                    value={entry.id}
-                    onChange={(event) => updateStreamEntryId(entryIndex, event.target.value)}
-                    disabled={busy}
-                  />
-                </label>
+                <FormField label="ID">
+                  {(control) => (
+                    <Input
+                      {...control}
+                      size="compact"
+                      aria-label={`Stream 条目 ${entryIndex + 1} ID`}
+                      value={entry.id}
+                      onChange={(event) => updateStreamEntryId(entryIndex, event.target.value)}
+                      disabled={busy}
+                    />
+                  )}
+                </FormField>
                 {entry.fields.map((field, fieldIndex) => (
-                  <div className="editor-row editor-row-hash" key={`stream-${entryIndex}-${fieldIndex}`}>
-                    <label className="field">
-                      <span>字段 {fieldIndex + 1} 名称</span>
-                      <input
-                        autoCapitalize="off"
-                        autoCorrect="off"
-                        aria-label={`Stream 字段 ${fieldIndex + 1} 名称`}
-                        value={field.field}
-                        onChange={(event) => updateStreamEntry(entryIndex, fieldIndex, "field", event.target.value)}
-                        disabled={busy}
-                      />
-                    </label>
-                    <label className="field">
-                      <span>字段 {fieldIndex + 1} 值</span>
-                      <input
-                        autoCapitalize="off"
-                        autoCorrect="off"
-                        aria-label={`Stream 字段 ${fieldIndex + 1} 值`}
-                        value={field.value}
-                        onChange={(event) => updateStreamEntry(entryIndex, fieldIndex, "value", event.target.value)}
-                        disabled={busy}
-                      />
-                    </label>
-                    <button
-                      type="button"
-                      className="button button-quiet row-remove"
+                  <div className="grid items-end gap-2 grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto]" key={`stream-${entryIndex}-${fieldIndex}`}>
+                    <FormField label={<>字段 {fieldIndex + 1} 名称</>}>
+                      {(control) => (
+                        <Input
+                          {...control}
+                          size="compact"
+                          aria-label={`Stream 字段 ${fieldIndex + 1} 名称`}
+                          value={field.field}
+                          onChange={(event) => updateStreamEntry(entryIndex, fieldIndex, "field", event.target.value)}
+                          disabled={busy}
+                        />
+                      )}
+                    </FormField>
+                    <FormField label={<>字段 {fieldIndex + 1} 值</>}>
+                      {(control) => (
+                        <Input
+                          {...control}
+                          size="compact"
+                          aria-label={`Stream 字段 ${fieldIndex + 1} 值`}
+                          value={field.value}
+                          onChange={(event) => updateStreamEntry(entryIndex, fieldIndex, "value", event.target.value)}
+                          disabled={busy}
+                        />
+                      )}
+                    </FormField>
+                    <Button
+                      variant="ghost"
+                      size="compact"
                       onClick={() => {
                         if (!("Stream" in draft)) return;
                         setDraft({
@@ -639,12 +660,12 @@ export function KeyEditor({
                       aria-label={`移除 Stream 字段 ${fieldIndex + 1}`}
                     >
                       移除
-                    </button>
+                    </Button>
                   </div>
                 ))}
-                <button
-                  type="button"
-                  className="button button-quiet"
+                <Button
+                  variant="ghost"
+                  size="compact"
                   onClick={() => {
                     if (!("Stream" in draft)) return;
                     setDraft({
@@ -661,52 +682,53 @@ export function KeyEditor({
                   disabled={busy}
                 >
                   添加字段
-                </button>
-                <button
-                  type="button"
-                  className="button button-quiet"
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="compact"
                   onClick={() => removeRow(entryIndex)}
                   disabled={busy}
                   aria-label={`移除 Stream 条目 ${entryIndex + 1}`}
                 >
                   移除条目
-                </button>
+                </Button>
               </fieldset>
             ))}
           </div>
-          <button type="button" className="button button-secondary" onClick={addRow} disabled={busy}>
+          <Button variant="outline" size="compact" onClick={addRow} disabled={busy}>
             添加 Stream 条目
-          </button>
+          </Button>
         </fieldset>
       ) : null}
 
-      {showKeyActions ? <div className="ttl-editor">
-        <label className="field">
-          <span>TTL（毫秒）</span>
-          <input
-            autoCapitalize="off"
-            autoCorrect="off"
-            type="number"
-            min="0"
-            step="1"
-            inputMode="numeric"
-            value={ttlDraft}
-            onChange={(event) => {
-              setTtlDraft(event.target.value);
-              setValidationError(null);
-            }}
-            placeholder={ttlMs < 0 ? "当前为永久" : undefined}
-            disabled={busy}
-          />
-        </label>
-        <button
-          type="button"
-          className="button button-secondary"
+      {showKeyActions ? <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2.5">
+        <FormField label="TTL（毫秒）">
+          {(control) => (
+            <Input
+              {...control}
+              size="compact"
+              type="number"
+              min="0"
+              step="1"
+              inputMode="numeric"
+              value={ttlDraft}
+              onChange={(event) => {
+                setTtlDraft(event.target.value);
+                setValidationError(null);
+              }}
+              placeholder={ttlMs < 0 ? "当前为永久" : undefined}
+              disabled={busy}
+            />
+          )}
+        </FormField>
+        <Button
+          variant="outline"
+          size="compact"
           onClick={() => void handleTtl()}
           disabled={busy}
         >
           设置 TTL
-        </button>
+        </Button>
       </div> : null}
 
       {validationError || error ? <Toast
@@ -716,18 +738,18 @@ export function KeyEditor({
         resetKey={validationError ? validationErrorToken : error}
       /> : null}
 
-      <div className="editor-actions">
-        {showKeyActions ? <button
-          type="button"
-          className="button button-danger"
+      <div className={cn(formActionsClass, "justify-end")}>
+        {showKeyActions ? <Button
+          variant="destructive-outline"
+          size="compact"
           onClick={() => void onDelete()}
           disabled={busy}
         >
           {busy ? "处理中…" : "删除"}
-        </button> : null}
-        <button type="submit" className="button button-primary" disabled={busy}>
+        </Button> : null}
+        <Button size="compact" type="submit" disabled={busy}>
           {busy ? "保存中…" : "保存"}
-        </button>
+        </Button>
       </div>
     </form>
   );

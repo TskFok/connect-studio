@@ -1,3 +1,4 @@
+import FileButton from "../../components/FileButton";
 import { byteIdentity, displayBytes, isRedisBytes } from "../../lib/redisBytes";
 import { useEffect, useRef, useState } from "react";
 import Toast from "../../components/Toast";
@@ -7,6 +8,7 @@ import { useTransientFeedback } from "../../components/useTransientFeedback";
 import { exportKeys, importKeys } from "../../lib/tauri";
 import type { ExportedKey, ImportKeysInput } from "../../lib/types";
 import { browserErrorMessage } from "./browserState";
+import { Button } from "@/components/ui/button";
 
 interface BrowserImportExportProps {
   connectionId: string;
@@ -122,34 +124,29 @@ export function BrowserImportExport({
   const isBusy = disabled || busy;
 
   return (
-    <div className="browser-file-actions" aria-label="Browser 文件操作">
-      <button
-        type="button"
-        className="button button-secondary"
+    <div className="flex flex-wrap items-center gap-2" aria-label="Browser 文件操作">
+      <Button
+        variant="outline"
+        size="compact"
         onClick={() => void handleExport()}
         disabled={isBusy || selectedKeys.length === 0}
       >
         {busy ? "处理中…" : "导出选中键"}
-      </button>
-      <label className="button button-secondary browser-file-input-label">
+      </Button>
+      <FileButton
+        ref={inputRef}
+        accept="application/json"
+        aria-label="导入 JSON 文件"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) {
+            void handleImport(file);
+          }
+        }}
+        disabled={isBusy}
+      >
         导入 JSON 文件
-        <input
-          autoCapitalize="off"
-          autoCorrect="off"
-          ref={inputRef}
-          className="browser-file-input"
-          type="file"
-          accept="application/json"
-          aria-label="导入 JSON 文件"
-          onChange={(event) => {
-            const file = event.target.files?.[0];
-            if (file) {
-              void handleImport(file);
-            }
-          }}
-          disabled={isBusy}
-        />
-      </label>
+      </FileButton>
       {error ? <Toast kind="error" message={error} onClose={() => setError(null)} resetKey={errorToken} /> : null}
       {status ? <Toast kind="success" message={status} onClose={() => setStatus(null)} resetKey={statusToken} /> : null}
     </div>

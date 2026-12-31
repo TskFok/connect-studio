@@ -1,4 +1,3 @@
-import Select from "../../components/Select";
 import Toast from "../../components/Toast";
 import { useFeedbackState } from "../../components/useFeedbackState";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -23,6 +22,13 @@ import type {
 } from "../../lib/types";
 import { browserErrorMessage } from "./browserState";
 import StreamAdvancedPanel from "./StreamAdvancedPanel";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
+import { cn } from "@/lib/utils";
+import { actionTableClass, cardClass, emptyTextClass, noteClass, panelHeadingClass, sectionHeadingClass, tableClass } from "../../components/classNames";
 
 interface StreamConsumerGroupsProps {
   connectionId: string;
@@ -367,86 +373,84 @@ export function StreamConsumerGroups({
     pending.length > 0 && pending.every((entry) => selectedPendingIds.includes(entry.id));
 
   return (
-    <section className="stream-consumer-groups" aria-labelledby="stream-consumer-groups-title">
+    <section className="grid min-w-0 gap-4" aria-labelledby="stream-consumer-groups-title">
       {confirmationDialog}
-      <div className="stream-groups-heading">
+      <div className={cn(panelHeadingClass, "items-center flex-wrap")}>
         <div>
           <h3 id="stream-consumer-groups-title">Consumer Groups</h3>
-          <p className="stream-hint">管理消费组、消费者与待确认消息。</p>
+          <p className={noteClass}>管理消费组、消费者与待确认消息。</p>
         </div>
-        <button
-          type="button"
-          className="button button-quiet button-compact"
+        <Button
+          variant="ghost"
+          size="compact"
           onClick={() => void refresh()}
           disabled={busy || loading}
         >
           刷新 Groups
-        </button>
+        </Button>
       </div>
 
-      <form className="stream-group-create" onSubmit={(event) => void handleCreateGroup(event)}>
-        <label className="field">
-          <span>Consumer Group 名称</span>
-          <input
-            autoCapitalize="off"
-            autoCorrect="off"
-            aria-label="Consumer Group 名称"
-            value={groupName}
-            onChange={(event) => setGroupName(event.target.value)}
-            disabled={busy}
-            maxLength={256}
-            spellCheck={false}
-          />
-        </label>
-        <label className="field">
-          <span>起始 ID</span>
-          <input
-            autoCapitalize="off"
-            autoCorrect="off"
-            aria-label="起始 ID"
-            value={lastDeliveredId}
-            onChange={(event) => setLastDeliveredId(event.target.value)}
-            disabled={busy}
-            maxLength={256}
-            spellCheck={false}
-          />
-        </label>
-        <button type="submit" className="button button-primary" disabled={busy}>
+      <form className={cn(cardClass, "grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-3 p-4")} onSubmit={(event) => void handleCreateGroup(event)}>
+        <FormField label="Consumer Group 名称">
+          {(control) => (
+            <Input
+              {...control}
+              size="compact"
+              aria-label="Consumer Group 名称"
+              value={groupName}
+              onChange={(event) => setGroupName(event.target.value)}
+              disabled={busy}
+              maxLength={256}
+            />
+          )}
+        </FormField>
+        <FormField label="起始 ID">
+          {(control) => (
+            <Input
+              {...control}
+              size="compact"
+              aria-label="起始 ID"
+              value={lastDeliveredId}
+              onChange={(event) => setLastDeliveredId(event.target.value)}
+              disabled={busy}
+              maxLength={256}
+            />
+          )}
+        </FormField>
+        <Button size="compact" type="submit" disabled={busy}>
           创建 Group
-        </button>
+        </Button>
       </form>
 
       {error ? <Toast kind="error" message={error} onClose={() => setError(null)} resetKey={errorToken} /> : null}
 
-      <div className="stream-group-selector">
-        <label className="field">
-          <span>选择 Consumer Group</span>
-          <Select
-            aria-label="选择 Consumer Group"
-            value={selectedGroupName}
-            onChange={(event) => setSelectedGroupName(event.target.value)}
-            disabled={busy || groups.length === 0}
-          >
-            <option value="">{loading ? "正在加载…" : "请选择 Consumer Group"}</option>
-            {groups.map((group) => (
-              <option key={group.name} value={group.name}>
-                {group.name}
-              </option>
-            ))}
-          </Select>
-        </label>
-        <button
-          type="button"
-          className="button button-danger"
+      <div className="flex flex-wrap items-end gap-2.5 [&>div]:min-w-0 [&>div]:flex-1">
+        <FormField label="选择 Consumer Group">
+          {(control) => (
+            <OptionSelect
+              {...control}
+              aria-label="选择 Consumer Group"
+              value={selectedGroupName}
+              disabled={busy || groups.length === 0}
+              placeholder={loading ? "正在加载…" : "请选择 Consumer Group"}
+              clearLabel={loading ? "正在加载…" : "请选择 Consumer Group"}
+              onChange={setSelectedGroupName}
+              options={groups.map((group) => ({ value: group.name, label: group.name }))}
+            />
+          )}
+        </FormField>
+        <Button
+          variant="destructive-outline"
+          size="compact"
           onClick={() => void handleDeleteGroup()}
           disabled={busy || loading || detailsLoading || selectedGroup === null}
         >
           删除 Group
-        </button>
+        </Button>
       </div>
 
       {selectedGroup ? (
-        <div className="stream-group-summary" aria-label="Consumer Group 摘要">
+        <div className="grid grid-cols-[minmax(0,0.65fr)_minmax(0,0.65fr)_minmax(0,1fr)] rounded-md border border-border [&>div+div]:border-l [&>div]:grid [&>div]:min-w-0 [&>div]:gap-2 [&>div]:border-border [&>div]:px-4 [&>div]:py-3.5 [&_:is(strong,code)]:font-mono [&_:is(strong,code)]:text-[13px] [&_:is(strong,code)]:font-medium [&_:is(strong,code)]:[overflow-wrap:anywhere] [&_span]:text-xs [&_span]:text-muted-foreground" aria-label="Consumer Group 摘要">
           <div>
             <span>Pending</span>
             <strong>{selectedGroup.pending}</strong>
@@ -462,19 +466,19 @@ export function StreamConsumerGroups({
         </div>
       ) : null}
 
-      <div className="stream-group-data-grid" aria-busy={detailsLoading}>
-        <section className="stream-group-subpanel" aria-labelledby="stream-consumers-title">
-          <div className="stream-subpanel-heading">
+      <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-4" aria-busy={detailsLoading}>
+        <section className={cn(cardClass, "content-start gap-4 p-4")} aria-labelledby="stream-consumers-title">
+          <div className={sectionHeadingClass}>
             <h4 id="stream-consumers-title">消费者</h4>
             <span>{consumers.length}</span>
           </div>
           {consumers.length === 0 ? (
-            <p className="stream-empty-state">
+            <p className={cn(emptyTextClass, "px-3 py-6 text-center")}>
               {detailsLoading ? "正在加载消费者…" : "当前 Group 没有消费者。"}
             </p>
           ) : (
-            <div className="stream-table-wrap">
-              <table className="stream-groups-table browser-action-table">
+            <div className="min-w-0 max-w-full overflow-x-auto">
+              <table className={actionTableClass}>
                 <thead>
                   <tr>
                     <th>名称</th>
@@ -490,15 +494,15 @@ export function StreamConsumerGroups({
                       <td>{consumer.pending}</td>
                       <td>{formatIdle(consumer.idle_ms)}</td>
                       <td>
-                        <button
-                          type="button"
-                          className="button button-quiet button-compact"
+                        <Button
+                          variant="ghost"
+                          size="compact"
                           onClick={() => void handleDeleteConsumer(consumer)}
                           disabled={busy || loading || detailsLoading}
                           aria-label={`删除消费者 ${consumer.name}`}
                         >
                           删除
-                        </button>
+                        </Button>
                       </td>
                     </tr>
                   ))}
@@ -508,46 +512,70 @@ export function StreamConsumerGroups({
           )}
         </section>
 
-        <section className="stream-group-subpanel" aria-labelledby="stream-pending-title">
-          <div className="stream-subpanel-heading">
+        <section className={cn(cardClass, "content-start gap-4 p-4")} aria-labelledby="stream-pending-title">
+          <div className={sectionHeadingClass}>
             <div>
               <h4 id="stream-pending-title">Pending 消息</h4>
-              <span className="stream-subpanel-hint">最多显示 100 条</span>
+              <span className={noteClass}>最多显示 100 条</span>
             </div>
-            <div className="stream-pending-actions">
-              <button
-                type="button"
-                className="button button-quiet button-compact"
+            <div className="flex flex-wrap items-center justify-end gap-2.5">
+              <Button
+                variant="ghost"
+                size="compact"
                 onClick={() =>
                   setSelectedPendingIds(allPendingSelected ? [] : pending.map((entry) => entry.id))
                 }
                 disabled={busy || pending.length === 0}
               >
                 {allPendingSelected ? "取消全选" : "选择当前 Pending"}
-              </button>
-              <button
-                type="button"
-                className="button button-secondary button-compact"
+              </Button>
+              <Button
+                variant="outline"
+                size="compact"
                 onClick={() => void handleAcknowledge()}
                 disabled={busy || selectedPendingIds.length === 0}
               >
                 确认选中
-              </button>
+              </Button>
             </div>
           </div>
-          <div className="stream-group-create">
-            <label className="field"><span>目标消费者</span>
-              <input autoCapitalize="off" autoCorrect="off" aria-label="目标消费者" value={claimConsumer} maxLength={256}
-                onChange={(event) => setClaimConsumer(event.target.value)} disabled={busy} />
-            </label>
-            <label className="field"><span>最小空闲时间（毫秒）</span>
-              <input autoCapitalize="off" autoCorrect="off" aria-label="最小空闲时间（毫秒）" type="number" min="0" step="1" value={claimIdle}
-                onChange={(event) => setClaimIdle(event.target.value)} disabled={busy} />
-            </label>
-            <button type="button" className="button button-secondary" onClick={() => void handleClaim()}
-              disabled={busy || loading || detailsLoading || !selectedGroup || !claimConsumer.trim() || selectedPendingIds.length === 0}>
+          <div className={cn(cardClass, "grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-3 p-4")}>
+            <FormField label="目标消费者">
+              {(control) => (
+                <Input
+                {...control}
+                size="compact"
+                aria-label="目标消费者"
+                value={claimConsumer}
+                maxLength={256}
+                onChange={(event) => setClaimConsumer(event.target.value)}
+                disabled={busy}
+              />
+              )}
+            </FormField>
+            <FormField label="最小空闲时间（毫秒）">
+              {(control) => (
+                <Input
+                {...control}
+                size="compact"
+                aria-label="最小空闲时间（毫秒）"
+                type="number"
+                min="0"
+                step="1"
+                value={claimIdle}
+                onChange={(event) => setClaimIdle(event.target.value)}
+                disabled={busy}
+              />
+              )}
+            </FormField>
+            <Button
+            variant="outline"
+            size="compact"
+            onClick={() => void handleClaim()}
+            disabled={busy || loading || detailsLoading || !selectedGroup || !claimConsumer.trim() || selectedPendingIds.length === 0}
+          >
               转移选中 Pending
-            </button>
+            </Button>
           </div>
           {claimNotice ? <Toast
             kind={claimNotice.kind}
@@ -556,12 +584,12 @@ export function StreamConsumerGroups({
             resetKey={claimNoticeToken}
           /> : null}
           {pending.length === 0 ? (
-            <p className="stream-empty-state">
+            <p className={cn(emptyTextClass, "px-3 py-6 text-center")}>
               {detailsLoading ? "正在加载 Pending…" : "当前 Group 没有 Pending 消息。"}
             </p>
           ) : (
-            <div className="stream-table-wrap">
-              <table className="stream-groups-table">
+            <div className="min-w-0 max-w-full overflow-x-auto">
+              <table className={tableClass}>
                 <thead>
                   <tr>
                     <th aria-label="选择" />
@@ -575,10 +603,7 @@ export function StreamConsumerGroups({
                   {pending.map((entry) => (
                     <tr key={entry.id}>
                       <td>
-                        <input
-                          autoCapitalize="off"
-                          autoCorrect="off"
-                          type="checkbox"
+                        <Checkbox
                           aria-label={`选择 Pending ${entry.id}`}
                           checked={selectedPendingIds.includes(entry.id)}
                           onChange={() => togglePending(entry.id)}

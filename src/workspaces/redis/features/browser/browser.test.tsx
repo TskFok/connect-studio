@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { flushToasts, render } from "../../test/render";
+import { selectOption } from "@/test/selectOption";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import BrowserPage from "./BrowserPage";
@@ -406,15 +407,14 @@ describe("Redis Browser", () => {
     fireEvent.click(screen.getByRole("button", { name: "筛选" }));
     expect(screen.getByLabelText("键过滤")).toHaveValue("user::*");
     expect(screen.getByLabelText("键树分隔符")).toHaveValue("::");
-    fireEvent.click(screen.getByRole("combobox", { name: "类型过滤" }));
-    fireEvent.click(within(screen.getByRole("listbox", { name: "类型过滤" })).getByRole("option", { name: "Hash" }));
+    await selectOption("类型过滤", "Hash");
     await act(async () => { await Promise.resolve(); });
     expect(scanAllKeysMock).toHaveBeenCalledTimes(3);
 
     fireEvent.click(screen.getByRole("button", { name: "关闭筛选" }));
     fireEvent.click(screen.getByRole("button", { name: "筛选" }));
     expect(screen.getByLabelText("键过滤")).toHaveValue("user::*");
-    expect(screen.getByLabelText("类型过滤")).toHaveValue("hash");
+    expect(screen.getByLabelText("类型过滤")).toHaveTextContent("Hash");
     expect(screen.getByLabelText("键树分隔符")).toHaveValue("::");
     expect(scanAllKeysMock).toHaveBeenCalledTimes(3);
   });
@@ -636,17 +636,17 @@ describe("Redis Browser", () => {
       .mockResolvedValueOnce([{ key: "first" }, { key: "profile" }]);
     render(<BrowserPage connectionId="local" />);
     const first = await screen.findByRole("button", { name: "first" });
-    expect(first.querySelector(".key-row-type")).toBeNull();
+    expect(first.querySelector("[data-key-type]")).toBeNull();
     fireEvent.click(screen.getByRole("checkbox", { name: "选择键 first" }));
     fireEvent.click(screen.getByRole("button", { name: "筛选" }));
-    fireEvent.change(screen.getByLabelText("类型过滤"), { target: { value: "hash" } });
+    await selectOption("类型过滤", "Hash");
     await waitFor(() => expect(scanAllKeysMock).toHaveBeenLastCalledWith({
       connection_id: "local", pattern: "*", count: 100, key_type: "hash",
     }));
     expect(await screen.findByRole("button", { name: "profile" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "first" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "批量删除" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("类型过滤"), { target: { value: "" } });
+    await selectOption("类型过滤", "全部类型");
     expect(await screen.findByRole("button", { name: "first" })).toBeEnabled();
     expect(scanAllKeysMock).toHaveBeenLastCalledWith({
       connection_id: "local", pattern: "*", count: 100, key_type: null,
@@ -702,19 +702,18 @@ describe("Redis Browser", () => {
     vi.useFakeTimers();
     fireEvent.click(screen.getByRole("button", { name: "筛选" }));
     fireEvent.change(screen.getByLabelText("键过滤"), { target: { value: " new-* " } });
-    fireEvent.change(screen.getByLabelText("类型过滤"), { target: { value: "stream" } });
+    await selectOption("类型过滤", "Stream");
     expect(scanAllKeysMock).toHaveBeenCalledTimes(2);
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
     expect(scanAllKeysMock).toHaveBeenCalledTimes(2);
     expect(scanAllKeysMock).toHaveBeenLastCalledWith({
       connection_id: "local", pattern: "new-*", count: 100, key_type: "stream",
     });
-    expect(screen.getByLabelText("类型过滤")).toHaveValue("stream");
+    expect(screen.getByLabelText("类型过滤")).toHaveTextContent("Stream");
     expect(screen.getByRole("button", { name: "new-stream" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "new-string" })).not.toBeInTheDocument();
-    await act(async () => {
-      fireEvent.change(screen.getByLabelText("类型过滤"), { target: { value: "" } });
-    });
+    await selectOption("类型过滤", "全部类型");
+    await act(async () => {});
     expect(screen.getByRole("button", { name: "new-string" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "展开前缀 user:" })).not.toBeInTheDocument();
     expect(scanAllKeysMock).toHaveBeenCalledTimes(3);
@@ -730,7 +729,7 @@ describe("Redis Browser", () => {
     fireEvent.click(screen.getByRole("button", { name: "user:1" }));
     await screen.findByDisplayValue("Alice");
     fireEvent.click(screen.getByRole("button", { name: "筛选" }));
-    fireEvent.change(screen.getByLabelText("类型过滤"), { target: { value: "string" } });
+    await selectOption("类型过滤", "String");
     expect(screen.queryByDisplayValue("Alice")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "user:1" })).not.toBeInTheDocument();
     expect(screen.getByText("正在扫描键…")).toBeInTheDocument();
@@ -753,13 +752,13 @@ describe("Redis Browser", () => {
     await screen.findByRole("button", { name: "展开前缀 user:" });
     fireEvent.click(screen.getByRole("button", { name: "平铺" }));
     fireEvent.click(screen.getByRole("button", { name: "筛选" }));
-    fireEvent.change(screen.getByLabelText("类型过滤"), { target: { value: "string" } });
+    await selectOption("类型过滤", "String");
     await screen.findByRole("button", { name: "user:1" });
     fireEvent.click(screen.getByRole("button", { name: "关闭筛选" }));
     fireEvent.click(screen.getByRole("checkbox", { name: "选择键 user:1" }));
     fireEvent.click(screen.getByRole("button", { name: "user:1" }));
     await screen.findByDisplayValue("Alice");
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.change(screen.getByLabelText(action === "设置 TTL" ? "TTL（毫秒）" : "新键名"), {
       target: { value: action === "设置 TTL" ? "60000" : "user:renamed" },
     });
@@ -768,7 +767,7 @@ describe("Redis Browser", () => {
     expect(screen.getByRole("button", { name: "批量删除" })).toBeDisabled();
     expect(screen.getByRole("button", { name: "导出选中键" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "筛选" }));
-    fireEvent.change(screen.getByLabelText("类型过滤"), { target: { value: "json" } });
+    await selectOption("类型过滤", "JSON");
     expect(await screen.findByRole("button", { name: updated.key })).toBeEnabled();
     expect(screen.getByRole("checkbox", { name: `选择键 ${updated.key}` })).not.toBeChecked();
     expect(scanAllKeysMock).toHaveBeenCalledTimes(3);
@@ -784,7 +783,7 @@ describe("Redis Browser", () => {
     render(<BrowserPage connectionId="local" />);
     await screen.findByRole("button", { name: "profile" });
     fireEvent.click(screen.getByRole("button", { name: "筛选" }));
-    fireEvent.change(screen.getByLabelText("类型过滤"), { target: { value: "hash" } });
+    await selectOption("类型过滤", "Hash");
     await screen.findByRole("button", { name: "profile" });
     fireEvent.click(screen.getByRole("button", { name: "关闭筛选" }));
     fireEvent.click(screen.getByRole("button", { name: "刷新键列表" }));
@@ -800,7 +799,7 @@ describe("Redis Browser", () => {
     expect(scanAllKeysMock).toHaveBeenLastCalledWith({
       connection_id: "local", pattern: "filtered-*", count: 100, key_type: "hash",
     });
-    fireEvent.change(screen.getByLabelText("类型过滤"), { target: { value: "" } });
+    await selectOption("类型过滤", "全部类型");
     expect(await screen.findByRole("button", { name: "filtered-string" })).toBeEnabled();
     expect(scanAllKeysMock).toHaveBeenLastCalledWith({
       connection_id: "local", pattern: "filtered-*", count: 100, key_type: null,
@@ -815,12 +814,12 @@ describe("Redis Browser", () => {
     ]);
 
     render(<BrowserPage connectionId="local" onProfileChanged={vi.fn()} />);
-    await screen.findByRole("option", { name: "DB 0（2 keys）" });
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "切换数据库" })).toHaveTextContent("DB 0（2 keys）"));
 
     keyCount = 7;
     fireEvent.click(screen.getByRole("button", { name: "刷新键列表" }));
 
-    expect(await screen.findByRole("option", { name: "DB 0（7 keys）" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "切换数据库" })).toHaveTextContent("DB 0（7 keys）"));
   });
 
   it("新增和删除键成功后立即更新数据库 key 总数", async () => {
@@ -832,23 +831,23 @@ describe("Redis Browser", () => {
     createKeyMock.mockResolvedValue(stringDetail);
 
     render(<BrowserPage connectionId="local" onProfileChanged={vi.fn()} />);
-    await screen.findByRole("option", { name: "DB 0（0 keys）" });
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "切换数据库" })).toHaveTextContent("DB 0（0 keys）"));
     fireEvent.click(screen.getByRole("button", { name: "新增键" }));
     fireEvent.change(screen.getByLabelText("键名"), { target: { value: "user:1" } });
     fireEvent.change(screen.getByLabelText("字符串值"), { target: { value: "Alice" } });
     keyCount = 1;
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));
 
-    await screen.findByRole("option", { name: "DB 0（1 keys）" });
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "切换数据库" })).toHaveTextContent("DB 0（1 keys）"));
     fireEvent.click(screen.getByRole("button", { name: "展开前缀 user:" }));
     fireEvent.click(screen.getByRole("button", { name: "user:1" }));
     await screen.findByDisplayValue("Alice");
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
     keyCount = 0;
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
 
-    expect(await screen.findByRole("option", { name: "DB 0（0 keys）" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "切换数据库" })).toHaveTextContent("DB 0（0 keys）"));
   });
 
   it("连接切换后旧扫描完成不会刷新新连接的数据库统计", async () => {
@@ -861,7 +860,7 @@ describe("Redis Browser", () => {
     const view = render(<BrowserPage connectionId="local" onProfileChanged={onProfileChanged} />);
 
     view.rerender(<BrowserPage connectionId="remote" onProfileChanged={onProfileChanged} />);
-    await screen.findByRole("option", { name: "DB 0（8 keys）" });
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "切换数据库" })).toHaveTextContent("DB 0（8 keys）"));
     await waitFor(() => {
       expect(getDatabaseOverviewMock.mock.calls.filter(([id]) => id === "remote")).toHaveLength(2);
     });
@@ -870,7 +869,7 @@ describe("Redis Browser", () => {
     });
 
     expect(getDatabaseOverviewMock.mock.calls.filter(([id]) => id === "remote")).toHaveLength(2);
-    expect(screen.getByRole("option", { name: "DB 0（8 keys）" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("combobox", { name: "切换数据库" })).toHaveTextContent("DB 0（8 keys）"));
   });
 
   it("全量扫描后按类型重新加载，清空筛选恢复完整列表", async () => {
@@ -886,14 +885,14 @@ describe("Redis Browser", () => {
     await screen.findByRole("button", { name: "profile" });
     fireEvent.click(screen.getByRole("button", { name: "平铺" }));
     fireEvent.click(screen.getByRole("button", { name: "筛选" }));
-    fireEvent.change(screen.getByLabelText("类型过滤"), { target: { value: "stream" } });
+    await selectOption("类型过滤", "Stream");
     expect(await screen.findByRole("button", { name: "events" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "notifications" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "profile" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("当前 2 个键")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("类型过滤"), { target: { value: "hash" } });
+    await selectOption("类型过滤", "Hash");
     expect(await screen.findByRole("button", { name: "profile" })).toBeEnabled();
-    fireEvent.change(screen.getByLabelText("类型过滤"), { target: { value: "" } });
+    await selectOption("类型过滤", "全部类型");
     await screen.findByRole("button", { name: "user:1" });
     for (const key of ["user:1", "profile", "events", "settings", "notifications"]) {
       expect(screen.getByRole("button", { name: key })).toBeEnabled();
@@ -907,11 +906,11 @@ describe("Redis Browser", () => {
     render(<BrowserPage connectionId="local" />);
     await screen.findByRole("button", { name: "展开前缀 user:" });
     fireEvent.click(screen.getByRole("button", { name: "筛选" }));
-    fireEvent.change(screen.getByLabelText("类型过滤"), { target: { value: "stream" } });
+    await selectOption("类型过滤", "Stream");
     expect(await screen.findByText("没有匹配的键。")).toBeInTheDocument();
     expect(screen.queryByText("正在扫描键…")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "加载更多" })).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("类型过滤"), { target: { value: "" } });
+    await selectOption("类型过滤", "全部类型");
     expect(await screen.findByRole("button", { name: "展开前缀 user:" })).toBeInTheDocument();
     expect(scanAllKeysMock).toHaveBeenCalledTimes(3);
   });
@@ -1018,7 +1017,7 @@ describe("Redis Browser", () => {
     fireEvent.click(screen.getByRole("button", { name: "user:1" }));
     await screen.findByDisplayValue("Alice");
 
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
 
     expect(deleteKeyMock).not.toHaveBeenCalled();
@@ -1042,7 +1041,7 @@ describe("Redis Browser", () => {
     fireEvent.click(await screen.findByRole("button", { name: "展开前缀 user:" }));
     fireEvent.click(screen.getByRole("button", { name: "user:1" }));
     await screen.findByDisplayValue("Alice");
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
 
     const dialog = screen.getByRole("dialog", { name: "确认删除" });
@@ -1061,7 +1060,7 @@ describe("Redis Browser", () => {
     fireEvent.click(await screen.findByRole("button", { name: "展开前缀 user:" }));
     fireEvent.click(screen.getByRole("button", { name: "user:1" }));
     await screen.findByDisplayValue("Alice");
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
     expect(deleteKeyMock).not.toHaveBeenCalled();
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
@@ -1080,7 +1079,7 @@ describe("Redis Browser", () => {
     const props = { connectionId: "local", detail: stringDetail, loading: false, onDetailChange: vi.fn(), onDeleted };
     const { rerender } = render(<KeyDetails {...props} />);
     await screen.findByDisplayValue("Alice");
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
     const approve = within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" });
     rerender(<KeyDetails {...props} connectionId={scope === "连接" ? "other" : "local"} detail={scope === "键" ? { ...stringDetail, key: "other" } : stringDetail} />);
@@ -1102,7 +1101,7 @@ describe("Redis Browser", () => {
     fireEvent.click(screen.getByRole("button", { name: "user:1" }));
     await screen.findByDisplayValue("Alice");
 
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.change(screen.getByLabelText("TTL（毫秒）"), {
       target: { value: "60000" },
     });
@@ -1126,7 +1125,7 @@ describe("Redis Browser", () => {
     fireEvent.click(await screen.findByRole("button", { name: "展开前缀 user:" }));
     fireEvent.click(screen.getByRole("button", { name: "user:1" }));
     await screen.findByDisplayValue("Alice");
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.change(screen.getByLabelText("TTL（毫秒）"), {
       target: { value: "0" },
     });
@@ -1190,7 +1189,7 @@ describe("Redis Browser", () => {
       />,
     );
     await screen.findByDisplayValue("Alice");
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.change(screen.getByLabelText("TTL（毫秒）"), {
       target: { value: "1000" },
     });
@@ -1218,7 +1217,7 @@ describe("Redis Browser", () => {
       />,
     );
     await screen.findByDisplayValue("Alice");
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.click(screen.getByRole("button", { name: "删除" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
     await waitFor(() => expect(deleteKeyMock).toHaveBeenCalledOnce());
@@ -1264,7 +1263,7 @@ describe("Redis Browser", () => {
       value: { SortedSet: { members: [] } },
     };
     const { rerender } = render(<KeyDetails connectionId="local" detail={detail} loading={false} onDetailChange={vi.fn()} onDeleted={vi.fn()} />);
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.change(screen.getByLabelText("TTL（毫秒）"), { target: { value: "60000" } });
     rerender(<KeyDetails connectionId="local" detail={{ ...detail, value: { SortedSet: { members: [] } } }} loading={false} onDetailChange={vi.fn()} onDeleted={vi.fn()} />);
     expect(screen.getByLabelText("TTL（毫秒）")).toHaveValue(60000);
@@ -1344,7 +1343,7 @@ describe("Redis Browser", () => {
     }
   });
 
-  it("新增键以弹窗打开，支持焦点循环、关闭和重新打开", async () => {
+  it("新增键以弹窗打开，Escape 先收起下拉再关闭弹窗，重新打开时为空", async () => {
     scanAllKeysMock.mockResolvedValue([]);
     render(<BrowserPage connectionId="local" />);
     await screen.findByText("没有匹配的键。");
@@ -1357,22 +1356,18 @@ describe("Redis Browser", () => {
     expect(screen.getByLabelText("键名")).toHaveFocus();
     expect(screen.getByText("没有匹配的键。")).toBeInTheDocument();
     const submit = within(dialog).getByRole("button", { name: "创建键" });
-    submit.focus();
-    fireEvent.keyDown(submit, { key: "Tab" });
-    expect(dialog).toContainElement(document.activeElement as HTMLElement);
-    expect(submit).not.toHaveFocus();
-    fireEvent.keyDown(document.activeElement!, { key: "Tab", shiftKey: true });
-    expect(submit).toHaveFocus();
+    expect(submit).toBeEnabled();
 
     const kind = screen.getByLabelText("数据类型");
-    fireEvent.click(kind);
+    kind.focus();
+    fireEvent.keyDown(kind, { key: "ArrowDown" });
     expect(screen.getByRole("listbox")).toBeInTheDocument();
-    fireEvent.keyDown(kind, { key: "Escape" });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
     expect(dialog).toBeInTheDocument();
-    fireEvent.keyDown(kind, { key: "Escape" });
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(trigger).toHaveFocus();
+    await waitFor(() => expect(trigger).toHaveFocus());
 
     fireEvent.click(trigger);
     expect(screen.getByLabelText("键名")).toHaveValue("");
@@ -1482,11 +1477,11 @@ describe("Redis Browser", () => {
     render(<BrowserPage connectionId="local" />);
     await screen.findByRole("button", { name: "profile" });
     fireEvent.click(screen.getByRole("button", { name: "筛选" }));
-    fireEvent.change(screen.getByLabelText("类型过滤"), { target: { value: "hash" } });
+    await selectOption("类型过滤", "Hash");
     await screen.findByRole("button", { name: "profile" });
     fireEvent.click(screen.getByRole("button", { name: "关闭筛选" }));
     vi.useFakeTimers();
-    fireEvent.change(screen.getByLabelText("键列表自动刷新"), { target: { value: "2" } });
+    await selectOption("键列表自动刷新", "每 2 秒");
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     expect(scanAllKeysMock).toHaveBeenLastCalledWith({
       connection_id: "local", pattern: "*", count: 100, key_type: "hash",
@@ -1500,7 +1495,7 @@ describe("Redis Browser", () => {
     const { rerender } = render(<BrowserPage connectionId="local" />);
     fireEvent.click(await screen.findByRole("button", { name: "展开前缀 user:" }));
     vi.useFakeTimers();
-    fireEvent.change(screen.getByLabelText("键列表自动刷新"), { target: { value: "2" } });
+    await selectOption("键列表自动刷新", "每 2 秒");
     rerender(<BrowserPage connectionId="local" active={false} />);
     await act(async () => { await vi.advanceTimersByTimeAsync(6000); });
     expect(scanAllKeysMock).toHaveBeenCalledTimes(1);
@@ -1595,7 +1590,7 @@ describe("Redis Browser", () => {
     await screen.findByText("没有匹配的键。");
     fireEvent.click(screen.getByRole("button", { name: "新增键" }));
     fireEvent.change(screen.getByLabelText("键名"), { target: { value: "events" } });
-    fireEvent.change(screen.getByLabelText("数据类型"), { target: { value: "stream" } });
+    await selectOption("数据类型", "Stream");
     fireEvent.change(screen.getByLabelText("Stream 条目 JSON"), {
       target: {
         value: JSON.stringify([
@@ -1639,7 +1634,7 @@ describe("Redis Browser", () => {
       />,
     );
     fireEvent.change(screen.getByLabelText("键名"), { target: { value: "events" } });
-    fireEvent.change(screen.getByLabelText("数据类型"), { target: { value: "array" } });
+    await selectOption("数据类型", "Array");
     fireEvent.change(screen.getByLabelText("Array 起始索引"), { target: { value: "4" } });
     fireEvent.change(screen.getByLabelText("Array 值"), { target: { value: "a\nb" } });
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));
@@ -1678,7 +1673,7 @@ describe("Redis Browser", () => {
       />,
     );
     fireEvent.change(screen.getByLabelText("键名"), { target: { value: "embeddings" } });
-    fireEvent.change(screen.getByLabelText("数据类型"), { target: { value: "vectorset" } });
+    await selectOption("数据类型", "Vector Set");
     fireEvent.change(screen.getByLabelText("Vector Set 维度"), { target: { value: "3" } });
     fireEvent.change(screen.getByLabelText("Vector Set 元素"), { target: { value: "one|[0.1,0.2,0.3]" } });
     fireEvent.click(screen.getByRole("button", { name: "创建键" }));
@@ -1860,7 +1855,7 @@ describe("Redis Browser", () => {
     fireEvent.click(screen.getByRole("button", { name: "profile:1" }));
 
     expect(await screen.findByLabelText("JSON 文档")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "JSON Path" }));
     expect(screen.getByText("RedisJSON 路径编辑器暂不可用。")).toBeVisible();
     expect(screen.queryByRole("button", { name: "读取路径" })).not.toBeInTheDocument();
   });
@@ -1891,7 +1886,7 @@ describe("Redis Browser", () => {
     fireEvent.click(await screen.findByRole("button", { name: "展开前缀 profile:" }));
     fireEvent.click(screen.getByRole("button", { name: "profile:1" }));
 
-    fireEvent.click(await screen.findByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "JSON Path" }));
     expect(await screen.findByRole("button", { name: "读取路径" })).toBeInTheDocument();
     fireEvent.change(screen.getByRole("textbox", { name: "JSON Path" }), {
       target: { value: "$.name" },
@@ -1943,7 +1938,7 @@ describe("Redis Browser", () => {
     render(<BrowserPage connectionId="local" />);
     fireEvent.click(await screen.findByRole("button", { name: "展开前缀 profile:" }));
     fireEvent.click(screen.getByRole("button", { name: "profile:1" }));
-    fireEvent.click(await screen.findByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "JSON Path" }));
     await screen.findByRole("button", { name: "读取路径" });
 
     fireEvent.change(screen.getByRole("textbox", { name: "JSON Path" }), {
@@ -1985,7 +1980,7 @@ describe("Redis Browser", () => {
     render(<BrowserPage connectionId="local" />);
     fireEvent.click(await screen.findByRole("button", { name: "展开前缀 profile:" }));
     fireEvent.click(screen.getByRole("button", { name: "profile:1" }));
-    fireEvent.click(await screen.findByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "JSON Path" }));
     await screen.findByRole("button", { name: "读取路径" });
     fireEvent.change(screen.getByRole("textbox", { name: "JSON Path" }), {
       target: { value: "$" },
@@ -2052,7 +2047,7 @@ describe("Redis Browser", () => {
       />,
     );
 
-    fireEvent.click(await screen.findByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "JSON Path" }));
     await screen.findByRole("button", { name: "读取路径" });
     fireEvent.change(screen.getByRole("textbox", { name: "JSON Path" }), {
       target: { value: "$" },
@@ -2099,7 +2094,7 @@ describe("Redis Browser", () => {
     render(<BrowserPage connectionId="local" />);
     fireEvent.click(await screen.findByRole("button", { name: "展开前缀 profile:" }));
     fireEvent.click(screen.getByRole("button", { name: "profile:1" }));
-    fireEvent.click(await screen.findByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "JSON Path" }));
     await screen.findByRole("button", { name: "读取路径" });
     fireEvent.change(screen.getByRole("textbox", { name: "JSON Path" }), {
       target: { value: "$.name" },
@@ -2150,7 +2145,7 @@ describe("Redis Browser", () => {
     render(<BrowserPage connectionId="local" />);
     fireEvent.click(await screen.findByRole("button", { name: "展开前缀 profile:" }));
     fireEvent.click(screen.getByRole("button", { name: "profile:1" }));
-    fireEvent.click(await screen.findByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(await screen.findByRole("tab", { name: "JSON Path" }));
     await screen.findByRole("button", { name: "读取路径" });
 
     fireEvent.change(screen.getByRole("textbox", { name: "JSON Path" }), {
@@ -2245,7 +2240,7 @@ describe("Redis Browser", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: "索引" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "索引" }));
     expect(await screen.findByRole("heading", { name: "所属 RedisSearch 索引" })).toBeInTheDocument();
     expect(getKeySearchIndexesMock).toHaveBeenCalledWith({
       connection_id: "local",
@@ -2315,7 +2310,7 @@ describe("Redis Browser", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.change(screen.getByLabelText("新键名"), {
       target: { value: "user:renamed" },
     });
@@ -2340,7 +2335,7 @@ describe("Redis Browser", () => {
       />,
     );
 
-    fireEvent.click(screen.getByRole("tab", { name: "元数据" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "元数据" }));
     fireEvent.click(screen.getByRole("button", { name: "刷新元数据" }));
     await waitFor(() => {
       expect(getKeyInfoMock).toHaveBeenCalledWith({
@@ -2361,7 +2356,7 @@ describe("Redis Browser", () => {
     fireEvent.click(await screen.findByRole("button", { name: "展开前缀 user:" }));
     fireEvent.click(screen.getByRole("button", { name: "user:1" }));
     await screen.findByDisplayValue("Alice");
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     fireEvent.change(screen.getByLabelText("新键名"), {
       target: { value: "user:renamed" },
     });

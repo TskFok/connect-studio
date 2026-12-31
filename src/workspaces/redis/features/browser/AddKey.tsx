@@ -1,10 +1,8 @@
+import { WorkspaceDialog } from "@/components/ui/workspace-dialog";
 import { byteIdentity, bytesFromInput, bytesToSingleLineInput, bytesToMultilineInput, keyFromBytes, type ByteFormat } from "../../lib/redisBytes";
-import Select from "../../components/Select";
 import Toast from "../../components/Toast";
 import { useFeedbackState } from "../../components/useFeedbackState";
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { useRedisWorkspaceContext } from "../../workspaceContext";
+import { useEffect, useId, useRef, useState } from "react";
 
 import { createArray, createKey, createVectorSet } from "../../lib/tauri";
 import type {
@@ -17,6 +15,13 @@ import type {
   VectorSetElementPayload,
 } from "../../lib/types";
 import { browserErrorMessage } from "./browserState";
+import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+import { helpClass } from "../../components/classNames";
 
 type CreateValueKind =
   | "string"
@@ -229,10 +234,7 @@ export function AddKey({
   onCreated,
   onCancel,
 }: AddKeyProps) {
-  const { theme } = useRedisWorkspaceContext();
-  const titleId = useId();
-  const dialogRef = useRef<HTMLFormElement>(null);
-  const keyInputRef = useRef<HTMLInputElement>(null);
+  const formId = useId();
   const [key, setKey] = useState("");
   const [keyFormat, setKeyFormat] = useState<ByteFormat>("utf8");
   const [stringFormat, setStringFormat] = useState<ByteFormat>("utf8");
@@ -253,45 +255,9 @@ export function AddKey({
   const [error, setError, errorToken] = useFeedbackState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const isBusy = busy || submitting;
-  const dialogStateRef = useRef({ isBusy, onCancel });
-  dialogStateRef.current = { isBusy, onCancel };
   const mountedRef = useRef(false);
   const connectionRef = useRef(connectionId);
   connectionRef.current = connectionId;
-
-  useLayoutEffect(() => {
-    const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    if (keyInputRef.current && !keyInputRef.current.disabled) {
-      keyInputRef.current.focus({ preventScroll: true });
-    } else {
-      dialogRef.current?.focus({ preventScroll: true });
-    }
-
-    // Let Select handle Escape first when its popup is open.
-    const keydown = (event: KeyboardEvent) => {
-      event.stopPropagation();
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      if (event.key === "Escape") {
-        event.preventDefault();
-        if (!dialogStateRef.current.isBusy) dialogStateRef.current.onCancel();
-      } else if (event.key === "Tab") {
-        const focusable = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(
-          'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled)',
-        ) ?? []);
-        const currentIndex = focusable.indexOf(document.activeElement as HTMLElement);
-        const nextIndex = currentIndex < 0
-          ? event.shiftKey ? focusable.length - 1 : 0
-          : (currentIndex + (event.shiftKey ? -1 : 1) + focusable.length) % focusable.length;
-        event.preventDefault();
-        (focusable[nextIndex] ?? dialogRef.current)?.focus({ preventScroll: true });
-      }
-    };
-    document.addEventListener("keydown", keydown);
-    return () => {
-      document.removeEventListener("keydown", keydown);
-      if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
-    };
-  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -350,7 +316,7 @@ export function AddKey({
     try { setText((singleLine ? bytesToSingleLineInput : bytesToMultilineInput)(bytesFromInput(text, format), next)); setFormat(next); setError(null); }
     catch (caught) { setError(caught instanceof Error ? caught.message : "数据编码无效。"); }
   };
-  const formatSelect = (label: string, format: ByteFormat, change: (format: ByteFormat) => void) => <label className="field"><span>{label}</span><Select aria-label={label} value={format} disabled={isBusy} onChange={(event) => change(event.target.value as ByteFormat)}><option value="utf8">UTF-8</option><option value="hex">Hex</option><option value="base64">Base64</option></Select></label>;
+  const formatSelect = (label: string, format: ByteFormat, change: (format: ByteFormat) => void) => <FormField label={label}>{(control) => <OptionSelect {...control} aria-label={label} value={format} disabled={isBusy} onChange={(value) => change(value as ByteFormat)} options={[{ value: "utf8", label: "UTF-8" }, { value: "hex", label: "Hex" }, { value: "base64", label: "Base64" }]} />}</FormField>;
   const changeCollectionFormat = (next: ByteFormat) => {
     try {
       if (collectionText === "") { setCollectionFormat(next); setError(null); return; }
@@ -459,134 +425,137 @@ export function AddKey({
     }
   };
 
-  return createPortal(
-    <div className="browser-add-key-backdrop redis-portal" data-theme={theme} onClick={(event) => {
-      if (event.target === event.currentTarget && !isBusy) onCancel();
-    }}>
-      <form ref={dialogRef} className="browser-add-key" role="dialog" aria-modal="true" aria-labelledby={titleId}
-        tabIndex={-1} onSubmit={(event) => void handleSubmit(event)} aria-busy={isBusy}>
-        <div className="browser-add-key-heading">
-          <div>
-            <p className="eyebrow">CREATE</p>
-            <h2 id={titleId}>新增键</h2>
-          </div>
-          <button type="button" className="button button-quiet" onClick={onCancel} disabled={isBusy}>
-            取消
-          </button>
-        </div>
-        <div className="browser-add-key-grid">
-          <div className="module-tab-content">
-          <label className="field">
-            <span>键名</span>
-            <input
-              ref={keyInputRef}
-              autoCapitalize="off"
-              autoCorrect="off"
-              value={key}
-              onChange={(event) => setKey(event.target.value)}
-              disabled={isBusy}
-              spellCheck={false}
-            />
-          </label>
+  return (
+    <WorkspaceDialog
+      open
+      title="新增键"
+      panelClassName="max-w-[640px]"
+      dismissible={!isBusy}
+      onClose={onCancel}
+      footer={<>
+        <Button variant="outline" size="compact" onClick={onCancel} disabled={isBusy}>取消</Button>
+        <Button size="compact" type="submit" form={formId} disabled={isBusy}>
+          {submitting ? "创建中…" : "创建键"}
+        </Button>
+      </>}
+    >
+      <form id={formId} className="grid gap-4" onSubmit={(event) => void handleSubmit(event)} aria-busy={isBusy}>
+        <div className="grid grid-cols-[minmax(0,1.3fr)_minmax(160px,0.7fr)] gap-3">
+          <div className="grid min-w-0 gap-3">
+          <FormField label="键名">
+            {(control) => (
+              <Input
+                {...control}
+                size="compact"
+                autoFocus
+                value={key}
+                onChange={(event) => setKey(event.target.value)}
+                disabled={isBusy}
+              />
+            )}
+          </FormField>
           {formatSelect("键名编码", keyFormat, (next) => changeFormat(key, keyFormat, next, setKey, setKeyFormat, true))}
           </div>
-          <label className="field">
-            <span>数据类型</span>
-            <Select value={kind} onChange={(event) => setKind(event.target.value as CreateValueKind)} disabled={isBusy}>
-              <option value="string">String</option>
-              <option value="hash">Hash</option>
-              <option value="list">List</option>
-              <option value="set">Set</option>
-              <option value="zset">Sorted Set</option>
-              <option value="json">JSON</option>
-              <option value="stream">Stream</option>
-              {arraySupported ? <option value="array">Array</option> : null}
-              {vectorSetSupported ? <option value="vectorset">Vector Set</option> : null}
-            </Select>
-          </label>
+          <FormField label="数据类型">
+            {(control) => (
+              <OptionSelect {...control} value={kind} disabled={isBusy} onChange={(value) => setKind(value as CreateValueKind)} options={[
+                  { value: "string", label: "String" },
+                  { value: "hash", label: "Hash" },
+                  { value: "list", label: "List" },
+                  { value: "set", label: "Set" },
+                  { value: "zset", label: "Sorted Set" },
+                  { value: "json", label: "JSON" },
+                  { value: "stream", label: "Stream" },
+                  ...(arraySupported ? [{ value: "array", label: "Array" }] : []),
+                  ...(vectorSetSupported ? [{ value: "vectorset", label: "Vector Set" }] : []),
+                ]} />
+            )}
+          </FormField>
         </div>
 
-        <div className="browser-add-key-example">
-          <button type="button" className="button button-secondary" onClick={handleFillExample} disabled={isBusy}>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          <Button variant="outline" size="compact" onClick={handleFillExample} disabled={isBusy}>
             添加示例数据
-          </button>
-          <p>按当前类型填充，内容可继续编辑。</p>
+          </Button>
+          <p className={cn(helpClass, "m-0")}>按当前类型填充，内容可继续编辑。</p>
         </div>
 
         {kind === "string" ? (
-          <><label className="field">
-            <span>字符串值</span>
-            <textarea autoCapitalize="off" autoCorrect="off" value={stringValue} onChange={(event) => setStringValue(event.target.value)} disabled={isBusy} />
-          </label>{formatSelect("字符串值编码", stringFormat, (next) => changeFormat(stringValue, stringFormat, next, setStringValue, setStringFormat))}</>
+          <><FormField label="字符串值">
+            {(control) => (
+              <Textarea {...control} size="compact" value={stringValue} onChange={(event) => setStringValue(event.target.value)} disabled={isBusy} />
+            )}
+          </FormField>{formatSelect("字符串值编码", stringFormat, (next) => changeFormat(stringValue, stringFormat, next, setStringValue, setStringFormat))}</>
         ) : null}
         {kind === "json" ? (
-          <label className="field">
-            <span>JSON 文档</span>
-            <textarea autoCapitalize="off" autoCorrect="off" value={jsonText} onChange={(event) => setJsonText(event.target.value)} disabled={isBusy} spellCheck={false} />
-          </label>
+          <FormField label="JSON 文档">
+            {(control) => (
+              <Textarea {...control} size="compact" value={jsonText} onChange={(event) => setJsonText(event.target.value)} disabled={isBusy} />
+            )}
+          </FormField>
         ) : null}
         {kind === "stream" ? (
-          <label className="field">
-            <span>Stream 条目 JSON</span>
-            <textarea autoCapitalize="off" autoCorrect="off" value={streamText} onChange={(event) => setStreamText(event.target.value)} disabled={isBusy} spellCheck={false} />
-          </label>
+          <FormField label="Stream 条目 JSON">
+            {(control) => (
+              <Textarea {...control} size="compact" value={streamText} onChange={(event) => setStreamText(event.target.value)} disabled={isBusy} />
+            )}
+          </FormField>
         ) : null}
         {kind === "array" ? (
           <>
-            <label className="field">
-              <span>Array 创建模式</span>
-              <Select value={arrayMode} onChange={(event) => setArrayMode(event.target.value as "contiguous" | "sparse")} disabled={isBusy}>
-                <option value="contiguous">连续索引</option>
-                <option value="sparse">稀疏索引</option>
-              </Select>
-            </label>
+            <FormField label="Array 创建模式">
+              {(control) => (
+                <OptionSelect {...control} value={arrayMode} disabled={isBusy} onChange={(value) => setArrayMode(value as "contiguous" | "sparse")} options={[
+                    { value: "contiguous", label: "连续索引" },
+                    { value: "sparse", label: "稀疏索引" },
+                  ]} />
+              )}
+            </FormField>
             {arrayMode === "contiguous" ? (
-              <label className="field">
-                <span>Array 起始索引</span>
-                <input autoCapitalize="off" autoCorrect="off" aria-label="Array 起始索引" value={arrayStartIndex} onChange={(event) => setArrayStartIndex(event.target.value)} disabled={isBusy} inputMode="numeric" />
-              </label>
+              <FormField label="Array 起始索引">
+                {(control) => (
+                  <Input {...control} size="compact" aria-label="Array 起始索引" value={arrayStartIndex} onChange={(event) => setArrayStartIndex(event.target.value)} disabled={isBusy} inputMode="numeric" />
+                )}
+              </FormField>
             ) : null}
-            <label className="field">
-              <span>Array 值</span>
-              <textarea autoCapitalize="off" autoCorrect="off" aria-label="Array 值" value={collectionText} onChange={(event) => setCollectionText(event.target.value)} disabled={isBusy} placeholder={arrayMode === "sparse" ? "index=value" : "每行一个值"} spellCheck={false} />
-            </label>
+            <FormField label="Array 值">
+              {(control) => (
+                <Textarea {...control} size="compact" aria-label="Array 值" value={collectionText} onChange={(event) => setCollectionText(event.target.value)} disabled={isBusy} placeholder={arrayMode === "sparse" ? "index=value" : "每行一个值"} />
+              )}
+            </FormField>
           </>
         ) : null}
         {kind === "vectorset" ? (
           <>
-            <div className="browser-add-key-grid">
-              <label className="field"><span>Vector Set 维度</span><input autoCapitalize="off" autoCorrect="off" aria-label="Vector Set 维度" type="number" min="1" step="1" value={vectorDimension} onChange={(event) => setVectorDimension(event.target.value)} disabled={isBusy} /></label>
-              <label className="field"><span>量化类型（可选）</span><input autoCapitalize="off" autoCorrect="off" value={vectorQuantization} onChange={(event) => setVectorQuantization(event.target.value)} disabled={isBusy} placeholder="f32" /></label>
+            <div className="grid grid-cols-[minmax(0,1.3fr)_minmax(160px,0.7fr)] gap-3">
+              <FormField label="Vector Set 维度">{(control) => <Input {...control} size="compact" aria-label="Vector Set 维度" type="number" min="1" step="1" value={vectorDimension} onChange={(event) => setVectorDimension(event.target.value)} disabled={isBusy} />}</FormField>
+              <FormField label="量化类型（可选）">{(control) => <Input {...control} size="compact" value={vectorQuantization} onChange={(event) => setVectorQuantization(event.target.value)} disabled={isBusy} placeholder="f32" />}</FormField>
             </div>
-            <label className="field"><span>Vector Set 元素</span><textarea autoCapitalize="off" autoCorrect="off" aria-label="Vector Set 元素" value={vectorText} onChange={(event) => setVectorText(event.target.value)} disabled={isBusy} placeholder={'每行 name|[0.1,0.2]'} spellCheck={false} /></label>
+            <FormField label="Vector Set 元素">{(control) => <Textarea {...control} size="compact" aria-label="Vector Set 元素" value={vectorText} onChange={(event) => setVectorText(event.target.value)} disabled={isBusy} placeholder={'每行 name|[0.1,0.2]'} />}</FormField>
           </>
         ) : null}
         {kind !== "string" && kind !== "json" && kind !== "stream" && kind !== "array" && kind !== "vectorset" ? (
-          <>{formatSelect("集合值编码", collectionFormat, changeCollectionFormat)}<label className="field">
-            <span>{collectionFormat !== "utf8" ? "集合值（JSON 数组）" : kind === "hash" || kind === "zset" ? "集合值（每行一项）" : "集合值（每行一个）"}</span>
-            <textarea
-              autoCapitalize="off"
-              autoCorrect="off"
-              value={collectionText}
-              onChange={(event) => setCollectionText(event.target.value)}
-              disabled={isBusy}
-              placeholder={collectionFormat !== "utf8" ? kind === "hash" ? '[{"field":"","value":""}]' : kind === "zset" ? '[{"member":"","score":1}]' : '[""]' : kind === "hash" ? "field=value" : kind === "zset" ? "member=1" : "item"}
-              spellCheck={false}
-            />
-          </label>{collectionFormat !== "utf8" && <p className="form-help">使用 JSON 数组；字段名、成员和值按所选编码填写，空字符串表示零字节。Hash 使用 field / value，Sorted Set 使用 member / score。</p>}</>
+          <>{formatSelect("集合值编码", collectionFormat, changeCollectionFormat)}<FormField label={collectionFormat !== "utf8" ? "集合值（JSON 数组）" : kind === "hash" || kind === "zset" ? "集合值（每行一项）" : "集合值（每行一个）"}>
+            {(control) => (
+              <Textarea
+                {...control}
+                size="compact"
+                value={collectionText}
+                onChange={(event) => setCollectionText(event.target.value)}
+                disabled={isBusy}
+                placeholder={collectionFormat !== "utf8" ? kind === "hash" ? '[{"field":"","value":""}]' : kind === "zset" ? '[{"member":"","score":1}]' : '[""]' : kind === "hash" ? "field=value" : kind === "zset" ? "member=1" : "item"}
+              />
+            )}
+          </FormField>{collectionFormat !== "utf8" && <p className={helpClass}>使用 JSON 数组；字段名、成员和值按所选编码填写，空字符串表示零字节。Hash 使用 field / value，Sorted Set 使用 member / score。</p>}</>
         ) : null}
-        <div className="browser-add-key-footer">
-          <label className="field">
-            <span>TTL（毫秒，可选）</span>
-            <input autoCapitalize="off" autoCorrect="off" type="number" min="0" step="1" value={ttlText} onChange={(event) => setTtlText(event.target.value)} disabled={isBusy} />
-          </label>
-          <button type="submit" className="button button-primary" disabled={isBusy}>
-            {submitting ? "创建中…" : "创建键"}
-          </button>
-        </div>
+        <FormField label="TTL（毫秒，可选）" className="max-w-[280px]">
+          {(control) => (
+            <Input {...control} size="compact" type="number" min="0" step="1" value={ttlText} onChange={(event) => setTtlText(event.target.value)} disabled={isBusy} />
+          )}
+        </FormField>
         {error ? <Toast kind="error" message={error} onClose={() => setError(null)} resetKey={errorToken} /> : null}
       </form>
-    </div>, document.body,
+    </WorkspaceDialog>
   );
 }
 

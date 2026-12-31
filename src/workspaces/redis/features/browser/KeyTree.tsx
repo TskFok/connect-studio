@@ -1,10 +1,13 @@
 import { displayKey, isBinary, keyToBytes, bytesToInput } from "../../lib/redisBytes";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import { useMemo, useState } from "react";
 
 import type { KeySummary } from "../../lib/types";
 import { keyTypeLabel } from "./browserState";
 import VirtualKeyRows from "./VirtualKeyRows";
-import "./browserTrees.css";
+import { Checkbox } from "@/components/ui/checkbox";
+import { cn } from "@/lib/utils";
+import { helpClass } from "../../components/classNames";
 
 interface KeyRowsProps {
   keys: KeySummary[];
@@ -25,15 +28,27 @@ export function KeyRow({ summary, selected, checked, loading, onSelect, onToggle
   onToggleSelect(key: string): void;
   label?: string;
 }) {
-  return <div className={`key-row${selected ? " key-row-selected" : ""}`}>
-    <input autoCapitalize="off" autoCorrect="off" className="key-row-checkbox" type="checkbox" aria-label={`选择键 ${displayKey(summary.key)}`}
-      checked={checked} onChange={() => onToggleSelect(summary.key)} disabled={loading} />
-    <button type="button" className="key-row-open" aria-label={displayKey(summary.key)}
-      aria-pressed={selected} onClick={() => onSelect(summary.key)} disabled={loading}>
-      <span className="key-row-main">
+  return <div data-key-row className={cn("flex h-11 w-full items-stretch gap-3 rounded-sm border border-transparent bg-surface-muted transition-colors hover:border-primary hover:bg-accent", selected && "border-primary bg-accent")}>
+    <Checkbox
+    className="ml-2.5 self-center"
+    aria-label={`选择键 ${displayKey(summary.key)}`}
+    checked={checked}
+    onChange={() => onToggleSelect(summary.key)}
+    disabled={loading}
+  />
+    <button
+    type="button"
+    data-row-action
+    className="flex min-w-0 flex-1 cursor-pointer items-center justify-between gap-3 bg-transparent px-2.5 py-0 text-left text-inherit focus-visible:-outline-offset-2"
+    aria-label={displayKey(summary.key)}
+    aria-pressed={selected}
+    onClick={() => onSelect(summary.key)}
+    disabled={loading}
+  >
+      <span className="flex min-w-0 flex-1 items-center gap-2 [&>code]:min-w-0 [&>code]:flex-1 [&>code]:truncate">
         <code title={displayKey(summary.key)}>{label ?? displayKey(summary.key)}</code>
-        {isBinary(keyToBytes(summary.key)) && <span className="key-row-type">二进制</span>}
-        {summary.key_type && <span className="key-row-type">{keyTypeLabel(summary.key_type)}</span>}
+        {isBinary(keyToBytes(summary.key)) && <span className="shrink-0 font-mono text-[10px] uppercase text-primary">二进制</span>}
+        {summary.key_type && <span data-key-type className="shrink-0 font-mono text-[10px] uppercase text-primary">{keyTypeLabel(summary.key_type)}</span>}
       </span>
     </button>
   </div>;
@@ -100,24 +115,30 @@ export function KeyTree({ keys, separator = ":", selectedKey, selectedKeys, load
     return visible;
   }, [root, expanded]);
 
-  return <div className="key-tree-panel">
-    <p className="browser-helper">{separator ? `按 ${separator} 前缀自动分类，目录优先，按名称排序。` : "按完整键名排序。"}数量为匹配键总数。</p>
+  return <div className="flex min-h-36 flex-1 flex-col">
+    <p className={helpClass}>{separator ? `按 ${separator} 前缀自动分类，目录优先，按名称排序。` : "按完整键名排序。"}数量为匹配键总数。</p>
     <VirtualKeyRows items={rows} label="Redis 键树" rowKey={(row) => row.id} rowDepth={(row) => row.depth}
       renderRow={(row) => {
         if (!("folder" in row)) return <KeyRow summary={row.summary} label={row.depth ? row.label : undefined}
           selected={selectedKey === row.summary.key} checked={checked.has(row.summary.key)} loading={loading}
           onSelect={onSelect} onToggleSelect={onToggleSelect} />;
         const child = row.folder;
-        return <button type="button" className="key-tree-folder" aria-expanded={expanded.has(child.prefix)}
-          aria-label={`${expanded.has(child.prefix) ? "折叠" : "展开"}前缀 ${child.prefix}`}
-          title={child.prefix} onClick={() => setExpanded((current) => {
+        return <button
+        type="button"
+        data-row-action
+        className="flex h-11 w-full cursor-pointer items-center gap-2 rounded-sm border border-transparent bg-surface-muted px-2.5 py-0 text-left text-foreground hover:bg-accent focus-visible:-outline-offset-2 [&>code]:min-w-0 [&>code]:truncate [&>svg]:size-3.5 [&>svg]:shrink-0"
+        aria-expanded={expanded.has(child.prefix)}
+        aria-label={`${expanded.has(child.prefix) ? "折叠" : "展开"}前缀 ${child.prefix}`}
+        title={child.prefix}
+        onClick={() => setExpanded((current) => {
             const next = new Set(current);
             if (next.has(child.prefix)) next.delete(child.prefix); else next.add(child.prefix);
             return next;
-          })}>
-          <span aria-hidden="true">{expanded.has(child.prefix) ? "▾" : "▸"}</span>
+          })}
+      >
+          {expanded.has(child.prefix) ? <ChevronDown /> : <ChevronRight />}
           <code>{child.segment || "（空段）"}{separator}</code>
-          <span className="key-tree-count">{child.count}</span>
+          <span className="ml-auto text-[11px] text-muted-foreground">{child.count}</span>
         </button>;
       }} />
   </div>;

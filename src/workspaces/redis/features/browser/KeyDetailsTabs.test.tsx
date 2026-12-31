@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { render } from "../../test/render";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -55,7 +55,7 @@ describe("键详情标签页", () => {
     expect(within(valuePanel).queryByRole("button", { name: /删除/ })).not.toBeInTheDocument();
     fireEvent.change(documentInput, { target: { value: '{"name":"未保存"}' } });
 
-    fireEvent.click(within(tabList).getByRole("tab", { name: "元数据" }));
+    fireEvent.mouseDown(within(tabList).getByRole("tab", { name: "元数据" }));
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
     const metadataPanel = screen.getByRole("tabpanel", { name: "元数据" });
     expect(metadataPanel).toBeVisible();
@@ -64,7 +64,7 @@ describe("键详情标签页", () => {
     expect(valuePanel).not.toBeVisible();
     expect(documentInput).toBeInTheDocument();
 
-    fireEvent.click(within(tabList).getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(within(tabList).getByRole("tab", { name: "键操作" }));
     const actionsPanel = screen.getByRole("tabpanel", { name: "键操作" });
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
     expect(within(actionsPanel).getByRole("textbox", { name: "新键名" })).toBeVisible();
@@ -72,7 +72,7 @@ describe("键详情标签页", () => {
     expect(within(actionsPanel).getByRole("button", { name: /删除/ })).toBeVisible();
     expect(metadataPanel).not.toBeVisible();
 
-    fireEvent.click(valueTab);
+    fireEvent.mouseDown(valueTab);
     expect(screen.getByRole("tabpanel", { name: "值" })).toBeVisible();
     expect(screen.getByLabelText("JSON 文档")).toBe(documentInput);
     expect(documentInput).toHaveValue('{"name":"未保存"}');
@@ -84,7 +84,7 @@ describe("键详情标签页", () => {
     { change: "类型", nextProps: { connectionId: "local", detail: { ...detail, key_type: "ReJSON-RS" } } },
   ])("切换$change后回到值面板", ({ nextProps }) => {
     const { rerender } = render(<KeyDetails {...props} />);
-    fireEvent.click(screen.getByRole("tab", { name: "元数据" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "元数据" }));
     expect(screen.getByRole("tab", { name: "元数据", selected: true })).toBeInTheDocument();
 
     rerender(<KeyDetails {...props} {...nextProps} />);
@@ -96,7 +96,7 @@ describe("键详情标签页", () => {
 
   it("同键 TTL 刷新保持当前标签和路径草稿", () => {
     const { rerender } = render(<KeyDetails {...props} />);
-    fireEvent.click(screen.getByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "JSON Path" }));
     const pathInput = within(screen.getByRole("tabpanel", { name: "JSON Path" })).getByRole("textbox", { name: "JSON Path" });
     fireEvent.change(pathInput, { target: { value: "$.name" } });
 
@@ -109,7 +109,7 @@ describe("键详情标签页", () => {
 
   it("同键重新加载后保留当前标签，加载其他键后回到值", () => {
     const { rerender } = render(<KeyDetails {...props} />);
-    fireEvent.click(screen.getByRole("tab", { name: "元数据" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "元数据" }));
 
     rerender(<KeyDetails {...props} detail={null} loading />);
     expect(screen.getByRole("status")).toHaveTextContent("正在读取键详情");
@@ -127,7 +127,7 @@ describe("键详情标签页", () => {
 
   it("同键 TTL 更新后键操作输入同步显示最新 TTL", () => {
     const { rerender } = render(<KeyDetails {...props} />);
-    fireEvent.click(screen.getByRole("tab", { name: "键操作" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "键操作" }));
     expect(screen.getByRole("spinbutton", { name: "TTL（毫秒）" })).toHaveValue(5000);
 
     rerender(<KeyDetails {...props} detail={{ ...detail, ttl_ms: 4000 }} />);
@@ -144,7 +144,7 @@ describe("键详情标签页", () => {
     };
     const { rerender } = render(<KeyDetails {...props} moduleProbe={searchProbe} />);
     await act(async () => {});
-    fireEvent.click(screen.getByRole("tab", { name: "索引" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "索引" }));
     expect(screen.getByRole("tabpanel", { name: "索引" })).toBeVisible();
 
     rerender(<KeyDetails {...props} />);
@@ -165,7 +165,7 @@ describe("键详情标签页", () => {
     }} />);
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "JSON Path" }));
 
     const pathPanel = screen.getByRole("tabpanel", { name: "JSON Path" });
     expect(within(pathPanel).getByRole("status")).toHaveTextContent("RedisJSON 路径编辑器暂不可用");
@@ -173,7 +173,7 @@ describe("键详情标签页", () => {
     expect(screen.getAllByRole("tabpanel")).toHaveLength(1);
   });
 
-  it("左右方向键循环切换，Home 和 End 同时更新焦点及选中面板", () => {
+  it("左右方向键循环切换，Home 和 End 同时更新焦点及选中面板", async () => {
     render(<KeyDetails {...props} />);
     const tabs = within(screen.getByRole("tablist", { name: "键详情分区" })).getAllByRole("tab");
     const first = tabs[0];
@@ -182,24 +182,24 @@ describe("键详情标签页", () => {
     first.focus();
 
     fireEvent.keyDown(first, { key: "ArrowRight" });
-    expect(second).toHaveFocus();
+    await waitFor(() => expect(second).toHaveFocus());
     expect(second).toHaveAttribute("aria-selected", "true");
     expect(first).toHaveAttribute("tabindex", "-1");
 
     fireEvent.keyDown(second, { key: "ArrowLeft" });
-    expect(first).toHaveFocus();
+    await waitFor(() => expect(first).toHaveFocus());
     fireEvent.keyDown(first, { key: "ArrowLeft" });
-    expect(last).toHaveFocus();
+    await waitFor(() => expect(last).toHaveFocus());
     expect(last).toHaveAttribute("aria-selected", "true");
 
     fireEvent.keyDown(last, { key: "ArrowRight" });
-    expect(first).toHaveFocus();
+    await waitFor(() => expect(first).toHaveFocus());
     fireEvent.keyDown(first, { key: "End" });
-    expect(last).toHaveFocus();
+    await waitFor(() => expect(last).toHaveFocus());
     expect(screen.getByRole("tabpanel")).toHaveAttribute("id", last.getAttribute("aria-controls"));
 
     fireEvent.keyDown(last, { key: "Home" });
-    expect(first).toHaveFocus();
+    await waitFor(() => expect(first).toHaveFocus());
     expect(first).toHaveAttribute("aria-selected", "true");
     expect(first).toHaveAttribute("tabindex", "0");
     expect(screen.getByRole("tabpanel", { name: "值" })).toBeVisible();
@@ -209,13 +209,13 @@ describe("键详情标签页", () => {
     let finishRequest!: (metadata: KeyInfo) => void;
     invokeMock.mockReturnValueOnce(new Promise<KeyInfo>((resolve) => { finishRequest = resolve; }));
     render(<KeyDetails {...props} />);
-    fireEvent.click(screen.getByRole("tab", { name: "元数据" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "元数据" }));
     fireEvent.click(screen.getByRole("button", { name: "刷新元数据" }));
     expect(screen.getByRole("button", { name: "刷新元数据" })).toBeDisabled();
 
     const actionsTab = screen.getByRole("tab", { name: "键操作" });
     expect(actionsTab).toBeEnabled();
-    fireEvent.click(actionsTab);
+    fireEvent.mouseDown(actionsTab);
     const actionsPanel = screen.getByRole("tabpanel", { name: "键操作" });
     expect(actionsPanel).toBeVisible();
     expect(within(actionsPanel).getByRole("button", { name: "重命名" })).toBeDisabled();

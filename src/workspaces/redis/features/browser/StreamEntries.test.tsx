@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { render, settleToasts } from "../../test/render";
+import { selectOption } from "@/test/selectOption";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StreamEntries from "./StreamEntries";
 import type { StreamEntriesPage } from "./streamEntriesApi";
@@ -20,7 +21,7 @@ describe("Stream 分页与增量编辑", () => {
     expect(screen.getByRole("button", { name: "下一页消息" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "上一页消息" }));
     await screen.findByLabelText("选择消息 1-0");
-    fireEvent.change(screen.getByLabelText("消息排序"), { target: { value: "desc" } });
+    await selectOption("消息排序", "ID 降序");
     await screen.findByLabelText("选择消息 9007199254740993-18446744073709551615");
     expect(invoke).toHaveBeenLastCalledWith("get_stream_entries", { input: { connection_id: "local", key: "events", start: "-", end: "+", cursor: null, count: 100, reverse: true } }, undefined);
   });

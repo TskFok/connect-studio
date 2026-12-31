@@ -93,7 +93,7 @@ describe("ArrayDetails", () => {
     else if (change === "连接") view.rerender(<ArrayDetails connectionId="remote" keyName="events" />);
     else if (change === "禁用") view.rerender(<ArrayDetails connectionId="local" keyName="events" disabled />);
     else if (change === "范围") fireEvent.change(screen.getByLabelText("起始索引"), { target: { value: "2" } });
-    else fireEvent.click(screen.getByRole("tab", { name: "搜索" }));
+    else fireEvent.mouseDown(screen.getByRole("tab", { name: "搜索" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(deleteArrayRangeMock).not.toHaveBeenCalled();
   });

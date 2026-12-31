@@ -1,4 +1,3 @@
-import Select from "../../components/Select";
 import { bytesFromInput, bytesToInput, bytesToSingleLineInput, displayKey, isBinary, keyFromBytes, keyToBytes, type ByteFormat } from "../../lib/redisBytes";
 import { useEffect, useRef, useState } from "react";
 import Toast from "../../components/Toast";
@@ -44,6 +43,12 @@ import StreamEntries from "./StreamEntries";
 import StringValueEditor from "./StringValueEditor";
 import type { CollectionKind } from "./collectionApi";
 import { searchCapabilityState } from "../search/searchState";
+import { Button } from "@/components/ui/button";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
+import { cn } from "@/lib/utils";
+import { emptyTextClass, eyebrowClass, infoGridClass, itemListClass, metaClass, panelHeadingClass, sectionHeadingClass, statusNoticeClass } from "../../components/classNames";
 
 interface KeyDetailsProps {
   connectionId: string;
@@ -224,14 +229,14 @@ export function KeyDetails({
 
   if (!detail) {
     return (
-      <section className="browser-detail-panel browser-empty-details" aria-labelledby="key-details-title">
-        <div className="browser-panel-heading">
+      <section className="relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-border bg-surface p-5 shadow-sm [&>*]:shrink-0 justify-start" aria-labelledby="key-details-title">
+        <div className={panelHeadingClass}>
           <div>
-            <p className="eyebrow">DETAILS</p>
+            <p className={eyebrowClass}>DETAILS</p>
             <h2 id="key-details-title">键详情</h2>
           </div>
         </div>
-        <p className="empty-detail-message" role={loading ? "status" : undefined}>
+        <p className={emptyTextClass} role={loading ? "status" : undefined}>
           {loading ? "正在读取键详情…" : "请选择一个键查看详情"}
         </p>
       </section>
@@ -497,16 +502,16 @@ export function KeyDetails({
 
   return (
     <section
-      className="browser-detail-panel"
+      className="relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-border bg-surface p-5 shadow-sm [&>*]:shrink-0"
       aria-labelledby="key-details-title"
       aria-busy={uiBusy}
     >
-      <div className="detail-header">
-        <p className="eyebrow">DETAILS</p>
+      <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-3 pb-2 [&>p]:m-0">
+        <p className={eyebrowClass}>DETAILS</p>
         <h2 id="key-details-title" className="sr-only">键详情</h2>
-        <code className="detail-key-name" title={displayKey(detail.key)}>{displayKey(detail.key)}</code>
-        <span className="detail-type">{keyTypeLabel(detail.key_type)}</span>
-        <span className="detail-ttl-summary" title="生存时间">
+        <code className="truncate text-foreground" title={displayKey(detail.key)}>{displayKey(detail.key)}</code>
+        <span className={metaClass}>{keyTypeLabel(detail.key_type)}</span>
+        <span className={cn(metaClass, "whitespace-nowrap")} title="生存时间">
           TTL {detail.ttl_ms < 0 ? "永久" : `${detail.ttl_ms} ms`}
         </span>
       </div>
@@ -579,7 +584,7 @@ export function KeyDetails({
             label: "JSON Path",
             content: <>
               {jsonPathUnsupported ? (
-                <p className="json-path-unavailable" role="status">
+                <p role="status" className={statusNoticeClass}>
                   {jsonPathUnsupported}
                 </p>
               ) : null}
@@ -613,16 +618,16 @@ export function KeyDetails({
             id: "indexes",
             label: "索引",
             content: (
-              <section className="key-search-indexes" aria-labelledby="key-search-indexes-title">
-                <div className="stream-subpanel-heading">
+              <section className="grid gap-3" aria-labelledby="key-search-indexes-title">
+                <div className={sectionHeadingClass}>
                   <div>
-                    <p className="eyebrow">REDISEARCH</p>
+                    <p className={eyebrowClass}>REDISEARCH</p>
                     <h3 id="key-search-indexes-title">所属 RedisSearch 索引</h3>
                   </div>
                   {searchIndexesLoading ? <span>读取中…</span> : null}
                 </div>
                 {searchIndexes.length > 0 ? (
-                  <ul className="key-search-index-list">
+                  <ul className={cn(itemListClass, "gap-2")}>
                     {searchIndexes.map((index) => (
                       <li key={index.name}>
                         <code>{index.name}</code>
@@ -634,7 +639,7 @@ export function KeyDetails({
                     ))}
                   </ul>
                 ) : searchIndexesLoading ? null : (
-                  <p className="empty-state-compact">该键不属于已发现的 RedisSearch 索引。</p>
+                  <p className={emptyTextClass}>该键不属于已发现的 RedisSearch 索引。</p>
                 )}
               </section>
             ),
@@ -643,7 +648,7 @@ export function KeyDetails({
             id: "metadata",
             label: "元数据",
             content: <>
-              <div className="detail-metadata" aria-label="键元数据">
+              <div className="mb-5 flex flex-wrap gap-7 [&>div]:grid [&>div]:min-w-20 [&>div]:gap-1 [&_span]:text-[11px] [&_span]:text-muted-foreground [&_strong]:font-mono [&_strong]:text-xs [&_strong]:font-medium" aria-label="键元数据">
                 <div>
                   <span>类型</span>
                   <strong>{keyTypeLabel(detail.key_type)}</strong>
@@ -653,13 +658,13 @@ export function KeyDetails({
                   <strong>{detail.ttl_ms < 0 ? "永久" : `${detail.ttl_ms} ms`}</strong>
                 </div>
               </div>
-              <div className="detail-info-actions">
-                <button type="button" className="button button-quiet" onClick={() => void handleInfo()} disabled={uiBusy}>
+              <div className="-mt-2 mb-3.5 flex justify-end">
+                <Button variant="ghost" size="compact" onClick={() => void handleInfo()} disabled={uiBusy}>
                   刷新元数据
-                </button>
+                </Button>
               </div>
               {info ? (
-                <dl className="detail-info-grid" aria-label="详细键元数据">
+                <dl className={infoGridClass} aria-label="详细键元数据">
                   <div>
                     <dt>逻辑大小</dt>
                     <dd>{info.size === null ? "—" : info.size}</dd>
@@ -684,57 +689,63 @@ export function KeyDetails({
             id: "actions",
             label: "键操作",
             content: <>
-              <div className="detail-rename-row">
-                <label className="field"><span>新键名编码</span>
-                  <Select aria-label="新键名编码" value={renameFormat} disabled={uiBusy} onChange={(event) => {
-                    const format = event.target.value as ByteFormat;
-                    try {
-                      setRenameDraft(bytesToSingleLineInput(bytesFromInput(renameDraft, renameFormat), format));
-                      setRenameFormat(format); setError(null);
-                    } catch (caught) { setError(caught instanceof Error ? caught.message : "键名编码无效。"); }
-                  }}>
-                    <option value="utf8">UTF-8</option><option value="hex">Hex</option><option value="base64">Base64</option>
-                  </Select>
-                </label>
-                <label className="field">
-                  <span>重命名</span>
-                  <input
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    aria-label="新键名"
-                    value={renameDraft}
-                    onChange={(event) => {
-                      setRenameDraft(event.target.value);
-                      setError(null);
-                    }}
-                    disabled={uiBusy}
-                    spellCheck={false}
-                  />
-                </label>
-                <button type="button" className="button button-secondary" onClick={() => void handleRename()} disabled={uiBusy}>
-                  重命名
-                </button>
-              </div>
-              <div className="module-common-actions">
-                <div className="ttl-editor">
-                  <label className="field">
-                    <span>TTL（毫秒）</span>
-                    <input
-                      autoCapitalize="off"
-                      autoCorrect="off"
-                      type="number"
-                      min="0"
-                      step="1"
-                      inputMode="numeric"
-                      value={keyTtlDraft}
-                      onChange={(event) => setKeyTtlDraft(event.target.value)}
-                      placeholder={detail.ttl_ms < 0 ? "当前为永久" : undefined}
+              <div className="mb-4 grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-end gap-2.5">
+                <FormField label="新键名编码">
+                  {(control) => (
+                    <OptionSelect {...control} aria-label="新键名编码" value={renameFormat} disabled={uiBusy} onChange={(value) => {
+                      const format = value as ByteFormat;
+                      try {
+                        setRenameDraft(bytesToSingleLineInput(bytesFromInput(renameDraft, renameFormat), format));
+                        setRenameFormat(format); setError(null);
+                      } catch (caught) { setError(caught instanceof Error ? caught.message : "键名编码无效。"); }
+                    }} options={[
+                        { value: "utf8", label: "UTF-8" },
+                        { value: "hex", label: "Hex" },
+                        { value: "base64", label: "Base64" },
+                      ]}
+                    />
+                  )}
+                </FormField>
+                <FormField label="重命名">
+                  {(control) => (
+                    <Input
+                      {...control}
+                      size="compact"
+                      aria-label="新键名"
+                      value={renameDraft}
+                      onChange={(event) => {
+                        setRenameDraft(event.target.value);
+                        setError(null);
+                      }}
                       disabled={uiBusy}
                     />
-                  </label>
-                  <button
-                    type="button"
-                    className="button button-secondary"
+                  )}
+                </FormField>
+                <Button variant="outline" size="compact" onClick={() => void handleRename()} disabled={uiBusy}>
+                  重命名
+                </Button>
+              </div>
+              <div className="mt-0.5 grid gap-3 border-t border-border pt-3 [&>button]:justify-self-start">
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2.5">
+                  <FormField label="TTL（毫秒）">
+                    {(control) => (
+                      <Input
+                        {...control}
+                        size="compact"
+                        type="number"
+                        min="0"
+                        step="1"
+                        inputMode="numeric"
+                        value={keyTtlDraft}
+                        onChange={(event) => setKeyTtlDraft(event.target.value)}
+                        placeholder={detail.ttl_ms < 0 ? "当前为永久" : undefined}
+                        disabled={uiBusy}
+                      />
+                    )}
+                  </FormField>
+                  <Button
+                    variant="outline"
+                    size="compact"
                     onClick={() => {
                       const parsed = keyTtlDraft.trim() === "" ? Number.NaN : Number(keyTtlDraft);
                       if (!Number.isInteger(parsed) || parsed < 0) {
@@ -746,11 +757,11 @@ export function KeyDetails({
                     disabled={uiBusy}
                   >
                     设置 TTL
-                  </button>
+                  </Button>
                 </div>
-                <button type="button" className="button button-danger" onClick={() => void handleDelete()} disabled={uiBusy}>
+                <Button variant="destructive-outline" size="compact" onClick={() => void handleDelete()} disabled={uiBusy}>
                   {uiBusy ? "处理中…" : isStringDetail || !isModuleDetail ? "删除" : "删除整个键"}
-                </button>
+                </Button>
               </div>
             </>,
           },

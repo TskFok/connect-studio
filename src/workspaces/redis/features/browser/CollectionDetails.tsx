@@ -2,11 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { hasErrorCode } from "../../lib/errorCode";
 import { byteIdentity, byteLength, bytesFromInput, bytesToInput, bytesToSingleLineInput, bytesToMultilineInput, displayBytes, displayKey, isBinary, type ByteFormat, type RedisBytes } from "../../lib/redisBytes";
 import Toast from "../../components/Toast";
-import Select from "../../components/Select";
 import { useFeedbackState } from "../../components/useFeedbackState";
 import { useConfirmDialog } from "../../components/useConfirmDialog";
 import { getCollectionPage, getListEntry, mutateCollection, type CollectionEntry, type CollectionKind, type CollectionMutation, type CollectionOrder, type CollectionPage } from "./collectionApi";
 import { browserErrorMessage } from "./browserState";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+import { actionTableClass, boxedTableWrapClass, cardClass, cardHeadingClass, emptyTextClass, helpClass, panelHeadingClass, statusNoticeClass, valueCodeClass } from "../../components/classNames";
 
 export interface CollectionDetailsProps {
   connectionId: string;
@@ -184,7 +191,7 @@ function CollectionDetailsSession({ connectionId, keyName, kind, disabled = fals
       setText((singleLine ? bytesToSingleLineInput : bytesToMultilineInput)(bytesFromInput(text, format), next)); setFormat(next); setError(null);
     } catch (caught) { setError(caught instanceof Error ? caught.message : "数据编码无效。"); }
   };
-  const formatSelect = (label: string, format: ByteFormat, change: (format: ByteFormat) => void, locked = blocked) => <label className="field"><span>{label}</span><Select aria-label={label} value={format} disabled={locked} onChange={(event) => change(event.target.value as ByteFormat)}><option value="utf8">UTF-8</option><option value="hex">Hex</option><option value="base64">Base64</option></Select></label>;
+  const formatSelect = (label: string, format: ByteFormat, change: (format: ByteFormat) => void, locked = blocked) => <FormField label={label}>{(control) => <OptionSelect {...control} aria-label={label} value={format} disabled={locked} onChange={(value) => change(value as ByteFormat)} options={[{ value: "utf8", label: "UTF-8" }, { value: "hex", label: "Hex" }, { value: "base64", label: "Base64" }]} />}</FormField>;
   const search = () => {
     if (blocked) return;
     try {
@@ -232,89 +239,98 @@ function CollectionDetailsSession({ connectionId, keyName, kind, disabled = fals
   };
   const typeName = { hash: "Hash", list: "List", set: "Set", zset: "Sorted Set" }[kind];
 
-  return <section className="module-details collection-details" aria-label={`${typeName} 分页详情`}>
+  return <section className="grid gap-3.5 min-w-0" aria-label={`${typeName} 分页详情`}>
     {confirmationDialog}
-    <div className="module-details-heading"><h3>{typeName}</h3><span className="form-help">总项数：{page?.total ?? "—"} · 当前页：{page?.entries.length ?? 0} 项</span></div>
-    <p className="form-help">{kind === "list" ? "按索引分页。其他客户端修改 List 时索引可能移动，编辑前请刷新。" : kind === "zset" && order !== "scan" ? "按分数顺序每页浏览 100 项；同分成员按字典顺序排列，降序时一并反转。并发修改可能使分页位置移动，请刷新查看最新结果。" : "SCAN 每次请求 100 项；数量是提示，最多接受 2,000 项 / 4 MiB。空页也可能有下一页。并发修改时可能重复或遗漏，请刷新重新扫描。"}</p>
-    {kind === "hash" && page?.hash_field_ttl_supported === false && <p className="form-help">当前连接无法使用字段 TTL（需要 Redis 7.4+ 及相应命令权限）。</p>}
-    {kind === "zset" && <label className="field"><span>浏览顺序</span><Select aria-label="浏览顺序" value={order} disabled={blocked} onChange={(event) => {
-      const nextOrder = event.target.value as CollectionOrder;
-      if (!blocked) void load("0", "*", [], nextOrder);
-    }}><option value="score_asc">分数升序</option><option value="score_desc">分数降序</option><option value="scan">成员匹配扫描</option></Select></label>}
-    {kind !== "list" && (kind !== "zset" || order === "scan") && <form className="module-toolbar collection-search" onSubmit={(event) => { event.preventDefault(); search(); }}>
-      <div className="module-tab-content">
-      <label className="field"><span>{kind === "hash" ? "字段匹配模式" : "成员匹配模式"}</span><input autoCapitalize="off" autoCorrect="off" aria-label={kind === "hash" ? "字段匹配模式" : "成员匹配模式"} value={pattern} maxLength={12288} disabled={blocked} onChange={(event) => setPattern(event.target.value)} /></label>
+    <div className={cn(panelHeadingClass, "items-center flex-wrap")}><h3>{typeName}</h3><span className={helpClass}>总项数：{page?.total ?? "—"} · 当前页：{page?.entries.length ?? 0} 项</span></div>
+    <p className={helpClass}>{kind === "list" ? "按索引分页。其他客户端修改 List 时索引可能移动，编辑前请刷新。" : kind === "zset" && order !== "scan" ? "按分数顺序每页浏览 100 项；同分成员按字典顺序排列，降序时一并反转。并发修改可能使分页位置移动，请刷新查看最新结果。" : "SCAN 每次请求 100 项；数量是提示，最多接受 2,000 项 / 4 MiB。空页也可能有下一页。并发修改时可能重复或遗漏，请刷新重新扫描。"}</p>
+    {kind === "hash" && page?.hash_field_ttl_supported === false && <p className={helpClass}>当前连接无法使用字段 TTL（需要 Redis 7.4+ 及相应命令权限）。</p>}
+    {kind === "zset" && <FormField label="浏览顺序">
+      {(control) => (
+        <OptionSelect {...control} aria-label="浏览顺序" value={order} disabled={blocked} onChange={(value) => {
+          const nextOrder = value as CollectionOrder;
+          if (!blocked) void load("0", "*", [], nextOrder);
+        }} options={[
+            { value: "score_asc", label: "分数升序" },
+            { value: "score_desc", label: "分数降序" },
+            { value: "scan", label: "成员匹配扫描" },
+          ]}
+        />
+      )}
+    </FormField>}
+    {kind !== "list" && (kind !== "zset" || order === "scan") && <form className="grid items-end gap-2.5 grid-cols-[minmax(0,1fr)_auto]" onSubmit={(event) => { event.preventDefault(); search(); }}>
+      <div className="grid min-w-0 gap-3">
+      <FormField label={kind === "hash" ? "字段匹配模式" : "成员匹配模式"}>{(control) => <Input {...control} size="compact" aria-label={kind === "hash" ? "字段匹配模式" : "成员匹配模式"} value={pattern} maxLength={12288} disabled={blocked} onChange={(event) => setPattern(event.target.value)} />}</FormField>
       {formatSelect("匹配模式编码", patternFormat, (next) => changeFormat(pattern, patternFormat, next, setPattern, setPatternFormat, true))}
       </div>
-      <button type="submit" className="button button-primary" disabled={blocked}>搜索</button>
+      <Button size="compact" type="submit" disabled={blocked}>搜索</Button>
     </form>}
-    {kind === "list" && <div className="module-action-card">
-      <form className="module-toolbar collection-search" onSubmit={(event) => { event.preventDefault(); void lookupIndex(); }}>
-        <label className="field"><span>查询索引</span><input aria-label="查询索引" value={listIndex} maxLength={20} disabled={blocked} autoComplete="off" onChange={(event) => { setListIndex(event.target.value); setIndexResult(null); }} /></label>
-        <button type="submit" className="button button-secondary" disabled={blocked}>查询索引</button>
+    {kind === "list" && <div className={cn(cardClass, "content-start [&>button]:justify-self-start")}>
+      <form className="grid items-end gap-2.5 grid-cols-[minmax(0,1fr)_auto]" onSubmit={(event) => { event.preventDefault(); void lookupIndex(); }}>
+        <FormField label="查询索引">{(control) => <Input {...control} size="compact" aria-label="查询索引" value={listIndex} maxLength={20} disabled={blocked} onChange={(event) => { setListIndex(event.target.value); setIndexResult(null); }} />}</FormField>
+        <Button variant="outline" size="compact" type="submit" disabled={blocked}>查询索引</Button>
       </form>
-      <p className="form-help">索引从 0 开始，-1 表示尾项，-2 表示倒数第二项。</p>
-      {indexResult && <div className="module-tab-content" aria-label="索引查询结果">
+      <p className={helpClass}>索引从 0 开始，-1 表示尾项，-2 表示倒数第二项。</p>
+      {indexResult && <div className="grid min-w-0 gap-3" aria-label="索引查询结果">
         {indexResult.entry ? <>
-          <span className="form-help">查询 {indexResult.index} · 绝对索引 {displayBytes(indexResult.entry.id)}</span>
-          <code className="module-value">{displayBytes(indexResult.entry.value)}</code>
-          <div className="module-row-actions"><button type="button" className="button button-quiet" disabled={blocked} aria-label={`编辑查询结果 ${displayBytes(indexResult.entry.id)}`} onClick={() => indexResult.entry && edit(indexResult.entry)}>编辑查询结果</button></div>
-        </> : <p className="module-empty-state">该索引不存在：{indexResult.index}。</p>}
+          <span className={helpClass}>查询 {indexResult.index} · 绝对索引 {displayBytes(indexResult.entry.id)}</span>
+          <code className={valueCodeClass}>{displayBytes(indexResult.entry.value)}</code>
+          <div className="flex gap-1.5"><Button variant="ghost" size="compact" disabled={blocked} aria-label={`编辑查询结果 ${displayBytes(indexResult.entry.id)}`} onClick={() => indexResult.entry && edit(indexResult.entry)}>编辑查询结果</Button></div>
+        </> : <p className={emptyTextClass}>该索引不存在：{indexResult.index}。</p>}
       </div>}
     </div>}
     {error && <Toast kind="error" message={error} onClose={() => setError(null)} resetKey={errorToken} />}
-    {busy && <p role="status" className="loading-state">正在处理集合数据…</p>}
-    <div className="module-table-wrap"><table className={`module-table browser-action-table${kind === "hash" ? " collection-table-hash" : ""}`}><thead><tr>
+    {busy && <p role="status" className={statusNoticeClass}>正在处理集合数据…</p>}
+    <div className={boxedTableWrapClass}><table className={cn(actionTableClass, "min-w-[520px]", kind === "hash" && "[&_:is(th,td):nth-child(3)]:w-px [&_:is(th,td):nth-child(3)]:whitespace-nowrap")}><thead><tr>
       {(kind === "hash" || kind === "list") && <th scope="col">{kind === "hash" ? "字段" : "索引"}</th>}
       <th scope="col">{kind === "set" || kind === "zset" ? "成员" : "值"}</th>{kind === "zset" && <th scope="col">分数</th>}{kind === "hash" && <th scope="col">字段 TTL</th>}<th scope="col">操作</th>
     </tr></thead><tbody>{page?.entries.map((entry, index) => <tr key={`${index}:${byteIdentity(entry.id)}`}>
-      {(kind === "hash" || kind === "list") && <td><code className="module-value">{displayBytes(entry.id)}</code></td>}
-      <td><code className="module-value">{displayBytes(entry.value)}</code></td>{kind === "zset" && <td><code>{entry.score}</code></td>}
+      {(kind === "hash" || kind === "list") && <td><code className={valueCodeClass}>{displayBytes(entry.id)}</code></td>}
+      <td><code className={valueCodeClass}>{displayBytes(entry.value)}</code></td>{kind === "zset" && <td><code>{entry.score}</code></td>}
       {kind === "hash" && <td><code>{fieldTtlLabel(entry.ttl_ms)}</code></td>}
-      <td><div className="module-row-actions">{kind !== "set" && <button type="button" className="button button-quiet" disabled={blocked} aria-label={`编辑 ${displayBytes(entry.id)}`} onClick={() => edit(entry)}>编辑</button>}
-        {kind === "hash" && <button type="button" className="button button-quiet" disabled={blocked || !page?.hash_field_ttl_supported || entry.ttl_ms === -2} aria-label={`设置字段 TTL ${displayBytes(entry.id)}`} onClick={() => { setEditing(null); setTtlTarget(entry); setFieldTtl(entry.ttl_ms !== null && entry.ttl_ms > 0 ? String(entry.ttl_ms) : "60000"); }}>TTL</button>}
-        {kind !== "list" && <button type="button" className="button button-danger" disabled={blocked} aria-label={`删除 ${displayBytes(entry.id)}`} onClick={() => remove(entry)}>删除</button>}</div></td>
+      <td><div className="flex gap-1.5">{kind !== "set" && <Button variant="ghost" size="compact" disabled={blocked} aria-label={`编辑 ${displayBytes(entry.id)}`} onClick={() => edit(entry)}>编辑</Button>}
+        {kind === "hash" && <Button variant="ghost" size="compact" disabled={blocked || !page?.hash_field_ttl_supported || entry.ttl_ms === -2} aria-label={`设置字段 TTL ${displayBytes(entry.id)}`} onClick={() => { setEditing(null); setTtlTarget(entry); setFieldTtl(entry.ttl_ms !== null && entry.ttl_ms > 0 ? String(entry.ttl_ms) : "60000"); }}>TTL</Button>}
+        {kind !== "list" && <Button variant="destructive-outline" size="compact" disabled={blocked} aria-label={`删除 ${displayBytes(entry.id)}`} onClick={() => remove(entry)}>删除</Button>}</div></td>
     </tr>)}</tbody></table></div>
-    {page && page.entries.length === 0 && <p className="module-empty-state">{page.ttl_ms === -2 ? "键已不存在。" : "本页没有匹配项。"}</p>}
-    <div className="module-row-actions">
-      <button type="button" className="button button-secondary" disabled={blocked || cursor === "0"} onClick={() => void load("0", appliedPattern, [])}>首页</button>
-      <button type="button" className="button button-secondary" disabled={blocked || history.length === 0} onClick={() => void load(history[history.length - 1], appliedPattern, history.slice(0, -1))}>上一页</button>
-      <button type="button" className="button button-secondary" disabled={blocked || !page?.has_more} onClick={() => page && void load(page.next_cursor, appliedPattern, [...history, cursor].slice(-100))}>下一页</button>
-      <button type="button" className="button button-secondary" disabled={blocked} onClick={() => void load("0", appliedPattern, [])}>刷新</button>
+    {page && page.entries.length === 0 && <p className={emptyTextClass}>{page.ttl_ms === -2 ? "键已不存在。" : "本页没有匹配项。"}</p>}
+    <div className="flex gap-1.5">
+      <Button variant="outline" size="compact" disabled={blocked || cursor === "0"} onClick={() => void load("0", appliedPattern, [])}>首页</Button>
+      <Button variant="outline" size="compact" disabled={blocked || history.length === 0} onClick={() => void load(history[history.length - 1], appliedPattern, history.slice(0, -1))}>上一页</Button>
+      <Button variant="outline" size="compact" disabled={blocked || !page?.has_more} onClick={() => page && void load(page.next_cursor, appliedPattern, [...history, cursor].slice(-100))}>下一页</Button>
+      <Button variant="outline" size="compact" disabled={blocked} onClick={() => void load("0", appliedPattern, [])}>刷新</Button>
     </div>
-    {kind === "hash" && ttlTarget && <form className="module-action-card" onSubmit={(event) => { event.preventDefault(); updateFieldTtl(); }}>
-      <div className="module-card-heading"><h4>字段 TTL · {displayBytes(ttlTarget.id)}</h4></div>
-      <p className="form-help">当前字段 TTL：{fieldTtlLabel(ttlTarget.ttl_ms)}。字段到期后自动删除；整个键的过期时间仍然生效。</p>
-      <label className="field"><span>字段 TTL（毫秒）</span><input aria-label="字段 TTL（毫秒）" inputMode="numeric" maxLength={16} value={fieldTtl} disabled={blocked} onChange={(event) => setFieldTtl(event.target.value)} /></label>
-      <div className="module-row-actions">
-        <button type="submit" className="button button-primary" disabled={blocked}>设置 TTL</button>
-        <button type="button" className="button button-secondary" disabled={blocked || ttlTarget.ttl_ms === -1} onClick={() => void write({ operation: "hash_persist", field: ttlTarget.id }, `确认移除字段「${displayBytes(ttlTarget.id)}」的 TTL？字段将不再单独过期。`, { title: "确认移除字段 TTL", confirmLabel: "确认移除", danger: false })}>移除 TTL</button>
-        <button type="button" className="button button-secondary" disabled={blocked} onClick={() => setTtlTarget(null)}>取消 TTL 编辑</button>
+    {kind === "hash" && ttlTarget && <form className={cn(cardClass, "content-start [&>button]:justify-self-start")} onSubmit={(event) => { event.preventDefault(); updateFieldTtl(); }}>
+      <div className={cardHeadingClass}><h4>字段 TTL · {displayBytes(ttlTarget.id)}</h4></div>
+      <p className={helpClass}>当前字段 TTL：{fieldTtlLabel(ttlTarget.ttl_ms)}。字段到期后自动删除；整个键的过期时间仍然生效。</p>
+      <FormField label="字段 TTL（毫秒）">{(control) => <Input {...control} size="compact" aria-label="字段 TTL（毫秒）" inputMode="numeric" maxLength={16} value={fieldTtl} disabled={blocked} onChange={(event) => setFieldTtl(event.target.value)} />}</FormField>
+      <div className="flex gap-1.5">
+        <Button size="compact" type="submit" disabled={blocked}>设置 TTL</Button>
+        <Button variant="outline" size="compact" disabled={blocked || ttlTarget.ttl_ms === -1} onClick={() => void write({ operation: "hash_persist", field: ttlTarget.id }, `确认移除字段「${displayBytes(ttlTarget.id)}」的 TTL？字段将不再单独过期。`, { title: "确认移除字段 TTL", confirmLabel: "确认移除", danger: false })}>移除 TTL</Button>
+        <Button variant="outline" size="compact" disabled={blocked} onClick={() => setTtlTarget(null)}>取消 TTL 编辑</Button>
       </div>
     </form>}
-    {kind === "list" && <div className="module-action-card">
-      <div className="module-card-heading"><h4>头尾批量删除</h4></div>
-      <label className="field"><span>删除数量</span><input aria-label="删除数量" inputMode="numeric" maxLength={19} value={trimCount} disabled={blocked} onChange={(event) => setTrimCount(event.target.value)} /></label>
-      <div className="module-row-actions">
-        <button type="button" className="button button-danger" disabled={blocked || !page || page.total === "0"} onClick={() => trimList(true)}>从头部删除</button>
-        <button type="button" className="button button-danger" disabled={blocked || !page || page.total === "0"} onClick={() => trimList(false)}>从尾部删除</button>
+    {kind === "list" && <div className={cn(cardClass, "content-start [&>button]:justify-self-start")}>
+      <div className={cardHeadingClass}><h4>头尾批量删除</h4></div>
+      <FormField label="删除数量">{(control) => <Input {...control} size="compact" aria-label="删除数量" inputMode="numeric" maxLength={19} value={trimCount} disabled={blocked} onChange={(event) => setTrimCount(event.target.value)} />}</FormField>
+      <div className="flex gap-1.5">
+        <Button variant="destructive-outline" size="compact" disabled={blocked || !page || page.total === "0"} onClick={() => trimList(true)}>从头部删除</Button>
+        <Button variant="destructive-outline" size="compact" disabled={blocked || !page || page.total === "0"} onClick={() => trimList(false)}>从尾部删除</Button>
       </div>
     </div>}
-    <form className="module-action-card" onSubmit={(event) => { event.preventDefault(); save(); }}>
-      <div className="module-card-heading"><h4>{editing ? `编辑 ${kind === "list" ? "索引" : "项"} ${displayBytes(editing.id)}` : "添加一项"}</h4></div>
-      <div className={kind === "zset" ? "module-form-grid" : "module-tab-content"}>
-        {kind !== "list" && <div className="module-tab-content">
-        <label className="field"><span>{kind === "hash" ? "字段名" : "成员"}</span><input autoCapitalize="off" autoCorrect="off" aria-label={kind === "hash" ? "字段名" : "成员"} value={entryName} disabled={blocked || editing !== null} onChange={(event) => setEntryName(event.target.value)} /></label>
+    <form className={cn(cardClass, "content-start [&>button]:justify-self-start")} onSubmit={(event) => { event.preventDefault(); save(); }}>
+      <div className={cardHeadingClass}><h4>{editing ? `编辑 ${kind === "list" ? "索引" : "项"} ${displayBytes(editing.id)}` : "添加一项"}</h4></div>
+      <div className={kind === "zset" ? "grid grid-cols-2 gap-2.5" : "grid min-w-0 gap-3"}>
+        {kind !== "list" && <div className="grid min-w-0 gap-3">
+        <FormField label={kind === "hash" ? "字段名" : "成员"}>{(control) => <Input {...control} size="compact" aria-label={kind === "hash" ? "字段名" : "成员"} value={entryName} disabled={blocked || editing !== null} onChange={(event) => setEntryName(event.target.value)} />}</FormField>
         {formatSelect(kind === "hash" ? "字段名编码" : "成员编码", nameFormat, (next) => changeFormat(entryName, nameFormat, next, setEntryName, setNameFormat, true), blocked || editing !== null)}
         </div>}
-        {(kind === "hash" || kind === "list") && <label className="field"><span>值</span><textarea autoCapitalize="off" autoCorrect="off" aria-label="值" value={value} disabled={blocked} onChange={(event) => setValue(event.target.value)} /></label>}
+        {(kind === "hash" || kind === "list") && <FormField label="值">{(control) => <Textarea {...control} size="compact" aria-label="值" value={value} disabled={blocked} onChange={(event) => setValue(event.target.value)} />}</FormField>}
         {(kind === "hash" || kind === "list") && formatSelect("值编码", valueFormat, (next) => changeFormat(value, valueFormat, next, setValue, setValueFormat))}
-        {kind === "zset" && <label className="field"><span>分数</span><input autoCapitalize="off" autoCorrect="off" aria-label="分数" value={score} disabled={blocked} onChange={(event) => setScore(event.target.value)} /></label>}
+        {kind === "zset" && <FormField label="分数">{(control) => <Input {...control} size="compact" aria-label="分数" value={score} disabled={blocked} onChange={(event) => setScore(event.target.value)} />}</FormField>}
       </div>
-      {kind === "list" && !editing && <label className="checkbox-field"><input autoCapitalize="off" autoCorrect="off" type="checkbox" checked={prepend} disabled={blocked} onChange={(event) => setPrepend(event.target.checked)} />添加到头部（默认尾部）</label>}
-      <div className="module-row-actions">
-        <button type="submit" className="button button-primary" disabled={blocked}>{editing ? "保存此项" : "添加"}</button>
-        {editing && <button type="button" className="button button-secondary" disabled={blocked} onClick={() => { setEditing(null); setEntryName(""); setValue(""); }}>取消编辑</button>}
+      {kind === "list" && !editing && <Checkbox checked={prepend} disabled={blocked} onChange={(event) => setPrepend(event.target.checked)} className="text-xs">添加到头部（默认尾部）</Checkbox>}
+      <div className="flex gap-1.5">
+        <Button size="compact" type="submit" disabled={blocked}>{editing ? "保存此项" : "添加"}</Button>
+        {editing && <Button variant="outline" size="compact" disabled={blocked} onClick={() => { setEditing(null); setEntryName(""); setValue(""); }}>取消编辑</Button>}
       </div>
     </form>
   </section>;

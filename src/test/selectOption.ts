@@ -8,9 +8,11 @@ export async function selectOption(label: string, option: string | RegExp, index
   fireEvent.keyDown(screen.getAllByRole("combobox", { name: label })[index]!, {
     key: "ArrowDown",
   });
-  fireEvent.keyDown(await screen.findByRole("option", { name: option }), {
-    key: "Enter",
-  });
+  // 列表通常同步打开；先直接查询，使用假计时器的测试不必等待轮询。
+  const item =
+    screen.queryByRole("option", { name: option }) ??
+    (await screen.findByRole("option", { name: option }));
+  fireEvent.keyDown(item, { key: "Enter" });
 }
 
 /** 在可搜索下拉（SearchableSelect）中点选一项；同名控件有多个时用 index 指定。 */

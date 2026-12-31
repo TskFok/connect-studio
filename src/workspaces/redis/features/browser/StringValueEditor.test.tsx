@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { flushToasts, render, settleToasts } from "../../test/render";
+import { selectOption } from "@/test/selectOption";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import StringValueEditor from "./StringValueEditor";
 import type { StringValue } from "./valueCodecApi";
@@ -25,7 +26,7 @@ describe("String 原始字节解码与保存", () => {
     decode.mockImplementation(async ({ format }) => ({ text: format === "hex" ? "61 0D 62" : "a\rb", byte_length: 3 }));
     encode.mockResolvedValue("YQ1iYw==");
     render(<StringValueEditor connectionId="local" keyName="carriage-return" />);
-    await waitFor(() => expect(screen.getByLabelText("值格式")).toHaveValue("hex"));
+    await waitFor(() => expect(screen.getByLabelText("值格式")).toHaveTextContent("Hex"));
     expect(screen.getByLabelText("String 值")).toHaveValue("61 0D 62");
     fireEvent.change(screen.getByLabelText("String 值"), { target: { value: "61 0D 62 63" } });
     fireEvent.click(screen.getByRole("button", { name: "保存值" }));
@@ -42,13 +43,13 @@ describe("String 原始字节解码与保存", () => {
     render(<StringValueEditor connectionId="local" keyName="carriage-return" />);
     // Switch through Hex so this remains an explicit choice even before the fix.
     await screen.findByLabelText("String 值");
-    fireEvent.change(screen.getByLabelText("值格式"), { target: { value: "hex" } });
+    await selectOption("值格式", "Hex");
     await waitFor(() => expect(screen.getByLabelText("String 值")).toHaveValue("61 0D 62"));
-    fireEvent.change(screen.getByLabelText("值格式"), { target: { value: format } });
+    await selectOption("值格式", format === "ascii" ? "ASCII" : "UTF-8");
     expect(await screen.findByRole("alert")).toHaveTextContent(/原始字节已保留.*Hex.*Base64/);
     expect(screen.queryByLabelText("String 值")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "保存值" })).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("值格式"), { target: { value: "base64" } });
+    await selectOption("值格式", "Base64");
     await waitFor(() => expect(screen.getByLabelText("String 值")).toHaveValue("YQ1i"));
     expect(decode).toHaveBeenLastCalledWith({ base64: "YQ1i", format: "base64", compression: "none" });
     expect(encode).not.toHaveBeenCalled(); expect(save).not.toHaveBeenCalled();
@@ -59,7 +60,7 @@ describe("String 原始字节解码与保存", () => {
     }));
     render(<StringValueEditor connectionId="local" keyName="compressed" />);
     await screen.findByDisplayValue("plain");
-    fireEvent.change(screen.getByLabelText("压缩格式"), { target: { value: "gzip" } });
+    await selectOption("压缩格式", "Gzip");
     expect(await screen.findByRole("alert")).toHaveTextContent(/原始字节已保留.*Hex.*Base64/);
     expect(screen.queryByLabelText("String 值")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "保存值" })).toBeDisabled();
@@ -72,14 +73,14 @@ describe("String 原始字节解码与保存", () => {
     }));
     render(<StringValueEditor connectionId="local" keyName="line-feed" />);
     expect(await screen.findByLabelText("String 值")).toHaveValue("a\nb");
-    expect(screen.getByLabelText("值格式")).toHaveValue("utf8");
-    fireEvent.change(screen.getByLabelText("值格式"), { target: { value: "ascii" } });
+    expect(screen.getByLabelText("值格式")).toHaveTextContent("UTF-8");
+    await selectOption("值格式", "ASCII");
     await waitFor(() => expect(screen.getByLabelText("String 值")).toHaveValue("a\nb"));
-    fireEvent.change(screen.getByLabelText("值格式"), { target: { value: "json" } });
+    await selectOption("值格式", "JSON");
     await waitFor(() => expect(screen.getByLabelText("String 值")).not.toHaveAttribute("readonly"));
     await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("值格式"), { target: { value: "php" } });
+    await selectOption("值格式", "PHP serialized（只读）");
     await waitFor(() => expect(screen.getByLabelText("String 值")).toHaveAttribute("readonly"));
     await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -100,7 +101,7 @@ describe("String 原始字节解码与保存", () => {
   it("PHP 序列化视图只读，原始字节保留且不发写请求", async () => {
     render(<StringValueEditor connectionId="local" keyName="php" />);
     await screen.findByDisplayValue("00 FF 80");
-    fireEvent.change(screen.getByLabelText("值格式"), { target: { value: "php" } });
+    await selectOption("值格式", "PHP serialized（只读）");
     await waitFor(() => expect(screen.getByLabelText("String 值")).toHaveAttribute("readonly"));
     expect(screen.getByRole("button", { name: "保存值" })).toBeDisabled();
     expect(decode).toHaveBeenLastCalledWith({ base64: "AP+A", format: "php", compression: "none" });
@@ -110,8 +111,8 @@ describe("String 原始字节解码与保存", () => {
     render(<StringValueEditor connectionId="local" keyName="binary" />);
     expect(await screen.findByLabelText("String 值")).toHaveValue("00 FF 80");
     expect(getValue).toHaveBeenCalledWith({ connection_id: "local", key: "binary" });
-    expect(screen.getByLabelText("值格式")).toHaveValue("hex");
-    fireEvent.change(screen.getByLabelText("值格式"), { target: { value: "base64" } });
+    expect(screen.getByLabelText("值格式")).toHaveTextContent("Hex");
+    await selectOption("值格式", "Base64");
     await waitFor(() => expect(screen.getByLabelText("String 值")).toHaveValue("AP+A"));
     expect(decode).toHaveBeenLastCalledWith({ base64: "AP+A", format: "base64", compression: "none" });
   });
@@ -147,7 +148,7 @@ describe("String 原始字节解码与保存", () => {
     getValue.mockResolvedValue(value());
     rerender(<StringValueEditor connectionId="local" keyName="proto" />);
     await screen.findByDisplayValue("00 FF 80");
-    fireEvent.change(screen.getByLabelText("值格式"), { target: { value: "protobuf" } });
+    await selectOption("值格式", "Protobuf（无 schema，只读）");
     await waitFor(() => expect(screen.getByLabelText("String 值")).toHaveValue("AP+A"));
     expect(screen.getByLabelText("String 值")).toHaveAttribute("readonly");
     expect(screen.getByRole("button", { name: "保存值" })).toBeDisabled();

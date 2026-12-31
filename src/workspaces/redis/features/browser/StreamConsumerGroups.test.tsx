@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { flushToasts, render, settleToasts } from "../../test/render";
+import { selectOption } from "@/test/selectOption";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import StreamConsumerGroups from "./StreamConsumerGroups";
@@ -139,9 +140,7 @@ describe("Stream Consumer Groups", () => {
     render(<StreamConsumerGroups connectionId="local" streamKey="events" />);
     await screen.findByText("workers");
 
-    fireEvent.change(screen.getByLabelText("选择 Consumer Group"), {
-      target: { value: "alerts" },
-    });
+    await selectOption("选择 Consumer Group", "alerts");
 
     await waitFor(() => {
       expect(getConsumersMock).toHaveBeenLastCalledWith({
@@ -216,7 +215,7 @@ describe("Stream Consumer Groups", () => {
     first.resolve([group]);
 
     await waitFor(() => {
-      expect(screen.queryByRole("option", { name: "workers" })).not.toBeInTheDocument();
+      expect(screen.getByRole("combobox", { name: "选择 Consumer Group" })).not.toHaveTextContent("workers");
     });
   });
 });
@@ -391,7 +390,7 @@ describe.each([
     const approve = within(screen.getByRole("dialog")).getByRole("button", { name: accept });
     if (change === "连接") rerender(<StreamConsumerGroups connectionId="other" streamKey="events" />);
     else if (change === "键") rerender(<StreamConsumerGroups connectionId="local" streamKey="other" />);
-    else if (change === "Group") fireEvent.change(screen.getByLabelText("选择 Consumer Group"), { target: { value: "alerts" } });
+    else if (change === "Group") await selectOption("选择 Consumer Group", "alerts");
     else if (change === "Pending 选择") fireEvent.click(screen.getByLabelText("选择 Pending 1-0"));
     else if (change === "目标消费者") fireEvent.change(screen.getByLabelText("目标消费者"), { target: { value: "other" } });
     else if (change === "空闲时间") fireEvent.change(screen.getByLabelText("最小空闲时间（毫秒）"), { target: { value: "2000" } });

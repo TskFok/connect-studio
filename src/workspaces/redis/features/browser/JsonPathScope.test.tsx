@@ -44,7 +44,7 @@ describe("JSON路径编辑器生命周期", () => {
     const nativeConfirm = vi.spyOn(window, "confirm").mockReturnValue(false);
     deleteJsonPath.mockResolvedValue({ key: "profile:1", path, affected: 1, new_length: null, ttl_ms: -2 });
     render(<KeyDetails connectionId="local" detail={detail} loading={false} moduleProbe={probe()} {...callbacks} />);
-    fireEvent.click(screen.getByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "JSON Path" }));
     fireEvent.change(screen.getByRole("textbox", { name: "JSON Path" }), { target: { value: path } });
     fireEvent.click(screen.getByRole("button", { name: "删除路径" }));
     expect(screen.getByRole("dialog")).toHaveTextContent("确定删除整个 JSON 键“profile:1”吗？");
@@ -64,7 +64,7 @@ describe("JSON路径编辑器生命周期", () => {
     vi.spyOn(window, "confirm").mockReturnValue(false);
     const props = { connectionId: "local", detail, loading: false, moduleProbe: probe(), ...callbacks };
     const view = render(<KeyDetails {...props} />);
-    fireEvent.click(screen.getByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "JSON Path" }));
     fireEvent.click(screen.getByRole("button", { name: "删除路径" }));
     const accept = within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" });
     if (change === "连接") view.rerender(<KeyDetails {...props} connectionId="remote" />);
@@ -82,7 +82,7 @@ describe("JSON路径编辑器生命周期", () => {
   it("确认接受后同批次切换路径也不发送过期根删除", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(false);
     render(<KeyDetails connectionId="local" detail={detail} loading={false} moduleProbe={probe()} {...callbacks} />);
-    fireEvent.click(screen.getByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "JSON Path" }));
     fireEvent.click(screen.getByRole("button", { name: "删除路径" }));
     const accept = within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" });
     await act(async () => {
@@ -96,7 +96,7 @@ describe("JSON路径编辑器生命周期", () => {
     deleteJsonPath.mockResolvedValue({ key: "profile:1", path: "$.name", affected: 1, new_length: null, ttl_ms: 5000 });
     getBrowserKey.mockResolvedValue(detail);
     render(<KeyDetails connectionId="local" detail={detail} loading={false} moduleProbe={probe()} {...callbacks} />);
-    fireEvent.click(screen.getByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "JSON Path" }));
     fireEvent.change(screen.getByRole("textbox", { name: "JSON Path" }), { target: { value: "$.name" } });
     fireEvent.click(screen.getByRole("button", { name: "删除路径" }));
     await waitFor(() => expect(callbacks.onDetailChange).toHaveBeenCalledWith(detail));
@@ -111,7 +111,7 @@ describe("JSON路径编辑器生命周期", () => {
     const { rerender } = render(
       <KeyDetails connectionId="local" detail={detail} loading={false} moduleProbe={probe()} {...callbacks} />,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "JSON Path" }));
     const pathInput = screen.getByRole("textbox", { name: "JSON Path" });
     fireEvent.change(pathInput, { target: { value: "$.name" } });
     fireEvent.change(screen.getByLabelText("路径 JSON 值"), { target: { value: '"Bob"' } });
@@ -136,20 +136,20 @@ describe("JSON路径编辑器生命周期", () => {
     const { rerender } = render(
       <KeyDetails connectionId="local" detail={detail} loading={false} moduleProbe={probe()} {...callbacks} />,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "JSON Path" }));
     fireEvent.change(screen.getByRole("textbox", { name: "JSON Path" }), { target: { value: "$.name" } });
     fireEvent.change(screen.getByLabelText("路径 JSON 值"), { target: { value: '"Bob"' } });
     rerender(
       <KeyDetails connectionId="local" detail={{ ...detail, key: "profile:2" }} loading={false} moduleProbe={probe()} {...callbacks} />,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "JSON Path" }));
     expect(screen.getByRole("textbox", { name: "JSON Path" })).toHaveValue("$");
     expect(screen.getByLabelText("路径 JSON 值")).toHaveValue(JSON.stringify(value, null, 2));
     fireEvent.change(screen.getByRole("textbox", { name: "JSON Path" }), { target: { value: "$.tags" } });
     rerender(
       <KeyDetails connectionId="remote" detail={{ ...detail, key: "profile:2" }} loading={false} moduleProbe={probe()} {...callbacks} />,
     );
-    fireEvent.click(screen.getByRole("tab", { name: "JSON Path" }));
+    fireEvent.mouseDown(screen.getByRole("tab", { name: "JSON Path" }));
     expect(screen.getByRole("textbox", { name: "JSON Path" })).toHaveValue("$");
   });
 });

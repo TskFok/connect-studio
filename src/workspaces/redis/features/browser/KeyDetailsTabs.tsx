@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 interface DetailTab {
   id: string;
@@ -14,8 +15,6 @@ interface KeyDetailsTabsProps {
 }
 
 export default function KeyDetailsTabs({ tabs, selectedTab, onSelectTab, feedback }: KeyDetailsTabsProps) {
-  const id = useId();
-  const buttons = useRef(new Map<string, HTMLButtonElement>());
   const activeTab = tabs.some((tab) => tab.id === selectedTab) ? selectedTab : "value";
 
   useEffect(() => {
@@ -23,57 +22,27 @@ export default function KeyDetailsTabs({ tabs, selectedTab, onSelectTab, feedbac
   }, [activeTab, selectedTab, onSelectTab]);
 
   return (
-    <>
-      <div className="detail-tabs" role="tablist" aria-label="键详情分区">
-        {tabs.map((tab, index) => (
-          <button
-            key={tab.id}
-            ref={(button) => {
-              if (button) buttons.current.set(tab.id, button);
-              else buttons.current.delete(tab.id);
-            }}
-            type="button"
-            role="tab"
-            id={`${id}-tab-${tab.id}`}
-            aria-controls={`${id}-panel-${tab.id}`}
-            aria-selected={activeTab === tab.id}
-            tabIndex={activeTab === tab.id ? 0 : -1}
-            className="detail-tab"
-            onClick={() => onSelectTab(tab.id)}
-            onKeyDown={(event) => {
-              let nextIndex: number;
-              switch (event.key) {
-                case "ArrowRight": nextIndex = (index + 1) % tabs.length; break;
-                case "ArrowLeft": nextIndex = (index - 1 + tabs.length) % tabs.length; break;
-                case "Home": nextIndex = 0; break;
-                case "End": nextIndex = tabs.length - 1; break;
-                default: return;
-              }
-              event.preventDefault();
-              const nextTab = tabs[nextIndex].id;
-              onSelectTab(nextTab);
-              buttons.current.get(nextTab)?.focus();
-            }}
-          >
+    <Tabs value={activeTab} onValueChange={onSelectTab} className="flex min-h-0 flex-auto flex-col">
+      <TabsList className="mb-4 mt-2 max-w-full shrink-0 justify-start self-start overflow-x-auto" aria-label="键详情分区">
+        {tabs.map((tab) => (
+          <TabsTrigger key={tab.id} value={tab.id} className="shrink-0 text-xs">
             {tab.label}
-          </button>
+          </TabsTrigger>
         ))}
-      </div>
+      </TabsList>
       {tabs.map((tab) => (
-        <div
+        // 始终挂载：切换分区时保留未保存的草稿和进行中的操作。
+        <TabsContent
           key={tab.id}
-          role="tabpanel"
-          id={`${id}-panel-${tab.id}`}
-          aria-labelledby={`${id}-tab-${tab.id}`}
-          className="detail-tab-panel"
+          value={tab.id}
+          forceMount
           hidden={activeTab !== tab.id}
-          tabIndex={0}
+          className="relative mt-0 min-h-0 min-w-0 flex-auto overflow-auto overscroll-contain [scrollbar-gutter:stable]"
         >
-          {/* Keep editors mounted so tab changes preserve drafts and in-flight operations. */}
           {activeTab === tab.id ? feedback : null}
           {tab.content}
-        </div>
+        </TabsContent>
       ))}
-    </>
+    </Tabs>
   );
 }

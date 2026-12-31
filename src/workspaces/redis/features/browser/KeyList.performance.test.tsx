@@ -18,13 +18,15 @@ it.each(["平铺", "树形"])("%s 十万条数据只挂载可视行，滚动后�
   const opened: string[] = [];
   const { container } = render(<KeyList {...props} keys={keys} onSelect={(key) => opened.push(key)} />);
   fireEvent.click(screen.getByRole("button", { name: view }));
-  expect(container.querySelectorAll(".key-row").length).toBeLessThan(100);
+  expect(container.querySelectorAll("[data-key-row]").length).toBeGreaterThan(0);
+  expect(container.querySelectorAll("[data-key-row]").length).toBeLessThan(100);
   expect(screen.getByRole("button", { name: "key-00000" })).toBeInTheDocument();
   const viewport = screen.getByRole("list", { name: view === "平铺" ? "Redis 键列表" : "Redis 键树" });
   fireEvent.scroll(viewport, { target: { scrollTop: 100_000 * 48 - 480 } });
   fireEvent.click(screen.getByRole("button", { name: "key-99999" }));
   expect(opened).toEqual(["key-99999"]);
-  expect(container.querySelectorAll(".key-row").length).toBeLessThan(100);
+  expect(container.querySelectorAll("[data-key-row]").length).toBeGreaterThan(0);
+  expect(container.querySelectorAll("[data-key-row]").length).toBeLessThan(100);
 });
 
 it("键盘可跨越未挂载的行，滚动离开后仍能再次定位末尾", () => {
@@ -49,7 +51,8 @@ it("滚动回弹产生负偏移时仍限制挂载行数", () => {
   const { container } = render(<KeyList {...props} keys={keys} />);
   fireEvent.click(screen.getByRole("button", { name: "平铺" }));
   fireEvent.scroll(screen.getByRole("list", { name: "Redis 键列表" }), { target: { scrollTop: -2000 } });
-  expect(container.querySelectorAll(".key-row").length).toBeLessThan(100);
+  expect(container.querySelectorAll("[data-key-row]").length).toBeGreaterThan(0);
+  expect(container.querySelectorAll("[data-key-row]").length).toBeLessThan(100);
   expect(screen.getByRole("button", { name: "key-0" })).toBeInTheDocument();
 });
 
@@ -59,7 +62,8 @@ it("展开大目录也保持有限 DOM，收起或换成少量结果后不出现
   }));
   const { container, rerender } = render(<KeyList {...props} keys={keys} />);
   fireEvent.click(screen.getByRole("button", { name: "展开前缀 user:" }));
-  expect(container.querySelectorAll(".key-row").length).toBeLessThan(100);
+  expect(container.querySelectorAll("[data-key-row]").length).toBeGreaterThan(0);
+  expect(container.querySelectorAll("[data-key-row]").length).toBeLessThan(100);
   const viewport = screen.getByRole("list", { name: "Redis 键树" });
   fireEvent.scroll(viewport, { target: { scrollTop: 2001 * 48 - 480 } });
   expect(screen.getByRole("button", { name: "user:01999" })).toBeInTheDocument();
@@ -73,7 +77,6 @@ it("默认扫描行只展示键名，不显示未知类型或其他元数据", (
   const { container } = render(<KeyList {...props} keys={[
     { key: "sample" },
   ]} />);
-  expect(screen.getByRole("button", { name: "sample" })).toHaveTextContent("sample");
-  expect(container.querySelector(".key-row-meta")).toBeNull();
-  expect(container.querySelector(".key-row-type")).toBeNull();
+  expect(container.querySelector("[data-key-row]")).toHaveTextContent(/^sample$/);
+  expect(container.querySelector("[data-key-type]")).toBeNull();
 });

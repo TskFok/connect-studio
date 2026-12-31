@@ -1,3 +1,4 @@
+import { selectOption } from "@/test/selectOption";
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { flushToasts, render } from "../../test/render";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,6 +42,11 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
+/** 打开数据库列表；禁用时不会出现选项。 */
+const openDatabases = () => fireEvent.keyDown(screen.getByRole("combobox", { name: "切换数据库" }), { key: "ArrowDown" });
+const expectCurrent = (text: string) =>
+  waitFor(() => expect(screen.getByRole("combobox", { name: "切换数据库" })).toHaveTextContent(text));
+
 describe("BrowserDatabaseSelect", () => {
   it("显示各数据库的 key 总数、空库零值，并保留未知数量", async () => {
     getDatabaseOverviewMock.mockResolvedValue([
@@ -50,10 +56,11 @@ describe("BrowserDatabaseSelect", () => {
     ]);
     render(<BrowserDatabaseSelect {...defaultProps()} />);
 
-    expect(await screen.findByRole("option", { name: "DB 0（1,234 keys）" })).toHaveValue("0");
-    expect(screen.getByRole("option", { name: "DB 1（0 keys）" })).toHaveValue("1");
-    expect(screen.getByRole("option", { name: "DB 2（—）" })).toHaveValue("2");
-    expect(screen.getByRole("option", { name: "DB 15（—）" })).toHaveValue("15");
+    await expectCurrent("DB 0（1,234 keys）");
+    openDatabases();
+    for (const name of ["DB 0（1,234 keys）", "DB 1（0 keys）", "DB 2（—）", "DB 15（—）"]) {
+      expect(screen.getByRole("option", { name })).toBeInTheDocument();
+    }
     expect(getDatabaseOverviewMock).toHaveBeenCalledWith("local");
     expect(selectDatabaseMock).not.toHaveBeenCalled();
   });
@@ -66,10 +73,10 @@ describe("BrowserDatabaseSelect", () => {
 
     const select = screen.getByRole("combobox", { name: "切换数据库" });
     expect(select).toBeEnabled();
-    expect(screen.getByRole("option", { name: "DB 0（—）" })).toBeInTheDocument();
+    await expectCurrent("DB 0（—）");
     await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    fireEvent.change(select, { target: { value: "15" } });
+    await selectOption("切换数据库", /^DB 15（/);
     await waitFor(() => expect(props.onProfileChanged).toHaveBeenCalledWith({ ...profile, database: 15 }));
   });
 
@@ -81,11 +88,11 @@ describe("BrowserDatabaseSelect", () => {
       { database: 0, key_count: 9, expires: 0, avg_ttl_ms: 0 },
     ]);
     const view = render(<BrowserDatabaseSelect {...props} refreshToken={0} />);
-    await screen.findByRole("option", { name: "DB 0（4 keys）" });
+    await expectCurrent("DB 0（4 keys）");
     view.rerender(<BrowserDatabaseSelect {...props} refreshToken={1} />);
-    await screen.findByRole("option", { name: "DB 0（—）" });
+    await expectCurrent("DB 0（—）");
     view.rerender(<BrowserDatabaseSelect {...props} refreshToken={2} />);
-    await screen.findByRole("option", { name: "DB 0（9 keys）" });
+    await expectCurrent("DB 0（9 keys）");
   });
 
   it.each(["success", "failure"])("更换连接后忽略旧统计请求的 %s 结果", async (result) => {
@@ -100,12 +107,12 @@ describe("BrowserDatabaseSelect", () => {
     const props = defaultProps();
     const view = render(<BrowserDatabaseSelect {...props} />);
     view.rerender(<BrowserDatabaseSelect {...props} connectionId="next" />);
-    await screen.findByRole("option", { name: "DB 0（8 keys）" });
+    await expectCurrent("DB 0（8 keys）");
     await act(async () => {
       if (result === "success") resolve([{ database: 0, key_count: 99, expires: 0, avg_ttl_ms: 0 }]);
       else reject(new Error("old connection failed"));
     });
-    expect(screen.getByRole("option", { name: "DB 0（8 keys）" })).toBeInTheDocument();
+    await expectCurrent("DB 0（8 keys）");
   });
 
   it("切换当前库时重新加载统计，保留 fallback 以外库的未知状态", async () => {
@@ -116,9 +123,10 @@ describe("BrowserDatabaseSelect", () => {
     ]);
     const props = defaultProps();
     const view = render(<BrowserDatabaseSelect {...props} />);
-    await screen.findByRole("option", { name: "DB 0（2 keys）" });
+    await expectCurrent("DB 0（2 keys）");
     view.rerender(<BrowserDatabaseSelect {...props} activeDatabase={1} />);
-    await screen.findByRole("option", { name: "DB 1（6 keys）" });
+    await expectCurrent("DB 1（6 keys）");
+    openDatabases();
     expect(screen.getByRole("option", { name: "DB 0（—）" })).toBeInTheDocument();
   });
 
@@ -127,9 +135,10 @@ describe("BrowserDatabaseSelect", () => {
       { database: 0, key_count: 2500, expires: null, avg_ttl_ms: null },
     ]);
     render(<BrowserDatabaseSelect {...defaultProps()} isCluster />);
-    await screen.findByRole("option", { name: "DB 0（2,500 keys）" });
-    expect(screen.getAllByRole("option")).toHaveLength(1);
+    await expectCurrent("DB 0（2,500 keys）");
     expect(screen.getByRole("combobox", { name: "切换数据库" })).toBeDisabled();
+    openDatabases();
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
   });
 
   it("允许直接切换到空数据库，成功后通过 profile 回调同步当前 Db", async () => {
@@ -139,14 +148,14 @@ describe("BrowserDatabaseSelect", () => {
     const view = render(<BrowserDatabaseSelect {...props} />);
     const select = screen.getByRole("combobox", { name: "切换数据库" });
 
+    expect(select).toHaveTextContent("DB 0");
+    openDatabases();
     expect(screen.getAllByRole("option")).toHaveLength(16);
-    expect(screen.getByRole("option", { name: /^DB 15/ })).toHaveValue("15");
-    expect(select).toHaveValue("0");
-    fireEvent.change(select, { target: { value: "15" } });
+    fireEvent.keyDown(screen.getByRole("option", { name: /^DB 15/ }), { key: "Enter" });
 
     expect(selectDatabaseMock).toHaveBeenCalledWith({ connection_id: "local", database: 15 });
     expect(select).toBeDisabled();
-    expect(select).toHaveValue("0");
+    expect(select).toHaveTextContent(/^DB 0（/);
     expect(props.onSwitchingChange).toHaveBeenLastCalledWith(true);
     expect(props.onProfileChanged).not.toHaveBeenCalled();
 
@@ -154,7 +163,7 @@ describe("BrowserDatabaseSelect", () => {
     expect(props.onProfileChanged).toHaveBeenCalledWith({ ...profile, database: 15 });
     expect(props.onSwitchingChange).toHaveBeenLastCalledWith(false);
     view.rerender(<BrowserDatabaseSelect {...props} activeDatabase={15} />);
-    expect(select).toHaveValue("15");
+    expect(select).toHaveTextContent(/^DB 15（/);
     expect(select).toBeEnabled();
   });
 
@@ -163,12 +172,12 @@ describe("BrowserDatabaseSelect", () => {
     selectDatabaseMock.mockRejectedValueOnce({ code: "COMMAND_FAILED", message: "private server details" });
     render(<BrowserDatabaseSelect {...props} activeDatabase={3} />);
     const select = screen.getByRole("combobox", { name: "切换数据库" });
-    fireEvent.change(select, { target: { value: "4" } });
+    await selectOption("切换数据库", /^DB 4（/);
 
     expect(await screen.findByRole("alert")).toHaveTextContent("数据库切换失败");
     expect(await screen.findByRole("alert")).toHaveTextContent("保留当前 Db");
     expect(screen.queryByText("private server details")).not.toBeInTheDocument();
-    expect(select).toHaveValue("3");
+    expect(select).toHaveTextContent(/^DB 3（/);
     expect(select).toBeEnabled();
     expect(props.onProfileChanged).not.toHaveBeenCalled();
     expect(props.onSwitchingChange.mock.calls).toEqual([[true], [false]]);
@@ -181,10 +190,13 @@ describe("BrowserDatabaseSelect", () => {
     render(<BrowserDatabaseSelect {...props} />);
     const select = screen.getByRole("combobox", { name: "切换数据库" });
 
-    fireEvent.change(select, { target: { value: "0" } });
+    await selectOption("切换数据库", /^DB 0（/);
     expect(selectDatabaseMock).not.toHaveBeenCalled();
-    fireEvent.change(select, { target: { value: "1" } });
-    fireEvent.change(select, { target: { value: "2" } });
+    await selectOption("切换数据库", /^DB 1（/);
+    // 切换进行中下拉已禁用，无法再次打开选择。
+    expect(select).toBeDisabled();
+    openDatabases();
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
     expect(selectDatabaseMock).toHaveBeenCalledTimes(1);
     expect(props.onSwitchingChange.mock.calls).toEqual([[true]]);
     await act(async () => { pending.resolve({ ...profile, database: 1 }); });
@@ -196,8 +208,9 @@ describe("BrowserDatabaseSelect", () => {
     const select = screen.getByRole("combobox", { name: "切换数据库" });
     expect(select).toBeDisabled();
     expect(select).toHaveAttribute("title", "Cluster 仅支持 DB 0");
-    expect(screen.getAllByRole("option")).toHaveLength(1);
-    fireEvent.change(select, { target: { value: "1" } });
+    expect(select).toHaveTextContent("DB 0");
+    openDatabases();
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
     expect(selectDatabaseMock).not.toHaveBeenCalled();
   });
 
@@ -206,7 +219,8 @@ describe("BrowserDatabaseSelect", () => {
     render(<BrowserDatabaseSelect {...props} disabled />);
     const select = screen.getByRole("combobox", { name: "切换数据库" });
     expect(select).toBeDisabled();
-    fireEvent.change(select, { target: { value: "1" } });
+    openDatabases();
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
     expect(selectDatabaseMock).not.toHaveBeenCalled();
     expect(props.onSwitchingChange).not.toHaveBeenCalled();
   });
@@ -216,7 +230,7 @@ describe("BrowserDatabaseSelect", () => {
     const pending = pendingSelection();
     selectDatabaseMock.mockReturnValueOnce(pending.promise);
     const view = render(<BrowserDatabaseSelect {...props} />);
-    fireEvent.change(screen.getByRole("combobox", { name: "切换数据库" }), { target: { value: "1" } });
+    await selectOption("切换数据库", /^DB 1（/);
     view.unmount();
     await act(async () => { pending.resolve({ ...profile, database: 1 }); });
 
@@ -230,7 +244,7 @@ describe("BrowserDatabaseSelect", () => {
     selectDatabaseMock.mockReturnValueOnce(pending.promise);
     const view = render(<BrowserDatabaseSelect {...props} />);
     props.onProfileChanged.mockImplementation(() => view.unmount());
-    fireEvent.change(screen.getByRole("combobox", { name: "切换数据库" }), { target: { value: "1" } });
+    await selectOption("切换数据库", /^DB 1（/);
     await act(async () => { pending.resolve({ ...profile, database: 1 }); });
 
     expect(props.onSwitchingChange.mock.calls).toEqual([[true], [false]]);
@@ -243,12 +257,12 @@ describe("BrowserDatabaseSelect", () => {
     const newPending = pendingSelection();
     selectDatabaseMock.mockReturnValueOnce(oldPending.promise).mockReturnValueOnce(newPending.promise);
     const view = render(<BrowserDatabaseSelect {...oldProps} />);
-    fireEvent.change(screen.getByRole("combobox", { name: "切换数据库" }), { target: { value: "1" } });
+    await selectOption("切换数据库", /^DB 1（/);
     view.rerender(<BrowserDatabaseSelect {...newProps} />);
     const select = screen.getByRole("combobox", { name: "切换数据库" });
-    expect(select).toHaveValue("3");
+    expect(select).toHaveTextContent(/^DB 3（/);
     expect(select).toBeEnabled();
-    fireEvent.change(select, { target: { value: "4" } });
+    await selectOption("切换数据库", /^DB 4（/);
     const newSwitchingCalls = [...newProps.onSwitchingChange.mock.calls];
 
     await act(async () => {
@@ -256,7 +270,7 @@ describe("BrowserDatabaseSelect", () => {
       else oldPending.reject({ code: "COMMAND_FAILED" });
     });
     expect(select).toBeDisabled();
-    expect(select).toHaveValue("3");
+    expect(select).toHaveTextContent(/^DB 3（/);
     await flushToasts();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(newProps.onSwitchingChange.mock.calls).toEqual(newSwitchingCalls);

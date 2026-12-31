@@ -1,4 +1,4 @@
-import Select from "../../components/Select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import Toast from "../../components/Toast";
 import { useEffect, useRef, useState } from "react";
 import { useConfirmDialog } from "../../components/useConfirmDialog";
@@ -28,6 +28,14 @@ import {
   type VectorSetDetailState,
   type VectorSetRequestToken,
 } from "./vectorSetState";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { OptionSelect } from "@/components/ui/option-select";
+import { Textarea } from "@/components/ui/textarea";
+import { cn } from "@/lib/utils";
+import { actionTableClass, boxedTableWrapClass, cardClass, cardHeadingClass, emptyTextClass, eyebrowClass, panelHeadingClass, statusNoticeClass, tagClass, valueCodeClass } from "../../components/classNames";
 
 interface VectorSetDetailsProps {
   connectionId: string;
@@ -95,9 +103,9 @@ function VectorSummaryCards({ summary }: { summary: VectorSetSummary | null }) {
     ["量化类型", summary?.quantization ?? "—"],
   ];
   return (
-    <div className="module-summary-grid" aria-label="Vector Set 摘要">
+    <div className="grid grid-cols-3 gap-2" aria-label="Vector Set 摘要">
       {cards.map(([label, value]) => (
-        <div className="module-summary-card" key={label}>
+        <div className="grid min-w-0 gap-1 rounded-sm border border-border bg-surface-subtle p-2.5 [&>span]:text-[11px] [&>span]:text-muted-foreground [&>strong]:truncate [&>strong]:font-mono [&>strong]:text-xs [&>strong]:font-medium" key={label}>
           <span>{label}</span>
           <strong>{value}</strong>
         </div>
@@ -436,70 +444,65 @@ export function VectorSetDetails({
   const selectedSet = new Set(state.selectedElements);
 
   return (
-    <section className="module-details vector-set-details" aria-labelledby="vector-set-details-title" aria-busy={busy || disabled}>
+    <section className="grid gap-3.5" aria-labelledby="vector-set-details-title" aria-busy={busy || disabled}>
       {confirmationDialog}
-      <div className="module-details-heading">
+      <div className={cn(panelHeadingClass, "items-center flex-wrap")}>
         <div>
-          <p className="eyebrow">REDIS MODULE</p>
+          <p className={eyebrowClass}>REDIS MODULE</p>
           <h3 id="vector-set-details-title">Vector Set</h3>
         </div>
-        <span className="module-detail-badge">V*</span>
+        <span className={tagClass}>V*</span>
       </div>
       <VectorSummaryCards summary={state.summary} />
-      <div className="module-tabs" role="tablist" aria-label="Vector Set 视图">
-        {([
-          ["elements", "元素"],
-          ["similarity", "相似度搜索"],
-        ] as const).map(([tab, label]) => (
-          <button key={tab} type="button" role="tab" aria-selected={state.activeTab === tab} className={`module-tab${state.activeTab === tab ? " module-tab-active" : ""}`} onClick={() => setState((current) => ({ ...current, activeTab: tab }))} disabled={busy || disabled}>{label}</button>
-        ))}
-      </div>
+      <Tabs value={state.activeTab} onValueChange={(value) => setState((current) => ({ ...current, activeTab: value as typeof current.activeTab }))} className="contents">
+      <TabsList className="justify-self-start" aria-label="Vector Set 视图">
+        <TabsTrigger value="elements" disabled={busy || disabled} className="text-xs">元素</TabsTrigger>
+        <TabsTrigger value="similarity" disabled={busy || disabled} className="text-xs">相似度搜索</TabsTrigger>
+      </TabsList>
       {state.error ? <Toast kind="error" message={state.error} onClose={() => setState((current) => ({ ...current, error: null }))} resetKey={state} /> : null}
-      {state.activeTab === "elements" ? (
-        <div className="module-tab-content">
-          <form className="module-action-card vector-add-card" onSubmit={(event) => void handleAddElement(event)}>
-            <div className="module-card-heading"><h4>添加元素</h4><span>VADD</span></div>
-            <div className="module-form-grid">
-              <label className="field"><span>名称</span><input autoCapitalize="off" autoCorrect="off" value={addName} onChange={(event) => setAddName(event.target.value)} disabled={busy || disabled} /></label>
-              <label className="field"><span>向量 JSON</span><input autoCapitalize="off" autoCorrect="off" value={addVectorText} onChange={(event) => setAddVectorText(event.target.value)} disabled={busy || disabled} /></label>
+      <TabsContent value="elements" className="mt-0 grid min-w-0 gap-3">
+          <form className={cn(cardClass, "content-start [&>button]:justify-self-start")} onSubmit={(event) => void handleAddElement(event)}>
+            <div className={cardHeadingClass}><h4>添加元素</h4><span>VADD</span></div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <FormField label="名称">{(control) => <Input {...control} size="compact" value={addName} onChange={(event) => setAddName(event.target.value)} disabled={busy || disabled} />}</FormField>
+              <FormField label="向量 JSON">{(control) => <Input {...control} size="compact" value={addVectorText} onChange={(event) => setAddVectorText(event.target.value)} disabled={busy || disabled} />}</FormField>
             </div>
-            <label className="field"><span>属性 JSON（可选）</span><input autoCapitalize="off" autoCorrect="off" value={addAttributesText} onChange={(event) => setAddAttributesText(event.target.value)} disabled={busy || disabled} placeholder='{"label":"demo"}' /></label>
-            <button type="submit" className="button button-secondary" disabled={busy || disabled}>添加元素</button>
+            <FormField label="属性 JSON（可选）">{(control) => <Input {...control} size="compact" value={addAttributesText} onChange={(event) => setAddAttributesText(event.target.value)} disabled={busy || disabled} placeholder='{"label":"demo"}' />}</FormField>
+            <Button variant="outline" size="compact" type="submit" disabled={busy || disabled}>添加元素</Button>
           </form>
-          <div className="module-selection-toolbar">
+          <div className="flex items-center justify-between gap-2.5 py-0.5 text-[11px] text-muted-foreground">
             <span>{state.selectedElements.length > 0 ? `已选择 ${state.selectedElements.length} 个元素` : "可多选元素后批量删除"}</span>
-            <button type="button" className="button button-danger" onClick={() => void handleDeleteSelected()} disabled={busy || disabled || state.selectedElements.length === 0}>删除选中</button>
+            <Button variant="destructive-outline" size="compact" onClick={() => void handleDeleteSelected()} disabled={busy || disabled || state.selectedElements.length === 0}>删除选中</Button>
           </div>
           {state.page && state.page.elements.length > 0 ? (
-            <div className="module-table-wrap">
-              <table className="module-table browser-action-table"><caption>Vector Set 元素</caption><thead><tr><th scope="col">选择</th><th scope="col">名称</th><th scope="col">属性</th><th scope="col">操作</th></tr></thead><tbody>{state.page.elements.map((element) => <tr key={element.name}><td><input autoCapitalize="off" autoCorrect="off" type="checkbox" aria-label={`选择元素 ${element.name}`} checked={selectedSet.has(element.name)} onChange={() => setState((current) => ({ ...current, selectedElements: selectedSet.has(element.name) ? current.selectedElements.filter((name) => name !== element.name) : [...current.selectedElements, element.name] }))} disabled={busy || disabled} /></td><td><code>{element.name}</code></td><td><code className="module-value">{compactJson(element.attributes)}</code></td><td><button type="button" className="button button-quiet button-compact" onClick={() => void handleSelectElement(element.name)} disabled={busy || disabled}>查看</button></td></tr>)}</tbody></table>
+            <div className={boxedTableWrapClass}>
+              <table className={cn(actionTableClass, "min-w-[520px]")}><caption>Vector Set 元素</caption><thead><tr><th scope="col">选择</th><th scope="col">名称</th><th scope="col">属性</th><th scope="col">操作</th></tr></thead><tbody>{state.page.elements.map((element) => <tr key={element.name}><td><Checkbox aria-label={`选择元素 ${element.name}`} checked={selectedSet.has(element.name)} onChange={() => setState((current) => ({ ...current, selectedElements: selectedSet.has(element.name) ? current.selectedElements.filter((name) => name !== element.name) : [...current.selectedElements, element.name] }))} disabled={busy || disabled} /></td><td><code>{element.name}</code></td><td><code className={valueCodeClass}>{compactJson(element.attributes)}</code></td><td><Button variant="ghost" size="compact" onClick={() => void handleSelectElement(element.name)} disabled={busy || disabled}>查看</Button></td></tr>)}</tbody></table>
             </div>
-          ) : !state.loading ? <p className="module-empty-state">当前 Vector Set 没有元素。</p> : <p className="loading-state" role="status">正在读取元素…</p>}
-          {state.page?.has_more ? <button type="button" className="button button-secondary module-load-more" onClick={() => void handleLoadMore()} disabled={busy || disabled}>{busy ? "加载中…" : "加载更多"}</button> : null}
+          ) : !state.loading ? <p className={emptyTextClass}>当前 Vector Set 没有元素。</p> : <p role="status" className={statusNoticeClass}>正在读取元素…</p>}
+          {state.page?.has_more ? <Button variant="outline" size="compact" className="w-full" onClick={() => void handleLoadMore()} disabled={busy || disabled}>{busy ? "加载中…" : "加载更多"}</Button> : null}
           {selectedDetails ? (
-            <section className="module-element-panel" aria-labelledby="vector-element-title">
-              <div className="module-card-heading"><h4 id="vector-element-title">元素详情：{selectedDetails.name}</h4><button type="button" className="button button-quiet" onClick={() => setSelectedDetails(null)} disabled={busy || disabled}>关闭</button></div>
-              <div className="module-element-meta"><span>向量</span><code>{selectedDetails.vector_base64 ? `${selectedDetails.vector_base64.slice(0, 48)}…` : "未读取"}</code></div>
-              <label className="field"><span>属性 JSON</span><textarea autoCapitalize="off" autoCorrect="off" value={attributesDraft} onChange={(event) => setAttributesDraft(event.target.value)} disabled={busy || disabled} rows={5} spellCheck={false} /></label>
-              <div className="module-row-actions"><button type="button" className="button button-primary" onClick={() => void handleSaveAttributes()} disabled={busy || disabled}>保存属性</button><button type="button" className="button button-danger" onClick={() => void handleDeleteAttributes()} disabled={busy || disabled}>清除属性</button>{selectedDetails.vector_base64 ? <button type="button" className="button button-secondary" onClick={() => { try { downloadBase64(selectedDetails.vector_base64 ?? "", `${selectedDetails.name}.fp32`); } catch { setState((current) => ({ ...current, error: "向量下载失败，请稍后重试。" })); } }} disabled={busy || disabled}>下载 FP32</button> : null}</div>
+            <section className={cn(cardClass, "mt-0.5")} aria-labelledby="vector-element-title">
+              <div className={cardHeadingClass}><h4 id="vector-element-title">元素详情：{selectedDetails.name}</h4><Button variant="ghost" size="compact" onClick={() => setSelectedDetails(null)} disabled={busy || disabled}>关闭</Button></div>
+              <div className="flex min-w-0 items-center gap-2.5 border-y border-border py-2 [&>code]:truncate [&>code]:text-[11px] [&>span]:text-[11px] [&>span]:text-muted-foreground"><span>向量</span><code>{selectedDetails.vector_base64 ? `${selectedDetails.vector_base64.slice(0, 48)}…` : "未读取"}</code></div>
+              <FormField label="属性 JSON">{(control) => <Textarea {...control} size="compact" value={attributesDraft} onChange={(event) => setAttributesDraft(event.target.value)} disabled={busy || disabled} rows={5} />}</FormField>
+              <div className="flex gap-1.5"><Button size="compact" onClick={() => void handleSaveAttributes()} disabled={busy || disabled}>保存属性</Button><Button variant="destructive-outline" size="compact" onClick={() => void handleDeleteAttributes()} disabled={busy || disabled}>清除属性</Button>{selectedDetails.vector_base64 ? <Button variant="outline" size="compact" onClick={() => { try { downloadBase64(selectedDetails.vector_base64 ?? "", `${selectedDetails.name}.fp32`); } catch { setState((current) => ({ ...current, error: "向量下载失败，请稍后重试。" })); } }} disabled={busy || disabled}>下载 FP32</Button> : null}</div>
             </section>
           ) : null}
-        </div>
-      ) : (
-        <div className="module-tab-content">
-          <form className="module-query-form" onSubmit={(event) => void handleSearch(event)}>
-            <div className="module-form-grid module-form-grid-wide">
-              <label className="field"><span>查询方式</span><Select value={queryMode} onChange={(event) => setQueryMode(event.target.value as QueryMode)} disabled={busy || disabled}><option value="element">按元素</option><option value="vector">按向量</option></Select></label>
-              {queryMode === "element" ? <label className="field"><span>元素名称</span><input autoCapitalize="off" autoCorrect="off" value={queryElement} onChange={(event) => setQueryElement(event.target.value)} disabled={busy || disabled} /></label> : <label className="field"><span>向量 JSON</span><input autoCapitalize="off" autoCorrect="off" value={queryVectorText} onChange={(event) => setQueryVectorText(event.target.value)} disabled={busy || disabled} /></label>}
-              <label className="field"><span>返回数量</span><input autoCapitalize="off" autoCorrect="off" type="number" min="1" max="200" value={queryCount} onChange={(event) => setQueryCount(event.target.value)} disabled={busy || disabled} /></label>
+      </TabsContent>
+      <TabsContent value="similarity" className="mt-0 grid min-w-0 gap-3">
+          <form className={cn(cardClass, "items-end")} onSubmit={(event) => void handleSearch(event)}>
+            <div className="grid gap-2.5 grid-cols-3">
+              <FormField label="查询方式">{(control) => <OptionSelect {...control} value={queryMode} disabled={busy || disabled} onChange={(value) => setQueryMode(value as QueryMode)} options={[{ value: "element", label: "按元素" }, { value: "vector", label: "按向量" }]} />}</FormField>
+              {queryMode === "element" ? <FormField label="元素名称">{(control) => <Input {...control} size="compact" value={queryElement} onChange={(event) => setQueryElement(event.target.value)} disabled={busy || disabled} />}</FormField> : <FormField label="向量 JSON">{(control) => <Input {...control} size="compact" value={queryVectorText} onChange={(event) => setQueryVectorText(event.target.value)} disabled={busy || disabled} />}</FormField>}
+              <FormField label="返回数量">{(control) => <Input {...control} size="compact" type="number" min="1" max="200" value={queryCount} onChange={(event) => setQueryCount(event.target.value)} disabled={busy || disabled} />}</FormField>
             </div>
-            <div className="module-checkbox-row"><label><input autoCapitalize="off" autoCorrect="off" type="checkbox" checked={queryWithAttributes} onChange={(event) => setQueryWithAttributes(event.target.checked)} disabled={busy || disabled} />返回属性</label><button type="submit" className="button button-primary" disabled={busy || disabled}>执行搜索</button></div>
+            <div className="flex flex-wrap items-center gap-2.5 text-xs text-muted-foreground"><Checkbox checked={queryWithAttributes} onChange={(event) => setQueryWithAttributes(event.target.checked)} disabled={busy || disabled} className="text-xs">返回属性</Checkbox><Button size="compact" type="submit" disabled={busy || disabled}>执行搜索</Button></div>
           </form>
           {state.similarity ? (
-            <div className="module-table-wrap"><table className="module-table browser-action-table"><caption>相似度结果</caption><thead><tr><th scope="col">元素</th><th scope="col">距离</th><th scope="col">属性</th><th scope="col">操作</th></tr></thead><tbody>{state.similarity.matches.map((match) => <tr key={match.name}><td><code>{match.name}</code></td><td><code>{match.score !== null && Number.isFinite(match.score) ? match.score.toFixed(6) : "—"}</code></td><td><code className="module-value">{compactJson(match.attributes)}</code></td><td><button type="button" className="button button-quiet button-compact" onClick={() => void handleSelectElement(match.name)} disabled={busy || disabled}>查看</button></td></tr>)}</tbody></table></div>
-          ) : <p className="module-empty-state">输入元素或向量后执行相似度搜索。</p>}
-        </div>
-      )}
+            <div className={boxedTableWrapClass}><table className={cn(actionTableClass, "min-w-[520px]")}><caption>相似度结果</caption><thead><tr><th scope="col">元素</th><th scope="col">距离</th><th scope="col">属性</th><th scope="col">操作</th></tr></thead><tbody>{state.similarity.matches.map((match) => <tr key={match.name}><td><code>{match.name}</code></td><td><code>{match.score !== null && Number.isFinite(match.score) ? match.score.toFixed(6) : "—"}</code></td><td><code className={valueCodeClass}>{compactJson(match.attributes)}</code></td><td><Button variant="ghost" size="compact" onClick={() => void handleSelectElement(match.name)} disabled={busy || disabled}>查看</Button></td></tr>)}</tbody></table></div>
+          ) : <p className={emptyTextClass}>输入元素或向量后执行相似度搜索。</p>}
+      </TabsContent>
+      </Tabs>
     </section>
   );
 }

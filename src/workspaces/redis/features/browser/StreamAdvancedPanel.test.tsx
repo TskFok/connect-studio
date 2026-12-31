@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
 import { render, settleToasts } from "../../test/render";
+import { selectOption } from "@/test/selectOption";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import StreamAdvancedPanel from "./StreamAdvancedPanel";
 
@@ -51,7 +52,7 @@ it("高级Claim传递TIME、RETRYCOUNT、FORCE，展示影响并只返回成功I
   await screen.findByRole("checkbox",{name:"高级选择 Pending 1-0"});
   fireEvent.click(screen.getByRole("checkbox",{name:"高级选择 Pending 1-0"}));
   fireEvent.change(screen.getByLabelText("高级转移目标消费者"),{target:{value:"new"}});
-  fireEvent.change(screen.getByLabelText("投递时间设置"),{target:{value:"time"}});
+  await selectOption("投递时间设置", "TIME Unix 时间");
   fireEvent.change(screen.getByLabelText("TIME Unix 毫秒"),{target:{value:"1234"}});
   fireEvent.change(screen.getByLabelText("RETRYCOUNT 投递次数"),{target:{value:"7"}});
   fireEvent.click(screen.getByRole("checkbox",{name:"FORCE 创建 Pending 记录"}));
