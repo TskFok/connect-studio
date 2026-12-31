@@ -1,13 +1,21 @@
 import { requestWritesPaused } from '../../lib/requestPersistence';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { confirm, message } from '@tauri-apps/plugin-dialog';
-import type { KeyValueField, ProjectGlobalVariable, ProjectGlobalVariableTarget } from '../../types';
+import type { KeyValueField, ProjectGlobalVariable } from '../../types';
 import { useRequestStore } from '../../stores/requestStore';
 import type { ProjectEnvironmentEditorContext } from '../../hooks/useProjectEnvironmentEditor';
 import { getProject } from '../../lib/db';
 import { DEFAULT_PROJECT_ENVIRONMENTS, getProjectBaseUrl, getProjectHeaderRows } from '../../lib/projectMerge';
 import { ignoreShortcut, topDialog } from '../../lib/shortcutScope';
-import { FastTooltip } from '../FastTooltip/FastTooltip';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { OptionSelect } from '@/components/ui/option-select';
+import { cn } from '@/lib/utils';
+import { KeyValueTable, RowToggle } from '../KeyValueTable';
+
+const sectionTitleClass = 'mb-1.5 mt-3 text-xs font-semibold';
+const fieldClass = 'grid grid-cols-[72px_minmax(0,1fr)] items-center gap-2 text-xs text-muted-foreground';
 
 const GLOBAL_AUTOSAVE_DEBOUNCE_MS = 550;
 
@@ -20,14 +28,12 @@ const EMPTY_GLOBAL_VARIABLE: ProjectGlobalVariable = {
   target: 'body',
 };
 
-type EnvironmentEditMode = 'create' | 'rename' | null;
+const VARIABLE_TARGETS = [
+  { value: 'params', label: 'Params' },
+  { value: 'body', label: 'Body' },
+] as const;
 
-const REMOVE_ICON = (
-  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-    <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
-    <path d="M10 11v6M14 11v6" strokeLinecap="round" />
-  </svg>
-);
+type EnvironmentEditMode = 'create' | 'rename' | null;
 
 function withTrailingEmpty(rows: KeyValueField[]): KeyValueField[] {
   if (rows.length === 0) return [{ ...EMPTY_KV }];
@@ -41,10 +47,6 @@ function withTrailingEmptyVariable(rows: ProjectGlobalVariable[]): ProjectGlobal
   const last = rows[rows.length - 1];
   if (last.key || last.value) return [...rows, { ...EMPTY_GLOBAL_VARIABLE }];
   return rows.map((row) => ({ ...row, target: row.target ?? 'body' }));
-}
-
-function normalizeVariableTarget(value: string): ProjectGlobalVariableTarget {
-  return value === 'params' ? 'params' : 'body';
 }
 
 function getVariableRowsForEditing(
@@ -284,60 +286,61 @@ export function ProjectGlobalsPanel({ context, keyboardShortcutsEnabled = true }
   if (currentProjectId == null || !projectGlobalConfig) return null;
 
   return (
-    <div ref={panel} className="project-globals-panel">
-      <div className="project-globals-panel-head">
-        <h3 className="project-globals-panel-title">项目全局</h3>
-        <FastTooltip label={projectName}>
-          <span className="project-globals-panel-project-name">
-            {projectName || `项目 #${currentProjectId}`}
-          </span>
-        </FastTooltip>
-      </div>
-      <p className="muted project-globals-intro">
+    <div
+      ref={panel}
+      className={cn(
+        // 弹窗中由弹窗自己提供边框与滚动。
+        !context && 'min-h-0 min-w-0 flex-1 overflow-auto overscroll-none rounded-lg border border-border bg-surface px-4 pb-5 pt-4'
+      )}
+    >
+      <h3 className="text-[13.5px] font-semibold">项目全局</h3>
+      <p className="truncate text-xs font-semibold text-primary" title={projectName}>
+        {projectName || `项目 #${currentProjectId}`}
+      </p>
+      <p className="my-2 text-[11.5px] leading-normal text-muted-foreground">
         编辑后约半秒会自动写入数据库；切换侧栏标签、打开接口或历史/收藏时也会保存。当前环境的 Headers、Base URL 以及共享变量会在发送前合并，接口内同名 Header / Query / Body 优先。共享变量可用{' '}
-        <code>{'{{变量名}}'}</code> 引用。
+        <code className="rounded-sm bg-surface-muted px-1 font-mono text-[11px]">{'{{变量名}}'}</code> 引用。
       </p>
 
-      <section className="project-env-card" aria-label="环境配置">
-        <div className="project-env-card-head">
-          <div className="project-env-heading">
-            <div className="project-globals-section-title project-env-title">环境配置</div>
-            <div className="project-env-current">
-              当前：<strong>{activeEnvironment?.name ?? '默认环境'}</strong>
+      <section
+        className="my-3 flex flex-col gap-2.5 rounded-lg border border-border bg-surface-subtle p-3"
+        aria-label="环境配置"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-[1_1_180px]">
+            <div className="text-xs font-semibold">环境配置</div>
+            <div className="truncate text-[13px] text-muted-foreground">
+              当前：<strong className="text-primary">{activeEnvironment?.name ?? '默认环境'}</strong>
             </div>
           </div>
-          <div className="project-env-toolbar">
-            <select
-              className="project-import-select project-env-select"
+          <div className="flex min-w-0 flex-[1_1_360px] flex-wrap items-center justify-end gap-2">
+            <OptionSelect
+              className="min-w-36 max-w-60 flex-1"
               value={activeEnvironment?.id ?? ''}
-              onChange={(e) => patchConfig({ activeEnvironmentId: e.target.value })}
+              onChange={(value) => patchConfig({ activeEnvironmentId: value })}
+              options={environments.map((env) => ({ value: env.id, label: env.name }))}
               aria-label="选择环境"
-            >
-              {environments.map((env) => (
-                <option key={env.id} value={env.id}>
-                  {env.name}
-                </option>
-              ))}
-            </select>
-            <button type="button" className="project-env-action-btn primary" onClick={beginAddEnvironment}>
-              新建
-            </button>
-            <button type="button" className="project-env-action-btn" onClick={beginRenameEnvironment} disabled={!activeEnvironment}>
+            />
+            <Button size="compact" onClick={beginAddEnvironment}>新建</Button>
+            <Button variant="outline" size="compact" onClick={beginRenameEnvironment} disabled={!activeEnvironment}>
               重命名
-            </button>
-            <button type="button" className="project-env-action-btn danger" onClick={removeEnvironment} disabled={environments.length <= 1}>
+            </Button>
+            <Button
+              variant="destructive-outline"
+              size="compact"
+              onClick={() => void removeEnvironment()}
+              disabled={environments.length <= 1}
+            >
               删除
-            </button>
+            </Button>
           </div>
         </div>
 
         {environmentEditMode && (
-          <div className="project-env-edit-row">
-            <label className="project-env-name-field">
+          <div className="flex flex-wrap items-center gap-2">
+            <label className={cn(fieldClass, 'flex-[1_1_240px]')}>
               <span>环境名称</span>
-              <input
-                autoCapitalize="off"
-                autoCorrect="off"
+              <Input
                 value={environmentNameDraft}
                 onChange={(e) => setEnvironmentNameDraft(e.target.value)}
                 onKeyDown={(e) => {
@@ -348,33 +351,34 @@ export function ProjectGlobalsPanel({ context, keyboardShortcutsEnabled = true }
                 autoFocus
               />
             </label>
-            <button
-              type="button"
-              className="project-env-action-btn primary"
+            <Button
+              size="compact"
               onClick={submitEnvironmentEdit}
               disabled={!environmentNameDraft.trim()}
               aria-label={environmentEditMode === 'create' ? '确认新建环境' : '确认重命名环境'}
             >
               确认
-            </button>
-            <button type="button" className="project-env-action-btn" onClick={cancelEnvironmentEdit}>
-              取消
-            </button>
+            </Button>
+            <Button variant="outline" size="compact" onClick={cancelEnvironmentEdit}>取消</Button>
           </div>
         )}
 
-        <div className="project-env-summary" aria-label="当前环境配置摘要">
-          <span>{environments.length} 个环境</span>
-          <span>{configuredHeaderCount} 个 Header</span>
-          <span>{configuredVariableCount} 个变量</span>
-          <span>自动保存</span>
+        <div className="flex flex-wrap gap-1.5" aria-label="当前环境配置摘要">
+          {[
+            `${environments.length} 个环境`,
+            `${configuredHeaderCount} 个 Header`,
+            `${configuredVariableCount} 个变量`,
+            '自动保存',
+          ].map((text) => (
+            <Badge key={text} variant="outline" className="bg-surface-muted font-normal text-muted-foreground">
+              {text}
+            </Badge>
+          ))}
         </div>
 
-        <label className="project-global-base-url-field">
+        <label className={fieldClass}>
           <span>Base URL</span>
-          <input
-            autoCapitalize="off"
-            autoCorrect="off"
+          <Input
             placeholder="https://api.example.com 或 {{base_url}}"
             value={activeEnvironmentBaseUrl}
             onChange={(e) => patchActiveEnvironment({ baseUrl: e.target.value })}
@@ -382,138 +386,36 @@ export function ProjectGlobalsPanel({ context, keyboardShortcutsEnabled = true }
         </label>
       </section>
 
-      <div className="project-globals-section-title">全局 Headers</div>
-      <div className="form-fields-table">
-        <div className="form-fields-header">
-          <span className="col-checkbox" />
-          <span className="col-key">key</span>
-          <span className="col-value">value</span>
-          <span className="col-desc">description</span>
-          <span className="col-actions" />
-        </div>
-        {headerRows.map((row, i) => (
-          <div key={`h-${activeEnvironment?.id}-${i}`} className="form-field-row">
-            <label className="col-checkbox col-checkbox-label">
-              <input
-                type="checkbox"
-                checked={row.enabled !== false}
-                onChange={(e) => patchHeaderRow(i, { enabled: e.target.checked })}
-              />
-            </label>
-            <div className="col-key">
-              <input
-                className="col-key-input"
-                autoCapitalize="off"
-                autoCorrect="off"
-                placeholder="Header"
-                value={row.key}
-                onChange={(e) => patchHeaderRow(i, { key: e.target.value })}
-              />
-            </div>
-            <div className="col-value">
-              <input
-                className="col-value-input"
-                autoCapitalize="off"
-                autoCorrect="off"
-                placeholder="Value"
-                value={row.value}
-                onChange={(e) => patchHeaderRow(i, { value: e.target.value })}
-              />
-            </div>
-            <div className="col-desc">
-              <input
-                className="col-desc-input"
-                autoCapitalize="off"
-                autoCorrect="off"
-                placeholder="描述（不参与请求）"
-                value={row.description}
-                onChange={(e) => patchHeaderRow(i, { description: e.target.value })}
-              />
-            </div>
-            <div className="col-actions">
-              <FastTooltip label="删除">
-                <button type="button" className="remove-btn" onClick={() => removeHeaderRow(i)}>
-                  {REMOVE_ICON}
-                </button>
-              </FastTooltip>
-            </div>
-          </div>
-        ))}
-      </div>
-      <button type="button" className="form-add-btn" onClick={addHeaderRow}>
-        + 添加 Header
-      </button>
+      <div className={sectionTitleClass}>全局 Headers</div>
+      <KeyValueTable
+        rows={headerRows}
+        scope={`h-${activeEnvironment?.id}-`}
+        keyPlaceholder="Header"
+        valuePlaceholder="Value"
+        addLabel="添加 Header"
+        onChange={patchHeaderRow}
+        onRemove={removeHeaderRow}
+        onAdd={addHeaderRow}
+      />
 
-      <div className="project-globals-section-title">共享变量</div>
-      <div className="form-fields-table">
-        <div className="form-fields-header">
-          <span className="col-checkbox" />
-          <span className="col-key">key</span>
-          <span className="col-value">value</span>
-          <span className="col-desc">发送到 / description</span>
-          <span className="col-actions" />
-        </div>
-        {variableRows.map((row, i) => (
-          <div key={`v-${activeEnvironment?.id}-${i}`} className="form-field-row">
-            <label className="col-checkbox col-checkbox-label">
-              <input
-                type="checkbox"
-                checked={row.enabled !== false}
-                onChange={(e) => patchVariableRow(i, { enabled: e.target.checked })}
-              />
-            </label>
-            <div className="col-key">
-              <input
-                className="col-key-input"
-                autoCapitalize="off"
-                autoCorrect="off"
-                placeholder="key"
-                value={row.key}
-                onChange={(e) => patchVariableRow(i, { key: e.target.value })}
-              />
-            </div>
-            <div className="col-value">
-              <input
-                className="col-value-input"
-                autoCapitalize="off"
-                autoCorrect="off"
-                placeholder="value"
-                value={row.value}
-                onChange={(e) => patchVariableRow(i, { value: e.target.value })}
-              />
-            </div>
-            <div className="col-desc">
-              <div className="project-global-variable-meta">
-                <select
-                  value={row.target ?? 'body'}
-                  onChange={(e) => patchVariableRow(i, { target: normalizeVariableTarget(e.target.value) })}
-                >
-                  <option value="params">Params</option>
-                  <option value="body">Body</option>
-                </select>
-                <input
-                  className="col-desc-input"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  placeholder="描述（不参与请求）"
-                  value={row.description}
-                  onChange={(e) => patchVariableRow(i, { description: e.target.value })}
-                />
-              </div>
-            </div>
-            <div className="col-actions">
-              <FastTooltip label="删除">
-                <button type="button" className="remove-btn" onClick={() => removeVariableRow(i)}>
-                  {REMOVE_ICON}
-                </button>
-              </FastTooltip>
-            </div>
-          </div>
-        ))}
-      </div>
-      <button type="button" className="form-add-btn" onClick={addVariableRow}>
-        + 添加变量
-      </button>
+      <div className={sectionTitleClass}>共享变量</div>
+      <KeyValueTable
+        rows={variableRows}
+        scope={`v-${activeEnvironment?.id}-`}
+        descriptionLabel="发送到 / description"
+        addLabel="添加变量"
+        onChange={patchVariableRow}
+        onRemove={removeVariableRow}
+        onAdd={addVariableRow}
+        renderDescriptionExtra={(row, i) => (
+          <RowToggle
+            label="发送到"
+            value={row.target ?? 'body'}
+            options={VARIABLE_TARGETS}
+            onChange={(target) => patchVariableRow(i, { target })}
+          />
+        )}
+      />
     </div>
   );
 }

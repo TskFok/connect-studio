@@ -24,7 +24,7 @@ function renderBody(type: 'form-data' | 'binary') {
       />
     </div>
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Body' }));
+  fireEvent.mouseDown(screen.getByRole('tab', { name: 'Body' }));
   fireEvent.click(screen.getByLabelText(type));
   if (type === 'form-data') fireEvent.click(screen.getByRole('button', { name: 'File' }));
 }

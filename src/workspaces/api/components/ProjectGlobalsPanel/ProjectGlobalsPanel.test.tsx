@@ -1,6 +1,7 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { confirm } from '@tauri-apps/plugin-dialog';
+import { selectOption } from '../../../../test/selectOption';
 import { ProjectGlobalsPanel } from './ProjectGlobalsPanel';
 import { useRequestStore } from '../../stores/requestStore';
 import { parseProjectGlobalConfig } from '../../lib/projectMerge';
@@ -87,7 +88,7 @@ describe('ProjectGlobalsPanel', () => {
     expect(screen.getByDisplayValue('test')).toBeInTheDocument();
     expect(screen.getByDisplayValue('TEST_TOKEN')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByDisplayValue('测试'), { target: { value: 'prod' } });
+    await selectOption('选择环境', '生产');
 
     expect(await screen.findByDisplayValue('https://prod.example.com')).toBeInTheDocument();
     expect(screen.getByDisplayValue('prod')).toBeInTheDocument();
@@ -119,9 +120,19 @@ describe('ProjectGlobalsPanel', () => {
     expect(await screen.findByText('测试项目')).toBeInTheDocument();
     expect(screen.getAllByPlaceholderText('key')).toHaveLength(1);
 
-    fireEvent.click(screen.getByRole('button', { name: '+ 添加变量' }));
+    fireEvent.click(screen.getByRole('button', { name: '添加变量' }));
 
     expect(screen.getAllByPlaceholderText('key')).toHaveLength(2);
+  });
+
+  it('共享变量可切换发送位置', async () => {
+    render(<ProjectGlobalsPanel />);
+    expect(await screen.findByText('测试项目')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Body' })).toHaveAttribute('aria-pressed', 'true');
+    fireEvent.click(screen.getByRole('button', { name: 'Params' }));
+    expect(screen.getByRole('button', { name: 'Params' })).toHaveAttribute('aria-pressed', 'true');
+    const { projectGlobalConfig } = useRequestStore.getState();
+    expect(projectGlobalConfig?.environments?.[0]?.variables?.[0]?.target).toBe('params');
   });
 
   it('新建环境通过名称输入确认后创建并选中', async () => {
@@ -131,7 +142,7 @@ describe('ProjectGlobalsPanel', () => {
     fireEvent.change(screen.getByLabelText('环境名称'), { target: { value: '预发' } });
     fireEvent.click(screen.getByRole('button', { name: '确认新建环境' }));
 
-    expect(screen.getByDisplayValue('预发')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: '选择环境' })).toHaveTextContent('预发');
     expect(useRequestStore.getState().projectGlobalConfig?.activeEnvironmentId).toMatch(/^env-/);
     const environments = useRequestStore.getState().projectGlobalConfig?.environments ?? [];
     expect(environments[environments.length - 1]?.name).toBe('预发');
@@ -154,7 +165,7 @@ describe('ProjectGlobalsPanel', () => {
     fireEvent.change(screen.getByLabelText('环境名称'), { target: { value: '本地开发' } });
     fireEvent.click(screen.getByRole('button', { name: '确认重命名环境' }));
 
-    expect(screen.getByDisplayValue('本地开发')).toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: '选择环境' })).toHaveTextContent('本地开发');
     expect(useRequestStore.getState().projectGlobalConfig?.environments?.[0]?.name).toBe('本地开发');
   });
 

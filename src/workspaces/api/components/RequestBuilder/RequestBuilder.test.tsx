@@ -16,7 +16,7 @@ describe('RequestBuilder', () => {
   });
 
   it('复制 cURL 为图标按钮，保留无障碍名称', () => {
-    const { container } = render(
+    render(
       <RequestBuilder
         onSendHttp={noop}
         onConnectWs={noop}
@@ -30,7 +30,7 @@ describe('RequestBuilder', () => {
 
     const btn = screen.getByRole('button', { name: '复制为 cURL 命令' });
     expect(btn).toBeInTheDocument();
-    expect(container.querySelector('.request-copy-curl-icon-svg')).toBeInTheDocument();
+    expect(btn.querySelector('svg')).toBeInTheDocument();
     expect(btn.textContent?.trim()).toBe('');
   });
 
@@ -68,7 +68,7 @@ describe('RequestBuilder', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Body' }));
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Body' }));
     fireEvent.click(screen.getByLabelText('raw'));
 
     expect(screen.getByPlaceholderText('{"key": "value"}')).toHaveAttribute(
@@ -90,7 +90,7 @@ describe('RequestBuilder', () => {
       />
     );
 
-    fireEvent.click(screen.getByRole('button', { name: 'Body' }));
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Body' }));
     fireEvent.click(screen.getByRole('button', { name: '导入' }));
 
     const input = screen.getByPlaceholderText(/a=1&b=1/);
@@ -119,7 +119,7 @@ describe('RequestBuilder', () => {
         />
       );
 
-      fireEvent.click(screen.getByRole('button', { name: 'Body' }));
+      fireEvent.mouseDown(screen.getByRole('tab', { name: 'Body' }));
       fireEvent.click(screen.getByRole('button', { name: '导入' }));
 
       const input = screen.getByPlaceholderText(/a=1&b=1/);
@@ -264,4 +264,44 @@ it('发送快捷键避开输入法、已消费事件、失活工作台和内外�
   } finally {
     backup.remove();
   }
+});
+
+it('参数表格：改描述保留地址末尾的 &，改启用状态或键值则清除；空值等号标记只随键值清除', () => {
+  const row = { key: 'a', value: '', description: '', enabled: true, queryEmptyShowsEquals: true };
+  useRequestStore.setState({ protocol: 'http', queryParams: [row], queryTrailingAmpersand: true });
+  render(<RequestBuilder onSendHttp={noop} onConnectWs={noop} onDisconnectWs={noop}
+    onConnectSse={noop} onDisconnectSse={noop} wsConnected={false} sseConnected={false} />);
+  const state = useRequestStore.getState;
+
+  fireEvent.change(screen.getByPlaceholderText('描述（不参与请求）'), { target: { value: '说明' } });
+  expect(state()).toMatchObject({ queryTrailingAmpersand: true, queryParams: [{ ...row, description: '说明' }] });
+
+  fireEvent.click(screen.getByRole('checkbox', { name: '启用第 1 行' }));
+  expect(state()).toMatchObject({
+    queryTrailingAmpersand: false,
+    queryParams: [{ enabled: false, queryEmptyShowsEquals: true }],
+  });
+
+  fireEvent.change(screen.getByPlaceholderText('value'), { target: { value: '1' } });
+  expect(state().queryParams[0]).toMatchObject({ value: '1' });
+  expect(state().queryParams[0].queryEmptyShowsEquals).toBeUndefined();
+});
+
+it('WebSocket 消息按 Enter 发送并清空，组字时不发送，未发送的内容切换标签后保留', () => {
+  useRequestStore.setState({ protocol: 'ws', url: 'ws://localhost' });
+  const send = vi.fn();
+  render(<RequestBuilder onSendHttp={noop} onConnectWs={noop} onDisconnectWs={noop} onConnectSse={noop}
+    onDisconnectSse={noop} onSendWsMessage={send} wsConnected sseConnected={false} />);
+  const open = (name: string) => fireEvent.mouseDown(screen.getByRole('tab', { name }));
+  open('Messages');
+  fireEvent.change(screen.getByPlaceholderText('输入消息并发送'), { target: { value: '你好' } });
+  open('Headers');
+  open('Messages');
+  const input = screen.getByPlaceholderText('输入消息并发送');
+  expect(input).toHaveValue('你好');
+  fireEvent.keyDown(input, { key: 'Enter', keyCode: 229 });
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.keyDown(input, { key: 'Enter' });
+  expect(send).toHaveBeenCalledExactlyOnceWith('你好');
+  expect(input).toHaveValue('');
 });
