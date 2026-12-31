@@ -1,3 +1,31 @@
+/*
+ * 接口工作台的样式。控件外观来自 src/components/ui 与 Tailwind 工具类，这里只保留：
+ * 根作用域的基础样式、滚动条、JSON 语法着色。
+ */
+.api-workspace-root {
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  background: transparent;
+  font-family: var(--sans);
+  font-size: var(--cs-font-size-base);
+  line-height: 1.5;
+  color: var(--text-1);
+  color-scheme: light;
+}
+
+:is([data-theme='dark'], .dark) :where(.api-workspace-root) {
+  color-scheme: dark;
+}
+
+/* Tailwind 的 border-* 只设宽度，其余由这里补齐。 */
+:where(.api-workspace-root *) {
+  border: 0 solid var(--border);
+}
+
 :where(.api-workspace-root, .api-workspace-root *)::-webkit-scrollbar {
   width: var(--cs-scrollbar-size);
   height: var(--cs-scrollbar-size);
@@ -11,7 +39,7 @@
   background: var(--scrollbar-thumb);
   background-clip: padding-box;
   border: 2px solid transparent;
-  border-radius: var(--radius-pill);
+  border-radius: var(--cs-radius-pill);
 }
 
 :where(.api-workspace-root, .api-workspace-root *)::-webkit-scrollbar-thumb:hover {
@@ -29,424 +57,10 @@
   }
 }
 
-:where(.api-workspace-root) .api-sheet {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-}
-
-:where(.api-workspace-root) .app-header {
-  display: flex;
-  flex: none;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 4px 10px;
-  min-height: var(--cs-header-h);
-  padding: 4px 10px;
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-}
-
-:where(.api-workspace-root) .protocol-tabs {
-  flex: none;
-}
-
-:where(.api-workspace-root) .protocol-tabs > button {
-  padding-inline: 8px;
-}
-
-:where(.api-workspace-root) .header-actions {
-  display: flex;
-  flex: 1 1 auto;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 4px 6px;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-
-:where(.api-workspace-root) .header-actions > * {
-  white-space: nowrap;
-}
-
-:where(.api-workspace-root) .idle-timeout-label {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-
-:where(.api-workspace-root) .error-collect-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  min-height: var(--control-h-sm);
-  padding: 4px 10px 4px 8px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-  background: var(--color-surface-subtle);
-  color: var(--color-muted-strong);
-  line-height: 1;
-  cursor: pointer;
-  user-select: none;
-  transition:
-    background-color 160ms ease,
-    border-color 160ms ease,
-    color 160ms ease;
-}
-
-:where(.api-workspace-root) .error-collect-label:hover {
-  background: var(--color-surface-hover);
-  border-color: var(--color-border-strong);
-}
-
-:where(.api-workspace-root) .error-collect-label:has(.error-collect-checkbox:focus-visible) {
-  box-shadow: var(--focus-ring);
-  border-color: var(--color-primary);
-}
-
-:where(.api-workspace-root) .error-collect-label.is-active {
-  border-color: var(--color-primary-border);
-  background: var(--color-primary-soft);
-  color: var(--color-primary-text);
-}
-
-:where(.api-workspace-root) .error-collect-checkbox {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: -1px;
-  padding: 0;
-  overflow: hidden;
-  clip: rect(0 0 0 0);
-  white-space: nowrap;
-  border: 0;
-}
-
-:where(.api-workspace-root) .error-collect-switch {
-  position: relative;
-  flex: 0 0 auto;
-  width: 28px;
-  height: 16px;
-  border-radius: var(--radius-pill);
-  background: var(--color-border-strong);
-  transition: background-color 160ms ease;
-}
-
-:where(.api-workspace-root) .error-collect-switch-thumb {
-  position: absolute;
-  top: 2px;
-  left: 2px;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: var(--color-surface);
-  box-shadow: var(--shadow-sm);
-  transition: transform 160ms ease;
-}
-
-:where(.api-workspace-root) .error-collect-label.is-active .error-collect-switch {
-  background: var(--color-primary);
-}
-
-:where(.api-workspace-root) .error-collect-label.is-active .error-collect-switch-thumb {
-  background: var(--color-solid-fg);
-  transform: translateX(12px);
-}
-
-:where(.api-workspace-root) .error-collect-text {
-  font-size: 12px;
-  font-weight: 600;
-  color: currentColor;
-  white-space: nowrap;
-}
-
-:where(.api-workspace-root) .error-collect-state {
-  min-width: 1em;
-  font-size: 11.5px;
-  font-weight: 700;
-  line-height: 1;
-  color: currentColor;
-  opacity: 0.72;
-}
-
-:where(.api-workspace-root) .environment-shortcut-button {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  min-height: var(--control-h-sm);
-  max-width: min(280px, 36vw);
-  padding: 3px 10px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-pill);
-  background: var(--color-surface-subtle);
-  color: var(--color-text);
-  cursor: pointer;
-  transition:
-    background-color 160ms ease,
-    border-color 160ms ease;
-}
-
-:where(.api-workspace-root) .environment-shortcut-button:hover {
-  background: var(--color-surface-hover);
-  border-color: var(--color-border-strong);
-}
-
-:where(.api-workspace-root) .environment-shortcut-button:focus-visible {
-  box-shadow: var(--focus-ring);
-  border-color: var(--color-primary);
-}
-
-:where(.api-workspace-root) .environment-shortcut-text {
-  flex: 0 0 auto;
-  font-size: 11.5px;
-  font-weight: 700;
-  color: var(--color-muted-strong);
-  letter-spacing: 0;
-  white-space: nowrap;
-}
-
-:where(.api-workspace-root) .environment-shortcut-current {
-  min-width: 0;
-  max-width: clamp(80px, 12vw, 160px);
-  font-size: 12.5px;
-  font-weight: 600;
-  color: var(--color-text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-:where(.api-workspace-root) .idle-timeout-text {
-  font-size: 12.5px;
-  color: var(--color-muted-strong);
-}
-
-:where(.api-workspace-root) .idle-timeout-select {
-  padding: 4px 8px;
-  font-size: 12.5px;
-  border: 1px solid var(--color-border);
-  background: var(--color-surface);
-  border-radius: var(--radius-md);
-  cursor: pointer;
-}
-
-:where(.api-workspace-root) .idle-timeout-select:focus {
-  border-color: var(--color-primary);
-}
-
-:where(.api-workspace-root) .theme-toggle-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  box-sizing: border-box;
-  min-height: var(--control-h-sm);
-  padding: 4px 10px 4px 8px;
-  font-size: 12px;
-  font-weight: 600;
-  border: 1px solid var(--color-border);
-  background: var(--color-surface-subtle);
-  color: var(--color-muted-strong);
-  border-radius: var(--radius-pill);
-  line-height: 1;
-  cursor: pointer;
-  transition:
-    background-color 160ms ease,
-    border-color 160ms ease,
-    color 160ms ease;
-}
-
-:where(.api-workspace-root) .theme-toggle-btn:hover {
-  background: var(--color-surface-hover);
-  border-color: var(--color-border-strong);
-}
-
-:where(.api-workspace-root) .theme-toggle-btn:focus-visible {
-  box-shadow: var(--focus-ring);
-  border-color: var(--color-primary);
-}
-
-:where(.api-workspace-root) .theme-toggle-btn.is-side {
-  border-color: var(--color-primary-border);
-  background: var(--color-primary-soft);
-  color: var(--color-primary-text);
-}
-
-:where(.api-workspace-root) .theme-toggle-btn.is-side .theme-toggle-icon {
-  background: var(--color-primary);
-  color: var(--color-solid-fg);
-}
-
-:where(.api-workspace-root) .theme-toggle-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  width: 18px;
-  height: 18px;
-  border-radius: 50%;
-  background: var(--color-surface-muted);
-  color: var(--color-muted-strong);
-  font-size: 13px;
-  line-height: 1;
-}
-
-:where(.api-workspace-root) .theme-toggle-text,
-:where(.api-workspace-root) .theme-toggle-state {
-  white-space: nowrap;
-}
-
-:where(.api-workspace-root) .theme-toggle-state {
-  font-size: 11.5px;
-  font-weight: 700;
-  line-height: 1;
-  color: currentColor;
-  opacity: 0.72;
-}
-
-:where(.api-workspace-root) .sidebar {
-  background: transparent;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-:where(.api-workspace-root) .sidebar-tabs {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-shrink: 0;
-  gap: 4px;
-  padding: 4px;
-}
-
-:where(.api-workspace-root) .sidebar-tabs-left {
-  flex: 1;
-}
-
-:where(.api-workspace-root) .sidebar-tabs-left > button {
-  flex: 1;
-  justify-content: center;
-  padding-inline: 6px;
-}
-
-:where(.api-workspace-root) .sidebar-new-request-btn {
-  flex: none;
-  min-height: var(--control-h-sm);
-  padding: 0 7px;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-md);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: 12px;
-  white-space: nowrap;
-  transition: background-color var(--transition-fast);
-}
-
-:where(.api-workspace-root) .sidebar-new-request-btn:hover {
-  background: var(--color-sidebar-hover);
-}
-
-:where(.api-workspace-root) .main {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  min-width: 0;
-  padding: 8px;
-  background: var(--surface);
-}
-
-:where(.api-workspace-root) .main--response-expanded .request-response-resizer {
-  display: none;
-}
-
-:where(.api-workspace-root) .main--side {
-  flex-direction: row;
-  align-items: stretch;
-}
-
-:where(.api-workspace-root) .main--side .request-panel-wrapper {
-  height: auto;
-  max-height: none;
-  max-width: calc(100% - min(160px, 40%) - 6px);
-  align-self: stretch;
-}
-
-:where(.api-workspace-root) .main--side .request-response-resizer {
-  width: 6px;
-  height: auto;
-  align-self: stretch;
-  cursor: col-resize;
-}
-
-:where(.api-workspace-root) .main--side .response-area {
-  min-width: 0;
-}
-
-:where(.api-workspace-root) .request-panel-wrapper {
-  flex-shrink: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  max-height: calc(100% - min(80px, 30%) - 6px);
-}
-
-:where(.api-workspace-root) .request-panel-main {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-:where(.api-workspace-root) .request-response-resizer {
-  height: 6px;
-  flex-shrink: 0;
-  cursor: row-resize;
-  background: transparent;
-  transition: background 0.15s;
-}
-
-:where(.api-workspace-root) .request-response-resizer:hover {
-  background: var(--color-primary);
-}
-
-:where(.api-workspace-root) .response-area {
-  background: var(--color-surface);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-lg);
-}
-
-:where(.api-workspace-root) .response-area {
-  flex: 1;
-  min-height: 0;
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
-}
-
-@keyframes api-response-spin {
-  to { transform: rotate(360deg); }
-}
-
-@keyframes api-response-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
-}
-
 /* JSON 语法高亮：保留类型差异，色值从语义 token 派生。 */
 :where(.api-workspace-root) .apix-json-container {
   font-family: var(--mono);
-  color: var(--color-text);
+  color: var(--text-1);
   line-height: 1.6;
   white-space: pre-wrap;
   word-wrap: break-word;
@@ -455,7 +69,7 @@
 }
 
 :where(.api-workspace-root) .apix-json-label {
-  --api-syntax-color: var(--color-primary-text);
+  --api-syntax-color: var(--accent);
   font-weight: 600;
   margin-right: 5px;
 }
@@ -465,20 +79,20 @@
 }
 
 :where(.api-workspace-root) .apix-json-string {
-  --api-syntax-color: var(--color-danger);
+  --api-syntax-color: var(--danger);
 }
 
 :where(.api-workspace-root) .apix-json-number {
-  --api-syntax-color: var(--color-success);
+  --api-syntax-color: var(--ok);
 }
 
 :where(.api-workspace-root) .apix-json-boolean {
-  --api-syntax-color: var(--color-warning);
+  --api-syntax-color: var(--warn);
 }
 
 :where(.api-workspace-root) .apix-json-null,
 :where(.api-workspace-root) .apix-json-undefined {
-  color: var(--color-muted-strong);
+  color: var(--text-2);
 }
 
 :where(.api-workspace-root) .apix-json-label,
@@ -486,15 +100,15 @@
 :where(.api-workspace-root) .apix-json-number,
 :where(.api-workspace-root) .apix-json-boolean {
   color: var(--api-syntax-color);
-  color: color-mix(in srgb, var(--api-syntax-color) 72%, var(--color-text));
+  color: color-mix(in srgb, var(--api-syntax-color) 72%, var(--text-1));
 }
 
 :where(.api-workspace-root) .apix-json-other {
-  color: var(--color-text);
+  color: var(--text-1);
 }
 
 :where(.api-workspace-root) .apix-json-punctuation {
-  color: var(--color-text);
+  color: var(--text-1);
   margin-right: 5px;
 }
 
@@ -502,7 +116,7 @@
   font-size: 1.2em;
   margin-right: 5px;
   cursor: pointer;
-  color: var(--color-text);
+  color: var(--text-1);
   user-select: none;
 }
 
@@ -517,7 +131,7 @@
 :where(.api-workspace-root) .apix-json-collapsed {
   cursor: pointer;
   margin-right: 5px;
-  color: var(--color-muted);
+  color: var(--text-3);
 }
 
 :where(.api-workspace-root) .apix-json-collapsed::after {
@@ -531,33 +145,6 @@
   margin: 0 0.35em 0 0;
   font-size: 0.85em;
   font-weight: 500;
-  color: var(--color-muted);
+  color: var(--text-3);
   user-select: none;
-}
-
-:where(.api-workspace-root) .muted {
-  color: var(--color-muted);
-}
-
-/* 自定义悬停说明：比浏览器原生 title 出现更快，且不受侧栏 overflow 裁剪 */
-/* 通过 createPortal 挂载在 document.body 下，不能限定在 .api-workspace-root 内 */
-.fast-tooltip {
-  width: max-content;
-  max-width: min(320px, calc(100vw - 16px));
-  padding: 6px 10px;
-  font-size: 12px;
-  line-height: 1.35;
-  color: var(--color-text-strong);
-  background: var(--color-surface);
-  border: 1px solid var(--color-border-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-popover);
-  text-align: left;
-  overflow-wrap: anywhere;
-  word-wrap: break-word;
-}
-
-/* ===== Connect Studio 宿主适配微调 ===== */
-:where(.api-workspace-root) .api-sidebar-collapsed {
-  display: none !important;
 }

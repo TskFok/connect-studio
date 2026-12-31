@@ -6,6 +6,7 @@ import {
   forwardRef,
   useCallback,
   useEffect,
+  useId,
   useImperativeHandle,
   useRef,
   useState,
@@ -18,9 +19,13 @@ import { FavoritesPanel } from './components/FavoritesPanel';
 import { discardApiQueries, refreshFavorites, refreshHistory, refreshProjects } from './lib/queries';
 import { ProjectTreePanel } from './components/ProjectTreePanel';
 import { ProjectGlobalsPanel } from './components/ProjectGlobalsPanel';
+import { Columns2, Plus, Rows2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { OptionSelect } from '@/components/ui/option-select';
+import { Switch } from '@/components/ui/switch';
+import { cn } from '@/lib/utils';
 import { WorkspaceDialog } from '@/components/ui/workspace-dialog';
 import { ApiDialogContext } from './components/dialogs/ApiDialog';
-import { FastTooltip } from './components/FastTooltip/FastTooltip';
 import { useRequestStore } from './stores/requestStore';
 import { useResponseStore } from './stores/responseStore';
 import { useSettingsStore, IDLE_TIMEOUT_OPTIONS } from './stores/settingsStore';
@@ -31,7 +36,6 @@ import { useProjectEnvironmentEditor } from './hooks/useProjectEnvironmentEditor
 import { setupGlobalErrorCollection } from './lib/errorLog';
 import { initDb, getProject } from './lib/db';
 import { DEFAULT_PROJECT_ENVIRONMENTS, parseProjectGlobalConfig } from './lib/projectMerge';
-import './styles/tokens.css';
 import './styles/api-workspace.css';
 
 const SIDEBAR_MIN = 180;
@@ -57,21 +61,30 @@ function getInitialWorkspaceLayout(): WorkspaceLayout {
   return localStorage.getItem(WORKSPACE_LAYOUT_STORAGE_KEY) === 'side' ? 'side' : 'stacked';
 }
 
-function IconLayoutStacked() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden>
-      <rect x="1" y="1.5" width="12" height="4" rx="1" stroke="currentColor" strokeWidth="1.4" />
-      <rect x="1" y="8.5" width="12" height="4" rx="1" stroke="currentColor" strokeWidth="1.4" />
-    </svg>
-  );
-}
+const segmentClass = (selected: boolean) => cn('ui-focus', selected && 'is-on');
 
-function IconLayoutSide() {
+/** 顶栏的全局开关。 */
+function HeaderSwitch({ label, name = label, title, checked, onChange }: {
+  label: string;
+  /** 读屏名称，默认与 label 相同。 */
+  name?: string;
+  title: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  const id = useId();
   return (
-    <svg width="14" height="14" viewBox="0 0 14 14" fill="none" aria-hidden>
-      <rect x="1" y="1" width="5" height="12" rx="1" stroke="currentColor" strokeWidth="1.4" />
-      <rect x="8" y="1" width="5" height="12" rx="1" stroke="currentColor" strokeWidth="1.4" />
-    </svg>
+    <span className="inline-flex items-center gap-1.5 whitespace-nowrap px-1 text-xs text-muted-foreground" title={title}>
+      <Switch
+        id={id}
+        role="switch"
+        aria-label={name}
+        aria-checked={checked}
+        checked={checked}
+        onChange={(e) => onChange(e.target.checked)}
+      />
+      <label htmlFor={id} className="cursor-pointer select-none">{label}</label>
+    </span>
   );
 }
 
@@ -430,16 +443,16 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
 
       <ApiDialogContext.Provider key={restoreVersion} value={dialogClosers.current}>
         <aside
-          className={`sidebar${sidebarCollapsed ? ' api-sidebar-collapsed' : ''}`}
+          className={cn('flex shrink-0 flex-col overflow-hidden', sidebarCollapsed && 'hidden')}
           style={{ width: sidebarWidth, minWidth: sidebarWidth, maxWidth: sidebarWidth }}
         >
-          <div className="sidebar-tabs">
-            <div className="cs-segmented sidebar-tabs-left" role="group" aria-label="接口侧栏">
+          <div className="flex shrink-0 items-center gap-1 p-1">
+            <div className="cs-segmented flex-1" role="group" aria-label="接口侧栏">
               {([['projects', '项目'], ['history', '历史'], ['favorites', '收藏']] as const).map(([value, label]) => (
                 <button
                   key={value}
                   type="button"
-                  className={sideTab === value ? 'is-on' : undefined}
+                  className={cn(segmentClass(sideTab === value), 'flex-1 justify-center px-1.5')}
                   aria-pressed={sideTab === value}
                   onClick={() => setSideTab(value)}
                 >
@@ -447,11 +460,16 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
                 </button>
               ))}
             </div>
-            <FastTooltip label="新建请求">
-              <button type="button" className="sidebar-new-request-btn" onClick={handleNewRequest}>
-                + 新建
-              </button>
-            </FastTooltip>
+            <Button
+              variant="outline"
+              size="compact-sm"
+              title="新建请求"
+              aria-label="新建请求"
+              onClick={handleNewRequest}
+            >
+              <Plus />
+              新建
+            </Button>
           </div>
           {sideTab === 'projects' && (
             <ProjectTreePanel
@@ -463,7 +481,7 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
           {sideTab === 'favorites' && <FavoritesPanel protocol={protocol} />}
         </aside>
         <div
-          className={`cs-side-resizer sidebar-resizer${sidebarCollapsed ? ' api-sidebar-collapsed' : ''}`}
+          className={cn('cs-side-resizer', sidebarCollapsed && 'hidden')}
           onMouseDown={(e) => {
             if (e.button !== 0) return;
             e.preventDefault();
@@ -480,14 +498,14 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
           aria-label="调整侧边栏宽度"
           aria-orientation="vertical"
         />
-        <div className="cs-sheet api-sheet">
-          <header className="app-header">
-            <div className="cs-segmented protocol-tabs" role="group" aria-label="请求协议">
+        <div className="cs-sheet flex min-h-0 min-w-0 flex-1 flex-col">
+          <header className="flex min-h-[var(--cs-header-h)] shrink-0 flex-wrap items-center justify-between gap-x-2.5 gap-y-1 border-b border-border bg-surface px-2.5 py-1">
+            <div className="cs-segmented shrink-0" role="group" aria-label="请求协议">
               {([['http', 'HTTP'], ['ws', 'WebSocket'], ['sse', 'SSE']] as const).map(([value, label]) => (
                 <button
                   key={value}
                   type="button"
-                  className={protocol === value ? 'is-on' : undefined}
+                  className={cn(segmentClass(protocol === value), 'px-2')}
                   aria-pressed={protocol === value}
                   onClick={() => setProtocol(value)}
                 >
@@ -495,104 +513,71 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
                 </button>
               ))}
             </div>
-            <div className="header-actions">
+            <div className="flex min-w-0 flex-auto flex-wrap items-center justify-end gap-x-1.5 gap-y-1">
               {showProjectEnvironmentShortcut && (
-                <button
-                  type="button"
-                  className="environment-shortcut-button"
+                <Button
+                  variant="outline"
+                  size="compact-sm"
+                  className="max-w-[min(280px,36vw)] shrink"
                   onClick={() => setProjectGlobalsQuickEditOpen(true)}
                   aria-label={`打开环境快速编辑，当前环境：${activeProjectEnvironmentName}`}
                 >
-                  <span className="environment-shortcut-text">环境</span>
-                  <span className="environment-shortcut-current">{activeProjectEnvironmentName}</span>
-                </button>
+                  <span className="shrink-0 text-muted-foreground">环境</span>
+                  <span className="truncate">{activeProjectEnvironmentName}</span>
+                </Button>
               )}
-              <FastTooltip label="开启后收集错误细节；请求头值、URL 查询值和消息载荷会脱敏">
-                <label className={`error-collect-label ${collectErrorLogs ? 'is-active' : ''}`}>
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-label="报错收集"
-                    aria-checked={collectErrorLogs}
-                    className="error-collect-checkbox"
-                    checked={collectErrorLogs}
-                    onChange={(e) => setCollectErrorLogs(e.target.checked)}
-                  />
-                  <span className="error-collect-switch" aria-hidden="true">
-                    <span className="error-collect-switch-thumb" />
-                  </span>
-                  <span className="error-collect-text">报错收集</span>
-                  <span className="error-collect-state" aria-hidden="true">
-                    {collectErrorLogs ? '开' : '关'}
-                  </span>
-                </label>
-              </FastTooltip>
-              <FastTooltip label="仅用于受信任的调试环境；开启后会忽略过期、自签名及主机名不匹配等证书错误">
-                <label
-                  className={`error-collect-label ${ignoreTlsCertificateErrors ? 'is-active' : ''}`}
-                >
-                  <input
-                    type="checkbox"
-                    role="switch"
-                    aria-label="忽略证书校验"
-                    aria-checked={ignoreTlsCertificateErrors}
-                    className="error-collect-checkbox"
-                    checked={ignoreTlsCertificateErrors}
-                    onChange={(e) => setIgnoreTlsCertificateErrors(e.target.checked)}
-                  />
-                  <span className="error-collect-switch" aria-hidden="true">
-                    <span className="error-collect-switch-thumb" />
-                  </span>
-                  <span className="error-collect-text">忽略证书</span>
-                  <span className="error-collect-state" aria-hidden="true">
-                    {ignoreTlsCertificateErrors ? '开' : '关'}
-                  </span>
-                </label>
-              </FastTooltip>
+              <HeaderSwitch
+                label="报错收集"
+                title="开启后收集错误细节；请求头值、URL 查询值和消息载荷会脱敏"
+                checked={collectErrorLogs}
+                onChange={setCollectErrorLogs}
+              />
+              <HeaderSwitch
+                label="忽略证书"
+                name="忽略证书校验"
+                title="仅用于受信任的调试环境；开启后会忽略过期、自签名及主机名不匹配等证书错误"
+                checked={ignoreTlsCertificateErrors}
+                onChange={setIgnoreTlsCertificateErrors}
+              />
               {(protocol === 'ws' || protocol === 'sse') && (
-                <label className="idle-timeout-label">
-                  <span className="idle-timeout-text">空闲超时</span>
-                  <FastTooltip label="连接空闲超过此时间将自动断开">
-                    <select
-                      className="idle-timeout-select"
-                      value={idleTimeoutMs}
-                      onChange={(e) => setIdleTimeoutMs(Number(e.target.value))}
-                    >
-                      {IDLE_TIMEOUT_OPTIONS.map((opt) => (
-                        <option key={opt.value} value={opt.value}>
-                          {opt.label}
-                        </option>
-                      ))}
-                    </select>
-                  </FastTooltip>
+                <label className="flex items-center gap-1.5 whitespace-nowrap text-xs text-muted-foreground">
+                  空闲超时
+                  <OptionSelect
+                    className="h-[var(--cs-control-sm)] w-28 text-foreground"
+                    aria-label="空闲超时"
+                    title="连接空闲超过此时间将自动断开"
+                    value={String(idleTimeoutMs)}
+                    onChange={(value) => setIdleTimeoutMs(Number(value))}
+                    options={IDLE_TIMEOUT_OPTIONS.map((opt) => ({ value: String(opt.value), label: opt.label }))}
+                  />
                 </label>
               )}
-              <FastTooltip label={sideBySide ? '切换为上下布局' : '切换为左右并列，响应在右侧'}>
-                <button
-                  type="button"
-                  className={`theme-toggle-btn layout-toggle-btn${sideBySide ? ' is-side' : ''}`}
-                  onClick={toggleWorkspaceLayout}
-                  aria-label={sideBySide ? '切换为上下布局' : '切换为左右并列布局'}
-                  aria-pressed={sideBySide}
-                >
-                  <span className="theme-toggle-icon" aria-hidden="true">
-                    {sideBySide ? <IconLayoutSide /> : <IconLayoutStacked />}
-                  </span>
-                  <span className="theme-toggle-text">布局</span>
-                  <span className="theme-toggle-state">{sideBySide ? '左右' : '上下'}</span>
-                </button>
-              </FastTooltip>
+              <Button
+                variant="outline"
+                size="compact-sm"
+                className="aria-pressed:bg-accent aria-pressed:text-primary"
+                title={sideBySide ? '切换为上下布局' : '切换为左右并列，响应在右侧'}
+                onClick={toggleWorkspaceLayout}
+                aria-label={sideBySide ? '切换为上下布局' : '切换为左右并列布局'}
+                aria-pressed={sideBySide}
+              >
+                {sideBySide ? <Columns2 /> : <Rows2 />}
+                {sideBySide ? '左右' : '上下'}
+              </Button>
             </div>
           </header>
           <main
             ref={mainRef}
-            className={`main${sideBySide ? ' main--side' : ''}${
-              !sideBySide && responseAreaExpanded ? ' main--response-expanded' : ''
-            }`}
+            className={cn('flex min-h-0 min-w-0 flex-1 overflow-hidden bg-surface p-2', !sideBySide && 'flex-col')}
             data-workspace-layout={workspaceLayout}
           >
             <div
-              className="request-panel-wrapper"
+              className={cn(
+                'flex min-h-0 shrink-0 flex-col overflow-hidden',
+                sideBySide
+                  ? 'max-w-[calc(100%-min(160px,40%)-6px)]'
+                  : 'max-h-[calc(100%-min(80px,30%)-6px)]'
+              )}
               style={
                 sideBySide
                   ? { width: requestPanelWidth }
@@ -600,30 +585,30 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
               }
             >
               {showProjectGlobalsPage ? (
-                <div className="request-panel-main">
-                  <ProjectGlobalsPanel
-                    keyboardShortcutsEnabled={active && !projectGlobalsQuickEditOpen}
-                  />
-                </div>
+                <ProjectGlobalsPanel
+                  keyboardShortcutsEnabled={active && !projectGlobalsQuickEditOpen}
+                />
               ) : (
-                <div className="request-panel-main">
-                  <RequestBuilder
-                    onSendHttp={sendHttp}
-                    onCancelHttp={cancelHttp}
-                    onConnectWs={connectWs}
-                    onDisconnectWs={disconnectWs}
-                    onConnectSse={connectSse}
-                    onDisconnectSse={disconnectSse}
-                    onSendWsMessage={wsConnected ? sendWs : undefined}
-                    wsConnected={!!wsConnected}
-                    sseConnected={!!sseConnected}
-                    workspaceActive={active}
-                  />
-                </div>
+                <RequestBuilder
+                  onSendHttp={sendHttp}
+                  onCancelHttp={cancelHttp}
+                  onConnectWs={connectWs}
+                  onDisconnectWs={disconnectWs}
+                  onConnectSse={connectSse}
+                  onDisconnectSse={disconnectSse}
+                  onSendWsMessage={wsConnected ? sendWs : undefined}
+                  wsConnected={!!wsConnected}
+                  sseConnected={!!sseConnected}
+                  workspaceActive={active}
+                />
               )}
             </div>
             <div
-              className="request-response-resizer"
+              className={cn(
+                'shrink-0 transition-colors hover:bg-primary',
+                sideBySide ? 'w-1.5 cursor-col-resize' : 'h-1.5 cursor-row-resize',
+                !sideBySide && responseAreaExpanded && 'hidden'
+              )}
               onMouseDown={(e) => {
                 e.preventDefault();
                 if (!sideBySide && responseAreaExpanded) return;
@@ -635,7 +620,7 @@ export const ApiWorkspace = forwardRef<ApiWorkspaceHandle, ApiWorkspaceProps>(fu
               aria-orientation={sideBySide ? 'vertical' : 'horizontal'}
               aria-label={sideBySide ? '调整请求区与响应区宽度' : '调整请求区与响应区高度'}
             />
-            <div className="response-area">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-surface">
               {responseMode === 'http' ? (
                 <ResponseViewer
                   responseExpanded={responseAreaExpanded}

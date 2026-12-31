@@ -431,9 +431,6 @@ body.is-resizing, body.is-resizing * { cursor: row-resize !important; user-selec
   font-size: var(--cs-font-size-xs); color: var(--text-2);
 }
 
-#toast.toast { position: fixed; left: 50%; bottom: 28px; transform: translate(-50%, 12px); height: 38px; padding: 0 16px; border-radius: 10px; background: var(--text-1); color: var(--surface); font-size: 13.5px; display: flex; align-items: center; gap: 8px; opacity: 0; pointer-events: none; transition: opacity .16s, transform .16s; z-index: 60; }
-#toast.toast.is-on { opacity: 1; transform: translate(-50%, 0); }
-
 /* ===== 异常连接提级 ===== */
 .alertbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 10px 14px; border-radius: 12px; border: 1px solid var(--danger-border); background: var(--danger-soft); font-size: 13.5px; color: var(--text-2); }
 .alertbar.is-none { display: none; }

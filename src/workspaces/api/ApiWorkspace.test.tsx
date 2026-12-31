@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { message } from '@tauri-apps/plugin-dialog';
 import * as db from './lib/db';
 import { sendHttpRequest, cancelHttpRequest, type HttpResponse } from './lib/http';
@@ -7,7 +6,7 @@ import { useErrorLogStore } from './stores/errorLogStore';
 import { StreamSession } from './hooks/streamSession';
 import { act, fireEvent, screen, within, waitFor } from '@testing-library/react';
 import { render } from '../../test/renderWithQueries';
-import { createRef, type ReactNode } from 'react';
+import { createRef } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { queryClient } from '../../lib/queryClient';
 import { WorkspaceVisibleContext } from '@/components/ui/workspace-visible';
@@ -66,10 +65,6 @@ vi.mock('./components/ProjectGlobalsPanel', () => ({
   ProjectGlobalsPanel: () => <div>ProjectGlobalsPanel</div>,
 }));
 
-vi.mock('./components/FastTooltip/FastTooltip', () => ({
-  FastTooltip: ({ children }: { children: ReactNode }) => <>{children}</>,
-}));
-
 describe('ApiWorkspace', () => {
   beforeEach(async () => {
     vi.clearAllMocks();
@@ -95,7 +90,7 @@ describe('ApiWorkspace', () => {
   it('项目未选模块时提示选择并保留草稿，选中后新建归属该模块的请求', async () => {
     useRequestStore.setState({ url: '/unsent' });
     render(<ApiWorkspace />);
-    const create = screen.getByRole('button', { name: '+ 新建' });
+    const create = screen.getByRole('button', { name: '新建请求' });
     await act(async () => { fireEvent.click(create); });
     expect(message).toHaveBeenCalledWith(expect.stringContaining('模块名称'), { title: 'Connect Studio', kind: 'info' });
     expect(useRequestStore.getState().url).toBe('/unsent');
@@ -112,32 +107,10 @@ describe('ApiWorkspace', () => {
     render(<ApiWorkspace />);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '历史' })); });
     expect(db.getHistory).toHaveBeenCalledWith('ws');
-    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '+ 新建' })); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '新建请求' })); });
     expect(message).not.toHaveBeenCalled();
     expect(useRequestStore.getState()).toMatchObject({ currentProjectId: null, currentModuleId: null, url: '' });
     expect(db.getHistory).toHaveBeenLastCalledWith('http');
-  });
-
-  it('单层根节点下真实折叠规则隐藏侧栏与分隔条', () => {
-    const css = readFileSync('src/workspaces/api/styles/api-workspace.css', 'utf8');
-    expect(css).not.toMatch(/\.api-workspace-root\)?\s+\.api-workspace-root\b/);
-    const style = document.createElement('style');
-    style.textContent = css;
-    document.head.appendChild(style);
-    try {
-      const ref = createRef<ApiWorkspaceHandle>();
-      const { container } = render(<ApiWorkspace ref={ref} />);
-      act(() => ref.current!.toggleSidebar());
-      const rules = Array.from(style.sheet!.cssRules).filter((rule): rule is CSSStyleRule =>
-        rule instanceof CSSStyleRule && rule.selectorText.includes('.api-sidebar-collapsed'));
-      for (const element of ['.sidebar', '.sidebar-resizer']) {
-        const node = container.querySelector('.api-workspace-root ' + element + '.api-sidebar-collapsed')!;
-        expect(rules.some(rule => node.matches(rule.selectorText) && rule.style.display === 'none')).toBe(true);
-        expect(getComputedStyle(node).display).toBe('none');
-      }
-    } finally {
-      style.remove();
-    }
   });
 
   it('从画布头部切换协议，侧栏与分屏均保留各自的位置', () => {
@@ -146,8 +119,8 @@ describe('ApiWorkspace', () => {
     const sheet = root?.querySelector(':scope > .cs-sheet');
     const header = sheet?.querySelector(':scope > header');
 
-    expect(root?.querySelector(':scope > .sidebar .cs-segmented')).toBeInTheDocument();
-    expect(root?.querySelector(':scope > .sidebar-resizer')).toBeInTheDocument();
+    expect(root?.querySelector(':scope > aside .cs-segmented')).toBeInTheDocument();
+    expect(root?.querySelector(':scope > .cs-side-resizer')).toBeInTheDocument();
     expect(sheet).toContainElement(screen.getByTestId('request-builder'));
     expect(sheet).toContainElement(screen.getByTestId('response-viewer'));
 
@@ -416,7 +389,6 @@ describe('ApiWorkspace', () => {
     const request = screen.getByText('RequestBuilder');
     const response = screen.getByText('ResponseViewer');
     expect(main).toHaveAttribute('data-workspace-layout', 'stacked');
-    expect(main).not.toHaveClass('main--side');
     expect(request.compareDocumentPosition(response) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole('button', { name: '切换为左右并列布局' })).toHaveTextContent('上下');
     expect(screen.getByRole('separator', { name: '调整请求区与响应区高度' })).toHaveAttribute(
@@ -426,7 +398,6 @@ describe('ApiWorkspace', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '切换为左右并列布局' }));
 
-    expect(main).toHaveClass('main--side');
     expect(main).toHaveAttribute('data-workspace-layout', 'side');
     expect(request.compareDocumentPosition(response) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(screen.getByRole('button', { name: '切换为上下布局' })).toHaveTextContent('左右');
@@ -438,7 +409,6 @@ describe('ApiWorkspace', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '切换为上下布局' }));
 
-    expect(main).not.toHaveClass('main--side');
     expect(main).toHaveAttribute('data-workspace-layout', 'stacked');
     expect(localStorage.setItem).toHaveBeenCalledWith('cs.api.workspace-layout', 'stacked');
   });
@@ -450,7 +420,7 @@ describe('ApiWorkspace', () => {
 
     render(<ApiWorkspace />);
 
-    expect(document.querySelector('main')).toHaveClass('main--side');
+    expect(document.querySelector('main')).toHaveAttribute('data-workspace-layout', 'side');
     expect(screen.getByRole('button', { name: '切换为上下布局' })).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -479,12 +449,14 @@ describe('ApiWorkspace', () => {
     expect(screen.getByTestId('request-builder')).toHaveAttribute('data-active', 'true');
     expect(screen.getByTestId('response-viewer')).toHaveAttribute('data-active', 'true');
 
-    const sidebar = document.querySelector('aside.sidebar');
-    expect(sidebar).not.toHaveClass('api-sidebar-collapsed');
+    const sidebar = document.querySelector('aside');
+    const resizer = screen.getByRole('separator', { name: '调整侧边栏宽度' });
+    expect(sidebar).not.toHaveClass('hidden');
     act(() => {
       ref.current?.toggleSidebar();
     });
-    expect(sidebar).toHaveClass('api-sidebar-collapsed');
+    expect(sidebar).toHaveClass('hidden');
+    expect(resizer).toHaveClass('hidden');
 
     act(() => {
       expect(ref.current?.openEnvironmentQuickEdit()).toBe(true);
